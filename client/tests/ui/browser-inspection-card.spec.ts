@@ -116,6 +116,7 @@ for (const stop of ['decide', 'work'] as const) {
     await expect(row).toContainText('12個のうち3個まで入りました。「色」は、文字が途中で切れたので止まりました')
     await expect(row).toContainText('うち1個は、入れた文字と違う形になっています')
     await expect(row).toContainText('入れた欄：会社名、金額、名前のない欄')
+    await expect(row).toContainText('入れた後に、消えたか変わった欄：住所')
     await expect(card.locator('[data-trail-stop]')).toHaveCount(0)
     await expect(card).not.toContainText('サイトから読み取った情報')
     await expect(card).not.toContainText('読み取れませんでした')

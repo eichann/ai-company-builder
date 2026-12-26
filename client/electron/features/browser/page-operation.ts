@@ -7,18 +7,20 @@
 // (the writes are held outside; this only waits for them and says when none may follow), the cards, the server, a Skill's
 // approval, the company's settings. `client/tests/architecture-boundaries.test.ts` keeps it so.
 import {
-  BROWSER_BROWSE_LIMITS as BL, aimedAction, browseHistoryEntry, browserAllUnread, browserPageAsksSignIn, browseLogStep, pageWithScreen,
-  type BrowserBrowseAction, type BrowserBrowseHistoryEntry, type BrowserBrowseSurface, type BrowserOperatorImage, type BrowserPageSnapshot,
+  BROWSER_BROWSE_LIMITS as BL, aimedAction, browseHistoryEntry, browserAllUnread, browserPageAsksSignIn, browseLogStep, fieldNow, pageWithScreen, typedIn,
+  type BrowserBrowseAction, type BrowserBrowseHistoryEntry, type BrowserBrowseSurface, type BrowserOperatorImage, type BrowserPageSnapshot, type BrowserTypedNow,
 } from '../../../shared/browser-browse'
 import { workRetrySentence, workValueNamed, type WorkAnswer } from '../../../shared/browser-frame-writes'
 import type { WorkEnd, WorkStopReason, WriterHalt } from '../../../shared/browser-work-outcome'
 import { answerProblemOf, type BrowserTrailFill, type OperatorTrailRecorder } from '../../../shared/browser-operator-trail'
-import { readToolsetAnswer, readToolsetFill, toolsetHistory, type BrowserFillField, type BrowserOperatorToolset } from '../../../shared/browser-operator-toolsets'
+import { readToolsetAnswer, readToolsetFill, toolsetHistory, type BrowserFillField, type BrowserOperatorToolset, type BrowserToolsetPrompt } from '../../../shared/browser-operator-toolsets'
 import type { BrowserRunEndReason, BrowserRunLogStep } from '../../../../shared/core/browser-run-log'
 
 /** The operator AI: asked for one step at a time, told and read in one tool set (agent-browser.md "The operator's tool sets"). */
 export interface PageOperator {
   toolset: BrowserOperatorToolset
+  /** What it is asked for: some of a set's words are not in every one of its prompts. */
+  prompt: BrowserToolsetPrompt
   ask(turn: { material: unknown; image: BrowserOperatorImage | null; timeoutMs: number; signal: AbortSignal }): Promise<{ ok: true; text: string } | { ok: false }>
 }
 
@@ -78,11 +80,14 @@ export interface PageWrites {
   /** A look at the page begins; what is told of the page speaks for the send answered before it (a sign-in page: unknown). */
   look(): (page: BrowserPageSnapshot | null) => Promise<void>
   /** The operator's action number `n` (its history's numbering) is about to be done, so a held write says which one it followed. */
-  acting(n: number): void
+  /** `fill`: it puts in many fields. */
+  acting(n: number, fill?: true): void
+  /** A save the page made of such an action was kept back, so what it entered is not all with the site; so for the rest of the run. */
+  fillKeptBack(): boolean
 }
 
 /** A task whose page writes nothing (reading, the preview: every write is refused), so there is none to wait for. */
-export const NO_PAGE_WRITES: PageWrites = { settle: async () => true, halted: () => null, sending: () => 0, heldCount: () => 0, cameLate: async () => false, look: () => async () => {}, acting: () => {} }
+export const NO_PAGE_WRITES: PageWrites = { settle: async () => true, halted: () => null, sending: () => 0, heldCount: () => 0, cameLate: async () => false, look: () => async () => {}, acting: () => {}, fillKeptBack: () => false }
 
 /** How often in a row the operator is asked again after no answer (its service busy, its time out), and the wait before each. */
 const OPERATOR_AGAIN_MS = [1_000, 3_000] as const
@@ -95,13 +100,16 @@ export const pause = (ms: number, signal: AbortSignal): Promise<void> => new Pro
   signal.addEventListener('abort', done, { once: true })
 })
 
+interface PageOperationRefused { reason: BrowserRunEndReason; why: WorkStopReason }
 /** Whether the operation may go on. */
 export interface PageOperationGoing {
   current(): boolean
   /** Why `current()` said no (the AI stop, the member's stop or the consultation closed, the window, the context). */
   whyNot(): WorkStopReason
   /** Asked before every step; not null: the step is refused, and why. */
-  nextStep(): Promise<{ reason: BrowserRunEndReason; why: WorkStopReason } | null>
+  nextStep(): Promise<PageOperationRefused | null>
+  /** The same, between two fields of one step: it takes no step of the run's. */
+  nextField(): Promise<PageOperationRefused | null>
   /** How many steps in all, and the milliseconds left now. */
   steps: number
   timeLeft(): number
@@ -113,7 +121,7 @@ export interface PageOperationGoing {
 
 export interface PageOperation {
   /** The page's window: looked at and acted in, never entered, left or given a way to send here. */
-  win: Pick<BrowserBrowseSurface, 'pageClean' | 'snapshot' | 'screenshot' | 'aim' | 'act' | 'inSiteWindow'>
+  win: Pick<BrowserBrowseSurface, 'pageClean' | 'snapshot' | 'screenshot' | 'aim' | 'act' | 'fieldsNow' | 'inSiteWindow'>
   operator: PageOperator
   task: PageTask
   writes: PageWrites
@@ -155,6 +163,10 @@ export async function operatePage(o: PageOperation): Promise<PageOperationEnd> {
   let unanswered = 0
   /** The plan carried a label once already (`plan-label`): a second one ends the run. */
   let planLabelAsked = false
+  /** The refusal heard between two fields: the run ends on it, as on one before a step. */
+  let refusedBetween: PageOperationRefused | null = null
+  /** What is told of the last `fill`. */
+  let lastFill: BrowserBrowseHistoryEntry | null = null
   const stopped = (why: WorkStopReason) => ({ kind: 'stopped' as const, why })
   const writesHalted = (): PageOperationEnd => {
     const why = o.writes.halted()
@@ -191,7 +203,8 @@ export async function operatePage(o: PageOperation): Promise<PageOperationEnd> {
   /**
    * Many fields in one answer, each through the same `act` as a single one. No wait between them: a write the page makes
    * meanwhile is held like any other, and the fields after it are left. It stops at the first field that is refused, or that
-   * does not surely hold what was typed (another form of it does: `formOnly`), or after which the page or the app did something the operator has not seen; nothing is tried again.
+   * does not surely hold what was typed (`typedIn`), or after which the page or the app did something the operator has not seen;
+   * nothing is tried again. Counted as in: only what one read of them all at the end still finds there.
    */
   async function fill(fields: readonly BrowserFillField[], reason: string | undefined, page: BrowserPageSnapshot): Promise<void> {
     const of = fields.length
@@ -202,11 +215,12 @@ export async function operatePage(o: PageOperation): Promise<PageOperationEnd> {
       if ('why' in p) { history.push({ do: 'fill', ref: f.ref, outcome: 'refused', why: p.why, filled: 0, of }); return }
       actions.push(p.action)
     }
+    if (o.writes.fillKeptBack()) { history.push({ do: 'fill', outcome: 'refused', why: 'one-by-one', filled: 0, of }); return }
     if (await writeFirst()) { history.push({ do: 'fill', outcome: 'refused', why: 'sending', filled: 0, of }); return }
-    o.writes.acting(history.length + 1)
+    o.writes.acting(history.length + 1, true)
     const since = o.writes.heldCount()
-    const changed: NonNullable<BrowserBrowseHistoryEntry['changed']> = []
-    const names: Array<string | null> = []
+    const pageWrote = () => o.writes.heldCount() !== since || o.writes.sending() > 0
+    const entered: Array<{ field: BrowserFillField; name: string | null; typed: BrowserTypedNow }> = []
     let last: BrowserTrailFill['last']
     let seen: BrowserBrowseHistoryEntry = { do: 'fill', outcome: 'ok' }
     let at = browseLogStep(actions[0], page, o.task.host)
@@ -214,6 +228,12 @@ export async function operatePage(o: PageOperation): Promise<PageOperationEnd> {
       for (const action of actions) {
         at = browseLogStep(action, page, o.task.host)
         seen = { do: 'fill', ref: action.ref, outcome: 'stopped' }
+        if (entered.length > 0) {
+          // As before every single typing; and the page had that long to write.
+          refusedBetween = await o.going.nextField()
+          if (refusedBetween) break
+          if (pageWrote()) { seen.pageWrite = 'page-wrote'; break }
+        }
         if (!o.going.current() || o.going.timeLeft() <= 0 || o.writes.halted() || !o.win.pageClean()) break
         o.record.log.push(at)
         // Not known to be in until the window says so (also when it throws).
@@ -226,26 +246,36 @@ export async function operatePage(o: PageOperation): Promise<PageOperationEnd> {
         if (done.outcome === 'failed') break
         last = undefined
         if (done.outcome === 'refused') break
-        const typed = action.do === 'type' ? seen.typed ?? 'value-unknown' : null
-        if (typed === 'value-unknown') { seen.outcome = 'failed'; last = 'unknown'; break }
-        // In: as typed, in the field's own form, or without the line breaks a one-line field never takes.
-        if (typed && typed !== 'value-same' && typed !== 'line-breaks-dropped' && !done.typed?.formOnly) {
+        const typed: BrowserTypedNow = action.do === 'type' ? done.typed ?? { result: 'value-unknown' } : { result: 'value-same' }
+        if (typed.result === 'value-unknown') { seen.outcome = 'failed'; last = 'unknown'; break }
+        if (!typedIn(typed)) {
           seen.outcome = 'stopped'
-          last = typed === 'value-cut' ? 'cut' : typed === 'value-changed' ? 'changed' : undefined
+          last = typed.result === 'value-cut' ? 'cut' : typed.result === 'value-changed' ? 'changed' : undefined
           break
         }
-        names.push(at.label)
-        if (typed && typed !== 'value-same') changed.push({ ref: action.ref, typed, ...(seen.value ? { value: seen.value } : {}) })
-        if (o.writes.heldCount() !== since || o.writes.sending() > 0) seen.pageWrite = 'page-wrote'
+        entered.push({ field: action, name: at.label, typed })
+        if (pageWrote()) seen.pageWrite = 'page-wrote'
         if (seen.dialogs || seen.appStopped || seen.window || seen.pageWrite) { seen.outcome = 'stopped'; break }
       }
     } finally {
-      const filled = names.length
-      const all = filled === of
-      // All in: no field it stopped at; what the page did after the last one is still told.
-      if (all) { seen.outcome = 'ok'; delete seen.ref; delete seen.typed; delete seen.value }
-      history.push({ ...seen, filled, of, ...(changed.length > 0 ? { changed } : {}) })
-      o.record.trail.step(all ? { ...at, label: null } : at, reason, 'fill', { names, of, ...(changed.length > 0 ? { otherForm: changed.length } : {}), ...(last ? { last } : {}) })
+      const throughAll = entered.length === of
+      // A later field may have emptied or changed an earlier one. Once the use is over nothing of the page is read any more:
+      // what each held right after its typing stands.
+      if (entered.length > 0 && o.going.current()) {
+        const now = (await o.win.fieldsNow?.(entered.map(e => e.field.ref)).catch(() => null)) ?? null
+        entered.forEach((e, i) => { e.typed = fieldNow(e.field, now?.[i] ?? null) })
+      }
+      const isIn = entered.filter(e => typedIn(e.typed))
+      const gone = entered.filter(e => !typedIn(e.typed))
+      const changed = isIn.filter(e => e.typed.result !== 'value-same')
+        .map(({ field, typed }) => { const { value } = browseHistoryEntry(field, { outcome: 'ok', typed }); return { ref: field.ref, typed: typed.result, ...(value ? { value } : {}) } })
+      // No field it stopped at; what the page did after the last one is still told.
+      if (throughAll) { seen.outcome = gone.length > 0 ? 'stopped' : 'ok'; delete seen.ref; delete seen.typed; delete seen.value }
+      lastFill = { ...seen, filled: isIn.length, of, ...(gone.length > 0 ? { gone: gone.map(e => e.field.ref) } : {}), ...(changed.length > 0 ? { changed } : {}) }
+      history.push(lastFill)
+      o.record.trail.step(throughAll ? { ...at, label: null } : at, reason, 'fill', {
+        names: isIn.map(e => e.name), of, ...(gone.length > 0 ? { gone: gone.map(e => e.name) } : {}), ...(changed.length > 0 ? { otherForm: changed.length } : {}), ...(last ? { last } : {}),
+      })
     }
   }
   for (let round = 1; round <= o.going.steps; round++) {
@@ -253,11 +283,13 @@ export async function operatePage(o: PageOperation): Promise<PageOperationEnd> {
     // taken without the write's result (incident 2026-11-27: the operator could not tell whether its press was sent).
     await o.writes.settle(acted)
     acted = false
+    // Which of its fields the save kept back was of is not known: none of them is told as in.
+    if (lastFill && o.writes.fillKeptBack()) Object.assign(lastFill, { outcome: 'stopped', filled: 0, gone: undefined, changed: undefined })
     // A write that may have been sent without an answer: nothing more in this run.
     if (o.writes.halted()) return writesHalted()
     if (!o.going.current()) return { kind: 'end', reason: 'context-changed', end: stopped(o.going.whyNot()) }
     if (!o.win.pageClean()) return { kind: 'end', reason: 'other-frames', end: stopped('blocked') }
-    const refused = await o.going.nextStep()
+    const refused = refusedBetween ?? await o.going.nextStep()
     if (refused) return { kind: 'end', reason: refused.reason, end: stopped(refused.why) }
     const looked = o.writes.look()
     const shown: BrowserPageSnapshot | null = await o.win.snapshot()
@@ -295,7 +327,7 @@ export async function operatePage(o: PageOperation): Promise<PageOperationEnd> {
     }
     unanswered = 0
     const read = readToolsetAnswer(o.operator.toolset, step.text, { page, history, host: o.task.host })
-    const many = 'problem' in read ? null : readToolsetFill(o.operator.toolset, read.text, one => o.task.read(one, page))
+    const many = 'problem' in read ? null : readToolsetFill(o.operator.toolset, o.operator.prompt, read.text, one => o.task.read(one, page))
     const parsed = many ?? ('problem' in read ? read : o.task.read(read.text, page))
     if ('problem' in parsed) {
       // Out of form: nothing is done, and the rule it broke is told with the next of the run's steps. Only the steps and

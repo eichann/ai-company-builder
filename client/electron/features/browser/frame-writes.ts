@@ -168,6 +168,8 @@ export interface FrameWriterDeps {
   stepsSoFar(): number
   /** How many actions the operator took so far (its history's numbering: which action a write followed). Default 0. */
   actionsSoFar?(): number
+  /** The last of them put in many fields on one answer (a `fill`). Default no. */
+  lastWasFill?(): boolean
   /** An after-read address to read before the first write that fits it (its "before"), awaited before the permit. */
   readBefore?(heldPath: string): Promise<void>
   /**
@@ -251,6 +253,8 @@ export function createFrameWriter(deps: FrameWriterDeps) {
   let leftUnrecorded = false
   /** `abandon` ran: what was held is kept as unknown and the run is over (the end of the run need not wait again). */
   let gaveUp = false
+  /** A second write of one `fill` to the same frame was kept back in this run (`fill-once`). */
+  let fillKeptBack = false
   /** What this run made, by the frame that made it: only ids the server recorded (the same answers its permits read). */
   const made = new Map<number, Set<string>>()
   /** Frames a later frame's `{made:<n>}` refers to: only their done writes report what they made. */
@@ -267,7 +271,7 @@ export function createFrameWriter(deps: FrameWriterDeps) {
 
   /** One held write from the moment it is held until its outcome is kept (once: `abandon` may keep it first). */
   /** `write` / `permittedAt`: its permit once given, so a write given up as unknown can still be answered about on the card. */
-  interface Held { method: string; path: string; line: string; frame: number | null; recorded: boolean; write: number | null; permittedAt: string | null; afterAction: number; asking: boolean; nth: number; pressed?: string; page?: HeldWritePage }
+  interface Held { method: string; path: string; line: string; frame: number | null; recorded: boolean; write: number | null; permittedAt: string | null; afterAction: number; ofFill: boolean; asking: boolean; nth: number; pressed?: string; page?: HeldWritePage }
   type Kept = Omit<FrameWriteRecord, 'frame' | 'afterAction' | 'why' | 'pressed'> & { why?: WorkWriteWhy }
   const pending = new Set<Held>()
   /** A write the site answered with success, not told yet: the page after it was not looked at (`lookedAfter`). */
@@ -364,6 +368,13 @@ export function createFrameWriter(deps: FrameWriterDeps) {
     const line = workWriteLine(frame.method, frame.path, frame.query)
     h.line = line
     h.frame = frame.frame
+    // Between two of a `fill`'s fields the page does not wait for its own last save, as it does between two answers: a second
+    // one to the same target may make the same thing twice. Only the first of the fill leaves; the rest is told as not saved.
+    if (h.ofFill && records.some(r => r.afterAction === h.afterAction && r.frame === frame.frame && r.outcome !== 'refused' && r.outcome !== 'not-sent')) {
+      fillKeptBack = true
+      keep({ line, outcome: 'not-sent', status: null, sent: null, path: null, answerText: null, why: 'fill-once' }, 'not-sent')
+      return fail
+    }
     // A file goes only with the person's press, to a field this very frame declares (the server asks the same).
     const own = (o: Readonly<Record<string, string>> | undefined, k: string) => o !== undefined && Object.prototype.hasOwnProperty.call(o, k)
     if (built && (frame.confirm !== 'person' || !built.files.every(f => own(frame.files, f.field)))) {
@@ -674,7 +685,7 @@ export function createFrameWriter(deps: FrameWriterDeps) {
     hold(held: HeldPageWrite): Promise<HeldPageWriteAnswer> {
       let path = '/'
       try { path = new URL(held.url).pathname } catch { /* kept as / */ }
-      const h: Held = { method: held.method.toUpperCase(), path, line: workWriteLine(held.method.toUpperCase(), null), frame: null, recorded: false, write: null, permittedAt: null, afterAction: deps.actionsSoFar?.() ?? 0, asking: false, nth: heldSoFar, ...(held.page ? { page: held.page } : {}) }
+      const h: Held = { method: held.method.toUpperCase(), path, line: workWriteLine(held.method.toUpperCase(), null), frame: null, recorded: false, write: null, permittedAt: null, afterAction: deps.actionsSoFar?.() ?? 0, ofFill: deps.lastWasFill?.() ?? false, asking: false, nth: heldSoFar, ...(held.page ? { page: held.page } : {}) }
       pending.add(h)
       heldSoFar++
       const next = chain.then(() => decide(held, h), () => decide(held, h))
@@ -737,6 +748,7 @@ export function createFrameWriter(deps: FrameWriterDeps) {
       ...[...pending, ...(unseen && unseenHeld ? [unseenHeld] : [])].map(h => ({ state: 'sending' as const, frame: h.frame, afterAction: h.afterAction, why: null, ...(h.pressed ? { pressed: h.pressed } : {}) })),
     ],
     gaveUp: () => gaveUp,
+    fillKeptBack: () => fillKeptBack,
     /** The window lost the page while a write of it may have gone out that is in no record here. */
     leftUnrecorded: () => leftUnrecorded,
     /** Why nothing more is sent in this run, or null. The account's word only while everything on record was kept back before it left. */

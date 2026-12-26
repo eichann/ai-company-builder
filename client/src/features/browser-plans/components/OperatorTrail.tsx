@@ -52,6 +52,7 @@ function TrailRun({ run, titled, asked }: { run: BrowserTrailRun; titled: boolea
                 <span className="ml-1">— {s.reason ?? W.noReason}</span>
                 {s.fill?.otherForm && <span className="block text-text">{W.otherForm(s.fill.otherForm)}</span>}
                 {s.fill && s.fill.names.length > 0 && <span className="block">{W.filled}：{s.fill.names.map(n => n ?? W.noName).join('、')}</span>}
+                {s.fill?.gone && <span className="block text-text">{W.gone}：{s.fill.gone.map(n => n ?? W.noName).join('、')}</span>}
               </li>
             ))}
           </ol>

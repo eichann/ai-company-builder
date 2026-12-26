@@ -46,6 +46,8 @@ document.addEventListener('input', () => { let sum = 0; for (const r of document
   '/turns': plain(6, `onfocus="this.type='password'"`),
   '/cuts': plain(6, 'maxlength="1"'),
   '/back': plain(6, `value="900" oninput="this.value='900'"`),
+  // The last field empties the first and puts the choice back; the date and the second keep what they took.
+  '/clears': `<p><label>品名<input class="f"></label></p><p><label>個数<input class="f"></label></p><p><input class="f" type="date" aria-label="納期"></p><p><select class="f" aria-label="区分"><option>新規</option><option>継続</option></select></p><p><label>備考<input class="f" oninput="const f = document.querySelectorAll('.f'); f[0].value = ''; f[3].value = '新規'"></label></p>`,
   '/asks': plain(6, `oninput="confirm('消しますか')"`),
 }
 let saved = 0
@@ -72,7 +74,7 @@ async function scenario(at: string, value: (name: string) => string, once = true
   const end = await operatePage({
     win: win.browse,
     operator: {
-      toolset: 'bulk',
+      toolset: 'bulk', prompt: 'work',
       async ask(turn) {
         told.push(turn.material as never)
         fills = told.length - 1
@@ -91,8 +93,8 @@ async function scenario(at: string, value: (name: string) => string, once = true
       material: turn => { page = turn.page; return { history: turn.history, retry: turn.retry } },
       read: (text, snapshot) => parseWorkAnswer(text, { snapshot, items: 0, phase: 'work', adhoc: false, domain: 'op.test', files: 0 }),
     },
-    writes: { settle: async () => true, halted: () => null, sending: () => 0, heldCount: () => held, cameLate: async () => false, look: () => async () => {}, acting: () => {} },
-    going: { current: () => true, whyNot: () => 'timeout', nextStep: async () => null, steps: 20, timeLeft: () => 100_000, signal: new AbortController().signal },
+    writes: { settle: async () => true, halted: () => null, sending: () => 0, heldCount: () => held, cameLate: async () => false, look: () => async () => {}, acting: () => {}, fillKeptBack: () => false },
+    going: { current: () => true, whyNot: () => 'timeout', nextStep: async () => null, nextField: async () => null, steps: 20, timeLeft: () => 100_000, signal: new AbortController().signal },
     record: { trail, log: log as never },
   })
   const values = await win.webContents.executeJavaScript(`[...document.querySelectorAll('.f')].map(e => e.value)`)
@@ -106,6 +108,7 @@ app.on('window-all-closed', () => {})
 app.whenReady().then(async () => {
   out.forty = await scenario('/forty', name => (name === '納期' ? '2027/1/20' : name === '区分' ? '継続' : '1500'))
   out.rows = await scenario('/rows', name => (name.startsWith('数') ? '2' : '1500'), false)
+  out.clears = await scenario('/clears', name => (name === '納期' ? '2027/1/20' : name === '区分' ? '継続' : '見本'))
   for (const at of ['autosave', 'turns', 'asks', 'cuts', 'back']) out[at] = await scenario(`/${at}`, () => '見本')
   writeResult(out)
   app.exit(0)

@@ -18,7 +18,7 @@ const clientDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
 
 interface Told { do: string; outcome: string; why?: string; filled: number; of: number; pageWrite?: string; typed?: string; dialogs?: unknown[]; changed?: unknown[] }
 interface Form { entered: boolean; end: string; history: Told[]; values: string[]; totals: string | null; held: number; saved: number; ms: number; fills: number; logged: number; trail: Array<{ fill?: unknown }> }
-interface Result { error?: string; forty: Form; rows: Form; autosave: Form; turns: Form; asks: Form; cuts: Form; back: Form }
+interface Result { error?: string; forty: Form; rows: Form; autosave: Form; turns: Form; asks: Form; cuts: Form; back: Form; clears: Form }
 let result: Result
 
 function freePort(): Promise<number> {
@@ -92,6 +92,13 @@ test('a page that saves by itself, asks something, or turns a field into a passw
   // The page now asks for a sign-in: the operator is not asked again, and the card's row has the count.
   assert.deepEqual([turns.fills, turns.trail.map(s => s.fill)], [0, [{ names: ['欄一', '欄丁'], of: 6 }]], JSON.stringify(turns))
   assert.deepEqual(turns.values, ['見本', '見本', '', '', '', ''])
+})
+
+test('fields that a later one emptied or put back are not counted and are named; the date and the rest stand', { skip }, () => {
+  const r = result.clears
+  assert.deepEqual([r.history[0].outcome, r.history[0].filled, r.history[0].of], ['stopped', 3, 5], JSON.stringify(r))
+  assert.deepEqual(r.values, ['', '見本', '2027-01-20', '新規', '見本'])
+  assert.deepEqual(r.trail[0].fill, { names: ['個数', '納期', '備考'], of: 5, gone: ['品名', '区分'] })
 })
 
 test('a field that takes only part of it, or that the page puts back to what it was: not counted, and nothing after it is entered', { skip }, () => {

@@ -506,6 +506,23 @@ export function typedResult(text: string, value: string | null): BrowserTypedNow
   return { result: 'value-changed', value: said, ...(sameButForm(want, got) ? { formOnly: true as const } : {}) }
 }
 
+/** What was typed is in: as typed, in the field's own form, or without the line breaks a one-line field never takes. */
+export const typedIn = (t: BrowserTypedNow): boolean => t.result === 'value-same' || t.result === 'line-breaks-dropped' || t.formOnly === true
+
+/** A typed or chosen field read again later (`fieldsNow`), against what was to be in it: as right after typing, a date in its field's own form too. */
+export function fieldNow(want: { text: string } | { option: string }, value: string | null): BrowserTypedNow {
+  if ('option' in want) return { result: value === want.option ? 'value-same' : value === null ? 'value-unknown' : 'value-changed' }
+  if (value !== null && value !== '' && BROWSER_DATE_KINDS.some(kind => dateFieldValue(kind, want.text) === value)) return { result: 'value-same' }
+  return typedResult(want.text, value)
+}
+
+/** The window's answer to `browseFieldsNowScript` for `count` fields; null when it is not one. */
+export function readBrowserFieldsNow(text: unknown, count: number): Array<string | null> | null {
+  let v: unknown
+  try { v = typeof text === 'string' ? JSON.parse(text) : null } catch { return null }
+  return Array.isArray(v) && v.length === count && v.every((x): x is string | null => x === null || typeof x === 'string') ? v : null
+}
+
 export const BROWSER_BROWSE_STOPS = ['not-found', 'need-login', 'need-person', 'blocked'] as const
 export type BrowserBrowseStop = typeof BROWSER_BROWSE_STOPS[number]
 
@@ -579,6 +596,12 @@ export interface BrowserBrowseSurface {
    * or something else lies over it (agent-browser.md "What a press did").
    */
   act(action: BrowserBrowseAction, signal: AbortSignal): Promise<BrowserActResult>
+  /**
+   * What these fields (refs of the last snapshot; text, date and select) hold now, in order, in one read: a text field's value,
+   * a select's chosen option as its words. Null for one that is gone or a password field; null for all: not read. Optional: a
+   * surface without it reads none, and a `fill` then counts none as in.
+   */
+  fieldsNow?(refs: readonly number[]): Promise<Array<string | null> | null>
   /**
    * A write run's file into the file field `ref` (design 「ブラウザの添付」 12-23): only a stand-in the app made (a file of
    * zeros inside the app's own folder for them, `standIn`), only into a file field still as the snapshot showed it, with a
@@ -950,9 +973,12 @@ export interface BrowserBrowseHistoryEntry {
   filled?: number
   of?: number
   changed?: Array<{ ref: number; typed: BrowserTypedResult; value?: OutsideValue }>
+  /** Those of a `fill` that were in and, read once more at its end, are not (emptied or changed meanwhile), by ref; not in `filled`. */
+  gone?: number[]
+  /** `one-by-one`: a `fill` after one whose save was kept back (`fill-once`): nothing entered. */
   /** `label`: typing that held a file's label (`attachOperatorLabel`): what reaches the site is only what the person asked. */
   /** `no-value` / `value-mixed`: a write run's `<<値N>>` named no value of the person's, or stood among other text (nothing typed). */
-  why?: BrowserAimRefusal | 'sending' | 'label' | 'no-value' | 'value-mixed'
+  why?: BrowserAimRefusal | 'sending' | 'label' | 'no-value' | 'value-mixed' | 'one-by-one'
   /**
    * What the action did ("What a press did"), in fixed words that explain themselves (no prompt line for them): the
    * element the click reached and whether its row is still the one shown (`click-unknown` when no click was told — with

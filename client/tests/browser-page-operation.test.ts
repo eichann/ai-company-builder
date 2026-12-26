@@ -18,7 +18,7 @@ import type { BrowserLinesAnswer } from '../electron/features/browser/lines-api'
 import type { PreviewOperator } from '../electron/features/browser/preview'
 import { wireBrowserWork } from '../electron/features/browser/work'
 import { readBrowserPageSnapshot, typedResult, type BrowserActResult, type BrowserAim, type BrowserBrowseAction, type BrowserBrowseSurface, type BrowserWorkHooks } from '../shared/browser-browse'
-import { BROWSER_OPERATOR_TOOLSETS, type BrowserOperatorToolset } from '../shared/browser-operator-toolsets'
+import { BROWSER_OPERATOR_TOOLSETS, browserToolsetPrompt, type BrowserOperatorToolset } from '../shared/browser-operator-toolsets'
 import { BROWSER_WORK_WORDS as WORK_WORDS, WORK_NOT_PRESSED_WHILE_SENDING, workRetrySentence, workWordsForAi, type HeldPageWrite } from '../shared/browser-frame-writes'
 import type { WorkStopReason } from '../shared/browser-work-outcome'
 
@@ -84,6 +84,8 @@ function world(o: World) {
     return n
   }
   let cleanAsked = 0
+  /** What each field holds after its typing or choice, as the window told it. */
+  const holds = new Map<number, string>()
   const win: BrowserBrowseSurface = {
     async enter(_stopped, h) { hooks = h!; return true },
     async leave() {},
@@ -103,9 +105,14 @@ function world(o: World) {
     },
     async screenshot() { call('screen'); return { mediaType: 'image/jpeg', data: new Uint8Array([1]), width: 800, height: 600 } },
     ...(o.aim ? { async aim(a: BrowserBrowseAction) { call('aim'); return o.aim!(a) } } : {}),
-    async act(a, signal) { actSignals.push(signal); call(`act ${a.do}`); return await o.act?.(a, signal) ?? { outcome: 'ok' } },
+    async act(a, signal) {
+      actSignals.push(signal); call(`act ${a.do}`)
+      const r = await o.act?.(a, signal) ?? { outcome: 'ok' as const }
+      if ((a.do === 'type' || a.do === 'select') && a.ref !== undefined) holds.set(a.ref, a.do === 'select' ? a.option : r.typed?.value ?? a.text)
+      return r
+    },
     ...(o.attach ? { async attach() { call('attach'); return o.attach!() } } : {}),
-    ...(o.fieldsNow ? { async fieldsNow(refs: readonly number[]) { call('fields now'); return o.fieldsNow!(refs) } } : {}),
+    async fieldsNow(refs) { call('fields now'); return o.fieldsNow ? o.fieldsNow(refs) : refs.map(r => holds.get(r) ?? null) },
     pageClean: () => o.uncleanFrom === undefined || ++cleanAsked < o.uncleanFrom,
     ...(o.siteWindow ? { inSiteWindow: () => true } : {}),
     closed: () => false,
@@ -114,7 +121,7 @@ function world(o: World) {
   const api = {
     async runStart() { return ok({ runId: RUN, leaseMs: 120_000, ...(o.operateMs !== undefined ? { operateMs: o.operateMs } : {}), ...(o.logSteps !== undefined ? { logSteps: o.logSteps } : {}) }) },
     async runContinue(_c: string, _r: string, opts?: { wait: true }) {
-      if (opts?.wait) return o.still?.(call('still')) ?? ok({})
+      if (opts?.wait) { const n = call('still'); return o.still?.(n) ?? ok({}) }
       const n = call('continue'); return o.continued?.(n) ?? ok({})
     },
     async runFinish(_c: string, _r: string, body: never) { logged.push(body); return ok({}) },
@@ -412,7 +419,7 @@ test('the member\'s stop cuts the operator\'s answer and the action on their way
 
 // ── Many fields in one answer (shared/browser-operator-fill.ts, the `bulk` set) ─────────────────────────────────────
 
-type Entry = { do: string; ref?: number; outcome: string; why?: string; filled?: number; of?: number; typed?: string; changed?: unknown; pageWrite?: string; result?: string; dialogs?: unknown }
+type Entry = { do: string; ref?: number; outcome: string; why?: string; filled?: number; of?: number; typed?: string; changed?: unknown; gone?: number[]; pageWrite?: string; result?: string; dialogs?: unknown }
 const fields = (n: number, text = (i: number) => `値${i + 1}`) => Array.from({ length: n }, (_, i) => ({ ref: 11 + i, text: text(i) }))
 const FILL = (list: unknown[], more: object = {}) => JSON.stringify({ do: 'fill', fields: list, ...more })
 const same = (): BrowserActResult => ({ outcome: 'ok', typed: { result: 'value-same' } })
@@ -513,7 +520,7 @@ test('fill stops at the first field that is not surely in, or after which someth
 
 test('fill goes on past a field the site keeps in another form of what was typed, and tells which; the card says how many', async () => {
   let n = 0
-  const w = await filled({ answers: [FILL(fields(3)), DONE], act: () => (++n === 2 ? { outcome: 'ok', typed: typedResult('1500', '1,500') } : same()) })
+  const w = await filled({ answers: [FILL(fields(3, () => '1500')), DONE], act: () => (++n === 2 ? { outcome: 'ok', typed: typedResult('1500', '1,500') } : same()) })
   assert.deepEqual(w.told(1), [{ number: 1, do: 'fill', outcome: 'ok', filled: 3, of: 3, changed: [{ ref: 12, typed: 'value-changed', value: { outside: '1,500' } }] }])
   assert.deepEqual((trailOf(w)?.[0] as { fill: unknown }).fill, { names: [0, 1, 2].map(FIELD), of: 3, otherForm: 1 })
   assert.ok(!JSON.stringify(w.trail()).includes('1,500'), 'never a value on the card')
@@ -681,4 +688,22 @@ test('a page that saves each field on its own: a save kept back is told as not s
   const whole = await run([FILL(fields(4)), FILL(fields(4)), ...fields(4).map(f => JSON.stringify({ do: 'type', ...f }))])
   assert.equal(whole.told(2)[1].outcome, 'refused')
   assert.deepEqual([...saved].sort(), fields(4).map(f => [f.ref, f.text]))
+})
+
+test('fill: a save the page starts while the server is asked between two fields stops it before the next one', async () => {
+  const w = await filled({ answers: [FILL(fields(5)), DONE], writeStartMs: 50, on: (c, { hooks }) => { if (c === 'still 2') void hooks.holdWrite(save(20)) } })
+  assert.deepEqual([w.typed, w.told(1)[0].filled, w.told(1)[0].outcome, w.told(1)[0].pageWrite], [2, 2, 'stopped', 'page-wrote'])
+})
+
+test('fill: when the fields cannot be read at its end, none is counted as in', async () => {
+  const w = await filled({ answers: [FILL(fields(3)), DONE], fieldsNow: () => null })
+  assert.deepEqual([w.told(1)[0].outcome, w.told(1)[0].filled, w.told(1)[0].gone], ['stopped', 0, [11, 12, 13]])
+})
+
+test('the preview of the bulk set is told as today\'s set is, and a fill there enters nothing: one sentence says what to do instead', async () => {
+  assert.equal(browserToolsetPrompt('bulk', 'work-preview'), browserToolsetPrompt('current', 'work-preview'))
+  assert.notEqual(browserToolsetPrompt('bulk', 'work'), browserToolsetPrompt('current', 'work'))
+  const w = await filled({ answers: [FILL(fields(3)), '{"do":"type","ref":11,"text":"箱"}', '{"do":"stop","why":"blocked","unread":[]}'], preview: true })
+  assert.equal((w.jobs[1].material as { retry?: string }).retry, '下見で入れた文字は消えます。欄の一覧ができたら、計画を出してください。')
+  assert.equal(w.typed, 1, 'one typing (a search) still goes')
 })

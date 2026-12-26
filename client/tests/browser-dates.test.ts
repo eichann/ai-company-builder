@@ -4,7 +4,7 @@
 // the field empty, unseen). The real window's part: tests/browser-window-electron.test.ts.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { dateFieldValue, readBrowserDateKind, typedResult } from '../shared/browser-browse'
+import { dateFieldValue, fieldNow, readBrowserDateKind, readBrowserFieldsNow, typedIn, typedResult } from '../shared/browser-browse'
 
 test('the words become the field\'s own form, keeping the very day, month, year and time', () => {
   const cases: Array<[Parameters<typeof dateFieldValue>[0], string, string]> = [
@@ -52,7 +52,7 @@ test('in the window: a field that is no text field any more once it has the focu
 
 test('in the window: a date field gets its value as a person\'s choice is (the page hears it); a read-only or disabled one is never set', async () => {
   const { JSDOM } = await import('jsdom')
-  const { BROWSER_SNAPSHOT_SCRIPT, BROWSE_DATE_KIND_SCRIPT, browseFocusScript, browsePutDateScript } = await import('../shared/browser-browse-script')
+  const { BROWSER_SNAPSHOT_SCRIPT, BROWSE_DATE_KIND_SCRIPT, browseFieldsNowScript, browseFocusScript, browsePutDateScript } = await import('../shared/browser-browse-script')
   const { readBrowserPageSnapshot } = await import('../shared/browser-browse')
   const dom = new JSDOM(`<!doctype html><body>
     <input type="date" aria-label="希望日"><input type="date" aria-label="締め日" readonly><input type="date" aria-label="開始日"><input type="text" aria-label="お名前">
@@ -80,4 +80,23 @@ test('in the window: a date field gets its value as a person\'s choice is (the p
     assert.equal(w.eval(browsePutDateScript('2027-01-20')), false, name)
   }
   assert.equal((w.document.querySelector('[aria-label=締め日]') as HTMLInputElement).value, '')
+  // What fields hold later, in one read: a password's value never, nor that of one taken away.
+  const el = (name: string) => w.document.querySelector(`[aria-label=${name}]`) as HTMLInputElement
+  el('お名前').value = '見本'
+  const refs = ['希望日', 'お名前', '開始日'].map(n => snap.elements.find(e => e.name === n)!.ref)
+  const held = () => readBrowserFieldsNow(w.eval(browseFieldsNowScript(refs)), 3)
+  assert.deepEqual(held(), ['2027-01-20', '見本', ''])
+  el('お名前').type = 'password'
+  el('開始日').remove()
+  assert.deepEqual(held(), ['2027-01-20', null, null])
+})
+
+test('a field read again later: a date in its field\'s own form is what was typed, another date, an emptied field and another choice are not', () => {
+  const cases: Array<[Parameters<typeof fieldNow>[0], string | null, boolean]> = [
+    [{ text: '2027/1/20' }, '2027-01-20', true], [{ text: '2027/1/20' }, '2027-01-21', false], [{ text: '2027/1/20' }, '', false], [{ text: '13時5分' }, '13:05', true],
+    [{ text: '1500' }, '1,500', true], [{ text: '1500' }, '900', false], [{ text: '' }, '', true], [{ text: 'あ' }, null, false],
+    [{ option: '継続' }, '継続', true], [{ option: '継続' }, '新規', false], [{ option: '継続' }, null, false],
+  ]
+  for (const [want, value, is] of cases) assert.equal(typedIn(fieldNow(want, value)), is, `${JSON.stringify(want)} ${value}`)
+  for (const bad of [null, '{}', '["a"]', '["a",1]', 'x']) assert.equal(readBrowserFieldsNow(bad, 2), null, String(bad))
 })
