@@ -12,7 +12,7 @@ export function AskedQuestions({ asked, onOpen }: { asked: readonly AskedQuestio
       {asked.map(q => (
         <li key={q.id}>
           <button type="button" onClick={() => onOpen(q.id)} className="flex w-full items-start gap-2 rounded-control px-2.5 py-1.5 text-left hover:bg-surface-hover">
-            <ChatCircleDots size={15} aria-hidden className="mt-[2px] shrink-0 text-text-muted" />
+            <ChatCircleDots size={15} aria-hidden className="mt-0.5 shrink-0 text-text-muted" />
             <span className="min-w-0 flex-1">
               <span className="block truncate text-body text-text">{q.question}</span>
               <span className="block truncate text-caption text-text-muted">{W.asked(W.someone(q.fromName))}</span>
