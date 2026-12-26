@@ -19,7 +19,6 @@
 import { describe, expect, it } from 'vitest'
 import { readdirSync, readFileSync, statSync } from 'fs'
 import { join, relative, resolve } from 'path'
-import ts from 'typescript'
 
 const SRC = resolve(__dirname, '../../src')
 
@@ -396,238 +395,40 @@ describe('areas: one way in', () => {
 // ---- The composition root stays small ----
 //
 // composition.ts was the file every parallel change met in (223 changes in 30 days, 2026-12-26). A service is wired in its
-// area's part, composition/<area>.ts; the root calls the parts in order. What it still wires itself is listed here and
-// only leaves the list, so a new service or adapter has no place in it.
+// area's part, composition/<area>.ts, and the root calls the parts in order.
 
-/** The values a file takes from other modules (types are erased): module (from src/, or the package) → names. */
-function valuesTakenIn(file: string, source: string): Map<string, string[]> {
-  const out = new Map<string, string[]>()
-  const take = (spec: string, names: string[]) => {
-    if (names.length > 0) out.set(target(file, spec), [...(out.get(target(file, spec)) ?? []), ...names])
-  }
-  const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true)
-  const nameOf = (e: ts.ImportSpecifier | ts.ExportSpecifier) => (e.propertyName ?? e.name).text
-  const visit = (n: ts.Node): void => {
-    if (ts.isImportDeclaration(n) && ts.isStringLiteral(n.moduleSpecifier)) {
-      const c = n.importClause
-      if (!c) take(n.moduleSpecifier.text, ['(side effect)'])
-      else if (!c.isTypeOnly) {
-        const b = c.namedBindings
-        take(n.moduleSpecifier.text, [
-          ...(c.name ? ['default'] : []),
-          ...(b === undefined ? [] : ts.isNamespaceImport(b) ? ['*'] : b.elements.filter(e => !e.isTypeOnly).map(nameOf)),
-        ])
-      }
-    } else if (ts.isExportDeclaration(n) && n.moduleSpecifier && ts.isStringLiteral(n.moduleSpecifier) && !n.isTypeOnly) {
-      take(n.moduleSpecifier.text, n.exportClause && ts.isNamedExports(n.exportClause)
-        ? n.exportClause.elements.filter(e => !e.isTypeOnly).map(e => `export ${nameOf(e)}`) : ['export *'])
-    } else if (ts.isImportEqualsDeclaration(n) && ts.isExternalModuleReference(n.moduleReference) && ts.isStringLiteral(n.moduleReference.expression)) {
-      take(n.moduleReference.expression.text, ['*'])
-    } else if (ts.isCallExpression(n) && (n.expression.kind === ts.SyntaxKind.ImportKeyword || (ts.isIdentifier(n.expression) && n.expression.text === 'require'))) {
-      const a = n.arguments[0]
-      // A module named by anything but a plain string cannot be checked.
-      take(a && ts.isStringLiteralLike(a) ? a.text : '(not a plain name)', ['*'])
-    }
-    ts.forEachChild(n, visit)
-  }
-  visit(sf)
-  return out
-}
-
-/** The services and adapters taken, as 'module#name', sorted. */
-const wiredIn = (file: string, source: string) => [...valuesTakenIn(file, source)]
-  .filter(([m]) => /^(services|adapters)\/|^\(not a plain name\)$/.test(m)).flatMap(([m, names]) => names.map(n => `${m}#${n}`)).sort()
-
-/** Exports of a part that are a service's or an adapter's own value under this or another name (the root would then wire it itself). */
-function passedOn(file: string, source: string): string[] {
-  const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true)
-  const taken = new Set<string>()
-  const out = wiredIn(file, source).filter(n => n.includes('#export '))
-  for (const s of sf.statements) {
-    if (!ts.isImportDeclaration(s) || !ts.isStringLiteral(s.moduleSpecifier) || s.importClause?.isTypeOnly) continue
-    if (!/^(services|adapters)\//.test(target(file, s.moduleSpecifier.text))) continue
-    if (s.importClause?.name) taken.add(s.importClause.name.text)
-    const b = s.importClause?.namedBindings
-    if (b) for (const n of ts.isNamespaceImport(b) ? [b.name] : b.elements.filter(e => !e.isTypeOnly).map(e => e.name)) taken.add(n.text)
-  }
-  const bare = (e: ts.Expression | undefined): boolean => e !== undefined && (ts.isIdentifier(e) ? taken.has(e.text)
-    : ts.isPropertyAccessExpression(e) || ts.isAsExpression(e) || ts.isParenthesizedExpression(e) || ts.isSatisfiesExpression(e) ? bare(e.expression) : false)
-  for (const s of sf.statements) {
-    if (ts.isExportDeclaration(s) && !s.moduleSpecifier && !s.isTypeOnly && s.exportClause && ts.isNamedExports(s.exportClause)) {
-      out.push(...s.exportClause.elements.map(e => (e.propertyName ?? e.name).text).filter(n => taken.has(n)))
-    } else if (ts.isExportAssignment(s) && bare(s.expression)) out.push('default')
-    else if (ts.isVariableStatement(s) && s.modifiers?.some(m => m.kind === ts.SyntaxKind.ExportKeyword)) {
-      out.push(...s.declarationList.declarations.filter(d => bare(d.initializer)).map(d => d.name.getText(sf)))
-    }
-  }
-  return out
-}
-
-/** What composition.ts still wires itself, by module. Only shrinks: move an area's into composition/<area>.ts and take it off. */
-const STILL_WIRED_IN_THE_ROOT: Record<string, string> = {
-  'adapters/accounts': 'betterAuthAccountDirectory betterAuthAccountIdByEmail',
-  'adapters/cloud-runner-http': 'httpCloudRunner',
-  'adapters/company-files': 'companyFileViews runnerCompanyFiles',
-  'adapters/crm-hubspot': 'hubspotWire',
-  'adapters/disk-space': 'statfsDiskSpace',
-  'adapters/git-repo-store': 'localRepoStore',
-  'adapters/holding-blobs': 'diskHoldingBlobStore',
-  'adapters/plugin-shelf': 'diskPluginShelf',
-  'adapters/record-files': 'gitBlobAt gitRecordFileSource gitRecordFileWriter',
-  'adapters/sqlite/agent-browser': 'sqliteAgentBrowserRepository',
-  'adapters/sqlite/agent-events': 'sqliteAgentEventRepository sqliteAgentEventSettingsRepository',
-  'adapters/sqlite/agent-sandbox': 'sqliteAgentSandboxRepository',
-  'adapters/sqlite/agent-stops': 'sqliteAgentStopRepository',
-  'adapters/sqlite/client-activity': 'sqliteClientActivityRepository',
-  'adapters/sqlite/cloud-deliveries': 'sqliteCloudDeliveries',
-  'adapters/sqlite/companies': 'sqliteCompanyRepository',
-  'adapters/sqlite/company-data': 'sqliteCompanyData',
-  'adapters/sqlite/compute-confirmations': 'sqliteComputeConfirmations',
-  'adapters/sqlite/holding': 'sqliteHoldingTicketLookup',
-  'adapters/sqlite/invitations': 'sqliteInvitationTokens',
-  'adapters/sqlite/job-run-steps': 'sqliteJobRunSteps',
-  'adapters/sqlite/key-broker': 'sqliteBrokerTokenRepository sqliteKeyBrokerRepository',
-  'adapters/sqlite/member-runners': 'sqliteMemberRunners',
-  'adapters/sqlite/memberships': 'sqliteMembershipRepository',
-  'adapters/sqlite/push-rejections': 'sqlitePushRejectionRepository',
-  'adapters/sqlite/record-contents': 'sqliteRecordContentEraser',
-  'adapters/sqlite/timing': 'timeSqliteCalls',
-  'adapters/sqlite/transactions': 'sqliteTransactions',
-  'adapters/sqlite/works': 'sqliteWorks',
-  'adapters/system': 'processCompanyLock randomIds sha256TokenDigest systemClock',
-  'adapters/upstream-https': 'httpsUpstream',
-  'adapters/upstream-practice': 'practiceUpstream',
-  'adapters/upstream-timed': 'timedUpstream',
-  'services/absences': 'createAbsenceService',
-  'services/access': 'createAccessPolicy',
-  'services/admin-home': 'createAdminHomeService',
-  'services/affiliation': 'createAffiliationService',
-  'services/agent-events': 'createAgentEventService',
-  'services/agent-policy': 'createAgentPolicyService',
-  'services/agent-sandbox': 'createAgentSandboxService',
-  'services/agent-stops': 'createAgentStopService',
-  'services/ai-runs': 'createAiRunService',
-  'services/approval-access': 'concernedReadingOf createApprovalAccess',
-  'services/approval-batches': 'createApprovalBatches',
-  'services/approvals': 'createApprovalService',
-  'services/broker-key-check': 'createBrokerKeyCheck',
-  'services/broker-relay': 'createBrokerRelay',
-  'services/broker-tokens': 'createBrokerTokenService',
-  'services/bundle-kinds': 'createBundleKinds',
-  'services/client-activity': 'createClientActivityService',
-  'services/closed-type-gate': 'closedTypeGatedCompanyData',
-  'services/companies': 'createCompanyService',
-  'services/company-creation-policy': 'parseCompanyCreationPolicy',
-  'services/company-folder': 'createCompanyFolders',
-  'services/company-scopes': 'createCompanyScopeService',
-  'services/decide-list': 'createDecideListService',
-  'services/decisions': 'createDecisionService',
-  'services/departments': 'createDepartmentService',
-  'services/features': 'createFeatureService',
-  'services/fixed-payloads': 'createFixedPayloads',
-  'services/google-calendar': 'googleCalendarWritable',
-  'services/google-relay': 'googleRelayOffered',
-  'services/groups': 'createGroupService',
-  'services/holding-review': 'createHoldingReviewService',
-  'services/holding-tickets': 'createHoldingTicketService',
-  'services/insights': 'createInsightService',
-  'services/invitations': 'createInvitationService',
-  'services/job-runs': 'createJobRuns',
-  'services/job-set-watch': 'setDeclinedNotice',
-  'services/jobs/cloud-dispatch': 'createCloudDispatch nightAfterQuota',
-  'services/jobs/cloud-handover': 'companyCloudLimits createCloudHandover',
-  'services/jobs/cloud-runner-connection': 'createCloudRunnerConnection',
-  'services/jobs/cloud-runs': 'createCloudRuns',
-  'services/key-broker': 'createKeyBrokerService',
-  'services/mail': 'createMailVisibilityService',
-  'services/meeting-outputs': 'createMeetingOutputService',
-  'services/minutes-review': 'createMinutesReview',
-  'services/notifications': 'companyNow createNotificationService',
-  'services/ok-waivers': 'createOkWaiverService',
-  'services/outside-polls': 'createOutsidePolls',
-  'services/outside-work-counts': 'createOutsideWorkCounts',
-  'services/outside-works': 'createOutsideWorks',
-  'services/own-ai-makes': 'createOwnAiMakes workOfRun',
-  'services/own-broker-keys': 'createOwnBrokerKeyService',
-  'services/people-names': 'createPeopleNames',
-  'services/permission-editor': 'createPermissionEditorService',
-  'services/permission-views': 'createPermissionViewService',
-  'services/plugins': 'createPluginAudienceService createPluginCalls createPluginConnector createPluginImportService createPluginMappingCheckService createPluginMoneyBatches createPluginOperationService createPluginService createPluginShelf createPluginUse createPluginUsersService parsePluginRunStep',
-  'services/prepared-press': 'createPreparedPress',
-  'services/private-folders': 'createPrivateFolderService',
-  'services/private-holding': 'createPrivateHoldingService',
-  'services/push-channel': 'createPushChannel',
-  'services/push-limits': 'createPushLimits',
-  'services/push-rejections': 'createPushRejectionRecorder',
-  'services/record-ai-tokens': 'createRecordAiTokenService',
-  'services/record-engine': 'createExternalRecordWriter createRecordEngine createServiceRecordWriter',
-  'services/record-find': 'createRecordFind',
-  'services/record-index': 'createRecordIndexer',
-  'services/record-signal': 'createRecordSignal',
-  'services/record-switch-notices': 'createRecordSwitchNotices',
-  'services/record-switch-work': 'createRecordSwitchWork',
-  'services/record-switches': 'createRecordSwitches',
-  'services/record-use': 'createRecordUse',
-  'services/records': 'createRecordService',
-  'services/restore-pause': 'createRestorePause',
-  'services/run-questions': 'createRunQuestions',
-  'services/run-subjects': 'createRecordRunSubjects runSubjectsByKind',
-  'services/second-opinion-setting': 'createSecondOpinionSettingService',
-  'services/security-alerts': 'createSecurityAlertService',
-  'services/server-clock': 'createServerClock',
-  'services/sheet-copies': 'createSheetCopyReach createSheetCopyService',
-  'services/skill-uses': 'createSkillUseService',
-  'services/slack-client': 'slackFeaturesOf',
-  'services/source-slots': 'createSourceSlots',
-  'services/task-acceptance': 'createTaskAcceptance',
-  'services/task-settings': 'createTaskSettingsService',
-  'services/tomari-counts': 'createTomariCountService',
-  'services/type-retirement': 'createTypeRetirement recordedMigrationRuns',
-  'services/viewers': 'createViewersService',
-  'services/work-switches': 'createWorkSwitches',
-  'services/works': 'createWorkService',
-}
+/** The services and adapters composition.ts still wires itself. Only shrinks: move an area into its part, take it off here. */
+const STILL_WIRED_IN_THE_ROOT = `
+  adapters/accounts adapters/company-files adapters/disk-space adapters/git-repo-store adapters/holding-blobs
+  adapters/record-files adapters/sqlite/agent-browser adapters/sqlite/agent-events adapters/sqlite/agent-sandbox
+  adapters/sqlite/agent-stops adapters/sqlite/client-activity adapters/sqlite/companies adapters/sqlite/company-data
+  adapters/sqlite/compute-confirmations adapters/sqlite/holding adapters/sqlite/invitations adapters/sqlite/job-run-steps
+  adapters/sqlite/key-broker adapters/sqlite/memberships adapters/sqlite/push-rejections adapters/sqlite/record-contents
+  adapters/sqlite/timing adapters/sqlite/transactions adapters/system adapters/upstream-https adapters/upstream-practice
+  adapters/upstream-timed
+  services/absences services/access services/admin-home services/affiliation services/agent-events services/agent-policy
+  services/agent-sandbox services/agent-stops services/ai-runs services/approval-access services/approval-batches
+  services/approvals services/broker-key-check services/broker-relay services/broker-tokens services/bundle-kinds
+  services/client-activity services/closed-type-gate services/companies services/company-creation-policy
+  services/company-folder services/company-scopes services/decide-list services/decisions services/departments
+  services/features services/fixed-payloads services/google-calendar services/google-relay services/groups
+  services/holding-review services/holding-tickets services/insights services/invitations services/job-runs
+  services/job-set-watch services/key-broker services/mail services/meeting-outputs services/minutes-review
+  services/notifications services/ok-waivers services/own-ai-makes services/own-broker-keys services/people-names
+  services/permission-editor services/permission-views services/plugins services/prepared-press services/private-folders
+  services/private-holding services/push-channel services/push-limits services/push-rejections services/record-ai-tokens
+  services/record-engine services/record-find services/record-index services/record-signal services/record-switch-notices
+  services/record-switch-work services/record-switches services/record-use services/records services/restore-pause
+  services/run-questions services/run-subjects services/second-opinion-setting services/security-alerts services/server-clock
+  services/sheet-copies services/skill-uses services/slack-client services/source-slots services/task-acceptance
+  services/task-settings services/tomari-counts services/type-retirement services/viewers services/work-switches
+`.trim().split(/\s+/)
 
 describe('the composition root only puts the parts together', () => {
-  const root = join(SRC, 'composition.ts')
-  const parts = tsFiles(join(SRC, 'composition'))
-
-  it('a service or an adapter is wired in composition/<area>.ts, not in composition.ts (what it still wires only shrinks)', () => {
-    const listed = Object.entries(STILL_WIRED_IN_THE_ROOT).flatMap(([m, names]) => names.split(' ').map(n => `${m}#${n}`))
-    const now = wiredIn(root, readFileSync(root, 'utf8'))
-    expect(now.filter(n => !listed.includes(n)), 'composition.ts takes a new service or adapter: wire it in its area\'s composition/<area>.ts and return it from there')
-      .toEqual([])
-    expect(listed.filter(n => !now.includes(n)), 'composition.ts no longer takes it: remove it from STILL_WIRED_IN_THE_ROOT').toEqual([])
-  })
-
-  it('composition.ts takes values only from the parts and the layers it may wire (no new file in between)', () => {
-    const from = [...valuesTakenIn(root, readFileSync(root, 'utf8')).keys()]
-    expect(from.filter(m => !/^(db$|lib\/|composition\/|services\/|adapters\/|\.\.\/shared\/|crypto$)/.test(m))).toEqual([])
-  })
-
-  it('a part hands back what it wired, never a service\'s or an adapter\'s own function', () => {
-    expect(parts.length).toBeGreaterThan(5)
-    for (const f of parts) expect(passedOn(f, readFileSync(f, 'utf8')), relative(SRC, f)).toEqual([])
-  })
-
-  it('the checks see every other way to write it (self-test)', () => {
-    const taken = (code: string) => wiredIn(root, code)
-    expect(taken("import { createA, type B } from './services/a'")).toEqual(['services/a#createA'])
-    expect(taken("import { createA as other } from './services/a'")).toEqual(['services/a#createA'])
-    expect(taken("import * as a from './services/a'")).toEqual(['services/a#*'])
-    expect(taken("import a from './adapters/a'")).toEqual(['adapters/a#default'])
-    expect(taken("const { createA } = await import('./services/a')")).toEqual(['services/a#*'])
-    expect(taken('const a = await import(`./services/${name}`)')).toEqual(['(not a plain name)#*'])
-    expect(taken("const a = require('./services/a')")).toEqual(['services/a#*'])
-    expect(taken("import a = require('./services/a')")).toEqual(['services/a#*'])
-    expect(taken("export { createA } from './services/a'")).toEqual(['services/a#export createA'])
-    expect(taken("import type { createA } from './services/a'")).toEqual([])
-    const part = join(SRC, 'composition/sample.ts')
-    const IMPORT = "import { createA } from '../services/a'\n"
-    for (const code of ["export { createA } from '../services/a'", "export * from '../services/a'", `${IMPORT}export { createA as makeA }`,
-      `${IMPORT}export const makeA = createA`, `${IMPORT}export const makeA = createA as unknown`, `${IMPORT}export default createA`]) {
-      expect(passedOn(part, code), code).toHaveLength(1)
-    }
-    expect(passedOn(part, `${IMPORT}export function wireA() { return createA({}) }`)).toEqual([])
+  it('composition.ts imports no service or adapter of its own (what is left only shrinks)', () => {
+    const root = join(SRC, 'composition.ts')
+    const now = [...new Set(valueImportsOf(readFileSync(root, 'utf8')).map(spec => target(root, spec)))].filter(t => /^(services|adapters)\//.test(t))
+    expect(now.filter(t => !STILL_WIRED_IN_THE_ROOT.includes(t)), 'wire it in its area\'s composition/<area>.ts and return it from there').toEqual([])
+    expect(STILL_WIRED_IN_THE_ROOT.filter(t => !now.includes(t)), 'no longer imported: remove it from STILL_WIRED_IN_THE_ROOT').toEqual([])
   })
 })

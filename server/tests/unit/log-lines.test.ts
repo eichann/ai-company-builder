@@ -38,7 +38,7 @@ const NOT_THE_SHARED_LOG = (file: string) => file.startsWith('cli/') || file ===
  * to `logError` (checked below): their error argument is not printed.
  */
 const LOG_ERROR_SHAPED: Record<string, { wiredIn: string; wiring: RegExp }> = {
-  'services/outside-works.ts': { wiredIn: 'composition.ts', wiring: /log: \(what, err, fields\) => logError\('outside-works', what, err, fields\)/ },
+  'services/outside-works.ts': { wiredIn: 'composition/plugins.ts', wiring: /log: \(what, err, fields\) => logError\('outside-works', what, err, fields\)/ },
 }
 
 const sourceFiles = serverSourceFiles().filter(f => !NOT_THE_SHARED_LOG(relative(SERVER_SRC, f)))
@@ -98,7 +98,7 @@ const REVIEWED: Record<string, string> = {
   'lib/request-log.ts: operationFields': 'the request line\'s db= / git= / ext= timings',
   'routes/agent-stops.ts: opened.reason': 'the push channel\'s refusal code',
   'routes/google-drive.ts: r.body': 'r.body.code, printed only when it matches /^[A-Z_]{1,60}$/ (a refusal code), else r.kind',
-  'composition.ts: fields': 'the outside works\' LogFields handed on to logError (log-safe values by type)',
+  'composition/plugins.ts: fields': 'the outside works\' LogFields handed on to logError (log-safe values by type)',
   'index.ts: broker.reason': 'BrokerStatusReason, a fixed code (not-configured, kek-insecure, …) through logCode',
   'lib/load-log.ts: fields': 'the [load] line\'s numbers with their units (loadParts)',
   'services/broker-key-check.ts: result.reason': 'the upstream client\'s failure code (timeout, …) through logCode',

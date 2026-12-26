@@ -1,15 +1,46 @@
 /**
- * Lane C (the plugin foundation) wiring: the services this lane adds, built
- * here so the lane does not edit the shared body of src/composition.ts
- * (.claude/rules/server.md "Lane markers"). createServices calls this once and
- * spreads what it returns into the services. Like composition.ts, this module
- * may import adapters.
+ * The plugins' wiring. Part of the composition root; like composition.ts, this module may import adapters.
+ * src/composition.ts calls each function once, where its services were built before (the order of construction is the
+ * root's), and spreads what it returns into the services:
  *
- * Add what the lane needs to PluginsLaneDeps and pass it at this lane's one
- * call line in composition.ts.
+ * - `wirePluginServices`: the shelf, the installs, the connector, import, operations and calls, and the outside works.
+ * - `wirePluginMappingCheck`: 「… に聞いて確かめる」, after the approvals.
+ * - `wirePluginsLane`: the steps, roles, distribution and trust, after everything they are bound to.
+ *
+ * What is built later in createServices comes as closures, called only after construction.
  */
+import { randomInt } from 'crypto'
+
 import type Database from 'better-sqlite3'
-import type { Clock } from '../ports/clock'
+import type { Clock, IdGenerator } from '../ports/clock'
+import type { TypeRetirementReason } from '../../shared/core/type-retirement'
+import { builtinBrokerService } from '../../shared/core/key-broker'
+import { hubspotWire } from '../adapters/crm-hubspot'
+import { diskPluginShelf } from '../adapters/plugin-shelf'
+import { logError, logWarn } from '../lib/error-log'
+import type { CompanyRepository } from '../ports/companies'
+import type { BrokerKeyRepository } from '../ports/key-broker'
+import type { MembershipRepository } from '../ports/memberships'
+import type { AgentEventService } from '../services/agent-events'
+import type { AgentStopService } from '../services/agent-stops'
+import type { AiRunService } from '../services/ai-runs'
+import type { BrokerVault } from '../services/broker-vault'
+import type { createFeatureService } from '../services/features'
+import type { createIdentityService } from '../services/identities'
+import type { createKeyBrokerService } from '../services/key-broker'
+import { createOutsidePolls } from '../services/outside-polls'
+import { createOutsideWorkCounts } from '../services/outside-work-counts'
+import { createOutsideWorks } from '../services/outside-works'
+import {
+  createPluginAudienceService, createPluginCalls, createPluginConnector, createPluginImportService, createPluginMappingCheckService,
+  createPluginMoneyBatches, createPluginOperationService, createPluginService, createPluginShelf, createPluginUse, createPluginUsersService,
+} from '../services/plugins'
+import type { ConcernedReading } from '../services/record-access'
+import { createExternalRecordWriter } from '../services/record-engine'
+import type { createRecordService } from '../services/records'
+import type { TaskSettingsService } from '../services/task-settings'
+import type { WorkSwitches } from '../services/work-switches'
+import type { CompositionShared } from './shared'
 import type { CompanyDataSource } from '../ports/company-data'
 import { sha256TokenDigest } from '../adapters/system'
 import { companySkillTree } from '../lib/skill-trees'
@@ -31,10 +62,198 @@ import type { Outcome } from '../services/outcome'
 import type { JobService } from '../services/jobs'
 import type { ActorInput, AfterActionListener, RoleHolders } from '../services/record-engine/types'
 
+/** A broker key row's destination hosts (JSON of BrokerDestinations); none when unreadable. */
+function keyHosts(destinations: string): string[] {
+  try {
+    const hosts = (JSON.parse(destinations) as { hosts?: unknown }).hosts
+    return Array.isArray(hosts) ? hosts.filter((h): h is string => typeof h === 'string') : []
+  } catch {
+    return []
+  }
+}
+
+export interface PluginServicesWiringDeps {
+  shared: CompositionShared
+  repos: { brokerKeys: BrokerKeyRepository; companies: Pick<CompanyRepository, 'allIds'>; memberships: MembershipRepository }
+  /** The shelf's folder (`PLUGINS_DIR`). */
+  pluginsDir: string | null
+  /** The connector's way out. */
+  upstream: Parameters<typeof createPluginConnector>[0]['upstream']
+  brokerVault: Pick<BrokerVault, 'reveal'>
+  keyBroker: Pick<ReturnType<typeof createKeyBrokerService>, 'setReadOnly' | 'relayService' | 'useRelayClosed'>
+  agentStops: Pick<AgentStopService, 'policyFor'>
+  agentEvents: Pick<AgentEventService, 'recordServerEvent'>
+  features: Pick<ReturnType<typeof createFeatureService>, 'of'>
+  taskSettings: Pick<TaskSettingsService, 'settingsOf'>
+  workSwitches: Pick<WorkSwitches, 'isOn'>
+  concerned: ConcernedReading
+  /** access.ts's own: null when they are not in the company. */
+  memberOf: (companyId: string, userId: string) => Member | null
+  managedFolders: (companyId: string, userId: string) => string[]
+  /** Whether a type is kept 「見るだけ」 or retired (services/type-retirement.ts, the one answer). */
+  typeRetirement: (companyId: string, type: string) => TypeRetirementReason | null
+  /** Tells every member's app to read its records again. */
+  readAgain: (companyId: string) => void
+  /** What every record writer tells after a change (createServices' own, the same for each). */
+  notify: ExternalWriterDeps['notify']
+  recordChanged: ExternalWriterDeps['recordChanged']
+  recordWritten: ExternalWriterDeps['recordWritten']
+  /** Built later; called only after construction. */
+  records: () => Pick<ReturnType<typeof createRecordService>, 'settings' | 'updateSettings'>
+  identities: () => Pick<ReturnType<typeof createIdentityService>, 'sameActor'>
+  aiRuns: () => Pick<AiRunService, 'claimOutsideWork' | 'writeFence'>
+}
+type ExternalWriterDeps = Parameters<typeof createExternalRecordWriter>[0]
+
+/**
+ * How an object connector's outside system speaks (ports/connector-wire.ts): the one shape today. A second
+ * shape would be chosen per declaration here, never by a service.
+ */
+const connectorWire = hubspotWire
+
+export function wirePluginServices(deps: PluginServicesWiringDeps) {
+  const {
+    shared, upstream, brokerVault, keyBroker, agentStops, agentEvents, features, taskSettings, workSwitches, concerned, memberOf, managedFolders,
+    typeRetirement, notify, recordChanged, recordWritten,
+  } = deps
+  const { brokerKeys, companies, memberships } = deps.repos
+  const roleOf = (companyId: string, userId: string) => memberOf(companyId, userId)?.role ?? null
+  const isMember = (companyId: string, userId: string) => memberOf(companyId, userId) !== null
+  const typeRetired = (companyId: string, type: string) => typeRetirement(companyId, type) === 'retired'
+  // Connector plugins (milestone 3): the shelf is shared and read only; installs are behind the company handle.
+  const pluginShelf = createPluginShelf(diskPluginShelf(deps.pluginsDir))
+  // The operator's stop list kept fresh for the synchronous checks (`stoppedNow`; unwatched, they fail closed once it ages).
+  pluginShelf.watchStops()
+  const pluginUse = createPluginUse({ companyData: shared.companyData, shelf: pluginShelf })
+  const plugins = createPluginService({
+    ...shared,
+    shelf: pluginShelf,
+    retiredType: typeRetired,
+    usesPlugin: (member, pluginId) => pluginUse.uses(member, pluginId),
+    companyKey: (companyId, keyId) => {
+      const row = brokerKeys.find(companyId, keyId)
+      return row ? { scope: row.scope, service: row.service, status: row.status, hosts: keyHosts(row.destinations) } : null
+    },
+    isMember, roleOf,
+    relayReadOnly: (member, service) => { keyBroker.setReadOnly(member, service, { readOnly: true }) },
+    shapeReads: {
+      members: companyId => memberships.listByCompany(companyId).map(m => ({ userId: m.user_id, role: m.role })),
+      featuresOf: companyId => features.of(companyId),
+      randomInt: max => randomInt(max),
+    },
+    // A business plugin starting turns the records feature on (bound to `records`, made below).
+    recordsOn: member => {
+      const now = deps.records().settings(member)
+      if (now.ok && !now.value.enabled) deps.records().updateSettings(member, { enabled: true })
+    },
+  })
+
+  // The connector (P5): the only part that talks to an outside system for a plugin; the engine's
+  // external entry is handed to the plugin services only (never to a route).
+  const pluginConnector = createPluginConnector({
+    upstream,
+    reveal: (companyId, keyId) => brokerVault.reveal(companyId, keyId),
+    credential: (companyId, service) => {
+      const builtin = builtinBrokerService(service)
+      if (builtin) return { header: builtin.credential, format: builtin.credential === 'authorization' ? 'Bearer {key}' : '{key}' }
+      const relay = keyBroker.relayService(companyId, service)
+      return relay ? { header: relay.header, format: relay.format } : null
+    },
+    sleep: ms => new Promise(resolve => setTimeout(resolve, ms)),
+    nowMs: () => shared.clock.nowMs(),
+  })
+  const externalRecords = createExternalRecordWriter({
+    ...shared,
+    typeRetirement,
+    isMember, roleOf,
+    notify,
+    recordChanged,
+    recordWritten,
+  })
+  const pluginAudiences = createPluginAudienceService({ ...shared, memberships, plugins, changed: deps.readAgain, concerned })
+  const pluginUsers = createPluginUsersService({ ...shared, memberships, plugins, changed: deps.readAgain })
+  const pluginImport = createPluginImportService({
+    ...shared, plugins, connector: pluginConnector, writer: externalRecords, wire: connectorWire, retiredType: typeRetired,
+    roleOf,
+  })
+
+  const pluginOperations = createPluginOperationService({
+    ...shared, plugins, connector: pluginConnector, writer: externalRecords, importer: pluginImport, wire: connectorWire,
+    roleOf,
+    managedFolders,
+    aiStops: member => agentStops.policyFor(member),
+    sameActor: (member, ids) => deps.identities().sameActor(member, ids),
+  })
+
+  // A contract-3 connector's reads (plugins.md "Contract 3"), behind the operations' gate; its service gets no relay.
+  const pluginCalls = createPluginCalls({
+    ...shared, plugins, connector: pluginConnector, gate: pluginOperations.gate,
+    aiStops: member => agentStops.policyFor(member),
+    keyStamp: (companyId, keyId) => {
+      const key = brokerKeys.find(companyId, keyId)
+      return key ? `${key.id}.${key.secretUpdatedAt}` : null
+    },
+    companyIds: () => companies.allIds(),
+    recordAiRead: (companyId, userId, e) => {
+      try {
+        agentEvents.recordServerEvent(companyId, userId, {
+          agent: 'script', tool: `plugin-call:${e.call.slice(0, 80)}`, category: 'broker', ...(e.conversationId ? { conversationId: e.conversationId } : {}),
+          target: { kind: 'broker', service: e.call.split('/')[0], host: e.host, path: e.path.slice(0, 200), ...(e.status !== null ? { status: e.status } : {}) },
+          decision: 'auto-allowed', outcome: e.ok ? 'ok' : 'error',
+        })
+      } catch {
+        logWarn('plugin-calls', 'a read could not be recorded')
+      }
+    },
+  })
+  keyBroker.useRelayClosed((companyId, service, host) => plugins.relayClosed(companyId, service, host))
+  plugins.useCallAccess((member, pluginId, who) => pluginOperations.gate.mayRunAt(member, { kind: 'ai' }, who, {}, '', { pluginId, recordId: null }))
+  // Outside works (outside-works.md): a read and one draft pinned to one outside subject, through the calls' gate.
+  const outsideWorks = createOutsideWorks({
+    ...shared, plugins, calls: pluginCalls, gate: pluginOperations.gate, sha256: text => sha256TokenDigest.digest(text),
+    roleOf,
+    log: (what, err, fields) => logError('outside-works', what, err, fields),
+    claimRun: (member, body, appBuild) => deps.aiRuns().claimOutsideWork(member, body, appBuild),
+    // The run's fence at each send of its reads and after their answers (built below, called only after construction).
+    runFence: (member, run) => deps.aiRuns().writeFence(member, run),
+    autoRunOf: (companyId, userId) => !taskSettings.settingsOf(companyId).autoRun.enabled ? 'company-off'
+      : workSwitches.isOn(companyId, userId, 'autoRun') ? 'on' : 'member-off',
+  })
+  // How the outside works ended, per kind and day (outside-works.md "The outcome counts"): read only.
+  const outsideWorkCounts = createOutsideWorkCounts({ ...shared, plugins })
+  // The connector's events list, read by the server into the same receipts as the webhook endpoint's (outside-works.md).
+  const outsidePolls = createOutsidePolls({
+    ...shared, plugins, shelf: pluginShelf, connector: pluginConnector, pluginsListening: companyId => outsideWorks.pluginsListening(companyId),
+  })
+  return {
+    pluginConnector,
+    pluginShelf, plugins, pluginImport, pluginAudiences, pluginUse, pluginUsers, pluginOperations, pluginCalls, outsideWorks, outsideWorkCounts,
+    outsidePolls,
+  }
+}
+
+export interface PluginMappingCheckWiringDeps {
+  shared: CompositionShared
+  plugins: PluginServicesWiring['plugins']
+  pluginConnector: PluginServicesWiring['pluginConnector']
+  memberOf: (companyId: string, userId: string) => Member | null
+}
+type PluginServicesWiring = ReturnType<typeof wirePluginServices>
+
+export function wirePluginMappingCheck(deps: PluginMappingCheckWiringDeps) {
+  const { shared, plugins, memberOf } = deps
+  // 「<the outside system> に聞いて確かめる」 (P8): the outside property list, read through the connector.
+  return createPluginMappingCheckService({
+    ...shared, plugins, connector: deps.pluginConnector, wire: connectorWire,
+    roleOf: (companyId, userId) => memberOf(companyId, userId)?.role ?? null,
+  })
+}
+
 export interface PluginsLaneDeps {
   conn: Database.Database
   companyData: CompanyDataSource
   clock: Clock
+  ids: IdGenerator
   pluginShelf: PluginShelf
   agentPolicy: Pick<AgentPolicyService, 'usePlugins' | 'usePluginTrust'>
   /** The shelf's folder (`PLUGINS_DIR`): its `trust/` holds the signed lists (plugin-trust.md "P2"). */
@@ -127,5 +346,7 @@ export function wirePluginsLane(deps: PluginsLaneDeps) {
   // C4 「業務×操作の関所」: a step's run uses only the connector roles its step declares
   // (its operations are gated in plugin-operation-checks.ts, through the plugins service).
   const pluginRunGate = createPluginRunGate({ companyData: deps.companyData, shelf: deps.pluginShelf, runStepOf, occurrenceStepOf: (companyId, runId) => pluginSteps.stepJobs.stepOfRunNow(companyId, runId), clock: deps.clock, usesPlugin: deps.usesPlugin })
-  return { pluginDistribution, pluginRoles, pluginRunGate, pluginSteps, pluginTrust }
+  // 「見込みの金額はまとめて承認」: the company's setting per money field, read by the batch cards (approvals area).
+  const pluginMoneyBatches = createPluginMoneyBatches({ companyData: deps.companyData, clock: deps.clock, ids: deps.ids, shelf: deps.pluginShelf })
+  return { pluginDistribution, pluginRoles, pluginRunGate, pluginSteps, pluginTrust, pluginMoneyBatches }
 }
