@@ -774,7 +774,10 @@ describe('the one asked, later', () => {
       const q = (await turn(ito, id)).ask(mori, { question: naming }).value.id
       expect(press(ito, q, { question: naming })).toMatchObject({ ok: true })
       expect(askedOf(mori)).toContain(q)
+      const notice = (m: Json) => Q().noticeOf(m, `run_question:${q}:open`)
+      expect([notice(mori), notice(sato)]).toMatchObject([{ questionId: q }, null])
       db.prepare("DELETE FROM scope_rules WHERE id = 'rq-r-rq-mori'").run()
+      expect(notice(mori)).toBeNull()
       expect(askedOf(mori)).not.toContain(q)
       for (const r of [Q().answer(mori, HAND, q, { text: 'x' }), Q().handBack(mori, HAND, q, 'unknown')]) expect(r).toMatchObject({ ok: false, body: { code: 'QUESTION_NOT_FOUND' } })
       expect(Q().waitedOn(ito, id)).toMatchObject({ state: 'open', question: naming })

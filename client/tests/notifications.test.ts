@@ -260,12 +260,6 @@ test('the server’s fresh notices are Mac notifications once per PC — also on
   watcher.signal('co')
   await tick(); await tick()
   assert.deepEqual(shown.slice(1), [['Aliceさんから頼まれました', '提案書', { recordId: 'task-bbbbbb02' }]], 'a click opens the record it is about')
-  // An AI's question opens that question, not a record; an id that is none is dropped, and the app just comes forward.
-  const question = { ...morning, id: 'n-q1', kind: 'run_question', text: '佐藤さんの AI からの質問です', desktop: { title: '佐藤さんの AI からの質問です', body: '開いて確かめてください' }, questionId: 'rq-1' }
-  server.notices = { available: true, unread: 2, items: [question, { ...question, id: 'n-q2', questionId: '../x' }] }
-  watcher.signal('co')
-  await tick(); await tick()
-  assert.deepEqual(shown.slice(-2).map(s => s[2]), [{ questionId: 'rq-1' }, 'app'])
   // A new item of the turn with no notice of its own: its record too.
   server.notices = { available: true, unread: 0, items: [] }
   server.turn = [task('task-cccccc03', '見積の確認')]
@@ -278,6 +272,19 @@ test('the server’s fresh notices are Mac notifications once per PC — also on
   await tick(); await tick()
   assert.deepEqual(watcher.state('co').notices.items, [])
   assert.equal(shown.length, 2)
+  watcher.stop()
+})
+
+test('an AI’s question: its Mac notification opens that question; an id that is none is dropped, and the app just comes forward', async () => {
+  const question = { id: 'n-q1', kind: 'run_question', recordId: '', recordType: '', recordTitle: '', version: 0, text: '佐藤さんの AI からの質問です', createdAt: '2026-12-26T01:00:00Z', read: false, desktop: { title: '佐藤さんの AI からの質問です', body: '開いて確かめてください' }, questionId: 'rq-1' }
+  const server: Server = { turn: [], notices: { available: true, unread: 2, items: [question, { ...question, id: 'n-q2', questionId: '../x' }] }, calls: [] }
+  const shown: unknown[] = []
+  const watcher = createNotificationsWatcher({
+    baseUrl: () => 'https://acb.example.jp', cookies: () => ['s=1'], onChanged: () => {}, desktopNotify: (_title, _body, click) => shown.push(click.target),
+    fetch: fakeServer(server), log: quiet, setInterval: () => 0, clearInterval: () => {},
+  })
+  await watcher.watch('co')
+  assert.deepEqual(shown, [{ questionId: 'rq-1' }, 'app'])
   watcher.stop()
 })
 

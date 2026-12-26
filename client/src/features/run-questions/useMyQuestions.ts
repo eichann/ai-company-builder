@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
 import type { MemberQuestions } from '../../../../shared/types/run-questions'
 import { useIpcEvent } from '../../shared/hooks/useIpcEvent'
 import { myQuestions, onQuestionsChanged } from './api'
@@ -24,7 +24,11 @@ export function useMyQuestions(companyId: string | undefined): MemberQuestions {
     } while (mine.again && reading.current === mine)
     if (reading.current === mine) reading.current = null
   }, [])
-  useEffect(() => { if (companyId) void load(companyId) }, [companyId, load])
-  useIpcEvent(onQuestionsChanged, change => { if (change.companyId === companyId) void load(change.companyId) }, !!companyId)
+  // Read once at the start, then whenever they may have changed.
+  const subscribe = useCallback((listener: (at: undefined) => void) => {
+    listener(undefined)
+    return onQuestionsChanged(change => { if (change.companyId === companyId) listener(undefined) })
+  }, [companyId])
+  useIpcEvent(subscribe, () => { if (companyId) void load(companyId) }, !!companyId)
   return read && read.companyId === companyId ? read.value : NONE
 }
