@@ -31,6 +31,7 @@ import { readPageValues } from './page-values'
 import { sendEnd, type PendingEnds } from './pending-ends'
 import type { PreviewOperator } from './preview'
 import { safeLog, type SafeLog, logId, logCode } from '../../app-log'
+import { runLogFor } from './run-log'
 
 export interface BrowserBrowseDeps {
   aiSwitch: BrowserAiSwitch
@@ -129,10 +130,11 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
     // before asking, so a plan's run cannot start in it meanwhile.
     busyWindows.add(windowKey)
     let runId = ''
+    let started: BrowserLinesAnswer
     try {
       // This member's own leftover ends on this company go first, so the lock they hold is let go.
       await deps.pendingEnds?.flush(userId, companyId)
-      const started = await deps.api.runStart(companyId, { host, ...(input.conversationId ? { conversationId: input.conversationId } : {}) })
+      started = await deps.api.runStart(companyId, { host, ...(input.conversationId ? { conversationId: input.conversationId } : {}) })
       if (started.kind !== 'ok') return refused(refusedWords(started))
       const id = (started.value as { runId?: unknown } | null)?.runId
       if (typeof id !== 'string' || !BROWSER_RUN_ID_RE.test(id)) return refused(W.failed)
@@ -246,7 +248,7 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
       busyWindows.delete(windowKey)
       // The log and the lock: always told (no value in it); lost to the network = kept and sent again until its lease is
       // over (agent-browser.md "Letting a domain go"; a run past its lease counts as ended on the server anyway).
-      const body = { outcome, ...(reason ? { reason } : {}), steps }
+      const body = { outcome, ...(reason ? { reason } : {}), ...runLogFor(started.value, steps) }
       // This PC's own record of which tool set the run used (agent-browser.md "The operator's tool sets"); never the server's.
       ;(deps.log ?? safeLog).info('[browser] operator run ended', { run: logId(runId), phase: logCode('read'), toolset: logCode(toolset), outcome: logCode(outcome), reason: logCode(reason) })
       void sendEnd(deps.pendingEnds, { runId, userId, companyId, until: now() + BROWSER_RUN_LIMITS.leaseMs }, () => deps.api.runFinish(companyId, runId, body))
