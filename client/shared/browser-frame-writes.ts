@@ -1369,6 +1369,29 @@ export function workBusyWords(freeAt: string | undefined, now: number): string {
   return WW.busyFor(Math.max(1, Math.ceil((at - now) / 60_000)))
 }
 
+/** A server refusal → the consultation AI's fixed words (busy: with roughly when the domain frees up, when the server said). */
+export function workRefusedWords(a: { kind: 'no-answer' } | { kind: 'refused'; code: string | null; freeAt?: string }, now: number): string {
+  if (a.kind === 'no-answer') return WW.offline
+  const code = a.code ?? ''
+  if (code === 'BROWSER_RUN_BUSY') return workBusyWords(a.freeAt, now)
+  if (code === 'BROWSER_RUN_TOO_LATE') return WW.tooLate
+  if (code === 'BROWSER_NOT_ALLOWED') return WW.notAllowed
+  if (code === 'BROWSER_TYPE_NOT_GRANTED') return WW.notGranted
+  if (code === 'BROWSER_AI_STOPPED') return WW.stopped
+  if (code.startsWith('BROWSER_DEVICE_')) return WW.pc
+  if (code === 'BROWSER_SKILL_AMBIGUOUS') return WW.skillAmbiguous
+  // What the person does next, when the server says which (trial 12/23: the reason was only on the admin's screen).
+  if (code === 'BROWSER_SKILL_DOMAIN_NOT_REGISTERED') return WW.skillSiteNotRegistered
+  if (code === 'BROWSER_SKILL_NOT_APPROVED') return WW.skillNotApproved
+  if (code === 'BROWSER_DRAFT_QUERY_OPEN') return WW.draftQueryOpen
+  if (code === 'BROWSER_SKILL_DRAFT_DECLINED') return WW.draftDeclined
+  if (code === 'BROWSER_SKILL_DRAFT_REVOKED') return WW.draftRevoked
+  if (code === 'BROWSER_SKILL_DRAFT_WIDER') return WW.draftWider
+  if (code.startsWith('BROWSER_SKILL_DRAFT_')) return WW.draftChanged
+  if (code.startsWith('BROWSER_SKILL_')) return WW.skill
+  return WW.failed
+}
+
 /** A heading the chat AI may hand in (its own words; echoed back only by number). */
 export const workHeading = browseHeading
 

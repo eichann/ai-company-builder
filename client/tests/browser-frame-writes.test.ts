@@ -1500,7 +1500,7 @@ test('only the card reaches the person\'s answer: no AI tool, agent or chat serv
   const files = (dir: URL): string[] => readdirSync(dir, { withFileTypes: true }).flatMap(d => (d.isDirectory() ? files(new URL(`${d.name}/`, dir)) : d.name.endsWith('.ts') ? [new URL(d.name, dir).pathname] : []))
   const naming = (word: RegExp) => files(root).filter(f => word.test(readFileSync(f, 'utf8'))).map(f => f.slice(root.pathname.length)).sort()
   // A list's card too (list-work.ts `act`): its press, and its answer about a row in doubt.
-  assert.deepEqual(naming(/frameConfirm/), ['features/browser/lines-api.ts', 'features/browser/list-work.ts', 'features/browser/work.ts'])
+  assert.deepEqual(naming(/frameConfirm/), ['features/browser/lines-api.ts', 'features/browser/list-work.ts', 'features/browser/work-cards.ts'])
   assert.deepEqual(naming(/\brequestPress\b/), ['features/browser/lines-api.ts', 'features/browser/list-work.ts'])
   assert.deepEqual(naming(/\blists\.act\(|browserLists\.act\b/), ['features/browser/list-ipc.ts'])
   assert.deepEqual(naming(/browserWorks\.confirm/), ['main.ts'])
