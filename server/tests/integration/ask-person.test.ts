@@ -361,7 +361,7 @@ describe('the turn after an answer ends short of the end', () => {
     at.claims.turnEnded(on.conversationId, STUCK)
     expect(await at.claims.settle(CO, id)).toMatchObject({ outcome: 'waits' })
     const q = await waitingOf(id)
-    expect(q).toMatchObject({ to: null, question: '答えは来ましたが、続きを進められませんでした。どうするか、分かったことを書いてください' })
+    expect(q).toMatchObject({ to: null, question: '続きの回は終わりましたが、仕事が終わったかは確かめられませんでした。仕事のようすを確かめて、足りないことがあれば書いてください' })
     expect(q.soFar).toContain(STUCK)
     expect(q.soFar).toContain(ASKED.done)
     expect(await at.queued(id)).toBeUndefined()

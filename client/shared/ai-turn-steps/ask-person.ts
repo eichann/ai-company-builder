@@ -6,9 +6,10 @@ export const WHEN_TO_ASK = '探しても分からず、その答えで作る物�
 /** What comes before asking. */
 export const DO_FIRST = '聞くとこの回は終わるので、答えがなくても作れる物は、先に作る。'
 
-/** What its person is asked when the turn after an answer left the work where it was, by whether that turn made anything. */
+/** What its person is asked when the turn after an answer left the work where it was, by whether that turn made or changed a
+ * record. No record is not nothing: a file it made is not seen here, so `unseen` claims neither. Also read by a stand-in, who is not shown the AI's last words. */
 export const WENT_BACK = {
-  stuck: '答えは来ましたが、続きを進められませんでした。どうするか、分かったことを書いてください',
+  unseen: '続きの回は終わりましたが、仕事が終わったかは確かめられませんでした。仕事のようすを確かめて、足りないことがあれば書いてください',
   made: '続きは済ませましたが、仕事はまだ終わっていません。作った物を確かめて、足りないことがあれば書いてください',
 } as const
 

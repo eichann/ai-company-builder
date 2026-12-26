@@ -97,7 +97,7 @@ export function createAskPerson(deps: AskPersonDeps) {
      */
     async goesBack(run: AskingRun, turn: { since: string; said: string; before: string | null }): Promise<boolean> {
       const now = await deps.runNow(run.companyId, run.runId, turn.since)
-      const r = await write(run, { to: null, question: now?.wrote ? WENT_BACK.made : WENT_BACK.stuck, soFar: lastWords(turn.said, turn.before) })
+      const r = await write(run, { to: null, question: now?.wrote ? WENT_BACK.made : WENT_BACK.unseen, soFar: lastWords(turn.said, turn.before) })
       return r !== null && r.status < 300
     },
     ended(conversationId: string): void { runs.delete(conversationId) },
