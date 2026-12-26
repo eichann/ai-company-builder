@@ -152,7 +152,14 @@ UNIVERSAL=(client/scripts/universal-git.mjs client/package.json)
 # keep it covered there if those lists ever narrow `shared/`.
 # staging/: the staging kit's helpers, tested by server/tests/unit/staging-kit.test.ts.
 # runner/: the cloud runner's core and its Cloudflare host (their tests are server/tests/unit/cloud-runner*.test.ts).
-SERVER=(server/ shared/ runner/ staging/ admin/Dockerfile docker-compose.yml docs/self-hosting/docker-compose.production.yml manual/ manual-admin/)
+# The app's files are what browser-access-app-to-usable.test.ts runs against the real server (the steps of
+# 「サイトを使えるようにする」; what those import further runs with main).
+SERVER=(
+  server/ shared/ runner/ staging/ admin/Dockerfile docker-compose.yml docs/self-hosting/docker-compose.production.yml manual/ manual-admin/
+  client/shared/browser-access.ts client/electron/features/browser/access.ts client/electron/features/browser/controller.ts
+  client/electron/features/browser/device.ts client/electron/features/notifications/watcher.ts
+  client/electron/services/agent-policy-store.ts client/electron/browser-request/pc-first.ts client/electron/browser-request/site-ask-tool.ts
+)
 # manual-admin/ and the app's screens (client/src, client/shared): admin-guide-pages.test.ts checks the
 # administrator guide's pictures and the ［names］ it cites against the admin console and the app.
 ADMIN=(admin/ shared/ manual-admin/ client/src/ client/shared/)
