@@ -1679,8 +1679,11 @@ describe('a place that takes the records only the business\'s viewers read (owne
 describe('the copy follows every change once the server is put together', () => {
   it('composition hands every record writer the hook and the hook to the copy service', () => {
     const src = readFileSync(resolve(__dirname, '../../src/composition.ts'), 'utf8')
-    // The engine, the service writer and the outside writer each get recordWritten next to recordChanged.
-    expect(src.match(/^ {4}recordChanged,\n {4}recordWritten,$/gm)?.length).toBe(3)
+    const plugins = readFileSync(resolve(__dirname, '../../src/composition/plugins.ts'), 'utf8')
+    // The engine, the service writer and the outside writer (the plugins' part) each get recordWritten next to recordChanged.
+    const hooked = (text: string) => text.match(/^ {4}recordChanged,\n {4}recordWritten,$/gm)?.length
+    expect([hooked(src), hooked(plugins)]).toEqual([2, 1])
+    expect(src).toMatch(/wirePluginServices\(\{[^}]*\brecordChanged, recordWritten,/)
     expect(src).toMatch(/followSheets = \(companyId, entry\) => sheetCopies\.follow\(companyId, entry\)/)
   })
 })

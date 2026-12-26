@@ -36,7 +36,7 @@ const rel = (file: string) => relative(SRC, file).split('\\').join('/')
  */
 const MAY_NAME_THE_WRITER = [
   // The one place it is made, and handed to the plugin import and operation services.
-  'composition.ts',
+  'composition/plugins.ts',
   // The engine's one entry point re-exports it; the writer itself.
   'services/record-engine.ts',
   'services/record-engine/external-writer.ts',
@@ -45,6 +45,9 @@ const MAY_NAME_THE_WRITER = [
   'services/plugins/plugin-operation-common.ts',
   'services/plugins/plugin-operation-sending.ts',
 ]
+
+/** The one part of the composition root that makes it. */
+const MADE_IN = 'composition/plugins.ts'
 
 /** The services the composition root may hand the writer to. */
 const HANDED_TO = ['createPluginImportService', 'createPluginOperationService']
@@ -85,7 +88,7 @@ function depsPassedTo(source: string): string[] {
 describe('the outside-systems record writer is handed to the connector plugin services only', () => {
   const files = tsFiles(SRC).map(f => ({ path: rel(f), source: code(f) }))
 
-  it('no file but the composition root, the engine and the plugin import and operation services names it', () => {
+  it('no file but the plugins\' part of the composition root, the engine and the plugin import and operation services names it', () => {
     expect(files.length).toBeGreaterThan(300)
     const naming = files
       .filter(f => /\b(?:createExternalRecordWriter|ExternalRecordWriter)\b|record-engine\/external-writer['"]|\.\/external-writer['"]/.test(f.source))
@@ -94,16 +97,16 @@ describe('the outside-systems record writer is handed to the connector plugin se
     expect(naming, 'a new file names the outside-systems record writer: only the plugin services may hold it').toEqual([...MAY_NAME_THE_WRITER].sort())
   })
 
-  it('the composition root makes it once and passes it to the plugin import and operation services, nowhere else', () => {
-    const composition = files.find(f => f.path === 'composition.ts')!.source
+  it('the plugins\' part of the composition root makes it once and passes it to the plugin import and operation services, nowhere else', () => {
+    const composition = files.find(f => f.path === MADE_IN)!.source
     const made = [...composition.matchAll(/\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*createExternalRecordWriter\s*\(/g)].map(m => m[1])
     expect(made).toHaveLength(1)
     expect(composition.match(/\bcreateExternalRecordWriter\s*\(/g)).toHaveLength(1)
     const uses = handedTo(composition, made[0])
     expect(uses.length).toBeGreaterThan(0)
     for (const callee of uses) expect(HANDED_TO, `the writer is used outside the plugin services' construction (in ${callee ?? 'no call'})`).toContain(callee)
-    // Every composition part (composition/*.ts) gets the services, never the writer itself.
-    for (const f of files.filter(f => f.path.startsWith('composition/'))) expect(f.source, f.path).not.toMatch(new RegExp(`\\b${made[0]}\\b`))
+    // The root and every other part (composition/*.ts) get the services, never the writer itself.
+    for (const f of files.filter(f => /^composition(\.ts$|\/)/.test(f.path) && f.path !== MADE_IN)) expect(f.source, f.path).not.toMatch(new RegExp(`\\b${made[0]}\\b`))
   })
 
   it('a service holding it passes its dependencies on only to the plugin services\' own parts', () => {

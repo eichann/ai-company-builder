@@ -12,7 +12,6 @@
  * order of the parts and what they hand each other. It takes no new service or adapter of its own (tests/unit/
  * layering.test.ts `STILL_WIRED_IN_THE_ROOT`, a list that only shrinks as the areas move out).
  */
-import { randomInt } from 'crypto'
 import type Database from 'better-sqlite3'
 import { db } from './db'
 import { sqliteCompanyRepository } from './adapters/sqlite/companies'
@@ -33,26 +32,17 @@ import { sqliteTransactions } from './adapters/sqlite/transactions'
 import { sqliteRecordContentEraser } from './adapters/sqlite/record-contents'
 import { betterAuthAccountDirectory, betterAuthAccountIdByEmail } from './adapters/accounts'
 import { localRepoStore } from './adapters/git-repo-store'
-import { companyFileViews, runnerCompanyFiles } from './adapters/company-files'
+import { companyFileViews } from './adapters/company-files'
 import { gitBlobAt, gitRecordFileSource, gitRecordFileWriter } from './adapters/record-files'
-import { sqliteCloudDeliveries } from './adapters/sqlite/cloud-deliveries'
 import { sqliteJobRunSteps } from './adapters/sqlite/job-run-steps'
-import { sqliteMemberRunners } from './adapters/sqlite/member-runners'
-import { newRunnerNumber } from './lib/cloud-runner-number'
-import { httpCloudRunner } from './adapters/cloud-runner-http'
-import { createCloudRunnerConnection } from './services/jobs/cloud-runner-connection'
 import type { CloudRunnerStarter } from './ports/cloud-runner'
-import { createCloudDispatch, nightAfterQuota } from './services/jobs/cloud-dispatch'
-import { createCloudRuns } from './services/jobs/cloud-runs'
-import { companyCloudLimits, createCloudHandover } from './services/jobs/cloud-handover'
 import { processCompanyLock, randomIds, sha256TokenDigest, systemClock } from './adapters/system'
 import { httpsUpstream } from './adapters/upstream-https'
 import { practiceUpstream } from './adapters/upstream-practice'
 import { timedUpstream } from './adapters/upstream-timed'
 import { timeSqliteCalls } from './adapters/sqlite/timing'
 import { requestOperations } from './lib/request-log'
-import { diskPluginShelf } from './adapters/plugin-shelf'
-import { BROKER_DAY_UTC_OFFSET_MINUTES, BROKER_KEY_CHECK, BROKER_MAX_REQUEST_MB, BROKER_TOKEN_TTL_MINUTES, BROKER_UPSTREAM_TIMEOUT_SECONDS, COMPANY_CREATION_POLICY, HOLDING_DIR, PLUGINS_DIR, PRACTICE_UPSTREAMS, REPOS_DIR, operatorUserIds, publicUrl, pushLimits, type PracticeUpstreams, cloudRunnerKey, cloudRunnerSetup } from './lib/config'
+import { BROKER_DAY_UTC_OFFSET_MINUTES, BROKER_KEY_CHECK, BROKER_MAX_REQUEST_MB, BROKER_TOKEN_TTL_MINUTES, BROKER_UPSTREAM_TIMEOUT_SECONDS, COMPANY_CREATION_POLICY, HOLDING_DIR, PLUGINS_DIR, PRACTICE_UPSTREAMS, REPOS_DIR, operatorUserIds, publicUrl, pushLimits, type PracticeUpstreams } from './lib/config'
 import { statfsDiskSpace } from './adapters/disk-space'
 import { createPushLimits } from './services/push-limits'
 import type { BrokerCipherState } from './ports/key-broker'
@@ -88,7 +78,6 @@ import { createRecordSwitchNotices } from './services/record-switch-notices'
 import { createOwnAiMakes, workOfRun } from './services/own-ai-makes'
 import { AI_MADE_RECORD_SWITCHES, type RecordSwitch } from '../shared/core/record-switches'
 import { slackFeaturesOf } from './services/slack-client'
-
 import { createViewersService } from './services/viewers'
 import { createAbsenceService } from './services/absences'
 import { createAgentStopService } from './services/agent-stops'
@@ -135,28 +124,11 @@ import { createReaderChangeGate } from './lib/reader-change-gate'
 import { createRestorePause } from './services/restore-pause'
 import { createSecurityAlertService } from './services/security-alerts'
 import { createTaskAcceptance } from './services/task-acceptance'
-import { logCode, logError, logId, logWarn, safeLog } from './lib/error-log'
+import { logCode, logError, logId, logWarn } from './lib/error-log'
 import { reportUniqueOverlaps } from './lib/unique-key-overlaps'
-import { sqliteWorks } from './adapters/sqlite/works'
-import { WORK_CLOUD_RUN_STEP } from '../shared/core/ai-runs'
-import { createWorkService } from './services/works'
 import { createRecordAiTokenService } from './services/record-ai-tokens'
-import { createPluginMoneyBatches } from './services/plugins'
-import { createPluginShelf } from './services/plugins'
-import { createPluginService } from './services/plugins'
-import { createPluginCalls } from './services/plugins'
-import { createOutsideWorks } from './services/outside-works'
-import { createOutsidePolls } from './services/outside-polls'
-import { createOutsideWorkCounts } from './services/outside-work-counts'
-import { createPluginConnector } from './services/plugins'
-import { hubspotWire } from './adapters/crm-hubspot'
-import { createPluginAudienceService } from './services/plugins'
-import { createPluginUse, createPluginUsersService } from './services/plugins'
-import { createPluginImportService } from './services/plugins'
-import { createPluginOperationService } from './services/plugins'
 import { createSheetCopyReach, createSheetCopyService } from './services/sheet-copies'
-import { createPluginMappingCheckService } from './services/plugins'
-import { createExternalRecordWriter, createServiceRecordWriter } from './services/record-engine'
+import { createServiceRecordWriter } from './services/record-engine'
 import { createMeetingOutputService } from './services/meeting-outputs'
 import { createMinutesReview } from './services/minutes-review'
 import { createDecisionService } from './services/decisions'
@@ -170,15 +142,14 @@ import { createApprovalBatches } from './services/approval-batches'
 import { createPreparedPress } from './services/prepared-press'
 import { concernedReadingOf, createApprovalAccess } from './services/approval-access'
 import { createSourceSlots } from './services/source-slots'
-
-import { builtinBrokerService } from '../shared/core/key-broker'
 import { GOOGLE_SCOPE, googleFeaturesOf } from '../shared/core/google'
 import { googleCalendarWritable } from './services/google-calendar'
 import { replyAsIncoming, wireConnectorsLane, wireCoreConnectors } from './composition/connectors'
 import { wireInboxLane } from './composition/inbox'
 import { operationsDoorDeps } from './composition/operations'
 import { browserMemberLeft, browserNoticeTexts, wireAgentBrowser, wireBrowser, wireBrowserSkillRequests } from './composition/browser'
-import { wirePluginsLane } from './composition/plugins'
+import { wirePluginMappingCheck, wirePluginServices, wirePluginsLane } from './composition/plugins'
+import { wireCloudRuns, wireMemberRunners, wireWorks } from './composition/works'
 import { wireGoogle } from './composition/google'
 import { wireEntrustedReminders } from './composition/entrusted-reminders'
 import { wireMeetings } from './composition/meetings'
@@ -203,16 +174,6 @@ function companyCreationPolicyFromEnv(): CompanyCreationPolicy {
   const parsed = parseCompanyCreationPolicy(COMPANY_CREATION_POLICY)
   if (!parsed.ok) throw new Error(`Refusing to start: ${parsed.error}`)
   return parsed.policy
-}
-
-/** A broker key row's destination hosts (JSON of BrokerDestinations); none when unreadable. */
-function keyHosts(destinations: string): string[] {
-  try {
-    const hosts = (JSON.parse(destinations) as { hosts?: unknown }).hosts
-    return Array.isArray(hosts) ? hosts.filter((h): h is string => typeof h === 'string') : []
-  } catch {
-    return []
-  }
 }
 
 export interface ServiceOptions {
@@ -242,18 +203,9 @@ export interface ServiceOptions {
   cloudRunnerStarter?: CloudRunnerStarter | null
 }
 
-export function createServices(conn: Database.Database, brokerCipher: BrokerCipherState = brokerCipherFromEnv(), givenOptions: ServiceOptions = {}) {
-  // The member runners' Worker (クラウド実行): from the environment unless a caller (a test) gave its own starter. Not set up
-  // (no URL, key or runner key): no starter, and the dispatch reserves nothing.
-  const runnerSetup = givenOptions.cloudRunnerStarter === undefined ? cloudRunnerSetup() : null
-  const memberRunners = sqliteMemberRunners(conn)
-  const runnerHttp = runnerSetup ? httpCloudRunner(runnerSetup, {
-    of: (companyId, userId) => memberRunners.numberOf(companyId, userId),
-    make: (companyId, userId) => memberRunners.numberFor(companyId, userId, newRunnerNumber(), new Date().toISOString()),
-  }) : null
-  /** The member has a runner (it may still not be connected); false: never connected, or disconnected. A given starter keeps its own. */
-  const hasRunner = (companyId: string, userId: string) => runnerHttp === null || memberRunners.numberOf(companyId, userId) !== null
-  const options: ServiceOptions = { ...givenOptions, cloudRunnerStarter: givenOptions.cloudRunnerStarter !== undefined ? givenOptions.cloudRunnerStarter : runnerHttp }
+export function createServices(conn: Database.Database, brokerCipher: BrokerCipherState = brokerCipherFromEnv(), options: ServiceOptions = {}) {
+  // The member runners' Worker (クラウド実行; composition/works.ts): not set up, and the dispatch reserves nothing.
+  const memberRunners = wireMemberRunners(conn, options.cloudRunnerStarter)
   // Every storage step that can take a private folder away from someone runs inside
   // holdingTickets.track, or throws (lib/reader-change-gate.ts, private-folders.md "Access removed").
   const readerChanges = createReaderChangeGate()
@@ -549,36 +501,12 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   })
   // 「会社で使えるようにする」 (composition/browser.ts): after the Skill shelf it publishes to.
   const browserSkillRequests = wireBrowserSkillRequests({ shared, push, memberships: repos.memberships, agentBrowser, browser, hasCompanyFolder: companyFolders.has, skillShelf })
-  const works = createWorkService({
-    ...shared, works: sqliteWorks(conn), memberships: repos.memberships, placeExists, aiStops: member => agentStops.policyFor(member), log: safeLog,
-    // The hand-over to the cloud (ports/works.ts), through the cloud dispatch (services/jobs/cloud-dispatch.ts `offerWork`):
-    // only where cloud runs are set up. The member's own connection is the runner's to know (`connectedNow`; its start answers
-    // `NOT_CONNECTED`); ACB knows who has no runner at all (`hasRunner`). Bound late: the dispatch is built below.
+  const { works, worksSweep } = wireWorks({
+    conn, shared, runners: memberRunners, memberships: repos.memberships, companies: repos.companies, placeExists, agentStops,
+    recordRuns,
+    // Built below; called only after construction.
     memberOf: (companyId, userId) => access.memberOf(companyId, userId),
-    // A finished work's 「確かめる」 for its checker: the records' service writer (built below), while their やること are made by themselves.
-    checkTasks: {
-      writer: { create: (c, input) => serviceRecords.create(c, input), transition: (c, input) => serviceRecords.transition(c, input) },
-      madeFor: (c, u) => recordRuns(c, u, 'tasks'),
-    },
-    // ［続けて頼む］ (クラウド実行 付録F) only once the operator turns it on: after the deployed runner is one that carries a
-    // conversation on, and after the app is out whose ［つながりを切る］ says a follow-up is not carried on afterwards.
-    // Once on, never back to a server older than it: that one would do a follow-up's work's first request again.
-    followUps: process.env.CLOUD_RUNNER_FOLLOW_UPS === 'on',
-    // A stopped work's run ends with it (the run core, built below).
-    endRun: (companyId, workId, code) => aiRuns.endOf(companyId, { kind: 'work', id: workId }, WORK_CLOUD_RUN_STEP, code),
-    // Works go to the cloud only when the operator turns them on (`CLOUD_RUNNER_WORKS=on`): a deliberate switch, after the
-    // deployed runner is one that runs them (its folders read through the runner route, its result kept on the work).
-    handoff: options.cloudRunnerStarter && (givenOptions.cloudRunnerStarter !== undefined || process.env.CLOUD_RUNNER_WORKS === 'on') ? {
-      connected: hasRunner,
-      // Asked of the runner before a hand-over (bound late: built below); not answered or not set up: not known.
-      connectedNow: async (companyId, userId) => {
-        const member = access.memberOf(companyId, userId)
-        const r = member ? await cloudRunnerConnection.status(member) : null
-        return r?.ok && r.value.setUp ? r.value.connected : null
-      },
-      conversationKept: async (companyId, userId, workId, id) => await options.cloudRunnerStarter?.conversationKept?.(companyId, userId, workId, id) ?? null,
-      offer: offer => cloudDispatch.offerWork(offer),
-    } : null,
+    serviceRecords: () => serviceRecords, aiRuns: () => aiRuns, cloud: () => cloud,
   })
   const notifications = createNotificationService({
     ...shared,
@@ -736,116 +664,15 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     roleOf: (companyId, userId) => access.memberOf(companyId, userId)?.role ?? null,
   })
 
-  // Connector plugins (milestone 3): the shelf is shared and read only; installs are behind the company handle.
-  const pluginShelf = createPluginShelf(diskPluginShelf(options.pluginsDir !== undefined ? options.pluginsDir : PLUGINS_DIR))
-  // The operator's stop list kept fresh for the synchronous checks (`stoppedNow`; unwatched, they fail closed once it ages).
-  pluginShelf.watchStops()
-  const pluginUse = createPluginUse({ companyData: shared.companyData, shelf: pluginShelf })
-  const plugins = createPluginService({
-    ...shared,
-    shelf: pluginShelf,
-    retiredType: typeRetired,
-    usesPlugin: (member, pluginId) => pluginUse.uses(member, pluginId),
-    companyKey: (companyId, keyId) => {
-      const row = repos.brokerKeys.find(companyId, keyId)
-      return row ? { scope: row.scope, service: row.service, status: row.status, hosts: keyHosts(row.destinations) } : null
-    },
-    isMember: (companyId, userId) => access.memberOf(companyId, userId) !== null,
-    roleOf: (companyId, userId) => access.memberOf(companyId, userId)?.role ?? null,
-    relayReadOnly: (member, service) => { keyBroker.setReadOnly(member, service, { readOnly: true }) },
-    shapeReads: {
-      members: companyId => repos.memberships.listByCompany(companyId).map(m => ({ userId: m.user_id, role: m.role })),
-      featuresOf: companyId => features.of(companyId),
-      randomInt: max => randomInt(max),
-    },
-    // A business plugin starting turns the records feature on (bound to `records`, made below).
-    recordsOn: member => {
-      const now = records.settings(member)
-      if (now.ok && !now.value.enabled) records.updateSettings(member, { enabled: true })
-    },
+  // Connector and business plugins (composition/plugins.ts): the shelf, the installs, the connector and what goes through it.
+  const { pluginConnector, ...pluginServices } = wirePluginServices({
+    shared, repos, pluginsDir: options.pluginsDir !== undefined ? options.pluginsDir : PLUGINS_DIR, upstream, brokerVault, keyBroker, agentStops, agentEvents, features, taskSettings, workSwitches, concerned,
+    memberOf: access.memberOf, managedFolders: (companyId, userId) => permissionViews.managedFolders(companyId, userId),
+    typeRetirement: retirementOf, readAgain, notify: notifyRecords, recordChanged, recordWritten,
+    // Built below; called only after construction.
+    records: () => records, identities: () => inboxLane.identities, aiRuns: () => aiRuns,
   })
-
-  // The connector (P5): the only part that talks to an outside system for a plugin; the engine's
-  // external entry is handed to the plugin services only (never to a route).
-  const pluginConnector = createPluginConnector({
-    upstream,
-    reveal: (companyId, keyId) => brokerVault.reveal(companyId, keyId),
-    credential: (companyId, service) => {
-      const builtin = builtinBrokerService(service)
-      if (builtin) return { header: builtin.credential, format: builtin.credential === 'authorization' ? 'Bearer {key}' : '{key}' }
-      const relay = keyBroker.relayService(companyId, service)
-      return relay ? { header: relay.header, format: relay.format } : null
-    },
-    sleep: ms => new Promise(resolve => setTimeout(resolve, ms)),
-    nowMs: () => shared.clock.nowMs(),
-  })
-  const externalRecords = createExternalRecordWriter({
-    ...shared,
-    typeRetirement: retirementOf,
-    isMember: (companyId, userId) => access.memberOf(companyId, userId) !== null,
-    roleOf: (companyId, userId) => access.memberOf(companyId, userId)?.role ?? null,
-    notify: notifyRecords,
-    recordChanged,
-    recordWritten,
-  })
-  // How an object connector's outside system speaks (ports/connector-wire.ts): the one shape today. A second
-  // shape would be chosen per declaration here, never by a service.
-  const connectorWire = hubspotWire
-  const pluginAudiences = createPluginAudienceService({ ...shared, memberships: repos.memberships, plugins, changed: readAgain, concerned })
-  const pluginUsers = createPluginUsersService({ ...shared, memberships: repos.memberships, plugins, changed: readAgain })
-  const pluginImport = createPluginImportService({
-    ...shared, plugins, connector: pluginConnector, writer: externalRecords, wire: connectorWire, retiredType: typeRetired,
-    roleOf: (companyId, userId) => access.memberOf(companyId, userId)?.role ?? null,
-  })
-
-  const pluginOperations = createPluginOperationService({
-    ...shared, plugins, connector: pluginConnector, writer: externalRecords, importer: pluginImport, wire: connectorWire,
-    roleOf: (companyId, userId) => access.memberOf(companyId, userId)?.role ?? null,
-    managedFolders: (companyId, userId) => permissionViews.managedFolders(companyId, userId),
-    aiStops: member => agentStops.policyFor(member),
-    sameActor: (member, ids) => inboxLane.identities.sameActor(member, ids),
-  })
-
-  // A contract-3 connector's reads (plugins.md "Contract 3"), behind the operations' gate; its service gets no relay.
-  const pluginCalls = createPluginCalls({
-    ...shared, plugins, connector: pluginConnector, gate: pluginOperations.gate,
-    aiStops: member => agentStops.policyFor(member),
-    keyStamp: (companyId, keyId) => {
-      const key = repos.brokerKeys.find(companyId, keyId)
-      return key ? `${key.id}.${key.secretUpdatedAt}` : null
-    },
-    companyIds: () => repos.companies.allIds(),
-    recordAiRead: (companyId, userId, e) => {
-      try {
-        agentEvents.recordServerEvent(companyId, userId, {
-          agent: 'script', tool: `plugin-call:${e.call.slice(0, 80)}`, category: 'broker', ...(e.conversationId ? { conversationId: e.conversationId } : {}),
-          target: { kind: 'broker', service: e.call.split('/')[0], host: e.host, path: e.path.slice(0, 200), ...(e.status !== null ? { status: e.status } : {}) },
-          decision: 'auto-allowed', outcome: e.ok ? 'ok' : 'error',
-        })
-      } catch {
-        logWarn('plugin-calls', 'a read could not be recorded')
-      }
-    },
-  })
-  keyBroker.useRelayClosed((companyId, service, host) => plugins.relayClosed(companyId, service, host))
-  plugins.useCallAccess((member, pluginId, who) => pluginOperations.gate.mayRunAt(member, { kind: 'ai' }, who, {}, '', { pluginId, recordId: null }))
-  // Outside works (outside-works.md): a read and one draft pinned to one outside subject, through the calls' gate.
-  const outsideWorks = createOutsideWorks({
-    ...shared, plugins, calls: pluginCalls, gate: pluginOperations.gate, sha256: text => sha256TokenDigest.digest(text),
-    roleOf: (companyId, userId) => access.memberOf(companyId, userId)?.role ?? null,
-    log: (what, err, fields) => logError('outside-works', what, err, fields),
-    claimRun: (member, body, appBuild) => aiRuns.claimOutsideWork(member, body, appBuild),
-    // The run's fence at each send of its reads and after their answers (built below, called only after construction).
-    runFence: (member, run) => aiRuns.writeFence(member, run),
-    autoRunOf: (companyId, userId) => !taskSettings.settingsOf(companyId).autoRun.enabled ? 'company-off'
-      : workSwitches.isOn(companyId, userId, 'autoRun') ? 'on' : 'member-off',
-  })
-  // How the outside works ended, per kind and day (outside-works.md "The outcome counts"): read only.
-  const outsideWorkCounts = createOutsideWorkCounts({ ...shared, plugins })
-  // The connector's events list, read by the server into the same receipts as the webhook endpoint's (outside-works.md).
-  const outsidePolls = createOutsidePolls({
-    ...shared, plugins, shelf: pluginShelf, connector: pluginConnector, pluginsListening: companyId => outsideWorks.pluginsListening(companyId),
-  })
+  const { pluginShelf, pluginUse, plugins, pluginAudiences, pluginImport, pluginOperations, outsideWorks, outsidePolls } = pluginServices
 
   // Approval requests with fixed content (milestone 4 G6, approvals.md): the service writer and the
   // operations' approval seam are handed to it only; its routes take a session (no AI route approves).
@@ -901,11 +728,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     timeZoneOf: () => DEFAULT_COMPANY_TIME_ZONE,
   })
 
-  // 「<the outside system> に聞いて確かめる」 (P8): the outside property list, read through the connector.
-  const pluginMappingCheck = createPluginMappingCheckService({
-    ...shared, plugins, connector: pluginConnector, wire: connectorWire,
-    roleOf: (companyId, userId) => access.memberOf(companyId, userId)?.role ?? null,
-  })
+  const pluginMappingCheck = wirePluginMappingCheck({ shared, plugins, pluginConnector, memberOf: access.memberOf })
 
   // Google (composition/google.ts): the one Google client, members' own OAuth permissions, the connector,
   // the relay with the member's own permission, Drive, and a job's deliverable places outside ACB.
@@ -1028,7 +851,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     // クラウド実行 Level 2–3: a run's confirmed steps, and whether the cloud continues an occurrence (bound late: the dispatch
     // is built below, called only after construction).
     steps: sqliteJobRunSteps(conn),
-    continuing: (companyId, occurrenceId) => cloudDispatch.continuing(companyId, occurrenceId),
+    continuing: (companyId, occurrenceId) => cloud.cloudDispatch.continuing(companyId, occurrenceId),
     // A `new_meetings` check (B PR 5a-2): the meetings the responsible person attended, as minutes knows them.
     meetings: (member, since, until, limit) => minutes.attendedSince(member, since, until, limit),
     // A deliverable place outside: usable at the claim; what the run put there linked to its やること after a done finish.
@@ -1163,7 +986,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   })
   // lane C ▼
   const pluginsLane = wirePluginsLane({
-    conn, companyData: shared.companyData, clock: shared.clock, pluginShelf, agentPolicy, recordEngine, approvals, pluginOperations, runSubjects, actsFor,
+    conn, companyData: shared.companyData, clock: shared.clock, ids: shared.ids, pluginShelf, agentPolicy, recordEngine, approvals, pluginOperations, runSubjects, actsFor,
     usesPlugin: (member, pluginId) => pluginUse.uses(member, pluginId),
     isMember: (companyId, userId) => access.memberOf(companyId, userId) !== null,
     managedFolders: (companyId, userId) => permissionViews.managedFolders(companyId, userId),
@@ -1178,12 +1001,10 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   // lanes ▲
   approvals.useSteps({ callOf: (member, actor) => pluginsLane.pluginSteps.callOf(member, actor), pressed: (member, by) => pluginsLane.pluginSteps.pressed(member, by) })
   plugins.useComputeGate((member, actor, pluginId) => pluginsLane.pluginRunGate.mayCompute(member, actor, pluginId))
-  // 「見込みの金額はまとめて承認」: the company's setting per money field (plugins area) read by the batch cards (approvals area).
   // A business plugin's step started by `when:` (schema 7): its one job, its responsible person chosen by an owner / admin.
   const stepJobs = pluginsLane.pluginSteps.stepJobs
-  const pluginMoneyBatches = createPluginMoneyBatches({ companyData: shared.companyData, clock: shared.clock, ids: shared.ids, shelf: pluginShelf })
   const approvalBatches = createApprovalBatches({
-    approvals, settingOf: pluginMoneyBatches.settingOf, timeZoneOf: () => DEFAULT_COMPANY_TIME_ZONE,
+    approvals, settingOf: pluginsLane.pluginMoneyBatches.settingOf, timeZoneOf: () => DEFAULT_COMPANY_TIME_ZONE,
   })
   // 「確かめて1回押す」: what an AI run prepared (its own keyed operations), sent by its person's one press — through the
   // one approve and the one mail send, the mail only after the person's own requests were taken.
@@ -1223,63 +1044,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     },
   })
 
-  // クラウド実行 Level 1: a cloud job's due occurrence handed to its member's own runner (services/jobs/cloud-dispatch.ts).
-  const cloudDeliveries = sqliteCloudDeliveries(conn)
-  const cloudDispatch = createCloudDispatch({
-    ...shared, deliveries: cloudDeliveries, starter: options.cloudRunnerStarter ?? null, tokenDigest: sha256TokenDigest,
-    timeZoneOf: () => DEFAULT_COMPANY_TIME_ZONE,
-    memberOf: (companyId, userId) => access.memberOf(companyId, userId),
-    hasRunner,
-    aiStops: member => agentStops.policyFor(member),
-    // The company's own limits (one settings place, owner decision 12/20; today's values by default).
-    limitsOf: companyId => companyCloudLimits(cloudDeliveries, companyId),
-    // 任せた仕事 held under an older build's hold (#1348): whether the cloud still holds it under that hold id (read only).
-    workHeld: (companyId, workId, leaseId) => works.cloudHolds(companyId, workId, leaseId),
-    // 任せた仕事 (概念の棚卸し 12-21 2-1): whether a run of the run core may take the work now.
-    workMayStart: (companyId, workId) => works.runMayStart(companyId, workId),
-    workRunHolds: (companyId, workId, runId) => works.runHolds(companyId, workId, runId),
-    log: safeLog,
-  })
-  // クラウド実行 Level 2: the PC's ［クラウドで続ける］, and the company's cloud limits (services/jobs/cloud-handover.ts).
-  const cloudHandover = createCloudHandover({
-    ...shared, runs: aiRuns, dispatch: cloudDispatch, deliveries: cloudDeliveries, jobRuns,
-    works: { runGaveBack: (companyId, workId) => works.runGaveBack(companyId, workId) },
-    aiStops: member => agentStops.policyFor(member),
-    log: safeLog,
-  })
-  // 「自分の契約をつなぐ」: the member's own page on their runner, and whether it is connected (never the login).
-  const cloudRunnerConnection = createCloudRunnerConnection({
-    connections: runnerHttp, removals: { ...shared, runners: memberRunners, remover: runnerHttp }, aiStops: member => agentStops.policyFor(member), log: safeLog,
-    // Connected now: the member's works refused for not being connected are asked again at the next sweep.
-    connectedNow: (companyId, userId) => works.cloudConnected(companyId, userId),
-  })
-  // The runner's own route (routes/cloud-runner.ts): the run core with the cloud step, never a member's session or route.
-  const cloudRuns = createCloudRuns({
-    ...shared, deliveries: cloudDeliveries, runs: aiRuns, jobRuns, tokenDigest: sha256TokenDigest, runnerKey: cloudRunnerKey,
-    memberOf: (companyId, userId) => access.memberOf(companyId, userId),
-    aiStops: member => agentStops.policyFor(member),
-    runnerRemoved: runnerId => memberRunners.removed(runnerId),
-    minutesText: (member, meetingId, current) => minutes.text(member, meetingId, { current }),
-    shelfContent: (member, itemId, version) => skillShelf.content(member, itemId, version),
-    nextNightAfterQuota: (companyId, nowMs) => nightAfterQuota(nowMs, DEFAULT_COMPANY_TIME_ZONE, companyCloudLimits(cloudDeliveries, companyId).night),
-    // 任せた仕事 (#1348): a work's delivery goes back to the works service (its hold, what it is, its end).
-    works: {
-      cloudMayContinue: (companyId, workId, leaseId) => works.cloudMayContinue(companyId, workId, leaseId),
-      cloudTurn: (companyId, workId, leaseId) => works.cloudTurn(companyId, workId, leaseId),
-      cloudReturned: (companyId, workId, leaseId, outcome, progress, result) => works.cloudReturned(companyId, workId, leaseId, outcome, progress, result),
-      cloudReaders: (companyId, workId, leaseId) => works.cloudReaders(companyId, workId, leaseId),
-      claimable: delivery => cloudDispatch.workClaimable(delivery),
-      // A work its run holds (概念の棚卸し 12-21 2-1): the run core holds it; the work answers what it is and who reads what it makes.
-      runTurn: (companyId, workId, runId) => works.runTurn(companyId, workId, runId),
-      runReaders: (companyId, workId, runId) => works.runReaders(companyId, workId, runId),
-      runHolds: (companyId, workId, runId) => works.runHolds(companyId, workId, runId),
-      runGaveBack: (companyId, workId) => works.runGaveBack(companyId, workId),
-    },
-    // A work's runner reads the company folders as its member reads them now (adapters/company-files.ts).
-    companyFiles: runnerCompanyFiles(shared.companyData, companyFolders.has),
-    log: safeLog,
-  })
-
+  // クラウド実行 (composition/works.ts): a cloud job's occurrences and works handed to their members' own runners.
+  const cloud = wireCloudRuns({ conn, shared, runners: memberRunners, memberOf: access.memberOf, agentStops, works, aiRuns, jobRuns, minutes, skillShelf, hasCompanyFolder: companyFolders.has })
   // 任せた催促: a member's reminders to colleagues, sent by itself while an outside matter waits (services/mail/entrusted-reminders.ts).
   const entrustedReminders = wireEntrustedReminders({
     shared, memberships: repos.memberships,
@@ -1331,9 +1097,9 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
 
   const bundleKinds = createBundleKinds({ companyData: shared.companyData, shelf: pluginShelf, settingsOf: companyId => taskSettings.settingsOf(companyId), projectsOn: featureOn('projects') })
   return {
-    cloudRuns,
-    cloudHandover,
-    cloudRunnerConnection,
+    cloudRuns: cloud.cloudRuns,
+    cloudHandover: cloud.cloudHandover,
+    cloudRunnerConnection: cloud.cloudRunnerConnection,
     ...connectorsLane,
     ...inboxLane,
     ...pluginsLane,
@@ -1350,24 +1116,13 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     memberOAuth,
     minutes,
     calendar,
-    pluginShelf,
-    plugins,
-    pluginImport,
-    pluginAudiences,
-    pluginUse,
-    pluginUsers,
-    pluginOperations,
-    pluginCalls,
-    outsideWorks,
-    outsideWorkCounts,
-    outsidePolls,
+    ...pluginServices,
     pluginMappingCheck,
     approvals,
     approvalBatches,
     preparedPress,
     okWaivers,
     runQuestions,
-    pluginMoneyBatches,
     // Where a plugin's sheet is copied: the admin's choice, and emptying rows left behind (services/sheet-copies.ts).
     sheetCopies,
     stepJobs,
@@ -1410,8 +1165,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       makeOccurrences: companyId => jobOccurrences.makeOccurrences(companyId),
       // Cloud jobs: a short reservation per company, then the starts asked without waiting (services/jobs/cloud-dispatch.ts).
       dispatchCloud: companyId => {
-        const made = cloudDispatch.scan(companyId)
-        void cloudDispatch.startReserved(companyId)
+        const made = cloud.cloudDispatch.scan(companyId)
+        void cloud.cloudDispatch.startReserved(companyId)
         return made
       },
       startJobRunner: () => { void jobRunner.runOnce() },
@@ -1585,11 +1340,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     groups: createGroupService({ ...repos, ...shared }),
     // 「任せた仕事」 (built above).
     works,
-    // 任せた仕事's hand-over, one sweep per company (lib/work-handover-schedule.ts): never runs a work here.
-    worksSweep: async () => {
-      // Companies side by side: one company's slow dispatch or failure never holds up the others' (each logged by its name only).
-      await Promise.all(repos.companies.allIds().map(id => works.sweep(id).catch((error: unknown) => logError('works', 'hand-over sweep of a company failed', error))))
-    },
+    worksSweep,
     jobs,
     jobProposals,
     jobRuns,
