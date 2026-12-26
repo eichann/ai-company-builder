@@ -25,6 +25,8 @@ export interface BrowserRunRow {
   frameRunId: string | null
   /** The lock's hard end (fixed; never past the named frames run's end); null for an older build's row (its start + standard). */
   endsAt: string | null
+  /** Steps the written log had no room for (0: it is whole, or not written yet). */
+  stepsLeftOut: number
 }
 
 export interface BrowserRunLogRow {
@@ -45,7 +47,7 @@ export interface BrowserRunFilter {
 
 export interface BrowserRunRepository {
   /** A new `running` row; false when another run holds the company × domain lock (the partial unique index). */
-  insert(row: BrowserRunRow): boolean
+  insert(row: Omit<BrowserRunRow, 'stepsLeftOut'>): boolean
   byId(id: string): BrowserRunRow | null
   /** Whether a `skill` run naming this frames run was ever started (at most one: the partial unique index). */
   skillRunOf(frameRunId: string): boolean
@@ -61,8 +63,8 @@ export interface BrowserRunRepository {
   end(id: string, state: Exclude<BrowserRunState, 'running'>, reason: string | null, at: string): boolean
   /** The ids of this member's running rows. */
   runningOf(userId: string): string[]
-  /** Mark the run's log written (0 → 1, compare-and-set): false when it already was. */
-  markLogWritten(id: string): boolean
+  /** Mark the run's log written (0 → 1, compare-and-set), with how many steps it had no room for: false when it already was. */
+  markLogWritten(id: string, stepsLeftOut: number): boolean
   appendLog(rows: readonly BrowserRunLogRow[]): void
   logOf(runIds: readonly string[]): BrowserRunLogRow[]
   /** A write run's page writes (step ⑤b), appended once with the log. */

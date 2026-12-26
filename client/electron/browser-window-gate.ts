@@ -66,6 +66,8 @@ export interface PageGate<Page extends GatedPage = GatedPage> {
   onDialog?: (kind: unknown, message: unknown, on: Page) => boolean
   /** A read of the operated host after an OK, asked last: false refuses it (`BrowserBrowseSurface.enter` says when). */
   readAfterOk?: BrowserReadDecider
+  /** No write of that page is held any more. */
+  heldOver?: (contents: Page) => void
   /** Told of each write the page makes (held or refused), so a press whose click was not told says whether the page wrote. */
   onPageWrite?: () => void
   /**
@@ -104,6 +106,8 @@ const FULFILL_DROPPED_HEADERS = new Set(['set-cookie', 'set-cookie2', 'content-e
 const RECORDING_ANSWER_MAX = 1024 * 1024
 /** How long a recording waits for the window's first page before it gives up (and is discarded). */
 const RECORDING_START_MS = 20_000
+/** Chromium's words for a paused request it does not have (any more). */
+const NO_SUCH_REQUEST = 'Invalid InterceptionId.'
 
 /**
  * The window's ONE DevTools connection (`webContents.debugger`) and who holds it (`createPageDebuggerOwner`): the
@@ -111,9 +115,6 @@ const RECORDING_START_MS = 20_000
  * Network, Page and an isolated world's binding, observe only) — never both. Only this function attaches and detaches;
  * the recording only receives what it observes.
  */
-/** Chromium's words for a paused request it does not have (any more). */
-const NO_SUCH_REQUEST = 'Invalid InterceptionId.'
-
 export function createPageDebugger<Page extends GatedPage>(
   contents: Page, state: SessionState, refuse: (state: SessionState, host: string, reason: string) => void,
   { onRecordingEnded = () => {}, alive = false }: { onRecordingEnded?: () => void; alive?: boolean } = {},
@@ -317,6 +318,7 @@ export function createPageDebugger<Page extends GatedPage>(
     hold: NonNullable<PageGate<Page>['hold']>,
   ) {
     heldIds.add(requestId)
+    const over = gate?.heldOver
     const fail = async () => { try { await contents.debugger.sendCommand('Fetch.failRequest', { requestId, errorReason: 'BlockedByClient' }) } catch { /* gone */ } }
     try {
       const headers = request.headers ?? {}
@@ -375,6 +377,7 @@ export function createPageDebugger<Page extends GatedPage>(
       } catch { /* the page went away meanwhile */ }
     } finally {
       heldIds.delete(requestId)
+      if (heldIds.size === 0) over?.(contents)
     }
   }
   /** Every write still held fails at once (the gate is about to let go, or the window goes). */
@@ -535,7 +538,7 @@ export function createPageDebugger<Page extends GatedPage>(
     if (contents.isDestroyed() || owner.holder() !== 'ai' || state.mode !== 'ai' || !state.aiGateReady || !contents.debugger.isAttached()) return null
     try { return (await contents.debugger.sendCommand(method, params)) ?? {} } catch { return null }
   }
-  /** The same, saying only whether it was done. */
+  /** `commandAnswer`, saying only whether it was done. */
   const command = async (method: string, params: Record<string, unknown>): Promise<boolean> => (await commandAnswer(method, params)) !== null
   /** What the page reported before now has been heard: its answer comes by the same connection, after them. */
   const heard = async (): Promise<void> => { try { await contents.debugger.sendCommand('Runtime.evaluate', { expression: '0' }) } catch { /* gone */ } }
@@ -557,7 +560,7 @@ export function createPageDebugger<Page extends GatedPage>(
     contents.once('destroyed', onAbort)
     firstLoad.push(() => done(true))
   })
-  return { setMode, record, command, commandAnswer, heard, firstLoaded, windowClosed: () => endRecording('closed'), endForSignIn }
+  return { setMode, record, command, commandAnswer, holding: () => heldIds.size > 0, heard, firstLoaded, windowClosed: () => endRecording('closed'), endForSignIn }
 }
 
 export type PageDebugger<Page extends GatedPage> = ReturnType<typeof createPageDebugger<Page>>

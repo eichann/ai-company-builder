@@ -84,6 +84,17 @@ test('the box off: the request goes alone; off the last time, it comes off', asy
   await expect.poll(() => calls(page)).toEqual(['press 7 none'])
 })
 
+test('whom it goes to could not be checked on the site: said beside the box while it is off too, and the people stand there once it is ticked', async ({ page }) => {
+  await open(page, { off: '1', unseen: '1' })
+  const line = page.getByText('だれを通るかを、サイトの画面で確かめられませんでした。')
+  await expect(page.getByRole('checkbox')).not.toBeChecked()
+  await expect(line).toBeVisible()
+  await expect(people(page)).toBeHidden()
+  await page.getByRole('checkbox').check()
+  await expect(line).toBeVisible()
+  await expect(people(page)).toBeVisible()
+})
+
 test('a corrected text is entrusted as the server fixed it anew, never the one before', async ({ page }) => {
   await open(page)
   await look(page)

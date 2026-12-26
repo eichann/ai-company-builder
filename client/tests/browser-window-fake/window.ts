@@ -32,7 +32,7 @@ export async function opened(spec: Partial<BrowserWindowSpec> = {}, options: Par
 }
 
 /** The operator's use of the window, and the site's own second window asked for by a real press. */
-export async function operated(work?: BrowserWorkHooks, options: Parameters<typeof opened>[1] = {}, spec: Partial<BrowserWindowSpec> = {}) {
+export async function operated(work?: BrowserWorkHooks & { accountMarker?: string }, options: Parameters<typeof opened>[1] = {}, spec: Partial<BrowserWindowSpec> = {}) {
   const w = await opened(spec, options)
   assert.equal(await w.window.browse.enter(() => false, work), true, 'the operator has the window')
   const press = () => w.contents.emit('input-event', {}, { type: 'mouseDown' })

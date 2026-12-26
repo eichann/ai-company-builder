@@ -541,6 +541,10 @@ export interface IpcInvokeChannels {
   'auth:signUp': { args: [email: string, password: string, name?: string]; result: AuthResult }
   // server: the address the screen showed; main signs in only when it is still this computer's server.
   'auth:signIn': { args: [email: string, password: string, server: string]; result: AuthResult }
+  // The same person again, over the screen, after the server ended their sign-in; another person's is refused.
+  'auth:signInAgain': { args: [email: string, password: string, server: string]; result: AuthResult }
+  /** Has the server ended this computer's sign-in (a window that loaded after `auth:ended`)? */
+  'auth:isEnded': { args: []; result: boolean }
   'auth:signOut': { args: []; result: SimpleResult }
   'auth:getSession': { args: []; result: SessionResult }
   'api:getCompanies': { args: []; result: CompaniesResult }
@@ -1282,6 +1286,8 @@ export interface IpcEventChannels {
   'minutes:changed': [data: { companyId: string }]
   /** The server refused this build as older than its minimum: show 「アプリを新しくしてください」 (once per run). */
   'appUpdate:required': [info: AppUpdateRequired]
+  /** The server ended the sign-in (true), or it was made again or signed out of (false). */
+  'auth:ended': [ended: boolean]
   /** 「あなたの番」 or the notices of this company may have changed: re-read them (`notifications:state`). */
   'notifications:changed': [data: { companyId: string }]
   /**
@@ -1362,6 +1368,9 @@ export interface ElectronAPI {
   // Authentication
   signUp: Invoke<'auth:signUp'>
   signIn: Invoke<'auth:signIn'>
+  signInAgain: Invoke<'auth:signInAgain'>
+  isSignInEnded: Invoke<'auth:isEnded'>
+  onSignInEnded: Subscribe<'auth:ended'>
   signOut: Invoke<'auth:signOut'>
   getSession: Invoke<'auth:getSession'>
 

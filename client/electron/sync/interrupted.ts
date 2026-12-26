@@ -18,6 +18,7 @@ import type { SimpleGit } from 'simple-git'
 import { pathKey } from '../../shared/sparse-paths'
 import { gitRunningIn, type AskComputer } from './live-git'
 import { backupCopyName, type BackupCopies } from './backup-names'
+import { answeredStatus } from './status-answer'
 import type { SyncLogger } from './types'
 import type { BackupReason } from '../../shared/backup-reasons'
 import { logErrorKind } from '../app-log'
@@ -272,8 +273,7 @@ async function planCopies(options: RecoveryOptions, tips: Tips): Promise<Planned
     }
   }
 
-  const entries = (await git.raw(['--no-optional-locks', 'status', '--porcelain=v1', '-z', '--untracked-files=all', '--no-renames']))
-    .split('\0').filter(entry => entry.length >= 4)
+  const entries = (await answeredStatus(git, ['--no-renames'])).filter(entry => entry.length >= 4)
   for (const entry of entries) {
     if (!entry.startsWith('??')) addFromDisk(entry.slice(3))
   }
