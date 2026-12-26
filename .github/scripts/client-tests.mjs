@@ -86,8 +86,7 @@ const MACOS = {
 // The window tests run one at a time, so they decide how long a part takes: the slow ones, in seconds (GitHub's Intel
 // Mac, 2026-12-25). Only for an even split; a file not here counts as 35.
 const SECONDS = {
-  // Expected, not measured yet: about 38 rows entered.
-  'tests/browser-sample-through-electron.test.ts': 540,
+  'tests/browser-sample-through-electron.test.ts': 670,
   'tests/browser-fresh-page-electron.test.ts': 300,
   'tests/browser-window-electron.test.ts': 200,
   'tests/browser-second-window-electron.test.ts': 160,
