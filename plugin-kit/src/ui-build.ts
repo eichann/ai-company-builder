@@ -103,6 +103,8 @@ export function sourceProblems(versionDir: string): UiProblem[] {
 const tokensCss = () => ['primitives.css', 'theme.css'].map(f => readFileSync(join(REPO, 'shared', 'design-tokens', f), 'utf8')).join('\n')
 /** A class that takes a colour (`text-` and `border-` a size too), with its variants, as a word of a string. */
 const COLOUR_CLASS = /(?<=^|[\s"'`])(?:[a-z][\w-]*(?:\[[^\]\s]*\])?:)*(?:bg|text|border|ring|fill|stroke|divide|outline|decoration)-[a-z][\w.-]*(?:\/\d+)?(?=$|[\s"'`])/g
+/** Attributes that carry a name, never a class (`id="text-search"`). */
+const NAME_ATTRIBUTE = /(?<=\s)(?:id|name|key|value|type|role|htmlFor|href|(?:aria|data)-[\w-]+)=(["'])[^"']*\1/g
 const TOKEN_USE = /var\(\s*(--[\w-]+)\s*\)/g
 const literal = (name: string) => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
@@ -118,11 +120,11 @@ function undefinedNames(versionDir: string, style: string): UiProblem[] {
   const tokens = [tokensCss(), style, ...files.map(f => f.text)].join('\n')
   const madeClass = (name: string) => new RegExp(`\\.${literal(name)}(?![\\w-])`).test(rules)
   // Given a value anywhere: `--x: …` in a stylesheet, `'--x': …` or setProperty('--x', …) in the source.
-  const givenToken = (name: string) => new RegExp(`(?<![\\w-])${name}['"\`]?\\]?\\s*[:,]`).test(tokens)
+  const givenToken = (name: string) => new RegExp(`(?<![\\w-])${name}['"\`]?\\]?\\s*:|setProperty\\(\\s*['"\`]${name}['"\`]`).test(tokens)
   return files.flatMap(({ file, text }) => text.split('\n').flatMap((line, i): UiProblem[] => {
     if (/^\s*(?:\/\/|\*|\/\*)/.test(line)) return []
     const unknown = new Set([
-      ...[...line.matchAll(COLOUR_CLASS)].map(m => m[0]).filter(n => !madeClass(n)),
+      ...[...line.replace(NAME_ATTRIBUTE, '').matchAll(COLOUR_CLASS)].map(m => m[0]).filter(n => !madeClass(n)),
       ...[...line.matchAll(TOKEN_USE)].map(m => m[1]).filter(n => !givenToken(n)),
     ])
     return unknown.size === 0 ? [] : [{
