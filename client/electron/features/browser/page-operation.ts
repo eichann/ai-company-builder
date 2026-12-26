@@ -13,8 +13,7 @@ import {
 import { workRetrySentence, workValueNamed, type WorkAnswer } from '../../../shared/browser-frame-writes'
 import type { WorkEnd, WorkStopReason, WriterHalt } from '../../../shared/browser-work-outcome'
 import { answerProblemOf, type OperatorTrailRecorder } from '../../../shared/browser-operator-trail'
-import { readFillAnswer, type BrowserFillField } from '../../../shared/browser-operator-fill'
-import { readToolsetAnswer, toolsetHistory, type BrowserOperatorToolset } from '../../../shared/browser-operator-toolsets'
+import { readToolsetAnswer, readToolsetFill, toolsetHistory, type BrowserFillField, type BrowserOperatorToolset } from '../../../shared/browser-operator-toolsets'
 import { BROWSER_RUN_LIMITS, type BrowserRunEndReason, type BrowserRunLogStep } from '../../../../shared/core/browser-run-log'
 
 /** The operator AI: asked for one step at a time, told and read in one tool set (agent-browser.md "The operator's tool sets"). */
@@ -287,7 +286,7 @@ export async function operatePage(o: PageOperation): Promise<PageOperationEnd> {
     }
     unanswered = 0
     const read = readToolsetAnswer(o.operator.toolset, step.text, { page, history, host: o.task.host })
-    const many = 'problem' in read ? null : readFillAnswer(o.operator.toolset, read.text, one => o.task.read(one, page))
+    const many = 'problem' in read ? null : readToolsetFill(o.operator.toolset, read.text, one => o.task.read(one, page))
     const parsed = many ?? ('problem' in read ? read : o.task.read(read.text, page))
     if ('problem' in parsed) {
       // Out of form: nothing is done, and the rule it broke is told with the next of the run's steps. Only the steps and

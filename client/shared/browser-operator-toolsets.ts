@@ -28,7 +28,7 @@ import {
   type BrowserBrowseHistoryEntry, type BrowserOperatorHistoryEntry, type BrowserPageSnapshot,
 } from './browser-browse'
 import { workOperatorPrompt, workPreviewOperatorPrompt, type OperatorToolLines } from './browser-frame-writes'
-import { OPERATOR_FILL_LINE } from './browser-operator-fill'
+import { OPERATOR_FILL_LINE, readFillAnswer, type BrowserFillRead, type ReadOne } from './browser-operator-fill'
 import { parseStrictJson } from './browser-json'
 import { BROWSER_OPERATOR_TOOLSETS, type BrowserOperatorToolset } from './browser-operator-toolset-choice'
 
@@ -273,6 +273,10 @@ function answerAfterWords(text: string, ctx: ToolsetContext): string | null {
   const bare = (s: string) => s.replace(/\s+/g, '')
   return shownStrings([ctx.page, ctx.history]).some(s => bare(s).includes(bare(json))) ? null : json
 }
+
+/** Many fields in one answer, where the set has it (`bulk` alone); null: the answer is read as one action. */
+export const readToolsetFill = <A extends { do: string }>(set: BrowserOperatorToolset, text: string, readOne: ReadOne<A>): BrowserFillRead | null => (set === 'bulk' ? readFillAnswer(text, readOne) : null)
+export type { BrowserFillField } from './browser-operator-fill'
 
 /**
  * The operator's answer text in a set → the answer text in today's words, for the one parser; or a problem. Text that is

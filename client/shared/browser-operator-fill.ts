@@ -7,7 +7,6 @@
  * To take it away: this file, the `bulk` set, `fill` in page-operation.ts, and the trail's `fill`.
  */
 import { OPERATOR_MEMO_KEYS, type BrowserBrowseAction } from './browser-browse'
-import type { BrowserOperatorToolset } from './browser-operator-toolset-choice'
 
 export const BROWSER_FILL_MAX = 40
 export type BrowserFillField = Extract<BrowserBrowseAction, { do: 'type' | 'select'; ref: number }>
@@ -17,12 +16,11 @@ export const OPERATOR_FILL_LINE = `{"do":"fill","fields":[{"ref":<ref>,"text":"<
 
 const isMap = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
 
-type ReadOne<A> = (text: string) => { answer: A; notes?: string; reason?: string; unlisted?: string } | { problem: string }
+export type ReadOne<A> = (text: string) => { answer: A; notes?: string; reason?: string; unlisted?: string } | { problem: string }
 export type BrowserFillRead = { fields: BrowserFillField[]; notes?: string; reason?: string; unlisted?: string } | { problem: string }
 
-/** The answer as a `fill`; null when it is not one (or the set has none): the answer is then read as any other. */
-export function readFillAnswer<A extends { do: string }>(toolset: BrowserOperatorToolset, text: string, readOne: ReadOne<A>): BrowserFillRead | null {
-  if (toolset !== 'bulk') return null
+/** The answer as a `fill`; null when it is not one: the answer is then read as any other. */
+export function readFillAnswer<A extends { do: string }>(text: string, readOne: ReadOne<A>): BrowserFillRead | null {
   let v: unknown
   try { v = JSON.parse(text.trim()) } catch { return null }
   if (!isMap(v) || v.do !== 'fill') return null
