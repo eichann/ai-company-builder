@@ -32,6 +32,9 @@ jobs:
     if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     runs-on: windows-latest
     timeout-minutes: 45
+    env:
+      # The installer's maker cannot open a path of 260 letters or more, and pnpm's folder names reach that here.
+      npm_config_virtual_store_dir_max_length: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
