@@ -16,6 +16,7 @@ import { commitRepo, git, loadMain, writeFiles, SERVER_URL, type MainHarness } f
 import { app } from './ipc-harness/fake-electron.ts'
 import type { ChatSession } from '../shared/chat-history'
 import { AUTH_SERVER_CHANGED } from '../electron/features/auth/ipc.ts'
+import { SIGN_IN_WORDS } from '../shared/sign-in-words.ts'
 
 let h: MainHarness
 const LINK_ESCAPE = 'このファイル（またはフォルダ）は会社フォルダの外を指すリンク（シンボリックリンク）のため、アプリでは開いたり変更したりできません。'
@@ -121,7 +122,7 @@ test('session: sign-in keeps the cookie for every proxied call; sign-out drops i
 
   assert.deepEqual(await h.invoke('auth:getSession'), { success: false, user: null }) // no cookie: no request
   assert.equal(h.server.to('/api/me').length, 0)
-  assert.deepEqual(await h.invoke('auth:signIn', 'me@example.com', 'wrong', SERVER_URL), { success: false, error: 'Invalid email or password' })
+  assert.deepEqual(await h.invoke('auth:signIn', 'me@example.com', 'wrong', SERVER_URL), { success: false, error: SIGN_IN_WORDS.wrong })
   assert.deepEqual(await h.invoke('auth:signIn', 'me@example.com', 'right', SERVER_URL), { success: true })
   const signIn = h.server.to('/api/auth/sign-in/email').at(-1)!
   assert.equal(signIn.headers.get('Origin'), 'app://')
@@ -157,6 +158,22 @@ test('session: sign-in keeps the cookie for every proxied call; sign-out drops i
   h.server.offline = false
   assert.deepEqual(await h.invoke('auth:getSession'), { success: false, user: null })
   assert.equal(h.server.to('/api/me').length, asked)
+})
+
+test('a sign-in that does not go through is told in the app\'s own words, never the server\'s', async () => {
+  const told = async () => (await h.invoke<{ error?: string }>('auth:signIn', 'me@example.com', 'pw', SERVER_URL)).error
+  for (const [answer, words] of [
+    [{ status: 400, json: { code: 'INVALID_EMAIL', message: 'Invalid email' } }, SIGN_IN_WORDS.badEmail],
+    [{ status: 429, json: { message: 'Too many requests. Please try again later.' } }, SIGN_IN_WORDS.busy],
+    [{ status: 502, text: '<html>Bad gateway</html>' }, SIGN_IN_WORDS.serverTrouble],
+    [{ status: 500, json: { message: 'Failed to create session' } }, SIGN_IN_WORDS.serverTrouble],
+    [{ status: 418, json: { message: 'Something nobody planned for' } }, SIGN_IN_WORDS.other],
+  ] as const) {
+    h.server.on('POST', '/api/auth/sign-in/email', answer)
+    assert.equal(await told(), words)
+  }
+  h.server.offline = true
+  try { assert.equal(await told(), SIGN_IN_WORDS.offline) } finally { h.server.offline = false }
 })
 
 test('auth:signIn with the address the screen showed: sent only while it is this computer\'s server, else nothing leaves', async () => {
