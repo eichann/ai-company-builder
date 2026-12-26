@@ -218,6 +218,39 @@ test('the outside refused the change: 送っていません with its words even 
   expectNoPageErrors(state)
 })
 
+test('the member changed it themselves since: one calm line, nothing said to have stopped, the fields behind ［くわしく］', async ({ page }) => {
+  const state = await openPreview(page, 'prepared-set-card', { case: 'overtaken' })
+  const c = card(page)
+  await pressMailSend(c.getByRole('button', { name: '確かめて送る' }))
+  const amount = c.locator('[data-slot="amount"]')
+  await expect(amount.getByRole('status')).toHaveText('あなたが先に変えた内容のままにしました')
+  await expect(amount).not.toContainText('今回はありません')
+  await expect(c).not.toContainText('分かりません')
+  await expect(c.locator('[data-set-stopped]')).toHaveCount(0)
+  await expect(c).toContainText('1件を送りました')
+  const detail = amount.getByText('あなたが先に変えた内容のまま：金額')
+  await expect(detail).toBeHidden()
+  if (process.env.SET_CARD_SCREENSHOT) await c.screenshot({ path: process.env.SET_CARD_SCREENSHOT })
+  await amount.getByText('くわしく').click()
+  await expect(detail).toBeVisible()
+  expectNoPageErrors(state)
+})
+
+test('some of the change is left: the fields are named in one line, and the card never says all is sent', async ({ page }) => {
+  const state = await openPreview(page, 'prepared-set-card', { case: 'leftover' })
+  const c = card(page)
+  await pressMailSend(c.getByRole('button', { name: '確かめて送る' }))
+  const amount = c.locator('[data-slot="amount"]')
+  await expect(amount.getByRole('status')).toHaveText('送っていません。残り：確度・受注予定日、ほか1つ')
+  await expect(c).not.toContainText('件を送りました')
+  // Its own line is all there is to do: no second line pointing at a card that is closed.
+  await expect(c.locator('[data-set-stopped]')).toHaveCount(0)
+  if (process.env.SET_CARD_SCREENSHOT) await c.screenshot({ path: process.env.SET_CARD_SCREENSHOT })
+  await amount.getByText('くわしく').click()
+  await expect(amount).toContainText('まだ変えていません：確度・受注予定日・次の一歩')
+  expectNoPageErrors(state)
+})
+
 test('a mail in the set never reads itself on a change signal: only the set reads, against its own hashes', async ({ page }) => {
   const state = await openPreview(page, 'prepared-set-card')
   const c = card(page)

@@ -1238,6 +1238,64 @@ describe('「直す」: a new run corrects what the step prepared, and only its 
     expect((await view(b.id)).data.prepared).toMatchObject({ readiness: 'ready', correction: { changes: [], left: [CORRECTION_NOTHING_LINE] } })
   })
 
+  describe('the outside no longer holds what a change was made on', () => {
+    const deal = () => recordOf('1000000001')
+    const outside = () => fake.deal('1000000001')!.properties as Json
+    const slotOf = async (runId: string) => {
+      const r = await press(runId)
+      expect(r.status, JSON.stringify(r.body)).toBe(200)
+      return { outcome: r.body.data.press.outcome, ...r.body.data.press.slots[0] }
+    }
+    /** The owner changes the deal themselves, with their own OK. */
+    const changeMyself = async (next: string) => {
+      const { version } = db.prepare('SELECT version FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, deal()) as Json
+      const mine = await services.approvals.runOrRequest(owner, { kind: 'human' }, 'sample-sales', deal(), 'update_deal', { expectedVersion: version, fields: { next_step: next }, note: '自分で' })
+      expect((await approve(mine.value.approval.id)).ok).toBe(true)
+      expect(outside().hs_next_step).toBe(next)
+    }
+
+    it('changed by the presser themselves since: not sent, their value stays, and nothing is left to do', async () => {
+      const a = await prepared('AI の案')
+      await changeMyself('自分で決めた一歩')
+      const r = await slotOf(a.runId)
+      expect(r).toMatchObject({ outcome: 'done', state: 'not-sent', code: 'CHANGED_OUTSIDE', overtaken: { mine: ['次のアクション'], same: [], left: [] } })
+      expect(r.error).toBe('あなたが先に変えた内容のままにしました')
+      expect(outside().hs_next_step).toBe('自分で決めた一歩')
+      expect(stateOf(a.approvalId)).toBe('stale')
+    })
+
+    it('changed there by someone else: surely not sent, said with why, and never as done', async () => {
+      const a = await prepared('AI の案')
+      fake.changeDealOutside('1000000001', { hs_next_step: 'ほかの人が書いた' })
+      const r = await slotOf(a.runId)
+      expect(r).toMatchObject({ outcome: 'stopped', state: 'not-sent', error: expect.stringContaining('側で変わっています') })
+      expect(r.overtaken).toBeUndefined()
+      expect(outside().hs_next_step).toBe('ほかの人が書いた')
+    })
+
+    // The heart of it: once a write of the request may have left, the changed value may be its own doing.
+    it('while a write of the request may have left, it stays 分からない, whoever changed the record since', async () => {
+      const cases: Record<string, (approvalId: string) => { approval_id: string | null; approved_by: string | null }> = {
+        'its own, not known to have arrived': id => ({ approval_id: id, approved_by: owner.userId }),
+        'an approved one that does not say of which request': () => ({ approval_id: null, approved_by: owner.userId }),
+      }
+      for (const [name, of] of Object.entries(cases)) {
+        const a = await prepared(`AI の案（${name}）`)
+        await changeMyself(`自分で（${name}）`)
+        // A write as an earlier press left it (its answer lost).
+        const cols = (db.prepare('PRAGMA table_info(plugin_operations)').all() as Json[]).map(c => c.name as string)
+        const last = db.prepare('SELECT * FROM plugin_operations WHERE company_id = ? AND record_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1').get(CO, deal()) as Json
+        const row = { ...last, id: crypto.randomUUID(), state: 'sent-unknown', open_on: null, ...of(a.approvalId) }
+        db.prepare(`INSERT INTO plugin_operations (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`).run(...cols.map(c => row[c]))
+        const r = await slotOf(a.runId)
+        expect(r, name).toMatchObject({ outcome: 'stopped', state: 'unknown' })
+        expect(r.overtaken, name).toBeUndefined()
+        expect(r.error, name).toBeUndefined()
+        db.prepare('DELETE FROM plugin_operations WHERE company_id = ? AND id = ?').run(CO, row.id)
+      }
+    })
+  })
+
   it('a press under way, or an item on its way outside, refuses 「直す」; not another\'s run, nor an older set', async () => {
     const old = await prepared('古い方')
     const a = await prepared('新しい方')

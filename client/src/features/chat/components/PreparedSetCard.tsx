@@ -2,7 +2,7 @@ import { useCallback, useMemo, useRef, useState, type ReactNode } from 'react'
 import { CaretRight, CheckCircle, Warning } from '@phosphor-icons/react'
 import type { ApprovalView } from '../../../../../shared/types/approvals'
 import type { OutboundMailView } from '../../../../../shared/types/outbound-mail'
-import type { PreparedProposalView, PreparedSetView, PreparedSlotView, PressSlotResult } from '../../../../../shared/types/prepared-press'
+import type { PreparedProposalView, PreparedSetView, PreparedSlotView, PressOvertaken, PressSlotResult } from '../../../../../shared/types/prepared-press'
 import { companyDayText, parseCompanyDay } from '../../../../../shared/core/company-day'
 import { unconfirmedWrittenFirst } from '../../../../../shared/core/reply-context'
 import { marksLeft } from '../../../../../shared/core/unfilled-marks'
@@ -63,6 +63,14 @@ const SET_WORDS = {
   waitingAfter: 'ほかの人の OK が出てから送ります。OK が出たら、もう一度［確かめて送る］を押してください',
   held: '前のものが送れてから送ります',
   absent: '今回はありません',
+  /** A change overtaken since it was prepared: its one line, and behind ［くわしく］ what became of each field. */
+  overtaken: '用意した変更',
+  keptMine: 'あなたが先に変えた内容のままにしました',
+  keptSame: 'もう同じ内容になっています',
+  leftOver: (labels: readonly string[]) => `送っていません。残り：${labels.slice(0, 2).join('・')}${labels.length > 2 ? `、ほか${labels.length - 2}つ` : ''}`,
+  isMine: (labels: string) => `あなたが先に変えた内容のまま：${labels}`,
+  isSame: (labels: string) => `もう同じ内容：${labels}`,
+  isLeft: (labels: string) => `まだ変えていません：${labels}。要るときは、ご自分で変えるか、AI に頼んでください`,
   // A mail slot left empty: this press sends no mail (said as what is true of this set, not as something missing).
   noMail: 'この確かめで送るメールはありません',
   changed: '内容が変わったので、読み直しました。もう一度確かめてください',
@@ -295,7 +303,7 @@ export function PreparedSetCard({ companyId, recordId, outbound = preparedSetOut
   }
 
   const filled = set.slots.filter(s => s.id !== null)
-  const sent = filled.length > 0 && filled.every(s => s.state === 'sent')
+  const sent = !stopped && filled.length > 0 && filled.every(s => s.state === 'sent')
   const wrong = stopped || set.slots.some(s => s.state === 'unknown' || s.state === 'not-sent')
   const state: InfoCardState = busy || pressing || !settled ? 'running' : lacking ? 'attention' : sent ? 'done' : wrong ? 'attention' : toGo.length > 0 ? 'ask' : set.slots.some(s => s.state === 'waiting') ? 'awaiting' : 'plain'
   const offered = toGo.length > 0 && set.readiness === 'ready'
@@ -316,7 +324,7 @@ export function PreparedSetCard({ companyId, recordId, outbound = preparedSetOut
       {field}{(offered || lacking) && <CorrectionChanges set={set} stage={stage} nameOf={slot => shortName(set, items, slot)} />}
       <ol className="mt-2 divide-y divide-[color:var(--color-border)]">
         {set.slots.map((s, i) => <li key={s.slot} data-slot={s.slot} className="py-3">
-          <SlotItem n={i + 1} slot={s} item={items[s.slot]} said={offered && settled && saidAbove(set, s.slot, items[s.slot], correction.was)} companyId={companyId} onResolved={reread} onFileRead={(sha256, ready) => setFilesRead(was => withFileRead(was, sha256, ready))} />
+          <SlotItem n={i + 1} slot={s} item={items[s.slot]} tried={last[s.slot]?.state === 'not-sent'} said={offered && settled && saidAbove(set, s.slot, items[s.slot], correction.was)} companyId={companyId} onResolved={reread} onFileRead={(sha256, ready) => setFilesRead(was => withFileRead(was, sha256, ready))} />
           <SlotLine slot={s} last={last[s.slot]} item={items[s.slot]} />
         </li>)}
       </ol>
@@ -341,7 +349,8 @@ export function PreparedSetCard({ companyId, recordId, outbound = preparedSetOut
           {still && <Button size="sm" className="mt-2" onClick={() => void runCommand('record.open', { recordId: id }).catch(() => {})}>{SET_WORDS.openProposal}</Button>}
         </div>
       })}
-      {stopped && <Said warn data-set-stopped>{toGo.length > 0 ? SET_WORDS.stopped : SET_WORDS.stoppedNoMore}</Said>}
+      {/* With nothing left to press, what did not go and is closed now has said why on its own line: no card is left to open. */}
+      {stopped && (toGo.length > 0 || set.slots.some(s => s.id !== null && s.state !== 'sent')) && <Said warn data-set-stopped>{toGo.length > 0 ? SET_WORDS.stopped : SET_WORDS.stoppedNoMore}</Said>}
       {note && <Said warn={note.tone === 'warn'}>{note.text}</Said>}
       {/* A press out elsewhere (another window, or one that never finished): its time is the server's, read again here. */}
       {pressing && <>
@@ -444,8 +453,10 @@ function RereadButton({ busy, onRead }: { busy: boolean; onRead: () => void }) {
   return <Button disabled={busy} onClick={onRead}>{SET_WORDS.reread}</Button>
 }
 
-function SlotItem({ n, slot, item, said, companyId, onResolved, onFileRead }: { n: number; slot: PreparedSlotView; item: Item | undefined; said: boolean; companyId: string; onResolved: () => void; onFileRead: (sha256: string, ready: boolean) => void }) {
+function SlotItem({ n, slot, item, tried, said, companyId, onResolved, onFileRead }: { n: number; slot: PreparedSlotView; item: Item | undefined; tried: boolean; said: boolean; companyId: string; onResolved: () => void; onFileRead: (sha256: string, ready: boolean) => void }) {
   if (!item) {
+    // The last press tried it and it is closed now: what became of it is said below (`SlotLine`), never 「ありません」.
+    if (tried && slot.kind === 'operation') return <p className="text-body text-text">{n}. {SET_WORDS.overtaken}</p>
     const text = slot.kind === 'mail' ? SET_WORDS.noMail : SET_WORDS.absent
     return <p data-slot-absent className="text-small text-text-muted">{n}. {text}</p>
   }
@@ -481,7 +492,9 @@ function SlotItem({ n, slot, item, said, companyId, onResolved, onFileRead }: { 
 function SlotLine({ slot, last, item }: { slot: PreparedSlotView; last: PressSlotResult | undefined; item: Item | undefined }) {
   // The last press said it did not go; read back as ready again, or as 分からない (a used request whose write is not
   // found), what that press was told still stands.
-  const s = last?.state === 'not-sent' && (slot.state === 'ready' || slot.state === 'unknown') ? 'not-sent' : slot.state
+  // So too when the request was closed by it (its slot is empty now).
+  const s = last?.state === 'not-sent' && (slot.state === 'ready' || slot.state === 'unknown' || (slot.state === 'absent' && slot.kind === 'operation')) ? 'not-sent' : slot.state
+  if (s === 'not-sent' && last?.overtaken) return <OvertakenLine what={last.overtaken} />
   if (s === 'ready' || s === 'sent') return null
   const text = s === 'not-sent' ? SET_WORDS.notSent : s === 'unknown' ? SET_WORDS.unknown
     : s === 'waiting' ? (slot.kind === 'mail' ? SET_WORDS.waitingAfter : SET_WORDS.waiting) : s === 'held' ? SET_WORDS.held : null
@@ -492,6 +505,19 @@ function SlotLine({ slot, last, item }: { slot: PreparedSlotView; last: PressSlo
   </p>
   // What did not go is settled on its own card: the way there is beside what it says.
   return s === 'not-sent' && item ? <div className="flex flex-wrap items-center gap-2">{line}{settledInSlackSettings(last?.code) && <OpenSlackSettings />}<OpenCardButton item={item} /></div> : line
+}
+
+/** A change overtaken since it was prepared: one line, calm when nothing of it is left to do; each field behind ［くわしく］. */
+function OvertakenLine({ what }: { what: PressOvertaken }) {
+  const over = what.left.length === 0
+  const lines = [[what.mine, SET_WORDS.isMine], [what.same, SET_WORDS.isSame], [what.left, SET_WORDS.isLeft]] as const
+  return <div data-slot-state="not-sent" data-overtaken={over ? 'over' : 'left'} className={`mt-2 text-body ${over ? 'text-text-muted' : 'rounded-control bg-warning-bg px-3 py-2 font-medium text-warning-text'}`}>
+    <p role="status">{over ? (what.mine.length > 0 ? SET_WORDS.keptMine : SET_WORDS.keptSame) : SET_WORDS.leftOver(what.left)}</p>
+    <details className="mt-1 text-small font-normal">
+      <summary className="cursor-pointer select-none">くわしく</summary>
+      {lines.map(([labels, say]) => labels.length > 0 && <p key={say('')} className="mt-1 break-words">{say(labels.join('・'))}</p>)}
+    </details>
+  </div>
 }
 
 /** Opens the item's own card (`card.open`): every press there is that card's own (fill, send, 同じ／別, approve). */
