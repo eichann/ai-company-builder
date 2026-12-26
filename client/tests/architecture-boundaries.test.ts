@@ -255,7 +255,7 @@ test('client/shared imports only itself and the repository shared/', () => {
  * cards, the run (work.ts), the server and Electron reach it only through the ports it is handed.
  */
 const PAGE_OPERATION_MAY_IMPORT = [
-  'shared/browser-browse', 'shared/browser-frame-writes', 'shared/browser-operator-trail', 'shared/browser-operator-toolsets', '../shared/core/browser-run-log',
+  'shared/browser-browse', 'shared/browser-frame-writes', 'shared/browser-work-outcome', 'shared/browser-operator-trail', 'shared/browser-operator-toolsets', '../shared/core/browser-run-log',
 ]
 
 test('the browser operator\'s loop knows no permission, card, server or window shell: it imports only the page\'s and the answers\' rules', () => {
@@ -264,7 +264,7 @@ test('the browser operator\'s loop knows no permission, card, server or window s
 })
 
 /** The shell: the only files that name Electron, so another desktop shell replaces these alone. */
-const ELECTRON_SHELL = ['browser-window', 'doc-view', 'electron-adapter', 'main', 'preload', 'voice-input'].map(f => `electron/${f}.ts`)
+const ELECTRON_SHELL = ['browser-window-guards', 'browser-window', 'doc-view', 'electron-adapter', 'main', 'preload', 'voice-input'].map(f => `electron/${f}.ts`)
 
 test('only the shell layer imports Electron (types too)', () => {
   const files = ['electron', 'src', 'shared', 'connectors', 'connector-maps', 'browser-lines'].flatMap(d => sourceFiles(join(CLIENT, d)))
@@ -309,7 +309,7 @@ test('a program is started only by host-process.ts and the listed git and comman
 
 const SHELL_AND_HOST = [
   /^pkg:electron(\/|$)/,
-  /^electron\/(main|preload|electron-adapter|voice-input|browser-window|doc-view|chat-server)$/,
+  /^electron\/(main|preload|electron-adapter|voice-input|browser-window(-[a-z]+)*|doc-view|chat-server)$/,
   /^electron\/(features|services|ipc|sync)\//,
 ]
 

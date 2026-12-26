@@ -8,6 +8,7 @@ import type { claudeCode } from 'ai-sdk-provider-claude-code'
 import { createAskPerson } from '../electron/features/ai-turns/ask-person'
 import { createClaudeConnection } from '../electron/agents/claude'
 import { createChatTurns } from '../electron/chat-turns'
+import { RUN_SO_FAR_MAX } from '../../shared/core/run-questions'
 import { trustingChatPlace } from './chat-place-trusting.ts'
 
 const ASKED = { to: null, question: '前回は何が問題でしたか？', looked: '前回の記録', done: '内容の整理' }
@@ -113,4 +114,13 @@ test('the reply says why it ended there', () => {
   turns.abort(() => true, 'asked-person')
   turn.end()
   assert.match(said.join(), /質問を書いて止まりました/)
+})
+
+test('back to its person with words longer than are kept: the end of them, where it says what is left, and what was done before', async () => {
+  const sent: Array<{ to: unknown; soFar: string }> = []
+  const asking = createAskPerson({ session: async (_c, _m, _p, body) => { sent.push(body as never); return { status: 201 } }, runNow: async () => null, stopTurn: () => {} })
+  assert.equal(await asking.goesBack({ companyId: 'c', runId: 'r', generation: 2 }, { since: '', said: `${'あ'.repeat(5000)}人数を聞いてください`, before: `教材を作った${'い'.repeat(1900)}` }), true)
+  const [{ to, soFar }] = sent
+  assert.equal(to, null)
+  assert.ok(soFar.length <= RUN_SO_FAR_MAX && soFar.includes('人数を聞いてください') && soFar.includes('教材を作った'), String(soFar.length))
 })

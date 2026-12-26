@@ -23,10 +23,11 @@ import { BROWSER_COMPANY_ID_RE } from '../../../shared/browser-plans'
 import { browserPageAsksSignIn, type BrowserBrowseStop, type BrowserBrowseSurface, type BrowserOperatorImage, type BrowserPageSnapshot } from '../../../shared/browser-browse'
 import {
   BROWSER_WORK_CARD_WORDS as CW, BROWSER_WORK_LIMITS as L, BROWSER_WORK_WORDS as W, afterReadTarget, beforeReadAddress, createdIdOf, parseWorkAnswer,
-  readBackLanded, readBackUnchanged, topFields, workBusinessOf, workBusyWords, workEndAfterRefusals, workEndOfRun, workMayAskAgain, workFrameOf, workMaterial, workPersonButtons, workPlanAddresses, workPlanSentences, workWordsShown, workPreviewStoppedCard, workResultCard, workReceipts, workStopNext, draftCanMend,
-  workCardButtons, type WorkCardButtons, workWordsForAi, workWriteLine, workSettled, BROWSER_TRIAL_WORDS as TW, workTrialCard, workTrialSeenOf, type WorkTrialSeen,
-  type AfterReadResult, type WorkAnswer, type WorkAnswered, type WorkApprovedPlan, type WorkEnd, type WorkFrame, type WorkPerson, type WorkPlanValue, type WorkStopReason,
+  readBackLanded, readBackUnchanged, topFields, workBusyWords, workFrameOf, workMaterial, workPersonButtons, workPlanAddresses, workPlanSentences, workWordsShown, workPreviewStoppedCard, workResultCard, workReceipts, workStopNext,
+  workCardButtons, type WorkCardButtons, workWordsForAi, workWriteLine, BROWSER_TRIAL_WORDS as TW, workTrialCard, workTrialSeenOf, type WorkTrialSeen,
+  type WorkAnswer, type WorkAnswered, type WorkApprovedPlan, type WorkFrame, type WorkPerson, type WorkPlanValue,
 } from '../../../shared/browser-frame-writes'
+import { doubtNow, draftCanMend, workMayAskAgain, workOutcomeOf, type AfterReadResult, type WorkEnd, type WorkOutcome, type WorkStopReason } from '../../../shared/browser-work-outcome'
 import { browserNeverReadFits } from '../../../../shared/core/browser-frame-match'
 import { browserSkillRef, parseBrowserSkillDeclaration } from '../../../../shared/core/browser-skill'
 import { BROWSER_SKILL_DRAFT_WORDS, browserSkillDraftWriteBodyNotes, browserSkillDraftWriteHeld, browserSkillDraftWriteMarks } from '../../../../shared/core/browser-skill-draft'
@@ -813,7 +814,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       }
       const stoppedBefore = (why: WorkStopReason) => {
         input.row?.ended({ end: { kind: 'stopped', why }, records: [] })
-        if (entry) { entry.phase = 'failed'; entry.inDoubt = null; entry.result = resultOf({ kind: 'stopped', why }, [], null) }
+        if (entry) { entry.phase = 'failed'; entry.inDoubt = null; entry.result = stoppedResult(why) }
         return said(workWordsForAi({ kind: 'stopped', why }, input.items, [], [], false, [], entry ? workCardButtons(viewOf(entry)) : undefined))
       }
       // A write the person sends from ACB: this app knows the press, so it asks again saying so, only after the server's
@@ -992,7 +993,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         else if (!(made.kind === 'refused' && made.code === 'NOT_FOUND')) {
           e.phase = 'failed'
           const why: WorkStopReason = made.kind === 'no-answer' ? 'network' : 'server-refused'
-          e.result = resultOf({ kind: 'stopped', why }, [], null)
+          e.result = stoppedResult(why)
           return said(workWordsForAi({ kind: 'stopped', why }, input.items, [], [], false, [], workCardButtons(viewOf(e))))
         }
       }
@@ -1097,7 +1098,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
           const why: WorkStopReason = decision === 'approved' || cut.signal.aborted ? whyNot() : 'not-approved'
           e.phase = 'failed'
           // The result's headline says why, once (no second box repeating that it stopped).
-          e.result = resultOf({ kind: 'stopped', why }, [], null)
+          e.result = stoppedResult(why)
           return said(workWordsForAi({ kind: 'stopped', why }, input.items, [], [], false, [], workCardButtons(viewOf(e))))
         }
       }
@@ -1260,29 +1261,14 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         }
       }
       const unreadAddresses = reads.filter(r => !r.after).map(r => r.pattern)
-      // Sent is not done (agent-browser.md "Sent is not done"): what reading back says of the writes the site took.
-      // None of the run's writes reached the site (the operator ended before the send): said as it is (trial 12/23).
-      const business = workBusinessOf(doneRecords.length, reads, records.filter(r => r.outcome === 'done' || r.outcome === 'unknown' || r.outcome === 'site-refused').length, stillRefused(records).length)
-      // The page made no write at all, so no card the person sends from came up: which ones the approved frames have.
-      const notReached = held.length === 0 ? workPersonButtons(run.frames) : []
-      // A held write refused as outside the frames is why the operator could not go on: said (incident 2026-11-27).
-      const end: WorkEnd = workEndOfRun(writer.locked() && records.some(r => r.outcome === 'unknown') ? { kind: 'unknown', ...(records.some(r => r.signedOut) ? { signedOut: true as const } : {}) }
-        : worked.kind === 'refused' ? { kind: 'stopped', why: worked.why }
-          // The work stopped at the lost answer; the read-back found that write landed.
-          : landed && worked.kind === 'end' && worked.end.kind === 'unknown' ? { kind: 'stopped', why: 'read-back' }
-          : workEndAfterRefusals(worked.kind === 'end' ? worked.end
-            : worked.answer.do === 'done' ? { kind: 'done', business, ...(notReached.length > 0 ? { notReached } : {}) } : { kind: 'stopped', why: worked.answer.do === 'stop' ? worked.answer.why : 'blocked' }, records.map(r => r.outcome)), records.length, writer.gaveUp() || writer.locked())
+      // What became of the run, said once (browser-work-outcome.ts): the card, the AI's words and the 催促 below only read it.
+      const outcome = workOutcomeOf({ writes: records, ran: worked, locked: writer.locked(), gaveUp: writer.gaveUp(), landed: landed !== undefined, reads, personButtons: workPersonButtons(run.frames) })
+      const { end } = outcome
       // The 催促 went with the person's press: where nothing pressed can have reached the site they go too, also with a draft
-      // kept before it, which needed no press.
-      const pressed = records.filter(r => r.pressed)
-      const requests = pressed.length > 0 ? pressed : records
-      const inDoubt = requests.filter(r => r.outcome === 'unknown' || openRefusals(records).includes(r))
-      if (reminder && !requests.some(r => r.outcome === 'done')) {
-        // In doubt, they wait (nothing goes without a number) until the person says of each such write whether it was saved.
-        const asked = inDoubt.flatMap(r => r.write ?? [])
-        if (inDoubt.length === 0) await reminder.notSent()
-        else if (asked.length === inDoubt.length) e.reminderHangsOn = new Set(asked)
-      }
+      // kept before it, which needed no press. In doubt, they wait (nothing goes without a number) until the person says of
+      // each such write whether it was saved.
+      if (reminder && outcome.request.is === 'not-taken') await reminder.notSent()
+      else if (reminder && outcome.request.is === 'in-doubt' && outcome.request.writes) e.reminderHangsOn = new Set(outcome.request.writes)
       input.row?.ended({ end, records })
       const answer = worked.kind === 'answer' ? worked.answer : null
       const checks = answer?.do === 'done' ? answer.checks : []
@@ -1297,7 +1283,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       if (landed) e.card = { ...e.card, headline: `${e.card.headline}${CW.readBackDone}` }
       e.readAt = new Date(now()).toISOString()
       e.phase = 'finished'
-      e.result = { ...resultOf(end, records, e.card.headline), ...(receipts.length > 0 && end.kind === 'done' ? { receipts: receipts.map(r => ({ ...r })) } : {}) }
+      e.result = { ...resultOf(outcome, e.card.headline), ...(receipts.length > 0 && end.kind === 'done' ? { receipts: receipts.map(r => ({ ...r })) } : {}) }
       // The operator's question (need-person) or the window (need-login) first on the card; the AI hears only that it asks.
       // After any held write the answers are not offered (a new run would start the work over: Codex review).
       e.next = input.row ? null : workStopNext(end, answer?.do === 'stop' ? operatorQuestion(answer, workTrail) : null, records.length)
@@ -1307,11 +1293,10 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       e.screen = e.next && worked.kind === 'answer' ? stopScreen(worked.screen) : null
       // A draft's run that stopped where the draft can be mended, asking nothing else and with nothing written (done, in doubt
       // or answered by the site): the AI's fix is one press on this card. After a write, none: the card says what was done.
-      const wrote = records.some(r => r.outcome === 'done' || r.outcome === 'unknown' || r.outcome === 'site-refused')
-      e.fixDraft = draft !== null && (e.next === null || e.next.kind === 'question') && !wrote && draftCanMend(end) ? true : null
+      e.fixDraft = draft !== null && (e.next === null || e.next.kind === 'question') && !outcome.reached && draftCanMend(end) ? true : null
       // The write in doubt the server knows (it had a permit): the person may answer about it on the card, past its window —
       // an unknown one, else a refused one nobody found unchanged (agent-browser.md "Sent is not done").
-      const doubt = records.find(r => r.outcome === 'unknown' && typeof r.write === 'number') ?? openRefusals(records).find(r => typeof r.write === 'number')
+      const doubt = outcome.ask
       e.inDoubt = doubt ? { write: doubt.write as number, from: confirmableAt(doubt.permittedAt ?? null), line: doubt.line } : null
       // The server's own time for the answer (and whatever it already knows of that write) drives the card's buttons.
       if (e.inDoubt) await syncDoubt(e)
@@ -1327,7 +1312,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       const carried = onward ? carriedWordsForAi(onward, seen.map(s => s.label).filter(l => !onward.some(c => c.label === l))) : ''
       const answered = (onward: boolean) => [wordsFor(onward), carried].filter(Boolean).join('\n')
       if (!input.signal.aborted && workMayAskAgain(end)) return { ...said(answered(false)), again: answered(true) }
-      const settled = !input.signal.aborted && workSettled(end, records.map(r => r.outcome))
+      const settled = !input.signal.aborted && outcome.settled
       // Nothing left for the person to do with it either: a look may close the window it opened (`leftOver`). A write whose
       // number was not taken off the site stays on the screen: that page is all there is to say it was made.
       const numbered = doneRecords.length === 0 || toCarry.some(c => c.read.value.kind === 'code')
@@ -1607,17 +1592,9 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
     const w = (got.value as { writes?: unknown } | null)?.writes
     const write = Array.isArray(w) ? (w as Array<Record<string, unknown>>).find(x => x?.write === doubt.write) : undefined
     if (!write) return
-    const confirmed = write.confirmed as { answer?: unknown } | null | undefined
-    if (confirmed && (confirmed.answer === 'done' || confirmed.answer === 'not_done')) {
-      await settleDoubt(e, confirmed.answer, confirmed.answer === 'done' ? CW.confirmedDone : CW.confirmedNotDone)
-    } else if (write.state === 'done' || write.state === 'verified') {
-      await settleDoubt(e, 'done', CW.lateDone)
-    } else if (write.state === 'refused' && write.checked !== false) {
-      // Read again and found unchanged (or an older server, which says nothing of it): not saved.
-      await settleDoubt(e, 'not_done', CW.lateRefused)
-    } else if ((write.state === 'unknown' || write.state === 'refused') && typeof write.confirmableAt === 'string' && Number.isFinite(Date.parse(write.confirmableAt))) {
-      doubt.from = write.confirmableAt
-    }
+    const told = doubtNow(write)
+    if (told?.is === 'open') doubt.from = told.from
+    else if (told) await settleDoubt(e, told.is, told.is === 'done' ? (told.by === 'person' ? CW.confirmedDone : CW.lateDone) : told.by === 'person' ? CW.confirmedNotDone : CW.lateRefused)
   }
 
   /** From when the server takes the person's answer: the permit + 5 s + 30 s (its estimate; it decides on both clocks). */
@@ -1627,34 +1604,15 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
   }
 
   /** The card's result lists (the write card's shape): done, not sent, unknown and what to check by hand. */
-  function resultOf(end: WorkEnd, records: readonly FrameWriteRecord[], headline: string | null): BrowserWriteResultView {
-    // A refused write nobody found unchanged is not "not done" (agent-browser.md "Sent is not done"): it is listed as not known.
-    const open = new Set(openRefusals(records))
-    const unknown = records.filter(r => r.outcome === 'unknown' || open.has(r)).map(r => r.line)
-    return {
-      // A done run with a write still refused is no success: not known while that write is open, else by what was done.
-      outcome: end.kind === 'done' && end.business !== 'refused' ? (end.business === 'nothing-sent' ? 'stopped' : 'succeeded') : end.kind === 'unknown' || (end.kind === 'done' && open.size > 0) ? 'unknown' : records.some(r => r.outcome === 'done') ? 'partial' : 'stopped',
-      headline: headline ?? (end.kind === 'stopped' ? W.stoppedBy[end.why] : end.kind === 'unknown' ? CW.unknown : CW.doneUnconfirmed),
-      done: records.filter(r => r.outcome === 'done').map(r => r.line),
-      notDone: records.filter(r => r.outcome === 'not-sent' || r.outcome === 'refused' || (r.outcome === 'site-refused' && !open.has(r))).map(r => r.line),
-      unknown,
-      byHand: unknown.map(CW.byHand),
-      confirm: null,
-    }
+  function resultOf(outcome: WorkOutcome<FrameWriteRecord>, headline: string): BrowserWriteResultView {
+    const lines = (records: readonly FrameWriteRecord[]) => records.map(r => r.line)
+    const unknown = lines(outcome.inDoubt)
+    return { outcome: outcome.result, headline, done: lines(outcome.done), notDone: lines(outcome.notDone), unknown, byHand: unknown.map(CW.byHand), confirm: null }
   }
 
-  /**
-   * The writes the site refused that no later done write of this run to the very same address put right (its corrected try
-   * settles it).
-   */
-  function stillRefused(records: readonly FrameWriteRecord[]): FrameWriteRecord[] {
-    return records.filter((r, i) => r.outcome === 'site-refused'
-      && !records.slice(i + 1).some(o => o.outcome === 'done' && o.path !== null && o.path === r.path && o.line === r.line))
-  }
-
-  /** Of those, the ones whether saved or not is not known (agent-browser.md "Sent is not done"): not read again and found unchanged. */
-  function openRefusals(records: readonly FrameWriteRecord[]): FrameWriteRecord[] {
-    return stillRefused(records).filter(r => r.refusal !== 'unchanged')
+  /** The result of a run that stopped before its work began (no write was held). */
+  function stoppedResult(why: WorkStopReason): BrowserWriteResultView {
+    return { outcome: 'stopped', headline: W.stoppedBy[why], done: [], notDone: [], unknown: [], byHand: [], confirm: null }
   }
 
   /** This member's card (the main window's IPC asks it; the renderer never gets the approval value). */

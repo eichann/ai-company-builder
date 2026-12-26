@@ -102,7 +102,7 @@ export const RUN_QUESTION_WORDS = {
   ask: (to: string) => `${to}に聞きたいことがあります`,
   askYourself: (to: string) => `${to}に聞いて、答えを入れてください`,
   askInOwnWords: (to: string) => `${to}に自分の言葉で聞いて、答えを入れてください`,
-  findOut: '調べて、分かったら入れてください',
+  findOut: '確かめて、分かったことを入れてください',
   asking: (to: string) => `${to}に聞いています`,
   since: (day: string) => `${day} から待っています`,
   unknown: (to: string) => `${to}は分からないとのことです`,
@@ -140,7 +140,7 @@ export const RUN_QUESTION_WORDS = {
   // Done.
   answered: '答えを入れました',
   answeredLine: '仕事の続きに使います。',
-  unusedLine: '仕事はもう先へ進んでいたので、使われません。',
+  unusedLine: '仕事はもう先へ進んでいたので、今は使われません。',
   handedBack: (from: string) => `${from}に戻しました`,
   tookBack: '取り下げました',
   stopped: '聞くのをやめました',

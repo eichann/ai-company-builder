@@ -21,7 +21,9 @@ export function sqliteRunQuestionRepository(conn: Database.Database, companyId: 
     ofWait: waitId => all('wait_id', waitId).at(-1) ?? null,
     askedIn: waitId => all('wait_id', waitId).map(q => q.asked),
     openTo(userId, limit) {
-      return (conn.prepare(`SELECT ${COLUMNS} FROM run_questions WHERE company_id = ? AND asked_to = ? AND state = 'open' ORDER BY sent_at DESC, id LIMIT ?`)
+      return (conn.prepare(`SELECT ${COLUMNS} FROM run_questions WHERE company_id = ? AND asked_to = ? AND state = 'open'
+        AND EXISTS (SELECT 1 FROM run_waits w WHERE w.company_id = run_questions.company_id AND w.id = run_questions.wait_id AND w.state = 'waiting')
+        ORDER BY sent_at DESC, id LIMIT ?`)
         .all(companyId, userId, limit) as DbRow[]).map(toRow)
     },
     propose(q) {

@@ -18,9 +18,10 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import {
-  BROWSER_OPERATOR_WORK_PROMPT, BROWSER_OPERATOR_WORK_PREVIEW_PROMPT, BROWSER_WORK_CARD_WORDS as CW, BROWSER_WORK_WORDS as W, WORK_STOP_REASONS,
+  BROWSER_OPERATOR_WORK_PROMPT, BROWSER_OPERATOR_WORK_PREVIEW_PROMPT, BROWSER_WORK_CARD_WORDS as CW, BROWSER_WORK_WORDS as W, 
   workBusyWords, workMaterial, workWordsForAi,
 } from '../shared/browser-frame-writes'
+import { WORK_STOP_REASONS } from '../shared/browser-work-outcome'
 import { BROWSER_INSPECTION_CARD_WORDS } from '../shared/browser-inspection'
 import { readBrowserPageSnapshot, type BrowserBrowseSurface, type BrowserPageSnapshot } from '../shared/browser-browse'
 import { createPendingEnds, PENDING_END_DELAYS_MS, sendEnd } from '../electron/features/browser/pending-ends'
