@@ -38,3 +38,18 @@ test('ほかの記録や数が違えば落ち、違いは見本の id で言う'
   assert.equal(r.pass, false)
   assert.match(String(r.failure?.got.answer), /"id":"deal-000001"/)
 })
+
+test('ケースの中で作った記録は {record:名前} で書く。同じ名前の題を、その記録の id とは取り違えない', async () => {
+  const made = 'c0a8012e-7b1d-4f7e-9a35-0d2f6f1f7a10'
+  const text = (wanted: string) => `name: 計算\nkind: example\nsteps:\n  - { as: u-sato, act: go, record: deal-000001, save: 月の行 }\n  - { as: u-sato, compute: f, expect: { answer: { row: "${wanted}" } } }\n`
+  const passes = async (row: string, wanted: string) => {
+    const parsed = parseCase('c.yaml', text(wanted))
+    assert.ok(parsed.ok, JSON.stringify(parsed))
+    const w = companyAnswering({ row })
+    const answers = w.as('u-sato')
+    const req = async (method: string, path: string, body?: unknown) => (path.endsWith('/actions/go') ? { status: 200, body: { success: true, data: {} }, data: { record: { id: made } } } : answers(method as 'GET', path, body))
+    return (await runCase({ ...w, as: () => req } as unknown as RealWorld, parsed.value, '0.1.0')).pass
+  }
+  assert.equal(await passes(made, '{record:月の行}'), true)
+  assert.equal(await passes('月の行', '{record:月の行}'), false)
+})

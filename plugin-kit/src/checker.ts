@@ -78,9 +78,9 @@ import { waitingFindings } from './waiting-states'
 import { writtenBackFindings } from './written-back'
 
 export type Severity = 'error' | 'warning' | 'info'
-export type RuleId = 'package' | 'dead-end' | 'step-records' | 'not-written-back' | 'ai-turn-no-human' | 'role-unassigned' | 'setting-unread' | 'ui-app' | 'ui-op' | 'ui-network' | 'ui-silent' | 'ui-chat' | 'ui-look' | 'sample-data' | 'open-create' | 'ai-make-range'
+export type RuleId = 'package' | 'dead-end' | 'step-records' | 'not-written-back' | 'ai-turn-no-human' | 'role-unassigned' | 'setting-unread' | 'ui-app' | 'ui-op' | 'ui-network' | 'ui-silent' | 'ui-chat' | 'ui-look' | 'ui-names' | 'sample-data' | 'open-create' | 'ai-make-range'
   | 'sheet-words' | 'seen-number' | 'procedure-tool' | 'ui-build' | 'ui-file' | 'step-name' | 'waits-unannounced' | 'prior-on-action' | 'asked-ai-judges' | 'type-rule' | 'unique' | 'left-out-choice'
-  | 'outside-no-approvals' | 'parent-audience' | 'asked-ai-left-out' | 'ui-class' | 'ui-names'
+  | 'outside-no-approvals' | 'parent-audience' | 'asked-ai-left-out' | 'ui-class'
   /** A problem of the plugin repository's waiver file (waivers.ts). */
   | 'waiver'
   /** Something the connector beside it does not declare (connector-use.ts). */
@@ -604,7 +604,7 @@ export function uiFindings(manifest: PluginManifest, types: Record<string, TypeD
         }
       }
       const classic = [...text.replace(/<!--[\s\S]*?-->/g, '').matchAll(/<script\b([^>]*)>/gi)].filter(m => !/\btype\s*=\s*["']?module\b/i.test(m[1])).flatMap(m => {
-        const src = /\bsrc\s*=\s*["']([^"'#?]+)/i.exec(m[1])?.[1].trim()
+        const src = /\bsrc\s*=\s*["']?([^"'\s#?]+)/i.exec(m[1])?.[1]
         const at = src === undefined ? undefined : posix.normalize(posix.join(posix.dirname(f.path), src))
         return scripts.filter(s => s.path === at)
       })

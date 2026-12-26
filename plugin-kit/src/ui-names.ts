@@ -24,12 +24,21 @@ function clash(before: string, text: string): { name: string; line: number } | n
   }
 }
 
+/** `var top` alone runs (its value is just never kept), so only a declaration that stops the script is a clash. */
+function windowClash(text: string): { name: string; line: number } | null {
+  for (const name of WINDOW_NAMES) {
+    const c = clash(`let ${name};`, text)
+    if (c && (clash(`var ${name};`, text) || new RegExp(`\\bfunction\\s*\\*?\\s*${name}\\b`).test(text.split('\n')[c.line - 1] ?? ''))) return c
+  }
+  return null
+}
+
 /** `scripts`: one page's classic scripts in the order it loads them (a module has a top level of its own). */
 export function nameClashes(scripts: readonly PageScript[]): NameClash[] {
   const out: NameClash[] = []
   let before = ''
   for (const s of scripts) {
-    const own = clash(`let ${WINDOW_NAMES.join(', ')};`, s.text)
+    const own = windowClash(s.text)
     const others = own ? null : clash(before, s.text)
     if (own) out.push({ path: s.path, ...own, with: 'window' })
     else if (others) out.push({ path: s.path, ...others, with: 'script' })

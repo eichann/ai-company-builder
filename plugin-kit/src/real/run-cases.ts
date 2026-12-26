@@ -60,11 +60,12 @@ export async function runCase(w: RealWorld, c: AcceptanceCase, manifestVersion: 
   /**
    * A computation's answer with the test company's ids said as the sample's, so a case may write `deal-1` as it does for
    * `acb-kit compute`, or {record:deal-1}. This way round, since the company's ids are random: a word of an answer that
-   * happens to be a sample's id is never taken for one. The sample's name comes before the case's own for the same record.
+   * happens to be a sample's id is never taken for one. A record the case made itself is said as {record:<its save>}, not
+   * as the bare name, which may be its title too.
    */
   const inSampleIds = (answer: string): string => {
     const { userIds, recordIds } = names()
-    const known = [...Object.entries(recordIds), ...Object.entries(userIds), ...Object.entries(w.recordIds)]
+    const known = [...Object.entries(recordIds).map(([name, id]) => [`{record:${name}}`, id]), ...Object.entries(userIds), ...Object.entries(w.recordIds)]
     const sampleOf = new Map(known.map(([sample, id]) => [id, sample]))
     let text = answer
     for (const [id, sample] of sampleOf) text = text.replaceAll(JSON.stringify(id).slice(1, -1), () => JSON.stringify(sample).slice(1, -1))

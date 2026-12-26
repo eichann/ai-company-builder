@@ -241,16 +241,16 @@ test('ui-names: 一番外側で、ブラウザの決まった名前や、先に�
   const at = (r: ReturnType<typeof variant>) => errors(r.findings, 'ui-names').map(f => [f.where, /「(\w+)」/.exec(f.message)?.[1]])
   // The sample's own screens, and the kit's parts they load, clash nowhere.
   assert.deepEqual(at(variant({})), [])
-  for (const code of ['const top = 1', 'function top() {}', 'let a = 1, top = 2', 'var top = 1', 'const { left, top } = {}', 'class top {}']) {
+  for (const code of ['const top = 1', 'function top() {}', 'let a = 1, top = 2', 'const { left, top } = {}', 'class top {}']) {
     const line = readFileSync(join(SAMPLE_DIR, 'ui', 'index.js'), 'utf8').split('\n').findIndex(l => l.startsWith('async function load() {')) + 1
     assert.deepEqual(at(withCode(code)), [[`ui/index.js:${line}`, 'top']], code)
   }
   assert.deepEqual(at(withCode('const location = 1')).map(x => x[1]), ['location'])
   // Inside a function, a member, a word or a comment is not the page's top level; a name the window lets a script take is fine.
-  for (const code of ['function a() { const top = 1; return top }', '{ const top = 1; void top }', 'const box = { top: 1 }', "const say = 'const top = 1' // const top", 'const name = 1', 'const { top: above } = {}']) assert.deepEqual(at(withCode(code)), [], code)
+  for (const code of ['function a() { const top = 1; return top }', '{ const top = 1; void top }', 'const box = { top: 1 }', "const say = 'const top = 1' // const top", 'const name = 1', 'var top = 1', 'const { top: above } = {}']) assert.deepEqual(at(withCode(code)), [], code)
 
   const page = (tags: string) => variant({ 'ui/a.js': 'const rows = 1\n', 'ui/b.js': '\nconst rows = 2\n', 'ui/two.html': `<!doctype html>${tags}` })
-  assert.deepEqual(at(page('<script src="./a.js"></script><script src="./b.js"></script>')), [['ui/b.js:2', 'rows']])
+  assert.deepEqual(at(page('<script src="./a.js"></script><script defer src=./b.js></script>')), [['ui/b.js:2', 'rows']])
   // A module has a top level of its own, and a script left out in a comment is not loaded.
   assert.deepEqual(at(page('<script src="./a.js"></script><script type="module" src="./b.js"></script><!-- <script src="./b.js"></script> -->')), [])
 })
