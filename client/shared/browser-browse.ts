@@ -472,21 +472,23 @@ export function readBrowserDateKind(text: unknown): BrowserDateKind | null {
   return isBrowserDateKind(v) ? v : null
 }
 
+/** A postal code and a phone number as their hyphens or the area code's brackets part them; no other digits are parted by a mark that says nothing. */
+const PARTED_POSTAL = /^\d{3}-\d{4}$/
+const PARTED_PHONE = /^(?:0\d{1,4}-|\(0\d{1,4}\)-?)\d{1,4}-\d{4}$/
+
 /**
- * Whether `got` is `want` written another way, and nothing else: full and half width, spaces, letter case, a number's
- * thousands commas, yen sign and `.00`, the hyphens of a postal or phone number (seven digits or more). Only what is
- * listed here counts: any other difference may be another value.
+ * Whether `got` is `want` written another way, and nothing else: full and half width, letter case, spaces (never one that
+ * parts two numbers), a number's thousands commas, yen sign and `.00`, the parting of a postal code or a phone number that
+ * the other side holds as digits alone. Only what is listed here counts: any other difference may be another value.
  */
 export function sameButForm(want: string, got: string): boolean {
-  const plain = (s: string) => {
-    const t = s.normalize('NFKC').toLowerCase().replace(/\s+/g, '').replace(/[\u2010-\u2015\u2212]/g, '-')
-    if (/^-?[¥$]?-?\d+(,\d{3})*(\.\d+)?円?$/.test(t)) return t.replace(/[,¥円]/g, '').replace(/\.0+$/, '')
-    return t
-  }
+  // Only the full- and half-width signs are folded: `²` or `①` is not the digit.
+  const plain = (s: string) => s.normalize('NFC').replace(/[\uff01-\uff9f\uffe5]+/g, w => w.normalize('NFKC')).toLowerCase()
+    .replace(/[\u2010-\u2015\u2212]/g, '-').replace(/\s+/g, ' ').trim().replace(/(?<![\p{N}.,+-]) | (?![\p{N}.,+-])/gu, '')
+  const number = (t: string) => (/^-?[¥$]?-?(\d+|\d{1,3}(,\d{3})+)(\.\d+)?円?$/.test(t) ? t.replace(/[,¥円]/g, '').replace(/\.0+$/, '') : t)
+  const parted = (whole: string, t: string) => (/^\d{7}$/.test(whole) ? PARTED_POSTAL.test(t) : /^0\d{9,10}$/.test(whole) && PARTED_PHONE.test(t)) && t.replace(/\D/g, '') === whole
   const [a, b] = [plain(want), plain(got)]
-  // One side the digits alone: the other's hyphens only part them (two ways of parting may be two dates).
-  const digits = (whole: string, parted: string) => /^\d{7,}$/.test(whole) && /^\(?\d[\d()-]+$/.test(parted) && parted.replace(/[()-]/g, '') === whole
-  return a === b || digits(a, b) || digits(b, a)
+  return number(a) === number(b) || parted(a, b) || parted(b, a)
 }
 
 /** What was typed against what the field holds afterwards (`BROWSER_TYPED_RESULTS`). */
