@@ -84,17 +84,18 @@ export function createPluginEvaluation(deps: Pick<PluginServiceDeps, 'companyDat
   /**
    * The mapping in force, as it is used now. Someone in its people tables who left the company does not stop it for
    * everyone else: their row stands for nobody (`withoutLeavers`). `people`: whom its tables name, for the admin pages.
-   * The package's recommended text, put in force unread at the first install, is still judged as a text being saved
-   * while it names nobody of this company: that is another company's people, not someone who left.
+   * The package's recommended text is put in force unchecked at the first install, so until it has brought a record in,
+   * someone it names who is not here is not known to have left: it is judged as a text being saved.
    */
-  function parseInForce(companyId: string, business: Pick<ShelfPackage, 'recommendedMapping'>, pkg: PluginPackage, text: string):
+  function parseInForce(companyId: string, business: ShelfPackage, pkg: PluginPackage, text: string):
     { ok: true; mapping: PluginMapping; people: PluginMappingPerson[] } | { ok: false; errors: string[] } {
     const parsed = parsePluginMapping(text, pkg)
     if (!parsed.ok) return parsed
     const isMember = (id: string) => deps.isMember(companyId, id)
     const named = [...new Set(Object.values(parsed.value.people).flatMap(rows => Object.values(rows)).flatMap(id => id ?? []))]
-    const neverFitted = text === business.recommendedMapping && !named.some(isMember)
-    const problems = [...placeProblems(companyId, parsed.value), ...(neverFitted ? peopleProblems(companyId, parsed.value) : [])]
+    const unchecked = text === business.recommendedMapping && !named.every(isMember)
+      && companyData.forCompany(companyId).plugins.linkedRecordIds(business.pkg.manifest.id).length === 0
+    const problems = [...placeProblems(companyId, parsed.value), ...(unchecked ? peopleProblems(companyId, parsed.value) : [])]
     if (problems.length > 0) return { ok: false, errors: problems }
     return { ok: true, mapping: withoutLeavers(parsed.value, isMember), people: named.map(id => ({ id, gone: !isMember(id) })) }
   }
