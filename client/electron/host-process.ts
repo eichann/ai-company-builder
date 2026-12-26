@@ -67,7 +67,9 @@ export function stopHostProcess(child: ChildProcess, signal: NodeJS.Signals = 'S
     // An ended program's number may already be another program's.
     if (child.exitCode !== null || child.signalCode !== null) return
     const killer = spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' })
-    killer.on('error', () => child.kill(signal))
+    const alone = () => { if (child.exitCode === null && child.signalCode === null) child.kill(signal) }
+    killer.on('error', alone)
+    killer.on('exit', code => { if (code !== 0) alone() })
     return
   }
   if (child.pid && ownGroups.has(child)) {

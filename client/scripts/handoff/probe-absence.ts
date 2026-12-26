@@ -24,7 +24,7 @@ if (provider === 'codex') {
 } else {
   for (const key of ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL']) delete env[key]
   result = await new Promise(resolve => {
-    const child = startHostProcess({ command: process.env.ACB_HANDOFF_CLAUDE_CLI || path.join(os.homedir(), '.local/bin/claude'), args: ['-p', '--resume', sessionId, '--model', 'haiku', '--safe-mode', '--tools', '', '--strict-mcp-config', '--disable-slash-commands', '--no-session-persistence', '--setting-sources', '', '--output-format', 'json'], cwd: path.join(directory, 'empty-project'), env: { ...process.env, ...env } })
+    const child = startHostProcess({ command: process.env.ACB_HANDOFF_CLAUDE_CLI || path.join(os.homedir(), '.local/bin/claude'), args: ['-p', '--resume', sessionId, '--model', 'haiku', '--safe-mode', '--tools', '', '--strict-mcp-config', '--disable-slash-commands', '--no-session-persistence', '--setting-sources', '', '--output-format', 'json'], cwd: path.join(directory, 'empty-project'), env: { ...process.env, ...env, CLAUDECODE: undefined } })
     let output = ''
     let stderr = ''
     const timer = setTimeout(() => child.kill('SIGKILL'), 15_000)
