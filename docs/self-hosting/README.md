@@ -586,6 +586,8 @@ sudo dpkg-reconfigure -plow unattended-upgrades
 | Application database | `data/app.sqlite` | **Critical** |
 | Authentication database | `data/auth.sqlite` | **Critical** |
 | Git repositories | `data/repos/` | **Critical** |
+| Files held for members (if any) | `data/holding/` | **Critical** |
+| Archives of deleted private folders (if any) | `data/backups/` | Important |
 | Environment file | `.env` | **Critical** |
 | Key broker KEK (if used) | e.g. `/etc/acb/broker-kek` | **Critical** — keep its copy in a password manager, never next to the database backups |
 
@@ -597,6 +599,7 @@ them; the directory needs no backup and can be deleted.
 ```bash
 #!/bin/bash
 # backup.sh - Run daily via cron
+set -euo pipefail   # stop at a failure: no "completed", and no older backup removed
 BACKUP_DIR="/home/deploy/backups/$(date +%Y-%m-%d_%H%M%S)"
 DATA_DIR="/home/deploy/ai-company-builder/data"
 
@@ -606,14 +609,16 @@ mkdir -p "$BACKUP_DIR"
 sqlite3 "$DATA_DIR/app.sqlite" ".backup '$BACKUP_DIR/app.sqlite'"
 sqlite3 "$DATA_DIR/auth.sqlite" ".backup '$BACKUP_DIR/auth.sqlite'"
 
-# Git repositories
-cp -r "$DATA_DIR/repos" "$BACKUP_DIR/repos"
+# Git repositories, and what is held or archived (if any)
+for dir in repos holding backups; do
+  if [ -d "$DATA_DIR/$dir" ]; then cp -a "$DATA_DIR/$dir" "$BACKUP_DIR/$dir"; fi
+done
 
 # Environment
 cp /home/deploy/ai-company-builder/.env "$BACKUP_DIR/.env"
 
 # Clean up backups older than 30 days
-find /home/deploy/backups -maxdepth 1 -type d -mtime +30 -exec rm -rf {} +
+find /home/deploy/backups -mindepth 1 -maxdepth 1 -type d -mtime +30 -exec rm -rf {} +
 
 echo "Backup completed: $BACKUP_DIR"
 ```
@@ -632,12 +637,25 @@ crontab -e
 
 ```bash
 cd ~/ai-company-builder
-docker compose --project-directory . -f docs/self-hosting/docker-compose.production.yml down
-cp /path/to/backup/app.sqlite data/app.sqlite
-cp /path/to/backup/auth.sqlite data/auth.sqlite
-cp -r /path/to/backup/repos data/repos
-docker compose --project-directory . -f docs/self-hosting/docker-compose.production.yml up -d
+BACKUP=/path/to/backup   # the backup directory to restore
+COMPOSE="docker compose --project-directory . -f docs/self-hosting/docker-compose.production.yml"
+
+# The data in place is kept under another name; the backup goes into an empty data/. A failure stops here (nothing starts).
+ls "$BACKUP/app.sqlite" "$BACKUP/auth.sqlite" "$BACKUP/repos" > /dev/null &&
+  $COMPOSE down &&
+  mv data "data.before-restore-$(date +%Y%m%d%H%M%S)" &&
+  mkdir data &&
+  cp -a "$BACKUP/." data/ &&
+  rm -f data/.env &&
+  $COMPOSE run --rm --no-deps api node --import tsx src/cli/company-archive.ts pause-after-restore --all &&
+  $COMPOSE up -d
 ```
+
+- **On a new server**, first put the backup's `.env` into the checkout and run `mkdir -p data`. With the key broker, its KEK file is needed too.
+- If `pause-after-restore` stops because it cannot write, `data/` does not belong to `ACB_UID`: run the `chown` of step 2.3, then go on from the `$COMPOSE run …` line.
+- `pause-after-restore --all` runs **before** the server starts. The restored data does not know what was sent outside, or which scheduled work was done, after the backup was taken: started as it is, it could send the same thing again. The command stops every company's scheduled work and AI, and tells the owners and admins.
+- Once it runs, check what was already done in the outside services; then an owner or admin resumes the AI and the scheduled work.
+- Keep `data.before-restore-…` until you have checked that everything is back.
 
 ---
 
