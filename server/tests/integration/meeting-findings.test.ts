@@ -99,7 +99,7 @@ beforeAll(async () => {
   const sales = seed.events.find(e => e.id === GOOGLE_SEED.salesEvent)!
   sales.attendees.push({ email: GOOGLE_SEED.colleague, responseStatus: 'accepted' })
   seed.conferences.find(c => c.id === GOOGLE_SEED.salesConference)!.participants.push(GOOGLE_SEED.colleague)
-  ;({ google, stop: stopGoogle } = await startPracticeGoogle({ publicUrl: PUBLIC, clients: [{ clientId: CLIENT_ID, clientSecret: SECRET }], seed }))
+  ;({ google, stop: stopGoogle } = await startPracticeGoogle({ publicUrl: PUBLIC, clients: [{ clientId: CLIENT_ID, clientSecret: SECRET }], fake: { seed } }))
   for (const level of ['log', 'warn', 'error', 'info'] as const) {
     vi.spyOn(console, level).mockImplementation((...args: unknown[]) => { logLines.push(args.map(String).join(' ')) })
   }

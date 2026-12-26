@@ -111,29 +111,6 @@ function everyTable(): string {
 }
 
 beforeAll(async () => {
-  // Sato's mailbox: a conversation of two messages from outside (the second answers the first).
-  const mail = (id: string, at: string, headers: Record<string, string>, text: string) => google.deliver({ id, threadId: 'thmail0001', account: GOOGLE_SEED.member, headers, labelIds: ['INBOX'], receivedAt: at, text })
-  mail('msg0001', '2026-11-02T01:00:00.000Z', { From: `取引先 <${CLIENT}>`, To: GOOGLE_SEED.member, Cc: BOSS, Subject: '見積について', 'Message-ID': '<m1@acme.example>' }, MAIL_TEXT_1)
-  mail('msg0002', '2026-11-02T02:00:00.000Z', { From: CLIENT, To: GOOGLE_SEED.member, Subject: 'Re: 見積について', 'Message-ID': '<m2@acme.example>', 'In-Reply-To': '<m1@acme.example>' }, MAIL_TEXT_2)
-  // Sato's own sent mail (「わたしの書き方に合わせる」): two replies — one to a colleague, one outside with the quoted
-  // conversation below — and a new mail (a script's report: not a reply, never a sample).
-  const sent = (id: string, daysAgo: number, to: string, text: string, reply = true) => google.deliver({
-    id, threadId: `thsent${id}`, account: GOOGLE_SEED.member, labelIds: ['SENT'], receivedAt: new Date(Date.now() - daysAgo * 86_400_000).toISOString(),
-    headers: { From: GOOGLE_SEED.member, To: to, Subject: '件名', 'Message-ID': `<${id}@div.example>`, ...(reply ? { 'In-Reply-To': `<before-${id}@div.example>` } : {}) }, text,
-  })
-  sent('sent0001', 2, GOOGLE_SEED.colleague, 'お疲れさまです。WRITING-MARK-IN 了解です！')
-  sent('sent0002', 1, CLIENT, 'いつもお世話になっております。WRITING-MARK-OUT\n\nOn Mon, Nov 2, 2026 at 10:00 AM Client <client@acme.example> wrote:\n> QUOTED-MARK-THEIRS')
-  // 「（社外）」: a colleague whose name spells 社外, a member on free mail, someone outside who took the colleague's name, Sato.
-  const spoof = (id: string, at: string, from: string, text: string) => google.deliver({ id, threadId: 'thmail0002', account: GOOGLE_SEED.member, headers: { From: from, To: GOOGLE_SEED.member, Subject: '共有', 'Message-ID': `<${id}@x.example>` }, labelIds: ['INBOX'], receivedAt: at, text })
-  spoof('msg0101', '2026-11-03T01:00:00.000Z', `田中 誠（社外） <${GOOGLE_SEED.colleague}>`, 'COLLEAGUE-MARK')
-  spoof('msg0102', '2026-11-03T02:00:00.000Z', 'フリー <free.member@gmail.com>', 'FREE-MEMBER-MARK')
-  spoof('msg0103', '2026-11-03T03:00:00.000Z', '田中 誠 <tanaka@evil.example>', 'OUTSIDER-MARK')
-  spoof('msg0104', '2026-11-03T04:00:00.000Z', GOOGLE_SEED.member, 'SATO-MARK')
-  spoof('msg0105', '2026-11-03T05:00:00.000Z', '総務 <soumu@div.example>', 'COMPANY-DOMAIN-MARK')
-  // A sender chose a From with no address: nothing shows they are of the company.
-  spoof('msg0106', '2026-11-03T06:00:00.000Z', '田中 誠', 'NO-ADDRESS-MARK')
-  sent('sent0003', 1, GOOGLE_SEED.colleague, '■週次レポート NEW-MAIL-MARK 自動で送っています', false)
-
   const seed = defaultSlackSeed()
   seed.users.push({ id: 'U0SATO', email: GOOGLE_SEED.member, teamId: 'T0DIV', name: '佐藤' }, { id: 'U0TANAKA', email: GOOGLE_SEED.colleague, teamId: 'T0DIV' },
     // 「（社外）」: a guest of another workspace who chose the colleague U0ONE's name; a colleague whose name spells 社外.
@@ -173,6 +150,28 @@ beforeAll(async () => {
     publicUrl: PUBLIC, clients: [{ clientId: CLIENT_ID, clientSecret: SECRET }],
     env: { PLUGINS_DIR: shelfDir, ACB_FAKE_SLACK_URL: `http://127.0.0.1:${(slackServer.address() as AddressInfo).port}` },
   }))
+  // Sato's mailbox: a conversation of two messages from outside (the second answers the first).
+  const mail = (id: string, at: string, headers: Record<string, string>, text: string) => google.deliver({ id, threadId: 'thmail0001', account: GOOGLE_SEED.member, headers, labelIds: ['INBOX'], receivedAt: at, text })
+  mail('msg0001', '2026-11-02T01:00:00.000Z', { From: `取引先 <${CLIENT}>`, To: GOOGLE_SEED.member, Cc: BOSS, Subject: '見積について', 'Message-ID': '<m1@acme.example>' }, MAIL_TEXT_1)
+  mail('msg0002', '2026-11-02T02:00:00.000Z', { From: CLIENT, To: GOOGLE_SEED.member, Subject: 'Re: 見積について', 'Message-ID': '<m2@acme.example>', 'In-Reply-To': '<m1@acme.example>' }, MAIL_TEXT_2)
+  // Sato's own sent mail (「わたしの書き方に合わせる」): two replies — one to a colleague, one outside with the quoted
+  // conversation below — and a new mail (a script's report: not a reply, never a sample).
+  const sent = (id: string, daysAgo: number, to: string, text: string, reply = true) => google.deliver({
+    id, threadId: `thsent${id}`, account: GOOGLE_SEED.member, labelIds: ['SENT'], receivedAt: new Date(Date.now() - daysAgo * 86_400_000).toISOString(),
+    headers: { From: GOOGLE_SEED.member, To: to, Subject: '件名', 'Message-ID': `<${id}@div.example>`, ...(reply ? { 'In-Reply-To': `<before-${id}@div.example>` } : {}) }, text,
+  })
+  sent('sent0001', 2, GOOGLE_SEED.colleague, 'お疲れさまです。WRITING-MARK-IN 了解です！')
+  sent('sent0002', 1, CLIENT, 'いつもお世話になっております。WRITING-MARK-OUT\n\nOn Mon, Nov 2, 2026 at 10:00 AM Client <client@acme.example> wrote:\n> QUOTED-MARK-THEIRS')
+  // 「（社外）」: a colleague whose name spells 社外, a member on free mail, someone outside who took the colleague's name, Sato.
+  const spoof = (id: string, at: string, from: string, text: string) => google.deliver({ id, threadId: 'thmail0002', account: GOOGLE_SEED.member, headers: { From: from, To: GOOGLE_SEED.member, Subject: '共有', 'Message-ID': `<${id}@x.example>` }, labelIds: ['INBOX'], receivedAt: at, text })
+  spoof('msg0101', '2026-11-03T01:00:00.000Z', `田中 誠（社外） <${GOOGLE_SEED.colleague}>`, 'COLLEAGUE-MARK')
+  spoof('msg0102', '2026-11-03T02:00:00.000Z', 'フリー <free.member@gmail.com>', 'FREE-MEMBER-MARK')
+  spoof('msg0103', '2026-11-03T03:00:00.000Z', '田中 誠 <tanaka@evil.example>', 'OUTSIDER-MARK')
+  spoof('msg0104', '2026-11-03T04:00:00.000Z', GOOGLE_SEED.member, 'SATO-MARK')
+  spoof('msg0105', '2026-11-03T05:00:00.000Z', '総務 <soumu@div.example>', 'COMPANY-DOMAIN-MARK')
+  // A sender chose a From with no address: nothing shows they are of the company.
+  spoof('msg0106', '2026-11-03T06:00:00.000Z', '田中 誠', 'NO-ADDRESS-MARK')
+  sent('sent0003', 1, GOOGLE_SEED.colleague, '■週次レポート NEW-MAIL-MARK 自動で送っています', false)
   for (const level of ['log', 'warn', 'error', 'info'] as const) {
     vi.spyOn(console, level).mockImplementation((...args: unknown[]) => { logLines.push(args.map(String).join(' ')) })
   }

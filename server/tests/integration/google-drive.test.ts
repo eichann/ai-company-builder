@@ -119,7 +119,7 @@ const answering: { on: ((url: URL) => void) | null } = { on: null }
 
 beforeAll(async () => {
   ;({ google, stop: stopGoogle } = await startPracticeGoogle({
-    publicUrl: PUBLIC, clients: [{ clientId: CLIENT_ID, clientSecret: SECRET }], monoMs: () => virtual.at,
+    publicUrl: PUBLIC, clients: [{ clientId: CLIENT_ID, clientSecret: SECRET }], fake: { monoMs: () => virtual.at },
     env: { ACB_DRIVE_DOC_SETTLE_MS: '0', ACB_DRIVE_DOC_QUIET_MS: '0', ACB_DRIVE_DOC_GAP_MS: '0' },
     around: async (req, answer) => { const r = await answer(); answering.on?.(new URL(req.url)); return r },
   }))

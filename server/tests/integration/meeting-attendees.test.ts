@@ -179,7 +179,7 @@ async function allow(user: string, email: string) {
 
 beforeAll(async () => {
   ;({ google, stop: stopGoogle } = await startPracticeGoogle({
-    publicUrl: PUBLIC, clients: [{ clientId: CLIENT_ID, clientSecret: SECRET }], seed: seed(),
+    publicUrl: PUBLIC, clients: [{ clientId: CLIENT_ID, clientSecret: SECRET }], fake: { seed: seed() },
   }))
   for (const level of ['log', 'warn', 'error', 'info'] as const) {
     vi.spyOn(console, level).mockImplementation((...args: unknown[]) => { logLines.push(args.map(String).join(' ')) })

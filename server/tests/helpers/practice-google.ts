@@ -8,18 +8,19 @@ import type { AddressInfo } from 'net'
 import { join } from 'path'
 import { serve, type ServerType } from '@hono/node-server'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
-import { createFakeGoogle, type FakeGoogle } from '../fakes/google/fake-google'
+import { createFakeGoogle, type FakeGoogle, type FakeGoogleOptions } from '../fakes/google/fake-google'
 
 export async function startPracticeGoogle(o: {
   publicUrl: string
   clients: { clientId: string; clientSecret: string }[]
-  seed?: NonNullable<Parameters<typeof createFakeGoogle>[0]>['seed']
+  /** The fake's own options (its seed, its clock). */
+  fake?: FakeGoogleOptions
   /** More settings of the server, taken back by `stop` too. */
   env?: Record<string, string>
   /** Around each answer of the fake (a race test acts there). */
   around?: (req: Request, answer: () => Promise<Response>) => Promise<Response>
 }): Promise<{ google: FakeGoogle; stop: () => Promise<void> }> {
-  const google = createFakeGoogle(o.seed ? { seed: o.seed } : {})
+  const google = createFakeGoogle(o.fake)
   for (const c of o.clients) google.addClient({ ...c, redirectUris: [`${o.publicUrl}/api/oauth/google/callback`] })
   const answer = async (req: Request, ...rest: unknown[]) => (google.app.fetch as (...a: unknown[]) => Response | Promise<Response>)(req, ...rest)
   const fetch = (req: Request, ...rest: unknown[]) => (o.around ? o.around(req, () => answer(req, ...rest)) : answer(req, ...rest))

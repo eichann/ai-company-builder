@@ -139,7 +139,7 @@ beforeAll(async () => {
   shelfDir = makeTempDir('acb-mn-shelf-')
   putSampleHub(shelfDir)
   ;({ google, stop: stopGoogle } = await startPracticeGoogle({
-    publicUrl: PUBLIC, clients: [{ clientId: CLIENT_ID, clientSecret: SECRET }], seed,
+    publicUrl: PUBLIC, clients: [{ clientId: CLIENT_ID, clientSecret: SECRET }], fake: { seed },
     env: { PLUGINS_DIR: shelfDir, ACB_FAKE_HUBSPOT_URL: `http://127.0.0.1:${(hubspotServer.address() as AddressInfo).port}` },
   }))
   for (const level of ['log', 'warn', 'error', 'info'] as const) {

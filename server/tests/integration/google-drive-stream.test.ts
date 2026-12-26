@@ -123,7 +123,7 @@ beforeAll(async () => {
   seed.driveFiles = [...(seed.driveFiles ?? []), video(VIDEO, VIDEO_NAME), video(OTHER_VIDEO, '別の動画.mp4')]
   seed.users = [...seed.users, { email: EMAILS['m-owner'], sub: '110000000000000000099', name: '持ち主', givenName: '主', familyName: '持ち', hd: GOOGLE_SEED.internalDomain }]
   ;({ google, stop: stopGoogle } = await startPracticeGoogle({
-    publicUrl: PUBLIC, clients: [{ clientId: CLIENT_ID, clientSecret: SECRET }], seed,
+    publicUrl: PUBLIC, clients: [{ clientId: CLIENT_ID, clientSecret: SECRET }], fake: { seed },
     env: { ...LIMITS },
   }))
   google.setDriveFileBytes(VIDEO, BYTES)

@@ -103,7 +103,7 @@ beforeAll(async () => {
     { id: LAST_DAY_EVENT, summary: LAST_DAY_TITLE, start: '2026-11-18T23:00:00+09:00', end: '2026-11-18T23:30:00+09:00', organizer: GOOGLE_SEED.member, attendees: [] },
     { id: 't0toofar0sato001', summary: TOO_FAR_TITLE, start: '2026-11-19T00:00:00+09:00', end: '2026-11-19T00:30:00+09:00', organizer: GOOGLE_SEED.member, attendees: [] },
   )
-  ;({ google, stop: stopGoogle } = await startPracticeGoogle({ publicUrl: PUBLIC, clients: [{ clientId: CLIENT_ID, clientSecret: SECRET }], seed }))
+  ;({ google, stop: stopGoogle } = await startPracticeGoogle({ publicUrl: PUBLIC, clients: [{ clientId: CLIENT_ID, clientSecret: SECRET }], fake: { seed } }))
   for (const level of ['log', 'warn', 'error', 'info'] as const) {
     vi.spyOn(console, level).mockImplementation((...args: unknown[]) => { logLines.push(args.map(String).join(' ')) })
   }

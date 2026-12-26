@@ -102,7 +102,7 @@ beforeAll(async () => {
     permissions: [{ type: 'user', role: 'owner', emailAddress: GOOGLE_SEED.member }],
   }]
   ;({ google, stop: stopGoogle } = await startPracticeGoogle({
-    publicUrl: PUBLIC, clients: [{ clientId: CLIENT_ID, clientSecret: SECRET }], seed,
+    publicUrl: PUBLIC, clients: [{ clientId: CLIENT_ID, clientSecret: SECRET }], fake: { seed },
     env: { ACB_DRIVE_DOC_SETTLE_MS: '0', ACB_DRIVE_DOC_QUIET_MS: '0', ACB_DRIVE_DOC_GAP_MS: '0' },
   }))
   for (const level of ['log', 'warn', 'error', 'info'] as const) vi.spyOn(console, level).mockImplementation(() => {})

@@ -85,7 +85,7 @@ beforeAll(async () => {
     { id: 'b0allday0000001', summary: TITLES.allDay, start: '2026-11-24', end: '2026-11-25', organizer: GOOGLE_SEED.member, attendees: [], allDay: true, transparency: 'transparent' },
     { id: 'b0colleague0001', summary: TITLES.colleague, start: J('2026-11-21T10:00'), end: J('2026-11-21T10:30'), organizer: GOOGLE_SEED.colleague, attendees: [{ email: GOOGLE_SEED.colleague, responseStatus: 'accepted' }] },
   )
-  ;({ google, stop: stopGoogle } = await startPracticeGoogle({ publicUrl: PUBLIC, clients: [{ clientId: CLIENT_ID, clientSecret: SECRET }], seed }))
+  ;({ google, stop: stopGoogle } = await startPracticeGoogle({ publicUrl: PUBLIC, clients: [{ clientId: CLIENT_ID, clientSecret: SECRET }], fake: { seed } }))
   for (const level of ['log', 'warn', 'error', 'info'] as const) {
     vi.spyOn(console, level).mockImplementation((...args: unknown[]) => { logLines.push(args.map(String).join(' ')) })
   }
