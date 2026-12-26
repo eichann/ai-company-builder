@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect } from 'react'
 import { PaperPlaneTilt } from '@phosphor-icons/react'
 import type { CommentSeverity } from '../model'
 import { SEVERITY_CONFIG, SEVERITY_ORDER } from './severity'
+import { keyHints } from '../../../shared/lib/keyHints'
 
 export function CommentPopover({
   position,
@@ -80,7 +81,7 @@ export function CommentPopover({
           value={body}
           onChange={(e) => setBody(e.target.value)}
           onKeyDown={handleKeyDown}
-          placeholder="コメントを入力... (⌘+Enter で送信)"
+          placeholder={keyHints('コメントを入力... (⌘+Enter で送信)')}
           className="w-full h-20 px-2 py-1.5 rounded-small bg-gray-50 dark:bg-zinc-900 border border-gray-200 dark:border-zinc-700 text-sm text-gray-800 dark:text-zinc-200 placeholder-gray-400 dark:placeholder-zinc-500 resize-none focus:outline-none focus:ring-1 focus:ring-amber-500/50"
         />
         <div className="flex justify-end gap-2 mt-2">

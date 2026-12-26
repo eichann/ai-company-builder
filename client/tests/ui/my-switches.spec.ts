@@ -140,7 +140,7 @@ test('「気づきを出す」 on: each kind, its threshold and the day limits a
   await days.press('Enter')
   await expect(tuning.getByRole('alert')).toContainText('その値は選べません')
   await expect(days).toHaveValue('3')
-  const desktop = tuning.getByRole('spinbutton', { name: 'Mac の通知の1日の数' })
+  const desktop = tuning.getByRole('spinbutton', { name: 'PC の通知の1日の数' })
   await desktop.fill('0')
   await desktop.press('Enter')
   await expect.poll(async () => (await saved()).length).toBe(3)

@@ -11,7 +11,7 @@ import type { VoiceCapabilities, VoiceDeviceList } from '../shared/voice-input'
 // `?panes=2`: two chat panes (左 / 右), each a `chat` focus area with its own
 // voice control, to check that the voice key reaches only the pane used last.
 const mic: VoiceDeviceList = { ok: true, devices: [{ id: 'builtin', name: 'MacBook Proのマイク', isDefault: true }] }
-const timeoutCaps: VoiceCapabilities = { available: false, reason: '日本語の音声認識の確認が30秒以内に終わりませんでした。Macの負荷が高いと時間がかかることがあります', retryable: true }
+const timeoutCaps: VoiceCapabilities = { available: false, reason: '日本語の音声認識の確認が30秒以内に終わりませんでした。PC の負荷が高いと時間がかかることがあります', retryable: true }
 const scenarios: Record<string, { label: string; caps: VoiceCapabilities[]; devices: VoiceDeviceList[] }> = {
   'loaded-mac': { label: '負荷の高いMac（確認・一覧ともタイムアウト → もう一度確認で回復）', caps: [timeoutCaps, { available: true }], devices: [{ ok: false, error: 'timeout' }, mic] },
   'devices-timeout': { label: '音声認識は利用可・マイク一覧だけタイムアウト', caps: [{ available: true }], devices: [{ ok: false, error: 'timeout' }, mic] },

@@ -2,6 +2,7 @@
 // the caller's rule (`onSave`); this part only opens, keeps the draft and closes.
 import { useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { PencilSimpleLine } from '@phosphor-icons/react'
+import { keyHints } from '../lib/keyHints'
 
 export interface InlineTextProps {
   value: string
@@ -108,7 +109,7 @@ export function InlineText({ value, label, fieldLabel, children, multiline = fal
       {multiline
         ? <textarea {...common} rows={3} onChange={e => setDraft(e.target.value)} />
         : <input {...common} onChange={e => setDraft(e.target.value.replace(/[\r\n]+/g, ' '))} />}
-      {multiline && <span className="block text-caption font-normal text-text-subtle">⌘Enter またはほかの所を押すと保存・Esc でやめる</span>}
+      {multiline && <span className="block text-caption font-normal text-text-subtle">{keyHints('⌘Enter またはほかの所を押すと保存・Esc でやめる')}</span>}
       {note && <span className="block text-small font-normal text-text-muted">{note}</span>}
       {error && <span role="alert" className="block text-small font-normal text-danger-text">{error}</span>}
     </span>

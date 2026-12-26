@@ -7,6 +7,7 @@ import { resolveLeftPanel } from '../../features/workspace/leftPanels'
 import type { useSplitLayout } from '../../features/workspace/hooks/useSplitLayout'
 import { destinationGroupOf } from './destinationOrder'
 import type { FrameParts } from './frameParts'
+import { keyHints } from '../../shared/lib/keyHints'
 
 // The destination frame (UX stage 5, plan 4): the strip of destinations at the far left, the chosen
 // destination's list column, the open tabs in the middle and the consultation on the right. No bottom
@@ -58,7 +59,7 @@ export function DestinationFrame({ parts, split, hidden, leftWide, chatFull, onT
           className="flex-1 min-w-0 overflow-hidden"
           {...splitHandlers}
           renderCollapsed={paneId => paneId !== 'chat' ? null : (
-            <button type="button" onClick={onToggleChat} title="AIチャットを表示 (⌘⇧C)"
+            <button type="button" onClick={onToggleChat} title={keyHints('AIチャットを表示 (⌘⇧C)')}
               className="flex-shrink-0 w-6 flex flex-col items-center justify-center gap-1 bg-surface-sunken border-l border-[color:var(--color-border)] text-text-subtle hover:text-text transition-colors">
               <CaretLeft size={14} />
               <ChatCircle size={16} />
