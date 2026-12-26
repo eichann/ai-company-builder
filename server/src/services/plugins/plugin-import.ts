@@ -20,7 +20,7 @@
  *   there is not known (`receipt.kind: observed`).
  */
 import { createPluginPages } from './plugin-pages'
-import { createListReads, newPass, type ObjectPass } from './plugin-list-read'
+import { createListReads, newPass, newReadCache, type ObjectPass, type ReadCache } from './plugin-list-read'
 import { externalToAcb, type ExternalProperties } from '../../../shared/core/plugins'
 import type { ExternalReceipt, LedgerValue } from '../../../shared/core/record-ledger'
 import { RECORD_ID_RE } from '../../../shared/core/records'
@@ -290,7 +290,7 @@ export function createPluginImportService(deps: PluginImportDeps) {
   /** Records for the associated objects of `item` (their own get, mapped like any object), by link name. */
   async function linkedRecords(
     companyId: string, plugin: ActivePlugin, accountId: string, object: string, associations: Record<string, string[]>,
-    precheck: Precheck, cache: Map<string, string | null>, report: ImportObjectReport | null = null, pass: ObjectPass | null = null,
+    precheck: Precheck, cache: ReadCache, report: ImportObjectReport | null = null, pass: ObjectPass | null = null,
   ): Promise<Record<string, string[]>> {
     const repo = companyData.forCompany(companyId).plugins
     const type = plugin.types[plugin.manifest.objects[object].recordType as string]
@@ -305,10 +305,11 @@ export function createPluginImportService(deps: PluginImportDeps) {
       const ids: string[] = []
       for (const externalId of (associations[rule.fromAssociation] ?? []).slice(0, 20)) {
         const key = `${targetObject}|${externalId}`
-        if (!cache.has(key)) {
+        if (!cache.linked.has(key)) {
           const r = await connector.call(companyId, plugin, { endpoint: 'get', object: targetObject, id: externalId, behind: pass?.changed != null, query: wire.getQuery({ properties: propertiesOf(plugin, targetObject) }) }, precheck)
           const item = r.ok ? objectOf(r.body) : null
           if (pass && notForNow(r)) pass.held = true
+          noteAccess(cache, targetObject, key, r)
           // Written only while the run may still write, asked after the answer's await (`stillWrites`), and only as the
           // object asked for: another one's answer (merged into it) would link this record to that one.
           const applied = item && item.id === externalId && stillWrites(precheck) === null ? applyOne(companyId, plugin, accountId, targetObject, item, {}, null)?.recordId ?? null : null
@@ -317,9 +318,10 @@ export function createPluginImportService(deps: PluginImportDeps) {
           const known = applied === null ? repo.link(plugin.connectionId, accountId, targetObject, externalId) : null
           const kept = known && known.pluginId === plugin.pluginId ? known.recordId : null
           if (applied === null && kept === null && report) report.problems[LINK_NOT_READ] = (report.problems[LINK_NOT_READ] ?? 0) + 1
-          cache.set(key, applied ?? kept)
+          cache.linked.set(key, applied ?? kept)
         }
-        const recordId = cache.get(key)
+        if (pass && cache.refused.has(key)) { pass.refused.add(targetObject); pass.whole = false }
+        const recordId = cache.linked.get(key)
         if (recordId) ids.push(recordId)
       }
       out[linkName] = ids
@@ -328,11 +330,24 @@ export function createPluginImportService(deps: PluginImportDeps) {
   }
 
   /** A read refused for now (busy, down, not sent), not for good: what it would have brought is asked for again. */
-  const notForNow = (r: ConnectorResult): boolean => !r.ok && r.kind !== 'refused'
+  const notForNow = (r: ConnectorResult): boolean => !r.ok && (r.kind !== 'refused' || r.status === 401)
+  /** The outside says the object is no more: nothing to come back for. Any other refusal may be the key's, and be lifted. */
+  const isGone = (r: ConnectorResult): boolean => !r.ok && (r.status === 404 || r.status === 410)
+
+  /** Which kinds of object this run could read, and which objects it was refused (`ObjectPass.refused`). */
+  function noteAccess(cache: ReadCache, object: string, key: string, r: ConnectorResult): void {
+    if (r.ok) cache.readable.add(object)
+    else if (r.kind === 'refused' && !isGone(r)) cache.refused.add(key)
+  }
+
+  /** An object pass over: what a kind of object refused all along held back is asked for again; one object kept to itself is not. */
+  function heldByRefusal(pass: ObjectPass, cache: ReadCache): void {
+    if ([...pass.refused].some(object => !cache.readable.has(object))) pass.held = true
+  }
 
   async function importObject(
     companyId: string, plugin: ActivePlugin, accountId: string, object: string, precheck: Precheck,
-    deadline: number, cache: Map<string, string | null>, pass: ObjectPass,
+    deadline: number, cache: ReadCache, pass: ObjectPass,
   ): Promise<{ report: ImportObjectReport; stop: { status: ImportReport['status']; reason: string } | null }> {
     const rule = plugin.mapping.objects[object]
     const report: ImportObjectReport = { seen: 0, created: 0, updated: 0, unchanged: 0, truncated: false, problems: {} }
@@ -379,6 +394,8 @@ export function createPluginImportService(deps: PluginImportDeps) {
             endpoint: 'get', object, id: item.id, behind: changed !== null,
             query: wire.getQuery({ properties: propertiesOf(plugin, object), associations: Object.values(rule.links).map(l => l.fromAssociation) }),
           }, precheck)
+          noteAccess(cache, object, `${object}|${item.id}`, got)
+          if (cache.refused.has(`${object}|${item.id}`)) pass.refused.add(object)
           const full = got.ok ? objectOf(got.body) : null
           if (!got.ok && got.kind === 'not-sent') return { report, stop: { status: 'stopped', reason: got.reason } }
           // Busy or down: the read of a list stops there (nobody waits for it); an import goes on and reports it.
@@ -389,6 +406,7 @@ export function createPluginImportService(deps: PluginImportDeps) {
           // Not read whole (a failure, or another object answered): not applied — with no links it would drop the record's
           // links, and the search's values are of another moment than the links.
           if (!full || full.id !== item.id) { report.problems[NOT_READ_WHOLE] = (report.problems[NOT_READ_WHOLE] ?? 0) + 1; continue }
+          pass.whole = true
           links = await linkedRecords(companyId, plugin, accountId, object, full.associations, precheck, cache, report, pass)
           if (changed && pass.held) return { report, stop: { status: 'failed', reason: 'linked-not-read' } }
           // The values and the links of one moment: the get's.
@@ -399,7 +417,7 @@ export function createPluginImportService(deps: PluginImportDeps) {
         const stop = stillWrites(precheck)
         if (stop) return { report, stop: { status: 'stopped', reason: stop } }
         const done = applyOne(companyId, plugin, accountId, object, read, links, report)
-        changed?.take(item.id, modified)
+        if (pass.whole) changed?.take(item.id, modified)
         if (!done) { report.problems['反映できませんでした'] = (report.problems['反映できませんでした'] ?? 0) + 1; continue }
         if (done.created) report.created++
         else if (done.changed) report.updated++
@@ -408,9 +426,10 @@ export function createPluginImportService(deps: PluginImportDeps) {
       const next = page.next
       if (report.seen >= rule.import.max) {
         report.truncated = next !== null || (page.total !== null && page.total > report.seen)
+        heldByRefusal(pass, cache)
         return { report, stop: null }
       }
-      if (!next || results.length === 0) return { report, stop: null }
+      if (!next || results.length === 0) { heldByRefusal(pass, cache); return { report, stop: null } }
       after = next
     }
   }
@@ -466,7 +485,7 @@ export function createPluginImportService(deps: PluginImportDeps) {
             report.status = 'stopped'
             report.reason = 'unique-overlap'
           } else {
-            const cache = new Map<string, string | null>()
+            const cache = newReadCache()
             for (const object of Object.keys(plugin.mapping.objects)) {
               if (!plugin.manifest.objects[object]?.endpoints.search) continue
               const pass = newPass(null)

@@ -39,8 +39,12 @@ export interface ObjectPass {
   /** The newest and oldest change the search named (the outside's time, ms); null: none. */
   newestMs: number | null
   oldestMs: number | null
-  /** Something could not be read for now (busy, down): the mark stays, so that it is read again. */
+  /** Something could not be read for now (busy, down, the key not let in): the mark stays, so that it is read again. */
   held: boolean
+  /** The kinds of object of which one was refused, not gone. The mark waits only for a kind of which none could be read. */
+  refused: Set<string>
+  /** The object at hand has all its links read: else it is not remembered as taken. */
+  whole: boolean
   /** The read of a list only: what is asked of the search, and what need not be read again. Null: the whole import. */
   changed: ChangedOnly | null
 }
@@ -50,14 +54,25 @@ export interface ChangedOnly {
   taken(externalId: string, modified: string | null): boolean
   take(externalId: string, modified: string | null): void
 }
-export const newPass = (changed: ChangedOnly | null): ObjectPass => ({ newestMs: null, oldestMs: null, held: false, changed })
+export const newPass = (changed: ChangedOnly | null): ObjectPass => ({ newestMs: null, oldestMs: null, held: false, refused: new Set(), whole: true, changed })
+
+/** What one run remembers over all its objects. */
+export interface ReadCache {
+  /** The record of each linked object asked for (null: none), by `object|id`. */
+  linked: Map<string, string | null>
+  /** Objects refused though not gone, by `object|id`. */
+  refused: Set<string>
+  /** The kinds of object of which one was read. */
+  readable: Set<string>
+}
+export const newReadCache = (): ReadCache => ({ linked: new Map(), refused: new Set(), readable: new Set() })
 
 export interface ListReadSteps {
   /** The import's precheck, with the read's own reason to stop. */
   precheckFor(companyId: string, plugin: ActivePlugin, who: null, stop: () => string | null): Precheck
   verifyAccount(companyId: string, plugin: ActivePlugin, precheck: Precheck, reuse?: boolean): Promise<{ ok: true; accountId: string } | { ok: false; reason: string }>
   /** One object read and applied as the import does; `stopped`: why it did not reach its end. */
-  readObject(companyId: string, plugin: ActivePlugin, accountId: string, object: string, precheck: Precheck, deadline: number, cache: Map<string, string | null>, pass: ObjectPass): Promise<{ truncated: boolean; stopped: string | null }>
+  readObject(companyId: string, plugin: ActivePlugin, accountId: string, object: string, precheck: Precheck, deadline: number, cache: ReadCache, pass: ObjectPass): Promise<{ truncated: boolean; stopped: string | null }>
 }
 
 export interface ListReadDeps {
@@ -125,7 +140,7 @@ export function createListReads(deps: ListReadDeps) {
     const account = await steps.verifyAccount(companyId, plugin, precheck, true)
     if (me.giveWay) return null
     if (!account.ok) return { holdMs: LIST_FRESH_MS, failed: true, why: account.reason }
-    const cache = new Map<string, string | null>()
+    const cache = newReadCache()
     let why: string | null = null
     for (const object of Object.keys(plugin.mapping.objects)) {
       if (!plugin.manifest.objects[object]?.endpoints.search) continue
@@ -134,6 +149,7 @@ export function createListReads(deps: ListReadDeps) {
       const r = await steps.readObject(companyId, plugin, account.accountId, object, precheck, startedMs + LIST_READ_LIMIT_MS, cache, pass)
       if (me.giveWay) return null
       if (r.stopped !== null) { why = r.stopped; break }
+      if (pass.held) why = 'not-permitted'
       moveMark(companyId, plugin, account.accountId, object, pass, r.truncated, startedMs)
     }
     return { holdMs: LIST_FRESH_MS, failed: why !== null, why }

@@ -383,6 +383,56 @@ describe('someone opens the list (the practice CRM)', () => {
     }
   })
 
+  it('not let in outside (403): told as not read and the mark stays, while the other changes come; asked again no sooner than five minutes on, it comes once the key is let in', async () => {
+    const title = '鍵の許可がない間の案件'
+    const id = await makeOutside(title)
+    fake.setDealCompaniesOutside(id, ['2000000005'])
+    const mark = marks()[0]
+    const linked = (l: Json) => db.prepare("SELECT COUNT(*) AS n FROM record_links WHERE company_id = ? AND source_id = ? AND name = 'customer' AND target_id IS NOT NULL").get(CO, dealTitled(l, title).id).n
+    // No deal at all could be read.
+    await whileFailing(() => fake.faults.failGetOfDeal(id, 403), openAndRead)
+    const none = await list()
+    expect([none.outside.state, dealTitled(none, title), marks()[0]]).toEqual(['not-read', undefined, mark])
+    // The deals are read, no customer is: the deals come, that one without its customer for now.
+    later(6 * MINUTE)
+    db.prepare("DELETE FROM plugin_external_links WHERE company_id = ? AND object = 'company' AND external_id = '2000000005'").run(CO)
+    fake.changeDealOutside('1000000001', { amount: '110' })
+    fake.setDealCompaniesOutside('1000000001', [])
+    await whileFailing(() => fake.faults.failGetOfCompany('2000000005', 403), openAndRead)
+    const half = await list()
+    expect([half.outside.state, linked(half), marks()[0], amounts(half)['研修導入（株式会社サンプル）']]).toEqual(['not-read', 0, mark, 110])
+    const n = fake.requests.length
+    for (let i = 0; i < 4; i++) { later(MINUTE); await openAndRead() }
+    expect(fake.requests.length).toBe(n)
+    later(2 * MINUTE)
+    const { then } = await openAndRead()
+    expect([then.outside.state, linked(then), marks()[0].through > mark.through]).toEqual(['read', 1, true])
+  })
+
+  it('one deal kept from the key for good, among others that are read, does not hold up the list', async () => {
+    const mark = marks()[0].through
+    fake.changeDealOutside('1000000001', { amount: '111' })
+    fake.changeDealOutside('1000000002', { amount: '222' })
+    await whileFailing(() => fake.faults.failGetOfDeal('1000000002', 403), openAndRead)
+    const l = await list()
+    expect([l.outside.state, amounts(l)['研修導入（株式会社サンプル）'], marks()[0].through > mark]).toEqual(['read', 111, true])
+  })
+
+  it('a deal gone between the search and its reading (404) holds nothing up', async () => {
+    fake.changeDealOutside('1000000001', { amount: '112' })
+    const mark = marks()[0].through
+    await whileFailing(() => fake.faults.failGetOfDeal('1000000001', 404), openAndRead)
+    expect([(await list()).outside.state, marks()[0].through > mark]).toEqual(['read', true])
+  })
+
+  it('the key itself turned away (401) stops the read at once: not read, the mark stays', async () => {
+    for (const n of [1, 2]) fake.changeDealOutside(`100000000${n}`, { amount: '113' })
+    const mark = marks()[0]
+    const g = gets()
+    await whileFailing(() => fake.faults.failGetOfDeal('1000000002', 401), openAndRead)
+    expect([(await list()).outside.state, marks()[0], gets() - g]).toEqual(['not-read', mark, 1])
+  })
+
   it('changes that reach the search late, more than one read may take: none is passed over by the mark moving on with a newer one', async () => {
     fake.setSearchIndexDelay(3 * MINUTE)
     for (const n of [1, 2, 3]) await makeOutside(`遅れて届いた案件 ${n}`, { hs_next_step: '遅れて届いた' })
