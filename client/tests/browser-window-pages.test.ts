@@ -557,26 +557,35 @@ void test('a held write names its fields as its own page did when last looked at
   w.window.close()
 })
 
-/** A window whose page has a login's mark and words, and whose form is held by the operator's own press, as Electron then has it. */
-async function heldForm() {
+/** What a page whose form is held is asked: the login's mark and its words. */
+function marked(c: Fake.FakeContents, who: string, total = '1,200') {
+  page(c, '/')
+  const { world } = c
+  c.world = code => (code === browserAccountMarkerScript('login') ? who : code === BROWSER_POINT_SCRIPT ? JSON.stringify({ lines: [{ row: true, places: ['合計', total] }], truncated: false, frames: false }) : world(code))
+}
+/** The page sends: a form of it, held, has it count as loading. */
+const sends = (c: Fake.FakeContents, id: string, form = true) => {
+  c.debugger.tells('Fetch.requestPaused', { requestId: id, request: { url: 'https://op.test/save', method: 'POST', headers: {}, postData: 'title=a' }, resourceType: form ? 'Document' : 'Fetch' })
+  c.debugger.tells('Fetch.requestPaused', { requestId: id, request: {}, responseErrorReason: 'UnsafePort' })
+  c.loading = form
+}
+/** A run that holds each write until it is answered. */
+function holding() {
   const held: HeldPageWrite[] = []
   const answers: Array<() => void> = []
-  const w = await operated({ holdWrite: h => { held.push(h); return new Promise(resolve => { answers.push(() => resolve({ kind: 'fail' })) }) }, neverRead: () => false })
+  return { held, answer: () => answers.shift()!(), work: { holdWrite: (h: HeldPageWrite) => { held.push(h); return new Promise<{ kind: 'fail' }>(resolve => { answers.push(() => resolve({ kind: 'fail' })) }) }, neverRead: () => false, accountMarker: 'login' } }
+}
+/** A window whose page has a login's mark and words, and whose form is held by the operator's own press, as Electron then has it. */
+async function heldForm(options: Parameters<typeof operated>[1] = {}) {
+  const { held, answer, work } = holding()
+  const w = await operated(work, options)
   const c = w.contents
-  const shows = (who: string, total = '1,200') => {
-    page(c, '/')
-    const { world } = c
-    c.world = code => (code === browserAccountMarkerScript('login') ? who : code === BROWSER_POINT_SCRIPT ? JSON.stringify({ lines: [{ row: true, places: ['合計', total] }], truncated: false, frames: false }) : world(code))
-  }
+  const shows = (who: string, total?: string) => marked(c, who, total)
   shows('u1')
   const { browse } = w.window
   await browse.snapshot()
   const login = await browse.accountMarker!('login')
-  const writes = (id: string, loading: boolean) => {
-    c.debugger.tells('Fetch.requestPaused', { requestId: id, request: { url: 'https://op.test/save', method: 'POST', headers: {}, postData: 'title=a' }, resourceType: loading ? 'Document' : 'Fetch' })
-    c.debugger.tells('Fetch.requestPaused', { requestId: id, request: {}, responseErrorReason: 'UnsafePort' })
-    c.loading = loading
-  }
+  const writes = (id: string, loading: boolean) => sends(c, id, loading)
   /** The operator's press, at which the page sends. */
   const press = (id: string, loading = true) => {
     c.onInput = type => { if (type === 'mouseUp') { c.onInput = () => {}; writes(id, loading) } }
@@ -584,8 +593,83 @@ async function heldForm() {
     const done = browse.act({ do: 'click', ref: 1 }, stop.signal)
     return { stop: async () => { stop.abort(); await done } }
   }
-  return { w, c, browse, held, login, shows, writes, press, answer: () => answers.shift()!() }
+  return { w, c, browse, held, login, shows, writes, press, answer }
 }
+
+void test('the first form of the work is read as any later one, though the login was read in the preview alone; without the mark told at the start it is not', { timeout: 10_000 }, async () => {
+  for (const told of [true, false]) {
+    const { held, work } = holding()
+    const preview = { holdWrite: async () => ({ kind: 'fail' as const }), neverRead: () => false, accountMarker: 'login' }
+    const w = await operated(preview)
+    const { browse } = w.window
+    marked(w.contents, 'u1')
+    const login = await browse.accountMarker!('login')
+    assert.equal(typeof login, 'string')
+    await browse.leave()
+    assert.equal(await browse.enter(() => false, told ? work : { ...work, accountMarker: undefined }), true)
+    await browse.snapshot()
+    w.contents.onInput = type => { if (type === 'mouseUp') sends(w.contents, 'f') }
+    const stop = new AbortController()
+    const pressed = browse.act({ do: 'click', ref: 1 }, stop.signal)
+    await until(() => held.length === 1)
+    assert.equal(await browse.accountMarker!('login'), told ? login : null)
+    w.contents.loaded()
+    stop.abort()
+    await pressed
+    w.window.close()
+  }
+})
+
+void test('a form held in the site\'s second window is read there; one of a page that was still loading as the action began, and one sent as a file goes in, are read too', { timeout: 10_000 }, async () => {
+  const { held, work } = holding()
+  const w = await operated(work)
+  page(w.contents, '/')
+  const { browse } = w.window
+  await browse.snapshot()
+  const s = await withSecond(w)
+  marked(s.contents, 'u1', '9,999')
+  await browse.snapshot()
+  s.contents.onInput = type => { if (type === 'mouseUp') sends(s.contents, 's') }
+  const stop = new AbortController()
+  const pressed = browse.act({ do: 'click', ref: 1 }, stop.signal)
+  await until(() => held.length === 1)
+  assert.equal((await held[0].page!.words())?.lines[0].places[1], '9,999')
+  s.contents.loaded()
+  stop.abort()
+  await pressed
+  w.window.close()
+
+  const slow = await heldForm()
+  slow.c.loading = true
+  const late = slow.press('f')
+  await new Promise(r => setTimeout(r, 30))
+  assert.deepEqual([slow.held.length, slow.c.inputs], [0, []])
+  slow.c.loaded()
+  await until(() => slow.held.length === 1)
+  assert.equal(await slow.browse.accountMarker!('login'), slow.login)
+  slow.c.loaded()
+  await late.stop()
+  slow.w.window.close()
+
+  const root = makeTempDir('acb-stand-ins-')
+  const file = path.join(root, '添付.pdf')
+  fs.writeFileSync(file, new Uint8Array(8))
+  const f = await heldForm({ standInRoot: () => root })
+  const { world } = f.c
+  f.c.world = code => (code === browseFileFieldScript(1) ? JSON.stringify({ ok: true, field: 'quote', index: 0, count: 1 }) : code === browseFileHeldScript(1, '添付.pdf', 8) ? true : world(code))
+  f.c.debugger.answers = method => {
+    if (method === 'DOM.getDocument') return { root: { nodeId: 1 } }
+    if (method === 'DOM.setFileInputFiles') sends(f.c, 'f')
+    return method === 'DOM.querySelectorAll' ? { nodeIds: [5] } : {}
+  }
+  const put = f.browse.attach!(1, file, go(), () => () => {})
+  await until(() => f.held.length === 1)
+  assert.equal(await f.browse.accountMarker!('login'), f.login)
+  f.c.debugger.answers = () => ({})
+  f.c.loaded()
+  await put
+  f.w.window.close()
+})
 
 void test('while a form\'s write is held its page counts as loading, and all that is asked of it is answered at once, as it is then: the fields\' names, its words, whose login it is', { timeout: 4_000 }, async () => {
   const { w, c, browse, held, login, shows, press } = await heldForm()
@@ -632,6 +716,14 @@ void test('what a page does with the call for a reading: kept, too late, or gues
   c.loaded()
   await pressed.stop()
   w.window.close()
+
+  // The window went while it was read: nobody has it any more.
+  const goes = await heldForm()
+  const going = goes.press('f')
+  await until(() => goes.held.length === 1)
+  goes.c.called = code => { goes.c.inPage(code); goes.w.win.destroy() }
+  assert.equal(await goes.browse.accountMarker!('login'), null)
+  await going.stop()
 
   // Answered before the app called: not taken, though it may say the same.
   const early = await heldForm()

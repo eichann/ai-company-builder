@@ -67,8 +67,8 @@ https.createServer({ key: fs.readFileSync(path.join(dir, 'key.pem')), cert: fs.r
 }).listen(port, '127.0.0.1')
 
 const shell = createBrowserWindowShell({ show: false, log: { warn: line => { console.log(String(line)) } } })
-interface Asked { press: 'フォームで送る' | '裏で送る' | 'あとで送る'; who: string | null; does?: string; lines?: number }
-async function heldReads(i: number, { press, who, does = '', lines = 0 }: Asked) {
+interface Asked { press: 'フォームで送る' | '裏で送る' | 'あとで送る'; who: string | null; does?: string; lines?: number; looked?: true }
+async function heldReads(i: number, { press, who, does = '', lines = 0, looked }: Asked) {
   const win = shell.open({ partition: browserPartition(`user-${i}`, 'company-1', 'op.test'), site: { host: 'op.test', level: 'write', assetHosts: [] }, openedBy: 'ai', onClosed: () => {} })
   const c = win.webContents
   await win.whenLoaded!(new AbortController().signal)
@@ -76,10 +76,17 @@ async function heldReads(i: number, { press, who, does = '', lines = 0 }: Asked)
   let holds: (h: HeldPageWrite) => void = () => {}
   const isHeld = new Promise<HeldPageWrite>(resolve => { holds = resolve })
   let answer = () => {}
+  // The login is read in the preview alone, as a plan the person approves has it: the work that comes after asks only as it writes.
+  let first: string | null = null
+  if (looked) {
+    await win.browse.enter(() => false, { holdWrite: async () => ({ kind: 'fail' }), neverRead: () => false, accountMarker: 'login' })
+    first = await win.browse.accountMarker!('login')
+    await win.browse.leave()
+  }
   const entered = await win.browse.enter(() => false, {
-    holdWrite: h => { holds(h); return new Promise(resolve => { answer = () => resolve({ kind: 'fail' }) }) }, neverRead: () => false,
+    holdWrite: h => { holds(h); return new Promise(resolve => { answer = () => resolve({ kind: 'fail' }) }) }, neverRead: () => false, accountMarker: 'login',
   })
-  const first = await win.browse.accountMarker!('login')
+  if (!looked) first = await win.browse.accountMarker!('login')
   const button = (await win.browse.snapshot())?.elements.find(e => e.name === press)
   let downAt = 0
   c.on('input-event', (_e, input) => { if (input.type === 'mouseDown') downAt = Date.now() })
@@ -105,7 +112,7 @@ async function heldReads(i: number, { press, who, does = '', lines = 0 }: Asked)
   await wait(300)
   win.close()
   return {
-    press, who, does, lines, entered, held: held !== null, loading, ms, downMs: downAt - pressedAt, saved, field: headings?.get('name')?.heading ?? null,
+    press, who, does, lines, looked, entered, held: held !== null, loading, ms, downMs: downAt - pressedAt, saved, field: headings?.get('name')?.heading ?? null,
     route: route?.is === 'read' ? route.steps.map(s => [s.step, ...s.people]) : route?.is ?? null, first: first !== null, login: again === null ? null : again === first, twice: twice === null ? null : twice === first, page: sees, byElectron,
   }
 }
@@ -114,7 +121,7 @@ app.on('window-all-closed', () => {})
 app.whenReady().then(async () => {
   const cases: Asked[] = [
     { press: 'フォームで送る', who: 'u1' }, { press: 'フォームで送る', who: null }, { press: '裏で送る', who: 'u1' }, { press: '裏で送る', who: null },
-    { press: 'フォームで送る', who: 'u1', lines: 2000 },
+    { press: 'フォームで送る', who: 'u1', lines: 2000 }, { press: 'フォームで送る', who: 'u1', looked: true },
     ...Object.keys(DOES).map((does): Asked => ({ press: 'フォームで送る', who: 'u1', does })),
     { press: 'あとで送る', who: 'u1' },
   ]

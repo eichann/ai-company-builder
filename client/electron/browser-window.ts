@@ -595,7 +595,7 @@ export function createBrowserWindowShell(options: {
               decideRead: read => { try { const u = new URL(read.url); return !work.neverRead(`${u.pathname}${u.search}`) } catch { return false } },
             } : {}),
           }
-          pages.begin(gate)
+          pages.begin(gate, work?.accountMarker ? [browserAccountMarkerScript(work.accountMarker)] : [])
           await setMode('ai', gate)
           browsing = !closed() && state.mode === 'ai' && state.aiGateReady
           if (browsing && signingIn()) { browsing = false; await setMode('human'); return false }

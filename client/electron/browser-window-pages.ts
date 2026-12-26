@@ -252,8 +252,8 @@ export function createSitePages<Window extends SiteWindow<Page>, Page extends Si
     })
     return on.isDestroyed() || !on.isLoadingMainFrame()
   }
-  /** What was asked of a page while a write may be held, beside what every one is: made ready with the next action too. */
-  const askedHeld = new Set<string>()
+  /** What this use asks of a page while a write is held: told as it begins, so no order of asking matters. */
+  let heldCodes: readonly string[] = []
   const holds = (on: Page): boolean => (on === contents ? pageDebugger : second?.contents === on ? second.debugger : null)?.holding() === true
   /**
    * Before an action: what will be asked of the page if a form of it is held then, made ready while the page still takes
@@ -262,10 +262,9 @@ export function createSitePages<Window extends SiteWindow<Page>, Page extends Si
   const makeReady = (on: Page) => {
     if (!operatorGate?.hold || !usable() || on.isDestroyed() || on.isLoadingMainFrame()) return
     const run = (code: string) => on.executeJavaScriptInIsolatedWorld(BROWSER_BROWSE_WORLD, [{ code }]).catch(() => null)
-    const codes = [...new Set([BROWSER_FIELD_HEADINGS_SCRIPT, BROWSER_POINT_SCRIPT, ...askedHeld])]
     void run(BROWSER_HELD_READS_SCRIPT)
-    for (const code of codes) void run(browserHeldReadScript(code))
-    documentOf(on).ready = codes.flatMap((code, i) => Array.from({ length: HELD_READS }, () => {
+    for (const code of heldCodes) void run(browserHeldReadScript(code))
+    documentOf(on).ready = heldCodes.flatMap((code, i) => Array.from({ length: HELD_READS }, () => {
       const name = randomUUID()
       const reading: HeldReading = { code, name, came: false, said: run(browserHeldWaitScript(name, i)).then(said => { reading.came = true; return said }) }
       return reading
@@ -289,7 +288,6 @@ export function createSitePages<Window extends SiteWindow<Page>, Page extends Si
    */
   const whileHeld = async (code: string, on: Page): Promise<unknown> => {
     if (!usable() || on.isDestroyed()) return null
-    askedHeld.add(code)
     if (!holds(on) || !on.isLoadingMainFrame()) return inWorld(code, on)
     const at = documentOf(on)
     const reading = at.ready.find(r => r.code === code)
@@ -333,6 +331,8 @@ export function createSitePages<Window extends SiteWindow<Page>, Page extends Si
     heldOver: tidy,
     /** One action of the operator, with what may be asked of its page while a write is held made ready before it. */
     async during<T>(action: () => Promise<T>): Promise<T> {
+      // A page still loading takes nothing yet, the action's own scripts neither.
+      if (operatorGate?.hold && usable()) await loaded(operated().contents)
       const on = operated().contents
       makeReady(on)
       acting = on
@@ -354,10 +354,10 @@ export function createSitePages<Window extends SiteWindow<Page>, Page extends Si
       const still = () => usable() && !signal?.aborted && operated().contents === on && documentOf(on) === at
       return { contents: on, debugger: held, still, ask: async code => (await loaded(on) && still() ? inWorld(code, on) : NOT_PUT) }
     },
-    /** The operator's use of the window begins, held by `gate`. */
-    begin(gate: PageGate<Page>) {
+    /** The operator's use of the window begins, held by `gate`; `asks`: what `whileHeld` is asked in it beside a held write's own page. */
+    begin(gate: PageGate<Page>, asks: readonly string[]) {
       operatorGate = gate
-      askedHeld.clear()
+      heldCodes = [BROWSER_FIELD_HEADINGS_SCRIPT, BROWSER_POINT_SCRIPT, ...asks]
       // A press before this use is not one in it.
       lastInput = -Infinity
       shownDocument = null

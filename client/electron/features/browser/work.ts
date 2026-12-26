@@ -491,7 +491,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         const previewed = await runOperator({
           phase: 'preview', userId, companyId, host, win, operator, toolset, cli: resolved.cli, task: operatorTask, person, skill: skillRun, plan: null, items: operatorItems, steps, files: labelled.map(l => l.label), ...(typesLabel ? { typesLabel } : {}),
           adhoc: frameRun === null, frames: frameRun ? workFrames(frameRun.frames) : null, frameRunId: frameRun?.runId ?? null,
-          cut, current, whyNot, conversation, neverReadFits, writer: null, trail: previewTrail, finished: previewFinished, ran: previewRan,
+          cut, current, whyNot, conversation, neverReadFits, accountMarker: marker(), writer: null, trail: previewTrail, finished: previewFinished, ran: previewRan,
           onEntered: seeAccountInPreview,
         })
         if (previewed.kind === 'refused') return said(previewed.words)
@@ -711,7 +711,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         adhoc: run.source === 'adhoc', frames: () => writer.frames(), frameRunId: run.runId, cut, current, whyNot, conversation,
         // A write to a `confirm: person` frame is held for the card only with these (frame-writes.ts); else it is refused.
         holdsForPerson: !trial && writerPromise !== null && !!deps.api.framePressRegister && !!deps.api.framePress,
-        neverReadFits, writer, confirmed: text => { confirmed.push(text) }, log: workLog, trail: workTrail, actions, onDeadline: (at: number) => { workUntil.at = at },
+        neverReadFits, accountMarker: marker(), writer, confirmed: text => { confirmed.push(text) }, log: workLog, trail: workTrail, actions, onDeadline: (at: number) => { workUntil.at = at },
         ...(runFiles && prepared.length > 0 ? { attach: attachOf(win, runFiles, prepared) } : {}),
         ...(typesLabel ? { typesLabel } : {}),
         // Read once the entered page has settled (a page still loading reads as none, and none sends nothing in this run).

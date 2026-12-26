@@ -15,7 +15,7 @@ import { electronPath, skip } from './real-electron'
 
 const clientDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
 interface Read {
-  press: string; who: string | null; does?: string; lines?: number; error?: string; entered: boolean; held: boolean; loading: boolean; ms: number[]; downMs: number; saved: number
+  press: string; who: string | null; does?: string; lines?: number; looked?: true; error?: string; entered: boolean; held: boolean; loading: boolean; ms: number[]; downMs: number; saved: number
   field: string | null; route: string[][] | string | null; first: boolean; login: boolean | null; twice: boolean | null; page: unknown; byElectron: boolean
 }
 let reads: Read[]
@@ -66,7 +66,7 @@ const ROUTE = [['1次承認', '見本 花子'], ['2次承認', '見本 太郎']]
 test('the login, the fields\' names and whom it goes through are read at once while a form is held, as while a fetch is; nothing reaches the site', { skip }, t => {
   // All of them first: a failure below hides none of what was measured.
   for (const r of reads) t.diagnostic(JSON.stringify(r))
-  assert.equal(reads.length, 9)
+  assert.equal(reads.length, 10)
   for (const r of reads) assert.deepEqual([r.error, r.entered, r.held, r.first, r.saved], [undefined, true, true, r.who !== null, 0], JSON.stringify(r))
   for (const r of reads.filter(x => !x.does && x.press !== 'あとで送る')) {
     const of = JSON.stringify(r)

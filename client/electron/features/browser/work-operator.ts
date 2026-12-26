@@ -72,6 +72,8 @@ export interface OperatorRun {
   whyNot: () => WorkStopReason
   conversation: { conversationId?: string }
   neverReadFits: (pathAndQuery: string) => boolean
+  /** The Skill's account marker, asked of the window while a write is held; null: none. */
+  accountMarker: string | null
   writer: FrameWriter | null
   /** The work only: the page's confirm behind the operator's press is answered OK and told here (`BrowserWorkHooks.confirmed`). */
   confirmed?: (text: string) => void
@@ -256,6 +258,7 @@ export function createOperatorRuns(deps: OperatorDeps) {
       const hooks = {
         holdWrite: writer ? (held: Parameters<FrameWriter['hold']>[0]) => writer.hold(held) : async () => ({ kind: 'fail' as const }),
         neverRead: o.neverReadFits,
+        ...(o.accountMarker !== null ? { accountMarker: o.accountMarker } : {}),
         // The window's DevTools connection went while a write was held: nothing more is sent. Unknown only when a page's
         // original may have gone out on its own (not parked yet); otherwise a held write not sent is not sent, one on its
         // way keeps its own result (agent-browser.md "Writes within frames, in the app").
