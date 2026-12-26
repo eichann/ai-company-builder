@@ -16,6 +16,8 @@ on:
       - client/electron/services/claude-cli.ts
       - client/shared/browser-operator.ts
       - client/electron/agents/codex-rpc.ts
+      - client/electron/features/plugins/paragraph-rewrites.ts
+      - client/tests/paragraph-rewrites.test.ts
       - client/tests/browser-operator-windows.test.ts
       - client/tests/host-process-windows.test.ts
       - client/tests/app-git-askpass.test.ts
@@ -81,3 +83,9 @@ jobs:
         run: |
           npx tsx --test --test-reporter=tap tests/browser-operator-windows.test.ts tests/host-process-windows.test.ts | tee "$RUNNER_TEMP/out.tap"
           grep -q '^# skipped 0' "$RUNNER_TEMP/out.tap"
+      - name: A document's rewrite, while another app holds the document
+        working-directory: client
+        shell: bash
+        run: |
+          npx tsx --test --test-reporter=tap tests/paragraph-rewrites.test.ts | tee "$RUNNER_TEMP/rewrites.tap"
+          grep -q '^# skipped 0' "$RUNNER_TEMP/rewrites.tap"
