@@ -25,6 +25,7 @@ const MACOS = {
   // not a shipped platform). These tests spawn real children through them.
   'tests/agent-env.test.ts': 'spawns through the /bin/sh fd-closing wrapper',
   'tests/host-process.test.ts': 'the /bin/sh fd-closing wrapper itself',
+  'tests/program-start-run.test.ts': 'starts found programs of every use through the /bin/sh wrapper',
   'tests/disk-key.test.ts': 'compares diskKey with what the case-insensitive APFS volume does',
   'tests/commit-message.test.ts': 'spawns a fake CLI through claude-oneshot (the /bin/sh wrapper)',
   'tests/permission-mode.test.ts': 'spawns a /bin/sh CLI through the Claude Code wrapper',
