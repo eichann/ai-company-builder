@@ -21,7 +21,7 @@ const turn = (over: Record<string, unknown> = {}) => ({
   procedure: 'steps/proposal.md', tools: ['records', 'files_write'], connectorRoles: [], deliverableFolder: '提案書', ...over,
 })
 
-function fakeServer(opts: { tasks?: Array<{ id: string; updatedAt: string; fields: Record<string, string> }>; goesOn?: boolean } = {}) {
+function fakeServer(opts: { tasks?: Array<{ id: string; updatedAt: string; fields: Record<string, string> }>; goesOn?: 'answer' | 'taken-back' | null; tasksLost?: boolean } = {}) {
   const finished: unknown[] = []
   const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
   const fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -31,7 +31,7 @@ function fakeServer(opts: { tasks?: Array<{ id: string; updatedAt: string; field
     const base = `/api/companies/${COMPANY}`
     if (url.pathname === `${base}/me/plugin-step-turns`) return json(200, { data: { turns: [turn()] } })
     if (url.pathname === `${base}/ai-run-claims` && method === 'POST') {
-      return json(201, { data: { run: { id: 'run-a1', generation: 1, updatedAt: CLAIMED_AT, operations: [], procedure: { step: body.step, app: null, plugins: [], pin: PIN } }, ...(opts.goesOn ? { continues: { soFar: null, answers: [], withheld: 0 } } : {}) } })
+      return json(201, { data: { run: { id: 'run-a1', generation: 1, updatedAt: CLAIMED_AT, operations: [], procedure: { step: body.step, app: null, plugins: [], pin: PIN } }, ...(opts.goesOn ? { continues: { soFar: null, answers: opts.goesOn === 'answer' ? [{ question: '予算は？', answer: '分かりません', at: CLAIMED_AT, byName: '佐藤' }] : [], unanswered: opts.goesOn === 'taken-back' ? ['予算は？'] : [], withheld: 0 } } : {}) } })
     }
     if (url.pathname === `${base}/me/plugin-steps/records/${DEAL}`) {
       // The step as declared: a person's, with a tool that reaches outside.
@@ -39,6 +39,7 @@ function fakeServer(opts: { tasks?: Array<{ id: string; updatedAt: string; field
     }
     if (url.pathname === `${base}/records/item/${DEAL}`) return json(200, { data: { record: { id: DEAL, type: 'deal', state: 'open', version: 4, title: 'A社 案件' } } })
     if (url.pathname === `${base}/records/query` && method === 'POST') {
+      if (opts.tasksLost) return json(503, { code: 'UNAVAILABLE' })
       const linked = body.type === 'task' && body.link?.name === 'bundle' && body.link?.id === DEAL
       return json(200, { data: { total: 0, records: linked ? opts.tasks ?? [] : [] } })
     }
@@ -106,15 +107,17 @@ test('settle of a run that goes on from an answer: what this turn made is done; 
   const persons = { outcome: 'failed', failure: { class: 'bad-input', code: 'STUCK_AFTER_ANSWER' } }
   const again = { outcome: 'failed', failure: { class: 'temporary', code: 'UNFINISHED' } }
   for (const [tasks, goesOn, replies, finished] of [
-    [now, true, ['作りました'], done], [now, true, [null], done],
+    [now, 'answer', ['作りました'], done], [now, 'answer', [null], done],
     // What an earlier turn made does not stand for this one.
-    [before, true, ['進められません'], persons], [[], true, [''], persons],
-    [before, true, [], again], [before, true, [null], again], [before, true, ['進められません', null], again],
-    // A run nobody was asked in is judged as before.
-    [before, false, ['進められません'], again],
+    [before, 'answer', ['進められません'], persons], [[], 'answer', [''], persons],
+    [before, 'answer', [], again], [before, 'answer', [null], again], [before, 'answer', ['進められません', null], again],
+    // A run nobody was asked in, or whose question was taken back with no answer, is judged as before.
+    [before, null, ['進められません'], again], [before, 'taken-back', ['進められません'], again],
+    // What it made cannot be read now: nothing is said of the work.
+    ['lost', 'answer', ['作りました'], { outcome: 'failed', failure: { class: 'temporary', code: 'NOT_READABLE' } }],
   ] as const) {
     // No question can be written here (no app shows one): the run itself says whose it is.
-    const server = fakeServer({ tasks: [...tasks], goesOn })
+    const server = fakeServer({ ...(tasks === 'lost' ? { tasksLost: true } : { tasks: [...tasks] }), goesOn })
     const claims = claimsFor(server)
     await claims.pluginTurns(COMPANY)
     await claims.claim(COMPANY, DEAL, 4, 'conv-auto-00003')
