@@ -1,6 +1,6 @@
 // What the member is told after 「サーバーと同期」, from what sync reported.
 import type { GitResult } from '../../../shared/ipc-contract'
-import type { ReceiveResult } from '../../../shared/auto-sync'
+import type { HeldBackReason, ReceiveWait } from '../../../shared/auto-sync'
 import { sameFileChangedMessage } from '../../../shared/sync-notice-text'
 
 export interface SyncNotice {
@@ -152,20 +152,44 @@ export function autoSyncNoticeFor(result: GitResult, showFailure: boolean): Sync
   return setSomethingAside(result) || (!result.success && showFailure) ? syncNoticeFor(result) : null
 }
 
+export const sameWait = (a: ReceiveWait, b: ReceiveWait) => a.reason === b.reason && a.path === b.path
+
+/** Why nothing arrives until the member presses the sync button. A wait not listed here ends without it. */
+const WAITS_FOR_THE_BUTTON: Partial<Record<HeldBackReason, string>> = {
+  'local-changes': 'あなたも変更したファイルがあるため',
+  'in-the-way': '同じ名前のファイルがこのPCにもあるため',
+  unpushed: 'あなたの変更がまだサーバーに届いていないため',
+  unfinished: '前の同期が途中で止まっているため',
+  refused: 'このPCのファイルを新しくできなかったため',
+}
+
+/** The wait to talk about: one the button ends (it takes everything else along), else a file to close. */
+function waitToSay(waits: readonly ReceiveWait[]): ReceiveWait | undefined {
+  return waits.find(w => WAITS_FOR_THE_BUTTON[w.reason]) ?? waits.find(w => w.reason === 'file-open')
+}
+
+/** What the sync button's tooltip says while teammates' changes wait, or null. */
+export function receiveWaitTitle(waits: readonly ReceiveWait[]): string | null {
+  const wait = waitToSay(waits)
+  if (!wait) return waits.length > 0 ? 'ほかの処理が終わってから、ほかの人の変更を受け取ります' : null
+  return wait.reason === 'file-open'
+    ? 'ほかのアプリで開いているファイルがあるため、ほかの人の変更の受け取りを待っています'
+    : `${WAITS_FOR_THE_BUTTON[wait.reason]}、ほかの人の変更を受け取っていません（このボタンを押すと受け取ります）`
+}
+
 /**
- * What 「自動で受け取る」 says when a file a teammate changed is open in
- * another app here (Excel…): nothing was received for that folder, and it
- * arrives once the file is closed. `shownFor` is the set already shown (its
- * key): the same files are said once, not at every run.
+ * What 「自動で受け取る」 says when teammates' changes did not arrive: what
+ * happened and what to do. `told` is what earlier runs already said: the same
+ * wait is said once, not at every run.
  */
-export function receiveNoticeFor(result: ReceiveResult, shownFor: string | null): { notice: SyncNotice | null; key: string | null } {
-  const files = result.openFiles ?? []
-  if (files.length === 0) return { notice: null, key: null }
-  const key = [...files].sort().join('\n')
-  if (key === shownFor) return { notice: null, key }
-  const names = files.slice(0, 3).map(f => `『${f}』`).join('、') + (files.length > 3 ? ` ほか${files.length - 3}件` : '')
-  return {
-    notice: { type: 'warning', message: `${names}をほかのアプリで開いたままなので、ほかの人の変更をまだ受け取っていません。ファイルを閉じると、次の自動受け取りで最新にします。` },
-    key,
+export function receiveNoticeFor(waits: readonly ReceiveWait[], told: readonly ReceiveWait[]): SyncNotice | null {
+  const wait = waitToSay(waits.filter(w => !told.some(t => sameWait(t, w))))
+  if (!wait) return null
+  if (wait.reason !== 'file-open') {
+    const where = wait.path ? `『${wait.path}』の` : ''
+    return { type: 'warning', message: `${WAITS_FOR_THE_BUTTON[wait.reason]}、${where}ほかの人の変更を受け取っていません。［サーバーと同期］を押すと受け取ります。` }
   }
+  const files = waits.filter(w => w.reason === 'file-open').map(w => w.path)
+  const names = files.slice(0, 3).map(f => `『${f}』`).join('、') + (files.length > 3 ? ` ほか${files.length - 3}件` : '')
+  return { type: 'warning', message: `${names}をほかのアプリで開いたままなので、ほかの人の変更をまだ受け取っていません。ファイルを閉じると、次の自動受け取りで最新にします。` }
 }

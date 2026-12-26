@@ -2,6 +2,7 @@
 // `acb.autoSync.state:<companyId>`): last runs, the "waits for the member"
 // stop and the failure notices already shown. Unreadable → empty state.
 import { useSyncExternalStore } from 'react'
+import { HELD_BACK_REASONS, type ReceiveWait } from '../../../shared/auto-sync'
 import { EMPTY_AUTO_SYNC_STATE, type AutoSyncState } from './autoSyncSchedule'
 
 const key = (companyId: string) => `acb.autoSync.state:${companyId}`
@@ -9,6 +10,11 @@ const listeners = new Set<() => void>()
 const cache = new Map<string, AutoSyncState>()
 
 const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null)
+
+const isWait = (v: unknown): v is ReceiveWait => {
+  const w = (v && typeof v === 'object' ? v : {}) as Partial<ReceiveWait>
+  return typeof w.path === 'string' && HELD_BACK_REASONS.some(r => r === w.reason)
+}
 
 function parse(text: string | null): AutoSyncState {
   if (!text) return EMPTY_AUTO_SYNC_STATE
@@ -23,7 +29,7 @@ function parse(text: string | null): AutoSyncState {
     lastAutoSyncAt: num(raw.lastAutoSyncAt),
     needsMember: raw.needsMember === true,
     notified: Array.isArray(raw.notified) ? raw.notified.filter((k): k is string => typeof k === 'string') : [],
-    openFilesHeld: typeof raw.openFilesHeld === 'string' ? raw.openFilesHeld : null,
+    receiveWaits: Array.isArray(raw.receiveWaits) ? raw.receiveWaits.filter(isWait) : [],
   }
 }
 

@@ -98,11 +98,12 @@ describe('automatic sync', { concurrency: CONCURRENCY }, () => {
 
     const result = await received(a)
     assert.equal(result.received, 0)
-    assert.equal(result.heldBack, 1)
+    assert.deepEqual(result.waits, [{ reason: 'local-changes', path: '' }], 'the member hears why')
     assert.deepEqual(snapshot(a, [DOC, OTHER]), before, 'nothing changed: not even the file nobody else touched')
 
     const manual = ok(await a.sync(), 'a')
     assert.equal(manual.result.hadConflicts, true)
+    assert.equal(a.readText(OTHER), '議事録 v2\n', 'the button brings what waited, as the notice says')
     await settleAndCheck(world)
   })
 
@@ -116,9 +117,11 @@ describe('automatic sync', { concurrency: CONCURRENCY }, () => {
     const before = snapshot(a, [NOTE, DOC])
 
     const result = await received(a)
-    assert.equal(result.heldBack, 1)
+    assert.deepEqual(result.waits, [{ reason: 'in-the-way', path: '' }])
     assert.deepEqual(snapshot(a, [NOTE, DOC]), before, 'git would replace an ignored file silently: the receive must not run')
     assert.equal(a.readText(NOTE), 'a だけのメモ\n')
+    ok(await a.sync(), 'a')
+    assert.equal(a.readText(DOC), '提案 v2\n', 'the button brings what waited, as the notice says')
   })
 
   scenario('自動で受け取る holds back while the member has commits the server does not have yet', async t => {
@@ -131,8 +134,10 @@ describe('automatic sync', { concurrency: CONCURRENCY }, () => {
     const before = snapshot(a, [DOC, OTHER])
 
     const result = await received(a)
-    assert.equal(result.heldBack, 1)
+    assert.deepEqual(result.waits, [{ reason: 'unpushed', path: '' }])
     assert.deepEqual(snapshot(a, [DOC, OTHER]), before)
+    ok(await a.sync(), 'a')
+    assert.equal(a.readText(DOC), '提案 v2\n', 'the button brings what waited, as the notice says')
     await settleAndCheck(world)
   })
 
@@ -225,6 +230,42 @@ describe('automatic sync', { concurrency: CONCURRENCY }, () => {
     assert.match(a.readText('人事/評価/評価表.md'), /評価 v2/)
     assert.equal(a.readText('人事/規程.md'), '規程 v2\n')
     assert.equal(a.git(['status', '--porcelain', '--untracked-files=all']).trim(), '')
+    await settleAndCheck(world)
+  })
+
+  scenario('private folders: one the member also edits waits by itself, named, while the company folder arrives', async t => {
+    const world = World.create(t, {
+      members: [{ name: 'a' }, { name: 'b' }],
+      departments: ['人事'],
+      seed: { '人事/規程.md': '規程 v1\n' },
+    })
+    const [a, b] = [world.member('a'), world.member('b')]
+    const folder = world.createPrivateFolder('人事/評価', { viewers: ['a', 'b'], editors: ['a', 'b'], files: { '評価表.md': `${privateMarker('auto-2')}\n評価 v1\n` } })
+    ok(await a.sync(), 'a')
+    ok(await b.sync(), 'b')
+    b.write('人事/評価/評価表.md', `${privateMarker(folder)}\n評価 b\n`).write('人事/規程.md', '規程 v2\n')
+    ok(await b.sync(), 'b')
+    a.write('人事/評価/評価表.md', `${privateMarker(folder)}\n評価 a\n`)
+
+    const result = await received(a)
+    assert.equal(result.received, 1)
+    assert.deepEqual(result.waits, [{ reason: 'local-changes', path: '人事/評価' }])
+    assert.match(a.readText('人事/評価/評価表.md'), /評価 a/)
+    await settleAndCheck(world)
+  })
+
+  scenario('a sync that stopped halfway holds 自動で受け取る back, and the button brings what waited', async t => {
+    const { world, a, b } = create(t)
+    b.write(DOC, '提案 v2\n')
+    ok(await b.sync(), 'b')
+    a.git(['fetch', 'origin'])
+    fs.writeFileSync(path.join(a.dir, '.git', 'CHERRY_PICK_HEAD'), `${a.head()}\n`)
+    a.mayLeaveOperation = true
+    const result = await received(a)
+    assert.deepEqual(result.waits, [{ reason: 'unfinished', path: '' }])
+    a.mayLeaveOperation = false
+    ok(await a.sync(), 'a')
+    assert.equal(a.readText(DOC), '提案 v2\n')
     await settleAndCheck(world)
   })
 

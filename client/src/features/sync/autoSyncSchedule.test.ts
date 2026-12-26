@@ -14,6 +14,7 @@ import {
   syncWaitsForMember,
   type AutoSyncState,
 } from './autoSyncSchedule'
+import type { ReceiveWait } from '../../../shared/auto-sync'
 import { DEFAULT_AUTO_SYNC_SETTINGS, normalizeAutoSyncSettings, type AutoSyncSettings } from '../../shared/lib/autoSyncSettings'
 
 const MIN = 60_000
@@ -114,11 +115,11 @@ test('an automatic failure is shown once per kind until a sync succeeds; a manua
   assert.equal(afterSync(st, failure, { manual: false }).showFailure, true, 'shown again after it was resolved')
 })
 
-test('a successful sync ends the wait for an open file (the tooltip no longer says it waits)', () => {
-  const held = state({ openFilesHeld: '営業部/見積.xlsx' })
+test('a successful sync ends every wait (the tooltip no longer says it waits)', () => {
+  const held = state({ receiveWaits: [{ reason: 'file-open', path: '営業部/見積.xlsx' }, { reason: 'local-changes', path: '' }] })
   const after = afterSync(held, { success: true }, { manual: true }).state
-  assert.equal(after.openFilesHeld, null)
-  assert.doesNotMatch(syncButtonTitle(after, settings()), /受け取りを待っています/)
+  assert.deepEqual(after.receiveWaits, [])
+  assert.doesNotMatch(syncButtonTitle(after, settings()), /受け取/)
 })
 
 test('the member cancelling a manual sync means "not now": automatic sync resumes at its next run (owner, 2026-10-30)', () => {
@@ -148,19 +149,42 @@ test('a stop for the member lasts until a sync succeeds', () => {
   assert.equal(st.needsMember, false)
 })
 
-test('a receive held for a file open in another app: said once per set (kept in the stored state), not shown as the last automatic sync, the tooltip says it waits', () => {
-  const held = { success: true, received: 0, heldBack: 1, openFiles: ['営業部/見積.xlsx'] }
-  const first = afterReceive(state({ lastAutoSyncAt: at(1, 9) }), held, at(1, 10))
-  assert.ok(first.notice)
-  assert.equal(first.state.lastAutoSyncAt, at(1, 9), 'a held run is not the last automatic sync')
-  assert.match(syncButtonTitle(first.state, settings()), /開いているファイルがあるため、ほかの人の変更の受け取りを待っています/)
-  // The app restarted: the stored state still knows the set was said.
-  const again = afterReceive(JSON.parse(JSON.stringify(first.state)) as AutoSyncState, held, at(1, 10, 15))
-  assert.equal(again.notice, null)
-  const closed = afterReceive(again.state, { success: true, received: 2, heldBack: 0 }, at(1, 10, 30))
-  assert.equal(closed.state.openFilesHeld, null)
-  assert.equal(closed.state.lastAutoSyncAt, at(1, 10, 30))
-  assert.doesNotMatch(syncButtonTitle(closed.state, settings()), /待っています/)
+const held = (...waits: ReceiveWait[]) => ({ success: true, received: 0, heldBack: 1, waits })
+const EDITED: ReceiveWait = { reason: 'local-changes', path: '' }
+const OPEN: ReceiveWait = { reason: 'file-open', path: '営業部/見積.xlsx' }
+/** The state as the next start of the app reads it. */
+const restarted = (s: AutoSyncState) => JSON.parse(JSON.stringify(s)) as AutoSyncState
+
+test('a receive that waits is said once, also after a restart; it is not the last automatic sync, and the tooltip says it waits', () => {
+  for (const [wait, title] of [[EDITED, /受け取っていません（このボタンを押すと受け取ります）/], [OPEN, /開いているファイルがあるため、ほかの人の変更の受け取りを待っています/]] as const) {
+    const first = afterReceive(state({ lastAutoSyncAt: at(1, 9) }), held(wait), at(1, 10))
+    assert.ok(first.notice, wait.reason)
+    assert.equal(first.state.lastAutoSyncAt, at(1, 9), wait.reason)
+    assert.match(syncButtonTitle(first.state, settings()), title)
+    const again = afterReceive(restarted(first.state), held(wait), at(1, 10, 15))
+    assert.equal(again.notice, null, `${wait.reason}: not repeated`)
+    const over = afterReceive(again.state, { success: true, received: 2, heldBack: 0 }, at(1, 10, 30))
+    assert.equal(over.state.lastAutoSyncAt, at(1, 10, 30))
+    assert.match(syncButtonTitle(over.state, settings()), /最後に自動で変更をやり取りした時刻: 10\/1 10:30/)
+    assert.ok(afterReceive(over.state, held(wait), at(1, 11)).notice, `${wait.reason}: happening again later is said again`)
+  }
+})
+
+test('only changes that arrived make a new time: nothing new, or a folder of another server, does not', () => {
+  for (const success of [true, false]) {
+    assert.equal(afterReceive(state({ lastAutoSyncAt: at(1, 9) }), { success, received: 0, heldBack: 0 }, at(1, 10)).state.lastAutoSyncAt, at(1, 9))
+  }
+})
+
+test('git busy for a moment says nothing by itself and does not make an old wait new again', () => {
+  const BUSY: ReceiveWait = { reason: 'repository-busy', path: '' }
+  const alone = afterReceive(state(), held(BUSY), at(1, 10))
+  assert.equal(alone.notice, null)
+  assert.match(syncButtonTitle(alone.state, settings()), /ほかの処理が終わってから/)
+  let st = afterReceive(alone.state, held(EDITED), at(1, 10, 15)).state
+  st = afterReceive(st, held(BUSY), at(1, 10, 30)).state
+  assert.match(syncButtonTitle(st, settings()), /受け取っていません/)
+  assert.equal(afterReceive(st, held(EDITED), at(1, 10, 45)).notice, null)
 })
 
 test('a file open in another app is not a stop for the member: automatic sync goes on', () => {

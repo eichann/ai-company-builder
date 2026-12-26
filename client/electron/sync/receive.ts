@@ -13,9 +13,9 @@
 // - no changed path in a not-downloaded folder exists on disk;
 // - no changed path is open in another app (an office lock file next to it,
 //   ./open-files.ts): the app would save its old copy over the new version.
-//   Those paths are reported, so the member hears why.
-// Otherwise the repository is held back unchanged and the next manual sync
-// (with its backups and questions) handles it. `merge --ff-only` itself
+//   Those paths are reported.
+// Otherwise the whole repository is held back unchanged, the member hears why
+// (`waitsOf`), and the next manual sync (with its backups and questions) handles it. `merge --ff-only` itself
 // refuses atomically to overwrite local changes, a second line behind these.
 
 import fs from 'fs'
@@ -26,15 +26,21 @@ import { previewChanges } from './preview'
 import { appliedExclusions } from './sparse'
 import { openFilesAmong, type OfficeLockProbe } from './open-files'
 import type { SyncLogger } from './types'
+import type { HeldBackReason, ReceiveWait } from '../../shared/auto-sync'
 import { logErrorKind } from '../app-log'
-
-export type HeldBackReason = 'repository-busy' | 'unpushed' | 'local-changes' | 'in-the-way' | 'refused' | 'file-open'
 
 export type RepoReceiveOutcome =
   | { kind: 'up-to-date' }
   | { kind: 'received'; files: number }
   | { kind: 'held-back'; reason: HeldBackReason; openFiles?: string[] }
   | { kind: 'offline' }
+
+/** What kept one repository (its company-relative path, '' = the company folder) waiting. */
+export function waitsOf(repo: string, outcome: RepoReceiveOutcome): ReceiveWait[] {
+  if (outcome.kind !== 'held-back') return []
+  if (!outcome.openFiles?.length) return [{ reason: outcome.reason, path: repo }]
+  return outcome.openFiles.map(file => ({ reason: outcome.reason, path: repo ? `${repo}/${file}` : file }))
+}
 
 /** `git diff --name-status -z --no-renames` → [status letter, path] pairs. */
 export function parseNameStatus(raw: string): Array<{ status: string; path: string }> {
@@ -65,8 +71,9 @@ function inTheWay(repoPath: string, rel: string): boolean {
 
 export async function receiveIntoRepo(git: SimpleGit, repoPath: string, log: SyncLogger, probe?: OfficeLockProbe): Promise<RepoReceiveOutcome> {
   const gitDir = path.join(repoPath, '.git')
-  for (const marker of ['rebase-merge', 'rebase-apply', 'MERGE_HEAD', 'CHERRY_PICK_HEAD', 'index.lock']) {
-    if (fs.existsSync(path.join(gitDir, marker))) return { kind: 'held-back', reason: 'repository-busy' }
+  if (fs.existsSync(path.join(gitDir, 'index.lock'))) return { kind: 'held-back', reason: 'repository-busy' }
+  for (const marker of ['rebase-merge', 'rebase-apply', 'MERGE_HEAD', 'CHERRY_PICK_HEAD']) {
+    if (fs.existsSync(path.join(gitDir, marker))) return { kind: 'held-back', reason: 'unfinished' }
   }
 
   try {
@@ -79,7 +86,7 @@ export async function receiveIntoRepo(git: SimpleGit, repoPath: string, log: Syn
   const upstream = (await git.raw(['rev-parse', '--verify', '--quiet', 'origin/main']).catch(() => '')).trim()
   if (!upstream) return { kind: 'up-to-date' }
   const head = (await git.raw(['rev-parse', '--verify', '--quiet', 'HEAD']).catch(() => '')).trim()
-  if (!head) return { kind: 'held-back', reason: 'repository-busy' }
+  if (!head) return { kind: 'held-back', reason: 'unfinished' }
   if (head === upstream) return { kind: 'up-to-date' }
   // Hashes, not exit codes: simple-git does not reject a silent non-zero exit (--is-ancestor).
   const mergeBase = (await git.raw(['merge-base', head, upstream]).catch(() => '')).trim()
