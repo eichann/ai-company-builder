@@ -23,6 +23,8 @@
 //   unknown    the mail's outcome is not known; ［届いていなかった］ reads the set again
 //   writefail  the outside refused the change: it did not go (read back as unknown here, as an older server would), the
 //              mail after it is held — nothing left to press
+//   overtaken  the member changed the same fields themselves since: not sent, nothing left to do; the slot is empty after
+//   leftover   … but some of the change's fields are still to be decided: named, never done
 //   (any)      `window.__recordsChanged()` sends the app's records:changed signal; `#mail-reads` counts the mail's reads
 //   noanswer   the set's read fails on the way (the call rejects): nothing is shown, and nothing breaks
 //   pressing   a press is out elsewhere when the card opens; it ends, and ［読み直す］ shows what went
@@ -156,7 +158,7 @@ const set = (): PreparedSetView => ({
   ...(HOMEWORK ? { proposals: homework } : {}),
   ...(corrected ? { step: 'sample-crm__prepare' } : {}),
   slots: [
-    { slot: 'amount', kind: 'operation', id: approval.id, hash: approval.hash, state: states.amount, ...(corrected?.correction?.changes.length ? { corrected: true as const } : {}) },
+    states.amount === 'absent' ? { slot: 'amount', kind: 'operation', id: null, hash: null, state: 'absent' as const } : { slot: 'amount', kind: 'operation', id: approval.id, hash: approval.hash, state: states.amount, ...(corrected?.correction?.changes.length ? { corrected: true as const } : {}) },
     noMail ? { slot: 'thanks', kind: 'mail', id: null, hash: null, state: 'absent' }
       : { slot: 'thanks', kind: 'mail', id: draft.id, hash: draft.hash, state: states.thanks, ...(CASE === 'gonefile' ? { blocked: { code: 'ATTACHMENT_GONE', error: '付けたファイルが、もうありません。もう一度付けてください。何も送っていません。' } } : {}) },
   ],
@@ -236,6 +238,14 @@ installElectronAPI({
       return { success: true, press: { outcome: 'stopped', slots: [
         { slot: 'amount', kind: 'operation', id: approval.id, state: 'sent', code: null },
         { slot: 'thanks', kind: 'mail', id: draft.id, state: 'not-sent', code: 'DOCUMENT_CHANGED', error: '資料が変わりました。新しい PDF を確かめてから送ってください。' },
+      ] } }
+    }
+    if (CASE === 'overtaken' || CASE === 'leftover') {
+      states = { amount: 'absent', thanks: 'sent' }
+      const left = CASE === 'leftover' ? ['確度', '受注予定日', '次の一歩'] : []
+      return { success: true, press: { outcome: left.length > 0 ? 'stopped' : 'done', slots: [
+        { slot: 'amount', kind: 'operation', id: approval.id, state: 'not-sent', code: 'CHANGED_OUTSIDE', error: 'x', overtaken: { mine: ['金額'], same: [], left } },
+        { slot: 'thanks', kind: 'mail', id: draft.id, state: 'sent', code: null },
       ] } }
     }
     if (CASE === 'writefail') {

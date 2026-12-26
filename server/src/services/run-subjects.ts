@@ -24,15 +24,15 @@ export type AiTurnCheck = 'yes' | 'not-ai-turn' | 'not-found' | 'disabled'
 export interface PluginStepRuns {
   isPluginStep(step: string): boolean
   /** `correcting`: 「直す」 of what the member's earlier run of the step prepared — the record's state is not asked. */
-  turnOf(member: Member, recordId: string, step: string, correcting?: boolean): AiTurnCheck
+  turnOf(member: Member, recordId: string, step: string, correcting: boolean): AiTurnCheck
   pinForRun(member: Member, recordId: string, step: string): Promise<Outcome<PluginStepProcedurePin>>
   /**
    * Asked inside the claim's transaction (4b-4 §3 ④): a refusal when the work's Skill is one a scheduled job takes over now;
    * the claim is rolled back.
    */
-  claimRefusal?(member: Member, recordId: string, step: string): Refusal | null
+  claimRefusal(member: Member, recordId: string, step: string): Refusal | null
   /** A plugin step's run finished as done (a person's step started by itself answers what asked for it). */
-  afterDoneRun?(member: Member, run: { recordId: string; step: string; createdAt: string }): void
+  afterDoneRun(member: Member, run: { recordId: string; step: string; createdAt: string }): void
 }
 
 export interface RecordRunSubjectDeps {
@@ -77,14 +77,14 @@ export function createRecordRunSubjects(deps: RecordRunSubjectDeps) {
 
     claimed(member, run) {
       if (run.subject.kind !== 'record' || !pluginSteps?.isPluginStep(run.step)) return null
-      return pluginSteps.claimRefusal?.(member, run.subject.id, run.step) ?? null
+      return pluginSteps.claimRefusal(member, run.subject.id, run.step)
     },
 
     afterDone(member, run: RunSubjectRun) {
       if (run.subject.kind !== 'record') return
       if (!pluginSteps?.isPluginStep(run.step)) return
       // A correction answers no request for the step: one made meanwhile (a later meeting's) still waits for its own run.
-      try { if (!run.corrects) pluginSteps.afterDoneRun?.(member, { recordId: run.subject.id, step: run.step, createdAt: run.createdAt }) } finally { deps.stepEnded?.(member) }
+      try { if (!run.corrects) pluginSteps.afterDoneRun(member, { recordId: run.subject.id, step: run.step, createdAt: run.createdAt }) } finally { deps.stepEnded?.(member) }
     },
 
     afterFailed(member, run: RunSubjectRun) {

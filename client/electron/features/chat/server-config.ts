@@ -202,7 +202,7 @@ function hostOf(url: string): string | undefined {
   try { return new URL(url).hostname || undefined } catch { return undefined }
 }
 
-export function createChatServerConfig(deps: ChatServerConfigDeps): ChatServerConfig {
+export function createChatServerConfig(deps: ChatServerConfigDeps): Omit<ChatServerConfig, 'keepAwake'> {
   const startedAt = Date.now()
   // 「Web で調べる」: calls per conversation, for the app's lifetime.
   const webResearchBudget = createWebResearchBudget()

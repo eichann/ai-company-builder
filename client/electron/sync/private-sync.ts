@@ -49,6 +49,7 @@ import { isNotDownloaded, pathKey } from '../../shared/sparse-paths'
 import { recoverInterruptedState, recoveryNote } from './interrupted'
 import { findOpenFiles, openFilesStoppedMessage, removeLockFiles } from './open-files'
 import type { BackupReason } from '../../shared/backup-reasons'
+import { KEEP_LINE_ENDINGS_CLONE } from './line-endings'
 import { logErrorKind, logId } from '../app-log'
 import { PRIVATE_FOLDER_NOT_PLACED_MESSAGE, PRIVATE_FOLDER_UNKNOWN_MESSAGE } from '../../shared/sync-notice-text'
 
@@ -420,7 +421,7 @@ export async function placePrivateFolders(deps: SyncDeps, repoPath: string, scop
         fs.mkdirSync(path.dirname(dir), { recursive: true })
         deps.log.log('Git sync: Downloading a private folder', { scope: logId(scope.scopeId) })
         cloning = true
-        await deps.createGit(repoPath).raw(['clone', '--progress', '--', scope.cloneUrl, dir])
+        await deps.createGit(repoPath).raw(['clone', '--progress', ...KEEP_LINE_ENDINGS_CLONE, '--', scope.cloneUrl, dir])
         cloned = true
       }
       out.push({ kind: 'sync', scope, dir, cloned, movedAside })

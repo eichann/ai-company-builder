@@ -38,6 +38,7 @@ import fs from 'fs'
 import path from 'path'
 import type { SimpleGit } from 'simple-git'
 import { literalPathspecs } from '../../shared/git-pathspec'
+import { declareLocalAttributes } from './local-attributes'
 import type { SyncLogger } from './types'
 
 export const GITIGNORE_UNION_ATTRIBUTE = '.gitignore merge=union'
@@ -47,13 +48,7 @@ export const GITIGNORE_UNION_ATTRIBUTE = '.gitignore merge=union'
  * already there. Returns true when the file was changed.
  */
 export function ensureGitignoreUnionMerge(gitDir: string): boolean {
-  const file = path.join(gitDir, 'info', 'attributes')
-  const current = fs.existsSync(file) ? fs.readFileSync(file, 'utf-8') : ''
-  if (current.split(/\r?\n/).some(line => line.trim() === GITIGNORE_UNION_ATTRIBUTE)) return false
-  fs.mkdirSync(path.dirname(file), { recursive: true })
-  const separator = current === '' || current.endsWith('\n') ? '' : '\n'
-  fs.writeFileSync(file, `${current}${separator}# Added by AI Company Builder sync: keep both sides' lines when .gitignore files are merged\n${GITIGNORE_UNION_ATTRIBUTE}\n`)
-  return true
+  return declareLocalAttributes(gitDir, "keep both sides' lines when .gitignore files are merged", [GITIGNORE_UNION_ATTRIBUTE])
 }
 
 type Kind = 'blank' | 'comment' | 'negation' | 'pattern'
