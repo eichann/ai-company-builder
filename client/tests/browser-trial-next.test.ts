@@ -16,6 +16,7 @@ describe('what to do next after a test that did not pass (workTrialNext)', () =>
     assert.equal(kind('refused', 'BROWSER_WRITE_IN_DOUBT'), 'answer')
     assert.equal(kind('stopped', 'need-login'), 'login')
     assert.equal(kind('refused', 'other-account'), 'account')
+    assert.equal(kind('refused', 'account-unread'), 'look')
     for (const [o, c] of [['refused', 'SOMETHING_NEW'], ['stopped', 'time'], ['stopped', 'ended'], ['unknown', 'window-lost']] as const) assert.equal(kind(o, c), 'retry', c)
     assert.equal(workTrialNext({ outcome: 'would_permit', code: null }), null)
   })

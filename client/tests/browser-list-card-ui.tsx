@@ -61,7 +61,7 @@ if (at === 'finished') states[20] = { state: 'done', unseen: true }
 if (at === 'running') states[22] = { state: 'sending' }
 if (at === 'unknown') states[22] = { state: 'unknown' }
 if (at === 'refusals') { states[20] = { state: 'refused' }; states[21] = { state: 'refused' } }
-const stop: ListStop | undefined = at === 'unknown' ? { kind: 'unknown', row: 22 } : at === 'login' ? { kind: 'login', row: 22 } : at === 'refusals' ? { kind: 'could-not', why: 'サイトに続けて断られました' } : at === 'other-account' ? { kind: 'could-not', why: BROWSER_LIST_TOOL_WORDS.otherAccount, account: true } : undefined
+const stop: ListStop | undefined = at === 'unknown' ? { kind: 'unknown', row: 22 } : at === 'login' ? { kind: 'login', row: 22 } : at === 'refusals' ? { kind: 'could-not', why: 'サイトに続けて断られました' } : at === 'other-account' ? { kind: 'could-not', why: BROWSER_LIST_TOOL_WORDS.otherAccount, account: true } : at === 'account-unread' ? { kind: 'could-not', why: BROWSER_LIST_TOOL_WORDS.accountUnread, openSite: true } : undefined
 if (demo) {
   for (const k of Object.keys(states)) delete states[Number(k)]
   if (at === 'first') states[demo.firsts[0]] = { state: 'sending' }

@@ -267,7 +267,8 @@ export type ListStop =
   | { kind: 'person' } | { kind: 'login'; row: number } | { kind: 'unknown'; row: number }
   /** `firsts`: another approval of the Skill, so its first rows are looked at anew. */
   /** `account`: the site has another account than the list's; the member signs in there again. */
-  | { kind: 'could-not'; why: string; firsts?: true; account?: true }
+  /** `openSite`: its reason sends the member to look at the site. Only the button for it: how the list goes on is as for any other. */
+  | { kind: 'could-not'; why: string; firsts?: true; account?: true; openSite?: true }
   /** One press is not enough for these rows, now or later: nothing on this card changes that. */
   | { kind: 'each'; why: string }
 
