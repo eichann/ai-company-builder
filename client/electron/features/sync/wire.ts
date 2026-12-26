@@ -5,6 +5,7 @@
 import path from 'path'
 import { createGitSync, type SyncDialog } from '../../sync/git-sync'
 import { createFetchSyncServerApi } from '../../sync/server-api'
+import { originRefusal } from '../../sync/remote'
 import { systemLockProbe } from '../../sync/open-files'
 import { createCommitMessages, type CommitMessagesDeps } from '../../services/commit-messages'
 import { createSyncActivity, gitMayBeRunningElsewhere } from '../../services/sync-activity'
@@ -60,7 +61,7 @@ export function wireSync(ipc: IpcRegistrar, { paths, appGit, userDataDir, dialog
     log: safeLog,
     otherGitRunning: options => gitMayBeRunningElsewhere(activity, aiRunning, options),
     officeLockProbe: systemLockProbe(process.platform),
-    ofOtherServer: repoPath => appGit.originVerdict(repoPath) === 'other-server',
+    originRefusal: repoPath => originRefusal(appGit.originVerdict(repoPath)),
   })
 
   registerSyncIpc(ipc, { paths, gitSync, writeAccess, activity, aiRunning, workingFolders })

@@ -41,7 +41,7 @@ export type CompanyFolderDecision =
   | { action: 'firstSetup' }
   | { action: 'existingClone' }
   | { action: 'uploadExisting' }
-  | { action: 'refuse'; reason: 'otherRemote' | 'unrelatedRepo' | 'notEmpty'; message: string }
+  | { action: 'refuse'; reason: 'otherRemote' | 'unrelatedRepo' | 'notEmpty' | 'notKnown'; message: string }
 
 export const OTHER_REMOTE_MESSAGE =
   'このフォルダは別の会社（または別のプロジェクト）と同期しているため使えません。空のフォルダを選ぶか、「新しく作成」を使ってください。'

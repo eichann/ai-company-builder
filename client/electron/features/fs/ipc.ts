@@ -99,7 +99,7 @@ export function registerFsIpc(ipc: IpcRegistrar, deps: FsDeps): FsFeature {
   ipc.handle('fs:openCompanyFolder', async (_, companyId: string, folder: string) => {
     const at = generationNow()
     const refusal = await companyRootRefusal(deps.companyRoots, companyId, folder)
-    if (refusal) return { success: false, error: refusal }
+    if (refusal) return { success: false, ...refusal }
     if (generationNow() !== at) return { success: false, error: NOT_YOUR_COMPANY_FOLDER }
     // What another account or an older app left is put away before anything of the folder is reachable.
     if (deps.beforeExposing && !(await deps.beforeExposing(companyId, folder))) return { success: false, error: NOT_YOUR_COMPANY_FOLDER }
