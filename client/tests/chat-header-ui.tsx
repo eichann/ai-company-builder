@@ -57,6 +57,7 @@ import { useTabArrangement } from '../src/features/editor/hooks/useTabArrangemen
 //                  ?autoturn=taken: another PC wins the claim; ?autoturn=fail: the AI says it cannot read it;
 //                  ?autoturn=asked-again: the log of an older build holds the failed record, back in the queue;
 //                  ?autoturn=waits: the AI ends to wait for a person's answer; __acbChat.aiTurns.answered() brings it back
+//                  ?autoturn=came-back: this app handed over the turn before the answer; the answer's own is in the queue
 //                  ?autoturn=later: main answers 「not yet」 (a job's place not synced) with retryAfterMs
 //   ?topic=1       with ?history=edit: the restored conversation is about a readable やること (the topic chip
 //                  with ×; taking it off is recorded in __acbChat.patches)
@@ -752,10 +753,10 @@ if (pagesOn) commands.register('editor.viewDocument', ({ path }) => { control.vi
 // What a skill's 実行 (or, later, another feature) runs, for the specs.
 Object.assign(window, { __acbCommands: { run: runCommand } })
 
-if (autoTurn === 'asked-again') {
+if (autoTurn === 'asked-again' || autoTurn === 'came-back') {
   try {
     localStorage.setItem('aiTurns:preview-company:preview-user', JSON.stringify({
-      handed: { [MINUTES_NOTICE.id]: { kind: 'failed', reason: 'AI が「読み取れない」と判断しました。理由は「AIへの相談」に残っています。' } },
+      handed: { [MINUTES_NOTICE.id]: { kind: 'failed', reason: autoTurn === 'came-back' ? 'AI が最後まで終えられませんでした。' : 'AI が「読み取れない」と判断しました。理由は「AIへの相談」に残っています。' } },
     }))
   } catch { /* preview only */ }
 }
@@ -817,7 +818,7 @@ const NONE_WAITING: ReadonlyArray<{ cardId: string }> = []
 function PreviewChatPanel(props: PreviewPanelProps) {
   const [waitingCards, setCards] = useState<ReadonlyArray<{ cardId: string; until?: string }>>([])
   setWaitingCards = setCards
-  const [goesOn, setGoesOn] = useState(false)
+  const [goesOn, setGoesOn] = useState(autoTurn === 'came-back')
   aiTurns.answered = () => { waitsForAnswer = false; setGoesOn(true) }
   // The record is as it was; only its turn is another (`PluginStepTurn.goesOnFrom`).
   const queue = goesOn ? props.aiTurnQueue?.map(c => ({ ...c, attemptKey: `${c.id}#wait-1` })) : props.aiTurnQueue

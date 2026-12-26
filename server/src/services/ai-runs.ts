@@ -435,8 +435,9 @@ export function createAiRunService(deps: AiRunDeps) {
       if (!save(member.companyId, r, next.move)) return refuse('conflict', RUN_CLAIMED.error, { code: RUN_CLAIMED.code })
       event(r, run, { event: 'claimed', code: null }, at)
       taken(run)
-      // At every claim until the run is done, not once: an app that stopped right after claiming gets it again.
-      const continues = goesOn ? deps.continuationOf?.(member, run.id) : null
+      // At every claim until the run is done, not once: an app that stopped right after claiming gets it again. Also of a
+      // question given up on (no answer came of it): an app that hands nothing on may take that run, as before.
+      const continues = handsOn ? deps.continuationOf?.(member, run.id) : null
       return ok({ run: view(r, run, member), created: false, ...(continues ? { continues } : {}) })
     }))
   }

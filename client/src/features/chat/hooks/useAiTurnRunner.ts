@@ -14,7 +14,7 @@ import { consultationHoldOf, rememberAutomaticConsultation } from '../automaticC
 import { claimAiTurn, deleteChatSession, getAiTurnStopConfirmed, getAutoTurnSettings, getChatSessionSummaries, patchChatSession, retryAiTurn, settleAiTurn } from '../api'
 import {
   AI_TURN_PASS_INTERVAL_MS, CLAIM_RETRY_MS, aiTurnItems, notDeferred, aiTurnNoticeText, askedAgain, canResumeAiTurns, handUrgent, handedOver, logForToday, movedOn,
-  closesWhenRunEnds, isTurnOf, jobOutcome, mayStartAiTurns, nextAiTurn, recordOutcome, recordStarted, resumed, retitledConsultation, retried, turnKey, usageLimitReached, usagePause, usagePauseLifted,
+  closesWhenRunEnds, isTurnOf, jobOutcome, mayStartAiTurns, nextAiTurn, recordOutcome, recordStarted, resumed, retitledConsultation, retried, turnKey, usageLimitReached, usagePause, usagePauseLifted, withoutEarlierTurns,
   type AiTurnLog, type AiTurnOutcome,
 } from '../aiTurns'
 import { correctedRunOf } from '../../../../shared/ai-turn-steps/correction'
@@ -99,7 +99,7 @@ export function useAiTurnRunner(options: AiTurnRunnerOptions): { notice: string 
   const pass = useRef<{ startedAt: number; started: number } | null>(null)
   // A version another PC (or the member) took first is not tried again.
   const taken = useRef(new Set<string>())
-  // A claim not won is no start: the same one waits a while before it is asked again (id → not before).
+  // A claim not won is no start: the same one waits a while before it is asked again (`turnKey` → not before).
   const deferred = useRef(new Map<string, number>())
   const ticking = useRef(false)
   const cameFor = useRef<string | null>(null)
@@ -177,7 +177,7 @@ export function useAiTurnRunner(options: AiTurnRunnerOptions): { notice: string 
         if (!result.claimed) {
           if (result.reason === 'taken') taken.current.add(turnKey(notice))
           // Not a start: it does not count toward the pass cap, and waits before it is asked again.
-          else deferred.current.set(notice.id, Date.now() + (result.retryAfterMs ?? CLAIM_RETRY_MS))
+          else deferred.current.set(turnKey(notice), Date.now() + (result.retryAfterMs ?? CLAIM_RETRY_MS))
           running.current = null
           discard()
           return null
@@ -212,7 +212,7 @@ export function useAiTurnRunner(options: AiTurnRunnerOptions): { notice: string 
     if (companyId) await retryAiTurn(companyId, recordId).catch(() => undefined)
     saveLog(retried(loadLog(Date.now()), recordId))
     published.current = ''
-    for (const k of [...taken.current]) if (isTurnOf(k, recordId)) taken.current.delete(k)
+    for (const kept of [taken.current, deferred.current]) for (const k of [...kept.keys()]) if (isTurnOf(k, recordId)) kept.delete(k)
   }, [latest, loadLog, saveLog])
   const retry = useCallback((recordId: string) => { void giveBack(recordId) }, [giveBack])
   const handOver = useCallback((recordId: string) => {
@@ -259,6 +259,9 @@ export function useAiTurnRunner(options: AiTurnRunnerOptions): { notice: string 
       // Handed in one state and now waiting in another (a 返事のお願い drafted, then her reply came): a new turn.
       for (const id of movedOn(loadLog(now), queue)) await giveBack(id)
       let log = loadLog(now)
+      // Its answer came: a new turn of the same record, held by nothing of the one before.
+      const further = withoutEarlierTurns(log, queue)
+      if (further !== log) saveLog(log = further)
       // Claude's usage pause ends early when Claude says it has room again (a newer snapshot), or when
       // the chosen AI or its sign-in changed here (perhaps another account; a limit hit again pauses again).
       const agentKey = `${o.authMode}:${o.agentReady}:${!!o.loginRejected}`

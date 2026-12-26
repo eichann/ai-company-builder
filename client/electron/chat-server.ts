@@ -286,7 +286,7 @@ export interface ChatServerConfig extends AgentHost {
   /** Cancel a conversation's pending tool approvals and choice cards (a stopped turn). */
   cancelInteractions?: (appSessionId: string) => void
   /** A response of the conversation ended (finished, failed or stopped): no turn of it runs now unless another began. */
-  turnEnded?: (appSessionId: string) => void
+  turnEnded?: (appSessionId: string, completed: boolean) => void
   /**
    * The emergency stop before a turn in this company (services/agent-stop.ts):
    * `refused` = the AI is stopped (the turn is not started); `toolStopped`
@@ -1154,11 +1154,11 @@ export async function startChatServer(config: ChatServerConfig) {
     if (running.signal.aborted) stopSecondOpinion(); else running.signal.addEventListener('abort', stopSecondOpinion, { once: true })
     if (running.signal.aborted) stopBrowserRequest(); else running.signal.addEventListener('abort', stopBrowserRequest, { once: true })
     let released = false
-    const release = (outcome: 'finished' | 'failed' = 'failed') => {
+    const release = (outcome: 'finished' | 'failed' = 'failed', completed = false) => {
       if (released) return
       released = true
       running.signal.removeEventListener('abort', abortRelease)
-      running.end()
+      running.end(completed)
       turn?.end(outcome)
       // The turn's record token ends with it.
       void records?.close()
@@ -1223,7 +1223,8 @@ export async function startChatServer(config: ChatServerConfig) {
         }
       },
       onFinish: ({ finishReason }) => {
-        release('finished')
+        // Ended by itself, and not at the AI's usage limit (which some agents answer as an ordinary reply).
+        release('finished', finishReason === 'stop' && rateLimitSnapshots.get(authMode)?.status !== 'rejected')
         // A turn the provider answered: its sign-in works (a rejection remembered earlier is forgotten).
         if (!signInRejected && finishReason !== 'error') { try { connection.signInAccepted?.(signInTurn) } catch { /* side information only */ } }
       },

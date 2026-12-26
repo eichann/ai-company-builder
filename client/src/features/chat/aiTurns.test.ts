@@ -7,7 +7,7 @@ import {
   AI_TURN_PASS_CAP, AI_TURN_PASS_INTERVAL_MS, MAX_ATTEMPTS_PER_RECORD, freshLog, logForToday, nextAiTurn, orderAiTurns,
   FAILED_REASON, URGENT_WITHIN_MS, aiTurnItems, askedAgain, handUrgent, handedOver, movedOn, recordOutcome, recordStarted, resumed, retried, usagePauseUntil, type AiTurnDecisionInput,
   canResumeAiTurns, retitledConsultation, closesWhenRunEnds, closesWhenRecordEnds, rememberedAutomatic, forgottenAutomatic,
-  automaticConsultationsOf, readAutomaticConsultations, AUTOMATIC_CONSULTATIONS_KEPT, type ConsultationHold, usagePause, usagePauseLifted, aiTurnNoticeText, STOP_UNCONFIRMED_TEXT, mayStartAiTurns, jobOutcome, notDeferred, workConsultationStep, replyAsksTheMember, turnKey, isTurnOf,
+  automaticConsultationsOf, readAutomaticConsultations, AUTOMATIC_CONSULTATIONS_KEPT, type ConsultationHold, usagePause, usagePauseLifted, aiTurnNoticeText, STOP_UNCONFIRMED_TEXT, mayStartAiTurns, jobOutcome, notDeferred, withoutEarlierTurns, workConsultationStep, replyAsksTheMember, turnKey, isTurnOf,
 } from './aiTurns'
 import type { AiTurnCandidate } from '../../../shared/ai-turn-steps/types'
 import { jobTurnCandidate, type QueuedJobTurn } from '../../../shared/ai-turn-steps/job'
@@ -287,11 +287,18 @@ test('a work whose answer came is a new turn: what stood in the way of the one b
   assert.deepEqual(nextAiTurn(input({ log: tried, queue: [turn('w1')] })), { run: turn('w1') })
   assert.notEqual(turnKey(turn('w1')), turnKey(turn()))
   const failed = recordOutcome(tried, id, 'unfinished', ON, null, 4, null)
-  assert.deepEqual([movedOn(failed, [turn()]), movedOn(failed, [turn('w1')])], [[], [id]])
+  const handedOf = (log: ReturnType<typeof freshLog>, from?: string) => Object.keys(withoutEarlierTurns(log, [turn(from)]).handed)
+  assert.deepEqual([handedOf(failed), handedOf(failed, 'w1')], [[id], []])
+  // Never the server's 「もう一度」 (`movedOn` presses it for the person): also when the record's state changed with it.
+  const other = recordOutcome(freshLog(NOW), id, 'unfinished', ON, null, 4, 'one')
+  assert.deepEqual([movedOn(failed, [turn('w1')]), movedOn(other, [{ ...turn('w1'), state: 'two' }]), movedOn(other, [{ ...turn(), state: 'two' }])], [[], [], [id]])
+  // What stopped every turn here, or paused them, holds this one too: an answer is no 「もう一度自動で進める」.
+  const held = { ...failed, stopped: true, failuresInARow: 3, pausedUntil: NOW + 60_000, pauseSeenAt: NOW }
+  assert.deepEqual(withoutEarlierTurns(held, [turn('w1')]), { ...held, handed: {} })
   // The new turn's own failure holds that turn, also after a restart, until the next answer; the member's own hand-off stays.
   const again = logForToday(JSON.parse(JSON.stringify(recordOutcome(freshLog(NOW), id, 'unfinished', ON, null, 4, null, `${id}#w1`))), NOW)
-  assert.deepEqual([movedOn(again, [turn('w1')]), movedOn(again, [turn('w2')])], [[], [id]])
-  assert.deepEqual(movedOn(handedOver(freshLog(NOW), id, ''), [turn('w1')]), [])
+  assert.deepEqual([handedOf(again, 'w1'), handedOf(again, 'w2')], [[id], []])
+  assert.deepEqual(handedOf(handedOver(freshLog(NOW), id, ''), 'w1'), [id])
   // Ended well, or 「もう一度」: nothing of any of its turns is left, and nothing of another record is touched.
   const both = recordStarted(recordStarted(recordStarted(freshLog(NOW), id), `${id}#w1`), `${id}a`)
   assert.deepEqual(Object.keys(recordOutcome(both, id, 'done', ON, null).attempts), [`${id}a`])
@@ -443,9 +450,11 @@ test('a job occurrence sent back by 「もう一度」 is tried again today', ()
 // A claim not won (a job's place not synced yet, the server unreachable) is not a start: it waits a while instead of
 // being asked again every tick, and the pass cap is left for runs (staging 2026-11-11: four empty tries used it up).
 test('a claim not won waits before it is asked again, the others go on', () => {
-  const deferred = new Map([[A.id, NOW + 30_000]])
+  const deferred = new Map([[turnKey(A), NOW + 30_000]])
   assert.deepEqual(notDeferred([A, B], deferred, NOW).map(c => c.id), [B.id])
   assert.deepEqual(notDeferred([A, B], deferred, NOW + 30_000).map(c => c.id), [A.id, B.id])
+  // Its answer came meanwhile: another turn, which does not wait out the one before.
+  assert.equal(notDeferred([{ ...A, attemptKey: `${A.id}#w1` }], deferred, NOW).length, 1)
 })
 
 // 「この作業をする」 (4b-4 PR6, owner memo 「4b-4 挟む部分」 E5 / F-7): the member's consultation closes by itself once its work

@@ -54,9 +54,9 @@ export const AI_TURN_PASS_INTERVAL_MS = 10 * 60_000
  */
 export const CLAIM_RETRY_MS = 60_000
 
-/** The queue without what waits after a claim not won (`deferred`: id → not before this time). */
+/** The queue without what waits after a claim not won (`deferred`: its `turnKey` → not before this time). */
 export function notDeferred(queue: readonly AiTurnCandidate[], deferred: ReadonlyMap<string, number>, now: number): AiTurnCandidate[] {
-  return queue.filter(c => (deferred.get(c.id) ?? 0) <= now)
+  return queue.filter(c => (deferred.get(turnKey(c)) ?? 0) <= now)
 }
 
 /** A record that failed twice today waits for a person (its notice stays). */
@@ -243,15 +243,26 @@ function attemptsWithout(log: AiTurnLog, recordId: string): Record<string, numbe
  * reply moved it on, or due soon — is now 確かめ中, a new turn of the AI. The hand-off answered the
  * earlier turn; left in place, the record would sit in 「AI の番」 with nothing for anyone to do.
  * The member's own 「人に渡す」 stays until 「もう一度」, and so does a hand-off from an older build
- * (no state kept). The same for a work that waited for a person's answer and is back under another
- * key: its state is the same, its turn is not.
+ * (no state kept).
  */
 export function movedOn(log: AiTurnLog, queue: readonly AiTurnCandidate[]): string[] {
   return queue.filter(c => {
     const h = log.handed[c.id]
-    if (!h || h.kind === 'by-member') return false
-    return (h.state !== undefined && !!c.state && c.state !== h.state) || c.attemptKey !== h.attemptKey
+    return !!h && h.kind !== 'by-member' && !wentOn(c, h) && h.state !== undefined && !!c.state && c.state !== h.state
   }).map(c => c.id)
+}
+
+/** The work waited for a person and is back under another key: the server has given it back already. */
+const wentOn = (c: AiTurnCandidate, h: HandOff): boolean => c.attemptKey !== undefined && c.attemptKey !== h.attemptKey
+
+/**
+ * What this app remembers of a turn the server has since taken further (`wentOn`: an answer came; its record did not change)
+ * is of that turn alone: forgotten, and nothing else. Never as 「もう一度」 does — nobody pressed it: a run a person has stopped
+ * stays stopped on the server, and what stopped every turn here (failures in a row, the usage pause) holds this one too.
+ */
+export function withoutEarlierTurns(log: AiTurnLog, queue: readonly AiTurnCandidate[]): AiTurnLog {
+  const gone = queue.filter(c => { const h = log.handed[c.id]; return !!h && h.kind !== 'by-member' && wentOn(c, h) }).map(c => c.id)
+  return gone.length === 0 ? log : { ...log, handed: Object.fromEntries(Object.entries(log.handed).filter(([id]) => !gone.includes(id))) }
 }
 
 /**

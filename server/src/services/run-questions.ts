@@ -423,10 +423,13 @@ export function createRunQuestions(deps: RunQuestionDeps) {
     /** What a claim hands on with a run that waited (`RunContinuation`); null: it never did. */
     continuationOf(member: Member, runId: string): RunContinuation | null {
       const handle = companyData.forCompany(member.companyId)
-      const gone = handle.runWaits.ofRun(runId).filter(w => w.state === 'resolved')
-      if (gone.length === 0) return null
-      const answers = gone.flatMap((w) => {
-        const q = handle.runQuestions.ofWait(w.id)
+      const ended = handle.runWaits.ofRun(runId).filter(w => w.state !== 'waiting').map(w => ({ w, q: handle.runQuestions.ofWait(w.id) }))
+      const last = ended.at(-1)?.w
+      if (!last) return null
+      // One given up on (［取り下げる］, or 「もう一度」 past it) has no answer to wait for: said, so that it is not asked again.
+      const unanswered = ended.flatMap(({ w, q }) => (q && q.state !== 'answered' ? textFor(member, q, w) ?? [] : []))
+      const gone = ended.filter(({ w, q }) => w.state === 'resolved' || q?.state === 'answered')
+      const answers = gone.flatMap(({ w, q }) => {
         const question = q && textFor(member, q, w)
         if (!q || question === null || q.answer === null || !q.answeredBy || !q.answeredAt) return []
         // Written to the member it waited for: to another person of the work, as any words with a folder's name in them.
@@ -434,8 +437,7 @@ export function createRunQuestions(deps: RunQuestionDeps) {
         const heardFrom = q.heard ? q.asked : null
         return [{ question, answer: q.answer, by: q.answeredBy, byName: deps.nameOf(q.answeredBy), heardFrom, heardFromName: nameOfAsked(heardFrom), at: q.answeredAt }]
       })
-      const last = gone.at(-1)!
-      return { soFar: last.userId === member.userId ? last.soFar : null, answers, withheld: gone.length - answers.length }
+      return { soFar: last.userId === member.userId ? last.soFar : null, answers, unanswered, withheld: gone.length - answers.length }
     },
   }
 }

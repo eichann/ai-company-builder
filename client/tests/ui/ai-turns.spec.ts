@@ -111,6 +111,12 @@ test('a run that ended to wait for a person’s answer is no failure, and its an
   expect(await chat(page, c => c.aiTurns.retried)).toEqual([])
 })
 
+test('an answer that came after this app gave the work over starts it, and nothing is given back on the server for it', async ({ page }) => {
+  await openPreview(page, 'chat-header', { list: 'open', turn: 'manual', autoturn: 'came-back' })
+  await expect.poll(() => chat(page, c => c.aiTurns.claims.length), { timeout: 15_000 }).toBe(1)
+  expect(await chat(page, c => c.aiTurns.retried)).toEqual([])
+})
+
 test('with Codex nothing is claimed or sent; the record says why and can be handed to the person', async ({ page }) => {
   await openPreview(page, 'chat-header', { list: 'open', turn: 'manual', autoturn: '1', agent: 'codex' })
   await expect(page.getByRole('status', { name: 'AI の番の自動実行' })).toContainText('Claude Code が必要です', { timeout: 15_000 })

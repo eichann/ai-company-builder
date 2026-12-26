@@ -408,7 +408,7 @@ describe('a folder’s name its reader or the one asked cannot see', () => {
       setFields(id, { assignee: sato.userId })
       expect(Q().waitedOn(sato, id).question).toBe(w.question === question ? null : QUESTION)
       expect(Q().answer(other, HAND, q, { text: w.answer })).toEqual({ ok: true, value: { used: true } })
-      expect((await claim(sato, id)).value.continues).toEqual({ soFar: null, answers: [], withheld: 1 })
+      expect((await claim(sato, id)).value.continues).toEqual({ soFar: null, answers: [], unanswered: [], withheld: 1 })
     }
   })
 
@@ -712,14 +712,14 @@ describe('when it does not come to an answer', () => {
 
 describe('the app of its person goes on with it', () => {
   // The app's own claim and settle, against the server's own rules, as over HTTP.
-  async function appOn(m: Json, renewEveryMs = 3_600_000) {
+  async function appOn(m: Json, renewEveryMs = 3_600_000, more: Json = {}) {
     const app = (await import('../../src/app')).app
     const { createAiTurnClaims } = await import('../../../client/electron/features/ai-turns/claims')
     const { createRunRegistry } = await import('../../../client/electron/records/runs')
     const fetch = (async (url: string, init: RequestInit) => app.request(new URL(url).pathname, { ...init, headers: { ...init.headers, 'x-test-user': m.userId } })) as never
     return createAiTurnClaims({
       baseUrl: () => 'https://acb.example', cookies: () => ['s=1'], fetch, deviceId: `app-${m.userId}-${++n}`, runs: createRunRegistry(), records: {} as never, renewEveryMs,
-      agent: () => 'claude-code', windowOpen: () => true, aiAllowed: () => true, stopPolicyConfirmed: async () => true, readProcedure: async () => '# 下調べ', log: { warn: () => {} },
+      agent: () => 'claude-code', windowOpen: () => true, aiAllowed: () => true, stopPolicyConfirmed: async () => true, readProcedure: async () => '# 下調べ', log: { warn: () => {} }, ...more,
     } as never)
   }
   const queued = async (app: Json, id: string) => { const t = (await app.pluginTurns(CO)).find((x: Json) => x.recordId === id); return t && pluginTurnCandidate(t) }
@@ -765,8 +765,11 @@ describe('the app of its person goes on with it', () => {
     expect(await app.settle(CO, id)).toMatchObject({ outcome: 'waits' })
   })
 
-  it('one taken back is a new turn only once its person has it go on (「もう一度」, wherever it was pressed)', async () => {
-    const { id, t, q } = await askedMori()
+  it('one taken back is a new turn only once its person has it go on (「もう一度」, wherever it was pressed), told what was done and that no answer comes', async () => {
+    const id = visit()
+    const t = await turn(ito, id)
+    const q = t.ask(mori, { soFar: '日程の案まで作った' }).value.id
+    press(ito, q)
     const app = await appOn(ito)
     Q().takeBack(ito, HAND, q)
     expect((await queued(app, id)).attemptKey).toBeUndefined()
@@ -774,12 +777,34 @@ describe('the app of its person goes on with it', () => {
     expect(services.aiRuns.retry(ito, t.run.id).ok).toBe(true)
     const again = await queued(app, id)
     expect(again.attemptKey).toEqual(expect.any(String))
-    // No answer came: the first turn's message, and the same turn however often it is put back.
+    // An app that hands nothing on takes it as it always could: nothing came that it would keep from the AI.
+    const old = await services.aiRuns.claim(ito, { recordId: id, step: STEP, deviceId: 'device-rq-older', conversationId: 'conv-older' })
+    expect(old).toMatchObject({ ok: true, value: { run: { id: t.run.id } } })
+    expect(old.value.continues).toBeUndefined()
+    services.aiRuns.finish(ito, t.run.id, { generation: old.value.run.generation, outcome: 'failed', failure: { class: 'permission', code: 'OLD_APP' } })
+    services.aiRuns.retry(ito, t.run.id)
+    // No answer came, and the same turn however often it is put back.
     const on = await start(app, id)
     expect(on).toMatchObject({ claimed: true })
-    expect(on.message).not.toContain('続きの回')
+    for (const said of ['続きの回', '日程の案まで作った', `取り下げた質問：${QUESTION}\n答え：なし`, 'もう一度聞かないで']) expect(on.message).toContain(said)
     await app.settle(CO, id)
     expect((await queued(app, id)).attemptKey).toBe(again.attemptKey)
+  })
+
+  it('a procedure not on this PC yet is asked for again when the server lets it, in a first turn and in one that goes on', async () => {
+    for (const goesOn of [false, true]) {
+      const id = visit()
+      if (goesOn) Q().answer(mori, HAND, (await askedMori(id)).q, { text: '入口' })
+      let here = false
+      const app = await appOn(ito, undefined, { readProcedure: async () => (here ? '# 下調べ' : null) })
+      expect(await start(app, id)).toEqual({ claimed: false, reason: 'unavailable' })
+      const wait = await start(app, id)
+      expect(wait).toMatchObject({ claimed: false, reason: 'unavailable' })
+      expect(wait.retryAfterMs).toBeGreaterThan(240_000)
+      here = true
+      db.prepare('UPDATE ai_runs SET retry_at = ? WHERE id = ?').run(ts(), runOf(id).id)
+      expect(await start(app, id)).toMatchObject({ claimed: true })
+    }
   })
 
   it('a new person of the work: the AI is told an answer came that it is not shown', async () => {
