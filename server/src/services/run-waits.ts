@@ -5,7 +5,7 @@
  * - `enter`s: the holder's turn ends and the wait is written, together (the caller's transaction);
  * - `goOn`s: the wait is resolved and the run given back to the AI, once — only while the run stands exactly where that
  *   wait left it (its generation and its code), so an answer to a run that went on without it starts nothing;
- * - `cancel`s: nothing to go on with; the run stays stopped with its person.
+ * - `cancel`s: nothing to go on with; the run stays stopped with its person — until another takes the work up (`passOn`).
  */
 import { isWaiting, nextRun } from '../../shared/core/ai-run-machine'
 import { aiStopCovers } from '../../shared/core/agent-stop'
@@ -80,6 +80,21 @@ export function createRunWaits(deps: RunWaitDeps) {
       return companyData.forCompany(companyId).runWaits.end(waitId, 'cancelled', clock.now())
     },
 
+    /**
+     * Another than the member it stopped for takes the work up: a stop whose wait was cancelled was that member's, and the
+     * run is the AI's again. null: it does not stand so (still waiting, or stopped by something else), nothing is done.
+     */
+    passOn(companyId: string, runId: string): AiRunRow | null {
+      const { aiRuns, runWaits } = companyData.forCompany(companyId)
+      const run = aiRuns.byId(runId)
+      if (!run || runWaits.ofRun(runId).some(w => w.state === 'waiting')) return null
+      const at = clock.now()
+      const moved = nextRun(run, { kind: 'waited', generation: run.generation, at, code: WAITING_ANSWER_CODE })
+      if (!moved.ok || !aiRuns.update(moved.move)) return null
+      aiRuns.appendEvent({ runId, event: 'given_back', generation: run.generation, stateAfter: 'open', code: 'PASSED_ON', at })
+      return moved.move.after
+    },
+
     /** The run left its stop another way (a person's 「もう一度」): what it waited for is no longer waited for. In that change's transaction. */
     left(companyId: string, runId: string): void {
       const { runWaits } = companyData.forCompany(companyId)
@@ -91,12 +106,12 @@ export function createRunWaits(deps: RunWaitDeps) {
       return companyData.forCompany(companyId).runWaits.ofRun(runId).some(w => w.state === 'resolved')
     },
 
-    /** A record's step as the turns ask it: is it waiting now, and whom did it last wait for (`goesOnWith`)? */
+    /** A record's step as the turns ask it: is it waiting now, and whom did it last wait for, answered or not (`goesOnWith`)? */
     standing(companyId: string, recordId: string, step: string): { waiting: boolean; waitedFor: string | null } {
       const { aiRuns, runWaits } = companyData.forCompany(companyId)
       const run = aiRuns.openRun({ kind: 'record', id: recordId }, step)
       const waits = run ? runWaits.ofRun(run.id) : []
-      return { waiting: waits.some(w => holds(w, run)), waitedFor: waits.filter(w => w.state === 'resolved').at(-1)?.userId ?? null }
+      return { waiting: waits.some(w => holds(w, run)), waitedFor: waits.filter(w => w.state !== 'waiting').at(-1)?.userId ?? null }
     },
   }
 }

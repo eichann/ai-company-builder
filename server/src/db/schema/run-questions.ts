@@ -1,5 +1,5 @@
 import type Database from 'better-sqlite3'
-import { RUN_ANSWER_MAX, RUN_QUESTION_MAX, RUN_QUESTION_MOVES, RUN_QUESTION_STATES, RUN_SO_FAR_MAX, RUN_WAIT_STATES } from '../../../shared/core/run-questions'
+import { RUN_QUESTION_MOVES, RUN_QUESTION_STATES, RUN_WAIT_STATES } from '../../../shared/core/run-questions'
 
 const list = (values: readonly string[]) => values.map(v => `'${v}'`).join(', ')
 /** `RUN_QUESTION_MOVES` as SQL over a trigger's rows. */
@@ -8,7 +8,8 @@ const moves = RUN_QUESTION_STATES.filter(s => RUN_QUESTION_MOVES[s].length > 0)
 
 /**
  * 「人に聞いて続ける」: a run that waits (services/run-waits.ts), and the question it waits for
- * (services/run-questions.ts). New tables only, so an older server ignores them. Part of the one schema run by db/index.ts.
+ * (services/run-questions.ts). New tables only, so an older server ignores them. How long a text may be is the service's
+ * (`plainWords`), not written here: a table keeps the check it was made with. Part of the one schema run by db/index.ts.
  */
 export const runQuestionSchema = `
     -- A run's turn that ended to wait. It says nothing of what it waits for: that names the wait, never the other way
@@ -22,7 +23,7 @@ export const runQuestionSchema = `
       generation INTEGER NOT NULL,
       user_id TEXT NOT NULL,
       state TEXT NOT NULL CHECK (state IN (${list(RUN_WAIT_STATES)})),
-      so_far TEXT CHECK (so_far IS NULL OR length(so_far) <= ${RUN_SO_FAR_MAX}),
+      so_far TEXT,
       created_at TEXT NOT NULL,
       ended_at TEXT,
       CHECK ((state = 'waiting') = (ended_at IS NULL)),
@@ -42,8 +43,8 @@ export const runQuestionSchema = `
       asked_by TEXT NOT NULL,
       asked_to TEXT NOT NULL,
       state TEXT NOT NULL CHECK (state IN (${list(RUN_QUESTION_STATES)})),
-      question TEXT CHECK (question IS NULL OR length(question) <= ${RUN_QUESTION_MAX}),
-      answer TEXT CHECK (answer IS NULL OR length(answer) <= ${RUN_ANSWER_MAX}),
+      question TEXT,
+      answer TEXT,
       answered_by TEXT,
       pressed_by TEXT,
       created_at TEXT NOT NULL,
@@ -60,16 +61,18 @@ export const runQuestionSchema = `
     CREATE INDEX IF NOT EXISTS idx_run_questions_to ON run_questions(company_id, asked_to, state);
 `
 
-/** A wait ends once; a question goes only forward and is never another question. Idempotent. */
+/** A wait ends once; a question goes only forward and is never another question. Made anew at every start: they are written from the code's own table (`moves`). */
 export function migrateRunQuestions(conn: Database.Database): void {
   conn.exec(`
-    CREATE TRIGGER IF NOT EXISTS run_waits_ends_once BEFORE UPDATE ON run_waits
+    DROP TRIGGER IF EXISTS run_waits_ends_once;
+    CREATE TRIGGER run_waits_ends_once BEFORE UPDATE ON run_waits
     WHEN NEW.id IS NOT OLD.id OR NEW.company_id IS NOT OLD.company_id OR NEW.record_id IS NOT OLD.record_id OR NEW.run_id IS NOT OLD.run_id
       OR NEW.generation IS NOT OLD.generation OR NEW.user_id IS NOT OLD.user_id
       OR (NEW.state IS NOT OLD.state AND OLD.state <> 'waiting')
       OR (NEW.so_far IS NOT OLD.so_far AND NEW.so_far IS NOT NULL)
     BEGIN SELECT RAISE(ABORT, 'a wait of a run ends once'); END;
-    CREATE TRIGGER IF NOT EXISTS run_questions_forward BEFORE UPDATE ON run_questions
+    DROP TRIGGER IF EXISTS run_questions_forward;
+    CREATE TRIGGER run_questions_forward BEFORE UPDATE ON run_questions
     WHEN NEW.id IS NOT OLD.id OR NEW.company_id IS NOT OLD.company_id OR NEW.wait_id IS NOT OLD.wait_id
       OR NEW.asked_by IS NOT OLD.asked_by OR NEW.asked_to IS NOT OLD.asked_to
       OR (NEW.state IS NOT OLD.state AND NOT (${moves}))

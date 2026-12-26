@@ -5,7 +5,10 @@ import type { RunQuestionState } from '../core/run-questions'
 export interface RunContinuation {
   /** Only for the member the run was for; null for a new person of the work or a stand-in. */
   soFar: string | null
-  /** For whoever goes on with the work: a person read each question before it went, or before answering it. */
+  /**
+   * For whoever goes on with the work: a person read each question before it went, or before answering it. For another than
+   * the member the run was for, one that names a folder they cannot see is left out.
+   */
   answers: Array<{ question: string; answer: string; by: string; at: string }>
 }
 
@@ -27,7 +30,7 @@ export interface WaitingQuestionView {
   state: Exclude<RunQuestionState, 'answered'>
   /** ［聞く］ would send it now; false: only ［自分で答える］ and ［取り下げる］ are left (the latter alone when `question` is null). */
   canSend: boolean
-  /** null: not sent yet, and the work changed hands: only the member whose AI wrote it (or their stand-in) reads and sends it. */
+  /** null: it cannot be shown to this member (the screen says no more than that): only ［取り下げる］ is left, and the AI goes on. */
   question: string | null
   soFar: string | null
   createdAt: string

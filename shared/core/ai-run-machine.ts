@@ -165,7 +165,7 @@ export type AiRunHappening =
   | { kind: 'hand_over'; generation: number; nowMs: number; at: string; unsettled: boolean }
   /** The holder ends its turn to wait for something outside it (`run_waits`): only while held, and never over an operation in flight or unknown. */
   | { kind: 'wait'; generation: number; nowMs: number; at: string; unsettled: boolean; code: string }
-  /** What that turn waited for is there: only from that very wait — the same generation, stopped with the same `code`. */
+  /** What that turn waited for is there, or is waited for no more: only from that very wait — the same generation, stopped with the same `code`. */
   | { kind: 'waited'; generation: number; at: string; code: string }
   /** A person asked for the record's step anew (［AI に読ませる］): a run stopped with a failure goes back. */
   | { kind: 'asked_again'; at: string }

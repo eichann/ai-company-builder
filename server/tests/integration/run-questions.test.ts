@@ -139,6 +139,14 @@ const Q = () => services.runQuestions
 const turnsOf = (m: Json) => (services.pluginSteps.turns(m).value.turns as Json[]).map(t => t.recordId)
 const askedOf = (m: Json) => (Q().askedOf(m).value.questions as Json[]).map(q => q.id)
 const runState = (id: string) => handle.aiRuns.byId(id).state
+const day = (d: number) => new Date(Date.now() + d * 86_400_000).toISOString().slice(0, 10)
+/** `m` is away, `delegate` stands in; the return takes the absence back, as the app does (it stays as history). */
+function away(m: Json, delegate: Json): () => void {
+  const id = `rq-away-${++n}`
+  db.prepare('INSERT INTO member_absences (company_id, id, user_id, from_day, until_day, delegate_id, set_by, set_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+    .run(CO, id, m.userId, day(-1), day(2), delegate.userId, m.userId, new Date(Date.now() - 1000).toISOString())
+  return () => { db.prepare('UPDATE member_absences SET removed_at = ?, removed_by = ? WHERE id = ?').run(new Date(Date.now() + 1).toISOString(), m.userId, id) }
+}
 /** A question already with 森さん. */
 async function askedMori(id = visit()) {
   const t = await turn(ito, id)
@@ -225,15 +233,13 @@ describe('its person’s press', () => {
       expect(press(m, q)).toMatchObject({ ok: false, body: { code: 'QUESTION_NOT_FOUND' } })
       expect(Q().waitedOn(m, id)).toBeNull()
     }
-    const day = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10)
-    db.prepare('INSERT INTO member_absences (company_id, id, user_id, from_day, until_day, delegate_id, set_by, set_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(CO, 'rq-away', ito.userId, day(-1), day(2), sato.userId, ito.userId, ts())
+    const back = away(ito, sato)
     try {
       // The AI's own note stays with the run's person.
       expect(Q().waitedOn(sato, id)).toMatchObject({ question: QUESTION, soFar: null, canSend: true })
       expect(press(sato, q)).toMatchObject({ ok: true })
       expect(handle.runQuestions.byId(q).pressedBy).toBe(sato.userId)
-    } finally { db.prepare("DELETE FROM member_absences WHERE id = 'rq-away'").run() }
+    } finally { back() }
   })
 
   it('the one asked is not told of a work they cannot see', async () => {
@@ -257,6 +263,120 @@ describe('its person’s press', () => {
     expect(press(boss, named.value.id, { question })).toEqual(old)
     // Someone who does not see the folder either is not told by a refusal that it is there.
     expect(press(sato, (await turn(sato, visit(sato))).ask(mori, { question }).value.id, { question })).toMatchObject({ ok: true })
+  })
+})
+
+describe('a folder’s name its reader or the one asked cannot see', () => {
+  const question = '「特別な相談」はもう終わりましたか？'
+
+  it('goes to nobody by a stand-in’s press, who is not shown it either and is not told why; they still get the work going', async () => {
+    const id = visit(boss)
+    const q = (await turn(boss, id)).ask(mori, { question }).value.id
+    const back = away(boss, sato)
+    try {
+      const seen = Q().waitedOn(sato, id)
+      expect(seen).toMatchObject({ question: null, soFar: null, canSend: false })
+      const pressed = press(sato, q, { question })
+      expect(pressed).toMatchObject({ ok: false, body: { code: 'QUESTION_WITHHELD' } })
+      expect(JSON.stringify([seen, pressed])).not.toMatch(/特別な相談|フォルダ/)
+      expect(Q().answerSelf(sato, HAND, q, { text: 'はい' })).toEqual(pressed)
+      expect(askedOf(mori)).not.toContain(q)
+      expect(Q().takeBack(sato, HAND, q)).toMatchObject({ ok: true })
+      expect(await claim(sato, id)).toMatchObject({ ok: true })
+    } finally { back() }
+  })
+
+  it('nor does it go on with a sent question or its answer to a new person of the work', async () => {
+    appOf(boss.userId, '0.9.0')
+    const other = who('rq-chief', 'admin')
+    db.prepare('INSERT OR IGNORE INTO memberships (id, user_id, company_id, role, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run('m-chief', other.userId, CO, 'admin', ts(), ts())
+    appOf(other.userId, '0.9.0')
+    for (const w of [{ question, answer: 'はい' }, { question: QUESTION, answer: '「特別な相談」に書きました' }]) {
+      const id = visit(boss)
+      const q = (await turn(boss, id)).ask(other, { question: w.question }).value.id
+      expect(press(boss, q, { to: other.userId, question: w.question })).toMatchObject({ ok: true })
+      setFields(id, { assignee: sato.userId })
+      expect(Q().waitedOn(sato, id).question).toBe(w.question === question ? null : QUESTION)
+      expect(Q().answer(other, HAND, q, { text: w.answer })).toEqual({ ok: true, value: { used: true } })
+      expect((await claim(sato, id)).value.continues).toEqual({ soFar: null, answers: [] })
+    }
+  })
+
+  it('counts as seen by a writer who left: what they could read is not known any more', async () => {
+    const gone = who('rq-gone', 'admin')
+    db.prepare('INSERT INTO memberships (id, user_id, company_id, role, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run('m-gone', gone.userId, CO, 'admin', ts(), ts())
+    const id = visit(gone)
+    const q = (await turn(gone, id)).ask(boss, { question }).value.id
+    expect(press(gone, q, { to: boss.userId, question })).toMatchObject({ ok: true })
+    db.prepare("DELETE FROM memberships WHERE id = 'm-gone'").run()
+    setFields(id, { assignee: sato.userId })
+    expect(Q().waitedOn(sato, id)).toMatchObject({ question: null })
+  })
+})
+
+describe('whoever the work is with now gets it going, wherever the question stands', () => {
+  type Change = { writer: Json; now: Json; before?: () => () => void; after: (id: string) => (() => void) | void }
+  const HANDS: Record<string, Change> = {
+    'its person': { writer: ito, now: ito, after: () => {} },
+    'a new person': { writer: ito, now: sato, after: (id) => { setFields(id, { assignee: sato.userId, next_actor: mori.userId }) } },
+    'a stand-in': { writer: ito, now: sato, after: () => away(ito, sato) },
+    'its person, back from an absence': { writer: sato, now: ito, before: () => away(ito, sato), after: () => {} },
+  }
+  const STAGES: Record<string, (m: Json, q: string) => void> = {
+    written: () => {},
+    sent: (m, q) => { press(m, q) },
+    'back with 「分からない」': (m, q) => { press(m, q); Q().handBack(mori, HAND, q, 'unknown') },
+    answered: (m, q) => { press(m, q); Q().answer(mori, HAND, q, { text: '入口' }) },
+    'taken back': (m, q) => { Q().takeBack(m, HAND, q) },
+  }
+  for (const [hand, c] of Object.entries(HANDS)) {
+    for (const [stage, reach] of Object.entries(STAGES)) {
+      it(`${hand}: ${stage}`, async () => {
+        const back = c.before?.()
+        const id = visit(ito, { next_actor: mori.userId })
+        const t = await turn(c.writer, id)
+        const q = t.ask(mori).value.id
+        reach(c.writer, q)
+        back?.()
+        const undo = c.after(id)
+        try {
+          if (handle.runWaits.waitingOn(id)) {
+            expect(Q().waitedOn(c.now, id)).not.toBeNull()
+            expect(await claim(c.now, id)).toMatchObject({ ok: false })
+            expect(Q().takeBack(c.now, HAND, q)).toMatchObject({ ok: true })
+            expect(runState(t.run.id)).toBe(c.now === c.writer ? 'waiting_person' : 'open')
+          }
+          // The one it stopped with starts it again by hand; anyone else's AI simply takes it up.
+          if (c.now === c.writer && stage !== 'answered') {
+            expect(await claim(c.now, id)).toMatchObject({ ok: false, body: { code: 'RUN_WAITING' } })
+            expect(services.aiRuns.retry(c.now, t.run.id)).toMatchObject({ ok: true })
+          }
+          expect(turnsOf(c.now)).toContain(id)
+          // Never the one asked, though they are its 次にやる人.
+          expect(await claim(mori, id)).toMatchObject({ ok: false })
+          expect(await claim(c.now, id)).toMatchObject({ ok: true, value: { run: { id: t.run.id, generation: 2 } } })
+        } finally { undo?.() }
+      })
+    }
+  }
+
+  it('a question a stand-in’s AI wrote is its person’s to read and send once they are back — not another’s', async () => {
+    const back = away(ito, sato)
+    const id = visit()
+    const q = (await turn(sato, id)).ask(mori).value.id
+    back()
+    expect(Q().waitedOn(sato, id)).toBeNull()
+    expect(Q().waitedOn(ito, id)).toMatchObject({ question: QUESTION, soFar: null, canSend: true })
+    expect(press(ito, q)).toMatchObject({ ok: true })
+    expect(askedOf(mori)).toContain(q)
+  })
+
+  it('a stop its own person chose is not undone by the one asked, though they are its 次にやる人', async () => {
+    const id = visit(ito, { next_actor: mori.userId })
+    const t = await turn(ito, id)
+    Q().takeBack(ito, HAND, t.ask(mori).value.id)
+    expect(await claim(mori, id)).toMatchObject({ ok: false })
+    expect(runState(t.run.id)).toBe('waiting_person')
   })
 })
 
@@ -286,7 +406,7 @@ describe('one work, one wait, one person', () => {
     expect(handle.runWaits.ofRun(t.run.id)).toEqual([])
     expect(runState(t.run.id)).toBe('running')
     // A new way in to a wait is looked at here: only `enter` acts for the holder.
-    expect(Object.keys(services.aiRuns.waits).sort()).toEqual(['cancel', 'enter', 'goOn', 'hasGoneOn', 'left', 'standing'])
+    expect(Object.keys(services.aiRuns.waits).sort()).toEqual(['cancel', 'enter', 'goOn', 'hasGoneOn', 'left', 'passOn', 'standing'])
   })
 
   it('not over an outside operation whose result nobody knows, not while the AI is stopped, not from a core step', async () => {
@@ -315,13 +435,19 @@ describe('one work, one wait, one person', () => {
     expect(await claim(ito, id)).toMatchObject({ ok: false })
     expect((await claim(sato, id)).value.continues).toMatchObject({ soFar: null, answers: [{ answer: '入口' }] })
 
+    // What its person answered by themselves goes with it too.
+    const self = visit()
+    expect(Q().answerSelf(ito, HAND, (await turn(ito, self)).ask(mori).value.id, { text: '入口' })).toMatchObject({ ok: true })
+    setFields(self, { assignee: sato.userId })
+    expect((await claim(sato, self)).value.continues).toMatchObject({ soFar: null, answers: [{ by: ito.userId }] })
+
     // …while a question nobody sent stays with the member whose AI wrote it: the new person can only take it back.
     const other = visit()
     const p = (await turn(ito, other)).ask(mori).value.id
     setFields(other, { assignee: sato.userId })
     expect(Q().waitedOn(ito, other)).toBeNull()
     expect(Q().waitedOn(sato, other)).toMatchObject({ question: null, soFar: null, canSend: false })
-    for (const r of [press(sato, p), Q().answerSelf(sato, HAND, p, { text: '分かっている' })]) expect(r).toMatchObject({ ok: false, body: { code: 'QUESTION_HANDED_OVER' } })
+    for (const r of [press(sato, p), Q().answerSelf(sato, HAND, p, { text: '分かっている' })]) expect(r).toMatchObject({ ok: false, body: { code: 'QUESTION_WITHHELD' } })
     expect(Q().takeBack(sato, HAND, p)).toMatchObject({ ok: true })
   })
 
@@ -400,6 +526,11 @@ describe('when it does not come to an answer', () => {
     erasure.eraseRecord(CO, done.id, 'request')
     expect(handle.runQuestions.byId(done.q)).toMatchObject({ question: null, answer: null })
     expect(handle.runWaits.ofRun(done.t.run.id)[0].soFar).toBeNull()
+    // Erased while it waited: no answer is taken to words nobody has any more; taken back, the work goes on.
+    const open = await askedMori()
+    erasure.eraseRecord(CO, open.id, 'request')
+    expect(Q().answerSelf(ito, HAND, open.q, { text: '入口' })).toMatchObject({ ok: false, body: { code: 'QUESTION_WITHHELD' } })
+    expect(Q().takeBack(ito, HAND, open.q)).toMatchObject({ ok: true })
     // One line of a meeting the work comes from: which question quoted it is not known, so those of the works linked with it.
     const meeting = record('meeting', '打ち合わせ', { assignee: ito.userId }, [ito.userId], 'read')
     db.prepare(`INSERT INTO meeting_findings (company_id, id, record_id, read_version, position, text_content, quote_content, speaker_content, doc_version, read_by, created_at)
@@ -415,6 +546,17 @@ describe('when it does not come to an answer', () => {
 })
 
 describe('the database keeps it too', () => {
+  it('no length of a text is in the tables, and a trigger an earlier build made is replaced', async () => {
+    const sql = (db.prepare("SELECT sql FROM sqlite_master WHERE name IN ('run_waits', 'run_questions')").all() as Json[]).map(r => r.sql).join()
+    expect(sql).not.toMatch(/length\(/)
+    const triggers = () => db.prepare("SELECT name, sql FROM sqlite_master WHERE name IN ('run_waits_ends_once', 'run_questions_forward') ORDER BY name").all() as Json[]
+    const now = triggers()
+    for (const t of now) db.exec(`DROP TRIGGER ${t.name}; CREATE TRIGGER ${t.name} BEFORE UPDATE ON ${t.name.startsWith('run_waits') ? 'run_waits' : 'run_questions'} BEGIN SELECT 1; END`)
+    const { migrateRunQuestions } = await import('../../src/db/schema/run-questions')
+    migrateRunQuestions(db)
+    expect(triggers()).toEqual(now)
+  })
+
   it('a wait ends once, a question goes only forward and is never another question', async () => {
     const { q } = await askedMori()
     const waitId = handle.runQuestions.byId(q).waitId
