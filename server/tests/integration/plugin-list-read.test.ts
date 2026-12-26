@@ -40,6 +40,7 @@ deal:
     max: ${max}
   fields:
     title:      { from: dealname, write: false }
+    stage:      { from: dealstage, write: true, values: { appointmentscheduled: first_meeting, qualifiedtobuy: proposal, presentationscheduled: quote, decisionmakerboughtin: final } }
     next_step:  { from: hs_next_step, write: true }
     amount:     { from: amount, write: true }
     assignee:   { from: hubspot_owner_id, write: false, people: owners }
@@ -58,6 +59,8 @@ let app: Json, services: Json, db: Json
 let fake: FakeHubSpot
 let server: ServerType
 let kekDir: string, shelfDir: string
+/** Told of each request once the outside has done it, before its answer goes back. */
+const answered: { on: ((method: string, path: string) => Promise<void>) | null } = { on: null }
 
 async function call(opts: { user?: string; token?: string; path: string; body?: unknown }) {
   currentUser.id = opts.user ?? null
@@ -95,7 +98,13 @@ beforeAll(async () => {
   vi.useFakeTimers({ toFake: ['Date'] })
   fake = createFakeHubSpot()
   fake.addKey(KEY)
-  server = serve({ fetch: fake.app.fetch, port: 0, hostname: '127.0.0.1' })
+  server = serve({
+    fetch: async (req: Request, ...rest: unknown[]) => {
+      const answer = await (fake.app.fetch as (...a: unknown[]) => Response | Promise<Response>)(req, ...rest)
+      await answered.on?.(req.method, new URL(req.url).pathname)
+      return answer
+    }, port: 0, hostname: '127.0.0.1',
+  })
   await new Promise(r => setTimeout(r, 50))
   kekDir = makeTempDir('acb-lr-kek-')
   writeFileSync(join(kekDir, 'kek'), randomBytes(32).toString('base64'))
@@ -147,6 +156,8 @@ describe('before the first import', () => {
   it('opening the list brings nothing in and says nothing: the first import stays the admin\'s press', async () => {
     const n = fake.requests.length
     expect(await list()).toEqual({ total: 0, records: [] })
+    // Nor for someone who reads another record of the type already (one made in ACB).
+    expect(services.pluginImport.listOnUse(owner, 'deal', { start: true, reads: true })).toBeNull()
     await readOver()
     expect(fake.requests.length).toBe(n)
     expect((await services.pluginImport.run(owner, 'sample-sales')).value.status).toBe('complete')
@@ -260,6 +271,43 @@ describe('someone opens the list (the practice CRM)', () => {
     expect(db.prepare("SELECT COUNT(*) AS n FROM record_links WHERE company_id = ? AND source_id = ? AND name = 'customer' AND target_id IS NOT NULL").get(CO, made.id).n).toBe(1)
   })
 
+  it("the same in an admin's import, which goes on past it: the mark stays for the lists", async () => {
+    const id = await makeOutside('取り込みで相手を読めなかった案件')
+    fake.setDealCompaniesOutside(id, ['2000000005'])
+    const mark = marks()[0]
+    await whileFailing(() => fake.faults.failGetOfCompany('2000000005', 503), () => services.pluginImport.run(owner, 'sample-sales'))
+    expect(marks()[0]).toEqual(mark)
+  })
+
+  it("a list read while a deal's create is on its way brings it in first: one record, with the member's entry and links, which the next read keeps", async () => {
+    const member = { companyId: CO, userId: 'lr-member', role: 'member' }
+    const customer = db.prepare("SELECT record_id AS id FROM plugin_external_links WHERE company_id = ? AND object = 'company' LIMIT 1").get(CO).id as string
+    const prepared = await services.pluginOperations.prepareApproval(member, { kind: 'human' }, 'sample-sales', null, 'create_deal', { title: '作成と重なった案件', fields: { stage: 'proposal', next_step: '提案' } })
+    expect(prepared.ok, JSON.stringify(prepared)).toBe(true)
+    let broughtIn = 0
+    const dealsOf = () => db.prepare("SELECT id FROM records WHERE company_id = ? AND type = 'deal'").all(CO).length as number
+    const before = dealsOf()
+    answered.on = async (method, path) => {
+      if (method !== 'POST' || !path.endsWith('/deals')) return
+      answered.on = null
+      services.pluginImport.listOnUse(member, 'deal', { start: true, reads: true })
+      await readOver()
+      broughtIn = dealsOf() - before
+    }
+    const done = await services.pluginOperations.executeApproved(owner, { userId: 'lr-member', actorKind: 'human', conversationId: null }, prepared.value.payload, '確認した', undefined, undefined, undefined, () => ({ customer: [customer] }))
+    expect(done, JSON.stringify(done)).toMatchObject({ ok: true, value: { kind: 'create', state: 'applied' } })
+    expect([broughtIn, dealsOf() - before]).toEqual([1, 1])
+    const { recordId, id } = done.value
+    expect(services.recordEngine.history(member, recordId).value.entries.find((e: Json) => e.receipt?.operationId === id)).toMatchObject({ actorId: 'lr-member', isDecision: true })
+    const customers = () => db.prepare("SELECT target_id AS id FROM record_links WHERE company_id = ? AND source_id = ? AND name = 'customer'").all(CO, recordId).map((l: Json) => l.id)
+    expect(customers()).toEqual([customer])
+    // The outside holds no company on it: the next read leaves what the member's create said.
+    later(6 * MINUTE)
+    fake.changeDealOutside(fake.withOperationId(id)[0].id, { amount: '77' })
+    expect(dealTitled((await openAndRead()).then, '作成と重なった案件').fields.amount).toBe(77)
+    expect(customers()).toEqual([customer])
+  })
+
   it('a change that reaches the search late is still found', async () => {
     fake.setSearchIndexDelay(3 * MINUTE)
     await makeOutside('遅れて探せるようになった案件')
@@ -301,12 +349,16 @@ describe('someone opens the list (the practice CRM)', () => {
   })
 
   it("an admin's import goes first: a read under way stops for it", async () => {
+    for (const n of [1, 2]) fake.changeDealOutside(`100000000${n}`, { hs_next_step: '取り込みに譲る' })
+    const from = fake.requests.length
     const release = fake.faults.holdRequests()
     await list()
     const run = services.pluginImport.run(owner, 'sample-sales')
     await new Promise(r => setTimeout(r, 50))
     release()
     expect(await run).toMatchObject({ ok: true, value: { status: 'complete' } })
+    // The read, held at its first request, asked for nothing after it: the one search is the import's.
+    expect(fake.requests.slice(from).filter(r => r.path.endsWith('/deals/search')).length).toBe(1)
     expect((await list()).outside.state).toBe('read')
   })
 

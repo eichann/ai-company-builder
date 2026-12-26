@@ -1129,38 +1129,6 @@ describe('creates (milestone 4): create_deal only through an approval', () => {
     expect(fake.deal('1000000009')!.archived).toBe(false)
   })
 
-  it('a list read while the create is on its way brings the new deal in first: one record, the member\'s entry and its links on it, and the next read keeps them', async () => {
-    const member = { companyId: CO, userId: 'op-member', role: 'member' }
-    const customer = (db.prepare("SELECT record_id FROM plugin_external_links WHERE company_id = ? AND object = 'company' LIMIT 1").get(CO) as Json).record_id as string
-    const stale = () => db.prepare("UPDATE plugin_read_marks SET read_at = '2026-01-01T00:00:00.000Z' WHERE company_id = ?").run(CO)
-    expect((await services.pluginImport.run(owner, 'sample-sales')).ok).toBe(true)
-    stale()
-    const title = '一覧の読みと重なった案件'
-    const prepared = await services.pluginOperations.prepareApproval(member, { kind: 'human' }, 'sample-sales', null, 'create_deal', { ...NEW_DEAL, title })
-    let broughtIn = 0
-    const named = () => db.prepare("SELECT l.record_id AS id FROM plugin_external_links l JOIN record_state s ON s.company_id = l.company_id AND s.record_id = l.record_id WHERE l.company_id = ? AND l.external_id = ?").all(CO, fake.withOperationId(opId())[0].id) as Json[]
-    const opId = () => (db.prepare("SELECT id FROM plugin_operations WHERE company_id = ? AND operation = 'create_deal' ORDER BY created_at DESC, rowid DESC LIMIT 1").get(CO) as Json).id as string
-    arrival.answered = async (method, path) => {
-      if (method !== 'POST' || !path.endsWith('/deals')) return
-      arrival.answered = null
-      services.pluginImport.listOnUse(member, 'deal', { start: true, reads: true })
-      await services.pluginImport.listRead(CO, 10_000)
-      broughtIn = named().length
-    }
-    const done = await services.pluginOperations.executeApproved(owner, { userId: 'op-member', actorKind: 'human', conversationId: null }, prepared.value.payload, '確認した', undefined, undefined, undefined, () => ({ customer: [customer] }))
-    expect(broughtIn).toBe(1)
-    expect(done.value).toMatchObject({ kind: 'create', state: 'applied' })
-    expect(named()).toEqual([{ id: done.value.recordId }])
-    const ofMember = services.recordEngine.history(member, done.value.recordId).value.entries.find((e: Json) => e.receipt?.operationId === done.value.id)
-    expect(ofMember).toMatchObject({ actorId: 'op-member', isDecision: true })
-    const customers = () => (db.prepare("SELECT target_id FROM record_links WHERE company_id = ? AND source_id = ? AND name = 'customer'").all(CO, done.value.recordId) as Json[]).map(l => l.target_id)
-    expect(customers()).toEqual([customer])
-    // HubSpot holds no company on it: the next reading leaves what the member's create said.
-    fake.changeDealOutside(fake.withOperationId(done.value.id)[0].id, { amount: '77' })
-    expect((await services.pluginImport.run(owner, 'sample-sales')).ok).toBe(true)
-    expect(customers()).toEqual([customer])
-  })
-
   it('reconciling a create on no record: an owner demoted while the outside is searched gets the missing answer (Codex round 2)', async () => {
     const member = { companyId: CO, userId: 'op-member', role: 'member' }
     const prepared = await services.pluginOperations.prepareApproval(member, { kind: 'human' }, 'sample-sales', null, 'create_deal', { ...NEW_DEAL, title: '答えの来なかった案件' })
