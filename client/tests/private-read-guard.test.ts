@@ -1,5 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { inputAsToolReads } from '../electron/agents/claude-tool-events'
 import {
   createPrivateReadState,
   decidePrivateWrite,
@@ -13,7 +14,6 @@ import {
   seedFromMessages,
   type PrivateReadContext,
 } from '../electron/private-read-guard'
-import { inputAsToolReads } from '../electron/agents/claude-tool-events'
 import { createClaudeConnection, type ClaudeConnectionConfig } from '../electron/agents/claude'
 import type { claudeCode } from 'ai-sdk-provider-claude-code'
 
