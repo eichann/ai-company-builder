@@ -145,8 +145,10 @@ export class BrowserWindow extends EventEmitter {
   isFocused() { return false }
   isMinimized() { return false }
   setTitle() {}
-  show() {}
-  showInactive() {}
+  /** How it came on the screen, each time. */
+  readonly shown: string[] = []
+  show() { this.shown.push('in front') }
+  showInactive() { this.shown.push('behind') }
   /** Times it was given the keyboard. */
   focused = 0
   focus() { this.focused++ }

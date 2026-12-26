@@ -18,22 +18,24 @@ export interface InputPage {
   readonly debugger: { command(method: string, params: Record<string, unknown>): Promise<boolean> }
 }
 
-/** A real press of the page's own input (trusted, as a person's) at a point of its viewport. */
-export function pressAt({ contents }: InputPage, x: number, y: number): void {
-  if (contents.isDestroyed()) return
-  contents.sendInputEvent({ type: 'mouseMove', x, y })
-  contents.sendInputEvent({ type: 'mouseDown', x, y, button: 'left', clickCount: 1 })
-  // The press may have closed the window it was on.
-  if (!contents.isDestroyed()) contents.sendInputEvent({ type: 'mouseUp', x, y, button: 'left', clickCount: 1 })
+/** All of `events` in this one call; a page that went at one of them (a press may close its window) is asked nothing more. */
+function enter({ contents }: InputPage, events: readonly RealInput[]): void {
+  for (const event of events) if (!contents.isDestroyed()) contents.sendInputEvent(event)
 }
 
+/** A real press of the page's own input (trusted, as a person's) at a point of its viewport. */
+export const pressAt = (page: InputPage, x: number, y: number): void => enter(page, [
+  { type: 'mouseMove', x, y },
+  { type: 'mouseDown', x, y, button: 'left', clickCount: 1 },
+  { type: 'mouseUp', x, y, button: 'left', clickCount: 1 },
+])
+
 /** One key to what has the focus in the page. */
-export function pressKey({ contents }: InputPage, key: BrowserKey): void {
-  const keyCode = KEY_CODES[key]
-  contents.sendInputEvent({ type: 'keyDown', keyCode })
-  if (key === 'Enter') contents.sendInputEvent({ type: 'char', keyCode })
-  contents.sendInputEvent({ type: 'keyUp', keyCode })
-}
+export const pressKey = (page: InputPage, key: BrowserKey): void => enter(page, [
+  { type: 'keyDown', keyCode: KEY_CODES[key] },
+  ...(key === 'Enter' ? [{ type: 'char', keyCode: KEY_CODES[key] } as const] : []),
+  { type: 'keyUp', keyCode: KEY_CODES[key] },
+])
 
 /** Words into what has the focus, over the gate's connection (false: it no longer holds the page, or the page took none). */
 export const insertText = (page: InputPage, text: string): Promise<boolean> => page.debugger.command('Input.insertText', { text })

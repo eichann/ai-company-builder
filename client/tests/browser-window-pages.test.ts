@@ -59,6 +59,7 @@ void test('a press, a key and a typing are the window\'s real input, in a person
   assert.deepEqual(w.contents.debugger.sent.filter(c => c.method === 'Input.insertText').map(c => c.params), [{ text: '山田' }])
   await browse.leave()
   for (const action of [{ do: 'click', ref: 1 }, { do: 'key', key: 'Enter' }, { do: 'type', ref: 1, text: 'a' }] as const) assert.equal((await browse.act(action, go())).outcome, 'failed')
+  assert.equal(await browse.snapshot(), null, 'nor is anything read')
   assert.deepEqual(w.contents.inputs, [])
   assert.equal(w.contents.debugger.commands.filter(c => c === 'Input.insertText').length, 1)
   w.window.close()
@@ -81,12 +82,14 @@ void test('stopped in the middle of a press or a key: what went down comes up, a
     assert.equal(w.contents.inputs.length, before, 'a stopped one presses nothing')
     w.window.close()
   }
-  const w = await operated()
-  page(w.contents, '/')
-  await w.window.browse.snapshot()
-  w.contents.onInput = type => { if (type === 'mouseDown') w.win.destroy() }
-  assert.equal((await w.window.browse.act({ do: 'click', ref: 1 }, go())).outcome, 'failed')
-  assert.deepEqual(kinds(w.contents), ['mouseMove', 'mouseDown'])
+  for (const [action, at, came] of [[{ do: 'click', ref: 1 }, 'mouseDown', ['mouseMove', 'mouseDown']], [{ do: 'key', key: 'Enter' }, 'keyDown', ['keyDown']]] as const) {
+    const w = await operated()
+    page(w.contents, '/')
+    await w.window.browse.snapshot()
+    w.contents.onInput = type => { if (type === at) w.win.destroy() }
+    assert.equal((await w.window.browse.act(action, go())).outcome, 'failed')
+    assert.deepEqual(kinds(w.contents), came)
+  }
 })
 
 void test('the site opens its second window: the operator reads, sees and presses there from then on, and what it saw before presses nothing in it; once it closes, the same back in the first', async () => {
@@ -126,6 +129,7 @@ void test('the site opens its second window: the operator reads, sees and presse
   assert.equal((await browse.act({ do: 'click', ref: 1 }, go())).outcome, 'ok')
   assert.deepEqual(kinds(w.contents), ['mouseMove', 'mouseDown', 'mouseUp'])
   assert.equal(browse.inSiteWindow?.(), false)
+  assert.equal((await withSecond(w)).win.destroyed, false, 'the site may open another')
   w.window.close()
 })
 
@@ -142,12 +146,51 @@ void test('told that the second window closed; an address of the operator\'s, go
   assert.equal((await browse.act({ do: 'go', path: '/list' }, go())).outcome, 'ok')
   assert.deepEqual([s.win.destroyed, w.contents.loads.at(-1)], [true, 'https://op.test/list'])
   s = await withSecond(w)
+  let goneFirst: boolean | null = null
+  w.contents.once('did-navigate', () => { goneFirst = s.win.destroyed })
   await browse.leave()
+  assert.equal(goneFirst, true, 'before the first one is made ready for the person')
+  w.press()
+  assert.equal(await browse.enter(() => false), true)
+  assert.equal(w.contents.opens!({ url: 'https://op.test/pick', referrer: '' }).action, 'deny', 'a press before this use is none in it')
+  s = await withSecond(w)
+  await w.window.setMode('human')
   assert.equal(s.win.destroyed, true)
   assert.equal(await browse.enter(() => false), true)
   s = await withSecond(w)
   w.window.close()
   assert.equal(s.win.destroyed, true)
+})
+
+void test('the second window comes behind the person\'s work, and goes when its gate could not be made', async () => {
+  const w = await operated(undefined, { show: true })
+  const s = await withSecond(w)
+  assert.deepEqual([s.win.shown, s.win.focused], [['behind'], 0])
+  s.win.destroy()
+  const ungated = w.second('https://op.test/pick')
+  ungated.contents.debugger.answers = () => { throw new Error('no') }
+  await until(() => ungated.win.destroyed)
+  assert.deepEqual(ungated.contents.loads, [])
+  w.window.close()
+})
+
+void test('the second window goes with a write of its page: the run hears only of one that may have gone out', async () => {
+  const gone: boolean[] = []
+  const w = await operated({ holdWrite: () => new Promise(() => {}), neverRead: () => false, detached: may => { gone.push(may) } })
+  const save = { requestId: 'a', request: { url: 'https://op.test/save', method: 'POST', headers: {}, postData: 'a=1' }, resourceType: 'XHR' }
+  let s = await withSecond(w)
+  s.contents.debugger.tells('Fetch.requestPaused', save)
+  await new Promise(r => setTimeout(r, 20))
+  s.contents.debugger.goes()
+  assert.deepEqual(gone, [], 'parked: it cannot leave')
+  s.win.destroy()
+  s = await withSecond(w)
+  s.contents.debugger.answers = method => (method === 'Fetch.continueRequest' ? new Promise(() => {}) : {})
+  s.contents.debugger.tells('Fetch.requestPaused', save)
+  await new Promise(r => setTimeout(r, 20))
+  s.contents.debugger.goes()
+  assert.deepEqual(gone, [true])
+  w.window.close()
 })
 
 void test('an element that is not any more what the operator was shown (the page moved on) is not pressed', async () => {
