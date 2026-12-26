@@ -258,7 +258,7 @@ export function sqlitePluginRepository(conn: Database.Database, companyId: strin
       conn.prepare('DELETE FROM plugin_call_paced WHERE company_id = ? AND hour < ?').run(companyId, beforeHour)
     },
     keyRefusal(pluginId) {
-      return (conn.prepare('SELECT key_stamp FROM plugin_key_refusals WHERE company_id = ? AND plugin_id = ?').get(companyId, pluginId) as { key_stamp: string } | undefined)?.key_stamp ?? null
+      return (conn.prepare('SELECT key_stamp AS stamp, at FROM plugin_key_refusals WHERE company_id = ? AND plugin_id = ?').get(companyId, pluginId) as { stamp: string; at: string } | undefined) ?? null
     },
     setKeyRefusal(pluginId, refused) {
       if (!refused) conn.prepare('DELETE FROM plugin_key_refusals WHERE company_id = ? AND plugin_id = ?').run(companyId, pluginId)

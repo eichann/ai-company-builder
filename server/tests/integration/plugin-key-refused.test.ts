@@ -151,6 +151,30 @@ describe('a service that refuses the key', () => {
     expect((db.prepare("SELECT COUNT(*) n FROM notifications WHERE company_id = ? AND kind = 'connection_broken'").get(CO) as Json).n).toBe(2)
   })
 
+  it('one that began on an earlier day is told of by its own notice alone: that day\'s while it stands, never beside a later day\'s', async () => {
+    const DAY = 24 * 60 * 60 * 1000
+    const dayOf = (key: string) => key.split(':')[2]
+    refusing = true
+    await run()
+    // The refusal and what it told, as begun a day before.
+    const today = dayOf((db.prepare("SELECT dedupe_key FROM notifications WHERE company_id = ? AND kind = 'connection_broken'").get(CO) as Json).dedupe_key)
+    const yesterday = new Date(Date.parse(`${today}T00:00:00Z`) - DAY).toISOString().slice(0, 10)
+    db.prepare("UPDATE notifications SET dedupe_key = replace(dedupe_key, ?, ?) WHERE company_id = ? AND kind = 'connection_broken'").run(today, yesterday, CO)
+    db.prepare('UPDATE plugin_key_refusals SET at = ? WHERE company_id = ?').run(new Date(Date.now() - DAY).toISOString(), CO)
+    // Still refused today: the same one, not told again.
+    await run()
+    expect(told(owner)).toHaveLength(1)
+
+    // Accepted, then refused anew today: today's alone is shown.
+    refusing = false
+    await run()
+    refusing = true
+    await run()
+    const rows = db.prepare("SELECT id, dedupe_key FROM notifications WHERE company_id = ? AND user_id = ? AND kind = 'connection_broken'").all(CO, owner.userId) as Json[]
+    expect(rows.map(r => dayOf(r.dedupe_key)).sort()).toEqual([yesterday, today])
+    expect(told(owner).map((i: Json) => i.id)).toEqual(rows.filter(r => dayOf(r.dedupe_key) === today).map(r => r.id))
+  })
+
   it('a new key is not the refused one, and a late answer to the old key does not mark it', async () => {
     const renew = async (secret: string) => {
       fake.addKey(secret)

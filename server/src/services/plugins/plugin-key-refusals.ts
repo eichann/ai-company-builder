@@ -34,20 +34,24 @@ export interface PluginKeyRefusalDeps {
 export function createPluginKeyRefusals(deps: PluginKeyRefusalDeps) {
   const repo = (companyId: string) => deps.companyData.forCompany(companyId).plugins
 
-  /** Is the key this connector uses now, at the value it has now, the refused one? */
-  function standing(companyId: string, connector: Pick<PluginInstallRow, 'pluginId' | 'keyId'>): boolean {
+  /** The refusal of the key this connector uses now, at the value it has now; null: not refused. */
+  function refusalOf(companyId: string, connector: Pick<PluginInstallRow, 'pluginId' | 'keyId'>): { at: string } | null {
     const refused = repo(companyId).keyRefusal(connector.pluginId)
-    return refused !== null && connector.keyId !== null && refused === deps.keyStamp(companyId, connector.keyId)
+    return refused !== null && connector.keyId !== null && refused.stamp === deps.keyStamp(companyId, connector.keyId) ? refused : null
   }
 
+  /** The notice of a refusal that began then: one a day at most, whatever the service answers in between. */
+  const noticeKey = (companyId: string, connectorId: string, at: string): string =>
+    `${KIND}:${connectorId}:${companyNow(Date.parse(at), deps.timeZoneOf(companyId)).slice(0, 10)}`
+
   return {
-    standing,
+    standing: (companyId: string, connector: Pick<PluginInstallRow, 'pluginId' | 'keyId'>): boolean => refusalOf(companyId, connector) !== null,
 
     /** What an answer said of the key it was sent with. Never fails the call it answers. */
     answered(companyId: string, connectorId: string, stamp: string, accepted: boolean): void {
       try {
         const plugins = repo(companyId)
-        const before = plugins.keyRefusal(connectorId)
+        const before = plugins.keyRefusal(connectorId)?.stamp ?? null
         if (accepted) {
           if (before === stamp) plugins.setKeyRefusal(connectorId, null)
           return
@@ -56,10 +60,8 @@ export function createPluginKeyRefusals(deps: PluginKeyRefusalDeps) {
         // An answer to a value replaced meanwhile says nothing of the one in use.
         const install = plugins.install(connectorId)
         if (!install?.keyId || deps.keyStamp(companyId, install.keyId) !== stamp) return
-        const nowMs = deps.clock.nowMs()
-        const at = new Date(nowMs).toISOString()
-        // One a day at most, whatever the service answers in between.
-        const key = `${KIND}:${connectorId}:${companyNow(nowMs, deps.timeZoneOf(companyId)).slice(0, 10)}`
+        const at = new Date(deps.clock.nowMs()).toISOString()
+        const key = noticeKey(companyId, connectorId, at)
         const rows = deps.fullAccessIds(companyId).map(userId => ({
           id: deps.ids.newId(), userId, kind: KIND, recordId: '', recordVersion: 0, action: '',
           actorId: null, actorKind: null, dedupeKey: key, createdAt: at, readAt: null,
@@ -75,12 +77,16 @@ export function createPluginKeyRefusals(deps: PluginKeyRefusalDeps) {
       }
     },
 
-    /** `connection_broken` for the reader now: the connector it tells of, or null (accepted since, turned off, not an owner / admin). */
+    /**
+     * `connection_broken` for the reader now: the connector it tells of, or null (accepted since, refused anew on a later
+     * day — that day's notice tells of it —, turned off, not an owner / admin).
+     */
     noticeOf(member: { companyId: string; userId: string }, dedupeKey: string | null): string | null {
       const connectorId = (dedupeKey ?? '').split(':')[1]
       if (!connectorId || !deps.fullAccessIds(member.companyId).includes(member.userId)) return null
       const install = repo(member.companyId).install(connectorId)
-      return install?.enabled && standing(member.companyId, install) ? connectorId : null
+      const refused = install?.enabled ? refusalOf(member.companyId, install) : null
+      return refused && noticeKey(member.companyId, connectorId, refused.at) === dedupeKey ? connectorId : null
     },
   }
 }
