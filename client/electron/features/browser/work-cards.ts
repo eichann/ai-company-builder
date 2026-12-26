@@ -156,6 +156,8 @@ interface Decidable {
    * only once the site's window has left it (owner 12-23, D-2): still there, the card keeps waiting.
    */
   signInAt?: string
+  /** The site's account the stopped request was made with (a Skill's `account_marker`, its digest): what continues it writes to no other. */
+  account?: string
   /** When the card was kept (a login card's whole life is bounded by it). */
   shownAt: number
 }
@@ -271,14 +273,14 @@ export function createWorkCards(deps: WorkCardsDeps) {
     setTimeout(() => { const later = decidableUntil(d); if (later !== null && later > now()) tellExpiry(companyId, d); else if (later !== null) deps.onWaiting?.(companyId) }, Math.max(1, until - now())).unref?.()
   }
   /** A stopped card whose answer can continue the request: its question, or the login (`stopAsks`). Anything else keeps nothing. */
-  const keepDecidable = (of: WorkRequest, cardId: string, next: BrowserStopNext | null, signInAt: string | null | undefined) => {
+  const keepDecidable = (of: WorkRequest, cardId: string, next: BrowserStopNext | null, signInAt: string | null | undefined, account: string | null) => {
     const asks = stopAsks(next)
     if (asks === false) return
     const { userId, companyId, host, follows, conversationId, trial, task } = of
     const k = key(userId, companyId, cardId)
     decidables.delete(k)
     const kept: Decidable = {
-      host, skill: follows, conversationId, trial, task: sameTask(task), choice: null, at: now(), shownAt: now(), used: false,
+      host, skill: follows, conversationId, trial, task: sameTask(task), choice: null, at: now(), shownAt: now(), used: false, ...(account ? { account } : {}),
       ...(next?.kind === 'decide' ? { question: next.question } : { question: '', login: 'shown' as const, ...(signInAt ? { signInAt } : {}) }),
     }
     decidables.set(k, kept)
@@ -459,7 +461,7 @@ export function createWorkCards(deps: WorkCardsDeps) {
        */
       async finished(got: {
         outcome: WorkOutcome<FrameWriteRecord>; card: NonNullable<Entry['card']>; receipts: ReadonlyArray<NonNullable<BrowserWriteResultView['receipts']>[number]>
-        next: BrowserStopNext | null; screen: BrowserOperatorImage | null | undefined; signInAt: string | null | undefined; fromDraft: boolean
+        next: BrowserStopNext | null; screen: BrowserOperatorImage | null | undefined; signInAt: string | null | undefined; account: string | null; fromDraft: boolean
       }): Promise<void> {
         const { outcome, next } = got
         e.unrecorded = outcome.unrecorded
@@ -473,7 +475,7 @@ export function createWorkCards(deps: WorkCardsDeps) {
         e.phase = 'finished'
         e.result = { ...resultOf(outcome, got.card.headline), ...(got.receipts.length > 0 && outcome.end.kind === 'done' ? { receipts: got.receipts.map(r => ({ ...r })) } : {}) }
         e.next = next
-        keepDecidable(of, e.runId, next, got.signInAt)
+        keepDecidable(of, e.runId, next, got.signInAt, got.account)
         // The screen it stopped on goes beside what the card asks (memory only, this member's card).
         e.screen = next ? stopScreen(got.screen) : null
         // A draft's run that stopped where the draft can be mended, asking nothing else and with nothing written (done, in doubt
@@ -499,11 +501,11 @@ export function createWorkCards(deps: WorkCardsDeps) {
   /**
    * The stopped card this request continues, answered by the member here: named by the AI (`cardId`), or — none named — the
    * one card of this very consultation they pressed ［そのまま進める］ on. `question` goes back only to the next operator,
-   * never to the consultation AI (null: a login, which carries no decision). Null: it continues none; `refused`: not that one.
+   * never to the consultation AI (null: a login, which carries no decision); `account`: the site's account it goes on with. Null: it continues none; `refused`: not that one.
    */
-  function continued(of: WorkRequest, cardId: string | null, ofRow: boolean): { refused: string } | { question: string | null; use(): void } | null {
+  function continued(of: WorkRequest, cardId: string | null, ofRow: boolean): { refused: string } | { question: string | null; account: string | null; use(): void } | null {
     const { userId, companyId, host, follows, trial } = of
-    const taking = (d: Decidable) => ({ question: d.login === undefined ? d.question : null, use: () => { d.used = true } })
+    const taking = (d: Decidable) => ({ question: d.login === undefined ? d.question : null, account: d.account ?? null, use: () => { d.used = true } })
     if (cardId !== null) {
       const d = decidables.get(key(userId, companyId, cardId))
       // A login card continues only after the member came back to ACB from its ［開いてログインする］; a decide card only
@@ -529,10 +531,10 @@ export function createWorkCards(deps: WorkCardsDeps) {
   }
 
   /** A preview that ended without a plan: its card says why, what it asks of the member first and what the operator tried. */
-  function previewStopped(of: WorkRequest, runId: string, got: { end: WorkEnd; next: BrowserStopNext | null; trail: OperatorTrailRecorder; screen: BrowserOperatorImage | null | undefined; signInAt: string | null | undefined; fromDraft: boolean }): { buttons: WorkCardButtons } {
+  function previewStopped(of: WorkRequest, runId: string, got: { end: WorkEnd; next: BrowserStopNext | null; trail: OperatorTrailRecorder; screen: BrowserOperatorImage | null | undefined; signInAt: string | null | undefined; account: string | null; fromDraft: boolean }): { buttons: WorkCardButtons } {
     const view = previewStoppedView(of.host, got.end, now(), got.trail, got.next, stopScreen(got.screen), got.fromDraft)
     keepPreview(of.userId, of.companyId, runId, view)
-    keepDecidable(of, runId, got.next, got.signInAt)
+    keepDecidable(of, runId, got.next, got.signInAt, got.account)
     return { buttons: workCardButtons(view) }
   }
 

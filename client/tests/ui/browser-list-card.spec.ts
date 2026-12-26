@@ -194,11 +194,19 @@ test('a first row: what goes where, which column it came from, and its own press
 
 test('signed out: one press opens the site, and coming back goes on by itself', async ({ page }) => {
   await openPreview(page, 'browser-list-card', q({ at: 'live-login' }))
+  await expect(page.getByText(/前と同じアカウントでログインしてください/)).toBeVisible()
   await page.getByRole('button', { name: '開いてログインする' }).click()
   await expect.poll(() => calls(page)).toEqual(['{"do":"open-site"}'])
   await page.evaluate(() => { window.dispatchEvent(new Event('focus')) })
   await expect(page.locator('[data-list-phase="running"]')).toBeVisible()
   expect(await calls(page)).toEqual(['{"do":"open-site"}', '{"do":"go-on"}'])
+})
+
+test('another account than the list\'s: why it stands still, and the site one press away', async ({ page }) => {
+  await openPreview(page, 'browser-list-card', q({ at: 'other-account' }))
+  await expect(page.getByText(/違うアカウントでログインしています/)).toBeVisible()
+  await page.getByRole('button', { name: 'サイトを開く' }).click()
+  expect(await calls(page)).toEqual(['open'])
 })
 
 test('stopped while a row is out: when nobody knows whether it went in, the card asks by itself', async ({ page }) => {

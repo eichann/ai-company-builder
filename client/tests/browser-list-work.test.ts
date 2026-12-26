@@ -81,6 +81,8 @@ interface Over {
   unchanged?: true
   run?: Partial<BrowserFrameRunStart>
   /** The page's own names of its fields. */
+  /** The account the site has for the n-th run's write (work.ts reads the Skill's marker right before it). */
+  account?: (n: number) => string
   headings?: () => Awaited<ReturnType<NonNullable<HeldPageWrite['page']>['headings']>>
   register?: () => BrowserLinesAnswer | null
   admit?: (n: number) => BrowserLinesAnswer | null
@@ -119,6 +121,7 @@ function world(subject: Subject, over: Over = {}) {
       const writer = createFrameWriter({
         companyId: COMPANY, runId: run.runId, host: subject.site, frames: run.frames.map(f => workFrameOf(f)), going: () => !input.signal.aborted, stepsSoFar: () => 0,
         application: () => input.row!,
+        ...(over.account ? { sameAccount: async () => input.row!.sameAccount(over.account!(n)) } : {}),
         ...(over.unchanged ? { readAgain: async () => 'unchanged' as const } : {}),
         // As work.ts makes it before the first permit: the row's own values, bound where the Skill binds them.
         promise: () => ({
@@ -552,6 +555,97 @@ describe('what stops it', () => {
     await w.act({ do: 'go-on' })
     await w.until(x => x.phase === 'finished')
     assert.deepEqual([w.site.length, w.log.filter(l => l === 'press').length], [6, 3])
+  })
+  for (const [name, subject] of [['a register of furniture', FURNITURE], ['bookings of a room', LECTURES]] as const) {
+    for (const reopened of [false, true]) {
+      it(`${name}: signed in as another account on the way${reopened ? ', the app opened again' : ''}: not one row more goes until the account is the list's again`, async () => {
+        const out = 4
+        let who = 'mark-a'
+        const w = world(subject, { account: () => who, end: n => (n === out ? { kind: 'stopped', why: 'need-login' } : null) })
+        await w.toRest()
+        await w.pressRest()
+        const v = await w.until(x => x.phase === 'stopped')
+        assert.deepEqual([v.stop?.kind, v.accountUnchecked], ['login', undefined], 'the app looks by itself: nothing to tell the member')
+        assert.equal(w.site.length, 3)
+        who = 'mark-b'
+        if (reopened) { w.lists().clear(); w.reopen() }
+        await w.act({ do: 'go-on' })
+        if (reopened) await w.pressRest()
+        const other = await w.until(x => x.phase === 'stopped')
+        assert.deepEqual(other.stop, { kind: 'could-not', why: T.otherAccount, account: true })
+        assert.equal(w.site.length, 3)
+        // No try of the member's gets past it.
+        await w.act({ do: 'go-on' })
+        await w.pressRest()
+        await w.until(x => x.phase === 'stopped')
+        assert.equal(w.site.length, 3)
+        who = 'mark-a'
+        await w.act({ do: 'go-on' })
+        await w.pressRest()
+        await w.until(x => x.phase === 'finished')
+        assert.equal(new Set(w.site.map(s => JSON.stringify(s))).size, subject.table.rows.length)
+        assert.equal(w.site.length, subject.table.rows.length)
+      })
+    }
+  }
+  it('what is kept of the account is no more than what tells it from another: not its mark, and unlike in two lists', async () => {
+    const kept: string[] = []
+    for (let i = 0; i < 2; i++) {
+      const w = world(FURNITURE, { account: () => 'mark-a' })
+      await w.toRest()
+      const k = w.onDisk()!
+      assert.ok(k.account)
+      assert.equal(JSON.stringify([k, w.view()]).includes('mark-a'), false)
+      kept.push(k.account)
+      w.lists().clear()
+      fs.rmSync(path.join(dir, 'lists'), { recursive: true, force: true })
+    }
+    assert.notEqual(kept[0], kept[1])
+  })
+  it('before any row left, the member may still change the account; that of the first row that leaves is the list\'s', async () => {
+    let who = 'mark-a'
+    const w = world(FURNITURE, { account: () => who })
+    w.start()
+    await w.until(v => !!v.first?.places)
+    await w.act({ do: 'pause' })
+    await w.until(v => v.phase === 'stopped')
+    who = 'mark-b'
+    await w.act({ do: 'go-on' })
+    await w.first()
+    await w.first()
+    await w.pressRest()
+    await w.until(v => v.phase === 'finished')
+    assert.equal(w.site.length, FURNITURE.table.rows.length)
+  })
+  it('stopped for another account and asked again: a new list with its own first presses, and no row twice', async () => {
+    let who = 'mark-a'
+    const w = world(FURNITURE, { account: () => who })
+    await w.toRest()
+    who = 'mark-b'
+    await w.pressRest()
+    await w.until(v => v.phase === 'stopped')
+    w.start()
+    await w.first()
+    await w.first()
+    await w.pressRest()
+    await w.until(v => v.phase === 'finished')
+    assert.equal(new Set(w.site.map(s => s.nm)).size, FURNITURE.table.rows.length)
+    assert.equal(w.site.length, FURNITURE.table.rows.length)
+  })
+  it('a Skill without a marker: the member is told to sign in as before only when a login ran out with rows sent', async () => {
+    const stoppedAt = async (n: number) => {
+      const w = world(FURNITURE, { end: x => (x === n ? { kind: 'stopped', why: 'need-login' } : null) })
+      if (n === 1) w.start()
+      else { await w.toRest(); await w.pressRest() }
+      const v = await w.until(x => x.phase === 'stopped')
+      w.lists().clear()
+      fs.rmSync(path.join(dir, 'lists'), { recursive: true, force: true })
+      return v
+    }
+    const [none, some] = [await stoppedAt(1), await stoppedAt(4)]
+    assert.deepEqual([none.accountUnchecked, some.accountUnchecked], [undefined, true])
+    const note = (v: BrowserListView) => listStopWords(v.stop!, String, v.accountUnchecked).note
+    assert.deepEqual([note(none).includes(W.sameLogin), note(some).includes(W.sameLogin)], [false, true])
   })
   it('the AI stopped by someone with the say: it stands still at once, and the row waits as it was', async () => {
     const w = world(FURNITURE, { end: n => (n === 3 ? { kind: 'stopped', why: 'ai-stopped' } : null) })

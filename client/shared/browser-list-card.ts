@@ -26,6 +26,8 @@ export interface BrowserListView {
   /** Another list took its rows over: nothing more can be done here. */
   ended?: true
   stop?: ListStop
+  /** Stopped at a login with rows already in, and the app cannot tell the site's account: the member is told to sign in as before. */
+  accountUnchecked?: true
   busy: boolean
   /** Columns rewritten the way the site writes a number or a day: one cell before and after. */
   respelled?: Array<{ column: string; from: string; to: string }>
@@ -103,6 +105,7 @@ export const BROWSER_LIST_TOOL_WORDS = Object.freeze({
   siteRefuses: 'サイトに続けて断られました',
   late: '任せてから時間がたちました',
   skillChanged: '作業の手順か承認が変わったので、最初の 2 件から確かめ直します',
+  otherAccount: 'サイトに、この一覧を始めた時と違うアカウントでログインしています。前と同じアカウントでログインし直してください',
   notKept: 'どこまで入れたかを、この PC に残せませんでした',
   differs: (row: number) => `${row + 1}行目が、送った値と違って入っているかもしれません。サイトで見てください`,
   personSends: 'この手順は、1件ずつ中身を確かめて送る決まりです。管理者が管理画面の「Skill の承認」で「まとめて押せるようにする」を選ぶと、まとめて押せるようになります。',

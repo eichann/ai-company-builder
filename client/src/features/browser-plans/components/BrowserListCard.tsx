@@ -160,7 +160,7 @@ const PHASE_STATE: Record<BrowserListView['phase'], InfoCardState> = { first: 'a
  * each row stands, in words; a stop says which row, why, and what to do.
  * Draws what it is given: the rules are shared/browser-list.ts, what may be sent is the server's.
  */
-export const BrowserListCard = memo(function BrowserListCard({ title, siteLabel, verb, table, edits, states, phase, person, ended, stop, first, beside = [], respelled = [], leftOut = [], file, leaving, message, busy = false, onFirst, onSkip, onTakeBefore, onEdits, onPress, onCancel, onPause, onAnswer, onOpenSite, onGoOn, onOpenFile }: BrowserListCardProps) {
+export const BrowserListCard = memo(function BrowserListCard({ title, siteLabel, verb, table, edits, states, phase, person, ended, stop, first, accountUnchecked, beside = [], respelled = [], leftOut = [], file, leaving, message, busy = false, onFirst, onSkip, onTakeBefore, onEdits, onPress, onCancel, onPause, onAnswer, onOpenSite, onGoOn, onOpenFile }: BrowserListCardProps) {
   // A first row held for the member's press has gone nowhere yet, whatever the run calls it.
   const view = listTableView(table, edits, first?.places ? { ...states, [first.row]: { state: 'todo' } } : states, person)
   const v = listVerb(verb)
@@ -185,7 +185,7 @@ export const BrowserListCard = memo(function BrowserListCard({ title, siteLabel,
   const notIn = view.rows.filter(r => r.state !== 'done' && !r.before)
   const choosing = phase === 'rest'
   const byYou = view.rows.filter(r => states[r.row]?.byPerson).map(r => nameOf(r.row))
-  const words = stop ? listStopWords(stop, nameOf) : null
+  const words = stop ? listStopWords(stop, nameOf, accountUnchecked) : null
   const tooMany = view.going > BROWSER_REQUEST_PRESSES.list.max
   const ownCard = (phase === 'first' || phase === 'each') && first ? first : null
   const total: InfoValue | null = view.sums[0] ? { label: W.sumOf(view.sums[0].label), value: view.sums[0].text } : view.noSum ? { label: W.sum, value: <span className="text-body">{W.noSum}</span> } : null
@@ -222,6 +222,7 @@ export const BrowserListCard = memo(function BrowserListCard({ title, siteLabel,
     {(ownCard || phase === 'running') && <Button disabled={busy} onClick={onPause}>{W.pause}</Button>}
     {choosing && <Button disabled={busy} onClick={onCancel}>{W.cancel}</Button>}
     {stop?.kind === 'login' && <Button disabled={busy} onClick={onGoOn}>{W.goOn}</Button>}
+    {stop?.kind === 'could-not' && stop.account && <Button disabled={busy} onClick={onOpenSite}>{W.openSite}</Button>}
     {stop?.kind === 'unknown' && <>
       <Button onClick={onOpenSite}>{W.openSite}</Button>
       <Button disabled={busy} onClick={() => onAnswer(stop.row, true)}>{W.was}</Button>
