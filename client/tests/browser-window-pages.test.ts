@@ -326,7 +326,7 @@ void test('the same window went on to another page since the operator looked: wh
   // Nor is a load broken off, or one of a frame in it.
   w.contents.emit('did-fail-load', {}, -3, 'ERR_ABORTED', 'https://op.test/next', true)
   w.contents.emit('did-fail-load', {}, -20, 'ERR_BLOCKED_BY_CLIENT', 'https://op.test/frame', false)
-  assert.ok(await browse.screenshot(seen))
+  assert.notEqual(await browse.screenshot(seen), null)
   assert.equal((await browse.act({ do: 'click', ref: 1 }, go())).outcome, 'ok')
   w.contents.inputs.length = 0
   const pictures = pictured(w.contents)
@@ -341,11 +341,11 @@ void test('the same window went on to another page since the operator looked: wh
   }
   // An error page in its place is another page too.
   const again = (await browse.snapshot())!
-  assert.ok(await browse.screenshot(again))
+  assert.notEqual(await browse.screenshot(again), null)
   w.contents.emit('did-fail-load', {}, -20, 'ERR_BLOCKED_BY_CLIENT', 'https://op.test/next', true)
   assert.equal(await browse.screenshot(again), null)
   // Looked at again: as ever.
-  assert.ok(await browse.screenshot((await browse.snapshot())!))
+  assert.notEqual(await browse.screenshot((await browse.snapshot())!), null)
   assert.equal((await browse.act({ do: 'click', ref: 1 }, go())).outcome, 'ok')
   // A press that brings the next page is the ordinary way on, and the look after it is of that page.
   w.contents.onInput = type => { if (type === 'mouseUp') w.contents.emit('did-navigate', {}, 'https://op.test/third') }
