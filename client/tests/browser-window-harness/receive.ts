@@ -60,7 +60,7 @@ ${Object.entries({
     '枠で開く': `const f=document.createElement('iframe');f.hidden=true;f.src='/f/frame.csv';document.body.append(f)`,
     '聞いてから開く': `fetch('/ready?slow').then(()=>{location='/f/asked.csv'})`,
     'ページで作る': make('made'), '読んでから作る': `fetch('/ready?slow').then(r=>r.text()).then(()=>{${make('fetched')}})`,
-    'よその枠が作る': `const f=document.createElement('iframe');f.sandbox='allow-scripts allow-downloads';f.srcdoc='<script>'+${JSON.stringify(make('foreign'))}+'<'+'/script>';document.body.append(f)`,
+    'よその枠が作る': `const f=document.createElement('iframe');f.sandbox='allow-scripts allow-downloads';f.srcdoc='<body><script>'+${JSON.stringify(make('foreign'))}+'<'+'/script>';document.body.append(f)`,
     '二つ': `${make('a')};setTimeout(()=>{${make('b')}},300)`,
     '遅れて作る': `setTimeout(()=>{${make('late')}},4000)`, '遅れて開く': `setTimeout(()=>{location='/f/late.csv'},4000)`, '何もしない': `document.title='x'`,
   }).map(([name, code]) => `<button type="button" onclick="${code.replace(/&/g, '&amp;').replace(/"/g, '&quot;')}">${name}</button>`).join('\n')}`
@@ -128,7 +128,7 @@ app.whenReady().then(async () => {
   }
   const out: Record<string, unknown> = {}
   const done = async (name: string, run: Promise<unknown>) => { running = name; out[name] = await run; console.log(`${name}: ${JSON.stringify(out[name])}`) }
-  for (const name of ['リンク', '名前つき', '転送', '別の窓', 'データ', '遅い', '大きめ', '条件で出力', '移動', '窓で開く', '枠で開く', 'ページで作る', '大きすぎ', '途中で切れる', '表計算', 'よその枠が作る', '別の場所', 'よその置き場', '送信して出力']) {
+  for (const name of ['リンク', '名前つき', '転送', '別の窓', 'データ', '遅い', '大きめ', '条件で出力', '移動', '窓で開く', '枠で開く', 'ページで作る', '大きすぎ', '途中で切れる', '表計算', '別の場所', 'よその置き場', '送信して出力']) {
     await done(name, one(async w => { const did = await w.press(name); return [did?.outcome, did?.appStopped ?? null] }))
   }
   for (const name of ['聞いてから開く', '読んでから作る']) await done(name, one(async w => { await w.press(name); await wait(3500) }))
@@ -138,7 +138,7 @@ app.whenReady().then(async () => {
     await w.win.browse.snapshot()
     await w.win.browse.act({ do: 'key', key: 'Enter' }, new AbortController().signal)
   }))
-  await done('二つ', one(async w => { await w.press('二つ'); await wait(500) }))
+  for (const name of ['二つ', 'よその枠が作る']) await done(name, one(async w => { await w.press(name); await wait(1000) }))
   // Not of the press that is looked at.
   for (const name of ['遅れて作る', '遅れて開く']) await done(name, one(async w => { await w.press(name); await w.press('何もしない'); await wait(5000) }))
   await done('人が押す', one(async w => { await w.press('何もしない'); await w.person('リンク'); await wait(1000) }))
