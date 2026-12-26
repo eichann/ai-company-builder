@@ -6,7 +6,7 @@ description: 業務の聞き取りの材料（文字起こし・手順書・表�
 # 聞き取りから、業務プラグインとデモを作る
 
 先に `../core/plugin-kit/README.md` を読む（コマンド、画面の操作、「サーバーが守ること・守らないこと」、デモ）。
-書ける項目は `node ../core/plugin-kit/bin/acb-kit.mjs reference` で、画面から呼べる操作は `reference screen` で見る。
+書ける項目は `node ../core/plugin-kit/bin/acb-kit.mjs reference` で、画面から呼べる操作は `reference screen`、読み替え表（つなぐ欄・だれの OK で書くか・取り込みが動く時）は `reference mapping` で見る。
 本体のソースを読まないと分からないことは、推し量って進めず、最後の報告に書く。
 
 **目指す形は「きっかけ → AI が終わらせる → 人は最後に確かめるだけ」。** 今の人の手順をそのまま画面のボタンに写さない。

@@ -166,7 +166,7 @@ node ../core/plugin-kit/bin/acb-kit.mjs create <id> --with <連携の id> --labe
 
 ```bash
 node ../core/plugin-kit/bin/acb-kit.mjs reference          # 全部
-node ../core/plugin-kit/bin/acb-kit.mjs reference type     # plugin / type / case / screen / step / sample のどれか
+node ../core/plugin-kit/bin/acb-kit.mjs reference type     # plugin / mapping（読み替え表） / type / case / screen / step / sample のどれか
 ```
 
 一覧は、check が実際に許す項目から作ります（手で書き写していません）。「書き方」は、間違えたときに check が言う言葉です。
