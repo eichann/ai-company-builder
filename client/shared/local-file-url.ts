@@ -13,12 +13,15 @@
  * with the drive first it is no URL at all (`C` would be the host and the rest its port).
  */
 
+import { isWindowsFolder } from './pc-path'
+
 const PREFIX = 'local-file://'
 
 /** A Windows path as the part after `local-file://`; a path that starts with `/` (a Mac's) is itself. */
 function urlPath(p: string): string {
-  if (/^[A-Za-z]:[\\/]/.test(p)) return `/${p.replace(/\\/g, '/')}`
-  return p.startsWith('\\\\') ? p.replace(/\\/g, '/') : p
+  if (!isWindowsFolder(p)) return p
+  const written = p.replace(/\\/g, '/')
+  return written.startsWith('/') ? written : `/${written}`
 }
 
 function escapePath(p: string): string {
@@ -42,7 +45,8 @@ export function localFilePathFromUrl(url: string): string | null {
   const cut = rest.search(/[?#]/)
   if (cut >= 0) rest = rest.slice(0, cut)
   try {
-    return decodeURIComponent(rest).replace(/^\/(?=[A-Za-z]:\/)/, '')
+    const path = decodeURIComponent(rest)
+    return path.startsWith('/') && isWindowsFolder(path.slice(1)) ? path.slice(1) : path
   } catch {
     return null
   }
