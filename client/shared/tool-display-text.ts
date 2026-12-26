@@ -1,4 +1,5 @@
 // Generic: the text helpers a tool row's detail is built with (tool-display.ts). Pure.
+import { isWindowsFolder, isWrittenFromTop, placeInCompany } from './pc-path'
 
 export const DETAIL_MAX = 40
 
@@ -14,10 +15,12 @@ export function shortText(value: unknown, max = DETAIL_MAX): string {
 /** A path relative to the company folder; a path outside it shows only its file name. */
 export function companyPath(value: unknown, root?: string): string {
   if (typeof value !== 'string' || !value.trim()) return ''
+  const place = root && isWindowsFolder(root) ? placeInCompany(root, value.trim()) : null
+  if (place?.kind === 'inside') return place.rel
   const path = value.trim().replace(/\\/g, '/')
   const base = root?.replace(/\\/g, '/').replace(/\/+$/, '')
   if (base && path.startsWith(`${base}/`)) return path.slice(base.length + 1)
-  if (!path.startsWith('/') && !/^[A-Za-z]:\//.test(path)) return path.replace(/^\.\//, '')
+  if (!isWrittenFromTop(path)) return path.replace(/^\.\//, '')
   return path.split('/').filter(Boolean).pop() ?? ''
 }
 

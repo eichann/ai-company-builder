@@ -18,6 +18,7 @@
  *
  * Pure (no Node, no Electron): main process and tests import it.
  */
+import { isWindowsFolder, isWrittenFromTop, windowsFullPath } from './pc-path'
 import type { AuthMode } from './agent'
 import { CODEX_CHOICE_SERVER, CODEX_CHOICE_TOOL, CLAUDE_CHOICE_TOOL } from './choice-prompt'
 import { REVIEW_SERVER } from './review-request'
@@ -127,7 +128,6 @@ export interface TargetContext {
   unnamedBelow?: readonly string[]
 }
 
-const isAbsolute = (p: string) => p.startsWith('/') || p.startsWith('\\') || /^[A-Za-z]:[\\/]/.test(p)
 const fold = (s: string) => s.replace(/[A-Z]/g, c => c.toLowerCase())
 
 /** Absolute path → its segments (NFC, `.`/`..` applied); null when it climbs above the root. */
@@ -169,8 +169,9 @@ function sensitiveKind(path: string[], ctx: TargetContext): SensitiveLocation | 
 export function describePath(target: string, ctx: TargetContext): FileTarget {
   let raw = target
   if (ctx.home && (raw === '~' || raw.startsWith('~/'))) raw = ctx.home + raw.slice(1)
-  const base = ctx.cwd && isAbsolute(ctx.cwd) ? ctx.cwd : ctx.companyRoot
-  const joined = isAbsolute(raw) ? raw : base ? `${base}/${raw}` : null
+  const base = ctx.cwd && isWrittenFromTop(ctx.cwd) ? ctx.cwd : ctx.companyRoot
+  const pc = ctx.companyRoot ?? base
+  const joined = pc && isWindowsFolder(pc) ? windowsFullPath(raw, pc, base) : isWrittenFromTop(raw) ? raw : base ? `${base}/${raw}` : null
   const path = joined === null ? null : segmentsOf(joined)
   if (!path) return { kind: 'outside' }
   const sensitive = sensitiveKind(path, ctx)

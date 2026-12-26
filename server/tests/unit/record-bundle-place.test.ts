@@ -25,7 +25,7 @@ import { ensureCoreTypes } from '../../src/services/record-index'
 import { createRecordEngine, type ActorInput, type RecordEngine } from '../../src/services/record-engine'
 import { createRecordService, type RecordService } from '../../src/services/records'
 import type { Member } from '../../src/services/access'
-import { aiMayPlace, defaultBundleFolder } from '../../shared/core/bundle-place'
+import { aiMayPlace, chosenReaders, defaultBundleFolder } from '../../shared/core/bundle-place'
 
 const TS = '2026-11-06T00:00:00.000Z'
 const CO = 'a'
@@ -117,14 +117,24 @@ describe('the department a new 案件・プロジェクト belongs to', () => {
 
   it('the AI may make nothing the whole company sees, but for what a person already shows to it (a file record is read where its file is)', () => {
     const wide = { folder: null, personalOwner: null, members: null }
-    expect(aiMayPlace(wide, null)).toBe(false)
-    expect(aiMayPlace({ ...wide, folder: '' }, null)).toBe(false)
-    expect(aiMayPlace(wide, wide)).toBe(true)
+    const none = { readers: null, asked: true, fromRecord: false }
+    expect(aiMayPlace(wide, null, none)).toBe(false)
+    expect(aiMayPlace({ ...wide, folder: '' }, null, none)).toBe(false)
+    expect(aiMayPlace(wide, wide, none)).toBe(true)
     for (const narrow of [{ folder: '営業部' }, { personalOwner: 'u-bob' }, { members: ['u-bob'] }]) {
-      expect(aiMayPlace({ ...wide, ...narrow }, null)).toBe(true)
-      expect(aiMayPlace(wide, { ...wide, ...narrow })).toBe(false)
+      expect(aiMayPlace({ ...wide, ...narrow }, null, none)).toBe(true)
+      expect(aiMayPlace(wide, { ...wide, ...narrow }, none)).toBe(false)
     }
-    expect(aiMayPlace(wide, { ...wide, path: '営業部/案件.md' })).toBe(false)
+    expect(aiMayPlace(wide, { ...wide, path: '営業部/案件.md' }, none)).toBe(false)
+  })
+
+  it('「見られる人」 chosen for the type: everyone → yes; some → only what the member asked for, made from nothing; nobody chosen → no', () => {
+    const wide = { folder: null, personalOwner: null, members: null }
+    const may = (readers: 'everyone' | 'some' | null, asked: boolean, fromRecord: boolean) => aiMayPlace(wide, null, { readers, asked, fromRecord })
+    expect([may('some', true, false), may('some', false, false), may('some', true, true), may(null, true, false)]).toEqual([true, false, false, false])
+    expect([may('everyone', false, false), may('everyone', false, true)]).toEqual([true, true])
+    const of = (...types: string[]) => chosenReaders({ subjects: types.map(type => ({ type })) })
+    expect([chosenReaders(null), of(), of('everyone'), of('user'), of('department', 'group')]).toEqual([null, null, 'everyone', 'some', 'some'])
   })
 
   it('the AI’s create: the creator’s own department, not the one on screen', () => {

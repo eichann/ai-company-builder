@@ -7,9 +7,9 @@
 // nothing and on any error of its own, so its silence proves nothing.
 // A git inside a nested repository (a private folder's clone, say) works on that
 // repository, so it does not count. Not seen by this: a git started from elsewhere
-// with GIT_DIR, a folder name lsof escapes (a backslash, tab or line break), and
-// any git on Windows, which has neither command. The lock's age and
-// `otherGitRunning` still apply there.
+// with GIT_DIR, and a folder name lsof escapes (a backslash, tab or line break).
+// Windows names its processes (tasklist) but not where one works: there any git on
+// the computer that goes on is 'unknown', and only a list without one is 'no'.
 
 import { execFile } from 'child_process'
 import fs from 'fs'
@@ -19,9 +19,13 @@ export type LiveGit = 'yes' | 'no' | 'unknown'
 
 /** What a command answered. `code`: its exit code, 'ENOENT' when the computer has no such command, null when it was cut off. */
 export interface Answer { code: number | string | null; stdout: string }
-export type AskComputer = (command: 'ps' | 'lsof', args: string[]) => Promise<Answer>
+export type AskComputer = (command: 'ps' | 'lsof' | 'tasklist', args: string[]) => Promise<Answer>
 
-const COMMANDS = process.platform === 'darwin' ? { ps: '/bin/ps', lsof: '/usr/sbin/lsof' } : { ps: 'ps', lsof: 'lsof' }
+const COMMANDS = {
+  ...(process.platform === 'darwin' ? { ps: '/bin/ps', lsof: '/usr/sbin/lsof' } : { ps: 'ps', lsof: 'lsof' }),
+  // By its full path: Windows would otherwise look in the folder the app runs in first.
+  tasklist: path.win32.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tasklist.exe'),
+}
 /**
  * Only for a command that never ends. A slow computer took 3.9 s for ps (GitHub's Mac, 2026-12-25), and one cut off
  * stops the member's sync for nothing; this is asked only when something was left behind.
@@ -29,7 +33,7 @@ const COMMANDS = process.platform === 'darwin' ? { ps: '/bin/ps', lsof: '/usr/sb
 const ANSWER_LIMIT_MS = 15_000
 
 export const askComputer: AskComputer = (command, args) => new Promise(resolve => {
-  execFile(COMMANDS[command], args, { timeout: ANSWER_LIMIT_MS, env: { ...process.env, LC_ALL: 'en_US.UTF-8' } }, (error, stdout) => {
+  execFile(COMMANDS[command], args, { timeout: ANSWER_LIMIT_MS, windowsHide: true, maxBuffer: 4 * 1024 * 1024, env: { ...process.env, LC_ALL: 'en_US.UTF-8' } }, (error, stdout) => {
     resolve({ code: error ? error.killed ? null : error.code ?? null : 0, stdout: String(stdout) })
   })
 })
@@ -61,8 +65,25 @@ function placesOf(lsof: string): Map<string, string> {
   return places
 }
 
-export async function gitRunningIn(repoPath: string, ask: AskComputer = askComputer): Promise<LiveGit> {
-  if (process.platform === 'win32') return 'no'
+/** Between two lists on Windows: most gits are gone by the next one. */
+const WINDOWS_ROUNDS = { count: 5, pauseMs: 500 }
+
+/** Windows: does any git run on this computer? One that ends within the rounds does not hold the member's sync back. */
+async function gitRunningOnWindows(ask: AskComputer): Promise<LiveGit> {
+  for (let round = 0; round < WINDOWS_ROUNDS.count; round++) {
+    if (round > 0) await new Promise(resolve => setTimeout(resolve, WINDOWS_ROUNDS.pauseMs))
+    const listed = await ask('tasklist', ['/FO', 'CSV', '/NH'])
+    const names = [...listed.stdout.matchAll(/^"([^"]+)"/gm)].map(([, name]) => name.toLowerCase())
+    // A list that does not name the one that made it is not the whole list.
+    if (listed.code !== 0 || !names.includes('tasklist.exe')) return 'unknown'
+    if (!names.some(name => name === 'git.exe' || name.startsWith('git-'))) return 'no'
+  }
+  return 'unknown'
+}
+
+/** `platform` is given by tests only. */
+export async function gitRunningIn(repoPath: string, ask: AskComputer = askComputer, platform: NodeJS.Platform = process.platform): Promise<LiveGit> {
+  if (platform === 'win32') return gitRunningOnWindows(ask)
   let root: string
   // As on disk, which is what lsof tells: the folder may be registered in other capitals.
   try { root = fs.realpathSync.native(repoPath).normalize('NFC') } catch { return 'unknown' }
