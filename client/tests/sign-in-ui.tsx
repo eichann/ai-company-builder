@@ -7,6 +7,7 @@
 //                          &claude=ready (default) | missing | signin  what Claude Code answers (missing / signin: the amber box)
 //   ?theme=dark   dark mode (the `dark` class on <html>, as the app sets it)
 //   &accept=ok      the offered address is accepted (default: refused with a message)
+//   &signedin=1     (screen=app) 山田 太郎 is signed in, with one unsaved tab; __acbSignIn.end() ends their sign-in as main tells it
 //   &signin=ok      sign-in succeeds (default: fails with a message, the error box)
 //   &validate=hold  a typed address's check answers only at window.__acbSignIn.release() (a slow server)
 // A server address containing "bad" is refused, any other is accepted. Calls the page made are
@@ -21,7 +22,8 @@ import { LoginScreen } from '../src/features/auth/components/LoginScreen'
 import { ServerSetupScreen } from '../src/features/auth/components/ServerSetupScreen'
 import { AuthSettings } from '../src/features/chat/components/ChatAuthSettings'
 import type { ClaudeCodeStatus } from '../shared/ipc-contract'
-import { installElectronAPI } from './ui/fixtures/electron-api'
+import { emitter, installElectronAPI } from './ui/fixtures/electron-api'
+import { publishUnsavedEdits, registerUnsavedEditsSaver } from '../src/shared/lib/unsavedEdits'
 
 const params = new URLSearchParams(location.search)
 if (params.get('theme') === 'dark') document.documentElement.classList.add('dark')
@@ -29,11 +31,16 @@ const screen = params.get('screen') ?? 'login'
 const calls: unknown[][] = []
 let offered: string | null = screen === 'offer' ? 'https://acb.example.com' : null
 // This computer's server (main's config): set by setServerUrl or an accepted link.
-let signedIn = screen !== 'app'
+let signedIn = screen !== 'app' || params.get('signedin') === '1'
+const signInEnds = emitter<boolean>()
+if (params.get('signedin') === '1') {
+  publishUnsavedEdits(['memo.md'])
+  registerUnsavedEditsSaver(async () => { calls.push(['saveTabs']); publishUnsavedEdits([]); return [] })
+}
 let saved = screen === 'login' || screen === 'app' ? 'https://acb.example.com' : ''
 let release: () => void = () => {}
 const held = new Promise<void>(resolve => { release = resolve })
-;(window as unknown as { __acbSignIn: unknown }).__acbSignIn = { calls, offer: (server: string | null) => { offered = server }, release: () => release() }
+;(window as unknown as { __acbSignIn: unknown }).__acbSignIn = { calls, offer: (server: string | null) => { offered = server }, release: () => release(), end: () => signInEnds.emit(true) }
 
 installElectronAPI({
   getServerUrl: async () => 'https://acb.example.com',
@@ -47,6 +54,16 @@ installElectronAPI({
   getSession: async () => (signedIn
     ? { success: true, user: { id: 'u1', email: 'yamada@example.com', name: '山田 太郎', image: null, emailVerified: true } }
     : { success: false, user: null }),
+  isSignInEnded: async () => false,
+  onSignInEnded: signInEnds.subscribe,
+  signInAgain: async (email, _password, server) => {
+    calls.push(['signInAgain', email, server])
+    if (params.get('signin') !== 'ok') return { success: false, error: 'メールアドレスかパスワードが違います' }
+    signInEnds.emit(false)
+    return { success: true }
+  },
+  signOut: async () => { calls.push(['signOut']); signedIn = false; signInEnds.emit(false); return { success: true } },
+  getCompanies: async () => ({ success: true, data: [] }),
   validateServerUrl: async url => {
     calls.push(['validateServerUrl', url])
     if (params.get('validate') === 'hold') await held
