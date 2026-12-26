@@ -56,6 +56,8 @@ export function createChatTurns(waitMs = SUGGESTION_WAIT_MS, hooks: ChatTurnsOpt
   const turns = new Map<string, Turn>()
   const suggestions = new Map<string, SuggestionSlot>()
   const running = new Set<RunningTurn>()
+  /** The last `abortAll`, as a new object each time: a request that arrived before it does not run after it. */
+  let stopOfAll: { reason: TurnStopReason } | null = null
   const preparingCounts = new Map<string, number>()
   const isRunning = (appSessionId: string): boolean => [...running].some(turn => turn.info.appSessionId === appSessionId && !turn.controller.signal.aborted)
 
@@ -98,6 +100,13 @@ export function createChatTurns(waitMs = SUGGESTION_WAIT_MS, hooks: ChatTurnsOpt
         const id = `turn-stopped-${crypto.randomUUID()}`
         turn.inject?.push({ type: 'text-start', id })
         turn.inject?.push({ type: 'text-delta', id, delta: '\n\n※ 業務の画面で止めたか、質問に答えがなかったため、AI を止めました。続けるときは、ここに書いて送ってください。' })
+        turn.inject?.push({ type: 'text-end', id })
+      }
+      // Its person signed out, or another person signed in: said for when they come back to the consultation.
+      if (reason === 'signed-out') {
+        const id = `turn-stopped-${crypto.randomUUID()}`
+        turn.inject?.push({ type: 'text-start', id })
+        turn.inject?.push({ type: 'text-delta', id, delta: '\n\n※ ログアウトしたか、ログインする人が変わったため、AI を止めました。続けるときは、ここに書いて送ってください。' })
         turn.inject?.push({ type: 'text-end', id })
       }
       turn.inject?.push({ type: TURN_STOPPED_PART_TYPE, data: { reason }, transient: true })
@@ -163,13 +172,17 @@ export function createChatTurns(waitMs = SUGGESTION_WAIT_MS, hooks: ChatTurnsOpt
       }
     },
 
+    /** Taken when a request arrives and handed to `track`: a stop of everything meanwhile holds for it too. */
+    arrived: (): object | null => stopOfAll,
+
     /**
      * A response starts (any agent). `signal` replaces the request's signal
      * everywhere the turn uses one; call `end()` when the response is over.
      */
-    track(info: TurnInfo, requestSignal: AbortSignal, inject?: Pick<ChunkInjector, 'push'>) {
+    track(info: TurnInfo, requestSignal: AbortSignal, inject?: Pick<ChunkInjector, 'push'>, arrived: object | null = stopOfAll) {
       const controller = new AbortController()
       const turn: RunningTurn = { info, controller, inject }
+      if (stopOfAll && arrived !== stopOfAll) stop(turn, stopOfAll.reason)
       const follow = () => controller.abort(requestSignal.reason)
       if (requestSignal.aborted) follow()
       else requestSignal.addEventListener('abort', follow, { once: true })
@@ -195,7 +208,11 @@ export function createChatTurns(waitMs = SUGGESTION_WAIT_MS, hooks: ChatTurnsOpt
     /** Stop every running turn `filter` selects; returns how many were stopped. */
     abort,
 
-    abortAll: (reason: TurnStopReason = 'stopped-by-admin'): number => abort(() => true, reason),
+    /** Every turn, those whose request is still being prepared included (`arrived`). */
+    abortAll(reason: TurnStopReason = 'stopped-by-admin'): number {
+      stopOfAll = { reason }
+      return abort(() => true, reason)
+    },
 
     /** Turns currently running (for tests and diagnostics). */
     runningCount: () => running.size,

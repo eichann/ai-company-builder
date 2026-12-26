@@ -4,6 +4,7 @@ import type { ChatOnFinishCallback, ChatTransport, UIMessage } from 'ai'
 import type { AuthMode } from '../../../../shared/agent'
 import { RATE_LIMITS_PART_TYPE, hasRateLimits, type RateLimitSnapshot } from '../../../../shared/rate-limits'
 import { AGENT_PROGRESS_PART_TYPE, readAgentProgress } from '../../../../shared/agent-progress'
+import { TURN_STOPPED_PART_TYPE } from '../../../../shared/agent-events'
 import { SCREEN_EVENT_PART_TYPE } from '../../../../shared/screen-events'
 import type { ChatServerClient } from '../chatServerClient'
 import { streamThrottleMs } from '../markdownBlocks'
@@ -44,6 +45,9 @@ export function useStreamingChat(transport: ChatTransport<UIMessage>, onFinish: 
     },
     onData: part => {
       if (part.type === SCREEN_EVENT_PART_TYPE) onScreenEvent?.(part.data)
+      // Stopped from main: over here at once, so it is saved with the words that say why, not once the agent's process
+      // ended (up to 2 s; the person may be signed out by then, and a save refused).
+      else if (part.type === TURN_STOPPED_PART_TYPE) void chat.stop()
       else handleTransientDataPart(part)
     },
   })
