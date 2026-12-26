@@ -34,7 +34,7 @@ test('a git ended by a signal has given no answer, whatever it printed', posix, 
 
 test('an output left open with nothing said fails after the silence: no wait without an end, no cut list', posix, async () => {
   const from = Date.now()
-  await assert.rejects(list(git('left-open', 'echo some; sleep 30 & exit 0', 3000)), { message: new RegExp(GIT_ANSWER_INCOMPLETE) })
+  await assert.rejects(list(git('left-open', 'echo some; sleep 30 & exit 0', 3000))) // by either watch: simple-git's while git runs, the factory's after it
   assert.ok(Date.now() - from < 25_000)
 })
 

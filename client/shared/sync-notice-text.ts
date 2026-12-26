@@ -67,3 +67,7 @@ export const LARGE_FILES_UNKNOWN_MESSAGE = '大きすぎて共有できないフ
 export function madePublicWaitingMessage(folder: string): string {
   return `『${folder}』は全員に公開されましたが、このPCの変更をまだ確かめられていないため、同期を中止しました。変更はこのPCに残っています。もう一度同期しても直らないときは、管理者に連絡してください。`
 }
+
+/** New files whose size could not be read (the computer was busy): the next sync looks at them again. */
+export const unreadFilesNote = (count: number): string =>
+  `${count}件の新しいファイルは大きさを読み取れなかったため、まだ共有していません（このPCに残っています）。次の同期でもう一度確かめます。`

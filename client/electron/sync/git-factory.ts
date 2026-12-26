@@ -76,6 +76,9 @@ export function appGitDirs(appGitDir: string): { hooksDir: string; templateDir: 
   return dirs
 }
 
+/** Marks (by identity) an answer whose output was given up on; `errors` below turns it into a failure. */
+const LEFT_OPEN = Buffer.from('output left open')
+
 /**
  * What a git printed is an answer only once its output has closed and it ended by itself. A program's end can be heard
  * before the last of what it printed, and simple-git's own rule (it settles some 50 ms after the end) then hands out an
@@ -87,9 +90,6 @@ const ONLY_COMPLETE_ANSWERS = {
     // No exit code: ended by a signal.
     error ?? (exitCode === null || stdErr.includes(LEFT_OPEN) ? new Error(GIT_ANSWER_INCOMPLETE) : undefined),
 } satisfies Partial<SimpleGitOptions>
-
-/** Marks (by identity) an answer whose output was given up on; `errors` above turns it into a failure. */
-const LEFT_OPEN = Buffer.from('output left open')
 
 /**
  * simple-git's `timeout.block` ends a silent git, but stops watching once git has ended. Something git left running can

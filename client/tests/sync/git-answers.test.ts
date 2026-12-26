@@ -94,7 +94,12 @@ describe('git:sync acts only on whole answers of git', { concurrency: CONCURRENC
     const real = fs.promises.stat
     const stat = t.mock.method(fs.promises, 'stat', ((file: fs.PathLike, ...rest: []) =>
       file === a.path('busy.md') ? Promise.reject(Object.assign(new Error('too many open files'), { code: 'EMFILE' })) : real(file, ...rest)) as typeof real)
-    ok(await a.sync())
+    a.failNextRaw(args => args.includes('ls-tree') && args.some(arg => arg.includes('busy.md')), 'unreadable')
+    assert.equal((await a.sync()).result.error, LARGE_FILES_UNKNOWN_MESSAGE, 'new or shared already: unknown, so nothing is sent')
+    a.failNextRaw(args => args.includes('--diff-filter=AMT'), 'unreadable')
+    assert.equal((await a.sync()).result.success, false, 'what was staged is unknown, so nothing is sent')
+    assert.equal(world.serverFile('new.md'), null)
+    assert.match(ok(await a.sync()).result.message ?? '', /1件の新しいファイルは大きさを読み取れなかったため、まだ共有していません/)
     assert.equal(world.serverFile('busy.md'), null)
     assert.equal(world.serverFile('new.md')?.toString(), 'n\n')
     stat.mock.restore()
