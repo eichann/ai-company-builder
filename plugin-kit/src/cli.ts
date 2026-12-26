@@ -360,13 +360,15 @@ async function run(argv: string[]): Promise<number> {
       const folder = resolve(pos[0]).split(sep).pop()!
       const out = typeof flags.out === 'string' ? flags.out : `${folder.replace('@', '-')}.demo.html`
       let html: string
-      let later: string[] = []
+      let notYet: string[][] = []
       try {
         html = await buildDemo({ dir: pos[0], data, script, wordsOk: flags['words-ok'] === true })
         if (flags['no-play']) console.log('台本は通していません（--no-play）。人に見せる前に、一度開いて［次へ］で最後まで進めてください')
         else {
-          const problems = await (await import('./demo/play')).playDemo(html, undefined, bySteps => { later = notYetLines(bySteps, { dir: pos[0], data, script }) })
+          const problems = await (await import('./demo/play')).playDemo(html, undefined, bySteps => { notYet = bySteps })
           if (problems.length) throw new DemoRefused(problems)
+          // Written again with what the trial saw, so the guide marks those steps from when they are entered.
+          if (notYet.some(w => w.length)) html = await buildDemo({ dir: pos[0], data, script, wordsOk: flags['words-ok'] === true, notYet })
           console.log('台本を最初から最後まで一度通しました（アプリの HTML の表示と同じ決まりで）')
         }
         mkdirSync(dirname(resolve(out)), { recursive: true })
@@ -376,7 +378,7 @@ async function run(argv: string[]): Promise<number> {
         throw err
       }
       console.log(`デモを書き出しました: ${out}（中身の指紋 ${demoMark(html)?.demo.slice(0, 12)}）\nブラウザでも、アプリの HTML の表示でも、開くだけで動きます（どこにもつながりません）。台本: ${script}`)
-      for (const line of later) console.log(line)
+      for (const line of notYetLines(notYet, { dir: pos[0], data, script })) console.log(line)
       await lookCommand(pos[0], data, { script, skip: flags['no-look'] === true })
       return 0
     }

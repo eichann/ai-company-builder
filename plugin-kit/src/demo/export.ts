@@ -237,7 +237,7 @@ function inlineScreen(entry: string, files: Map<string, Uint8Array>, problems: s
  * Build the demo. Throws DemoRefused with every problem (sentences for the FDE) when it may not be written. `wordsOk`: the
  * FDE looked through the words a site sample made from someone's recording shows (`browser replica`'s rule: a name may hide).
  */
-export async function buildDemo(opts: { dir: string; data: string; script: string; wordsOk?: boolean }): Promise<string> {
+export async function buildDemo(opts: { dir: string; data: string; script: string; wordsOk?: boolean; notYet?: string[][] }): Promise<string> {
   const source = dataSourceProblem(opts.data)
   if (source) throw new DemoRefused([source])
   const loaded = loadPlugin(opts.dir, opts.data)
@@ -289,6 +289,7 @@ export async function buildDemo(opts: { dir: string; data: string; script: strin
     packageFiles: loaded.check.pkg.files.map(f => f.path),
     types: [...loaded.world.types], sample: loaded.data, frames, // Why a step carries no mark is the FDE's note, not the client's: the page only learns that it has none.
     steps: script.steps.map(({ browser: _browser, ...step }) => (step.already ? { ...step, already: '-' } : step)),
+    ...(opts.notYet ? { notYet: opts.notYet } : {}),
     runs: script.runs, consult: script.consult, outside: script.outside,
     pages: Object.fromEntries(Object.values(manifest.documents ?? {}).flatMap(d => (loaded.check.pkg.pages[d.template] === undefined ? [] : [[d.template, loaded.check.pkg.pages[d.template]]]))),
     // AI runs play between a press and what it shows (a few seconds each): the checks wait for them.

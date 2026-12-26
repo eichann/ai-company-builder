@@ -128,7 +128,7 @@ const bridge = createFakeBridge(world, { runs: player, consult: channel, runFunc
 setInterval(() => { void player.pump().then(sawRuns) }, 150)
 
 /** What the AI's runs played that today's app does not do yet, by step (not-yet.ts); the guide marks those steps. */
-const notYetMarks = createNotYetMarks()
+const notYetMarks = createNotYetMarks(data.notYet)
 const notYetListeners = new Set<() => void>()
 let guideStep = 0
 let notYetSeen = 0
@@ -181,12 +181,10 @@ const makeOpening = () => {
     return urls.get(entry)!
   }
 }
-/** The app opens a made document as a file; here there is none, so its page is shown (PaperView). */
-const openMade = (path: string) => showPaper(papers.made.get(path) ?? null)
-const openings = { current: { frameUrl: makeOpening(), demoStandIns, openMade }, listeners: new Set<() => void>() }
+const openings = { current: { frameUrl: makeOpening(), demoStandIns, previewDocument }, listeners: new Set<() => void>() }
 const openAgain = () => {
   channel.openScreen()
-  openings.current = { frameUrl: makeOpening(), demoStandIns, openMade }; for (const l of openings.listeners) l() }
+  openings.current = { frameUrl: makeOpening(), demoStandIns, previewDocument }; for (const l of openings.listeners) l() }
 
 // --- The core's send confirmation: the real mail card over the draft the run made --------------------------------
 /** What the viewer changed in the card (the draft is the core's own: the plugin's screen does not see it). */
@@ -239,8 +237,16 @@ function SendSheet() {
 
 // --- A document a screen made (documents.make): shown over the app; the demo keeps no file -------------------------
 interface Paper { name: string; html: string }
-const papers = { made: new Map<string, Paper>(), open: null as Paper | null, listeners: new Set<() => void>() }
+const papers = { open: null as Paper | null, listeners: new Set<() => void>() }
 const showPaper = (p: Paper | null) => { if (papers.open === p) return; papers.open = p; for (const l of papers.listeners) l() }
+/** Filled by the kit's gate as the server fills it. */
+async function previewDocument(args: { recordId: string; document: string }): Promise<PluginBridgeAnswer> {
+  const made = await bridge.serverCall('compute.document', { ...args }, true)
+  if (!made.ok) return made
+  const { html, name } = made.data as Paper
+  showPaper({ name, html })
+  return { ok: true, data: { name: `${name}.html` } }
+}
 function PaperView() {
   const paper = useSyncExternalStore(cb => { papers.listeners.add(cb); return () => { papers.listeners.delete(cb) } }, () => papers.open)
   if (!paper) return null
@@ -411,15 +417,6 @@ const api: Partial<ElectronAPI> = {
   callPluginBridge: async (_companyId: string, _plugin: unknown, op: string, args: unknown, pressed?: true) => heard(op, await bridge.serverCall(op, (args ?? {}) as Record<string, unknown>, pressed === true)),
   // A screen's ［外で開く］: the demo has no outside service to open, so the app's fixed refusal (nothing opens, no error).
   openPluginOutside: async () => ({ ok: false, error: { code: BRIDGE_ERROR.notAvailable, message: OUTSIDE_NOT_HERE_TEXT } }),
-  // A screen's documents.make: filled by the kit's gate as the server fills it, then shown (the demo has no folder to keep it in).
-  makePluginDocument: async (_companyId: string, _plugin: unknown, args: { recordId: string; document: string }) => {
-    const made = await bridge.serverCall('compute.document', { ...args }, true)
-    if (!made.ok) return made as never
-    const { html, name } = made.data as { html: string; name: string }
-    const path = `${ROOT}/デモ/${name}.html`
-    papers.made.set(path, { name, html })
-    return { ok: true, data: { path, name: `${name}.html` } }
-  },
   getRecordCard: async (_c: string, recordId: string) => { const c = recordCard(recordId); return (c ? { success: true, card: c } : { success: false, error: '（デモ）見本にない記録です' }) as never },
   getTaskCard: async (_c, recordId) => {
     const base = recordCard(recordId)

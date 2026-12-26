@@ -26,10 +26,13 @@ export function notYet(kind: string, afterSend: boolean): string | null {
   return afterSend && !(APP_KINDS_AFTER_CONFIRM as readonly string[]).includes(kind) ? AFTER_SEND : null
 }
 
-/** The steps' marks as the demo plays: what a press lets out belongs to the step it was made in, however long it takes. */
-export function createNotYetMarks() {
+/**
+ * The steps' marks as the demo plays: what a press lets out belongs to the step it was made in, however long it takes.
+ * `known`: from the export's trial, so a step has its mark from when it is entered, not only once its press was made.
+ */
+export function createNotYetMarks(known: readonly string[][] = []) {
   const runs = new Map<string, { read: number; acts: number; step: number; sentAt: number | null }>()
-  const marks = new Map<number, Set<string>>()
+  const marks = new Map(known.map((what, step) => [step, new Set(what)]))
   const mark = (step: number, what: string): boolean => {
     const of = marks.get(step) ?? new Set<string>()
     marks.set(step, of)
