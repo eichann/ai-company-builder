@@ -1,7 +1,12 @@
 /** 「人に聞いて続ける」: the tool a business plugin's own run asks a colleague with, and when (electron/features/ai-turns/ask-person.ts). Pure. */
 export const ASK_PERSON_TOOL = 'ask_person'
 
+/** When to ask: the one copy, in the first message and in the tool's own words. */
+export const WHEN_TO_ASK = '探しても分からず、その答えで作る物の中身が変わる時だけ聞く。空欄のまま渡せて、あとで1か所埋めれば済む物は、聞かずに空欄にして、最後のお願いに書く。'
+/** What comes before asking. */
+export const DO_FIRST = '聞くとこの回は終わるので、答えがなくても作れる物は、先に作る。'
+
 /** In the first message of a run that may ask; one that may not has the other. */
 export const missingRule = (mayAsk: boolean): string => (mayAsk
-  ? `- 使えるのはこの手順の道具だけです。手順の中で探しても分からず、間違えると先の仕事が無駄になることだけ、${ASK_PERSON_TOOL} で1つ聞いてください（聞くと、この回は終わります。その前に、答えがなくても進められる所を済ませてください）。使えない道具や、小さな不足では止まらず、最後に私へのお願いとしてまとめてください。`
+  ? `- 使えるのはこの手順の道具だけです。使えない道具や足りない情報があっても止まらず、最後に私へのお願いとしてまとめてください。\n- 人に聞く（${ASK_PERSON_TOOL}）：${WHEN_TO_ASK}${DO_FIRST}`
   : '- 使えるのはこの手順の道具だけです。使えない道具や足りない情報があっても止まらず、最後に私へのお願いとしてまとめてください。')

@@ -90,13 +90,14 @@ export const calledPerson = (name: string | null): string => (name === null ? '�
 
 /**
  * The members a name the AI read (「田中さん」) may be of: by the whole name; else by a part of it — its family or given
- * name, or the start of one registered without a space. More than one: the name alone does not say whom.
+ * name, or the start of one registered without a space. More than one: the name alone does not say whom. 「田中様」 is a
+ * customer, never the member of that name.
  */
 export function membersNamed<M extends { name: string | null }>(written: string, members: readonly M[]): M[] {
   const flat = (s: string) => s.normalize('NFKC').toLowerCase().trim().replace(/(さん|様|先生)$/, '')
   const joined = (s: string) => flat(s).replace(/\s+/g, '')
   const name = joined(written)
-  if (name === '') return []
+  if (name === '' || /様$/.test(written.normalize('NFKC').trim())) return []
   const whole = members.filter(m => joined(m.name ?? '') === name)
   if (whole.length > 0) return whole
   return members.filter((m) => {

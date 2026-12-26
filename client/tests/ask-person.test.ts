@@ -28,6 +28,7 @@ test('while the question is on its way nothing else is asked, and what was on it
   const tools = asking.toolsOf('conv-1')!
   const first = tools.execute('ask_person', ASKED)
   assert.ok(access.over?.())
+  await new Promise(resolve => setImmediate(resolve))
   assert.match(await tools.execute('ask_person', ASKED), /もう何もしないで/)
   assert.equal(sent.length, 1)
   answer({ status: 201 })
@@ -38,9 +39,19 @@ test('while the question is on its way nothing else is asked, and what was on it
   assert.equal(asking.toolsOf('conv-2'), null)
 })
 
+test('asked before it made anything: told once to do first what it can; asked again, it goes', async () => {
+  for (const [wrote, sent] of [[false, [0, 1]], [true, [1]]] as const) {
+    let asked = 0
+    const asking = createAskPerson({ session: async () => { asked++; return { status: 201 } }, runNow: async () => ({ waits: false, running: 1, wrote }), stopTurn: () => {} })
+    asking.starts('conv-1', { companyId: 'c', runId: 'r', generation: 1 }, { allowsRecordTool: () => false, builtinTools: [] })
+    const tools = asking.toolsOf('conv-1')!
+    for (const n of sent) { await tools.execute('ask_person', ASKED); assert.equal(asked, n) }
+  }
+})
+
 test('a run taken from this app meanwhile is stopped, not told to go on', async () => {
   const stopped: string[] = []
-  const asking = createAskPerson({ session: async () => ({ status: 409, code: 'RUN_SUPERSEDED' }), runNow: async () => ({ waits: false, running: 2 }), stopTurn: (_c, why) => { stopped.push(why) } })
+  const asking = createAskPerson({ session: async () => ({ status: 409, code: 'RUN_SUPERSEDED' }), runNow: async () => ({ waits: false, running: 2, wrote: true }), stopTurn: (_c, why) => { stopped.push(why) } })
   const access = asking.starts('conv-1', { companyId: 'c', runId: 'r', generation: 1 }, { allowsRecordTool: () => false, builtinTools: [] })
   await asking.toolsOf('conv-1')!.execute('ask_person', ASKED)
   assert.deepEqual([stopped, access.over?.() !== null], [['job-ended'], true])
@@ -48,8 +59,8 @@ test('a run taken from this app meanwhile is stopped, not told to go on', async 
 
 test('its request\'s answer lost: it goes on only while the run is still this claim\'s — not when it was answered already, or is another PC\'s', async () => {
   for (const [now, ends] of [
-    [{ waits: false, running: 1 }, null], [{ waits: true, running: null }, 'asked-person'],
-    [{ waits: false, running: null }, 'job-ended'], [{ waits: false, running: 2 }, 'job-ended'], [null, 'job-ended'],
+    [{ waits: false, running: 1, wrote: true }, null], [{ waits: true, running: null, wrote: true }, 'asked-person'],
+    [{ waits: false, running: null, wrote: true }, 'job-ended'], [{ waits: false, running: 2, wrote: true }, 'job-ended'], [null, 'job-ended'],
   ] as const) {
     const stopped: string[] = []
     const asking = createAskPerson({ session: async () => null, runNow: async () => now, stopTurn: (_c, why) => { stopped.push(why) } })

@@ -321,11 +321,12 @@ export function createAiTurnClaims(deps: AiTurnClaimsDeps) {
   /** The run as the server has it now (ask-person.ts); null: not known. */
   async function runNow(companyId: string, runId: string): Promise<RunNow | null> {
     const r = await session(companyId, 'GET', `/ai-runs/${encodeURIComponent(runId)}`)
-    const run = r?.status === 200 ? (r.data as { run?: { state?: unknown; generation?: unknown; failure?: { code?: unknown } | null } } | undefined)?.run : undefined
+    const run = r?.status === 200 ? (r.data as { run?: { state?: unknown; generation?: unknown; failure?: { code?: unknown } | null; operations?: unknown } } | undefined)?.run : undefined
     if (typeof run?.state !== 'string') return null
     return {
       waits: run.state === 'waiting_person' && run.failure?.code === WAITING_ANSWER_CODE,
       running: run.state === 'running' && typeof run.generation === 'number' ? run.generation : null,
+      wrote: !Array.isArray(run.operations) || run.operations.some((o: { state?: unknown } | null) => o?.state === 'done'),
     }
   }
 

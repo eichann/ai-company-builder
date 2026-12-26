@@ -162,6 +162,8 @@ async function pc(user: string, lost: (method: string, path: string) => 'before'
         claimed, conversationId, message: claimed.message as string, ceiling,
         specs: tools.specs.filter((s: Json) => ceiling.allowsRecordTool(s.name)) as Json[],
         get tools(): string[] { return this.specs.map(s => s.name) },
+        /** Asks, though it made nothing: it is told once to do first what it can. */
+        async asks(input: Json): Promise<string> { await this.use('ask_person', input); return this.use('ask_person', input) },
         async use(name: string, input: Json): Promise<string> {
           expect(ceiling.allowsRecordTool(name), name).toBe(true)
           return tools.execute(name, input)
@@ -187,9 +189,11 @@ describe('a training whose minutes name something nobody wrote down', () => {
     const sato = await pc('ap-sato')
     const ai = await sato.start(id) as Json
     const run = runOf(id).id
-    expect(ai.message).toContain('ask_person で1つ聞いてください')
+    expect(ai.message).toContain('人に聞く（ask_person）：')
     expect(await ai.use('records_get', { id })).toContain('前回の研修で問題になった件')
-    // What needs no answer is done first.
+    // What needs no answer is done first: asked before anything was made, it is told so, once, and goes on.
+    expect(JSON.parse(await ai.use('ask_person', ASKED)).error).toContain('先に作る')
+    expect([sato.stopped, ai.ceiling.over(), runOf(id).state]).toEqual([[], null, 'running'])
     expect(JSON.parse(await ai.use('records_create', task(id, '教材のたたき台を見る'))).error).toBeUndefined()
     expect(JSON.parse(await ai.use('ask_person', ASKED))).toMatchObject({ ok: true })
 
@@ -240,6 +244,7 @@ describe('a training whose minutes name something nobody wrote down', () => {
       const id = training()
       const at = await pc('ap-sato', lost)
       const ai = await at.start(id) as Json
+      await ai.use('records_create', task(id, '先に作ったやること'))
       const said = JSON.parse(await ai.use('ask_person', ASKED))
       expect(at.stopped).toEqual(stops ? [[ai.conversationId, stops]] : [])
       expect(ai.ceiling.over() === null).toBe(stops === null)
@@ -251,7 +256,7 @@ describe('a training whose minutes name something nobody wrote down', () => {
   it('the app stops right after asking: nothing is lost, and the answer starts it on whichever PC is open', async () => {
     const id = training()
     // By the id the AI read in a record, too.
-    await ((await (await pc('ap-sato')).start(id)) as Json).use('ask_person', { ...ASKED, to: 'ap-tanaka' })
+    await ((await (await pc('ap-sato')).start(id)) as Json).asks({ ...ASKED, to: 'ap-tanaka' })
     const [waiting] = (await mine('ap-sato')).waiting.filter((q: Json) => q.recordId === id)
     await http('ap-sato', 'POST', `/run-questions/${waiting.id}/answer-self`, { text: '回線が細かった', heard: true })
     const on = await (await pc('ap-sato')).start(id) as Json
@@ -266,7 +271,7 @@ describe('a training whose minutes name something nobody wrote down', () => {
       expect(ai.tools).toContain('ask_person')
       if (i === 0) {
         // Two members have the name: which are they is not said. Itself cannot be asked.
-        const two = JSON.parse(await ai.use('ask_person', { ...ASKED, to: '原さん' }))
+        const two = JSON.parse(await ai.asks({ ...ASKED, to: '原さん' }))
         expect(two.error).toContain('同じ名前の人が複数います')
         expect(JSON.stringify(two)).not.toMatch(/歩|光|ap-hara/)
         expect(JSON.parse(await ai.use('ask_person', { ...ASKED, to: '佐藤' })).error).toContain('その人には聞けません')
@@ -274,7 +279,8 @@ describe('a training whose minutes name something nobody wrote down', () => {
         // Without where it looked there is no question.
         expect(JSON.parse(await ai.use('ask_person', { ...ASKED, looked: ' ' })).error).toContain('looked')
       }
-      expect(JSON.parse(await ai.use('ask_person', { ...ASKED, to: null }))).toMatchObject({ ok: true })
+      // With nothing it could make first, it asks all the same.
+      expect(JSON.parse(await (i === 0 ? ai.use('ask_person', { ...ASKED, to: null }) : ai.asks({ ...ASKED, to: null })))).toMatchObject({ ok: true })
       const [q] = (await mine('ap-sato')).waiting.filter((w: Json) => w.recordId === id)
       await http('ap-sato', 'POST', `/run-questions/${q.id}/answer-self`, { text: `答え${i}` })
     }
