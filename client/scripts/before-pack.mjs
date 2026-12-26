@@ -11,7 +11,9 @@ import { beforePack as universalGit } from './universal-git.mjs'
 const clientDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
 export async function beforePack(context) {
-  const check = spawnSync('npx', ['tsx', 'scripts/check-trust-root.ts'], { cwd: clientDir, stdio: 'inherit' })
+  // Node itself, not `npx`: on Windows that is a batch file, which does not start without a shell.
+  const check = spawnSync(process.execPath, ['--import', 'tsx', 'scripts/check-trust-root.ts'], { cwd: clientDir, stdio: 'inherit' })
+  if (check.error) throw check.error
   if (check.status !== 0) throw new Error('the release build must carry the production plugin trust root (scripts/check-trust-root.ts)')
   await universalGit(context)
 }
