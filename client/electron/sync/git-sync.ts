@@ -92,7 +92,7 @@ import { findOpenFiles, openFilesStoppedMessage, removeLockFiles } from './open-
 import { isSkillLeftover, skillExcludeLines, SKILL_LEFTOVER_PATTERNS } from '../../shared/skill-leftovers'
 import { NEEDS_MEMBER_ERROR, type ReceiveResult } from '../../shared/auto-sync'
 import { pushRefusalOf } from '../../../shared/core/push-limits'
-import { PUSH_FAILED_MESSAGE, PUSH_TOO_LARGE_MESSAGE, SERVER_DISK_LOW_MESSAGE, refusedThenPushFailedMessage, SAME_FILE_UNRESOLVED_MESSAGE, sameFileChangedMessage, SERVER_UNREACHABLE_MESSAGE, SIGN_IN_REFUSED_MESSAGE, YOUR_EDITED_VERSION_IN_BACKUP_HISTORY } from '../../shared/sync-notice-text'
+import { LARGE_FILES_UNKNOWN_MESSAGE, madePublicWaitingMessage, PUSH_FAILED_MESSAGE, PUSH_TOO_LARGE_MESSAGE, SERVER_DISK_LOW_MESSAGE, refusedThenPushFailedMessage, SAME_FILE_UNRESOLVED_MESSAGE, sameFileChangedMessage, SERVER_UNREACHABLE_MESSAGE, SIGN_IN_REFUSED_MESSAGE, unreadFilesNote, YOUR_EDITED_VERSION_IN_BACKUP_HISTORY } from '../../shared/sync-notice-text'
 import type { BackupReason } from '../../shared/backup-reasons'
 import { receiveIntoRepo, type RepoReceiveOutcome } from './receive'
 import { literalPathspec, literalPathspecs } from '../../shared/git-pathspec'
@@ -108,6 +108,15 @@ const PULL_FAILED_MESSAGE = 'サーバーの最新の内容を受け取れなか
  */
 function isSignInRefusal(message: string): boolean {
   return message.includes('Authentication') || /\b40[13]\b/.test(message) || message.includes('credential')
+}
+
+/**
+ * In the last commit, so taking it out of the index would delete it for everyone. Not "in the index": a sync that
+ * stopped after staging leaves new files there. Throws when git cannot say: neither answer may be guessed.
+ */
+async function inLastCommit(git: SimpleGit, rel: string): Promise<boolean> {
+  if ((await git.raw(['rev-parse', '--verify', '--quiet', 'HEAD'])).trim() === '') return false
+  return (await git.raw(['ls-tree', '--name-only', 'HEAD', '--', literalPathspec(rel)])).trim() !== ''
 }
 
 /** Does origin/main, as last fetched, hold commits HEAD does not? False without it (the first push of a company). */
@@ -174,6 +183,8 @@ interface SyncSideEffects {
   /** This computer's versions of files in excluded nested repositories, backed up before a teammate's same-path files replaced them. */
   nestedRepoOverwrite?: NestedRepoOverwriteResult | null
   largeFileOverwrite?: NestedRepoOverwriteResult | null
+  /** New files whose size could not be read: not shared this time. */
+  unreadFiles?: number
   /** What was on disk when an operation an earlier run left half-way was cleaned up. */
   beforeRecovery?: KeptBeforeRecovery | null
 }
@@ -247,14 +258,15 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
         log.warn('Git sync: Could not write .git/info/exclude (temporary save files)', { error: logErrorKind(excludeError) })
       }
       await git.raw(['add', '--sparse', '.'])
-      const staged = (await git.raw(['diff', '--cached', '--name-only', '--no-renames', '-z', '--diff-filter=AMT']).catch(() => ''))
+      // Unknown stops the sync: what is held back here must not go out because git could not name it.
+      const staged = (await git.raw(['diff', '--cached', '--name-only', '--no-renames', '-z', '--diff-filter=AMT']))
         .split('\0').filter(Boolean)
       // A leftover only while new: one the company already has is a tracked file,
       // and taking it out of the index here would delete it for everyone.
       // An office lock file the company already has (an older app shared it) is left alone too:
       // its app removes it on close, and that deletion is shared as usual.
       const added = staged.some(f => isSkillLeftover(f) || isOfficeLockFile(f))
-        ? new Set((await git.raw(['diff', '--cached', '--name-only', '--no-renames', '-z', '--diff-filter=A']).catch(() => '')).split('\0'))
+        ? new Set((await git.raw(['diff', '--cached', '--name-only', '--no-renames', '-z', '--diff-filter=A'])).split('\0'))
         : new Set<string>()
       const stray = staged.filter(f => isUnderAny(localOnly, f) || isLocalOnlyPath(f) || isTempSaveFile(f) || (added.has(f) && (isSkillLeftover(f) || isOfficeLockFile(f))))
       if (stray.length > 0) {
@@ -589,12 +601,23 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
     // the member removed is scanned as the plain files it now is.
     let ignoredLargeFiles: string[] = []
     try {
-      ignoredLargeFiles = await findLargeFiles(git, repoPath, {
+      const scan = await findLargeFiles(git, repoPath, {
         threshold: deps.largeFileThreshold,
         skip: rel => isUnderAny(localOnly, rel),
       })
+      log.log('Git sync: Checked for large files', { tracked: scan.tracked, untracked: scan.untracked, unread: scan.unread.length })
+      ignoredLargeFiles = scan.large
+      // One file whose size cannot be read must not hold everything else back: a new one stays on this computer this
+      // time (unstaged after the add) and is looked at again by the next sync. A shared one stays shared.
+      const heldBack: string[] = []
+      for (const rel of scan.unread) if (!(await inLastCommit(git, rel))) heldBack.push(rel)
+      localOnly.push(...heldBack)
+      effects.unreadFiles = heldBack.length
     } catch (scanError) {
+      // git could not say which files there are: the next steps ask it the same, so going on gains nothing, and a file
+      // too large to share would be sent. The next sync (also the automatic one) tries again.
       log.warn('Git sync: Large file scan failed', { error: logErrorKind(scanError) })
+      return { success: false, error: LARGE_FILES_UNKNOWN_MESSAGE }
     }
 
     // Keep large files ignored on this computer; lines of files that are gone are dropped.
@@ -606,10 +629,7 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
       // Not ignored after all: the untracked ones are unstaged after the add
       // like .backups/ (a tracked one stays tracked, as it always did).
       log.warn('Git sync: Could not write .git/info/exclude (large files)', { error: logErrorKind(excludeError) })
-      for (const rel of ignoredLargeFiles) {
-        const tracked = (await git.raw(['ls-files', '--', literalPathspec(rel)]).catch(() => 'unknown')).trim() !== ''
-        if (!tracked) localOnly.push(rel)
-      }
+      for (const rel of ignoredLargeFiles) if (!(await inLastCommit(git, rel))) localOnly.push(rel)
     }
 
     // 1. Fetch from origin
@@ -631,11 +651,15 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
     //      clone — ignored files are expendable to git — with every unsynced
     //      private edit, and the next placement could follow the link out of
     //      the company folder. Stop before anything changes.
-    for (const privatePath of privatePaths) {
+    //      The same when the folder itself is in the company tree now (made
+    //      public) and its clone could not be handed over yet: the pull would
+    //      put the public files over the member's unsent edits.
+    const onServer = privatePaths.length > 0 && (await git.raw(['rev-parse', '--verify', '--quiet', 'origin/main'])).trim() !== ''
+    for (const privatePath of onServer ? privatePaths : []) {
       const segments = privatePath.split('/')
       for (let i = 1; i <= segments.length; i++) {
         const prefix = segments.slice(0, i).join('/')
-        const entry = (await git.raw(['ls-tree', '-z', 'origin/main', '--', literalPathspec(prefix)]).catch(() => '')).split('\0')[0]
+        const entry = (await git.raw(['ls-tree', '-z', 'origin/main', '--', literalPathspec(prefix)])).split('\0')[0]
         if (!entry) break
         const type = entry.slice(0, entry.indexOf('\t')).split(' ')[1]
         if (type !== 'tree') {
@@ -645,6 +669,10 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
             errorType: 'conflict' as const,
             error: `非公開フォルダ『${privatePath}』のある場所（${prefix}）が、サーバーでフォルダ以外に置き換えられているため、同期を止めました。手元のファイルはそのままです。管理者に連絡してください。`,
           }
+        }
+        if (i === segments.length && fs.existsSync(path.join(repoPath, privatePath, '.git'))) {
+          log.warn('Git sync: A folder made public was not handed over yet; stopped before the pull')
+          return { success: false, errorType: 'unknown' as const, error: madePublicWaitingMessage(privatePath) }
         }
       }
     }
@@ -1897,6 +1925,7 @@ function withSideEffects(result: RunResult, effects: SyncSideEffects): GitSyncRe
     notes.push(reservedPathNote(reserved))
     Object.assign(fields, { reservedPathFiles: reserved.files, reservedPathBackupPath: reserved.backupPath })
   }
+  if (effects.unreadFiles) notes.push(unreadFilesNote(effects.unreadFiles))
   if (notes.length === 0) return result
   return withNotes(result, notes, fields)
 }
