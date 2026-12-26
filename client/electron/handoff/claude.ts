@@ -31,17 +31,19 @@ export async function writeClaudeHandoff(request: HandoffRequest & { cli: string
   async function* prompt(): AsyncGenerator<SDKUserMessage> {
     yield { type: 'user', message: { role: 'user', content: text }, parent_tool_use_id: null, session_id: '' }
   }
-  const response = query({ prompt: prompt(), options: {
-    pathToClaudeCodeExecutable: request.cli, cwd: request.cwd, env, abortController,
-    model: request.modelId || HANDOFF_MODEL, systemPrompt: HANDOFF_SYSTEM, tools: [],
-    allowedTools: ['mcp__handoff__save_handoff'], mcpServers: { handoff: server }, strictMcpConfig: true,
-    settingSources: [], persistSession: false, maxTurns: 2, thinking: { type: 'disabled' },
-    extraArgs: { 'safe-mode': null, 'disable-slash-commands': null },
-    canUseTool: async () => ({ behavior: 'deny', message: '引き継ぎメモ以外の操作は許可されていません' }),
-    spawnClaudeCodeProcess: spawnAgentProcess,
-  } })
+  let response: ReturnType<typeof query> | undefined
   let completed = false
   try {
+    // A start that is refused at once is thrown from here.
+    response = query({ prompt: prompt(), options: {
+      pathToClaudeCodeExecutable: request.cli, cwd: request.cwd, env, abortController,
+      model: request.modelId || HANDOFF_MODEL, systemPrompt: HANDOFF_SYSTEM, tools: [],
+      allowedTools: ['mcp__handoff__save_handoff'], mcpServers: { handoff: server }, strictMcpConfig: true,
+      settingSources: [], persistSession: false, maxTurns: 2, thinking: { type: 'disabled' },
+      extraArgs: { 'safe-mode': null, 'disable-slash-commands': null },
+      canUseTool: async () => ({ behavior: 'deny', message: '引き継ぎメモ以外の操作は許可されていません' }),
+      spawnClaudeCodeProcess: spawnAgentProcess,
+    } })
     for await (const message of response) {
       abortController.signal.throwIfAborted()
       if (message.type === 'system' && message.subtype === 'init') {
@@ -68,6 +70,6 @@ export async function writeClaudeHandoff(request: HandoffRequest & { cli: string
   } finally {
     clearTimeout(timer)
     request.signal.removeEventListener('abort', cancel)
-    response.close()
+    response?.close()
   }
 }
