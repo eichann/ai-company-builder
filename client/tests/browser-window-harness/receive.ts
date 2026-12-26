@@ -38,6 +38,8 @@ const writeResult = (value: unknown) => {
 }
 let running = ''
 setTimeout(() => { writeResult({ error: `the harness timed out at ${running}` }); app.exit(1) }, 300_000)
+// Electron would show a box for it and stand still.
+process.on('uncaughtException', e => { writeResult({ error: `${running}: ${e.stack}` }); app.exit(1) })
 app.on('window-all-closed', () => {})
 
 // The app's own start: the folder, and where the engine begins a download.
