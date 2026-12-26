@@ -1190,10 +1190,6 @@ const cloneFacts = {
   onOtherServer: folder => appGit.originVerdict(folder) === 'other-server',
 } satisfies Partial<CompanyRootCheckDeps>
 const companyRootOf = (companyId: string) => companyCloneAmong(cloneFacts, companyId, allowedRoots)
-const pluginDocuments = createPluginDocuments({
-  door: createPluginBridgeApi(pluginBridgeDeps).relay,
-  rootOf: companyRootOf,
-})
 // 「段落の書き換え案」: the consultation's AI proposes a paragraph of what a step made; the member's press on the card rewrites it.
 const paragraphRewrites = createParagraphRewrites({
   madeFiles: createMadeFilesReader({ baseUrl: getServerApiUrl, cookies: session.cookies }),
@@ -1202,6 +1198,11 @@ const paragraphRewrites = createParagraphRewrites({
   memberId: () => session.userId(),
 })
 registerParagraphRewritesIpc(ipc, paragraphRewrites)
+const pluginDocuments = createPluginDocuments({
+  door: createPluginBridgeApi(pluginBridgeDeps).relay,
+  rootOf: companyRootOf,
+  tidy: paragraphRewrites.tidy,
+})
 // The same bridge, for main's own question about a plugin screen's reads (the chat server's screen marks).
 const screenPluginBridge = createPluginBridgeApi({ ...pluginBridgeDeps, timeoutMs: 5_000 })
 // 「ブラウザ操作」 (agent-browser.md "The app's window"): the member opens a site the company allowed in a

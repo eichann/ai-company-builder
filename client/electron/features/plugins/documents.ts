@@ -30,6 +30,8 @@ export interface PluginDocumentsDeps {
   door: (companyId: string, plugin: PluginPackageRef, op: string, args: Record<string, unknown>) => Promise<PluginBridgeAnswer>
   /** This company's folder on this PC (its checkout), or null when the app has none open for it. */
   rootOf: (companyId: string) => Promise<string | null>
+  /** What a rewrite could not take away beside the document goes before it is read (paragraph-rewrites.ts `tidy`): the file is not read while it has a second name. */
+  tidy: (root: string, rel: string) => Promise<void>
 }
 
 const notRead = (): PluginBridgeAnswer => ({ ok: false, error: { code: BRIDGE_ERROR.notAvailable, message: NOT_READ_TEXT } })
@@ -43,6 +45,9 @@ export const paragraphSpans = (text: string): ParagraphSpan[] => paragraphSpansW
 
 /** The paragraphs of a text (client/shared/document-paragraphs.ts). */
 export const paragraphsOf = (text: string): DocumentParagraph[] => paragraphsWith(hash, text)
+
+/** A document of these screens by its path alone: under `.personal/`, of a text kind. */
+export const isDocumentPath = (rel: string): boolean => isPersonalPath(rel) && TEXT_KINDS.includes(path.posix.extname(rel).toLowerCase())
 
 /** A made file read on this PC: its real place, its bytes and their text (the checks `read` names above, step 2). */
 export interface PersonalDocument { real: string; bytes: Buffer; text: string; mode: number }
@@ -63,7 +68,7 @@ async function placeOf(root: string, rel: string): Promise<string | null> {
  * (no link on the way, not a hard link), a plain file of a text kind, at most 1 MB. Null on any refusal.
  */
 export async function readPersonalDocument(root: string, rel: string): Promise<PersonalDocument | null> {
-  if (!isPersonalPath(rel) || !TEXT_KINDS.includes(path.posix.extname(rel).toLowerCase())) return null
+  if (!isDocumentPath(rel)) return null
   const real = await placeOf(root, rel)
   if (!real) return null
   try {
@@ -101,11 +106,12 @@ export function listedFiles(answer: PluginBridgeAnswer): string[] | null {
 export function createPluginDocuments(deps: PluginDocumentsDeps) {
   return {
     async read(companyId: string, plugin: PluginPackageRef, args: BridgeDocumentsReadArgs): Promise<PluginBridgeAnswer> {
-      if (!isPersonalPath(args.path) || !TEXT_KINDS.includes(path.posix.extname(args.path).toLowerCase())) return notRead()
+      if (!isDocumentPath(args.path)) return notRead()
       const files = listedFiles(await deps.door(companyId, plugin, 'records.made_files', { recordId: args.recordId }))
       if (!files || !files.includes(args.path)) return notRead()
       const root = await deps.rootOf(companyId)
       if (!root) return notRead()
+      await deps.tidy(root, args.path)
       const doc = await readPersonalDocument(root, args.path)
       if (!doc) return notRead()
       const content = doc.text

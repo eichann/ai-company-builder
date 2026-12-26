@@ -10,7 +10,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { AllowedRoots } from '../electron/allowed-roots'
 import { createParagraphRewrites } from '../electron/features/plugins/paragraph-rewrites'
-import { documentVersion, paragraphSpans, paragraphsOf } from '../electron/features/plugins/documents'
+import { createPluginDocuments, documentVersion, paragraphSpans, paragraphsOf } from '../electron/features/plugins/documents'
 import { paragraphProposalProvider } from '../electron/records/paragraph-proposal-tool'
 import { isTempSaveFile } from '../shared/temp-save-file'
 import { markedChange, PARAGRAPH_PROPOSAL_PART_TYPE, readParagraphProposalCard, shownChange, type ParagraphProposalCardRef } from '../shared/paragraph-proposals'
@@ -250,6 +250,73 @@ test('a file left beside the document whose words are nowhere else goes to the b
   await w.rewrites.read('c1', REC, DOC)
   assert.equal(fs.existsSync(left), false)
   assert.deepEqual(w.kept(), ['ここにしかない言葉\n'])
+})
+
+test('a file beside the document that stays held is kept in the backup history once, however often the document is read', async t => {
+  const w = world(); t.after(w.done)
+  const p = await w.propose(1, '書き換えた段落')
+  const left = path.join(path.dirname(w.file), '.提案書.md.acb-tmp-old-x1')
+  await withBesideHeld(async () => {
+    // What the press itself moved aside is in the history already.
+    assert.deepEqual(await w.rewrites.apply('c1', (p as { card: ParagraphProposalCardRef }).card.id), { kind: 'done' })
+    fs.rmSync(path.join(path.dirname(w.file), fs.readdirSync(path.dirname(w.file)).find(n => n.startsWith('.提案書.md.acb-tmp-new-'))!))
+    for (let i = 0; i < 3; i++) assert.ok(await w.rewrites.read('c1', REC, DOC))
+    assert.deepEqual(w.kept(), [TEXT])
+    // Words from an earlier run of the app: kept once, two reads at the same moment too; written to again, once more.
+    fs.writeFileSync(left, 'ここにしかない言葉\n')
+    await Promise.all([w.rewrites.read('c1', REC, DOC), w.rewrites.read('c1', REC, DOC)])
+    await w.rewrites.read('c1', REC, DOC)
+    assert.deepEqual(w.kept().sort(), [TEXT, 'ここにしかない言葉\n'].sort())
+    fs.writeFileSync(left, '書き足した言葉\n')
+    for (let i = 0; i < 2; i++) await w.rewrites.read('c1', REC, DOC)
+    assert.deepEqual(w.kept().sort(), [TEXT, 'ここにしかない言葉\n', '書き足した言葉\n'].sort())
+  })
+})
+
+test('the document put back after a save in between: what was moved aside is not taken for kept, and goes to the history once the document changed', async t => {
+  const w = world(); t.after(w.done)
+  const p = await w.propose(1, '書き換えた段落')
+  const rename = fs.promises.rename
+  fs.promises.rename = async (from, to) => { fs.writeFileSync(from, '間に入った保存\n'); return rename(from, to) }
+  try {
+    assert.deepEqual(await withBesideHeld(() => w.rewrites.apply('c1', (p as { card: ParagraphProposalCardRef }).card.id)), { kind: 'changed' })
+  } finally { fs.promises.rename = rename }
+  // Another app replaces the document by a new file, as editors save.
+  fs.writeFileSync(w.file + '.x', 'そのあとの保存\n')
+  fs.renameSync(w.file + '.x', w.file)
+  await w.rewrites.read('c1', REC, DOC)
+  assert.deepEqual(w.kept().sort(), [TEXT, '間に入った保存\n'].sort())
+  assert.deepEqual(fs.readdirSync(path.dirname(w.file)), ['提案書.md'])
+})
+
+test('the new text\'s own name the PC is busy with for a moment is taken away in the press; left for longer, a screen\'s read takes it and reads the document', async t => {
+  const w = world(); t.after(w.done)
+  const p = await w.propose(1, '書き換えた段落')
+  const rm = fs.promises.rm
+  let busy = 2
+  fs.promises.rm = (async (target: fs.PathLike, options?: fs.RmOptions) => {
+    if (String(target).includes('.acb-tmp-new-') && busy-- > 0) throw Object.assign(new Error('EBUSY'), { code: 'EBUSY' })
+    return rm(target, options)
+  }) as typeof fs.promises.rm
+  try {
+    assert.deepEqual(await w.rewrites.apply('c1', (p as { card: ParagraphProposalCardRef }).card.id), { kind: 'done' })
+  } finally { fs.promises.rm = rm }
+  assert.deepEqual(fs.readdirSync(path.dirname(w.file)), ['提案書.md'])
+  fs.linkSync(w.file, path.join(path.dirname(w.file), '.提案書.md.acb-tmp-new-x1'))
+  const docs = createPluginDocuments({ door: async () => ({ ok: true, data: { files: [{ path: DOC }] } }), rootOf: async () => w.root, tidy: w.rewrites.tidy })
+  assert.equal((await docs.read('c1', { id: 'p', version: '0.1.0' }, { recordId: REC, path: DOC })).ok, true)
+  assert.deepEqual(fs.readdirSync(path.dirname(w.file)), ['提案書.md'])
+})
+
+test('nothing is taken away beside a file that is not one of these documents', async t => {
+  const shared = '営業部/提案書/提案書.md'
+  const w = world([shared]); t.after(w.done)
+  const dir = path.join(w.root, '営業部', '提案書')
+  fs.mkdirSync(dir, { recursive: true })
+  for (const name of ['提案書.md', '.提案書.md.acb-tmp-old-x1', '.提案書.md.acb-tmp-new-x1']) fs.writeFileSync(path.join(dir, name), name)
+  assert.equal(await w.rewrites.read('c1', REC, shared), null)
+  assert.equal(fs.readdirSync(dir).length, 3)
+  assert.deepEqual(w.kept(), [])
 })
 
 test('the document read while a press is at work: what that press has beside it is left alone', async t => {

@@ -11,13 +11,13 @@
 // ［元に戻す］ (`undo`) puts the bytes back the same way, only while the file is exactly what the rewrite left.
 // One press per file at a time; a card is used once, by the member it was made for. The cards live in memory: after a
 // restart a press answers 'gone'. The replace never loses a save that comes in meanwhile (`replace`), and what it could not
-// take away beside the file (Windows, while another app holds it) goes at the next press on that file (`tidy`).
+// take away beside the file (Windows, while another app holds it) goes at the next look at that file (`tidy`).
 // Nothing of a file's content is logged.
 
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { constants as fsc, promises as fsp } from 'node:fs'
 import path from 'node:path'
-import { documentVersion, paragraphSpans, readPersonalDocument, type PersonalDocument } from './documents'
+import { documentVersion, isDocumentPath, paragraphSpans, readPersonalDocument, type PersonalDocument } from './documents'
 import { keepGivenVersion } from '../backups/keep-current'
 import type { PathGuard } from '../ports'
 import type { IpcRegistrar } from '../../ipc/registrar'
@@ -89,6 +89,10 @@ function besideKind(document: string, name: string): 'new' | 'old' | null {
 /** The text can be rewritten in place: line feeds only (another line end would be changed by the split's reading). */
 const rewritable = (doc: PersonalDocument): boolean => !doc.text.includes('\r') && Buffer.from(doc.text, 'utf8').equals(doc.bytes)
 
+const contentOf = (bytes: Buffer): string => createHash('sha256').update(bytes).digest('hex')
+/** The waits between tries to take a file away that the PC is busy with (a virus check just after it was written). */
+const TAKE_WAITS_MS = [50, 100, 200, 400]
+
 const isTaken = (error: unknown): boolean => (error as NodeJS.ErrnoException | null)?.code === 'EEXIST'
 const isPlainFile = (file: string): Promise<boolean> => fsp.lstat(file).then(s => s.isFile(), () => false)
 
@@ -100,6 +104,11 @@ export function createParagraphRewrites(deps: ParagraphRewritesDeps) {
   const busyFiles = new Set<string>()
   /** What a replace under way has beside its document (`tidy` leaves these alone). */
   const inUse = new Set<string>()
+  /** Of a file moved aside and still there: the contents (hashes) that are in the backup history, so none is kept there twice. */
+  const inHistory = new Map<string, Set<string>>()
+  const remember = (aside: string, bytes: Buffer): void => { inHistory.set(aside, (inHistory.get(aside) ?? new Set()).add(contentOf(bytes))) }
+  /** The looks under way, one per document: two reads at once never keep the same leftover twice. */
+  const tidying = new Map<string, Promise<void>>()
 
   async function listed(companyId: string, recordId: string, rel: string): Promise<boolean> {
     const files = await deps.madeFiles(companyId, recordId).catch(() => null)
@@ -118,6 +127,7 @@ export function createParagraphRewrites(deps: ParagraphRewritesDeps) {
    * the file is first moved aside (one step), checked there, and the new one put in its place only where no file is
    * (a hard link, which refuses an existing name). A save in between stays: the moved file is put back, or a newer save at
    * the name stays and ours is dropped (whatever was moved aside is kept in the backup history first). False: not replaced.
+   * `expected` is in the backup history already (both presses keep it first).
    */
   async function replace(root: string, real: string, expected: Buffer, bytes: Buffer, mode: number): Promise<boolean> {
     const dir = path.dirname(real)
@@ -148,9 +158,10 @@ export function createParagraphRewrites(deps: ParagraphRewritesDeps) {
       if (!moved || !moved.equals(expected)) {
         // Saved since the check: put back as it is; a newer save already at the name stays, the moved one kept first.
         const back = await putBack(aside, real)
-        await dropAside(root, real, aside, back && moved ? [moved] : [])
+        await dropAside(root, real, aside, back ? moved : null)
         return false
       }
+      remember(aside, moved)
       deps.onMovedAside?.()
       try {
         await fsp.link(tmp, real)
@@ -158,16 +169,16 @@ export function createParagraphRewrites(deps: ParagraphRewritesDeps) {
         // A file at the name again (a save right now): it stays. Any other reason: the document goes back to its name.
         if (!isTaken(error)) {
           await putBack(aside, real)
-          await dropAside(root, real, aside, [expected])
+          await dropAside(root, real, aside)
           throw error
         }
-        await dropAside(root, real, aside, [expected])
+        await dropAside(root, real, aside)
         return false
       }
-      await dropAside(root, real, aside, [expected])
+      await dropAside(root, real, aside)
       return true
     } finally {
-      await take(tmp)
+      await takeNew(tmp)
     }
   }
 
@@ -179,25 +190,35 @@ export function createParagraphRewrites(deps: ParagraphRewritesDeps) {
   }
 
   /** Away with a file beside the document, if the PC lets it go now (Windows does not while another app holds it): else `tidy` does. */
-  async function take(beside: string): Promise<void> {
-    await fsp.rm(beside, { force: true }).catch(error => logWarn('documents', 'a file beside a document is left for the next press', { error: logErrorKind(error) }))
+  async function take(beside: string, waits: readonly number[] = []): Promise<void> {
+    for (let i = 0; ; i++) {
+      try {
+        await fsp.rm(beside, { force: true })
+        inHistory.delete(beside)
+        return
+      } catch (error) {
+        if (i >= waits.length) return logWarn('documents', 'a file beside a document is left for the next look', { error: logErrorKind(error) })
+      }
+      await new Promise(done => setTimeout(done, waits[i]))
+    }
   }
+  /** The new text's own name, tried a few times: while it is there the document has two names and is not read at all. */
+  function takeNew(tmp: string): Promise<void> { return take(tmp, TAKE_WAITS_MS) }
 
   /**
    * The file moved aside goes only while the document is at its name and once nothing of it is lost: an editor that had it
-   * open may have written to it after the look (it is the same file); what is not among the `known` versions is kept in the
-   * backup history first. When that fails, or it cannot be read, it stays.
+   * open may have written to it after the look (it is the same file); what is neither the document's own words
+   * (`atItsName`) nor in the backup history already is kept there first. When that fails, or it cannot be read, it stays.
    */
-  async function dropAside(root: string, real: string, aside: string, known: readonly Buffer[]): Promise<void> {
+  async function dropAside(root: string, real: string, aside: string, atItsName: Buffer | null = null): Promise<void> {
     if (!(await isPlainFile(real)) || !(await isPlainFile(aside))) return
-    const safe = [...known]
     // Read again after each keep: the editor may have written once more meanwhile.
     for (let look = 0; look < 5; look++) {
       const last = await fsp.readFile(aside).catch(() => null)
       if (!last) return
-      if (safe.some(k => last.equals(k))) return take(aside)
+      if (atItsName?.equals(last) || inHistory.get(aside)?.has(contentOf(last))) return take(aside)
       if (!(await keep(root, real, last))) return
-      safe.push(last)
+      remember(aside, last)
     }
   }
 
@@ -206,10 +227,16 @@ export function createParagraphRewrites(deps: ParagraphRewritesDeps) {
    * app ended halfway) is never here: the file beside it is then the only one that holds it, and stays.
    */
   function tidy(root: string, rel: string): Promise<void> {
-    return tidyBeside(root, rel).catch(error => logWarn('documents', 'the files beside a document were not looked at', { error: logErrorKind(error) }))
+    const key = `${root}\0${rel}`
+    const running = tidying.get(key) ?? tidyBeside(root, rel)
+      .catch(error => logWarn('documents', 'the files beside a document were not looked at', { error: logErrorKind(error) }))
+      .finally(() => tidying.delete(key))
+    tidying.set(key, running)
+    return running
   }
 
   async function tidyBeside(root: string, rel: string): Promise<void> {
+    if (!isDocumentPath(rel)) return
     const realRoot = await fsp.realpath(root).catch(() => null)
     if (!realRoot) return
     const asked = path.join(realRoot, ...rel.split('/'))
@@ -221,8 +248,8 @@ export function createParagraphRewrites(deps: ParagraphRewritesDeps) {
       const kind = besideKind(path.basename(real), name)
       const beside = path.join(dir, name)
       if (kind === null || inUse.has(beside)) continue
-      if (kind === 'old') await dropAside(root, real, beside, [await fsp.readFile(real)])
-      else if (await isPlainFile(beside)) await take(beside)
+      if (kind === 'old') await dropAside(root, real, beside, await fsp.readFile(real))
+      else if (await isPlainFile(beside)) await takeNew(beside)
     }
   }
 
@@ -265,6 +292,8 @@ export function createParagraphRewrites(deps: ParagraphRewritesDeps) {
   }
 
   return {
+    tidy,
+
     /**
      * What the AI reads first: the files a step made for the record, or one of them as the screen's `documents.read` answers
      * (its version and its paragraphs with their ids). Null: none to read.
