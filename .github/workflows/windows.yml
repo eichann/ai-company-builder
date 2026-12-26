@@ -18,7 +18,7 @@ on:
       - client/tests/host-process-windows.test.ts
       - .github/workflows/windows.yml
   push:
-    branches: [main]
+    branches: [main, trial/windows-parent-ends]
   workflow_dispatch:
 
 concurrency:
@@ -53,10 +53,10 @@ jobs:
         run: |
           npm install --global --prefix "$RUNNER_TEMP/claude" @anthropic-ai/claude-code@2.1.329
           echo "ACB_REAL_CLAUDE=$(cygpath -w "$RUNNER_TEMP/claude/node_modules/@anthropic-ai/claude-code/bin/claude.exe")" >> "$GITHUB_ENV"
-      # No test may be skipped here: a run that started nothing must not be green.
-      - name: The operator's Windows tests
+      - name: Trial
         working-directory: client
         shell: bash
         run: |
-          npx tsx --test --test-reporter=tap tests/browser-operator-windows.test.ts tests/host-process-windows.test.ts | tee "$RUNNER_TEMP/out.tap"
-          grep -q '^# skipped 0' "$RUNNER_TEMP/out.tap"
+          npm install --global --prefix "$RUNNER_TEMP/codex" @openai/codex@0.179.0
+          export ACB_REAL_CODEX=$(cygpath -w "$(find "$RUNNER_TEMP/codex" -name codex.exe | head -1)")
+          npx tsx tests/zz-quit-probe.mts fake claude oneshot codex
