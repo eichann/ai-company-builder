@@ -18,9 +18,14 @@
  * - **Only words a person has read change hands**: a sent question and its answer go with the work; one not sent yet stays
  *   with the member whose AI wrote it, and the member they stood in for; the AI's own note (`soFar`) with the run's person.
  *
+ * Whom ACB cannot ask — someone who does not use it, a member whose app cannot show it, nobody the AI could name — the
+ * work's person asks or looks by themselves and puts the answer in (`answerSelf`, `heard`): it is kept as put in by them,
+ * never as the other's own. A wait has no time limit, and stays on its person's list (`waitedBy`) until it ends.
+ *
  * An answer is a fact for the AI: it approves nothing and changes no record. No HTTP route reaches this yet.
  */
-import { goesOnWith, plainWords, RUN_ANSWER_MAX, RUN_QUESTION_MAX, RUN_QUESTIONS_PER_RUN, RUN_SO_FAR_MAX, type RunQuestionAsk, type RunQuestionState } from '../../shared/core/run-questions'
+import { openToEveryone } from '../../shared/core/permissions'
+import { goesOnWith, memberAsked, nameAsked, parseRunAsked, plainWords, RUN_ANSWER_MAX, RUN_QUESTION_MAX, RUN_QUESTIONS_PER_RUN, RUN_SO_FAR_MAX, type RunAsked, type RunQuestionAsk, type RunQuestionState } from '../../shared/core/run-questions'
 import type { AskedQuestionView, RunContinuation, WaitingQuestionView } from '../../shared/types/run-questions'
 import type { Clock, IdGenerator } from '../ports/clock'
 import type { CompanyDataSource } from '../ports/company-data'
@@ -69,8 +74,9 @@ function parseAsk(body: unknown): RunQuestionAsk | null {
   if (!Object.keys(b).every(k => ['to', 'question', 'soFar'].includes(k))) return null
   const question = plainWords(b.question, RUN_QUESTION_MAX)
   const soFar = b.soFar === undefined || b.soFar === null ? null : plainWords(b.soFar, RUN_SO_FAR_MAX)
-  if (typeof b.to !== 'string' || !b.to || b.to.length > 100 || question === null || (soFar === null && b.soFar !== undefined && b.soFar !== null)) return null
-  return { to: b.to, question, soFar }
+  const to = parseRunAsked(b.to)
+  if (to === undefined || question === null || (soFar === null && b.soFar !== undefined && b.soFar !== null)) return null
+  return { to, question, soFar }
 }
 
 export function createRunQuestions(deps: RunQuestionDeps) {
@@ -96,17 +102,18 @@ export function createRunQuestions(deps: RunQuestionDeps) {
 
   /**
    * The words name a folder their writer sees and `to` does not. One the writer cannot see either is not told to them; of
-   * a writer who left (null) it is not known what they could see, so any counts.
+   * a writer who left (null) it is not known what they could see, so any counts. `to` null: someone who is no member,
+   * who sees only what is open to everyone.
    */
-  function namesHidden(from: Member | null, to: Member, words: string): boolean {
-    const scopes = companyData.forCompany(to.companyId).scopes.listWithRules()
-    const theirs = recordReader(to, scopes)
+  function namesHidden(companyId: string, from: Member | null, to: Member | null, words: string): boolean {
+    const scopes = companyData.forCompany(companyId).scopes.listWithRules()
+    const theirs = to && recordReader(to, scopes)
     const own = from && recordReader(from, scopes)
     const flat = (s: string) => s.normalize('NFKC').toLowerCase()
     const text = flat(words)
     return scopes.some((s) => {
       const name = flat(s.path.split('/').at(-1) ?? '')
-      return name.length >= 2 && text.includes(name) && (!own || own.file(s.path)) && !theirs.file(s.path)
+      return name.length >= 2 && text.includes(name) && (!own || own.file(s.path)) && !(theirs ? theirs.file(s.path) : openToEveryone(scopes, companyId, s.path))
     })
   }
 
@@ -119,22 +126,22 @@ export function createRunQuestions(deps: RunQuestionDeps) {
     if (q.question === null || wait.userId === member.userId) return q.question
     const theirs = q.pressedBy !== null || q.state === 'answered'
       || people(member).some(p => p === wait.userId || deps.stoodInFor(member.companyId, p, q.createdAt) === wait.userId)
-    return theirs && !namesHidden(deps.memberOf(member.companyId, wait.userId), member, q.question) ? q.question : null
+    // The name of someone outside is the AI's words too.
+    return theirs && !namesHidden(member.companyId, deps.memberOf(member.companyId, wait.userId), member, `${q.question}\n${nameAsked(q.asked) ?? ''}`) ? q.question : null
   }
 
-  /** Whether it may go. `from` presses it, having read it: a name only its writer sees never gets this far (`textFor`). */
-  function canSend(from: Member, toId: string, question: string): boolean {
-    const to = deps.memberOf(from.companyId, toId)
-    return to !== null && to.userId !== from.userId && deps.appAnswers(from.companyId, toId) && !namesHidden(from, to, question)
+  /** Whether ACB may take it to the one asked. `from` presses it, having read it: a name only its writer sees never gets this far (`textFor`). */
+  function canSend(from: Member, asked: RunAsked, question: string): boolean {
+    const to = deps.memberOf(from.companyId, memberAsked(asked) ?? '')
+    return to !== null && to.userId !== from.userId && deps.appAnswers(from.companyId, to.userId) && !namesHidden(from.companyId, from, to, question)
   }
 
   /** The member goes on with this work now: the one it waits for, else its person now — or whoever stands in for them. */
   function handles(member: Member, wait: RunWaitRow): boolean {
-    if (deps.workOf(member, wait.recordId) === null) return false
     let fields: { assignee?: unknown; next_actor?: unknown } = {}
     try { fields = JSON.parse(companyData.forCompany(member.companyId).records.states([wait.recordId])[0]?.fields ?? '{}') as typeof fields } catch { return false }
     const holder = goesOnWith(wait.userId, fields)
-    return holder !== null && people(member).includes(holder)
+    return holder !== null && people(member).includes(holder) && deps.workOf(member, wait.recordId) !== null
   }
 
   /** A question and its wait, for the work's person while it waits; else refused. */
@@ -147,8 +154,27 @@ export function createRunQuestions(deps: RunQuestionDeps) {
     return { q, wait }
   }
 
+  /** Whose apps read again, with the work's person's: the one asked, while the question is with them. */
+  const withAsked = (q: RunQuestionRow): string[] => {
+    const to = memberAsked(q.asked)
+    return q.state === 'open' && to !== null ? [to] : []
+  }
+
+  /** What a wait waits for, as the work's person sees it; null: nothing, or not theirs. */
+  function viewFor(member: Member, wait: RunWaitRow): WaitingQuestionView | null {
+    const q = companyData.forCompany(member.companyId).runQuestions.ofWait(wait.id)
+    if (!q || q.state === 'answered' || !handles(member, wait)) return null
+    const question = textFor(member, q, wait)
+    return {
+      id: q.id, recordId: wait.recordId, to: question === null && nameAsked(q.asked) !== null ? null : q.asked, state: q.state,
+      canSend: q.state === 'proposed' && question !== null && canSend(member, q.asked, question),
+      canCopy: question !== null && !namesHidden(member.companyId, member, deps.memberOf(member.companyId, memberAsked(q.asked) ?? ''), question),
+      question, soFar: wait.userId === member.userId ? wait.soFar : null, createdAt: q.createdAt, sentAt: q.sentAt,
+    }
+  }
+
   /** Shown to the one asked once it was sent, and only to them. */
-  const shownToAsked = (member: Member, q: RunQuestionRow): boolean => q.askedTo === member.userId && q.question !== null && q.pressedBy !== null
+  const shownToAsked = (member: Member, q: RunQuestionRow): boolean => memberAsked(q.asked) === member.userId && q.question !== null && q.pressedBy !== null
 
   function moved(companyId: string, q: RunQuestionRow, to: RunQuestionState, change: Parameters<ReturnType<CompanyDataSource['forCompany']>['runQuestions']['move']>[3]): void {
     if (!companyData.forCompany(companyId).runQuestions.move(q.id, q.state, to, change)) throw new Refused(over())
@@ -159,15 +185,15 @@ export function createRunQuestions(deps: RunQuestionDeps) {
     ask(member: Member, run: { id: string; generation: number }, body: unknown): Outcome<{ id: string }> {
       const a = parseAsk(body)
       if (!a) return refuse('bad-request', `question is 1–${RUN_QUESTION_MAX} characters; nothing but to, question and soFar`, { code: 'QUESTION_INVALID' })
-      const to = deps.memberOf(member.companyId, a.to)
-      if (!to || to.userId === member.userId) return refuse('bad-request', '聞ける相手は、会社のほかのメンバーだけです', { code: 'QUESTION_TO_WHOM' })
+      const to = memberAsked(a.to)
+      if (to !== null && (to === member.userId || !deps.memberOf(member.companyId, to))) return refuse('bad-request', 'その人には聞けません。ほかのメンバーか、ACB を使っていない人の名前にしてください', { code: 'QUESTION_TO_WHOM' })
       const handle = companyData.forCompany(member.companyId)
       const asked = together(() => {
         if (handle.runWaits.ofRun(run.id).length >= RUN_QUESTIONS_PER_RUN) throw new Refused(refuse('conflict', `1つの仕事で聞けるのは${RUN_QUESTIONS_PER_RUN}回までです。担当者に任せてください`, { code: 'QUESTIONS_USED_UP' }))
         const entered = waits.enter(member, run, a)
         if (!entered.ok) throw new Refused(entered)
         const id = ids.newId()
-        handle.runQuestions.propose({ id, waitId: entered.value.id, askedBy: member.userId, askedTo: to.userId, question: a.question, createdAt: entered.value.createdAt })
+        handle.runQuestions.propose({ id, waitId: entered.value.id, askedBy: member.userId, asked: a.to, question: a.question, createdAt: entered.value.createdAt })
         return { id }
       })
       if (asked.ok) deps.changed(member.companyId, [member.userId])
@@ -182,13 +208,14 @@ export function createRunQuestions(deps: RunQuestionDeps) {
         const question = textFor(member, q, wait)
         if (question === null) throw new Refused(withheld())
         const s = (seen ?? {}) as { to?: unknown; question?: unknown }
-        if (s.to !== q.askedTo || s.question !== question) throw new Refused(refuse('conflict', CHANGED.error, { code: CHANGED.code }))
-        if (!canSend(member, q.askedTo, question)) throw new Refused(refuse('conflict', CANNOT_SEND.error, { code: CANNOT_SEND.code }))
+        const to = parseRunAsked(s.to)
+        if (to === undefined || memberAsked(to) !== memberAsked(q.asked) || nameAsked(to) !== nameAsked(q.asked) || s.question !== question) throw new Refused(refuse('conflict', CHANGED.error, { code: CHANGED.code }))
+        if (!canSend(member, q.asked, question)) throw new Refused(refuse('conflict', CANNOT_SEND.error, { code: CANNOT_SEND.code }))
         moved(member.companyId, q, 'open', { pressedBy: member.userId, sentAt: clock.now() })
-        return q.askedTo
+        return withAsked({ ...q, state: 'open' })
       })
       if (!pressed.ok) return pressed
-      deps.changed(member.companyId, [member.userId, pressed.value])
+      deps.changed(member.companyId, [member.userId, ...pressed.value])
       return ok({ state: 'open' })
     },
 
@@ -226,15 +253,21 @@ export function createRunQuestions(deps: RunQuestionDeps) {
       return ok({ state: why })
     },
 
-    /** ［自分で答える］: the work's person says it themselves; the work goes on. */
+    /**
+     * ［自分で答える］: the work's person puts the answer in; the work goes on. `heard`: they asked by themselves, and it is
+     * what the one asked told them; else their own words, or what they found out.
+     */
     answerSelf(member: Member, by: By, id: unknown, body: unknown): Outcome<{ used: boolean }> {
       const text = plainWords((body as { text?: unknown } | null)?.text, RUN_ANSWER_MAX)
-      if (text === null) return refuse('bad-request', `答えは1〜${RUN_ANSWER_MAX}文字で書いてください`, { code: 'ANSWER_INVALID' })
+      const heard = (body as { heard?: unknown } | null)?.heard ?? false
+      if (text === null || typeof heard !== 'boolean') return refuse('bad-request', `答えは1〜${RUN_ANSWER_MAX}文字で書いてください`, { code: 'ANSWER_INVALID' })
       const done = byHand(by, () => {
         const found = forPerson(member, id)
         if (textFor(member, found.q, found.wait) === null) throw new Refused(withheld())
-        moved(member.companyId, found.q, 'answered', { answer: text, answeredBy: member.userId, answeredAt: clock.now() })
-        return { used: waits.goOn(member.companyId, found.wait.id), tell: [member.userId, found.wait.userId, ...(found.q.state === 'open' ? [found.q.askedTo] : [])] }
+        // Nobody was named, or the work is the one asked's by now: there is no other to have heard it from.
+        const told = heard && found.q.asked !== null && memberAsked(found.q.asked) !== member.userId
+        moved(member.companyId, found.q, 'answered', { answer: text, answeredBy: member.userId, heard: told, answeredAt: clock.now() })
+        return { used: waits.goOn(member.companyId, found.wait.id), tell: [member.userId, found.wait.userId, ...withAsked(found.q)] }
       })
       if (!done.ok) return done
       deps.changed(member.companyId, [...new Set(done.value.tell)])
@@ -250,7 +283,7 @@ export function createRunQuestions(deps: RunQuestionDeps) {
         const found = forPerson(member, id)
         if (!waits.cancel(member.companyId, found.wait.id)) throw new Refused(over())
         if (found.wait.userId !== member.userId) waits.passOn(member.companyId, found.wait.runId)
-        return [member.userId, ...(found.q.state === 'open' ? [found.q.askedTo] : [])]
+        return [member.userId, ...withAsked(found.q)]
       })
       if (!done.ok) return done
       deps.changed(member.companyId, done.value)
@@ -272,15 +305,13 @@ export function createRunQuestions(deps: RunQuestionDeps) {
 
     /** What a work waits for, for its person; null: nothing, or not theirs. */
     waitedOn(member: Member, recordId: string): WaitingQuestionView | null {
-      const handle = companyData.forCompany(member.companyId)
-      const wait = handle.runWaits.waitingOn(recordId)
-      const q = wait ? handle.runQuestions.ofWait(wait.id) : null
-      if (!wait || !q || q.state === 'answered' || !handles(member, wait)) return null
-      const question = textFor(member, q, wait)
-      return {
-        id: q.id, to: q.askedTo, state: q.state, canSend: q.state === 'proposed' && question !== null && canSend(member, q.askedTo, question),
-        question, soFar: wait.userId === member.userId ? wait.soFar : null, createdAt: q.createdAt, sentAt: q.sentAt,
-      }
+      const wait = companyData.forCompany(member.companyId).runWaits.waitingOn(recordId)
+      return wait && viewFor(member, wait)
+    },
+
+    /** Everything the member's works wait for, oldest first, however long it has been. */
+    waitedBy(member: Member): WaitingQuestionView[] {
+      return companyData.forCompany(member.companyId).runWaits.allWaiting().flatMap(wait => viewFor(member, wait) ?? [])
     },
 
     /** What a claim hands on with a run that waited (`RunContinuation`); null: it never did. */
@@ -293,8 +324,8 @@ export function createRunQuestions(deps: RunQuestionDeps) {
         const question = q && textFor(member, q, w)
         if (!q || question === null || q.answer === null || !q.answeredBy || !q.answeredAt) return []
         // Written to the member it waited for: to another person of the work, as any words with a folder's name in them.
-        if (w.userId !== member.userId && namesHidden(deps.memberOf(member.companyId, q.answeredBy), member, q.answer)) return []
-        return [{ question, answer: q.answer, by: q.answeredBy, at: q.answeredAt }]
+        if (w.userId !== member.userId && namesHidden(member.companyId, deps.memberOf(member.companyId, q.answeredBy), member, q.answer)) return []
+        return [{ question, answer: q.answer, by: q.answeredBy, heardFrom: q.heard ? q.asked : null, at: q.answeredAt }]
       })
       const last = gone.at(-1)!
       return { soFar: last.userId === member.userId ? last.soFar : null, answers }

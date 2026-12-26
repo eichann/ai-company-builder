@@ -12,6 +12,8 @@ import { PLUGIN_RUN_STEP_SEPARATOR } from './plugin-run-step-name'
 
 export const RUN_QUESTION_MAX = 300
 export const RUN_ANSWER_MAX = 1000
+/** The name of someone asked who does not use ACB. */
+export const RUN_ASKED_NAME_MAX = 60
 /** 「ここまでに済ませたこと」: the AI's note to its own next turn, which no person has seen off — for the run's own person alone. */
 export const RUN_SO_FAR_MAX = 2000
 /** Questions of one run: past this the AI hands the work to its person as before. */
@@ -61,8 +63,30 @@ export function goesOnWith(waitedFor: string, fields: { assignee?: unknown; next
   return typeof id === 'string' ? id : null
 }
 
+/**
+ * Whom a question is for: a member of the company; someone who does not use ACB, by name only; or null: the AI does not
+ * know who would, and the work's person finds out. ACB carries a question only to a member whose app shows it. For
+ * anyone else the work's person asks or looks by themselves, and puts the answer in.
+ */
+export type RunAsked = { member: string } | { name: string } | null
+
+/** `RunAsked` as sent: said outright, null too; undefined: not one. */
+export function parseRunAsked(v: unknown): RunAsked | undefined {
+  if (v === null) return null
+  if (typeof v !== 'object' || Array.isArray(v) || Object.keys(v).length !== 1) return undefined
+  const { member, name } = v as { member?: unknown; name?: unknown }
+  if (typeof member === 'string') return member !== '' && member.length <= 100 ? { member } : undefined
+  const written = plainWords(name, RUN_ASKED_NAME_MAX)
+  return written !== null && !/[\n\r\t]/.test(written) ? { name: written } : undefined
+}
+
+/** The member asked; null: nobody in ACB. */
+export const memberAsked = (asked: RunAsked): string | null => (asked !== null && 'member' in asked ? asked.member : null)
+/** The name of someone asked outside ACB; null: a member, or nobody. */
+export const nameAsked = (asked: RunAsked): string | null => (asked !== null && 'name' in asked ? asked.name : null)
+
 export interface RunQuestionAsk {
-  to: string
+  to: RunAsked
   question: string
   soFar: string | null
 }

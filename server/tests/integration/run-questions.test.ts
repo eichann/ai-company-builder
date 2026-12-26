@@ -129,12 +129,12 @@ async function turn(m: Json, recordId: string): Promise<Turn> {
   const c = await claim(m, recordId)
   expect(c.ok, JSON.stringify(c)).toBe(true)
   const run = { id: c.value.run.id, generation: c.value.run.generation }
-  return { run, ask: (to, more = {}) => services.runQuestions.ask(m, run, { to: to.userId, question: QUESTION, soFar: '日程の案まで作った', ...more }) }
+  return { run, ask: (to, more = {}) => services.runQuestions.ask(m, run, { to: to?.userId ? { member: to.userId } : to, question: QUESTION, soFar: '日程の案まで作った', ...more }) }
 }
 const QUESTION = '前回の訪問で困ったことは何でしたか？'
 const HAND = { kind: 'human' }
 /** ［聞く］ on what the screen shows. */
-const press = (m: Json, id: string, seen: Json = {}) => Q().press(m, HAND, id, { to: mori.userId, question: QUESTION, ...seen })
+const press = (m: Json, id: string, seen: Json = {}) => Q().press(m, HAND, id, { to: { member: mori.userId }, question: QUESTION, ...seen })
 const Q = () => services.runQuestions
 const turnsOf = (m: Json) => (services.pluginSteps.turns(m).value.turns as Json[]).map(t => t.recordId)
 const askedOf = (m: Json) => (Q().askedOf(m).value.questions as Json[]).map(q => q.id)
@@ -166,7 +166,7 @@ describe('a question of a step that declares nothing for it', () => {
     expect(Q().askedOf(mori).value.questions).toMatchObject([{ id: q, from: ito.userId, work: { id }, question: '前回の訪問で困ったことは何でしたか？' }])
     // What the AI had done is for whoever goes on, not for the one asked.
     expect(JSON.stringify(Q().askedOf(mori))).not.toContain('日程の案まで作った')
-    expect(Q().waitedOn(ito, id)).toMatchObject({ to: mori.userId, state: 'open', soFar: '日程の案まで作った' })
+    expect(Q().waitedOn(ito, id)).toMatchObject({ to: { member: mori.userId }, state: 'open', soFar: '日程の案まで作った' })
 
     expect(Q().answer(mori, HAND, q, { text: '入口が分かりにくかった' })).toEqual({ ok: true, value: { used: true } })
     expect(Q().answer(mori, HAND, q, { text: 'もう一度' })).toMatchObject({ ok: false, body: { code: 'QUESTION_OVER' } })
@@ -187,7 +187,109 @@ describe('a question of a step that declares nothing for it', () => {
       expect(t.ask(mori, more), JSON.stringify(more)).toMatchObject({ ok: false, body: { code: 'QUESTION_INVALID' } })
     }
     for (const to of [ito, { userId: 'someone-outside' }]) expect(t.ask(to)).toMatchObject({ ok: false, body: { code: 'QUESTION_TO_WHOM' } })
+    // A member, a name (one line) or an outright null: nothing else, and not left out.
+    for (const to of [undefined, mori.userId, {}, { member: '' }, { member: mori.userId, name: '原さん' }, { name: ' ' }, { name: 'あ'.repeat(61) }, { name: '原さん\n森さん' }]) {
+      expect(t.ask(mori, { to }), JSON.stringify(to)).toMatchObject({ ok: false, body: { code: 'QUESTION_INVALID' } })
+    }
     expect(runState(t.run.id)).toBe('running')
+  })
+})
+
+describe('whom ACB cannot ask, its person asks or looks by themselves', () => {
+  const HARA = { name: '原さん（総務）' }
+
+  it('someone who does not use ACB, a member whose app does not show it, nobody named: the answer they bring back starts the work once', async () => {
+    appOf(mori.userId, null)
+    for (const [to, asked] of [[HARA, HARA], [mori, { member: mori.userId }], [null, null]] as const) {
+      const id = visit()
+      const t = await turn(ito, id)
+      const q = t.ask(to).value.id
+      expect(Q().waitedOn(ito, id)).toMatchObject({ to: asked, question: QUESTION, state: 'proposed', canSend: false, canCopy: true })
+      expect(press(ito, q, { to: asked })).toMatchObject({ ok: false, body: { code: 'QUESTION_CANNOT_SEND' } })
+      expect(handle.runQuestions.byId(q)).toMatchObject({ state: 'proposed', sentAt: null })
+      expect(Q().answerSelf(ito, HAND, q, { text: '入口', heard: 'yes' })).toMatchObject({ ok: false, body: { code: 'ANSWER_INVALID' } })
+      expect(Q().answerSelf(ito, HAND, q, { text: '入口', heard: true })).toEqual({ ok: true, value: { used: true } })
+      expect(Q().answerSelf(ito, HAND, q, { text: 'もう一度', heard: true })).toMatchObject({ ok: false })
+      // Put in by its person, heard from the one asked: never as if that one had answered.
+      expect((await claim(ito, id)).value).toMatchObject({ run: { id: t.run.id, generation: 2 }, continues: { answers: [{ answer: '入口', by: ito.userId, heardFrom: asked }] } })
+      expect(await claim(mori, id)).toMatchObject({ ok: false })
+    }
+  })
+
+  it('an answer is not said to be heard from another when it is one’s own', async () => {
+    const own = visit()
+    Q().answerSelf(ito, HAND, (await turn(ito, own)).ask(HARA).value.id, { text: '知っている' })
+    expect((await claim(ito, own)).value.continues.answers).toMatchObject([{ by: ito.userId, heardFrom: null }])
+    const { id, q } = await askedMori()
+    Q().answer(mori, HAND, q, { text: '入口', heard: true })
+    expect((await claim(ito, id)).value.continues.answers).toMatchObject([{ by: mori.userId, heardFrom: null }])
+    // The work is the one asked's by now.
+    const theirs = await askedMori()
+    setFields(theirs.id, { assignee: mori.userId })
+    expect(Q().answerSelf(mori, HAND, theirs.q, { text: '入口', heard: true })).toMatchObject({ ok: true })
+    expect((await claim(mori, theirs.id)).value.continues.answers).toMatchObject([{ by: mori.userId, heardFrom: null }])
+  })
+
+  it('a text naming a folder few can see is not to be passed on as it is: they say it in their own words', async () => {
+    const question = '「特別な相談」はもう終わりましたか？'
+    for (const to of [HARA, mori, null]) {
+      const id = visit(boss)
+      const q = (await turn(boss, id)).ask(to, { question }).value.id
+      expect(Q().waitedOn(boss, id)).toMatchObject({ question, canSend: false, canCopy: false })
+      expect(Q().answerSelf(boss, HAND, q, { text: 'はい', heard: true })).toMatchObject({ ok: true })
+    }
+    // A place open to everyone is no such name.
+    db.prepare("INSERT INTO scopes (id, company_id, path, kind, repo_id, created_at) VALUES ('rq-open', ?, '総務', 'department', NULL, ?)").run(CO, ts())
+    db.prepare("INSERT INTO scope_rules (id, scope_id, subject_type, subject_id, can_read, created_at) VALUES ('rq-open-all', 'rq-open', 'everyone', NULL, 1, ?)").run(ts())
+    const plain = visit(boss)
+    ;(await turn(boss, plain)).ask(HARA, { question: '総務に頼みますか？' })
+    expect(Q().waitedOn(boss, plain)).toMatchObject({ canCopy: true })
+    // Someone who can see the folder may have it as it is.
+    db.prepare('INSERT INTO memberships (id, user_id, company_id, role, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run('m-reader', 'rq-reader', CO, 'admin', ts(), ts())
+    const id = visit(boss)
+    ;(await turn(boss, id)).ask({ userId: 'rq-reader' }, { question })
+    expect(Q().waitedOn(boss, id)).toMatchObject({ canCopy: true })
+  })
+
+  it('a name the AI wrote is withheld with its question, and erased with it', async () => {
+    const id = visit()
+    const q = (await turn(ito, id)).ask(HARA).value.id
+    setFields(id, { assignee: sato.userId })
+    expect(Q().waitedOn(sato, id)).toMatchObject({ to: null, question: null, canCopy: false })
+    erasure.eraseRecord(CO, id, 'request')
+    expect(handle.runQuestions.byId(q)).toMatchObject({ asked: { name: '' }, question: null })
+    // …also when it is the name that says a folder they cannot see.
+    const named = visit(boss)
+    Q().answerSelf(boss, HAND, (await turn(boss, named)).ask({ name: '特別な相談の原さん' }).value.id, { text: '入口', heard: true })
+    setFields(named, { assignee: sato.userId })
+    expect((await claim(sato, named)).value.continues.answers).toEqual([])
+  })
+
+  it('who asked for the work is asked like any other member', async () => {
+    const id = visit(ito, { requested_by: sato.userId })
+    const q = (await turn(ito, id)).ask(sato).value.id
+    expect(press(ito, q, { to: { member: sato.userId } })).toMatchObject({ ok: true })
+    expect(askedOf(sato)).toContain(q)
+    expect(Q().answer(sato, HAND, q, { text: '入口' })).toEqual({ ok: true, value: { used: true } })
+    expect(await claim(sato, id)).toMatchObject({ ok: false })
+    expect((await claim(ito, id)).value.continues.answers).toMatchObject([{ by: sato.userId }])
+  })
+
+  it('takes as long as it takes: months later it is still on its person’s list, and only theirs, and the answer starts the work', async () => {
+    const id = visit()
+    const t = await turn(ito, id)
+    const q = t.ask(null).value.id
+    const now = Date.now()
+    vi.useFakeTimers({ toFake: ['Date'], now: now + 200 * 86_400_000 })
+    try {
+      await services.serverClock.runOnce()
+      expect(runState(t.run.id)).toBe('waiting_person')
+      expect(Q().waitedBy(ito).map((w: Json) => w.recordId)).toContain(id)
+      expect(Q().waitedBy(sato).map((w: Json) => w.recordId)).not.toContain(id)
+      expect(Q().answerSelf(ito, HAND, q, { text: '調べました' })).toEqual({ ok: true, value: { used: true } })
+      expect(Q().waitedBy(ito).map((w: Json) => w.recordId)).not.toContain(id)
+      expect(await claim(ito, id)).toMatchObject({ ok: true, value: { run: { generation: 2 } } })
+    } finally { vi.useRealTimers() }
   })
 })
 
@@ -205,7 +307,7 @@ describe('its person’s press', () => {
 
   it('sends exactly what its person read: another person or other words are not sent, and asked again', async () => {
     const q = (await turn(ito, visit())).ask(mori).value.id
-    for (const seen of [{ question: `${QUESTION} ` }, { question: '別の文' }, { to: sato.userId }, { question: undefined }]) {
+    for (const seen of [{ question: `${QUESTION} ` }, { question: '別の文' }, { to: { member: sato.userId } }, { question: undefined }]) {
       expect(press(ito, q, seen), JSON.stringify(seen)).toMatchObject({ ok: false, body: { code: 'QUESTION_CHANGED' } })
     }
     expect(Q().press(ito, HAND, q, null)).toMatchObject({ ok: false, body: { code: 'QUESTION_CHANGED' } })
@@ -220,7 +322,7 @@ describe('its person’s press', () => {
     const id = visit()
     const q = (await turn(ito, id)).ask(mori).value.id
     const refused = { ok: false, body: { code: 'NOT_ALLOWED' } }
-    expect(Q().press(ito, ai, q, { to: mori.userId, question: QUESTION })).toMatchObject(refused)
+    expect(Q().press(ito, ai, q, { to: { member: mori.userId }, question: QUESTION })).toMatchObject(refused)
     press(ito, q)
     for (const r of [Q().answer(mori, ai, q, { text: 'x' }), Q().handBack(mori, ai, q, 'unknown'), Q().answerSelf(ito, ai, q, { text: 'x' }), Q().takeBack(ito, ai, q)]) expect(r).toMatchObject(refused)
     expect(Q().waitedOn(ito, id)).toMatchObject({ state: 'open' })
@@ -294,7 +396,7 @@ describe('a folder’s name its reader or the one asked cannot see', () => {
     for (const w of [{ question, answer: 'はい' }, { question: QUESTION, answer: '「特別な相談」に書きました' }]) {
       const id = visit(boss)
       const q = (await turn(boss, id)).ask(other, { question: w.question }).value.id
-      expect(press(boss, q, { to: other.userId, question: w.question })).toMatchObject({ ok: true })
+      expect(press(boss, q, { to: { member: other.userId }, question: w.question })).toMatchObject({ ok: true })
       setFields(id, { assignee: sato.userId })
       expect(Q().waitedOn(sato, id).question).toBe(w.question === question ? null : QUESTION)
       expect(Q().answer(other, HAND, q, { text: w.answer })).toEqual({ ok: true, value: { used: true } })
@@ -307,7 +409,7 @@ describe('a folder’s name its reader or the one asked cannot see', () => {
     db.prepare('INSERT INTO memberships (id, user_id, company_id, role, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run('m-gone', gone.userId, CO, 'admin', ts(), ts())
     const id = visit(gone)
     const q = (await turn(gone, id)).ask(boss, { question }).value.id
-    expect(press(gone, q, { to: boss.userId, question })).toMatchObject({ ok: true })
+    expect(press(gone, q, { to: { member: boss.userId }, question })).toMatchObject({ ok: true })
     db.prepare("DELETE FROM memberships WHERE id = 'm-gone'").run()
     setFields(id, { assignee: sato.userId })
     expect(Q().waitedOn(sato, id)).toMatchObject({ question: null })
@@ -322,20 +424,27 @@ describe('whoever the work is with now gets it going, wherever the question stan
     'a stand-in': { writer: ito, now: sato, after: () => away(ito, sato) },
     'its person, back from an absence': { writer: sato, now: ito, before: () => away(ito, sato), after: () => {} },
   }
-  const STAGES: Record<string, (m: Json, q: string) => void> = {
+  type Reach = (m: Json, q: string) => void
+  const STAGES: Record<string, Reach> = {
     written: () => {},
     sent: (m, q) => { press(m, q) },
     'back with 「分からない」': (m, q) => { press(m, q); Q().handBack(mori, HAND, q, 'unknown') },
     answered: (m, q) => { press(m, q); Q().answer(mori, HAND, q, { text: '入口' }) },
     'taken back': (m, q) => { Q().takeBack(m, HAND, q) },
   }
+  const brought: Reach = (m, q) => { expect(Q().answerSelf(m, HAND, q, { text: '入口', heard: true })).toMatchObject({ ok: true }) }
+  const CASES: Array<[stage: string, to: Json, reach: Reach]> = Object.entries(STAGES).map(([stage, reach]) => [stage, mori, reach])
+  for (const [whom, to] of [['someone outside', { name: '原さん' }], ['a member with an old app', { ...mori, old: true }], ['nobody named', null]] as Array<[string, Json]>) {
+    CASES.push([`for ${whom}, written`, to, STAGES.written], [`for ${whom}, answered`, to, brought], [`for ${whom}, taken back`, to, STAGES['taken back']])
+  }
   for (const [hand, c] of Object.entries(HANDS)) {
-    for (const [stage, reach] of Object.entries(STAGES)) {
+    for (const [stage, to, reach] of CASES) {
       it(`${hand}: ${stage}`, async () => {
+        if (to?.old) appOf(mori.userId, null)
         const back = c.before?.()
         const id = visit(ito, { next_actor: mori.userId })
         const t = await turn(c.writer, id)
-        const q = t.ask(mori).value.id
+        const q = t.ask(to).value.id
         reach(c.writer, q)
         back?.()
         const undo = c.after(id)
@@ -347,7 +456,7 @@ describe('whoever the work is with now gets it going, wherever the question stan
             expect(runState(t.run.id)).toBe(c.now === c.writer ? 'waiting_person' : 'open')
           }
           // The one it stopped with starts it again by hand; anyone else's AI simply takes it up.
-          if (c.now === c.writer && stage !== 'answered') {
+          if (c.now === c.writer && !stage.endsWith('answered')) {
             expect(await claim(c.now, id)).toMatchObject({ ok: false, body: { code: 'RUN_WAITING' } })
             expect(services.aiRuns.retry(c.now, t.run.id)).toMatchObject({ ok: true })
           }
@@ -388,7 +497,7 @@ describe('one work, one wait, one person', () => {
     const beside = { id: 'rq-beside', userId: ito.userId, conversationId: 'conv-rq-beside', subject: { kind: 'record', id }, step: 'sample-visits__beside', state: 'running' as const,
       pluginVersion: null, stepsVersion: null, procedure: null, deviceId: 'device-rq-beside', claimExpiresAt: new Date(Date.now() + 600_000).toISOString(), createdAt: ts(), updatedAt: ts() }
     insertRun(handle.aiRuns, beside as Json)
-    expect(Q().ask(ito, { id: beside.id, generation: 1 }, { to: sato.userId, question: 'どこですか？' })).toMatchObject({ ok: false, body: { code: 'WORK_WAITS' } })
+    expect(Q().ask(ito, { id: beside.id, generation: 1 }, { to: { member: sato.userId }, question: 'どこですか？' })).toMatchObject({ ok: false, body: { code: 'WORK_WAITS' } })
     expect(runState(beside.id)).toBe('running')
     expect(() => handle.runWaits.insert({ ...handle.runWaits.waitingOn(id), id: 'rq-second' })).toThrow(/UNIQUE/)
     const many = visit()
@@ -517,7 +626,7 @@ describe('when it does not come to an answer', () => {
     db.prepare('INSERT INTO memberships (id, user_id, company_id, role, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run('m-hara', leaving.userId, CO, 'member', ts(), ts())
     appOf(leaving.userId, '0.9.0')
     const id = visit()
-    expect(press(ito, (await turn(ito, id)).ask(leaving).value.id, { to: leaving.userId })).toMatchObject({ ok: true })
+    expect(press(ito, (await turn(ito, id)).ask(leaving).value.id, { to: { member: leaving.userId } })).toMatchObject({ ok: true })
     expect(services.companies.removeMember(boss, leaving.userId)).toMatchObject({ ok: true })
     expect(Q().waitedOn(ito, id)).toMatchObject({ state: 'not_mine' })
 
@@ -562,8 +671,25 @@ describe('the database keeps it too', () => {
     const waitId = handle.runQuestions.byId(q).waitId
     Q().answer(mori, HAND, q, { text: '入口' })
     expect(() => db.prepare("UPDATE run_waits SET state = 'waiting', ended_at = NULL WHERE id = ?").run(waitId)).toThrow(/ends once/)
-    for (const set of ["state = 'open', answer = NULL", "question = '別の質問'", "answer = '別の答え'", "asked_to = 'rq-sato'"]) {
+    for (const set of ["state = 'open', answer = NULL", "question = '別の質問'", "answer = '別の答え'", "asked_to = 'rq-sato'", "asked_name = '原さん'", "answered_by = 'rq-ito'", 'heard = 1']) {
       expect(() => db.prepare(`UPDATE run_questions SET ${set} WHERE id = ?`).run(q), set).toThrow(/only goes forward/)
     }
+  })
+
+  it('a member or a name, never both; nothing is sent to one who is not a member', async () => {
+    for (const to of [{ name: '原さん' }, null]) {
+      const id = visit()
+      const q = (await turn(ito, id)).ask(to).value.id
+      expect(() => handle.runQuestions.move(q, 'proposed', 'open', { pressedBy: ito.userId, sentAt: ts() })).toThrow(/CHECK/)
+      Q().takeBack(ito, HAND, q)
+    }
+    // Heard from the one asked: said by another than them.
+    const told = (await askedMori()).q
+    expect(() => handle.runQuestions.move(told, 'open', 'answered', { answer: 'x', answeredBy: mori.userId, answeredAt: ts(), heard: true })).toThrow(/CHECK/)
+    const { q } = await askedMori()
+    // Heard from the one asked: said by another than them, and only of an answer.
+    expect(() => handle.runQuestions.move(q, 'open', 'answered', { answer: 'x', answeredBy: mori.userId, answeredAt: ts(), heard: true })).toThrow(/CHECK/)
+    expect(() => db.prepare(`INSERT INTO run_questions (company_id, id, wait_id, asked_by, asked_to, asked_name, state, created_at)
+      SELECT company_id, 'rq-both', wait_id, asked_by, asked_to, '原さん', 'proposed', created_at FROM run_questions WHERE id = ?`).run(q)).toThrow(/asked_name IS NULL/)
   })
 })

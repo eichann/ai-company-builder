@@ -20,6 +20,7 @@ export function sqliteRunWaitRepository(conn: Database.Database, companyId: stri
   return {
     byId: id => one('id = ?', id),
     waitingOn: recordId => one("record_id = ? AND state = 'waiting'", recordId),
+    allWaiting: () => (conn.prepare(`SELECT ${COLUMNS} FROM run_waits WHERE company_id = ? AND state = 'waiting' ORDER BY created_at, id`).all(companyId) as WaitDbRow[]).map(toWait),
     ofRun(runId) {
       return (conn.prepare(`SELECT ${COLUMNS} FROM run_waits WHERE company_id = ? AND run_id = ? ORDER BY generation, created_at, id`).all(companyId, runId) as WaitDbRow[]).map(toWait)
     },

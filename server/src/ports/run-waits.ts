@@ -22,6 +22,8 @@ export interface RunWaitRepository {
   byId(id: string): RunWaitRow | null
   /** The one wait of a record that is still on. */
   waitingOn(recordId: string): RunWaitRow | null
+  /** Every wait still on, oldest first: none ends by time passing, so none may drop out of a list. */
+  allWaiting(): RunWaitRow[]
   /** Every wait of a run, oldest first. */
   ofRun(runId: string): RunWaitRow[]
   insert(row: RunWaitRow): void
