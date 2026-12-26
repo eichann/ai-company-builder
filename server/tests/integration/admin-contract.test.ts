@@ -562,6 +562,12 @@ describe('admin API types (admin/src/lib/api.ts) match the server', () => {
       method: 'POST', headers: { 'Content-Type': 'application/json', 'X-ACB-Browser-Device': ownerPc }, body: JSON.stringify({ host: 'shop.example.test' }),
     })
     expect(started.status).toBe(201)
+    // A finish larger than any log: refused for its size, before it is read.
+    const runId = ((await started.json()) as Loose).data.runId as string
+    const large = await app.request(`${base}/browser-runs/${runId}/finish`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ outcome: 'done', steps: [], pad: 'x'.repeat(600 * 1024) }),
+    })
+    expect(large.status).toBe(413)
     expect((await expectShape('BrowserRuns', USERS.admin, 'GET', `${base}/browser-runs?host=shop.example.test`)).runs).toHaveLength(1)
   })
 

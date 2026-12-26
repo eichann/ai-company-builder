@@ -32,7 +32,7 @@
  *   is ended `timed_out` on every touch — the lock (`runningOn`, start), a continue, the finish, the list, and the frames
  *   run asking whether its work is over (`workRunOver`) — so nothing reads it as still holding the domain.
  * - **The log** (I8): only steps that pass `browserRunLogProblem` (page patterns, the fixed actions, labels already in
- *   the kept form): no value can be stored. Written once per run, append-only (trigger). The member sees their own runs,
+ *   the kept form): no value can be stored. A log with no room for every step says how many are missing. Written once per run, append-only (trigger). The member sees their own runs,
  *   an owner / admin everyone's; another company's run is the same 404 as none.
  * - **A sign-in nobody comes to** (`loginWaits`): a run that stopped at a site's sign-in while its member is away is told to
  *   that member, once. The app names the run and nothing else; whom, which site and the words come from this run's row, so
@@ -44,7 +44,7 @@
  */
 import { browserAiStopped, levelAllows, normalizeBrowserHost, type BrowserOperationSettings } from '../../shared/core/browser-operation'
 import {
-  BROWSER_RUN_ID_RE, BROWSER_RUN_LIMITS, BROWSER_RUN_OUTCOMES, browserRunLogProblem, browserRunWritesProblem, isBrowserRunEndReason,
+  BROWSER_RUN_ID_RE, BROWSER_RUN_LIMITS, BROWSER_RUN_OUTCOMES, browserRunLogProblem, browserRunWritesProblem, isBrowserRunEndReason, isBrowserRunStepsLeftOut,
   type BrowserRunLogStep, type BrowserRunOutcome, type BrowserRunState, type BrowserRunWriteStep,
 } from '../../shared/core/browser-run-log'
 import { BROWSER_LOGIN_WAIT } from '../../shared/core/browser-login-wait'
@@ -181,7 +181,7 @@ export function createBrowserRunService(deps: BrowserRunDeps) {
   }
 
   function view(row: BrowserRunRow, steps: BrowserRunLogStep[]) {
-    return { id: row.id, userId: row.userId, host: row.host, state: row.state, reason: row.reason, startedAt: row.startedAt, endedAt: row.endedAt, steps }
+    return { id: row.id, userId: row.userId, host: row.host, state: row.state, reason: row.reason, startedAt: row.startedAt, endedAt: row.endedAt, steps, ...(row.stepsLeftOut > 0 ? { stepsLeftOut: row.stepsLeftOut } : {}) }
   }
 
   /** Does this run of the member still wait for their sign-in? */
@@ -288,7 +288,7 @@ export function createBrowserRunService(deps: BrowserRunDeps) {
           const still = r.runningOn(host)
           return refuse('conflict', W.busy, { code: 'BROWSER_RUN_BUSY', ...(still ? { freeAt: iso(endOf(still)) } : {}) })
         }
-        return ok({ runId: id, leaseMs: BROWSER_RUN_LIMITS.leaseMs, budget, operateMs: window.operateMs })
+        return ok({ runId: id, leaseMs: BROWSER_RUN_LIMITS.leaseMs, budget, operateMs: window.operateMs, logSteps: BROWSER_RUN_LIMITS.stepsKept })
       })
     },
 
@@ -327,15 +327,16 @@ export function createBrowserRunService(deps: BrowserRunDeps) {
     },
 
     /**
-     * POST /browser-runs/:runId/finish { outcome, reason?, steps }: the log kept (once), the lock released. A run that
-     * already ended (timed out, refused) still gets its log once: what was done is always known afterwards (I8).
+     * POST /browser-runs/:runId/finish { outcome, reason?, steps, stepsLeftOut?, writes? }: the log kept (once), the lock
+     * released. A run that already ended (timed out, refused) still gets its log once: what was done is always known afterwards (I8).
      */
     finish(member: Member, runId: string, body: unknown): Outcome<{ state: BrowserRunState }> {
       const row = ownRun(member, runId)
       if (!row) return refuse('not-found', W.notFound, { code: 'BROWSER_RUN_NOT_FOUND' })
-      if (!isMap(body) || Object.keys(body).some(k => k !== 'outcome' && k !== 'reason' && k !== 'steps' && k !== 'writes')
+      if (!isMap(body) || Object.keys(body).some(k => k !== 'outcome' && k !== 'reason' && k !== 'steps' && k !== 'stepsLeftOut' && k !== 'writes')
         || !(BROWSER_RUN_OUTCOMES as readonly unknown[]).includes(body.outcome) || browserRunLogProblem(body.steps)
         || (body.writes !== undefined && browserRunWritesProblem(body.writes, (body.steps as unknown[]).length))
+        || (body.stepsLeftOut !== undefined && !isBrowserRunStepsLeftOut(body.stepsLeftOut))
         || (body.reason !== undefined && typeof body.reason !== 'string')) {
         return refuse('bad-request', W.badRun, { code: 'BROWSER_BAD_RUN' })
       }
@@ -350,7 +351,7 @@ export function createBrowserRunService(deps: BrowserRunDeps) {
         const current = r.byId(row.id)
         if (!current) return refuse('not-found', W.notFound, { code: 'BROWSER_RUN_NOT_FOUND' })
         // The log is written once, even an empty one (a flag on the run, not a count of its rows).
-        if (!r.markLogWritten(current.id)) return refuse('conflict', W.ended, { code: 'BROWSER_RUN_ENDED' })
+        if (!r.markLogWritten(current.id, (body.stepsLeftOut as number | undefined) ?? 0)) return refuse('conflict', W.ended, { code: 'BROWSER_RUN_ENDED' })
         if (current.state === 'running' && !settleTime(member.companyId, current, now)) r.end(current.id, outcome, reason, iso(now))
         r.appendLog(steps.map((s, i) => ({ runId: current.id, idx: i + 1, page: s.page, action: s.action, label: s.label })))
         if (writes.length > 0) r.appendWrites(current.id, writes)
