@@ -506,6 +506,8 @@ export interface ClaudeCodeStatus {
   signIn?: ClaudeSignIn
   /** The CLI is new enough for the app to start its sign-in. */
   signInSupported?: boolean
+  /** Windows, and no sign of Git for Windows, which Claude Code runs its commands with (claude-cli.ts). Absent: there, or not needed. */
+  gitMissing?: true
 }
 
 export interface ServerUrlValidation { valid: boolean; error?: string; serverName?: string; version?: string }
