@@ -102,8 +102,18 @@ export class FakeContents extends EventEmitter {
   getURL() { return this.url }
   stop() { this.stopped++ }
   print() {}
-  sendInputEvent() {}
-  async executeJavaScriptInIsolatedWorld() { return null }
+  /** The real input it got, in order; `onInput` is told as each comes (a page may close its window at one). */
+  readonly inputs: Array<{ type: string } & Record<string, unknown>> = []
+  onInput: (type: string) => void = () => {}
+  sendInputEvent(input: { type: string } & Record<string, unknown>) {
+    if (this.destroyed) throw new Error('Object has been destroyed')
+    this.inputs.push(input)
+    this.emit('input-event', {}, input)
+    this.onInput(input.type)
+  }
+  /** What the page answers a script of main's own world (nothing, unless a test says). */
+  world: (code: string) => unknown = () => null
+  async executeJavaScriptInIsolatedWorld(_world: number, scripts: Array<{ code: string }>) { return this.world(scripts[0].code) }
   /** What the page does when main has it run a script (nothing, unless a test says). */
   runs: (code: string) => unknown = () => undefined
   async executeJavaScript(code: string) { return this.runs(code) }
@@ -137,7 +147,9 @@ export class BrowserWindow extends EventEmitter {
   setTitle() {}
   show() {}
   showInactive() {}
-  focus() {}
+  /** Times it was given the keyboard. */
+  focused = 0
+  focus() { this.focused++ }
   restore() {}
   setBounds() {}
   setAlwaysOnTop() {}
@@ -174,5 +186,7 @@ export const net = {
 }
 
 export const dialog = { showMessageBox: async () => ({ response: 0 }) }
-export const nativeImage = {}
+/** A picture of 4 by 4, whatever it is made from. */
+const picture = { isEmpty: () => false, getSize: () => ({ width: 4, height: 4 }), resize: () => picture, toBitmap: () => Buffer.alloc(64), toJPEG: () => Buffer.from('jpeg') }
+export const nativeImage = { createFromBuffer: () => picture, createFromBitmap: () => picture }
 export const screen = {}
