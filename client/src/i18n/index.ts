@@ -2,7 +2,7 @@ import i18n from 'i18next'
 import { initReactI18next } from 'react-i18next'
 import en from './locales/en.json'
 import ja from './locales/ja.json'
-import { keyHints } from '../shared/lib/keyHints'
+import { keyHints } from './keyHints'
 
 /** The texts with their key hints as this PC's keyboard has them. */
 const onThisPc = <T,>(texts: T): T => JSON.parse(keyHints(JSON.stringify(texts))) as T

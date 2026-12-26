@@ -2,7 +2,7 @@
 import type { ConsultationTopic } from '../../../shared/consultation-topics'
 import type { TomariScreenView } from '../../../shared/tomari-screen'
 import { WATCH_NAME } from '../../../shared/thing-words'
-import { keyHints } from '../../shared/lib/keyHints'
+import { keyHints } from '../../i18n/keyHints'
 
 export const TOMARI_EMPTY_HINT = 'ちょっと聞きたいこと、頼みたいことを書いてください。とまりは前の話を覚えています。'
 export const TOMARI_PLACEHOLDER = keyHints('とまりに話しかける（⌘Enter で送る）')

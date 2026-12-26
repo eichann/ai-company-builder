@@ -2,7 +2,7 @@
 // the caller's rule (`onSave`); this part only opens, keeps the draft and closes.
 import { useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { PencilSimpleLine } from '@phosphor-icons/react'
-import { keyHints } from '../lib/keyHints'
+import { keyHints } from '../../i18n/keyHints'
 
 export interface InlineTextProps {
   value: string

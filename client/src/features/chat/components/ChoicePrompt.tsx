@@ -5,7 +5,7 @@ import { agentShortLabel } from '../../../../shared/agents/registry'
 import { MAX_OTHER_LENGTH, choiceAnswerText, choiceCancelLabel, type ChoicePromptRecord, type ChoiceQuestion } from '../../../../shared/choice-prompt'
 import { buildChoiceAnswers, choiceAnswerLines, emptyDraft, toggleOption, toggleOther, type ChoiceDraft } from '../choicePromptState'
 import { PRIMARY_ACTION } from '../../../shared/ui/buttonStyles'
-import { keyHints } from '../../../shared/lib/keyHints'
+import { keyHints } from '../../../i18n/keyHints'
 
 type ChoiceRequest = Extract<AgentInteractionRequest, { kind: 'choices' }>
 

@@ -338,6 +338,7 @@ const READS_THE_SYSTEM: Record<string, string> = {
   'src/features/settings/components/TomariSettingsCard.tsx': 'the keys\' names',
   'src/features/tomari/hooks/useTomariTalk.tsx': 'the keys\' names',
   'src/features/voice/voiceShortcut.ts': 'the keys\' names',
+  'src/i18n/keyHints.ts': 'the keys\' names',
 }
 /** The system's name in any spelling: a property of process, os or navigator, taken apart or by a quoted name, or imported. */
 function readsTheSystem(text: string): boolean {

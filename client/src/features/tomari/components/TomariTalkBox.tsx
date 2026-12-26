@@ -2,7 +2,7 @@ import { useCallback, useImperativeHandle, useMemo, useRef, type ReactNode, type
 import { ChatCircleText, PaperPlaneRight } from '@phosphor-icons/react'
 import { useLatestRef } from '../../../shared/hooks/useLatestRef'
 import { isTalkSendKey, TOMARI_TALK_LABEL, TOMARI_TALK_WAITING } from '../model'
-import { keyHints } from '../../../shared/lib/keyHints'
+import { keyHints } from '../../../i18n/keyHints'
 
 /** What the box shows under itself: the turn under way, the reply's head, or why nothing was answered. */
 export type TalkAnswer = { state: 'waiting' } | { state: 'answered'; text: string } | { state: 'refused'; text: string }

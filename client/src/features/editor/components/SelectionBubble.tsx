@@ -3,7 +3,7 @@ import { CaretDown, ChatCircleText, Code, LinkBreak, LinkSimple, Sparkle, TextB,
 import { Button } from '../../../shared/ui/primitives'
 import type { InPlaceMark, InPlaceSelection, TextSize } from '../inPlaceEditing'
 import { INLINE_FIX_LIMITS, INLINE_FIX_SUGGESTIONS } from '../../../../shared/inline-fix'
-import { keyHints } from '../../../shared/lib/keyHints'
+import { keyHints } from '../../../i18n/keyHints'
 
 /** The bubble's decorations with their keys (the command catalog's: editor.toggleBold …). */
 const MARKS: Array<{ mark: InPlaceMark; label: string; keys: string; Icon: typeof TextB }> = [

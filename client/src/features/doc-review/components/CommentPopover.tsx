@@ -2,7 +2,7 @@ import React, { useState, useRef, useEffect } from 'react'
 import { PaperPlaneTilt } from '@phosphor-icons/react'
 import type { CommentSeverity } from '../model'
 import { SEVERITY_CONFIG, SEVERITY_ORDER } from './severity'
-import { keyHints } from '../../../shared/lib/keyHints'
+import { keyHints } from '../../../i18n/keyHints'
 
 export function CommentPopover({
   position,

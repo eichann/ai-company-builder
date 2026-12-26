@@ -3,7 +3,7 @@ import { ArrowBendDownRight, CheckCircle, Sparkle, Trash, User } from '@phosphor
 import type { CommentSeverity, Review, ReviewComment } from '../model'
 import { SEVERITY_ORDER, SeverityBadge } from './severity'
 import { PRIMARY_ACTION } from '../../../shared/ui/buttonStyles'
-import { keyHints } from '../../../shared/lib/keyHints'
+import { keyHints } from '../../../i18n/keyHints'
 
 function ReplyInput({
   onSubmit,

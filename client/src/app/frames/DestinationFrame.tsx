@@ -7,7 +7,7 @@ import { resolveLeftPanel } from '../../features/workspace/leftPanels'
 import type { useSplitLayout } from '../../features/workspace/hooks/useSplitLayout'
 import { destinationGroupOf } from './destinationOrder'
 import type { FrameParts } from './frameParts'
-import { keyHints } from '../../shared/lib/keyHints'
+import { keyHints } from '../../i18n/keyHints'
 
 // The destination frame (UX stage 5, plan 4): the strip of destinations at the far left, the chosen
 // destination's list column, the open tabs in the middle and the consultation on the right. No bottom

@@ -5,8 +5,8 @@ import { readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { windowsKeyHints } from './keyHints'
-import { withoutComments } from '../../../../shared/testing/module-imports'
-import ja from '../../i18n/locales/ja.json'
+import { withoutComments } from '../../../shared/testing/module-imports'
+import ja from './locales/ja.json'
 
 test('a hint reads as a Windows keyboard has its keys', () => {
   for (const [mac, windows] of [
@@ -32,7 +32,7 @@ test('only a Windows PC gets them; a Mac keeps the hint as written', async () =>
   }
 })
 
-const SRC = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
+const SRC = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 /** Shown as they are: they name both keyboards, or a Mac alone. The list only shrinks. */
 const SAYS_ITS_OWN: Record<string, string> = {
   'features/inbox/model.ts': 'the 受け箱 button\'s name, read through keyHints where it is shown (InboxButton.tsx)',
@@ -43,7 +43,7 @@ const SAYS_ITS_OWN: Record<string, string> = {
 
 test('a key hint in the renderer goes through keyHints', () => {
   const files = (readdirSync(SRC, { recursive: true }) as string[]).map(f => f.split(path.sep).join('/'))
-    .filter(f => /\.tsx?$/.test(f) && !/\.test\.tsx?$/.test(f) && f !== 'shared/lib/keyHints.ts')
+    .filter(f => /\.tsx?$/.test(f) && !/\.test\.tsx?$/.test(f) && f !== 'i18n/keyHints.ts')
   const past = files.filter(f => {
     const code = withoutComments(readFileSync(path.join(SRC, f), 'utf8'), f)
     return /[⌃⌘⌥⇧]/.test(code.replace(/\bkeyHints\((?:'[^'\n]*'|`[^`\n]*`)\)/g, ''))

@@ -4,7 +4,7 @@ import { DiffModal } from '../../../shared/ui/DiffViewer'
 import { ConfirmDialog } from '../../../shared/ui/ConfirmDialog'
 import { Dialog, DialogCloseButton, DialogTitle } from '../../../shared/ui/Dialog'
 import { PRIMARY_ACTION } from '../../../shared/ui/buttonStyles'
-import { keyHints } from '../../../shared/lib/keyHints'
+import { keyHints } from '../../../i18n/keyHints'
 
 interface SyncPreviewDialogProps {
   isOpen: boolean

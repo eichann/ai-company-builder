@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 import { ArrowUp } from '@phosphor-icons/react'
 import { PRIMARY_ACTION } from '../../../shared/ui/buttonStyles'
-import { keyHints } from '../../../shared/lib/keyHints'
+import { keyHints } from '../../../i18n/keyHints'
 
 /**
  * The bottom row inside the input's frame (both text inputs): voice input on the left, then the

@@ -1,7 +1,7 @@
 import { Tray } from '@phosphor-icons/react'
 import { NewDot } from '../../../shared/ui/primitives'
 import { countText, decideButtonName, inboxButtonName } from '../model'
-import { keyHints } from '../../../shared/lib/keyHints'
+import { keyHints } from '../../../i18n/keyHints'
 
 interface Counts {
   /** 新着: notices not looked at yet (`InboxView.counts.news`). */

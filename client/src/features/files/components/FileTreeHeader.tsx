@@ -2,7 +2,7 @@ import { useTranslation } from 'react-i18next'
 import { ArrowClockwise, CalendarBlank, Eye, EyeSlash, FilePlus, FolderPlus, LockSimple } from '@phosphor-icons/react'
 import { ReadOnlyBadge } from '../../../shared/ui/ReadOnlyBadge'
 import { lastSegment, viewersLabel, type MyPrivateFolder } from '../../../../shared/private-folder-ui'
-import { keyHints } from '../../../shared/lib/keyHints'
+import { keyHints } from '../../../i18n/keyHints'
 
 interface FileTreeHeaderProps {
   readOnly: boolean

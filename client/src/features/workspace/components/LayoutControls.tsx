@@ -1,5 +1,5 @@
 import { ChatCircle, SidebarSimple } from '@phosphor-icons/react'
-import { keyHints } from '../../../shared/lib/keyHints'
+import { keyHints } from '../../../i18n/keyHints'
 
 interface Props {
   leftShown: boolean

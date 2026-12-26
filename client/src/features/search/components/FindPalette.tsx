@@ -7,7 +7,7 @@ import { getFileIcon } from '../../../shared/ui/fileIcon'
 import { RecordIcon, ThingIcon } from '../../../shared/ui/ThingIcon'
 import { listCompanyFiles, searchRecords } from '../api'
 import { paletteItems, type PaletteConsultation, type PaletteAction, type PaletteItem, type PaletteRecent, type PaletteSkill } from '../model'
-import { keyHints } from '../../../shared/lib/keyHints'
+import { keyHints } from '../../../i18n/keyHints'
 
 interface Props {
   onClose: () => void
