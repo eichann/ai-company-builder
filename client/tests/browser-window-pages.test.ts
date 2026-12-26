@@ -7,10 +7,13 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
+import path from 'node:path'
+import { makeTempDir } from '../../shared/testing/temp-dirs'
 import { withoutComments } from '../../shared/testing/module-imports'
 import type * as Fake from './browser-window-fake/electron'
 import { engine, newPartition, opened, operated, until } from './browser-window-fake/window'
-import { BROWSE_CLICKED_SCRIPT, BROWSER_FIELD_HEADINGS_SCRIPT, BROWSER_SNAPSHOT_SCRIPT, browseAimScript, browseFocusScript, browsePointScript } from '../shared/browser-browse-script'
+import { BROWSE_CLICKED_SCRIPT, BROWSE_DATE_KIND_SCRIPT, BROWSER_FIELD_HEADINGS_SCRIPT, BROWSER_SNAPSHOT_SCRIPT, browseAimScript, browseFileFieldScript, browseFileHeldScript, browseFocusScript, browsePointScript, browsePutDateScript, browseScrollScript, browseSelectScript } from '../shared/browser-browse-script'
+import { browserPointMarkScript } from '../shared/browser-point'
 import type { HeldPageWrite } from '../shared/browser-frame-writes'
 
 const go = () => new AbortController().signal
@@ -21,6 +24,7 @@ function page(contents: Fake.FakeContents, path: string, more: { point?: unknown
     [BROWSER_SNAPSHOT_SCRIPT]: { address: `https://op.test${path}`, elements: [{ ref: 1, role: 'button', name: '保存' }] },
     [browsePointScript(1)]: more.point ?? { ok: true, ...POINT },
     [browseAimScript({ do: 'click', x: 5, y: 6 })!]: { ok: true, role: 'button', logLabel: 'b' },
+    [browseAimScript({ do: 'type' })!]: { ok: true, role: 'textbox', logLabel: 'b' },
     [browseAimScript({ do: 'key', key: 'Enter' })!]: { ok: true, role: 'button', logLabel: 'b' },
     [browseAimScript({ do: 'key', key: 'Tab' })!]: { ok: true, role: 'button', logLabel: 'b' },
     [BROWSE_CLICKED_SCRIPT]: { el: { role: 'button', name: '保存' } },
@@ -259,6 +263,214 @@ void test('the person\'s wheel in the second window counts as in the first: the 
   }
 })
 
+/** Each of the operator's inputs, and the question asked of the page last before it goes in (`date`: the focus is in a date field). */
+const INPUTS = [
+  { action: { do: 'click', ref: 1 }, last: browsePointScript(1) },
+  { action: { do: 'click', x: 5, y: 6 }, last: browseAimScript({ do: 'click', x: 5, y: 6 }) },
+  { action: { do: 'type', ref: 1, text: 'a' }, last: browseFocusScript(1) },
+  { action: { do: 'type', ref: 1, text: 'a' }, last: BROWSE_DATE_KIND_SCRIPT },
+  { action: { do: 'type', text: 'a' }, last: browseAimScript({ do: 'type' }) },
+  { action: { do: 'type', ref: 1, text: '2026-12-26' }, last: BROWSE_DATE_KIND_SCRIPT, date: true },
+  { action: { do: 'key', key: 'Enter' }, last: browseAimScript({ do: 'key', key: 'Enter' }) },
+  { action: { do: 'key', key: 'Tab' }, last: browseAimScript({ do: 'key', key: 'Tab' }) },
+] as const
+/** Everything the operator put into a page: real input, words, a date. */
+const entered = (contents: Fake.FakeContents, ran: string[]) => [...kinds(contents), ...contents.debugger.commands.filter(c => c === 'Input.insertText'), ...ran.filter(code => code === browsePutDateScript('2026-12-26')).map(() => 'date')]
+/** `contents` answers as before, and tells of what runs in it; `at` is what happens while `last` is being answered. */
+function meanwhile(contents: Fake.FakeContents, { last, date }: { last: string | null; date?: boolean }, at: () => Promise<unknown> | void) {
+  const ran: string[] = []
+  const { world } = contents
+  contents.world = async code => {
+    ran.push(code)
+    const answer = date && code === BROWSE_DATE_KIND_SCRIPT ? JSON.stringify('date') : code === browsePutDateScript('2026-12-26') ? true : world(code)
+    if (code === last) await at()
+    return answer
+  }
+  return ran
+}
+
+void test('while an input is being aimed the run is stopped, its gate goes, or the page it was aimed at is not the one shown any more (a second window came, or went; the same window went on to another page): nothing goes into either', async () => {
+  const wrong: unknown[] = []
+  for (const input of INPUTS) for (const change of ['stopped', 'the gate goes', 'a second window comes', 'it goes', 'another page comes', 'another page comes in the second window'] as const) {
+    const w = await operated()
+    page(w.contents, '/')
+    const inSecond = change === 'it goes' || change === 'another page comes in the second window' ? await withSecond(w) : null
+    const on = inSecond?.contents ?? w.contents
+    let came: Fake.FakeContents | null = null
+    await w.window.browse.snapshot()
+    const stop = new AbortController()
+    const ran = meanwhile(on, input, async () => {
+      if (change === 'stopped') stop.abort()
+      else if (change === 'the gate goes') w.contents.debugger.emit('detach', {}, 'target closed')
+      else if (change === 'a second window comes') came = (await withSecond(w)).contents
+      else if (change === 'it goes') inSecond!.win.destroy()
+      else on.emit('did-navigate', {}, 'https://op.test/next')
+    })
+    const { outcome, why } = await w.window.browse.act(input.action, stop.signal)
+    const all = [...new Set([w.contents, on, came ?? on])].flatMap(c => entered(c, c === on ? ran : []))
+    const said = change === 'stopped' || change === 'the gate goes' ? outcome === 'failed' : outcome === 'refused' && why === 'moved'
+    if (!said || all.length > 0) wrong.push([change, input.action, input.last?.split('\n')[1]?.trim().slice(0, 60), outcome, why, all.join()])
+    w.window.close()
+  }
+  assert.deepEqual(wrong, [])
+})
+
+void test('the same window went on to another page since the operator looked: what it saw presses, chooses, scrolls and marks nothing there; a move within the page is no other page', async () => {
+  const w = await operated()
+  page(w.contents, '/')
+  w.contents.debugger.answers = drawn
+  const { browse } = w.window
+  const seen = (await browse.snapshot())!
+  // A page that draws another part of itself and changes its address: each element is asked whether it is still the one seen.
+  w.contents.emit('did-navigate-in-page', {}, 'https://op.test/#part', true)
+  // Nor is a load broken off, or one of a frame in it.
+  w.contents.emit('did-fail-load', {}, -3, 'ERR_ABORTED', 'https://op.test/next', true)
+  w.contents.emit('did-fail-load', {}, -20, 'ERR_BLOCKED_BY_CLIENT', 'https://op.test/frame', false)
+  assert.notEqual(await browse.screenshot(seen), null)
+  assert.equal((await browse.act({ do: 'click', ref: 1 }, go())).outcome, 'ok')
+  w.contents.inputs.length = 0
+  const pictures = pictured(w.contents)
+
+  w.contents.emit('did-navigate', {}, 'https://op.test/next')
+  assert.equal(await browse.screenshot(seen), null, 'no old marks on a new page')
+  assert.equal(pictured(w.contents), pictures)
+  for (const action of [{ do: 'click', ref: 1 }, { do: 'click', x: 5, y: 6 }, { do: 'key', key: 'Enter' }, { do: 'type', ref: 1, text: 'b' }, { do: 'type', text: 'b' }, { do: 'select', ref: 1, option: 'x' }, { do: 'scroll', to: 'down' }] as const) {
+    const ran = meanwhile(w.contents, { last: null }, () => {})
+    const r = await browse.act(action, go())
+    assert.deepEqual([r.outcome, r.why, ran, kinds(w.contents)], ['refused', 'moved', [], []], JSON.stringify(action))
+  }
+  // An error page in its place is another page too.
+  const again = (await browse.snapshot())!
+  assert.notEqual(await browse.screenshot(again), null)
+  w.contents.emit('did-fail-load', {}, -20, 'ERR_BLOCKED_BY_CLIENT', 'https://op.test/next', true)
+  assert.equal(await browse.screenshot(again), null)
+  // Looked at again: as ever.
+  assert.notEqual(await browse.screenshot((await browse.snapshot())!), null)
+  assert.equal((await browse.act({ do: 'click', ref: 1 }, go())).outcome, 'ok')
+  // A press that brings the next page is the ordinary way on, and the look after it is of that page.
+  w.contents.onInput = type => { if (type === 'mouseUp') w.contents.emit('did-navigate', {}, 'https://op.test/third') }
+  assert.equal((await browse.act({ do: 'click', ref: 1 }, go())).outcome, 'ok')
+  w.contents.onInput = () => {}
+  await browse.snapshot()
+  assert.equal((await browse.act({ do: 'click', ref: 1 }, go())).outcome, 'ok')
+  w.window.close()
+})
+
+/** What puts something into the page in one step sent to it: words, a date, a choice. `last`: that step (words: DevTools' own). */
+const PUTS = [
+  { action: { do: 'type', ref: 1, text: 'a' }, last: null },
+  { action: { do: 'type', ref: 1, text: '2026-12-26' }, last: browsePutDateScript('2026-12-26'), date: true },
+  { action: { do: 'select', ref: 1, option: 'x' }, last: browseSelectScript(1, 'x') },
+] as const
+
+void test('something sent to the page and never answered, the page having gone on: failed, for it may be in; "moved" says that nothing was put in', async () => {
+  for (const { action, ...put } of PUTS) {
+    const w = await operated()
+    page(w.contents, '/')
+    await w.window.browse.snapshot()
+    const goes = () => { w.contents.emit('did-navigate', {}, 'https://op.test/next'); throw new Error('no answer') }
+    w.contents.debugger.answers = method => (method === 'Input.insertText' ? goes() : {})
+    meanwhile(w.contents, put, goes)
+    const { outcome, why } = await w.window.browse.act(action, go())
+    assert.deepEqual([outcome, why], ['failed', undefined], JSON.stringify(action))
+    w.window.close()
+  }
+})
+
+void test('while the page loads nothing waits in it to be put in later: once it has loaded, only into the same page and not after a stop', async () => {
+  for (const { action, last, ...more } of PUTS.filter(p => p.last !== null)) for (const change of ['none', 'stopped', 'another page comes'] as const) {
+    const w = await operated()
+    page(w.contents, '/')
+    await w.window.browse.snapshot()
+    const stop = new AbortController()
+    // It begins to load right before the step (the date), or before the action (the choice).
+    const ran = meanwhile(w.contents, { ...more, last: BROWSE_DATE_KIND_SCRIPT }, () => { w.contents.loading = true })
+    if (action.do === 'select') w.contents.loading = true
+    const acted = w.window.browse.act(action, stop.signal)
+    await until(() => w.contents.loading && w.contents.listenerCount('did-stop-loading') > 0)
+    if (change === 'stopped') stop.abort()
+    else if (change === 'another page comes') w.contents.emit('did-navigate', {}, 'https://op.test/next')
+    w.contents.loaded()
+    const { outcome, why } = await acted
+    assert.deepEqual([ran.includes(last!), ...(change === 'none' ? [] : [outcome, why])], change === 'none' ? [true] : [false, ...(change === 'stopped' ? ['failed', undefined] : ['refused', 'moved'])], `${change}: ${JSON.stringify(action)}`)
+    w.window.close()
+  }
+})
+
+void test('a scroll going on down for words stops with the page it began on: never the one that came in its place', async () => {
+  const w = await operated()
+  page(w.contents, '/')
+  await w.window.browse.snapshot()
+  const [words, down] = [browseScrollScript({ text: '見積' }), browseScrollScript({ to: 'down' })]
+  const { world } = w.contents
+  w.contents.world = code => (code === words ? JSON.stringify({ ok: false, why: 'no-such-text' }) : code === down ? JSON.stringify({ ok: true }) : world(code))
+  let came: string[] | null = null
+  meanwhile(w.contents, { last: down }, async () => { const s = await withSecond(w); came = meanwhile(s.contents, { last: null }, () => {}) })
+  const r = await w.window.browse.act({ do: 'scroll', text: '見積' }, go())
+  assert.deepEqual([r.outcome, r.why, came], ['refused', 'moved', []])
+  w.window.close()
+})
+
+void test('a file goes only into the page it was found in: none once the run is stopped, a second window came or the window went on to another page meanwhile', async () => {
+  const root = makeTempDir('acb-stand-ins-')
+  const file = path.join(root, '添付.pdf')
+  fs.writeFileSync(file, new Uint8Array(8))
+  for (const change of ['none', 'stopped', 'a second window comes', 'another page comes'] as const) {
+    const w = await operated(undefined, { standInRoot: () => root })
+    page(w.contents, '/')
+    const { world } = w.contents
+    w.contents.world = code => (code === browseFileFieldScript(1) ? JSON.stringify({ ok: true, field: 'quote', index: 0, count: 1 }) : code === browseFileHeldScript(1, '添付.pdf', 8) ? true : world(code))
+    await w.window.browse.snapshot()
+    const stop = new AbortController()
+    w.contents.debugger.answers = async method => {
+      if (method === 'DOM.getDocument') return { root: { nodeId: 1 } }
+      if (method !== 'DOM.querySelectorAll') return {}
+      if (change === 'stopped') stop.abort()
+      else if (change === 'a second window comes') await withSecond(w)
+      else if (change === 'another page comes') w.contents.emit('did-navigate', {}, 'https://op.test/next')
+      return { nodeIds: [5] }
+    }
+    const held: string[] = []
+    const r = await w.window.browse.attach!(1, file, stop.signal, field => { held.push(field); return () => {} })
+    const put = w.contents.debugger.commands.includes('DOM.setFileInputFiles')
+    assert.deepEqual([r.ok ? 'ok' : r.why, held, put], change === 'none' ? ['ok', ['quote'], true] : [change === 'stopped' ? 'failed' : 'moved', [], false], change)
+    w.window.close()
+  }
+})
+
+void test('no file goes in while the site\'s second window is the one shown: files are for the window\'s own page', async () => {
+  const root = makeTempDir('acb-stand-ins-')
+  const file = path.join(root, '添付.pdf')
+  fs.writeFileSync(file, new Uint8Array(8))
+  const w = await operated(undefined, { standInRoot: () => root })
+  page(w.contents, '/')
+  const s = await withSecond(w)
+  await w.window.browse.snapshot()
+  const field = (code: string) => (code === browseFileFieldScript(1) ? JSON.stringify({ ok: true, field: 'quote', index: 0, count: 1 }) : true)
+  w.contents.world = field
+  s.contents.world = field
+  w.contents.debugger.answers = method => (method === 'DOM.getDocument' ? { root: { nodeId: 1 } } : method === 'DOM.querySelectorAll' ? { nodeIds: [5] } : {})
+  const r = await w.window.browse.attach!(1, file, go(), () => () => {})
+  assert.deepEqual([r, [w, s].flatMap(x => x.contents.debugger.commands).filter(c => c.startsWith('DOM.'))], [{ ok: false, why: 'moved' }, []])
+  w.window.close()
+})
+
+void test('the page goes on to another while it is drawn or read: no picture of the one with the marks of the other, and what was read is of one page', async () => {
+  const w = await operated()
+  page(w.contents, '/')
+  const { browse } = w.window
+  const seen = (await browse.snapshot())!
+  w.contents.debugger.answers = method => { if (method === 'Page.captureScreenshot') w.contents.emit('did-navigate', {}, 'https://op.test/next'); return drawn(method) }
+  assert.equal(await browse.screenshot(seen), null)
+  w.contents.debugger.answers = drawn
+  // Read while it changes: read again, so the next press is not held against the operator.
+  let changes = 1
+  meanwhile(w.contents, { last: BROWSER_SNAPSHOT_SCRIPT }, () => { if (changes-- > 0) { page(w.contents, '/later'); w.contents.emit('did-navigate', {}, 'https://op.test/later') } })
+  assert.equal((await browse.snapshot())?.address, '/later')
+  assert.equal((await browse.act({ do: 'click', ref: 1 }, go())).outcome, 'ok')
+  w.window.close()
+})
+
 void test('an element that is not any more what the operator was shown (the page moved on) is not pressed', async () => {
   const w = await operated()
   page(w.contents, '/')
@@ -298,9 +510,34 @@ void test('a held write names its fields as its own page did when last looked at
   await w.window.browse.snapshot()
   const second = await writes(s.contents, 'b')
   assert.deepEqual([second.siteWindow, second.behind(), first.behind()], [true, false, true])
+  // It goes on to another page at each reading of a look: what that one calls its fields is not taken for the earlier one's.
+  const { world } = s.contents
+  let last = second
+  let reading = 0
+  s.contents.world = async code => {
+    if (code !== BROWSER_FIELD_HEADINGS_SCRIPT) return world(code)
+    last = await writes(s.contents, `c${++reading}`)
+    s.contents.emit('did-navigate', {}, 'https://op.test/pick2')
+    return JSON.stringify([['title', '別の窓の欄', false]])
+  }
+  await w.window.browse.snapshot()
   s.win.destroy()
-  assert.deepEqual([second.gone(), await heading(second)], [true, '選ぶ'])
+  assert.deepEqual([second.gone(), await heading(second), reading, await heading(last)], [true, '選ぶ', 2, undefined])
   w.window.close()
+})
+
+void test('a look\'s picture is of the page its words were read on: none when another came while it was drawn', async () => {
+  for (const moves of [false, true]) {
+    const w = await opened({ look: { path: '/page' } })
+    page(w.contents, '/page')
+    const { world } = w.contents
+    const words = { lines: [{ row: true, places: ['合計', '1,200'] }], truncated: false, frames: false }
+    w.contents.world = code => (code === browserPointMarkScript([0]) ? JSON.stringify({ ...words, shown: [true] }) : world(code))
+    const looked = await (w.window as unknown as { look(signal: AbortSignal): Promise<{ pictures(lines: number[], words: unknown): Promise<string[] | null> }> }).look(go())
+    w.contents.debugger.answers = method => { if (moves && method === 'Page.captureScreenshot') w.contents.emit('did-navigate', {}, 'https://op.test/next'); return drawn(method) }
+    assert.equal((await looked.pictures([0], words))?.length ?? null, moves ? null : 1)
+    w.window.close()
+  }
 })
 
 void test('no second window beside one opened to show work, nor beside a look\'s', async () => {
@@ -321,6 +558,8 @@ void test('real input into a site\'s page is made in one file, and which of a si
   const code = (f: string) => withoutComments(fs.readFileSync(new URL(f, dir), 'utf8'), f)
   const files = fs.readdirSync(dir).filter(f => /^browser-.*\.ts$/.test(f))
   assert.deepEqual(files.filter(f => /\bsendInputEvent\b|['"`]Input\b|\bInput\.[a-z]/.test(code(f))), ['browser-window-input.ts'])
+  assert.deepEqual(files.filter(f => /\bstill\s*:/.test(code(f))), [], 'and whether the page is still the one aimed at is never said by whoever presses')
+  assert.deepEqual(files.filter(f => /\bstill\s*=/.test(code(f))), ['browser-window-pages.ts'])
   assert.deepEqual(files.filter(f => /browser-window-input['"]/.test(code(f))), ['browser-window.ts'], 'the operator\'s actions alone press')
   assert.deepEqual(files.filter(f => /\bexecuteJavaScriptInIsolatedWorld\([^)]*BROWSER_BROWSE_WORLD/.test(code(f))), ['browser-window-pages.ts'])
 })

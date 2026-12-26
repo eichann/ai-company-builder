@@ -98,7 +98,11 @@ export class FakeContents extends EventEmitter {
   setWebRTCIPHandlingPolicy(policy: string) { this.webrtc = policy }
   setWindowOpenHandler(f: NonNullable<FakeContents['opens']>) { this.opens = f }
   isDestroyed() { return this.destroyed }
-  isLoading() { return false }
+  /** Its own page is loading: a script waits for the end, as Electron has it. */
+  loading = false
+  isLoading() { return this.loading }
+  isLoadingMainFrame() { return this.loading }
+  loaded() { this.loading = false; this.emit('did-stop-loading') }
   getURL() { return this.url }
   stop() { this.stopped++ }
   print() {}
@@ -113,7 +117,10 @@ export class FakeContents extends EventEmitter {
   }
   /** What the page answers a script of main's own world (nothing, unless a test says). */
   world: (code: string) => unknown = () => null
-  async executeJavaScriptInIsolatedWorld(_world: number, scripts: Array<{ code: string }>) { return this.world(scripts[0].code) }
+  async executeJavaScriptInIsolatedWorld(_world: number, scripts: Array<{ code: string }>) {
+    if (this.loading) await new Promise(resolve => { this.once('did-stop-loading', resolve) })
+    return this.world(scripts[0].code)
+  }
   /** What the page does when main has it run a script (nothing, unless a test says). */
   runs: (code: string) => unknown = () => undefined
   async executeJavaScript(code: string) { return this.runs(code) }
