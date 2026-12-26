@@ -166,8 +166,8 @@ export function useLines(m: PluginManifest): string[] {
   ]
 }
 
-/** How long a record read from the outside tool counts as new, and after how long an import asks for no further page (minutes; compared with the server's in tests/reference-answers.test.ts). */
-export const IMPORT_MINUTES = { fresh: 5, most: 5 } as const
+/** How long a record, and a whole list, read from the outside tool counts as new, and after how long an import asks for no further page (minutes; compared with the server's in tests/reference-answers.test.ts). */
+export const IMPORT_MINUTES = { fresh: 5, list: 5, most: 5 } as const
 
 /** How many of an object an import looks at when the mapping says no `max`: the parser's own answer. */
 function importMaxByDefault(): number {
@@ -180,6 +180,7 @@ function importMaxByDefault(): number {
 /** When the outside tool is read into ACB, and what that does to a record. One copy, for `reference mapping` and `connectors <id>`. */
 export const importLines = (): string[] => [
   '一覧ごと: 管理者が管理画面の［取り込む］を押した時。時刻では動かない。始めて ' + IMPORT_MINUTES.most + ' 分たつと、続きを読まずに終わる。',
+  '一覧を開いた時: 人が画面で開くか AI が読むと（件数や合計だけでも）、外で変わった分と新しい物を裏で読む（前に読んでから ' + IMPORT_MINUTES.list + ' 分たっていれば）。今ある写しで先に答えるので、新しい内容は次に読んだ時に出る。1回目の取り込みが済んだ後だけで、変わった順に探せない連携では動かない。',
   '1件だけ: 取り込んだ記録を人が開いた時と、AI が読む時（前に読んでから ' + IMPORT_MINUTES.fresh + ' 分たっていれば）。外へ書く前にも読む。',
   '期間（import.updated_within_days）: 外で最後に変わった日時で、取り込む時から数える。作った日や予定日ではない。省くと期間なし。',
   '上限（import.max。省くと ' + importMaxByDefault() + '）: 外で変わったのが新しい順に見て、超えた古い物は入らない。前に入った記録は、範囲から外れても消えない。',
