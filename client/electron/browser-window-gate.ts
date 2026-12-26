@@ -20,7 +20,7 @@ import { BROWSER_NO_PRINT_SCRIPT, BROWSER_PRINT_SIGN } from '../shared/browser-b
 import { builtBodySendable, heldPartsOf, type HeldPart } from '../shared/browser-attach'
 import type { BrowserWorkHooks, HeldBody, HeldPageWriteAnswer, HeldWritePage } from '../shared/browser-frame-writes'
 import type { BrowserWriteOutcome, BrowserWriteSteps } from '../shared/browser-runner'
-import type { SessionState } from './browser-window-guards'
+import { gateIsOn, type SessionState } from './browser-window-guards'
 import type { SessionRequest } from './features/browser/read-session'
 
 /** What the gate uses of the shell's page. */
@@ -391,7 +391,7 @@ export function createPageDebugger<Page extends GatedPage>(
     heldIds.clear()
     parked.clear()
     parking.clear()
-    state.aiGateReady = false
+    gateIsOn(state, false)
     if (hadWrite) { try { gate?.hold?.hooks.detached?.(mayHaveGone) } catch { /* the run's own failure */ } }
     // Gone: the next attach adds the listeners again (never twice).
     try { contents.debugger.removeListener('message', onMessage); contents.debugger.removeListener('detach', onDetach) } catch { /* the window is gone */ }
@@ -441,7 +441,7 @@ export function createPageDebugger<Page extends GatedPage>(
       await dbg.sendCommand('Page.setInterceptFileChooserDialog', { enabled: true })
       await dbg.sendCommand('Page.addScriptToEvaluateOnNewDocument', { source: BROWSER_NO_PRINT_SCRIPT, runImmediately: true })
     }
-    state.aiGateReady = state.mode === 'ai'
+    gateIsOn(state, state.mode === 'ai')
   }
   const setMode = async (mode: BrowserWindowMode, next?: PageGate<Page>) => {
     if (mode === 'ai') {
@@ -456,7 +456,7 @@ export function createPageDebugger<Page extends GatedPage>(
       return
     }
     state.mode = 'human'
-    state.aiGateReady = false
+    gateIsOn(state, false)
     gate = null
     pendingAttach = false
     // A recording's connection is the recording's: `human` mode never takes it away.

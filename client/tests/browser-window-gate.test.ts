@@ -9,11 +9,14 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import { withoutComments } from '../../shared/testing/module-imports'
 import { engine, opened, until } from './browser-window-fake/window'
-import { createPageDebugger, type GatedPage } from '../electron/browser-window-gate'
+import type { GatedPage } from '../electron/browser-window-gate'
 import { BROWSER_PRINT_SIGN } from '../shared/browser-browse-script'
 import type { BrowserAiGate } from '../electron/browser-window'
 import type { BrowserWorkHooks, HeldPageWrite, HeldPageWriteAnswer } from '../shared/browser-frame-writes'
 import { BROWSER_RECORDING_BINDING, BROWSER_RECORDING_WORLD, type BrowserRecordingObservation } from '../shared/browser-recorder'
+
+// After the stand-in for Electron is there (browser-window-fake/window).
+const { createPageDebugger } = await import('../electron/browser-window-gate')
 
 const SAVE = { url: 'https://op.test/save', method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF': 'c', Cookie: 'sid=1', 'Sec-Fetch-Mode': 'cors' }, postData: '{"title":"a"}' }
 const STEPS = { ready: async () => true, beforeSend: () => true }
@@ -269,13 +272,16 @@ void test('the gate goes on with the window\'s first page, not before it, and no
   await page.loadURL('https://op.test/')
   await until(() => state.aiGateReady)
   assert.deepEqual(page.debugger.commands, ['Fetch.enable'])
+  const back = gate.setMode('human')
+  assert.equal(state.aiGateReady, false, 'not on any more from the moment the person has it, whatever is still being taken off')
+  await back
 
-  const back = alone()
-  await back.gate.setMode('ai', { stopped: () => false })
-  await back.gate.setMode('human')
-  await back.page.loadURL('https://op.test/')
+  const early = alone()
+  await early.gate.setMode('ai', { stopped: () => false })
+  await early.gate.setMode('human')
+  await early.page.loadURL('https://op.test/')
   await tick()
-  assert.deepEqual([back.page.debugger.attached, back.state.aiGateReady], [false, false])
+  assert.deepEqual([early.page.debugger.attached, early.state.aiGateReady], [false, false])
 })
 
 void test('a yes to a page\'s dialog is given to a confirm only', async () => {

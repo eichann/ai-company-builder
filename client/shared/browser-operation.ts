@@ -108,7 +108,7 @@ export interface BrowserWindowState {
   site: BrowserSiteSetting | null
   mode: BrowserWindowMode
   /** `ai` mode: the write gate (DevTools Fetch interception) is attached and sees the window's requests. */
-  aiGateReady: boolean
+  readonly aiGateReady: boolean
   /** The site's declared login helpers (its bundled declaration's `login_helpers`; none = none). */
   helpers: readonly BrowserLoginHelper[]
   /**
