@@ -7,8 +7,10 @@
 //    electron), and every channel the main process sends to the window.
 //  - preload: every function preload.ts exposes as window.electronAPI, the
 //    IPC call(s) it makes when called (found by calling it against the fake
-//    ipcRenderer: method, channel, which of its arguments are forwarded) and
-//    its declared type (the `declare global` block).
+//    ipcRenderer: method, channel, which of its arguments are forwarded).
+//  - types: only what the contract's own source does not show (typeNotInContract). The rest would be a copy of
+//    shared/ipc-contract.ts: a change there is in the PR's diff already, and preload.ts, the handlers and the renderer
+//    are typed from it, so one side changed alone does not compile.
 //  - unmatched: the cross-checks — handlers no preload function calls, sends
 //    nobody listens to, preload functions the renderer (src/) never calls.
 //    These are the dead-code candidates; they are reported, not enforced.
@@ -76,18 +78,20 @@ export interface Inventory {
     /** Channel (template literals as written) → files sending it. */
     send: Record<string, string[]>
   }
-  preload: Record<string, { calls: string[]; declared: string | null }>
+  /** `declared`: its type as the compiler resolves it, where the contract's source does not show it; null: no type at all. */
+  preload: Record<string, { calls: string[]; declared?: string | null }>
   /**
    * The contract's files (contractFiles): the channels it lists per kind, and
-   * every type they export as written (a change to a payload's shape shows up
-   * here). An interface is recorded per member (`Name.member`, plus `Name` for
-   * its heading), so two branches adding different channels change different
-   * entries instead of the same long line; a composite's members (those of
-   * the areas it extends included) under the composite's name.
+   * every type they export as written, an interface per member (`Name.member`,
+   * plus `Name` for its heading), a composite's members (those of the areas it
+   * extends included) under the composite's name. The types are read here, not
+   * recorded in ipc-inventory.txt.
    */
   contract: {
     channels: ContractChannels
     types: Record<string, string>
+    /** Type names the contract's files take from other files. */
+    imported: string[]
   }
   unmatched: {
     handlersWithoutPreloadCaller: string[]
@@ -238,10 +242,13 @@ export function contractFromSource(files: string[] = contractPaths()): Inventory
   // A type name exported by two of the contract's files would share its lines (the later one's
   // text would hide the earlier one's): refused, like a second definition anywhere in the app.
   const declaredIn = new Map<string, string>()
+  const imported = new Set<string>()
   for (const file of files) {
     const source = program.getSourceFile(file)
     if (!source) throw new Error(`Cannot read ${file}`)
     for (const statement of source.statements) {
+      const names = ts.isImportDeclaration(statement) ? statement.importClause?.namedBindings : undefined
+      if (names && ts.isNamedImports(names)) for (const e of names.elements) imported.add(e.name.text)
       if (!ts.isInterfaceDeclaration(statement) && !ts.isTypeAliasDeclaration(statement)) continue
       if (!isExported(statement)) continue
       const name = statement.name.text
@@ -269,7 +276,22 @@ export function contractFromSource(files: string[] = contractPaths()): Inventory
     }
   }
   for (const list of Object.values(channels)) list.sort()
-  return { channels, types: sorted(types) }
+  return { channels, types: sorted(types), imported: [...imported].filter(n => !declaredIn.has(n)) }
+}
+
+/**
+ * Whether a preload function's type says something the contract's source does not: the function is declared in another
+ * file (voiceInput's), or a type the contract only imports is written out in it (`WorkAct` → `"stop" | "toCloud"`), so
+ * a change in that other file changes the IPC surface with no change of the contract.
+ */
+export function typeNotInContract(name: string, resolved: string, contract: Inventory['contract']): boolean {
+  const own = contract.types[`ElectronAPI.${name}`]
+  if (own === undefined) return true
+  const channels = [...own.matchAll(/'([^']+)'/g)].flatMap(m =>
+    ['IpcInvokeChannels', 'IpcSendChannels', 'IpcSyncChannels', 'IpcEventChannels'].map(c => contract.types[`${c}.'${m[1]}'`] ?? ''))
+  const words = (text: string) => new Set(text.match(/\w+/g))
+  const [written, shown] = [words([own, ...channels].join(' ')), words(resolved)]
+  return contract.imported.some(type => written.has(type) && !shown.has(type))
 }
 
 const squash = (text: string) => text.replace(/\s+/g, ' ').trim()
@@ -438,8 +460,12 @@ export async function buildInventory(registered: { handle: string[]; on: string[
 
   const calls = await exercisePreload()
   const declared = declaredPreloadApi()
+  const contract = contractFromSource()
   const preload: Inventory['preload'] = {}
-  for (const name of Object.keys(calls)) preload[name] = { calls: calls[name], declared: declared[name] ?? null }
+  for (const name of Object.keys(calls)) {
+    const type = declared[name] ?? null
+    preload[name] = { calls: calls[name], ...(type === null || typeNotInContract(name, type, contract) ? { declared: type } : {}) }
+  }
 
   const parsedCalls = Object.values(calls).flat().map(c => { const [method, rest] = c.split(' '); return { method, channel: rest.slice(0, rest.indexOf('(')) } })
   const invoked = new Set(parsedCalls.filter(c => c.method === 'invoke').map(c => c.channel))
@@ -447,7 +473,6 @@ export async function buildInventory(registered: { handle: string[]; on: string[
   const listened = new Set(parsedCalls.filter(c => c.method === 'on').map(c => c.channel))
   const sendMatchers = Object.keys(main.send).map(p => ({ p, re: channelMatcher(p) }))
   const used = rendererUses()
-  const contract = contractFromSource()
   // What the running app uses, per contract kind: handlers (+ the preload's
   // invokes), ipcMain.on listeners (+ the preload's send / sendSync), and the
   // events the preload listens to (each a channel main sends, see below).
@@ -506,12 +531,11 @@ export function inventoryLines(inventory: Inventory): string[] {
   }
   for (const [name, p] of Object.entries(inventory.preload)) {
     lines.push(`preload ${name} -> ${p.calls.length > 0 ? p.calls.join(' ; ') : '(no IPC)'}`)
-    lines.push(`preload ${name} : ${p.declared ?? '(not declared)'}`)
+    if (p.declared !== undefined) lines.push(`preload ${name} : ${p.declared ?? '(not declared)'}`)
   }
   for (const [kind, channels] of Object.entries(inventory.contract.channels)) {
     for (const channel of channels) lines.push(`contract.${kind} ${channel}`)
   }
-  for (const [name, text] of Object.entries(inventory.contract.types)) lines.push(`contract.type ${name} = ${text}`)
   for (const [list, items] of Object.entries(inventory.unmatched)) {
     for (const item of items) lines.push(`unmatched.${list} ${item}`)
   }
