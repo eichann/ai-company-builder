@@ -63,7 +63,7 @@ import { createClaudeSteer, tapQuery } from './steering'
 import { AGENTS, claudeCliEffort, claudeCliModel, claudeContextTokens, type AgentEffort } from '../../shared/agents/registry'
 import { claudeCompactionReport, compactionTokens, type CompactionSettingReport, type TurnContextCompaction } from '../../shared/agents/context-compaction'
 import { turnToolEvents } from './tool-events'
-import { createDeniedCallWatcher, recordCanUseTool, recordPreToolUse, recordToolEnd, verdict, type ToolVerdict } from './claude-tool-events'
+import { hookAsToolReads, inputAsToolReads, createDeniedCallWatcher, recordCanUseTool, recordPreToolUse, recordToolEnd, verdict, type ToolVerdict } from './claude-tool-events'
 import { withoutBrokerEnv } from '../../shared/broker-env'
 import { CLAUDE_LOGIN_REJECTED_WORDS, CLAUDE_NOT_FOUND_WORDS, isClaudeLoginRejected } from '../../shared/claude-sign-in'
 import { categorizeTool } from '../../shared/agent-events'
@@ -565,7 +565,8 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
       }
       // The one place the PreToolUse decision is recorded.
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const preToolUseHook = async (input: any) => {
+      const preToolUseHook = async (given: any) => {
+        const input = hookAsToolReads(given)
         const decided = await decidePreToolUse(input)
         recordPreToolUse(toolEvents, input, decided)
         return decided.result
@@ -574,7 +575,8 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
       // With the action log, also how each call ended (PostToolUseFailure;
       // PermissionDenied = the permission mode refused, when the CLI says so).
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const postToolUseHook = async (input: any) => {
+      const postToolUseHook = async (given: any) => {
+        const input = hookAsToolReads(given)
         if (privateReads && input.hook_event_name === 'PostToolUse') {
           noteToolResult(privateReads.context, privateReads.state, String(input.tool_name), input.tool_response)
         }
@@ -649,7 +651,8 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
           }
         : approvals || askUser
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        ? async (toolName: string, toolInput: Record<string, unknown>, options: any) => {
+        ? async (toolName: string, given: Record<string, unknown>, options: any) => {
+            const toolInput = inputAsToolReads(toolName, given)
             const decided = await decideCanUseTool(toolName, toolInput, options)
             recordCanUseTool(toolEvents, toolName, toolInput, options?.toolUseID, decided)
             return decided.result

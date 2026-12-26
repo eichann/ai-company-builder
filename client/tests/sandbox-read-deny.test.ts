@@ -58,6 +58,8 @@ test('enforce: a secret place read through another spelling, a link, .. or a sea
       ['Read', { file_path: '~/.ssh/id_ed25519' }],
       ['Grep', { pattern: 'BEGIN', path: path.join(home, '.ssh') }],
       ['Grep', { pattern: 'BEGIN', path: 'keys' }],
+      ['Grep', { pattern: 'BEGIN', path: `\t${path.join(home, '.ssh')}` }], // the place as the tool reads it
+      ['Glob', { pattern: '*', path: `${path.join(home, '.ssh')}\u3000` }],
       ['Glob', { pattern: '*', path: path.join(home, '.Ssh') }],
       ['Glob', { pattern: `${home}/.ssh/*` }],
       ['Glob', { pattern: 'keys/**' }],
