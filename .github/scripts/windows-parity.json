@@ -1,4 +1,13 @@
 {
+  "tests/agent-connection.test.ts": [
+    {
+      "kind": "app",
+      "why": "Windows gives the AI a fixed list of tools, and runs no command in a consultation with an API key",
+      "tests": [
+        "a consultation runs on Claude Code's own system prompt with ACB's standing instructions after it, and no auto memory"
+      ]
+    }
+  ],
   "tests/agent-env.test.ts": [
     {
       "kind": "app",
@@ -23,6 +32,31 @@
       "why": "Codex is not offered on Windows yet",
       "tests": [
         "Codex: approvals carry the member's answer, items the outcome; Codex's own policy otherwise"
+      ]
+    },
+    {
+      "kind": "app",
+      "why": "Windows gives the AI a fixed list of tools, and runs no command in a consultation with an API key",
+      "tests": [
+        "API key: the five tools report decisions and outcomes"
+      ]
+    }
+  ],
+  "tests/ai-turn-unattended.test.ts": [
+    {
+      "kind": "app",
+      "why": "Windows gives the AI a fixed list of tools, and runs no command in a consultation with an API key",
+      "tests": [
+        "a member's own consultation keeps its settings, MCP servers and tools"
+      ]
+    }
+  ],
+  "tests/ai-write-keep-personal.test.ts": [
+    {
+      "kind": "app",
+      "why": "Windows gives the AI a fixed list of tools, and runs no command in a consultation with an API key",
+      "tests": [
+        "a shell command naming a .personal file (rm, mv, sed -i…) keeps it first; the API-key chat's commands too"
       ]
     }
   ],
@@ -189,6 +223,20 @@
       ]
     }
   ],
+  "tests/ipc-sign-out-stops-ai.test.ts": [
+    {
+      "kind": "test",
+      "why": "its stand-in for Claude Code is a shell script",
+      "tests": [
+        "a reply stopped by the sign-out is saved with the words that say why, and is there when the same person comes back",
+        "a server that does not answer the sign-out does not keep the AI at work meanwhile",
+        "another person signed in without a sign-out first: the AI of the person before stops",
+        "signing out stops every AI at work, though the page that asked stays open, and the reply says why",
+        "the page is gone (closed, reloaded or crashed: its connection ends): its AI stops",
+        "the same person's AI works on: their sign-in is confirmed again, the server ended it, or the server is not reached"
+      ]
+    }
+  ],
   "tests/ipc-skill-asks.test.ts": [
     {
       "kind": "test",
@@ -220,6 +268,13 @@
       "tests": [
         "every agent kind asks before a conversation marked as having read a private folder writes or sends",
         "every agent kind asks before a conversation marked as having read a private folder writes or sends > codex"
+      ]
+    },
+    {
+      "kind": "app",
+      "why": "Windows gives the AI a fixed list of tools, and runs no command in a consultation with an API key",
+      "tests": [
+        "every agent kind asks before a conversation marked as having read a private folder writes or sends > api-key"
       ]
     }
   ],
@@ -302,6 +357,24 @@
       ]
     }
   ],
+  "tests/step-consultation-app-mcp.test.ts": [
+    {
+      "kind": "app",
+      "why": "Windows gives the AI a fixed list of tools, and runs no command in a consultation with an API key",
+      "tests": [
+        "Claude Code: a step's consultation loads no MCP server but the app's, and its own browser integrations are denied; its own tools stay"
+      ]
+    }
+  ],
+  "tests/subagents.test.ts": [
+    {
+      "kind": "app",
+      "why": "Windows gives the AI a fixed list of tools, and runs no command in a consultation with an API key",
+      "tests": [
+        "a files-only turn has no sub-agent; an ordinary one keeps the turn's tools and guards for its sub-agents"
+      ]
+    }
+  ],
   "tests/sync/git-answers.test.ts": [
     {
       "kind": "test",
@@ -353,6 +426,22 @@
         "a child still writing in the folder is stopped before the folder goes",
         "a folder goes when its process ends: normally, by an uncaught exception, by SIGTERM or SIGINT",
         "the test files that left the most behind (kept logins, the document player) leave no temp folder"
+      ]
+    }
+  ],
+  "tests/tomari-tools.test.ts": [
+    {
+      "kind": "app",
+      "why": "Windows gives the AI a fixed list of tools, and runs no command in a consultation with an API key",
+      "tests": [
+        "Claude Code: a read-only turn has only its read and question tools (an allowlist), no outside MCP server, the rest denied"
+      ]
+    },
+    {
+      "kind": "app",
+      "why": "refused tools are explained in another way on Windows",
+      "tests": [
+        "Claude Code: what would go on or start after the reply is not run in any turn, and the AI is told what can be done instead"
       ]
     }
   ],
