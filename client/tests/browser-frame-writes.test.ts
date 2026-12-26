@@ -3919,7 +3919,7 @@ test('a list\'s row: its write waits for the list\'s say, the permit names the a
   await t.run
   assert.deepEqual(asked, ['冬のクーポン'])
   assert.deepEqual(t.w.applications, [{ id: 'br_1', page: 1, part: 'p' }])
-  assert.deepEqual([t.seen.length, t.seen[0].records.map(r => r.outcome), t.ends()], [1, ['done'], 1])
+  assert.deepEqual([t.seen.length, t.seen[0].done.length, t.ends()], [1, 1, 1])
 })
 
 // The connection goes right after the write left (the request is at the site, nobody hears its answer), whichever way this PC
@@ -3948,7 +3948,7 @@ for (const [how, cut] of [
     const row = rowRun({}, over())
     await row.run
     assert.deepEqual(told(row), IN_DOUBT)
-    assert.deepEqual([row.seen[0].end.kind, row.seen[0].records.map(r => r.outcome)], ['unknown', ['unknown']])
+    assert.deepEqual([row.seen[0].end.kind, row.seen[0].inDoubt.map(r => r.outcome)], ['unknown', ['unknown']])
 
     let back = 0
     const reminder = { card: () => undefined, page: async () => {}, press: async () => null, notSent: async () => { back++ }, revise: async () => null, permit: async () => null, entrust: async () => null, stop: async () => null }
@@ -3967,7 +3967,7 @@ for (const [how, cut] of [
 test('a list\'s row the list does not let go: no permit, nothing sent; without the run\'s promise nothing is let go either', async () => {
   const no = rowRun({ let: async () => ({ why: 'outside-promise' }) })
   await no.run
-  assert.deepEqual([no.w.calls.includes('framePermit'), no.w.site.requests.length, no.seen[0].records[0].why], [false, 0, 'outside-promise'])
+  assert.deepEqual([no.w.calls.includes('framePermit'), no.w.site.requests.length, no.seen[0].notDone[0].why], [false, 0, 'outside-promise'])
   let asked = 0
   const bare = rowRun({ let: async () => { asked++; return { id: 'br_1', part: 'p' } } }, { promise: false })
   await bare.run
@@ -3981,7 +3981,7 @@ test('a list\'s row whose write broke the run\'s promise is refused first, then 
   const t = rowRun({ let: async () => { asked++; return { id: 'br_1', part: 'p' } }, broke: ({ shape: s }) => { told.push(s.fields.get('title')![0]); cut.abort() } }, { saveBody: '{"title":"夏のクーポン"}' }, cut.signal)
   await t.run
   assert.deepEqual([told, asked, t.w.calls.includes('framePermit'), t.w.site.requests.length], [['夏のクーポン'], 0, false, 0])
-  assert.deepEqual([t.seen[0].end.kind, t.seen[0].records.map(r => r.why)], ['stopped', ['outside-promise']])
+  assert.deepEqual([t.seen[0].end.kind, t.seen[0].notDone.map(r => r.why)], ['stopped', ['outside-promise']])
 })
 
 test('a list\'s row asks nobody itself: an unfit Skill ends before the site, a write outside the promise goes to the list, a stop offers no answer of its own', async () => {
@@ -4006,5 +4006,5 @@ test('the number a site answered to a list\'s row is that row\'s alone: not kept
     frameStart: () => ({ kind: 'ok', value: { ...start, frames: start.frames.map(f => ({ ...f, receipt: { label: '受付番号', number: 'R-{n}' } })) } }),
   })
   await t.run
-  assert.deepEqual([t.seen[0].records.map(r => r.outcome), kept], [['done'], 0])
+  assert.deepEqual([t.seen[0].done.length, kept], [1, 0])
 })

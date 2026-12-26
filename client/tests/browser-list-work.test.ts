@@ -25,7 +25,7 @@ import type { BrowserLinesAnswer } from '../electron/features/browser/lines-api'
 import type { BrowserWorkInput } from '../electron/features/browser/work'
 import type { BrowserFrameRunStart } from '../../shared/types/browser-frames'
 import { workFrameOf, type HeldPageWrite } from '../shared/browser-frame-writes'
-import type { WorkEnd } from '../shared/browser-work-outcome'
+import { workOutcomeOf, type WorkEnd } from '../shared/browser-work-outcome'
 import { BROWSER_LIST_TOOL_WORDS as T, type BrowserListView } from '../shared/browser-list-card'
 import { LIST_WORDS as W, listStateWords, listStopWords, listTableView } from '../shared/browser-list'
 import { rowsBesideCopy } from '../shared/own-rows'
@@ -75,6 +75,8 @@ interface Over {
   end?: (n: number) => WorkEnd | null
   /** The n-th run's window lost the page after its write: another may have left with no record. */
   strays?: (n: number) => boolean
+  /** The n-th run is lost right after its write, its end told to nobody. */
+  lost?: (n: number) => boolean
   /** A refused write read again: found as it was before. */
   unchanged?: true
   run?: Partial<BrowserFrameRunStart>
@@ -141,9 +143,10 @@ function world(subject: Subject, over: Over = {}) {
       }
       const chosen = over.end?.(n) ?? null
       if (chosen === null || chosen.kind === 'done') await writer.hold(held)
+      if (over.lost?.(n)) throw new Error('lost')
       writer.close()
       const records = writer.records()
-      input.row!.ended({ end: chosen ?? (over.strays?.(n) || records.some(r => r.outcome === 'unknown') ? { kind: 'unknown' } : { kind: 'done' }), records, unrecorded: over.strays?.(n) ?? false })
+      input.row!.ended(workOutcomeOf({ writes: records, ran: chosen ? { kind: 'end', end: chosen } : { kind: 'answer', answer: { do: 'done' } }, locked: writer.locked(), leftUnrecorded: over.strays?.(n) ?? false, landed: false, reads: [], personButtons: [] }))
       return { words: 'x' }
     } finally { running-- }
   }
@@ -516,12 +519,27 @@ describe('what stops it', () => {
     assert.equal(v.stop?.kind, 'unknown')
     assert.equal(states(v)[(v.stop as { row: number }).row], 'unknown')
   })
-  it('two refused in a row stop it; the refused rows wait for the member', async () => {
+  it('the run lost right after its row was let go: in doubt, though nobody says how it ended', async () => {
+    const w = world(FURNITURE, { lost: n => n === 3 })
+    await w.toRest()
+    await w.pressRest()
+    const v = await w.until(x => x.phase !== 'running')
+    assert.equal(v.stop?.kind, 'unknown')
+    assert.deepEqual([states(v)[(v.stop as { row: number }).row], w.site.length], ['unknown', 3])
+  })
+  it('refused by the site and read again as it was: the row is refused, not in doubt; two in a row stop it', async () => {
+    const w = world(FURNITURE, { site: n => (n > 2 ? 422 : 200), unchanged: true })
+    await w.toRest()
+    await w.pressRest()
+    const v = await w.until(x => x.phase === 'stopped')
+    assert.notEqual(v.stop?.kind, 'unknown')
+    assert.deepEqual([states(v).filter(s => s === 'refused').length, states(v).includes('unknown'), w.site.length], [2, false, 4])
+  })
+  it('a refusal nobody read again is a doubt: the first one stands still', async () => {
     const w = world(FURNITURE, { site: n => (n > 2 ? 422 : 200) })
     await w.toRest()
     await w.pressRest()
     const v = await w.until(x => x.phase === 'stopped')
-    // Not read again, a refusal is a doubt: the first one already stands still.
     assert.equal(v.stop?.kind, 'unknown')
     assert.equal(w.site.length, 3)
   })

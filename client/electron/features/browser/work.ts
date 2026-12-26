@@ -29,7 +29,7 @@ import {
   workPlanAddresses, workPlanSentences, workWordsShown, workResultCard, workReceipts, workRefusedWords, workStopNext, type WorkCardButtons, workWordsForAi, workWriteLine,
   BROWSER_TRIAL_WORDS as TW, workTrialCard, workTrialSeenOf, type WorkTrialSeen, type WorkAnswer, type WorkAnswered, type WorkApprovedPlan, type WorkFrame, type WorkPerson,
 } from '../../../shared/browser-frame-writes'
-import { workMayAskAgain, workOutcomeOf, type AfterReadResult, type WorkEnd, type WorkStopReason } from '../../../shared/browser-work-outcome'
+import { workMayAskAgain, workOutcomeOf, type AfterReadResult, type WorkEnd, type WorkOutcome, type WorkStopReason } from '../../../shared/browser-work-outcome'
 import { browserNeverReadFits } from '../../../../shared/core/browser-frame-match'
 import { browserSkillRef, parseBrowserSkillDeclaration } from '../../../../shared/core/browser-skill'
 import { BROWSER_SKILL_DRAFT_WORDS, browserSkillDraftWriteBodyNotes, browserSkillDraftWriteHeld, browserSkillDraftWriteMarks } from '../../../../shared/core/browser-skill-draft'
@@ -118,7 +118,7 @@ export interface BrowserWorkRow extends WriterApplication, Pick<WriterPromise, '
   /** Why this Skill's run cannot send a row, in words, or null. */
   unfit(run: BrowserFrameRunStart): string | null
   /** What became of the run once it got that far (never called: the answer's words say why it did not). */
-  ended(got: { end: WorkEnd; records: readonly FrameWriteRecord[]; unrecorded: boolean }): void
+  ended(outcome: WorkOutcome<FrameWriteRecord>): void
 }
 
 export interface BrowserWorkInput {
@@ -377,7 +377,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         return card.askEarlier(doubts, { until: frameAskedAt + browserFrameApproveMs(run.source, draft !== null), signal: cut.signal }, () => (cut.signal.aborted || !current() ? whyNot() : null))
       }
       const stoppedBefore = (why: WorkStopReason) => {
-        input.row?.ended({ end: { kind: 'stopped', why }, records: [], unrecorded: false })
+        input.row?.ended(workOutcomeOf({ writes: [], ran: { kind: 'end', end: { kind: 'stopped', why } }, locked: false, leftUnrecorded: false, landed: false, reads: [], personButtons: [] }))
         card?.stopped(why)
         return said(workWordsForAi({ kind: 'stopped', why }, input.items, [], [], false, [], card?.buttons()))
       }
@@ -751,7 +751,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       // What became of the run, said once (browser-work-outcome.ts): the card (its 催促 too) and the AI's words only read it.
       const outcome = workOutcomeOf({ writes: records, ran: worked, locked: writer.locked(), leftUnrecorded: writer.leftUnrecorded(), landed: landed !== undefined, reads, personButtons: workPersonButtons(run.frames) })
       const { end } = outcome
-      input.row?.ended({ end, records, unrecorded: outcome.unrecorded })
+      input.row?.ended(outcome)
       const answer = worked.kind === 'answer' ? worked.answer : null
       const checks = answer?.do === 'done' ? answer.checks : []
       // The numbers the site answered for what the run made, of the approved Skill's shape only (gap 20, 12/23).
