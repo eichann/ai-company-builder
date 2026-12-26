@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, test as base, type Page } from '@playwright/test'
+import { WINDOW_NAMES } from '../../src/ui-names'
 
 const PARTS = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', 'ui-parts')
 const TOKENS = resolve(PARTS, '..', '..', 'shared', 'design-tokens')
@@ -965,6 +966,42 @@ test('欄を開いても列の幅は変わらず、押している間は、長�
     expect(await sheet.evaluate(() => window.pressed)).toEqual(['go'])
     // Let go: the words have the room they need (where long words wrap, the field had it already).
     if (!wrap) await expect.poll(x).toBeGreaterThan(pressedAt.x + 40)
+  }
+})
+
+test('画面が作れない名前の一覧（check の ui-names）は、ブラウザの作り直せない名前と同じ', async ({ sheet }) => {
+  const fixed = await sheet.evaluate(() => Object.entries(Object.getOwnPropertyDescriptors(window)).filter(([, d]) => !d.configurable).map(([name]) => name))
+  // The language's own three, which nobody makes a function of, are not in the list.
+  expect(fixed.filter(n => !['Infinity', 'NaN', 'undefined'].includes(n)).sort()).toEqual([...WINDOW_NAMES].sort())
+})
+
+test('直せる所・直せない所・見出しで、同じ列の文字の端がそろう（数の列は右、ほかは左）', async ({ sheet }) => {
+  await sheet.evaluate(() => {
+    const { table, draw, edit, el } = window.acbUi as unknown as { table: Ui['table']; draw: Ui['draw']; el: Ui['el']; edit(o: Record<string, unknown>): HTMLElement }
+    type Row = { id: string; mine: boolean; yen: number; next: string }
+    const cell = (kind: string, key: 'yen' | 'next') => (r: Row, shown: unknown) => (r.mine ? el('span', {}, edit({ id: `${r.id} ${key}`, label: key, kind, value: r[key], save: async () => {} })) : shown)
+    window.t = table({ label: '表', columns: [
+      { key: 'yen', label: '金額', kind: 'money', value: (r: Row) => r.yen, cell: cell('money', 'yen') },
+      { key: 'next', label: '次にやる事', value: (r: Row) => r.next, cell: cell('text', 'next') },
+      { key: 'fixed', label: '計算', kind: 'number', sort: false, value: (r: Row) => r.yen },
+    ] })
+    window.t.set([{ id: 'a', mine: false, yen: 2_000_000, next: '参加人数を聞く' }, { id: 'b', mine: true, yen: 1_200_000, next: '日程を送る' }])
+    draw(window.app, window.t.el)
+  })
+  // Where the words themselves end, whatever they stand in: [the heading, the row nobody may put right, the row that may be].
+  const ends = (key: string, side: 'left' | 'right') => sheet.evaluate(({ key, side }) => Array.from(document.querySelectorAll(`.acb-ui-table [data-cell="${key}"]`)).map(cell => {
+    const texts = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT)
+    const range = document.createRange()
+    range.selectNodeContents(texts.nextNode()!)
+    return Math.round(range.getBoundingClientRect()[side])
+  }), { key, side })
+  for (const pad of ['8px', '2px']) {
+    await sheet.evaluate(p => { window.app.style.setProperty('--acb-pad', p) }, pad)
+    for (const [key, side] of [['next', 'left'], ['yen', 'right'], ['fixed', 'right']] as const) {
+      const [head, plain, mine] = await ends(key, side)
+      expect(head, `${key} の見出し`).toBe(plain)
+      if (pad === '8px') expect(mine, key).toBe(plain)
+    }
   }
 })
 
