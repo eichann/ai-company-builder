@@ -205,14 +205,12 @@ describe('git:sync WRITE_DENIED', { concurrency: CONCURRENCY }, () => {
   scenario('a teammate pushes concurrently: before the first push, and between the rejection and the re-push', async t => {
     const world = create(t)
     const [a, b] = world.members
-    // b pushes right before a's first push: a's push fails non-fast-forward.
+    // b pushes right before a's first push: sync takes b's and sends again.
     a.write('経理部/予算.md', '予算 a\n').write('営業部/提案.md', '提案 a\n')
     a.beforeNextPush(async () => {
       b.write('営業部/b.md', 'b\n').write('経理部/予算.md', '予算 b\n') // b may edit 経理部
       ok(await b.sync(), 'b')
     })
-    const raced = await a.sync()
-    assert.equal(raced.result.errorType, 'push_failed')
     const out = ok(await a.sync(), 'a')
     assert.deepEqual(out.result.conflictFiles, ['経理部/予算.md'])
     assert.equal(world.serverFile('経理部/予算.md')?.toString(), '予算 b\n')
@@ -226,6 +224,7 @@ describe('git:sync WRITE_DENIED', { concurrency: CONCURRENCY }, () => {
     })
     const between = await a.sync()
     assert.equal(between.result.errorType, 'push_failed')
+    assert.match(between.result.error ?? '', /ほかの人の同期と重なった/)
     assert.deepEqual(between.result.restoredWriteDeniedFiles, ['経理部/予算.md'])
     assert.equal(a.hasPendingPush(), true)
     ok(await a.sync(), 'a')
