@@ -23,6 +23,7 @@ import { configureOrigin, explicitRemoteAllowed, originRefusal } from '../../syn
 import { isDownloadFailure } from '../../sync/sparse'
 import type { PathGuard } from '../ports'
 import type { WorkingFolders } from '../../services/working-folders'
+import { screenPath } from '../../../shared/pc-path'
 import { isValidFolderName } from '../../../../shared/core/names'
 import type { MyAffiliationAnswer } from '../../../../shared/types/task-settings'
 import type { MyAffiliationReader } from '../../services/my-affiliation'
@@ -157,7 +158,7 @@ export function registerCompanySetupIpc(ipc: IpcRegistrar, { paths, appGit, sess
     try {
       await fs.promises.mkdir(parent, { recursive: true })
       defaultParent = path.resolve(parent)
-      return { success: true, folder: parent }
+      return { success: true, folder: screenPath(parent) }
     } catch (error) {
       logError('git-setup', 'could not prepare the default folder', error)
       return { success: false }
