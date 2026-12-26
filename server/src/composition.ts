@@ -537,7 +537,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     holidaysOf: companyId => taskSettings.settingsOf(companyId).companyHolidays.map(h => h.date),
     roleOf: (companyId, userId) => access.memberOf(companyId, userId)?.role ?? null,
     // 大事な知らせを Slack の DM で (lane A, composition/connectors.ts): called after construction only.
-    outside: (companyId, rows) => connectorsLane.noticesOutside(companyId, rows),
+    outside: (companyId, rows, together) => connectorsLane.noticesOutside(companyId, rows, together),
     // A feature turned off writes none of its notices, nor any about its 「見るだけ」 records.
     noticeOff: (companyId, kind, recordType) => noticeTurnedOff(features.of(companyId), kind, recordType) || (recordType !== null && retirementOf(companyId, recordType) !== null),
     // A nudge about such a record is refused in the migration's words (not the feature's).
@@ -681,7 +681,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   const { pluginConnector, ...pluginServices } = wirePluginServices({
     shared, repos, pluginsDir: options.pluginsDir !== undefined ? options.pluginsDir : PLUGINS_DIR, upstream, brokerVault, keyBroker, agentStops, agentEvents, features, taskSettings, workSwitches, concerned,
     memberOf: access.memberOf, managedFolders: (companyId, userId) => permissionViews.managedFolders(companyId, userId),
-    typeRetirement: retirementOf, readAgain, notify: notifyRecords, recordChanged, recordWritten,
+    typeRetirement: retirementOf, readAgain, notify: notifyRecords, tellTogether: notifications.tellTogether, recordChanged, recordWritten,
     noticesChanged: (companyId, userIds) => push.notify(companyId, userIds, { kind: 'notifications', version: shared.ids.newToken().slice(0, 32) }),
     // Built below; called only after construction.
     records: () => records, identities: () => inboxLane.identities, aiRuns: () => aiRuns,

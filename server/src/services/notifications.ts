@@ -50,7 +50,7 @@ import { TYPE_RETIREMENT_WORDS, type TypeRetirementReason } from '../../shared/c
 import type { AccountDirectory } from '../ports/accounts'
 import type { Clock, IdGenerator } from '../ports/clock'
 import type { CompanyData, CompanyDataSource } from '../ports/company-data'
-import type { NotificationRow } from '../ports/notifications'
+import type { NotificationRow, NoticesTogether, ToldTogether } from '../ports/notifications'
 import type { RecordAccessRow, RecordRow } from '../ports/records'
 import type { AbsenceCover } from '../../shared/core/absences'
 import { hasFullAccess, type Member } from './access'
@@ -178,7 +178,8 @@ export interface NotificationServiceDeps {
    * kind switches: the DM is about 「あなたの番」 (like the Mac notification)
    * and has its own switch (Slack's 知らせの DM). Must not block.
    */
-  outside?: (companyId: string, rows: NotificationRow[]) => void
+  /** `together`: one run's notices (`tellTogether`), for whoever sends them to gather by member. */
+  outside?: (companyId: string, rows: NotificationRow[], together?: ToldTogether) => void
   /**
    * Absence and the delegate (records.md "Absence and the delegate";
    * services/absences.ts, the one resolution point): who covers an absentee
@@ -718,11 +719,11 @@ export function createNotificationService(deps: NotificationServiceDeps) {
     return fresh.length
   }
 
-  function tellOutside(companyId: string, handle: CompanyData, fresh: NotificationRow[]): void {
+  function tellOutside(companyId: string, handle: CompanyData, fresh: NotificationRow[], together?: ToldTogether): void {
     // The morning summary and 「明日が期限」 are the app's own reminders, not an outside message.
     // A passed wait is not the member's own turn: whoever turned the kind off gets no message outside either.
     const outside = fresh.filter(r => r.kind !== 'morning_summary' && r.kind !== 'due_tomorrow' && (r.kind !== 'state_waiting' || kindsOf(handle, r.userId).state_waiting))
-    if (outside.length > 0) { try { deps.outside?.(companyId, outside) } catch { /* never fails the notices */ } }
+    if (outside.length > 0) { try { deps.outside?.(companyId, outside, together) } catch { /* never fails the notices */ } }
   }
 
   const zoneOf = (companyId: string) => deps.timeZoneOf?.(companyId) ?? DEFAULT_COMPANY_TIME_ZONE
@@ -1158,7 +1159,7 @@ export function createNotificationService(deps: NotificationServiceDeps) {
           stops.push(...stopRows(companyId, readerOf, rec, change.entry.version, userId, cover.kind === 'stopped' ? 'delegate-absent' : 'cannot-read'))
         }
       }
-      if (stops.length > 0) writeComputed(companyId, handle, stops)
+      if (stops.length > 0) writeComputed(companyId, handle, stops, change.together?.rows)
       rows = writtenRows(companyId, rows)
       if (rows.length === 0) return
       // An `asked` already told for this assignment, or a `from_message` for this record, is skipped (its dedupe key).
@@ -1167,7 +1168,26 @@ export function createNotificationService(deps: NotificationServiceDeps) {
       if (fresh.length === 0) return
       const told = [...new Set(fresh.filter(r => kindsOf(handle, r.userId)[r.kind as NotificationKind]).map(r => r.userId))]
       if (told.length > 0) deps.push(companyId, told)
+      if (change.together) { change.together.rows.push(...fresh); return }
       try { deps.outside?.(companyId, fresh) } catch { /* never fails the engine's write */ }
+    },
+
+    /**
+     * A run that brings in many records (an import): each is in the bell at once, and what is told outside ACB is told
+     * together, once, when the run ends — done, stopped or failed. The run hands `together` on with each change it
+     * writes; it cannot forget to tell. A server stopped mid-run tells none of it outside: the bell has it.
+     */
+    async tellTogether<T>(companyId: string, run: (together: NoticesTogether) => Promise<T>): Promise<T> {
+      const together: NoticesTogether = { rows: [] }
+      try { return await run(together) } finally {
+        const handle = companyData.forCompany(companyId)
+        tellOutside(companyId, handle, together.rows, {
+          readsNow: row => {
+            const rec = handle.records.byIds([row.recordId])[0]
+            return rec !== undefined && readersIn(companyId, handle)(row.userId, rec)
+          },
+        })
+      }
     },
 
     /**
