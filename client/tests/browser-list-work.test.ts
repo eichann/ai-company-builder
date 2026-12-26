@@ -604,15 +604,40 @@ describe('what stops it', () => {
     assert.equal(v.stop?.kind, 'unknown')
     assert.equal(w.site.length, 3)
   })
-  it('signed out: the row is put back, and goes under the same press after the login', async () => {
-    const w = world(FURNITURE, { end: n => (n === 3 ? { kind: 'stopped', why: 'need-login' } : null) })
+  it('signed out before any row was in: nothing went to an account yet, so it goes on by itself after the login', async () => {
+    const w = world(FURNITURE, { end: n => (n === 1 ? { kind: 'stopped', why: 'need-login' } : null) })
+    w.start()
+    assert.equal((await w.until(x => x.phase === 'stopped')).accountUnchecked, undefined)
+    await w.act({ do: 'go-on' })
+    await w.first()
+    assert.equal(w.site.length, 1)
+  })
+  for (const reopened of [false, true]) {
+    it(`signed out with rows in, and nothing tells the account${reopened ? ', the app opened again' : ''}: not one row more goes by coming back alone; the member's own press goes on`, async () => {
+      const w = world(FURNITURE, { end: n => (n === 4 ? { kind: 'stopped', why: 'need-login' } : null) })
+      await w.toRest()
+      await w.pressRest()
+      const v = await w.until(x => x.phase === 'stopped')
+      assert.deepEqual([v.stop?.kind, v.accountUnchecked, w.site.length], ['login', true, 3])
+      if (reopened) { w.lists().clear(); w.reopen() }
+      await w.act({ do: 'go-on' })
+      const still = w.view()
+      assert.deepEqual([still.phase, w.site.length], [reopened ? 'rest' : 'stopped', 3])
+      if (reopened) await w.pressRest()
+      else await w.act({ do: 'go-on', sameAccount: true })
+      await w.until(x => x.phase === 'finished')
+      // Nothing is pressed for twice while the app stays open: the press for the rest still stands.
+      assert.deepEqual([w.site.length, w.log.filter(l => l === 'press').length], [6, reopened ? 4 : 3])
+    })
+  }
+  it('signed out with rows in, and the site\'s account is seen: the same one goes on by itself', async () => {
+    const w = world(FURNITURE, { account: () => 'mark-a', end: n => (n === 4 ? { kind: 'stopped', why: 'need-login' } : null) })
     await w.toRest()
     await w.pressRest()
-    const v = await w.until(x => x.phase === 'stopped')
-    assert.equal(v.stop?.kind, 'login')
+    assert.equal((await w.until(x => x.phase === 'stopped')).accountUnchecked, undefined)
     await w.act({ do: 'go-on' })
     await w.until(x => x.phase === 'finished')
-    assert.deepEqual([w.site.length, w.log.filter(l => l === 'press').length], [6, 3])
+    assert.equal(w.site.length, 6)
   })
   for (const [name, subject] of [['a register of furniture', FURNITURE], ['bookings of a room', LECTURES]] as const) {
     for (const reopened of [false, true]) {
@@ -712,7 +737,7 @@ describe('what stops it', () => {
     assert.equal(new Set(w.site.map(s => s.nm)).size, FURNITURE.table.rows.length)
     assert.equal(w.site.length, FURNITURE.table.rows.length)
   })
-  it('a Skill without a marker: the member is told to sign in as before only when a login ran out with rows sent', async () => {
+  it('a Skill without a marker: the member is told which account and which press only when a login ran out with rows sent', async () => {
     const stoppedAt = async (n: number) => {
       const w = world(FURNITURE, { end: x => (x === n ? { kind: 'stopped', why: 'need-login' } : null) })
       if (n === 1) w.start()

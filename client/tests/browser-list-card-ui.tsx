@@ -81,7 +81,7 @@ let live: BrowserListView = {
   title: TRAINING ? '研修の席を予約する' : '取引先を登録する', siteLabel: 'daicho.example.test', verb: '入れる', table, edits: NO_LIST_EDITS, states: { 0: { state: 'sending' } }, phase: 'first', busy: false, file: { path: '取引先/一覧.csv', byAi: true }, leftOut: ['メモ'], respelled: [{ column: '年間見込み', from: '1,200', to: '1200' }],
   first: { row: 0, nth: 1, places: [...table.columns.map((c, i) => ({ column: c, name: c, value: table.rows[0][i] })), { column: null, name: 'status', value: 'open' }] },
 }
-if (at === 'live-login') live = { ...live, first: undefined, phase: 'stopped', stop: { kind: 'login', row: 22 }, accountUnchecked: true, states }
+if (at.startsWith('live-login')) live = { ...live, first: undefined, phase: 'stopped', stop: { kind: 'login', row: 22 }, ...(at === 'live-login' ? { accountUnchecked: true as const } : {}), states }
 if (at === 'live-pausing') live = { ...live, first: undefined, phase: 'running', states: { ...states, 22: { state: 'sending' } } }
 const port = {
   async getBrowserList() { return { ok: true as const, view: live } },
@@ -94,7 +94,7 @@ const port = {
     }
     if (a.do === 'edit') live = { ...live, edits: a.edits }
     if (a.do === 'press') live = { ...live, phase: 'running' }
-    if (a.do === 'go-on') live = { ...live, phase: 'running', stop: undefined }
+    if (a.do === 'go-on') live = { ...live, phase: 'running', stop: undefined, accountUnchecked: undefined }
     return { ok: true as const, view: live }
   },
 }

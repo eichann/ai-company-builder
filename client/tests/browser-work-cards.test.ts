@@ -20,9 +20,10 @@ import { createBrowserContext } from '../electron/features/browser/context'
 import type { BrowserLinesAnswer } from '../electron/features/browser/lines-api'
 import type { PreviewOperator } from '../electron/features/browser/preview'
 import { wireBrowserWork } from '../electron/features/browser/work'
-import { doubtAskedAt } from '../electron/features/browser/work-cards'
+import { doubtAskedAt, workCardView, type WorkCardShown } from '../electron/features/browser/work-cards'
 import { readBrowserPageSnapshot, type BrowserBrowseSurface, type BrowserWorkHooks } from '../shared/browser-browse'
 import { BROWSER_TRIAL_WORDS as TW, BROWSER_WORK_CARD_WORDS as CW, BROWSER_WORK_WORDS as W, workWordsForAi, type HeldPageWrite } from '../shared/browser-frame-writes'
+import { BROWSER_WRITE_CARD_WORDS } from '../shared/browser-line-writes'
 import type { WorkStopReason } from '../shared/browser-work-outcome'
 import { BROWSER_FRAME_RUN_TIMES } from '../../shared/core/browser-run-budget'
 import { BROWSER_PRESS_HOLD_MS } from '../../shared/core/browser-press'
@@ -606,6 +607,22 @@ test('a write in doubt may be answered from its time on, to the millisecond; at 
   assert.deepEqual([can(from, T0 - 1), can(from, T0), can(from, T0 + 1)], [false, true, true])
   assert.deepEqual([can(null, 0), can('soon', T0)], [true, false])
   assert.deepEqual(doubtAskedAt({ from, line: DOUBT_LINE }, T0), { from, canNow: true, line: DOUBT_LINE })
+})
+
+test('the card as shown, by its state alone: the buttons of its phase, the member\'s own value by its name, 催促 as they stand, the question by the time given', () => {
+  const shown = (over: Partial<WorkCardShown> = {}): WorkCardShown => ({
+    host: SKILLS.coupons.host, phase: 'ready', values: [{ label: '件名', value: '<<値1>>' }] as never, mine: [{ label: '名前', value: 'みほん' }], sentences: ['書く'], planHash: 'h', card: null, readAt: null, message: null,
+    result: null, inDoubt: null, trails: [], next: null, screen: null, ...over,
+  })
+  const ready = workCardView(shown(), T0, undefined)
+  assert.deepEqual([ready.contentHash, ready.cancellable, ready.values[0].value, 'reminders' in ready], ['h', true, BROWSER_WRITE_CARD_WORDS.ownValueRef('名前'), false])
+  const working = workCardView(shown({ phase: 'running' }), T0, { is: 'none' })
+  // The plan is pressed for only while it waits, and 「none」 is said only where the request is pressed for.
+  assert.deepEqual([working.contentHash, working.cancellable, 'reminders' in working], [null, undefined, false])
+  const pressing = shown({ phase: 'running', press: { seq: 1, does: '申請する', address: '/a', verb: '申請する', items: [] } })
+  assert.deepEqual(workCardView(pressing, T0, { is: 'none' }).reminders, { is: 'none' })
+  const doubt = shown({ phase: 'finished', result: { outcome: 'unknown', headline: '', done: [], notDone: [], unknown: [DOUBT_LINE], byHand: [], confirm: null }, inDoubt: { write: 1, from: new Date(T0).toISOString(), line: DOUBT_LINE } })
+  assert.deepEqual([T0 - 1, T0].map(at => workCardView(doubt, at, undefined).result?.confirm?.canNow), [false, true])
 })
 
 test('an earlier request\'s write in doubt is asked only while this run waits for it: once the run is over the card asks no more', async () => {

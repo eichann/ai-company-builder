@@ -293,7 +293,8 @@ export const listStateWords = (row: Pick<ListRowView, 'state' | 'unseen'>, verb:
   (row.unseen ? LIST_UNSEEN : row.state === 'done' ? verb.went : row.state === 'sending' ? verb.going : LIST_STATE_WORDS[row.state])
 
 export const LIST_WORDS = Object.freeze({
-  sameLogin: '前と同じアカウントでログインしてください。違うアカウントだと、残りはそちらに入ります。',
+  sameLogin: '前と同じアカウントでログインして、［同じアカウントで続ける］を押してください。違うアカウントだと、残りはそちらに入ります。',
+  sameGoOn: '同じアカウントで続ける',
   /** What the press does with every row still to go: the numbers add up to them all. */
   rest: ({ going, each, left }: { going: number; each: number; left: number }, v: ListVerb) => {
     const others = [...(going > 0 && each > 0 ? [`${each}件は、あとで1件ずつ`] : []), ...(left > 0 ? [`${left}件は${v.never}`] : [])]
@@ -374,6 +375,7 @@ export const LIST_WORDS = Object.freeze({
   refusedBefore: '前にサイトに断られました。値を直すか、選ぶと入れます',
   missed: (n: number, why?: string) => `${n} 件続けて入りませんでした${why ? `（${why}）` : ''}`,
   reopened: 'アプリが閉じました',
+  reopenedLogin: 'アプリが閉じました。続ける前に、サイトに前と同じアカウントでログインしているか確かめてください',
   retry: '入っていない行をもう一度確かめる',
   notChosen: 'いつもと違う行なので、選ばれるまで入れていません',
   counts: (rows: readonly ListRowView[], v?: ListVerb) => (Object.keys(LIST_STATE_WORDS) as ListRowState[])
@@ -407,7 +409,7 @@ export const LIST_WORDS = Object.freeze({
 export function listStopWords(stop: ListStop, name: (row: number) => string, accountUnchecked = false): { headline: string; note: string } {
   switch (stop.kind) {
     case 'unknown': return { headline: `${name(stop.row)}が入ったか分かりません`, note: '二重に入れないように、残りも止めています。サイトで見て、どちらかを選んでください。どちらを選んでも、次の行から続けます。入っていなかった行は、最後にもう一度確かめて入れ直せます。' }
-    case 'login': return { headline: 'サイトのログインが切れたので、止まっています', note: `${name(stop.row)}は、まだ送っていません。ログインすると、この行から続けます。${accountUnchecked ? LIST_WORDS.sameLogin : ''}` }
+    case 'login': return { headline: 'サイトのログインが切れたので、止まっています', note: `${name(stop.row)}は、まだ送っていません。${accountUnchecked ? LIST_WORDS.sameLogin : 'ログインすると、この行から続けます。'}` }
     case 'could-not': return { headline: '続けられないので、残りを止めています', note: `${stop.why}。入った行はそのままです。残りをもう一度確かめると、続きから始めます。` }
     case 'each': return { headline: 'この一覧は、まとめて任せられません', note: `${stop.why}残りは入れていません。相談で、1件ずつ頼んでください。` }
     case 'person': return { headline: 'あなたが止めました', note: '止める前に送った行の結果は、下の表で見られます。残りは入れていません。' }
