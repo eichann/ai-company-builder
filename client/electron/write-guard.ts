@@ -431,11 +431,29 @@ function personalWords(command: string, windows: boolean): string[] {
   const out: string[] = []
   for (const m of command.matchAll(/"([^"]*)"|'([^']*)'|([^\s;&|<>()"']+)/g)) {
     const said = m[1] ?? m[2] ?? m[3] ?? ''
-    // Kept as it is written: `\a` and `/a` may name two files (shared/pc-path.ts).
-    const word = windows && m[1] !== undefined ? said.replace(/\\\\/g, '\\') : said
+    // The slashes stay as they are written: `\a` and `/a` may name two files (shared/pc-path.ts). The shell reads `\\` as `\`, but not in '…'.
+    const word = windows && m[2] === undefined ? said.replace(/\\\\/g, '\\') : said
     if (isPersonalFolderPath(windows ? word.replace(/\\+/g, '/') : word)) out.push(word)
   }
   return out
+}
+
+/**
+ * The first word of a command that names a `.personal` file in a spelling not read (Windows): what it would change is
+ * not known. Not asked of what is only text: what `echo` / `printf` say, a heredoc's body. `~…` is the shell's own.
+ */
+function unreadPersonalWord(root: string, command: string, cwd?: string): GuardDecision {
+  if (!isWindowsFolder(root)) return { deny: false }
+  const newline = command.indexOf('\n')
+  const run = command.includes('<<') && newline >= 0 ? command.slice(0, newline) : command
+  for (const part of run.split(/&&|\|\||;|\n|\|/)) {
+    if (/^\s*(echo|printf)\s/.test(part) && !/\$\(|`/.test(part)) continue
+    for (const word of personalWords(part, true)) {
+      const unread = word.startsWith('~') ? { deny: false as const } : refuseUnread(root, word, cwd)
+      if (unread.deny) return unread
+    }
+  }
+  return { deny: false }
 }
 
 /** After a call that may have changed `.personal` files: tell the keeper what is on disk now is the AI's. */
@@ -459,6 +477,10 @@ export function notKeptMessage(rel: string): string {
  */
 export async function keepBeforePersonalWrite(guard: WriteGuard | undefined, toolName: string, toolInput: Record<string, unknown> | undefined, cwd?: string): Promise<GuardDecision> {
   if (!guard?.keepBeforeWrite) return { deny: false }
+  if (toolName === 'Bash' && typeof toolInput?.command === 'string') {
+    const unread = unreadPersonalWord(guard.root, toolInput.command, cwd)
+    if (unread.deny) return unread
+  }
   for (const file of personalWriteTargets(guard, toolName, toolInput, cwd)) {
     const kept = await guard.keepBeforeWrite(file).catch(() => false)
     if (kept) continue

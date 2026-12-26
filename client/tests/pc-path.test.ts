@@ -10,7 +10,7 @@ import { newFilesOfCall } from '../shared/consultation-task'
 import { companyRelativePath } from '../shared/review-request'
 import { companyPath } from '../shared/tool-display-text'
 import { toCompanyPath } from '../electron/company-files/tools'
-import { bashWriteTargets, decideToolWrite, personalWriteTargets, unreadPathMessage, type WriteGuard } from '../electron/write-guard'
+import { bashWriteTargets, decideToolWrite, keepBeforePersonalWrite, personalWriteTargets, unreadPathMessage, type WriteGuard } from '../electron/write-guard'
 import { createPrivateReadState, decidePrivateWrite, foldersNamedIn, hasReadPrivate, noteToolInput } from '../electron/private-read-guard'
 import { withoutComments } from '../../shared/testing/module-imports'
 
@@ -196,6 +196,28 @@ test('a rule for one file holds for its every spelling, and an unread one is sen
   const personal = personalWriteTargets(guard(), 'Bash', { command: `rm "${ROOT}\\営業\\.personal\\a.md"` }, ROOT)
   assert.equal(personal.length, 1)
   assert.equal(personalWriteTargets({ root: 'D:\\w\\acme' }, 'Bash', { command: "rm '\\w\\acme\\営業\\.personal\\a.md'" }, 'D:\\w\\acme').length, 1)
+})
+
+test('a command that names a personal file keeps it first, or is sent back to be written another way', async () => {
+  const kept: string[] = []
+  const keeper = (root: string) => guard({ root, keepBeforeWrite: async file => { kept.push(file); return true } })
+  const run = async (command: string, root = ROOT) => { kept.length = 0; const d = await keepBeforePersonalWrite(keeper(root), 'Bash', { command }, root); return d.deny ? d.message : kept.length }
+  const bs = (p: string) => p.replaceAll('/', '\\')
+  const FILE = IN.replace('営業/', '営業/.personal/')
+  for (const word of [`"C:/${FILE}"`, `'C:/${FILE}'`, `"/c/${FILE}"`, `'\\${bs(FILE)}'`, `"\\${bs(FILE)}"`, '営業/.personal/a.md', '営業\\\\.personal\\\\a.md', '~/x/.personal/a.md']) {
+    for (const command of [`rm ${word}`, `mv ${word} b.md`, `cp b.md ${word}`]) assert.equal(await run(command), word.startsWith('~') ? 0 : 1, command)
+  }
+  const unread = [`/c${bs(`/${FILE}`)}`, `///c/${FILE}`, `/cygdrive/c/${FILE}`, `/${FILE}`, `${FILE}:x`]
+  for (const written of unread) {
+    for (const command of [`rm '${written}'`, `echo x; mv "${written}" b.md`, `cp b.md '${written}'`, `echo $(rm '${written}')`]) assert.equal(await run(command), unreadPathMessage(written), command)
+  }
+  // Without quotes the shell reads `\\\\` as one `\\`.
+  assert.equal(await run('rm \\\\w\\\\acme\\\\営業\\\\.personal\\\\a.md', 'D:\\w\\acme'), 1)
+  assert.equal(await run('rm /c\\\\w\\\\.personal\\\\a.md'), unreadPathMessage('/c\\w\\.personal\\a.md'))
+  // What is only text names no file.
+  for (const command of ['echo "保存先: 営業/.personal/ です。"', "cat > 営業/b.md <<'EOF'\n保存先: 営業/.personal/a.md:\nEOF"]) assert.equal(typeof await run(command), 'number', command)
+  // A Mac's words are all read.
+  assert.equal(await run("rm '/Users/m/会社/.personal/a:b.md'", '/Users/m/会社'), 1)
 })
 
 test('a read is judged by the file it names, however it is spelled', () => {
