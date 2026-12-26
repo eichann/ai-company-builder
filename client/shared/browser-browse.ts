@@ -522,9 +522,10 @@ export interface BrowserBrowseSurface {
   /**
    * `ai` mode with a gate that refuses every write; false when it could not (closed, a recording, not loaded). With `work`
    * (a write run, step ⑤b) every write the page makes is held and handed to `work.holdWrite` instead, and a read
-   * `work.neverRead` names is refused.
+   * `work.neverRead` names is refused. `work.accountMarker`: the mark `accountMarker` will be asked for while a write is held;
+   * without it a page whose form is held does not answer that (it is made ready before each action).
    */
-  enter(stopped: () => boolean, work?: BrowserWorkHooks): Promise<boolean>
+  enter(stopped: () => boolean, work?: BrowserWorkHooks & { accountMarker?: string }): Promise<boolean>
   leave(): Promise<void>
   /**
    * The work came to its end for certain (told after `leave`; the next `enter` takes it back): nothing of it is in doubt, stopped

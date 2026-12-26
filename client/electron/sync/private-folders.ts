@@ -27,6 +27,7 @@ import type { SimpleGit } from 'simple-git'
 import type { MyPrivateScope, MyScopesResponse } from '../../../shared/types/private-folders'
 import { pathKey } from '../../shared/sparse-paths'
 import { diskKey } from '../../../shared/core/paths'
+import { answeredStatus } from './status-answer'
 import { readExcludeBlock, writeExcludeBlock, type ExcludeBlock } from './local-excludes'
 
 export type { MyPrivateScope, MyScopesResponse }
@@ -240,6 +241,8 @@ export type CloneState =
   | 'clone'
   /** Something else: the member's files, or another repository. */
   | 'other'
+  /** A repository git cannot say the server of now: nothing is moved, removed or handed over for it. */
+  | 'unknown'
 
 const OS_FILES = new Set(['.DS_Store', 'Thumbs.db', 'desktop.ini'])
 
@@ -256,7 +259,9 @@ export async function cloneStateOf(createGit: (dir: string) => SimpleGit, dir: s
   const entries = fs.readdirSync(dir).filter(e => !OS_FILES.has(e))
   if (entries.length === 0) return 'empty'
   if (!entries.includes('.git') || !fs.statSync(path.join(dir, '.git')).isDirectory()) return 'other'
-  const url = (await createGit(dir).raw(['config', '--get', 'remote.origin.url']).catch(() => '')).trim()
+  let url: string
+  // Not set (it ends quietly) is an answer: a repository of the member's own.
+  try { url = (await createGit(dir).raw(['config', '--get', 'remote.origin.url'])).trim() } catch { return 'unknown' }
   return sameScopeRemote(url, scope) ? 'clone' : 'other'
 }
 
@@ -296,8 +301,7 @@ export function pruneEmptyUp(dir: string, stopAt: string): void {
  */
 export async function localChangesInClone(git: SimpleGit, dir: string): Promise<string[]> {
   const files = new Set<string>()
-  const status = await git.raw(['status', '--porcelain=v1', '-z', '--untracked-files=all'])
-  const records = status.split('\0')
+  const records = await answeredStatus(git)
   for (let i = 0; i < records.length; i++) {
     const rec = records[i]
     if (rec.length < 4) continue

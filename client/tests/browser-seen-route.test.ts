@@ -22,7 +22,7 @@ function read(name: Name, html: string, more: Partial<RouteOnSite> = {}, truncat
   const t = TYPES[name]
   const route = { step: [t.STEP], who: [t.WHO], none: [t.UNSET], how: { words: { all: [t.ALL], any: [t.ANY], look: [t.LOOK] } }, ...more }
   const got = readSeenRoute(route, pointPage({ ...words, truncated }))
-  return got.is === 'unread' ? 'unread' : got.steps.map(s => `${s.number} ${s.step}: ${s.people.join(' + ') || 'nobody'}${s.together ? ` ${s.together}` : ''}${s.acts ? ` ${s.acts}` : ''}`).join(' / ')
+  return got.is !== 'read' ? got.is : got.steps.map(s => `${s.number} ${s.step}: ${s.people.join(' + ') || 'nobody'}${s.together ? ` ${s.together}` : ''}${s.acts ? ` ${s.acts}` : ''}`).join(' / ')
 }
 const tr = (r: string) => `<tr>${r.split('|').map(c => {
   const [, th, text, down, across] = /^(!?)(.*?)(?:~(\d+))?(?:>(\d+))?$/.exec(c)!
@@ -32,6 +32,22 @@ const tr = (r: string) => `<tr>${r.split('|').map(c => {
 const table = (...rows: string[]) => `<table>${rows.map(tr).join('')}</table>`
 const HEAD = '!NUM|!STEP|!WHO|!状態|!コメント'
 const numbered = (name: Name): Partial<RouteOnSite> => ({ number: [TYPES[name].NUM] })
+
+test('a page read whole with neither heading has no such table; one of them alone, anywhere, or a page not read whole is not read', () => {
+  for (const name of NAMES) {
+    const other = table('!件名|!金額', '見本|1,200')
+    assert.equal(read(name, `<p>送る前の確かめ</p>${other}`), 'none')
+    assert.equal(read(name, `<p>送る前の確かめ</p>${other}`, {}, true), 'unread')
+    // The site gave the other heading other words, or shows it beside a field.
+    assert.equal(read(name, table('!STEP|!だれ', '1次|見本 花子')), 'unread')
+    assert.equal(read(name, table('!何番目|!WHO', '1次|見本 花子')), 'unread')
+    assert.equal(read(name, `${other}<p>WHO</p><p>見本 花子</p>`), 'unread')
+    // Drawn without cells, its headings run together in one line.
+    for (const line of ['STEP WHO', 'NUM STEP 状態 WHO', 'STEPWHO']) assert.equal(read(name, `${other}<p>${line}</p><p>1次 見本 花子</p>`), 'unread', line)
+    // A page that only speaks of one of them, or of both in a sentence, has no table all the same.
+    for (const line of ['WHO に送ります', '次の STEP へ進みます', '送ると、WHOに知らせが届きます。次のSTEPはその後です。']) assert.equal(read(name, `${other}<p>${line}</p>`), 'none', line)
+  }
+})
 
 test('every step in its order with all of its people, and nothing of the other columns', () => {
   for (const name of NAMES) {

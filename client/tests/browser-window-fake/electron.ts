@@ -3,6 +3,7 @@
 // there, asked, and answering, in the Linux run of a pull request. It records and never acts: no window, no network. What a
 // browser engine does with those answers is the real Electron's to show (tests/browser-window-electron.test.ts).
 import { EventEmitter } from 'node:events'
+import vm from 'node:vm'
 
 type Listener = (...args: never[]) => unknown
 /** A `webRequest` hook: Electron keeps the last one set. */
@@ -74,7 +75,11 @@ export class FakeDebugger extends EventEmitter {
   isAttached() { return this.attached }
   attach() { this.attached = true }
   detach() { this.attached = false }
-  async sendCommand(method: string, params: Record<string, unknown> = {}) { this.commands.push(method); this.sent.push({ method, params }); return this.answers(method, params) }
+  async sendCommand(method: string, params: Record<string, unknown> = {}) {
+    this.commands.push(method)
+    this.sent.push({ method, params })
+    return this.answers(method, params)
+  }
   /** What Chromium tells whoever listens. */
   tells(method: string, params: Record<string, unknown>) { this.emit('message', {}, method, params) }
   /** The connection goes, by itself. */
@@ -90,7 +95,16 @@ export class FakeContents extends EventEmitter {
   loads: string[] = []
   stopped = 0
   opens: ((details: Record<string, unknown>) => { action: string; overrideBrowserWindowOptions?: Record<string, unknown>; createWindow?: (options: Record<string, unknown>) => FakeContents }) | null = null
-  readonly mainFrame = { processId: 7, origin: 'https://op.test', url: '', framesInSubtree: [] as unknown[] }
+  /** Its frame takes the page's own scripts at once, loading or not (measured: tests/browser-write-detach-electron.test.ts). */
+  readonly mainFrame = { processId: 7, origin: 'https://op.test', url: '', framesInSubtree: [] as unknown[], executeJavaScript: async (code: string): Promise<unknown> => this.called(code) }
+  /** Main's own world and the page's, on one document: what is made ready to be read there runs as it is written. */
+  private isolated: vm.Context | null = null
+  private document = new EventTarget()
+  /** What the page does with a script of its own that main has it run: that, unless a test says. */
+  called: (code: string) => unknown = code => this.inPage(code)
+  inPage(code: string): unknown { return vm.runInNewContext(code, { document: this.document, Event }) }
+  /** How many readings wait in the page's document. */
+  waiting = 0
   readonly navigationHistory = { getActiveIndex: () => 0, getEntryAtIndex: () => null, removeEntryAtIndex: () => false, canGoBack: () => false, goBack() {} }
   /** The boxes Electron itself put up for the page (its own listener, there before the shell's code). */
   boxes = 0
@@ -119,7 +133,22 @@ export class FakeContents extends EventEmitter {
   world: (code: string) => unknown = () => null
   async executeJavaScriptInIsolatedWorld(_world: number, scripts: Array<{ code: string }>) {
     if (this.loading) await new Promise(resolve => { this.once('did-stop-loading', resolve) })
-    return this.world(scripts[0].code)
+    const { code } = scripts[0]
+    if (!code.includes('__acbHeld')) return this.world(code)
+    if (!this.isolated) {
+      const own = this.document
+      const document = {
+        addEventListener: (name: string, hear: () => void, options: AddEventListenerOptions) => {
+          this.waiting++
+          own.addEventListener(name, hear, options)
+          own.addEventListener(name, () => { this.waiting-- }, { once: true })
+        },
+        removeEventListener: (name: string, hear: () => void, capture: boolean) => { this.waiting--; own.removeEventListener(name, hear, capture) },
+      }
+      this.isolated = vm.createContext({ window: {}, document, read: (of: string) => this.world(of) })
+    }
+    // A reading of the page is what the page answers it (`world`).
+    return vm.runInContext(code.replace(/^(\(\(\) => \{ window\.__acbHeld\.reads\.push\(\(\) => )\(([\s\S]*)\)\) \}\)\(\)$/, (_, before: string, of: string) => `${before}read(${JSON.stringify(of)})) })()`), this.isolated) as unknown
   }
   /** What the page does when main has it run a script (nothing, unless a test says). */
   runs: (code: string) => unknown = () => undefined
@@ -128,6 +157,9 @@ export class FakeContents extends EventEmitter {
     happened.push(`${this.session.name} load ${url}`)
     this.loads.push(url)
     this.url = url
+    this.isolated = null
+    this.document = new EventTarget()
+    this.waiting = 0
     this.emit('did-navigate', {}, url)
     this.emit('did-finish-load')
   }

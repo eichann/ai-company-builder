@@ -38,6 +38,10 @@ export type SignUpOutbound = ElectronPort<'signUp'>
  * activity records already waiting for that account).
  */
 export type SessionReads = ElectronPort<'getSession'>
+/** Signing in again over the screen: main keeps it only for the person the screen belongs to. */
+export type SignInAgainOutbound = ElectronPort<'signInAgain'>
+/** Whether the server ended this sign-in: what main already found, and each change. */
+export type SignInEndedReads = ElectronPort<'isSignInEnded' | 'onSignInEnded'>
 /**
  * Signing out: main tells the company server to end the session, then
  * forgets it on this computer even when the server cannot be reached.
@@ -78,6 +82,19 @@ export function signUp(email: string, password: string, name?: string, outbound:
 
 export function getSession(reads: SessionReads = window.electronAPI) {
   return reads.getSession()
+}
+
+export function signInAgain(email: string, password: string, server: string, outbound: SignInAgainOutbound = window.electronAPI) {
+  return outbound.signInAgain(email, password, server)
+}
+
+/** Hears whether the sign-in ended; a change that came first wins over the state read. Returns the function that stops. */
+export function onSignInEnded(listener: (ended: boolean) => void, reads: SignInEndedReads = window.electronAPI): () => void {
+  let live = true
+  let heard = false
+  const off = reads.onSignInEnded(ended => { heard = true; if (live) listener(ended) })
+  void reads.isSignInEnded().then(ended => { if (live && !heard && ended) listener(true) }).catch(() => {})
+  return () => { live = false; off() }
 }
 
 export function signOut(outbound: SignOutOutbound = window.electronAPI) {
