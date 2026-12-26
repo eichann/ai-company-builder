@@ -49,8 +49,12 @@ test('each press goes to its own address with what was on the card, and the ques
 test('refused: the server\'s words; no answer: what it is now, and that it is not known — never that it was sent', async () => {
   const send: RunQuestionPress = { kind: 'send', to: { member: 'u-tanaka' }, question: QUESTION }
   const now = { side: 'waiting', q: waitingQuestion() }
-  assert.deepEqual(await world({ status: 409, body: { error: 'もう終わっています' } }).card('co-1', 'rq-1', send), { ok: false, said: 'もう終わっています', now })
+  assert.deepEqual(await world({ status: 409, body: { error: 'もう終わっています', code: 'QUESTION_OVER' } }).card('co-1', 'rq-1', send), { ok: false, said: 'もう終わっています', now })
   assert.deepEqual(await world('none').card('co-1', 'rq-1', send), { ok: false, said: W.unsure, now })
+  // A guard's own words are no words for a member.
+  for (const [status, body] of [[401, { error: 'Unauthorized' }], [401, { error: 'Unauthorized', code: 'UNAUTHORIZED' }], [404, { error: 'Not found' }], [409, { error: 'x'.repeat(301), code: 'LONG' }]] as const) {
+    assert.deepEqual(await world({ status, body }).card('co-1', 'rq-1', send), { ok: false, said: W.unsure, now }, JSON.stringify(body))
+  }
   assert.deepEqual(await world('none', [null]).card('co-1', 'rq-1', send), { ok: false, said: W.failed })
   assert.deepEqual(await world('none').card('co-1', 'rq-other', { kind: 'read' }), { ok: true, now: null })
   assert.deepEqual(await world('none', [null]).card('co-1', 'rq-1', { kind: 'read' }), { ok: false, said: W.failed })

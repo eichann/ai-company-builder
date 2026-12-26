@@ -110,9 +110,10 @@ export function createDecideListService(deps: DecideListDeps) {
      * `handed`: the app asked for 頼まれごと too (tasks in the member's turn they did not make). `skillShare`: the app
      * shows a Skill asked to be shared (approvals.md "Skills asked to be shared"); to any other app such an approval
      * is no decision (it would approve it without placing it). `preparing`: requests a run at work still prepares the rest of
-     * its set around (prepared-press.ts `preparing`): no rows until it ends or stops.
+     * its set around (prepared-press.ts `preparing`): no rows until it ends or stops. `questions`: the app draws what a work
+     * waits for (run-questions.ts); to any other app such a work is a stopped one, the only place it can be seen there.
      */
-    list(member: Member, ask: { handed?: boolean; skillShare?: boolean; sets?: readonly SetToPress[]; setRows?: boolean; preparing?: ReadonlySet<string> } = {}): DecideListAnswer {
+    list(member: Member, ask: { handed?: boolean; skillShare?: boolean; sets?: readonly SetToPress[]; setRows?: boolean; questions?: boolean; preparing?: ReadonlySet<string> } = {}): DecideListAnswer {
       const checkedAt = deps.clock.now()
       const handle = deps.companyData.forCompany(member.companyId)
       const records = handle.records
@@ -155,7 +156,7 @@ export function createDecideListService(deps: DecideListDeps) {
         const page = handle.aiRuns.openRecordRunsPage(member.userId, AI_RUN_PERSON_STATES, after, DECIDE_PAGE)
         for (const run of page) {
           // One that waits for an answer is not stopped: it is said as what it waits for (run-questions.ts).
-          const wait = handle.runWaits.waitingOn(run.subject.id)
+          const wait = ask.questions === true ? handle.runWaits.waitingOn(run.subject.id) : null
           if (wait?.runId === run.id && isWaiting(run, wait.generation, WAITING_ANSWER_CODE)) continue
           const list = runsByRecord.get(run.subject.id) ?? []
           list.push({ id: run.id, state: run.state, generation: run.generation, updatedAt: run.updatedAt })

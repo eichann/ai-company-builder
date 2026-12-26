@@ -14,7 +14,7 @@ export interface RunQuestionsDeps {
 }
 
 const COMPANY = /^[A-Za-z0-9_-]{1,100}$/
-type Answer = { status: number; body: { data?: unknown; error?: unknown } | null } | null
+type Answer = { status: number; body: { data?: unknown; error?: unknown; code?: unknown } | null } | null
 
 const PRESSES: { [K in Exclude<RunQuestionPress['kind'], 'read'>]: (press: Extract<RunQuestionPress, { kind: K }>) => [path: string, body: unknown] } = {
   send: p => ['press', { to: p.to, question: p.question }],
@@ -59,7 +59,9 @@ export function createRunQuestionsHttp(deps: RunQuestionsDeps) {
       // Not read after it: done all the same, and the card says so without the question.
       return { ok: true, now: q ?? null, ...(typeof used === 'boolean' ? { used } : {}) }
     }
-    const said = a && a.status >= 400 && a.status < 500 && typeof a.body?.error === 'string' && a.body.error.length <= 300 ? a.body.error : q === undefined ? W.failed : W.unsure
+    // Only what the question's own rules say (with a code) is for the member; a guard's words (`Unauthorized`…) are not.
+    const refused = a && a.status >= 400 && a.status < 500 && a.status !== 401 && typeof a.body?.code === 'string' ? a.body.error : undefined
+    const said = typeof refused === 'string' && refused.length <= 300 ? refused : q === undefined ? W.failed : W.unsure
     return { ok: false, said, ...(q !== undefined ? { now: q } : {}) }
   }
 }

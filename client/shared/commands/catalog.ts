@@ -169,7 +169,7 @@ export const COMMANDS = defineCommands([
     id: 'card.open', title: '受け箱のカードを開く', class: 'view',
     args: z.object({
       kind: z.enum(['mail', 'approval', 'contact', 'browser', 'browserAccess', 'question']).describe('Which card: a mail draft, an approval request, a 連絡, a 「ブラウザ操作」 card, a request to use a site, a question another\'s AI asks the member'),
-      id: z.string().regex(/^[A-Za-z0-9._:-]{1,120}$/).describe('The draft\'s record id, the approval id, the contact (interaction) id, the browser card\'s reference the site request\'s id or the question\'s id'),
+      id: z.string().regex(/^[A-Za-z0-9._:-]{1,120}$/).describe('The draft\'s record id, the approval id, the contact (interaction) id, the browser card\'s reference, the site request\'s id or the question\'s id'),
     }),
   },
   {

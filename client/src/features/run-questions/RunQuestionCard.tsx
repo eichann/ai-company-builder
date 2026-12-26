@@ -51,9 +51,10 @@ export function RunQuestionCard({ companyId, questionId, onOpenRecord, className
     try {
       const r = await runQuestion(companyId, questionId, press)
       if (r.now !== undefined) setShown(r.now)
-      // A read says nothing of a refusal still being read, unless the question itself went.
+      // A read says nothing of a refusal still being read, unless the question itself went; it does end 「つながりませんでした」.
       if (!r.ok) setSaid(r.said)
       else if (press.kind !== 'read' || !r.now) setSaid(null)
+      else setSaid(was => (was === W.failed ? null : was))
       if (r.ok && press.kind !== 'read') setWriting(false)
       // Gone from the member with this press; one that is still theirs (now with a colleague) shows as it is.
       if (r.ok && after && !r.now) setDone(after(r.used))

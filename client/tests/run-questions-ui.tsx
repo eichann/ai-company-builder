@@ -2,13 +2,14 @@
 // Preview page for one question of 「人に聞いて続ける」 (src/features/run-questions; client/shared/run-questions.ts) over a fake main.
 // `?case=` picks the question, `?long=1` the longest words there can be, `?width=` the pane's width in px, `?theme=dark`. What reached main
 // shows in `#calls`. `window.__acbQuestion`: `refuse(words)` the next press is refused, `elsewhere()` the question is gone, `back(state)` handed back,
-// `slowRead()` / `readsGo()` a read on its way.
+// `slowRead()` / `readsGo()` a read on its way, `lostRead()` the next read finds no server, `readAgain()` it is told to read.
 // Fictional data only.
 import { useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import '../src/i18n'
 import '../src/index.css'
 import { RunQuestionCard } from '../src/features/run-questions/RunQuestionCard'
+import { RUN_QUESTION_WORDS } from '../shared/run-questions'
 import type { MemberQuestions } from '../../shared/types/run-questions'
 import { emitter, installElectronAPI } from './ui/fixtures/electron-api'
 import { askedQuestion, questionsWorld, waitingQuestion } from './ui/fixtures/run-questions'
@@ -38,6 +39,7 @@ const changed = emitter<{ companyId: string }>()
 let report: (line: string) => void = () => {}
 const world = questionsWorld(mine, press => report(JSON.stringify(press)))
 let refusal: string | null = null
+let lost = false
 let held: Array<() => void> | null = null
 installElectronAPI({
   onDecideChanged: changed.subscribe,
@@ -47,6 +49,7 @@ installElectronAPI({
       refusal = null
       return { ok: false, said, now: mine.waiting[0] ? { side: 'waiting', q: mine.waiting[0] } : null }
     }
+    if (press.kind === 'read' && lost) { lost = false; return { ok: false, said: RUN_QUESTION_WORDS.failed } }
     if (press.kind === 'read' && held) await new Promise<void>(go => held!.push(go))
     return world.card(companyId, questionId, press)
   },
@@ -58,6 +61,8 @@ Object.assign(window, { __acbQuestion: {
   back: (state: 'unknown' | 'not_mine') => { mine.waiting = mine.waiting.map(q => ({ ...q, state })); tell() },
   /** The card is told to read again, and that read waits until `readsGo`. */
   slowRead: () => { held = []; tell() },
+  lostRead: () => { lost = true; tell() },
+  readAgain: tell,
   readsGo: () => { held?.forEach(go => go()); held = null },
 } })
 

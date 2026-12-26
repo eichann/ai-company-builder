@@ -17,10 +17,13 @@ import { ensureCoreTypes } from '../../src/services/record-index'
 import { insertRun } from '../helpers/run-move'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
 
+/** Accounts without a name. */
+const nameless = vi.hoisted(() => new Set<string>())
+
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 })
 vi.mock('../../src/lib/auth', () => ({
   getUserFromRequest: vi.fn(async (r: Request) => { const id = r.headers.get('x-test-user'); return id ? { id, email: `${id}@example.test`, name: id, image: null } : null }),
-  getUsersByIds: vi.fn((ids: string[]) => new Map(ids.map(id => [id, { id, email: `${id}@example.test`, name: id, image: null }]))),
+  getUsersByIds: vi.fn((ids: string[]) => new Map(ids.map(id => [id, { id, email: `${id}@example.test`, name: nameless.has(id) ? ' ' : id, image: null }]))),
   auth: { handler: vi.fn(), api: { getSession: vi.fn().mockResolvedValue(null) } },
 }))
 // The version that shows a question is set by the change that brings the card; here one is out already.
@@ -163,7 +166,7 @@ describe('a question of a step that declares nothing for it', () => {
     expect(runState(t.run.id)).toBe('waiting_person')
     // While it waits it is nobody's turn, and it is not one of the stopped works of 決めること.
     expect(turnsOf(ito)).not.toContain(id)
-    expect(services.decideList.list(ito).items.map((i: Json) => i.recordId)).not.toContain(id)
+    expect(services.decideList.list(ito, { questions: true }).items.map((i: Json) => i.recordId)).not.toContain(id)
     expect(Q().askedOf(mori)).toMatchObject([{ id: q, from: ito.userId, work: { id }, question: '前回の訪問で困ったことは何でしたか？' }])
     // What the AI had done is for whoever goes on, not for the one asked.
     expect(JSON.stringify(Q().askedOf(mori))).not.toContain('日程の案まで作った')
@@ -589,7 +592,7 @@ describe('when it does not come to an answer', () => {
     expect(Q().takeBack(ito, HAND, back.q)).toEqual({ ok: true, value: { takenBack: true } })
     expect(askedOf(mori)).not.toContain(back.q)
     // Then it is a stopped work like any other.
-    expect(services.decideList.list(ito).items).toEqual(expect.arrayContaining([expect.objectContaining({ recordId: back.id, back: 'stopped' })]))
+    expect(services.decideList.list(ito, { questions: true }).items).toEqual(expect.arrayContaining([expect.objectContaining({ recordId: back.id, back: 'stopped' })]))
     expect(Q().answer(mori, HAND, back.q, { text: '入口' })).toEqual({ ok: true, value: { used: false } })
     expect(runState(back.t.run.id)).toBe('waiting_person')
 
@@ -758,12 +761,24 @@ describe('over HTTP', () => {
     expect((await call(null, 'GET', '/run-questions')).status).toBe(401)
   })
 
-  it('決めること brings them only to an app that says it draws them, in no count', async () => {
+  it('one without a name is no name, never an empty one', async () => {
+    const { id, q } = await askedMori()
+    nameless.add(ito.userId).add(mori.userId)
+    try {
+      expect((await waiting(ito, id)).toName).toBeNull()
+      expect((await mine(mori)).asked.find((a: Json) => a.id === q).fromName).toBeNull()
+    } finally { nameless.clear() }
+  })
+
+  it('決めること brings them only to an app that says it draws them, in no count; to any other the work is a stopped one, as before', async () => {
     const { id, q } = await askedMori()
     const plain = (await call(ito, 'GET', '/me/decide')).body.data
     const asked = (await call(ito, 'GET', '/me/decide?questions=rows')).body.data
     expect(plain).not.toHaveProperty('questions')
-    expect(asked).toMatchObject({ total: plain.total, items: plain.items })
+    const stopped = (l: Json) => l.items.filter((i: Json) => i.recordId === id)
+    expect(stopped(plain)).toMatchObject([{ back: 'stopped' }])
+    expect(stopped(asked)).toEqual([])
+    expect(asked.total).toBe(asked.items.length)
     expect(asked.questions.waiting.map((w: Json) => w.recordId)).toContain(id)
     expect((await call(mori, 'GET', '/me/decide?questions=rows')).body.data.questions.asked.map((a: Json) => a.id)).toContain(q)
   })

@@ -1061,7 +1061,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     ...shared, waits: aiRuns.waits, memberOf: access.memberOf, actsFor,
     stoodInFor: (companyId, userId, at) => { const c = absences.coverAt(companyId, userId, at); return c?.kind === 'delegate' ? c.delegateId : null },
     workOf: (member, recordId) => { const work = records.detailNow(member, recordId); return work.ok ? { title: work.value.record.title } : null },
-    nameOf: userId => shared.accounts.byIds([userId]).get(userId)?.name ?? null,
+    nameOf: userId => shared.accounts.byIds([userId]).get(userId)?.name?.trim() || null,
     appAnswers: (companyId, userId) => RUN_QUESTIONS_APP_VERSION !== null
       && meetsMinimumAppVersion(repos.clientActivity.forCompany(companyId).get(userId)?.client_version, RUN_QUESTIONS_APP_VERSION),
     changed: (companyId, userIds) => push.notify(companyId, userIds, { kind: 'records', version: shared.ids.newToken().slice(0, 32) }),

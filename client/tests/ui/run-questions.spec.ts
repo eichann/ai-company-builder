@@ -18,7 +18,7 @@ const press = async (page: Page, name: string) => {
 }
 const calls = async (page: Page) => (await page.locator('#calls li').allInnerTexts()).map(t => (t.startsWith('{') ? JSON.parse(t) as unknown : t))
 const names = (page: Page) => card(page).getByRole('button').allInnerTexts()
-type Hooks = { refuse(said: string): void; elsewhere(): void; slowRead(): void; readsGo(): void; back(state: 'unknown' | 'not_mine'): void }
+type Hooks = { refuse(said: string): void; elsewhere(): void; slowRead(): void; readsGo(): void; lostRead(): void; readAgain(): void; back(state: 'unknown' | 'not_mine'): void }
 const hook = <K extends keyof Hooks>(page: Page, name: K, ...args: Parameters<Hooks[K]>) =>
   page.evaluate(([n, a]) => { (window as unknown as { __acbQuestion: Record<string, (...x: unknown[]) => void> }).__acbQuestion[n as string](...(a as unknown[])) }, [name, args] as const)
 const QUESTION = '前回の研修で問題になったことは何でしたか？ 今回、気をつけることがあれば教えてください。'
@@ -141,6 +141,21 @@ test('a press while the card is being read again goes, once, after it', async ({
   await hook(page, 'readsGo')
   await expect(card(page)).toContainText('答えを入れました')
   expect(await calls(page)).toEqual([{ kind: 'answer', text: '音が出ませんでした' }])
+})
+
+test('a read that found no server says so until the next one that does; a refusal stays', async ({ page }) => {
+  await openPreview(page, 'run-questions', { case: 'yourself' })
+  await card(page).getByRole('textbox').fill('書きかけの答え')
+  await hook(page, 'lostRead')
+  await expect(card(page).getByRole('alert')).toContainText('つながりませんでした')
+  await hook(page, 'readAgain')
+  await expect(card(page).getByRole('alert')).toHaveCount(0)
+  await expect(card(page).getByRole('textbox')).toHaveValue('書きかけの答え')
+  await hook(page, 'refuse', 'いまは入れられません')
+  await button(page, '答えを入れる').click()
+  await hook(page, 'readAgain')
+  await page.waitForTimeout(200)
+  await expect(card(page).getByRole('alert')).toHaveText('いまは入れられません')
 })
 
 test('refused, or answered elsewhere while it was being written: it says so, and what was written stays', async ({ page }) => {
