@@ -4,10 +4,11 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
+import { slashed } from '../../../../shared/testing/paths'
 
 const dir = import.meta.dirname
 const read = (f: string) => fs.readFileSync(path.join(dir, f), 'utf8')
-const sources = (fs.readdirSync(dir, { recursive: true }) as string[]).filter(f => /\.tsx?$/.test(f) && !f.includes('.test.'))
+const sources = (fs.readdirSync(dir, { recursive: true }) as string[]).map(slashed).filter(f => /\.tsx?$/.test(f) && !f.includes('.test.'))
 
 void test('only a drop adds a file to the input; the rest of the input\'s ways give back what was there', () => {
   const hook = read('hooks/useComposerAttachments.ts')

@@ -21,6 +21,7 @@ import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import ts from 'typescript'
 import * as electronFake from './fake-electron.ts'
+import { slashed } from '../../../shared/testing/paths'
 
 const CLIENT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 /** The IPC contract: channel types and window.electronAPI (ElectronAPI). */
@@ -314,7 +315,7 @@ function literalText(node: ts.Node | undefined): string | null {
 export function staticMainChannels(): Inventory['main'] {
   const out: Inventory['main'] = { handle: {}, on: {}, send: {} }
   for (const rel of mainIpcFiles()) {
-    const where = path.relative('electron', rel)
+    const where = slashed(path.relative('electron', rel))
     const visit = (node: ts.Node) => {
       if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
         const name = node.expression.name.text

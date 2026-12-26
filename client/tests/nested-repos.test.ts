@@ -111,7 +111,7 @@ test('when git cannot answer, every folder is searched (asking is the safe side)
   assert.deepEqual(await findNestedGitRepos(root, { git: simpleGit(root) }), ['big/repo'])
 })
 
-test('folder names that look like pathspec magic or hold `:12:` are read as names', async t => {
+test('folder names that look like pathspec magic or hold `:12:` are read as names', { skip: process.platform === 'win32' ? 'a Windows disk holds no such name' : false }, async t => {
   const root = checkout(t, ':foo/\n')
   nestedRepo(root, ':foo/repo')
   write(root, 'p:1:q/.gitignore', '*\n!.gitignore\n')
@@ -149,7 +149,7 @@ test('the backup before the pull asks git a few times however many ignored folde
   assert.ok(calls <= 3, `git was called ${calls} times for 50 folders`)
 })
 
-test('a guarded folder named like pathspec magic does not switch off the backup for its neighbours', async t => {
+test('a guarded folder named like pathspec magic does not switch off the backup for its neighbours', { skip: process.platform === 'win32' ? 'a Windows disk holds no such name' : false }, async t => {
   const root = behindServer(t, ['other/a.md'])
   fs.mkdirSync(path.join(root, ':(glob)cache'), { recursive: true })
   const result = await backUpBeforeServerOverwrite({

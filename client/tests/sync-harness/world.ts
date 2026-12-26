@@ -49,9 +49,12 @@ import { SCOPE_REPO_GITIGNORE } from '../../../server/src/lib/git-server/scope-r
 import { pathKey } from '../../shared/sparse-paths'
 import { privateBackupsDir } from '../../electron/sync/private-folders'
 import { askComputer, type AskComputer } from '../../electron/sync/live-git'
+import { slashed } from '../../../shared/testing/paths'
 import { makeTempDir } from '../../../shared/testing/temp-dirs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
+/** The server's node as the push checker reads a path: with `/` (the real server is never Windows). */
+const SERVER_NODE = slashed(process.execPath)
 export const HOOK_PATH = path.resolve(HERE, '../../../server/src/templates/pre-receive-hook.sh')
 
 /** A permission scope as the server's snapshot carries it (server/src/lib/permissions.ts ScopeWithRules). */
@@ -389,7 +392,7 @@ export class World {
       writeAll(options.seed)
       this.git(seedDir, ['add', '-A', '.'])
       this.git(seedDir, [...id, 'commit', '-q', '-m', 'seed content'])
-      this.git(seedDir, ['push', '-q', 'origin', 'main'], { ACB_PUSHER_ROLE: 'admin', ACB_NODE: process.execPath })
+      this.git(seedDir, ['push', '-q', 'origin', 'main'], { ACB_PUSHER_ROLE: 'admin', ACB_NODE: SERVER_NODE })
     }
     fs.rmSync(seedDir, { recursive: true, force: true })
 
@@ -530,7 +533,7 @@ export class World {
     this.git(work, ['fetch', '-q', f.bare, 'main'])
     this.git(work, ['read-tree', `--prefix=${f.path}/`, '-u', 'FETCH_HEAD'])
     this.git(work, ['-c', 'user.name=AI Company Builder', '-c', 'user.email=system@ai-company-builder.local', 'commit', '-q', '-m', `Make private folder public: ${f.path}`])
-    this.git(work, ['push', '-q', 'origin', 'main'], { ACB_INTERNAL_PUSH: '1', ACB_NODE: process.execPath })
+    this.git(work, ['push', '-q', 'origin', 'main'], { ACB_INTERNAL_PUSH: '1', ACB_NODE: SERVER_NODE })
     fs.rmSync(work, { recursive: true, force: true })
     this.privateFolders.delete(f.scopeId)
     this.madePublic.set(f.scopeId, f.path)
@@ -891,7 +894,7 @@ export class Member {
           ACB_PUSHER_ROLE: role,
           ACB_PUSHER_ID: `user-${name}`,
           ACB_PUSHER_EMAIL: this.email,
-          ACB_NODE: process.execPath,
+          ACB_NODE: SERVER_NODE,
           ACB_PUSH_POLICY: world.policyFile(`user-${name}`, role, this.scopePathOf(repoPath)),
         },
       }), repoPath)

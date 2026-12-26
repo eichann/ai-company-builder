@@ -7,6 +7,7 @@ import assert from 'node:assert/strict'
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { slashed } from '../../shared/testing/paths'
 
 const CLIENT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -56,7 +57,7 @@ function importsOf(file: string): string[] {
   const code = readFileSync(file, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`\\])\/\/.*$/gm, '$1')
   return [...code.matchAll(IMPORT)].map(m => m[1] ?? m[2])
     .filter(spec => spec.startsWith('.'))
-    .map(spec => relative(CLIENT, resolve(dirname(file), spec)).replace(/\.tsx?$/, ''))
+    .map(spec => slashed(relative(CLIENT, resolve(dirname(file), spec))).replace(/\.tsx?$/, ''))
 }
 
 function strayImports(edges: Array<[from: string, to: string]>): string[] {
@@ -73,7 +74,7 @@ function strayImports(edges: Array<[from: string, to: string]>): string[] {
 
 test('nothing outside 「記録の一覧」 reaches into it except its listed doors', () => {
   const all = ['src', 'electron', 'shared', 'tests', 'connectors'].flatMap(d => files(join(CLIENT, d)))
-  const edges = all.flatMap(f => importsOf(f).map(t => [relative(CLIENT, f), t] as [string, string]))
+  const edges = all.flatMap(f => importsOf(f).map(t => [slashed(relative(CLIENT, f)), t] as [string, string]))
   assert.deepEqual(strayImports(edges), [], 'import the feature only through its entry from the listed files (tasks-ui.md "The records table (B4)")')
   // Every door is still used: a door no longer needed is removed from the list (and the rule).
   for (const { doors } of PLACES) {
@@ -102,7 +103,7 @@ function textFiles(dir: string): string[] {
 
 test('the channel\'s name appears only in the listed files', () => {
   const found = ['src', 'electron', 'shared', 'tests', 'connectors', 'scripts'].flatMap(d => textFiles(join(CLIENT, d)))
-    .map(f => relative(CLIENT, f))
+    .map(f => slashed(relative(CLIENT, f)))
     .filter(f => !OWN.some(o => f.startsWith(o)))
     .filter(f => CHANNEL_NAMES.test(readFileSync(join(CLIENT, f), 'utf8')))
   assert.deepEqual(found.filter(f => !CHANNEL_FILES.has(f)), [], 'remove the leftover mention, or list the file with the rule\'s removal steps')

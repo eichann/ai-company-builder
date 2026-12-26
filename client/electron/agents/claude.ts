@@ -98,6 +98,16 @@ export const CLAUDE_UNATTENDED_DENIED_TOOLS: readonly string[] = [
   'Bash', 'BashOutput', 'KillShell', 'WebFetch', 'WebSearch', 'Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'Task', 'Agent',
 ]
 /**
+ * Taken off every turn: a command is given to the AI through Bash alone, whose calls the app reads (a long one goes on in
+ * the background there too: `run_in_background`).
+ */
+export const CLAUDE_NEVER_GIVEN_TOOLS: readonly string[] = ['Monitor']
+/** Built-in tools whose `command` is Bash's own, or a Skill's name (an older CLI). Another one's is not run: a newer CLI's too. */
+const COMMAND_READ_HERE: readonly string[] = ['Bash', 'Skill']
+const ONLY_BASH_REFUSAL = 'この道具は ACB では使えません。コマンドは Bash の道具で実行してください（時間のかかるものは run_in_background で）。'
+const refusedTool = (tool: string, input: unknown): boolean => CLAUDE_NEVER_GIVEN_TOOLS.includes(tool)
+  || (!tool.startsWith('mcp__') && !COMMAND_READ_HERE.includes(tool) && (input as { command?: unknown } | null | undefined)?.command !== undefined)
+/**
  * A turn with only its own read tools (`ownTools: 'read'`, client/shared/turn-tools.ts; とまり's): the built-in tools it
  * has, as an allowlist (`tools`), so a tool a newer CLI adds is not given by default. ToolSearch loads the app's
  * on-demand record tools.
@@ -394,6 +404,10 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
         }
         const stopped = stoppedVerdict(String(input.tool_name))
         if (stopped) return stopped
+        if (refusedTool(String(input.tool_name), input.tool_input)) {
+          logInfo('hooks', 'refused a command tool other than Bash', { tool: logCode(String(input.tool_name)) })
+          return verdict({ continue: true, hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: ONLY_BASH_REFUSAL } }, 'guard-denied')
+        }
         if (opensCompanySite(String(input.tool_name), input.tool_input, companySite)) {
           logInfo('hooks', 'refused another tool on a site the company registered', { tool: logCode(String(input.tool_name)) })
           return verdict({ continue: true, hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: COMPANY_SITE_WORDS.refused } }, 'guard-denied')
@@ -803,7 +817,8 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
           // before 2.1.94 refuses at start (「unknown option」, measured on 2.1.76), where an unknown setting is ignored.
           // Not in an unattended step: nobody reads it there, and the screen drops an empty one.
           settings: {
-            ...(webResearch || sandboxed || unattended || ownDenied.length > 0 || appServersOnly ? { permissions: { deny: [...new Set([
+            permissions: { deny: [...new Set([
+              ...CLAUDE_NEVER_GIVEN_TOOLS,
               ...(webResearch ? CLAUDE_BUILTIN_WEB_TOOLS : []),
               // Held to the app's MCP servers: the CLI's own browser integrations too.
               ...(appServersOnly ? CLAUDE_OWN_BROWSER_SERVERS : []),
@@ -812,10 +827,13 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
               ...(sandboxed && enforced ? enforced.permissionsDeny : []),
               // Unattended: shell, web and file writes denied too, unless the step declares them.
               ...(unattended ? CLAUDE_UNATTENDED_DENIED_TOOLS.filter(name => !unattended.builtinTools.includes(name)) : []),
-            ])] } } : {}),
+            ])] },
             ...(withPreset ? { includeGitInstructions: false } : {}),
             ...(compactionWindow ? { autoCompactWindow: compactionWindow, autoCompactEnabled: true } : {}),
             ...(unattended ? {} : { showThinkingSummaries: true }),
+            // A Skill's or a slash command's own `!` lines are not run as it opens (the AI reads that they were not): what they
+            // do goes through the AI's tools. In this layer, so no settings file of the company or the member turns it back on.
+            disableSkillShellExecution: true,
           },
           // The company sandbox (agent-sandbox.md): --settings layer, so the company
           // repository's .claude/settings.json cannot loosen it (strictAllowlist,

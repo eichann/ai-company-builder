@@ -35,6 +35,8 @@ export interface ChatTurnsOptions {
    * `said`: what it said, when the AI finished it by itself (`track`'s `end`); null otherwise.
    */
   responseEnded?: (appSessionId: string, said: string | null) => void
+  /** Keeps this PC from sleeping while a response runs; returns its release (electron-adapter.ts). Absent: nothing kept awake. */
+  keepAwake?: () => () => void
 }
 
 /**
@@ -172,12 +174,16 @@ export function createChatTurns(waitMs = SUGGESTION_WAIT_MS, hooks: ChatTurnsOpt
       if (requestSignal.aborted) follow()
       else requestSignal.addEventListener('abort', follow, { once: true })
       running.add(turn)
+      // Of this response alone, so one that ends never lets the PC sleep under another. Not kept awake: the turn runs all the same.
+      let mayRest: (() => void) | undefined
+      try { mayRest = hooks.keepAwake?.() } catch (error) { logError('chat-server', 'could not keep the PC awake', error) }
       return {
         signal: controller.signal,
         /** `said`: the words of a reply the AI ended by itself; null for a stop, an error or a limit. */
         end(said: string | null = null) {
           if (!running.delete(turn)) return
           requestSignal.removeEventListener('abort', follow)
+          try { mayRest?.() } catch (error) { logError('chat-server', 'could not let the PC sleep again', error) }
           const id = info.appSessionId
           if (id && hooks.responseEnded && !isRunning(id)) {
             try { hooks.responseEnded(id, controller.signal.aborted ? null : said) } catch (error) { logError('chat-server', 'a turn\'s end listener failed', error) }
