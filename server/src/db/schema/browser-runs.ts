@@ -12,7 +12,7 @@ const BROWSER_RUNS_FIXED_TRIGGER = `CREATE TRIGGER IF NOT EXISTS browser_runs_fi
         OR NEW.budget IS NOT OLD.budget OR NEW.frame_run_id IS NOT OLD.frame_run_id OR NEW.ends_at IS NOT OLD.ends_at
         OR NEW.steps < OLD.steps OR NEW.steps > OLD.steps + 1
         OR (OLD.state <> 'running' AND (NEW.state IS NOT OLD.state OR NEW.reason IS NOT OLD.reason OR NEW.ended_at IS NOT OLD.ended_at OR NEW.lease_until IS NOT OLD.lease_until OR NEW.steps IS NOT OLD.steps))
-        OR (OLD.log_written = 1 AND NEW.log_written <> 1)
+        OR (OLD.log_written = 1 AND (NEW.log_written <> 1 OR NEW.steps_left_out IS NOT OLD.steps_left_out))
     BEGIN
       SELECT RAISE(ABORT, 'a browser run only moves from running, once');
     END`
@@ -68,6 +68,7 @@ const BROWSER_RUNS_TABLE = `CREATE TABLE IF NOT EXISTS browser_runs (
       steps INTEGER NOT NULL DEFAULT 0 CHECK (steps >= 0),
       frame_run_id TEXT,
       ends_at TEXT,
+      steps_left_out INTEGER NOT NULL DEFAULT 0 CHECK (steps_left_out >= 0),
       PRIMARY KEY (company_id, id),
       CHECK ((state = 'running') = (ended_at IS NULL))
     );`
@@ -76,7 +77,7 @@ const BROWSER_RUNS_STARTED_INDEX = 'CREATE INDEX IF NOT EXISTS idx_browser_runs_
 const BROWSER_RUNS_SKILL_ONCE_INDEX = "CREATE UNIQUE INDEX IF NOT EXISTS idx_browser_runs_skill_once ON browser_runs(company_id, frame_run_id) WHERE budget = 'skill'"
 const BROWSER_RUNS_COLUMNS = [
   'company_id', 'id', 'user_id', 'host', 'device_id', 'conversation_id', 'state', 'reason', 'started_at', 'lease_until',
-  'ended_at', 'log_written', 'budget', 'steps', 'frame_run_id', 'ends_at',
+  'ended_at', 'log_written', 'budget', 'steps', 'frame_run_id', 'ends_at', 'steps_left_out',
 ] as const
 
 /** The trigger as SQLite keeps it in `sqlite_master` (it drops `IF NOT EXISTS`): what the migration compares with. */
@@ -90,7 +91,8 @@ const BROWSER_RUNS_FIXED_TRIGGER_STORED = BROWSER_RUNS_FIXED_TRIGGER.replace('CR
  * - `browser_runs`: who, which registered domain, from which PC, when, the state and the lock's lease. **At most one
  *   `running` row per company × domain** (partial unique index: the lock, design memo D10); a run not heard from by its
  *   `lease_until` is over (the service ends it on the next touch). The trigger keeps the fixed columns and lets a state
- *   move only from `running` (every other state is final); `log_written` goes 0 → 1 once (the log is written once).
+ *   move only from `running` (every other state is final); `log_written` goes 0 → 1 once (the log is written once),
+ *   and `steps_left_out` (how many steps the log had no room for; 0: it is whole) is fixed from then on.
  * - `browser_run_log`: per step the page as a pattern, what was done, the label of what was pressed — never a value
  *   (shared/core/browser-run-log.ts). Append-only while its company exists.
  * - `browser_run_writes` (step ⑤b, additive): a write run's page writes — after which step, the frame, the method, the
@@ -144,6 +146,8 @@ export function migrateBrowserRunBudget(conn: Database.Database): void {
   if (!cols.has('steps')) conn.exec('ALTER TABLE browser_runs ADD COLUMN steps INTEGER NOT NULL DEFAULT 0 CHECK (steps >= 0)')
   if (!cols.has('frame_run_id')) conn.exec('ALTER TABLE browser_runs ADD COLUMN frame_run_id TEXT')
   if (!cols.has('ends_at')) conn.exec('ALTER TABLE browser_runs ADD COLUMN ends_at TEXT')
+  // Not of the budget, but here: before the trigger below and the rebuild after it, which both name every column.
+  if (!cols.has('steps_left_out')) conn.exec('ALTER TABLE browser_runs ADD COLUMN steps_left_out INTEGER NOT NULL DEFAULT 0 CHECK (steps_left_out >= 0)')
   conn.exec(BROWSER_RUNS_SKILL_ONCE_INDEX)
   const trigger = conn.prepare("SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = 'browser_runs_fixed'").get() as { sql: string } | undefined
   if (trigger?.sql !== BROWSER_RUNS_FIXED_TRIGGER_STORED) {

@@ -9,7 +9,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { World, privateMarker, type Member, type SyncOutcome } from '../sync-harness/world'
 import { settleAndCheck } from '../sync-harness/invariants'
-import { LARGE_FILES_UNKNOWN_MESSAGE, madePublicWaitingMessage } from '../../shared/sync-notice-text'
+import { LARGE_FILES_UNKNOWN_MESSAGE, madePublicWaitingMessage, PRIVATE_FOLDER_UNKNOWN_MESSAGE } from '../../shared/sync-notice-text'
 
 const CONCURRENCY = Number(process.env.SYNC_HARNESS_CONCURRENCY) || 4
 const scenario = (name: string, fn: (t: TestContext) => Promise<void>) => test(name, { timeout: 10 * 60_000 }, fn)
@@ -28,6 +28,9 @@ function kept(m: Member, file: string): string[] {
   walk(m.path('.git/acb-private-backups'))
   return found
 }
+
+/** The question which server the private folder at `folder` belongs to. */
+const serverOf = (m: Member, folder: string) => (args: string[], dir: string) => args.includes('remote.origin.url') && path.resolve(dir) === path.resolve(m.path(folder))
 
 const EDIT = '送っていない編集\n'
 
@@ -170,12 +173,67 @@ describe('git:sync acts only on whole answers of git', { concurrency: CONCURRENC
     await settleAndCheck(world)
   })
 
+  scenario('a private folder made public is handed over only once git says whose repository is there', async t => {
+    const { world, m, file } = await REPLACING['a private folder made public'](t)
+    m.failNextRaw(serverOf(m, '人事'), 'unreadable')
+    assert.equal((await m.sync()).result.error, madePublicWaitingMessage('人事'))
+    assert.ok(m.readText(file).endsWith(EDIT), 'still as the member left it')
+    ok(await m.sync())
+    assert.ok(!m.exists('人事/.git'), 'it syncs with the company folder now')
+    assert.ok(kept(m, path.basename(file)).some(text => text.endsWith(EDIT)), 'a copy is kept')
+    m.write('人事/after.md', 'shared again\n')
+    ok(await m.sync())
+    assert.equal(world.serverFile('人事/after.md')?.toString(), 'shared again\n')
+    await settleAndCheck(world)
+  })
+
+  scenario('a private folder git cannot say the server of is neither moved away nor downloaded again; the next sync goes on', async t => {
+    const world = World.create(t, { members: [{ name: 'a' }, { name: 'b' }] })
+    const folder = world.createPrivateFolder('人事', { viewers: ['a', 'b'], editors: ['a', 'b'], files: { 'x.md': 'v1\n' } })
+    const [m] = world.members
+    ok(await m.sync())
+    const text = `${privateMarker(folder)}\n${EDIT}`
+    m.write('人事/x.md', text).failNextRaw(serverOf(m, '人事'), 'unreadable')
+    const said = (await m.sync()).result.error ?? ''
+    assert.ok(said.startsWith(`非公開フォルダ『人事』を同期できませんでした。\n${PRIVATE_FOLDER_UNKNOWN_MESSAGE}`), said)
+    assert.equal(m.readText('人事/x.md'), text)
+    assert.ok(m.exists('人事/.git'))
+    ok(await m.sync())
+    assert.equal(m.readText('人事/x.md'), text)
+    assert.deepEqual(kept(m, 'x.md'), [], 'nothing was moved aside')
+    await settleAndCheck(world)
+  })
+
+  scenario('a private folder no longer readable stays listed until git says whose repository is there, then it goes', async t => {
+    const world = World.create(t, { members: [{ name: 'a' }, { name: 'b' }] })
+    world.createPrivateFolder('役員', { viewers: ['a', 'b'], editors: ['b'], files: { 'x.md': 'v1\n' } })
+    const [m] = world.members
+    ok(await m.sync())
+    world.revokePrivate('役員', 'a')
+    m.failNextRaw(serverOf(m, '役員'), 'unreadable')
+    await m.sync()
+    assert.deepEqual(ok(await m.sync()).result.lostPrivateFolders, ['役員'])
+    assert.ok(!m.exists('役員'))
+    await settleAndCheck(world)
+  })
+
   for (const [name, create] of Object.entries(REPLACING)) {
     scenario(`${name}: the unsent edit is kept when git's answers come late`, async t => {
       const { world, m, file } = await create(t)
       ok(await m.listsThrough(400).sync())
       assert.ok(kept(m, path.basename(file)).some(text => text.endsWith(EDIT)), 'a copy is kept')
       m.listsThrough(null)
+      await settleAndCheck(world)
+    })
+
+    scenario(`${name}: a git status that says nothing at all is not "nothing changed"`, async t => {
+      const { world, m, file } = await create(t)
+      m.mayLeaveOperation = true
+      await m.emptyNextRaw(args => args.includes('status')).sync()
+      assert.ok(m.readText(file).endsWith(EDIT), 'still as the member left it')
+      m.mayLeaveOperation = false
+      ok(await m.sync())
+      assert.ok(kept(m, path.basename(file)).some(text => text.endsWith(EDIT)), 'a copy is kept')
       await settleAndCheck(world)
     })
 

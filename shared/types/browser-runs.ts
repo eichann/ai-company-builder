@@ -20,6 +20,11 @@ export interface BrowserRunStarted {
   budget?: BrowserRunBudgetName
   /** How long the app may operate in this run (never past the frames run it names). Absent from an older server: the budget's. */
   operateMs?: number
+  /**
+   * How many log steps this server keeps, and that it takes `stepsLeftOut`. Absent from an older server: it refuses more
+   * than `BROWSER_RUN_LIMITS.steps` and any key it does not know, so the app then sends at most those and no count.
+   */
+  logSteps?: number
 }
 
 /** POST /browser-runs/:runId/continue (+ this PC's key header): the gate asked again, the lease renewed. */
@@ -32,6 +37,8 @@ export interface BrowserRunFinish {
   outcome: BrowserRunOutcome
   reason?: string
   steps: BrowserRunLogStep[]
+  /** Steps done after the last one in `steps`, not sent because the log was full. Only to a server that told `logSteps`. */
+  stepsLeftOut?: number
   /** A write run's page writes (step ⑤b); absent for a read run. */
   writes?: BrowserRunWriteStep[]
 }
@@ -59,6 +66,8 @@ export interface BrowserRunView {
   startedAt: string
   endedAt: string | null
   steps: BrowserRunLogStep[]
+  /** Steps done after the last of `steps` that the log had no room for; absent when it is whole. */
+  stepsLeftOut?: number
   /** Its page writes (step ⑤b): empty for a read run. Optional: an older server sends none. */
   writes?: BrowserRunWriteStep[]
   /** Whose run; null when the account is gone. */

@@ -38,9 +38,12 @@
  * - `prior-on-action`   `approval: prior` on a type's action: no approval request comes of it (warning; waiting-states.ts).
  * - `asked-ai-judges`   `ai_on_request` on an action a person should press: a decision, `approval: prior`, or one that
  *                       hands or tells another person (warning; asked-ai.ts).
+ * - `asked-ai-left-out` an action with none of those reasons and no `ai_on_request` (info; asked-ai.ts).
  * - `open-create`       a field only a role (or a manager) may set by an action, which anyone may give when making the
  *                       record, and a state only they may move it to, in `create_states`: `who` guards changes, not
  *                       creates (warning).
+ * - `parent-audience`   a type following a parent whose type says who reads it: the server links nothing to it (server-refusals.ts).
+ * - `ui-class`          a class or a token a built screen names and nothing defines (warning; ui-build.ts).
  * - `sheet-words`       a choice copied into a company spreadsheet whose word on screen is another option's word or code:
  *                       the sheet's formulas cannot tell the two apart (warning).
  * - `seen-number`       `seen_on_site` without `key_heading`: a person looks at every one of them (info).
@@ -64,6 +67,7 @@ import { fingerprintOf, readPackageFolder, type PackageFiles } from './package-f
 import { procedureFindings } from './procedure-tools'
 import { redPresses } from './screen-look'
 import { loadSampleData, sampleDataProblems, typesWithCore, type SampleData } from './sample-data'
+import { serverRefusalFindings } from './server-refusals'
 import { unreachableNeeds } from './type-rules'
 import { waitingFindings } from './waiting-states'
 import { writtenBackFindings } from './written-back'
@@ -71,9 +75,11 @@ import { writtenBackFindings } from './written-back'
 export type Severity = 'error' | 'warning' | 'info'
 export type RuleId = 'package' | 'dead-end' | 'step-records' | 'not-written-back' | 'ai-turn-no-human' | 'role-unassigned' | 'setting-unread' | 'ui-app' | 'ui-op' | 'ui-network' | 'ui-silent' | 'ui-chat' | 'ui-look' | 'sample-data' | 'open-create'
   | 'sheet-words' | 'seen-number' | 'procedure-tool' | 'ui-build' | 'ui-file' | 'step-name' | 'waits-unannounced' | 'prior-on-action' | 'asked-ai-judges' | 'type-rule' | 'unique' | 'left-out-choice'
-  | 'outside-no-approvals' | 'connector-use'
+  | 'outside-no-approvals' | 'parent-audience' | 'asked-ai-left-out' | 'ui-class'
   /** A problem of the plugin repository's waiver file (waivers.ts). */
   | 'waiver'
+  /** Something the connector beside it does not declare (connector-use.ts). */
+  | 'connector-use'
 
 export interface Finding {
   rule: RuleId
@@ -144,6 +150,7 @@ export function checkPackage(pkg: PackageFiles, data: SampleData | null): CheckR
   findings.push(...procedureFindings(manifest, types, pkg.steps))
   findings.push(...writtenBackFindings(manifest, types, pkg.mapping))
   findings.push(...createFindings(types))
+  findings.push(...serverRefusalFindings(manifest, types))
   findings.push(...sheetWordFindings(manifest, types))
   findings.push(...seenNumberFindings(types))
   findings.push(...ruleFindings(manifest, types))
