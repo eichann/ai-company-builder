@@ -8,7 +8,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { createClaudeCode } from 'ai-sdk-provider-claude-code'
-import { isProgramFile, neverRan } from '../electron/host-process'
+import { isProgramFile, neverRan, onInputRefused, startHostProcess } from '../electron/host-process'
+import { runClaudeOneShot } from '../electron/claude-oneshot'
 import { createClaudeCli } from '../electron/services/claude-cli'
 import { CodexRpc, findCodex } from '../electron/agents/codex-rpc'
 import { checkInstalledCodex } from '../electron/agents/codex-version'
@@ -22,6 +23,7 @@ import { spawnAgentProcess } from '../electron/agents/process'
 import type { AgentConnection } from '../electron/agents/connection'
 import { CODEX_NOT_STARTED_WORDS } from '../shared/agent'
 import { CLAUDE_NOT_STARTED_WORDS } from '../shared/claude-sign-in'
+import { withoutComments } from '../../shared/testing/module-imports'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
 
 const posix = { skip: process.platform === 'win32' ? 'files a Mac would start' : false }
@@ -101,4 +103,58 @@ test('found and did not run: each use says so, never as an answer that failed', 
     const cli = file('operator/claude', '#!/bin/sh\nexit 126\n')
     assert.deepEqual(await resolveClaudeBrowserOperatorCli(cli, '2.1.0', { PATH: '/usr/bin:/bin' }), { ok: false, code: 'cli-unusable' })
   })
+})
+
+// More than a pipe holds, to a program that closes its input first and ends a moment later: the failed write always comes first.
+const MORE_THAN_A_PIPE = 'x'.repeat(2_000_000)
+const refusesInput = (name: string, then: string) => file(name, `#!/bin/sh\nexec 0<&-\nsleep 0.4\n${then}\n`)
+
+test('a write that fails before the program has ended decides nothing: its end does', { ...posix, timeout: 60_000 }, async t => {
+  await t.test('(self-test) the write fails while the program is still there', async () => {
+    const told = path.join(dir, 'told')
+    const child = startHostProcess({ command: file('order/claude', `#!/bin/sh\nexec 0<&-\nuntil [ -e '${told}' ]; do sleep 0.1; done\nexit 127\n`), args: [], env: host().env })
+    child.stdin.on('error', () => fs.writeFileSync(told, ''))
+    child.stdin.end(MORE_THAN_A_PIPE)
+    assert.equal(await new Promise(resolve => child.on('exit', resolve)), 127)
+  })
+  const say = (cli: string) => runClaudeOneShot({ cli, cwd: dir, model: 'm', systemPrompt: 's', input: MORE_THAN_A_PIPE, signal: signal(), env: host().env, timeoutMs: 20_000, messages: VOICE_MESSAGES })
+  const neverRuns = refusesInput('never/claude', 'exit 127')
+  await t.test('one-shots: never ran, ended with an error, answered all the same', async () => {
+    await assert.rejects(say(neverRuns), { message: VOICE_MESSAGES.spawnFailed })
+    await assert.rejects(say(refusesInput('failed/claude', 'exit 1')), { message: VOICE_MESSAGES.exitFailed })
+    assert.equal(await say(refusesInput('answered/claude', `echo '{"result":"はい"}'`)), 'はい')
+  })
+  await t.test('Codex', async () => {
+    refusesInput('never/codex', 'exit 127')
+    const rpc = new CodexRpc({ PATH: path.dirname(neverRuns) })
+    const failure = new Promise<Error>(resolve => { rpc.onFailure = resolve })
+    void rpc.request('x', { more: MORE_THAN_A_PIPE }).catch(() => {})
+    assert.equal((await failure).message, CODEX_NOT_STARTED_WORDS)
+  })
+  const job = { host: { getCli: () => refusesInput('gone/claude', 'exit 1'), env: host().env }, signal: signal(), cwd: dir, timeoutMs: 20_000, model: 'm' }
+  await t.test('the Web reader and the second opinion: it ran and failed, not "cannot be used"', async () => {
+    await assert.rejects(runClaudeWebReader({ ...job, input: { question: MORE_THAN_A_PIPE, depth: 'normal' } } as never), { code: 'failed' })
+    await assert.rejects(runClaudeSecondOpinion({ ...job, material: { more: MORE_THAN_A_PIPE } } as never), { code: 'failed' })
+  })
+})
+
+test('a program that takes no more input and goes on is a failure after a short wait, told once', { ...posix, timeout: 60_000 }, async () => {
+  const child = startHostProcess({ command: file('on-and-on', '#!/bin/sh\nexec 0<&-\nexec sleep 30\n'), args: [], env: host().env })
+  let told = 0
+  onInputRefused(child, () => { told++ }, 200)
+  const refused = new Promise(resolve => child.stdin.once('error', resolve))
+  child.stdin.end(MORE_THAN_A_PIPE)
+  await refused
+  assert.equal(told, 0)
+  await new Promise(resolve => setTimeout(resolve, 600))
+  assert.equal(told, 1)
+  child.kill('SIGKILL')
+})
+
+test('what a failed write means is decided in one place', () => {
+  const root = new URL('../electron/', import.meta.url)
+  const own = fs.readdirSync(root, { recursive: true, encoding: 'utf8' }).filter(f => f.endsWith('.ts'))
+    .filter(f => /\bstdin\s*[!?]?\s*\.\s*(on|once|addListener)\(\s*['"]error/.test(withoutComments(fs.readFileSync(new URL(f, root), 'utf8'), f)))
+  // The voice helper says the same words whichever comes first, and one that takes no input must not be handed a recording.
+  assert.deepEqual(own.sort(), ['host-process.ts', 'voice-helper.ts'], 'use onInputRefused (host-process.ts)')
 })

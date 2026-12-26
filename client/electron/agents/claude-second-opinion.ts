@@ -11,7 +11,7 @@
  * Nothing it reads or writes is logged.
  */
 import { createInterface } from 'node:readline'
-import { neverRan, startHostProcess, stopHostProcess } from '../host-process'
+import { neverRan, onInputRefused, startHostProcess, stopHostProcess } from '../host-process'
 import { agentEnv } from './agent-env'
 import { SECOND_OPINION_SYSTEM_PROMPT } from '../../shared/agents/second-opinion'
 import { SECOND_OPINION_MAX_ANSWER, SECOND_OPINION_MAX_OUTPUT, SecondOpinionError, type SecondOpinionJob, type SecondOpinionResult } from './second-opinion-runner'
@@ -101,7 +101,7 @@ export function runClaudeSecondOpinion(job: SecondOpinionJob, start: Start = sta
     timer = setTimeout(() => finish(new SecondOpinionError('timeout', 'second opinion timed out')), job.timeoutMs)
     job.signal.addEventListener('abort', cancel, { once: true })
     child.on('error', () => finish(new SecondOpinionError('unavailable', 'could not start Claude Code')))
-    child.stdin.on('error', () => finish(new SecondOpinionError('unavailable', 'could not write to Claude Code')))
+    onInputRefused(child, () => finish(new SecondOpinionError('unavailable', 'could not write to Claude Code')))
     child.stdout.on('data', (chunk: Buffer) => {
       bytes += chunk.length
       if (bytes > SECOND_OPINION_MAX_OUTPUT) finish(new SecondOpinionError('too-long', 'second opinion output too long'))
