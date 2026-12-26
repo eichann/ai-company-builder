@@ -3,11 +3,12 @@
 import { useMemo, useState, type KeyboardEvent } from 'react'
 import { ArrowClockwise, CaretDown, CaretUp, Columns, Lock, UsersThree } from '@phosphor-icons/react'
 import { Callout, StatusBadge } from '../../../shared/ui/primitives'
+import { useInterval } from '../../../shared/hooks/useInterval'
 import { useAuthStore } from '../../../stores/authStore'
 import { RECORDS_TABLE_MAX_OFFSET, type RecordsTableColumn, type RecordsTableRow } from '../../../../shared/records-table'
 import type { RecordsTableReads } from '../api'
-import { filterRows, isOverdue, nextSort, pageNote, shortDate, shortDay, shownColumns, sortRows, todayOf, type SortKey } from '../model'
-import { chooseKind, chooseOpenOnly, pickColumns, readMore, reloadTable, scopeOf, setSort, setText, useRecordsTableState } from '../tableState'
+import { filterRows, inPlace, isOverdue, nextSort, outsideText, pageNote, shortDate, shortDay, shownColumns, sortRows, todayOf, type SortKey } from '../model'
+import { chooseKind, chooseOpenOnly, followOutside, followWaitMs, pickColumns, readMore, reloadTable, scopeOf, setSort, setText, useRecordsTableState } from '../tableState'
 
 interface Props {
   companyId: string
@@ -39,11 +40,14 @@ export function RecordsTableTab({ companyId, onOpenRecord, reads, now = Date.now
   const today = todayOf(now())
 
   const columns = useMemo(() => page ? shownColumns(page.columns, s.picked[page.kind]) : [], [page, s.picked])
-  const rows = useMemo(() => page ? sortRows(filterRows(page.rows, s.text, columns), s.sort) : [], [page, s.text, s.sort, columns])
+  const rows = useMemo(() => page ? (page.held ? inPlace(filterRows(page.rows, s.text, columns), page.held.order) : sortRows(filterRows(page.rows, s.text, columns), s.sort)) : [], [page, s.text, s.sort, columns])
   const kindLabel = page?.kinds.find(k => k.name === page.kind)?.label ?? ''
   const note = page ? pageNote(page.rows.length, page.total, page.consumed) : null
   // Past the query's reach the next page is never asked: the foot says so at once.
   const stopped = page?.stopped ?? (note?.more && page && page.consumed > RECORDS_TABLE_MAX_OFFSET ? 'limit' : undefined)
+
+  // Only while the table is open: a closed one asks nothing (tableState.ts `followOutside`).
+  useInterval(() => { void followOutside(companyId, reads) }, page?.outside?.state === 'reading' && !s.loading ? followWaitMs(page.followed ?? 0) : null)
 
   const header = (key: SortKey, label: string) => {
     const dir = s.sort?.key === key ? s.sort.dir : null
@@ -151,6 +155,11 @@ export function RecordsTableTab({ companyId, onOpenRecord, reads, now = Date.now
           <input type="search" value={s.text} onChange={e => setText(e.target.value)} placeholder="文字で絞り込む" aria-label="文字で絞り込む"
             className="h-control-sm w-48 rounded-control border border-border-control bg-bg px-input-x text-small text-text placeholder:text-text-subtle focus:border-focus-border focus:outline-none" />
           <span className="text-small text-text-muted" data-testid="records-table-count">{s.text ? `${rows.length} 件（読み込んだ ${page.rows.length} 件から）` : `${page.total} 件`}</span>
+          {page.outside && (
+            <span role="status" className="text-caption text-text-muted" data-testid="records-table-outside">
+              {outsideText(page.outside, now())}{page.held && page.held.added > 0 && !s.text ? `。新しい ${page.held.added} 件は、いちばん下にあります` : ''}
+            </span>
+          )}
           <div className="ml-auto flex items-center gap-1">
             <button type="button" className={CONTROL} aria-expanded={columnsOpen} onClick={() => setColumnsOpen(o => !o)}><Columns size={13} aria-hidden />列</button>
             <button type="button" className={CONTROL} disabled={!!s.loading} onClick={() => { void reloadTable(companyId, reads) }}><ArrowClockwise size={13} aria-hidden />読み直す</button>

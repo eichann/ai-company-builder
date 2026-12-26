@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { RecordsTableColumn, RecordsTableRow } from '../../../shared/records-table'
-import { filterRows, isOverdue, nextSort, pageNote, shownColumns, sortRows } from './model'
+import { filterRows, isOverdue, nextSort, pageNote, shownColumns, sortRows, outsideText } from './model'
 
 const row = (id: string, title: string, due: string | null, extra: Partial<RecordsTableRow> = {}): RecordsTableRow => ({
   id, title, stateLabel: 'まだ', finished: false, updatedAt: '2026-11-20T00:00:00Z',
@@ -59,4 +59,15 @@ test('the page note says when only part is read (and that sorting stays inside i
   const part = pageNote(200, 450)
   assert.equal(part.more, true)
   assert.match(part.text, /全 450 件のうち 200 件/)
+})
+
+test('an outside list says as of when (company time, the day when not today) and where the read stands, in one line', () => {
+  const now = Date.parse('2026-12-27T06:00:00Z')
+  const say = (state: 'read' | 'reading' | 'not-read', readAt: string | null) => outsideText({ name: '見本CRM', state, readAt }, now)
+  assert.equal(say('read', '2026-12-27T05:02:00Z'), '見本CRM の 14:02 の内容です')
+  assert.equal(say('read', '2026-12-26T14:59:00Z'), '見本CRM の 12/26 23:59 の内容です')
+  assert.equal(say('read', '2025-12-26T15:05:00Z'), '見本CRM の 2025/12/27 0:05 の内容です')
+  assert.equal(say('reading', '2026-12-27T05:02:00Z'), '見本CRM の 14:02 の内容です。新しい内容を読んでいます')
+  assert.equal(say('not-read', '2026-12-27T05:02:00Z'), '見本CRM の 14:02 の内容です。新しい内容は、いまは読めませんでした')
+  assert.equal(say('reading', null), '見本CRM から前に取り込んだ内容です。新しい内容を読んでいます')
 })

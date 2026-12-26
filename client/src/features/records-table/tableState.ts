@@ -3,12 +3,15 @@
 // another member or company: everything is tied to one scope, the member × the company).
 // Loads start from the member's presses (open, kind, 済み以外, 読み直す, さらに読む), never from an
 // effect; an answer that arrives after a newer question was asked is dropped (switching kinds fast).
+// One exception: while the server reads an outside system's changes behind a list, the open table asks
+// again (`followOutside`) and takes the result in place, once, when that read is over.
 import { create } from 'zustand'
+import type { OutsideListRead } from '../../../../shared/types/records'
 import { CALM } from '../../../shared/thing-words'
 import { RECORDS_TABLE_MAX_OFFSET, type RecordsTableColumn, type RecordsTableKind, type RecordsTableRow } from '../../../shared/records-table'
 import { useAuthStore } from '../../stores/authStore'
 import { readRecordsTablePage, type RecordsTableReads } from './api'
-import type { Sort } from './model'
+import { sortRows, type Sort } from './model'
 
 /** What one answer put on screen, and for which question. */
 export interface ShownPage {
@@ -28,6 +31,12 @@ export interface ShownPage {
    * would skip or repeat), the next page is past the query's reach, or the kind is gone.
    */
   stopped?: 'changed' | 'limit' | 'kindGone'
+  /** A list copied from an outside system: what the rows shown are as of. */
+  outside?: OutsideListRead
+  /** How often the table asked whether the outside's changes are read. */
+  followed?: number
+  /** Rows taken in place behind the member's back: the ids as they stood (until the member sorts or reads again), and how many came. */
+  held?: { order: string[]; added: number }
 }
 
 export interface TableState {
@@ -76,7 +85,7 @@ async function load(companyId: string, mode: 'replace' | 'more', reads?: Records
     useRecordsTableState.setState({ loading: null, error: { text: answer.error || DEFAULT_ERROR, offline: answer.offline }, page: same ? now.page : null })
     return
   }
-  const page = { kind: answer.kind, openOnly, available: answer.available, kinds: answer.kinds, columns: answer.columns, total: answer.total, ...(answer.notice ? { notice: answer.notice } : {}) }
+  const page = { kind: answer.kind, openOnly, available: answer.available, kinds: answer.kinds, columns: answer.columns, total: answer.total, ...(answer.notice ? { notice: answer.notice } : {}), ...(answer.outside ? { outside: answer.outside } : {}) }
   if (mode === 'replace' || !now.page) {
     useRecordsTableState.setState({ loading: null, kind: answer.kind, page: { ...page, rows: answer.rows, consumed: answer.rows.length } })
     return
@@ -94,8 +103,42 @@ async function load(companyId: string, mode: 'replace' | 'more', reads?: Records
   const changed = answer.total !== now.page.total || fresh.length < answer.rows.length
   useRecordsTableState.setState({
     loading: null,
-    page: { ...now.page, rows: [...now.page.rows, ...fresh], consumed: now.page.consumed + answer.rows.length, ...(changed ? { stopped: 'changed' as const } : {}) },
+    page: { ...now.page, rows: [...now.page.rows, ...fresh], ...(answer.outside?.state === 'reading' ? { outside: { ...answer.outside, readAt: now.page.outside?.readAt ?? null }, followed: 0 } : {}), ...(now.page.held ? { held: { ...now.page.held, added: 0 } } : {}), consumed: now.page.consumed + answer.rows.length, ...(changed ? { stopped: 'changed' as const } : {}) },
   })
+}
+
+/** How long before asking again whether the outside's changes are read: soon at first, then rarer. */
+export const followWaitMs = (followed: number): number => Math.min(30_000, Math.round(3_000 * 1.5 ** followed))
+
+/**
+ * Asks quietly whether the read of the outside's changes is over; when it is, every page the member had read is read
+ * again and taken at once, in place. Whatever they ask for meanwhile wins, and the rows, the text typed, the sorting
+ * and the columns are left alone until then.
+ */
+export async function followOutside(companyId: string, reads?: RecordsTableReads): Promise<void> {
+  const s = useRecordsTableState.getState()
+  const from = s.page
+  if (from?.outside?.state !== 'reading' || s.loading) return
+  const { kind, openOnly, asked, scope } = s
+  const still = () => { const now = useRecordsTableState.getState(); return now.asked === asked && now.scope === scope && now.page === from }
+  const askAgain = () => { if (still()) useRecordsTableState.setState({ page: { ...from, followed: (from.followed ?? 0) + 1 } }) }
+  const rows = new Map<string, RecordsTableRow>()
+  let consumed = 0
+  for (;;) {
+    const answer = await readRecordsTablePage(companyId, { kind, openOnly, offset: consumed }, reads).catch(() => null)
+    if (!still()) return
+    if (!answer?.success || !answer.available || answer.kind !== kind || answer.outside?.state === 'reading') return askAgain()
+    for (const r of answer.rows) if (!rows.has(r.id)) rows.set(r.id, r)
+    consumed += answer.rows.length
+    if (answer.rows.length > 0 && consumed < Math.min(from.consumed, answer.total)) continue
+    const { kinds, columns, total, notice, outside } = answer
+    const order = from.held?.order ?? sortRows(from.rows, useRecordsTableState.getState().sort).map(r => r.id)
+    const added = [...rows.keys()].filter(id => !order.includes(id))
+    useRecordsTableState.setState({
+      page: { kind, openOnly, available: true, kinds, columns, total, ...(notice ? { notice } : {}), ...(outside ? { outside } : {}), rows: [...rows.values()], consumed, held: { order: [...order, ...added], added: added.length } },
+    })
+    return
+  }
 }
 
 /** Opening the tab (［表で見る］, ⌘K): a fresh read; another member or company starts from nothing; nobody (null) reads nothing. */
@@ -121,7 +164,10 @@ export const reloadTable = (companyId: string, reads?: RecordsTableReads) => loa
 export const readMore = (companyId: string, reads?: RecordsTableReads) => load(companyId, 'more', reads)
 
 export const setText = (text: string) => useRecordsTableState.setState({ text })
-export const setSort = (sort: Sort) => useRecordsTableState.setState({ sort })
+/** The member's own sorting: the rows go where it puts them, the ones held in place too. */
+export const setSort = (sort: Sort) => useRecordsTableState.setState(s => {
+  return s.page?.held ? { sort, page: { ...s.page, held: undefined } } : { sort }
+})
 export const pickColumns = (kind: string, fields: string[]) =>
   useRecordsTableState.setState(s => ({ picked: { ...s.picked, [kind]: fields } }))
 

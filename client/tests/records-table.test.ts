@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { coreTypeDefinitions } from '../../shared/core/core-types'
 import { parseTypeFile, type TypeDefinition } from '../../shared/core/record-types'
-import type { RecordSummary } from '../../shared/types/records'
+import type { OutsideListRead, RecordSummary } from '../../shared/types/records'
 import { createRecordsTableApi } from '../electron/features/records-table/ipc'
 import { columnsOf, kindsOf, openStatesOf } from '../shared/records-table'
 
@@ -15,7 +15,7 @@ const summary = (id: string, fields: RecordSummary['fields'] = {}, extra: Partia
   id, type: 'task', typeVersion: 1, title: id, summary: '', path: null, state: 'todo', fields, version: 1, updatedAt: '2026-11-20T00:00:00Z', ...extra,
 })
 
-function server(records: RecordSummary[], opts: { status?: number; code?: string; defs?: TypeDefinition[] } = {}) {
+function server(records: RecordSummary[], opts: { status?: number; code?: string; defs?: TypeDefinition[]; outside?: OutsideListRead } = {}) {
   const bodies: unknown[] = []
   const fetch = (async (url: string, init?: RequestInit) => {
     const path = new URL(url).pathname
@@ -23,7 +23,7 @@ function server(records: RecordSummary[], opts: { status?: number; code?: string
     if (opts.status) return json({ code: opts.code }, opts.status)
     if (path.endsWith('/records/types')) return json({ data: { types: (opts.defs ?? defs).map(d => ({ definition: d, source: 'core', versions: [d.version] })) } })
     if (path.endsWith('/members')) return json({ data: [{ userId: 'u-sato', name: '佐藤' }] })
-    if (path.endsWith('/records/query')) { bodies.push(JSON.parse(String(init?.body))); return json({ data: { total: 7, records } }) }
+    if (path.endsWith('/records/query')) { bodies.push(JSON.parse(String(init?.body))); return json({ data: { total: 7, records, ...(opts.outside ? { outside: opts.outside } : {}) } }) }
     return json({}, 404)
   }) as typeof fetch
   const api = createRecordsTableApi({ baseUrl: () => 'https://acb.example', cookies: () => ['s=1'], fetch, log: { warn: () => {} } })
@@ -142,4 +142,14 @@ test('a meeting\'s machinery (議事録の版, 議事録への目印) is never a
   assert.ok(!fields.includes('doc_version') && !fields.includes('source_ref'), fields.join(','))
   assert.ok(fields.includes('meeting_at') && fields.includes('attendees'))
   assert.doesNotMatch(JSON.stringify(page.rows[0].cells), /notes:7|"event"/)
+})
+
+test('where an outside list stands is handed on as the server says it, and absent when it says nothing', async () => {
+  const outside: OutsideListRead = { name: '見本CRM', state: 'reading', readAt: null }
+  const ask = async (o?: OutsideListRead) => {
+    const page = await server([], o ? { outside: o } : {}).api.page('c1', { kind: 'task', openOnly: false, offset: 0 })
+    assert.ok(page.success)
+    return page.outside
+  }
+  assert.deepEqual([await ask(outside), await ask()], [outside, undefined])
 })
