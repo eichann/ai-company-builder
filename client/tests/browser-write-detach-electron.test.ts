@@ -31,7 +31,8 @@ interface Case {
   page: unknown
 }
 interface Landed { url: string; text: string | null }
-interface Result { error?: string; cases: Case[]; uncut: { answer: unknown; formLanded: Landed; redirectLanded: Landed; fetchRedirect: unknown; copies: number; originals: number; records: string[] } }
+interface Lost { how: string; kind: string; entered: boolean; reached: boolean; answers: string[]; attached: boolean; alive: boolean; handed: number; before: number; after: number; told: boolean[] }
+interface Result { error?: string; cases: Case[]; gone: Lost[]; uncut: { answer: unknown; formLanded: Landed; redirectLanded: Landed; fetchRedirect: unknown; copies: number; originals: number; records: string[] } }
 let result: Result
 
 function freePort(): Promise<number> {
@@ -65,7 +66,7 @@ before(async () => {
     // On a timeout the child is killed and its end awaited before failing, so the folder it writes in can be
     // removed after it (`shared/testing/temp-dirs.ts`).
     let timedOut = false
-    const timer = setTimeout(() => { timedOut = true; child.kill('SIGKILL') }, 230_000)
+    const timer = setTimeout(() => { timedOut = true; child.kill('SIGKILL') }, 320_000)
     child.on('close', () => { clearTimeout(timer); if (timedOut) reject(new Error(`the Electron harness did not finish:\n${out.slice(-4000)}`)); else resolve(out.slice(-4000)) })
   })
   const file = path.join(dir, 'result.json')
@@ -85,6 +86,25 @@ test('whenever and however the window\'s DevTools connection goes, the site gets
     assert.equal(c.originals, 0, `${label(c)}: the page's original reached the site (${JSON.stringify(c)})`)
     assert.ok(c.copies <= 1, `${label(c)}: two copies`)
     if (c.copies === 1) assert.ok(c.permits >= 1, `${label(c)}: a copy without a permit`)
+  }
+})
+
+test('a write the page itself gave up or left behind before it was parked, refused or parked all the same, never reaches the site, while the connection lives and after the window closed; one the connection went under does, and is told so', { skip }, t => {
+  assert.equal(result.gone.length, 10)
+  // All of them first: a failure below hides none of what was measured.
+  for (const g of result.gone) t.diagnostic(JSON.stringify(g))
+  const refused = (g: Lost) => g.answers.some(a => a.startsWith('Fetch.continueRequest: ') && !a.endsWith(': ok'))
+  assert.ok(result.gone.some(g => g.how !== 'detach' && refused(g)), 'one of them at least was gone before it was parked')
+  for (const g of result.gone) {
+    const of = JSON.stringify(g)
+    // Chromium may still park a write its page let go of (`keepalive`): it is held as any other.
+    assert.deepEqual([g.entered, g.reached], [true, true], of)
+    if (refused(g)) assert.equal(g.handed, 0, of)
+    // Nothing of it can have left: nothing is said of it, then or when the window closes.
+    if (g.how !== 'detach' && refused(g)) assert.deepEqual(g.told, [], of)
+    if (g.how === 'detach') { assert.deepEqual([g.before, g.told], [1, [true]], of); continue }
+    assert.deepEqual([g.attached, g.alive], [true, true], of)
+    assert.deepEqual([g.before, g.after], [0, 0], of)
   }
 })
 

@@ -136,8 +136,6 @@ export function createPageDebugger<Page extends GatedPage>(
   const parked = new Map<string, { request: PausedRequest; hold: NonNullable<PageGate<Page>['hold']> }>()
   /** Parked writes whose `Fetch.continueRequest` Chromium has not answered yet (a detach now may let the original go). */
   const parking = new Set<string>()
-  /** A parking Chromium refused since the connection was made (the connection may be going: its original may have gone). */
-  let parkingFailed = false
   const endRecording = (reason: 'closed' | 'lost' | 'sign-in' | 'not-held') => {
     const r = recorder
     if (!r) return
@@ -262,10 +260,15 @@ export function createPageDebugger<Page extends GatedPage>(
         await contents.debugger.sendCommand('Fetch.continueRequest', { requestId, url: PARKED_WRITE_URL, interceptResponse: true })
         parking.delete(requestId)
       } catch {
-        parking.delete(requestId)
         parked.delete(requestId)
-        parkingFailed = true
-        try { await contents.debugger.sendCommand('Fetch.failRequest', { requestId, errorReason: 'BlockedByClient' }) } catch { /* gone */ }
+        // Refused: the page gave the request up, or the connection is going and lets the original out. It counts as one that
+        // may have gone (`onDetach`) until either is known: it was failed here after all, or the connection still answers —
+        // then Chromium held it to its end (browser-write-detach-electron.test.ts).
+        try { await contents.debugger.sendCommand('Fetch.failRequest', { requestId, errorReason: 'BlockedByClient' }) } catch {
+          // Asked of the browser itself: a page that is stuck answers nothing.
+          try { await contents.debugger.sendCommand('Page.getNavigationHistory') } catch { return }
+        }
+        parking.delete(requestId)
       }
       return
     }
@@ -384,7 +387,7 @@ export function createPageDebugger<Page extends GatedPage>(
     // page made it. The run is told which (`BrowserWorkHooks.detached`): nothing more of it is sent either way, and a
     // write is counted unknown only when its original may have gone (independent review of #856; the parking since the
     // fix of the detach that let the original out).
-    const mayHaveGone = parking.size > 0 || parkingFailed
+    const mayHaveGone = parking.size > 0
     const hadWrite = heldIds.size > 0 || parked.size > 0 || mayHaveGone
     // Stopped before the run was handed it: said like any other stop.
     for (const { request } of parked.values()) refuse(state, hostForLog(request.url), 'ai-unchecked-write')
@@ -434,7 +437,6 @@ export function createPageDebugger<Page extends GatedPage>(
     pendingAttach = false
     if (contents.isDestroyed() || state.mode !== 'ai' || owner.holder() !== 'ai') return
     const dbg = connect()
-    parkingFailed = false
     await dbg.sendCommand('Fetch.enable', { patterns: [{ urlPattern: '*', requestStage: 'Request' }] })
     if (gate?.dismissDialogs) {
       await dbg.sendCommand('Page.enable')

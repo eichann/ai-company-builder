@@ -104,10 +104,26 @@ void test('the connection goes: a parked write cannot have left, one whose parki
   assert.deepEqual(early.gone, [true])
 
   const refused = await working(async () => ({ kind: 'fail' }))
-  refused.contents.debugger.answers = method => { if (method === 'Fetch.continueRequest') throw new Error('gone'); return {} }
+  refused.contents.debugger.answers = () => { throw new Error('gone') }
   assert.deepEqual((await sends(refused, SAVE)).map(c => c.method), ['Fetch.continueRequest', 'Fetch.failRequest'])
   refused.contents.debugger.goes()
   assert.deepEqual(refused.gone, [true])
+
+  // Never answered any more: not known either.
+  const silent = await working(async () => ({ kind: 'fail' }))
+  silent.contents.debugger.answers = method => { if (method.startsWith('Fetch.')) throw new Error('gone'); return new Promise(() => {}) }
+  await sends(silent, SAVE)
+  silent.contents.debugger.goes()
+  assert.deepEqual(silent.gone, [true])
+
+  // The page gave it up, or it was failed after all, while the connection lives: nothing can have left, now or when the window goes.
+  for (const refuses of [['Fetch.continueRequest', 'Fetch.failRequest'], ['Fetch.continueRequest']]) {
+    const lives = await working(async () => ({ kind: 'fail' }))
+    lives.contents.debugger.answers = method => { if (refuses.includes(method)) throw new Error('Invalid InterceptionId.'); return {} }
+    await sends(lives, SAVE)
+    lives.contents.debugger.goes()
+    assert.deepEqual(lives.gone, [], String(refuses))
+  }
 
   // Held, its answer still open: the copy can no longer be sent.
   let send: HeldPageWrite['send'] | null = null

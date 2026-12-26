@@ -30,7 +30,7 @@ const writeResult = (value: unknown) => {
   fs.writeFileSync(`${file}.tmp`, JSON.stringify(value))
   fs.renameSync(`${file}.tmp`, file)
 }
-setTimeout(() => { writeResult({ error: 'the harness timed out' }); app.exit(1) }, 200_000)
+setTimeout(() => { writeResult({ error: 'the harness timed out' }); app.exit(1) }, 290_000)
 
 /** A save that reached the site: the run's copy (main's request: `no-cors`) or the page's own original. */
 interface Hit { name: string; original: boolean; end: number }
@@ -39,6 +39,7 @@ const answerAfter = new Map<string, number>()
 const PAGE = `<!doctype html><meta charset="utf-8"><title>w</title><p>w</p><script>
 window.save = name => fetch('/w/save', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name }) })
   .then(async r => ({ status: r.status, body: await r.json() }), () => 'failed')
+window.held = (name, keepalive) => { const c = new AbortController(); window.giveUp = () => c.abort(); fetch('/w/save', { method: 'POST', keepalive, signal: c.signal, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name }) }).catch(() => {}); return 'sent' }
 window.keep = name => { fetch('/w/save', { method: 'POST', keepalive: true, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name }) }).catch(() => {}); return 'sent' }
 window.form = (name, to = '/w/save') => { const f = document.createElement('form'); f.method = 'POST'; f.action = to; const i = document.createElement('input'); i.name = 'name'; i.value = name; f.appendChild(i); document.body.appendChild(f); f.submit(); return 'sent' }
 </script>`
@@ -127,6 +128,62 @@ async function one(i: number, when: When, how: How, kind: Kind) {
   return out
 }
 
+type Lost = 'gives-up' | 'reload' | 'empty' | 'moves' | 'detach'
+/**
+ * The page's write is gone before Chromium is told to park it: the page gave it up, or left it behind. `detach`: the
+ * connection goes at that same moment instead, which lets the original out (the harness can see one).
+ */
+async function lost(i: number, how: Lost, kind: Kind) {
+  const name = `l${i}`
+  const win = shell.open({ partition: browserPartition(`user-${i}`, 'company-1', 'op.test'), site, openedBy: 'ai', onClosed: () => {} })
+  const page = win.webContents
+  await new Promise<void>(resolve => { if (!page.isLoading() && page.getURL()) resolve(); else page.once('did-stop-loading', () => resolve()) })
+  await page.loadURL('https://op.test/w')
+  const told: boolean[] = []
+  let handed = 0
+  const entered = await win.browse.enter(() => false, { holdWrite: async () => { handed++; return { kind: 'fail' } }, neverRead: () => false, detached: may => { told.push(may) } })
+  const dbg = page.debugger
+  const real = dbg.sendCommand.bind(dbg)
+  /** What Chromium answered about that request, in order. */
+  const answers: string[] = []
+  let paused = () => {}
+  let go = () => {}
+  const isPaused = new Promise<void>(resolve => { paused = resolve })
+  const isGone = new Promise<void>(resolve => { go = resolve })
+  let id: unknown
+  dbg.sendCommand = async (method: string, params?: Record<string, unknown>, ...more: string[]) => {
+    const parks = method === 'Fetch.continueRequest' && typeof params?.url === 'string'
+    if (parks) { id = params.requestId; paused(); await isGone }
+    const about = parks || (id !== undefined && params?.requestId === id)
+    try {
+      const answer: unknown = await real(method, params, ...more)
+      if (about) answers.push(`${method}: ok`)
+      return answer
+    } catch (error) {
+      if (about) answers.push(`${method}: ${error instanceof Error ? error.message : String(error)}`)
+      throw error
+    }
+  }
+  void page.executeJavaScript(kind === 'form' ? `form('${name}')` : `held('${name}', ${kind === 'keepalive'})`, true).catch(() => {})
+  const reached = await Promise.race([isPaused.then(() => true), wait(10_000).then(() => false)])
+  if (how === 'gives-up') await page.executeJavaScript('giveUp(); 1', true)
+  else if (how === 'reload') { const loaded = new Promise<void>(resolve => page.once('did-finish-load', () => resolve())); page.reload(); await Promise.race([loaded, wait(10_000)]) }
+  else if (how === 'empty') await page.loadURL('about:blank').catch(() => {})
+  else if (how === 'moves') await page.loadURL('https://op.test/w/done').catch(() => {})
+  else dbg.detach()
+  await wait(300)
+  go()
+  await wait(1500)
+  const originals = () => hits.filter(h => h.name === name).length
+  const attached = dbg.isAttached()
+  // Whether the connection still answers, asked of the browser itself (a page that is stuck answers nothing).
+  const alive = attached && await Promise.race([real('Page.getNavigationHistory').then(() => true, () => false), wait(3000).then(() => false)])
+  const before = originals()
+  win.close()
+  await wait(1500)
+  return { how, kind, entered, reached, answers, attached, alive, handed, before, after: originals(), told }
+}
+
 /** The same window and page, nothing cut: the page still gets the site's answer through the held write (its flow goes on). */
 async function uncut(i: number) {
   const win = shell.open({ partition: browserPartition(`user-${i}`, 'company-1', 'op.test'), site, openedBy: 'ai', onClosed: () => {} })
@@ -178,6 +235,13 @@ app.whenReady().then(async () => {
   const out: unknown[] = []
   let i = 0
   for (const [when, how, kind] of cases) out.push(await one(i++, when, how, kind))
-  writeResult({ cases: out, uncut: await uncut(i++) })
+  const whole = await uncut(i++)
+  const gone: unknown[] = []
+  const losses: Array<[Lost, Kind]> = [
+    ['gives-up', 'fetch'], ['gives-up', 'keepalive'], ['reload', 'fetch'], ['reload', 'keepalive'], ['empty', 'fetch'], ['empty', 'keepalive'],
+    ['moves', 'fetch'], ['moves', 'keepalive'], ['moves', 'form'], ['detach', 'fetch'],
+  ]
+  for (const [how, kind] of losses) gone.push(await lost(i++, how, kind))
+  writeResult({ cases: out, gone, uncut: whole })
   app.exit(0)
 }).catch(error => { writeResult({ error: error instanceof Error ? error.stack : String(error) }); app.exit(1) })
