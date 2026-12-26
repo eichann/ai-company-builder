@@ -363,8 +363,9 @@ export function raisesOver(before: Partial<Summary>, now: Summary): Raise[] {
     const added = [...new Set([...now.usedByAreas[a], ...now.usedByOutside[a]])].filter(n => !was.has(n))
     for (const n of added) out.push({ key: `entry ${a} ${n}`, by: 1 })
     // Each new name makes the entrance one larger: its entry line says so. What is left is a growth no name explains.
+    // `*` of an area with its own index (`import * as`) takes no new export, so it explains none; a flat area counts it.
     // A baseline from before the entrance was counted has nothing to compare with.
-    const unexplained = now.entrance[a] - (before.entrance?.[a] ?? now.entrance[a]) - added.length
+    const unexplained = now.entrance[a] - (before.entrance?.[a] ?? now.entrance[a]) - added.filter(n => n !== '*').length
     if (unexplained > 0) out.push({ key: `entrance ${a}`, by: unexplained })
   }
   return out

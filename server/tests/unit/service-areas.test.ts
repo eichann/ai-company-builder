@@ -114,6 +114,9 @@ describe('基準を増やすには、承認された行が要る（PR の中で�
     const wider = { ...after, edges: {}, entrance: { ...after.entrance, records: 3 } }
     expect(raisesOver(before, wider)).toEqual([{ key: 'entry records a#y', by: 1 }, { key: 'entrance records', by: 1 }])
     expect(uncovered(raisesOver(before, wider), lines('オーナー'), '2026-12-21')).toEqual([{ key: 'entrance records', by: 1 }])
+    // `import * as` from an area's index takes no new export: it does not cover one.
+    const star = { ...after, edges: {}, usedByAreas: { ...before.usedByAreas!, records: ['a#x', '*'] } }
+    expect(raisesOver(before, star)).toEqual([{ key: 'entry records *', by: 1 }, { key: 'entrance records', by: 1 }])
     // A name already given, now taken from another area too, is no new name: the import across areas is what waits.
     const again = { ...after, edges: { 'mail→records': 1 }, usedByAreas: before.usedByAreas!, usedByOutside: { ...after.usedByOutside, records: ['a#x'] }, entrance: { ...after.entrance, records: 1 } }
     expect(raisesOver(before, again)).toEqual([{ key: 'edge mail→records', by: 1 }])
