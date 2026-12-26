@@ -63,6 +63,24 @@ export function neverRan(said: unknown): boolean {
   return said instanceof Error && String((said as NodeJS.ErrnoException).syscall).startsWith('spawn')
 }
 
+/** How long a program that takes no more input may go on before that alone is its failure. */
+const END_AFTER_REFUSED_INPUT_MS = 3000
+
+/**
+ * Writing to a program failed. That alone does not say what went wrong: one that never ran, was not signed in or gave up
+ * closes its input first and ends a moment later, in either order. So its end decides, told by the caller's own `error`,
+ * `exit` or `close`; `goesOn` is called only for a program still there after the wait.
+ */
+export function onInputRefused(child: ChildProcess, goesOn: () => void, waitMs = END_AFTER_REFUSED_INPUT_MS): void {
+  let refused = false
+  child.stdin?.on('error', () => {
+    if (refused) return
+    refused = true
+    const timer = setTimeout(() => { if (child.exitCode === null && child.signalCode === null) goesOn() }, waitMs)
+    child.once('exit', () => clearTimeout(timer))
+  })
+}
+
 const CLOSE_INHERITED_THEN_EXEC =
   'for f in /dev/fd/*; do n="${f##*/}"; [ "$n" -gt 2 ] 2>/dev/null && eval "exec $n>&-" 2>/dev/null || true; done; exec "$0" "$@"'
 

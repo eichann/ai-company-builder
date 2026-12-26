@@ -291,7 +291,7 @@ test('no answer: unknown, reported, the run sends nothing more and the write is 
   const site: Site = { requests: [], answer: n => (n === 1 ? null : ok201()) }
   const { writer, calls } = writerWorld([frame({ max: 3, left: 3 })])
   assert.equal((await writer.hold(held(site, 'POST', '/coupons', FORM, 'name=a'))).kind, 'fail')
-  assert.equal(writer.locked(), true)
+  assert.equal(writer.halted(), 'in-doubt')
   // The page's own retry of the same save is a new hold: refused, nothing asked, nothing sent.
   assert.equal((await writer.hold(held(site, 'POST', '/coupons', FORM, 'name=a'))).kind, 'fail')
   assert.deepEqual(site.requests, ['POST /coupons name=a'])
@@ -321,7 +321,7 @@ test('a stop while the permit is on its way: not sent, told not_sent; a 5xx answ
   const w3 = writerWorld([frame({ max: 3, left: 3 })])
   assert.equal((await w3.writer.hold(held(site3, 'POST', '/coupons', FORM, 'name=a'))).kind, 'fulfill')
   assert.ok(w3.calls.includes('report 1 unknown'))
-  assert.equal(w3.writer.locked(), true)
+  assert.equal(w3.writer.halted(), 'in-doubt')
 })
 
 test('a write the site refused (a 4xx) is `site-refused`: told refused, the page gets the error, the run goes on; the corrected try is a new permit within the max', async () => {
@@ -330,7 +330,7 @@ test('a write the site refused (a 4xx) is `site-refused`: told refused, the page
   const first = await writer.hold(held(site, 'POST', '/coupons', FORM, 'name='))
   assert.equal(first.kind, 'fulfill')
   assert.equal((first as Extract<HeldPageWriteAnswer, { kind: 'fulfill' }>).status, 422, 'the page shows the site\'s own error')
-  assert.equal(writer.locked(), false)
+  assert.equal(writer.halted(), null)
   assert.equal(writer.frames()[0].left, 1, 'the refused write used its unit')
   // Nothing is resent by itself: only the page's next save (a new hold) asks again.
   assert.deepEqual(site.requests, ['POST /coupons name='])
@@ -348,7 +348,7 @@ test('only the listed 4xx are refused; every other status stays unknown and lock
     const site: Site = { requests: [], answer: () => ({ status, body: '' }) }
     const { writer, calls } = writerWorld([frame({ max: 2, left: 2 })])
     await writer.hold(held(site, 'POST', '/coupons', FORM, 'name=a'))
-    assert.equal(writer.locked(), true, String(status))
+    assert.equal(writer.halted(), 'in-doubt', String(status))
     assert.ok(calls.includes('report 1 unknown'), String(status))
   }
   for (const status of [400, 401, 403, 404, 405, 410, 411, 413, 414, 415, 419, 422]) assert.equal(browserWriteAnswerKind(status), 'refused', String(status))
@@ -393,7 +393,7 @@ test('a {made} frame: the maker\'s id goes with its done report, and only that i
   const site3: Site = { requests: [], answer: madeAnswer }
   const w3 = writerWorld(frames(), { report: async () => ({ kind: 'refused', status: 400, code: 'BROWSER_FRAME_BAD_REQUEST' }) as BrowserLinesAnswer })
   await w3.writer.hold(held(site3, 'POST', '/plans', FORM, 'title=x'))
-  assert.equal(w3.writer.locked(), true)
+  assert.equal(w3.writer.halted(), 'in-doubt')
   assert.equal((await w3.writer.hold(held(site3, 'POST', '/plans/p77/items', FORM, 'name=a'))).kind, 'fail')
   assert.deepEqual(site3.requests, ['POST /plans title=x'])
 
@@ -1151,7 +1151,7 @@ test('the window\'s DevTools connection gone while a write is held: its copy is 
   assert.ok(w.calls.includes('report 1 unknown'), w.calls.join(','))
   assert.deepEqual(w.writer.records().map(r => r.outcome), ['unknown'])
   assert.deepEqual(w.writer.log().map(l => l.outcome), ['unknown'])
-  assert.equal(w.writer.locked(), true)
+  assert.equal(w.writer.halted(), 'in-doubt')
   assert.equal((await w.writer.hold(held(site, 'POST', '/coupons', FORM, 'name=b'))).kind, 'fail')
   assert.deepEqual(site.requests, [])
 })
@@ -1620,7 +1620,7 @@ test('an older server (no `refused`): the refused report is not recorded → kep
   const site: Site = { requests: [], answer: () => ({ status: 422, body: '{}' }) }
   const { writer } = writerWorld([frame({ max: 2, left: 2 })], { report: async () => ({ kind: 'refused', code: 'BROWSER_FRAME_BAD_REQUEST' }) })
   await writer.hold(held(site, 'POST', '/coupons', FORM, 'name='))
-  assert.equal(writer.locked(), true)
+  assert.equal(writer.halted(), 'in-doubt')
   assert.deepEqual(writer.records().map(r => r.outcome), ['unknown'])
   assert.deepEqual(writer.log().map(l => l.outcome), ['unknown'])
 
@@ -2362,7 +2362,7 @@ test('sent is not done: a refused write is "not saved" only when its address, re
     await writer.hold(held(site, 'POST', '/coupons', JSON_TYPE, '{}'))
     assert.deepEqual(reports.map(r => [r.result, r.checked]), [['refused', checked]])
     assert.equal(writer.records()[0].refusal, refusal)
-    assert.equal(writer.locked(), false)
+    assert.equal(writer.halted(), null)
   }
   // The card says which: never "not saved" from the status alone.
   assert.match(CW.siteRefusedStatus(422), /確かめられていません/)
@@ -2599,14 +2599,14 @@ test('a redirect away (to a sign-in page or another host) is unknown, never done
     const w = writerWorld([frame({ max: 2, left: 2 })])
     await w.writer.hold(held(site, 'POST', '/coupons', FORM, 'name=a'))
     assert.ok(w.calls.includes('report 1 unknown'), location)
-    assert.equal(w.writer.locked(), true, location)
+    assert.equal(w.writer.halted(), 'in-doubt', location)
   }
   for (const location of ['/coupons/7', '/sessions/12', '/authors/3']) {
     const site: Site = { requests: [], answer: redirect(location) }
     const w = writerWorld([frame({ max: 2, left: 2 })])
     await w.writer.hold(held(site, 'POST', '/coupons', FORM, 'name=a'))
     assert.ok(w.calls.includes('report 1 done'), location)
-    assert.equal(w.writer.locked(), false, location)
+    assert.equal(w.writer.halted(), null, location)
   }
 })
 
@@ -2684,7 +2684,7 @@ test('the page after a send speaks only for a send answered before the look bega
   assert.deepEqual(writer.seen().map(s => s.state), ['sending'], 'nor is it left out for the operator')
   await writer.look()('sign-in')
   assert.deepEqual(calls, ['unknown'])
-  assert.equal(writer.locked(), true)
+  assert.equal(writer.halted(), 'in-doubt')
   assert.deepEqual(writer.records().map(r => [r.outcome, r.answerText]), [['unknown', null]])
   await writer.look()('page')
   assert.deepEqual(calls, ['unknown'], 'told once')
@@ -2723,7 +2723,7 @@ test('the page after a send speaks only for a send answered before the look bega
   stopped.site.answer = () => ({ status: 200, body: '<form><input name="p" type="password"></form>' })
   await stopped.save()
   await stopped.writer.look()('none')
-  assert.deepEqual([stopped.calls, stopped.writer.records()[0].signedOut, stopped.writer.locked()], [['unknown'], true, true])
+  assert.deepEqual([stopped.calls, stopped.writer.records()[0].signedOut, stopped.writer.halted()], [['unknown'], true, 'in-doubt'])
 })
 
 test('a permit refused because the run has no promise ends the run: the next write is not even asked for', async () => {
@@ -3197,6 +3197,55 @@ test('a Skill\'s account marker: a write is sent only while the site has the acc
   }
 })
 
+const accountRun = async (accounts: Array<string | null>, over: Partial<WorkWorld> = {}) => {
+  const seen: Array<Parameters<BrowserWorkRow['ended']>[0]> = []
+  const t = workWorld({ promise: true, answers: [CLICK_SAVE, CLICK_SAVE, DONE_PLAIN], accounts, frameStart: () => ({ kind: 'ok', value: { ...BOUND({ max: 2, left: 2 }), accountMarker: 'acct-id' } }), ...over })
+  const { words } = await t.wiring.work({
+    companyId: COMPANY, conversationId: 'c-1', companyRoot: null, site: HOST, task: '1件', skill: 'coupons', said: [], values: PERSON, items: [], signal: new AbortController().signal, onCard: () => {},
+    row: { unfit: () => null, sameAccount: () => true, let: async () => ({ id: 'br_1', part: 'p' }), ask: async () => 'denied', ended: e => { seen.push(e) } },
+  })
+  return { ...t, words, end: seen[0], result: viewOf(t.wiring)?.result, card: viewOf(t.wiring)?.card }
+}
+
+test('kept back for the site\'s account before anything left: told as not sent, another account and an unreadable one each by its own name, whichever of the three looks found it', async () => {
+  for (const [accounts, why] of [
+    [['d-1', 'd-2'], 'other-account'], [['d-1', 'd-1', 'd-2'], 'other-account'], [['d-1', 'd-1', 'd-1', 'd-2'], 'other-account'],
+    [['d-1', null], 'account-unread'], [['d-1', 'd-1', null], 'account-unread'], [['d-1', 'd-1', 'd-1', null], 'account-unread'],
+    [[null, 'd-1'], 'account-unread'], [[null, null], 'account-unread'],
+  ] as const) {
+    const t = await accountRun([...accounts])
+    const where = JSON.stringify(accounts)
+    assert.deepEqual(t.end.end, { kind: 'stopped', why, nothingWritten: true }, where)
+    assert.deepEqual([t.end.standing, t.end.notDone.map(r => [r.outcome, r.why]), t.w.calls.includes('framePermit'), t.w.site.requests.length], ['not-done', [['refused', why]], false, 0], where)
+    assert.deepEqual([t.result?.outcome, t.result?.unknown, t.result?.notDone.length], ['stopped', [], 1], where)
+    assert.ok(t.words.startsWith(W.stoppedBy[why]) && t.words.includes(W.nothingWrittenFooter), t.words)
+    assert.ok(t.card?.headline.startsWith(W.stoppedBy[why]), t.card?.headline)
+    assert.ok(t.w.calls.some(c => c.startsWith('runFinish {"outcome":"stopped","reason":"refused"')), where)
+  }
+  assert.doesNotMatch(W.stoppedBy['account-unread'], /違っていた/)
+})
+
+test('looking at the site\'s account fails: that is unreadable, never the same account; nothing is asked or sent', async () => {
+  const site: Site = { requests: [], answer: ok201 }
+  let permits = 0
+  const writer = createFrameWriter({
+    companyId: COMPANY, runId: FRAME_RUN, host: HOST, frames: [frame({ max: 1, left: 1 })], going: () => true, stepsSoFar: () => 0,
+    api: { framePermit: async () => { permits++; return { kind: 'no-answer' } }, frameReport: async () => ({ kind: 'ok', value: {} }) },
+    accountStop: async () => { throw new Error('gone') },
+  })
+  assert.equal((await writer.hold(held(site, 'POST', '/coupons', JSON_TYPE, '{"title":"冬"}'))).kind, 'fail')
+  assert.deepEqual([writer.halted(), permits, site.requests.length], ['account-unread', 0, 0])
+})
+
+test('the site\'s account stops a run something of which may have reached the site: still in doubt, never "not sent"', async () => {
+  // One write went in (the look after it, then the next write's first look finds another account or none).
+  for (const last of ['d-2', null]) {
+    const t = await accountRun(['d-1', 'd-1', 'd-1', 'd-1', last])
+    assert.deepEqual([t.w.site.requests.length, t.end.done.length, t.end.end.kind, t.end.standing, t.result?.outcome], [1, 1, 'unknown', 'in-doubt', 'unknown'], String(last))
+    assert.ok(t.w.calls.some(c => c.startsWith('runFinish {"outcome":"failed","reason":"write-unknown"')), 'the server is told so too')
+  }
+})
+
 test('a Skill\'s account marker: a write goes only to the account the approved preview, or the stopped request it goes on from, was made with', async () => {
   const MARKED = { ...started({ needsApproval: true }), accountMarker: 'acct-id' }
   // Another account while the card waited for ［任せる］.
@@ -3396,7 +3445,7 @@ test('事前テスト: the window losing its hold while the check is asked is un
   })
   assert.equal(await other.tool.execute({ site: HOST, task: '試す', skill: 'coupons', trial: true }), TW.forAi.refused)
   assert.equal(other.w.calls.some(c => c.startsWith('frameTrialCheck')), false)
-  assert.ok((viewNow(other)?.card?.headline ?? '').includes('試しを始めたときと違うか'))
+  assert.ok((viewNow(other)?.card?.headline ?? '').includes('試しを始めたときと違いました'))
   assert.deepEqual(other.w.site.requests, [])
 })
 

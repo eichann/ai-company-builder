@@ -397,6 +397,36 @@ void test('while the page loads nothing waits in it to be put in later: once it 
   }
 })
 
+void test('the site\'s second window with its gate on waits for that no more', async t => {
+  const w = await operated()
+  page(w.contents, '/')
+  const set = t.mock.method(globalThis, 'setTimeout')
+  const cleared = t.mock.method(globalThis, 'clearTimeout')
+  await withSecond(w)
+  const gates = set.mock.calls.filter(c => c.arguments[1] === 10_000 && /browser-window-pages/.test(c.stack.stack ?? '')).map(c => c.result)
+  assert.equal(gates.length, 1)
+  assert.ok(cleared.mock.calls.some(c => c.arguments[0] === gates[0]), 'its timer is cleared')
+  w.window.close()
+})
+
+void test('a page that goes on loading for longer than a script is waited for: nothing goes in, not later either', async () => {
+  await Promise.all(PUTS.filter(p => p.last !== null).map(async ({ action, last, ...more }) => {
+    const w = await operated()
+    page(w.contents, '/')
+    await w.window.browse.snapshot()
+    const listeners = () => [w.contents.listenerCount('did-stop-loading'), w.contents.listenerCount('destroyed')]
+    const before = listeners()
+    const ran = meanwhile(w.contents, { ...more, last: BROWSE_DATE_KIND_SCRIPT }, () => { w.contents.loading = true })
+    if (action.do === 'select') w.contents.loading = true
+    assert.equal((await w.window.browse.act(action, go())).outcome, 'failed')
+    assert.deepEqual(listeners(), before, 'nothing waits for its end any more')
+    w.contents.loaded()
+    await new Promise(r => setTimeout(r, 20))
+    assert.equal(ran.includes(last!), false, JSON.stringify(action))
+    w.window.close()
+  }))
+})
+
 void test('a scroll going on down for words stops with the page it began on: never the one that came in its place', async () => {
   const w = await operated()
   page(w.contents, '/')

@@ -108,6 +108,10 @@ export const BROWSER_LIST_TOOL_WORDS = Object.freeze({
   late: '任せてから時間がたちました',
   skillChanged: '作業の手順か承認が変わったので、最初の 2 件から確かめ直します',
   otherAccount: 'サイトに、この一覧を始めた時と違うアカウントでログインしています。前と同じアカウントでログインし直してください',
+  /** The site's account changed while a row was being filled in. */
+  accountChanged: '行を入れている間に、サイトにログインしているアカウントが変わりました。その行は送っていません。前と同じアカウントでログインし直してください',
+  /** Not another account: the page did not say whose it is. */
+  accountUnread: 'サイトにどのアカウントでログインしているか、読み取れませんでした（違うアカウントとは限りません）。その行は送っていません。サイトを開いて、ログインした後の画面が出るか確かめてください',
   notKept: 'どこまで入れたかを、この PC に残せませんでした',
   differs: (row: number) => `${row + 1}行目が、送った値と違って入っているかもしれません。サイトで見てください`,
   personSends: 'この手順は、1件ずつ中身を確かめて送る決まりです。管理者が管理画面の「Skill の承認」で「まとめて押せるようにする」を選ぶと、まとめて押せるようになります。',

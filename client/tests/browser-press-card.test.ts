@@ -151,7 +151,7 @@ test('a pressed write whose permit answer was lost stops the run: nothing more i
   const sent: string[] = []
   const { writer, permits } = world({ press: { sha256Hex: sha, ask: async () => { asks++; return { kind: 'pressed', seq: asks } } }, permit: () => ({ kind: 'no-answer' }) })
   assert.equal((await writer.hold(held(sent, BODY))).kind, 'fail')
-  assert.equal(writer.locked(), true)
+  assert.equal(writer.halted(), 'in-doubt')
   assert.equal((await writer.hold(held(sent, BODY))).kind, 'fail')
   assert.deepEqual([asks, permits.length, sent.length], [1, 1, 0])
 })
