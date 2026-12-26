@@ -191,6 +191,34 @@ export function createPluginService(deps: PluginServiceDeps) {
     return out
   }
 
+  /**
+   * The folder a business plugin's mapping puts records of `type` in (`visible_to_folder`): its own object's, or — a type
+   * the mapping does not name — the one folder all the others go to. `folder: null`: the whole company, or no mapping at
+   * all. Null: it cannot be told (the package or the mapping is not readable, or it names several folders).
+   */
+  function typePlace(companyId: string, type: string): { folder: string | null } | null {
+    const repo = companyData.forCompany(companyId).plugins
+    const owner = repo.installs().map(i => ({ install: i, manifest: shelf.find(companyId, i.pluginId, i.version)?.pkg.manifest }))
+      .find(o => o.manifest?.role === 'business' && o.manifest.types.includes(type))
+    if (!owner?.manifest) return null
+    const { pluginId, mappingVersion } = owner.install
+    if (mappingVersion === 0) return { folder: null }
+    const yaml = parseYamlLite(repo.mapping(pluginId, mappingVersion)?.text ?? '')
+    if (!yaml.ok || !isYamlMap(yaml.value)) return null
+    const own: Array<string | null> = []
+    for (const [object, use] of Object.entries(owner.manifest.uses?.objects ?? {})) {
+      const mapped = yaml.value[object]
+      if (use.recordType !== type || !isYamlMap(mapped)) continue
+      const said = mapped.visible_to_folder
+      if (said === undefined || said === null) { own.push(null); continue }
+      const path = typeof said === 'string' ? normalizeRepoPath(said) : null
+      if (!path) return null
+      own.push(path)
+    }
+    const places = new Set(own.length > 0 ? own : mappingFolders(companyId, pluginId, mappingVersion))
+    return places.size > 1 ? null : { folder: [...places][0] ?? null }
+  }
+
   /** The folders a business plugin's mapping puts its records in (`visible_to_folder`), each once. */
   function mappingFolders(companyId: string, pluginId: string, mappingVersion: number): string[] {
     const text = mappingVersion > 0 ? companyData.forCompany(companyId).plugins.mapping(pluginId, mappingVersion)?.text ?? null : null
@@ -537,6 +565,8 @@ export function createPluginService(deps: PluginServiceDeps) {
       const pkg = found && found.fingerprint === install.fingerprint ? found.pkg : undefined
       return ok({ folders: mappingFolders(companyId, pluginId, install.mappingVersion), types: pkg?.manifest.types ?? [], onShelf: pkg !== undefined })
     },
+
+    typePlace,
 
     /** The installed business plugin a type is of, on or off; null when none on the shelf declares it. One type has one owner. */
     typeOwner(companyId: string, type: string): string | null {
