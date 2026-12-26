@@ -49,8 +49,8 @@ export interface NotificationRepository {
   list(userId: string, limit: number): NotificationRow[]
   /** Mark the member's notices read (`ids` null = all of them); the number changed. */
   markRead(userId: string, ids: string[] | null, at: string): number
-  /** Forget the member's notices made before `before`. */
-  prune(userId: string, before: string): void
+  /** Forget the member's notices made before `before`, but for these. */
+  prune(userId: string, before: string, but: readonly string[]): void
   /** The member's kind switches (JSON object kind → boolean), or null when never set. */
   settings(userId: string): string | null
   setSettings(userId: string, kinds: string, at: string): void

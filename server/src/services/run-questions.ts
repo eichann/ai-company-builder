@@ -197,6 +197,9 @@ export function createRunQuestions(deps: RunQuestionDeps) {
     return q.state === 'open' && to !== null ? [to] : []
   }
 
+  /** Taken back by the member, the run is the AI's again: it stopped for another. Said on the card, done by `takeBack`. */
+  const aiGoesOn = (member: Member, wait: RunWaitRow): boolean => wait.userId !== member.userId
+
   /** What a wait waits for, as the work's person sees it; null: nothing, or not theirs. */
   function viewFor(member: Member, wait: RunWaitRow): WaitingQuestionView | null {
     const q = companyData.forCompany(member.companyId).runQuestions.ofWait(wait.id)
@@ -208,7 +211,7 @@ export function createRunQuestions(deps: RunQuestionDeps) {
       id: q.id, recordId: wait.recordId, workTitle: deps.workOf(member, wait.recordId)?.title ?? '', to, toName: toMember !== null ? deps.nameOf(toMember) : nameAsked(to), state: q.state,
       canSend: q.state === 'proposed' && question !== null && canSend(member, q.asked, question),
       canCopy: question !== null && !namesHidden(member.companyId, member, deps.memberOf(member.companyId, memberAsked(q.asked) ?? ''), question),
-      question, notTo: notTo(member, wait), soFar: wait.userId === member.userId ? wait.soFar : null, createdAt: q.createdAt, sentAt: q.sentAt,
+      question, notTo: notTo(member, wait), aiGoesOn: aiGoesOn(member, wait), soFar: wait.userId === member.userId ? wait.soFar : null, createdAt: q.createdAt, sentAt: q.sentAt,
     }
   }
 
@@ -374,7 +377,7 @@ export function createRunQuestions(deps: RunQuestionDeps) {
       const done = byHand(by, () => {
         const found = forPerson(member, id)
         if (!waits.cancel(member.companyId, found.wait.id)) throw new Refused(over())
-        if (found.wait.userId !== member.userId) waits.passOn(member.companyId, found.wait.runId)
+        if (aiGoesOn(member, found.wait)) waits.passOn(member.companyId, found.wait.runId)
         return [member.userId, ...withAsked(found.q)]
       })
       if (!done.ok) return done

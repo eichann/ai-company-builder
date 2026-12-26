@@ -52,6 +52,8 @@ export interface WaitingQuestionView {
   question: string | null
   /** The members its person cannot ask next: asked already, and those the work is with. Absent: this server asks no other. */
   notTo?: string[]
+  /** Taken back by this member, the work is the AI's again (it stopped for another); false or absent: it stays stopped with them. */
+  aiGoesOn?: boolean
   soFar: string | null
   createdAt: string
   sentAt: string | null

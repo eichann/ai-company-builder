@@ -111,4 +111,6 @@ test('its person may ask another only while it is with nobody ACB can take it to
   for (const state of ['unknown', 'not_mine', 'proposed'] as const) assert.deepEqual(ids({ state, canSend: false }), ['u-suzuki'])
   for (const over of [{ canSend: true }, { state: 'open' as const, canSend: false }, { canSend: false, question: null }, { canSend: false, notTo: undefined }]) assert.deepEqual(ids(over), [])
   assert.deepEqual(questionsOf({ asked: [], waiting: [{ ...waitingQuestion(), notTo: 'u-sato' }] })?.waiting[0].notTo, undefined)
+  // Only said when the server did: an older one's answer promises nothing.
+  assert.deepEqual([true, 'yes', undefined].map(aiGoesOn => questionsOf({ asked: [], waiting: [{ ...waitingQuestion(), aiGoesOn }] })?.waiting[0].aiGoesOn), [true, undefined, undefined])
 })

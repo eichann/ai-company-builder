@@ -29,6 +29,9 @@ const CASES: Record<string, () => Partial<MemberQuestions>> = {
   open: () => ({ waiting: [waitingQuestion({ canSend: false, state: 'open', sentAt: '2026-12-26T01:00:00.000Z', ...words })] }),
   unknown: () => ({ waiting: [waitingQuestion({ canSend: false, state: 'unknown', ...words })] }),
   notmine: () => ({ waiting: [waitingQuestion({ canSend: false, state: 'not_mine', ...words })] }),
+  // Everyone was asked already; the work was handed to its person after the AI asked.
+  nobody: () => ({ waiting: [waitingQuestion({ canSend: false, state: 'unknown', notTo: MEMBERS.map(m => m.id), ...words })] }),
+  handedover: () => ({ waiting: [waitingQuestion({ canSend: false, state: 'open', sentAt: '2026-12-26T01:00:00.000Z', soFar: null, aiGoesOn: true, ...words })] }),
   withheld: () => ({ waiting: [waitingQuestion({ canSend: false, canCopy: false, question: null, soFar: null })] }),
   asked: () => ({ asked: [askedQuestion(long ? { question: LONG, work: { id: 'task-visit001', title: 'みどり工業ホールディングス 新任管理職研修（東日本・西日本 合同開催）の準備と当日の進行' } } : {})] }),
   askedhidden: () => ({ asked: [askedQuestion({ work: null, fromName: null })] }),
