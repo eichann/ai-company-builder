@@ -52,7 +52,7 @@ test('a PDF that names an action of the viewer\'s own is told, in the file or pa
 
 const clientDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
 interface Page { unsure: boolean; jpeg: boolean; sameSize: boolean; width: number; ratio: number; middle: string }
-let result: { error?: string; slow: number[] | null; slowMs: number; prints: unknown; alike: Page[]; three: Page[]; beside: Page[]; broken: unknown; brokenQuick: boolean; tooLong: unknown; field: Page[]; programChangesNothing: boolean; goesNowhere: boolean; windowsLeft: number }
+let result: { error?: string; slow: number[] | null; slowMs: number; prints: unknown; alike: Page[]; three: Page[]; beside: Page[]; broken: unknown; brokenQuick: boolean; tooLong: unknown; field: Page[]; programChangesNothing: boolean; goesNowhere: boolean; drawings: string[]; compared: Array<boolean[] | null>; windowsLeft: number }
 const reached: string[] = []
 
 before(async () => {
@@ -99,7 +99,10 @@ test('a broken PDF and one of more than 20 pages give none, never a part; no win
   assert.deepEqual([result.broken, result.brokenQuick, result.tooLong, result.windowsLeft], [null, true, null, 0])
 })
 
-test('the PDF\'s own program changes nothing shown, nothing it opens is reached, and one that prints as it opens is not opened', { skip }, () => {
+test('the PDF\'s own program changes nothing shown, nothing it opens is reached, and one that prints as it opens is not opened', { skip }, t => {
+  t.diagnostic(JSON.stringify(result.drawings))
   assert.equal(result.prints, null)
-  assert.deepEqual([result.programChangesNothing, result.goesNowhere, reached], [true, true, []])
+  // Two pages not drawn would look alike too: only drawn ones are compared.
+  assert.deepEqual(result.compared, [[true], [true], [true]], JSON.stringify(result.drawings))
+  assert.deepEqual([result.programChangesNothing, result.goesNowhere, reached], [true, true, []], JSON.stringify(result.drawings))
 })

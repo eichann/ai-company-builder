@@ -753,6 +753,30 @@ async function placeDnsLate(win: BrowserWindow, tag: string) {
   return { ...out, tag }
 }
 
+/**
+ * Whether the catcher sees a lookup of `ses`, asked right after the resolver and the certificate rule were set: an ask that
+ * ends without having reached it (they had not taken hold yet) is made again under another name, for 30 s at most. Every
+ * ask is over before this ends, so none arrives in a place measured later. `asks`: how each ended, for a failure's message.
+ */
+async function lookupSeen(key: string, ses: Session): Promise<{ seen: boolean; asks: string[] }> {
+  const from = Date.now()
+  const asks: string[] = []
+  const ends: Array<Promise<unknown>> = []
+  let seen = false
+  while (!seen && Date.now() - from < 30_000) {
+    const name = `control-${key}-${asks.length + 1}.leak.test`
+    // The catcher notes a name before it answers: once the ask has ended, it was seen or never will be.
+    const ended = ses.resolveHost(name).then(() => 'answered', (error: unknown) => (error instanceof Error ? error.message : String(error)))
+    ends.push(ended)
+    const how = await Promise.race([ended, wait(10_000).then(() => 'no end in 10 s')])
+    seen = names.includes(name)
+    asks.push(`${seen ? 'seen' : 'not seen'} at ${Date.now() - from} ms: ${how}`)
+    if (!seen) await wait(200)
+  }
+  await Promise.race([Promise.all(ends), wait(10_000)])
+  return { seen, asks }
+}
+
 async function run() {
   const listening = await catchers()
   // Always: without the catcher (no openssl) every lookup then fails here instead of reaching the real resolver.
@@ -765,10 +789,12 @@ async function run() {
   // Positive control for the DNS catcher: a lookup made by the app itself on each session.
   names = []
   const control: Record<string, boolean> = {}
+  const controlAsks: Record<string, string[]> = {}
   for (const [key, ses] of [['default', session.defaultSession], ['room', session.fromPartition(ROOM_PARTITION)]] as const) {
     stage = `dns control ${key}`
-    await Promise.race([ses.resolveHost(`control-${key}.leak.test`).catch(() => null), wait(5000)])
-    control[key] = names.includes(`control-${key}.leak.test`)
+    const { seen, asks } = await lookupSeen(key, ses)
+    control[key] = seen
+    controlAsks[key] = asks
   }
 
   fs.mkdirSync(appDir, { recursive: true })
@@ -782,7 +808,7 @@ async function run() {
   keepAppPageInWindow(win.webContents, pages.page())
   await win.loadFile(path.join(dir, 'app', 'dist', 'index.html'))
 
-  const result: Record<string, unknown> = { electron: process.versions.electron, chrome: process.versions.chrome, lan: cfg.lan, mdnsListening: listening.mdnsListening, dohListening: listening.dohListening, dnsControl: control, windows: 0 }
+  const result: Record<string, unknown> = { electron: process.versions.electron, chrome: process.versions.chrome, lan: cfg.lan, mdnsListening: listening.mdnsListening, dohListening: listening.dohListening, dnsControl: control, dnsControlAsks: controlAsks, windows: 0 }
   Object.assign(partial, result)
   stage = 'plugin'
   if (cfg.places.includes('plugin')) partial.plugin = result.plugin = await placePlugin(win)
