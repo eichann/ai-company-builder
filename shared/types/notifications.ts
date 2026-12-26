@@ -158,6 +158,11 @@ export const NOTIFICATION_KINDS = [
   // state × wait × person (key `state_waiting:<record>:<entry version>:<wait>`). Settled once the record left that state.
   // An app released before it keeps it (it has a record) and shows the server's text.
   'state_waiting',
+  // What a business begins after a meeting has not begun, and the server could not begin it by itself for half an hour
+  // (services/plugins/plugin-steps.ts `startLate`): about the meeting, to whose turn its まとまり is, only when their ［もう一度］
+  // on it would pass, once per reading or linking (key `after_meeting_not_started:<meeting>:<entry version>`). Settled once
+  // it began or somebody went on by hand. An app released before it keeps it and shows the server's text.
+  'after_meeting_not_started',
   'others',
 ] as const
 export type NotificationKind = typeof NOTIFICATION_KINDS[number]
@@ -218,6 +223,7 @@ export const NOTIFICATION_KIND_LABELS: Record<NotificationKind, string> = {
   browser_login_waiting: 'ブラウザの仕事が、サイトのログインで止まっている',
   entrusted_reminder: '任せた催促が止まった・送らなかった',
   state_waiting: '業務の記録が、決めた時間がたっても次へ進んでいない',
+  after_meeting_not_started: '会議のあとに始まるはずの準備が、始まっていない',
   others: 'そのほかの動き（担当になった・差し戻された・中止されたなど）',
 }
 
@@ -274,6 +280,7 @@ export const NOTIFICATION_DEFAULTS: Record<NotificationKind, boolean> = {
   browser_login_waiting: true,
   entrusted_reminder: true,
   state_waiting: true,
+  after_meeting_not_started: true,
   others: false,
 }
 

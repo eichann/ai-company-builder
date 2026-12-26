@@ -129,6 +129,8 @@ const STOP_NOTICES: Partial<Record<NotificationKind, StopMeaning>> = {
   browser_shape_changed: 'needsAction',
   // The server could not take members' syncs (push-check.md "Limits on receiving"): its text says who to ask.
   push_refused: 'needsAction',
+  // What a business begins after a meeting did not begin: ［もう一度］ is on the meeting it opens.
+  after_meeting_not_started: 'needsAction',
 }
 
 /** A news row's badge by its notice's kind (a kind this app does not know: 「お知らせ」 — still news, never dropped). */

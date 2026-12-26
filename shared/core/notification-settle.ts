@@ -24,6 +24,8 @@ export interface NoticeSubjectNow {
   aiTurnEnded?: boolean | null
   /** `state_waiting`: the record left the state it waited in (a later entry moved it, also when it came back). */
   waitOver?: boolean | null
+  /** `after_meeting_not_started`: whether what follows the meeting still has not begun (and nobody went on by hand). */
+  stillNotStarted?: boolean | null
 }
 
 /** A meeting someone already took up (minutes.md): every state but `arrived` and `failed`. */
@@ -50,6 +52,8 @@ export const NOTICE_SETTLE_RULES = {
   ai_started: (now: NoticeSubjectNow) => now.aiTurnEnded === true,
   // 「申請中のままです」: it moved on; a new entry into the state is a wait of its own, told on its own.
   state_waiting: (now: NoticeSubjectNow) => now.waitOver === true,
+  // 「…のあとの準備が、まだ始まっていません」: it began, or the work went on by hand.
+  after_meeting_not_started: (now: NoticeSubjectNow) => now.stillNotStarted === false,
 } as const
 
 export type SettlingNoticeKind = keyof typeof NOTICE_SETTLE_RULES

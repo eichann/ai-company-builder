@@ -65,6 +65,8 @@ export interface ServerClockDeps {
    * 使ってよいか; services/work-switches.ts `isOn`). No assignee: the company's 初めの値.
    */
   autoRunFor: (companyId: string, assignee: string | null) => boolean
+  /** What a meeting should have begun and did not: begun again, else its person told (plugin-steps.ts `startLate`). The notices written. */
+  startLate?: (companyId: string, limit: number) => Promise<number>
   timeZoneOf: (companyId: string) => string
   /**
    * The content store's retention (records.md "The content store"): erase
@@ -219,6 +221,7 @@ export function createServerClock(deps: ServerClockDeps) {
     if (deps.interruptedSends) run.interrupted += deps.interruptedSends(companyId)
     run.moved += moveWaitOver(companyId)
     run.notices += deps.notifications.sweep(companyId, limits.notices)
+    if (deps.startLate) run.notices += await deps.startLate(companyId, limits.notices)
     if (deps.expireContent) run.expired += await deps.expireContent(companyId)
     if (deps.pollInbox) run.mailRead += await deps.pollInbox(companyId, deps.yieldNow)
   }

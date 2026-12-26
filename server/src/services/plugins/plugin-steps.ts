@@ -46,6 +46,7 @@ import { goesOnWith } from '../../../shared/core/run-questions'
 import { RECORD_ID_RE, isPersonalPath, newRecordId } from '../../../shared/core/records'
 import { isGate, isSameOrAncestorPath } from '../../../shared/core/permissions'
 import type { PluginStepAfterMeeting, PluginStepContinuationView, PluginStepOnRecord, PluginStepSkillsView, PluginStepStartView, PluginStepTurn, PluginStepView } from '../../../shared/types/plugins'
+import type { LedgerEntry } from '../../../shared/core/record-ledger'
 import type { Clock } from '../../ports/clock'
 import type { CompanyDataSource } from '../../ports/company-data'
 import type { RecordAccessRow, RecordArrivalRow, RecordRow } from '../../ports/records'
@@ -124,6 +125,10 @@ export interface PluginStepDeps {
   standing?: (companyId: string, recordId: string, runStep: string) => { waiting: boolean; waitedFor: string | null; goesOnFrom: string | null }
   /** The record engine's action (its `who`, `mayAct`, compare-and-set): how a meeting read moves its まとまり. */
   act?: (member: Member, actor: ActorInput, recordId: string, action: string, body: unknown) => Promise<Outcome<unknown>>
+  /** Whether that action would pass now, nothing written (the engine's `planAct`): nobody is told to press what would refuse them. */
+  wouldAct?: (member: Member, actor: ActorInput, recordId: string, action: string, body: unknown) => Promise<boolean>
+  /** The member as they are now (role included), null once they left: whose move the clock makes again (`startLate`). */
+  memberOf?: (companyId: string, userId: string) => Member | null
   /** What a step's `opens_on` needs. Absent: nothing opens by itself. */
   opening?: {
     /** The record engine's create (its `create_who`, places and audiences) under the id given; an id already taken makes nothing. */
@@ -150,6 +155,11 @@ const MEETING_READ_ACTIONS: readonly string[] = ['finish_reading', MEETING_BUNDL
 
 /** Older than this, what did not begin is no longer offered: the まとまり has gone on by hand. */
 const NOT_STARTED_DAYS = 14
+/** How long after the meeting the clock begins what did not (`startLate`): from when, until when, and when it tells the person instead. */
+export const START_LATE = Object.freeze({ fromMs: 2 * 60_000, untilMs: 24 * 3_600_000, tellMs: 30 * 60_000 })
+
+/** Whom to tell that what follows a meeting has not begun, and the meeting's entry (read, or linked) it is about. */
+export interface LateStart { userId: string; meetingId: string; version: number }
 
 interface InstalledStep {
   manifest: PluginManifest
@@ -292,7 +302,7 @@ export function createPluginStepService(deps: PluginStepDeps) {
   }
 
   /** The one action that takes a まとまり to an `ai_turn` step, for the AI; null: already at one, or zero or two and more (no guessing). */
-  async function actionToStep(companyId: string, bundle: { row: RecordRow; state: string }): Promise<{ action: string; plugins: string[] } | null> {
+  async function actionToStep(companyId: string, bundle: { row: RecordRow; state: string }, onMany?: () => void): Promise<{ action: string; plugins: string[] } | null> {
     const handle = companyData.forCompany(companyId)
     /** The steps' states, each with the plugins that have one there. */
     const states = new Map<string, string[]>()
@@ -308,6 +318,7 @@ export function createPluginStepService(deps: PluginStepDeps) {
     const def = currentTypes(handle.records).get(bundle.row.type)?.definition
     const moves = Object.entries(def?.actions ?? {}).filter(([, a]) =>
       a.to !== null && a.to !== undefined && states.has(a.to) && (a.from?.includes(bundle.state) ?? false) && a.who.includes('ai'))
+    if (moves.length > 1) onMany?.()
     return moves.length === 1 ? { action: moves[0][0], plugins: states.get(moves[0][1].to as string)! } : null
   }
 
@@ -337,7 +348,8 @@ export function createPluginStepService(deps: PluginStepDeps) {
         else repo(member.companyId).request(row)
       }
     }
-    const move = await actionToStep(member.companyId, bundle)
+    // Two ways there is the types' doing: no person's press mends it, so it is only written here for who runs the server.
+    const move = await actionToStep(member.companyId, bundle, () => { if (againSince === null) logError('plugins', 'a meeting read has more than one way to its step', undefined, { companyId: logId(member.companyId) }) })
     if (!move) return null
     const row = handle.records.byIds([meetingId])[0]
     // The まとまり's readers see this note: an owner-only or members-only meeting is not named there
@@ -348,12 +360,12 @@ export function createPluginStepService(deps: PluginStepDeps) {
     const gated = !!row && place !== '' && handle.scopes.listWithRules().some(s => isGate(s) && isSameOrAncestorPath(s.path, place))
     const restricted = !row || row.personalOwner !== null || row.members !== null || row.audience !== null || gated
     const note = restricted ? '会議を読んだあと' : `会議「${row.title.slice(0, 80)}」（${meetingId}）を読んだあと`.slice(0, 200)
-    // A person's choice moves it as their AI too: the step it leads to is the AI's turn, asked for by their press.
-    // (Not through a plugin's screen, which may write without a press, nor from an outside system.)
-    const pressed = actor.kind === 'human' && !actor.via
-    const ai: ActorInput = actor.kind === 'ai' ? actor : { kind: 'ai', conversationId: null, runId: null, ...(pressed ? { afterPress: true as const } : {}) }
-    return deps.act(member, ai, bundleId, move.action, { expectedVersion: bundle.version, note })
+    return deps.act(member, aiFor(actor), bundleId, move.action, { expectedVersion: bundle.version, note })
   }
+  // A person's choice moves it as their AI too: the step it leads to is the AI's turn, asked for by their press.
+  // (Not through a plugin's screen, which may write without a press, nor from an outside system.)
+  const aiFor = (actor: ActorInput): ActorInput => (actor.kind === 'ai' ? actor
+    : { kind: 'ai', conversationId: null, runId: null, ...(actor.kind === 'human' && !actor.via ? { afterPress: true as const } : {}) })
 
   /**
    * **Which of the two a meeting starts** — the one copy, asked when a record is opened, for each turn listed, inside each claim and
@@ -430,28 +442,75 @@ export function createPluginStepService(deps: PluginStepDeps) {
   }
 
   /**
-   * A read meeting's まとまり that should have moved to its step and did not (the reaction after the act is best effort, so
-   * a failure of it left no trace): nothing changed the まとまり's state since the meeting was read or first linked, nobody wrote
-   * on it since (a person, their AI in a consultation, the outside system: an old meeting must not be reflected over it;
-   * only an automatic run's writes do not count), and the one way to the step is still open. Told only to whom the まとまり
-   * is; a meeting moved to another まとまり starts nothing, nor one from before the step's plugin was turned on.
-   * Answers when the meeting was read or linked; null: nothing to say.
+   * A read meeting's まとまり untouched since the meeting was read or first linked (that entry), whoever asks: nothing changed
+   * its state, nobody wrote on it since (a person, their AI in a consultation, the outside system: an old meeting must not be
+   * reflected over it; only an automatic run's writes do not count). A meeting moved to another まとまり starts nothing.
    */
-  async function notStartedSince(member: Member, meetingId: string): Promise<string | null> {
-    const meeting = readable(member, meetingId)
-    if (!meeting || meeting.row.type !== 'meeting' || meeting.state !== 'read') return null
-    const { records, plugins } = companyData.forCompany(member.companyId)
+  function untouchedSince(companyId: string, meetingId: string): { bundleId: string; since: LedgerEntry } | null {
+    const { records } = companyData.forCompany(companyId)
+    const row = RECORD_ID_RE.test(meetingId) ? records.byIds([meetingId])[0] : undefined
+    if (!row || row.removedAt !== null || row.type !== 'meeting' || records.states([meetingId])[0]?.state !== 'read') return null
     const bundleId = records.linksFrom([meetingId]).find(l => l.name === 'bundle' && l.targetId)?.targetId
-    const bundle = bundleId ? readable(member, bundleId) : null
-    if (!bundleId || !bundle || !isMine(member, bundle.fields)) return null
+    if (!bundleId) return null
     const since = records.ledger(meetingId).filter(e => MEETING_READ_ACTIONS.includes(e.action)).at(-1)
     if (!since || clock.nowMs() - Date.parse(since.at) > NOT_STARTED_DAYS * 86_400_000) return null
     const before = since.changes.find(c => c.field === 'links.bundle')?.before
     if (since.action === MEETING_BUNDLE_LINKED_ACTION && before !== null && before !== undefined && String(before) !== '') return null
     if (records.ledger(bundleId).some(e => e.at >= since.at && (e.fromState !== e.toState || e.actorKind !== 'ai' || !e.runId))) return null
-    const move = await actionToStep(member.companyId, bundle)
-    const on = (pluginId: string) => plugins.history(pluginId, 100).find(h => h.action === 'enable')?.at ?? ''
-    return move?.plugins.some(p => on(p) <= since.at) ? since.at : null
+    return { bundleId, since }
+  }
+
+  /** The same, told only to whom the まとまり is, who reads both. */
+  function untouchedFor(member: Member, meetingId: string) {
+    const stands = readable(member, meetingId) ? untouchedSince(member.companyId, meetingId) : null
+    const bundle = stands && readable(member, stands.bundleId)
+    return stands && bundle && isMine(member, bundle.fields) ? { ...stands, bundle } : null
+  }
+
+  /** The one way to a step still open from where the まとまり is, its plugin on already when the meeting was read or linked. */
+  async function wayStill(companyId: string, bundle: { row: RecordRow; state: string }, since: LedgerEntry) {
+    const move = await actionToStep(companyId, bundle)
+    const on = (pluginId: string) => companyData.forCompany(companyId).plugins.history(pluginId, 100).find(h => h.action === 'enable')?.at ?? ''
+    return move?.plugins.some(p => on(p) <= since.at) ? move : null
+  }
+
+  /**
+   * A read meeting's まとまり that should have moved to its step and did not (the reaction after the act is best effort, so
+   * a failure of it left no trace). Answers when the meeting was read or linked; null: nothing to say.
+   */
+  async function notStartedSince(member: Member, meetingId: string): Promise<string | null> {
+    const stands = untouchedFor(member, meetingId)
+    return stands && await wayStill(member.companyId, stands.bundle, stands.since) ? stands.since.at : null
+  }
+
+  /**
+   * One meeting of the clock's `startLate`: the move the reaction did not make, made again for the member who read or linked
+   * it; still not made after `START_LATE.tellMs`, whom to tell — the person whose turn the まとまり is, only when their press
+   * would pass — else null.
+   */
+  async function startOneLate(companyId: string, meetingId: string): Promise<LateStart | null> {
+    const stands = untouchedSince(companyId, meetingId)
+    const age = stands ? clock.nowMs() - Date.parse(stands.since.at) : 0
+    if (!stands || age < START_LATE.fromMs || age > START_LATE.untilMs) return null
+    const { bundleId, since } = stands
+    const records = companyData.forCompany(companyId).records
+    const row = records.byIds([bundleId])[0]
+    const now = records.states([bundleId])[0]
+    if (!row || row.removedAt !== null || !now?.state || !await wayStill(companyId, { row, state: now.state }, since)) return null
+    const by = deps.memberOf?.(companyId, since.actorId) ?? null
+    if (by && readable(by, meetingId)) {
+      const again = await startAfterMeeting(by, { kind: since.actorKind === 'human' ? 'human' : 'ai', conversationId: null, runId: null }, meetingId, since.at)
+        .catch(() => null)
+      if (again?.ok) return null
+    }
+    if (age < START_LATE.tellMs) return null
+    const fields = parseFields(now.fields)
+    const person = [fields.next_actor, fields.assignee].find((p): p is string => typeof p === 'string' && p !== '')
+    const member = person ? deps.memberOf?.(companyId, person) ?? null : null
+    const mine = member && untouchedFor(member, meetingId)
+    const move = mine && await wayStill(companyId, mine.bundle, since)
+    if (!member || !mine || !move || !await deps.wouldAct?.(member, aiFor({ kind: 'human' }), bundleId, move.action, { expectedVersion: mine.bundle.version })) return null
+    return { userId: member.userId, meetingId, version: since.version }
   }
 
   /** The pinned version's step when it may still run; false when the pin may not run now. */
@@ -625,10 +684,33 @@ export function createPluginStepService(deps: PluginStepDeps) {
      */
     async afterAct(member: Member, actor: ActorInput, done: { recordId: string; type: string; action: string; toState: string | null }): Promise<void> {
       if (done.type !== 'meeting' || done.toState !== 'read' || !MEETING_READ_ACTIONS.includes(done.action)) return
-      await startAfterMeeting(member, actor, done.recordId)
+      const moved = await startAfterMeeting(member, actor, done.recordId)
+      // Someone wrote on the まとまり in that very moment: once more from where it is now (theirs would hide it from the clock).
+      if (moved && !moved.ok && moved.body.code === 'VERSION_CONFLICT') await startAfterMeeting(member, actor, done.recordId, clock.now())
       // Only its reading opens a step's record (`opens_on`), never a まとまり chosen later.
       if (done.action !== MEETING_BUNDLE_LINKED_ACTION) await openForMeeting(member, actor, done.recordId)
     },
+
+    /**
+     * The server clock's: what a meeting of the last day should have begun and did not is begun again, by the same move for the
+     * same member (the engine decides as it did, its compare-and-set keeps it once). Answers whom to tell of what still did not.
+     */
+    async startLate(companyId: string, limit: number): Promise<LateStart[]> {
+      const late: LateStart[] = []
+      const changedSince = new Date(clock.nowMs() - START_LATE.untilMs).toISOString()
+      for (const m of companyData.forCompany(companyId).records.candidates({ types: ['meeting'], states: ['read'], changedSince }, limit)) {
+        try {
+          const told = await startOneLate(companyId, m.id)
+          if (told) late.push(told)
+        } catch (error) {
+          logError('plugins', 'a meeting was not looked at again', error, { companyId: logId(companyId) })
+        }
+      }
+      return late
+    },
+
+    /** Whether a notice that it has not begun still stands for its reader: false once the まとまり moved, was written on or is no longer theirs. */
+    stillNotStarted: (member: Member, meetingId: string): boolean => untouchedFor(member, meetingId) !== null,
 
     /** GET /me/plugin-steps/meetings/:recordId — whether what follows the meeting has not begun (`notStarted`). */
     async afterMeeting(member: Member, meetingId: string): Promise<Outcome<PluginStepAfterMeeting>> {

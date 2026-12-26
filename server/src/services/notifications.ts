@@ -134,6 +134,8 @@ export interface NotificationServiceDeps {
   /** Before the member's notices are read: the waiting requests they may decide have one (`noticesFor`). Absent → nothing. */
   browserAccessNoticesFor?: (member: Member) => void
   browserPcReadyNoticeOf?: (member: Member, dedupeKey: string | null) => string | null
+  /** Whether what follows a meeting still has not begun, for this reader (services/plugins/plugin-steps.ts). Absent → not known. */
+  stillNotStarted?: (member: Member, meetingId: string) => boolean
   /** 「ブラウザ操作」 waits for the member's sign-in (`browser_login_waiting`, services/browser-runs.ts `loginWaits`), or null (not shown). Absent → never shown. */
   browserLoginWaitNoticeOf?: (member: Member, dedupeKey: string | null) => string | null
   /** 任せた催促 (`entrusted_reminder`, services/mail/entrusted-reminders.ts `noticeText`): its words for the member now, or null (not shown). Absent → never shown. */
@@ -1001,6 +1003,8 @@ export function createNotificationService(deps: NotificationServiceDeps) {
         return `${entry()?.note || '予定が重なっていたので、カレンダーには入れませんでした'}：${t}`
       case 'intake_unsure':
         return `${t}は誰が受け持つか決めきれませんでした。自分の担当にするか、やることにしないかを決めてください`
+      case 'after_meeting_not_started':
+        return `${t}のあとの準備が、まだ始まっていません。会議を開いて［もう一度］を押してください`
       case 'ai_turn_stuck':
         return `${t}の AI の番が 24 時間以上進んでいません。担当の人のアプリが閉じているかもしれません`
       case 'wait_over': {
@@ -1161,6 +1165,14 @@ export function createNotificationService(deps: NotificationServiceDeps) {
         if (cover) written += coverCheck(companyId, a.userId, cover, true).written
       }
       return written
+    },
+
+    /** The clock's: what follows these meetings has not begun (`startLate` says whom to tell). Once each; the number written. */
+    tellNotStarted(companyId: string, late: ReadonlyArray<{ userId: string; meetingId: string; version: number }>): number {
+      return writeComputed(companyId, companyData.forCompany(companyId), late.map(l => ({
+        id: deps.ids.newId(), userId: l.userId, kind: 'after_meeting_not_started', recordId: l.meetingId, recordVersion: l.version, action: '', actorId: null, actorKind: null,
+        dedupeKey: `after_meeting_not_started:${l.meetingId}:${l.version}`, createdAt: clock.now(), readAt: null,
+      })))
     },
 
     /**
@@ -1352,6 +1364,7 @@ export function createNotificationService(deps: NotificationServiceDeps) {
       }
       // `state_waiting`: whether the record left the state it entered at the notice's version.
       const leftState = (r: NotificationRow) => ledgerOf(r.recordId).some(e => e.version > r.recordVersion && e.fromState !== e.toState)
+      const notStarted = (r: NotificationRow) => (r.kind === 'after_meeting_not_started' ? deps.stillNotStarted?.(member, r.recordId) ?? null : null)
       const settledMark = (r: NotificationRow, now: NoticeSubjectNow) =>
         (r.readAt === null && noticeSettled(r.kind, now) ? { settled: true as const } : {})
       const items: NotificationItem[] = shown.map(r => {
@@ -1477,6 +1490,9 @@ export function createNotificationService(deps: NotificationServiceDeps) {
           if (r.kind === 'asked' && !read && nowMs - Date.parse(r.createdAt) < ASKED_DESKTOP_FRESH_MS) {
             desktop = { title: `${personText(r.actorId, names)}から頼まれました`, body: rec.title }
           }
+          if (r.kind === 'after_meeting_not_started' && !read && notStarted(r) === true && nowMs - Date.parse(r.createdAt) < ASKED_DESKTOP_FRESH_MS) {
+            desktop = { title: '会議のあとの準備が始まっていません', body: rec.title }
+          }
           if (r.kind === 'nudged' && !read && nowMs - Date.parse(r.createdAt) < NUDGE_DESKTOP_FRESH_MS) {
             desktop = { title: `${personText(r.actorId, names)}から催促が届きました`, body: rec.title }
           }
@@ -1518,7 +1534,7 @@ export function createNotificationService(deps: NotificationServiceDeps) {
         return {
           id: r.id, kind: r.kind as NotificationKind, recordId: rec.id, recordType: rec.type, recordTitle: rec.title,
           version: r.recordVersion, text, createdAt: r.createdAt, read, ...(r.forUserId ? { forUserId: r.forUserId } : {}), ...(desktop ? { desktop } : {}),
-          ...(aiChange ? { aiChange } : {}), ...(aiWaiting ? { aiWaiting: true as const } : {}), ...(aiToStart ? { aiToStart: true as const } : {}), ...settledMark(r, { meetingState: meetingStates.get(rec.id) ?? null, recordFinal: finalNow(rec.id, def?.final), aiTurnEnded: r.kind === 'ai_started' ? turnOverAndDone(r.id) : null, waitOver: r.kind === 'state_waiting' && !(Number(r.action) > 1) ? leftState(r) : null }),
+          ...(aiChange ? { aiChange } : {}), ...(aiWaiting ? { aiWaiting: true as const } : {}), ...(aiToStart ? { aiToStart: true as const } : {}), ...settledMark(r, { meetingState: meetingStates.get(rec.id) ?? null, recordFinal: finalNow(rec.id, def?.final), aiTurnEnded: r.kind === 'ai_started' ? turnOverAndDone(r.id) : null, waitOver: r.kind === 'state_waiting' && !(Number(r.action) > 1) ? leftState(r) : null, stillNotStarted: notStarted(r) }),
         }
       })
       return ok({ available: true, unread: visible.filter(r => r.readAt === null && !turnNothing(r.id)).length, items })
