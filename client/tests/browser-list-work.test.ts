@@ -695,7 +695,11 @@ describe('what stops it', () => {
         const v = await w.until(x => x.phase === 'stopped' || x.phase === 'finished')
         // The last row, once let go, leaves nothing to stand still for: the row says why itself.
         if (v.phase === 'finished') assert.match(v.states[3].why ?? '', /サイトに(入っている人が|だれが入っているか)/)
-        else assert.deepEqual(v.stop, { kind: 'could-not', why })
+        else {
+          assert.deepEqual(v.stop, { kind: 'could-not', why, openSite: true })
+          // The site is one press away, and that is all: asked for again, it is still this list that goes on.
+          assert.equal(w.lists().start({ companyId: COMPANY, conversationId: 'c-1', companyRoot: null, site: subject.site, skill: 'sample', task: '見本を登録する', said: [], table: subject.table, columns: subject.columns, onCard: () => {} }).words, T.unfinished)
+        }
         assert.deepEqual([w.site.length, states(v).filter(s => s === 'unknown' || s === 'sending')], [3, []])
         await new Promise(r => setTimeout(r, 20))
         assert.equal(w.site.length, 3, 'nothing goes on by itself')
