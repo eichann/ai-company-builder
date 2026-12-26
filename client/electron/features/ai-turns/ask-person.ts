@@ -9,10 +9,11 @@
 //   - No answer to the question's own request: the run is read. It waits → asked. It still runs under this very claim →
 //     the AI is told it did not work. Anything else (answered already, another PC's, not known) → its AI stops; the settle
 //     after it (claims.ts) finds out which it was.
+// A run that went on from an answer and stopped short goes back to its person the same way, as a question to nobody (`goesBack`).
 import { z } from 'zod'
-import { plainWords, RUN_QUESTION_MAX } from '../../../../shared/core/run-questions'
+import { plainWords, RUN_QUESTION_MAX, RUN_SO_FAR_MAX } from '../../../../shared/core/run-questions'
 import type { PluginStepToolAccess } from '../../../shared/ai-turn-steps/plugin'
-import { ASK_PERSON_TOOL, DO_FIRST, WHEN_TO_ASK } from '../../../shared/ai-turn-steps/ask-person'
+import { ASK_PERSON_TOOL, DO_FIRST, WENT_BACK, WHEN_TO_ASK } from '../../../shared/ai-turn-steps/ask-person'
 import { recordToolDisplay } from '../../../shared/acb-tool-displays'
 import type { ExtraRecordTools, RecordToolDescriptor } from '../../records/tools'
 
@@ -29,13 +30,13 @@ export interface AskingRun {
   generation: number
 }
 
-/** `waits`: for a person's answer. `running`: the generation whose claim it runs under, null when under none. `wrote`: it made or changed a record. */
+/** `waits`: for a person's answer. `running`: the generation whose claim it runs under, null when under none. `wrote`: it made or changed a record (since the time asked about). */
 export interface RunNow { waits: boolean; running: number | null; wrote: boolean }
 
 export interface AskPersonDeps {
   session: (companyId: string, method: 'POST', path: string, body: unknown) => Promise<{ status: number; error?: string; code?: string } | null>
   /** The run as the server has it now; null: not known. */
-  runNow: (companyId: string, runId: string) => Promise<RunNow | null>
+  runNow: (companyId: string, runId: string, since?: string) => Promise<RunNow | null>
   /** Stops the consultation's AI; `asked`: it wrote a question. */
   stopTurn: (conversationId: string, reason: 'asked-person' | 'job-ended') => void
 }
@@ -43,8 +44,19 @@ export interface AskPersonDeps {
 /** `over`: nothing more in this turn. `told`: whether it had made anything has been looked at. */
 type Entry = AskingRun & { over: boolean; told: boolean }
 
+const WORDS_MAX = 1200
+/** What went before its last words, as much as fits; the end of long words is where an AI says what is left to do. */
+const lastWords = (said: string, before: string | null): string | null => {
+  const words = said.trim()
+  const end = words.length > WORDS_MAX ? `…${words.slice(-WORDS_MAX)}` : words
+  return plainWords([...(end ? [`AI の最後の言葉：\n${end}`] : []), ...(before ? [`その前までに済ませたこと：\n${before}`] : [])].join('\n\n').slice(0, RUN_SO_FAR_MAX), RUN_SO_FAR_MAX)
+}
+
 export function createAskPerson(deps: AskPersonDeps) {
   const runs = new Map<string, Entry>()
+
+  const write = (run: AskingRun, question: { to: { name: string } | null; question: string; soFar: string | null }) =>
+    deps.session(run.companyId, 'POST', `/ai-runs/${encodeURIComponent(run.runId)}/question`, { generation: run.generation, ...question })
 
   /** Why it was not asked, for the AI; null: it is over. */
   async function ask(conversationId: string, run: Entry, input: AskInput): Promise<string | null> {
@@ -58,9 +70,7 @@ export function createAskPerson(deps: AskPersonDeps) {
       }
     }
     const { to } = input
-    const r = await deps.session(run.companyId, 'POST', `/ai-runs/${encodeURIComponent(run.runId)}/question`, {
-      generation: run.generation, to: to === null ? null : { name: to }, question: input.question, soFar: `探した所：${input.looked}\n済ませたこと：${input.done}`,
-    })
+    const r = await write(run, { to: to === null ? null : { name: to }, question: input.question, soFar: `探した所：${input.looked}\n済ませたこと：${input.done}` })
     const refused = r !== null && r.status >= 400 && r.status < 500 && r.code !== 'RUN_SUPERSEDED'
     const kept = r !== null && r.status < 300
     const now = kept || refused ? null : await deps.runNow(run.companyId, run.runId)
@@ -80,6 +90,15 @@ export function createAskPerson(deps: AskPersonDeps) {
       const entry: Entry = { ...run, over: false, told: false }
       runs.set(conversationId, entry)
       return { ...access, allowsRecordTool: name => name === ASK_PERSON_TOOL || access.allowsRecordTool(name), over: () => (entry.over ? ON_ITS_WAY : null) }
+    },
+    /**
+     * The turn after an answer is over, ended by its AI, and the work is where it was: its person says what next, on the card
+     * of any question to nobody. Tried again it would only end the same. false: not kept, or not known (the settle that asked reads the run then).
+     */
+    async goesBack(run: AskingRun, turn: { since: string; said: string; before: string | null }): Promise<boolean> {
+      const now = await deps.runNow(run.companyId, run.runId, turn.since)
+      const r = await write(run, { to: null, question: now?.wrote ? WENT_BACK.made : WENT_BACK.unseen, soFar: lastWords(turn.said, turn.before) })
+      return r !== null && r.status < 300
     },
     ended(conversationId: string): void { runs.delete(conversationId) },
     /** `ask_person` of the consultation's own run; null: its AI may not ask. */

@@ -374,6 +374,12 @@ export interface NotificationItem {
   browserAccess?: { requestId: string; state: BrowserAccessRequestState; words?: string }
   /** `run_question` only: the question whose card it opens. */
   questionId?: string
+  /**
+   * `run_question` only: whether the work that waits for the answer has a due too near for the day's next gathering of Mac
+   * notifications (services/notice-marks.ts); false: it may wait for it. Nothing else of that work is said: the reader may
+   * not see it. Absent: a server before it, so not known. An app released before it ignores it.
+   */
+  tellNow?: boolean
   createdAt: string
   read: boolean
 }

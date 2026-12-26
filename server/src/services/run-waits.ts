@@ -5,6 +5,7 @@
  * - `enter`s: the holder's turn ends and the wait is written, together (the caller's transaction);
  * - `goOn`s: the wait is resolved and the run given back to the AI, once — only while the run stands exactly where that
  *   wait left it (its generation and its code), so an answer to a run that went on without it starts nothing;
+ * - ends with the turn it belongs to (`workMoved`): the work left the state it waited at;
  * - `cancel`s: nothing to go on with; the run stays stopped with its person — until another takes the work up (`passOn`).
  */
 import { isWaiting, nextRun } from '../../shared/core/ai-run-machine'
@@ -37,6 +38,16 @@ export function createRunWaits(deps: RunWaitDeps) {
     return wait.state === 'waiting' && run !== null && run.id === wait.runId && isWaiting(run, wait.generation, WAITING_ANSWER_CODE)
   }
 
+  /** The run is the AI's again, from this very wait; false: it stands elsewhere by now, nothing is done. */
+  function giveBack(companyId: string, wait: RunWaitRow, code: string, at: string): boolean {
+    const { aiRuns } = companyData.forCompany(companyId)
+    const run = aiRuns.byId(wait.runId)
+    const moved = run ? nextRun(run, { kind: 'waited', generation: wait.generation, at, code: WAITING_ANSWER_CODE }) : null
+    if (!moved?.ok || !aiRuns.update(moved.move)) return false
+    aiRuns.appendEvent({ runId: wait.runId, event: 'given_back', generation: wait.generation, stateAfter: 'open', code, at })
+    return true
+  }
+
   return {
     /** The holder's turn ends here, to wait. In the caller's transaction, with whatever names the wait. */
     enter(member: Member, at: { id: string; generation: number }, w: { soFar: string | null }): Outcome<RunWaitRow> {
@@ -64,16 +75,29 @@ export function createRunWaits(deps: RunWaitDeps) {
 
     /** What was waited for is there: the run is the AI's again. false: the run went on without it (nothing starts). */
     goOn(companyId: string, waitId: string): boolean {
-      const { aiRuns, runWaits } = companyData.forCompany(companyId)
+      const { runWaits } = companyData.forCompany(companyId)
       const wait = runWaits.byId(waitId)
       if (!wait || wait.state !== 'waiting') return false
       const at = clock.now()
-      const run = aiRuns.byId(wait.runId)
-      const moved = run ? nextRun(run, { kind: 'waited', generation: wait.generation, at, code: WAITING_ANSWER_CODE }) : null
-      const goes = !!moved?.ok && aiRuns.update(moved.move)
-      if (goes) aiRuns.appendEvent({ runId: wait.runId, event: 'given_back', generation: wait.generation, stateAfter: 'open', code: 'ANSWERED', at })
+      const goes = giveBack(companyId, wait, 'ANSWERED', at)
       runWaits.end(wait.id, goes ? 'resolved' : 'cancelled', at)
       return goes
+    },
+
+    /**
+     * The record left the state its AI waited at: what it asked was of that turn, and is waited for no more — also should
+     * the record come back, which is a new turn. Its run is no stopped work either, so it can be taken up then. The wait
+     * that ended; null: none did. In the caller's transaction.
+     */
+    workMoved(companyId: string, entry: { recordId: string; fromState: string | null; toState: string | null }): RunWaitRow | null {
+      if (entry.fromState === entry.toState) return null
+      const { runWaits } = companyData.forCompany(companyId)
+      const wait = runWaits.waitingOn(entry.recordId)
+      if (!wait) return null
+      const at = clock.now()
+      giveBack(companyId, wait, 'WORK_MOVED', at)
+      runWaits.end(wait.id, 'cancelled', at)
+      return wait
     },
 
     /** Nothing to go on with: the run stays stopped, its person's 「もう一度」 as for any other. */

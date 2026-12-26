@@ -22,9 +22,10 @@ import type { BrowserLinesAnswer } from '../electron/features/browser/lines-api'
 import type { PreviewOperator } from '../electron/features/browser/preview'
 import { readBrowserPageSnapshot, type BrowserBrowseSurface, type BrowserPageSnapshot } from '../shared/browser-browse'
 import {
-  BROWSER_WORK_CARD_WORDS as CW, BROWSER_WORK_WORDS as WW, parseWorkAnswer, workEndAfterRefusals, workPreviewStoppedCard, workResultCard, workStopNext,
+  BROWSER_WORK_CARD_WORDS as CW, BROWSER_WORK_WORDS as WW, parseWorkAnswer, workPreviewStoppedCard, workResultCard, workStopNext,
   type BrowserWorkHooks,
 } from '../shared/browser-frame-writes'
+import { workEndAfterRefusals } from '../shared/browser-work-outcome'
 import { BROWSER_INSPECTION_CARD_WORDS, readBrowserCard, readBrowserInspectionView } from '../shared/browser-inspection'
 import { readBrowserWriteView } from '../shared/browser-line-writes'
 import { BROWSER_TRAIL_LIMITS, readBrowserStopNext, stopAnswerMessage } from '../shared/browser-operator-trail'

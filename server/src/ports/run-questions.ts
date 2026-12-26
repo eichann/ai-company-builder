@@ -28,7 +28,7 @@ export interface RunQuestionRepository {
   ofWait(waitId: string): RunQuestionRow | null
   /** Whom the wait's questions were for, all of them. */
   askedIn(waitId: string): RunAsked[]
-  /** With the member now, newest first, at most `limit`. */
+  /** With the member now, and still waited for, newest first, at most `limit`. */
   openTo(userId: string, limit: number): RunQuestionRow[]
   /** A new one, the wait's last now, not sent: only `move` takes it to anyone. */
   propose(q: Pick<RunQuestionRow, 'id' | 'waitId' | 'askedBy' | 'asked' | 'createdAt'> & { question: string }): void
