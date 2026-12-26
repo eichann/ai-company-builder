@@ -100,12 +100,13 @@ export const CLAUDE_UNATTENDED_DENIED_TOOLS: readonly string[] = [
 /**
  * Taken off every turn: a command is given to the AI through Bash alone, whose calls the app reads (a long one goes on in
  * the background there too: `run_in_background`). And nothing that goes on or starts after the reply, when the app's
- * Claude Code has ended: the AI would promise the member what does not happen.
+ * Claude Code has ended: the AI would promise the member what does not happen. Nor a schedule in the cloud
+ * (`RemoteTrigger`), which the app can neither show nor stop: a job at a set time is ACB's own 「自動の仕事」.
  */
-export const CLAUDE_NEVER_GIVEN_TOOLS: readonly string[] = ['Monitor', 'Workflow', 'CronCreate', 'CronList', 'CronDelete', 'ScheduleWakeup']
+export const CLAUDE_NEVER_GIVEN_TOOLS: readonly string[] = ['Monitor', 'Workflow', 'CronCreate', 'CronList', 'CronDelete', 'ScheduleWakeup', 'RemoteTrigger']
 /** Built-in tools whose `command` is Bash's own, or a Skill's name (an older CLI). Another one's is not run: a newer CLI's too. */
 const COMMAND_READ_HERE: readonly string[] = ['Bash', 'Skill']
-const ONLY_BASH_REFUSAL = 'この道具は ACB では使えません。コマンドは Bash の道具で実行してください（時間のかかるものは run_in_background で）。返事の後に自動で動くことはできないので、後でやる約束はせず、できないと伝えてください。'
+const ONLY_BASH_REFUSAL = 'この道具は ACB では使えません。コマンドは Bash の道具で実行してください（時間のかかるものは run_in_background で）。後でやる約束はせず、決まった時間に動く仕事は、ACB の「自動の仕事」の案（job_proposal_create）にしてください。job_proposal_create が無ければ、できないと伝えてください。'
 const refusedTool = (tool: string, input: unknown): boolean => CLAUDE_NEVER_GIVEN_TOOLS.includes(tool)
   || (!tool.startsWith('mcp__') && !COMMAND_READ_HERE.includes(tool) && (input as { command?: unknown } | null | undefined)?.command !== undefined)
 /**
@@ -120,7 +121,7 @@ export const CLAUDE_READ_ONLY_TOOLS: readonly string[] = ['Read', 'Glob', 'Grep'
  * never for a files-only one.
  */
 export const CLAUDE_READ_ONLY_DENIED: readonly string[] = [
-  ...CLAUDE_UNATTENDED_DENIED_TOOLS, ...CLAUDE_NEVER_GIVEN_TOOLS, 'PowerShell', 'Skill', 'EnterWorktree', 'ExitWorktree', 'RemoteTrigger',
+  ...CLAUDE_UNATTENDED_DENIED_TOOLS, ...CLAUDE_NEVER_GIVEN_TOOLS, 'PowerShell', 'Skill', 'EnterWorktree', 'ExitWorktree',
 ]
 /**
  * A turn with its own read and file-writing tools only (`ownTools: 'files'`): the writes the app's write guard judges
