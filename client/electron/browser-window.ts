@@ -150,7 +150,6 @@ export function createBrowserWindowShell(options: {
       state.hold = null
       // A look's window is never the person's: what the site left running (its worker) is refused from its first moment.
       state.mode = spec.look ? 'ai' : 'human'
-      state.aiGateReady = false
       const signIn: SignInHooks = {
         mainTarget: null,
         refusedTarget: null,
