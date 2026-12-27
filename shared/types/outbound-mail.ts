@@ -68,6 +68,9 @@ export interface MailRecipientView extends VerifiedRecipient {
   firstTime: boolean
 }
 
+/** What sending a mail moves (a plugin step's `on_sent`): the record's title, the action's name, and the state it goes to (null: it has no name to show). */
+export interface MailAfterSent { record: string; action: string; state: string | null }
+
 export interface OutboundMailView {
   /** The outbound_message record id. */
   id: string
@@ -113,6 +116,11 @@ export interface OutboundMailView {
     /** Only someone else's OK is left: their name (the first of several), or null when no one person is asked. Absent: something of the member's own. */
     waitsFor?: string | null
   }
+  /**
+   * Its author's mail alone: the record its sending moves. On a mail already `sent`, that it did **not** move: the member
+   * presses the action themselves. Absent: it moves nothing, it moved, or an older server.
+   */
+  afterSent?: MailAfterSent
   /** Its author's draft with a send under way now (being checked, or sending): never pressable until that send is settled. Absent: none, or an older server. */
   sending?: true
   /**

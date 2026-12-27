@@ -5,8 +5,9 @@
  */
 import { describe, expect, it } from 'vitest'
 import { concernedReadingOf } from '../../src/services/approval-access'
-import { BY_PLACE, recordReader } from '../../src/services/record-access'
+import { BY_PLACE, recordReader, recordReaders, type ConcernedReading, type RecordAccessRow } from '../../src/services/record-access'
 import { openReadable, readRow, readableRows, whoAndWhenOnlySummary, type ReadableRow, type WhoAndWhenField } from '../../src/services/readable-row'
+import { readByEveryone } from '../../src/services/records'
 import { placeFromMessageForAi, writtenPlaceOf } from '../../src/services/record-engine/ai-placement'
 import type { CompanyDataSource } from '../../src/ports/company-data'
 import type { RecordRow, RecordStateRow } from '../../src/ports/records'
@@ -149,5 +150,52 @@ describe('来た連絡から AI が作る物の置き場所（#1270 F02）', () 
     const placed = placeFromMessageForAi(alice, nothingAsked)!
     expect(() => writtenPlaceOf(placed, bob)).toThrow(/another member/)
     expect(() => writtenPlaceOf(placed, { ...alice, companyId: 'co-b' })).toThrow(/another member/)
+  })
+})
+
+describe('the rows all of several people read', () => {
+  const people = ['u-a', 'u-b', 'u-c'].map(userId => ({ companyId: 'co', userId, role: 'member' as const }))
+  const mail = (id: string) => row(id, 'outbound_message')
+  const [all, notB, onlyA] = [mail('all'), mail('not-b'), mail('only-a')]
+  const reads: Record<string, string[]> = { 'u-a': ['all', 'not-b', 'only-a'], 'u-b': ['all'], 'u-c': ['all', 'not-b'] }
+  /** As the mail's own rule: what was read for one person is kept in their reader; asked of a row it was not handed, it reads it alone. */
+  const counted = () => {
+    const made: string[] = []
+    let alone = 0
+    const concerned: ConcernedReading = m => {
+      made.push(m.userId)
+      const facts = new Map<string, boolean>()
+      const learn = (r: RecordAccessRow) => facts.set(r.id, reads[m.userId].includes(r.id))
+      return { reads: r => { if (!facts.has(r.id)) { alone++; learn(r) } return facts.get(r.id) === true }, prime: rows => rows.forEach(learn) }
+    }
+    return { concerned, made, alone: () => alone }
+  }
+
+  it('the same answer as asking each person of each row, whoever is asked first', () => {
+    const rows = [all, notB, onlyA, row('task-0001aa', 'task'), row('mine', 'task', { personalOwner: 'u-a' }), row('listed', 'task', { members: ['u-a', 'u-b'] })]
+    for (const order of [people, [...people].reverse()]) {
+      const { concerned } = counted()
+      const each = rows.filter(r => recordReaders('co', r, order, open, concerned).length === order.length)
+      expect(readByEveryone(records, rows, order, open, concerned)).toEqual(each)
+      expect(each.map(r => r.id)).toEqual(['all', 'task-0001aa'])
+    }
+  })
+  it('one reader a person, its facts read for all the rows at once; nobody more once no row is left', () => {
+    const c = counted()
+    readByEveryone(records, [all, notB, onlyA], people, open, c.concerned)
+    expect([c.made, c.alone()]).toEqual([['u-a', 'u-b', 'u-c'], 0])
+    const none = counted()
+    expect(readByEveryone(records, [onlyA], people, open, none.concerned)).toEqual([])
+    expect(none.made).toEqual(['u-a', 'u-b'])
+  })
+  it('the company\'s data is opened for a person only for the kind of row they are asked of, once however many rows', () => {
+    const opened = { mail: 0, approval: 0 }
+    const counting = concernedReadingOf(
+      { forCompany: (c: string) => { opened.mail++; return companyData.forCompany(c) } } as unknown as CompanyDataSource,
+      { reading: m => { opened.approval++; return approvals.reading(m) } }, { visibility: () => 'parties_notice', emailOf: () => null })
+    const asked = (rows: RecordRow[]) => { opened.mail = 0; opened.approval = 0; readByEveryone(records, rows, [alice], open, counting); return { ...opened } }
+    expect(asked([row('task-0001aa', 'task'), row('task-0002aa', 'task')])).toEqual({ mail: 0, approval: 0 })
+    expect(asked([MAIL, row('outbound_message-0002aa', 'outbound_message')])).toEqual({ mail: 1, approval: 0 })
+    expect(asked([APPROVAL, row('approval-0002aa', 'approval')])).toEqual({ mail: 0, approval: 1 })
   })
 })

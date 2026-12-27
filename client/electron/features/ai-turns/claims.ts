@@ -329,10 +329,11 @@ export function createAiTurnClaims(deps: AiTurnClaimsDeps) {
   /** The run as the server has it now (ask-person.ts); null: not known. */
   async function runNow(companyId: string, runId: string, since?: string): Promise<RunNow | null> {
     const r = await session(companyId, 'GET', `/ai-runs/${encodeURIComponent(runId)}`)
-    const run = r?.status === 200 ? (r.data as { run?: { state?: unknown; generation?: unknown; failure?: { code?: unknown } | null; operations?: unknown } } | undefined)?.run : undefined
+    const run = r?.status === 200 ? (r.data as { run?: { state?: unknown; generation?: unknown; failure?: { code?: unknown } | null; operations?: unknown; endsHere?: unknown } } | undefined)?.run : undefined
     if (typeof run?.state !== 'string') return null
     return {
       waits: run.state === 'waiting_person' && run.failure?.code === WAITING_ANSWER_CODE,
+      endsHere: run.endsHere === true,
       running: run.state === 'running' && typeof run.generation === 'number' ? run.generation : null,
       wrote: !Array.isArray(run.operations) || run.operations.some((o: { state?: unknown; updatedAt?: unknown } | null) => o?.state === 'done' && (since === undefined || Date.parse(String(o.updatedAt)) >= Date.parse(since))),
     }
@@ -397,8 +398,8 @@ export function createAiTurnClaims(deps: AiTurnClaimsDeps) {
     const at = typeof run.updatedAt === 'string' && !Number.isNaN(Date.parse(run.updatedAt)) ? run.updatedAt : new Date().toISOString()
     pluginStarts.set(heldKey(companyId, recordId), { runId: run.id, conversationId, state: now.state, at, auto, arrival: arrivalId !== undefined, goesOn: goesOn && { before: goesOn.soFar }, said: null })
     const ofStep = pluginStepToolAccess(step, now.type, { automatic: auto })
-    // The server lets such a run read its own record alone: a search is not offered (it would only be refused).
-    const access = arrivalId ? { ...ofStep, allowsRecordTool: (name: string) => name === ARRIVAL_READ_TOOL || (name !== 'records_query' && ofStep.allowsRecordTool(name)) } : ofStep
+    // The server keeps such a run's reads near its record, a search too.
+    const access = arrivalId ? { ...ofStep, allowsRecordTool: (name: string) => name === ARRIVAL_READ_TOOL || ofStep.allowsRecordTool(name) } : ofStep
     const mayAsk = !!asking && typeof given.questionsLeft === 'number' && given.questionsLeft > 0
     pluginTools.set(conversationId, { step: turn.runStep, access: mayAsk ? asking.starts(conversationId, { companyId, runId: run.id, generation: run.generation }, access) : access, deliverableFolder })
     return {
@@ -709,7 +710,7 @@ export function createAiTurnClaims(deps: AiTurnClaimsDeps) {
         // The turn after a question, ended by its AI and short of the end: to its person, never tried again by itself (ask-person.ts).
         // With no question left it stops there too, with the AI's words in the consultation.
         const h = held.get(heldKey(companyId, recordId))
-        const goesBack = done === false && started.goesOn !== null && started.said !== null && h !== undefined
+        const goesBack = done === false && started.goesOn !== null && started.said !== null && h !== undefined && !(await runNow(companyId, started.runId))?.endsHere
         if (goesBack && await asking?.goesBack({ companyId, runId: h.runId, generation: h.generation }, { since: started.at, said: started.said!, before: started.goesOn!.before })) {
           release(companyId, recordId)
           return settled('waits', record)
@@ -717,7 +718,8 @@ export function createAiTurnClaims(deps: AiTurnClaimsDeps) {
         const ended = await finishRun(companyId, recordId, done ? null : goesBack ? { class: 'bad-input', code: 'STUCK_AFTER_ANSWER' } : { class: 'temporary', code: done === false ? 'UNFINISHED' : 'NOT_READABLE' })
         // No longer this PC's (a refusal now, or of a renewal before): it may have ended itself, to wait for an answer.
         if ((!ended || ended.code === 'RUN_SUPERSEDED') && (await runNow(companyId, started.runId))?.waits) return settled('waits', record)
-        if (done) return settled('done', record)
+        // The server knows a step whose record stays until its person sends what it prepared (`RunSubjects.endsHere`).
+        if (done || (ended?.data as { run?: { state?: unknown } } | undefined)?.run?.state === 'done') return settled('done', record)
         return settled(record ? 'put-back' : 'unknown', record)
       }
       // lane C ▲

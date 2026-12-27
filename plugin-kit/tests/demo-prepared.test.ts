@@ -13,7 +13,7 @@ import { createPreparedSets } from '../src/demo/prepared'
 import { readDemoScript } from '../src/demo/script'
 import { loadPlugin } from '../src/load'
 import { slotsOf } from '../src/preview-server'
-import { salesDemo, showDemo, type PreparedDemo } from './fixtures/prepared-demos'
+import { salesDemo, showDemo, showMovesDemo, type PreparedDemo } from './fixtures/prepared-demos'
 
 const root = mkdtempSync(join(tmpdir(), 'acb-kit-prepared-'))
 after(() => rmSync(root, { recursive: true, force: true }))
@@ -76,6 +76,17 @@ test('another work, one mail and no outside service: the same card and press by 
   assert.ok(r.ok && r.press.outcome === 'done')
   assert.equal(p.sets.mail(ids[0]!)!.state, 'sent')
   assert.equal(p.said.length, 1)
+})
+
+test('a step with on_sent: the card says what the mail moves, and the sample\'s record moves with it, once', async () => {
+  const p = played(showMovesDemo(place()))
+  p.open()
+  const { runId, input, ids } = p.seen()
+  assert.deepEqual(p.sets.mail(ids[0]!)!.afterSent, { record: '第11回（12月第3週）', action: '台本を送った', state: '収録待ち' })
+  assert.equal(p.world.record(p.record)!.state, 'script')
+  assert.ok((await p.sets.press(runId, input)).ok)
+  assert.equal(p.world.record(p.record)!.state, 'ready')
+  assert.equal(p.sets.mail(ids[0]!)!.afterSent, undefined)
 })
 
 test('money waits for the one the mapping names, and the mail that rests on it waits too: nothing goes', async () => {

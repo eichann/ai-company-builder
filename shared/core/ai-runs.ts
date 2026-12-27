@@ -204,3 +204,6 @@ export const CORE_STEP_CREATE_TYPES: Readonly<Record<string, readonly string[]>>
 export function coreStepCreateTypes(step: string): readonly string[] | undefined {
   return Object.prototype.hasOwnProperty.call(CORE_STEP_CREATE_TYPES, step) ? CORE_STEP_CREATE_TYPES[step] : undefined
 }
+
+/** How the app ends a turn whose AI stopped with the record still where it was: over all the same, where the step's work ends there (`RunSubjects.endsHere`). */
+export const TURN_STOPPED_CODES: readonly string[] = ['UNFINISHED', 'NOT_READABLE', 'STUCK_AFTER_ANSWER']

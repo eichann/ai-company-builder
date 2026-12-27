@@ -373,6 +373,13 @@ describe('手順の AI は、その手順が名前を書いた計算だけを呼
     expect(JSON.stringify([off.body, revoked.body])).not.toContain('answer')
   })
 
+  it('読める記録を絞られた回では、関数もその中だけを読む', async () => {
+    const kept = { ...member, recordsWithin: new Set([deals[0]]) }
+    const r = await services.operationsDoor.ai(kept, { who: { agent: 'claude', conversationId: null, runId: null }, now: () => kept, pluginId: 'sample-flow', op: 'compute.run', args: { name: 'ranking' } })
+    expect(r.ok, JSON.stringify(r)).toBe(true)
+    expect(r.value.value.answer.order.map((o: Json) => o.deal)).toEqual([deals[0]])
+  })
+
   it('プラグインを止めたら、相談でも手順でも答えない', async () => {
     const [talk, step] = [await tokenOf(member), await tokenOf(member, 'sample-flow__judge')]
     expect((await services.plugins.setEnabled(owner, 'sample-flow', { enabled: false })).ok).toBe(true)

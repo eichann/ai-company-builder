@@ -3,7 +3,8 @@
 // consultation alike, so one still written in an old chat never names another value, a restart or a sign-out included; without a consultation nothing is held or found.
 import { CARRIED_MS, carriedText, withCarriedValues, type CalcAnswer, type CalcFrom, type CarriedValue, type SiteFrom } from '../../../shared/browser-carried'
 import type { WorkAnswered } from '../../../shared/browser-frame-writes'
-import type { Pointed } from '../../../shared/browser-point'
+import { said, type Pointed } from '../../../shared/browser-point'
+import { pressValueShowable } from '../../../shared/shown-value'
 import type { BrowserWorkInput } from './work'
 import { BROWSER_ONE_TIME_CODE_WORDS } from '../../../shared/browser-browse-script'
 import { isOwnWordsFragment } from '../../../shared/own-words'
@@ -21,15 +22,19 @@ const namesSecret = (words: string) => isSecretFieldName(words) || BROWSER_ONE_T
  * The words of a line that may be the value's heading: up to and in the value's own cell, the value itself (`R-PW-123`) and
  * the cells after it left out. A value not found as written: the whole line.
  */
-function headingWords(line: string, text: string): string {
+function headingWords(line: string, value: string): string {
+  const text = said(value)
   const cells = line.split(' | ')
   const own = cells.map(c => c.includes(text)).lastIndexOf(true)
   return own < 0 ? line : cells.slice(0, own + 1).join(' | ').split(text).join(' ')
 }
-/** Named a secret by its heading or its line, or shaped like a key: never carried, to a record or to a site. */
-const isSecret = (label: string, line: string, text: string) => namesSecret(label) || namesSecret(headingWords(line, text)) || secretIn(text) !== null
-/** One identifier written in two ways (width, spaces) reads as one. */
-const sameText = (text: string) => text.normalize('NFKC').replace(/\s+/g, '')
+/** A name and what it names, both within the value itself (a sentence, an address). */
+const holdsSecret = (text: string) => [...text.normalize('NFKC').matchAll(/([^:=?&#、。\n]{1,60})[:=] ?[^\s:=]/g)].some(m => namesSecret(m[1]))
+/** Named a secret by its heading (on its whole line or over it), by its line or within itself, or shaped like a key: never carried, to a record or to a site. */
+const isSecret = (label: string, { line, over }: { line: string; over: readonly string[] }, text: string) =>
+  namesSecret(label) || over.some(namesSecret) || namesSecret(headingWords(line, text)) || holdsSecret(text) || secretIn(text) !== null
+/** One text written in two ways (width, spaces, brackets as outside text shows them) reads as one. */
+const sameText = (text: string) => said(text).replace(/\s+/g, '')
 
 export interface CarriedScope { userId: string; companyId: string; conversationId: string | null }
 
@@ -72,7 +77,7 @@ export function createCarriedValues({ now = Date.now, first = now(), every = (fn
       const at = new Date(now()).toISOString()
       const added = read.flatMap((r, i): Array<CarriedValue<SiteFrom>> => {
         const v = carriedText(r.value)
-        return v && r.line !== null && !isSecret(labels[i], r.line, v.text) ? [{ number: next++, label: labels[i], ...v, from: { site, at, line: r.line } }] : []
+        return v && r.line !== null && pressValueShowable(v.text) && !isSecret(labels[i], r.around ?? { line: r.line, over: [] }, v.text) ? [{ number: next++, label: labels[i], ...v, from: { site, at, line: r.line } }] : []
       })
       add(k, added)
       return added
@@ -96,10 +101,10 @@ export function createCarriedValues({ now = Date.now, first = now(), every = (fn
       const v = k === null ? undefined : held.get(k)?.find(x => x.number === n)
       return v && !over(Date.parse(v.from.at)) ? v : null
     },
-    /** The latest identifier read in this consultation that reads as `text` (a number or a date may be the same by chance), for one written out instead of named by its number. */
+    /** The latest identifier or other text read in this consultation that reads as `text` (a number or a date may be the same by chance), for one written out instead of named by its number. */
     findText(scope: CarriedScope, text: string): CarriedValue | null {
       const k = key(scope)
-      return (k === null ? undefined : held.get(k)?.filter(x => x.kind === 'code' && sameText(x.text) === sameText(text) && !over(Date.parse(x.from.at))).at(-1)) ?? null
+      return (k === null ? undefined : held.get(k)?.filter(x => (x.kind === 'code' || x.kind === 'text') && sameText(x.text) === sameText(text) && !over(Date.parse(x.from.at))).at(-1)) ?? null
     },
     /** Sign-out: nothing of the previous account stays. */
     clear(): void { held.clear(); gone.clear(); stop?.(); stop = null },
