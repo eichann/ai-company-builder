@@ -614,8 +614,8 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
           return said(workWordsForAi({ kind: 'stopped', why }, input.items, [], [], false, [], up.buttons()))
         }
         // What they were shown and let go: each frame's own targets. One the server did not take is asked about when it comes.
-        for (const frame of promised && deps.api.framePromiseAdd ? new Set(targets.flatMap(t => t.frames)) : []) {
-          const addition: BrowserRunPromiseAddition = { frame, fields: [], targets: targets.filter(t => t.frames.includes(frame)).map(t => digest(t.id)), binds: [] }
+        for (const frame of promised && deps.api.framePromiseAdd ? new Set(targets.filter(t => t.open).map(t => t.frame)) : []) {
+          const addition: BrowserRunPromiseAddition = { frame, fields: [], targets: targets.filter(t => t.frame === frame).map(t => digest(t.id)), binds: [] }
           const a = await deps.api.framePromiseAdd!(companyId, run.runId, addition).catch((): BrowserLinesAnswer => ({ kind: 'no-answer' }))
           if (a.kind === 'ok') added.push(addition)
         }
@@ -682,7 +682,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         ...(input.row ? { application: (row => () => row)(input.row) } : {}),
         given: input.values ?? [],
         // One-off only: a procedure's number is given as a value and entered as one, and it says itself where it writes.
-        ...(run.source === 'adhoc' ? { targets: { shown: targets.length > 0, values: input.values ?? [] } } : {}),
+        ...(run.source === 'adhoc' ? { targets: { shown: new Set(targets.map(t => t.frame)), values: input.values ?? [] } } : {}),
         known: [...(input.values ?? []), ...(plan ? workPlanPromiseValues(plan.values, input.values ?? []) : [])],
         ...(run.source === 'adhoc' && !trial ? {
           comparesEntered: (n: { fields: number; entered: number; asked: number }) => (deps.log ?? safeLog).info('[browser] a one-off write compared with what was shown', {

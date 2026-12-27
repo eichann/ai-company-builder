@@ -226,7 +226,7 @@ export function workCardView(e: WorkCardShown, at: number, reminders: ReminderCa
   // A write in doubt: ［済んでいた］［されていなかった］. The one thing on a card that changes by the clock alone.
   const result = e.result && e.inDoubt ? { ...e.result, confirm: doubtAskedAt(e.inDoubt, at) } : e.result
   return {
-    title: CW.title, siteLabel: e.host, phase: e.phase, values: e.values.map((v, i) => ({ name: `v${i + 1}`, label: v.label, value: ownValueShown(v.value, e.mine), needsConfirm: false, confirmed: false })), ...(e.targets.length > 0 ? { targets: e.targets.map(TARGET_WORDS.value) } : {}),
+    title: CW.title, siteLabel: e.host, phase: e.phase, values: e.values.map((v, i) => ({ name: `v${i + 1}`, label: v.label, value: ownValueShown(v.value, e.mine), needsConfirm: false, confirmed: false })), ...(e.targets.length > 0 ? { targets: TARGET_WORDS.values(e.targets) } : {}),
     sentences: [...e.sentences], ...(e.addresses?.length ? { addresses: [...e.addresses] } : {}), card: e.card, readAt: e.readAt, contentHash: e.phase === 'ready' ? e.planHash : null, message: e.message,
     result, ...(e.phase === 'ready' ? { cancellable: true } : {}), ...trailOf(e.trails), ...(e.next ? { next: e.next, ...(e.screen ? { screen: e.screen } : {}) } : {}),
     ...(e.ask ? { ask: { does: e.ask.does, address: e.ask.address, items: [...e.ask.items], ...(e.ask.unseen ? { unseen: e.ask.unseen.map(u => ({ ...u })) } : {}) } } : {}), ...(e.fixDraft ? { fixDraft: true as const } : {}),

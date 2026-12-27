@@ -1,7 +1,7 @@
 // What a plan's card may say it writes to (client/shared/browser-plan-targets.ts): only what the app itself was shown.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { createSeenPlaces, planTargetsOf, shownTargets, unnamedTargets } from '../shared/browser-plan-targets'
+import { createSeenPlaces, planTargetsOf, shownTargets, TARGET_WORDS, unnamedTargets } from '../shared/browser-plan-targets'
 
 const place = (address: string, title: string, text = '', links: Array<[string, string]> = []) => ({ address, title, text, elements: links.map(([path, name], ref) => ({ ref, role: 'link' as const, name, path, logLabel: '' })) })
 const seen = () => {
@@ -10,20 +10,40 @@ const seen = () => {
   s.saw(place('/tickets/9', '問い合わせの一覧', '件名：見\u202e積'))
   s.saw(place('/tickets/4?from=list', '問い合わせの一覧', '件名：人数を\n増やした時の料金'))
   s.saw(place('/rooms/west/edit', '西の部屋'))
+  s.saw(place('/rooms', '部屋の一覧'))
   s.saw(place(`/rooms/${'w'.repeat(65)}`, '長い番号の部屋'))
   return s
 }
-const shown = (path: string, name: string, ...frames: string[]) => shownTargets([{ path, name }], seen(), frames.map(p => ({ path: p }))).map(t => [t.id, t.name, t.frames])
+const frame = (path: string, does: 'POST' | 'DELETE' = 'POST') => ({ method: does, path, fields: {} })
+const shown = (path: string, name: string, ...frames: string[]) => shownTargets([{ path, name }], seen(), frames.map(p => frame(p))).map(t => [t.id, t.name, t.frame])
 
-test('an item is named by its own page or by the link to it, for every write address that is that item\'s', () => {
-  assert.deepEqual(shown('/tickets/4', '人数を 増やした時の料金', '/tickets/{n}/reply', '/notes', '/tickets/{n}/close'), [['4', '人数を 増やした時の料金', [1, 3]]])
-  assert.deepEqual(shown('/tickets/7', '納品書の再発行', '/tickets/{n}'), [['7', '納品書の再発行', [1]]])
-  assert.deepEqual(shown('/rooms/west/edit', '西の部屋', '/rooms/{x}/save'), [['west', '西の部屋', [1]]])
+test('an item is named by its own page or by the link to it', () => {
+  assert.deepEqual(shown('/tickets/4', '人数を 増やした時の料金', '/notes', '/tickets/{n}/reply'), [['4', '人数を 増やした時の料金', 2]])
+  assert.deepEqual(shown('/tickets/7', '納品書の再発行', '/tickets/{n}'), [['7', '納品書の再発行', 1]])
+  assert.deepEqual(shown('/rooms/west/edit', '西の部屋', '/rooms/{x}/save'), [['west', '西の部屋', 1]])
+  // An address the plan spells out is named too; nothing of it is left to let go.
+  assert.deepEqual(shownTargets([{ path: '/tickets/4', name: '人数を 増やした時の料金' }], seen(), [frame('/tickets/4/reply')]).map(t => [t.id, t.open]), [['4', false]])
+  assert.deepEqual(shown('/rooms', '部屋の一覧', '/rooms/west/save'), [], 'the list is no item')
 })
 
-test('a name read elsewhere gives way to the title of the item\'s own page, unless another page shown has it too', () => {
-  assert.deepEqual(shown('/rooms/west/edit', '一覧で読んだ名前', '/rooms/{x}/save'), [['west', '西の部屋', [1]]])
-  assert.deepEqual(shown('/tickets/4', '一覧で読んだ名前', '/tickets/{n}/reply'), [])
+test('an item is of the one write the operator names it for; where that is not said and two could be meant, none', () => {
+  const s = seen(), frames = [frame('/tickets/{n}/reply'), frame('/tickets/{n}', 'DELETE'), frame('/tickets/{n}/close')]
+  const four = { path: '/tickets/4', name: '人数を 増やした時の料金' }, seven = { path: '/tickets/7', name: '納品書の再発行' }
+  const rows = shownTargets([{ ...four, write: 1 }, { ...seven, write: 2 }, { ...seven, write: 3 }, { ...seven, write: 9 }, four], s, frames)
+  assert.deepEqual(rows.map(t => [t.id, t.frame]), [['4', 1], ['7', 2], ['7', 3]])
+  // What is done stands beside each, and two that read alike say their addresses.
+  assert.deepEqual(TARGET_WORDS.values(rows), ['人数を 増やした時の料金（番号 4）：送る（作る・保存する） /tickets/4/reply', '納品書の再発行（番号 7）：消す', '納品書の再発行（番号 7）：送る（作る・保存する） /tickets/7/close'])
+  assert.deepEqual(TARGET_WORDS.values(shownTargets([{ path: '/rooms/west/edit', name: '西の部屋' }], s, [frame('/rooms/{x}/save')])), ['西の部屋（west）：送る（作る・保存する）'])
+})
+
+test('a name another item has too names neither: a related one on this one\'s page, or a title every page has', () => {
+  const s = createSeenPlaces()
+  s.saw(place('/tickets/7', '問い合わせ', '件名：納品書の再発行 関連：料金の相談', [['/tickets/4', '料金の相談'], ['/tickets/7/edit', '納品書の再発行を直す'], ['/customers/9', '納品書の再発行']]))
+  s.saw(place('/tickets/4', '問い合わせ', '件名：料金の相談'))
+  const of = (path: string, name: string) => shownTargets([{ path, name }], s, [frame('/tickets/{n}/reply')]).map(t => t.id)
+  assert.deepEqual([of('/tickets/7', '料金の相談'), of('/tickets/7', '問い合わせ'), of('/tickets/7', '納品書の再発行'), of('/tickets/4', '料金の相談')], [[], [], ['7'], ['4']])
+  // A name read elsewhere is not swapped for another: the write is asked about.
+  assert.deepEqual(of('/tickets/7', '一覧で読んだ名前'), [])
 })
 
 test('what names an item written to: what the card showed for the frame, what the run made, a value the write does not carry as something else', () => {
@@ -41,16 +61,20 @@ test('not a target: a name that does not stand there, a page never shown, the nu
 })
 
 test('the same number under another address is another thing; of two open parts none is told', () => {
-  for (const frame of ['/customers/{n}/save', '/archive/tickets/{n}/reply', '/tickets/{n}/lines/{n}', '/tickets/4', '/{x}']) assert.deepEqual(shown('/tickets/4', '人数を 増やした時の料金', frame), [], frame)
+  for (const frame of ['/customers/{n}/save', '/archive/tickets/{n}/reply', '/tickets/{n}/lines/{n}', '/tickets/5', '/tickets', '/{x}']) assert.deepEqual(shown('/tickets/4', '人数を 増やした時の料金', frame), [], frame)
   const s = createSeenPlaces()
   s.saw(place('/tickets/4/lines/9', '9行目'))
-  assert.deepEqual(shownTargets([{ path: '/tickets/4/lines/9', name: '9行目' }], s, [{ path: '/tickets/{n}/reply' }]), [], 'a page of something inside it')
+  assert.deepEqual(shownTargets([{ path: '/tickets/4/lines/9', name: '9行目' }], s, [frame('/tickets/{n}/reply')]), [], 'a page of something inside it')
 })
 
 test('never more on the card than the promise takes at once; what is no pointer is left out', () => {
   const s = createSeenPlaces()
   const all = Array.from({ length: 12 }, (_, i) => ({ path: `/tickets/${i}`, name: `件名${i}` }))
   for (const t of all) s.saw(place(t.path, t.name))
-  assert.equal(shownTargets(all, s, [{ path: '/tickets/{n}/reply' }]).length, 8)
-  assert.deepEqual([planTargetsOf(undefined), planTargetsOf('x'), planTargetsOf([null, 4, { path: 1, name: 'a' }, { path: '/a/1', name: 'a', more: 1 }])], [[], [], [{ path: '/a/1', name: 'a' }]])
+  assert.equal(shownTargets(all, s, [frame('/tickets/{n}/reply')]).length, 8)
+  assert.deepEqual([planTargetsOf(undefined), planTargetsOf('x'), planTargetsOf([null, 4, { path: 1, name: 'a' }, { path: '/a/1', name: 'a', more: 1, write: 2 }, { path: '/a/1', name: 'a', write: '2' }])], [[], [], [{ path: '/a/1', name: 'a', write: 2 }, { path: '/a/1', name: 'a' }]])
+  // A name too long to be shown whole is not shown cut.
+  const long = '長'.repeat(81)
+  s.saw(place('/tickets/50', long))
+  assert.deepEqual([shownTargets([{ path: '/tickets/50', name: long }], s, [frame('/tickets/{n}/reply')]), shownTargets([{ path: '/tickets/50', name: long.slice(1) }], s, [frame('/tickets/{n}/reply')])], [[], []])
 })

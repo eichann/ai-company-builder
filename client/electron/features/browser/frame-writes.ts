@@ -198,7 +198,7 @@ export interface FrameWriterDeps {
   /** The values the person gave or saw in the preview, by name: what names a field nobody declared on their card (`showAll`). */
   known?: ReadonlyArray<{ label: string; value: string }>
   /** What may name an item written to: whether the plan's card showed any, and the values that may say one (absent: the promise alone). */
-  targets?: { shown: boolean; values: ReadonlyArray<{ label: string; value: string }> }
+  targets?: { shown: ReadonlySet<number>; values: ReadonlyArray<{ label: string; value: string }> }
   /** The person's own of them: one sent empty is named afterwards (`sentEmpty`). A value only seen in the preview is not: emptying it may be the task. */
   given?: ReadonlyArray<{ label: string; value: string }>
   /**
@@ -455,7 +455,7 @@ export function createFrameWriter(deps: FrameWriterDeps) {
         if (said.kind === 'broken' || !deps.targets || (frame.confirm === 'person' && frame.showAll)) return said
         const unnamed = unnamedTargets({
           pattern: frame.path, path: shape.path, digests: c.segments, made: madeAll, allowed: state.targets.get(frame.frame),
-          shown: deps.targets.shown, values: deps.targets.values, used: v => enteredTimes(entered, shape, v),
+          shown: deps.targets.shown.has(frame.frame), values: deps.targets.values, used: v => enteredTimes(entered, shape, v),
         })
         if (unnamed.length === 0) return said
         const ask = said.kind === 'ask' ? said : { kind: 'ask' as const, fields: [], targets: [], values: [] }
