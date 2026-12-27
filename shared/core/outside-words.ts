@@ -71,7 +71,7 @@ export function outsideValueNotHeld(s: string, fields: readonly string[], why: W
   const next: Record<WhyNotHeld, string> = {
     'no-word': '管理者に、この値を「読み替え表」に足してもらうと進められます',
     'not-kept': `長すぎるなど、記録に入らない値です。${s} で短くするなどしてから、もう一度お試しください。直せない時は、管理者に相談してください`,
-    behind: `ほかの記録と番号などが重なっていないか、${s} で確かめてください。分からない時は、管理者に相談してください`,
+    behind: `ほかの記録と番号などが重なっていないか、${s} で確かめてください。重なっていない時は、管理者に相談してください`,
   }
   return `${s} の「${fields.join('」「')}」の新しい値を、まだ記録に取り込めていません。上書きしないよう、何も変えていません。${next[why]}`
 }

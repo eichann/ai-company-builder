@@ -624,6 +624,8 @@ describe('mapping checks', () => {
     expect(errorsOf('deal:\n  fields:\n    budget: { from: amount }\n').join()).toContain('サーバーの欄ではありません')
     expect(errorsOf('deal:\n  fields:\n    confidence: { from: kakudo, write: true, values: { high: s } }\n').join()).toContain('右側は')
     expect(errorsOf('deal:\n  fields:\n    confidence: { from: kakudo, write: true, values: { high: a, top: a } }\n').join()).toContain('書き戻せません')
+    // A change is compared with the record by its own fields only (external-writer.ts `notHeld`): a title is never one written.
+    expect(errorsOf('deal:\n  fields:\n    title: { from: dealname, write: true }\n').join()).toContain('件名・要約は書き戻せません')
     expect(errorsOf('deal:\n  fields:\n    next_step: { from: x, write: true }\n    amount: { from: x, write: true }\n').join()).toContain('同じ外の項目')
     expect(errorsOf('deal:\n  fields:\n    assignee: { from: owner_id, people: owners }\npeople:\n  owners: { "1": member-a, "2": member-a }\n').join()).toContain('同じメンバー')
     expect(errorsOf('deal:\n  fields:\n    assignee: { from: owner_id, people: owners }\npeople:\n  owners: { "1": 田中 太郎 }\n')).not.toEqual([])

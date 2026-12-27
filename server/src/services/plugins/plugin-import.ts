@@ -273,8 +273,7 @@ export function createPluginImportService(deps: PluginImportDeps) {
     const rules = plugin.mapping.objects[object]?.fields
     const out = new Map<string, WhyNotHeld>(unreadableFields(pkg, plugin.mapping, object, properties, fields)
       .map(f => [f, rules?.[f].values || rules?.[f].people ? 'no-word' : 'not-kept']))
-    // A summary is not taken in (`applyOne`).
-    const values = Object.entries(externalToAcb(pkg, plugin.mapping, object, properties).values).filter(([f]) => f !== 'summary' && fields.includes(f))
+    const values = Object.entries(externalToAcb(pkg, plugin.mapping, object, properties).values).filter(([f]) => fields.includes(f))
     for (const [f, why] of writer.notHeld(companyId, recordId, Object.fromEntries(values))) out.set(f, why)
     return out
   }

@@ -145,7 +145,8 @@ export function createExternalRecordWriter(deps: Pick<RecordEngineDeps, 'company
 
     /**
      * Of `given` (values read outside, after `apply`), what the record does not hold: `not-kept`, a value it cannot keep
-     * (too long); `behind`, one it could, but the record was not written. Compared as `apply` keeps them.
+     * (too long); `behind`, one it could, but the record was not written. Compared as `apply` keeps them. Its own fields
+     * only: the title and summary are never written outside (plugin-mapping.ts). Reads only.
      */
     notHeld(companyId: string, recordId: string, given: Readonly<Record<string, unknown>>): Map<string, 'not-kept' | 'behind'> {
       const out = new Map<string, 'not-kept' | 'behind'>()
@@ -153,12 +154,9 @@ export function createExternalRecordWriter(deps: Pick<RecordEngineDeps, 'company
       const row = records.byIds([recordId])[0]
       const def = row && currentTypes(records).get(row.type)?.definition
       if (!def) return out
-      // The title is the record's own, never emptied by `apply`.
-      const { title, ...values } = given
-      if (typeof title === 'string' && title.normalize('NFC') !== row.title) out.set('title', title.normalize('NFC').length > TITLE_MAX ? 'not-kept' : 'behind')
-      const { fields } = keptValues(companyId, def, values)
+      const { fields } = keptValues(companyId, def, given)
       const held = JSON.parse(records.states([recordId])[0]?.fields ?? '{}') as Record<string, unknown>
-      for (const f of Object.keys(values)) {
+      for (const f of Object.keys(given)) {
         if (!Object.prototype.hasOwnProperty.call(fields, f)) out.set(f, 'not-kept')
         else if ((held[f] ?? null) !== fields[f]) out.set(f, 'behind')
       }
