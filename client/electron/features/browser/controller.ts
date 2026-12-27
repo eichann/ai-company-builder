@@ -106,10 +106,11 @@ export function browserSitesOf(policy: AgentPolicy): BrowserSiteSetting[] {
 
 /**
  * The window's in-memory session: one per account × company × site (no `persist:`). A kept login's
- * session is `kept-logins.ts` `partition` instead.
+ * session is `kept-logins.ts` `partition` instead. A site with a limit has one of its own per limit: nothing an earlier
+ * limit left (a page, a cache, a worker) is in it, cleared yet or not.
  */
-export function browserPartition(userId: string, companyId: string, host: string): string {
-  const hash = createHash('sha256').update(JSON.stringify([userId, companyId, host])).digest('hex').slice(0, 32)
+export function browserPartition(userId: string, companyId: string, host: string, within: readonly string[] = []): string {
+  const hash = createHash('sha256').update(JSON.stringify([userId, companyId, host, ...within])).digest('hex').slice(0, 32)
   return `acb-browser-${hash}`
 }
 
@@ -248,13 +249,15 @@ export function createBrowserController(deps: BrowserControllerDeps) {
   const leftOver = (win: OpenWindow): boolean => { try { return win.handle.leftOver?.() === true } catch { return false } }
   const openOf = (userId: string, companyId: string, host: string) => [...windows.values()].find(w => w.userId === userId && w.companyId === companyId && w.host === host)
   /** The site's session: kept on this PC when the current answer and this run allow it (`keepsNow`), else in memory. */
+  const memoryOf = (userId: string, companyId: string, host: string): string =>
+    browserPartition(userId, companyId, host, known.get(keyOf(userId, companyId))?.find(s => s.host === host)?.within)
   const partitionOf = (userId: string, companyId: string, host: string): { partition: string; kept: boolean } => {
     const kept = keepsNow(userId, companyId, host) ? deps.kept!.partition(userId, companyId, host) : null
-    return { partition: kept ?? browserPartition(userId, companyId, host), kept: kept !== null }
+    return { partition: kept ?? memoryOf(userId, companyId, host), kept: kept !== null }
   }
   /** This app run holds the member's login for the site: its memory session was used in it and not cleared, or one is kept on this PC. */
   const loginHeld = (userId: string, companyId: string, host: string): boolean =>
-    partitions.has(browserPartition(userId, companyId, host)) || (keepsNow(userId, companyId, host) && !!deps.kept?.held(userId, companyId, host))
+    partitions.has(memoryOf(userId, companyId, host)) || (keepsNow(userId, companyId, host) && !!deps.kept?.held(userId, companyId, host))
   /**
    * Opens the member's window of a site their current valid policy lists (false: not listed). 'person': they pressed for it
    * (「開いてログインする」) — a window already open comes forward and a new one takes the keyboard; 'ai' (a run): neither.
@@ -310,7 +313,8 @@ export function createBrowserController(deps: BrowserControllerDeps) {
       const levels = policy.browserLevels ?? []
       notForMember.set(keyOf(user, companyId), new Set(levels.filter(l => l.level === 'none').map(l => l.host)))
       const disk = new Set(listed
-        .filter(s => browserLoginStorage(policy.sandbox.mode, levels.find(l => l.host === s.host)?.level) === 'disk')
+        // A host that serves many things to one login (`within`): never on disk.
+        .filter(s => !s.within && browserLoginStorage(policy.sandbox.mode, levels.find(l => l.host === s.host)?.level) === 'disk')
         .map(s => s.host))
       const keptBefore = [...keptHosts.get(keyOf(user, companyId)) ?? []]
       keptHosts.set(keyOf(user, companyId), disk)
@@ -323,6 +327,14 @@ export function createBrowserController(deps: BrowserControllerDeps) {
       const site = (host: string) => sites.find(s => s.host === host)
       // A held window keeps no rule older than the company's: it closes when its site's setting changed.
       closeHeld(w => w.userId === user && w.companyId === companyId && JSON.stringify(site(w.site.host)) !== JSON.stringify(w.site))
+      // Another limit (`within`) is another session: the earlier one's window and login go.
+      for (const [partition, owner] of [...partitions]) {
+        const now = site(owner.host)
+        if (owner.userId !== user || owner.companyId !== companyId || !now || browserPartition(user, companyId, now.host, now.within) === partition) continue
+        const win = windows.get(partition)
+        if (win) closeWindow(win)
+        void clear(partition)
+      }
       for (const win of [...windows.values()]) {
         if (win.userId !== user || win.companyId !== companyId) continue
         const now = site(win.host)
@@ -428,12 +440,12 @@ export function createBrowserController(deps: BrowserControllerDeps) {
       const user = deps.userId()
       const site = sitesOf(companyId)?.find(s => s.host === host)
       if (!user || !site) return { ok: false, message: BROWSER_WORDS.notAllowed }
-      const partition = `${browserPartition(user, companyId, host)}-show-${randomUUID()}`
+      const partition = `${memoryOf(user, companyId, host)}-show-${randomUUID()}`
       const entry: ApartWindow = { userId: user, companyId, site, handle: null }
       heldWindows.add(entry)
       entry.handle = deps.shell.open({
         partition, site, openedBy: 'person',
-        loginFrom: keepsNow(user, companyId, host) ? deps.kept!.partition(user, companyId, host) ?? browserPartition(user, companyId, host) : browserPartition(user, companyId, host),
+        loginFrom: keepsNow(user, companyId, host) ? deps.kept!.partition(user, companyId, host) ?? memoryOf(user, companyId, host) : memoryOf(user, companyId, host),
         onClosed: () => { heldWindows.delete(entry); void clear(partition); onClosed() },
       })
       if (entry.handle.record) return { ok: true, surface: entry.handle.record }
@@ -508,7 +520,7 @@ export function createBrowserController(deps: BrowserControllerDeps) {
       }
       // The memory login and the one kept on this PC, both.
       const [memory, kept] = await Promise.all([
-        clear(browserPartition(user, companyId, host)),
+        clear(memoryOf(user, companyId, host)),
         removeKept({ userId: user, companyId, host }, () => false),
       ])
       // A removed kept login is not kept again in this run: Settings says so.

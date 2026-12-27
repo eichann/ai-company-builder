@@ -261,10 +261,12 @@ export interface SiteDraft {
   host: string
   level: BrowserOperationLevel
   assetHosts: string
+  /** The site's limit (`BrowserSiteSetting.within`), kept as it is: saving something else must not widen it. */
+  within?: string[]
 }
 
 export function siteDrafts(settings: BrowserOperationSettings): SiteDraft[] {
-  return settings.sites.map((s) => ({ host: s.host, level: s.level, assetHosts: s.assetHosts.join('\n') }))
+  return settings.sites.map((s) => ({ host: s.host, level: s.level, assetHosts: s.assetHosts.join('\n'), ...(s.within ? { within: s.within } : {}) }))
 }
 
 /** What is wrong with one site (empty = fine), in words for the page. */
@@ -290,6 +292,7 @@ export function draftBrowserSettings(mode: BrowserOperationMode, sites: SiteDraf
       host: normalizeBrowserHost(s.host.trim()) ?? s.host.trim(),
       level: s.level,
       assetHosts: [...new Set(linesOf(s.assetHosts).map((l) => normalizeBrowserHost(l) ?? l))],
+      ...(s.within ? { within: s.within } : {}),
     })),
   }
 }

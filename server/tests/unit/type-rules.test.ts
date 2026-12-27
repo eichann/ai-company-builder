@@ -193,11 +193,19 @@ const OK_RULE = `rules:
 describe('a rule that needs someone\'s OK (ok_by)', () => {
   it('is written as a role, dept_manager or admin; need may be left out then, and anything else is refused', () => {
     expect(typeOf(OK_RULE).rules!.high_needs_ok).toMatchObject({ okBy: 'role:sales_manager', need: [] })
-    for (const bad of ['role:Manager', 'manager', 'self', '3']) {
+    for (const bad of ['role:Manager', 'manager', 'self', '3', 'other:self', 'other:other:admin', 'other:']) {
       expect(read(OK_RULE.replace('role:sales_manager', bad)).ok ? [] : (read(OK_RULE.replace('role:sales_manager', bad)) as { errors: string[] }).errors).toContain(
-        '決まり「high_needs_ok」の ok_by は role:<役割の名前>・dept_manager・admin のどれかで書いてください')
+        '決まり「high_needs_ok」の ok_by は role:<役割の名前>・dept_manager・admin のどれかで書いてください（頼んだ本人の OK を認めないときは、頭に other: を付けます）')
     }
+    for (const by of ['other:role:sales_manager', 'other:dept_manager', 'other:admin']) expect(typeOf(OK_RULE.replace('role:sales_manager', by)).rules!.high_needs_ok.okBy).toBe(by)
     expect(read(OK_RULE.replace('    ok_by: role:sales_manager\n', '')).ok).toBe(false)
+  })
+
+  it('`other:` added is a tighter rule, taken away a looser one', () => {
+    const [plain, other] = [typeOf(OK_RULE), typeOf(OK_RULE.replace('role:sales_manager', 'other:role:sales_manager'))]
+    expect(loosenedRules(plain, other)).toEqual([])
+    expect(loosenedRules(other, plain)).toEqual([{ rule: 'high_needs_ok', gone: false }])
+    expect(loosenedRules(plain, typeOf(OK_RULE.replace('role:sales_manager', 'other:role:other_role')))).toHaveLength(1)
   })
 
   it('is needed by a write that changes a field of `when` into it; not by one that leaves it, nor by other fields', () => {

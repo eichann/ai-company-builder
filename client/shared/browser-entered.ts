@@ -49,12 +49,14 @@ export type EnteringAction =
   | { do: 'enter'; ref?: number; text: string }
   | { do: 'press'; ref?: number; x?: number; y?: number }
 
-/** An operator's action as one that may change a field; null: it changes none (another page, a scroll, a wait). */
+/** The actions that change no field of the page they are done on. Every other one may, whatever it is: only these are left out. */
+const CHANGES_NO_FIELD: ReadonlySet<BrowserBrowseAction['do']> = new Set(['go', 'back', 'wait', 'scroll'])
+/** An operator's action as one that may change a field; null: it changes none. One that carries words enters them, any other presses. */
 export function enteringOf(a: BrowserBrowseAction): EnteringAction | null {
-  if (a.do === 'type') return { do: 'enter', text: a.text, ...('ref' in a ? { ref: a.ref } : {}) }
-  if (a.do === 'select') return { do: 'enter', text: a.option, ref: a.ref }
-  if (a.do === 'click') return 'ref' in a ? { do: 'press', ref: a.ref } : { do: 'press', x: a.x, y: a.y }
-  return a.do === 'key' ? { do: 'press' } : null
+  if (CHANGES_NO_FIELD.has(a.do)) return null
+  const { ref, x, y, text = a.do === 'select' ? a.option : undefined } = a as { ref?: number; x?: number; y?: number; text?: string }
+  const at = ref !== undefined ? { ref } : x !== undefined ? { x, y } : {}
+  return text === undefined ? { do: 'press', ...at } : { do: 'enter', text, ...(ref !== undefined ? { ref } : {}) }
 }
 
 /** Reads the page's fields against how they were last seen; asked twice it answers the same (`took`). */

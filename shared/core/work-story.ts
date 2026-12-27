@@ -88,6 +88,8 @@ export function workStoryProblems(value: unknown): string[] {
 export interface FlowReading {
   /** Every box by its id, numbered or not, with its words ('' when it has none). */
   boxes: Map<string, string>
+  /** Boxes written with two different words: two boxes under one number (`boxes` has the later one). */
+  twoWords: Set<string>
   /** Every arrow as `s3>s5`, with its words (one entry per arrow drawn). */
   arrows: Map<string, string[]>
   /** Every group (`subgraph`) by its id, with its words and the group it stands in. */
@@ -122,12 +124,13 @@ function within(s: string): [number, number] {
  */
 export function readFlow(flow: string): FlowReading {
   const boxes = new Map<string, string>()
+  const twoWords = new Set<string>()
   const arrows = new Map<string, string[]>()
   const groups: FlowReading['groups'] = new Map()
   const groupOf = new Map<string, string>()
   const looks = new Map<string, string[]>()
   const looksAt = (at: string, how: string) => { const all = looks.get(at); if (all) all.push(how); else looks.set(at, [how]) }
-  const nothing = (): FlowReading => ({ boxes: new Map(), arrows: new Map(), groups: new Map(), groupOf: new Map(), look: new Map() })
+  const nothing = (): FlowReading => ({ boxes: new Map(), twoWords: new Set(), arrows: new Map(), groups: new Map(), groupOf: new Map(), look: new Map() })
   const head = /^[ \t]*(?:flowchart|graph)\b(?:[ \t]+(?:TB|TD|BT|LR|RL)\b)?/m.exec(flow)
   if (!head) return nothing()
   // Words are put aside first (quoted, on an arrow, in a box), so that nothing written in them reads as an arrow.
@@ -153,7 +156,10 @@ export function readFlow(flow: string): FlowReading {
     const how = (raw.slice(0, from) + raw.slice(to) + s.trim().slice(m[0].length - (m[0].endsWith(':::') ? 3 : 0))).replace(/\s+/g, '')
     if (how) looksAt(m[1], how)
     if (alone && !m[2]) return null
-    if (m[2] || !boxes.has(m[1])) boxes.set(m[1], m[2] ? words(m[2]) : '')
+    const said = m[2] ? words(m[2]) : ''
+    const had = boxes.get(m[1])
+    if (said && had && said !== had) twoWords.add(m[1])
+    if (m[2] || had === undefined) boxes.set(m[1], said)
     return m[1]
   }
   let drawn = 0
@@ -193,7 +199,7 @@ export function readFlow(flow: string): FlowReading {
     if (boxes.size > BOXES_MAX) return nothing()
   }
   for (const id of groupOf.keys()) if (!boxes.has(id)) groupOf.delete(id)
-  return { boxes, arrows, groups, groupOf, look: new Map([...looks].map(([at, all]) => [at, all.sort().join('\n')])) }
+  return { boxes, twoWords, arrows, groups, groupOf, look: new Map([...looks].map(([at, all]) => [at, all.sort().join('\n')])) }
 }
 
 /** The groups around, from `group` itself outwards; `outer`: the group one stands in. */

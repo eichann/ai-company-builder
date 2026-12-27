@@ -26,9 +26,10 @@ export type ListRowState = 'todo' | 'sending' | 'done' | 'refused' | 'not-sent' 
 /**
  * A row's state with its reason; `byPerson`: nobody saw its result, and the member said it was in after looking at the site;
  * `unseen`: a `done` row the site took, and nothing read afterwards showed it there (said so, never 「入りました」);
- * `before`: a `todo` row an earlier list sent already.
+ * `before`: a `todo` row an earlier list sent already; `there`: one seen at the site before anything was sent, with the site's
+ * own line (`fixed`: the member changed its values since). Written by the app alone: no edit of the card's takes it off.
  */
-export interface ListRowNow { state: ListRowState; why?: string; byPerson?: true; unseen?: true; before?: true }
+export interface ListRowNow { state: ListRowState; why?: string; byPerson?: true; unseen?: true; before?: true; there?: { line: string; fixed?: true } }
 export type ListRowStates = Readonly<Record<number, ListRowNow>>
 
 /** Why a row looks unlike the others; `column` is the cell to look at. */
@@ -209,7 +210,7 @@ export function listAlone(table: ListTable, person: ListPerson, odds: ReadonlyMa
 }
 
 export interface ListCell { text: string; odd: boolean; /** Another value than the table gave: the member put it right here. */ edited: boolean }
-export interface ListRowView { row: number; cells: ListCell[]; state: ListRowState; unseen: boolean; before: boolean; why: string | null; odds: ListOdd[]; goes: boolean; /** Goes on its own card, after the press, and why. */ alone: string[] | null }
+export interface ListRowView { row: number; cells: ListCell[]; state: ListRowState; unseen: boolean; before: boolean; /** Seen at the site: its line there. */ there: string | null; why: string | null; odds: ListOdd[]; goes: boolean; /** Goes on its own card, after the press, and why. */ alone: string[] | null }
 export interface ListTableView {
   columns: Array<{ label: string; amount: boolean; choices: string[] | null }>
   rows: ListRowView[]
@@ -233,9 +234,13 @@ export const listEdited = (table: ListTable, edits: ListEdits): ListTable => ({
 
 /**
  * May the row still be sent: nothing of it left yet, and it is not left out. The one place that says so, for every way a row
- * goes (the first ones, the one press, on a card of its own).
+ * goes (the first ones, the one press, on a card of its own). One seen at the site stays out until the member chose that row or
+ * put it right.
  */
-export const rowOpen = (states: ListRowStates, edits: ListEdits, row: number): boolean => (states[row]?.state ?? 'todo') === 'todo' && edits.go[row] !== false
+export const rowOpen = (states: ListRowStates, edits: ListEdits, row: number): boolean => {
+  const now = states[row]
+  return (now?.state ?? 'todo') === 'todo' && edits.go[row] !== false && (!now?.there || now.there.fixed === true || edits.go[row] === true)
+}
 
 /** What the card shows of the table: `states` is each row's own (absent: nothing sent), with the site's or the app's reason. */
 export function listTableView(table: ListTable, edits: ListEdits, states: ListRowStates, person?: ListPerson): ListTableView {
@@ -248,8 +253,11 @@ export function listTableView(table: ListTable, edits: ListEdits, states: ListRo
     const mine = odds.get(row) ?? []
     const state = states[row]?.state ?? 'todo'
     // An odd row waits for the member's word (its own card, in a list of the person's own); one put right in place is odd no more, and goes by itself.
-    const goes = rowOpen(states, edits, row) && (edits.go[row] === true || alone !== null || mine.length === 0)
-    return { row, state, alone: alone?.get(row) ?? null, before: state === 'todo' && states[row]?.before === true, unseen: state === 'done' && states[row]?.unseen === true, why: states[row]?.why ?? null, odds: mine, goes, cells: cells.map((text, c) => ({ text, odd: mine.some(o => o.column === c), edited: text !== table.rows[row][c] })) }
+    const goes = rowOpen(states, edits, row) && (edits.go[row] === true || alone !== null || states[row]?.there !== undefined || mine.length === 0)
+    // One seen at the site is never one of many: the member looks at it on a card of its own.
+    const there = state === 'todo' ? states[row]?.there : undefined
+    const own = [...(there ? [there.fixed ? LIST_WORDS.thereFixed : LIST_WORDS.thereChosen] : []), ...(alone?.get(row) ?? [])]
+    return { row, state, alone: own.length > 0 ? own : null, there: there?.line ?? null, before: state === 'todo' && states[row]?.before === true, unseen: state === 'done' && states[row]?.unseen === true, why: states[row]?.why ?? null, odds: mine, goes, cells: cells.map((text, c) => ({ text, odd: mine.some(o => o.column === c), edited: text !== table.rows[row][c] })) }
   })
   const going = rows.filter(r => r.goes && r.alone === null)
   // Of the person's own list only what the Skill names an amount is added up, and only when every value is one.
@@ -334,6 +342,9 @@ export const LIST_WORDS = Object.freeze({
   file: '元の表：',
   fileByAi: '（AI がこの相談で作りました）',
   sentBefore: '前の一覧で送った行と同じです。入れると二重になるかもしれません',
+  /** On the card of its own of a row seen at the site, once the member put it right or chose it. */
+  thereFixed: 'サイトにもうある行と見えました。値を直した後は、見られていません',
+  thereChosen: 'サイトにもうある行と見えましたが、あなたが入れると選びました',
   before: (n: number) => `前の一覧で送った行が ${n} 件あります。二重にならないように、入れません。`,
   takeBefore: (v: ListVerb) => `前に送った行も${v.go}`,
   moved: 'この一覧からは、もう送りません。新しい一覧に無い行は、相談で頼み直してください。',
