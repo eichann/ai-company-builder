@@ -7,6 +7,7 @@
  */
 import type { PluginPages } from './plugin-pages'
 import type { WhoSubject } from './who-subjects'
+import type { BrowserResultWord } from './browser-result'
 import { AI_RUN_FAILURE_CLASSES, type AiRunFailureClass } from './ai-runs'
 import { isMoneyField, type ActionVia, type NoteRule, type TypeDefinition } from './record-types'
 import type { PluginBrowser } from './plugin-browser-declaration'
@@ -14,7 +15,7 @@ import type { PluginHands } from './plugin-hands-declaration'
 import type { PluginCompute } from './plugin-compute-declaration'
 import type { PluginSheet } from './plugin-sheets-declaration'
 import type { PluginDocument } from './plugin-documents-declaration'
-import type { JobMissed, PluginStepArrivalWhen, PluginStepJobWhen } from './triggers'
+import type { JobMissed, PluginStepArrivalWhen, PluginStepJobWhen, PluginStepOutsideWhen, PluginStepSettledWhen } from './triggers'
 
 /**
  * Who may run a plugin operation, besides the record type's person fields
@@ -610,7 +611,7 @@ export type PluginStep = PluginStepCommon & (
    * responsible person, an occurrence missed by `missed` at most (its default `STEP_TIME_MISSED_DEFAULT`, filled in when read).
    */
   | { for?: undefined; when: PluginStepJobWhen; missed: JobMissed }
-  /** Started by what arrives from outside for a record: run for the record's `assignee`, within `STEP_ARRIVAL_WAIT_MS`. */
+  /** Started by what happens for a record (an outside signal, within `STEP_ARRIVAL_WAIT_MS`; all that belongs to it over): run for the record's `assignee`. */
   | { for?: undefined; when: PluginStepArrivalWhen; missed?: undefined }
 )
 
@@ -644,10 +645,20 @@ export function isTriggeredStep(step: PluginStep): step is TriggeredStep {
   return step.when?.kind === 'time' || step.when?.kind === 'event'
 }
 
-/** Whether a step starts by what arrives from outside for a record (services/plugins/step-arrivals.ts): no job is made of it. */
+/** Whether a step starts by what happens for one record, its assignee's turn (services/plugins/step-arrivals.ts): no job is made of it. */
 export type ArrivalStep = PluginStep & { when: PluginStepArrivalWhen }
 export function isArrivalStep(step: PluginStep): step is ArrivalStep {
+  return isOutsideStep(step) || isSettledStep(step)
+}
+/** …by what a connector's event says. */
+export type OutsideStep = ArrivalStep & { when: PluginStepOutsideWhen }
+export function isOutsideStep(step: PluginStep): step is OutsideStep {
   return step.when?.kind === 'outside'
+}
+/** …once every record that belongs to it is over. */
+export type SettledStep = ArrivalStep & { when: PluginStepSettledWhen }
+export function isSettledStep(step: PluginStep): step is SettledStep {
+  return step.when?.kind === 'all_settled'
 }
 
 /**
@@ -661,6 +672,15 @@ export interface PluginStepOpening {
   /** The type's `kind: record, target: meeting` field that holds the meeting. */
   field: string
 }
+
+/**
+ * The results `on_result` may name: only these. `done` is read back by the app; the other three say for sure what did not
+ * happen, and lead to a person's state alone (`plugin-package.ts`). Not here: `unknown`, `person` and `failed` are the
+ * person's turn where the record stands, and `already` may be no more than what the AI saw.
+ */
+export const STEP_MOVING_RESULTS = ['done', 'partial', 'absent', 'refused'] as const satisfies readonly BrowserResultWord[]
+export type StepMovingResult = typeof STEP_MOVING_RESULTS[number]
+export type PluginStepOnResult = Partial<Record<StepMovingResult, string>>
 
 export interface PluginStepCommon {
   label: string
@@ -694,6 +714,13 @@ export interface PluginStepCommon {
    * `sentMove`). It stands for the button they would have pressed next. Absent = the record stays where it is.
    */
   onSent?: string
+  /**
+   * `on_result` (a `for` step with `start: person` and one of `browser_skills`): for how the work on the site ended
+   * (`BROWSER_RESULTS`, the app's word), the action of the step's own type that moves the record then, as the person who
+   * started the step (`plugin-steps.ts` `resultMove`). While it is there the step's AI moves that record nowhere itself.
+   * A result that is not named, or that says it waits for somebody, leaves the record where it is.
+   */
+  onResult?: PluginStepOnResult
   /**
    * The company Skills with a browser declaration the step uses (`browser_skills`, by name; `start: person` steps only). The
    * Skill's `browser.yaml` says the site and its writes; absent = the step names none.

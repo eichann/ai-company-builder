@@ -206,7 +206,8 @@ export const recordSchema = `
  * with their own message (never with a run); asked_closes — how many actions the AI ran at the member's
  * request with it (the per-turn cap, counted in the action's own transaction);
  * record_ledger.asked_by — the member who asked their AI for that entry (informational: the server decided
- * when it was written).
+ * when it was written);
+ * record_ledger.site_run_id — the work on a site whose end moved the record (`on_result`): a person's entry nobody pressed.
  */
 export function migrateAiAskedColumns(conn: Database.Database): void {
   const cols = (table: string) => new Set((conn.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map(c => c.name))
@@ -214,6 +215,7 @@ export function migrateAiAskedColumns(conn: Database.Database): void {
   if (!tokens.has('member_turn')) conn.exec('ALTER TABLE record_ai_tokens ADD COLUMN member_turn INTEGER')
   if (!tokens.has('asked_closes')) conn.exec('ALTER TABLE record_ai_tokens ADD COLUMN asked_closes INTEGER NOT NULL DEFAULT 0')
   if (!cols('record_ledger').has('asked_by')) conn.exec('ALTER TABLE record_ledger ADD COLUMN asked_by TEXT')
+  if (!cols('record_ledger').has('site_run_id')) conn.exec('ALTER TABLE record_ledger ADD COLUMN site_run_id TEXT')
 }
 
 /**

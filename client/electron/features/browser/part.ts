@@ -4,7 +4,7 @@
 // through the site and the headings from the shared Skill. What is read is kept for that record as it was then
 // (`CarriedValue.own`): changed meanwhile, or another record or field = refused where it is written (browser-carried.ts).
 import { randomUUID } from 'node:crypto'
-import type { OwnPlace } from '../../../shared/browser-carried'
+import { localMinute, type OwnPlace } from '../../../shared/browser-carried'
 import type { PointItem, PointPage, Pointed } from '../../../shared/browser-point'
 import { partItem, readPart } from '../../../shared/browser-part-read'
 import type { BrowserSkillOperation } from '../../../../shared/core/browser-skill-operation'
@@ -39,7 +39,7 @@ export const PART_WORDS = {
 } as const
 
 /** Where the app reads: the thing's own row or page, so that is where the operator stops. */
-const END_ON = '調べる物そのものの画面か、その行が見えている一覧で終える。番号は一字も変えずに探す。見つからなければ not-found。似た番号の物で代わりにしない。一覧に続きのページがある時は、番号で絞るか、続きも最後まで見てから終える。同じ番号の物が2つ以上あれば、どちらかを選ばず need-person で止める（done にしない）。'
+const END_ON = '調べる物そのものの画面か、その行が見えている一覧で終える。番号は一字も変えずに探す。見つからなければ not-found。似た番号の物で代わりにしない。一覧に続きのページがある時は、番号で絞るか、続きも最後まで見てから終える。同じ番号の物が2つ以上あれば、どちらかを選ばず {"do":"stop","why":"need-person","twice":true,"unread":[]} で止める（done にしない）。'
 const VALUE_MAX = 200
 
 /** A field's value as it is handed over: as it stands, a leading 0 included. */
@@ -77,7 +77,7 @@ function partOf(op: BrowserSkillOperation, steps: string | null, record: RecordD
         shown: choice => op.gives[name].options?.[choice]?.[0] ?? choice,
       })),
       reader: asked => ({
-        item: i => partItem(op.gives[gives[asked[i]]]),
+        item: i => partItem(op.gives[gives[asked[i]]], key, localMinute(new Date().toISOString()).slice(0, 10)),
         read: (answer, at, page) => readPart(answer, op, at.map(i => gives[asked[i]]), page, key),
       }),
     },

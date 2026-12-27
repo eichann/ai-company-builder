@@ -42,10 +42,11 @@
  * (`plugin-package.ts`).
  */
 import { isWhoSubjectType, type WhoSubject, type WhoSubjectType } from './who-subjects'
+import { BROWSER_RESULTS, BROWSER_RESULT_LABELS } from './browser-result'
 import { isValidSkillName } from './names'
 import {
-  PLUGIN_STEP_STARTS, PLUGIN_VERSION_RE, ROLE_WHO_PREFIX,
-  type FlowPart, type PluginRoleDeclaration, type PluginStatePoint, type PluginStep, type PluginStepOpening, type PluginStepSend, type PluginStepStart, type PluginUi, type PluginUpgrade,
+  PLUGIN_STEP_STARTS, PLUGIN_VERSION_RE, ROLE_WHO_PREFIX, STEP_MOVING_RESULTS,
+  type FlowPart, type PluginRoleDeclaration, type PluginStatePoint, type PluginStep, type PluginStepOnResult, type PluginStepOpening, type PluginStepSend, type PluginStepStart, type PluginUi, type PluginUpgrade,
 } from './plugin-declaration'
 import { isStr, strList, unknownKeys } from './plugin-declaration-rules'
 import { PLUGIN_FILE_KINDS } from './plugin-file-kinds'
@@ -137,12 +138,14 @@ const WHEN_TIME_PROBLEMS: Record<string, string> = {
  * The optional words default to false / 0 / as_is. Since 2c also `{ minutes_read: { about: deal } }`: a meeting's minutes
  * first read, about the one open record of `about` (one of the plugin's own `types`) the meeting is linked to. And
  * `{ outside: { event, about, match } }`: an event of the plugin's connector, about the one open record of `about` whose
- * field `match` holds the event's value of the same name. `mail_from_counterpart` is refused until it is opened.
+ * field `match` holds the event's value of the same name. And `{ all_settled: { of, by, about, state } }`: every record of
+ * `of` that points at one of `about` by its field `by` is over, while that one is in `state`. `mail_from_counterpart` is
+ * refused until it is opened.
  */
 function parseWhen(where: string, v: YamlValue | undefined, types: readonly string[], err: (m: string) => void): PluginStepWhen | null {
   if (!isYamlMap(v)) { err(`${where}の when は { every: day, at: "08:00" } の形で書いてください`); return null }
   for (const k of WHEN_EVENTS_LATER) {
-    if (Object.prototype.hasOwnProperty.call(v, k)) { err(`${where}の when「${k}」: このきっかけはまだ使えません。今は時刻（every）、議事録（minutes_read）、外の合図（outside）だけです`); return null }
+    if (Object.prototype.hasOwnProperty.call(v, k)) { err(`${where}の when「${k}」: このきっかけはまだ使えません。今は時刻（every）、議事録（minutes_read）、外の合図（outside）、全部そろった時（all_settled）だけです`); return null }
   }
   if (Object.prototype.hasOwnProperty.call(v, 'minutes_read')) {
     let unknown = false
@@ -167,6 +170,19 @@ function parseWhen(where: string, v: YamlValue | undefined, types: readonly stri
     if (typeof about !== 'string' || !types.includes(about)) err(`${where}の when の outside の about は、このプラグインの型（types）の1つです。合図がどの記録のことかを、その型で探します`)
     if (typeof match !== 'string' || !ONTOLOGY_NAME_RE.test(match)) err(`${where}の when の outside の match は、相手の番号を入れておく欄の名前です。合図にある同じ名前の番号と突き合わせます`)
     return typeof event === 'string' && typeof about === 'string' && typeof match === 'string' ? { kind: 'outside', event, about, match } : null
+  }
+  if (Object.prototype.hasOwnProperty.call(v, 'all_settled')) {
+    let unknown = false
+    unknownKeys(`${where}の when: `, v, ['all_settled'], m => { unknown = true; err(m) })
+    const e = v.all_settled
+    if (unknown || !isYamlMap(e)) { if (!unknown) err(`${where}の when は { all_settled: { of: 数える記録の型, by: 親を指す欄, about: 親の型, state: 待っている状態 } } の形で書いてください`); return null }
+    unknownKeys(`${where}の when の all_settled: `, e, ['of', 'by', 'about', 'state'], err)
+    const { of, by, about, state } = e
+    if (typeof of !== 'string' || !types.includes(of)) err(`${where}の when の all_settled の of（数える記録の型）は、このプラグインの型（types）の1つです`)
+    if (typeof by !== 'string' || !ONTOLOGY_NAME_RE.test(by)) err(`${where}の when の all_settled の by は、数える記録が親を指す欄の名前です`)
+    if (typeof about !== 'string' || !types.includes(about)) err(`${where}の when の all_settled の about（親の型）は、このプラグインの型（types）の1つです`)
+    if (typeof state !== 'string' || !ONTOLOGY_NAME_RE.test(state)) err(`${where}の when の all_settled の state は、親がそろうのを待っている状態の名前です`)
+    return typeof of === 'string' && typeof by === 'string' && typeof about === 'string' && typeof state === 'string' ? { kind: 'all_settled', of, by, about, state } : null
   }
   const keys: Record<string, readonly string[]> = {
     day: ['every', 'at', 'business_days_only'], week: ['every', 'weekday', 'at', 'business_days_before'], month: ['every', 'day', 'at', 'if_holiday'],
@@ -381,6 +397,26 @@ function parseOnSent(where: string, v: YamlValue | undefined, allowed: boolean, 
   return v
 }
 
+/** `on_result` of a step (`PluginStepCommon.onResult`); what it needs of the actions is checked with the whole package (`plugin-package.ts`). */
+function parseOnResult(where: string, v: YamlValue | undefined, allowed: boolean, browserSkills: readonly string[] | undefined, err: (m: string) => void): PluginStepOnResult | undefined {
+  if (v === undefined) return undefined
+  if (!allowed) { err(`${where}の on_result は、for と start: person の手順だけに書けます`); return undefined }
+  // One work and nothing else: "it ended so" is then one plain fact, never half of two.
+  if (browserSkills?.length !== 1) { err(`${where}の on_result は、browser_skills が1つだけの手順に書けます`); return undefined }
+  if (!isYamlMap(v) || Object.keys(v).length === 0) { err(`${where}の on_result は「結果: 操作の名前」の形で書いてください（例：on_result: { done: registered }）`); return undefined }
+  const out: PluginStepOnResult = {}
+  for (const [word, action] of Object.entries(v)) {
+    const result = STEP_MOVING_RESULTS.find(r => r === word)
+    if (!result) {
+      const known = BROWSER_RESULTS.find(r => r === word)
+      err(known ? `${where}の on_result「${known}」（${BROWSER_RESULT_LABELS[known]}）は書けません。この結果の時は記録を動かさず、人が確かめます`
+        : `${where}の on_result「${word}」という結果はありません（${STEP_MOVING_RESULTS.join(' / ')}）`)
+    } else if (typeof action !== 'string' || !ONTOLOGY_NAME_RE.test(action)) err(`${where}の on_result「${word}」は、その結果の時に進める操作の名前です（for の型の操作）`)
+    else out[result] = action
+  }
+  return out
+}
+
 function parseSteps(v: YamlValue | undefined, roles: Record<string, PluginRoleDeclaration>, types: readonly string[], err: (m: string) => void): Record<string, PluginStep> {
   const steps: Record<string, PluginStep> = {}
   if (v === undefined) return steps
@@ -389,7 +425,7 @@ function parseSteps(v: YamlValue | undefined, roles: Record<string, PluginRoleDe
     const where = `手順「${name}」`
     if (!ONTOLOGY_NAME_RE.test(name)) { err(`手順の名前「${name}」は英小文字・数字・_ で書いてください`); continue }
     if (!isYamlMap(s)) { err(`${where}は { label, for, start, procedure, tools } の形で書いてください`); continue }
-    unknownKeys(`${where}: `, s, ['label', 'for', 'when', 'missed', 'start', 'procedure', 'tools', 'connector_roles', 'actions', 'creates', 'computes', 'browser_skills', 'runs_as', 'sends', 'opens_on', 'on_sent'], err, NOT_IN_STEP)
+    unknownKeys(`${where}: `, s, ['label', 'for', 'when', 'missed', 'start', 'procedure', 'tools', 'connector_roles', 'actions', 'creates', 'computes', 'browser_skills', 'runs_as', 'sends', 'opens_on', 'on_sent', 'on_result'], err, NOT_IN_STEP)
     if (!isStr(s.label)) err(`${where}の label（画面に出す名前）を書いてください`)
     // `for` (a record's state) or `when` (a time), exactly one.
     const byWhen = s.when !== undefined
@@ -397,10 +433,11 @@ function parseSteps(v: YamlValue | undefined, roles: Record<string, PluginRoleDe
     const target = byWhen ? null : parseStatePoint(`${where}の for `, s.for, err)
     const when = byWhen ? parseWhen(where, s.when, types, err) : null
     if (!byWhen && s.missed !== undefined) err(`${where}の missed は when を書いた手順だけに書きます`)
-    // What arrives from outside waits a day and is its record's assignee's: neither is the plugin's to say.
-    const arrival = when?.kind === 'outside'
-    if (arrival && s.missed !== undefined) err(`${where}の missed は、外の合図で始まる手順には書けません（24時間を過ぎたら始めません）`)
-    if (arrival && s.runs_as !== undefined) err(`${where}の runs_as は、外の合図で始まる手順には書けません（動くのは、その記録の担当（assignee）の人の AI です）`)
+    // How long it waits and whose it is (its record's assignee's) are not the plugin's to say.
+    const arrival = when?.kind === 'outside' ? { words: '外の合図で始まる手順', waits: '24時間を過ぎたら始めません' }
+      : when?.kind === 'all_settled' ? { words: '全部そろったら始まる手順', waits: '親がその状態にいる間は待ちます' } : null
+    if (arrival && s.missed !== undefined) err(`${where}の missed は、${arrival.words}には書けません（${arrival.waits}）`)
+    if (arrival && s.runs_as !== undefined) err(`${where}の runs_as は、${arrival.words}には書けません（動くのは、その記録の担当（assignee）の人の AI です）`)
     const missed = byWhen && !arrival ? parseMissedWords(where, s.missed, err, when?.kind === 'event') : null
     if (byWhen && s.start !== 'ai_turn') err(`${where}の when は start: ai_turn の手順だけに書けます（人が始める手順のきっかけは、人が押すことです）`)
     if (typeof s.start !== 'string' || !(PLUGIN_STEP_STARTS as readonly string[]).includes(s.start)) err(`${where}の start は ${PLUGIN_STEP_STARTS.join(' / ')} です（AI の番で自動に始める／人が始める）`)
@@ -447,14 +484,15 @@ function parseSteps(v: YamlValue | undefined, roles: Record<string, PluginRoleDe
     const sends = parseSends(where, s.sends, tools ?? [], err)
     const opensOn = parseOpensOn(where, s.opens_on, !byWhen && s.start === 'ai_turn', err)
     const onSent = parseOnSent(where, s.on_sent, !byWhen && s.start === 'ai_turn', sends, err)
+    const onResult = parseOnResult(where, s.on_result, !byWhen && s.start === 'person', browserSkills, err)
     const common = {
       label: typeof s.label === 'string' ? s.label : '', start: s.start as PluginStepStart, procedure: procedure as PluginStep['procedure'],
       tools: tools ?? [], connectorRoles: connectorRoles ?? [],
       ...(actions ? { actions } : {}), ...(creates ? { creates } : {}), ...(computes ? { computes } : {}), ...(browserSkills ? { browserSkills } : {}),
-      ...(runsAs ? { runsAs } : {}), ...(sends ? { sends } : {}), ...(opensOn ? { opensOn } : {}), ...(onSent ? { onSent } : {}),
+      ...(runsAs ? { runsAs } : {}), ...(sends ? { sends } : {}), ...(opensOn ? { opensOn } : {}), ...(onSent ? { onSent } : {}), ...(onResult ? { onResult } : {}),
     }
     if (!procedure) continue
-    if (when?.kind === 'outside') steps[name] = { ...common, when }
+    if (when?.kind === 'outside' || when?.kind === 'all_settled') steps[name] = { ...common, when }
     else if (byWhen) { if (when && missed) steps[name] = { ...common, when, missed } }
     else if (target) steps[name] = { ...common, for: target }
   }

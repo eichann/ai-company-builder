@@ -1,0 +1,16 @@
+# The checks of each corner before a shop opens: its step starts when every corner is looked at, by a different person each.
+id: settled-opening
+label: 見本の開店前の点検
+version: 1.0.0
+kind: official
+contract: 3
+types: [opening, corner_check]
+steps:
+  gather:
+    label: 直す所をまとめる
+    when: { all_settled: { of: corner_check, by: opening_day, about: opening, state: checking } }
+    start: ai_turn
+    procedure: { default: steps/gather.md, overridable: false }
+    tools: [records]
+    actions: [opening.note_repairs]
+    creates: []

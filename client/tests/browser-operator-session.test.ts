@@ -184,12 +184,14 @@ test('the app gone, even without a word (a crash), the operator that stays ends 
 const said = await openClaudeBrowserOperator().step({ ...${JSON.stringify({ cli, model: MODEL, material: { phase: 'work' }, timeoutMs: 20_000, parentEnv: { PATH: process.env.PATH }, prompt: 'work' })}, signal: new AbortController().signal })
 console.log(JSON.stringify(said)); setInterval(() => {}, 1000)`)
   const app = spawn(process.execPath, ['--import', 'tsx', file], { cwd: path.join(import.meta.dirname, '..'), stdio: ['ignore', 'pipe', 'inherit'] })
-  const [said] = await once(app.stdout, 'data')
-  assert.match(String(said), /"ok":true/)
-  const { pid } = starts()[0]
-  process.kill(pid, 0)
-  app.kill('SIGKILL')
-  assert.equal(await gone(pid), true)
+  try {
+    const [said] = await once(app.stdout, 'data')
+    assert.match(String(said), /"ok":true/)
+    const { pid } = starts()[0]
+    process.kill(pid, 0)
+    app.kill('SIGKILL')
+    assert.equal(await gone(pid), true)
+  } finally { app.kill('SIGKILL') }
 })
 
 test('stopped or closed in the middle of an answer: the step ends at once and nothing runs on', async () => {
