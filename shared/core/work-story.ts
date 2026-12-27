@@ -32,8 +32,9 @@ export interface WorkStory {
   /** What is hard about it, in the person's words. */
   trouble: string
   flow: string
+  /** What the person said or showed, where it was seen included. */
   notes: WorkStoryNote[]
-  /** What nobody knows yet, or the person does not know. */
+  /** What is not settled: unknown, a guess of the AI nobody confirmed, or two accounts that do not agree. Never written into `notes`. */
   open: WorkStoryNote[]
   from: WorkStoryOrigin[]
 }
