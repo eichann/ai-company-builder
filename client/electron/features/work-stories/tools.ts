@@ -88,8 +88,10 @@ const waiting = ({ proposals, base }: Standing) => { const others = proposals.fi
 /** The code of a `RecordsApiError` (records/api.ts), told by its shape: a feature does not load the records' code. */
 const codeOf = (error: unknown): string | null => { const code = (error as { code?: unknown } | null)?.code; return typeof code === 'string' ? code : null }
 
+const DRAFT_NOTE = '今の書きかけは、この版と違います。図を丸ごと描き直す時は、version を付けずに今の書きかけを読み、その図から描いてください。'
+
 /** What of an answer is the app's own words. Everything else is what someone said, and their colleague's AI may be reading it. */
-const OWN_WORDS: ReadonlySet<string> = new Set(['id', 'error', 'code', 'link', 'kind', 'next_number', 'too_long', 'cut_note'])
+const OWN_WORDS: ReadonlySet<string> = new Set(['id', 'error', 'code', 'link', 'kind', 'next_number', 'too_long', 'cut_note', 'draft_note'])
 const A_PLACE = /^(?:all|any|[a-z]{1,3}\d{1,9}(?:>[a-z]{1,3}\d{1,9})?)$/i
 
 /** An answer as the AI gets it: every text said by a person is outside text (shared/core/outside-text.ts), whoever's version or draft it stands in. */
@@ -202,7 +204,10 @@ export function createWorkStoryTools(access: RecordTurnAccess, signal?: AbortSig
             return here && !('draftThere' in here) ? readingOf(here.story, input.at, { id: input.id, rev: here.rev, base: here.base, ...waiting(here) }, here.handed) : err('読める文がありません。', 'NOTHING_TO_READ')
           }
           const [story, view] = await Promise.all([versionOf(input.id, input.version), access.call('GET', `/work-stories/${encodeURIComponent(input.id)}`, undefined, signal) as Promise<StoryView>])
-          return story ? readingOf(story, input.at, { id: input.id, version: input.version, rev: view.draft?.rev ?? 0 }) : err('この版の中身は消されています。', 'ERASED')
+          if (!story) return err('この版の中身は消されています。', 'ERASED')
+          // A picture drawn anew starts from the one its `rev` tells of: not told where the draft is another text than this version.
+          const same = !view.draft || JSON.stringify(view.draft.story) === JSON.stringify(story)
+          return readingOf(story, input.at, { id: input.id, version: input.version, ...(same ? { rev: view.draft?.rev ?? 0 } : { draft_note: DRAFT_NOTE }) })
         }
         const input = parsed.data as { id?: string; create?: Parameters<typeof create>[0]; start_from?: number; changes?: StoryChanges }
         if (input.create && !input.id && !input.changes && input.start_from === undefined) return await create(input.create)

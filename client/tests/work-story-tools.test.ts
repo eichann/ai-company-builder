@@ -292,8 +292,17 @@ test('a proposal that came: told of, read by its version, and written on from; n
   const refused = await own.write(change)
   assert.deepEqual([refused.code, refused.proposals, own.state.draft?.rev], ['DRAFT_THERE', [2], 4])
   assert.doesNotMatch(refused.error, /消/)
-  // Read by its version, it tells the rev a picture drawn anew is given with.
-  assert.equal((await world({ rev: 4, base: 1, story: story() }, { versions, proposals: [2] }).read({ id: ID, version: 2 })).rev, 4)
+  // Read by its version, it tells the rev a picture drawn anew is given with, only where the draft is that very text.
+  const read = (draft: Parameters<typeof world>[0]) => world(draft, { versions, proposals: [2] }).read({ id: ID, version: 2 })
+  assert.deepEqual([(await read(null)).rev, (await read({ rev: 4, base: 2, story: versions[2] })).rev], [0, 4])
+  // Changed since: the version's picture drawn anew would take the first change out again. It is refused, and the draft is to be read.
+  const box = world(null, { versions, proposals: [2] })
+  assert.equal((await box.write({ id: ID, start_from: 2, changes: { picture: [{ find: '|いいえ|', replace: '|無い|' }] } })).code, undefined)
+  const theirs = await box.read({ id: ID, version: 2 }) as Answer & { story: WorkStory; draft_note: string }
+  const again = await box.write({ id: ID, start_from: 2, changes: { redraw: { rev: theirs.rev, flow: theirs.story.flow.replace('|はい|', '|ある|') } } })
+  assert.deepEqual([theirs.rev, again.code], [undefined, 'BAD_INPUT'])
+  assert.match(theirs.draft_note, /^今の書きかけは、この版と違います/)
+  assert.match(box.state.draft!.story.flow, /\|無い\|/)
   assert.equal((await world(null, { versions, proposals: [2] }).write(change)).rev, 1)
   // Answered: how the work is now came after it.
   assert.equal((await world(null, { versions: { ...versions, 3: proposed }, proposals: [2] }).read({ id: ID })).proposals, undefined)
