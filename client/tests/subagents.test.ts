@@ -15,7 +15,8 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { claudeCode } from 'ai-sdk-provider-claude-code'
 import { z } from 'zod'
-import { createClaudeConnection, type ClaudeConnectionConfig } from '../electron/agents/claude'
+import { CLAUDE_TOOLS_OF_SH, createClaudeConnection, type ClaudeConnectionConfig } from '../electron/agents/claude'
+import { osAbilities } from '../electron/os-abilities'
 import { READER_REFUSAL, READER_TOOL_REFUSAL, SUBAGENT_CAP_REFUSAL } from '../electron/agents/claude-subagents'
 import { recordToolId, type RecordTools } from '../electron/records/tools'
 import { READER_SUBAGENT, SUBAGENTS_AT_ONCE, subagentInstruction } from '../shared/agents/subagents'
@@ -115,7 +116,7 @@ test('a files-only turn has no sub-agent; an ordinary one keeps the turn\'s tool
   assert.equal(held.options.agents, undefined)
 
   const ordinary = turn({})
-  assert.equal(ordinary.options.tools, undefined)
+  assert.deepEqual(ordinary.options.tools, osAbilities().commandsRunInShAlone ? undefined : CLAUDE_TOOLS_OF_SH)
   assert.equal(ordinary.options.agents, undefined)
   assert.equal(denied(await ordinary.decide({ tool_name: 'Agent', tool_input: { subagent_type: 'general-purpose', prompt: 'x' } })), undefined)
   assert.equal(denied(await ordinary.decide({ tool_name: recordToolId('records_create'), agent_id: 'a1' })), undefined)
