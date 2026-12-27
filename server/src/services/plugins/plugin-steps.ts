@@ -37,7 +37,7 @@ import { aiStopCovers, type AiStopPolicyLike } from '../../../shared/core/agent-
 import { isValidSkillName } from '../../../shared/core/names'
 import { parseAiRunProcedure } from '../../../shared/core/ai-runs'
 import {
-  PLUGIN_CONTRACT_V2, companySkillOverrideProblem, comparePluginVersions, isArrivalStep, isStateStep,
+  PLUGIN_CONTRACT_V2, companySkillOverrideProblem, comparePluginVersions, isArrivalStep, isSettledStep, isStateStep,
   type PluginManifest, type PluginStep, type PluginStepProcedurePin, type StateStep,
 } from '../../../shared/core/plugins'
 import { defaultBundleFolder } from '../../../shared/core/bundle-place'
@@ -709,7 +709,8 @@ export function createPluginStepService(deps: PluginStepDeps) {
       Object.keys(shelf.find(companyId, i.pluginId, i.version)?.pkg.manifest.steps ?? {}).flatMap(name => {
         const inst = installedStep(companyId, i.pluginId, name)
         const about = inst && isArrivalStep(inst.step) ? currentTypes(handle.records).get(inst.step.when.about)?.definition : undefined
-        return inst && isArrivalStep(inst.step) && about ? [{ pluginId: i.pluginId, name, step: inst.step, about, manifest: inst.manifest }] : []
+        const child = inst && isSettledStep(inst.step) ? currentTypes(handle.records).get(inst.step.when.of)?.definition ?? null : null
+        return inst && isArrivalStep(inst.step) && about ? [{ pluginId: i.pluginId, name, step: inst.step, about, child, manifest: inst.manifest }] : []
       }))
   }
 

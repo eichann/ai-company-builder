@@ -440,6 +440,14 @@ export interface RecordRepository {
    */
   rebuildUniqueKeys(types?: readonly string[]): Array<{ type: string; key: string; recordIds: string[] }>
 
+  /**
+   * The live records of `about` in `state` that at least one live record of `of` points at by its field `by`, all of those
+   * over (in one of `final`): one pass over `of`, however many. `ids`: of these only.
+   */
+  allSettled(asked: { about: string; state: string; of: string; by: string; final: readonly string[]; ids?: readonly string[] }): string[]
+  /** Whether a record of `of` that pointed at `id` by its field `by` was removed at or after `since`. */
+  removedFrom(asked: { of: string; by: string; id: string; since: string }): boolean
+
   /** The record's ledger, oldest first. */
   ledger(recordId: string): LedgerEntry[]
   /** The records with a ledger entry made in this AI run, in the order it first wrote them. */

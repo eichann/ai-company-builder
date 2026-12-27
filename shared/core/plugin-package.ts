@@ -5,9 +5,9 @@
  */
 import { coreTypeDefinitions } from './core-types'
 import {
-  PLUGIN_ACTORS, PLUGIN_CONTRACT_V2, automaticForPerson, comparePluginVersions, isArrivalStep, priorFieldWriters, roleOfWho,
+  PLUGIN_ACTORS, PLUGIN_CONTRACT_V2, automaticForPerson, comparePluginVersions, isOutsideStep, isSettledStep, priorFieldWriters, roleOfWho,
   type OperationUse, type PluginCall, type PluginEvent, type PluginWork, type PluginManifest, type PluginStatePoint, type PluginStepOpening, type PluginObject, type PluginOperation, type PluginPackage, type PluginParsed,
-  type SimilarRule,
+  type SettledStep, type SimilarRule,
 } from './plugin-declaration'
 import { MEETING_TYPE } from './minutes'
 import { computeProblems } from './plugin-compute-declaration'
@@ -17,7 +17,7 @@ import { handedTypes, handsProblems } from './plugin-hands-declaration'
 import { parsePluginManifest } from './plugin-manifest'
 import { MAPPING_SECTIONS, moneyPropertyProblems } from './plugin-mapping'
 import { workContextProblems } from './plugin-work-context'
-import type { PluginStepArrivalWhen } from './triggers'
+import type { PluginStepOutsideWhen } from './triggers'
 import { isMoneyField, parseTypeFile, reaches, type TypeDefinition } from './record-types'
 import { isYamlMap, parseYamlLite } from './yaml-lite'
 
@@ -206,7 +206,7 @@ function onSentProblems(name: string, at: PluginStatePoint, actionName: string, 
  * A step started by an outside signal: its record is somebody's (`assignee`, whose AI runs it) and keeps the outside's
  * number in a short text field, which the signal's value is compared with letter for letter.
  */
-function arrivalProblems(name: string, when: PluginStepArrivalWhen, owned: Record<string, TypeDefinition>, uses: boolean): string[] {
+function outsideProblems(name: string, when: PluginStepOutsideWhen, owned: Record<string, TypeDefinition>, uses: boolean): string[] {
   const where = `手順「${name}」の when の outside`
   const errors: string[] = []
   if (!uses) errors.push(`${where}: 合図はつなぎ先から届きます。宣言に connector を書いてください`)
@@ -215,6 +215,36 @@ function arrivalProblems(name: string, when: PluginStepArrivalWhen, owned: Recor
   if (t.fields.assignee?.kind !== 'person') errors.push(`${where}: 型「${when.about}」に担当（assignee）の欄がないので、だれの AI の番にもなりません`)
   const field = own(t.fields, when.match)
   if (field?.kind !== 'text' || field.source !== 'server') errors.push(`${where}: 型「${when.about}」に、相手の番号を入れておく文字の欄「${when.match}」（kind: text, source: server）がありません`)
+  return errors
+}
+
+/**
+ * A step started once all that belongs to a record is over: which record each belongs to is said by one field, which no
+ * action of its type changes afterwards (one that could leave for another record would leave unseen what the AI already
+ * read of it), and what the AI makes of them goes into fields of the record alone.
+ */
+function settledProblems(name: string, step: SettledStep, owned: Record<string, TypeDefinition>): string[] {
+  const { of, by, about, state } = step.when
+  const where = `手順「${name}」の when の all_settled`
+  const child = own(owned, of)
+  const parent = own(owned, about)
+  if (!child || !parent) return [`${where}: 型「${!child ? of : about}」は、このプラグインの types の型ではありません`]
+  const errors: string[] = []
+  const field = own(child.fields, by)
+  if (field?.kind !== 'record' || field.target !== about || field.source !== 'server') errors.push(`${where}: 型「${of}」に、親を指す欄「${by}」（kind: record, target: ${about}, source: server）がありません`)
+  const moved = Object.entries(child.actions).filter(([, a]) => Object.prototype.hasOwnProperty.call(a.args, by)).map(([n]) => `${of}.${n}`)
+  if (moved.length > 0) errors.push(`${where}: 親を指す欄「${by}」は、作る時にだけ決めてください。後から変える操作があります（${moved.join('、')}）`)
+  if (child.final.length === 0) errors.push(`${where}: 型「${of}」に終わりの状態（final）がないので、いつまでも「全部済んだ」になりません`)
+  if (!parent.states.includes(state)) errors.push(`${where}: 状態「${state}」は型「${about}」の states にありません`)
+  else if (parent.final.includes(state)) errors.push(`${where}: 状態「${state}」は型「${about}」の終わりの状態です。待っている状態を書いてください`)
+  if (parent.fields.assignee?.kind !== 'person') errors.push(`${where}: 型「${about}」に担当（assignee）の欄がないので、だれの AI の番にもなりません`)
+  const actions = step.actions ?? []
+  if (!step.tools.includes('records') || actions.length === 0) errors.push(`${where}: まとめた結果を親の記録に残す操作を、actions に書いてください（tools に records も要ります）`)
+  const elsewhere = actions.filter(a => !a.startsWith(`${about}.`))
+  if (elsewhere.length > 0) errors.push(`${where}: この手順が書けるのは親の記録（${about}）だけです。actions から外してください：${elsewhere.join('、')}`)
+  if ((step.creates ?? []).length > 0) errors.push(`${where}: この手順は新しい記録を作れません。creates は [] にして、結果は親の記録の欄に残してください`)
+  const more = step.tools.filter(t => t !== 'records')
+  if (more.length > 0) errors.push(`${where}: この手順の tools は records だけです。外してください：${more.join('、')}`)
   return errors
 }
 
@@ -246,7 +276,8 @@ function flowProblems(manifest: PluginManifest, owned: Record<string, TypeDefini
     if (step.for) point(`手順「${name}」`, step.for)
     if (step.for && step.opensOn) errors.push(...openingProblems(name, step.for, step.opensOn, owned))
     if (step.for && step.onSent) errors.push(...onSentProblems(name, step.for, step.onSent, step.actions, owned))
-    if (isArrivalStep(step)) errors.push(...arrivalProblems(name, step.when, owned, !!manifest.uses))
+    if (isOutsideStep(step)) errors.push(...outsideProblems(name, step.when, owned, !!manifest.uses))
+    if (isSettledStep(step)) errors.push(...settledProblems(name, step, owned))
     for (const a of step.actions ?? []) {
       const [type, action] = a.split('.')
       const t = typeOf(type)
@@ -363,7 +394,7 @@ export function combineUse(business: PluginPackage, connector: PluginManifest): 
   }
   // A step started by an outside signal: the connector says it, always with the number it is matched by.
   for (const [name, step] of Object.entries(b.steps)) {
-    if (!isArrivalStep(step)) continue
+    if (!isOutsideStep(step)) continue
     const { event, match } = step.when
     const field = own(own(connector.events, event)?.fields, match)
     if (!own(connector.events, event)) errors.push(`手順「${name}」の when の outside: 知らせ「${event}」は「${connector.label}」${connector.version} にありません`)

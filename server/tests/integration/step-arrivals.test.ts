@@ -241,7 +241,7 @@ describe('which record, and whose', () => {
     expect(noticesOf(mika.userId).length).toBe(1)
     expect(noticesOf(owner.userId)).toEqual([])
     // It never began: that is what they are told, not that the AI could not finish it.
-    expect(services.stepArrivals.noticeText(CO, noticesOf(mika.userId)[0])).toContain('始められませんでした')
+    expect(services.stepArrivals.noticeText(mika, noticesOf(mika.userId)[0])).toContain('始められませんでした')
     // Counted for who set the business up, with no number of the outside's; to nobody else.
     const counts = await call(owner.userId, 'GET', co(`/plugins/${ORDER.business}/step-arrivals`))
     expect(counts.body.data.stopped).toEqual([{ step: ORDER.step, reason: 'NO_RECORD', count: 1 }, { step: ORDER.step, reason: 'TOO_LATE', count: 1 }])
@@ -690,7 +690,7 @@ describe('while its run is going', () => {
     expect(failed.status, JSON.stringify(failed.body)).toBe(200)
     expect([last().state, last().reason]).toEqual(['stopped', 'RUN_STOPPED'])
     expect(noticesOf(mika.userId).length).toBe(1)
-    expect(services.stepArrivals.noticeText(CO, noticesOf(mika.userId)[0])).toContain('終えられませんでした')
+    expect(services.stepArrivals.noticeText(mika, noticesOf(mika.userId)[0])).toContain('終えられませんでした')
     expect((await turns()).length).toBe(0)
   })
 })

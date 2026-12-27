@@ -897,6 +897,18 @@ export function sqliteRecordRepository(conn: Database.Database, companyId: strin
         ORDER BY ${order} LIMIT ?
       `).all(...params) as Parameters<typeof accessRow>[0][]).map(accessRow)
     },
+    allSettled({ about, state, of, by, final, ids }) {
+      // A state that is none (`IS NULL`) is not over: COUNT(*) counts it, the sum does not.
+      return (conn.prepare(`SELECT p.id FROM records p JOIN record_state ps ON ps.company_id = p.company_id AND ps.record_id = p.id
+          WHERE p.company_id = @companyId AND p.type = @about AND p.removed_at IS NULL AND ps.state = @state AND (@ids IS NULL OR p.id IN (SELECT value FROM json_each(@ids)))
+            AND p.id IN (SELECT json_extract(cs.fields, @by) FROM records c LEFT JOIN record_state cs ON cs.company_id = c.company_id AND cs.record_id = c.id
+              WHERE c.company_id = @companyId AND c.type = @of AND c.removed_at IS NULL
+              GROUP BY 1 HAVING COUNT(*) = SUM(coalesce(cs.state IN (SELECT value FROM json_each(@final)), 0)))
+          ORDER BY ps.updated_at, p.id`)
+        .all({ companyId, about, state, of, by: `$.${by}`, final: JSON.stringify(final), ids: ids ? JSON.stringify(ids) : null }) as Array<{ id: string }>).map(r => r.id)
+    },
+    removedFrom: ({ of, by, id, since }) => conn.prepare(`SELECT 1 FROM records c JOIN record_state cs ON cs.company_id = c.company_id AND cs.record_id = c.id
+        WHERE c.company_id = ? AND c.type = ? AND c.removed_at >= ? AND json_extract(cs.fields, ?) = ? LIMIT 1`).get(companyId, of, since, `$.${by}`, id) !== undefined,
     candidatePage(filter, afterId, limit) {
       // Keyset by id (no OFFSET): the caller reads every page, so the read check comes before any cap.
       const { where, params } = candidateWhere(filter)
