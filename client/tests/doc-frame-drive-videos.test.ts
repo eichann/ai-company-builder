@@ -91,9 +91,11 @@ test('one linear pass: a 20 MB page of tags, unclosed quotes, script end look-al
     fill('<!--'),
   ]
   for (const html of pages) {
-    const started = performance.now()
+    // The processor time it used, not the clock: waiting for a turn on a crowded machine is not the reader's slowness.
+    const started = process.cpuUsage()
     driveVideoIdsOf(html)
-    const took = performance.now() - started
+    const { user, system } = process.cpuUsage(started)
+    const took = (user + system) / 1000
     assert.ok(took < 2000, `${html.slice(0, 20)}…: ${Math.round(took)} ms`)
   }
 })
