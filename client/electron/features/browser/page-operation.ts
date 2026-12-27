@@ -409,6 +409,8 @@ export async function operatePage(o: PageOperation): Promise<PageOperationEnd> {
     const again = lost !== null && reopen !== 'opened' && (action.do === 'type' || action.do === 'select') && 'ref' in action && await holds(action as BrowserFillField)
     const done = await o.win.act(action, o.going.signal, { reopen: reopen === 'asked' })
     if (lost !== null && action.do === 'go' && done.outcome === 'ok') reopen = 'opened'
+    // Back shows a page the browser may have kept, with what was typed there: not known to come from the site.
+    if (action.do === 'back') reopen = null
     acted = mayWrite
     const entry = browseHistoryEntry(action, done)
     if (again && done.outcome === 'ok' && !(await writeFirst()) && lastPress !== null && o.writes.heldCount() === lastPress.since) {

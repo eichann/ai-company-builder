@@ -810,6 +810,46 @@ test('the same value put again after a fill with a lost write, and no write afte
   }
 })
 
+test('after a fill with a lost write, a page gone back to, or one that did not open again, does not count as opened: the same value put again is told', async () => {
+  const list = fields(3)
+  const same1 = JSON.stringify({ do: 'type', ...list[1] })
+  const GO = '{"do":"go","path":"/items/7"}'
+  for (const [name, after, goes, asked] of [
+    ['another page, then back to the kept one', ['{"do":"go","path":"/items"}', '{"do":"back"}', same1], ['ok'], [false]],
+    ['opened again, away and back', [same1, GO, '{"do":"back"}', same1], ['ok'], [true]],
+    ['the page did not open', [same1, GO, same1, GO], ['failed', 'ok'], [true, true]],
+  ] as const) {
+    const kept = new Map<number, string>()
+    let holds = kept
+    const opened: Array<boolean | undefined> = []
+    let hooks: BrowserWorkHooks = undefined as never
+    const w = await filled({
+      answers: [FILL(list), ...after, DONE], writeStartMs: 80, pressGapMs: 150,
+      frames: [{ frame: 1, method: 'PATCH', path: '/items/7', fields: {}, max: 20, used: 0, left: 20 }] as never,
+      on: (_c, x) => { hooks = x.hooks },
+      fieldsNow: refs => refs.map(r => holds.get(r) ?? null),
+      // The page hears a change only; back shows it as it was left.
+      act: async (a: BrowserBrowseAction, _signal: AbortSignal, how?: BrowserActHow): Promise<BrowserActResult> => {
+        await new Promise(r => setTimeout(r, 30))
+        if (a.do === 'back') { holds = kept; return { outcome: 'ok' } }
+        if (a.do === 'go') {
+          const outcome = goes[opened.push(how?.reopen) - 1]
+          if (outcome === 'ok') holds = new Map()
+          return { outcome }
+        }
+        if (a.do !== 'type' || a.ref === undefined) return { outcome: 'ok' }
+        const { ref, text } = a
+        if (holds.get(ref) !== text) setTimeout(() => void hooks.holdWrite({ ...save(0), method: 'PATCH', url: `https://${HOST}/items/7`, body: { kind: 'text', text: JSON.stringify({ [`f${ref}`]: text }) }, send: steps => save(30).send(steps) }), 50)
+        holds.set(ref, text)
+        return same()
+      },
+    })
+    const last = (w.jobs.at(-1)!.material as { history: Array<Entry & { do: string; saved?: string }> }).history.filter(e => e.do === 'type').at(-1)
+    assert.deepEqual([last?.outcome, last?.saved], ['stopped', WORK_SAVE_UNKNOWN['unknown-reopen']], name)
+    assert.deepEqual(opened, asked, name)
+  }
+})
+
 test('a choice the page put back, or that cannot be read after it settled: a fill stops there without counting it, a single choice is told so', async () => {
   const choice = { ref: 10, option: '青' }
   for (const [now, outcome, typed] of [['赤', 'stopped', 'value-changed'], ['', 'stopped', 'value-empty'], [null, 'failed', 'value-unknown']] as const) {
