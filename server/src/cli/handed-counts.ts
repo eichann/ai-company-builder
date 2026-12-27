@@ -24,9 +24,10 @@ import { sqliteMembershipRepository } from '../adapters/sqlite/memberships'
 import { systemClock } from '../adapters/system'
 import type { CompanyData } from '../ports/company-data'
 import type { Handed } from '../ports/records'
-import type { Member } from '../services/access'
+import { memberNow, type Member } from '../services/access'
 import { concernedReadingOf, createApprovalAccess } from '../services/approval-access'
 import { createFixedPayloads } from '../services/fixed-payloads'
+import { readRow } from '../services/readable-row'
 import { recordReader, type ConcernedReading } from '../services/record-access'
 import { MAIL_VISIBILITY_DEFAULT } from '../../shared/core/mail-visibility'
 
@@ -64,7 +65,7 @@ function countCompany(handle: CompanyData, since: string, memberOf: (userId: str
       const handed = handle.records.handedTo(asked.actorId, asked.conversationId, asked.at).filter(h => h.ref !== id)
       counts[verdictOf(handed, ref => {
         const row = handle.records.byIds([ref])[0]
-        return reader && row ? reader.record(row) : null
+        return member && reader && row ? readRow(reader, member, handle.records, row).kind === 'readable' : null
       })] += 1
     }
     if (page.length < 200) return counts
@@ -95,11 +96,7 @@ export function handedCountReport(dbPath: string, options: { company?: string; d
     const since = new Date(options.now - options.days * DAY_MS).toISOString()
     return (options.company !== undefined ? [options.company] : companies).flatMap(id => conn.transaction(() => {
       const handle = companyData.forCompany(id)
-      const memberOf = (userId: string): Member | null => {
-        const role = memberships.roleOf(id, userId)
-        return role ? { companyId: id, userId, role } : null
-      }
-      const counts = countCompany(handle, since, memberOf, concerned)
+      const counts = countCompany(handle, since, userId => memberNow(memberships.roleOf, id, userId), concerned)
       const total = VERDICTS.reduce((sum, v) => sum + counts[v], 0)
       return [
         `company ${id} last ${options.days} days, kept since ${handle.records.handedSince()?.slice(0, 10) ?? 'never'}`,

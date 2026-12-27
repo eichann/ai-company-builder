@@ -51,7 +51,7 @@ export const HANDS: Readonly<Record<AiRouteId, Hands>> = {
   'GET /identities/records/:recordId': PATH, 'POST /identities/proposals': NOTHING,
   'GET /inbox/items/:recordId': PATH, 'POST /inbox/items/:recordId/judgement': PATH, 'POST /inbox/items/:recordId/reply-check': PATH,
   'GET /inbox/reply-context/:recordId': { path: true, opened: d => each(d.items, 'ref') },
-  'GET /calendar/busy': OUTSIDE,
+  'GET /calendar/busy': OUTSIDE, 'GET /arrival': { opened: d => each([d], 'recordId'), unnamed: true },
   'GET /google/drive/status': NOTHING, 'POST /google/drive/read': { file: true }, 'POST /google/drive/put': NOTHING, 'GET /google/drive/puts/:putId': NOTHING,
   // 「仕事の説明」 is no record: who reads it is its own rule, not asked by the count.
   'POST /work-stories': NOTHING, 'GET /work-stories/:storyId': OUTSIDE, 'GET /work-stories/:storyId/versions/:version': OUTSIDE,

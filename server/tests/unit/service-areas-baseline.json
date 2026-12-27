@@ -228,6 +228,7 @@
       "access#NOT_MEMBER_ERROR",
       "access#createAccessPolicy",
       "access#hasFullAccess",
+      "access#memberNow",
       "access#requireFullAccess",
       "access#requireOwner",
       "access#roleLowered",
@@ -235,6 +236,7 @@
       "outcome#Outcome",
       "outcome#Refusal",
       "outcome#RefusalKind",
+      "readable-row#readRow",
       "record-access#ConcernedReading",
       "record-access#recordReader"
     ],
