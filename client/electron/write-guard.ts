@@ -520,7 +520,8 @@ function checkGitDir(guard: WriteGuard, target: string, cwd?: string): GuardDeci
  * step (file tools, literal Bash redirects / tee), the paths judged from `cwd`.
  */
 export function decideGitDirWrite(toolName: string, toolInput: Record<string, unknown> | undefined, cwd?: string): GuardDecision {
-  const base = cwd && isWrittenFromTop(cwd) ? cwd : process.cwd()
+  // `//a` as this system's disk has it: a share on Windows, `/a` on a Mac.
+  const base = !cwd || !isWrittenFromTop(cwd) ? process.cwd() : cwd.startsWith('//') ? path.resolve(cwd) : cwd
   const guard: WriteGuard = { root: base, getAccess: () => undefined }
   for (const target of toolWriteTargets(base, toolName, toolInput)) {
     const unread = refuseUnread(base, target)
