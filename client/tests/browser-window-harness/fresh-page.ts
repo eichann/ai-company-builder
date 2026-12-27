@@ -179,7 +179,7 @@ function hooks(kind: 'preview' | 'work'): BrowserWorkHooks {
       async frameReport() { return { kind: 'ok', value: {} } },
     },
   })
-  return { holdWrite: kind === 'work' ? held => writer.hold(held) : async () => ({ kind: 'fail' }), neverRead: () => false }
+  return { holdWrite: kind === 'work' ? held => writer.hold(held) : async () => ({ kind: 'fail' }), neverRead: () => false, ...(kind === 'work' ? { confirmed: () => {} } : {}) }
 }
 
 const ADDRESSES: Array<[at: string, move?: string]> = [
@@ -220,29 +220,31 @@ async function leaving(at: string, move: string | undefined, act: (id: string) =
 
 /**
  * The AI's use ends at an address other than the one it began at: how often the site was asked for that address, by the time
- * the person has the window back and by the time the AI has it once more, and where the window is.
+ * the person has the window back and by the time the AI has it once more, where the window is, and whether 「戻る」 holds it.
  */
-async function movedTo(how: 'link' | 'link, then a save' | 'link, then a link' | 'form' | 'go', run: 'read' | 'work') {
+async function movedTo(how: 'link' | 'link, then a save' | 'link, then a move within it' | 'form' | 'go', run: 'read' | 'preview' | 'work') {
   const o = await open('/p/a')
-  const work = () => (run === 'read' ? undefined : hooks('work'))
+  const work = () => (run === 'read' ? undefined : hooks(run))
   await o.win.browse.enter(() => false, work())
   const link = (to: string) => `const a = document.createElement('a'); a.href = '${to}'; document.body.append(a); a.click()`
   const to = how === 'form' ? `/p/after?${o.id}-form` : `/p/moved?${o.id}`
   const pressed = how === 'go' ? (await o.win.browse.act({ do: 'go', path: to }, new AbortController().signal)).outcome
     : await o.press(how === 'form' ? `form('${o.id}-form', '/save')` : link(to))
   if (how === 'link, then a save') await o.press(`save('${o.id}-approved')`)
-  if (how === 'link, then a link') await o.press(link(`/p/next?${o.id}`))
+  if (how === 'link, then a move within it') await o.press(`history.pushState({}, '', '/p/within?${o.id}')`)
   await wait(500)
   const asked = () => pages.filter(p => p.path === to).length
   const at = o.url()
   const during = asked()
   await o.win.browse.leave()
   const back = { url: o.url(), asked: asked() }
+  const behind = entries(o).includes(at)
   await o.win.browse.enter(() => false, work())
   const again = asked()
   await o.win.browse.leave()
   o.win.close()
-  return { how, run, pressed, at, during, back, again }
+  const place = (url: string) => new URL(url).pathname
+  return { how, run, pressed, at: place(at), during, back: { ...back, url: place(back.url) }, behind, again }
 }
 
 /** A page's own question: the person gets its box (here told, not shown) whenever the window is theirs; the AI's is answered without one. */
@@ -449,8 +451,8 @@ app.whenReady().then(async () => {
     },
     movedTo: async () => {
       const out: unknown[] = []
-      for (const how of ['link', 'link, then a save', 'link, then a link', 'form', 'go'] as const) out.push(await movedTo(how, 'work'))
-      out.push(await movedTo('link', 'read'))
+      for (const how of ['link', 'go', 'link, then a save', 'link, then a move within it', 'form'] as const) out.push(await movedTo(how, 'work'))
+      for (const run of ['read', 'preview'] as const) out.push(await movedTo('link', run))
       return out
     },
     forms: async () => [await formAnswer(''), await formAnswer('#x')],

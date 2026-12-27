@@ -23,7 +23,7 @@ interface Result {
   error?: string
   enter: Entered[]
   leave: Left[]
-  movedTo: Array<{ how: string; run: string; pressed: string; at: string; during: number; back: { url: string; asked: number }; again: number }>
+  movedTo: Array<{ how: string; run: string; pressed: string; at: string; during: number; back: { url: string; asked: number }; behind: boolean; again: number }>
   forms: Array<{ url: string; entered: boolean; another: boolean; sameAddress: boolean; reached: string[] }>
   openedAtSecondTry: Record<'enter' | 'leave', NotOpening>
   cut: Record<'enter' | 'leave', NotOpening>
@@ -129,8 +129,19 @@ test('opened afresh, the page is where it was: the same address to its fragment,
   for (const c of result.enter) assert.equal(c.storage, 'yes', c.url)
 })
 
-test('where the window is, and how often its address was asked for, after the AI moved', { skip }, () => {
-  assert.deepEqual(result.movedTo, [])
+test('approved work that ends at an address opened by asking for it goes back to where it began: the app asks for that address no more', { skip }, () => {
+  const [link, go, ...kept] = result.movedTo
+  for (const [c, how] of [[link, 'link'], [go, 'go']] as const) {
+    assert.deepEqual(c, { how, run: 'work', pressed: 'ok', at: '/p/moved', during: 1, back: { url: '/p/a', asked: 1 }, behind: false, again: 1 })
+  }
+  // A page the work was done on, one moved within, one the site led on to, and any page that was only read stay shown.
+  assert.deepEqual(kept.map(c => [c.how, c.run, c.pressed, c.at, c.back.url]), [
+    ['link, then a save', 'work', 'ok', '/p/moved', '/p/moved'],
+    ['link, then a move within it', 'work', 'ok', '/p/within', '/p/within'],
+    ['form', 'work', 'ok', '/p/after', '/p/after'],
+    ['link', 'read', 'ok', '/p/moved', '/p/moved'],
+    ['link', 'preview', 'ok', '/p/moved', '/p/moved'],
+  ])
 })
 
 test('a form\'s answer is opened afresh as a page: the form is never sent again', { skip }, () => {
