@@ -806,6 +806,26 @@ void test('what the fields hold is not asked of a page loading behind its held w
   assert.deepEqual(got, [null, [], waiting])
 })
 
+void test('asked to be opened again, a page keeps what follows its `#`, by way of an empty page; any other address, and the operator\'s own, is gone to as it is', { timeout: 10_000 }, async () => {
+  const w = await operated()
+  const c = w.contents
+  const goes = async (from: string, path: string, how?: { reopen: boolean }) => {
+    c.url = `https://op.test${from}`
+    const before = c.loads.length
+    const { outcome } = await w.window.browse.act({ do: 'go', path }, go(), how)
+    return [outcome, ...c.loads.slice(before).map(u => u.replace('https://op.test', ''))]
+  }
+  const got = [
+    await goes('/items?tab=1#/7', '/items?tab=1', { reopen: true }), await goes('/items?tab=1#/7', '/items?tab=1'), await goes('/items?tab=1#/7', '/items?tab=1', { reopen: false }),
+    await goes('/items?tab=1#/7', '/items', { reopen: true }), await goes('/items', '/items', { reopen: true }),
+  ]
+  // One that does not open again: the operator is told it was not done.
+  c.loadURL = async url => { throw new Error(url) }
+  got.push(await goes('/items#/7', '/items', { reopen: true }))
+  w.window.close()
+  assert.deepEqual(got, [['ok', 'about:blank', '/items?tab=1#/7'], ['ok', '/items?tab=1'], ['ok', '/items?tab=1'], ['ok', '/items'], ['ok', '/items'], ['failed']])
+})
+
 void test('a page whose fetch is held is read as any other, and what the operator looks at is never what was made ready for a held one', async () => {
   const { w, c, browse, held, login, shows, press, answer } = await heldForm()
   const calls: string[] = []
