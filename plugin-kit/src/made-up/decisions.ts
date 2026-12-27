@@ -7,6 +7,7 @@
  * Read from the declaration alone, in a fixed form of words: nothing here is written by an AI, so none can leave one out.
  * Ordinary presses (who does the work of a record) are not listed: with them one plugin gave 41 lines, and nobody reads those.
  */
+import { waitDateField } from '../../../shared/core/type-waits'
 import { aiTurnStates, isTriggeredStep, roleOfWho, type ActionDef, type PluginManifest, type TypeDefinition } from '../contract'
 
 /** In the order a person reads them. */
@@ -55,10 +56,14 @@ export function decisionsOf(manifest: PluginManifest, types: Readonly<Record<str
     for (const w of Object.values(t.waits ?? {})) {
       const hours = 'workingHours' in w.after ? w.after.workingHours : null
       const days = 'businessDays' in w.after ? w.after.businessDays : null
-      const long = hours !== null ? `${hours}時間` : `${days}営業日`
+      // Counted from the day a field holds, not from when the state began: `past: 返す日` said as 「1営業日たつと」 read as a day after the lending.
+      const past = waitDateField(w)
+      const day = past === null ? null : own(t.fields, past)?.label ?? past
+      const count = hours !== null ? `${hours}時間` : `${days}営業日`
+      const long = day === null ? count : `「${day}」を過ぎて${count}`
       const told = uniq(w.notify.map(word)).join('・')
       out.push({
-        kind: 'time', text: `「${state(w.state)}」で${long}たつと、${told}に知らせます`, detail: `「${t.label}」の知らせ「${w.say}」${hours !== null ? '。時間は、働く時間だけを数えます' : ''}`,
+        kind: 'time', text: `「${state(w.state)}」${day === null ? `で${count}たつと` : `のまま「${day}」を${count}過ぎると`}、${told}に知らせます`, detail: `「${t.label}」の知らせ「${w.say}」${hours !== null ? '。時間は、働く時間だけを数えます' : ''}`,
         group: `wait|${t.name}|${w.state}|${long}|${told}`, part: '', wait: { state: state(w.state), long, told },
         number: hours !== null ? { value: hours, unit: '時' } : { value: days as number, unit: '日' },
         // The one whose work it is, is never named by the person: 「私に」.
