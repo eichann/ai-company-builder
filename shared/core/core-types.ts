@@ -528,6 +528,22 @@ actions:
 本体のふつうの「束ねるもの」。業務プラグインの種類（案件・番組など）がない部署で、やること・会議の記録・決めたことなどを束ねます。
 画面での名前は会社の設定で決めます（初めは「プロジェクト」）。
 `,
+  work_story: `---
+label: 仕事の説明
+version: 1
+storage: server
+fields:
+  assignee:     { label: 話した人, kind: person, source: server }
+links:
+  tasks:        { label: 渡したやること, target: task, cardinality: many }
+states: []
+final: []
+---
+# 仕事の説明
+
+ふだんの仕事の進め方を、本人が AI に話してまとめたもの（流れの図1枚と、図の番号に付く説明）。仕組みを作る人に渡します。
+見られるのは、選んだ人だけです。中身は版で持ち、渡した版は後から変わりません。書きかけは、書いた本人だけが見られます。
+`,
 }
 
 /**
@@ -536,7 +552,7 @@ actions:
  * (`POST /records/item`, the AI's `records_create`) refuses them with
  * `TYPE_CREATED_BY_SERVICE`.
  */
-export const SERVICE_OWNED_TYPES: readonly string[] = ['meeting', 'approval', 'outbound_message', 'decision', 'reply_request']
+export const SERVICE_OWNED_TYPES: readonly string[] = ['meeting', 'approval', 'outbound_message', 'decision', 'reply_request', 'work_story']
 
 /**
  * Of those, the types whose state only those services change: no action or
