@@ -37,8 +37,10 @@ for (const [name, work] of WORKS) {
   test(`${name}: 決めるのは担当だけで、AI は頼まれても押せない。AI が自分から進められるのは、聞く文と、答えを書く事だけ`, () => {
     const t = checkFolder(work.dir, work.data).types[work.type]
     const actions = Object.entries(t.actions)
-    assert.deepEqual(actions.filter(([, a]) => a.to === 'settled').map(([n, a]) => [n, a.who, a.from, a.aiOnRequest]), [['settle', ['assignee'], ['waiting'], undefined]])
-    assert.deepEqual(actions.filter(([, a]) => a.who.includes('ai')).map(([n, a]) => [n, a.to]), [['drafted', 'to_send'], ['cannot_draft', 'to_send'], ['answered', null]])
+    // The only way to the turn of settling is a reply that is written.
+    assert.deepEqual(actions.filter(([, a]) => a.to === 'replied').map(([n, a]) => [n, a.args, a.optional ?? []]), [['answered', { answer: 'long_text' }, []]])
+    assert.deepEqual(actions.filter(([, a]) => a.to === 'settled').map(([n, a]) => [n, a.who, a.from, a.aiOnRequest]), [['settle', ['assignee'], ['replied'], undefined]])
+    assert.deepEqual(actions.filter(([, a]) => a.who.includes('ai')).map(([n, a]) => [n, a.to]), [['drafted', 'to_send'], ['cannot_draft', 'to_send'], ['answered', 'replied']])
   })
 
   test(`${name}: 受け入れのケースが、本物のサーバーで通る。同じ物は2つ作れない`, { timeout: 300_000 }, async () => {
