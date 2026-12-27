@@ -357,7 +357,11 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
       return refuse('forbidden', _actor.kind === 'ai' ? CREATE_NOT_ALLOWED.ai : CREATE_NOT_ALLOWED.person, CREATE_NOT_ALLOWED.code)
     }
     if (recordType && typeof input.fields === 'object' && input.fields !== null) {
-      const unmet = brokenRules(recordType, row ? row.rec.fields ?? {} : null, { ...row?.rec.fields, ...input.fields as Record<string, unknown> }, f => own(recordType.fields, f) !== undefined, _actor, row?.rec.id ?? null)
+      const before = row ? row.rec.fields ?? {} : null
+      const after = { ...row?.rec.fields, ...input.fields as Record<string, unknown> }
+      // Whose OK a rule needs (`ok_by`) is asked when the request is approved, not when it is made (plugin-operation-approvals.ts `okAtApproval`).
+      const oks = new Set(okNeededBy(recordType, before, after).map(o => o.rule))
+      const unmet = brokenRules(recordType, before, after, f => own(recordType.fields, f) !== undefined, _actor, row?.rec.id ?? null, oks)
       if (unmet) return unmet
     }
     const current = (row?.rec.fields ?? {}) as Record<string, LedgerValue>
@@ -453,7 +457,8 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
       const oks = okNeededBy(def, current, next).filter(o => opts.approvedBy !== undefined && [...holdersOf(o.by, row.rec, data), ...holdersOf('admin', null, data)].includes(opts.approvedBy))
       // Whether this call may carry the field too (plugin-operations.ts): never one the mapping does not write.
       const gives = (f: string) => opts.approvedBy === undefined && own(def.fields, f) !== undefined && !writeRules?.(operation, { [f]: null }, current as Record<string, LedgerValue>, actor.kind === 'ai').off.includes(f)
-      const unmet = brokenRules(def, current, next, gives, actor, recordId, new Set(oks.map(o => o.rule)))
+      // Refused at a person's press: said to them, also for what an AI prepared.
+      const unmet = brokenRules(def, current, next, gives, opts.approvedBy === undefined ? actor : { kind: 'human' }, recordId, new Set(oks.map(o => o.rule)))
       if (unmet) return unmet
     }
     const previous = Object.fromEntries(Object.keys(asked).map(f => [f, row.rec.fields?.[f] ?? null]))
