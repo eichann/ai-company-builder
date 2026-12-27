@@ -64,6 +64,7 @@ import { ok, refuse, type Outcome, type Refusal } from './outcome'
 import type { ActivePlugin } from './plugins'
 import { BY_PLACE, readsRecordNow, recordReader } from './record-access'
 import type { ConcernedReading } from './record-access'
+import { createLines, createWordsShown } from './approval-create'
 import { concernedReadingOf, createApprovalAccess, createSourceOf, roleOfSpec, type ApprovalAccess, type ApprovalFacts, type ApprovalRoleHolders } from './approval-access'
 import { actorGone, audienceOfSources, credentialGone, type ActorInput, type ServiceRecordWriter, type ServiceWriteFailed } from './record-engine'
 import { currentTypes, ensureCoreTypes } from './record-index'
@@ -643,16 +644,6 @@ export function createApprovalService(deps: ApprovalDeps) {
     const meetingId = payload.basis?.meetingId
     const meetingRow = meetingId && RECORD_ID_RE.test(meetingId) ? handle.records.byIds([meetingId])[0] : undefined
     const { first, last } = requestOrigin(handle, a.row.id)
-    let create: ApprovalView['create'] = null
-    if (payload.create) {
-      let fields: Array<{ label: string; shown: string }> = []
-      if (plugin && payload.record === null) {
-        const values = externalToAcb({ manifest: plugin.manifest, types: plugin.types }, plugin.mapping, payload.object, payload.create.properties).values
-        fields = Object.entries(values).filter(([k]) => k !== 'title' && k !== 'summary')
-          .map(([k, v]) => ({ label: def?.fields[k]?.label ?? k, shown: shownFor(viewer.companyId)(v as PluginFieldValue, def?.fields[k]) }))
-      }
-      create = { title: payload.create.title, fields }
-    }
     // Before approving a new record: what already looks like it (only records the viewer may read).
     let similar: ApprovalView['similar'] = null
     let requests: SimilarRequest[] | null = null
@@ -665,6 +656,11 @@ export function createApprovalService(deps: ApprovalDeps) {
     // The request's words came from the record: shown only while the viewer reads it now (review #8) — asked after the
     // awaits above; a request about a record that went private after it was made shows none of them.
     const shows = contentShown(viewer, handle, payload)
+    const [viewerMayApprove, viewerIsRequester] = [pending && qualifies(viewer, a), a.requestedBy === viewer.userId]
+    const create = payload.create ? {
+      title: payload.create.title,
+      fields: createLines({ ...payload, create: payload.create }, plugin, def, shownFor(viewer.companyId), createWordsShown({ state: a.state, isRequester: viewerIsRequester, mayApprove: viewerMayApprove })),
+    } : null
     // The OK this request's write also needs (`ok_by`; the approver's own press gives it, owner decision 2026-12-22):
     // the rules' words on the card, and the request kept out of a batch approval (approval-batches.ts `keyOf`). Read
     // with the rules as they are now, while pending and while the viewer reads the record; a rule written otherwise
@@ -694,7 +690,7 @@ export function createApprovalService(deps: ApprovalDeps) {
       requestedBy: a.requestedBy, requestedByAi: first?.actorKind === 'ai',
       approver: str(a.fields.assignee), ...ruleView(viewer.companyId, a),
       hash: fp.hash, version: fp.version, createdAt: a.row.createdAt,
-      viewerMayApprove: pending && qualifies(viewer, a), viewerIsRequester: a.requestedBy === viewer.userId,
+      viewerMayApprove, viewerIsRequester,
       outcome: pending || !last || last.version === 1 ? null : {
         at: last.at, by: last.actorId, onBehalfOf: last.onBehalfOf ?? null, note: decidersNote(last.note, a, shows), resultOperationId: str(a.fields.result_operation_id),
       },

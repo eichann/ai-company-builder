@@ -370,3 +370,16 @@ test.describe('a create prepared from a meeting', () => {
     await expect(page.locator('#opened')).toHaveText('meeting-preview01')
   })
 })
+
+test('something added to a record with a long text: its first lines and that more follows; ［くわしく］ has it whole', async ({ page }) => {
+  const state = await openPreview(page, 'approval-card', { kind: 'attached' })
+  const card = page.getByRole('group', { name: '承認のお願い' })
+  const face = card.getByRole('region', { name: '何がどう変わるか' })
+  await expect(face).toContainText('値引きは 30% で合意')
+  await expect(face).toContainText('続きは［くわしく］にあります')
+  await expect(face).not.toContainText('確かめること 12')
+  await expect(card.getByText('確かめること 12')).toBeHidden()
+  await card.getByText('くわしく', { exact: true }).click()
+  await expect(card.getByText('確かめること 12')).toBeVisible()
+  expectNoPageErrors(state)
+})

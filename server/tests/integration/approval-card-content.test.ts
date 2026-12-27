@@ -184,3 +184,36 @@ describe('an approval card has everything its press sends', () => {
     expect(JSON.stringify(card.create)).toContain(JSON.stringify(got.hs_meeting_body).slice(1, -1))
   })
 })
+
+describe('who is shown the words of something added to a record', () => {
+  const readsBody = async (user: string, id: string) => {
+    const { create } = await cardOf(user, id)
+    const [text] = [JSON.stringify(create)]
+    // Never silent: whoever is not shown it is told it is there.
+    if (!text.includes('値引きは 30%')) expect(create.fields).toEqual([{ label: '本文', shown: expect.stringContaining('ここには出していません') }])
+    return text.includes('値引きは 30%')
+  }
+  /** Through the token a person's AI reads with. */
+  const aiReads = async (user: string, id: string) => {
+    const made = await call({ user, method: 'POST', path: `/api/companies/${CO}/me/record-tokens`, body: { conversationId: 'conv-acc', agent: 'claude-code', scope: 'act' } })
+    const r = await call({ token: made.body.data.token, method: 'GET', path: `/api/records-ai/approvals/${id}` })
+    expect(r.status, JSON.stringify(r.body)).toBe(200)
+    return JSON.stringify(r.body).includes('値引きは 30%')
+  }
+
+  it('while it waits: who asked and who may approve; taken back: who asked alone', async () => {
+    const id = await askOn(...OPERATIONS[0])
+    expect([await readsBody('ap-member', id), await readsBody('ap-boss', id), await readsBody('ap-owner', id)]).toEqual([true, true, true])
+    expect([await aiReads('ap-member', id), await aiReads('ap-boss', id)]).toEqual([true, true])
+    expect((await person('ap-member', 'POST', `/${id}/withdraw`, {})).status).toBe(200)
+    expect([await readsBody('ap-member', id), await readsBody('ap-boss', id), await readsBody('ap-owner', id)]).toEqual([true, false, false])
+    expect([await aiReads('ap-member', id), await aiReads('ap-boss', id)]).toEqual([true, false])
+  })
+
+  it('once it was sent: whoever opens the card', async () => {
+    const id = await askOn('log_meeting', { ...OPERATIONS[0][1], title: '送ったもの' })
+    const { hash } = await cardOf('ap-boss', id)
+    expect((await person('ap-boss', 'POST', `/${id}/approve`, { hash, reason: '確かめました' })).status).toBe(200)
+    expect([await readsBody('ap-member', id), await readsBody('ap-owner', id)]).toEqual([true, true])
+  })
+})

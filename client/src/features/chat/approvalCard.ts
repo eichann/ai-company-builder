@@ -92,8 +92,24 @@ export function mainChange(changes: readonly ApprovalFieldView[]): ApprovalField
  */
 export const foldsRest = (view: Pick<ApprovalView, 'glance'>): boolean => !!view.glance && view.glance.fold !== false
 
+const LONG_LINES = 3
+const LONG_CHARS = 120
+/**
+ * The first lines of a long text something added to a record carries (a meeting's note), for the card's face; null: it
+ * stands whole there. The rest is behind ［くわしく］, and the cut text says so.
+ */
+export function longTextStart(text: string): string | null {
+  const lines = text.split(/\r?\n/).filter(l => l.trim() !== '')
+  const start = Array.from(lines.slice(0, LONG_LINES).join('\n')).slice(0, LONG_CHARS).join('')
+  return start.length < lines.join('\n').length ? `${start}…` : null
+}
+
+/** The values of something added to a record that the card's face cuts (`longTextStart`), whole. */
+export const longTexts = (view: Pick<ApprovalView, 'create' | 'recordId'>): Array<{ label: string; shown: string }> =>
+  view.recordId === null ? [] : (view.create?.fields ?? []).filter(f => longTextStart(f.shown) !== null)
+
 /** Whether ［くわしく］ has anything to open to. */
-export const hasDetails = (view: ApprovalView): boolean => glanceSplit(view.changes, foldsRest(view)).rest.length > 0
+export const hasDetails = (view: ApprovalView): boolean => glanceSplit(view.changes, foldsRest(view)).rest.length > 0 || longTexts(view).length > 0
   || basisSummary(view) !== null || view.precedents.total > 0 || (view.similarRequests?.length ?? 0) > 0
 
 /** The approve button: not while a rule the OK was asked under has been written otherwise since (the server refuses it). */
