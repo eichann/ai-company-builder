@@ -51,6 +51,29 @@ test('a sheet that is not all there says so with its numbers; one nobody could m
   await expect(status).toHaveCount(0)
 })
 
+test('a letter says what its drawing leaves out, and one with nothing left out says nothing', async ({ page }) => {
+  const letter = { tracked: false, comments: false, notes: false, joinedDown: false, wordsMissing: false, picturesMissing: false, signs: false }
+  const show = (over: Partial<typeof letter> | null, kind: 'docx' | 'doc' = 'docx') =>
+    draw(page, { ok: true, kind, parts: [{ html: '<table><tr><td>表</td></tr></table>', letter: over && { ...letter, ...over } }] })
+  await opened(page, { ok: true, kind: 'docx', parts: [{ html: '<p>文</p>', letter }] })
+  const status = pane(page).getByRole('status')
+  await expect(inside(page)).toHaveText('文')
+  await expect(status).toHaveCount(0)
+  await show({ tracked: true, wordsMissing: true })
+  await expect(status).toContainText('変更の履歴が入っています。足した文はふつうの文に見え、消した文は出ていません')
+  await expect(status).toContainText('ここに出ていない文字があります')
+  // Lines a table takes from its style are not in the drawing: it still stands as a table.
+  await expect(inside(page).locator('td')).toHaveCSS('border-top-style', 'solid')
+  await show({ picturesMissing: true, signs: true })
+  await expect(status).toContainText('ここに出ていない図があります')
+  await expect(status).toContainText('チェック印などの記号が、別の字に見えることがあります')
+  await show({ comments: true, notes: true, joinedDown: true })
+  await expect(status).toContainText('コメントと脚注は出ていません')
+  await expect(status).toContainText('縦につながったマスは、分かれて見えます')
+  await show(null, 'doc')
+  await expect(status).toHaveText('変更の履歴・コメント・脚注などが、出ていないかもしれません')
+})
+
 test('nothing in a document runs, asks the internet or leads away; what is not drawn is said', async ({ page }) => {
   const asked: string[] = []
   page.on('request', request => { if (request.url().includes('outside.test')) asked.push(request.url()) })

@@ -9,7 +9,8 @@ import path from 'path'
 import { startHostProcess, stopHostProcess } from '../../host-process'
 import type { PreviewPart } from '../../../shared/document-preview'
 import type { DrawDocument } from './ipc'
-import { sheetExtents, type ReadPart } from './sheet-extent'
+import { letterFacts } from './letter-facts'
+import { sheetExtents, textOf, type ReadPart } from './sheet-extent'
 
 /** Runs a program of macOS to its end; `take` gets what it prints. Rejects when it fails or is stopped. */
 function run(command: string, args: string[], cwd: string, signal: AbortSignal, take: (piece: Buffer) => void = () => {}): Promise<void> {
@@ -48,6 +49,9 @@ async function whole(dir: string, page: string): Promise<string> {
     .replace(/(<img\b[^>]*\bsrc=)"([^"]+)"/g, (all, head: string, name: string) => (kept.has(name) ? `${head}"${kept.get(name)}"` : all))
 }
 
+/** A letter's own part, without its pictures. */
+const LETTER_MAX = 40 * 1024 * 1024
+
 const letters = (text: string) => text.replace(/&(?:lt|gt|quot|apos|amp|#(\d+)|#x([0-9a-f]+));/gi, (all, dec?: string, hex?: string) =>
   dec ? String.fromCodePoint(Number(dec)) : hex ? String.fromCodePoint(parseInt(hex, 16))
     : ({ '&lt;': '<', '&gt;': '>', '&quot;': '"', '&apos;': "'", '&amp;': '&' } as Record<string, string>)[all.toLowerCase()])
@@ -64,7 +68,11 @@ export const drawWithQuickLook: DrawDocument = async (copy, kind, workDir, signa
   // It ends well also when it drew nothing.
   const page = await fs.promises.readFile(path.join(dir, 'Preview.html'), 'utf-8').catch(() => null)
   if (page === null) return null
-  if (kind !== 'xlsx') return [{ html: await whole(dir, 'Preview.html') }]
+  if (kind !== 'xlsx') {
+    // The older .doc is not a zip: nothing is known of it.
+    const xml = kind === 'docx' ? await textOf(partOf(copy, workDir, signal), 'word/document.xml', LETTER_MAX).catch(() => { signal.throwIfAborted(); return null }) : null
+    return [{ html: await whole(dir, 'Preview.html'), letter: xml === null ? null : letterFacts(xml, page, letters) }]
+  }
 
   // One sheet is the page itself; more are pages of their own, under their names.
   const tabs = [...page.matchAll(/<div class="TabHeader">([^<]*)<\/div>\s*<a href="(Attachment\d+\.html)">/g)].map(([, name, file]) => ({ name: letters(name), file }))

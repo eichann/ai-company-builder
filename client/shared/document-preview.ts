@@ -25,6 +25,23 @@ export interface SheetExtent {
   blankResults: boolean
 }
 
+/** What a letter holds that its drawing does not show, or shows as if it were settled; null when it could not be read for it. */
+export interface LetterFacts {
+  /** Changes not yet accepted: words added look like any other, words taken out are not drawn. */
+  tracked: boolean
+  comments: boolean
+  /** Footnotes or endnotes. */
+  notes: boolean
+  /** Cells joined downwards: drawn as cells of their own, the lower ones empty. */
+  joinedDown: boolean
+  /** Words of the document that are nowhere in the drawing. */
+  wordsMissing: boolean
+  /** More pictures, charts or diagrams than the drawing has a place for. */
+  picturesMissing: boolean
+  /** Signs of a sign font (a ticked box of Wingdings): drawn as the letter behind them. */
+  signs: boolean
+}
+
 export interface PreviewPart {
   /** A sheet's name; absent for a document of one part. */
   name?: string
@@ -32,6 +49,8 @@ export interface PreviewPart {
   html: string
   /** For a sheet. */
   extent?: SheetExtent | null
+  /** For a letter. */
+  letter?: LetterFacts | null
 }
 
 /** `none`: it cannot be shown here (the kind, this computer, a broken or a very large file). */

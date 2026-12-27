@@ -6,6 +6,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { registerDocumentPreviewIpc, type DrawDocument } from '../electron/features/document-preview/ipc.ts'
+import { letterFacts } from '../electron/features/document-preview/letter-facts.ts'
 import { sheetExtents } from '../electron/features/document-preview/sheet-extent.ts'
 import { previewedKind, type DocumentPreviewResult } from '../shared/document-preview.ts'
 
@@ -130,4 +131,39 @@ test('a formula saved without its result is told; one whose result is an empty t
 test('cells written another way, or a sheet cut off, are not known: nobody says the table is whole', async () => {
   for (const sheet of ['<sheetData><row><c><v>1</v></c></row></sheetData>', '<sheetData><row r="1"><c r="A1"><v>1</v></c>', '<x:sheetData><x:c r="A1"><x:v>1</x:v></x:c></x:sheetData>'])
     assert.equal((await extentsOf(sheet))[0].extent, null, sheet)
+})
+
+// ── What a letter's drawing leaves out ──
+const letterOf = (body: string, drawn: string) => letterFacts(`<w:document><w:body>${body}</w:body></w:document>`, `<style>.a{}</style><p>${drawn}</p>`, text => text.replace(/&amp;/g, '&'))
+const said = (text: string, look = '') => `<w:r><w:rPr>${look}</w:rPr><w:t xml:space="preserve">${text}</w:t></w:r>`
+const NOTHING = { tracked: false, comments: false, notes: false, joinedDown: false, wordsMissing: false, picturesMissing: false, signs: false }
+
+test('words of a letter that are nowhere in its drawing are told, whatever holds them', () => {
+  assert.deepEqual(letterOf(said('甲 &amp; ') + said('乙'), '<span>甲&amp;</span> <b>乙</b>'), NOTHING)
+  assert.equal(letterOf(said('甲') + `<w:sdt><w:tr>${said('くり返しの行')}</w:tr></w:sdt>`, '甲')?.wordsMissing, true)
+  assert.equal(letterOf(`<m:oMath><m:r><m:t>x+1</m:t></m:r></m:oMath>`, '')?.wordsMissing, true)
+  // A box stands elsewhere in the drawing than in the file.
+  assert.equal(letterOf(said('箱') + said('本文'), `本文${'あ'.repeat(9000)}箱`)?.wordsMissing, false)
+})
+
+test('words Word itself does not show are not missed: taken out, moved away, hidden, or said twice', () => {
+  const out = `<w:del w:id="1"><w:r><w:t>消した</w:t></w:r></w:del><w:moveFrom w:id="2">${said('移した')}</w:moveFrom>`
+  assert.deepEqual(letterOf(said('残る') + out, '残る'), { ...NOTHING, tracked: true })
+  assert.equal(letterOf(said('見える') + said('隠し', '<w:vanish/>') + said('後'), '見える後')?.wordsMissing, false)
+  assert.equal(letterOf(said('見せる', '<w:vanish w:val="0"/>'), '')?.wordsMissing, true)
+  assert.equal(letterOf(`<mc:Fallback>${said('同じ箱')}</mc:Fallback>` + said('後'), '後')?.wordsMissing, false)
+})
+
+test('a picture, a chart or a diagram the drawing has no place for is told, and so are signs of a sign font', () => {
+  const body = said('図') + '<w:drawing><pic:pic></pic:pic></w:drawing><w:drawing><c:chart r:id="r1"/></w:drawing><mc:Fallback><v:imagedata/></mc:Fallback>'
+  assert.equal(letterOf(body, '図<img src="a"><img src="b">')?.picturesMissing, false)
+  assert.equal(letterOf(body, '図<img src="a">')?.picturesMissing, true)
+  assert.equal(letterOf(said('同意') + '<w:sym w:font="Wingdings" w:char="F0FE"/>', '同意þ')?.signs, true)
+})
+
+test('changes, comments, footnotes and joined cells are told; a letter written another way, or cut off, is not known', () => {
+  assert.equal(letterOf('<w:tr><w:trPr><w:ins w:id="1"/></w:trPr></w:tr>' + said('行'), '行')?.tracked, true)
+  assert.deepEqual(letterOf(said('文') + '<w:r><w:commentReference w:id="0"/></w:r><w:r><w:endnoteReference w:id="2"/></w:r><w:vMerge/>', '文'), { ...NOTHING, comments: true, notes: true, joinedDown: true })
+  assert.equal(letterOf('<x:p><x:t>文</x:t></x:p>', '文'), null)
+  assert.equal(letterFacts(`<w:document>${said('文')}`, '文', text => text), null)
 })

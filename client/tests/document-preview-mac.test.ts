@@ -65,7 +65,7 @@ const letter = (body: string, more: string[], media: Record<string, Buffer> = {}
 })
 
 const drawn = (d: { file: string; dir: string }) => drawWithQuickLook(d.file, path.extname(d.file).slice(1) as 'docx' | 'xlsx', d.dir, AbortSignal.timeout(60_000))
-const words = (html: string) => html.replace(/<style[\s\S]*?<\/style>/g, '').replace(/<[^>]*>/g, ' ')
+const words = (html: string) => html.replace(/<(style|title)[\s\S]*?<\/\1>/g, '').replace(/<[^>]*>/g, ' ')
 const number = (r: number, column: string, v: number) => `<c r="${column}${r}"><v>${v}</v></c>`
 
 test('a sheet is drawn to the row and the column the app says, and the file tells how far it really goes', { skip }, async () => {
@@ -94,6 +94,28 @@ test('a letter\'s pictures stand where they are in the file, each time', { skip 
     const parts = await drawn(letter(order.map(i => picture(i, `r:embed="rIdP${i}"`)).join(''), [0, 1, 2, 3, 4].map(i => `<Relationship Id="rIdP${i}" Type="${DOC}/image" Target="media/i${i}.png"/>`), media))
     assert.deepEqual([...parts![0].html.matchAll(/<img[^>]*src="([^"]*)"/g)].map(m => sources.indexOf(m[1])), order)
   }
+})
+
+const run = (text: string) => `<w:r><w:t xml:space="preserve">${text}</w:t></w:r>`
+const by = 'w:author="a" w:date="2026-12-01T00:00:00Z"'
+const cell = (text: string, more = '') => `<w:tc><w:tcPr><w:tcW w:w="3000" w:type="dxa"/>${more}</w:tcPr><w:p>${run(text)}</w:p></w:tc>`
+const table = (rows: string) => `<w:tbl><w:tblPr><w:tblW w:w="6000" w:type="dxa"/></w:tblPr><w:tblGrid><w:gridCol w:w="3000"/><w:gridCol w:w="3000"/></w:tblGrid>${rows}</w:tbl>`
+
+test('a table of a letter keeps its rows and cells, and a cell joined downwards is told', { skip }, async () => {
+  const parts = await drawn(letter(table(`<w:tr>${cell('縦', '<w:vMerge w:val="restart"/>')}${cell('上')}</w:tr><w:tr>${cell('', '<w:vMerge/>')}${cell('下')}</w:tr><w:tr>${cell('横', '<w:gridSpan w:val="2"/>')}</w:tr>`), []))
+  const rows = parts![0].html.split('<tr').slice(1).map(row => [row.match(/<td/g)?.length, words(`<tr${row}`).replace(/\s+/g, '')])
+  assert.deepEqual(rows, [[2, '縦上'], [2, '下'], [1, '横']])
+  assert.match(parts![0].html, /colspan="2"/)
+  assert.deepEqual(parts![0].letter, { tracked: false, comments: false, notes: false, joinedDown: true, wordsMissing: false, picturesMissing: false, signs: false })
+})
+
+test('words taken out of a letter are not drawn among the others; words moved in it are lost, and that is told', { skip }, async () => {
+  const changed = `<w:p>${run('残る。')}<w:del w:id="1" ${by}><w:r><w:delText>消した。</w:delText></w:r></w:del><w:ins w:id="2" ${by}>${run('足した。')}</w:ins></w:p>`
+  const [one] = (await drawn(letter(changed, [])))!
+  assert.equal(words(one.html).replace(/\s+/g, ''), '残る。足した。')
+  assert.deepEqual([one.letter?.tracked, one.letter?.wordsMissing], [true, false])
+  const [moved] = (await drawn(letter(`${changed}<w:p><w:moveTo w:id="3" ${by}>${run('移した先。')}</w:moveTo></w:p>`, [])))!
+  assert.deepEqual([words(moved.html).includes('移した先'), moved.letter?.wordsMissing], [false, true])
 })
 
 test('a picture a letter points at elsewhere is not fetched while it is drawn', { skip }, async () => {

@@ -52,9 +52,24 @@ export function previewFrameDocument(html: string): string {
   // A sheet's columns are as narrow as the file says, and the OS cuts a number that does not fit (`1,234,567` reads `34,567`)
   // and lays words over the next cell: here a column grows for its number, and words go on in the next line.
   base.textContent = 'html { color-scheme: light; background: #fff } body { margin: 16px }'
+    // The lines a Word table takes from its style are not drawn: a faint grid stands under what the file says itself.
+    + ' table { border-collapse: collapse } td { border: thin solid #d2d2df }'
     + ' table.worksheet { table-layout: auto !important } table.worksheet td { white-space: pre-wrap !important; overflow: visible !important }'
   doc.head.prepend(policy, base)
   return `<!doctype html>${doc.documentElement.outerHTML}`
+}
+
+function letterNotes(letter: PreviewPart['letter']): string[] {
+  if (!letter) return ['変更の履歴・コメント・脚注などが、出ていないかもしれません']
+  const missing = [...(letter.wordsMissing ? ['文字'] : []), ...(letter.picturesMissing ? ['図'] : [])]
+  const left = [...(letter.comments ? ['コメント'] : []), ...(letter.notes ? ['脚注'] : [])]
+  return [
+    ...(letter.tracked ? ['変更の履歴が入っています。足した文はふつうの文に見え、消した文は出ていません'] : []),
+    ...(missing.length > 0 ? [`ここに出ていない${missing.join('と')}があります。ふだん使っているアプリで確かめてください`] : []),
+    ...(left.length > 0 ? [`${left.join('と')}は出ていません`] : []),
+    ...(letter.signs ? ['チェック印などの記号が、別の字に見えることがあります'] : []),
+    ...(letter.joinedDown ? ['縦につながったマスは、分かれて見えます'] : []),
+  ]
 }
 
 /**
@@ -62,7 +77,7 @@ export function previewFrameDocument(html: string): string {
  * its numbers, so that a cut table is never read as a short one.
  */
 export function previewNotes(kind: PreviewedKind, part: PreviewPart): string[] {
-  if (kind !== 'xlsx') return []
+  if (kind !== 'xlsx') return letterNotes(part.letter)
   const { extent } = part
   if (!extent) return ['表の続きや計算の結果が、出ていないかもしれません']
   const count = (n: number) => n.toLocaleString('ja-JP')

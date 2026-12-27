@@ -11,12 +11,13 @@ const LIST_MAX = 4 * 1024 * 1024
 /** One cell's text. */
 const CELL_MAX = 4 * 1024 * 1024
 
-async function textOf(read: ReadPart, name: string): Promise<string> {
+/** A part as one text. */
+export async function textOf(read: ReadPart, name: string, max = LIST_MAX): Promise<string> {
   const pieces: Buffer[] = []
   let size = 0
   await read(name, piece => {
     size += piece.length
-    if (size > LIST_MAX) throw new Error('too large')
+    if (size > max) throw new Error('too large')
     pieces.push(piece)
   })
   return Buffer.concat(pieces).toString('utf-8')
