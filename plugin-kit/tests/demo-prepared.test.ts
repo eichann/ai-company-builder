@@ -168,6 +168,13 @@ test('a rule of the type that needs an OK is given it only by who pressed, when 
   const refused = await code()
   assert.notEqual(refused, 'written')
   assert.deepEqual([await code('u-tamura'), await code('u-ogawa'), await code('u-ishii')], [refused, 'written', 'written'])
+  // Refused at a press, what an AI prepared is told to who pressed, in the words a person's own change gets.
+  const said = async (kind: 'human' | 'ai') => {
+    const { world } = played(d)
+    const r = await world.runUpdate(world.memberOf('u-tamura')!, { kind }, world.manifest.id, 'deal-000002', 'update_deal', { expectedVersion: 1, fields: { confidence: 'a' } }, { approvedBy: 'u-tamura' })
+    return r.ok ? 'written' : r.body.error
+  }
+  assert.equal(await said('ai'), await said('human'))
 })
 
 test('what the plugin does not declare is refused in words, before the demo is written', () => {
