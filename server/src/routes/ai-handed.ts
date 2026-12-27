@@ -3,8 +3,8 @@
  * records), Drive files, or 'unnamed' — text from outside that names no record. Kept per consultation by the token's guard
  * (`services/record-ai-tokens.ts` `noteHanded`) to be counted (`cli/handed-counts.ts`); nothing is refused by it.
  *
- * `HANDS` says it for every route of `AI_ROUTES`, so a new route does not compile until it does. Not seen here: the title
- * of a record linked from the one read, and what a refusal says.
+ * `HANDS` says it for every route of `AI_ROUTES`, so a new route does not compile until it does. Not seen here: what a
+ * refusal says, and what the AI reads by other doors (`NOT_KEPT` in the count).
  */
 import type { Context } from 'hono'
 import type { AiRouteId } from '../../shared/core/ai-turn-routes'
@@ -34,7 +34,11 @@ const ROWS: Hands = { listed: d => each(d.records, 'id') }
 
 export const HANDS: Readonly<Record<AiRouteId, Hands>> = {
   'GET /types': NOTHING, 'GET /my-turn': ROWS, 'GET /ai-turn': ROWS, 'POST /query': ROWS,
-  'GET /item/:recordId': { path: true, opened: d => (isObj(d.meetingFindings) ? each(d.meetingFindings.meetings, 'meetingId') : []) },
+  // The linked records come with their title, summary, state and assignee: as much as a list's row.
+  'GET /item/:recordId': {
+    path: true, listed: d => (Array.isArray(d.links) ? d.links : []).flatMap(l => (isObj(l) ? each([l.record], 'id') : [])),
+    opened: d => (isObj(d.meetingFindings) ? each(d.meetingFindings.meetings, 'meetingId') : []),
+  },
   'GET /item/:recordId/history': PATH, 'POST /item': NOTHING, 'POST /item/:recordId/actions/:action': PATH, 'POST /item/:recordId/undo': PATH,
   'POST /item/:recordId/file-links': PATH, 'POST /item/:recordId/file-links/remove': PATH,
   'POST /decisions': NOTHING,

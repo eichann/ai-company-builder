@@ -19,6 +19,8 @@ vi.mock('../../src/lib/auth', () => ({
   auth: { handler: vi.fn().mockResolvedValue(new Response('', { status: 200 })), api: { getSession: vi.fn().mockResolvedValue(null) } },
 }))
 
+import { join } from 'node:path'
+import Database from 'better-sqlite3'
 import { Hono } from 'hono'
 import { db, initDatabase } from '../../src/db'
 import { recordsRoute } from '../../src/routes/records'
@@ -34,6 +36,7 @@ app.route('/api/records-ai', recordsAiRoute)
 
 const CO = 'hd-co'
 const TITLE = '架空の見積もりを確かめる'
+const DBS = { app: db.name, auth: join(process.env.DATA_DIR!, 'auth.sqlite') }
 const ts = () => new Date().toISOString()
 type Json = { data?: Record<string, unknown>; code?: string }
 
@@ -76,8 +79,8 @@ function request(conversationId: string, by: string | null, opts: { kind?: 'ai' 
   if (by) entry.run(CO, id, 2, opts.action ?? 'approve', 'pending', 'approved', by, 'human', ts(), null)
   return id
 }
-const report = () => handedCountReport(db.name, { company: CO, days: 30, now: Date.now() })!
-const counts = () => Object.fromEntries(report().slice(1).map(l => l.trim().split(' ')).map(([k, n]) => [k, Number(n)]))
+const report = () => handedCountReport(DBS, { company: CO, days: 30, now: Date.now() })!
+const counts = () => Object.fromEntries(report().slice(1, -1).map(l => l.trim().split(' ')).map(([k, n]) => [k, Number(n)]))
 
 beforeAll(async () => {
   initDatabase()
@@ -113,6 +116,17 @@ describe('what is kept', () => {
     expect(what('c-1').filter(r => r[3] === 'opened')).toEqual([['u-bob', 'record', bobs, 'opened']])
     expect(JSON.stringify(db.prepare('SELECT * FROM ai_handed').all())).not.toContain(TITLE)
     expect(what('c-2')).toEqual([])
+  })
+
+  it('the records linked from the one opened, whose title and state come with it, as a list’s row', async () => {
+    const [shared, bobs] = [task(null), task('u-bob')]
+    db.prepare(`INSERT INTO record_links (company_id, source_id, name, position, target_id) VALUES (?, ?, 'related', 0, ?)`).run(CO, bobs, shared)
+    const { token } = await tokenFor('u-bob', 'c-1')
+    const got = await ai(token, 'GET', `/item/${shared}`)
+    expect(got.body.data!.links).toMatchObject([{ direction: 'in', record: { id: bobs, title: TITLE } }])
+    expect(what('c-1')).toEqual([['u-bob', 'record', bobs, 'listed'], ['u-bob', 'record', shared, 'opened']])
+    request('c-1', 'u-carol')
+    expect(counts()).toMatchObject({ requests: 1, 'unreadable-listed': 1 })
   })
 
   it('an answer the guard takes back keeps nothing', async () => {
@@ -180,12 +194,34 @@ describe('the count', () => {
     request('c-open', 'u-bob')
     request('c-open', 'u-carol', { kind: 'human' })
     request('c-open', null)
-    expect(counts()).toEqual({ requests: 5, 'unreadable-opened': 1, 'unreadable-listed': 1, 'cannot-say': 2, 'observed-readable': 1 })
-    expect(report()[0]).toMatch(/^company hd-co last 30 days, kept since \d{4}-\d{2}-\d{2}$/)
+    expect(counts()).toEqual({ requests: 5, 'unreadable-opened': 1, 'unreadable-listed': 1, 'cannot-say': 2, 'all-kept-readable': 1 })
+    expect(report()[0]).toMatch(/^company hd-co last 30 days, kept since \d{4}-\d{2}-\d{2}: records and mails only$/)
+    // What no number holds is said every time.
+    expect(report().at(-1)).toMatch(/not kept.*company files.*calendar.*broker/)
     expect(report().join('\n')).not.toMatch(/u-|task-|approval-|架空/)
     // Taken away since: it can no longer be told.
     db.prepare('UPDATE records SET removed_at = ? WHERE company_id = ? AND id = ?').run(ts(), CO, shared)
-    expect(counts()).toMatchObject({ 'cannot-say': 3, 'observed-readable': 0 })
+    expect(counts()).toMatchObject({ 'cannot-say': 3, 'all-kept-readable': 0 })
+  })
+
+  it('a sent mail: its reader by the address of their account, kept in the other database', async () => {
+    const auth = new Database(DBS.auth)
+    auth.prepare(`INSERT INTO user (id, name, email) VALUES ('u-carol', 'carol', 'carol@example.com')`).run()
+    auth.close()
+    const mail = (to: string) => {
+      const id = `outbound_message-${String(made += 1).padStart(12, '0')}`
+      db.prepare(`INSERT INTO records (company_id, id, type, type_version, title, created_at, updated_at) VALUES (?, ?, 'outbound_message', 1, ?, ?, ?)`).run(CO, id, TITLE, ts(), ts())
+      db.prepare(`INSERT INTO record_state (company_id, record_id, state, fields, version, updated_at) VALUES (?, ?, 'sent', ?, 1, ?)`).run(CO, id, JSON.stringify({ requested_by: 'u-bob' }), ts())
+      db.prepare(`INSERT INTO outbound_mails (company_id, message_id, author_id, from_email, created_at) VALUES (?, ?, 'u-bob', 'bob@example.com', ?)`).run(CO, id, ts())
+      db.prepare(`INSERT INTO outbound_mail_versions (company_id, message_id, version, to_json, cc_json, actor_kind, created_at) VALUES (?, ?, 1, ?, '[]', 'human', ?)`).run(CO, id, JSON.stringify([{ ref: 'r', email: to, name: null, source: 'typed' }]), ts())
+      db.prepare(`INSERT INTO outbound_sends (company_id, id, message_id, version, hash, by_user, started_at, outcome) VALUES (?, ?, ?, 1, 'h', 'u-bob', ?, 'sent')`).run(CO, `send-${id}`, id, ts())
+      return id
+    }
+    for (const [conversation, to] of [['c-to', 'carol@example.com'], ['c-other', 'client@example.net']]) {
+      services.recordAiTokens.noteHanded({ member: { companyId: CO, userId: 'u-bob', role: 'member' }, conversationId: conversation }, [{ kind: 'record', ref: mail(to), how: 'opened' }])
+      request(conversation, 'u-carol')
+    }
+    expect(counts()).toMatchObject({ requests: 2, 'all-kept-readable': 1, 'unreadable-opened': 1 })
   })
 
   it('a known "not theirs" wins over what cannot be told, and an opened one over a list’s row', () => {
@@ -196,10 +232,10 @@ describe('the count', () => {
     expect(verdictOf([outside, record('secret', 'listed'), record('secret')], reads)).toBe('unreadable-opened')
     expect(verdictOf([outside, record('secret', 'listed')], reads)).toBe('unreadable-listed')
     for (const h of [[outside], [file], [record('gone')], []]) expect(verdictOf([record('a'), ...h].slice(h.length ? 0 : 1), reads)).toBe('cannot-say')
-    expect(verdictOf([record('a'), record('b', 'listed')], reads)).toBe('observed-readable')
+    expect(verdictOf([record('a'), record('b', 'listed')], reads)).toBe('all-kept-readable')
   })
 
   it('an unknown company is said', () => {
-    expect(handedCountReport(db.name, { company: 'no-such', days: 30, now: Date.now() })).toBeNull()
+    expect(handedCountReport(DBS, { company: 'no-such', days: 30, now: Date.now() })).toBeNull()
   })
 })
