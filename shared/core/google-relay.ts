@@ -317,6 +317,9 @@ export function fileAudience(permissions: unknown, domain: string, approvedGroup
   return { verdict, groups, people, companyWide }
 }
 
+/** What the core asks of a spreadsheet to say its name and its tabs' (services/google-relay.ts `coreCallKind`): never a cell. */
+export const SHEET_NAMES_FIELDS = 'properties.title,sheets.properties(sheetId,title,sheetType,gridProperties.columnCount)'
+
 /** The same rule under its first name (sheets): one copy, two names. */
 export const sheetOwnership = fileOwnership
 
