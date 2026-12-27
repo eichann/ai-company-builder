@@ -26,6 +26,7 @@ test('a row is there only on a line of the copies, which the card shows; anythin
 test('the prompt counts a list with no total count as seen to the end only when no way forward remains', () => {
   assert.match(BROWSER_ALREADY_THERE_PROMPT, /全部の件数の文が無くても、一覧の終わりまで開いていて、先へ進む所/)
   assert.match(BROWSER_ALREADY_THERE_PROMPT, /先があるのに開いていない時、件数の文と見た行の数が合わない時、一覧そのものが見当たらない時は false/)
+  assert.match(BROWSER_ALREADY_THERE_PROMPT, /絞られた一覧や、先があるかどうか言い切れない時も false/)
 })
 
 test('seen to the end only when the AI, the operator and the copies all say so; and never that a row is not there', () => {
