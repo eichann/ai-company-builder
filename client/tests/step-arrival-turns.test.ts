@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import { createAiTurnClaims } from '../electron/features/ai-turns/claims'
 import { createRecordsApi } from '../electron/records/api'
 import { createRunRegistry } from '../electron/records/runs'
-import type { RecordToolProvider } from '../electron/records/tools'
+import type { ExtraRecordTools, RecordToolProvider } from '../electron/records/tools'
 import { pluginTurnCandidate } from '../shared/ai-turn-steps/plugin'
 import { ARRIVAL_READ_TOOL, REPLY_WORDS, SETTLED_WORDS, parseStepArrivals } from '../shared/ai-turn-steps/step-arrival'
 
@@ -17,7 +17,7 @@ const BASE = '/api/companies/acme'
 const arrival = (arrivalId: string, recordId = PARCEL) => ({ arrivalId, recordId, pluginId: 'sample-shipping', step: 'prepare_parcel', label: '発送の準備', occurredAt: '2026-12-01T00:00:00.000Z' })
 const STEP = { pluginId: 'sample-shipping', step: 'prepare_parcel', label: '発送の準備', start: 'ai_turn', procedure: 'steps/prepare_parcel.md', tools: ['records'], connectorRoles: [], actions: ['parcel.note_contents'], creates: ['task'] }
 
-function world(answer: Record<string, unknown>, claimStatus = 201) {
+function world(answer: Record<string, unknown>, claimStatus = 201, given: Record<string, unknown> = {}) {
   const sent: Array<{ at: string; body: unknown }> = []
   const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
   const fetchIt = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -26,18 +26,21 @@ function world(answer: Record<string, unknown>, claimStatus = 201) {
     if (at === `GET ${BASE}/me/plugin-step-turns`) return json(200, { data: answer })
     if (at === `GET ${BASE}/records/item/${PARCEL}`) return json(200, { data: { record: { id: PARCEL, type: 'parcel', state: 'packing', version: 4, title: '荷物' } } })
     if (at === `POST ${BASE}/step-arrival-claims`) {
-      return claimStatus >= 400 ? json(claimStatus, { code: 'ARRIVAL_NOT_FOUND' }) : json(claimStatus, { data: { created: true, recordId: PARCEL, step: STEP,
+      return claimStatus >= 400 ? json(claimStatus, { code: 'ARRIVAL_NOT_FOUND' }) : json(claimStatus, { data: { created: true, recordId: PARCEL, step: STEP, ...given,
         run: { id: 'run-a1', generation: 1, procedure: { pin: { source: 'plugin', pluginId: 'sample-shipping', version: '1.0.0', fingerprint: 'a'.repeat(64) } } } } })
     }
+    if (at === `POST ${BASE}/ai-runs/run-a1/question`) return json(201, { data: { id: 'q-1' } })
     return at.endsWith('/finish') ? json(200, { data: {} }) : json(404, { code: 'NOT_FOUND' })
   }) as typeof fetch
   const runs = createRunRegistry()
+  const stopped: string[] = []
   const base = { baseUrl: () => 'https://acb.example', cookies: () => ['s=1'] }
   const claims = createAiTurnClaims({
     ...base, records: createRecordsApi({ ...base, fetch: fetchIt, runOf: runs.runOf }), runs, deviceId: 'device-arrival-1', renewEveryMs: 3_600_000, fetch: fetchIt,
     agent: () => 'claude-code', windowOpen: () => true, aiAllowed: () => true, stopPolicyConfirmed: async () => true, log: { warn: () => {} }, readProcedure: async () => '# 発送の準備の手順',
+    jobs: { stopTurn: (_c: string, why: string) => { stopped.push(why) } } as unknown as NonNullable<Parameters<typeof createAiTurnClaims>[0]['jobs']>,
   })
-  return { claims, sent, finished: () => sent.filter(s => s.at.endsWith('/finish')).map(s => s.body) }
+  return { claims, sent, stopped, finished: () => sent.filter(s => s.at.endsWith('/finish')).map(s => s.body) }
 }
 
 test('listed after the steps records wait at, one turn of a record at a time; a malformed one and an older server give none', async () => {
@@ -62,11 +65,11 @@ test('claimed through its own door; its AI reads what arrived and the records th
   assert.deepEqual(may?.builtinTools, [])
 
   const asked: string[] = []
-  const provider = w.claims.runTools(CONV) as RecordToolProvider
+  const provider = w.claims.runTools(CONV)[0] as RecordToolProvider
   const tools = await provider({ call: async (method: string, path: string) => { asked.push(`${method} ${path}`); return { event: 'order_placed' } } } as never)
   assert.equal(await tools?.execute(ARRIVAL_READ_TOOL, {}), '{"event":"order_placed"}')
   assert.deepEqual(asked, ['GET /arrival'])
-  assert.equal(w.claims.runTools('conv-other-0001'), null)
+  assert.deepEqual(w.claims.runTools('conv-other-0001'), [])
 })
 
 test('done once its AI ended its reply by itself, the record where it was; stopped before that, it is tried again', async () => {
@@ -80,7 +83,7 @@ test('done once its AI ended its reply by itself, the record where it was; stopp
     w.claims.turnEnded(CONV, said)
     assert.equal((await w.claims.settle('acme', PARCEL)).outcome, outcome)
     assert.deepEqual(w.finished(), [finish])
-    assert.equal(w.claims.runTools(CONV), null)
+    assert.deepEqual(w.claims.runTools(CONV), [])
   }
 })
 
@@ -106,4 +109,30 @@ test('an answer to a mail: under a key of its own, its AI told so, and it may re
   const claimed = await w.claims.claim('acme', PARCEL, 1, CONV)
   assert.ok(claimed.claimed && claimed.message?.includes(REPLY_WORDS), JSON.stringify(claimed))
   assert.equal(w.claims.pluginStepTools(CONV, 'sample-shipping__prepare_parcel')?.allowsRecordTool(ARRIVAL_READ_TOOL), true)
+})
+
+test('where the server says it can hand an answer on: its AI may ask, beside what arrived, and goes on with the answer; an older server\'s neither', async () => {
+  const answered = { soFar: '箱を選んだ', answers: [{ question: '壊れ物ですか？', answer: 'はい', by: 'u-2', byName: '見本 二郎', heardFrom: null, heardFromName: null, at: '2026-12-02T00:00:00.000Z' }], withheld: 0 }
+  for (const [key, own] of [['arrivals', true], ['replies', true], ['settled', false]] as const) {
+    const w = world({ turns: [], arrivals: [], [key]: [{ ...arrival('g-1'), goesOnFrom: 'wait-1' }] }, 200, { questionsLeft: 2, continues: answered })
+    const [turn] = await w.claims.pluginTurns('acme')
+    // Another turn than the one that asked, though its record did not change.
+    assert.notEqual(pluginTurnCandidate(turn).attemptKey, pluginTurnCandidate({ ...turn, goesOnFrom: undefined }).attemptKey)
+    const claimed = await w.claims.claim('acme', PARCEL, 1, CONV)
+    assert.ok(claimed.claimed && claimed.message?.includes('箱を選んだ') && claimed.message.includes('はい'), JSON.stringify(claimed))
+    assert.deepEqual(w.sent.filter(s => s.at.startsWith('POST')).map(s => s.body), [{ arrivalId: 'g-1', deviceId: 'device-arrival-1', conversationId: CONV, continues: true }])
+    const may = w.claims.pluginStepTools(CONV, 'sample-shipping__prepare_parcel')
+    assert.deepEqual([may?.allowsRecordTool('ask_person'), may?.allowsRecordTool(ARRIVAL_READ_TOOL)], [true, own])
+    const names = (await Promise.all(w.claims.runTools(CONV).map(async t => typeof t === 'function' ? await t({ call: async () => ({}) } as never) : t))).flatMap(t => t?.specs.map(s => s.name) ?? [])
+    assert.deepEqual(names, [ARRIVAL_READ_TOOL, 'ask_person'])
+    const asking = w.claims.runTools(CONV).find(t => typeof t !== 'function') as ExtraRecordTools
+    await asking.execute('ask_person', { to: null, question: '急ぎですか？', looked: '注文', done: '箱' })
+    await asking.execute('ask_person', { to: null, question: '急ぎですか？', looked: '注文', done: '箱' })
+    assert.equal(w.sent.some(s => s.at.endsWith('/question')), true)
+    assert.deepEqual(w.stopped, ['asked-person'])
+  }
+  const old = world({ turns: [], arrivals: [arrival('a-1')] })
+  assert.equal((await old.claims.pluginTurns('acme'))[0].asksPeople, undefined)
+  await old.claims.claim('acme', PARCEL, 1, CONV)
+  assert.equal(old.claims.pluginStepTools(CONV, 'sample-shipping__prepare_parcel')?.allowsRecordTool('ask_person'), false)
 })

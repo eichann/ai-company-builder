@@ -464,10 +464,10 @@ export function createAiTurnClaims(deps: AiTurnClaimsDeps) {
       pluginTurns.clear()
       pluginStarts.clear()
     },
-    /** The one tool of the consultation's own run: `correction_report` of a correction, of a plugin step's `ask_person`, or `arrival_read` when what arrived started it; null for any other. */
+    /** The tools of the consultation's own run: `correction_report` of a correction; of a plugin step's, `arrival_read` when what arrived started it and `ask_person` while its AI may ask. None for any other. */
     runTools(conversationId: string) {
-      if ([...pluginStarts.values()].some(s => s.arrival && s.conversationId === conversationId)) return arrivalTool
-      return corrections?.reportTools(conversationId) ?? asking?.toolsOf(conversationId) ?? null
+      const arrived = [...pluginStarts.values()].some(s => s.arrival && s.conversationId === conversationId)
+      return [corrections?.reportTools(conversationId), arrived ? arrivalTool : null, asking?.toolsOf(conversationId)].flatMap(t => t ?? [])
     },
     /** ［直すのをやめる］ of the set `of` (`runId`: the open correction as the card read it). */
     async stopCorrection(companyId: string, key: string, runId: string | null): Promise<StopCorrectionResult> {

@@ -527,7 +527,7 @@ describe('one work, one wait, one person', () => {
     expect(handle.runWaits.ofRun(t.run.id)).toEqual([])
     expect(runState(t.run.id)).toBe('running')
     // A new way in to a wait is looked at here: only `enter` acts for the holder.
-    expect(Object.keys(services.aiRuns.waits).sort()).toEqual(['cancel', 'enter', 'goOn', 'hasGoneOn', 'holding', 'left', 'passOn', 'standing', 'workMoved'])
+    expect(Object.keys(services.aiRuns.waits).sort()).toEqual(['cancel', 'enter', 'goOn', 'hasGoneOn', 'holding', 'left', 'passOn', 'standing', 'turnOver', 'workMoved'])
   })
 
   it('not over an outside operation whose result nobody knows, not while the AI is stopped, not from a core step', async () => {

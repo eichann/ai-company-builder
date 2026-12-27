@@ -19,6 +19,7 @@ import { join } from 'path'
 import type { FakeGoogle } from '../fakes/google/fake-google'
 import { GOOGLE_SEED } from '../fakes/google/seed'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
+import { stepAsks } from '../helpers/step-asks'
 import { startPracticeGoogle } from '../helpers/practice-google'
 import { addCompany } from '../helpers/company-rows'
 import { MAIL_REPLY_APP_VERSION } from '../../../shared/core/triggers'
@@ -445,6 +446,43 @@ describe('its draft', () => {
     whileRead = () => { db.prepare("UPDATE record_state SET fields = json_set(fields, '$.assignee', ?) WHERE company_id = ? AND record_id = ?").run(tanaka.userId, CO, record) }
     const asked = await b.ai('POST', '/outbound-recipients', {})
     expect([asked.body.data, whileRead], JSON.stringify(asked.body)).toEqual([undefined, null])
+  })
+})
+
+describe('its AI asks a person', () => {
+  it.each([['a visit', VISIT], ['an entry', ENTRY]] as const)('%s: it goes on with the answer and the same draft; another mail of theirs meanwhile, and nobody is asked', async (_, x) => {
+    const q = stepAsks({ call: (user, method, path, body) => call(user, method, path, body), db, company: CO, to: tanaka.userId })
+    const threadId = `srthread-ask${++n}`
+    const { record, mail } = await answeredOnce(x, { threadId })
+    const b = await begin()
+    // Of the two, the one whose step writes mails.
+    const drafts = async (ai: (method: string, path: string, body?: unknown) => Promise<{ body: Json }>, body: string) => {
+      if (x !== ENTRY) return null
+      const [to] = (await ai('POST', '/outbound-recipients', {})).body.data.recipients
+      return (await ai('POST', '/outbound', { toRefs: [to.ref], subject: 'Re: お伺い', body })).body.data.draft.id as string
+    }
+    const drafted = await drafts(b.ai, 'ありがとうございます。確かめます。')
+    const asked = await q.ask(sato.userId, b.run)
+    expect(asked.status).toBe(201)
+    await q.press(sato.userId, asked.id)
+    later(50 * HOUR)
+    day += 3
+    await poll()
+    expect([await repliesOf(), waits()]).toEqual([[], [[record, 'waiting', null]]])
+    expect(await q.answer(asked.id, 'はい、その日で大丈夫です')).toBe(true)
+    const [row] = await repliesOf()
+    expect(row).toMatchObject({ recordId: record, goesOnFrom: expect.any(String) })
+    const on = await q.claim(sato.userId, row.arrivalId)
+    expect(on).toMatchObject({ status: 200, body: { data: { run: { id: b.run.id, generation: 2 }, continues: { answers: [{ answer: 'はい、その日で大丈夫です' }] } } } })
+    const token = await good(sato.userId, 'POST', '/me/record-tokens', { conversationId: `conv-goes-on-${row.arrivalId}`, agent: 'claude-code', scope: 'act', run: { id: b.run.id, generation: 2 } })
+    const ai = (method: string, path: string, body?: unknown) => call('nobody', method, `/api/records-ai${path}`, body, { Authorization: `Bearer ${token.token}`, 'Idempotency-Key': `sr-${++n}` })
+    expect([await drafts(ai, 'その日でお待ちしています。'), drafted === null]).toEqual([drafted, x !== ENTRY])
+
+    const more = await q.ask(sato.userId, on.body.data.run)
+    await q.press(sato.userId, more.id)
+    expect((await q.withThem()).length).toBe(1)
+    await comes([mail.number], { threadId })
+    expect([await q.withThem(), waits()[0]]).toEqual([[], [record, 'stopped', 'NEWER']])
   })
 })
 
