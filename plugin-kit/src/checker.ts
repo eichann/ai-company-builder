@@ -684,8 +684,9 @@ export function uiFindings(manifest: PluginManifest, types: Record<string, TypeD
     // The kit's own bridge part defines `call`; it makes no call of its own.
     if (f.path === 'ui/acb-bridge.js') continue
     const unnamed: number[] = []
+    // A note, not an error: the same letters may stand in a text the screen shows.
     for (const m of code.matchAll(/\bacb\.(runs|screen|consult)\.([a-z]+)\s*\(/g)) {
-      if (!BRIDGE_HELPERS.includes(`${m[1]}.${m[2]}`)) out.push({ rule: 'ui-op', severity: 'error', where: `${f.path}:${lineOf(m.index ?? 0)}`, message: `「acb.${m[1]}.${m[2]}」はありません。使えるのは ${BRIDGE_HELPERS.map(h => `acb.${h}`).join(' / ')} だけです` })
+      if (!BRIDGE_HELPERS.includes(`${m[1]}.${m[2]}`)) out.push({ rule: 'ui-op', severity: 'info', where: `${f.path}:${lineOf(m.index ?? 0)}`, message: `「acb.${m[1]}.${m[2]}」はありません。使えるのは ${BRIDGE_HELPERS.map(h => `acb.${h}`).join(' / ')} だけです` })
     }
     for (const c of uiCalls(f.path, code)) {
       const where = `${c.file}:${c.line}`

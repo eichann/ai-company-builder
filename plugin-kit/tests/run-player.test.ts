@@ -256,7 +256,7 @@ test('メールを読む実行（封をした実行）の画面には中身が�
   assert.doesNotMatch(JSON.stringify(later), /提案書を送るメール|提案書を送る"|2案/)
 })
 
-test('画面が使う AI の実行の操作は、どれもアプリが答える物なので、check は何も言わない（runs.open も）。無い名前は誤り', () => {
+test('画面が使う AI の実行の操作は、どれもアプリが答える物なので、check は何も言わない（runs.open も）。無い操作は誤り、無い部品は案内', () => {
   const { manifest, types, pkg } = checkFolder(SAMPLE_DIR, SAMPLE_DATA)
   assert.ok(manifest?.ui)
   const newest = { ...manifest, ui: { ...manifest.ui, bridge: 4 } }
@@ -266,7 +266,7 @@ test('画面が使う AI の実行の操作は、どれもアプリが答える�
   assert.deepEqual(told(ops.map(op => `acb.call('${op}', {})`).join('\n')), [])
   assert.deepEqual(told(`// acb-kit ops: ${ops.join(', ')}\nacb.call(OPS[0], {})`), [])
   assert.deepEqual(told("acb.screen.context({})\nacb.runs.start(id, 'prepare_proposal')\nacb.runs.watch(id, f)"), [])
-  assert.deepEqual(told("acb.runs.open(id)"), [['error', 'ui/x.js:1']])
+  assert.deepEqual(told("acb.runs.open(id)"), [['info', 'ui/x.js:1']])
   assert.deepEqual(told("acb.call('runs.resume', {})"), [['error', 'ui/x.js:1']])
 })
 
