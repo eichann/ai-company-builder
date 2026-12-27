@@ -3,6 +3,7 @@ import { ArrowBendUpRight, ChatCircleDots, Check, CheckCircle, Circle, CircleNot
 import { NEXT_STEP, ONLY_YOU, thingKindOf, type ThingKind } from '../../../../shared/thing-words'
 import { SeenBy, ThingIcon } from '../../../shared/ui/ThingIcon'
 import type { AiTurnItemState, AiTurnItemView } from '../../../../shared/ai-turns'
+import { reminderRowText } from '../../../../shared/reminder-views'
 import type { TaskListItem } from '../../../../shared/tasks'
 import { dueText, dueWhen, meetingRowText, type CompanyNow, type ListEvent } from '../model'
 import type { RowMark } from '../../../../shared/decide-inbox'
@@ -79,6 +80,7 @@ export function TaskRow({ item, now, active, ai, busy, onOpen, onFinish, onAccep
   if (item.waitingFor) sub.push(item.waitingFor)
   else if (item.turn === 'ai' && ai) sub.push(ai.reason ? `${AI_STATE_WORDS[ai.state]}：${ai.reason}` : AI_STATE_WORDS[ai.state])
   else if (item.turn === 'ai') sub.push('AI の番')
+  if (item.reminder) sub.push(reminderRowText(item.reminder, day => dueText(day, now)))
   if (item.actingFor) sub.push(`${item.actingFor}さんの代わり`)
   // The row itself can be dragged onto a record's 「つながっているもの」 (or another row) to link it.
   const drag = {

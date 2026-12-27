@@ -17,7 +17,7 @@ const OPEN: SeenOutcome = { kind: 'not-looked', why: 'window-open' }
 function world(over: Partial<EntrustedReminder> = {}) {
   const w = {
     clock: T0, user: 'u1' as string | null, may: true, seen: WAITS as SeenOutcome, ends: false, again: false, noAnswer: false, during: () => {},
-    looks: [] as string[], answers: [] as Array<{ subject: string; standing: Standing }>, told: [] as string[], lists: 0, begun: 0,
+    looks: [] as string[], answers: [] as Array<{ subject: string; standing: Standing }>, told: [] as string[], taken: 0, lists: 0, begun: 0,
     reminders: [{ id: 'm1', recordId: 'r1', subject: 'R-7', subjectIn: 'no', title: '見本', ended: false, lastLookAt: T0, rounds: [{ round: 1, from: T0 + HOUR, until: T0 + 2 * HOUR, over: false }], ...over }] as EntrustedReminder[] | null,
   }
   const deps: ReminderLooksDeps = {
@@ -27,7 +27,7 @@ function world(over: Partial<EntrustedReminder> = {}) {
       answer: async (_c, _id, _look, body) => { w.answers.push(body); return w.noAnswer ? null : w.ends ? 'ended' : w.again ? 'again' : 'taken' },
     },
     look: async ask => { w.looks.push(`${ask.recordId} ${ask.waitsBy} ${ask.person}`); w.during(); return w.seen },
-    mayRun: async () => w.may, userId: () => w.user, tell: (_c, _r, words) => { w.told.push(words) }, now: () => w.clock,
+    mayRun: async () => w.may, userId: () => w.user, tell: (_c, _r, words) => { w.told.push(words) }, seen: () => { w.taken++ }, now: () => w.clock,
   }
   const looks = createReminderLooks(deps)
   looks.know('co')
@@ -48,7 +48,8 @@ test('in a round it looks once, answers what was read with the number off the pa
 
 test('nothing certain is never told as waiting', () => {
   const of = (r: SeenOutcome) => standingOf(r).standing
-  assert.deepEqual(of({ kind: 'kept', ...shown, means: 'done', turn: null }), { is: 'done' })
+  assert.deepEqual(of({ kind: 'kept', ...shown, valueLabel: '承認', means: 'done', turn: null }), { is: 'done', said: '承認' })
+  assert.deepEqual(of({ kind: 'kept', ...shown, valueLabel: 'あ'.repeat(41), means: 'done', turn: null }), { is: 'done' }, 'a word the server would refuse costs the word alone, not the end')
   assert.deepEqual(of({ kind: 'kept', ...shown, means: 'waiting', turn: null }), { is: 'waiting', turn: { is: 'unread' } })
   const route = [{ number: 1, step: '1次' }, { number: 2, step: '2次' }]
   assert.deepEqual(of({ ...WAITS, turn: { is: 'read', now: now1, route } } as SeenOutcome), { is: 'waiting', turn: { is: 'read', now: now1, route } }, 'the steps of its table go with it')
@@ -223,4 +224,14 @@ test('the routes: the member\'s session, an older server has none, and a reminde
     ...['day_off', 'not_asked', 'just_began', 'too_soon', 'enough', 'quiet', 'destination_changed', 'other_subject', 'not_found', 'a newer word'].map(why => [{ is: 'held', why }, 'taken'] as const),
     [{ is: 'ended' }, 'ended'], [{}, null]] as const) assert.equal(await http(200, data).answer('co', 'm1', 'l1', { subject: 'R-7', standing: { is: 'unsure' } }), is)
   assert.equal(asked.at(-1), 'POST https://acb.example/api/companies/co/entrusted-reminders/m1/looks/l1/answer s=1')
+})
+
+test('the screens are told when the server took what was seen, and not when no answer came', async t => {
+  for (const [noAnswer, taken] of [[false, 1], [true, 0]] as const) {
+    const { w, at, stop } = world()
+    t.after(stop)
+    w.noAnswer = noAnswer
+    await at(HOUR)
+    assert.deepEqual([w.answers.length, w.taken], [1, taken])
+  }
 })

@@ -24,6 +24,7 @@ import { isWindowsFolder } from '../shared/pc-path'
 import { placeInCompany } from './pc-place'
 import { excludedFolderOf } from '../shared/sparse-paths'
 import { bashWriteTargets } from './write-guard'
+import { mayReadUnseen, windowsRuns, windowsSends, windowsWrites } from './windows-commands'
 import { inputAsToolReads } from '../shared/agents/claude-tool-input'
 import { WEB_RESEARCH_TOOL_ID } from '../shared/web-research'
 import { secondOpinionTargetOf } from '../shared/agents/second-opinion'
@@ -195,20 +196,29 @@ export function foldersNamedIn(ctx: PrivateReadContext, text: string): string[] 
   })
 }
 
+/** A command's text as its shell joins the words of it: no quotes or escapes, one `/` for each step, and lists cut apart. */
+function asShellJoins(command: string, windows: boolean): string {
+  const joined = windows ? command.replace(/\\+/g, '/') : command.replace(/\\\n?/g, '')
+  return joined.replace(/\$?["']/g, '').replace(/\/(?:\.?\/)+/g, '/').replace(/[,<{}]/g, ' ')
+}
+
 /**
- * Private folders `text` names from the company's top (`foldersNamedIn`) or from `cwd` — a command run in a private
- * folder's parent names it by its last part(s) (`cat 給与/a.csv` in `経理`).
+ * Private folders a command names from the company's top or from `cwd` — a command run in a private folder's parent
+ * names it by its last part(s) (`cat 給与/a.csv` in `経理`). Read as it is written and as its shell joins it: either
+ * counts. For a command only: in a result's text (`foldersNamedIn`) a comma is ordinary writing.
  */
-export function foldersNamedFrom(ctx: PrivateReadContext, text: string, cwd?: string): string[] {
-  const named = new Set(foldersNamedIn(ctx, text))
+export function foldersNamedFrom(ctx: PrivateReadContext, command: string, cwd?: string): string[] {
+  const readings = [command, asShellJoins(command, isWindowsFolder(ctx.root))]
+  const namedIn = (at: PrivateReadContext) => readings.flatMap(text => foldersNamedIn(at, text))
+  const named = new Set(namedIn(ctx))
   const place = cwd ? placeInCompany(ctx.root, cwd) : null
   const from = place?.kind === 'inside' ? place.rel : null
   const folders = ctx.getPrivateFolders()
-  if (from && folders && text) {
+  if (from && folders && command) {
     const base = `${from.normalize('NFC')}/`
     const below = folders.filter(f => f.normalize('NFC').toLowerCase().startsWith(base.toLowerCase()))
     const rel = (f: string) => f.normalize('NFC').slice(base.length)
-    const hit = foldersNamedIn({ root: ctx.root, getPrivateFolders: () => below.map(rel) }, text)
+    const hit = namedIn({ root: ctx.root, getPrivateFolders: () => below.map(rel) })
     for (const f of below) if (hit.includes(rel(f))) named.add(f)
   }
   return [...named]
@@ -402,7 +412,7 @@ const RUNS_BODY = /(^|[\s;&|(])(bash|sh|zsh|dash|ksh|fish|python3?|node|deno|bun
  * commands: words in it must not trigger a question. Anything this cannot
  * read (two heredocs, no terminator, an interpreter) keeps the body.
  */
-function splitHeredoc(command: string): { scan: string; tail: string } {
+function splitHeredoc(command: string, windows: boolean): { scan: string; tail: string } {
   const newline = command.indexOf('\n')
   if (newline < 0) return { scan: command, tail: '' }
   const first = command.slice(0, newline)
@@ -410,7 +420,7 @@ function splitHeredoc(command: string): { scan: string; tail: string } {
   const heredocs = first.match(/(?<!<)<<(?!<)/g) ?? []
   if (heredocs.length === 0) return { scan: command, tail: '' } // bashWriteTargets parses every line
   const m = /(?<!<)<<(?!<)(-?)\s*(['"]?)([A-Za-z_][\w.-]*)\2/.exec(first)
-  if (!m || heredocs.length > 1 || RUNS_BODY.test(first)) return { scan: command, tail: rest }
+  if (!m || heredocs.length > 1 || RUNS_BODY.test(first) || (windows && windowsRuns(first))) return { scan: command, tail: rest }
   const lines = rest.split('\n')
   const end = lines.findIndex(l => (m[1] ? l.replace(/^\t+/, '') : l) === m[3])
   if (end < 0) return { scan: command, tail: rest }
@@ -447,9 +457,10 @@ function askFor(ctx: PrivateReadContext, toolName: string, toolInput: Record<str
   }
   if (toolName === 'Bash') {
     const command = typeof toolInput?.command === 'string' ? toolInput.command : ''
-    const { scan, tail } = splitHeredoc(command)
-    if (SHELL_SENDS.test(scan)) return askSend(sendOutMessage(short(command)))
-    for (const target of bashWriteTargets(command, isWindowsFolder(ctx.root))) {
+    const windows = isWindowsFolder(ctx.root)
+    const { scan, tail } = splitHeredoc(command, windows)
+    if (SHELL_SENDS.test(scan) || (windows && windowsSends(scan))) return askSend(sendOutMessage(short(command)))
+    for (const target of bashWriteTargets(command, windows)) {
       const place = publicPlace(ctx, target, cwd)
       if (place !== null) return askWrite(publicWriteMessage(place))
     }
@@ -457,7 +468,7 @@ function askFor(ctx: PrivateReadContext, toolName: string, toolInput: Record<str
     // after a heredoc…): may land anywhere in the company. Literal targets
     // that are all inside .personal/ (or another unshared place) ask nothing.
     const changesDir = /(^|[\s;&|(])(cd|pushd)(\s|$)/.test(scan)
-    if (SHELL_WRITES.test(scan) || (changesDir && writesSomewhere(scan)) || writesSomewhere(tail)) return askWrite(shellWriteMessage(short(command)))
+    if (SHELL_WRITES.test(scan) || (windows && windowsWrites(scan)) || (changesDir && writesSomewhere(scan)) || writesSomewhere(tail)) return askWrite(shellWriteMessage(short(command)))
     return { ask: false }
   }
   if (toolName === 'WebFetch' || toolName === 'WebSearch') {
@@ -490,6 +501,7 @@ export function decidePrivateCommand(ctx: PrivateReadContext | undefined, state:
     || (!!cwd && privateFolderOfPath(ctx, cwd) !== null)
     || foldersNamedFrom(ctx, command, cwd).length > 0
     || REACHES_UNSEEN.test(command) || RUNS_BODY.test(command)
+    || (isWindowsFolder(ctx.root) && mayReadUnseen(command))
   return reads ? { ask: true, kind: 'write', message: privateCommandMessage(command, agentLabel) } : { ask: false }
 }
 

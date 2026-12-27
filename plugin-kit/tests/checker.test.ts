@@ -6,12 +6,16 @@ import { strict as assert } from 'node:assert'
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { after, test } from 'node:test'
 import { checkFolder, seenNumberFindings, uiCalls, type Finding, type RuleId } from '../src/checker'
 import { askedAiFindings } from '../src/asked-ai'
 import { APP_UI_VERSION } from '../src/contract'
 import { SAMPLE_DATA, SAMPLE_DIR } from '../src/create'
+import { emptyGuards } from '../src/type-rules'
 import { parseTypeFile } from '../../shared/core/record-types'
+
+const BUYING_DIR = fileURLToPath(new URL('../sample-approval/sample-buying@0.1.0', import.meta.url))
 
 const roots: string[] = []
 after(() => { for (const r of roots) rmSync(r, { recursive: true, force: true }) })
@@ -469,6 +473,44 @@ test('type-rule: 決まりの書き間違いは本体の検査が断り、正し
   const right = variant({ 'types/deal.md': [HIGH_NEEDS('{ close_date: { filled: true } }')] })
   assert.deepEqual(right.findings.filter(f => f.severity === 'error'), [])
   assert.deepEqual(warnings(right.findings, 'type-rule'), [])
+})
+
+test('type-rule: who_unless の欄が空のまま押せる所を知らせる。必ず入れる操作を通った後の状態と、who_unless の無い型には言わない', () => {
+  const said = (sent: string, extra = '') => {
+    const r = parseTypeFile('ask', `---
+label: 聞く
+version: 1
+storage: server
+fields:
+  title: { label: 件名, kind: text, source: file }
+  owner: { label: 担当, kind: person, source: server }
+  clear: { label: 決められるか, kind: choice, source: server, options: [not_yet, ok] }
+states: [open, waiting, calling, done]
+initial: open
+final: [done]
+actions:
+  sent: { label: 送った, from: [open], to: waiting, who: [owner], ${sent} }
+  call: { label: 電話する, from: [waiting], to: calling, who: [owner] }
+  back: { label: 戻る, from: [calling], to: waiting, who: [owner] }
+${extra}  settle: { label: 決める, from: [waiting], to: done, who: [owner], who_unless: { owner: { clear: not_yet } } }
+---
+`)
+    assert.ok(r.ok, JSON.stringify(r))
+    return emptyGuards(r.definition)
+  }
+  const open = [{ action: 'settle', field: 'clear', states: ['waiting'] }]
+  assert.deepEqual(said('note: optional'), open)
+  assert.deepEqual(said('args: { clear: choice }, optional: [clear]'), open)
+  // Asked for on the way in: never empty there, nor after going round by 「電話する」.
+  assert.deepEqual(said('args: { clear: choice }'), [])
+  // One way in that does not ask is enough.
+  assert.deepEqual(said('args: { clear: choice }', '  skip: { label: 飛ばす, from: [open], to: calling, who: [owner] }\n'), open)
+
+  const { findings } = checkFolder(BUYING_DIR)
+  const told = findings.filter(f => f.where === 'types/purchase.md: actions.proceed.who_unless')
+  assert.deepEqual(told.map(f => [f.rule, f.severity]), [['type-rule', 'info']])
+  assert.match(told[0].message, /「OK の要否」（level）は、「金額を確かめる」 でまだ空のことがあります/)
+  assert.deepEqual(checkFolder(SAMPLE_DIR, SAMPLE_DATA).findings.filter(f => f.where.includes('who_unless')), [])
 })
 
 test('seen-number: seen_on_site without the number\'s heading is only told, never stopped', () => {
