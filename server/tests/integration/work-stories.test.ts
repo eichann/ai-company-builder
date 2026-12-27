@@ -231,7 +231,7 @@ describe('［渡す］', () => {
     expect(made.version).toBe(1)
     expect(ok(stories().version(m('sato'), id, 1)).story).toEqual(ORDER_NEXT)
     // The record takes the story's title; the やること's stays the same whatever the work.
-    expect(ok(stories().get(m('sato'), id))).toMatchObject({ title: ORDER_NEXT.title, versions: [{ version: 1, kind: 'now', madeBy: 'tanaka' }], tasks: [{ id: made.task, version: 1 }], draft: null })
+    expect(ok(stories().get(m('sato'), id))).toMatchObject({ title: ORDER_NEXT.title, speaker: 'tanaka', versions: [{ version: 1, kind: 'now', madeBy: 'tanaka' }], tasks: [{ id: made.task, version: 1, assignee: 'sato' }], draft: null })
     const task = taskOf(made.task!)
     expect(task.title).toBe('仕事の説明が届きました')
     expect(JSON.parse(task.fields)).toMatchObject({ assignee: 'sato', requested_by: 'tanaka', next_actor: 'sato', due: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/) })
@@ -275,9 +275,9 @@ describe('［渡す］', () => {
     const first = ok(stories().handOver(m('tanaka'), id, { ...seen('tanaka', id), assignee: 'sato' }))
     const second = ok(stories().handOver(m('tanaka'), id, { ...seen('tanaka', id), assignee: 'suzuki' }))
     expect([second.version, second.task === first.task]).toEqual([1, false])
-    expect(ok(stories().get(m('tanaka'), id)).tasks).toEqual([{ id: first.task, version: 1 }, { id: second.task, version: 1 }])
+    expect(ok(stories().get(m('tanaka'), id)).tasks).toEqual([{ id: first.task, version: 1, assignee: 'sato' }, { id: second.task, version: 1, assignee: 'suzuki' }])
     // One who does not read the first やること is not told there is one, by its number neither.
-    expect(ok(stories().get(m('suzuki'), id)).tasks).toEqual([{ id: second.task, version: 1 }])
+    expect(ok(stories().get(m('suzuki'), id)).tasks).toEqual([{ id: second.task, version: 1, assignee: 'suzuki' }])
     const card = ok(await services.records.get(m('suzuki'), id) as never) as { links: Array<{ record?: { id: string } }> }
     expect(JSON.stringify(card.links)).toContain(second.task)
     expect(JSON.stringify(card.links)).not.toContain(first.task)
@@ -297,7 +297,7 @@ describe('［渡す］', () => {
     const press = pass()
     const passed = ok(stories().handOver(m('sato'), id, press))
     expect(passed.version).toBe(v1.version)
-    expect(ok(stories().get(m('suzuki'), id))).toMatchObject({ title: ORDER.title, versions: [{ version: 1, madeBy: 'tanaka' }], tasks: [{ id: passed.task, version: 1 }] })
+    expect(ok(stories().get(m('suzuki'), id))).toMatchObject({ title: ORDER.title, versions: [{ version: 1, madeBy: 'tanaka' }], tasks: [{ id: passed.task, version: 1, assignee: 'suzuki' }] })
     expect(ok(stories().get(m('sato'), id)).draft).toMatchObject({ story: ORDER_NEXT })
     // The same press again answers just what it did, also once the work has moved on; to someone else it is another press.
     ok(stories().saveDraft(m('tanaka'), id, { story: ORDER_NEXT, rev: 2, base: 1 }))
@@ -422,6 +422,31 @@ describe('［提案する］ and ［これでお願いする］', () => {
     expect(tasks()).toBe(before)
     expect(agree()).toEqual({ version: 3, task: null, reused: true })
     expect(ok(stories().get(m('tanaka'), id)).versions).toHaveLength(3)
+  })
+
+  it('agreed to again after the speaker said otherwise, it is the next version, and its proposer hears', () => {
+    const id = handed()
+    ok(stories().propose(m('sato'), id, seen('sato', id)))
+    const { hash } = ok(stories().version(m('tanaka'), id, 2))
+    const agree = () => ok(stories().agree(m('tanaka'), id, 2, { ...seen('tanaka', id), hash }))
+    expect(agree().version).toBe(3)
+    ok(stories().handOver(m('tanaka'), id, { ...seen('tanaka', id), assignee: 'sato' }))
+    expect(ok(stories().get(m('tanaka'), id))).toMatchObject({ title: ORDER.title, versions: [{}, {}, {}, { version: 4 }] })
+    const again = agree()
+    expect(again).toEqual({ version: 5, task: expect.any(String) })
+    expect(JSON.parse(taskOf(again.task!).fields)).toMatchObject({ assignee: 'sato' })
+    expect(ok(stories().get(m('sato'), id)).title).toBe(ORDER_NEXT.title)
+  })
+
+  it('what was handed over is not taken back by its title alone', () => {
+    const id = begin()
+    ok(stories().saveDraft(m('tanaka'), id, { story: ORDER_NEXT, rev: 1, base: null }))
+    ok(stories().handOver(m('tanaka'), id, { ...seen('tanaka', id), assignee: 'sato' }))
+    const history = ok(services.recordEngine.history(m('tanaka'), id) as never) as { entries: Array<{ version: number; changes: Array<{ field: string }> }> }
+    const titled = history.entries.find(e => e.changes.some(c => c.field === 'record.title'))!
+    const version = Math.max(...history.entries.map(e => e.version))
+    for (const who of ['tanaka', 'sato']) expect(code(services.recordEngine.undo(m(who), HUMAN, id, { version: titled.version, expectedVersion: version }))).toBe('STATE_CHANGED_BY_SERVICE')
+    expect(ok(stories().get(m('sato'), id)).title).toBe(ORDER_NEXT.title)
   })
 
   it('a proposal is of a version, and says something new', () => {

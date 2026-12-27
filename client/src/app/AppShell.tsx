@@ -70,6 +70,7 @@ import { LeaveConfirmDialog } from '../features/editor/components/LeaveConfirmDi
 import { useAuthStore } from '../stores/authStore'
 import { useMinutesSlots } from '../features/minutes/hooks/useMinutesSlots'
 import { renderMeetingPanel } from './meetingCard'
+import { WorkStoryCard } from './WorkStoryCard'
 import { MeetingAnswered, MeetingQuestion } from './MeetingQuestion'
 import type { AiTurnItemsView } from '../../shared/ai-turns'
 import { DETACH_FAILED, detachOutcome } from '../../shared/consultation-links'
@@ -609,7 +610,7 @@ export function AppShell({ inboxNewsSince, pluginPreview }: AppShellProps = {}) 
     // A business plugin's `start: person` steps at the record's state (plugin-steps.md) sit above its card.
     // A まとまり chosen from the list or the title bar: a meeting's open card reads again (its key).
     // 「確かめて送る」 sits above any record the member's own AI run prepared a set on (the server answers whether there is one).
-    const readOnly = (made: ReactNode) => <div key={meetings.cardKey(recordId)}><PersonStepButtons companyId={currentCompany.id} rootPath={rootPath} recordId={recordId} /><ContinueStepButton companyId={currentCompany.id} rootPath={rootPath} recordId={recordId} />{made}<RecordCard companyId={currentCompany.id} rootPath={rootPath} recordId={recordId} shareFolders={shareFolders} renderSections={plugins.renderSections} renderSource={record => renderRecordSource(currentCompany.id, record, renderContactReply)} renderApproval={id => approvalCard(id, '')} consultations={recordConsultations.get(recordId)} onConsult={consultAbout} onEnded={ended} notDownloadedFolderOf={notDownloadedFolderOf}
+    const readOnly = (made: ReactNode) => <div key={meetings.cardKey(recordId)}><PersonStepButtons companyId={currentCompany.id} rootPath={rootPath} recordId={recordId} /><ContinueStepButton companyId={currentCompany.id} rootPath={rootPath} recordId={recordId} />{made}<RecordCard companyId={currentCompany.id} rootPath={rootPath} recordId={recordId} shareFolders={shareFolders} renderSections={r => (r.type === 'work_story' ? <WorkStoryCard key={r.id} companyId={currentCompany.id} storyId={r.id} members={everyone} onGone={() => recordEnded(r.id)} /> : plugins.renderSections(r))} renderSource={record => renderRecordSource(currentCompany.id, record, renderContactReply)} renderApproval={id => approvalCard(id, '')} consultations={recordConsultations.get(recordId)} onConsult={consultAbout} onEnded={ended} notDownloadedFolderOf={notDownloadedFolderOf}
       // A 案件's やること worked through beside it: its own card, and finishing it there closes its automatic consultations too.
       renderPeek={(taskId, peekEnded) => recordCard(taskId, (id, undo) => {
         peekEnded(id, undo)
