@@ -47,6 +47,9 @@ export const AI_ROUTES = [
   'GET /google/drive/status', 'POST /google/drive/read', 'POST /google/drive/put', 'GET /google/drive/puts/:putId',
   // A member's AI proposing a time job (jobs.md "Member proposals"): a consultation's only — a run-bound token is refused there.
   'GET /job-proposals-ai/places', 'POST /job-proposals-ai/candidates',
+  // 「仕事の説明」 (services/work-stories.ts): a consultation's only — a run-bound token is refused there. Handing one over is
+  // a person's press and has no route here.
+  'POST /work-stories', 'GET /work-stories/:storyId', 'GET /work-stories/:storyId/versions/:version', 'PUT /work-stories/:storyId/draft',
 ] as const
 export type AiRouteId = typeof AI_ROUTES[number]
 
