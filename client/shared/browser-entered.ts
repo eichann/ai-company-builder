@@ -54,11 +54,11 @@ export const BROWSER_ENTERED_SCRIPT = `(() => {
   const tick = el => el.type === 'checkbox' || el.type === 'radio'
   const unread = ['hidden', 'password', 'file', 'submit', 'button', 'reset', 'image']
   const fields = () => Array.from(document.querySelectorAll('input, select, textarea')).filter(el =>
-    !unread.includes(el.type) && (tick(el) || el.tagName === 'SELECT' || getComputedStyle(el).display !== 'none')).slice(0, 500)
+    !unread.includes(el.type) && (tick(el) || el.tagName === 'SELECT' || getComputedStyle(el).display !== 'none')).slice(0, 5000)
   const now = el => (tick(el) ? String(el.checked) : String(el.value))
   const nameOf = el => el.name || el.id || ''
   const said = el => { const c = el.cloneNode(true); c.querySelectorAll('input, select, textarea, script, style').forEach(n => n.remove()); return clean(c.textContent) }
-  const label = el => clean(el.getAttribute('aria-label')) || (el.labels && el.labels[0] ? said(el.labels[0]) : '')
+  const label = el => clean(el.getAttribute('aria-label')) || (el.labels && el.labels[0] ? (el.labels[0].contains(el) ? said(el.labels[0]) : clean(el.labels[0].textContent)) : '')
   const group = el => { const g = el.closest('fieldset, [role=radiogroup], [role=group]'); return g ? clean(g.getAttribute('aria-label')) || clean((g.querySelector('legend') || {}).textContent) : '' }
   const got = new Map()
   let was = new Map(), doing = null
@@ -79,10 +79,13 @@ export const BROWSER_ENTERED_SCRIPT = `(() => {
       else if (got.has(el)) got.get(el).value = after
     }
     keep(all)
-    const same = (a, b) => nameOf(a) === nameOf(b) && label(a) === label(b)
+    if (got.size === 0) return []
+    // Which one of those alike it is, counted once over the page.
+    const seen = new Map(), at = new Map()
+    for (const el of all) { const k = nameOf(el) + '\\n' + label(el), n = seen.get(k) || 0; seen.set(k, n + 1); at.set(el, k + '\\n' + n) }
     return Array.from(got, ([el, g]) => ({
       ...g, name: nameOf(el), heading: (tick(el) && group(el)) || label(el), here: el.isConnected,
-      key: [nameOf(el), label(el), all.filter(o => same(o, el)).indexOf(el)].join('\\n'),
+      key: at.get(el) || [nameOf(el), label(el), -1].join('\\n'),
     }))
   }
   keep(fields())
@@ -165,7 +168,9 @@ export function unseenFields(input: {
     const titled = label === '' ? [] : known.filter((k, i) => browserPromiseLabelKey(k.label) === label
       && !known.slice(0, i).some(o => browserPromiseLabelKey(o.label) === label && same(o.value, k.value)))
     const theirs = titled.length === 1 && headed(label) === 1 ? titled : known
-    if (theirs.some(k => same(k.value, e.words) || same(k.value, e.value))) return []
+    // What is behind a choice (1, 101) is a value of theirs only under its own heading: it may be any other value's number.
+    const code = (e.how === 'chosen' || e.how === 'ticked') && theirs === known
+    if (theirs.some(k => same(k.value, e.words) || (!code && same(k.value, e.value)))) return []
     const id = `${e.key}\n${e.words}\n${e.value}`
     return input.settled.has(id) ? [] : [{ id, label: e.heading || e.name, shown: titled.length === 1 ? titled[0].value : null, value: (e.how === 'typed' ? e.value : e.how === 'ticked' && e.words === e.heading ? UNSEEN_WORDS.ticked : e.words) || UNSEEN_WORDS.empty }]
   })

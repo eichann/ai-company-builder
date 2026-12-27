@@ -68,6 +68,20 @@ test('a value nobody was shown is told, beside the one they saw under its headin
   assert.equal(p.unseen(p.form(), known, { fixed: { tel: '03-0000-0002' } }).some(u => u.label === '電話'), false, 'a field the plan fixed is on its card')
 })
 
+test('the number behind a choice is no given value of another field; under its own heading it is', () => {
+  const p = page(CUSTOMER)
+  p.choose(4, '総務部')
+  assert.deepEqual(said(p.unseen(p.form(), [{ label: '数量', value: '102' }])), [['部署', null, '総務部']])
+  assert.deepEqual(p.unseen(p.form(), [{ label: '部署', value: '102' }]), [])
+})
+
+test('a long table: its last row is seen too, each of the rows alike as itself', () => {
+  const p = page(`<form>${Array.from({ length: 900 }, (_, i) => `<label>単価<input name="price"${i > 896 ? ` data-n="${i - 896}"` : ''}></label>`).join('')}</form>`)
+  p.type(1, '10'); p.type(2, '20'); p.type(3, '99')
+  assert.deepEqual(said(p.unseen(p.form(), [{ label: '単価', value: '10' }, { label: '単価', value: '20' }])), [['単価', null, '99']])
+  assert.equal(new Set(p.took().map(e => e.key)).size, 3)
+})
+
 const DATES = '<form><label>開始日<input name="a" data-n="1"></label><label>終了日<input name="b" data-n="2"></label></form>'
 test('two given values the other way round are told; under one heading twice, or a heading of no given value, any given one is', () => {
   const p = page(DATES)

@@ -2340,6 +2340,12 @@ test('not in the promise yet is asked once on the card while the page waits: ［
   assert.equal(allow.w.calls.some(c => c.startsWith('frameReport unknown')), false)
 })
 
+/** The run ends by itself: a card that asks instead is refused at once (it would wait for minutes) and fails the test. */
+async function endsUnasked(wiring: ReturnType<typeof workWorld>['wiring'], done: Promise<unknown>) {
+  const asked = await Promise.race([done.then(() => null), untilPromiseAsk(wiring)])
+  if (asked) { wiring.allow(COMPANY, FRAME_RUN, false); await done }
+  assert.equal(asked, null)
+}
 /** A one-off run on the card's plan, whose page says these were entered, begun and approved. */
 async function oneOff(over: Partial<WorkWorld>, entered: EnteredField[], values = PERSON) {
   const t = workWorld({ promise: true, answers: [PLAN, CLICK_SAVE, DONE_PLAIN], heldPage: { entered: async () => entered }, ...over })
@@ -2378,10 +2384,10 @@ test('a one-off request: a value the AI entered as given goes without a question
 
 test('what cannot be shown as it is, is not asked about and not sent; a Skill\'s run compares nothing; a page that cannot say goes on', async () => {
   const hidden = await oneOff({ saveBody: '{"title":"夏\\u202e"}' }, [enteredField({ value: '夏\u202e', words: '夏\u202e' })])
-  await hidden.done
+  await endsUnasked(hidden.wiring, hidden.done)
   assert.deepEqual([hidden.w.site.requests.length, hidden.w.calls.includes('framePermit')], [0, false])
   const skill = workWorld({ promise: true, answers: [CLICK_SAVE, DONE_PLAIN], frameStart: () => ({ kind: 'ok', value: BOUND() }), heldPage: { entered: async () => [enteredField({ name: 'memo', key: 'memo', heading: 'メモ', value: 'x', words: 'x' })] }, saveBody: '{"title":"冬のクーポン","memo":"x"}' })
-  await skill.tool.execute({ site: HOST, task: 'いつものクーポン', skill: 'coupons', values: PERSON })
+  await endsUnasked(skill.wiring, skill.tool.execute({ site: HOST, task: 'いつものクーポン', skill: 'coupons', values: PERSON }))
   assert.equal(skill.w.site.requests.length, 1)
   const silent = await oneOff({ heldPage: { entered: () => Promise.reject(new Error('gone')) } }, [])
   await silent.done
