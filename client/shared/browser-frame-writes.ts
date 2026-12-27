@@ -28,7 +28,7 @@ import type { HeldPart } from './browser-attach'
 import { pressValueShowable } from './shown-value'
 import { said } from './browser-point'
 import { BROWSER_WORDS } from './browser-operation'
-import { BROWSER_WRITE_CARD_WORDS, type BrowserWriteView } from './browser-line-writes'
+import { BROWSER_WRITE_CARD_WORDS, OWN_VALUES_MAX, type BrowserWriteView } from './browser-line-writes'
 import { answerProblemWords, BROWSER_STOP_WORDS, DRAFT_FIX_WORDS, stopQuestion, type BrowserAnswerProblem, type BrowserStopNext } from './browser-operator-trail'
 import type { BrowserOperatorToolset } from './browser-operator-toolset-choice'
 import {
@@ -69,7 +69,9 @@ export const BROWSER_WORK_LIMITS = Object.freeze({
    */
   said: 10,
   saidChars: 300,
-  personValues: 16,
+  personValues: OWN_VALUES_MAX,
+  /** The columns of a table gone through row by row: its card shows every row with all of them side by side. */
+  listColumns: 16,
   personLabel: 40,
   /** One value may be long and hold line breaks (a form's text area); the operator types it by number (`<<値N>>`). */
   personValue: 5000,
@@ -1236,7 +1238,7 @@ const buttonList = (buttons: readonly string[]) => buttons.map(b => `［${b}］`
 
 export const BROWSER_WORK_WORDS = {
   off: 'ブラウザ操作は、このアプリではまだ使えません。ユーザーにそう伝えてください。',
-  badInput: '頼み方の形が正しくありません。site（下の一覧のサイト）、task（してほしいことを文で）、skill（会社や部署の Skill を使うときだけ、その名前か Skill のパス）、said（本人がはっきり言った禁止・制約。10個まで、各300字まで）、values（本人が言った値。改行もそのまま。{"label","value"} を16個まで、label 40字・value 5000字まで、合わせて10000字まで）、items（読んでほしいものの見出し。10個まで、各40字まで）、files（添付するファイルの会社のフォルダからのパス）、picked（つなぎ先のファイルの ID。files と合わせて8個まで）を入れて、もう一度呼んでください。',
+  badInput: `頼み方の形が正しくありません。site（下の一覧のサイト）、task（してほしいことを文で）、skill（会社や部署の Skill を使うときだけ、その名前か Skill のパス）、said（本人がはっきり言った禁止・制約。10個まで、各300字まで）、values（本人が言った値。改行もそのまま。{"label","value"} を${L.personValues}個まで、label 40字・value 5000字まで、合わせて10000字まで）、items（読んでほしいものの見出し。10個まで、各40字まで）、files（添付するファイルの会社のフォルダからのパス）、picked（つなぎ先のファイルの ID。files と合わせて8個まで）を入れて、もう一度呼んでください。`,
   /** A person's value holding a character that hides or turns text around (the cards could not show it as it is sent). */
   valueHidden: 'values の値に、見えない文字や文字の向きを変える文字（ゼロ幅の文字・ソフトハイフン・行区切りなど）が入っています。サイトに送る前に本人が確かめられないので、その文字を取り除いた値で、もう一度呼んでください。',
   notAllowed: 'このサイトは、会社の設定でいま書き込みに使えません。ユーザーにそう伝えてください。',

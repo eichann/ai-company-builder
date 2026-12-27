@@ -14,7 +14,7 @@ import { commandArea, runCommand, useCommandHandler } from '../../../shared/comm
 import { EditorTabBar } from './EditorTabBar'
 import type { TabArrangement } from '../hooks/useTabArrangement'
 import { fileTabsOf, recordIdOfTab, viewOfTab, type RecordTabLook, type ViewTabLook } from '../editorTabs'
-import { EditorError, EditorNotice, ExternalChangeBanner, MissingFileNotice, ReadOnlyNotice } from './EditorNotices'
+import { EditorError, EditorNotice, ExternalChangeBanner, MissingFileNotice, NotTextPane, ReadOnlyNotice } from './EditorNotices'
 import { ExternalCompareView } from './ExternalCompareView'
 import { LocalImage, PdfPreview, VideoPreview } from './BinaryPreviews'
 import { MarkdownPreviewPane } from './MarkdownPreviewPane'
@@ -251,7 +251,7 @@ export function TabbedEditorPanel({
 
       {activeFilePath && isReadOnly(activeFilePath) && <ReadOnlyNotice />}
 
-      {activeFile?.missing && !activeFile.external && <MissingFileNotice />}
+      {activeFile?.missing && !activeFile.external && !activeFile.notText && <MissingFileNotice />}
 
       {activeFile && activeFilePath && activeFile.external && (
         <ExternalChangeBanner
@@ -295,6 +295,11 @@ export function TabbedEditorPanel({
         ) : activeFile?.isLoading ? (
           <div className="h-full flex items-center justify-center text-gray-400 dark:text-zinc-500">
             読み込んでいます
+          </div>
+        ) : activeFile?.notText && activeFilePath ? (
+          <div className="h-full flex flex-col">
+            {isHtmlFile(activeFilePath) && <HtmlSourceBar onShowDocument={() => showHtmlSource(activeFilePath, false)} />}
+            <div className="flex-1 min-h-0"><NotTextPane where={rootPath && activeFilePath.startsWith(`${rootPath}/`) ? activeFilePath.slice(rootPath.length + 1) : fileNameOf(activeFilePath)} missing={!!activeFile.missing} /></div>
           </div>
         ) : activeFile && activeFilePath && isImageFile(activeFilePath) ? (
           <div className="h-full flex items-center justify-center overflow-auto p-4 bg-[repeating-conic-gradient(#e5e5e5_0%_25%,#fff_0%_50%)] dark:bg-[repeating-conic-gradient(#333_0%_25%,#222_0%_50%)] bg-[length:16px_16px]">

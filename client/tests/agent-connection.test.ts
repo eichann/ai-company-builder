@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createClaudeConnection, type ClaudeConnectionConfig } from '../electron/agents/claude'
+import { osAbilities } from '../electron/os-abilities'
 import { createApiConnection } from '../electron/agents/anthropic-api'
 import { claudeCode } from 'ai-sdk-provider-claude-code'
 
@@ -124,7 +125,12 @@ test('a consultation runs on Claude Code\'s own system prompt with ACB\'s standi
   const { connection, read } = capture()
   connection.createChatModel({ workingDirectory: '/project', standingInstructions: '【返事の読み手】ACB の決まり' })
   const chat = read().options
-  assert.deepEqual(chat.systemPrompt, { type: 'preset', preset: 'claude_code', append: '【返事の読み手】ACB の決まり', snapshot: false })
+  const { append, ...preset } = chat.systemPrompt
+  assert.deepEqual(preset, { type: 'preset', preset: 'claude_code', snapshot: false })
+  // Where commands need Git for Windows, what to say when it is missing follows; nowhere else does anything.
+  const [instructions, ...after] = append.split('\n\n')
+  assert.equal(instructions, '【返事の読み手】ACB の決まり')
+  assert.deepEqual(after.map((line: string) => line.includes('Git for Windows')), osAbilities().commandsRunInShAlone ? [] : [true])
   assert.equal(chat.env.CLAUDE_CODE_DISABLE_AUTO_MEMORY, '1')
   // Measured 2026-11-27: otherwise the branch, recent commits and the commit / PR rules open the first message; sync owns Git.
   assert.equal(chat.settings?.includeGitInstructions, false)

@@ -110,3 +110,7 @@ test('actions と creates を書けるアプリの版は、reference と README 
   const versions = (t: string) => t.match(/0\.\d+\.\d+/g)!.slice(0, 2)
   assert.deepEqual(versions(said), versions(readme))
 })
+
+test('approvals.status の行の下に、OK のお願いと outdated の意味が1行で出る', () => {
+  assert.match(renderReference('screen'), /approvals\.status（[^\n]*\n {6}[^\n]*records\.request_ok[^\n]*outdated: true[^\n]*もう一度頼む\n/)
+})

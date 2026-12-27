@@ -5,7 +5,8 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { z } from 'zod'
 import type { claudeCode } from 'ai-sdk-provider-claude-code'
-import { createClaudeConnection, type ClaudeConnectionConfig } from '../electron/agents/claude'
+import { CLAUDE_TOOLS_OF_SH, createClaudeConnection, type ClaudeConnectionConfig } from '../electron/agents/claude'
+import { osAbilities } from '../electron/os-abilities'
 import { createCodexConnection } from '../electron/agents/codex'
 import { aiTurnStepAllowsRecordTool, aiTurnStepDefinition } from '../shared/ai-turn-steps/registry'
 import { aiTurnRouteAllowed } from '../../shared/core/ai-turn-routes'
@@ -69,7 +70,7 @@ test('a member\'s own consultation keeps its settings, MCP servers and tools', (
   const o = optionsOf(false)
   assert.deepEqual(o.settingSources, ['user', 'project'])
   assert.equal(o.strictMcpConfig, undefined)
-  assert.equal(o.tools, undefined)
+  assert.deepEqual(o.tools, osAbilities().commandsRunInShAlone ? undefined : CLAUDE_TOOLS_OF_SH)
   assert.ok(Object.keys(o.mcpServers).length > 1)
   for (const id of BROWSER_TOOL_IDS) assert.ok(o.allowedTools.includes(id), id)
 })

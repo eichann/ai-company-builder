@@ -129,7 +129,7 @@ const NO_FULL_PATH: Record<string, string[]> = {
     'BackupInfo.path', 'BackupRestoreResult.keptPath'],
   'a program, shown as it is': ['ClaudeCodeStatus.cliPath'],
   'no screen reads it': ['ToolInfo.path'],
-  'text that is no place': ['fs:readFile (its whole answer)', 'privateFolders:reservedPathRefusal (its whole answer)', 'config:getServerUrl (its whole answer)',
+  'text that is no place': ['privateFolders:reservedPathRefusal (its whole answer)', 'config:getServerUrl (its whole answer)',
     'chatHistory:restorePrevious (its whole answer)', 'reminders:act (its whole answer)', 'browserAccess:consultation (its whole answer)'],
 }
 

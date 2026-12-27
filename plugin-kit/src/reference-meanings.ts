@@ -3,7 +3,7 @@
  * the meaning is written here: which keys exist, and what a value may be, comes from the checks (reference.ts).
  * tests/reference.test.ts fails for a key without a line here, and for a line whose key is gone.
  */
-import type { FieldKind, ActionVia } from './contract'
+import type { FieldKind, ActionVia, PluginBridgeOp } from './contract'
 import type { RealSection } from './real/fixture'
 import type { SampleData, SamplePerson, SampleRecord } from './sample-data'
 
@@ -320,6 +320,11 @@ export const APPROVER_NOTES: readonly string[] = [
   'いくつかの欄を一緒に書く時は、いちばんきびしい人になります（self、dept_manager、role:、admin の順にきびしい）。違う役割が2つ重なると、admin（管理者とオーナーだけ）になります。',
 ]
 
+/** What an operation's answer holds where its name and arguments do not say it (`reference screen`). */
+export const BRIDGE_OP_NOTES: Partial<Record<PluginBridgeOp, string>> = {
+  'approvals.status': '返る行は2種類。外への操作のお願い（approvals.request）と、記録の操作の OK（records.request_ok。operation はその操作の名前）。outdated: true の行は、頼んだ後に記録や決まりが変わった物で、OK が出ても書かれない。もう一度頼む',
+}
+
 export const FIELD_KIND_MEANINGS: Record<FieldKind, string> = {
   text: '短い文字', long_text: '長い文章', number: '数', date: '日（2027-01-09。時刻つきは 2027-01-09T15:00）', datetime: '日時', boolean: 'はい／いいえ',
   person: '会社の人の id', choice: '決まった選択肢', record: 'ほかの記録の id', tags: '短い言葉の並び',
@@ -358,11 +363,11 @@ export const STEP_TOOL_MEANINGS: Record<string, { means: string; tools: readonly
 
 /**
  * The app's other AI tools, which no unattended step has for a procedure to name: a consultation's, and what the app gives a
- * run by itself (`ask_person`: when to ask is said by the app, never by a plugin) (compared with the app's own table in
+ * run by itself (`ask_person`, `arrival_read`: when to use them is said by the app, never by a plugin) (compared with the app's own table in
  * tests/procedure-tools.test.ts). A procedure of an `ai_turn` step naming one is refused (procedure-tools.ts).
  */
 export const CONSULTATION_TOOLS: readonly string[] = [
-  'ask_person', 'ask_user', 'browser_browse', 'browser_inspect', 'browser_request', 'browser_site_ask', 'browser_skill_draft', 'browser_work', 'browser_write', 'calendar_free_slots',
+  'arrival_read', 'ask_person', 'ask_user', 'browser_browse', 'browser_inspect', 'browser_request', 'browser_site_ask', 'browser_skill_draft', 'browser_work', 'browser_write', 'calendar_free_slots',
   'company_list', 'company_read_file', 'company_search', 'correction_report', 'drive_pick_files', 'drive_pick_folder', 'drive_picked',
   'drive_put', 'drive_put_check', 'drive_read', 'inbox_judge', 'inbox_read', 'inbox_reply_check',
   'job_proposal_create', 'job_proposal_places', 'job_report', 'job_step', 'minutes_link_bundle',

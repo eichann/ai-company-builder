@@ -65,7 +65,7 @@ export const AREAS = {
       'record-ai-tokens', 'run-refs', 'run-subjects', 'source-fields', 'source-slot-candidates', 'source-slots',
       'bundle-kinds', 'decide-list', 'decisions', 'own-ai-makes', 'skill-uses', 'closed-type-gate',
       'type-migration', 'type-migration-check', 'type-migration-package', 'type-migration-report',
-      'type-retirement'],
+      'type-retirement', 'work-stories'],
   },
   mail: {
     label: 'メール・受信・返事',

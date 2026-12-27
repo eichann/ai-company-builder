@@ -1161,6 +1161,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     preparedPress,
     okWaivers,
     runQuestions,
+    workStories: records.workStories({ transactions: shared.transactions, writer: serviceRecords, typeOff }),
     // Where a plugin's sheet is copied: the admin's choice, and emptying rows left behind (services/sheet-copies.ts).
     sheetCopies,
     stepJobs,

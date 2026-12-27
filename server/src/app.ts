@@ -96,6 +96,7 @@ import { browserRecordingsRoute } from './routes/browser-recordings'
 import { browserSkillDraftsRoute } from './routes/browser-skill-drafts'
 import { browserAccessRequestsRoute } from './routes/browser-access-requests'
 import { runQuestionsRoute } from './routes/run-questions'
+import { recordsAiWorkStoriesRoute, workStoriesRoute } from './routes/work-stories'
 import { browserSkillRequestsRoute } from './routes/browser-skill-requests'
 import { browserSkillsRoute } from './routes/browser-skills'
 import { browserFramesRoute } from './routes/browser-frames'
@@ -363,6 +364,7 @@ app.route('/api/companies/:companyId', browserSkillDraftsRoute)
 app.route('/api/companies/:companyId', browserSkillRequestsRoute)
 app.route('/api/companies/:companyId', browserAccessRequestsRoute)
 app.route('/api/companies/:companyId', runQuestionsRoute)
+app.route('/api/companies/:companyId', workStoriesRoute)
 app.route('/api/companies/:companyId', browserSkillsRoute)
 app.route('/api', browserLineReportRoute)
 app.route('/api/companies/:companyId', browserRunsRoute)
@@ -375,4 +377,5 @@ app.route('/api/companies/:companyId', outsideWorksRoute)
 app.route('/api/companies/:companyId', stepArrivalsRoute)
 app.route('/api/records-ai/outside-works', recordsAiOutsideWorksRoute)
 app.route('/api/records-ai/arrival', recordsAiArrivalRoute)
+app.route('/api/records-ai', recordsAiWorkStoriesRoute)
 // lane C ▲

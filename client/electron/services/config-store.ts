@@ -23,7 +23,7 @@ export interface AppConfig {
   agentEnvPassthrough?: string[]
   /**
    * The operator's tool set of 「ブラウザ操作」 on this PC (`BROWSER_OPERATOR_TOOLSETS`; agent-browser.md "The operator's tool sets").
-   * Read through `browserOperatorToolset`: anything else is `current`.
+   * Read through `browserOperatorToolset`: anything else is the default.
    */
   browserOperatorToolset?: string
   /** Where the last consultation window (「別ウィンドウで開く」) was; the next one opens there. */

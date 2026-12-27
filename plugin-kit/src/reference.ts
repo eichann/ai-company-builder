@@ -20,7 +20,7 @@ import {
 } from './contract'
 import { SAMPLE_CONNECTOR_DIR, importLines, readConnector } from './connectors'
 import { EXPECT_KEYS, STEP_ACTIONS, STEP_KEYS, parseCase } from './real/cases'
-import { APPROVER_NOTES, FIELD_KIND_MEANINGS, REFERENCE_MEANINGS, SAMPLE_MEANINGS, SENDS_USE, STEP_TOOL_MEANINGS, VIA_MEANINGS, WHO_MEANINGS, type PlaceId } from './reference-meanings'
+import { APPROVER_NOTES, BRIDGE_OP_NOTES, FIELD_KIND_MEANINGS, REFERENCE_MEANINGS, SAMPLE_MEANINGS, SENDS_USE, STEP_TOOL_MEANINGS, VIA_MEANINGS, WHO_MEANINGS, type PlaceId } from './reference-meanings'
 
 type Value = string | number | boolean | null | Value[] | { [k: string]: Value }
 type Doc = { [k: string]: Value }
@@ -389,7 +389,7 @@ export function renderReference(part: Part): string {
     ].join('\n\n')
     case 'screen': return [
       head, '使い方と答えの形は plugin-kit/README.md。ここに無い操作は、check でも、下見とデモでも断られます（無い操作が要る時は、本体への提案を書きます）',
-      ['■ サーバーの操作（口の約束で、画面から呼べる物）', ...PLUGIN_BRIDGE_OPS.map(op => { const { keys, required } = bridgeArgKeys(op); return row(`${op}（ui.bridge: ${bridgeVersionOf(op)} から）`, `${keys.map(k => (required.includes(k) ? k : `${k}?`)).join('、') || 'なし'}`) })].join('\n'),
+      ['■ サーバーの操作（口の約束で、画面から呼べる物）', ...PLUGIN_BRIDGE_OPS.map(op => { const { keys, required } = bridgeArgKeys(op); return row(`${op}（ui.bridge: ${bridgeVersionOf(op)} から）`, `${keys.map(k => (required.includes(k) ? k : `${k}?`)).join('、') || 'なし'}${BRIDGE_OP_NOTES[op] ? `\n      ${BRIDGE_OP_NOTES[op]}` : ''}`) })].join('\n'),
       ['■ アプリの操作（サーバーには行かない）', ...BRIDGE_LOCAL_OPS.map(op => row(op, op === 'ui.open' ? 'アプリの画面で開く' : op === 'documents.make' ? '資料（documents）を記録から作り、本人の今日のフォルダに置いて開く。押した時だけ' : RUN_OPS_ABOUT(op)))].join('\n'),
       ['■ 回の操作（AI の実行と横の相談。アプリ・サーバーにまだ無い物は、下見とデモでだけ動きます）', ...Object.keys(RUN_OPS).filter(op => !(BRIDGE_LOCAL_OPS as readonly string[]).includes(op)).map(op => row(op, RUN_OPS_ABOUT(op)))].join('\n'),
     ].join('\n\n')
