@@ -26,7 +26,7 @@
  *
  * Pure.
  */
-import { addBusinessDays, addDays, businessDaysAfter, inWorkingHours, isBusinessDay, isCalendarDate, workingMinutesBetween, WORKING_HOURS } from './business-days'
+import { addBusinessDays, addDays, businessDaysAfter, inWorkingHours, isCalendarDate, workingFrom, workingMinutesBetween, WORKING_HOURS } from './business-days'
 import type { TypeDefinition } from './record-types'
 import { isYamlMap, type YamlValue } from './yaml-lite'
 
@@ -95,14 +95,6 @@ export function parseTypeWaits(
     out[name] = { state, after, notify: [...new Set(people)], say: say.trim(), ...(v.every ? { every: 'business_day' as const } : {}) }
   }
   return Object.keys(out).length > 0 ? out : undefined
-}
-
-/** `local` itself in working hours, else when they next begin (so what came in later never passes earlier). */
-function workingFrom(local: string, companyHolidays: Iterable<string>): string {
-  const day = local.slice(0, 10)
-  if (inWorkingHours(local, companyHolidays)) return local
-  const today = isBusinessDay(day, companyHolidays) && local.slice(11, 16) < WORKING_HOURS.from
-  return `${today ? day : addBusinessDays(day, 1, companyHolidays)}T${WORKING_HOURS.from}`
 }
 
 /** When a record entered the state it is in (company time), and the day its wait's date field holds (null: none, or not a day). */

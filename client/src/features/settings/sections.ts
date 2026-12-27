@@ -8,7 +8,7 @@ export type SettingsSectionId =
   | 'tools' | 'google' | 'slack' | 'browser' | 'ownkeys' | 'cloud'
   | 'absences'
   | 'sync' | 'autosync'
-  | 'gitignore' | 'envkeys' | 'aienv' | 'browsertools'
+  | 'gitignore' | 'envkeys' | 'aienv'
 
 export type SettingsGroupId = 'screen' | 'ai' | 'services' | 'notices' | 'files' | 'advanced'
 
@@ -58,8 +58,6 @@ export const SETTINGS_GROUPS: readonly SettingsGroup[] = [
     { id: 'gitignore', label: '同期しないファイル', needs: 'sharedFolder' },
     { id: 'envkeys', label: 'API キー・環境変数（この PC）' },
     { id: 'aienv', label: 'AIに渡す環境変数' },
-    // 「係の道具」 is for people testing how the AI is told its tools (automation words memo §6-3): out of 「ブラウザ操作」.
-    { id: 'browsertools', label: 'ブラウザ操作の道具（開発者向け）', needs: 'browserSites' },
   ] },
 ]
 

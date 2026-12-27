@@ -91,9 +91,11 @@ test('one linear pass: a 20 MB page of tags, unclosed quotes, script end look-al
     fill('<!--'),
   ]
   for (const html of pages) {
-    const started = performance.now()
+    // The processor time it used, not the clock: waiting for a turn on a crowded machine is not the reader's slowness.
+    const started = process.cpuUsage()
     driveVideoIdsOf(html)
-    const took = performance.now() - started
+    const { user, system } = process.cpuUsage(started)
+    const took = (user + system) / 1000
     assert.ok(took < 2000, `${html.slice(0, 20)}…: ${Math.round(took)} ms`)
   }
 })
@@ -133,12 +135,18 @@ function world() {
   const hooksOf = new Map<number, DocViewHooks>()
   const shownUrl = new Map<number, string>()
   let next = 100
+  /** The loads under way: they read real files, so how long they take is the machine's (`settle` waits for them). */
+  const loading = new Set<Promise<void>>()
   /** A page navigation (`did-navigate` after its answer), or a part of the page (`navigate: false`: a style). */
-  const load = async (id: number, url: string, navigate = true) => {
+  const load = (id: number, url: string, navigate = true) => {
     if (navigate) shownUrl.set(id, url)
-    const answer = await frames.serve({ url, method: 'GET' })
-    await answer.arrayBuffer()
-    if (answer.status === 200 && navigate) hooksOf.get(id)?.onPageStart(id, url)
+    const done = (async () => {
+      const answer = await frames.serve({ url, method: 'GET' })
+      await answer.arrayBuffer()
+      if (answer.status === 200 && navigate) hooksOf.get(id)?.onPageStart(id, url)
+    })().finally(() => loading.delete(done))
+    loading.add(done)
+    return done
   }
   const shell: DocViewPort = {
     onWindowReset: () => {},
@@ -180,7 +188,8 @@ function world() {
     fromMainWindow: ((event: { main: boolean }) => event.main) as never,
     openExternal: async url => { opened.push(url) },
   })
-  const settle = async () => { await new Promise(resolve => setTimeout(resolve, 30)); flush() }
+  /** Every load the views started has ended, then what main deferred runs. */
+  const settle = async () => { while (loading.size > 0) await Promise.all(loading); flush() }
   const open = async (windowId = MAIN) => {
     const result = await handlers.get('docView:open')!({ main: true, sender: { id: windowId } }, path.join(root, '営業/report.html')) as { ok: true; viewId: number }
     assert.ok(result.ok)

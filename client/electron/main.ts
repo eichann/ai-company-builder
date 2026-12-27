@@ -203,7 +203,6 @@ import { LINES as LSTEP_LINES } from '../browser-lines/lstep'
 import { wireBrowserInspections } from './features/browser/inspect'
 import { wireBrowserWriteLines } from './features/browser/write-lines'
 import { wireBrowserBrowse } from './features/browser/browse'
-import { browserOperatorToolset } from '../shared/browser-operator-toolsets'
 import { readCsvTable } from '../shared/browser-csv'
 import { wireBrowserWork } from './features/browser/work'
 import { createCarriedValues, workWithCarried } from './features/browser/carried-values'
@@ -1193,8 +1192,6 @@ const browserBrowses = wireBrowserBrowse({
   parentEnv: () => shellEnv.env(),
   busyWindows: browserPlans.busyWindows,
   pendingEnds: browserPendingEnds,
-  // This PC's tool set for the operator (Settings → ブラウザ操作; agent-browser.md "The operator's tool sets").
-  toolset: () => browserOperatorToolset(config.load().browserOperatorToolset),
 })
 onSignOut.forget(() => browserBrowses.clear())
 // What a site shows of a record's thing (features/browser/seen.ts): ［状況を見る］ on its card, and the looks at the times of a
@@ -1304,7 +1301,6 @@ const browserWorks = wireBrowserWork({
   },
   busyWindows: browserPlans.busyWindows,
   pendingEnds: browserPendingEnds,
-  toolset: () => browserOperatorToolset(config.load().browserOperatorToolset),
   // A card began or stopped waiting for the member: 受け箱 and a business plugin's screen read the list again.
   onWaiting: companyId => appWindow.send('browserLines:waitingChanged', { companyId }),
   attachments: browserAttachments,
@@ -1632,7 +1628,7 @@ registerOutboundMailIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cookie
 registerTasksIpc(ipc, {
   baseUrl: getServerApiUrl, cookies: session.cookies,
   turns: turnReads,
-  ownReminders: companyId => reminderDesk.rows(companyId),
+  ownReminders: companyId => reminderDesk.items(companyId),
   changed: companyId => inFlightReads.changed(companyId),
   filesRefused: (companyId, shown) => madePdfs.refusal(companyId, shown),
   // Tag suggestions: a Haiku model through the company's key (the broker's relay), text only.
@@ -1757,6 +1753,7 @@ app.whenReady().then(async () => {
       serverUrl: getServerApiUrl,
       brokerTokens,
       drivePicking,
+      reminders: { items: companyId => reminderDesk.items(companyId), userId: session.userId },
       writingStyle: companyId => writingStyles.forTurn(companyId),
       paths: allowedRoots,
       // Where each turn works: a registered root that is this account's folder of the company (features/chat/place.ts).

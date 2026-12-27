@@ -260,6 +260,14 @@ export interface RecordMemberSet extends RecordSetSubject {
 }
 
 /** The AI's credential for the company map (only the digest of its value). */
+/** One thing the server handed a member's AI, by number: a record, a Drive file, or text from outside that names neither (`ref` ''). */
+export interface Handed {
+  kind: 'record' | 'file' | 'unnamed'
+  ref: string
+  /** `listed`: a row of a list; `opened`: its own text. */
+  how: 'opened' | 'listed'
+}
+
 export interface RecordAiTokenRow {
   id: string
   userId: string
@@ -466,10 +474,14 @@ export interface RecordRepository {
   /** Full rows of live records, any order. */
   byIds(ids: string[]): RecordRow[]
   /**
-   * The record each approval request is about, by its fixed content (its newest version): null = about none (it makes a
-   * new record, or shares a Skill). A request whose content is cleared or unreadable is left out: not known.
+   * What each approval request's words come from, by its fixed content (its newest version): `record` it is about (null =
+   * none: it makes a new record, or shares a Skill) `meeting` it names as its basis (null = none named) and
+   * whether it carries a quote (`quoted`). A request
+   * whose content is cleared or unreadable is left out: not known.
    */
-  requestTargets(approvalIds: string[]): Map<string, string | null>
+  requestSources(approvalIds: string[]): Map<string, { record: string | null; meeting: string | null; quoted: boolean }>
+  /** The approval request a plugin's write was made for (a ledger entry's receipt names the write), or null. */
+  requestOfOperation(operationId: string): string | null
 
   head(repo: RecordRepoKey): string | null
   setHead(repo: RecordRepoKey, commitSha: string, at: string): void
@@ -494,6 +506,13 @@ export interface RecordRepository {
   liveAiTokens(userId: string, now: string): number
   /** Forget tokens that expired before `before`. */
   pruneAiTokens(before: string): void
+  /** Keeps what the member's AI was handed in this consultation; one already kept keeps its first time. */
+  noteHanded(userId: string, conversationId: string, handed: readonly Handed[], at: string): void
+  /** What the consultation had been handed by `until` (included). */
+  handedTo(userId: string, conversationId: string, until: string): Handed[]
+  /** The oldest kept of the company, or null. */
+  handedSince(): string | null
+  pruneHanded(before: string): void
 
   problems(limit: number): RecordProblemRow[]
   /** Replace the problems of these paths in one repository (all of its problems when `paths` is null). */

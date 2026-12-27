@@ -26,7 +26,7 @@ function repo(types: Record<string, Record<string, ReturnType<typeof field>>>, l
     ledger: () => ledger.map(changes => ({ changes })),
   } as unknown as RecordRepository
 }
-const reads = (ids: string[]): RecordReader => ({ record: (r: { id: string }) => ids.includes(r.id) } as unknown as RecordReader)
+const reads = (ids: string[]): RecordReader => ({ member: { companyId: 'co', userId: 'reader', role: 'member' }, record: (r: { id: string }) => ids.includes(r.id) } as unknown as RecordReader)
 const visit = { id: 'visit-1', type: 'visit', scopeId: null }
 
 describe('a company type\'s server-filled source fields', () => {
@@ -79,7 +79,7 @@ describe('an approval request\'s draft reason: by the record its fixed content n
   const world = (target: string | null | undefined): RecordRepository => ({
     ...repo({ approval: { reason: field('server') }, close: { reason: field('server') } }),
     states: () => [{ recordId: 'ask-1', fields: JSON.stringify({ reason: DRAFT }) }],
-    requestTargets: () => new Map(target === undefined ? [] : [['ask-1', target]]),
+    requestSources: () => new Map(target === undefined ? [] : [['ask-1', { record: target, meeting: null, quoted: false }]]),
   }) as unknown as RecordRepository
   const decided = (reason: string) => ({ note: reason, decision: { reason, materials: [], precedents: [], supersedes: null } as never, changes: [{ field: 'state', before: 'pending', after: 'sent_back' }] })
 
@@ -103,5 +103,52 @@ describe('an approval request\'s draft reason: by the record its fixed content n
 
   it('another type\'s field of the same name is an ordinary one', () => {
     expect(sourceFieldsView(world('meeting-1'), reads([])).shows({ id: 'c-1', type: 'close', scopeId: null }, 'reason', '自分で書いた')).toBe(true)
+  })
+})
+
+describe('the words of an approval request that names a meeting: the one judgement of every road', () => {
+  const world = (from: { record: string | null; meeting: string | null; quoted: boolean } | undefined, kind: 'ai' | 'human', by = 'asker'): RecordRepository => ({
+    ...repo({ approval: { reason: field('server') } }),
+    states: () => [{ recordId: 'ask-1', fields: JSON.stringify({ reason: 'AI の下書き', requested_by: by }) }],
+    ledger: () => [{ version: 1, actorKind: kind, changes: [] }],
+    requestSources: () => new Map(from ? [['ask-1', from]] : []),
+    requestOfOperation: (id: string) => (id === 'op-1' ? 'ask-1' : null),
+  }) as unknown as RecordRepository
+  const of = (w: RecordRepository, ids: string[]) => sourceFieldsView(w, reads(ids)).request('ask-1')
+  const FROM = { record: 'visit-1', meeting: 'meeting-1', quoted: true }
+
+  it('an AI\'s reason and the quote by who reads the meeting now; a person\'s own reason stays', () => {
+    expect(of(world(FROM, 'ai'), ['visit-1'])).toEqual({ words: true, meeting: false, quote: false, reason: false })
+    expect(of(world(FROM, 'human'), ['visit-1'])).toEqual({ words: true, meeting: false, quote: false, reason: true })
+    expect(of(world(FROM, 'ai'), ['visit-1', 'meeting-1'])).toEqual({ words: true, meeting: true, quote: true, reason: true })
+    expect(of(world({ record: null, meeting: 'meeting-1', quoted: false }, 'ai'), [])).toEqual({ words: true, meeting: false, quote: false, reason: false })
+  })
+
+  it('a quote with no meeting named: from where cannot be told, so only who asked; a person\'s own reason stays', () => {
+    const LOOSE = { record: 'visit-1', meeting: null, quoted: true }
+    expect(of(world(LOOSE, 'ai'), ['visit-1', 'meeting-1'])).toEqual({ words: true, meeting: false, quote: false, reason: false })
+    expect(of(world(LOOSE, 'human'), ['visit-1'])).toEqual({ words: true, meeting: false, quote: false, reason: true })
+    expect(of(world(LOOSE, 'ai', 'reader'), ['visit-1'])).toEqual({ words: true, meeting: false, quote: true, reason: true })
+    expect(of(world({ ...LOOSE, quoted: false }, 'ai'), ['visit-1'])).toEqual({ words: true, meeting: false, quote: true, reason: true })
+  })
+
+  it('who asked keeps both, and still not the way to a meeting they no longer read', () => {
+    expect(of(world(FROM, 'ai', 'reader'), ['visit-1'])).toEqual({ words: true, meeting: false, quote: true, reason: true })
+  })
+
+  it('the record\'s rule comes first, for everyone; content that is gone tells nothing', () => {
+    for (const w of [world(FROM, 'human', 'reader'), world(undefined, 'human', 'reader')]) {
+      expect(of(w, ['meeting-1'])).toMatchObject({ words: false, quote: false, reason: false })
+    }
+    expect(sourceFieldsView(world(FROM, 'human'), null).request('ask-1')).toEqual({ words: false, meeting: false, quote: false, reason: false })
+  })
+
+  it('the approved write\'s entry on the record it changed: the draft it carried follows the same judgement, the approver\'s own words stay', () => {
+    const deal = { id: 'visit-1', type: 'visit', scopeId: null }
+    const entry = { note: 'AI の下書き', decision: { reason: '妥当', materials: [], precedents: [], supersedes: null } as never, changes: [], receipt: { operationId: 'op-1', approvedBy: 'boss' } as never }
+    expect(sourceFieldsView(world(FROM, 'ai'), reads(['visit-1'])).entry(deal, entry)).toMatchObject({ note: '', decision: { reason: '妥当' } })
+    expect(sourceFieldsView(world(FROM, 'ai'), reads(['visit-1', 'meeting-1'])).entry(deal, entry)).toBe(entry)
+    const other = { ...entry, receipt: { operationId: 'op-2', approvedBy: 'boss' } as never }
+    expect(sourceFieldsView(world(FROM, 'ai'), reads(['visit-1'])).entry(deal, other)).toBe(other)
   })
 })
