@@ -4,7 +4,7 @@
  * the server; whether one may leave, and every limit, is the server's. `via` is the display name of the service it goes
  * through, always handed in: no service is named here. Pure.
  */
-import type { ReminderTime } from '../../shared/core/entrusted-reminders'
+import type { ReminderHold, ReminderTime } from '../../shared/core/entrusted-reminders'
 
 /** A person who may be reminded: `seenAs` is the name the site writes (without a title), `name` the colleague in ACB it is taken for; null: nobody, so no 催促 goes to them. */
 export interface ReminderPersonShown { name: string | null; seenAs: string }
@@ -52,6 +52,8 @@ export interface ReminderOnRecord {
   turn: { step: number; people: string[] } | null
   /** `over` with no sends: `why` says why nobody got one. The words are main's, from the server's one list. */
   rounds: Array<ReminderTime & { over: boolean; why: string | null; sends: Array<{ to: string; state: ReminderSendState; why: string | null }> }>
+  /** When the next one may go; null: none more, as far as is known. */
+  next: ReminderTime | null
   /** The texts still to come; null once they were cleared. */
   letters: ReminderOffer['letters'] | null
   /** Who answered: nothing more goes to them, the others go on. */
@@ -65,6 +67,14 @@ export interface ReminderOnRecord {
   /** What is left, to entrust again with one press; null: nothing left, or its texts are gone. */
   again: ReminderOffer | null
 }
+
+/**
+ * Why nobody got one this time that may be gone by the next look; every other reason stands for the whole round. A wait that is
+ * not over (`just_began`, `too_soon`) is none of these: half a day of it would be a look every ten minutes.
+ */
+export const GONE_IN_A_WHILE: ReadonlySet<unknown> = new Set<ReminderHold>(['stale', 'cannot_check', 'unavailable', 'not_now'])
+/** Whether a round held for `why` may still go within its time: what could not be read is looked at again too. One this build does not know: not named as the next. */
+export const mayStillGo = (why: string | null): boolean => why === null || GONE_IN_A_WHILE.has(why) || (['unsure', 'who_unknown'] satisfies ReminderHold[] as string[]).includes(why)
 
 /** The same on the record's row of the task list. `enough`: nobody whose turn it is gets another one. */
 export type ReminderRow =
@@ -339,10 +349,12 @@ export function readReminderOnRecord(v: unknown): ReminderOnRecord | null {
   const answered = textsOf(r.answered)
   const notes = textsOf(r.notes)
   if (!isText(r.id) || !isText(r.via) || !steps || !rounds || !answered || !notes) return null
+  const next = r.next === null ? null : timeOf(raw(r.next))
+  if (r.next !== null && !next) return null
   const t = raw(r.turn)
   const people = some(textsOf(t.people))
   return {
-    id: r.id, via: r.via, steps, rounds, answered, notes, looked: isText(r.looked) && LOCAL.test(r.looked) ? r.looked : null,
+    id: r.id, via: r.via, steps, rounds, next, answered, notes, looked: isText(r.looked) && LOCAL.test(r.looked) ? r.looked : null,
     turn: people && Number.isInteger(t.step) && steps[t.step as number] ? { step: t.step as number, people } : null,
     letters: lettersOf(r.letters, steps), ended: wordsOrNull(r.ended), again: readReminderOffer(r.again),
   }

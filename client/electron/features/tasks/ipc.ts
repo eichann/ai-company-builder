@@ -922,7 +922,8 @@ export function createTasksApi(deps: TasksDeps) {
   }
 }
 
-export function registerTasksIpc(ipc: IpcRegistrar, deps: TasksDeps): void {
+/** `ownReminders` is asked for by name: left out, the rows would only fall silent. */
+export function registerTasksIpc(ipc: IpcRegistrar, deps: TasksDeps & Required<Pick<TasksDeps, 'ownReminders'>>): void {
   const api = createTasksApi(deps)
   const tags = createTagSuggester(deps.tagSuggest ?? { brokerEnv: async () => ({}) })
   ipc.handle('tasks:suggestTags', (_event, companyId, title, inUse) => tags.suggest(typeof companyId === 'string' ? companyId : '', title, inUse))

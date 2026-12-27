@@ -10,7 +10,8 @@
 //   over, and then the member is told. No answer = the server sends nothing in that round;
 // - nothing kept on disk: started again within a round, it looks again, and the server sends nobody anything twice in one round.
 // To throw it away: this file and its lines in main.ts; ［状況を見る］ stays.
-import { reminderSaid, type ReminderHold } from '../../../../shared/core/entrusted-reminders'
+import { reminderSaid } from '../../../../shared/core/entrusted-reminders'
+import { GONE_IN_A_WHILE } from '../../../shared/reminder-views'
 import type { SeenOutcome } from '../../../shared/seen-on-site'
 
 /** The parts of the server's ReminderView this door needs; anything else of it is not read. */
@@ -45,12 +46,6 @@ export const REMINDER_LOOK_WORDS = {
   needLogin: 'サイトのログインが切れているので、見に行けません。ACB でサイトを開いてログインし、窓を閉じてください。それまで催促は送りません。',
   notConfirmed: 'AI が見る場所を、まだ確かめてもらっていません。この記録の［状況を見る］を1回押してください。それまで催促は送りません。',
 }
-
-/**
- * Why nobody got one this time that may be gone by the next look; every other reason stands for the whole round. A wait that is
- * not over (`just_began`, `too_soon`) is none of these: half a day of it would be a look every ten minutes.
- */
-const GONE_IN_A_WHILE: ReadonlySet<unknown> = new Set<ReminderHold>(['stale', 'cannot_check', 'unavailable', 'not_now'])
 
 /** A person has to press once: for the place of the state, or, that one confirmed, for the place of whose turn it is. */
 const toBeConfirmed = (r: SeenOutcome) => r.kind === 'unsure' && r.why === 'not-confirmed'

@@ -274,7 +274,7 @@ export function createReminderDesk(deps: ReminderDeskDeps) {
       return {
         card() {
           if (!mine() || declined) return undefined
-          if (on) { const reminder = onRecordOf(on, { via: deps.service.name, again: null }); return reminder ? { is: 'on', reminder } : undefined }
+          if (on) { const reminder = onRecordOf(on, { via: deps.service.name, now: now(), again: null }); return reminder ? { is: 'on', reminder } : undefined }
           if (here) {
             const offer = offerOf(here.preview, { via: deps.service.name, on: ofAi !== 'unread' && !turnedOff.has(box), members, ownTexts: ask.texts === null, namesNoOne })
             if (ofAi === 'unread') return { is: 'offer', offer: { ...offer, notSeen: REMINDER_DESK_WORDS.notSeen } }
@@ -362,7 +362,7 @@ export function createReminderDesk(deps: ReminderDeskDeps) {
           const o = again.get(key)
           if (o && everybody) more = offerOf(o.preview, { via: deps.service.name, on: true, members: othersOf(everybody, me), ownTexts: true, namesNoOne: !(await turnRead(companyId, recordId)) })
         }
-        return onRecordOf(v, { via: deps.service.name, again: more })
+        return onRecordOf(v, { via: deps.service.name, now: now(), again: more })
       }))).flatMap(v => v ?? [])
     },
     /** The same, as one line on each record's row of the task list, and whose they are. Null: not known now. */
