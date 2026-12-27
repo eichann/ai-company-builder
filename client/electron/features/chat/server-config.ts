@@ -202,7 +202,7 @@ function hostOf(url: string): string | undefined {
   try { return new URL(url).hostname || undefined } catch { return undefined }
 }
 
-export function createChatServerConfig(deps: ChatServerConfigDeps): Omit<ChatServerConfig, 'keepAwake'> {
+export function createChatServerConfig(deps: ChatServerConfigDeps) {
   const startedAt = Date.now()
   // 「Web で調べる」: calls per conversation, for the app's lifetime.
   const webResearchBudget = createWebResearchBudget()
@@ -421,7 +421,26 @@ export function createChatServerConfig(deps: ChatServerConfigDeps): Omit<ChatSer
     toolEventPaths: () => deps.agentEvents.paths(),
     onSkillUsed: deps.skillUses ? sighting => deps.skillUses?.observe(sighting) : undefined,
     jobRepeatAsk: deps.jobRepeatAsks ? turn => deps.jobRepeatAsks?.turn(turn) : undefined,
+} satisfies Omit<ChatServerConfig, 'keepAwake'>
 }
+
+/** What of the chat server the app leaves out, and why. Everything else it hands over (`AppChatHooks`). */
+type LeftToTests = keyof Pick<ChatServerConfig,
+  // Where to listen: the app takes the first free port of its range; tests run in parallel and ask for any.
+  | 'listenPort'
+  // Whether Claude Code has a managed sandbox: read from this computer's own settings; tests say it instead.
+  | 'managedSandboxPresent'
+>
+
+/** What the chat server asks of the app itself: all that `createChatServerConfig` does not already answer. */
+export type AppChatHooks = Required<Omit<ChatServerConfig, keyof ReturnType<typeof createChatServerConfig> | LeftToTests>>
+
+/**
+ * The app's chat server (main.ts). Its parts are optional for a test that needs only some; the app hands over every one, so
+ * one that is forgotten — the mark of a private read, a guard — does not compile instead of silently not being there.
+ */
+export function appChatServerConfig(deps: Required<ChatServerConfigDeps>, hooks: AppChatHooks): ChatServerConfig {
+  return { ...createChatServerConfig(deps), ...hooks }
 }
 
 /** Live and archived summaries when the archive's index is read; the live ones alone until then (reading it starts). */

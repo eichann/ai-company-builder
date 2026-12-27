@@ -73,6 +73,7 @@ import { categorizeTool } from '../../shared/agent-events'
 import { AGENT_STOP_MESSAGES } from '../../shared/agent-stop'
 import { DANGEROUS_COMMANDS } from '../../shared/dangerous-commands'
 import { claudeManagedSandboxPresent } from './claude-managed-settings'
+import { givenToTurn } from './turn-given'
 import { CLAUDE_READER_BUILTIN_TOOLS, CLAUDE_SUBAGENT_TOOLS, claudeReaderAgent, CONSULTATION_SUBAGENTS, readOnlySubagentRefusal, SUBAGENT_CAP_REFUSAL, subagentLaunchInput, toolResultIds } from './claude-subagents'
 import { READER_SUBAGENT } from '../../shared/agents/subagents'
 import { COMPANY_SITE_WORDS, opensCompanySite } from '../../shared/company-site-tools'
@@ -368,21 +369,9 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
       return CLAUDE_LOGIN_REJECTED_WORDS
     },
     signInAccepted: turn => config.claudeLogin?.accepted(turn.startedAt),
-    createChatModel({ workingDirectory, appSessionId, modelId, effort, resumeId: existingCliSessionId, references: givenReferences, companyFiles: givenCompanyFiles, review: givenReview, appCommands: givenAppCommands, records, webResearch: givenWebResearch, browserRequest: givenBrowserRequest, browserInspect: givenBrowserInspect, browserSiteAsk: givenBrowserSiteAsk, secondOpinion: givenSecondOpinion, writeGuard, privateReads, askUser: givenAskUser, onEvent, steering: givenSteering, onPromptSuggestion: givenSuggestion, toolEventContext, sandbox, turnEnv, toolStop, companySite, unattended, standingInstructions, contextCompaction: givenCompaction, ownTools, skillFolders, appMcpOnly }) {
+    createChatModel(request) {
       // An unattended step (ai-turns.md) gets only its record tools: nothing else the app adds, nobody to ask.
-      const references = unattended ? undefined : givenReferences
-      const companyFiles = unattended ? undefined : givenCompanyFiles
-      const review = unattended ? undefined : givenReview
-      const appCommands = unattended ? undefined : givenAppCommands
-      const webResearch = unattended ? undefined : givenWebResearch
-      const browserRequest = unattended ? undefined : givenBrowserRequest
-      const browserInspect = unattended ? undefined : givenBrowserInspect
-      const browserSiteAsk = unattended ? undefined : givenBrowserSiteAsk
-      const secondOpinion = unattended ? undefined : givenSecondOpinion
-      const askUser = unattended ? undefined : givenAskUser
-      const steering = unattended ? undefined : givenSteering
-      const onPromptSuggestion = unattended ? undefined : givenSuggestion
-      const compaction = unattended ? undefined : givenCompaction
+      const { workingDirectory, appSessionId, modelId, effort, resumeId: existingCliSessionId, references, companyFiles, review, appCommands, records, webResearch, browserRequest, browserInspect, browserSiteAsk, secondOpinion, writeGuard, privateReads, askUser, onEvent, steering, onPromptSuggestion, toolEventContext, sandbox, turnEnv, toolStop, companySite, unattended, standingInstructions, contextCompaction: compaction, ownTools, skillFolders, appMcpOnly } = givenToTurn(request)
       // A turn with only its read tools (とまり's) may split its reading into the read-only helper (claude-subagents.ts):
       // the built-in reads and the app's pure reads of this turn, nothing that writes, sends or shows a card.
       const readerTools: ReadonlySet<string> | undefined = ownTools === 'read' && !unattended ? new Set([

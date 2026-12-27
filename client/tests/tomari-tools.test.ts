@@ -205,12 +205,15 @@ function fakeConnection() {
   return { connection, seen }
 }
 
+const BROWSER_TOOLS = ['browserRequest', 'browserInspect', 'browserSiteAsk', 'browserStandIn'] as const
 const builtTools = {
   webResearch: { execute: async () => '' },
   browserRequest: { description: 'x', execute: async () => '' },
   browserInspect: { description: 'x', execute: async () => '' },
+  browserSiteAsk: { description: 'x', execute: async () => '' },
+  browserStandIn: { description: 'x', execute: async () => '' },
   secondOpinion: { tools: [{ id: 'mcp__acb_second_opinion__ask_codex', target: 'codex' }] },
-} as unknown as Pick<Parameters<AgentConnection['createChatModel']>[0], 'webResearch' | 'browserRequest' | 'browserInspect' | 'browserStandIn' | 'secondOpinion'>
+} as unknown as Pick<Parameters<AgentConnection['createChatModel']>[0], 'webResearch' | 'browserRequest' | 'browserInspect' | 'browserSiteAsk' | 'browserStandIn' | 'secondOpinion'>
 
 test('とまり\'s requests go without its own tools, 「Web で調べる」, 「ブラウザ操作」 and 「もう一方の AI に聞く」 even when a caller built them', () => {
   const { connection, seen } = fakeConnection()
@@ -220,15 +223,15 @@ test('とまり\'s requests go without its own tools, 「Web で調べる」, �
   // Department Skills (plugins.md "Department Skills in a consultation"): とまり does not run Skills, so none are listed.
   assert.equal(seen[0].skillFolders, undefined)
   assert.equal(seen[0].webResearch, undefined)
-  assert.equal(seen[0].browserRequest, undefined)
-  assert.equal(seen[0].browserInspect, undefined)
+  for (const tool of BROWSER_TOOLS) assert.equal(seen[0][tool], undefined, tool)
   // 「もう一方の AI に聞く」: after ［忘れて］ its material could carry forgotten words to the other vendor's AI (owner 2026-11-30).
   assert.equal(seen[0].secondOpinion, undefined)
   // Another consultation: exactly as given.
   narrowed.createChatModel({ appSessionId: 'other', ...builtTools, skillFolders: ['/c/営業部'] })
   assert.equal(seen[1].ownTools, undefined)
   assert.deepEqual(seen[1].skillFolders, ['/c/営業部'])
-  assert.ok(seen[1].webResearch && seen[1].browserRequest && seen[1].browserInspect && seen[1].secondOpinion)
+  assert.ok(seen[1].webResearch && seen[1].secondOpinion)
+  for (const tool of BROWSER_TOOLS) assert.ok(seen[1][tool], tool)
 })
 
 test('とまり\'s turn on an agent without dropsOwnTools is refused before the agent is asked', () => {
@@ -243,7 +246,7 @@ test('the chat server config: とまり\'s conversation gets no 「Web で調べ
   const plans = { requestAvailable: () => true, request: async () => ({}) }
   const deps = {
     narrowing, browserPc: createBrowserPcFirst({ sites: () => ['shop.example.test'], enabledFor: () => true, state: async () => 'enabled', now: () => '' }),
-    browserPlans: plans, history: { get: () => undefined },
+    browserPlans: plans, browserInspections: { inspectAvailable: () => true, catalog: () => '' }, browserSiteAsk: { available: () => true, offer: async () => '' }, history: { get: () => undefined },
     claudeCli: { path: () => '/none' }, shellEnv: { env: () => ({}) },
   } as unknown as ChatServerConfigDeps
   const config = createChatServerConfig(deps)
@@ -253,6 +256,10 @@ test('the chat server config: とまり\'s conversation gets no 「Web で調べ
   const turn = (conversationId: string) => ({ companyId: 'co', conversationId, signal, onPlan: () => {}, onCard: () => {}, pc: { cardId: 'c', onAppCard: () => {} } })
   assert.equal(config.createBrowserRequest?.(turn(TOMARI)), undefined)
   assert.ok(config.createBrowserRequest?.(turn('other')))
+  assert.equal(config.createBrowserInspect?.(turn(TOMARI)), undefined)
+  assert.ok(config.createBrowserInspect?.(turn('other')))
+  assert.equal(config.createBrowserSiteAsk?.({ ...turn(TOMARI), onAppCard: () => {} }), undefined)
+  assert.ok(config.createBrowserSiteAsk?.({ ...turn('other'), onAppCard: () => {} }))
   assert.equal(config.createBrowserStandIn?.({ ...turn(TOMARI), agent: 'codex' }), undefined)
   assert.ok(config.createBrowserStandIn?.({ ...turn('other'), agent: 'codex' }))
   // 「もう一方の AI に聞く」: とまり's turn is neither given the tool nor told of it; an ordinary consultation keeps it.
