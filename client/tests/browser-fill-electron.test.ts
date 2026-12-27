@@ -12,13 +12,14 @@ import net from 'node:net'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { makeTempDir, stopWithTempDirs } from '../../shared/testing/temp-dirs'
+import { electronEnv } from './electron-env'
 import { electronPath, skip } from './real-electron'
 
 const clientDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
 
 interface Told { do: string; outcome: string; why?: string; filled: number; of: number; pageWrite?: string; typed?: string; dialogs?: unknown[]; changed?: unknown[] }
-interface Form { entered: boolean; end: string; history: Told[]; values: string[]; totals: string | null; held: number; saved: number; ms: number; fills: number; logged: number; trail: Array<{ fill?: unknown }> }
-interface Result { error?: string; forty: Form; rows: Form; autosave: Form; turns: Form; asks: Form; cuts: Form; back: Form }
+interface Form { entered: boolean; end: string; history: Told[]; values: string[]; totals: string | null; heard: string | null; plain: string | null; held: number; saved: number; ms: number; fills: number; logged: number; trail: Array<{ fill?: unknown }> }
+interface Result { error?: string; forty: Form; rows: Form; autosave: Form; turns: Form; asks: Form; cuts: Form; back: Form; clears: Form; hears: Form; screens: Form; unpicks: Form; inside: { entered: boolean; clean: boolean; framesUnread?: number; elements: number; text: string; presses: unknown[] } }
 let result: Result
 
 function freePort(): Promise<number> {
@@ -42,7 +43,7 @@ before(async () => {
   const output = await new Promise<string>((resolve, reject) => {
     const child = spawn(electron, [path.join(clientDir, 'tests/browser-window-harness/fill.ts')], {
       cwd: clientDir,
-      env: { ...process.env, ELECTRON_RUN_AS_NODE: '', NODE_OPTIONS: '--import tsx', BROWSER_TEST_DIR: dir, BROWSER_TEST_PORT: String(port) },
+      env: electronEnv({ BROWSER_TEST_DIR: dir, BROWSER_TEST_PORT: String(port) }),
       stdio: ['ignore', 'pipe', 'pipe'],
     })
     stopWithTempDirs(child)
@@ -94,9 +95,38 @@ test('a page that saves by itself, asks something, or turns a field into a passw
   assert.deepEqual(turns.values, ['見本', '見本', '', '', '', ''])
 })
 
+test('fields that a later one emptied or put back are not counted and are named; the date and the rest stand', { skip }, () => {
+  const r = result.clears
+  assert.deepEqual([r.history[0].outcome, r.history[0].filled, r.history[0].of], ['stopped', 3, 5], JSON.stringify(r))
+  assert.deepEqual(r.values, ['', '見本', '2027-01-20', '新規', '見本'])
+  assert.deepEqual(r.trail[0].fill, { names: ['個数', '納期', '備考'], of: 5, gone: ['品名', '区分'] })
+})
+
+test('typed again after a fill whose save was lost: a page made with React hears nothing and each is told as not known to be saved; opened again (also the screen its `#` names), it hears each field once and holds it', { skip }, () => {
+  for (const r of [result.hears, result.screens]) {
+    assert.equal(r.heard, '品名=見本 納期=2027-01-20', JSON.stringify(r))
+    assert.equal(r.totals, '品名=見本 納期=2027-01-20')
+    assert.deepEqual(r.values, ['見本', '2027-01-20'])
+    assert.deepEqual((r.history as Array<{ do: string; outcome: string; saved?: string }>).map(h => [h.do, h.outcome, h.saved ?? null]), [
+      ['fill', 'stopped', null], ['type', 'stopped', 'unknown-reopen'], ['type', 'stopped', 'unknown-reopen'], ['go', 'ok', null], ['type', 'ok', null], ['type', 'ok', null]])
+  }
+  assert.equal(result.screens.plain, '|入口の画面', 'an address the operator goes to by itself is as it was')
+})
+
+test('a choice the page puts back a moment later: not counted, and nothing after it is entered', { skip }, () => {
+  const r = result.unpicks
+  assert.deepEqual([r.history[0].outcome, r.history[0].filled, r.history[0].typed], ['stopped', 1, 'value-changed'], JSON.stringify(r))
+  assert.deepEqual(r.values, ['見本', '新規', ''])
+})
+
 test('a field that takes only part of it, or that the page puts back to what it was: not counted, and nothing after it is entered', { skip }, () => {
   for (const [form, typed, third] of [[result.cuts, 'value-cut', '見'], [result.back, 'value-changed', '900']] as const) {
     assert.deepEqual([form.history[0].outcome, form.history[0].filled, form.history[0].typed], ['stopped', 2, typed], JSON.stringify(form))
     assert.deepEqual(form.values, ['見本', '見本', third, '', '', ''])
   }
+})
+
+test('a page with frames, one of a site the window refuses among them: the operator works on, is told how many it cannot read, and a press into one does nothing', { skip }, () => {
+  const refused = { ok: false, why: 'frame' }
+  assert.deepEqual(result.inside, { entered: true, clean: true, framesUnread: 3, elements: 0, text: '注文', presses: [refused, refused, refused] })
 })

@@ -73,7 +73,7 @@ import { createOperationApprovals } from './plugin-operation-approvals'
 import { createOperationSimilar } from './plugin-operation-similar'
 import { createOperationChecks, createPolicy, fieldsAuto, placeOf } from '../plugin-operation-checks'
 import {
-  accountRefused, approvalRequired, conflict, createSerialiser, isObj, opNotFound, operationOff, rawOf, same,
+  accountRefused, approvalRequired, changedMeanwhile, conflict, createSerialiser, isObj, opNotFound, operationOff, rawOf, same,
   type OperationActor, type OperationView, type PluginOperationDeps, type RunAnswer,
 } from './plugin-operation-common'
 import { attachedInput, basisOf, noteOf, recordInput } from './plugin-operation-inputs'
@@ -180,7 +180,7 @@ export function createPluginOperationService(deps: PluginOperationDeps) {
       const translated = acbToExternal(pkg, plugin.mapping, op.object, asked)
       if (!translated.ok) return refuse('bad-request', '書き戻せない値があります（何も変えていません）', { code: 'BAD_VALUE', errors: translated.errors })
       if (valuesOf(member.companyId, recordId).version !== b.expectedVersion) {
-        return conflict('ほかの人が先に変えました。最新の状態を見てからもう一度お試しください', 'VERSION_CONFLICT', { version: valuesOf(member.companyId, recordId).version })
+        return changedMeanwhile(valuesOf(member.companyId, recordId).version)
       }
       const precheck = precheckFor(member, actor, plugin, op.who, recordId, place, fieldsAuto(operation, names, writeValues, () => checks.writeWhen(member, actor)))
 
@@ -198,9 +198,11 @@ export function createPluginOperationService(deps: PluginOperationDeps) {
         const stop = precheck.now?.()
         if (stop) return conflict(words(member.companyId, pluginId).currentUnreadableNothingChanged, 'OUTSIDE_UNAVAILABLE', { reason: stop })
         // Someone changed it in the outside system: bring that in first, and refuse the stale request.
-        const seen = importer.applyOne(member.companyId, plugin, link.accountId, link.object, outside, {}, null)
+        const seen = importer.applyOne(member.companyId, plugin, link.accountId, link.object, outside, {}, null, null)
         const held = outside.settle()
         if (held) return held
+        const notHeld = importer.overNotHeld(member.companyId, plugin, link.object, recordId, outside.properties, names)
+        if (notHeld) return notHeld
         if (seen?.changed) {
           const now = externalToAcb(pkg, plugin.mapping, link.object, outside.properties).values
           return conflict(words(member.companyId, pluginId).changedFirst, 'VERSION_CONFLICT', {
@@ -209,7 +211,7 @@ export function createPluginOperationService(deps: PluginOperationDeps) {
         }
         // Another request for this record may have gone first while this one waited (serialised above).
         if (valuesOf(member.companyId, recordId).version !== b.expectedVersion) {
-          return conflict('ほかの人が先に変えました。最新の状態を見てからもう一度お試しください', 'VERSION_CONFLICT', { version: valuesOf(member.companyId, recordId).version })
+          return changedMeanwhile(valuesOf(member.companyId, recordId).version)
         }
         const previous = rawOf(outside.properties, properties)
         if (same(translated.properties, previous)) {

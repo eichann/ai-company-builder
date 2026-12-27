@@ -8,7 +8,8 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { ChildProcess, execFileSync, spawn } from 'node:child_process'
-import { startHostProcess, stopHostProcess } from '../electron/host-process'
+import { EventEmitter } from 'node:events'
+import { endOnceStopped, startHostProcess, stopHostProcess } from '../electron/host-process'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
 
 const mac = { skip: process.platform === 'darwin' ? false : 'a Mac\'s /bin/sh wrapper (dash cannot close descriptors over 9)' }
@@ -83,3 +84,9 @@ for (const [ownGroup, says] of [[true, 'with a group of its own, a stop takes wh
     } finally { for (const pid of [child.pid!, grandchild]) if (alive(pid)) process.kill(pid, 'SIGKILL') }
   })
 }
+
+test('a Mac\'s program told to stop is left to whoever runs it (the Agent SDK ends it after the same 2 s)', { skip: process.platform === 'win32' }, async () => {
+  const child = Object.assign(new EventEmitter(), { exitCode: null, signalCode: null, pid: 1, kill: () => assert.fail('not the app\'s to end') })
+  endOnceStopped(child as unknown as ChildProcess, AbortSignal.abort(), 0)
+  await new Promise(resolve => setTimeout(resolve, 20))
+})

@@ -69,6 +69,8 @@ export interface BrowserCard {
   checks: readonly BrowserCardCheck[]
   /** The map's must-hold notes of every thing read (§15 C5): always shown. */
   notes: readonly string[]
+  /** Said under ［くわしく］ alone: true, and nothing to act on as the card stands. */
+  asides?: readonly string[]
 }
 
 export const BROWSER_CARD_WORDS = {

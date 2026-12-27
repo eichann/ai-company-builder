@@ -50,11 +50,11 @@ import type { LookPage } from '../shared/browser-look'
 import { BROWSER_RECORDING_WINDOW_TITLE, type BrowserRecordSurface } from '../shared/browser-recorder'
 import {
   browserStoppedWord, type BrowserStoppedWord,
-  browserAccountMarkerScript, browserDialog, readBrowserAim, readBrowserFileField, readBrowserPressed, readBrowserPressPoint, readBrowserScrolled, readBrowserState, readBrowserDateKind, dateFieldValue, readBrowserTypedValue, sameDomainPath, typedResult, BROWSER_ACT_LIMITS, BROWSER_BROWSE_LIMITS,
+  browserAccountMarkerScript, browserDialog, readBrowserAim, readBrowserFieldsNow, readBrowserFileField, readBrowserPressed, readBrowserPressPoint, readBrowserScrolled, readBrowserState, readBrowserDateKind, dateFieldValue, readBrowserTypedValue, sameDomainPath, typedResult, fieldNow, BROWSER_ACT_LIMITS, BROWSER_BROWSE_LIMITS,
   type BrowserActDialog, type BrowserActResult, type BrowserAim, type BrowserAimRefusal, type BrowserBrowseAction, type BrowserBrowseSurface,
 } from '../shared/browser-browse'
 import {
-  BROWSE_CLICKED_SCRIPT, BROWSE_SCROLLED_SCRIPT, BROWSE_TYPED_VALUE_SCRIPT, browseAimScript, browseFileFieldScript, browseFileHeldScript, browseFocusScript, browseHasWordsScript, browsePointScript, browseScrollScript, browseSelectScript, browseStateScript, browsePutDateScript, BROWSE_DATE_KIND_SCRIPT,
+  BROWSE_CLICKED_SCRIPT, BROWSE_SCROLLED_SCRIPT, BROWSE_TYPED_VALUE_SCRIPT, browseAimScript, browseFieldsNowScript, browseFileFieldScript, browseFileHeldScript, browseFocusScript, browseHasWordsScript, browsePointScript, browseScrollScript, browseSelectScript, browseStateScript, browsePutDateScript, BROWSE_DATE_KIND_SCRIPT,
 } from '../shared/browser-browse-script'
 import { drawScreenMarks, screenMarks } from '../shared/browser-screen-marks'
 import { settlePage } from './features/browser/page-settle'
@@ -430,6 +430,18 @@ export function createBrowserWindowShell(options: {
         } catch { /* the entries stay */ }
       }
       /**
+       * An address with a fragment, opened from an empty page, both seen to load (from its own page it would only move within
+       * it). `kept`: the page not seen to be emptied. `emptied`: it was, and the address did not open, asked twice.
+       */
+      const openFromEmpty = async (url: string, signal: AbortSignal): Promise<'fresh' | 'kept' | 'emptied'> => {
+        const kept = contents.navigationHistory.getActiveIndex()
+        if (!(await loadDocument(EMPTY_PAGE, signal))) return 'kept'
+        const opened = (await loadDocument(url, signal)) || ((await loadDocument(EMPTY_PAGE, signal)) && (await loadDocument(url, signal)))
+        if (!opened) return 'emptied'
+        tidyBack(url, kept)
+        return 'fresh'
+      }
+      /**
        * The page around the AI's use of the window is always opened afresh, and this is the one place that does it (`enter`,
        * `leave`), in `ai` mode with the gate as it is: `fresh` only once a new document of `url` was seen to load (a GET: a
        * form's answer is asked again as a page, never its form sent again). An address with a fragment is opened from an
@@ -442,12 +454,7 @@ export function createBrowserWindowShell(options: {
         signIn.refusedTarget = null
         if (!(await withoutWorker(signal))) return 'kept'
         if (!url.includes('#')) return (await loadDocument(url, signal)) ? 'fresh' : 'kept'
-        const kept = contents.navigationHistory.getActiveIndex()
-        if (!(await loadDocument(EMPTY_PAGE, signal))) return 'kept'
-        const opened = (await loadDocument(url, signal)) || ((await loadDocument(EMPTY_PAGE, signal)) && (await loadDocument(url, signal)))
-        if (!opened) return 'emptied'
-        tidyBack(url, kept)
-        return 'fresh'
+        return openFromEmpty(url, signal)
       }
       /**
        * The address for the person themselves, in `human` mode, once the earlier page was seen to go (`emptied`) and the AI did
@@ -688,7 +695,7 @@ export function createBrowserWindowShell(options: {
         // pressed; otherwise nothing is done and the answer is `refused` (`moved` / `covered`). A press tells the element its
         // click reached, typing what the field holds afterwards, and every action the page's dialogs (each dismissed, but a
         // write run's press may have its confirm answered OK, once: `answerDialog`).
-        async act(action, signal) {
+        async act(action, signal, { reopen = false } = {}) {
           const result = (r: BrowserActResult): BrowserActResult => {
             pressMayOk = null
             const dialogs = dialogsSeen.splice(0)
@@ -790,7 +797,11 @@ export function createBrowserWindowShell(options: {
               if (!host || sameDomainPath(url, host) === null) return failed()
               // An address is the window's own to go to: the site's second window is done with.
               pages.closeSecond()
-              if (!(await navigate(() => contents.loadURL(url), signal))) return failed()
+              const now = contents.getURL()
+              // The page shown, with what follows its `#` (a screen of its own on many sites; the operator is never told it).
+              if (reopen && now.includes('#') && sameDomainPath(now, host) === sameDomainPath(url, host)) {
+                if (await openFromEmpty(now, AbortSignal.any([signal, AbortSignal.timeout(BROWSER_BROWSE_LIMITS.settleMs)])) !== 'fresh') return failed()
+              } else if (!(await navigate(() => contents.loadURL(url), signal))) return failed()
               break
             }
             case 'back':
@@ -857,12 +868,18 @@ export function createBrowserWindowShell(options: {
           if (pressed === 'none' || (action.do === 'key' && action.key === 'Enter')) done.pageWrite = pageWrites > writesBefore
           // What the field holds once the page settled, against what was typed (a cut, an empty date field, a refusal).
           if (typed !== null) done.typed = typedResult(typed, readBrowserTypedValue(await inWorld(BROWSE_TYPED_VALUE_SCRIPT, at.contents)))
+          // A choice too: the page may have put the select back, or taken it away.
+          if (action.do === 'select') done.typed = fieldNow(action, readBrowserFieldsNow(await pages.inWorldNow(browseFieldsNowScript([action.ref]), at.contents), 1)?.[0] ?? null)
           // A press on a tick box, radio or option: what it is now (a second press would un-tick what was meant).
           if (action.do === 'click' && 'ref' in action) {
             const state = readBrowserState(await inWorld(browseStateScript(action.ref), at.contents))
             if (state) done.state = state
           }
           return result(done)
+        },
+        // Read only, of the page the refs are of; not read while it goes on with a held write.
+        async fieldsNow(refs) {
+          return browseReady() && !pages.changed() ? readBrowserFieldsNow(await pages.inWorldNow(browseFieldsNowScript(refs), operated().contents), refs.length) : null
         },
         // A write run's file (design 「ブラウザの添付」 12-23): only a stand-in of main's (zeros, inside its folder), only into
         // the file field the snapshot showed (found again through DevTools by its place among the page's file fields), told

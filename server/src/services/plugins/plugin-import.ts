@@ -21,15 +21,16 @@
  */
 import { createPluginPages } from './plugin-pages'
 import { createListReads, newPass, newReadCache, type ObjectPass, type ReadCache } from './plugin-list-read'
-import { externalToAcb, type ExternalProperties } from '../../../shared/core/plugins'
+import { externalToAcb, unreadableFields, type ExternalProperties } from '../../../shared/core/plugins'
 import type { ExternalReceipt, LedgerValue } from '../../../shared/core/record-ledger'
 import { RECORD_ID_RE } from '../../../shared/core/records'
 import type { Clock, IdGenerator } from '../../ports/clock'
 import type { CompanyDataSource } from '../../ports/company-data'
+import type { NoticesTogether } from '../../ports/notifications'
 import type { ConnectorWire, WireFilter } from '../../ports/connector-wire'
 import type { Transactions } from '../../ports/transactions'
 import { hasFullAccess, type Member } from '../access'
-import { ok, refuse, type Outcome } from '../outcome'
+import { ok, refuse, type Outcome, type Refusal } from '../outcome'
 import { EXTERNAL_ID_RE, installsAsPrepared, withNow, type ConnectorCall, type ConnectorResult, type Precheck, type PluginConnector } from './plugin-connector'
 import { pluginAudience } from './plugin-audience'
 import type { ActivePlugin, PluginService } from './plugins'
@@ -40,6 +41,7 @@ import { RECORD_NOT_FOUND } from '../records'
 import { CONTACT_OBJECT, PLUGIN_NOT_FOUND, PLUGINS_FORBIDDEN, storeBusinessTypes } from './plugins'
 import { refusingUniqueOverlap } from './plugin-service-common'
 import { outsideName, outsideWords } from '../outside-words'
+import { outsideValueNotHeld, type WhyNotHeld } from '../../../shared/core/outside-words'
 import { logCode, logId, logWarn } from '../../lib/error-log'
 
 export const IMPORT_TIME_LIMIT_MS = 5 * 60_000
@@ -75,6 +77,8 @@ export interface PluginImportDeps {
   roleOf: (companyId: string, userId: string) => Role | null
   /** As `PluginServiceDeps.retiredType`: a retired type takes no plugin definition at the import either. */
   retiredType?: (companyId: string, type: string) => boolean
+  /** Runs what brings in many records; what it hands on with each is told outside ACB together at the end (services/notifications.ts). */
+  tellTogether: <T>(companyId: string, run: (together: NoticesTogether) => Promise<T>) => Promise<T>
   /** Whether the member reads any record of the type now (plugin-list-read.ts). */
   readsSome: (member: Member, type: string) => boolean
   /** As `PluginCallDeps.keyStamp` (plugin-list-read.ts). */
@@ -207,11 +211,11 @@ export function createPluginImportService(deps: PluginImportDeps) {
 
   /**
    * Translate one outside object and hand it to the engine; remember the
-   * link. Returns what happened, or null when it could not be applied.
+   * link. Returns what happened, or null when it could not be applied. `leftOut`: told when that is only for now.
    */
   function applyOne(
     companyId: string, plugin: ActivePlugin, accountId: string, object: string,
-    item: { id: string; properties: ExternalProperties }, links: Record<string, string[]>, report: ImportObjectReport | null,
+    item: { id: string; properties: ExternalProperties }, links: Record<string, string[]>, report: ImportObjectReport | null, together: NoticesTogether | null, leftOut?: () => void,
   ): { recordId: string; created: boolean; changed: boolean } | null {
     const pkg = { manifest: plugin.manifest, types: plugin.types }
     const { values, problems } = externalToAcb(pkg, plugin.mapping, object, item.properties)
@@ -242,6 +246,7 @@ export function createPluginImportService(deps: PluginImportDeps) {
         action: `${plugin.pluginId}.import`,
         source: plugin.pluginId,
         receipt: receiptOf(plugin, accountId, object, item.id, updatedAt),
+        ...(together ? { together } : {}),
       })
       if (!r.ok) return r
       repo.saveLink({
@@ -251,11 +256,36 @@ export function createPluginImportService(deps: PluginImportDeps) {
       return r
     })
     if (!result.ok) {
+      if (result.reason === 'duplicate') leftOut?.()
       // The same deal and month as a record already here (the type's `unique`): this one is skipped, the run goes on.
       if (result.reason === 'duplicate' && report) report.problems[DUPLICATE_SKIPPED] = (report.problems[DUPLICATE_SKIPPED] ?? 0) + 1
       return null
     }
     return { recordId: result.recordId, created: result.created, changed: result.changed }
+  }
+
+  /**
+   * Of `fields`, those whose value outside (`properties`, just read and handed to `applyOne`) the record does not hold, and
+   * why: whoever changes one sees an older value, not the one they would replace. Not one the answer does not name.
+   */
+  function notHeld(companyId: string, plugin: ActivePlugin, object: string, recordId: string, properties: ExternalProperties, fields: readonly string[]): Map<string, WhyNotHeld> {
+    const pkg = { manifest: plugin.manifest, types: plugin.types }
+    const rules = plugin.mapping.objects[object]?.fields
+    const out = new Map<string, WhyNotHeld>(unreadableFields(pkg, plugin.mapping, object, properties, fields)
+      .map(f => [f, rules?.[f].values || rules?.[f].people ? 'no-word' : 'not-kept']))
+    const values = Object.entries(externalToAcb(pkg, plugin.mapping, object, properties).values).filter(([f]) => fields.includes(f))
+    for (const [f, why] of writer.notHeld(companyId, recordId, Object.fromEntries(values))) out.set(f, why)
+    return out
+  }
+
+  /** The refusal to change `fields` over a value outside that the record does not hold (`notHeld`). */
+  function overNotHeld(companyId: string, plugin: ActivePlugin, object: string, recordId: string, properties: ExternalProperties, fields: readonly string[]): Refusal | null {
+    const not = notHeld(companyId, plugin, object, recordId, properties, fields)
+    const why = [...not.values()][0]
+    if (why === undefined) return null
+    const type = plugin.types[plugin.manifest.objects[object]?.recordType ?? '']
+    const labels = [...not].filter(([, w]) => w === why).map(([f]) => type?.fields[f]?.label ?? f)
+    return refuse('conflict', outsideValueNotHeld(outsideName(plugin.manifest), labels, why), { code: 'OUTSIDE_VALUE_UNKNOWN', fields: [...not.keys()] })
   }
 
   /**
@@ -285,14 +315,47 @@ export function createPluginImportService(deps: PluginImportDeps) {
     if (!full || full.id !== externalId) return { left: 'not-read' }
     if (pipelines.length > 0 && !pipelines.includes(String(full.properties[wire.pipeline] ?? ''))) return { left: 'not-taken' }
     if (stillWrites(precheck)) return { left: 'not-read' }
-    const applied = applyOne(companyId, plugin, accountId, object, full, {}, null)
+    const applied = applyOne(companyId, plugin, accountId, object, full, {}, null, null)
     return applied ? { recordId: applied.recordId } : { left: 'not-taken' }
+  }
+
+  /**
+   * What an earlier read could not make a record of, asked for again by id (plugin-list-read.ts), as the import takes it:
+   * in full, only in a pipeline it reads. Those that need not be asked for again. Ends where the outside cannot be read for now.
+   */
+  async function readLeftOut(
+    companyId: string, plugin: ActivePlugin, accountId: string, object: string, ids: readonly string[], precheck: Precheck,
+    deadline: number, cache: ReadCache, together: NoticesTogether,
+  ): Promise<Set<string>> {
+    const settled = new Set<string>()
+    const rule = plugin.mapping.objects[object]
+    const { pipelines } = rule.import
+    const associations = Object.values(rule.links).map(l => l.fromAssociation)
+    const query = wire.getQuery({ properties: [...new Set([...propertiesOf(plugin, object), ...(pipelines.length > 0 ? [wire.pipeline] : [])])], ...(associations.length > 0 ? { associations } : {}) })
+    if (!plugin.manifest.objects[object]?.endpoints.get) return settled
+    for (const id of ids) {
+      if (clock.nowMs() > deadline) break
+      const got = await connector.call(companyId, plugin, { endpoint: 'get', object, id, behind: true, query }, precheck)
+      if (!got.ok && notForNow(got)) break
+      const full = got.ok ? objectOf(got.body) : null
+      // Gone, merged into another, or moved to a pipeline that is not this business's.
+      if (isGone(got) || (full && (full.id !== id || (pipelines.length > 0 && !pipelines.includes(String(full.properties[wire.pipeline] ?? '')))))) { settled.add(id); continue }
+      if (!full) continue
+      const pass = newPass({ sinceMs: null, taken: () => false })
+      const links = await linkedRecords(companyId, plugin, accountId, object, full.associations, precheck, cache, null, pass, together)
+      if (pass.held !== null) break
+      let left = false
+      if (stillWrites(precheck)) break
+      applyOne(companyId, plugin, accountId, object, full, links, null, together, () => { left = true })
+      if (!left) settled.add(id)
+    }
+    return settled
   }
 
   /** Records for the associated objects of `item` (their own get, mapped like any object), by link name. */
   async function linkedRecords(
     companyId: string, plugin: ActivePlugin, accountId: string, object: string, associations: Record<string, string[]>,
-    precheck: Precheck, cache: ReadCache, report: ImportObjectReport | null = null, pass: ObjectPass | null = null,
+    precheck: Precheck, cache: ReadCache, report: ImportObjectReport | null, pass: ObjectPass | null, together: NoticesTogether,
   ): Promise<Record<string, string[]>> {
     const repo = companyData.forCompany(companyId).plugins
     const type = plugin.types[plugin.manifest.objects[object].recordType as string]
@@ -314,7 +377,7 @@ export function createPluginImportService(deps: PluginImportDeps) {
           noteAccess(cache, targetObject, key, r)
           // Written only while the run may still write, asked after the answer's await (`stillWrites`), and only as the
           // object asked for: another one's answer (merged into it) would link this record to that one.
-          const applied = item && item.id === externalId && stillWrites(precheck) === null ? applyOne(companyId, plugin, accountId, targetObject, item, {}, null)?.recordId ?? null : null
+          const applied = item && item.id === externalId && stillWrites(precheck) === null ? applyOne(companyId, plugin, accountId, targetObject, item, {}, null, together)?.recordId ?? null : null
           // Not read now (refused, busy, another object answered): the record already brought in for that outside object
           // stays linked — replacing the links must not drop it. None yet: not linked, counted.
           const known = applied === null ? repo.link(plugin.connectionId, accountId, targetObject, externalId) : null
@@ -350,7 +413,7 @@ export function createPluginImportService(deps: PluginImportDeps) {
 
   async function importObject(
     companyId: string, plugin: ActivePlugin, accountId: string, object: string, precheck: Precheck,
-    deadline: number, cache: ReadCache, pass: ObjectPass,
+    deadline: number, cache: ReadCache, pass: ObjectPass, together: NoticesTogether,
   ): Promise<{ report: ImportObjectReport; stop: { status: ImportReport['status']; reason: string } | null }> {
     const rule = plugin.mapping.objects[object]
     const report: ImportObjectReport = { seen: 0, created: 0, updated: 0, unchanged: 0, truncated: false, problems: {} }
@@ -411,17 +474,18 @@ export function createPluginImportService(deps: PluginImportDeps) {
           // links, and the search's values are of another moment than the links.
           if (!full || full.id !== item.id) { report.problems[NOT_READ_WHOLE] = (report.problems[NOT_READ_WHOLE] ?? 0) + 1; continue }
           pass.whole = true
-          links = await linkedRecords(companyId, plugin, accountId, object, full.associations, precheck, cache, report, pass)
+          links = await linkedRecords(companyId, plugin, accountId, object, full.associations, precheck, cache, report, pass, together)
           if (changed && pass.held !== null) return { report, stop: { status: 'failed', reason: pass.held } }
           // The values and the links of one moment: the get's.
           read = full
         }
         // The page was awaited (and each object's get): the run's right asked again before anything of it is written —
         // the person demoted, the plugin turned off or its connection renewed meanwhile → the run stops, nothing applied.
+        let leftOut = false
         const stop = stillWrites(precheck)
         if (stop) return { report, stop: { status: 'stopped', reason: stop } }
-        const done = applyOne(companyId, plugin, accountId, object, read, links, report)
-        if (pass.whole) changed?.take(item.id, modified)
+        const done = applyOne(companyId, plugin, accountId, object, read, links, report, together, () => { leftOut = true })
+        pass.took(item.id, modified, { whole: pass.whole, leftOut })
         if (!done) { report.problems['反映できませんでした'] = (report.problems['反映できませんでした'] ?? 0) + 1; continue }
         if (done.created) report.created++
         else if (done.changed) report.updated++
@@ -440,11 +504,11 @@ export function createPluginImportService(deps: PluginImportDeps) {
 
   const pages = createPluginPages({ companyData, plugins })
   const lists = createListReads({
-    companyData, clock, plugins, readsSome: deps.readsSome, keyStamp: deps.keyStamp, running,
+    companyData, clock, plugins, readsSome: deps.readsSome, keyStamp: deps.keyStamp, tellTogether: deps.tellTogether, running,
     steps: {
-      precheckFor, verifyAccount,
-      async readObject(companyId, plugin, accountId, object, precheck, deadline, cache, pass) {
-        const { report, stop } = await importObject(companyId, plugin, accountId, object, precheck, deadline, cache, pass)
+      precheckFor, verifyAccount, readLeftOut,
+      async readObject(companyId, plugin, accountId, object, precheck, deadline, cache, pass, together) {
+        const { report, stop } = await importObject(companyId, plugin, accountId, object, precheck, deadline, cache, pass, together)
         return { truncated: report.truncated, stopped: stop?.reason ?? null }
       },
     },
@@ -490,16 +554,18 @@ export function createPluginImportService(deps: PluginImportDeps) {
             report.reason = 'unique-overlap'
           } else {
             const cache = newReadCache()
-            for (const object of Object.keys(plugin.mapping.objects)) {
-              if (!plugin.manifest.objects[object]?.endpoints.search) continue
-              const pass = newPass(null)
-              const { report: r, stop } = await importObject(companyId, plugin, account.accountId, object, precheck, deadline, cache, pass)
-              report.objects[object] = r
-              if (stop) { report.status = stop.status; report.reason = stop.reason; break }
-              // The lists go on from here (plugin-list-read.ts).
-              lists.moveMark(companyId, plugin, account.accountId, object, pass, r.truncated, Date.parse(startedAt))
-              if (r.truncated) report.status = 'truncated'
-            }
+            await deps.tellTogether(companyId, async together => {
+              for (const object of Object.keys(plugin.mapping.objects)) {
+                if (!plugin.manifest.objects[object]?.endpoints.search) continue
+                const pass = lists.passOver(companyId, plugin, object, null)
+                const { report: r, stop } = await importObject(companyId, plugin, account.accountId, object, precheck, deadline, cache, pass, together)
+                report.objects[object] = r
+                if (stop) { report.status = stop.status; report.reason = stop.reason; break }
+                // The lists go on from here (plugin-list-read.ts).
+                lists.moveMark(companyId, plugin, account.accountId, object, pass, r.truncated, Date.parse(startedAt))
+                if (r.truncated) report.status = 'truncated'
+              }
+            })
           }
         }
       } finally {
@@ -553,7 +619,7 @@ export function createPluginImportService(deps: PluginImportDeps) {
       // new one) and answer success for this one. As every read before a write (plugin-operation-sending.ts `readOutside`).
       if (item.id !== link.externalId) return refuse('unavailable', words.unreadable, { code: 'OUTSIDE_UNAVAILABLE', reason: 'other-object' })
       if (stillWrites(check)) return refuse('not-found', RECORD_NOT_FOUND.error, { code: RECORD_NOT_FOUND.code })
-      const applied = applyOne(member.companyId, plugin, account.accountId, link.object, item, {}, null)
+      const applied = applyOne(member.companyId, plugin, account.accountId, link.object, item, {}, null, null)
       if (!applied) return refuse('conflict', '記録に反映できませんでした', { code: 'NOT_APPLIED' })
       const version = handle.records.states([recordId])[0]?.version ?? 0
       return ok({ recordId, version, changed: applied.changed, accountId: account.accountId, external: { object: link.object, externalId: link.externalId, properties: item.properties } })
@@ -677,6 +743,8 @@ export function createPluginImportService(deps: PluginImportDeps) {
     verifyAccount,
     precheckFor,
     applyOne,
+    notHeld,
+    overNotHeld,
     isOlder,
     propertiesOf,
     bringIn,

@@ -47,11 +47,11 @@ COMMON=(
 # for types are not followed: they cannot change what the tests run, and
 # Typecheck covers them.)
 SYNC=(
-  client/electron/sync/ client/electron/app-log.ts client/electron/protected-config.ts client/electron/write-guard.ts
+  client/electron/sync/ client/electron/app-log.ts client/electron/protected-config.ts client/electron/write-guard.ts client/electron/pc-place.ts
   client/shared/auto-sync.ts client/shared/sparse-paths.ts client/shared/temp-save-file.ts client/shared/office-lock-files.ts
   client/shared/skill-leftovers.ts client/shared/skill-shelf.ts client/shared/write-access.ts client/shared/sync-notice-text.ts
   client/shared/large-file-limit.ts client/shared/git-pathspec.ts client/shared/pc-path.ts
-  client/tests/sync/ client/tests/sync-harness/
+  client/tests/sync/ client/tests/sync-harness/ client/tests/fake-git.ts client/tests/fake-program.ts
   client/package.json ':(glob)client/tsconfig*.json'
   server/src/lib/push-check/ server/src/lib/git-exec.ts server/src/lib/git-server/
   server/src/lib/error-log.ts server/src/lib/request-context.ts server/src/lib/request-log.ts
@@ -101,16 +101,17 @@ CLIENT_MAC=(
   client/tests/voice-helper.test.ts client/tests/voice-polisher.test.ts client/tests/voice-probe.test.ts
   client/tests/browser-fresh-page-electron.test.ts client/tests/browser-second-window-electron.test.ts client/tests/browser-fill-electron.test.ts
   client/tests/browser-held-window-electron.test.ts client/tests/browser-held-window/
-  client/tests/browser-window-electron.test.ts client/tests/browser-list-electron.test.ts client/tests/browser-sample-through-electron.test.ts client/tests/browser-window-harness/ client/tests/browser-operator.test.ts
+  client/tests/browser-window-electron.test.ts client/tests/browser-list-electron.test.ts client/tests/browser-one-row-electron.test.ts client/tests/browser-sample-through-electron.test.ts client/tests/browser-window-harness/ client/tests/browser-operator.test.ts
   client/tests/browser-after-send-electron.test.ts client/tests/browser-look-electron.test.ts client/tests/browser-held-reads-electron.test.ts
   client/tests/browser-write-detach-electron.test.ts client/tests/browser-receive-electron.test.ts client/tests/browser-app-stopped-electron.test.ts client/tests/browser-operator-tools-electron.test.ts
+  client/tests/document-preview-mac.test.ts
   client/tests/doc-frame-electron.test.ts client/tests/doc-frame-harness/
   client/tests/doc-player-electron.test.ts client/tests/doc-player-harness/
   client/tests/cookie-encryption-electron.test.ts client/tests/cookie-encryption-harness/
   client/tests/video-electron.test.ts client/tests/video-electron-harness/ client/tests/fixtures/video/
   client/tests/reply-frame-electron.test.ts client/tests/reply-frame-electron-harness/
   client/tests/frame-leak-electron.test.ts client/tests/frame-leak-harness/
-  client/tests/pdf-pages-electron.test.ts client/tests/real-electron.ts
+  client/tests/pdf-pages-electron.test.ts client/tests/real-electron.ts client/tests/electron-env.ts
   client/index.html
   client/tests/ipc-harness/ ':(glob)client/tsconfig*.json' client/package.json shared/
   .github/scripts/client-tests.mjs
@@ -192,9 +193,15 @@ MODEL=(
 # server, the practice HubSpot and the sample connector as they are on disk, so those are listed too.
 KIT=(
   plugin-kit/ shared/
-  client/shared/ client/electron/ client/src/ client/tests/plugin-demo/
+  client/shared/ client/electron/ client/src/ client/tests/plugin-demo/ client/tests/site-page.ts
   server/src/ admin/src/ admin/app/
   server/tests/fakes/hubspot/ server/tests/fixtures/plugins/sample-hub/ server/tests/helpers/concerned.ts
+  # The tests `check` names for each line that says ACB refuses (plugin-kit/src/step-reach.ts `PROOFS`): their titles are read.
+  server/tests/integration/permission-paths.test.ts server/tests/integration/plugin-run-gate.test.ts
+  server/tests/integration/plugin-steps.test.ts server/tests/integration/step-job-runs.test.ts
+  server/tests/integration/step-event-runs.test.ts server/tests/integration/approvals.test.ts
+  server/tests/integration/outbound-mail.test.ts client/tests/ai-turn-unattended.test.ts
+  client/tests/plugin-step-turns.test.ts client/tests/job-step-runs.test.ts client/tests/step-deliverable-folder.test.ts
 )
 
 pathspecs() {

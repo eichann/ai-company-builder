@@ -14,6 +14,7 @@ import net from 'node:net'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { makeTempDir, stopWithTempDirs } from '../../shared/testing/temp-dirs'
+import { electronEnv } from './electron-env'
 import { electronPath, skip } from './real-electron'
 
 const clientDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -56,7 +57,7 @@ before(async () => {
   const output = await new Promise<string>((resolve, reject) => {
     const child = spawn(electron, [path.join(clientDir, 'tests/browser-window-harness/write-detach.ts')], {
       cwd: clientDir,
-      env: { ...process.env, ELECTRON_RUN_AS_NODE: '', NODE_OPTIONS: '--import tsx', BROWSER_TEST_DIR: dir, BROWSER_TEST_PORT: String(port) },
+      env: electronEnv({ BROWSER_TEST_DIR: dir, BROWSER_TEST_PORT: String(port) }),
       stdio: ['ignore', 'pipe', 'pipe'],
     })
     stopWithTempDirs(child)

@@ -9,12 +9,16 @@ import fs from 'fs'
 import path from 'path'
 import { parseFrontmatter } from '../../../shared/skill-frontmatter'
 import { SkillsCache } from '../../../shared/skills-refresh'
+import { screenPath, type FullPath } from '../../../shared/pc-path'
 import type { FileChange } from '../../company-watcher'
 import type { IpcRegistrar } from '../../ipc/registrar'
 import type { SkillShelfMark, SkillShelfRequestInfo } from '../../../shared/skill-shelf'
 import type { PathGuard } from '../ports'
 import { readLocalPrivateSkills, removeSharedLines, setLocalPrivateSkill } from '../../sync/local-ignores'
 import { logError } from '../../app-log'
+import { readTextFile } from '../../text-file'
+import { isNotText } from '../../../shared/file-text'
+import { SKILL_MD_NOT_TEXT } from '../../../shared/skill-frontmatter'
 
 // Skills listing handler
 interface SkillInfo {
@@ -22,7 +26,7 @@ interface SkillInfo {
   name: string
   description: string
   departmentId: string
-  skillPath: string
+  skillPath: FullPath
   group: string
   isPrivate?: boolean
   isNurturing?: boolean
@@ -31,10 +35,10 @@ interface SkillInfo {
   shelfRequest?: SkillShelfRequestInfo
   shelfBackup?: boolean
   files: {
-    skillMd: string
-    rules?: string[]
-    references?: string[]
-    scripts?: string[]
+    skillMd: FullPath
+    rules?: FullPath[]
+    references?: FullPath[]
+    scripts?: FullPath[]
   }
 }
 
@@ -204,21 +208,21 @@ export function registerSkillsIpc(ipc: IpcRegistrar, { paths, isShared, skillRef
         const scriptsDir = path.join(skillPath, 'scripts')
         const referencesDir = path.join(skillPath, 'references')
 
-        const files: SkillInfo['files'] = { skillMd: skillMdPath }
+        const files: SkillInfo['files'] = { skillMd: screenPath(skillMdPath) }
 
         if (fs.existsSync(rulesDir)) {
           const rulesEntries = await fs.promises.readdir(rulesDir)
-          files.rules = rulesEntries.filter(f => f.endsWith('.md')).map(f => path.join(rulesDir, f))
+          files.rules = rulesEntries.filter(f => f.endsWith('.md')).map(f => screenPath(path.join(rulesDir, f)))
         }
 
         if (fs.existsSync(scriptsDir)) {
           const scriptsEntries = await fs.promises.readdir(scriptsDir)
-          files.scripts = scriptsEntries.filter(f => !f.startsWith('.')).map(f => path.join(scriptsDir, f))
+          files.scripts = scriptsEntries.filter(f => !f.startsWith('.')).map(f => screenPath(path.join(scriptsDir, f)))
         }
 
         if (fs.existsSync(referencesDir)) {
           const refsEntries = await fs.promises.readdir(referencesDir)
-          files.references = refsEntries.filter(f => !f.startsWith('.')).map(f => path.join(referencesDir, f))
+          files.references = refsEntries.filter(f => !f.startsWith('.')).map(f => screenPath(path.join(referencesDir, f)))
         }
 
         const skillRelativePath = `${gitignoreRelativePrefix}.claude/skills/${entry.name}/`
@@ -233,7 +237,7 @@ export function registerSkillsIpc(ipc: IpcRegistrar, { paths, isShared, skillRef
           name: frontmatter.name || entry.name,
           description: frontmatter.description || '',
           departmentId,
-          skillPath,
+          skillPath: screenPath(skillPath),
           group,
           isPrivate,
           isNurturing: frontmatter.status === 'nurturing',
@@ -394,7 +398,10 @@ export function registerSkillsIpc(ipc: IpcRegistrar, { paths, isShared, skillRef
       const refused = await skillRefusal(skillMdPath)
       if (refused) return { success: false, error: refused, code: 'refused' as const }
 
-      let content = fs.readFileSync(skillMdPath, 'utf-8')
+      // Read as text and written back: only what goes back to the same bytes (text-file.ts).
+      let content = await readTextFile(skillMdPath)
+      if (content === null) return { success: false, error: 'SKILL.md not found' }
+      if (isNotText(content)) return { success: false, error: SKILL_MD_NOT_TEXT, code: 'refused' as const }
       const frontmatterMatch = content.match(/^(---\n)([\s\S]*?)\n(---)/)
       if (!frontmatterMatch) {
         return { success: false, error: 'No frontmatter found' }

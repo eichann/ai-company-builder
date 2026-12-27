@@ -19,6 +19,7 @@ import { writePrivateScopesCache } from '../electron/sync/private-folders'
 import { notDownloadedUserMessage } from '../shared/sparse-paths'
 import { localFileUrl } from '../shared/local-file-url'
 import { localVideoUrl } from '../shared/video-files'
+import { screenPath } from '../shared/pc-path'
 import type { ChatSession } from '../shared/chat-history'
 
 let h: MainHarness
@@ -34,7 +35,7 @@ before(async () => {
   writeFiles(`${root}-other`, { 'x.txt': 'sibling' })
   h.fake.openDialogResults.push({ canceled: false, filePaths: [root] })
   // The folder picker is one of the two ways a root becomes allowed.
-  assert.equal(await h.invoke('dialog:selectDirectory'), root)
+  assert.equal(await h.invoke('dialog:selectDirectory'), screenPath(root))
   assert.equal(await h.invoke('dialog:selectDirectory'), null) // cancelled
 })
 after(() => h.shutdown())
@@ -299,10 +300,10 @@ test('symbolic links: judged by their real location — a link leading out of th
   // The tree lists links without descending into them (a Dirent is not followed).
   type Node = { name: string; isDirectory: boolean; children?: unknown[] }
   const tree = await h.invoke<Node[]>('fs:readDirectoryTree', company, 3)
-  assert.deepEqual(tree.find(n => n.name === 'link-out'), { name: 'link-out', isDirectory: false, path: at('link-out') })
+  assert.deepEqual(tree.find(n => n.name === 'link-out'), { name: 'link-out', isDirectory: false, path: screenPath(at('link-out')) })
 
   // The link itself lives inside: it can be renamed and deleted, and deleting never touches the target.
-  assert.deepEqual(await h.invoke('fs:rename', at('link-out'), at('link-out-2')), { success: true, newPath: at('link-out-2') })
+  assert.deepEqual(await h.invoke('fs:rename', at('link-out'), at('link-out-2')), { success: true, newPath: screenPath(at('link-out-2')) })
   assert.deepEqual(await h.invoke('fs:delete', at('link-out-2')), { success: true })
   assert.deepEqual(await h.invoke('fs:delete', at('secret-link.md')), { success: true })
   assert.deepEqual(await h.invoke('fs:delete', at('link-sibling')), { success: true })
@@ -348,6 +349,48 @@ test('a binary file reaches the renderer byte for byte; a missing file or folder
   assert.deepEqual([...new Uint8Array(binary)], [0, 1, 2, 255])
   assert.equal(await h.invoke('fs:readFile', path.join(dir, 'missing.md')), null)
   assert.deepEqual(await h.invoke('fs:readDirectory', path.join(dir, 'missing')), [])
+})
+
+// What a person's folder really holds beside text (2026-12-27): read as text and saved, each of these was replaced by broken letters.
+const NOT_TEXT_FILES: [name: string, bytes: Buffer][] = [
+  ['売上.xlsx', Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x14, 0x00, 0x06, 0x00, 0x08, 0x00, 0xe3, 0x9d, 0xff, 0x6c])],
+  ['顧客リスト（Shift_JIS）.csv', Buffer.from([0x89, 0xef, 0x8e, 0xd0, 0x96, 0xbc, 0x2c, 0x92, 0x53, 0x93, 0x96, 0x0d, 0x0a])],
+  ['UTF-16.txt', Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from('会社名', 'utf16le')])],
+  ['half-written.md', Buffer.from('会社名').subarray(0, 8)],
+  ['ascii-with-nul.bin', Buffer.from('a\0b\r\n')],
+]
+
+test('a file whose bytes are not text is told apart by its content, and a save never lands on it', async () => {
+  const dir = shapes('not-text')
+  for (const [name, bytes] of NOT_TEXT_FILES) {
+    const file = path.join(dir, name)
+    fs.writeFileSync(file, bytes)
+    assert.deepEqual(await h.invoke('fs:readFile', file), { notText: true }, name)
+    assert.equal(await h.invoke('fs:writeFile', file, 'x'), false, name)
+    assert.deepEqual(fs.readFileSync(file), bytes, `${name} keeps its bytes`)
+  }
+  // The name decides nothing: text called .xlsx is text, and what was text at the read may not be at the save.
+  const turned = path.join(dir, 'notes.xlsx')
+  fs.writeFileSync(turned, 'ただの文字')
+  assert.equal(await h.invoke('fs:readFile', turned), 'ただの文字')
+  fs.writeFileSync(turned, NOT_TEXT_FILES[0][1])
+  assert.equal(await h.invoke('fs:writeFile', turned, 'ただの文字と続き'), false)
+  assert.deepEqual(fs.readFileSync(turned), NOT_TEXT_FILES[0][1])
+  // There but not readable (here: a folder) is not 「無い」, which a save would make again.
+  assert.deepEqual(await h.invoke('fs:readFile', dir), { notText: true })
+})
+
+test('text goes back to the very bytes it was read from: UTF-8, with a BOM, with Windows line ends, empty', async () => {
+  const dir = shapes('text-bytes')
+  for (const text of ['会社名,担当\nA社,山田\n', '\uFEFF会社名,担当\r\nA社,山田\r\n', '𠮷野家 😀', '']) {
+    const file = path.join(dir, 'a.csv')
+    const bytes = Buffer.from(text, 'utf-8')
+    fs.writeFileSync(file, bytes)
+    const read = await h.invoke('fs:readFile', file)
+    assert.equal(read, text)
+    assert.equal(await h.invoke('fs:writeFile', file, read), true)
+    assert.deepEqual(fs.readFileSync(file), bytes)
+  }
 })
 
 test('a save into a folder that no longer exists fails instead of creating the folder again', async () => {
@@ -463,12 +506,12 @@ test('a new file, rename, move, copy or Finder drop never replaces what is alrea
   // A free name works; a case-only rename is the same file, not a taken name.
   assert.deepEqual(await h.invoke('fs:createFile', at('new.md'), 'hello'), { success: true })
   assert.equal(fs.readFileSync(at('new.md'), 'utf-8'), 'hello')
-  assert.deepEqual(await h.invoke('fs:rename', at('new.md'), at('New.md')), { success: true, newPath: at('New.md') })
+  assert.deepEqual(await h.invoke('fs:rename', at('new.md'), at('New.md')), { success: true, newPath: screenPath(at('New.md')) })
   assert.deepEqual(fs.readdirSync(dir).filter(n => n.toLowerCase() === 'new.md'), ['New.md'])
   // Saving replaces on purpose: the editor, and the review's temporary file renamed over its sidecar.
   assert.equal(await h.invoke('fs:writeFile', at('keep.md'), 'saved'), true)
   fs.writeFileSync(at('.keep.md.acb-tmp-0a1b'), 'atomic')
-  assert.deepEqual(await h.invoke('fs:rename', at('.keep.md.acb-tmp-0a1b'), at('keep.md')), { success: true, newPath: at('keep.md') })
+  assert.deepEqual(await h.invoke('fs:rename', at('.keep.md.acb-tmp-0a1b'), at('keep.md')), { success: true, newPath: screenPath(at('keep.md')) })
   assert.equal(fs.readFileSync(at('keep.md'), 'utf-8'), 'atomic')
   // Only over its own target: a temporary file of another name is refused like any rename.
   fs.writeFileSync(at('.other.md.acb-tmp-0a1b'), 'x')
@@ -789,7 +832,7 @@ test('fs:watch sends the watcher batches to the window as fs:changes; fs:unwatch
   const file = path.join(company, 'new.md')
   const deadline = Date.now() + 15_000
   // Live file events; retried, since a loaded machine can be slow to report.
-  while (!window.sentOn('fs:changes').flat(2).some(c => (c as { path: string }).path === file)) {
+  while (!window.sentOn('fs:changes').flat(2).some(c => (c as { path: string }).path === screenPath(file))) {
     if (Date.now() > deadline) assert.fail(`no fs:changes for ${file}: ${JSON.stringify(window.sent)}`)
     fs.writeFileSync(file, String(Date.now()))
     await new Promise(resolve => setTimeout(resolve, 300))

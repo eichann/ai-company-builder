@@ -15,6 +15,7 @@ import path from 'node:path'
 import { commitRepo, git, loadMain, writeFiles, SERVER_URL, type MainHarness } from './ipc-harness/main-harness.ts'
 import { app } from './ipc-harness/fake-electron.ts'
 import type { ChatSession } from '../shared/chat-history'
+import { screenPath } from '../shared/pc-path.ts'
 import { AUTH_SERVER_CHANGED } from '../electron/features/auth/ipc.ts'
 import { SIGN_IN_WORDS } from '../shared/sign-in-words.ts'
 
@@ -68,9 +69,17 @@ test('settings: defaults, validation, persisted in userData/config.json', async 
   await h.invoke('config:setPermissionMode', 'auto')
 })
 
-test('settings: 「ブラウザ操作」\'s operator tool set is today\'s by default, only a known set is stored, and an unknown stored value reads as today\'s', async () => {
+test('settings: a PC that never chose 「係の道具」 fills many fields at once; one that chose a field at a time keeps it', async () => {
   const configFile = path.join(h.userData, 'config.json')
-  assert.equal(await h.invoke('config:getBrowserOperatorToolset'), 'current')
+  const stored = () => JSON.parse(fs.readFileSync(configFile, 'utf-8')).browserOperatorToolset
+  assert.deepEqual([stored(), await h.invoke('config:getBrowserOperatorToolset')], [undefined, 'bulk'])
+  assert.equal(await h.invoke('config:setBrowserOperatorToolset', 'current'), true)
+  assert.deepEqual([stored(), await h.invoke('config:getBrowserOperatorToolset')], ['current', 'current'])
+  fs.writeFileSync(configFile, JSON.stringify({ ...JSON.parse(fs.readFileSync(configFile, 'utf-8')), browserOperatorToolset: undefined }))
+})
+
+test('settings: only a known operator tool set of 「ブラウザ操作」 is stored', async () => {
+  const configFile = path.join(h.userData, 'config.json')
   for (const bad of ['mcp', 'COMPACT', '', 1, null]) assert.equal(await h.invoke('config:setBrowserOperatorToolset', bad as never), false)
   assert.equal(JSON.parse(fs.readFileSync(configFile, 'utf-8')).browserOperatorToolset, undefined)
   assert.equal(await h.invoke('config:setBrowserOperatorToolset', 'compact'), true)
@@ -491,6 +500,13 @@ test('skills: the scan (company-wide vs department, nested groups, private, nurt
   assert.deepEqual(await h.invoke('skills:toggleNurturing', path.join(root, '営業/チームA/.claude/skills/gamma/SKILL.md'), true), { success: false, error: 'No frontmatter found' })
   assert.deepEqual(await h.invoke('skills:toggleNurturing', path.join(root, 'missing', 'SKILL.md'), true), { success: false, error: 'SKILL.md not found' })
 
+  // A SKILL.md in another character code: read as text and written back, its words would be broken ones.
+  const sjis = Buffer.concat([Buffer.from('---\nname: '), Buffer.from([0x92, 0xf1, 0x88, 0xc4]), Buffer.from('\n---\n')])
+  fs.writeFileSync(md, sjis)
+  const notText = await h.invoke<{ success: boolean; code?: string }>('skills:toggleNurturing', md, true)
+  assert.deepEqual([notText.success, notText.code], [false, 'refused'])
+  assert.deepEqual(fs.readFileSync(md), sjis)
+
   // Only SKILL.md files inside a company; a .gitignore entry is one line;
   // a .gitignore that is a link out of the company is never written.
   const outside = h.companyDir('skills-outside')
@@ -691,7 +707,7 @@ test('the default company folder goes under the home folder\'s 「AI Company Bui
   fs.mkdirSync(home, { recursive: true })
   h.fake.paths.home = home
   const parent = path.join(home, 'AI Company Builder')
-  assert.deepEqual(await h.invoke('companySetup:defaultParentFolder'), { success: true, folder: parent })
+  assert.deepEqual(await h.invoke('companySetup:defaultParentFolder'), { success: true, folder: screenPath(parent) })
   assert.ok(fs.statSync(parent).isDirectory())
   // reachable like a folder picked in the dialog: a company folder inside it can be inspected
   const inspected = await h.invoke<{ success: boolean; error?: string }>('git:inspectCompanyFolder', path.join(parent, 'サンプル商事'), 'co-x')

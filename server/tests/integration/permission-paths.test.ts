@@ -51,6 +51,7 @@ const WAY_OF: Record<string, WayId | { not: string }> = {
   record: 'record',
   occurrence: 'timed',
   'outside-work': { not: '外の仕事1件の読み書きだけに絞られた回（outside-works.test.ts）' },
+  'step-arrival': { not: '外の合図1件と、その番号を持つ記録1件だけに絞られた回（step-arrivals.test.ts）' },
   work: { not: 'クラウドで動く任せた仕事。記録の通行証は出ない（cloud-works.test.ts）' },
 }
 
@@ -79,7 +80,7 @@ const TABLE: Row[] = [
     'できる 断る 断る 人の押しが要る 断る 断る', '質問を書くのは記録で動く手順の AI だけ。送るのは本人の押し。相談では本人に聞けばよく、時刻の回とクラウドは続きを待てない'],
 ]
 
-/** Each AI route that is not a plain look-up: what it does, and whether [相談・きっかけの回・時刻の回] get past its door (○ / ×). */
+/** Each AI route that is not a plain look-up, and each look-up of a consultation's only: what it does, and whether [相談・きっかけの回・時刻の回] get past its door (○ / ×). */
 const READS = '読む・計算するだけ'
 const AI_ROUTE: Record<string, string> = {
   'POST /query': READS, 'POST /plugins/:pluginId/calls/:call': READS, 'POST /plugins/:pluginId/ops/:op': READS, 'POST /outbound-recipients': READS,
@@ -96,6 +97,9 @@ const AI_ROUTE: Record<string, string> = {
   'POST /inbox/items/:recordId/judgement': '直す ○××',
   'POST /inbox/items/:recordId/reply-check': '直す ○××',
   'POST /job-proposals-ai/candidates': '直す ○××',
+  'GET /work-stories/:storyId': '見る ○××', 'GET /work-stories/:storyId/versions/:version': '見る ○××',
+  'POST /work-stories': '直す ○××',
+  'PUT /work-stories/:storyId/draft': '直す ○××',
   'POST /plugins/:pluginId/records/:recordId/operations/:operation': '外へ書く ○○×',
   'POST /plugins/:pluginId/create/:operation': '承認を頼む ○○×',
   'POST /google/drive/put': '外へ書く ○××',
@@ -325,7 +329,7 @@ async function doors(send: Send): Promise<Record<string, string>> {
     const [method, path] = route.split(' ')
     const at = path.replace(':recordId', ids.own).replace(':action', 'set_purpose').replace(':pluginId', 'sample-sales')
       .replace(':operation', path.includes('/create/') ? 'create_deal' : 'update_deal').replace(/:\w+/g, 'x')
-    const r = await send(method, at, route === 'POST /item' ? { type: 'task' } : {})
+    const r = await send(method, at, method === 'GET' ? undefined : route === 'POST /item' ? { type: 'task' } : {})
     // No such route, or one that broke, says nothing about the door.
     if (r.status >= 500 || (r.status === 404 && !path.includes(':'))) throw new Error(`${route}: ${r.status} ${JSON.stringify(r.body)}`)
     if (r.status === 404) expect(app.routes.some(x => x.method === method && x.path === `/api/records-ai${path}`), `${route}: no such route`).toBe(true)
@@ -473,7 +477,7 @@ describe('新しい操作や動かし方は、上の表に置くまで落ちる'
     expect(Object.values(KIND_ROW).filter(row => typeof row === 'string' && !TABLE.some(([n]) => n === row))).toEqual([])
   })
   it('AI の入口（AI_ROUTES）のうち、GET でないもの', () => {
-    expect(Object.keys(AI_ROUTE).sort()).toEqual(AI_ROUTES.filter(r => !r.startsWith('GET ')).sort())
+    expect(Object.keys(AI_ROUTE).filter(r => !r.startsWith('GET ')).sort()).toEqual(AI_ROUTES.filter(r => !r.startsWith('GET ')).sort())
   })
   it('クラウドの入口（CLOUD_RUNNER_ROUTES）', () => {
     expect(Object.values(CLOUD_ROUTE).flat().sort()).toEqual([...CLOUD_RUNNER_ROUTES].sort())

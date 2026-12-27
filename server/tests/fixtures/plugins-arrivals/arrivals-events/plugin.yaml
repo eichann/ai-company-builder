@@ -1,0 +1,17 @@
+# Running an in-house event: its step starts when the room's booking moved.
+id: arrivals-events
+label: 見本の催し
+version: 1.0.0
+kind: official
+contract: 3
+types: [gathering]
+connector: arrivals-rooms >= 1.0.0
+steps:
+  recheck_plan:
+    label: 当日の段取りの見直し
+    when: { outside: { event: booking_moved, about: gathering, match: booking_ref } }
+    start: ai_turn
+    procedure: { default: steps/recheck_plan.md, overridable: true }
+    tools: [records, outbound_draft]
+    actions: [gathering.close_plan]
+    creates: []

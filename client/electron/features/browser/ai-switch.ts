@@ -37,7 +37,8 @@ export const FRESH_BEFORE_TURN_GAP_MS = 10_000
  * decides every gated step).
  */
 export function createFreshBeforeTurn(deps: {
-  on: BrowserAiSwitch
+  /** This PC is usable in the turn's company, as last heard: usable in another one is no answer for this one. */
+  on: (companyId: string) => boolean
   hasKey: () => boolean
   ask: (companyId: string) => Promise<unknown>
   budgetMs?: number
@@ -47,7 +48,7 @@ export function createFreshBeforeTurn(deps: {
   const now = deps.now ?? Date.now
   const askedAt = new Map<string, number>()
   return async companyId => {
-    if (deps.on() || !deps.hasKey()) return
+    if (deps.on(companyId) || !deps.hasKey()) return
     const last = askedAt.get(companyId)
     if (last !== undefined && now() - last < (deps.gapMs ?? FRESH_BEFORE_TURN_GAP_MS)) return
     askedAt.set(companyId, now())

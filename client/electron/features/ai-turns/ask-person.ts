@@ -124,7 +124,7 @@ function askPersonTools(ask: (input: AskInput) => Promise<string | null>): Extra
     }).strict(),
     description: `知っていそうな人に、1つだけ聞く。${WHEN_TO_ASK}${DO_FIRST}担当者が確かめて送り、答えが来たら、続きの回が始まる。` +
       '個人情報（お客さまの連絡先など）は聞かない。要るなら、その用事を代わりにしてもらう形で聞く。\n' +
-      'Ask one colleague one fact you could not find and must not guess. Ends this run; a person sends it, and the work goes on with the answer.',
+      'Ask one colleague one thing only they know and you must not guess. Ends this run; a person sends it, and the work goes on with the answer.',
   }
   return {
     specs: [spec],

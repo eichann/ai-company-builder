@@ -51,10 +51,15 @@ import { privateBackupsDir } from '../../electron/sync/private-folders'
 import { askComputer, type AskComputer } from '../../electron/sync/live-git'
 import { slashed } from '../../../shared/testing/paths'
 import { makeTempDir } from '../../../shared/testing/temp-dirs'
+import { writeFakeGit } from '../fake-git'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 /** The server's node as the push checker reads a path: with `/` (the real server is never Windows). */
 const SERVER_NODE = slashed(process.execPath)
+/** The computer the tests run on, asked itself. */
+export const REAL_COMPUTER = askComputer
+/** Windows tells of a git but not where it works, and the other scenarios' run beside this one: unless one asks, there is none. */
+const OWN_COMPUTER: AskComputer = process.platform === 'win32' ? async () => ({ code: 0, stdout: '"tasklist.exe","1","Console","1","9,000 K"\r\n' }) : askComputer
 export const HOOK_PATH = path.resolve(HERE, '../../../server/src/templates/pre-receive-hook.sh')
 
 /** A permission scope as the server's snapshot carries it (server/src/lib/permissions.ts ScopeWithRules). */
@@ -778,8 +783,8 @@ export class Member {
   clock: Date | null = null
   /** A download-choice change or private-folder setup is running in the app. */
   otherGitRunning = false
-  /** What ps and lsof answer this member's sync (default: the real ones). */
-  askComputer: AskComputer = askComputer
+  /** What the computer answers this member's sync about the gits that run (`REAL_COMPUTER`: the real answer on every system). */
+  askComputer: AskComputer = OWN_COMPUTER
   /** The next runs are meant to stop with a rebase or lock left in place. */
   mayLeaveOperation = false
 
@@ -1108,24 +1113,16 @@ export class Member {
   /**
    * From now on the app's git answers the listings (`ls-files`, `status`) in another way, until `null`:
    *  - a number: it ends first and what it printed comes that many ms later (a busy computer),
-   *  - `cut`: it is ended half-way, by a signal, with part of the list printed.
+   *  - `cut`: it is ended half-way, from outside, with part of the list printed.
    */
   listsThrough(how: number | 'cut' | null): this {
     this.gitBinary = 'git'
     if (how === null) return this
-    const file = path.join(this.world.root, `git-${this.name}-${how}`)
-    const real = execFileSync('/bin/sh', ['-c', 'command -v git'], { env: this.world.env(), encoding: 'utf-8' }).trim()
-    fs.writeFileSync(file, `#!/bin/sh
-list=
-for a; do case "$a" in -c|*=*) ;; ls-files|status) list=1; break ;; -*) ;; *) break ;; esac; done
-[ -n "$list" ] || exec '${real}' "$@"
-out=$(mktemp "\${TMPDIR:-/tmp}/acb-list.XXXXXX")
-'${real}' "$@" > "$out"
-code=$?
-${how === 'cut' ? 'head -c 3 "$out"; rm -f "$out"; kill -KILL $$' : `(sleep ${how / 1000}; cat "$out"; rm -f "$out") &
-exit $code`}
-`, { mode: 0o755 })
-    this.gitBinary = file
+    this.gitBinary = writeFakeGit(this.world.root, `git-${this.name}-${how}`, `
+const command = args.find((a, i) => !a.startsWith('-') && args[i - 1] !== '-c')
+if (command !== 'ls-files' && command !== 'status') asReal()
+const { stdout, status } = askReal('pipe')
+${how === 'cut' ? 'print(stdout.subarray(0, 3)); cutOff()' : `later(${how}, stdout); process.exitCode = status ?? 1`}`)
     return this
   }
 
@@ -1415,7 +1412,7 @@ exit $code`}
     }
     const durationMs = Date.now() - started
     this.results.push(result)
-    if (this.inFlight === 0 && !this.mayLeaveOperation) this.assertNoOperationInProgress()
+    if (this.inFlight === 0 && !this.mayLeaveOperation) this.assertNoOperationInProgress(result)
     this.recordCommitted(before)
     return { result, dialogs, logs, durationMs }
   }
@@ -1449,7 +1446,7 @@ exit $code`}
     this.currentDialogs = []
     this.currentLogs = []
     const answer = await withTimeout(runAutoSync(host, this.dir, 'company', mode, state), this.world.syncTimeoutMs, `${this.name}'s automatic ${mode}`)
-    if (!this.mayLeaveOperation) this.assertNoOperationInProgress()
+    if (!this.mayLeaveOperation) this.assertNoOperationInProgress(answer)
     if (answer.status === 'sent') {
       this.results.push(answer.result)
       this.recordCommitted(before)
@@ -1474,11 +1471,13 @@ exit $code`}
     return this.currentDialogs
   }
 
-  assertNoOperationInProgress(): void {
+  /** `answer`: what the sync said. A refusal that leaves the stop in place on purpose looks the same on disk as a sync that lost its way. */
+  assertNoOperationInProgress(answer?: unknown): void {
     const gitDir = path.join(this.dir, '.git')
     for (const marker of ['rebase-merge', 'rebase-apply', 'MERGE_HEAD', 'CHERRY_PICK_HEAD', 'index.lock']) {
       if (fs.existsSync(path.join(gitDir, marker))) {
-        throw new Error(`${this.name}: sync left .git/${marker} behind`)
+        const said = answer === undefined ? '' : `; it answered ${JSON.stringify(answer)}; its log: ${JSON.stringify(this.currentLogs.slice(-20))}`
+        throw new Error(`${this.name}: sync left .git/${marker} behind${said}`)
       }
     }
   }

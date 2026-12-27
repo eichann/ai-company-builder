@@ -50,7 +50,7 @@ import { TYPE_RETIREMENT_WORDS, type TypeRetirementReason } from '../../shared/c
 import type { AccountDirectory } from '../ports/accounts'
 import type { Clock, IdGenerator } from '../ports/clock'
 import type { CompanyData, CompanyDataSource } from '../ports/company-data'
-import type { NotificationRow } from '../ports/notifications'
+import type { NotificationRow, NoticesTogether, ToldOutside } from '../ports/notifications'
 import type { RecordAccessRow, RecordRow } from '../ports/records'
 import type { AbsenceCover } from '../../shared/core/absences'
 import { hasFullAccess, type Member } from './access'
@@ -62,7 +62,7 @@ import { waitingFor } from './records'
 import { stuckTurns, type StuckTurn } from './stuck-turns'
 import { passedWaits } from './type-waits'
 import { logError, logId } from '../lib/error-log'
-import { isWaitsBeforeKey, waitOfRoundKey, waitRoundKey, waitsBeforeKey, waitsBeforeText, waitText } from '../../shared/core/type-waits'
+import { dayOfWaitsKey, isWaitsBeforeKey, waitDateField, waitOfNotice, waitsBeforeText, waitsOfDayText, waitTellings, waitText, type WaitTelling } from '../../shared/core/type-waits'
 import { createNoticeMarks } from './notice-marks'
 import { companyRestoredText } from './outside-words'
 import { pushRefusedReasonOf, type PushLimitSettings } from './push-limits'
@@ -146,6 +146,8 @@ export interface NotificationServiceDeps {
   keyRefusedNoticeOf?: (member: Member, dedupeKey: string | null) => string | null
   /** 「OK を省く」 (`ok_waiver`, services/ok-waivers.ts `noticeText`): its words for the member now, or null (not shown). Absent → never shown. */
   okWaiverNoticeOf?: (member: Member, dedupeKey: string | null) => string | null
+  /** A plugin's step that did not start, or stopped, on what arrived from outside (`step_not_started`, services/plugins/step-arrivals.ts `noticeText`), or null (not shown). Absent → never shown. */
+  stepNotStartedNoticeOf?: (member: Member, dedupeKey: string | null) => string | null
   /** An AI's question whose turn is the member's (`run_question`, services/run-questions.ts): its words and which question, or null (not shown). Absent → never shown. */
   runQuestionNoticeOf?: (member: Member, dedupeKey: string | null) => { questionId: string; text: string } | null
   /** The member's role in the company, or null (a notice goes only to someone who reads the record). */
@@ -178,7 +180,8 @@ export interface NotificationServiceDeps {
    * kind switches: the DM is about 「あなたの番」 (like the Mac notification)
    * and has its own switch (Slack's 知らせの DM). Must not block.
    */
-  outside?: (companyId: string, rows: NotificationRow[]) => void
+  /** `how`: absent, they go as they are (just written, of one record). */
+  outside?: (companyId: string, rows: NotificationRow[], how?: ToldOutside) => void
   /**
    * Absence and the delegate (records.md "Absence and the delegate";
    * services/absences.ts, the one resolution point): who covers an absentee
@@ -698,10 +701,11 @@ export function createNotificationService(deps: NotificationServiceDeps) {
 
   /** Write computed rows (a dedupe key already there is skipped); signal the members who got a new one with its kind on. */
   /** The rows to write: never one of a feature turned off, nor one about a kind of record its recipient does not have shown. */
-  function writtenRows(companyId: string, rows: NotificationRow[]): NotificationRow[] {
+  const writtenRows = (companyId: string, rows: NotificationRow[]): NotificationRow[] => rows.filter(isWritten(companyId))
+  function isWritten(companyId: string): (row: Pick<NotificationRow, 'userId' | 'kind' | 'recordId'>) => boolean {
     const hidden = deps.hiddenFrom?.(companyId)
-    return rows.filter(r => !deps.noticeOff?.(companyId, r.kind, typeOfRecordId(r.recordId))
-      && !(r.recordId !== '' && hidden?.(r.userId, r.kind, r.recordId)))
+    return r => !deps.noticeOff?.(companyId, r.kind, typeOfRecordId(r.recordId))
+      && !(r.recordId !== '' && hidden?.(r.userId, r.kind, r.recordId))
   }
 
   /** `outsideLater`: the new rows are gathered there instead of being told outside now (a run that writes in pages tells once). */
@@ -718,11 +722,21 @@ export function createNotificationService(deps: NotificationServiceDeps) {
     return fresh.length
   }
 
-  function tellOutside(companyId: string, handle: CompanyData, fresh: NotificationRow[]): void {
+  function tellOutside(companyId: string, handle: CompanyData, fresh: NotificationRow[], oneRun = false): void {
     // The morning summary and 「明日が期限」 are the app's own reminders, not an outside message.
+    // 「代わりの人に渡せない」 tells a manager of somebody else's turn: the app's bell only.
     // A passed wait is not the member's own turn: whoever turned the kind off gets no message outside either.
-    const outside = fresh.filter(r => r.kind !== 'morning_summary' && r.kind !== 'due_tomorrow' && (r.kind !== 'state_waiting' || kindsOf(handle, r.userId).state_waiting))
-    if (outside.length > 0) { try { deps.outside?.(companyId, outside) } catch { /* never fails the notices */ } }
+    const outside = fresh.filter(r => r.kind !== 'morning_summary' && r.kind !== 'due_tomorrow' && r.kind !== 'delegate_stopped' && (r.kind !== 'state_waiting' || kindsOf(handle, r.userId).state_waiting))
+    if (outside.length === 0) return
+    const readsNow = () => {
+      const now = companyData.forCompany(companyId)
+      const mayRead = readersIn(companyId, now)
+      return (row: NotificationRow) => {
+        const rec = now.records.byIds([row.recordId])[0]
+        return rec !== undefined && mayRead(row.userId, rec)
+      }
+    }
+    try { deps.outside?.(companyId, outside, { readsNow, oneRun }) } catch { /* never fails the notices */ }
   }
 
   const zoneOf = (companyId: string) => deps.timeZoneOf?.(companyId) ?? DEFAULT_COMPANY_TIME_ZONE
@@ -845,32 +859,26 @@ export function createNotificationService(deps: NotificationServiceDeps) {
 
   /**
    * The waits of business types that have passed (services/type-waits.ts), to whom each names and only if they read the
-   * record now. What had passed already when the type began to have the wait is one notice a person, with how many
-   * (`action`), never one each. Told outside once, after every page.
+   * record now and have its kind shown. What repeats is one notice a person a business day, and what had passed already
+   * when the type began to have the wait one notice a person, each with how many (`action`), never one a record
+   * (`waitTellings`). Told outside once, after every page.
    */
   function writeWaits(companyId: string, handle: CompanyData, limit: number): number {
     const mayRead = readersIn(companyId, handle)
-    const row = (userId: string, recordId: string, recordVersion: number, dedupeKey: string, action = ''): NotificationRow =>
-      ({ id: deps.ids.newId(), userId, kind: 'state_waiting', recordId, recordVersion, action, actorId: null, actorKind: null, dedupeKey, createdAt: clock.now(), readAt: null })
-    const before = new Map<string, { userId: string; key: string; first: { recordId: string; enteredVersion: number }; ids: Set<string> }>()
+    const shown = isWritten(companyId)
+    const at = { nowMs: clock.nowMs(), timeZone: zoneOf(companyId), holidays: holidaysOf(companyId) }
+    const row = (t: WaitTelling): NotificationRow =>
+      ({ id: deps.ids.newId(), userId: t.userId, kind: 'state_waiting', recordId: t.recordId, recordVersion: t.enteredVersion, action: t.count > 1 ? String(t.count) : '', actorId: null, actorKind: null, dedupeKey: t.key, createdAt: clock.now(), readAt: null })
+    const tellings = waitTellings(companyNow(at.nowMs, at.timeZone).slice(0, 10))
     const fresh: NotificationRow[] = []
     let written = 0
     try {
-      for (const page of passedWaits(handle, currentTypes(handle.records), { nowMs: clock.nowMs(), timeZone: zoneOf(companyId), holidays: holidaysOf(companyId) }, limit)) {
-        const rows: NotificationRow[] = []
-        for (const { round, record, people, before: version } of page) {
-          for (const userId of people.filter(u => mayRead(u, record))) {
-            if (version === null) { rows.push(row(userId, record.id, round.enteredVersion, waitRoundKey(round))); continue }
-            const key = waitsBeforeKey(record.type, version)
-            const of = before.get(`${userId}\n${key}`) ?? { userId, key, first: round, ids: new Set<string>() }
-            before.set(`${userId}\n${key}`, of)
-            of.ids.add(record.id)
-          }
-        }
-        // Past the limit the rest is the next run's; every page is still read, for the whole count of `before`.
+      for (const page of passedWaits(handle, currentTypes(handle.records), at, limit)) {
+        const rows = page.flatMap(p => tellings.told(p, p.people.filter(u => mayRead(u, p.record) && shown({ userId: u, kind: 'state_waiting', recordId: p.record.id })))).map(row)
+        // Past the limit the rest is the next run's; every page is still read, for the whole count of what is told as one.
         if (written < limit) written += writeComputed(companyId, handle, rows, fresh)
       }
-      written += writeComputed(companyId, handle, [...before.values()].map(b => row(b.userId, b.first.recordId, b.first.enteredVersion, b.key, String(b.ids.size))), fresh)
+      written += writeComputed(companyId, handle, tellings.together().map(row), fresh)
     } finally {
       tellOutside(companyId, handle, fresh)
     }
@@ -1039,7 +1047,7 @@ export function createNotificationService(deps: NotificationServiceDeps) {
       case 'after_meeting_not_started':
         return `${t}のあとの準備が、まだ始まっていません。会議を開いて［もう一度］を押してください`
       case 'ai_turn_stuck':
-        if (row.dedupeKey?.startsWith(STUCK_MORNING)) return `${t}${Number(row.action) > 1 ? `など ${row.action} 件` : ''}で、AI の番が 24 時間以上進んでいません。開いて確かめてください`
+        if (row.dedupeKey?.startsWith(STUCK_MORNING)) return `朝の時点で、${t}${Number(row.action) > 1 ? `など ${row.action} 件` : ''}の AI の番が 24 時間以上進んでいませんでした。開いて確かめてください`
         return `${t}の AI の番が 24 時間以上進んでいません。担当の人のアプリが閉じているかもしれません`
       case 'wait_over': {
         const to = entry()?.toState
@@ -1158,7 +1166,7 @@ export function createNotificationService(deps: NotificationServiceDeps) {
           stops.push(...stopRows(companyId, readerOf, rec, change.entry.version, userId, cover.kind === 'stopped' ? 'delegate-absent' : 'cannot-read'))
         }
       }
-      if (stops.length > 0) writeComputed(companyId, handle, stops)
+      if (stops.length > 0) writeComputed(companyId, handle, stops, change.together?.rows)
       rows = writtenRows(companyId, rows)
       if (rows.length === 0) return
       // An `asked` already told for this assignment, or a `from_message` for this record, is skipped (its dedupe key).
@@ -1167,7 +1175,20 @@ export function createNotificationService(deps: NotificationServiceDeps) {
       if (fresh.length === 0) return
       const told = [...new Set(fresh.filter(r => kindsOf(handle, r.userId)[r.kind as NotificationKind]).map(r => r.userId))]
       if (told.length > 0) deps.push(companyId, told)
+      if (change.together) { change.together.rows.push(...fresh); return }
       try { deps.outside?.(companyId, fresh) } catch { /* never fails the engine's write */ }
+    },
+
+    /**
+     * A run that brings in many records (an import): each is in the bell at once, and what is told outside ACB is told
+     * together, once, when the run ends — done, stopped or failed. The run hands `together` on with each change it
+     * writes; it cannot forget to tell. A server stopped mid-run tells none of it outside: the bell has it.
+     */
+    async tellTogether<T>(companyId: string, run: (together: NoticesTogether) => Promise<T>): Promise<T> {
+      const together: NoticesTogether = { rows: [] }
+      try { return await run(together) } finally {
+        tellOutside(companyId, companyData.forCompany(companyId), together.rows, true)
+      }
     },
 
     /**
@@ -1215,6 +1236,14 @@ export function createNotificationService(deps: NotificationServiceDeps) {
       return writeComputed(companyId, companyData.forCompany(companyId), late.map(l => ({
         id: deps.ids.newId(), userId: l.userId, kind: 'after_meeting_not_started', recordId: l.meetingId, recordVersion: l.version, action: '', actorId: null, actorKind: null,
         dedupeKey: `after_meeting_not_started:${l.meetingId}:${l.version}`, createdAt: clock.now(), readAt: null,
+      })))
+    },
+
+    /** A plugin's step did not start, or stopped, on what arrived from outside: each `key` (step and day) once per member. */
+    tellStepNotStarted(companyId: string, told: ReadonlyArray<{ userId: string; key: string }>): number {
+      return writeComputed(companyId, companyData.forCompany(companyId), told.map(t => ({
+        id: deps.ids.newId(), userId: t.userId, kind: 'step_not_started', recordId: '', recordVersion: 0, action: '', actorId: null, actorKind: null,
+        dedupeKey: t.key, createdAt: clock.now(), readAt: null,
       })))
     },
 
@@ -1373,6 +1402,7 @@ export function createNotificationService(deps: NotificationServiceDeps) {
         if (r.kind === 'connection_broken') return r.recordId === '' && keyRefusedNotice(r) !== null
         if (r.kind === 'entrusted_reminder') return r.recordId === '' && reminderNotice(r) !== null
         if (r.kind === 'run_question') return r.recordId === '' && questionNotice(r) !== null
+        if (r.kind === 'step_not_started') return r.recordId === '' && (deps.stepNotStartedNoticeOf?.(member, r.dedupeKey) ?? null) !== null
         if (r.kind === 'ok_waiver') return r.recordId === '' && waiverNotice(r) !== null
         // After a restore (deployment.md): only while the member is an owner / admin (they alone can resume).
         if (r.kind === 'company_restored') return r.recordId === '' && hasFullAccess(member.role)
@@ -1409,6 +1439,18 @@ export function createNotificationService(deps: NotificationServiceDeps) {
       }
       // `state_waiting`: whether the record left the state it entered at the notice's version.
       const leftState = (r: NotificationRow) => ledgerOf(r.recordId).some(e => e.version > r.recordVersion && e.fromState !== e.toState)
+      // What such a notice was counted from, and whether the record holds another day now.
+      const waitNow = (r: NotificationRow, def: TypeDefinition | undefined) => {
+        const fields = [...new Set(Object.values(def?.waits ?? {}).flatMap(w => waitDateField(w) ?? []))]
+        const st = fields.length === 0 ? undefined : handle.records.stateFields([r.recordId], fields)[0]
+        return waitOfNotice(r.dedupeKey, def, ledgerOf(r.recordId).find(e => e.version === r.recordVersion)?.toState ?? null, st?.values ?? {})
+      }
+      // A day's notice is over once the next business day begins; of one record, also when that moved on.
+      const waitOver = (r: NotificationRow, def: TypeDefinition | undefined): boolean => {
+        const day = dayOfWaitsKey(r.dedupeKey)
+        if (day !== null && nextBusinessDay(day, holidaysOf(member.companyId)) <= today) return true
+        return !(Number(r.action) > 1) && (leftState(r) || waitNow(r, def)?.moved === true)
+      }
       const notStarted = (r: NotificationRow) => (r.kind === 'after_meeting_not_started' ? deps.stillNotStarted?.(member, r.recordId) ?? null : null)
       const settledMark = (r: NotificationRow, now: NoticeSubjectNow) =>
         (r.readAt === null && noticeSettled(r.kind, now) ? { settled: true as const } : {})
@@ -1474,6 +1516,9 @@ export function createNotificationService(deps: NotificationServiceDeps) {
             ...(!read && nowMs - Date.parse(r.createdAt) < ASKED_DESKTOP_FRESH_MS ? { desktop: { title: text, body: '開いて確かめてください' } } : {}),
           }
         }
+        if (r.kind === 'step_not_started') {
+          return { id: r.id, kind: r.kind, recordId: '', recordType: '', recordTitle: '', version: 0, text: deps.stepNotStartedNoticeOf?.(member, r.dedupeKey) as string, createdAt: r.createdAt, read }
+        }
         if (r.kind === 'ok_waiver') {
           return { id: r.id, kind: r.kind, recordId: '', recordType: '', recordTitle: '', version: 0, text: waiverNotice(r) as string, createdAt: r.createdAt, read }
         }
@@ -1529,9 +1574,10 @@ export function createNotificationService(deps: NotificationServiceDeps) {
           }
         } else if (r.kind === 'state_waiting') {
           const entry = ledgerOf(rec.id).find(e => e.version === r.recordVersion)
-          const many = isWaitsBeforeKey(r.dedupeKey) ? Number(r.action) : 1
-          text = many > 1 ? waitsBeforeText(rec.title, def?.label, many) : waitText(rec.title, def, waitOfRoundKey(r.dedupeKey), {
-            state: entry?.toState ?? null, standing: !leftState(r), ...(entry ? { since: dueText(companyNow(Date.parse(entry.at), zone)) } : {}),
+          const many = Number(r.action)
+          const of = waitNow(r, def)
+          text = many > 1 ? isWaitsBeforeKey(r.dedupeKey) ? waitsBeforeText(rec.title, def?.label, many) : waitsOfDayText(rec.title, many) : waitText(rec.title, def, of?.wait ?? null, {
+            state: entry?.toState ?? null, standing: !leftState(r), due: of?.due ?? null, moved: of?.moved === true, ...(entry ? { since: dueText(companyNow(Date.parse(entry.at), zone)) } : {}),
           })
         } else {
           text = textOf(r, rec, def, handle, names)
@@ -1583,7 +1629,7 @@ export function createNotificationService(deps: NotificationServiceDeps) {
         return {
           id: r.id, kind: r.kind as NotificationKind, recordId: rec.id, recordType: rec.type, recordTitle: rec.title,
           version: r.recordVersion, text, createdAt: r.createdAt, read, ...(r.forUserId ? { forUserId: r.forUserId } : {}), ...(desktop ? { desktop } : {}),
-          ...(aiChange ? { aiChange } : {}), ...(aiWaiting ? { aiWaiting: true as const } : {}), ...(aiToStart ? { aiToStart: true as const } : {}), ...settledMark(r, { meetingState: meetingStates.get(rec.id) ?? null, recordFinal: finalNow(rec.id, def?.final), aiTurnEnded: r.kind === 'ai_started' ? turnOverAndDone(r.id) : null, waitOver: r.kind === 'state_waiting' && !(Number(r.action) > 1) ? leftState(r) : null, stillNotStarted: notStarted(r) }),
+          ...(aiChange ? { aiChange } : {}), ...(aiWaiting ? { aiWaiting: true as const } : {}), ...(aiToStart ? { aiToStart: true as const } : {}), ...settledMark(r, { meetingState: meetingStates.get(rec.id) ?? null, recordFinal: finalNow(rec.id, def?.final), aiTurnEnded: r.kind === 'ai_started' ? turnOverAndDone(r.id) : null, waitOver: r.kind === 'state_waiting' ? waitOver(r, def) : null, stillNotStarted: notStarted(r) }),
         }
       })
       return ok({ available: true, unread: visible.filter(r => r.readAt === null && !turnNothing(r.id)).length, items })

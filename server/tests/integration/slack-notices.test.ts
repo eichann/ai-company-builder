@@ -25,16 +25,16 @@ import { localSecretCipher } from '../../src/adapters/local-secret-cipher'
 import { randomIds, sha256TokenDigest, systemClock } from '../../src/adapters/system'
 import type { CompanyDataSource } from '../../src/ports/company-data'
 import { ensureCoreTypes } from '../../src/services/record-index'
-import { createRecordEngine, type RecordChange, type RecordEngine } from '../../src/services/record-engine'
+import { createExternalRecordWriter, createRecordEngine, type RecordChange, type RecordEngine } from '../../src/services/record-engine'
 import { createNotificationService } from '../../src/services/notifications'
 import { createBrokerVault } from '../../src/services/broker-vault'
 import { createMemberOAuth, type MemberOAuth } from '../../src/services/member-oauth'
 import { createSlackClient } from '../../src/services/slack-client'
 import { createSlackConnector, type SlackConnector } from '../../src/services/slack-connector'
-import { createSlackNotices, noticeDmText } from '../../src/services/slack-notices'
+import { createSlackNotices, noticeDmText, turnsTogetherText } from '../../src/services/slack-notices'
 import { parseTypeFile, canonicalTypeJson } from '../../../shared/core/record-types'
 import { waitRoundKey, waitsBeforeKey } from '../../../shared/core/type-waits'
-import type { NotificationRow } from '../../src/ports/notifications'
+import type { NoticesTogether, NotificationRow } from '../../src/ports/notifications'
 import type { Member } from '../../src/services/access'
 import { createBrowserRunService, type BrowserRunService } from '../../src/services/browser-runs'
 import { createFakeSlack, type FakeSlack } from '../fakes/slack/fake-slack'
@@ -56,6 +56,17 @@ let connector: SlackConnector
 let loginWaits: BrowserRunService['loginWaits']
 let deliverNow: (rows: NotificationRow[]) => Promise<number>
 let pending: Array<Promise<number>>
+let notices: ReturnType<typeof createNotificationService>
+let outside: ReturnType<typeof createExternalRecordWriter>
+let members: string[]
+/** Who is absent today, and who takes their turns (`nobody`: that one is absent too). */
+let covers: Record<string, string>
+/** Whom a turn that reaches nobody is told to. */
+let managers: string[]
+/** Asked during a pause between two members' messages. */
+let onPause: ((ms: number) => void | Promise<unknown>) | null
+/** How a DM goes out: the connector's own, unless a test stands in. */
+let sendDm: SlackConnector['sendNoticeDm']
 let warnings: string[]
 let output: LogOutput
 
@@ -87,7 +98,11 @@ beforeEach(async () => {
     byIds: (ids: string[]) => new Map(ids.filter(i => EMAILS[i]).map(i => [i, { id: i, email: EMAILS[i], name: i, image: null }])),
     bySessionToken: () => null,
   }
-  const isMember = (co: string, userId: string) => co === 'c1' && MEMBERS.includes(userId)
+  members = [...MEMBERS]
+  onPause = null
+  covers = {}
+  managers = []
+  const isMember = (co: string, userId: string) => co === 'c1' && members.includes(userId)
   const roleOf = (co: string, userId: string) => (isMember(co, userId) ? (userId === 'u-admin' ? 'admin' : 'member') : null)
   const operatorStopped = async () => false
   oauth = createMemberOAuth({
@@ -102,8 +117,9 @@ beforeEach(async () => {
     companyData: source, slackData, brokerVault, slack: client, memberOAuth: oauth, accounts, clock: systemClock, ids: randomIds,
     redirectUri: () => 'https://acb.example/api/oauth/slack/callback', eventsUrl: c => `https://acb.example/api/slack/events/${c}`, operatorStopped, isMember,
   })
+  sendDm = connector.sendNoticeDm
   // Its own log is the server's (lib/error-log.ts), captured: 「ログに出るもの」 below reads it.
-  const slackNotices = createSlackNotices({ companyData: source, sendNoticeDm: connector.sendNoticeDm, recordlessText: (co, row) => loginWaits.outsideText(co, row) })
+  const slackNotices = createSlackNotices({ companyData: source, sendNoticeDm: (...a) => sendDm(...a), pause: async ms => { await onPause?.(ms) }, recordlessText: (co, row) => loginWaits.outsideText(co, row) })
   deliverNow = rows => slackNotices.deliver('c1', rows)
   const shared = { companyData: source, transactions: sqliteTransactions(conn), clock: systemClock, ids: randomIds }
   loginWaits = createBrowserRunService({
@@ -111,13 +127,14 @@ beforeEach(async () => {
     aiStops: () => ({ all: false, tools: [] }), siteGrants: { allows: () => false }, devices: { check: () => { throw new Error('no run starts here') } },
     outside: (co, rows) => { pending.push(slackNotices.deliver(co, rows)) },
   }).loginWaits
-  const notices = createNotificationService({
-    ...shared, roleOf, accounts, push: () => {},
+  notices = createNotificationService({
+    ...shared, roleOf, accounts, push: () => {}, coverOf: (_co, userId) => (covers[userId] === 'nobody' ? { kind: 'stopped' } : covers[userId] ? { kind: 'delegate', delegateId: covers[userId] } : null),
     // composition.ts: the outside hook (fire and forget there; awaited here).
-    outside: (co, rows) => { pending.push(slackNotices.deliver(co, rows)) },
+    outside: (co, rows, how) => { pending.push(slackNotices.deliver(co, rows, how)) }, managersOf: () => managers,
   })
   const notify = (co: string, userIds: string[], change?: RecordChange) => { if (change) notices.recordChange(co, userIds, change) }
   engine = createRecordEngine({ ...shared, files: { appendHistoryLine: async () => true, fileAtCommit: async () => true }, managedFolders: () => [], isMember, roleOf, notify })
+  outside = createExternalRecordWriter({ ...shared, isMember, roleOf, notify })
 
   const a = fake.seed.apps[0]
   ok(await connector.saveApp(m('u-admin'), { teamId: a.teamId, clientId: a.clientId, clientSecret: a.clientSecret, signingSecret: a.signingSecret, botToken: a.botToken }))
@@ -180,7 +197,8 @@ describe('notice DMs (あなたの番)', () => {
     expect(sent[0].text).not.toContain('NOTE-TEXT')
   })
 
-  it('a passed wait of a business type is not the member\'s turn: said in its own words, and only while it still waits', async () => {
+  /** A type whose application waits for its answer: a passed wait is told to who asked. */
+  function suppliesType() {
     const t = parseTypeFile('supplies', `---
 label: 備品の申請
 version: 1
@@ -199,6 +217,10 @@ waits:
 `, { rules: true })
     if (!t.ok) throw new Error(t.errors.join())
     source.forCompany('c1').records.insertTypeVersion({ name: 'supplies', version: 1, definition: canonicalTypeJson(t.definition), source: 'plugin', commitSha: null, createdAt: TS })
+  }
+
+  it('a passed wait of a business type is not the member\'s turn: said in its own words, and only while it still waits', async () => {
+    suppliesType()
     const rec = ok(engine.create(m('u-alice'), HUMAN, { type: 'supplies', title: '会議室のモニター', fields: { asker: 'u-bob', memo: 'SECRET-MEMO' } })).record
     const row: NotificationRow = {
       id: 'n1', userId: 'u-bob', kind: 'state_waiting', recordId: rec.id, recordVersion: 1, action: '', actorId: null, actorKind: null,
@@ -220,6 +242,46 @@ waits:
     expect(fake.posted.map(p => p.text)).toEqual(['ACB：「申請中」のままの記録が25件あります。「会議室のモニター」「申請0」ほか\n「会議室のモニター」など、知らせを始めた時点でもう時間が過ぎていた「備品の申請」が300件あります\nACB のアプリで開いてください。'])
     ok(await engine.act(m('u-alice'), HUMAN, rec.id, 'approve', { expectedVersion: 1 }))
     expect(await deliverNow([row])).toBe(0)
+  })
+
+  it('the cap of a batch is for all its members together: 20 turns are told, and every passed wait besides', async () => {
+    suppliesType()
+    const sent: string[] = []
+    const own = createSlackNotices({ companyData: source, sendNoticeDm: async (_c, u) => { sent.push(u); return { ok: true, json: {} } as never }, pause: async () => {} })
+    const row = (userId: string, recordId: string, over: Partial<NotificationRow> = {}): NotificationRow =>
+      ({ id: userId, userId, kind: 'asked', recordId, recordVersion: 1, action: '', actorId: null, actorKind: null, dedupeKey: null, createdAt: TS, readAt: null, ...over })
+    const waits = (userId: string) => {
+      const { id } = ok(engine.create(m('u-alice'), HUMAN, { type: 'supplies', title: userId, fields: { asker: 'u-bob' } })).record
+      return row(userId, id, { kind: 'state_waiting', dedupeKey: waitRoundKey({ recordId: id, enteredVersion: 1, wait: 'no_answer' }) })
+    }
+    const turns = Array.from({ length: 21 }, (_, i) => {
+      const { id } = ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title: `仕事${i}`, fields: { assignee: 'u-bob' } })).record
+      conn.prepare("UPDATE record_state SET fields = json_set(fields, '$.assignee', ?, '$.next_actor', ?) WHERE company_id = 'c1' AND record_id = ?").run(`turn${i}`, `turn${i}`, id)
+      return row(`turn${i}`, id)
+    })
+    await own.deliver('c1', [waits('wait-first'), ...turns, waits('wait-last')])
+    expect(sent).toEqual(['wait-first', ...turns.slice(0, 20).map(t => t.userId), 'wait-last'])
+  })
+
+  it('a turn told once is told again by a later notice of the same version (its day comes), not by one of an older version', async () => {
+    const { id } = ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title: '提案書', fields: { assignee: 'u-bob' } })).record
+    ok(await engine.act(m('u-bob'), HUMAN, id, 'start', { expectedVersion: 1 }))
+    const row = (kind: NotificationRow['kind'], recordVersion: number): NotificationRow =>
+      ({ id: kind, userId: 'u-bob', kind, recordId: id, recordVersion, action: '', actorId: null, actorKind: null, dedupeKey: null, createdAt: TS, readAt: null })
+    await dms()
+    fake.posted.length = 0
+    expect(await deliverNow([row('asked', 2)])).toBe(1)
+    expect(await deliverNow([row('due_tomorrow', 2)])).toBe(1)
+    expect(await deliverNow([row('asked', 1)])).toBe(0)
+    expect(fake.posted).toHaveLength(2)
+  })
+
+  it('a turn that reaches nobody, told to a manager, is not the manager\'s turn: in ACB only', async () => {
+    covers = { 'u-admin': 'nobody' }
+    managers = ['u-bob']
+    ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title: '受け持つ人がいない仕事', fields: { assignee: 'u-admin' } }))
+    expect(source.forCompany('c1').notifications.list('u-bob', 10).map(n => n.kind)).toEqual(['delegate_stopped'])
+    expect(await dms()).toEqual([])
   })
 
   it('the AI\'s turn reaches nobody yet', async () => {
@@ -260,6 +322,156 @@ waits:
     ok(await connector.setEnabled(m('u-admin'), { enabled: false }))
     ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title: '提案書', fields: { assignee: 'u-bob' } }))
     expect(await dms()).toEqual([])
+  })
+})
+
+describe('many brought in by one run (an import)', () => {
+  beforeEach(async () => {
+    await allow('u-bob', 'U0ONE')
+    await allow('u-alice', 'U0TWO')
+  })
+  /** An outside system's record of a request type, `to`'s turn; `folder`: where it is read. */
+  const bring = (title: string, to: string, together?: NoticesTogether, folder: string | null = null, over: { recordId?: string; expectedVersion?: number } = {}) => {
+    const r = outside.apply('c1', {
+      recordId: null, type: 'task', folder, audience: null, title, fields: { assignee: to, purpose: 'SECRET-PURPOSE' }, links: {}, action: 'x.import', source: 'x', ...(together ? { together } : {}), ...over,
+      receipt: { plugin: 'x', pluginVersion: '1.0.0', fingerprint: 'f', mappingVersion: 1, connectionId: 'c', accountId: 'a', object: 'o', outsideId: title, outsideModifiedAt: TS, operationId: null, kind: 'observed' },
+    })
+    if (!r.ok) throw new Error(r.reason)
+    return r.recordId
+  }
+  const run = (titles: string[], to = 'u-bob') => notices.tellTogether('c1', async together => { for (const t of titles) { bring(t, to, together); await Promise.resolve() } })
+  const own = (titles: string[]) => titles.map(title => ({ title, delegate: false }))
+  const texts = async () => (await dms()).map(d => [d.channel, d.text])
+
+  it('from four on, one message: how many, three titles and how many more; nothing before the run is over', async () => {
+    await notices.tellTogether('c1', async together => {
+      for (const t of ['一', '二', '三', '四', '五']) bring(t, 'u-bob', together)
+      expect(await dms()).toEqual([])
+      expect(source.forCompany('c1').notifications.list('u-bob', 10).length, 'the bell has them at once').toBe(5)
+    })
+    expect(await texts()).toEqual([['D0ONE', 'ACB：新しくあなたの番になったものが 5 件あります。「一」「二」「三」ほか 2 件\nACB のアプリで開いてください。']])
+  })
+
+  it('all of them in an absent member\'s place: said so, as one alone says it', async () => {
+    covers = { 'u-alice': 'u-bob' }
+    await run(['一', '二', '三', '四', '五'], 'u-alice')
+    expect((await texts()).filter(t => t[0] === 'D0ONE')).toEqual([['D0ONE', 'ACB：新しくあなたの番になったものが 5 件あります（不在の人の代わりとして）。「一」「二」「三」ほか 2 件\nACB のアプリで開いてください。']])
+  })
+
+  it('some of them in an absent member\'s place: said how many', async () => {
+    covers = { 'u-alice': 'u-bob' }
+    await notices.tellTogether('c1', async together => {
+      for (const t of ['一', '二', '三']) bring(t, 'u-bob', together)
+      for (const t of ['あ', 'い']) bring(t, 'u-alice', together)
+    })
+    expect((await texts()).filter(t => t[0] === 'D0ONE')).toEqual([['D0ONE', 'ACB：新しくあなたの番になったものが 5 件あります（うち 2 件は、不在の人の代わりとして）。「一」「二」「三」ほか 2 件\nACB のアプリで開いてください。']])
+  })
+
+  it('a great many: the count is all of them, not the cap of a batch', async () => {
+    await run(Array.from({ length: 25 }, (_, i) => `案件${i}`))
+    expect((await texts()).map(t => t[1])).toEqual([expect.stringContaining('ものが 25 件あります。「案件0」「案件1」「案件2」ほか 22 件')])
+  })
+
+  it('up to three: one each, as before; each member by their own count', async () => {
+    await notices.tellTogether('c1', async together => {
+      for (const t of ['一', '二', '三']) bring(t, 'u-bob', together)
+      for (const t of ['あ', 'い', 'う', 'え']) bring(t, 'u-alice', together)
+    })
+    expect(await texts()).toEqual([...['一', '二', '三'].map(t => ['D0ONE', noticeDmText(t, false)]), ['D0TWO', turnsTogetherText(own(['あ', 'い', 'う', 'え']))]])
+  })
+
+  it('one outside a run, and a run after another, are not mixed: nothing is sent twice', async () => {
+    await run(['一', '二', '三', '四'])
+    bring('ひとつ', 'u-bob')
+    await run(['五'])
+    expect((await texts()).map(t => t[1])).toEqual([turnsTogetherText(own(['一', '二', '三', '四'])), noticeDmText('ひとつ', false), noticeDmText('五', false)])
+  })
+
+  it('a run that fails halfway still tells what it brought in, once', async () => {
+    await expect(notices.tellTogether('c1', async together => { for (const t of ['一', '二', '三', '四']) bring(t, 'u-bob', together); throw new Error('stopped') })).rejects.toThrow('stopped')
+    expect((await texts()).length).toBe(1)
+  })
+
+  it('a record the member stopped reading before theirs is sent is in neither the count nor the titles', async () => {
+    conn.prepare("INSERT INTO scopes (id, company_id, path, kind, created_at) VALUES ('c1-sales', 'c1', '営業部', 'folder', ?)").run(TS)
+    conn.prepare("INSERT INTO scope_rules (id, scope_id, subject_type, subject_id, can_read, can_write, created_at) VALUES ('c1-sales-r', 'c1-sales', 'everyone', NULL, 1, 1, ?)").run(TS)
+    // bob's go while alice's wait: 営業部 is closed to her in the pause between.
+    onPause = () => { conn.prepare("UPDATE scope_rules SET can_read = 0, can_write = 0 WHERE id = 'c1-sales-r'").run() }
+    await notices.tellTogether('c1', async together => {
+      bring('先の人の分', 'u-bob', together)
+      bring('秘密の案件', 'u-alice', together, '営業部')
+      for (const t of ['あ', 'い', 'う', 'え']) bring(t, 'u-alice', together)
+    })
+    expect((await texts())[1]).toEqual(['D0TWO', turnsTogetherText(own(['あ', 'い', 'う', 'え']))])
+  })
+
+  it('a turn that came to a member while others were told: told by its own message then, not once more in theirs', async () => {
+    let id = ''
+    // While bob is told, alice's 「あ」 goes to bob and comes back to her.
+    onPause = () => {
+      onPause = null
+      for (const [version, to] of [[1, 'u-bob'], [2, 'u-alice']] as const) bring('あ', to, undefined, null, { recordId: id, expectedVersion: version })
+      return Promise.all(pending.slice(1))
+    }
+    await notices.tellTogether('c1', async together => {
+      bring('先の人の分', 'u-bob', together)
+      id = bring('あ', 'u-alice', together)
+      bring('い', 'u-alice', together)
+    })
+    expect((await texts()).filter(t => t[0] === 'D0TWO').map(t => t[1])).toEqual([noticeDmText('あ', false), noticeDmText('い', false)])
+  })
+
+  it('a message Slack did not take tells nobody: the turn is still told with the run\'s', async () => {
+    let id = ''
+    onPause = () => {
+      onPause = null
+      const post = connector.sendNoticeDm
+      sendDm = async () => ({ ok: false, reason: 'slack-error' }) as never
+      for (const [version, to] of [[1, 'u-bob'], [2, 'u-alice']] as const) bring('あ', to, undefined, null, { recordId: id, expectedVersion: version })
+      return Promise.all(pending.slice(1)).then(() => { sendDm = post })
+    }
+    await notices.tellTogether('c1', async together => {
+      bring('先の人の分', 'u-bob', together)
+      id = bring('あ', 'u-alice', together)
+    })
+    expect((await texts()).filter(t => t[0] === 'D0TWO').map(t => t[1])).toEqual([noticeDmText('あ', false)])
+  })
+
+  it('what each member reads is asked once for each of them, however many records they have', async () => {
+    const asked: string[] = []
+    const prepare = conn.prepare.bind(conn)
+    await notices.tellTogether('c1', async together => {
+      for (let i = 0; i < 12; i++) bring(`案件${i}`, i % 2 ? 'u-bob' : 'u-alice', together)
+      conn.prepare = ((sql: string) => { if (/FROM scope_rules|FROM scopes/.test(sql)) asked.push(sql); return prepare(sql) }) as typeof conn.prepare
+    })
+    await dms()
+    conn.prepare = prepare
+    expect(asked.length).toBeGreaterThan(0)
+    expect(asked.length / new Set(asked).size).toBe(2)
+  })
+
+  it('who left the company, or turned the messages off, gets none; the ones after them still do', async () => {
+    onPause = () => { members = members.filter(u => u !== 'u-alice') }
+    await notices.tellTogether('c1', async together => {
+      bring('先の人の分', 'u-bob', together)
+      for (const t of ['あ', 'い', 'う', 'え']) bring(t, 'u-alice', together)
+    })
+    expect((await texts()).map(t => t[0])).toEqual(['D0ONE'])
+    fake.posted.length = 0
+    ok(await connector.setFeature(m('u-bob'), { feature: 'notices', on: false }))
+    await run(['一', '二', '三', '四'])
+    expect(await texts()).toEqual([])
+  })
+
+  it('more members than a batch\'s cap: none is dropped, a pause between', async () => {
+    const rows = Array.from({ length: 25 }, (_, i) => `m${i}`)
+    const sent: string[] = []
+    const pauses: number[] = []
+    const own = createSlackNotices({ companyData: source, sendNoticeDm: async (_c, u) => { sent.push(u); return { ok: true, json: {} } as never }, pause: async ms => { pauses.push(ms) } })
+    const all = rows.map(u => ({ id: bring(u, 'u-bob'), u }))
+    for (const r of all) conn.prepare("UPDATE record_state SET fields = json_set(fields, '$.assignee', ?) WHERE company_id = 'c1' AND record_id = ?").run(r.u, r.id)
+    await own.deliver('c1', all.map((r): NotificationRow => ({ id: r.id, userId: r.u, kind: 'asked', recordId: r.id, recordVersion: 1, action: '', actorId: null, actorKind: null, dedupeKey: null, createdAt: TS, readAt: null })), { readsNow: () => () => true, oneRun: true })
+    expect([sent.length, pauses.length]).toEqual([25, 24])
   })
 })
 

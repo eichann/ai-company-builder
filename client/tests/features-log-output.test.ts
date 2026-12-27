@@ -10,6 +10,7 @@ import path from 'node:path'
 import { createAbsencesApi } from '../electron/features/absences/ipc'
 import { createPluginPackageStore } from '../electron/features/plugins/store'
 import { removeLeftoverBrowserPartitions } from '../electron/features/browser/leftovers'
+import { readOnly } from '../../shared/testing/read-only'
 
 const TOKEN = 'better-auth.session_token=planted-session-token-7f3a'
 const PROMPT = '来期の人員削減の対象者リストを作って'
@@ -59,19 +60,20 @@ test('a plugin package that could not be kept logs its package id, never the rea
   }
 })
 
-test('a browser session that could not be removed logs the error\'s kind, never its path', { skip: process.platform === 'win32' || process.getuid?.() === 0 }, async () => {
+test('a browser session that could not be removed logs the error\'s kind, never its path', { skip: process.getuid?.() === 0 }, async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'acb-features-log-'))
   const locked = path.join(dir, 'Partitions', `acb-browser-${PRIVATE_FOLDER}`)
+  let writable = () => {}
   try {
     fs.mkdirSync(path.join(locked, 'inner'), { recursive: true })
     fs.writeFileSync(path.join(locked, 'inner', 'a'), CONTENTS)
-    fs.chmodSync(path.join(locked, 'inner'), 0o500)
+    writable = readOnly(path.join(locked, 'inner'))
     const text = await printed(() => removeLeftoverBrowserPartitions(dir))
     assert.match(text, /\[browser\] a stored browser session could not be removed error=Error,code=E[A-Z]+/)
     assertNothingPlanted(text)
     assert.ok(!text.includes(dir), text)
   } finally {
-    fs.chmodSync(path.join(locked, 'inner'), 0o700)
+    writable()
     fs.rmSync(dir, { recursive: true, force: true })
   }
 })

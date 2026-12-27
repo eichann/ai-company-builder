@@ -401,3 +401,69 @@ test('a press from a screen is read whole or refused', () => {
   assert.deepEqual(readReminderCardAct({ do: 'revise', hash: 'h', change: { step: 0, person: 1, member: 'a', extra: 1 } }), { do: 'revise', hash: 'h', change: { step: 0, person: 1, member: 'a' } })
   for (const bad of [{ do: 'revise', hash: 'h', change: {} }, { do: 'revise', hash: 'h', change: { step: -1, to: 0 } }, { do: 'entrust' }, { do: 'stop' }, { do: 'send', hash: 'h' }, { do: 'permit', needs: 'mail' }, null]) assert.equal(readReminderCardAct(bad), null, JSON.stringify(bad))
 })
+
+test('on the task list a record says one thing of the member’s own 催促: what goes on, else why the last one ended; never what they stopped', async () => {
+  const w = world(), r = await prepared(w)
+  await r.press({ hash: offerOf(r).hash })
+  const row = async () => (await w.desk.rows('c1'))?.rows.get('r1') ?? null
+  assert.deepEqual(await row(), { is: 'before_number' })
+  w.s.number = 'R-1042'
+  const v = w.kept[0]
+  const going = async () => { const x = await row(); assert.equal(x?.is, 'going'); return x as Extract<typeof x, { is: 'going' }> }
+  v.rounds = [{ round: 1, from: '2026-12-15T01:00:00Z', until: '2026-12-15T08:00:00Z', state: 'waiting', reason: null, sends: [] }, { round: 2, from: '2026-12-16T01:00:00Z', until: '2026-12-16T08:00:00Z', state: 'waiting', reason: null, sends: [] }]
+  assert.deepEqual([(await going()).turn, (await going()).next], [null, { from: '2026-12-15T10:00', until: '2026-12-15T17:00' }])
+  v.people = [{ step: 0, member: 'a', turnSince: '2026-12-14T01:00:00Z', quiet: null }]
+  assert.deepEqual([(await going()).turn, (await going()).enough], [{ step: 0, people: ['柏木 透'] }, false])
+  // A time that passed while the PC was shut is not the next one.
+  w.s.now = Date.parse('2026-12-15T09:00:00Z')
+  assert.equal((await going()).next?.from, '2026-12-16T10:00')
+  v.people[0].quiet = { at: '2026-12-15T09:00:00Z', why: 'replied' }
+  assert.equal((await going()).enough, true)
+  v.people[0].quiet = null
+  v.rounds[0].sends = [1, 2].map(nth => ({ step: 0, to: 'a', nth, state: 'sent', reason: null }))
+  assert.equal((await going()).enough, true, 'every text went')
+  Object.assign(v, { endedAt: '2026-12-15T09:00:00Z', endReason: 'done', endSaid: '承認' })
+  assert.deepEqual(await row(), { is: 'ended', why: '「承認」になっていたので、催促を止めました。' })
+  // One that goes on stands before one that ended; one the member stopped says nothing, nor lets an older one speak.
+  w.kept.push({ ...v, id: 'e2', endedAt: null, endReason: null, endSaid: null })
+  assert.equal((await row())?.is, 'going')
+  Object.assign(w.kept[1], { endedAt: '2026-12-15T09:30:00Z', endReason: 'person' })
+  assert.equal(await row(), null)
+})
+
+test('the rows are the signed-in member’s, or none', async () => {
+  const w = world(), r = await prepared(w)
+  await r.press({ hash: offerOf(r).hash })
+  assert.equal((await w.desk.rows('c1'))?.member, 'me')
+  const asked = w.desk.rows('c1')
+  w.s.me = 'other'
+  assert.equal(await asked, null)
+  w.s.me = 'me'
+  w.s.offline = true
+  assert.equal(await w.desk.rows('c1'), null)
+})
+
+const TODAY = '2026-12-15T01:30:00Z', LAST_NIGHT = '2026-12-14T14:00:00Z'
+for (const [name, waitHours, reason, days, since, next] of [
+  // Found out in today's own time that the turn went on: that time is over for them, though it is not past.
+  ['held for the day', 12, 'just_began', [15, 16], TODAY, '2026-12-16T10:00'],
+  // Looked at an hour too early: the wait is over within today's time, but it is not looked at again.
+  ['held for the day, the wait over later in it', 12, 'just_began', [15, 16], LAST_NIGHT, '2026-12-16T10:00'],
+  ['a wait of three days', 72, null, [15, 16, 17, 18], TODAY, '2026-12-18T10:00'],
+  ['only not readable just now', 12, 'unsure', [15, 16], LAST_NIGHT, '2026-12-15T10:00'],
+  ['no time left after the wait', 72, null, [15, 16], TODAY, null],
+] as const) test(`the next time is one the server would send in: ${name}`, async () => {
+  const w = world(), r = await prepared(w)
+  await r.press({ hash: offerOf(r).hash })
+  w.s.number = 'R-1042'
+  const v = w.kept[0]
+  v.content = { ...v.content!, waitHours }
+  w.s.now = Date.parse('2026-12-15T02:00:00Z')
+  v.rounds = days.map((d, i) => ({ round: i + 1, from: `2026-12-${d}T01:00:00Z`, until: `2026-12-${d}T08:00:00Z`, state: 'waiting' as const, reason: i === 0 ? reason : null, sends: [] }))
+  v.people = [{ step: 2, member: 'b', turnSince: since, quiet: null }]
+  const row = (await w.desk.rows('c1'))?.rows.get('r1'), [card] = await w.desk.onRecord('c1', 'r1')
+  assert.equal(row?.is === 'going' && (row.next?.from ?? null), next)
+  assert.equal(card.next?.from ?? null, next, 'the card says the same')
+  // The first step waits for nothing.
+  if (waitHours === 72) { v.people[0].step = 0; assert.equal((await w.desk.onRecord('c1', 'r1'))[0].next?.from, '2026-12-15T10:00') }
+})

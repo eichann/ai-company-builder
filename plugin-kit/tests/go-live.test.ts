@@ -25,7 +25,7 @@ test('a real site: setting, level, people, PC and the Skill\'s approval, all an 
   assert.ok(r.ok)
   const lines = whats(r)
   assert.equal(lines.filter(l => /ringi\.acme-corp\.co\.jp/.test(l)).length, 1, lines.join('\n'))
-  assert.ok(lines.some(l => /^オーナーか管理者\|「ブラウザ操作」を「使う」に.*ringi\.acme-corp\.co\.jp：段階は「消してよい」/.test(l)))
+  assert.ok(lines.some(l => /^オーナーか管理者\|「詳しい設定 › AI の安全 › ブラウザ操作」を「使う」に.*ringi\.acme-corp\.co\.jp：段階は「消してよい」/.test(l)))
   assert.ok(lines.some(l => /^オーナーか管理者\|「ブラウザ操作を使える人」/.test(l)))
   assert.ok(lines.some(l => /^使う人\|.*PC/.test(l)))
   // The login is the person's own and, outside the sandbox's 囲う, gone when the app closes: said before it surprises them.
@@ -37,9 +37,9 @@ test('a real site: setting, level, people, PC and the Skill\'s approval, all an 
   assert.match(approvals[0].what, /オーナーか管理者が会社のフォルダに入れると、その時点で承認されます.*ほかの人が入れたときだけ/)
   // A Skill pushed before its site is registered cannot be used: the item says to register the site first.
   assert.match(approvals[0].what, /サイトの登録（上の項目）が済んでから入れます/)
-  const register = lines.findIndex(l => /^オーナーか管理者\|「ブラウザ操作」を「使う」に/.test(l))
+  const register = lines.findIndex(l => /^オーナーか管理者\|「詳しい設定 › AI の安全 › ブラウザ操作」を「使う」に/.test(l))
   assert.ok(register >= 0 && register < lines.findIndex(l => /Skill の承認/.test(l)), lines.join('\n'))
-  assert.ok(lines.some(l => /^オーナーか管理者\|つなぎ先「crm-hub」.*「API キー」/.test(l)))
+  assert.ok(lines.some(l => /^オーナーか管理者\|「つなぎ先」で、「crm-hub」.*［鍵を登録する］/.test(l)))
   // The last check, after the approvals: the person who uses it runs each procedure up to its first write, nothing sent.
   const trial = lines.findIndex(l => /^使う人\|承認のあと、相談の AI に「Skill「ringi」「credit」を事前テストして」.*サイトには何も送りません/.test(l))
   assert.ok(trial > Math.max(...lines.map((l, i) => (/Skill の承認/.test(l) ? i : -1))), lines.join('\n'))
@@ -54,7 +54,7 @@ test('a sample site or connector is never offered for production: record or repl
   assert.equal(lines.some(l => /Skill の承認|事前テスト/.test(l)), false)
   assert.ok(lines.some(l => /^FDE と業務を知っている人\|見本のサイト.*本物のサイトで1回記録/.test(l)))
   assert.ok(lines.some(l => /^FDE と業務を知っている人\|つなぎ先「sample-hub」はキットの見本/.test(l)))
-  assert.equal(lines.some(l => /API キー/.test(l)), false)
+  assert.equal(lines.some(l => /鍵を登録する/.test(l)), false)
 })
 
 test('a broken browser.yaml or a connector\'s own folder gives problems, no list; a Skill is named by its folder', () => {
@@ -75,7 +75,7 @@ test('a step started by a time: an owner or an admin names who runs it, and that
   const r = goLiveList(timed, [])
   assert.ok(r.ok, r.ok ? '' : r.problems.join())
   const lines = whats(r)
-  assert.ok(lines.some(l => /^オーナーか管理者\|「プラグイン」の.*自動の仕事「朝の確かめ」（毎日 08:00）を動かす人を1人選びます/.test(l)), lines.join('\n'))
+  assert.ok(lines.some(l => /^オーナーか管理者\|「業務」の.*「手順」で、自動の仕事「朝の確かめ」（毎日 08:00）を動かす人を1人選びます/.test(l)), lines.join('\n'))
   assert.ok(lines.some(l => /^使う人\|選ばれた人が、ACB の「自分の自動の仕事」で手順「朝の確かめ」を引き受けます/.test(l)))
   // A step started by a record's state needs neither.
   assert.equal(whats(goLiveList(MANIFEST, [])).some(l => /自動の仕事|自動の仕事/.test(l)), false)
@@ -114,4 +114,22 @@ test('受け入れのケースのうち人に認められていない物があ�
     details: ['「値引きが15%を超えたら部長の承認」'],
   })
   assert.ok(goLiveList(MANIFEST, []).ok && !whats(goLiveList(MANIFEST, [])).some(w => w.includes('受け入れのケース')))
+})
+
+test('the admin console\'s screens are called by the names they have there', () => {
+  const console_ = (file: string) => readFileSync(join(import.meta.dirname, '..', '..', 'admin', 'src', file), 'utf8')
+  const screens: Array<[string, string[]]> = [
+    ['components/app/app-shell.tsx', ['業務', 'つなぎ先', '詳しい設定']],
+    ['components/business/business-detail.tsx', ['設定', '役割', '見られる人', '手順', '読み替え表']],
+    ['app/companies/[id]/integrations/connector-detail.tsx', ['鍵と接続']],
+  ]
+  const timed = REAL.replace('steps:\n', 'steps:\n  morning_check:\n    label: 朝の確かめ\n    when: { every: day, at: "08:00" }\n    start: ai_turn\n    procedure: { default: steps/reflect-meeting.md, overridable: false }\n    tools: [records]\n    actions: []\n    creates: []\n')
+  const r = goLiveList(timed, [{ name: 'ringi', text: skill('ringi.acme-corp.co.jp') }])
+  if (!r.ok) throw new Error(r.problems.join())
+  const said = r.items.flatMap(i => [i.what, ...i.details]).join('\n')
+  for (const [file, names] of screens) for (const name of names) {
+    assert.match(said, new RegExp(`「${name}[」 ]`), `the list names 「${name}」`)
+    assert.match(console_(file), new RegExp(`label: '${name}'`), `${file} has 「${name}」`)
+  }
+  assert.doesNotMatch(said, /「プラグイン」|「API キー」/)
 })

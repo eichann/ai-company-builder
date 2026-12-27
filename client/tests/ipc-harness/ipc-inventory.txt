@@ -330,6 +330,7 @@ contract.invoke plugins:bridge
 contract.invoke plugins:makeDocument
 contract.invoke plugins:openOutside
 contract.invoke plugins:screens
+contract.invoke preview:open
 contract.invoke privateFolders:create
 contract.invoke privateFolders:createContext
 contract.invoke privateFolders:members
@@ -759,6 +760,7 @@ main.handle plugins:bridge @ features/plugins/bridge-ipc.ts (companyId, plugin, 
 main.handle plugins:makeDocument @ features/plugins/bridge-ipc.ts (companyId, plugin, args, rootPath, todayFolder)
 main.handle plugins:openOutside @ features/plugins/bridge-ipc.ts (companyId, plugin, recordId)
 main.handle plugins:screens @ features/plugins/screens.ts (companyId)
+main.handle preview:open @ features/document-preview/ipc.ts (filePath: string)
 main.handle privateFolders:create @ features/private-folders/ipc.ts (companyId: string, input: CreatePrivateFolderRequest)
 main.handle privateFolders:createContext @ features/private-folders/ipc.ts (companyId: string, parentPath: string)
 main.handle privateFolders:members @ features/private-folders/ipc.ts (companyId: string, scopeId: string)
@@ -913,13 +915,13 @@ main.send notifications:changed @ main.ts
 main.send notifications:openTasks @ main.ts
 main.send plugins:changed @ main.ts
 main.send records:changed @ main.ts
-main.send relay:changed @ main.ts
+main.send relay:changed @ features/tomari/wire.ts
 main.send relay:offer @ main.ts
 main.send relay:withdrawn @ main.ts
 main.send setup:progress @ features/company-setup/ipc.ts
 main.send skillShelf:changed @ main.ts
 main.send sparse:progress @ features/download-choices/ipc.ts
-main.send tomari:changed @ main.ts
+main.send tomari:changed @ features/tomari/wire.ts
 main.send tool-approval-request @ main.ts
 main.send voice:event @ voice-input.ts
 main.send writeAccess:changed @ main.ts
@@ -1220,6 +1222,7 @@ preload openCompanyFolder -> invoke fs:openCompanyFolder($0, $1)
 preload openCompanySkillBackup -> invoke skillShelf:openBackup($0, $1)
 preload openDocView -> invoke docView:open($0, $1)
 preload openDocViewDriveVideo -> invoke docView:openDriveVideo($0, $1)
+preload openDocumentPreview -> invoke preview:open($0)
 preload openExternal -> invoke shell:openExternal($0)
 preload openFileInMainWindow -> invoke chatWindow:openFile($0)
 preload openManual -> invoke manual:open($0, $1)

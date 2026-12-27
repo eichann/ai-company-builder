@@ -31,7 +31,7 @@ import { DRIVE_OWNER_FIELDS, GOOGLE_API_HOSTS, GOOGLE_SCOPE, googleCompanyFeatur
 import {
   GOOGLE_RELAY_CAP, GOOGLE_RELAY_OPERATIONS, GOOGLE_RELAY_REFUSALS_PER_DAY, GOOGLE_RELAY_SERVICES, GOOGLE_RELAY_SERVICE_FEATURE, RELAY_SHARED_DRIVES_MAX, RELAY_SHARED_DRIVE_NAME_MAX,
   checkDocsBatchUpdate, checkSheetsBatchUpdate, docsPathParts, docsQuery, fileOwnership, isDocsDeletionKind, isGoogleRelayCap, isGoogleRelayService, parseDocsCall, parseSharedDriveInput, parseSheetsCall,
-  googleGrantMessage, sheetsPathParts, sheetsQuery, type GoogleRelayOperation, type GoogleRelayService,
+  googleGrantMessage, SHEET_NAMES_FIELDS, sheetsPathParts, sheetsQuery, type GoogleRelayOperation, type GoogleRelayService,
 } from '../../shared/core/google-relay'
 import type { GoogleChangeAction, GoogleRelayAdminView, GoogleRelayMember, GoogleRelayRecord, GoogleRelaySharedDrive, GoogleUnavailableReason, MyGoogleRelay } from '../../shared/types/google'
 import type { AccountDirectory } from '../ports/accounts'
@@ -141,15 +141,23 @@ function onlyAddsTab(body: unknown): boolean {
 
 /**
  * The core's calls, and nothing else: who may open a file (Drive's permission list; the Google client checks its query
- * and fields), a tab's rows by its id, a batchUpdate that only writes values (`onlyWritesValues`: never a delete or a
- * clear), and one that only adds ACB's own tab with a warning (`onlyAddsTab`). null: not one of them.
+ * and fields), whose it is, the names of it and its tabs, a tab's rows by its id, a batchUpdate that only writes values
+ * (`onlyWritesValues`: never a delete or a clear), and one that only adds ACB's own tab with a warning (`onlyAddsTab`). null: not one of them.
  */
 export function coreCallKind(r: Pick<RelayCoreRequest, 'api' | 'method' | 'path' | 'body' | 'query'>): 'read' | 'write' | null {
   const seg = r.path.split('/')
   if (r.api === 'drive') {
+    // Whose file it is: the same one lookup the script relay makes before a write (`ownerRefusal`), its fields and no other.
+    if (r.method === 'GET' && seg.length === 5 && seg[0] === '' && seg[1] === 'drive' && seg[2] === 'v3' && seg[3] === 'files' && CORE_FILE_ID.test(seg[4])
+      && !!r.query && sameKeys(r.query, ['fields', 'supportsAllDrives']) && r.query.fields === DRIVE_OWNER_FIELDS && r.query.supportsAllDrives === 'true') return 'read'
     return r.method === 'GET' && seg.length === 6 && seg[0] === '' && seg[1] === 'drive' && seg[2] === 'v3' && seg[3] === 'files' && CORE_FILE_ID.test(seg[4]) && seg[5] === 'permissions' ? 'read' : null
   }
-  // A Sheets call takes no query parameters (the Drive one's are checked by the Google client's own list).
+  // The names of the file and its tabs, and how wide each is: those fields and nothing else (never a cell).
+  if (r.api === 'sheets' && r.method === 'GET') {
+    return seg.length === 4 && seg[0] === '' && seg[1] === 'v4' && seg[2] === 'spreadsheets' && CORE_FILE_ID.test(seg[3])
+      && !!r.query && sameKeys(r.query, ['fields']) && r.query.fields === SHEET_NAMES_FIELDS ? 'read' : null
+  }
+  // Any other Sheets call takes no query parameters (the Drive one's are checked by the Google client's own list).
   if (r.method !== 'POST' || (r.query && Object.keys(r.query).length > 0) || seg[0] !== '' || seg[1] !== 'v4' || seg[2] !== 'spreadsheets') return null
   if (seg.length === 5 && CORE_FILE_ID.test(seg[3]) && seg[4] === 'values:batchGetByDataFilter') return 'read'
   if (seg.length === 4 && seg[3].endsWith(':batchUpdate') && CORE_FILE_ID.test(seg[3].slice(0, -':batchUpdate'.length))) {

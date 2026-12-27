@@ -11,7 +11,7 @@
 // `browseWindow`, the policy store's stop, the session's HTTP client, the context and the operator.
 import { BROWSER_COMPANY_ID_RE } from '../../../shared/browser-plans'
 import {
-  BROWSER_BROWSE_LIMITS as L, BROWSER_BROWSE_WORDS as W, browseCard, browseMaterial, browseWordsForAi, parseBrowseAnswer,
+  BROWSER_BROWSE_LIMITS as L, BROWSER_BROWSE_WORDS as W, browseCard, browseMaterial, browseWordsForAi, FRAMES_UNREAD_ALL_READ_FOR_AI, FRAMES_UNREAD_FOR_AI, parseBrowseAnswer, readAllAsked,
   type BrowserBrowseSurface,
 } from '../../../shared/browser-browse'
 import { carriedWordsForAi } from '../../../shared/browser-carried'
@@ -177,9 +177,16 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
       const trail = createOperatorTrail('browse', toolset)
       // The server's last refusal of a step, for the consultation AI's words.
       let refusal: Exclude<BrowserLinesAnswer, { kind: 'ok' }> | null = null
+      // The server asks again before every step: the PC, the setting, the stop, the person's level; the lease renewed.
+      const mayGoOn = async (...wait: [{ wait: true }] | []) => {
+        const going = await deps.api.runContinue(companyId, runId, ...wait)
+        if (going.kind === 'ok') return null
+        refusal = going
+        return { reason: going.kind === 'no-answer' ? 'no-answer' as const : 'refused' as const, why: 'server-refused' as const }
+      }
       const got = await operatePage({
         win,
-        operator: { toolset, ask: turn => operator.step({ cli: resolved.cli, model: operator.model, parentEnv, prompt: 'browse', toolset, ...turn }) },
+        operator: { toolset, prompt: 'browse', ask: turn => operator.step({ cli: resolved.cli, model: operator.model, parentEnv, prompt: 'browse', toolset, ...turn }) },
         task: {
           host, items: input.items.length, values: [],
           material: turn => browseMaterial({ task: input.task, items: input.items, ...turn }),
@@ -196,13 +203,7 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
           // `whyNot` is told in this run's own reasons below; the loop only passes it on.
           current, whyNot: () => 'context-changed', steps: L.rounds, timeLeft: () => deadline - now(), signal: cut.signal,
           ...(deps.againMs ? { againMs: deps.againMs } : {}),
-          nextStep: async () => {
-            // The server asks again before every step: the PC, the setting, the stop, the person's level; the lease renewed.
-            const going = await deps.api.runContinue(companyId, runId)
-            if (going.kind === 'ok') return null
-            refusal = going
-            return { reason: going.kind === 'no-answer' ? 'no-answer' : 'refused', why: 'server-refused' }
-          },
+          nextStep: () => mayGoOn(), nextField: () => mayGoOn({ wait: true }),
         },
         record: { trail, log: steps },
       })
@@ -232,13 +233,13 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
       const k = key(userId, companyId, runId)
       const readAt = new Date(now()).toISOString()
       const view = (values: typeof carried): BrowserInspectionView => ({
-        card: browseCard({ host, items: input.items, outcome: end, unread: answer.unread, carried: values }),
+        card: browseCard({ host, items: input.items, outcome: end, unread: answer.unread, carried: values, ...(got.framesUnread ? { framesUnread: got.framesUnread } : {}) }),
         readAt, siteLabel: host, trail: [trail.view()],
       })
       keep(k, view(carried))
       // The card's copy of the values goes when they do; the rest of the card stays.
       if (carried.length > 0) deps.carried?.whenGone(() => { if (cards.has(k)) cards.set(k, view([])) })
-      return { kind: 'card', runId, words: [browseWordsForAi(end.kind === 'done' ? { kind: 'done' } : end, input.items, answer.unread), carriedWordsForAi(carried, missing)].filter(w => w !== '').join('\n') }
+      return { kind: 'card', runId, words: [browseWordsForAi(end.kind === 'done' ? { kind: 'done' } : end, input.items, answer.unread), !got.framesUnread ? '' : readAllAsked(end.kind === 'done', input.items, answer.unread) ? FRAMES_UNREAD_ALL_READ_FOR_AI : FRAMES_UNREAD_FOR_AI, carriedWordsForAi(carried, missing)].filter(w => w !== '').join('\n') }
     } finally {
       clearTimeout(timer)
       clearInterval(watchStop)

@@ -15,7 +15,8 @@
 import { z } from 'zod'
 import { CompanyFilesApiError, type CompanyFilesApi } from './api'
 import { startLoopbackMcp } from '../agents/loopback-mcp'
-import { isWindowsFolder, isWrittenFromTop, placeInCompany } from '../../shared/pc-path'
+import { isWindowsFolder, isWrittenFromTop } from '../../shared/pc-path'
+import { placeInCompany } from '../pc-place'
 
 export const COMPANY_FILES_SERVER = 'acb_company_files'
 

@@ -13,6 +13,7 @@
  *   that is not a string refuses the answer; a trail handed to the renderer past its caps or with an unsafe character is
  *   left off the card (the card still shows).
  */
+import { DEFAULT_BROWSER_OPERATOR_TOOLSET } from '../shared/browser-operator-toolset-choice'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createBrowserContext } from '../electron/features/browser/context'
@@ -189,7 +190,7 @@ test('a preview the app ended because the operator never answered in its form, u
   const view = wiring.previewCard('u-1', COMPANY, RUN)
   assert.ok(view)
   assert.match(view.card.headline, /決まった形で答えられませんでした/)
-  assert.deepEqual(view.trail, [{ phase: 'preview', steps: [], more: 0, end: null, notes: null, problem: 'not-json', toolset: 'current' }])
+  assert.deepEqual(view.trail, [{ phase: 'preview', steps: [], more: 0, end: null, notes: null, problem: 'not-json', toolset: DEFAULT_BROWSER_OPERATOR_TOOLSET }])
   assert.ok(!JSON.stringify(view).includes('still not json'), 'never the operator\'s own text')
 })
 
@@ -276,10 +277,21 @@ test('the renderer takes a trail only in its shape and caps: past a cap or with 
   assert.equal(W.fill({ names, of: 12, last: 'cut' }, '住所'), '12個のうち2個まで入りました。「住所」は、文字が途中で切れたので止まりました')
   assert.equal(W.fill({ names, of: 12, last: 'changed' }, '住所'), '12個のうち2個まで入りました。「住所」は、入れた文字と違うものになったので止まりました')
   assert.equal(W.fill({ names, of: 2 }, null), '2個すべて入りました')
+  assert.equal(W.fill({ names, of: 3, gone: ['住所'] }, null), '3個のうち、入っているのを確かめたのは2個です')
+  assert.equal(W.fill({ names: [], of: 3, unsure: ['会社名'] }, '部署'), '3個のうち、入っているのを確かめたのは0個です。「部署」で止まりました')
+  assert.equal(W.fill({ names: [], of: 3, last: 'unsaved' }, null), 'まとめて入れた時は、サイトに保存されない欄がありました')
+  assert.equal(W.fill({ names: [], of: 3, last: 'unsure' }, null), 'まとめて入れた時は、サイトに保存されたか確かめられませんでした')
+  for (const fill of [{ names, of: 3, gone: ['住所'] }, { names: [], of: 3, gone: ['住所'], unsure: names }, { names: [], of: 3, last: 'unsaved' as const }]) {
+    const run = [{ ...good[0], steps: [{ ...row, fill }] }]
+    assert.deepEqual(readBrowserOperatorTrail(run), run)
+  }
+  const again = [{ ...good[0], steps: [{ ...good[0].steps[0], saveUnknown: true }] }]
+  assert.deepEqual(readBrowserOperatorTrail(again), again)
   const bad: unknown[] = [
+    [{ ...good[0], steps: [{ ...good[0].steps[0], saveUnknown: 'x' }] }],
     [{ ...good[0], steps: [{ ...row, fill: undefined }] }], [{ ...good[0], steps: [{ ...row, fill: { names: ['a', 'b'], of: 1 } }] }], [{ ...good[0], steps: [{ ...row, fill: { names: Array(41).fill('a'), of: 41 } }] }],
     [{ ...good[0], steps: [{ ...row, fill: { names: ['a\nb'], of: 2 } }] }], [{ ...good[0], steps: [{ ...row, fill: { names: ['a'], of: 2, otherForm: 2 } }] }],
-    [{ ...good[0], steps: [{ ...row, fill: { names: ['a'], of: 2, last: 'gone' } }] }], [{ ...good[0], steps: [{ ...row, action: 'click' }] }],
+    [{ ...good[0], steps: [{ ...row, fill: { names: ['a'], of: 2, last: 'gone' } }] }], [{ ...good[0], steps: [{ ...row, fill: { names: ['a'], of: 2, gone: ['b'], unsure: ['c'] } }] }], [{ ...good[0], steps: [{ ...row, fill: { names: ['a'], of: 2, gone: ['b\nc'] } }] }], [{ ...good[0], steps: [{ ...row, action: 'click' }] }],
     [{ ...good[0], steps: [{ ...good[0].steps[0], reason: 'x'.repeat(201) }] }],
     [{ ...good[0], steps: [{ ...good[0].steps[0], reason: 'a\nb' }] }],
     [{ ...good[0], steps: [{ ...good[0].steps[0], reason: 'a‮b' }] }],

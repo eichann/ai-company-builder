@@ -8,6 +8,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
+import { createDemoApprovals } from '../src/demo/approvals'
 import { createPreparedSets } from '../src/demo/prepared'
 import { readDemoScript } from '../src/demo/script'
 import { loadPlugin } from '../src/load'
@@ -39,10 +40,11 @@ function played(d: PreparedDemo) {
   const at = { viewer: step.as }
   const { world } = loaded
   const sets = createPreparedSets({ world, now: () => '2026-12-27T01:00:00.000Z', viewer: () => at.viewer, from: 'demo@example.com', onPress: () => { said.push(`${world.outsideWritesOf(step.prepared!.record).length} 件書いた後`) } })
+  const cards = createDemoApprovals({ world, viewer: () => at.viewer, service: '見本のサービス', keepers: [sets.asks], onPress: () => { said.push('承認') } })
   const open = () => sets.open(0, step.prepared!, step.as)
   const record = step.prepared!.record
   const seen = () => { const v = sets.of(record)!; return { runId: v.runId, input: { hash: v.hash, slots: v.slots.map(s => ({ slot: s.slot, hash: s.hash })) }, states: v.slots.map(s => s.state), ids: v.slots.map(s => s.id) } }
-  return { sets, world, record, at, said, open, seen }
+  return { sets, cards, world, record, at, said, open, seen }
 }
 
 test('one press sends the change and the mail once, each in its order; a second press sends nothing again', async () => {
@@ -81,7 +83,7 @@ test('money waits for the one the mapping names, and the mail that rests on it w
   p.open()
   const { runId, input, states, ids } = p.seen()
   assert.deepEqual(states, ['waiting', 'waiting'])
-  const card = p.sets.approval(ids[0]!)!
+  const card = p.cards.of(ids[0]!)!
   assert.equal(card.approverRuleLabel, '営業の責任者')
   assert.equal(card.viewerMayApprove, false)
   assert.deepEqual(card.changes.map(c => [c.label, c.beforeShown, c.afterShown, c.diffShown]).at(-1), ['金額', '300,000円', '350,000円', '+50,000円'])
@@ -108,7 +110,7 @@ test('only the one it was prepared for sees it; a text changed after it was show
   assert.ok(old.ok && old.press.outcome === 'changed')
   assert.deepEqual([p.world.outsideWritesOf(p.record), p.said], [[], []])
   p.at.viewer = 'u-mori'
-  assert.deepEqual([p.sets.of(p.record), p.sets.mail(mail.id), p.sets.approval(ids[0]!)], [null, null, null])
+  assert.deepEqual([p.sets.of(p.record), p.sets.mail(mail.id), p.cards.of(ids[0]!)], [null, null, null])
   const other = await p.sets.press(runId, input)
   assert.equal(other.ok ? '' : other.code, 'PREPARED_NOTHING')
 })
@@ -130,6 +132,49 @@ test('a value changed since the AI prepared it is not written over, and the mail
   const mail = p.sets.mail(p.seen().ids[1]!)!
   assert.ok((await p.sets.sendMail(mail.id, mail.hash)).ok)
   assert.equal(p.sets.mail(mail.id)!.state, 'sent')
+})
+
+test('a value the person already put there themselves leaves nothing to do, as in the app: done, never said to be sent', async () => {
+  const d = salesDemo(place())
+  // The mail does not wait for the change here, so the outcome is the change's own.
+  d.change('sample-corporate-sales@0.1.0/plugin.yaml', t => t.replace('kind: mail, optional: true', 'kind: mail, optional: true, rests_on: []'))
+  const press = async (by: string, fields: Record<string, string>, approvedBy?: string) => {
+    const p = played(d)
+    p.open()
+    const member = p.world.memberOf(by)!
+    const wrote = await p.world.runUpdate(member, { kind: 'human', via: { plugin: p.world.manifest.id, version: '0.1.0' } }, p.world.manifest.id, p.record, 'update_deal', { expectedVersion: 1, fields }, approvedBy ? { approvedBy } : {})
+    assert.equal(wrote.ok, true, JSON.stringify(wrote))
+    const { runId, input } = p.seen()
+    const r = await p.sets.press(runId, input)
+    if (!r.ok) throw new Error(r.error)
+    return [r.press.outcome, r.press.slots[0].state, r.press.slots[0].overtaken ?? null]
+  }
+  // The very values, by anyone; the presser's own other value; one field left over; someone else's other value.
+  assert.deepEqual(await press('u-ogawa', { confidence: 'a', next_step: '見積もりを送る' }), ['done', 'not-sent', { mine: [], same: ['確度', '次のアクション'], left: [] }])
+  assert.deepEqual(await press('u-tamura', { confidence: 'c', next_step: '電話する' }), ['done', 'not-sent', { mine: ['確度', '次のアクション'], same: [], left: [] }])
+  assert.deepEqual((await press('u-ogawa', { confidence: 'c', next_step: '電話する' }, 'u-tamura'))[0], 'done', 'they gave the OK to it')
+  assert.deepEqual(await press('u-tamura', { confidence: 'c' }), ['stopped', 'not-sent', { mine: ['確度'], same: [], left: ['次のアクション'] }])
+  assert.deepEqual(await press('u-ogawa', { confidence: 'c' }), ['stopped', 'not-sent', null])
+})
+
+test('a rule of the type that needs an OK is given it only by who pressed, when the rule names them', async () => {
+  const d = salesDemo(place())
+  d.change('sample-corporate-sales@0.1.0/types/deal.md', t => t.replace('actions:\n', 'rules:\n  sure_is_seen: { when: { confidence: a }, ok_by: role:sales_manager, say: 確度が高い案件は、責任者が確かめます }\nactions:\n'))
+  const code = async (approvedBy?: string) => {
+    const { world } = played(d)
+    const r = await world.runUpdate(world.memberOf('u-tamura')!, { kind: 'human' }, world.manifest.id, 'deal-000002', 'update_deal', { expectedVersion: 1, fields: { confidence: 'a' } }, approvedBy ? { approvedBy } : {})
+    return r.ok ? 'written' : r.body.code
+  }
+  const refused = await code()
+  assert.notEqual(refused, 'written')
+  assert.deepEqual([await code('u-tamura'), await code('u-ogawa'), await code('u-ishii')], [refused, 'written', 'written'])
+  // Refused at a press, what an AI prepared is told to who pressed, in the words a person's own change gets.
+  const said = async (kind: 'human' | 'ai') => {
+    const { world } = played(d)
+    const r = await world.runUpdate(world.memberOf('u-tamura')!, { kind }, world.manifest.id, 'deal-000002', 'update_deal', { expectedVersion: 1, fields: { confidence: 'a' } }, { approvedBy: 'u-tamura' })
+    return r.ok ? 'written' : r.body.error
+  }
+  assert.equal(await said('ai'), await said('human'))
 })
 
 test('what the plugin does not declare is refused in words, before the demo is written', () => {

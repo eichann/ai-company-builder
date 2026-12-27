@@ -25,8 +25,9 @@ import { CARRIED_WORDS, withCarriedValues } from '../shared/browser-carried'
 import type { BrowserLinesAnswer, BrowserRunsApi } from '../electron/features/browser/lines-api'
 import type { PreviewOperator } from '../electron/features/browser/preview'
 import { browserInspectForTurn, browserBrowseDescription } from '../electron/browser-request/inspect-tool'
+import { readBrowserInspectionView } from '../shared/browser-inspection'
 import {
-  BROWSER_BROWSE_LIMITS, BROWSER_BROWSE_WORDS as W, BROWSER_OPERATOR_BROWSE_PROMPT, browseHistoryEntry, browseLogStep, browserPageAsksSignIn, pageMaterial, browserDialog, pageWithScreen, parseBrowseAnswer, readBrowserAim, readBrowserPageSnapshot, readBrowserPressPoint, sameButForm, typedResult,
+  BROWSER_BROWSE_LIMITS, BROWSER_BROWSE_WORDS as W, BROWSER_OPERATOR_BROWSE_PROMPT, FRAMES_UNREAD_ALL_READ_FOR_AI, FRAMES_UNREAD_FOR_AI, browseHistoryEntry, browseLogStep, browserPageAsksSignIn, pageMaterial, browserDialog, pageWithScreen, parseBrowseAnswer, readBrowserAim, readBrowserPageSnapshot, readBrowserPressPoint, sameButForm, typedResult,
   type BrowserActResult, type BrowserAim, type BrowserBrowseAction, type BrowserBrowseSurface, type BrowserPageSnapshot,
 } from '../shared/browser-browse'
 import { BROWSER_OPERATOR_WORK_PREVIEW_PROMPT, BROWSER_OPERATOR_WORK_PROMPT } from '../shared/browser-frame-writes'
@@ -176,6 +177,32 @@ test('without a screen (the window could not draw one) the operator still gets t
   const r = await blind.run()
   assert.equal(r.kind, 'card')
   assert.deepEqual(blind.images, [null])
+})
+
+test('frames the operator could not read: how many on the member\'s card alone — in sight when something asked for was not read, else under ［くわしく］ — that there were to the consultation AI; without them neither says a word', async () => {
+  const { w, wiring, run } = world({ answers: [JSON.stringify({ do: 'click', ref: 1 }), done('まとめ', [2])] })
+  // The most on one page it saw, though the page it ended on had none.
+  let looks = 0
+  ;(w.window as BrowserBrowseSurface).snapshot = async () => ({ ...page(), ...(++looks === 1 ? { framesUnread: 7 } : {}) })
+  const r = await run()
+  assert.ok(r.kind === 'card')
+  assert.ok(r.words.includes(FRAMES_UNREAD_FOR_AI), r.words)
+  assert.doesNotMatch(r.words, /7/)
+  assert.match(wiring.card('u-1', COMPANY, r.runId)!.card.notes.join(), /中を読めない枠（別の画面を埋め込んだ所）が7個ありました/)
+  // Every heading read: a closer look, and the AI speaks of it only for a request whose gap nobody would see. No heading asked for: in sight.
+  for (const [items, words, inSight] of [[undefined, FRAMES_UNREAD_ALL_READ_FOR_AI, false], [[], FRAMES_UNREAD_FOR_AI, true]] as const) {
+    const all = world({ answers: [done('まとめ')] })
+    ;(all.w.window as BrowserBrowseSurface).snapshot = async () => ({ ...page(), framesUnread: 7 })
+    const read = await all.run(items ? { items: [...items] } : {})
+    assert.ok(read.kind === 'card')
+    assert.ok(read.words.includes(words), read.words)
+    const { card } = readBrowserInspectionView(all.wiring.card('u-1', COMPANY, read.runId))!
+    assert.deepEqual([/7個/.test(card.notes.join()), /7個/.test(card.asides?.join() ?? '')], [inSight, !inSight])
+  }
+  const none = world({ answers: [done('まとめ')] })
+  const plain = await none.run()
+  assert.ok(plain.kind === 'card')
+  assert.doesNotMatch(plain.words + JSON.stringify(none.wiring.card('u-1', COMPANY, plain.runId)), /枠/)
 })
 
 test('switched off, a domain not registered, no window: nothing asked of the server, the window or the operator', async () => {
@@ -430,6 +457,16 @@ test('a refusal at a step (the AI stopped, the person lowered) stops the run bef
   assert.equal(w.acted.length, 1)
   assert.equal(w.left, 1)
   assert.deepEqual(w.finished.map(f => [f.outcome, f.reason]), [['stopped', 'refused']])
+})
+
+test('reading with many fields in one answer: a refusal heard between two of them stops the run before the next one', async () => {
+  const { w, run } = world({
+    toolset: 'bulk', answers: ['{"do":"fill","fields":[{"ref":0,"text":"箱"},{"ref":4,"option":"古い順"}]}'],
+    continue: n => (n === 2 ? { kind: 'refused', code: 'BROWSER_AI_STOPPED' } : { kind: 'ok', value: {} }),
+  })
+  w.window = { ...w.window!, async act(action) { w.acted.push(action); return { outcome: 'ok', typed: { result: 'value-same' } } } }
+  assert.deepEqual(await run(), { kind: 'refused', words: W.stopped })
+  assert.deepEqual([w.acted.length, w.finished.map(f => [f.outcome, f.reason])], [1, [['stopped', 'refused']]])
 })
 
 test('stop: the turn\'s signal mid-step, or the AI stop, ends the run — no card, the window left, finish told', async () => {
@@ -1019,4 +1056,10 @@ test('another form of what was typed is told from another value: only the listed
     ['1234567', '12-34567'], ['1234567890', '12-3456-7890'], ['0312345678', '0-3123-45678'], ['0312345678', '03(1234)5678'], ['1234,567', '1234567'], ['1,234,567', '123-4567']]
   for (const [a, b] of same) assert.equal(sameButForm(a, b), true, `${a} ${b}`)
   for (const [a, b] of other) for (const [x, y] of [[a, b], [b, a]]) assert.equal(sameButForm(x, y), false, `${x} ${y}`)
+})
+
+test('what follows the `#` of an address is never told to the operator, and an address of its own with one is refused', () => {
+  const page = readBrowserPageSnapshot(JSON.stringify({ address: 'https://www.example-lms.test/items?tab=1#/items/7', title: '', viewport: [800, 600], text: '', truncated: false, elements: [{ ref: 1, role: 'link', name: '次', href: 'https://www.example-lms.test/items#/items/8' }] }), 'www.example-lms.test')!
+  assert.deepEqual([page.address, page.elements[0].path], ['/items?tab=1', '/items'])
+  for (const path of ['/items#/items/7', '/#/items/7', '/items#']) assert.deepEqual(parseBrowseAnswer(JSON.stringify({ do: 'go', path }), { snapshot: page, items: 1 }), { problem: 'path' }, path)
 })

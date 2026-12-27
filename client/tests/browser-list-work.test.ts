@@ -73,6 +73,10 @@ interface Over {
   /** What the operator leaves in the page for the n-th run (over the table's values). */
   hand?: (fields: Record<string, string>, n: number) => Record<string, string>
   end?: (n: number) => WorkEnd | null
+  /** The n-th run's end, its write made first. */
+  after?: (n: number) => WorkEnd | null
+  /** The n-th run's page has another write after the row's, one the Skill does not name. */
+  outside?: (n: number) => boolean
   /** The n-th run's window lost the page after its write: another may have left with no record. */
   strays?: (n: number) => boolean
   /** The n-th run's page tried once more and was lost while the app held that write: it has no number at the server. */
@@ -157,8 +161,10 @@ function world(subject: Subject, over: Over = {}) {
           return status === null ? { sent: true, answer: null } : { sent: true, answer: { status, body: '{}', headers: [], bytes: new Uint8Array() } }
         },
       }
-      const chosen = over.end?.(n) ?? null
-      if (chosen === null || chosen.kind === 'done') await writer.hold(held)
+      const after = over.after?.(n) ?? null
+      const chosen = after ?? over.end?.(n) ?? null
+      if (chosen === null || after || chosen.kind === 'done') await writer.hold(held)
+      if (over.outside?.(n)) await input.row!.ask({} as never, input.signal)
       if (over.heldAsLost?.(n)) { void writer.hold(held); writer.abandon('detached') }
       if (over.lost?.(n)) throw new Error('lost')
       writer.close()
@@ -174,7 +180,7 @@ function world(subject: Subject, over: Over = {}) {
   let lists = wire()
   open.push(() => lists.clear())
   let card = ''
-  const start = (more: Partial<Parameters<typeof lists.start>[0]> = {}) => lists.start({ companyId: COMPANY, conversationId: 'c-1', companyRoot: null, site: subject.site, skill: 'sample', task: '見本を登録する', said: [], table: subject.table, columns: subject.columns, onCard: (id) => { card = id }, ...more })
+  const start = (more: Partial<Parameters<typeof lists.start>[0]> = {}) => lists.start({ companyId: COMPANY, conversationId: 'c-1', companyRoot: null, site: subject.site, skill: 'sample', task: '見本を登録する', said: [], table: subject.table, columns: subject.columns, still: () => true, onCard: (id) => { card = id }, ...more })
   const view = (): BrowserListView => { const r = lists.view(COMPANY, card); assert.ok(r.ok, JSON.stringify(r)); return r.view }
   const until = async (is: (v: BrowserListView) => boolean) => {
     for (let i = 0; i < 400; i++) { const v = view(); if (is(v) && !v.busy) return v; await new Promise(r => setTimeout(r, 2)) }
@@ -233,7 +239,7 @@ for (const [name, subject] of [['a register of furniture', FURNITURE], ['booking
       lists: w.lists(), readTable: readCsvTable, makerOf: () => null,
       files: (_c, companyRoot) => createRunAttachments({ companyRoot, tempRoot: dir, readers: async () => [] }),
     })
-    const tool = createBrowserWorkTool(async () => { throw new Error('not a run of its own') }, [subject.site], i => list({ ...i, companyId: COMPANY, conversationId: 'c-1', companyRoot: root, onCard: w.onCard }))
+    const tool = createBrowserWorkTool(async () => { throw new Error('not a run of its own') }, [subject.site], i => list({ ...i, signal: new AbortController().signal, companyId: COMPANY, conversationId: 'c-1', companyRoot: root, onCard: w.onCard }))
     const words = await tool.execute({ site: subject.site, task: '見本を登録する', skill: 'sample', list: { file: '表/一覧.csv', columns: subject.columns } })
     assert.equal(words, T.started(subject.table.rows.length))
     await w.first()
@@ -698,7 +704,7 @@ describe('what stops it', () => {
         else {
           assert.deepEqual(v.stop, { kind: 'could-not', why, openSite: true })
           // The site is one press away, and that is all: asked for again, it is still this list that goes on.
-          assert.equal(w.lists().start({ companyId: COMPANY, conversationId: 'c-1', companyRoot: null, site: subject.site, skill: 'sample', task: '見本を登録する', said: [], table: subject.table, columns: subject.columns, onCard: () => {} }).words, T.unfinished)
+          assert.equal(w.lists().start({ companyId: COMPANY, conversationId: 'c-1', companyRoot: null, site: subject.site, skill: 'sample', task: '見本を登録する', said: [], table: subject.table, columns: subject.columns, still: () => true, onCard: () => {} }).words, T.unfinished)
         }
         assert.deepEqual([w.site.length, states(v).filter(s => s === 'unknown' || s === 'sending')], [3, []])
         await new Promise(r => setTimeout(r, 20))
@@ -821,6 +827,49 @@ describe('what stops it', () => {
     const v = await w.until(x => x.phase === 'stopped')
     assert.deepEqual([v.stop?.kind, states(v).filter(s => s === 'done').length], ['could-not', 3])
   })
+  for (const [how, answer] of [['in', 200], ['refused by the site', 422]] as const) {
+    it(`the row is ${how}, and the login was out after it: it is never told as not sent, and the login goes on with the others`, async () => {
+      const w = world(FURNITURE, { account: () => 'mark-a', unchanged: true, site: n => (n === 3 ? answer : 200), after: n => (n === 3 ? { kind: 'stopped', why: 'need-login' } : null) })
+      await w.toRest()
+      await w.pressRest()
+      const v = await w.until(x => x.phase === 'stopped' || x.phase === 'finished')
+      assert.deepEqual([v.stop, w.site.length, states(v)[2]], [{ kind: 'login' }, 3, answer === 200 ? 'done' : 'refused'])
+      assert.deepEqual(listStopWords(v.stop!, W.rowName, v.accountUnchecked), { headline: 'サイトのログインが切れたので、止まっています', note: '残りの行は、まだ送っていません。ログインすると、残りから続けます。' })
+      assert.equal(listStopWords(v.stop!, W.rowName, true).note, `残りの行は、まだ送っていません。${W.sameLogin}`)
+      await w.act({ do: 'go-on' })
+      await w.until(x => x.phase === 'finished')
+      assert.equal(w.site.length, 6)
+    })
+    it(`the last row is ${how}, and the login was out after it: the list is through, with no word of a row left`, async () => {
+      const w = world(FURNITURE, { unchanged: true, site: n => (n === 6 ? answer : 200), after: n => (n === 6 ? { kind: 'stopped', why: 'need-login' } : null) })
+      await w.toRest()
+      await w.pressRest()
+      const v = await w.until(x => x.phase === 'stopped' || x.phase === 'finished')
+      assert.deepEqual([v.phase, v.stop, w.site.length], ['finished', undefined, 6])
+    })
+    it(`the row is ${how} and its run ended for a reason that is not the row's: the row keeps its answer, the list stands still, and no other row goes before a press`, async () => {
+      const w = world(FURNITURE, { unchanged: true, site: n => (n === 3 ? answer : 200), after: n => (n === 3 ? { kind: 'stopped', why: 'window-closed' } : null) })
+      await w.toRest()
+      await w.pressRest()
+      const v = await w.until(x => x.phase === 'stopped' || x.phase === 'finished')
+      assert.deepEqual([v.phase, v.stop, w.site.length], ['stopped', { kind: 'could-not', why: 'サイトの窓が閉じられました' }, 3])
+      assert.deepEqual(states(v), ['done', 'done', answer === 200 ? 'done' : 'refused', 'todo', 'todo', 'todo'])
+      await w.act({ do: 'go-on' })
+      assert.equal(w.site.length, 3)
+      await w.until(x => x.phase === 'rest')
+      await w.pressRest()
+      const end = await w.until(x => x.phase === 'finished')
+      // The row that was in is not sent again; one the site refused waits for the member to choose it.
+      assert.deepEqual([w.site.length, states(end).filter(x => x === 'done').length], [6, answer === 200 ? 6 : 5])
+    })
+  }
+  it('the row is in, and its page asks for a write the Skill does not name: the row stays in, and the rest is not for one press', async () => {
+    const w = world(FURNITURE, { outside: n => n === 3 })
+    await w.toRest()
+    await w.pressRest()
+    const v = await w.until(x => x.phase === 'stopped' || x.phase === 'finished')
+    assert.deepEqual([v.stop, states(v)[2], w.site.length], [{ kind: 'each', why: T.outside }, 'done', 3])
+  })
   for (const [code, why] of [['BROWSER_REQUEST_LIST_STOPPED', T.siteRefuses], ['BROWSER_REQUEST_PRESS_LATE', T.late], ['BROWSER_REQUEST_LIST_OTHER_SKILL', T.skillChanged], ['BROWSER_AI_STOPPED', 'AI の動きが止められました（緊急停止）'], ['BROWSER_REQUEST_RESTARTED', T.restarted]] as const) {
     it(`the server lets no more in (${code}): it says so, nothing sent`, async () => {
       const w = world(FURNITURE, { admit: n => (n > 2 ? { kind: 'refused', code, reason: null, retryAfterSec: null } : null) })
@@ -860,6 +909,41 @@ describe('what stops it', () => {
     await new Promise(r => setTimeout(r, 20))
     assert.equal(w.site.length, 0)
     assert.equal(w.onDisk()!.run.phase, 'stopped')
+  })
+})
+
+describe('a table still being read is begun only for the member who asked, while they want it', () => {
+  for (const [how, member, at, stopped, begun] of [
+    ['nothing changed', 'u-1', 's', false, true], ['another member signed in', 'u-2', 's', false, false], ['nobody is signed in', null, 's', false, false],
+    ['another server', 'u-1', 's-2', false, false], ['the consultation was stopped', 'u-1', 's', true, false],
+  ] as const) {
+    it(`${how}: ${begun ? 'begun' : 'no card, no run, nothing kept'}`, async () => {
+      let [user, server]: [string | null, string] = ['u-1', 's']
+      const [cards, ran, kept]: [string[], number[], unknown[]] = [[], [], []]
+      const wired = wireBrowserLists({
+        server: () => server, userId: () => user, api: {} as never, log: { warn: () => {} }, work: async () => { ran.push(1); return { words: 'x' } },
+        store: { save: (o: unknown) => { kept.push(o); return true }, all: () => [], tidy: () => {}, shown: () => {} } as never,
+      })
+      open.push(() => wired.clear())
+      const cut = new AbortController()
+      const list = startListFromFile({
+        lists: wired, makerOf: () => null, readTable: () => ({ ok: true, table: FURNITURE.table }),
+        files: () => ({ dispose: async () => {}, prepare: async () => {
+          ;[user, server] = [member, at]
+          if (stopped) cut.abort()
+          return { ok: true, prepared: { file: { folder: '表', name: '机.csv', bytes: new Uint8Array() } } } as never
+        } }),
+      })
+      const said = await list({ companyId: COMPANY, conversationId: 'c-1', companyRoot: null, site: FURNITURE.site, skill: 'sample', task: '見本を登録する', said: [], file: '表/机.csv', columns: FURNITURE.columns, signal: cut.signal, onCard: id => cards.push(id) })
+      assert.deepEqual([said.notStarted !== true, cards.length > 0, kept.length > 0, ran.length > 0], [begun, begun, begun, begun])
+    })
+  }
+  it('signed out and in again as the same member: not begun either, as everything else of before the sign-out', () => {
+    const w = world(FURNITURE)
+    const still = w.lists().asker(new AbortController().signal)
+    assert.equal(still(), true)
+    w.lists().clear()
+    assert.equal(still(), false)
   })
 })
 
@@ -1100,6 +1184,10 @@ describe('what the AI may ask', () => {
     const rows = (n: number) => ({ columns: FURNITURE.table.columns, rows: Array.from({ length: n }, (_, i) => [`机${i}`, 'x', '1', '']) })
     assert.equal(w.start({ columns: [{ column: '型番', label: 'a' }] }).words, T.noColumn('型番'))
     assert.equal(w.start({ columns: [{ column: '品名', label: 'a' }, { column: '取得額', label: 'a' }] }).words, T.badColumns)
+    // More columns than the card's table shows side by side, though one task alone takes more values than that.
+    const wide = Array.from({ length: 17 }, (_, i) => `列${i}`)
+    const asked = wide.map(c => ({ column: c, label: c }))
+    assert.equal(w.start({ table: { columns: wide, rows: [wide.map(() => 'x')] }, columns: asked }).words, T.badColumns)
     assert.equal(w.start({ table: rows(LIST_ROWS_MAX + 1) }).words, T.tooManyRows(LIST_ROWS_MAX + 1, LIST_ROWS_MAX))
     assert.equal(w.card(), '')
   })

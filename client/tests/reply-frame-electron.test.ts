@@ -14,6 +14,7 @@ import http from 'node:http'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { makeTempDir, stopWithTempDirs } from '../../shared/testing/temp-dirs'
+import { electronEnv } from './electron-env'
 import { electronPath, skip } from './real-electron'
 
 const clientDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -33,7 +34,7 @@ before(async () => {
     const output = await new Promise<string>((resolve, reject) => {
       const child = spawn(electron, [path.join(clientDir, 'tests/reply-frame-electron-harness/main.ts')], {
         cwd: clientDir,
-        env: { ...process.env, ELECTRON_RUN_AS_NODE: '', NODE_OPTIONS: '--import tsx', REPLY_FRAME_TEST_DIR: dir, REPLY_FRAME_TARGET: `http://127.0.0.1:${port}` },
+        env: electronEnv({ REPLY_FRAME_TEST_DIR: dir, REPLY_FRAME_TARGET: `http://127.0.0.1:${port}` }),
         stdio: ['ignore', 'pipe', 'pipe'],
       })
       stopWithTempDirs(child)

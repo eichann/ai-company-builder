@@ -20,6 +20,7 @@
 // Types only: nothing here runs, and nothing here depends on Electron, Node
 // or React — a different shell (Tauri) implements the same contract.
 
+import type { FileText } from './file-text'
 import type { ChatAttentionReport } from './chat-attention'
 import type { HandoffCompletion, HandoffView } from './handoff'
 import type { AgentInteractionRequest, AgentInteractionResponse } from './agent-interaction'
@@ -78,6 +79,7 @@ import type { CompanyFolderKind } from './company-folder'
 import type { DocViewBounds, DocViewEvent, DocViewOpenResult } from './doc-frame'
 import type { DocQuoteFound, DocViewReview } from './doc-review-frame'
 import type { ManualExportResult, ManualOpenResult } from './manual'
+import type { DocumentPreviewResult } from './document-preview'
 import type { ReplyPageConsultation, ReplyPageSaveResult } from './reply-pages'
 // Lanes (ipc-and-main-process.md "Lane markers"): add only right under your lane's ▼.
 // lane A ▼
@@ -125,6 +127,7 @@ import type { SkillAskResult, SkillAskState, SkillPlaceResult } from './skill-as
 import type { PluginStepButton, PluginStepContinuation, PluginStepContinueResult, PluginStepStartResult, QueuedPluginStep } from './ai-turn-steps/plugin'
 import type { StepDeliverablesView } from './step-deliverables'
 import type { ParagraphRewriteOutcome } from './paragraph-proposals'
+import type { FullPath } from './pc-path'
 // lane C ▲
 
 // ---------------------------------------------------------------------------
@@ -237,14 +240,14 @@ export interface ApiKeyStatus {
   unreadable?: boolean
 }
 
-export interface DirectoryEntry { name: string; isDirectory: boolean; path: string }
+export interface DirectoryEntry { name: string; isDirectory: boolean; path: FullPath }
 /** `children` down to the requested depth (absent below it, and for files). */
 export interface DirectoryTreeNode extends DirectoryEntry { children?: DirectoryTreeNode[] }
 
 export interface FileStats { isDirectory: boolean; isFile: boolean; size: number; mtime: string; ctime: string }
 
 /** A watcher event (electron/company-watcher.ts FileChange). */
-export interface FileChangeEvent { type: string; path: string }
+export interface FileChangeEvent { type: string; path: FullPath }
 
 export interface EditorBackupResult {
   success: boolean
@@ -464,7 +467,7 @@ export interface SkillInfo {
   name: string
   description: string
   departmentId: string
-  skillPath: string
+  skillPath: FullPath
   group?: string
   isPrivate?: boolean
   isNurturing?: boolean
@@ -477,10 +480,10 @@ export interface SkillInfo {
   /** A company without the shared folder: a copy 「会社の版に戻す」 kept of this Skill is there (「控えを開く」). */
   shelfBackup?: boolean
   files: {
-    skillMd: string
-    rules?: string[]
-    references?: string[]
-    scripts?: string[]
+    skillMd: FullPath
+    rules?: FullPath[]
+    references?: FullPath[]
+    scripts?: FullPath[]
     tools?: ToolInfo[]
   }
 }
@@ -505,6 +508,8 @@ export interface ClaudeCodeStatus {
   signIn?: ClaudeSignIn
   /** The CLI is new enough for the app to start its sign-in. */
   signInSupported?: boolean
+  /** Windows, and no sign of Git for Windows, which Claude Code runs its commands with (claude-cli.ts). Absent: there, or not needed. */
+  gitMissing?: true
 }
 
 export interface ServerUrlValidation { valid: boolean; error?: string; serverName?: string; version?: string }
@@ -552,20 +557,22 @@ export interface IpcInvokeChannels {
   'api:getDepartments': { args: [companyId: string]; result: DepartmentsResult }
 
   // File system (every path is checked against the allowed roots)
-  'dialog:selectDirectory': { args: []; result: string | null }
+  'dialog:selectDirectory': { args: []; result: FullPath | null }
   'fs:registerAllowedRoot': { args: [path: string]; result: { success: boolean } }
   /** A remembered company folder opened again: the signed-in account's company, and that company's folder only. */
   /** `notKnown`: git could not say whose folder it is (busy, not started): it is not known to be gone or another's. */
   'fs:openCompanyFolder': { args: [companyId: string, folder: string]; result: { success: boolean; error?: string; notKnown?: boolean } }
   'fs:readDirectory': { args: [path: string]; result: DirectoryEntry[] }
   'fs:readDirectoryTree': { args: [path: string, maxDepth: number]; result: DirectoryTreeNode[] }
-  'fs:readFile': { args: [path: string]; result: string | null }
+  'fs:readFile': { args: [path: string]; result: FileText }
   'fs:readFileBinary': { args: [path: string]; result: ArrayBuffer | null }
   /**
    * 「ほかのアプリで開く」 for a video the editor cannot play (files-and-editor.md "Videos"): a `.mp4` /
    * `.mov` regular file inside the allowed roots, handed to the OS's own app; nothing else.
    */
   'fs:openVideo': { args: [path: string]; result: SimpleResult }
+  /** A Word or Excel file of the company folder drawn to be read (features/document-preview); nothing is written. */
+  'preview:open': { args: [path: string]; result: DocumentPreviewResult }
   /**
    * The HTML viewer (doc-frame.md): a view of its own showing the document, on the document session,
    * with a grant for the document's folder; the renderer gets only the view's id. Main window only.
@@ -623,7 +630,7 @@ export interface IpcInvokeChannels {
   'fs:createDirectory': { args: [path: string]; result: boolean }
   'fs:exists': { args: [path: string]; result: boolean }
   'fs:delete': { args: [path: string]; result: FileOpResult }
-  'fs:rename': { args: [oldPath: string, newPath: string]; result: FileOpResult & { newPath?: string } }
+  'fs:rename': { args: [oldPath: string, newPath: string]; result: FileOpResult & { newPath?: FullPath } }
   'fs:move': { args: [sourcePath: string, destPath: string]; result: FileOpResult }
   /**
    * A Finder drop, copied in (the original is never touched): main checks the destination like any
@@ -913,7 +920,7 @@ export interface IpcInvokeChannels {
   'companySetup:myDepartments': { args: [companyId: string]; result: { success: boolean; departmentIds?: string[] } }
   /** 所属 and what it decides in place of the department tab (tasks.md "Each member's affiliation"); `unreadable` is never 全社. */
   'companySetup:myAffiliation': { args: [companyId: string]; result: MyAffiliationAnswer }
-  'companySetup:defaultParentFolder': { args: []; result: { success: boolean; folder?: string } }
+  'companySetup:defaultParentFolder': { args: []; result: { success: boolean; folder?: FullPath } }
   /** A company without the shared folder: its working folder on this PC (created with the department folders; no git). */
   'companySetup:openWorkingFolder': { args: [folder: string, companyId: string]; result: { success: boolean; error?: string } }
   'git:sparseGetExclusions': { args: [repoPath: string]; result: SparseExclusionsResult }
@@ -1391,6 +1398,7 @@ export interface ElectronAPI {
   readFile: Invoke<'fs:readFile'>
   readFileBinary: Invoke<'fs:readFileBinary'>
   openVideo: Invoke<'fs:openVideo'>
+  openDocumentPreview: Invoke<'preview:open'>
   openDocView: Invoke<'docView:open'>
   closeDocView: Invoke<'docView:close'>
   setDocViewBounds: Invoke<'docView:setBounds'>

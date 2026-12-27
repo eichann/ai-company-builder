@@ -28,12 +28,16 @@ const NOFOLLOW = fs.constants.O_NOFOLLOW ?? 0
 /** For tests only: called between the check and the open (a race is simulated by swapping a link there). */
 export const verifiedFileHooks: { beforeOpen?: (real: string) => void } = {}
 
-const sameFile = (a: fs.Stats, b: fs.Stats) => a.dev === b.dev && a.ino === b.ino
+type FileNumbers = Pick<fs.BigIntStats, 'dev' | 'ino'>
+/**
+ * Whether two looks (`stat` with `{ bigint: true }`) saw the same file. Whole numbers only: a file's number on Windows
+ * can be larger than an ordinary number holds exactly.
+ */
+export const sameFile = (a: FileNumbers, b: FileNumbers): boolean => a.dev === b.dev && a.ino === b.ino
 
 /** Opened for reading; a named pipe opens without waiting for a writer (the caller refuses what is not a file). */
 const READ_ITSELF = fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK ?? 0)
 const isALink = (file: string): Error => Object.assign(new Error(`ELOOP: a link, not the file itself: ${path.basename(file)}`), { code: 'ELOOP' })
-const sameEntry = (a: fs.BigIntStats, b: fs.BigIntStats) => a.dev === b.dev && a.ino === b.ino
 
 /**
  * Opens `file` for reading, the last name as it is: a link there fails with ELOOP. Where the system has no O_NOFOLLOW
@@ -47,7 +51,7 @@ export async function openItself(file: string, nofollow: number = NOFOLLOW): Pro
   verifiedFileHooks.beforeOpen?.(file)
   const handle = await fs.promises.open(file, READ_ITSELF)
   try {
-    if (!sameEntry(await handle.stat({ bigint: true }), seen)) throw isALink(file)
+    if (!sameFile(await handle.stat({ bigint: true }), seen)) throw isALink(file)
     return handle
   } catch (error) {
     await handle.close()
@@ -63,7 +67,7 @@ export function openItselfSync(file: string, nofollow: number = NOFOLLOW): numbe
   verifiedFileHooks.beforeOpen?.(file)
   const fd = fs.openSync(file, READ_ITSELF)
   try {
-    if (!sameEntry(fs.fstatSync(fd, { bigint: true }), seen)) throw isALink(file)
+    if (!sameFile(fs.fstatSync(fd, { bigint: true }), seen)) throw isALink(file)
     return fd
   } catch (error) {
     fs.closeSync(fd)
@@ -83,7 +87,7 @@ function realAgain(p: string, real: string): void {
  */
 export async function withVerifiedFile<T>(p: string, work: (handle: fs.promises.FileHandle, stat: fs.Stats) => Promise<T>): Promise<T> {
   const real = realLocation(p)
-  const seen = fs.lstatSync(real)
+  const seen = fs.lstatSync(real, { bigint: true })
   if (!seen.isFile()) throw new Error(`Not a file: ${path.basename(p)}`)
   if (seen.nlink > 1) throw new Error(HARD_LINK_MESSAGE)
   verifiedFileHooks.beforeOpen?.(real)
@@ -95,11 +99,11 @@ export async function withVerifiedFile<T>(p: string, work: (handle: fs.promises.
     throw error
   }
   try {
-    const opened = await handle.stat()
+    const opened = await handle.stat({ bigint: true })
     if (!sameFile(opened, seen)) throw new Error(MOVED_MESSAGE)
     if (!opened.isFile()) throw new Error(`Not a file: ${path.basename(p)}`)
     if (opened.nlink > 1) throw new Error(HARD_LINK_MESSAGE)
-    const result = await work(handle, opened)
+    const result = await work(handle, await handle.stat())
     realAgain(p, real)
     return result
   } finally {
@@ -115,13 +119,13 @@ export function readVerifiedFile(p: string): Promise<Buffer> {
 /** The entries of the folder `p`, read at its real location; throws when it moved (became a link) meanwhile. */
 export async function readVerifiedDir(p: string): Promise<fs.Dirent[]> {
   const real = realLocation(p)
-  const seen = fs.lstatSync(real)
+  const seen = fs.lstatSync(real, { bigint: true })
   if (!seen.isDirectory()) throw new Error(`Not a folder: ${path.basename(p)}`)
   verifiedFileHooks.beforeOpen?.(real)
   const entries = await fs.promises.readdir(real, { withFileTypes: true })
   realAgain(p, real)
-  let after: fs.Stats
-  try { after = fs.lstatSync(real) } catch { throw new Error(MOVED_MESSAGE) }
+  let after: fs.BigIntStats
+  try { after = fs.lstatSync(real, { bigint: true }) } catch { throw new Error(MOVED_MESSAGE) }
   if (!sameFile(after, seen)) throw new Error(MOVED_MESSAGE)
   return entries
 }
@@ -136,7 +140,7 @@ export async function readVerifiedDir(p: string): Promise<fs.Dirent[]> {
 export async function writeVerifiedFile(p: string, content: string): Promise<void> {
   const real = realLocation(p)
   const dir = path.dirname(real)
-  const dirSeen = fs.lstatSync(dir)
+  const dirSeen = fs.lstatSync(dir, { bigint: true })
   if (!dirSeen.isDirectory()) throw new Error(MOVED_MESSAGE)
   let mode: number | null = null
   try {
@@ -154,13 +158,13 @@ export async function writeVerifiedFile(p: string, content: string): Promise<voi
   try {
     // The replaced file's permissions, past the umask (Git keeps the executable bit).
     if (mode !== null) await handle.chmod(mode)
-    const made = await handle.stat()
+    const made = await handle.stat({ bigint: true })
     await handle.writeFile(content, 'utf-8')
     await handle.close()
     // The folder is still the one checked, and the new file is still ours, right before it takes the name.
-    let dirNow: fs.Stats
-    let madeNow: fs.Stats
-    try { dirNow = fs.lstatSync(dir); madeNow = fs.lstatSync(temp) } catch { throw new Error(MOVED_MESSAGE) }
+    let dirNow: fs.BigIntStats
+    let madeNow: fs.BigIntStats
+    try { dirNow = fs.lstatSync(dir, { bigint: true }); madeNow = fs.lstatSync(temp, { bigint: true }) } catch { throw new Error(MOVED_MESSAGE) }
     if (!sameFile(dirNow, dirSeen) || !sameFile(madeNow, made)) throw new Error(MOVED_MESSAGE)
     realAgain(p, real)
     fs.renameSync(temp, real)

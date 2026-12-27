@@ -3,15 +3,19 @@
  * itself passing with no error. A rule removed from the checker fails its test here.
  */
 import { strict as assert } from 'node:assert'
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { after, test } from 'node:test'
-import { checkFolder, seenNumberFindings, uiCalls, type Finding, type RuleId } from '../src/checker'
+import { checkFolder, computeRecordFindings, seenNumberFindings, uiCalls, type Finding, type RuleId } from '../src/checker'
 import { askedAiFindings } from '../src/asked-ai'
 import { APP_UI_VERSION } from '../src/contract'
 import { SAMPLE_DATA, SAMPLE_DIR } from '../src/create'
+import { emptyGuards } from '../src/type-rules'
 import { parseTypeFile } from '../../shared/core/record-types'
+
+const BUYING_DIR = fileURLToPath(new URL('../sample-approval/sample-buying@0.1.0', import.meta.url))
 
 const roots: string[] = []
 after(() => { for (const r of roots) rmSync(r, { recursive: true, force: true }) })
@@ -24,7 +28,7 @@ function variant(edits: Record<string, Array<[string | RegExp, string]> | string
   cpSync(SAMPLE_DIR, dir, { recursive: true })
   for (const [file, change] of Object.entries(edits)) {
     const path = join(dir, file)
-    if (typeof change === 'string') { writeFileSync(path, change); continue }
+    if (typeof change === 'string') { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, change); continue }
     let text = readFileSync(path, 'utf8')
     for (const [from, to] of change) {
       const before = text
@@ -471,6 +475,44 @@ test('type-rule: 決まりの書き間違いは本体の検査が断り、正し
   assert.deepEqual(warnings(right.findings, 'type-rule'), [])
 })
 
+test('type-rule: who_unless の欄が空のまま押せる所を知らせる。必ず入れる操作を通った後の状態と、who_unless の無い型には言わない', () => {
+  const said = (sent: string, extra = '') => {
+    const r = parseTypeFile('ask', `---
+label: 聞く
+version: 1
+storage: server
+fields:
+  title: { label: 件名, kind: text, source: file }
+  owner: { label: 担当, kind: person, source: server }
+  clear: { label: 決められるか, kind: choice, source: server, options: [not_yet, ok] }
+states: [open, waiting, calling, done]
+initial: open
+final: [done]
+actions:
+  sent: { label: 送った, from: [open], to: waiting, who: [owner], ${sent} }
+  call: { label: 電話する, from: [waiting], to: calling, who: [owner] }
+  back: { label: 戻る, from: [calling], to: waiting, who: [owner] }
+${extra}  settle: { label: 決める, from: [waiting], to: done, who: [owner], who_unless: { owner: { clear: not_yet } } }
+---
+`)
+    assert.ok(r.ok, JSON.stringify(r))
+    return emptyGuards(r.definition)
+  }
+  const open = [{ action: 'settle', field: 'clear', states: ['waiting'] }]
+  assert.deepEqual(said('note: optional'), open)
+  assert.deepEqual(said('args: { clear: choice }, optional: [clear]'), open)
+  // Asked for on the way in: never empty there, nor after going round by 「電話する」.
+  assert.deepEqual(said('args: { clear: choice }'), [])
+  // One way in that does not ask is enough.
+  assert.deepEqual(said('args: { clear: choice }', '  skip: { label: 飛ばす, from: [open], to: calling, who: [owner] }\n'), open)
+
+  const { findings } = checkFolder(BUYING_DIR)
+  const told = findings.filter(f => f.where === 'types/purchase.md: actions.proceed.who_unless')
+  assert.deepEqual(told.map(f => [f.rule, f.severity]), [['type-rule', 'info']])
+  assert.match(told[0].message, /「OK の要否」（level）は、「金額を確かめる」 でまだ空のことがあります/)
+  assert.deepEqual(checkFolder(SAMPLE_DIR, SAMPLE_DATA).findings.filter(f => f.where.includes('who_unless')), [])
+})
+
 test('seen-number: seen_on_site without the number\'s heading is only told, never stopped', () => {
   const of = (keyHeading: string) => {
     const r = parseTypeFile('request', `---
@@ -493,4 +535,19 @@ actions:
   }
   assert.deepEqual(of(', key_heading: [申請番号]'), [])
   assert.deepEqual(of('').map(f => [f.severity, f.where]), [['info', 'types/request.md: fields.seen']])
+})
+
+test('compute-record: a function answering with a record it does not read is told before it runs; a text, a type it reads or another name is not', () => {
+  const of = (reads: string, item: string) => variant({
+    'plugin.yaml': [[/^compute:\n/m, `compute:\n  pick:\n    label: 拾う\n    input: {}\n    output:\n      found: { kind: list, of: { ${item} } }\n${reads}    function: functions/pick.js\n`]],
+    'functions/pick.js': 'function compute(input, rows) { return { found: [] } }\n',
+  }).findings
+  assert.deepEqual(errors(of('', 'who: record'), 'compute-record').map(f => f.where), ['plugin.yaml: compute.pick.output.found'])
+  assert.deepEqual(warnings(of('    reads: [deal]\n', 'customer: record, deal: record'), 'compute-record').map(f => f.where), ['plugin.yaml: compute.pick.output.found.customer'])
+  // A shorter name of the type it does not read.
+  const short = { ...checkFolder(SAMPLE_DIR).manifest!, types: ['sales_order', 'deal'], compute: { pick: { label: '拾う', input: {}, reads: ['deal'], output: { found: { kind: 'list' as const, of: { order: 'record' as const } } }, rule: { kind: 'function' as const, file: 'functions/pick.js' } } } }
+  assert.match(computeRecordFindings(short)[0].message, /型「sales_order」/)
+  for (const item of ['deal: record', 'customer: text', 'line: record']) {
+    assert.deepEqual(of('    reads: [deal]\n', item).filter(f => f.rule === 'compute-record' || f.rule === 'package'), [], item)
+  }
 })

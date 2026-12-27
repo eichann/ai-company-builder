@@ -59,6 +59,8 @@ import type { BrowserPcFirst } from '../../browser-request/pc-first'
 import { createBrowserSiteAskTool, type BrowserSiteAskOffer } from '../../browser-request/site-ask-tool'
 import type { HeldOutsideWork } from '../../../shared/ai-turn-steps/outside-work'
 import { narrowedConnection, narrowedReadOnly, turnToolsOf, type TurnNarrowing } from './narrowed-turn'
+import { thisPcNames } from '../../pc-place'
+import { isWrittenFromTop } from '../../../shared/pc-path'
 import { logId, logWarn } from '../../app-log'
 
 export interface ChatServerConfigDeps {
@@ -132,7 +134,7 @@ export interface ChatServerConfigDeps {
   /** An `auto` job's run held for this consultation (クラウド実行 Level 2–3): its `job_step`; null otherwise. */
   jobStep?: (conversationId: string) => ((input: { meetingId: string; note: string }) => Promise<string | null>) | null
   /** The one tool of a run held for a consultation: a correction's `correction_report`, a plugin step's `ask_person` (features/ai-turns/); null otherwise. */
-  runTools?: (conversationId: string) => ExtraRecordTools | null
+  runTools?: RecordToolProviderDeps['runTools']
   /** An outside work's run held for a consultation (outside-work-runs.ts): the work its two tools reach; null otherwise. */
   outsideWork?: (conversationId: string) => HeldOutsideWork | null
   /** A scheduled job's run held for a consultation: where it may write (its deliverable area); null otherwise. */
@@ -202,7 +204,7 @@ function hostOf(url: string): string | undefined {
   try { return new URL(url).hostname || undefined } catch { return undefined }
 }
 
-export function createChatServerConfig(deps: ChatServerConfigDeps): Omit<ChatServerConfig, 'keepAwake'> {
+export function createChatServerConfig(deps: ChatServerConfigDeps) {
   const startedAt = Date.now()
   // 「Web で調べる」: calls per conversation, for the app's lifetime.
   const webResearchBudget = createWebResearchBudget()
@@ -299,10 +301,11 @@ export function createChatServerConfig(deps: ChatServerConfigDeps): Omit<ChatSer
           home,
           companyRoot: root,
           appDataDirs,
-          toolDirs: pathVar.split(process.platform === 'win32' ? ';' : ':').filter(dir => dir.startsWith('/')),
+          toolDirs: pathVar.split(process.platform === 'win32' ? ';' : ':').filter(isWrittenFromTop),
           serverHost: hostOf(deps.serverUrl()),
           // The agents' settings folders as the CLIs will see them (the env allowlist passes both names).
           agentConfigDirs: { codex: shellVars.CODEX_HOME || undefined, claude: shellVars.CLAUDE_CONFIG_DIR || undefined },
+          windows: { dataDirs: { roaming: shellVars.APPDATA || undefined, local: shellVars.LOCALAPPDATA || undefined }, pcNames: thisPcNames() },
         },
       }
     },
@@ -421,7 +424,26 @@ export function createChatServerConfig(deps: ChatServerConfigDeps): Omit<ChatSer
     toolEventPaths: () => deps.agentEvents.paths(),
     onSkillUsed: deps.skillUses ? sighting => deps.skillUses?.observe(sighting) : undefined,
     jobRepeatAsk: deps.jobRepeatAsks ? turn => deps.jobRepeatAsks?.turn(turn) : undefined,
+} satisfies Omit<ChatServerConfig, 'keepAwake'>
 }
+
+/** What of the chat server the app leaves out, and why. Everything else it hands over (`AppChatHooks`). */
+type LeftToTests = keyof Pick<ChatServerConfig,
+  // Where to listen: the app takes the first free port of its range; tests run in parallel and ask for any.
+  | 'listenPort'
+  // Whether Claude Code has a managed sandbox: read from this computer's own settings; tests say it instead.
+  | 'managedSandboxPresent'
+>
+
+/** What the chat server asks of the app itself: all that `createChatServerConfig` does not already answer. */
+export type AppChatHooks = Required<Omit<ChatServerConfig, keyof ReturnType<typeof createChatServerConfig> | LeftToTests>>
+
+/**
+ * The app's chat server (main.ts). Its parts are optional for a test that needs only some; the app hands over every one, so
+ * one that is forgotten — the mark of a private read, a guard — does not compile instead of silently not being there.
+ */
+export function appChatServerConfig(deps: Required<ChatServerConfigDeps>, hooks: AppChatHooks): ChatServerConfig {
+  return { ...createChatServerConfig(deps), ...hooks }
 }
 
 /** Live and archived summaries when the archive's index is read; the live ones alone until then (reading it starts). */

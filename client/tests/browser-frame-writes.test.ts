@@ -30,10 +30,11 @@ import {
   type HeldBody, type HeldPageWrite, type HeldPageWriteAnswer, type WorkFrame,
   BROWSER_TRIAL_WORDS as TW, workTrialCard, workTrialSeenOf, workWindowSend,
 } from '../shared/browser-frame-writes'
+import { cardChecks } from '../src/features/browser-plans/model'
 import { workEndAfterRefusals, workBusinessOf } from '../shared/browser-work-outcome'
-import { readBrowserPageSnapshot, type BrowserBrowseSurface, type BrowserPageSnapshot, type BrowserPageWords } from '../shared/browser-browse'
+import { FRAMES_UNREAD_FOR_AI, readBrowserPageSnapshot, type BrowserBrowseSurface, type BrowserPageSnapshot, type BrowserPageWords } from '../shared/browser-browse'
 import { readBrowserCard } from '../shared/browser-inspection'
-import { browserNeverReadFits, browserWriteAnswerKind } from '../../shared/core/browser-frame-match'
+import { browserNeverReadFits, browserWriteAnswerKind, browserWriteTarget } from '../../shared/core/browser-frame-match'
 import { browserRunWritesProblem } from '../../shared/core/browser-run-log'
 import { browserSkillDeclarationFrom } from '../../shared/core/browser-skill'
 import { browserSkillStepsText } from '../../shared/core/browser-skill-steps'
@@ -343,6 +344,16 @@ test('a write the site refused (a 4xx) is `site-refused`: told refused, the page
   assert.equal(browserRunWritesProblem(writer.log(), 0), null)
 })
 
+test('a write the site answered is kept with its target as the server keys it, the method the site acts on with it; one without an answer has none', async () => {
+  const site: Site = { requests: [], answer: n => (n === 1 ? { status: 422, body: '{}' } : n === 2 ? ok201() : null) }
+  const { writer, calls } = writerWorld([frame({ max: 3, left: 3, fields: { _method: 'PATCH' } })])
+  for (const name of ['a', 'b', 'c', 'd']) await writer.hold(held(site, 'POST', '/coupons', FORM, `_method=PATCH&name=${name}`))
+  const target = { method: 'POST', override: 'PATCH', path: '/coupons' }
+  assert.deepEqual(writer.records().map(r => [r.outcome, r.target]), [['site-refused', target], ['done', target], ['unknown', undefined], ['not-sent', undefined]])
+  const asked = calls.filter(c => c.startsWith('permit')).map(c => browserWriteTarget(JSON.parse(c.slice(c.indexOf('{'), c.lastIndexOf('}') + 1)) as never))
+  assert.deepEqual(asked, [target, target, target], 'the very request the permit was asked for')
+})
+
 test('only the listed 4xx are refused; every other status stays unknown and locks the run (408, 409, 424, 425, 429, proxy codes, 5xx, outside 200–499)', async () => {
   for (const status of [402, 406, 407, 408, 409, 412, 416, 417, 418, 421, 423, 424, 425, 426, 428, 429, 431, 451, 460, 463, 499, 500, 503, 100, 600]) {
     const site: Site = { requests: [], answer: () => ({ status, body: '' }) }
@@ -522,6 +533,8 @@ interface WorkWorld {
   siteDelayMs?: number
   /** The page saves by itself (a timer) right as it is looked at for this snapshot (1-based), after main's wait. */
   saveOnSnapshot?: number
+  /** Every page seen has this many frames that cannot be read. */
+  framesUnread?: number
   /** After the site's answer reaches the page, the page makes one more write (outside the frames) this long after. */
   followUpMs?: number
   /** After a press the page keeps making a write outside the frames every this many ms (a runaway autosave). */
@@ -634,7 +647,7 @@ function workWorld(over: Partial<WorkWorld> = {}) {
       if (++snapshots === w.saveOnSnapshot && hooks) {
         void hooks.holdWrite(held(w.site, 'POST', '/coupons', JSON_TYPE, '{"title":"自動"}', () => new Promise<void>(r => setTimeout(r, w.siteDelayMs ?? 0))))
       }
-      return snapshot('', w.signInFrom !== undefined && snapshots >= w.signInFrom, w.files !== undefined)
+      return { ...snapshot('', w.signInFrom !== undefined && snapshots >= w.signInFrom, w.files !== undefined), ...(w.framesUnread ? { framesUnread: w.framesUnread } : {}) }
     },
     // The screen of this moment (memory only, for the operator): a marker no other channel could carry by chance.
     async screenshot() { w.calls.push('screenshot'); return { mediaType: 'image/jpeg', data: new TextEncoder().encode(`${SCREEN_MARKER}-${++shots}`) } },
@@ -1203,6 +1216,29 @@ test('［やめる］ on the card: nothing is permitted or sent, the run ends, t
   assert.ok(w.calls.includes('frameEnd'))
 })
 
+test('frames the operator could not read: a preview that did not find it and a write nobody read back say so, the number on the card alone', async () => {
+  const lost = workWorld({ answers: ['{"do":"stop","why":"not-found","unread":[]}'], framesUnread: 7, frameStart: () => ({ kind: 'ok', value: started({ needsApproval: true }) }) })
+  const said = await lost.tool.execute({ site: HOST, task: 'x', skill: 'coupons' })
+  assert.ok(said.includes(FRAMES_UNREAD_FOR_AI), said)
+  assert.doesNotMatch(said, /7/)
+  assert.match(lost.wiring.previewCard('u-1', COMPANY, `bo_${'a'.repeat(32)}`)?.card.notes.join() ?? '', /が7個ありました/)
+  const wrote = workWorld({ answers: [CLICK_SAVE, DONE_PLAIN], framesUnread: 7, frameStart: () => ({ kind: 'ok', value: started({ needsApproval: false }) }) })
+  const done = await wrote.tool.execute({ site: HOST, task: 'x', skill: 'coupons' })
+  assert.ok(done.includes(FRAMES_UNREAD_FOR_AI), done)
+  // Finished with all it was asked for: a closer look. Stopped, or a heading it could not read: in sight.
+  const framesAt = (world: ReturnType<typeof workWorld>) => { const c = viewOf(world.wiring)!.card!; return [c.notes, cardChecks(c).alerts].map(x => /が7個ありました/.test(x.join())) }
+  assert.deepEqual(framesAt(wrote), [true, false])
+  for (const last of ['{"do":"stop","why":"not-found","unread":[]}', JSON.stringify({ do: 'done', result: '作りました', unread: [1] })]) {
+    const gap = workWorld({ answers: [CLICK_SAVE, last], framesUnread: 7, frameStart: () => ({ kind: 'ok', value: started({ needsApproval: false }) }) })
+    assert.ok((await gap.tool.execute({ site: HOST, task: 'x', skill: 'coupons', items: ['受付番号'] })).includes(FRAMES_UNREAD_FOR_AI))
+    assert.deepEqual(framesAt(gap), [false, true], last)
+  }
+  // Read back as it was promised and sent: nothing was missed that the AI would have to speak of.
+  const matched = workWorld({ promise: true, answers: [CLICK_SAVE, DONE_PLAIN], reads: { '/coupons/4242': '{"title":"冬のクーポン"}' }, framesUnread: 7, frameStart: () => ({ kind: 'ok', value: { ...BOUND(), afterRead: ['/coupons/{created}'] } }) })
+  const sure = await matched.tool.execute({ site: HOST, task: 'x', skill: 'coupons', values: PERSON })
+  assert.ok(sure.startsWith(W.doneOnward(true)) && !sure.includes(FRAMES_UNREAD_FOR_AI), sure)
+})
+
 test('a pre-approved Skill runs without the card or a preview; one whose text changed shows the card once', async () => {
   const pre = workWorld({ answers: [CLICK_SAVE, DONE_PLAIN], frameStart: () => ({ kind: 'ok', value: started({ needsApproval: false }) }) })
   const said = await pre.tool.execute({ site: HOST, task: 'いつものクーポン', skill: 'coupons' })
@@ -1553,8 +1589,8 @@ test('the card offers ［済んでいた］［されていなかった］ for a 
 
 test('only the card reaches the person\'s answer: no AI tool, agent or chat server names it', () => {
   const root = new URL('../electron/', import.meta.url)
-  const files = (dir: URL): string[] => readdirSync(dir, { withFileTypes: true }).flatMap(d => (d.isDirectory() ? files(new URL(`${d.name}/`, dir)) : d.name.endsWith('.ts') ? [new URL(d.name, dir).pathname] : []))
-  const naming = (word: RegExp) => files(root).filter(f => word.test(readFileSync(f, 'utf8'))).map(f => f.slice(root.pathname.length)).sort()
+  const files = readdirSync(root, { recursive: true, encoding: 'utf8' }).map(f => f.replace(/\\/g, '/')).filter(f => f.endsWith('.ts'))
+  const naming = (word: RegExp) => files.filter(f => word.test(readFileSync(new URL(f, root), 'utf8'))).sort()
   // A list's card too (list-work.ts `act`): its press, and its answer about a row in doubt.
   assert.deepEqual(naming(/frameConfirm/), ['features/browser/lines-api.ts', 'features/browser/list-work.ts', 'features/browser/work-cards.ts'])
   assert.deepEqual(naming(/\brequestPress\b/), ['features/browser/lines-api.ts', 'features/browser/list-work.ts'])

@@ -12,11 +12,12 @@ import { RECORD_ID_RE } from '../../../shared/core/records'
 import { readableRows } from '../readable-row'
 import { recordReader } from '../record-access'
 import type { Member } from '../access'
+import { stepAllowsCall, stepAllowsConnectorRole, stepAllowsOperation } from '../../../shared/core/plugin-step-connector'
 import { stepMayCompute, stepRunMayWrite, type StepRunWrite } from '../../../shared/core/plugin-step-runs'
 import { notInStep } from '../not-in-step'
 import { ok, type Outcome, type Refusal } from '../outcome'
 import type { PluginEvaluation } from './plugin-evaluation'
-import { boundStepOf, parsePluginRunStep, runClaimedIn, stepAllowsCall, stepAllowsConnectorRole, stepAllowsOperation, stepOf, type RunStepOf } from '../plugin-operation-checks'
+import { boundStepOf, parsePluginRunStep, runClaimedIn, stepOf, type RunStepOf } from '../plugin-operation-checks'
 import type { Clock } from '../../ports/clock'
 import type { PluginServiceDeps } from './plugin-service-common'
 import type { PluginShelf } from './plugin-shelf'
@@ -128,8 +129,10 @@ export function createPluginRunGate(deps: Pick<PluginServiceDeps, 'companyData' 
       if (runId === null) return null
       const at = await stepNow(member, { runId, conversationId: null })
       if (at === null) return null
-      // A route that answers for itself (a plugin's create, a Drive put) is never a timed step's: nobody is there to see it.
-      if (write.kind === 'own-gate' && await deps.occurrenceStepOf(member.companyId, runId) !== null) return notInStep('write')
+      // A route that answers for itself (a plugin's create, a Drive put) is never a `when` step's — a timed one's or an
+      // arrival's: nobody is there to see it.
+      if (write.kind === 'own-gate' && (companyData.forCompany(member.companyId).aiRuns.byId(runId)?.subject.kind === 'step-arrival'
+        || await deps.occurrenceStepOf(member.companyId, runId) !== null)) return notInStep('write')
       return at !== false && stepRunMayWrite(at.step, write.kind === 'action' ? { ...write, type: typeOf(member, write.recordId) ?? write.type } : write) ? null : notInStep('write')
     },
   }

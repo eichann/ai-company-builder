@@ -2,6 +2,8 @@
 // small ports, each function taking its port last (default window.electronAPI).
 // Main asks the company server with the member's session.
 import type { ElectronPort } from '../../shared/ipc/electron-api'
+import { undoConfirmed, undoResultView } from '../../../shared/plugin-operations'
+import { OUTSIDE_FALLBACK } from '../../../../shared/core/outside-words'
 import { NO_NOTICES, type NoticesState } from '../../../shared/notifications-app'
 
 /** Following a company's turn and notices: main checks with the server (start, every 5 minutes, signals). */
@@ -73,9 +75,9 @@ export function undoNoticedChange(companyId: string, recordId: string, version: 
 export type NoticeOperationUndo = ElectronPort<'undoPluginOperation'>
 export async function undoNoticedAiChange(companyId: string, pluginId: string, operationId: string, writes: NoticeOperationUndo = window.electronAPI): Promise<{ success: true } | { success: false; error: string }> {
   const r = await writes.undoPluginOperation(companyId, pluginId, operationId)
-  if (r?.success && r.operation.state === 'applied') return { success: true }
-  if (r?.success) return { success: false, error: '元に戻せたか分かりません。HubSpot で確かめてください。' }
-  return { success: false, error: r?.error ?? '元に戻せませんでした。そのあとに変わったかもしれません。' }
+  if (!r) return { success: false, error: '元に戻せませんでした。そのあとに変わったかもしれません。' }
+  if (undoConfirmed(r)) return { success: true }
+  return { success: false, error: undoResultView({ systemLabel: OUTSIDE_FALLBACK, fields: [] }, r).message }
 }
 
 export function setNoticeSetting(companyId: string, kind: string, on: boolean, writes: NoticesWrites = window.electronAPI) {

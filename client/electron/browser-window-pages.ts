@@ -312,6 +312,11 @@ export function createSitePages<Window extends SiteWindow<Page>, Page extends Si
     clearTimeout(timer)
     return usable() && documents.get(on) === at ? said : null
   }
+  /**
+   * What a page says of itself now, asked only where it can answer at once: null of one loading behind its own held write,
+   * where nothing is asked at all (only `heldPage` and the login's mark are asked there, by `whileHeld`).
+   */
+  const inWorldNow = async (code: string, on: Page): Promise<unknown> => (!on.isDestroyed() && holds(on) && on.isLoadingMainFrame() ? null : inWorld(code, on))
   const readFields = async (read: (code: string) => Promise<unknown>) => {
     const text = await read(BROWSER_FIELD_HEADINGS_SCRIPT)
     return typeof text === 'string' ? readBrowserFieldHeadings(text) : null
@@ -337,7 +342,7 @@ export function createSitePages<Window extends SiteWindow<Page>, Page extends Si
   /** The document the operator was last shown: its numbers and points mean nothing on another one. */
   let shownDocument: SeenDocument | null = null
   return {
-    first, operated, inWorld, whileHeld, heldPage, closeSecond,
+    first, operated, inWorld, inWorldNow, whileHeld, heldPage, closeSecond,
     /** No write of that page is held any more. */
     heldOver: tidy,
     /** One action of the operator, with what may be asked of its page while a write is held made ready before it. */

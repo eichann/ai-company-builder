@@ -57,6 +57,8 @@ export interface InboxRepository {
   saveSettings(settings: string, at: string, by: string): void
 
   message(channel: InboxChannel, messageId: string): InboxMessageRow | null
+  /** A mail this member sent, by the pointer of its copy in their own mailbox. */
+  sentBySource(reporterId: string, sourceRef: string): InboxMessageRow | null
   /** The interactions any of these messages belong to (a thread's earlier messages), oldest message first. */
   interactionsOf(channel: InboxChannel, messageIds: string[]): string[]
   messagesOf(interactionId: string): InboxMessageRow[]

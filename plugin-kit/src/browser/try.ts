@@ -14,7 +14,7 @@ import { browserFrameMismatch, browserNeverReadFits } from '../../../shared/core
 import { browserPromiseImplicitField } from '../../../shared/core/browser-run-promise'
 import { browserConfirmUnexplained, parseBrowserSkillDeclaration, type BrowserSkillWrite } from '../../../shared/core/browser-skill'
 import { buildReplica, heldCard, pageFills, replicaPageProblem, valueFinder } from './replica'
-import { siteExpired, type SitePage, type SiteSendPage, type SiteShape } from './site'
+import { siteExpired, type SitePage, type SiteSendPage, type SiteShape, type SiteValues } from './site'
 
 export interface TryCard {
   page: string
@@ -33,7 +33,7 @@ export interface TryResult {
   reads: Array<{ page: string; lines: Array<{ heading: string; value: string }> }>
   /** Requests to anywhere but the sample's host: refused (counted). */
   outside: number
-  /** What the real app does not do yet (`buildReplica`'s `notYet`): `ok` is false while any is here. */
+  /** What the sample cannot show (`buildReplica`'s `notYet`): `ok` is false while any is here. */
   notYet: string[]
 }
 
@@ -41,8 +41,8 @@ export interface TryInput {
   site: SiteShape
   /** Null: the sample has no `browser.yaml` (every page is only read). */
   skillText: string | null
-  /** The values by heading (a `bind` label, a `show` heading or the field's own label). */
-  values: Record<string, string>
+  /** The values by heading (a `bind` label, a `show` heading or the field's own label; a table's rows under its own). */
+  values: SiteValues
   /** Press 「申請する」 on a card (false: the card is shown, nothing is sent). */
   press: boolean
   today: string
@@ -57,7 +57,7 @@ const formFields = (body: string): Map<string, string> => {
 }
 
 /** The kit's own answer to a send of a target: what the permit would decide, then the sample's answer. */
-function decide(frame: BrowserSkillWrite, idx: number, sent: Map<string, string>, values: Record<string, string>, press: boolean, card: (c: TryCard) => void, pageTitle: string): { send: boolean; why: string } {
+function decide(frame: BrowserSkillWrite, idx: number, sent: Map<string, string>, values: SiteValues, press: boolean, card: (c: TryCard) => void, pageTitle: string): { send: boolean; why: string } {
   const find = valueFinder(values)
   for (const [field, label] of Object.entries(frame.bind ?? {})) {
     const promised = find(label)
@@ -170,8 +170,9 @@ export async function tryBrowserStep(input: TryInput): Promise<TryResult> {
       if (p.kind === 'read') {
         const lines: Array<{ heading: string; value: string }> = []
         for (const x of p.shows) {
-          const value = (await tab.textContent(`[data-shows="${x.name}"]`)) ?? ''
-          if (valueFinder(input.values)(x.label) === undefined) { result.ok = false; result.log.push(`「${p.title}」：「${x.label}」の値が値のファイルにありません。`) }
+          const given = valueFinder(input.values)(x.label)
+          const value = !x.columns ? (await tab.textContent(`[data-shows="${x.name}"]`)) ?? '' : await tab.locator(`[data-shows="${x.name}"] tr`).evaluateAll(rows => rows.map(r => Array.from(r.children, c => c.textContent ?? '').join(' | ')).join('\n'))
+          if (given === undefined) { result.ok = false; result.log.push(`「${p.title}」：「${x.label}」の値が値のファイルにありません。`) }
           else lines.push({ heading: x.label, value })
         }
         result.reads.push({ page: p.title, lines })

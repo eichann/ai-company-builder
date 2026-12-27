@@ -2,9 +2,11 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { placeInCompany, windowsFullPath, writtenFrom } from '../shared/pc-path'
+import { isShareOf, placeInCompany, windowsFullPath, writtenFrom } from '../shared/pc-path'
+import { isUnreadFromTop, placeInCompany as placeOnThisPc } from '../electron/pc-place'
 import { describePath } from '../shared/agent-events'
 import { newFilesOfCall } from '../shared/consultation-task'
 import { companyRelativePath } from '../shared/review-request'
@@ -105,6 +107,33 @@ test('a path without its drive is on the drive it is used from', () => {
   assert.equal(placeInCompany('C:\\acme', 'a.md', '/acme').kind, 'unknown')
   assert.equal(writtenFrom('E:\\x', '\\w\\acme'), 'E:\\w\\acme')
   assert.equal(writtenFrom('E:\\x', '\\\\server\\share'), '\\\\server\\share')
+  // …and stays on it after `cd /d/x`; a Mac's `/d/x` is a folder.
+  for (const cd of ['/d/x', '/D/x', 'D:/x', 'D:\\x']) assert.equal(acme(writtenFrom(writtenFrom('C:\\acme', cd), '\\w\\acme\\a.md')), 'a.md', cd)
+  assert.equal(writtenFrom(writtenFrom('C:\\acme', '/d/x'), 'E:/y'), 'E:/y')
+  assert.equal(writtenFrom('/co', '/d/x'), '/d/x')
+})
+
+test('a network folder is another PC\'s only when its name says so plainly', () => {
+  const names = ['Tokyo-Sales-Note-0123.example.local', '192.168.0.5', '']
+  for (const own of ['\\\\tokyo-sales-note-0123\\Users\\a.md', '//TOKYO-SALES-NOTE-0123/Users/a.md', '\\\\?\\UNC\\Tokyo-Sales-Note-0123\\Users\\a.md', '//tokyo-sales-note-0123.example.local/s/a', '//TOKYO-SALES-NOT/s/a', '//192.168.0.5/s/a', '//tokyo-sales-note-0123@80/s/a', '//tokyo-sales-note-0123./s/a', '//ＴＯＫＹＯ-sales-note-0123 /s/a'])
+    assert.equal(isShareOf(names, own), true, own)
+  for (const other of ['//tokyo-sales-note/s/a', '//fileserver/s/a', '//192.168.0.6/s/a', '//192/s/a', '//?/C:/a', 'C:/tokyo-sales-note-0123/a', '/tokyo-sales-note-0123/a', '///s/a']) assert.equal(isShareOf(names, other), false, other)
+
+  // Elsewhere: an ordinary name, or four plain numbers.
+  for (const odd of ['localhost', '127.0.0.1', '0.0.0.0', '3232235525', '0xc0a80005', '192.168.5', '192.168.000.005', 'fe80--1.ipv6-literal.net', '[::1]', '192', 'localhost ', '127.0.0.1..', '127.0.0.１', '127.0.0.1.nip.io', 'ｌｏｃａｌｈｏｓｔ', 'a b', '١٢٧.0.0.1']) assert.equal(placeInCompany(ROOT, `//${odd}/work/a.md`).kind, 'unknown', odd)
+  for (const plain of ['fileserver', '192.168.0.6', 'files.example.local', '3f-printer', '営業部サーバー', 'サーバー_2', 'fileserver.', 'fileserver@8080']) assert.equal(placeInCompany(ROOT, `//${plain}/work/a.md`).kind, 'outside', plain)
+
+  const own = `\\\\${os.hostname()}\\work\\a.md`
+  assert.deepEqual([own, '//fileserver.example/work/a.md'].map(w => placeOnThisPc(ROOT, w).kind), ['unknown', 'outside'])
+  assert.equal(placeOnThisPc(ROOT, 'a.md', path.win32.dirname(own)).kind, 'unknown')
+  assert.equal(isUnreadFromTop(ROOT, own), true)
+  assert.equal(decideToolWrite(guard(), 'Write', { file_path: own }, ROOT).deny, true)
+  assert.equal(decideToolWrite(guard(), 'Write', { file_path: '//fileserver.example/work/a.md' }, ROOT).deny, false)
+  // A company folder that is itself on a share, and a Mac: as they were.
+  const share = `\\\\${os.hostname()}\\work`
+  assert.deepEqual(placeOnThisPc(share, own), { kind: 'inside', rel: 'a.md' })
+  assert.deepEqual(placeOnThisPc(share.replace(/\\/g, '/'), own), { kind: 'inside', rel: 'a.md' })
+  assert.deepEqual(placeOnThisPc('/co', `//${os.hostname()}/a.md`), placeInCompany('/co', `//${os.hostname()}/a.md`))
 })
 
 test('a folder on a share, and a folder known by its short name', () => {
@@ -262,4 +291,6 @@ test('a path\'s spelling is read in pc-path.ts alone; what an AI wrote is asked 
   const drives = [...code].filter(([, text]) => /\[(?:A-Za-z|a-zA-Z|A-Z|a-z)\]\)?:/.test(text)).map(([f]) => f).sort()
   assert.deepEqual(drives, Object.keys(LOOKS_FOR_A_DRIVE).sort(), 'ask placeInCompany / isWrittenFromTop (shared/pc-path.ts)')
   assert.deepEqual([...code].filter(([f, text]) => f.startsWith('electron/') && /\brepoRelativePath\b/.test(text)).map(([f]) => f), [], 'ask placeInCompany: null cannot say "not read"')
+  // What only this PC knows (its own name) is asked with it: the main process has one way in.
+  assert.deepEqual([...code].filter(([f, text]) => f.startsWith('electron/') && /import[^;]*?\b(placeInCompany|isUnreadFromTop)\b[^;]*?shared\/pc-path'/.test(text.replace(/\n(?=import)/g, ';\n'))).map(([f]) => f), ['electron/pc-place.ts'], 'ask electron/pc-place.ts')
 })

@@ -54,6 +54,8 @@
  * - `left-out-choice`   an option or state added since the version beside it, which a 業務の関数 or a table names the
  *                       others of but not this one (left-out-choices.ts): a table certain to send it to `otherwise`
  *                       (warning), anything else to look at (info). Said, too, when that earlier version cannot be read.
+ * - `compute-record`    a 業務の関数 answering with a record's id of a type it does not read: every such answer is refused when it
+ *                       runs. Certain when it reads nothing (error); told by the name of the value otherwise (warning).
  * - `connector-use`     an object, operation or call the connector beside it (`real.connector`) does not declare, or one used in a
  *                       way it does not allow: the shelf refuses to put the two together (connector-use.ts).
  * - `sample-data`       the sample company itself (unknown people, roles, settings, states).
@@ -72,7 +74,7 @@ import { procedureFindings } from './procedure-tools'
 import { redPresses } from './screen-look'
 import { loadSampleData, sampleDataProblems, typesWithCore, type SampleData } from './sample-data'
 import { serverRefusalFindings } from './server-refusals'
-import { unreachableNeeds } from './type-rules'
+import { emptyGuards, unreachableNeeds } from './type-rules'
 import { nameClashes, type NameClash } from './ui-names'
 import { waitingFindings } from './waiting-states'
 import { writtenBackFindings } from './written-back'
@@ -87,6 +89,8 @@ export type RuleId = 'package' | 'dead-end' | 'step-records' | 'not-written-back
   | 'waiver'
   /** Something the connector beside it does not declare (connector-use.ts). */
   | 'connector-use'
+  /** A 業務の関数 answering with a record it does not read. */
+  | 'compute-record'
 
 export interface Finding {
   rule: RuleId
@@ -161,11 +165,29 @@ export function checkPackage(pkg: PackageFiles, data: SampleData | null): CheckR
   findings.push(...sheetWordFindings(manifest, types))
   findings.push(...seenNumberFindings(types))
   findings.push(...ruleFindings(manifest, types))
+  findings.push(...computeRecordFindings(manifest))
   findings.push(...roleFindings(manifest, types, data))
   findings.push(...settingFindings(manifest, pkg))
   findings.push(...uiFindings(manifest, types, pkg))
   if (data) for (const p of sampleDataProblems(data, manifest, typesWithCore(types))) add('sample-data', 'error', 'sample', p)
   return { findings, manifest, types, fingerprint: fingerprintOf(pkg), pkg }
+}
+
+/** The core refuses an answer naming a record the function was not given (`computeAnswerProblem`), and the declaration does not say of which type a `record` is. */
+export function computeRecordFindings(manifest: PluginManifest): Finding[] {
+  return Object.entries(manifest.compute ?? {}).flatMap(([name, c]) => Object.entries(c.output).flatMap(([list, o]): Finding[] => {
+    const records = o.kind === 'list' ? Object.entries(o.of).filter(([, kind]) => kind === 'record').map(([k]) => k) : []
+    const where = `plugin.yaml: compute.${name}.output.${list}`
+    if (records.length > 0 && c.reads.length === 0) {
+      return [{ rule: 'compute-record', severity: 'error', where, message: `関数「${c.label}」は記録の id（${records.join('・')}）を答えますが、読む型がありません。答えられるのは reads に書いた型の記録だけなので、動かすと必ず断られます。reads にその型を足してください` }]
+    }
+    // `order` for the type `sales_order` is how such a value is usually named.
+    const named = (types: readonly string[], k: string) => types.find(t => t === k || t.endsWith(`_${k}`))
+    return records.flatMap((k): Finding[] => {
+      const type = named(c.reads, k) ? undefined : named(manifest.types, k)
+      return type === undefined ? [] : [{ rule: 'compute-record', severity: 'warning', where: `${where}.${k}`, message: `関数「${c.label}」の答え「${k}」は、型「${type}」の記録の id のようですが、reads に「${type}」がありません。答えられるのは reads に書いた型の記録だけで、ほかの型の id は動かすと断られます。reads に足すか、id でなく文字で渡すなら text にしてください` }]
+    })
+  }))
 }
 
 /**
@@ -187,7 +209,7 @@ export function typeNameMatch(message: string, manifestText: string): string {
 }
 
 export function ruleFindings(manifest: PluginManifest, types: Record<string, TypeDefinition>): Finding[] {
-  return [...typeRuleFindings(manifest, types), ...createAndUniqueFindings(types)]
+  return [...typeRuleFindings(manifest, types), ...emptyGuardFindings(types), ...createAndUniqueFindings(types)]
 }
 
 /** What `unique` does, said once per key (shared/core/type-create.ts); a `create_who` role is the package check's. */
@@ -195,6 +217,14 @@ function createAndUniqueFindings(types: Record<string, TypeDefinition>): Finding
   return Object.entries(types).flatMap(([name, t]) => Object.entries(t.unique ?? {}).map(([key, k]): Finding => ({
     rule: 'unique', severity: 'info', where: `types/${name}.md: unique.${key}`,
     message: `${k.fields.map(f => `「${t.fields[f].label}」`).join('×')}が同じ記録は、サーバーが1つだけにします（画面・AI・取り込みのどれからでも。取り込みでは2つ目を飛ばします）。どれかが空の記録は数えません`,
+  })))
+}
+
+/** A `who_unless` that may hold nothing back where the action is pressed (told only: an empty field may be meant to). */
+function emptyGuardFindings(types: Record<string, TypeDefinition>): Finding[] {
+  return Object.entries(types).flatMap(([name, t]) => emptyGuards(t).map((g): Finding => ({
+    rule: 'type-rule', severity: 'info', where: `types/${name}.md: actions.${g.action}.who_unless`,
+    message: `「${t.fields[g.field].label}」（${g.field}）は、${g.states.map(s => `「${t.stateLabels?.[s] ?? s}」`).join('・')} でまだ空のことがあります。空の間は、who_unless は操作「${t.actions[g.action].label}」を止めません。空なら押せてよい時は、このままで構いません。止めたい時は、その状態に入る操作の args に、省けない引数としてこの欄を足してください`,
   })))
 }
 
@@ -221,43 +251,53 @@ const HELPER_OPS: Record<string, string> = {
 const CHAT_RE = /AI\s*に(?:相談|聞く|質問|話しかけ)|チャット|\b(?:chat|consult)[-_ ]?(?:panel|box|input|log|messages?|send)\b|相談(?:する|欄|の欄)/i
 const ON_SCREEN = { from: 'plugin', by: 'person' } as const
 
-const fromStates = (t: TypeDefinition, from: string[] | null): string[] => from ?? t.states.filter(s => !t.final.includes(s))
+export const fromStates = (t: TypeDefinition, from: string[] | null): string[] => from ?? t.states.filter(s => !t.final.includes(s))
 /** A person may run it: `who` names someone other than the AI or the system, and a person's screen may call it. */
-const byAPerson = (a: ActionDef): boolean => a.who.some(w => w !== 'ai' && w !== 'system') && (reaches(a, { from: 'core', by: 'person' }) || reaches(a, ON_SCREEN))
+export const byAPerson = (a: ActionDef): boolean => a.who.some(w => w !== 'ai' && w !== 'system') && (reaches(a, { from: 'core', by: 'person' }) || reaches(a, ON_SCREEN))
 /** The fields through which a record is someone's turn (plugin-steps.ts: an `ai_turn` step runs for its assignee or next actor). */
 const TURN_FIELDS = ['assignee', 'next_actor']
+
+/** What is open in a type's flow, state by state: said by the check here, and by the flow picture (flow.ts) in a client's words. */
+export interface StateProblem { kind: 'no-way-out' | 'not-reached' | 'ai-no-human'; state: string }
+
+export function stateProblems(t: TypeDefinition): StateProblem[] {
+  const actions = Object.values(t.actions)
+  // A type without actions (a 相手, a reference list) is not a flow: nothing waits on it.
+  if (actions.length === 0) return []
+  const out: StateProblem[] = []
+  const leaves = (s: string) => actions.some(a => fromStates(t, a.from).includes(s) && a.to !== null && a.to !== s)
+  // Reachable: walked from where records start (a loop of states nothing enters is not reached).
+  const reached = new Set<string>([...(t.initial ? [t.initial] : []), ...(t.createStates ?? [])])
+  for (let grew = true; grew;) {
+    grew = false
+    for (const a of actions) {
+      if (a.to && !reached.has(a.to) && fromStates(t, a.from).some(s => reached.has(s))) { reached.add(a.to); grew = true }
+    }
+  }
+  for (const state of t.states) {
+    if (!t.final.includes(state) && !leaves(state)) out.push({ kind: 'no-way-out', state })
+    if (!reached.has(state) && t.initial !== null) out.push({ kind: 'not-reached', state })
+  }
+  for (const state of aiTurnStates(t)) {
+    // A person takes the work back: an action they can run from a screen that moves the record out of the AI's state.
+    if (!actions.some(a => fromStates(t, a.from).includes(state) && byAPerson(a) && a.to !== null && a.to !== state)) out.push({ kind: 'ai-no-human', state })
+  }
+  return out
+}
+
+const STATE_FINDINGS: Record<StateProblem['kind'], { rule: RuleId; severity: Severity; say: (state: string) => string }> = {
+  'no-way-out': { rule: 'dead-end', severity: 'error', say: s => `状態「${s}」は終わりの状態ではないのに、ここから動く操作がありません。仕事がここで止まったままになります（final に入れるか、出ていく操作を足してください）` },
+  'not-reached': { rule: 'dead-end', severity: 'warning', say: s => `状態「${s}」にはどの操作でもたどり着きません` },
+  'ai-no-human': { rule: 'ai-turn-no-human', severity: 'error', say: s => `状態「${s}」は AI の番ですが、人がこの状態から先へ動かす操作がありません。AI が止まったとき、人が引き取れません（who に担当などの人を入れ、via に screen か plugin を含み、to で別の状態へ移る操作を足してください）` },
+}
 
 /** Dead ends, unreachable states, AI turns nobody can take back, steps that never start. */
 export function flowFindings(manifest: PluginManifest, types: Record<string, TypeDefinition>): Finding[] {
   const out: Finding[] = []
   for (const [name, t] of Object.entries(types)) {
-    const actions = Object.values(t.actions)
-    // A type without actions (a 相手, a reference list) is not a flow: nothing waits on it.
-    if (actions.length === 0) continue
-    const leaves = (s: string) => actions.some(a => fromStates(t, a.from).includes(s) && a.to !== null && a.to !== s)
-    // Reachable: walked from where records start (a loop of states nothing enters is not reached).
-    const reached = new Set<string>([...(t.initial ? [t.initial] : []), ...(t.createStates ?? [])])
-    for (let grew = true; grew;) {
-      grew = false
-      for (const a of actions) {
-        if (a.to && !reached.has(a.to) && fromStates(t, a.from).some(s => reached.has(s))) { reached.add(a.to); grew = true }
-      }
-    }
-    for (const s of t.states) {
-      if (!t.final.includes(s) && !leaves(s)) {
-        out.push({ rule: 'dead-end', severity: 'error', where: `types/${name}.md: ${s}`, message: `状態「${s}」は終わりの状態ではないのに、ここから動く操作がありません。仕事がここで止まったままになります（final に入れるか、出ていく操作を足してください）` })
-      }
-      if (!reached.has(s) && t.initial !== null) {
-        out.push({ rule: 'dead-end', severity: 'warning', where: `types/${name}.md: ${s}`, message: `状態「${s}」にはどの操作でもたどり着きません` })
-      }
-    }
-    const aiStates = aiTurnStates(t)
-    for (const s of aiStates) {
-      // A person takes the work back: an action they can run from a screen that moves the record out of the AI's state.
-      const takeBack = actions.some(a => fromStates(t, a.from).includes(s) && byAPerson(a) && a.to !== null && a.to !== s)
-      if (!takeBack) {
-        out.push({ rule: 'ai-turn-no-human', severity: 'error', where: `types/${name}.md: ${s}`, message: `状態「${s}」は AI の番ですが、人がこの状態から先へ動かす操作がありません。AI が止まったとき、人が引き取れません（who に担当などの人を入れ、via に screen か plugin を含み、to で別の状態へ移る操作を足してください）` })
-      }
+    for (const p of stateProblems(t)) {
+      const { rule, severity, say } = STATE_FINDINGS[p.kind]
+      out.push({ rule, severity, where: `types/${name}.md: ${p.state}`, message: say(p.state) })
     }
   }
   const all = typesWithCore(types)

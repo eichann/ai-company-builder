@@ -32,6 +32,20 @@ export interface NotificationRow {
   forUserId?: string | null
 }
 
+/**
+ * One run's notices for outside ACB, gathered while it runs (services/notifications.ts `tellTogether`, the only one that
+ * makes and empties it). Whoever writes records for the run only hands it on with each change.
+ */
+export interface NoticesTogether { rows: NotificationRow[] }
+
+/** How notices are told outside: member by member, each member's made right before it is sent. */
+export interface ToldOutside {
+  /** Who reads what as things stand when this is asked (once for each member): whether the notice's member reads its record. */
+  readsNow(): (row: NotificationRow) => boolean
+  /** One run's (`tellTogether`): from a few records on, a member is told of them in one message. */
+  oneRun: boolean
+}
+
 export interface NotificationRepository {
   /** Insert these notices; a row whose dedupe key the member already has is skipped. The ids written. */
   insert(rows: NotificationRow[]): string[]

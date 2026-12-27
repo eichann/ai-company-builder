@@ -5,7 +5,8 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { z } from 'zod'
 import type { claudeCode } from 'ai-sdk-provider-claude-code'
-import { createClaudeConnection, type ClaudeConnectionConfig } from '../electron/agents/claude'
+import { CLAUDE_TOOLS_OF_SH, createClaudeConnection, type ClaudeConnectionConfig } from '../electron/agents/claude'
+import { osAbilities } from '../electron/os-abilities'
 import { createCodexConnection } from '../electron/agents/codex'
 import { aiTurnStepAllowsRecordTool, aiTurnStepDefinition } from '../shared/ai-turn-steps/registry'
 import { aiTurnRouteAllowed } from '../../shared/core/ai-turn-routes'
@@ -23,6 +24,8 @@ const claudeConfig: ClaudeConnectionConfig = {
 const text = async () => '{}'
 const spec = (name: string) => ({ name, description: name, schema: z.object({}), readOnly: true })
 
+const BROWSER_TOOL_IDS = ['request', 'inspect', 'site_ask'].map(name => `mcp__acb_browser__browser_${name}`)
+
 function optionsOf(unattended: boolean) {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let options: any
@@ -34,6 +37,10 @@ function optionsOf(unattended: boolean) {
     companyFiles: { execute: text },
     review: { execute: text },
     webResearch: { execute: text },
+    browserRequest: { description: 'd', execute: text },
+    browserInspect: { description: 'd', execute: text },
+    browserSiteAsk: { description: 'd', execute: text },
+    browserStandIn: { description: 'd', execute: text },
     records: { specs: [spec('minutes_read'), spec('records_create')], execute: text, close: async () => {}, instructions: '' },
     askUser: async () => ({ answers: {} }) as never,
     ...(unattended ? { unattended: { builtinTools: aiTurnStepDefinition('minutes-reading').tools.builtinTools } } : {}),
@@ -56,14 +63,16 @@ test('an unattended run loads none of the member\'s settings, MCP servers, hooks
   // Anything else is refused, never asked (nobody is watching), even in bypass mode.
   const answer = await o.canUseTool('Bash', { command: 'curl https://example.com' }, { toolUseID: 't1' })
   assert.equal(answer.behavior, 'deny')
+  for (const id of BROWSER_TOOL_IDS) assert.equal((await o.canUseTool(id, {}, { toolUseID: 't1' })).behavior, 'deny', id)
 })
 
 test('a member\'s own consultation keeps its settings, MCP servers and tools', () => {
   const o = optionsOf(false)
   assert.deepEqual(o.settingSources, ['user', 'project'])
   assert.equal(o.strictMcpConfig, undefined)
-  assert.equal(o.tools, undefined)
+  assert.deepEqual(o.tools, osAbilities().commandsRunInShAlone ? undefined : CLAUDE_TOOLS_OF_SH)
   assert.ok(Object.keys(o.mcpServers).length > 1)
+  for (const id of BROWSER_TOOL_IDS) assert.ok(o.allowedTools.includes(id), id)
 })
 
 test('a set watch\'s run may read its pinned Skill copy outside the working folder, and an ordinary run gets no such folder', () => {

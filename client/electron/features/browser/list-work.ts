@@ -101,6 +101,8 @@ export interface BrowserListStart {
   file?: BrowserListView['file']
   /** What the member gave by their own hand (member-given.ts; none: nothing of the table is taken for theirs). */
   given?: MemberRows
+  /** `asker()` as taken when the AI asked, before anything was read: a list is only begun for the member who is still there. */
+  still(): boolean
   onCard(cardId: string): void
 }
 
@@ -211,13 +213,15 @@ function rowAfter(g: RowRun): { now: ListRowNow | null; stop: ListStop | null } 
   // Let go, and nobody says how it ended: in doubt too.
   const standing = g.ended?.standing ?? (g.let ? 'in-doubt' : 'not-done')
   if (standing === 'in-doubt') return { now: { state: 'unknown' }, stop: null }
-  if (standing === 'done') return { now: { state: 'done', ...(end?.kind === 'done' && end.business === 'matched' ? {} : { unseen: true as const }) }, stop: end?.kind === 'done' && end.business === 'differs' ? { kind: 'could-not', why: T.differs(g.row) } : g.stop }
   const bySite = g.ended?.notDone.find(r => r.outcome === 'site-refused')
-  if (bySite) return { now: { state: 'refused', why: T.siteRefused(bySite.status) }, stop: null }
+  // The row's own answer never hides why its run ended: a reason that is the list's stops it, whatever became of the row.
   const ofEnd: ListStop | null = end?.kind !== 'stopped' ? null
-    : end.why === 'need-login' ? { kind: 'login', row: g.row }
+    // 「まだ送っていません」 is said of this row only when it has no answer of its own.
+    : end.why === 'need-login' ? { kind: 'login', ...(standing === 'done' || bySite ? {} : { row: g.row }) }
       : end.why === 'other-account' || end.why === 'account-unread' ? { kind: 'could-not', why: end.why === 'other-account' ? T.accountChanged : T.accountUnread, openSite: true }
       : NOT_THE_ROW.includes(end.why) ? { kind: 'could-not', why: end.why === 'earlier-unknown' ? T.inDoubt : fact(BROWSER_WORK_WORDS.stoppedBy[end.why]) } : null
+  if (standing === 'done') return { now: { state: 'done', ...(end?.kind === 'done' && end.business === 'matched' ? {} : { unseen: true as const }) }, stop: end?.kind === 'done' && end.business === 'differs' ? { kind: 'could-not', why: T.differs(g.row) } : g.stop ?? ofEnd }
+  if (bySite) return { now: { state: 'refused', why: T.siteRefused(bySite.status) }, stop: ofEnd }
   const stop = g.stop ?? ofEnd ?? (g.ended ? null : { kind: 'could-not', why: fact(g.words || BROWSER_WORK_WORDS.failed) })
   // Let in once, the server never takes this row under this name again.
   // Said on the row too: the last row of a list leaves it through, with no stop to say why.
@@ -233,6 +237,8 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
   const lists = new Map<string, Live>()
   /** Whose lists were read from the disk: server, account and company. */
   const read = new Set<string>()
+  /** Bumped by `clear()` (sign-out), as this PC's registration keeps it (device.ts). */
+  let generation = 0
 
   const live = (owner: ListOwner, kept: KeptList, leaving: boolean): Live => {
     const l: Live = { owner, kept, leaving, driving: null, going: null, key: crypto.randomBytes(32), pressed: new Map(), ask: null, message: null, acting: false }
@@ -610,11 +616,17 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
   }
 
   return {
+    /** Who asks, taken now: whether that member is still signed in here, without a sign-out between, and still wants it. */
+    asker(signal: AbortSignal): () => boolean {
+      const [user, server, at] = [deps.userId(), deps.server(), generation]
+      return () => user !== null && deps.userId() === user && deps.server() === server && generation === at && !signal.aborted
+    },
+
     /** The AI's request: the card goes up and the first row starts. Its words never hold a value. */
     start(input: BrowserListStart): WorkAnswered {
       const no = (words: string) => ({ words, notStarted: true as const })
       const userId = deps.userId()
-      if (!userId) return no(BROWSER_WORK_WORDS.failed)
+      if (!userId || !input.still()) return no(BROWSER_WORK_WORDS.failed)
       const problem = listTableProblem(input.table)
       if (problem) return no(T.badTable(problem))
       if (input.table.rows.length > LIST_ROWS_MAX) return no(T.tooManyRows(input.table.rows.length, LIST_ROWS_MAX))
@@ -623,7 +635,7 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
       if (lost) return no(T.noColumn(lost.column))
       // In the file's order; only the columns that go somewhere, so that the table shows what is entered.
       const columns = input.columns.map(c => ({ at: headings.indexOf(flat(c.column)), label: c.label.trim() })).sort((a, b) => a.at - b.at)
-      if (columns.length === 0 || columns.length > L.personValues || new Set(columns.map(c => c.label)).size !== columns.length || new Set(columns.map(c => c.at)).size !== columns.length
+      if (columns.length === 0 || columns.length > L.listColumns || new Set(columns.map(c => c.label)).size !== columns.length || new Set(columns.map(c => c.at)).size !== columns.length
         || columns.some(c => c.label === '' || c.label.length > L.personLabel || !valueOk(c.label))) return no(T.badColumns)
       const table: ListTable = { columns: columns.map(c => input.table.columns[c.at]), rows: input.table.rows.map(r => columns.map(c => r[c.at])) }
       const placed = columns.map(c => ({ column: input.table.columns[c.at], label: c.label }))
@@ -745,6 +757,7 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
 
     /** Sign-out: nothing of the previous account goes on or stays in memory (the disk keeps it, for them alone). */
     clear(): void {
+      generation++
       for (const l of lists.values()) if (l.going && !l.going.let) l.going.cut.abort()
       lists.clear()
       read.clear()

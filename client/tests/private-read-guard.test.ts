@@ -1,9 +1,10 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { inputAsToolReads } from '../electron/agents/claude-tool-events'
+import { inputAsToolReads } from '../shared/agents/claude-tool-input'
 import {
   createPrivateReadState,
   decidePrivateWrite,
+  foldersNamedFrom,
   foldersNamedIn,
   forgetPrivateReads,
   hasReadPrivate,
@@ -68,6 +69,22 @@ test('Read / Grep / Bash inside a private folder mark the conversation (NFD, cas
   noteToolInput(c, s7, 'Glob', { pattern: '人事/評価/**' }, ROOT)
   noteToolInput(c, s7, 'Read', { file_path: '/tmp/人事/評価/x.md' }, ROOT)
   assert.equal(hasReadPrivate(s7), false)
+})
+
+test('a command names a private folder however its shell lets it be written; a result\'s text is read as it is', () => {
+  const c = ctx(['人事/評価', '役員会'])
+  const windows = { ...c, root: 'C:\\会社' }
+  for (const command of ['cat a.md,人事/評価/a.md', 'cat {a,人事/評価/a}.md', 'cat <人事/評価/a.md', 'cat 人事"/評価"/a.md', "cat 人'事'/評価/a.md", "cat $'人事/評価/a.md'", 'cat 人事//評価/a.md', 'cat 人事/././評価/a.md', '"cat" "人事/評価/a.md"']) {
+    for (const at of [c, windows]) assert.deepEqual(foldersNamedFrom(at, command), ['人事/評価'], `${at.root}: ${command}`)
+  }
+  assert.deepEqual(foldersNamedFrom(c, 'cat 人\\事/評価/a.md'), ['人事/評価'])
+  assert.deepEqual(foldersNamedFrom(c, 'cat 人事/\\\n評価/a.md'), ['人事/評価'])
+  assert.deepEqual(foldersNamedFrom(windows, 'type 人事\\.\\評価\\a.md'), ['人事/評価'])
+  assert.deepEqual(foldersNamedFrom(c, 'cat x,"評価"/a.md', `${ROOT}/人事`), ['人事/評価'])
+  // Other names stay other names.
+  for (const command of ['cat 人事/評価基準.md', 'cat 人事,評価/a.md', 'cat 人事/評価-old/a.md', 'cat 新人事/評価/a.md', 'cat 人事 評価']) assert.deepEqual(foldersNamedFrom(c, command), [], command)
+  // A list in a result names no folder that was read.
+  assert.deepEqual(foldersNamedIn(c, '部署,役員会,営業部'), [])
 })
 
 test('unknown private folders never crash and mark nothing locally', () => {
@@ -167,6 +184,10 @@ test('per-conversation state survives turns, is forgotten on demand, and is re-s
   ], ROOT)
   assert.deepEqual([...t.folders], ['役員会'])
   seedFromMessages(ctx(), t, 'garbage', ROOT)
+  // The place as the tool reads it, here too.
+  const ends = createPrivateReadState()
+  seedFromMessages(ctx(), ends, [{ role: 'assistant', parts: [{ type: 'tool-Grep', input: { pattern: 'x', path: `${ROOT}/人事/評価/a.md ` } }, { type: 'tool-Grep', input: { pattern: 'x', path: ` ${ROOT}/役員会` } }] }], ROOT)
+  assert.deepEqual([...ends.folders].sort(), ['人事/評価', '役員会'])
 })
 
 // --- through the Claude Code hooks --------------------------------------

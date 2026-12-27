@@ -24,6 +24,14 @@ vi.mock('../../src/lib/auth', () => ({
   getUsersByIds: vi.fn().mockReturnValue(new Map()),
   auth: { handler: vi.fn().mockResolvedValue(new Response('', { status: 200 })), api: { getSession: vi.fn().mockResolvedValue(null) } },
 }))
+/** The messages outside ACB, in the words the server makes, up to the moment one would go to Slack. */
+const messages = vi.hoisted(() => [] as Array<{ to: string; text: string }>)
+vi.mock('../../src/services/slack-notices', async original => {
+  const real = await original<typeof import('../../src/services/slack-notices')>()
+  return { ...real, createSlackNotices: (deps: Parameters<typeof real.createSlackNotices>[0]) => real.createSlackNotices({
+    ...deps, pause: async () => {}, sendNoticeDm: async (_companyId, to, text) => { messages.push({ to, text }); return { ok: true, json: {} } as never },
+  }) }
+})
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 })
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -323,6 +331,32 @@ describe('someone opens the list (the practice CRM)', () => {
     expect(dealTitled((await openAndRead()).then, '遅れて探せるようになった案件')).toBeTruthy()
   })
 
+  it('a deal opened by itself before the search names it: its customer, changed with it, still comes with the list', async () => {
+    const { id } = dealTitled(await list(), '営業研修（テスト物産株式会社）')
+    await readOver()
+    later(6 * MINUTE)
+    fake.setSearchIndexDelay(3 * MINUTE)
+    fake.setDealCompaniesOutside('1000000008', ['2000000003'])
+    fake.changeDealOutside('1000000008', { amount: '808' })
+    fake.setSearchIndexDelay(0)
+    later(MINUTE)
+    fake.changeDealOutside('1000000007', { amount: '707' })
+    await openAndRead()
+    await services.pluginImport.refreshOnUse({ companyId: CO, userId: 'lr-member', role: 'member' }, id, { waitMs: 10_000 })
+    const customers = () => db.prepare(`SELECT e.external_id AS id FROM record_links l JOIN plugin_external_links e ON e.company_id = l.company_id AND e.record_id = l.target_id
+      WHERE l.company_id = ? AND l.source_id = ? AND l.name = 'customer'`).all(CO, id).map((r: Json) => r.id)
+    expect([amounts(await list())['営業研修（テスト物産株式会社）'], customers()]).toEqual([808, [expect.not.stringMatching('2000000003')]])
+    await readOver()
+    later(6 * MINUTE)
+    await openAndRead()
+    expect(customers()).toEqual(['2000000003'])
+    // Read whole once, it is not asked for again while the reads still go over that time.
+    later(6 * MINUTE)
+    const g = gets()
+    await openAndRead()
+    expect(gets() - g).toBe(0)
+  })
+
   it("ACB's clock set back: a mark from the future is not fresh for ever", async () => {
     db.prepare('UPDATE plugin_read_marks SET read_at = ? WHERE company_id = ?').run(new Date(Date.now() + 86_400_000).toISOString(), CO)
     fake.changeDealOutside('1000000008', { amount: '801' })
@@ -434,6 +468,19 @@ describe('someone opens the list (the practice CRM)', () => {
     expect([l.outside.state, amounts(l)['研修導入（株式会社サンプル）'], marks()[0].through > mark]).toEqual(['read', 111, true])
   })
 
+  it('a deal whose customer is kept from the key for good, among others that are read, is not read again each time', async () => {
+    const mark = marks()[0].through
+    fake.setDealCompaniesOutside('1000000002', ['2000000005'])
+    fake.setDealCompaniesOutside('1000000003', ['2000000001'])
+    for (const n of [2, 3]) fake.changeDealOutside(`100000000${n}`, { amount: '223' })
+    await whileFailing(() => fake.faults.failGetOfCompany('2000000005', 403), openAndRead)
+    expect([(await list()).outside.state, marks()[0].through > mark]).toEqual(['read', true])
+    later(6 * MINUTE)
+    const g = gets()
+    await openAndRead()
+    expect(gets() - g).toBe(0)
+  })
+
   it('a deal gone between the search and its reading (404) holds nothing up', async () => {
     fake.changeDealOutside('1000000001', { amount: '112' })
     const mark = marks()[0].through
@@ -505,10 +552,15 @@ describe('someone opens the list (the practice CRM)', () => {
  * number — read through the import service itself. Nothing in the read of lists knows either system.
  */
 describe('a help desk of another shape', () => {
-  interface Ticket { no: string; subject: string; prio: string; changed: string }
+  interface Ticket { no: string; subject: string; prio: string; changed: string; agent?: string; slot?: string; queue?: string; /** Merged there: asked for, this one answers. */ into?: string }
+  let inUse = true
+  /** Asked for by its id, this one answers 503. */
+  let down: string | null = null
   let tickets: Ticket[]
   let sent: ConnectorCall[]
   let imports: Json
+  /** A server started again: the same database, nothing remembered. */
+  let startAgain: () => void
   let onSearch: ((page: number) => void) | null
   const DESK_CO = 'lr-desk'
   const member = { companyId: DESK_CO, userId: 'lr-desk-owner', role: 'owner' as const }
@@ -516,11 +568,11 @@ describe('a help desk of another shape', () => {
     pluginId: 'desk-support', version: '1.0.0', connectorId: 'desk', connectorVersion: '1.0.0', connectionId: 'c-desk', accountId: '-', keyId: null, mappingVersion: 1, fingerprint: 'f', businessFingerprint: 'f',
     manifest: { label: '見本のヘルプデスク', service: 'desk', accountInfo: null, objects: { ticket: { recordType: 'ticket', endpoints: { get: { method: 'GET', path: '/t/{id}' }, search: { method: 'POST', path: '/t/query' } } } }, operations: {} },
     types: {} as Json,
-    mapping: { objects: { ticket: { visibleToFolder: null, import: { pipelines: [], updatedWithinDays: null, max: 500 }, fields: { title: { from: 'subject', write: false, values: null, people: null }, priority: { from: 'prio', write: false, values: { P1: 'high', P2: 'normal' }, people: null } }, links: {} } }, people: {}, policy: {}, approvalBy: {}, closingStages: [] },
+    mapping: { objects: { ticket: { visibleToFolder: null, import: { pipelines: [], updatedWithinDays: null, max: 500 }, fields: { title: { from: 'subject', write: false, values: null, people: null }, priority: { from: 'prio', write: false, values: { P1: 'high', P2: 'normal' }, people: null }, assignee: { from: 'agent', write: false, values: null, people: 'agents' }, slot: { from: 'slot', write: false, values: null, people: null } }, links: {} } }, people: { agents: { A7: 'lr-desk-owner' } }, policy: {}, approvalBy: {}, closingStages: [] },
   }
   const wire = {
     lastModified: 'changed', pipeline: 'queue',
-    objectOf: (b: Json) => (b?.no ? { id: b.no, properties: { subject: b.subject, prio: b.prio, changed: b.changed }, associations: {} } : null),
+    objectOf: (b: Json) => (b?.no ? { id: b.no, properties: { subject: b.subject, prio: b.prio, changed: b.changed, ...(b.agent ? { agent: b.agent } : {}), ...(b.slot ? { slot: b.slot } : {}), queue: b.queue ?? 'main' }, associations: {} } : null),
     getQuery: () => ({}),
     searchBody: (s: WireSearch) => ({ since: s.anyOf[0]?.find((f: WireFilter) => f.is === 'at-least'), size: 2, page: Number(s.after ?? 0) }),
     searchPage: (b: Json) => ({ items: b.rows, next: b.next, total: null }),
@@ -528,6 +580,12 @@ describe('a help desk of another shape', () => {
   const connector = {
     async call(_c: string, _p: unknown, call: ConnectorCall) {
       sent.push(call)
+      if (call.endpoint === 'get') {
+        if (call.id === down) return { ok: false, kind: 'unavailable', reason: 'unavailable', status: 503 }
+        const asked = tickets.find(t => t.no === call.id)
+        const one = asked?.into ? tickets.find(t => t.no === asked.into) : asked
+        return one ? { ok: true, status: 200, body: one } : { ok: false, kind: 'refused', reason: 'refused', status: 404 }
+      }
       const { since, size, page } = call.body as Json
       onSearch?.(page)
       const all = tickets.filter(t => !since || Date.parse(t.changed) >= Number(since.value)).sort((a, b) => Date.parse(b.changed) - Date.parse(a.changed))
@@ -554,26 +612,31 @@ describe('a help desk of another shape', () => {
     const { readFileSync } = await import('fs')
     const { PLUGIN_FIXTURES } = await import('../helpers/plugin-packages')
     db.prepare('INSERT INTO companies (id, name, slug, owner_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(DESK_CO, DESK_CO, DESK_CO, 'lr-desk-owner', ts(), ts())
+    db.prepare('INSERT INTO memberships (id, user_id, company_id, role, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run('m-desk', 'lr-desk-owner', DESK_CO, 'owner', ts(), ts())
     db.prepare('INSERT INTO record_settings (company_id, enabled, updated_at, updated_by) VALUES (?, 1, ?, ?)').run(DESK_CO, ts(), 'x')
     for (const [id, service] of [['desk-support', ''], ['desk', 'desk']]) {
       db.prepare('INSERT INTO plugin_installs (company_id, plugin_id, version, fingerprint, service, connection_id, enabled, key_id, mapping_version, updated_at, updated_by) VALUES (?, ?, ?, ?, ?, ?, 1, ?, 1, ?, ?)')
         .run(DESK_CO, id, '1.0.0', 'f', service, 'c-desk' + (service ? '' : '-own'), null, ts(), 'x')
     }
-    const parsed = parseTypeFile('ticket', readFileSync(join(PLUGIN_FIXTURES, 'sample-support/types/ticket.md'), 'utf8'))
+    // The fixture's type, as a 仕事 somebody is in charge of.
+    const parsed = parseTypeFile('ticket', readFileSync(join(PLUGIN_FIXTURES, 'sample-support/types/ticket.md'), 'utf8')
+      .replace('storage: server\n', 'implements: [work]\nstorage: server\nunique:\n  one_slot: { fields: [slot] }\n').replace('fields:\n', `fields:\n${['assignee: 担当, person', 'requested_by: 頼んだ人, person', 'next_actor: 次の人, person', 'waiting_on: 待っている物, text', 'due: 期限, date', 'slot: 枠, text']
+        .map(f => f.replace(/^(\w+): (.*), (\w+)$/, '  $1: { label: $2, kind: $3, source: server }\n')).join('')}`), { rules: true })
     if (!parsed.ok) throw new Error(JSON.stringify(parsed))
     plugin.types = { ticket: parsed.definition }
     const companyData = sqliteCompanyData(db)
     const transactions = sqliteTransactions(db)
     transactions.run(() => storeBusinessTypes(companyData, DESK_CO, 'desk-support', plugin.types, ts()))
     const base = { companyData, transactions, clock: systemClock, ids: randomIds, roleOf: () => 'owner' as const }
-    imports = createPluginImportService({
-      ...base, wire, connector: connector as Json, readsSome: () => true, keyStamp: () => null,
+    startAgain = () => { imports = createPluginImportService({
+      ...base, wire, connector: connector as Json, readsSome: () => true, keyStamp: () => null, tellTogether: services.notifications.tellTogether,
       plugins: {
-        active: async () => ({ ok: true, plugin }), outsideWordsFor: () => ({}),
-        listSource: (_c: string, type: string) => (type === 'ticket' ? { pluginId: 'desk-support', name: '見本のヘルプデスク', connectionId: 'c-desk', accountId: '-', keyId: null, searched: ['ticket'], ofType: ['ticket'] } : null),
+        active: async () => (inUse ? { ok: true, plugin } : { ok: false, value: { ok: false, status: 409, body: { error: 'off' } } }), outsideWordsFor: () => ({}),
+        listSource: (_c: string, type: string) => (type === 'ticket' && inUse ? { pluginId: 'desk-support', name: '見本のヘルプデスク', connectionId: 'c-desk', accountId: '-', keyId: null, searched: ['ticket'], ofType: ['ticket'] } : null),
       } as Json,
-      writer: createExternalRecordWriter({ ...base, isMember: () => true, notify: () => {} } as Json),
-    })
+      writer: createExternalRecordWriter({ ...base, isMember: () => true, notify: (co: string, to: string[], change: Json) => services.notifications.recordChange(co, to, change) } as Json),
+    }) }
+    startAgain()
   })
   beforeEach(() => {
     sent = []
@@ -614,5 +677,116 @@ describe('a help desk of another shape', () => {
     tickets[2] = { ...tickets[2], prio: 'P1', changed: at(MINUTE) }
     await open()
     expect(titles()).toEqual(['high', 'high', 'normal', 'normal'])
+  })
+
+  it('four or more newly one person\'s turn, brought in by the read behind a list: one message outside ACB, not one each', async () => {
+    later(30 * MINUTE)
+    messages.length = 0
+    for (const n of ['11', '12', '13', '14', '15']) tickets.push({ no: n, subject: `問い合わせ ${n}`, prio: 'P2', changed: at(MINUTE), agent: 'A7' })
+    await open()
+    await vi.waitFor(() => expect(messages.length).toBeGreaterThan(0))
+    expect(messages).toEqual([{ to: 'lr-desk-owner', text: expect.stringContaining('あなたの番になったものが 5 件あります。') }])
+  })
+
+  describe('a ticket that takes the slot of another one', () => {
+    const slots = () => Object.fromEntries((db.prepare("SELECT s.fields, l.external_id AS no FROM record_state s JOIN plugin_external_links l ON l.company_id = s.company_id AND l.record_id = s.record_id WHERE s.company_id = ?").all(DESK_CO) as Json[])
+      .map(r => [r.no, JSON.parse(r.fields).slot]).filter(([, slot]) => slot))
+    const leftOut = () => JSON.parse(db.prepare('SELECT left_out FROM plugin_read_marks WHERE company_id = ?').get(DESK_CO).left_out)
+    const asked = () => sent.filter(c => c.endpoint === 'get').map(c => c.id)
+    const change = (no: string, to: Partial<Ticket>) => { const t = tickets.find(x => x.no === no) as Ticket; Object.assign(t, to, { changed: at(0) }) }
+    beforeEach(async () => {
+      later(61 * MINUTE)
+      tickets = [{ no: '21', subject: '先の人', prio: 'P2', slot: 'A', changed: at(MINUTE) }]
+      expect((await imports.run(member, 'desk-support')).value.status).toBe('complete')
+      later(61 * MINUTE)
+      tickets.push({ no: '22', subject: '重なった人', prio: 'P2', slot: 'A', changed: at(2 * MINUTE) }, { no: '23', subject: 'ほかの人', prio: 'P2', slot: 'C', changed: at(MINUTE) })
+      await open()
+      expect(slots()).toEqual({ 21: 'A', 23: 'C' })
+      expect(leftOut()).toEqual(['22'])
+      sent = []
+    })
+    afterEach(() => { db.prepare("DELETE FROM plugin_read_marks WHERE company_id = ?").run(DESK_CO); db.prepare('DELETE FROM plugin_external_links WHERE company_id = ?').run(DESK_CO); db.prepare("DELETE FROM record_unique_keys WHERE company_id = ?").run(DESK_CO); startAgain() })
+
+    it('comes in once the slot is free, though nothing of it changed outside — also after the server started again', async () => {
+      later(61 * MINUTE)
+      change('21', { slot: 'B' })
+      startAgain()
+      await open()
+      expect(slots()).toEqual({ 21: 'B', 22: 'A', 23: 'C' })
+      expect(leftOut()).toEqual([])
+      later(61 * MINUTE)
+      sent = []
+      await open()
+      expect(asked()).toEqual([])
+    })
+
+    it('while it stays so: asked for once an hour at most, and the others come as ever', async () => {
+      for (let i = 0; i < 10; i++) {
+        later(6 * MINUTE)
+        change('23', { slot: `C${i}` })
+        await open()
+        expect(slots()).toEqual({ 21: 'A', 23: `C${i}` })
+      }
+      expect(asked()).toEqual(['22'])
+      expect(leftOut()).toEqual(['22'])
+    })
+
+    it("an admin's import that takes it, or finds one more, says so to the lists", async () => {
+      change('21', { slot: 'B' })
+      later(MINUTE)
+      // Newest first: 21 gives its slot up before 22 is taken; 24 asks for the one of 23.
+      tickets.push({ no: '24', subject: 'もう一人', prio: 'P2', slot: 'C', changed: at(90 * MINUTE) })
+      expect((await imports.run(member, 'desk-support')).value.status).toBe('complete')
+      expect(slots()).toEqual({ 21: 'B', 22: 'A', 23: 'C' })
+      expect(leftOut()).toEqual(['24'])
+    })
+
+    it('more than fifty of them: the fifty newest are kept', async () => {
+      later(MINUTE)
+      tickets.push(...Array.from({ length: 60 }, (_, i) => ({ no: `${100 + i}`, subject: '重なった人', prio: 'P2', slot: 'A', changed: at((60 - i) * 1000) })))
+      await open()
+      later(6 * MINUTE)
+      tickets.push({ no: '200', subject: '重なった人', prio: 'P2', slot: 'A', changed: at(0) })
+      await open()
+      expect(leftOut()).toEqual([...Array.from({ length: 49 }, (_, i) => `${111 + i}`), '200'])
+    })
+
+    it('one that cannot be read for now does not keep those behind it waiting', async () => {
+      tickets.push({ no: '24', subject: 'もう一人', prio: 'P2', slot: 'C', changed: at(0) })
+      later(6 * MINUTE)
+      await open()
+      expect(leftOut()).toEqual(['22', '24'])
+      down = '22'
+      try {
+        for (let i = 0; i < 3; i++) { later(61 * MINUTE); if (i === 1) change('23', { slot: 'D' }); await open() }
+        expect([slots()[24], leftOut()]).toEqual(['C', ['22']])
+      } finally { down = null }
+    })
+
+    it('while the business is off nothing is asked for and it stays remembered; on again, it comes in', async () => {
+      change('21', { slot: 'B' })
+      inUse = false
+      try {
+        later(61 * MINUTE)
+        await open()
+        expect([asked(), leftOut()]).toEqual([[], ['22']])
+      } finally { inUse = true }
+      later(61 * MINUTE)
+      await open()
+      expect([slots()[22], leftOut()]).toEqual(['A', []])
+    })
+
+    it.each([
+      ['gone outside', () => { tickets = tickets.filter(t => t.no !== '22') }],
+      ['merged into another one there', () => { (tickets.find(t => t.no === '22') as Ticket).into = '23' }],
+      ['moved to where this business does not read', () => { (plugin.mapping.objects.ticket.import as Json).pipelines = ['main']; (tickets.find(t => t.no === '22') as Ticket).queue = 'other' }],
+    ])('%s: not asked for any more', async (_what, happen) => {
+      later(61 * MINUTE)
+      happen()
+      try {
+        await open()
+        expect([asked(), leftOut()]).toEqual([['22'], []])
+      } finally { plugin.mapping.objects.ticket.import.pipelines = [] }
+    })
   })
 })

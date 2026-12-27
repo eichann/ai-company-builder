@@ -6,7 +6,7 @@ import { createCodexConnection, getCodexStatus } from '../electron/agents/codex'
 import { generateCodexText } from '../electron/agents/codex-text'
 import { writeCodexHandoff } from '../electron/handoff/codex'
 import { CODEX_WINDOWS_UNSUPPORTED } from '../shared/agent'
-import { CLAUDE_READ_ONLY_TOOLS, CLAUDE_TOOLS_OF_SH, createClaudeConnection } from '../electron/agents/claude'
+import { CLAUDE_NEVER_GIVEN_TOOLS, CLAUDE_READ_ONLY_TOOLS, CLAUDE_TOOLS_OF_SH, createClaudeConnection } from '../electron/agents/claude'
 import { createFileSystemTools, NO_COMMANDS_HERE } from '../electron/chat-tools'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -19,9 +19,9 @@ async function on<T>(platform: string, work: () => Promise<T>): Promise<T> {
 }
 
 test('what each system can do today', () => {
-  assert.deepEqual(osAbilities('darwin'), { enclosesCommands: true, runsCodex: true, commandsRunInShAlone: true, recognizesSpeech: true, keepsWindowBehind: true })
-  assert.deepEqual(osAbilities('linux'), { enclosesCommands: true, runsCodex: true, commandsRunInShAlone: true, recognizesSpeech: false, keepsWindowBehind: false })
-  assert.deepEqual(osAbilities('win32'), { enclosesCommands: false, runsCodex: false, commandsRunInShAlone: false, recognizesSpeech: false, keepsWindowBehind: false })
+  assert.deepEqual(osAbilities('darwin'), { enclosesCommands: true, runsCodex: true, commandsRunInShAlone: true, recognizesSpeech: true, keepsWindowBehind: true, drawsDocuments: true })
+  assert.deepEqual(osAbilities('linux'), { enclosesCommands: true, runsCodex: true, commandsRunInShAlone: true, recognizesSpeech: false, keepsWindowBehind: false, drawsDocuments: false })
+  assert.deepEqual(osAbilities('win32'), { enclosesCommands: false, runsCodex: false, commandsRunInShAlone: false, recognizesSpeech: false, keepsWindowBehind: false, drawsDocuments: false })
 })
 
 test('where Codex cannot run, every way to it says so and starts nothing', async () => {
@@ -46,13 +46,16 @@ test('where a command may run in another shell, Claude Code has only the tools t
   let options: any
   const factory = ((_model: string, given: unknown) => { options = given; return {} }) as unknown as Parameters<typeof createClaudeConnection>[1]
   const connection = createClaudeConnection({ getPermissionMode: () => 'bypassPermissions', isClaudeCodeAuthenticated: () => true, getClaudeCodeCliPath: () => '/test/claude', getShellEnv: () => ({}) }, factory)
-  const refused = async (tool_name: string, tool_input: object = {}) => (await options.hooks.PreToolUse[0].hooks[0]({ hook_event_name: 'PreToolUse', tool_name, tool_input, tool_use_id: tool_name, cwd: '/co' })).hookSpecificOutput?.permissionDecision === 'deny'
+  const answer = async (tool_name: string, tool_input: object = {}) => (await options.hooks.PreToolUse[0].hooks[0]({ hook_event_name: 'PreToolUse', tool_name, tool_input, tool_use_id: tool_name, cwd: '/co' })).hookSpecificOutput
+  const refused = async (tool_name: string, tool_input: object = {}) => (await answer(tool_name, tool_input))?.permissionDecision === 'deny'
+  const words = async () => Promise.all([...CLAUDE_NEVER_GIVEN_TOOLS, 'PowerShell'].map(async name => (await answer(name, { command: 'ls' }))?.permissionDecisionReason))
 
   await on('win32', async () => { connection.createChatModel({ workingDirectory: '/co', standingInstructions: 'x' }) })
   assert.match(options.systemPrompt.append, /^x\n\n.*Git for Windows/s, 'without Bash the member is told why, and what to do')
   assert.deepEqual(options.tools, CLAUDE_TOOLS_OF_SH)
   for (const name of ['PowerShell', 'Monitor']) assert.ok(!CLAUDE_TOOLS_OF_SH.includes(name), name)
   for (const name of ['PowerShell', 'Monitor', 'ToolOfTomorrow']) assert.equal(await refused(name), true, name)
+  const saidOnWindows = await words()
   assert.equal(await refused('Bash', { command: 'ls' }), false)
   assert.equal(await refused('SubagentHandback', { message: 'x' }), false, 'a sub-agent\'s report arrives')
   assert.equal(await refused('mcp__acb_records__list', {}), false, 'an app\'s or a member\'s own server is not a built-in tool')
@@ -68,6 +71,7 @@ test('where a command may run in another shell, Claude Code has only the tools t
   assert.equal(options.systemPrompt.append, 'x')
   assert.equal('tools' in options, false, 'a Mac as before')
   assert.equal(await refused('ToolOfTomorrow'), false)
+  assert.deepEqual(saidOnWindows, await words(), 'a tool no turn is given is refused in the same words on both')
 })
 
 test('…and an API key\'s consultation runs no command, says so, and still reads and writes files', async () => {

@@ -11,7 +11,7 @@ import { readCases } from './real/run-cases'
 import { BROWSER_LEVEL_WORDS } from '../../shared/core/browser-operation'
 import { browserSkillWriteLine, parseBrowserSkillDeclaration, BROWSER_SKILL_PROBLEM_WORDS } from '../../shared/core/browser-skill'
 import { parsePluginManifest } from '../../shared/core/plugin-manifest'
-import { isTriggeredStep } from '../../shared/core/plugin-declaration'
+import { isArrivalStep, isTriggeredStep } from '../../shared/core/plugin-declaration'
 import { jobTriggerText } from '../../shared/core/job-words'
 import { stepWhenTrigger } from '../../shared/core/plugin-step-jobs'
 
@@ -55,17 +55,25 @@ export function goLiveList(manifestText: string, skills: ReadonlyArray<{ name: s
   items.push(
     { who: 'ACB の運用担当者', what: `業務プラグイン「${m.label}」の版 ${m.version} を、その会社で選べるようにします。`, details: [] },
     {
-      who: 'オーナーか管理者', what: `「プラグイン」で「${m.label}」をこの版で入れ、使えるようにします。`,
-      details: ['役割に入る人（初めは部署の責任者）と、記録を見られる人を確かめます。'],
+      who: 'オーナーか管理者', what: `「業務」の「${m.label}」の「設定」でこの版を選び、［使い始める］を押します。`,
+      details: ['「役割」で役割に入る人を選び（選ばないと、その役割の承認は管理者に届きます）、「見られる人」で記録を見られる人を確かめます。'],
     },
   )
   // A step started by a time (`when:`, design memo 「きっかけで動く手順」): it runs only once an owner or an admin names its
   // one responsible person and that person accepts it in their ACB (the server's step jobs; nobody chosen = never runs).
   for (const [name, step] of Object.entries(m.steps ?? {})) {
-    if (!isTriggeredStep(step)) continue
     const label = step.label || name
+    // One started by an outside signal has nobody to choose: it is the turn of whoever the record is assigned to.
+    if (isArrivalStep(step)) {
+      items.push({
+        who: '使う人', what: `「${label}」は、外のサービスから合図が届くと、その記録の担当の人の AI が始めます。`,
+        details: ['動かす人を選ぶ設定はありません。記録に担当と相手の番号が入っていないと始まりません。', '動くのは、担当の人の PC の ACB が開いているときです。24時間のうちに開かないと、始めません。'],
+      })
+      continue
+    }
+    if (!isTriggeredStep(step)) continue
     items.push({
-      who: 'オーナーか管理者', what: `「プラグイン」の「${m.label}」で、自動の仕事「${label}」（${jobTriggerText(stepWhenTrigger(step.when))}）を動かす人を1人選びます。`,
+      who: 'オーナーか管理者', what: `「業務」の「${m.label}」の「手順」で、自動の仕事「${label}」（${jobTriggerText(stepWhenTrigger(step.when))}）を動かす人を1人選びます。`,
       details: ['選べるのは、その記録を見られる人です。選ぶまで、この手順は一度も動きません。'],
     })
     items.push({
@@ -87,8 +95,8 @@ export function goLiveList(manifestText: string, skills: ReadonlyArray<{ name: s
       items.push({ who: 'FDE と業務を知っている人', what: `つなぎ先「${id}」はキットの見本です。本物のつなぎ先に置き換えてから、もう一度この一覧を出します。`, details: [] })
     } else {
       items.push({
-        who: 'オーナーか管理者', what: `つなぎ先「${id}」（版 ${m.uses.connector.minVersion} 以上）を使えるようにします。`,
-        details: ['先に「API キー」でそのサービスの鍵を登録します。', 'その鍵を選んでつなぎ先を入れ、使えるようにします。', `「${m.label}」の読み替え表を設定します。`],
+        who: 'オーナーか管理者', what: `「つなぎ先」で、「${id}」にあたるつなぎ先（版 ${m.uses.connector.minVersion} 以上）を使えるようにします。`,
+        details: ['「鍵と接続」の［鍵を登録する］で、そのサービスの鍵を登録します。', '同じ所で版とその鍵を選び、［使い始める］を押します。', `「業務」の「${m.label}」の「読み替え表」を設定します。`],
       })
     }
   }
@@ -138,7 +146,7 @@ export function goLiveList(manifestText: string, skills: ReadonlyArray<{ name: s
   }
   if (hosts.size > 0) {
     items.push({
-      who: 'オーナーか管理者', what: '「ブラウザ操作」を「使う」にし、次のサイトを登録します。',
+      who: 'オーナーか管理者', what: '「詳しい設定 › AI の安全 › ブラウザ操作」を「使う」にし、次のサイトを登録します。',
       details: [...hosts].map(([h, del]) => `${h}：段階は「${BROWSER_LEVEL_WORDS[del ? 'delete' : 'write']}」`),
     })
     items.push({ who: 'オーナーか管理者', what: '「ブラウザ操作を使える人」で、この手順を使う人に「変えてよい」を付けます。', details: [] })

@@ -1,0 +1,27 @@
+# 見本の納期の確認: ask someone outside for a date, wait, telephone when nothing comes, and the assignee settles it.
+# To be copied for any such work: what to change is only the words and the contents (../README.md). Fictional names only.
+id: sample-delivery
+label: 見本の納期の確認
+version: 0.1.0
+kind: official
+contract: 2
+description: 取引先に納期を聞き、返事か電話の答えを同じ欄に入れ、担当がそれを見て決める（見本）
+types: [order_line]
+
+steps:
+  inquiry:
+    label: 聞く文を用意する
+    for: { type: order_line, state: preparing }
+    start: ai_turn
+    procedure: { default: steps/inquiry.md, overridable: true }
+    tools: [records]
+    actions: [order_line.drafted, order_line.cannot_draft]
+    creates: []
+
+hands:
+  bridge:
+    order_line: {}
+
+ui:
+  bridge: 4
+  tab: { label: 納期の確認, icon: CalendarCheck, entry: ui/index.html }

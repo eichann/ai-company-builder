@@ -28,6 +28,16 @@ test('all ✓: every check marked ✓, the values the site showed, the shared-ac
   expectNoPageErrors(state)
 })
 
+test('an aside is under ［くわしく］ alone, not among what the card says at once', async ({ page }) => {
+  const state = await openPreview(page, 'browser-inspection-card', q({ aside: '1' }))
+  const aside = cardOf(page).getByText('AI が中を読めない枠（別の画面を埋め込んだ所）が2個ありました')
+  await expect(cardOf(page)).toContainText('点検した項目は、すべて確かめられました。')
+  await expect(aside).toBeHidden()
+  await cardOf(page).locator('summary').last().click()
+  await expect(aside).toBeVisible()
+  expectNoPageErrors(state)
+})
+
 test('a ✗: that check alone is ✗ with the field that made it; the others stay ✓', async ({ page }) => {
   const state = await openPreview(page, 'browser-inspection-card', q({ state: 'ng' }))
   const card = cardOf(page)
@@ -113,9 +123,12 @@ for (const stop of ['decide', 'work'] as const) {
     await card.getByText('くわしく', { exact: true }).click()
     await card.getByText('係の AI のメモを見る').click()
     const row = card.locator('li', { hasText: 'まとめて入力' })
-    await expect(row).toContainText('12個のうち3個まで入りました。「色」は、文字が途中で切れたので止まりました')
+    await expect(row).toContainText('12個のうち、入っているのを確かめたのは3個です。「色」は、文字が途中で切れたので止まりました')
     await expect(row).toContainText('うち1個は、入れた文字と違う形になっています')
     await expect(row).toContainText('入れた欄：会社名、金額、名前のない欄')
+    await expect(row).toContainText('入れた後に、消えたか変わった欄：住所')
+    await expect(row).toContainText('入ったか確かめられなかった欄：電話')
+    await expect(card.locator('li', { hasText: '「電話」' })).toContainText('この時、画面には値がありましたが、サイトに保存されたかは分かりませんでした')
     await expect(card.locator('[data-trail-stop]')).toHaveCount(0)
     await expect(card).not.toContainText('サイトから読み取った情報')
     await expect(card).not.toContainText('読み取れませんでした')

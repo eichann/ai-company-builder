@@ -5,6 +5,7 @@
 // `gone` (main has no card: the app was restarted) | `other-window` (a consultation's own window); `?theme=dark`.
 // `?manual=1`: the user manual's story — a made-up 配信ツール and 検証A社's seminar routes (no real site or service is
 // named; shoot it later from client/tests/manual/scenes.ts). Fictional data only.
+// `?aside=1`: something said under ［くわしく］ alone.
 // `?frame=1`: a write run's card (`bf_…`, step ⑤b): the plan with the key values read and ［任せる］／［やめる］; after
 // ［任せる］ main's card moves on by itself (running, then the after-read card), read again by the card's polling.
 // `?press=1` (with `frame=1`): a running write run's card waiting for the person's ［申請する］ (`confirm: person`): the
@@ -17,6 +18,7 @@ import { AssistantMessageParts } from '../src/features/chat/components/MessagePa
 import { BROWSER_INSPECTION_CARD_WORDS, BROWSER_INSPECTION_PART_TYPE, type BrowserInspectionRef, type BrowserInspectionView } from '../shared/browser-inspection'
 import type { BrowserWriteView } from '../shared/browser-line-writes'
 import type { BrowserCard, BrowserCardValue } from '../../shared/core/browser-card'
+import { framesUnreadOnCard } from '../shared/browser-browse'
 import { installElectronAPI } from './ui/fixtures/electron-api'
 import { CardWaitContext, type CardWait } from '../src/features/chat/cardWait'
 import { ReviewActionsContext, type ReviewActions } from '../src/features/chat/review-context'
@@ -41,6 +43,7 @@ const card: BrowserCard = {
   state: state === 'ng' ? 'ng' : state === 'not_read' ? 'not_read' : 'all_ok',
   headline: state === 'ng' ? '確かめで違いが見つかりました（✗ の行を見てください）。'
     : state === 'not_read' ? '読み取れなかったものがあります。読み取れなかった行は、サイトで確かめてください。' : '点検した項目は、すべて確かめられました。',
+  ...(params.get('aside') === '1' ? { asides: [framesUnreadOnCard(2)] } : {}),
   account: { label: 'LINE アカウント', value: read(MANUAL ? '検証A社 公式' : '9001001') },
   sections: [
     { heading: '点検する流入経路', rows: [{ label: '名前', value: read(NAME) }, { label: '受付の終わりの日', value: read('2026-12-03') }, { label: '受付の終わりの時刻', value: read('17:00') }] },
@@ -141,6 +144,8 @@ const frameView = (): BrowserWriteView => ({
   ...(pressView() ? { press: pressView() } : {}),
   // `?ask=1`: a write outside the run's promise waits for ［書いてよい］.
   ...(params.get('ask') === '1' ? { phase: 'running' as const, contentHash: null, cancellable: false, ask: { does: '送る（作る・保存する）', address: '/coupons/3001/publish', items: ['状態：公開'] } } : {}),
+  // `?own=16` | `40` | `41`: how the card holds many values the member gave, and more than it takes; the 20th left empty.
+  ...(params.has('own') ? { mine: Array.from({ length: Number(params.get('own')) }, (_, i) => ({ label: `寸法 ${i + 1}`, value: i === 19 ? '' : String(1200 + i) })) } : {}),
   ...(params.get('carried') === 'calc' ? { mine: CALC_MINE } : {}),
   // `?carried=1`: values the app carried from another site, beside one the member gave.
   ...(params.get('carried') === '1' ? { mine: [
@@ -166,7 +171,7 @@ const QUESTION = '同じ名前のタグ「見本セミナー参加」がもう�
 const stopWhy = STOP === 'login' || STOP === 'look' || STOP === 'resume' ? 'need-login' : STOP === 'blocked' || STOP === 'fix' ? 'blocked' : 'need-person'
 const stopNext: BrowserStopNext | undefined = STOP === 'login' ? { kind: 'login' } : STOP === 'look' ? { kind: 'login', look: true } : STOP === 'resume' ? { kind: 'login', resume: true } : STOP === 'decide' || STOP === 'work' ? { kind: 'decide', question: QUESTION } : undefined
 const stopTrail: BrowserOperatorTrail = [{
-  phase: WORK_STOP ? 'work' : 'preview', steps: [{ action: 'click', page: '/tags', label: 'タグを作る', reason: 'タグの一覧を開くため' }, { action: 'fill', page: '/tags/new', label: '色', reason: null, fill: { names: ['会社名', '金額', null], of: 12, otherForm: 1, last: 'cut' } }], more: 0,
+  phase: WORK_STOP ? 'work' : 'preview', steps: [{ action: 'click', page: '/tags', label: 'タグを作る', reason: 'タグの一覧を開くため' }, { action: 'fill', page: '/tags/new', label: '色', reason: null, fill: { names: ['会社名', '金額', null], of: 12, gone: ['住所'], unsure: ['電話'], otherForm: 1, last: 'cut' } }, { action: 'type', page: '/tags/new', label: '電話', reason: null, saveUnknown: true }], more: 0,
   end: { kind: 'stop', reason: STOP === 'blocked' ? '保存ボタンが押せないため' : QUESTION }, notes: null,
 }]
 /** The screen the operator stopped on (a tiny JPEG: only that it is drawn matters here). */

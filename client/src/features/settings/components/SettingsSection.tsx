@@ -141,9 +141,7 @@ function GitBinaryNotice() {
   if (!status || status.bundled) return null
   return (
     <div className="px-8 pt-7">
-      <Callout tone="warning" title={`同梱のGitが使用できないため、システムのGitで動作しています（${status.binary}）`}>
-        古いGitでは大きなファイルの同期に失敗することがあるため、保護設定（http.postBuffer）を自動適用しています。
-      </Callout>
+      <Callout tone="warning">大きなファイルの同期に失敗することがあるので、アプリを入れ直してください。</Callout>
     </div>
   )
 }

@@ -9,7 +9,29 @@ fields:
   amount:         { label: 金額, kind: number, source: server }
   place:          { label: 受け取る場所, kind: text, source: server }
   reason:         { label: 使う理由, kind: long_text, source: server }
+  # サイトに出ている状態: 仕事ごとに変える所。見出しと言葉は、サイトに書いてあるとおりに写す（../../README.md の3）
+  site_state:
+    label: サイトの状態
+    kind: choice
+    source: server
+    on_create: refuse
+    options: [waiting, approved, returned, withdrawn]
+    option_labels: { waiting: 承認待ち, approved: 承認, returned: 差し戻し, withdrawn: 取り下げ }
+    seen_on_site:
+      key: number
+      page: site_page
+      at: site_seen_at
+      action: look_at_site
+      words: { waiting: [承認待ち], approved: [承認済み], returned: [差し戻し], withdrawn: [取り下げ済み] }
+      state_heading: [状態]
+      key_heading: [受付番号]
+      lists: ["https://request.acb-twin.test/requests"]
+      means: { waiting: waiting, approved: done, returned: cannot_go_on, withdrawn: cannot_go_on }
+      turn: { step: [現在の段階], who: [現在の承認者] }
+      route: { step: [段階], who: [承認者] }
   # ここから下は、どの申請でも同じ
+  site_page:      { label: サイトのページ, kind: text, source: server }
+  site_seen_at:   { label: サイトの状態を見た日時, kind: datetime, source: server, on_create: refuse }
   assignee:       { label: 担当, kind: person, source: server }
   requested_by:   { label: 頼んだ人, kind: person, source: server }
   next_actor:     { label: 次に動く人, kind: person, source: server }
@@ -38,12 +60,16 @@ actions:
   # 「届いていない」と言えるのは、サイトを見た人だけ。AI が自分からは押せない。担当が頼めば押せる
   not_arrived:   { label: 届いていなかった, from: [confirming], to: preparing, who: [assignee], ai_on_request: [assignee], hand_to: assignee, via: [screen, plugin] }
   sent_myself:   { label: 自分でサイトで出した, from: [preparing], to: applied, who: [assignee], ai_on_request: [assignee], args: { number: text, applied_on: date, seen_at: datetime, applicant: person }, optional: [applicant], hand_to: assignee, via: [screen, plugin] }
-  # サイトで見た状況: 今は人が見て押す。AI がサイトの状況を記録に入れられるようになったら、変えるのはこの3つと ui/found.js
+  # サイトに出ている状態を残すだけ。申請の状態は動かさない（動かすのは、下の人の操作）
+  # who に担当も書く。AI だけにすると「申請中」が AI の番になり、担当の「あなたの番」から消える
+  # via に run は書かない。サイトに入れる手順の AI が、見に行かずに書けてしまう
+  look_at_site:  { label: サイトで状況を見る, from: [applied], who: [assignee, ai], args: { site_state: choice, site_seen_at: datetime }, via: [screen] }
+  # サイトで見た状況: 人が見て押す
   still_waiting: { label: まだ待っている, from: [applied], who: [assignee], ai_on_request: [assignee], args: { seen_at: datetime }, via: [screen, plugin] }
   approved:      { label: 承認された, from: [applied], to: approved, who: [assignee], ai_on_request: [assignee], args: { seen_at: datetime }, via: [screen, plugin] }
   returned:      { label: 差し戻された, from: [applied], to: returned, who: [assignee], ai_on_request: [assignee], args: { return_reason: long_text, seen_at: datetime }, hand_to: assignee, via: [screen, plugin] }
-  # 出した後
-  fix_again:     { label: 直して出し直す, from: [returned], to: preparing, who: [assignee], ai_on_request: [assignee], args: { numbers_before: text }, hand_to: assignee, via: [screen, plugin] }
+  # 出した後。出し直す時は、番号を空（''）にして「前の番号」へ移す: 残っていると、次の申請に催促を付けられない
+  fix_again:     { label: 直して出し直す, from: [returned], to: preparing, who: [assignee], ai_on_request: [assignee], args: { numbers_before: text, number: text }, hand_to: assignee, via: [screen, plugin] }
   fix_number:    { label: 番号と出した日を直す, from: [applied, returned], who: [assignee], ai_on_request: [assignee], args: { number: text, applied_on: date }, optional: [number, applied_on], via: [screen, plugin] }
   withdraw:      { label: 取り下げた, from: [preparing, applied, returned], to: withdrawn, who: [assignee], ai_on_request: [assignee], note: optional, via: [screen, plugin] }
   # 終わりの押し間違いを戻す。「申請中」に戻るだけなので、もう一度送られることはない。番号が要る: 一度も出していない物を「申請中」にしない

@@ -6,7 +6,7 @@
  * - a typing without an element (computer use's `type`, Playwright's `browser_type` without a target) goes only into a text
  *   field pressed just before (browser-browse.test.ts runs it through the loop);
  * - each set's prompts teach only its words and keep every end and rule of today's; the operator is started with the
- *   chosen set's prompt only; an unknown stored value is today's set;
+ *   chosen set's prompt only; an unknown stored value is the default set;
  * - a refused answer is told back (and on the card) in the words of the set it was given in.
  */
 import { test } from 'node:test'
@@ -269,6 +269,8 @@ test('each set\'s prompts teach only its own words and keep every end and rule o
     const own = new Set([...OPERATOR_ACTION_LINES, OPERATOR_SCREEN_LINES[0]])
     const kept = lines(current).filter(l => !own.has(l))
     for (const [set, t] of Object.entries(teaches)) {
+      // Its preview is today's to the letter (browser-page-operation.test.ts): no `fill` where the page starts over.
+      if (set === 'bulk' && p === 'work-preview') continue
       const prompt = browserToolsetPrompt(set as BrowserOperatorToolset, p)
       for (const re of t.has) assert.match(prompt, re, `${set} ${p}`)
       for (const word of t.not) assert.ok(!prompt.includes(word), `${set} ${p} ${word}`)
@@ -278,7 +280,7 @@ test('each set\'s prompts teach only its own words and keep every end and rule o
   assert.ok(browserToolsetPrompt('compact', 'work').length < browserToolsetPrompt('current', 'work').length)
 })
 
-test('the operator starts with the chosen set\'s prompt and nothing else differs; an unknown setting is today\'s set', () => {
+test('the operator starts with the chosen set\'s prompt and nothing else differs; an unknown setting is the default set', () => {
   for (const set of BROWSER_OPERATOR_TOOLSETS) {
     const args = browserOperatorArgs('m', 'work', set)
     assert.deepEqual(args.slice(0, -1), browserOperatorArgs('m', 'work').slice(0, -1))
@@ -286,7 +288,7 @@ test('the operator starts with the chosen set\'s prompt and nothing else differs
     assert.equal(browserOperatorArgs('m', 'preview', set).at(-1), browserOperatorArgs('m', 'preview').at(-1))
     assert.equal(browserOperatorToolset(set), set)
   }
-  for (const v of [undefined, null, 'COMPACT', 'mcp', 'Playwright', 1, {}]) assert.equal(browserOperatorToolset(v), 'current')
+  for (const v of [undefined, null, 'COMPACT', 'mcp', 'Playwright', 1, {}]) assert.equal(browserOperatorToolset(v), 'bulk')
 })
 
 test('a refused answer is told back in the words of the set it was given in: the keys that set was taught', () => {

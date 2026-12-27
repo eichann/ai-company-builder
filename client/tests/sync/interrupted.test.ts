@@ -8,13 +8,17 @@ import { describe, test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
-import { World, type Member, type SyncOutcome } from '../sync-harness/world'
+import { REAL_COMPUTER, World, type Member, type SyncOutcome } from '../sync-harness/world'
 import { settleAndCheck } from '../sync-harness/invariants'
+import { createGitSync } from '../../electron/sync/git-sync'
 import { privateBackupsDir } from '../../electron/sync/private-folders'
 import { INDEX_LOCK_STALE_MS, REPOSITORY_BUSY_MESSAGE, REPOSITORY_RECORD_MESSAGE, RECOVERY_FAILED_MESSAGE, RECOVERY_UNREADABLE_MESSAGE, lockFailureMessage, nestedRepoInTheWayMessage, recoveryBackupFailedMessage } from '../../electron/sync/interrupted'
 import { gitRunningIn, type Answer } from '../../electron/sync/live-git'
-import { spawn } from 'node:child_process'
+import { spawn, type ChildProcessByStdio } from 'node:child_process'
+import { once } from 'node:events'
+import type { Writable } from 'node:stream'
 import { makeTempDir } from '../../../shared/testing/temp-dirs'
+import { readOnly, unreadable } from '../../../shared/testing/read-only'
 
 const CONCURRENCY = Number(process.env.SYNC_HARNESS_CONCURRENCY) || 4
 const scenario = (name: string, fn: (t: TestContext) => Promise<void>) => test(name, { timeout: 10 * 60_000 }, fn)
@@ -27,6 +31,13 @@ function ok(outcome: SyncOutcome, who = ''): SyncOutcome {
 function create(t: TestContext) {
   const world = World.create(t, { members: [{ name: 'a' }, { name: 'b' }], seed: { 'x.md': '0\n', 'y.md': 'y\n' } })
   return { world, a: world.member('a'), b: world.member('b') }
+}
+
+/** Ends a git that reads its input, by itself: on Windows `git` is a small starter, and the git it started outlives a kill. */
+async function ended(git: ChildProcessByStdio<Writable, null, null>): Promise<void> {
+  if (git.exitCode !== null) return
+  git.stdin.end()
+  await once(git, 'exit')
 }
 
 /** A teammate and the member changed x.md; `stop` runs what a killed sync left behind. */
@@ -68,8 +79,7 @@ const backupFile = (m: Member, root: string, rel: string) => fs.readFileSync(pat
 function lockBackups(m: Member) {
   const dir = m.path('.backups')
   fs.mkdirSync(dir, { recursive: true })
-  fs.chmodSync(dir, 0o555)
-  return () => fs.chmodSync(dir, 0o755)
+  return readOnly(dir)
 }
 
 function leaveIndexLock(m: Member, ageMs: number, dir = m.dir) {
@@ -187,7 +197,7 @@ describe('a sync that never finished', { concurrency: CONCURRENCY }, () => {
     a.write('zlock/z.md', 'z\n')
     // This folder cannot be written (a file another app holds): abort and reset fail half-way,
     // after git has already put x.md back.
-    fs.chmodSync(a.path('zlock'), 0o555)
+    const writable = readOnly(a.path('zlock'))
 
     a.mayLeaveOperation = true
     const failed = await a.sync()
@@ -195,7 +205,7 @@ describe('a sync that never finished', { concurrency: CONCURRENCY }, () => {
     assert.ok(failed.result.recoveryBackupPath, 'the member can reach the copy from the failed sync')
     assert.notEqual(a.readText('x.md'), '何時間もかけて直した内容、さらに直した\n', 'the reset did rewrite it')
     const first = failed.result.recoveryBackupPath as string
-    fs.chmodSync(a.path('zlock'), 0o755)
+    writable()
     a.mayLeaveOperation = false
 
     const out = ok(await a.sync(), 'a')
@@ -213,10 +223,10 @@ describe('a sync that never finished', { concurrency: CONCURRENCY }, () => {
     await stoppedRebase(a, b)
     a.write('x.md', '一度目の内容\n')
     a.write('zlock/z.md', 'z\n')
-    fs.chmodSync(a.path('zlock'), 0o555)
+    const writable = readOnly(a.path('zlock'))
     a.mayLeaveOperation = true
     const first = (await a.sync()).result.recoveryBackupPath as string
-    fs.chmodSync(a.path('zlock'), 0o755)
+    writable()
     a.mayLeaveOperation = false
     a.git(['rebase', '--abort'])
 
@@ -239,11 +249,11 @@ describe('a sync that never finished', { concurrency: CONCURRENCY }, () => {
     a.git(['add', 'x.md'])
     a.write('x.md', 'さらに直した\n')
     // The reset works, removing the state does not.
-    fs.chmodSync(a.path('.git/rebase-merge'), 0o555)
+    const writable = readOnly(a.path('.git/rebase-merge'))
     a.mayLeaveOperation = true
     const failed = await a.sync()
     assert.equal(failed.result.error, RECOVERY_FAILED_MESSAGE)
-    fs.chmodSync(a.path('.git/rebase-merge'), 0o755)
+    writable()
     a.mayLeaveOperation = false
 
     const out = ok(await a.sync(), 'a')
@@ -482,13 +492,16 @@ describe('a sync that never finished', { concurrency: CONCURRENCY }, () => {
     a.otherGitRunning = false
 
     const other = spawn('git', ['cat-file', '--batch'], { cwd: a.dir, stdio: ['pipe', 'ignore', 'ignore'] })
-    t.after(() => { other.kill() })
+    const end = () => ended(other)
+    t.after(end)
     await new Promise(resolve => other.once('spawn', resolve))
+    a.askComputer = REAL_COMPUTER
     const live = await a.sync()
     assert.equal(live.result.error, REPOSITORY_BUSY_MESSAGE)
     assert.ok(stopped(a))
     assert.deepEqual(a.backups(), [])
     assert.equal(a.readText('x.md'), '止まっている間に直した内容\n')
+    await end()
   })
 
   scenario('a read-only private folder cleaned up just before going offline still tells the member', async t => {
@@ -501,7 +514,7 @@ describe('a sync that never finished', { concurrency: CONCURRENCY }, () => {
     ok(await b.sync(), 'b')
     const clone = a.path('秘密')
     fs.writeFileSync(path.join(clone, 's.md'), 'a\n')
-    world.git(clone, ['commit', '-qam', 'local work'])
+    world.git(clone, ['-c', 'user.name=a', '-c', 'user.email=a@example.com', 'commit', '-qam', 'local work'])
     world.git(clone, ['fetch', '-q', 'origin'])
     assert.throws(() => world.git(clone, ['rebase', 'origin/main']))
     fs.writeFileSync(path.join(clone, 's.md'), '止まっている間に直した内容\n')
@@ -520,7 +533,7 @@ describe('a sync that never finished', { concurrency: CONCURRENCY }, () => {
     await stoppedRebase(a, b)
     a.write('x.md', '止まっている間に直した内容\n')
     a.write('y.md', 'こちらは読めないファイル\n')
-    fs.chmodSync(a.path('y.md'), 0o000)
+    const readable = unreadable(a.path('y.md'))
 
     a.mayLeaveOperation = true
     const failed = await a.sync()
@@ -533,7 +546,7 @@ describe('a sync that never finished', { concurrency: CONCURRENCY }, () => {
     assert.deepEqual(a.backups(), [], 'no half copy')
 
     a.mayLeaveOperation = false
-    fs.chmodSync(a.path('y.md'), 0o644)
+    readable()
     ok(await a.sync(), 'a')
     assert.equal(backupFile(a, a.path('.backups'), 'x.md'), '止まっている間に直した内容\n')
     await settleAndCheck(world)
@@ -596,11 +609,11 @@ describe('a sync that never finished', { concurrency: CONCURRENCY }, () => {
       fs.utimesSync(dir, old, old)
     }
     // The copy fails, as on a full disk.
-    fs.chmodSync(a.path('x.md'), 0o000)
+    const readable = unreadable(a.path('x.md'))
 
     a.mayLeaveOperation = true
     await a.sync()
-    fs.chmodSync(a.path('x.md'), 0o644)
+    readable()
 
     assert.equal(fs.existsSync(company), false)
     assert.equal(fs.existsSync(secret), false)
@@ -639,7 +652,7 @@ describe('a sync that never finished', { concurrency: CONCURRENCY }, () => {
     ok(await b.sync(), 'b')
     a.write('秘密/s.md', 'a\n')
     const clone = a.path('秘密')
-    world.git(clone, ['commit', '-qam', 'local work'])
+    world.git(clone, ['-c', 'user.name=a', '-c', 'user.email=a@example.com', 'commit', '-qam', 'local work'])
     world.git(clone, ['fetch', '-q', 'origin'])
     assert.throws(() => world.git(clone, ['rebase', 'origin/main']))
     a.write('秘密/s.md', '止まっている間に直した内容\n')
@@ -665,7 +678,7 @@ describe('a sync that never finished', { concurrency: CONCURRENCY }, () => {
     ok(await b.sync(), 'b')
     const clone = a.path('秘密')
     fs.writeFileSync(path.join(clone, 's.md'), 'a\n')
-    world.git(clone, ['commit', '-qam', 'local work'])
+    world.git(clone, ['-c', 'user.name=a', '-c', 'user.email=a@example.com', 'commit', '-qam', 'local work'])
     world.git(clone, ['fetch', '-q', 'origin'])
     assert.throws(() => world.git(clone, ['rebase', 'origin/main']))
     fs.writeFileSync(path.join(clone, 's.md'), '止まっている間に直した内容\n')
@@ -718,6 +731,142 @@ describe('a conflict backup that fails', { concurrency: CONCURRENCY }, () => {
 
     a.clock = null
     ok(await a.sync(), 'a')
+    await settleAndCheck(world)
+  })
+})
+
+/** A world where git can be made to refuse single calls (`refuse` says which), or to tell a file's content only in part (`cutShort`). */
+function createRefusing(t: TestContext) {
+  const git: { refuse: (method: string, args: string[]) => boolean; cutShort: boolean } = { refuse: () => false, cutShort: false }
+  const world = World.create(t, {
+    members: [{ name: 'a' }, { name: 'b' }],
+    seed: { 'x.md': '0\n', 'y.md': 'y\n' },
+    impl: deps => createGitSync({
+      ...deps,
+      createGit: dir => new Proxy(deps.createGit(dir), {
+        get: (target, name) => {
+          const value: unknown = Reflect.get(target, name)
+          if (typeof value !== 'function') return value
+          return (...args: unknown[]) => git.refuse(String(name), args.flat().filter(arg => typeof arg === 'string'))
+            ? Promise.reject(new Error('fatal: refused'))
+            : name === 'binaryCatFile' && git.cutShort
+              ? (value.apply(target, args) as Promise<Buffer>).then(whole => whole.subarray(0, whole.length - 2))
+              : value.apply(target, args)
+        },
+      }),
+    }),
+  })
+  return { world, a: world.member('a'), b: world.member('b'), git }
+}
+
+describe('a version of the member\'s that cannot be read for its copy', { concurrency: CONCURRENCY }, () => {
+  const copies = (a: Member) => a.backups().flatMap(x => x.files.map(f => fs.readFileSync(path.join(a.dir, '.backups', x.folder, f), 'utf-8')))
+  const stopped = (out: SyncOutcome) => {
+    assert.equal(out.result.success, false)
+    assert.match(String(out.result.error), /あなたの版を保存できなかったため、同期を中止しました。変更はこのPCに残っています。もう一度同期しても直らないときは、管理者に連絡してください/)
+    assert.doesNotMatch(String(out.result.error), /[A-Za-z]{4}/, 'no git message for the member')
+  }
+
+  scenario('stops the sync with the work in place, however often, and goes through once it can be read', async t => {
+    const { world, a, b, git } = createRefusing(t)
+    b.write('x.md', 'b\n')
+    ok(await b.sync(), 'b')
+    a.write('x.md', 'a\n')
+
+    git.refuse = method => method === 'binaryCatFile'
+    for (let i = 0; i < 2; i++) {
+      stopped(await a.sync())
+      assert.equal(a.readText('x.md'), 'a\n')
+      assert.equal(world.serverFile('x.md')?.toString(), 'b\n')
+      assert.deepEqual(a.backups(), [], 'no empty backup for a try that saved nothing')
+    }
+
+    git.refuse = () => false
+    const out = ok(await a.sync(), 'a')
+    assert.deepEqual(out.result.conflictFiles, ['x.md'])
+    assert.deepEqual(copies(a), ['a\n'])
+    await settleAndCheck(world)
+  })
+
+  scenario('content that git told only in part is never kept as the copy: it stops the same way', async t => {
+    const { world, a, b, git } = createRefusing(t)
+    b.write('x.md', 'b\r\n')
+    ok(await b.sync(), 'b')
+    a.write('x.md', 'a whole\r\nversion\r\n')
+
+    git.cutShort = true
+    stopped(await a.sync())
+    assert.equal(a.readText('x.md'), 'a whole\r\nversion\r\n')
+    assert.deepEqual(a.backups(), [])
+
+    git.cutShort = false
+    ok(await a.sync(), 'a')
+    assert.deepEqual(copies(a), ['a whole\r\nversion\r\n'])
+    await settleAndCheck(world)
+  })
+
+  scenario('one earlier version of several stops it the same way', async t => {
+    const { world, a, b, git } = createRefusing(t)
+    for (const file of ['x.md', 'y.md']) b.write(file, 'b\n')
+    ok(await b.sync(), 'b')
+    a.write('x.md', 'first\n')
+    a.write('y.md', 'first y\n')
+    a.git(['commit', '-qam', 'first version'])
+    const first = a.git(['rev-parse', 'HEAD:x.md']).trim()
+    a.write('x.md', 'second\n')
+    a.write('y.md', 'second y\n')
+
+    git.refuse = (method, args) => method === 'binaryCatFile' && args.includes(first)
+    stopped(await a.sync())
+    assert.equal(a.readText('x.md'), 'second\n')
+
+    git.refuse = () => false
+    ok(await a.sync(), 'a')
+    for (const version of ['first\n', 'first y\n', 'second\n', 'second y\n']) assert.ok(copies(a).includes(version), version)
+    await settleAndCheck(world)
+  })
+
+  scenario('when what was begun cannot be undone either, the next sync undoes it and goes through', async t => {
+    const { world, a, b, git } = createRefusing(t)
+    b.write('x.md', 'b\n')
+    ok(await b.sync(), 'b')
+    a.write('x.md', 'a\n')
+
+    git.refuse = (method, args) => method === 'binaryCatFile' || (method === 'rebase' && args.includes('--abort'))
+    a.mayLeaveOperation = true
+    stopped(await a.sync())
+    assert.equal(fs.existsSync(a.path('.git/rebase-merge')), true, 'stopped half-way')
+
+    git.refuse = () => false
+    a.mayLeaveOperation = false
+    ok(await a.sync(), 'a')
+    assert.ok(copies(a).includes('a\n'))
+    await settleAndCheck(world)
+  })
+
+  scenario('a git that says nothing of which versions there are stops it too', async t => {
+    const { world, a, b } = createRefusing(t)
+    b.write('x.md', 'b\n')
+    ok(await b.sync(), 'b')
+    a.write('x.md', 'a\n')
+    a.emptyNextRaw(args => args[0] === 'ls-files' && args.includes('-u'))
+
+    stopped(await a.sync())
+    assert.equal(a.readText('x.md'), 'a\n')
+
+    ok(await a.sync(), 'a')
+    assert.deepEqual(copies(a), ['a\n'])
+    await settleAndCheck(world)
+  })
+
+  scenario('a file the member deleted has nothing to save, and does not stop it', async t => {
+    const { world, a, b } = createRefusing(t)
+    b.write('x.md', 'b\n')
+    ok(await b.sync(), 'b')
+    fs.rmSync(a.path('x.md'))
+
+    ok(await a.sync(), 'a')
+    assert.equal(a.readText('x.md'), 'b\n')
     await settleAndCheck(world)
   })
 })
@@ -809,15 +958,19 @@ describe('a leftover index.lock', { concurrency: CONCURRENCY }, () => {
     const lock = leaveIndexLock(a, OLD)
     // Stays alive while its stdin is open, like any long git the app did not start.
     const other = spawn('git', ['cat-file', '--batch'], { cwd: a.dir, stdio: ['pipe', 'ignore', 'ignore'] })
-    t.after(() => { other.kill() })
+    const end = () => ended(other)
+    t.after(end)
     await new Promise(resolve => other.once('spawn', resolve))
+    const asked = a.askComputer
+    a.askComputer = REAL_COMPUTER
 
     a.mayLeaveOperation = true
     const out = await a.sync()
     assert.equal(out.result.error, REPOSITORY_BUSY_MESSAGE)
     assert.ok(fs.existsSync(lock))
 
-    await new Promise(resolve => { other.once('exit', resolve); other.kill() })
+    await end()
+    a.askComputer = asked
     a.mayLeaveOperation = false
     ok(await a.sync(), 'a')
     await settleAndCheck(world)
@@ -862,9 +1015,9 @@ describe('a leftover index.lock', { concurrency: CONCURRENCY }, () => {
     // … but another that began in the meantime is asked about, too.
     const next = { code: 0, stdout: '   43 S    git\n' }
     let listed = 0
-    assert.equal(await gitRunningIn(root, async (command, args) => {
+    assert.equal(await gitRunningIn(root, async command => {
       if (command === 'ps') return listed++ === 0 ? PS : next
-      return args.includes('43') ? { code: 0, stdout: `p43\nfcwd\nn${root}\n` } : { code: 1, stdout: '' }
+      return listed > 1 ? { code: 0, stdout: `p43\nfcwd\nn${root}\n` } : { code: 1, stdout: '' }
     }), 'yes')
     fs.rmSync(root, { recursive: true })
   })

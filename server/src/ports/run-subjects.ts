@@ -139,6 +139,11 @@ export interface RunSubjects<Refused> {
    */
   routeRefusal?(member: RunSubjectMember, run: RunSubjectLiveRun, route: string, params: Readonly<Record<string, string | undefined>>): Refused | null
   /**
+   * Inside the transaction of a write the run makes, right before it (`writeFence`): the subject's refusal when the run may
+   * not write now — what it began from no longer holds. Reads only: a refusal rolls the write back. Absent: nothing to ask.
+   */
+  writeRefusal?(member: RunSubjectMember, run: RunSubjectLiveRun): Refused | null
+  /**
    * A renew of the run (its lease, every minute while the AI works): a refusal the renew answers instead (stage 4b-1: a PC
    * event job's run whose conditions failed — the subject ends the run itself first). Absent / null: renewed as before.
    */

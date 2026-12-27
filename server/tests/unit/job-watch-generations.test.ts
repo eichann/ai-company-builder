@@ -93,6 +93,8 @@ describe('watch generations are additive', () => {
       plugin_operations: [', open_on TEXT', ', approval_id TEXT'],
       // inbox.md "A meeting time settled by her reply": who wrote each mail that came in (a digest).
       inbox_messages: [', from_digest TEXT'],
+      // services/mail/sent-numbers.ts: the number a sent mail really has.
+      outbound_sends: [', sent_number TEXT'],
       // 「ブラウザの添付」 D2: whether a put's file came from a private folder (NULL = not known).
       google_drive_puts: [', private_source INTEGER'],
     }

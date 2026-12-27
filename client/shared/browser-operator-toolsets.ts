@@ -21,7 +21,7 @@
  * `target`) types into the field pressed just before — only when the last press (typing and waits aside) reached a text
  * field; otherwise the answer is refused (`focus`) and never guessed. The ends (done, stop, plan) are every set's.
  *
- * Pure; knows no site. The setting itself is this PC's (`config.json` `browserOperatorToolset`, default `current`).
+ * Pure; knows no site. The setting itself is this PC's (`config.json` `browserOperatorToolset`; not chosen: `DEFAULT_BROWSER_OPERATOR_TOOLSET`).
  */
 import {
   OPERATOR_ACTION_LINES, OPERATOR_MEMO_KEYS, OPERATOR_SCREEN_LINES, browseOperatorPrompt, operatorScreenLines,
@@ -47,7 +47,7 @@ const APP_EXTRA_LINE = 'アプリの道具：{"do":"click","ref":<ref>}、{"do":
 
 const ACTION_LINES: Readonly<Record<BrowserOperatorToolset, readonly string[]>> = {
   current: OPERATOR_ACTION_LINES,
-  bulk: [...OPERATOR_ACTION_LINES, OPERATOR_FILL_LINE],
+  bulk: OPERATOR_ACTION_LINES,
   compact: [
     '{"do":"click","ref":<ref>} か {"do":"click","x":<画素>,"y":<画素>}',
     '{"do":"set","ref":<ref。省くといまの入力欄>,"value":"<入れる文字（200字まで）か、options のどれか>"}',
@@ -79,14 +79,17 @@ const SCREEN_FIRST: Readonly<Record<BrowserOperatorToolset, string>> = {
   anthropic: 'coordinate は画像の画素（大きさは page.screen）。type は直前に押した入力欄に入る。duration は秒。画像の赤枠の番号が ref。',
 }
 
-const linesOf = (set: BrowserOperatorToolset): OperatorToolLines =>
-  ({ actions: ACTION_LINES[set], screen: [SCREEN_FIRST[set], ...OPERATOR_SCREEN_LINES.slice(1)] })
+/** Where many fields go in on one answer: the `bulk` set, but not the preview, whose page starts over before the work (what it typed is gone). */
+const fills = (set: BrowserOperatorToolset, prompt: BrowserToolsetPrompt): boolean => set === 'bulk' && prompt !== 'work-preview'
+
+const linesOf = (set: BrowserOperatorToolset, prompt: BrowserToolsetPrompt): OperatorToolLines =>
+  ({ actions: fills(set, prompt) ? [...ACTION_LINES[set], OPERATOR_FILL_LINE] : ACTION_LINES[set], screen: [SCREEN_FIRST[set], ...OPERATOR_SCREEN_LINES.slice(1)] })
 
 const PROMPTS: Readonly<Record<BrowserOperatorToolset, Readonly<Record<BrowserToolsetPrompt, string>>>> = Object.fromEntries(
   BROWSER_OPERATOR_TOOLSETS.map(set => [set, {
-    browse: browseOperatorPrompt(linesOf(set)),
-    'work-preview': workPreviewOperatorPrompt(linesOf(set)),
-    work: workOperatorPrompt(linesOf(set)),
+    browse: browseOperatorPrompt(linesOf(set, 'browse')),
+    'work-preview': workPreviewOperatorPrompt(linesOf(set, 'work-preview')),
+    work: workOperatorPrompt(linesOf(set, 'work')),
   }]),
 ) as Record<BrowserOperatorToolset, Record<BrowserToolsetPrompt, string>>
 
@@ -274,8 +277,11 @@ function answerAfterWords(text: string, ctx: ToolsetContext): string | null {
   return shownStrings([ctx.page, ctx.history]).some(s => bare(s).includes(bare(json))) ? null : json
 }
 
-/** Many fields in one answer, where the set has it (`bulk` alone); null: the answer is read as one action. */
-export const readToolsetFill = <A extends { do: string }>(set: BrowserOperatorToolset, text: string, readOne: ReadOne<A>): BrowserFillRead | null => (set === 'bulk' ? readFillAnswer(text, readOne) : null)
+/** Many fields in one answer, where the set has it (`bulk` alone, and refused in its preview: `fills`); null: the answer is read as one action. */
+export function readToolsetFill<A extends { do: string }>(set: BrowserOperatorToolset, prompt: BrowserToolsetPrompt, text: string, readOne: ReadOne<A>): BrowserFillRead | null {
+  const read = set === 'bulk' ? readFillAnswer(text, readOne) : null
+  return read && !fills(set, prompt) ? { problem: 'fill-preview' } : read
+}
 export type { BrowserFillField } from './browser-operator-fill'
 
 /**

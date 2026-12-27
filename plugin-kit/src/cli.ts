@@ -16,6 +16,12 @@
  *                                                    pictures (.acb-kit/shots), then the acceptance cases on a test company
  *   acb-kit check <version folder> [--data f] [--json] [--strict] [--github] [--waivers f]
  *                                                    (warnings accepted in writing: acb-kit.waivers.json, waivers.ts)
+ *   acb-kit flow <version folder> [--out f]           the flow as one page a client reads, before any screen is made: who does
+ *                                                    what, where it goes back, and what is not decided yet (src/flow.ts;
+ *                                                    the types alone are enough)
+ *   acb-kit made-up <version folder> --from f,f [--report f] [--out f]
+ *                                                    what the AI settled and nobody had said: days, amounts, who reads and
+ *                                                    who presses, each looked for in the person's words (src/made-up/)
  *   acb-kit preview <version folder> --data f [--serve] [--port n]
  *   acb-kit preview <version folder> --real [--data f] [--home d]
  *                                                    a disposable test company on the core's real server (src/real/)
@@ -79,6 +85,7 @@ import { dirname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { browserCommand } from './browser/command'
 import { checkFolder, type Finding } from './checker'
+import { reachLines, stepReach } from './step-reach'
 import { goLiveCommand } from './go-live'
 import { casesApproveCommand } from './case-approve-command'
 import { runComputeSteps } from './compute-cases'
@@ -120,7 +127,7 @@ function parseArgs(argv: string[]): { pos: string[]; flags: Record<string, strin
     if (!a.startsWith('--')) { pos.push(a); continue }
     const key = a.slice(2)
     const next = argv[i + 1]
-    if (next !== undefined && !next.startsWith('--') && ['apps', 'as', 'base', 'before', 'cases', 'company', 'connectors', 'data', 'demo', 'dir', 'home', 'kind', 'label', 'minutes', 'model', 'again', 'propose', 'screen', 'stop', 'out', 'plugin', 'port', 'record', 'replace', 'script', 'server', 'shots', 'skill', 'specs', 'values', 'wait', 'waivers', 'with'].includes(key)) { flags[key] = next; i++ } else flags[key] = true
+    if (next !== undefined && !next.startsWith('--') && ['apps', 'as', 'base', 'before', 'cases', 'company', 'connectors', 'data', 'demo', 'dir', 'from', 'home', 'kind', 'label', 'minutes', 'model', 'again', 'propose', 'screen', 'stop', 'out', 'plugin', 'port', 'record', 'replace', 'report', 'script', 'server', 'shots', 'skill', 'specs', 'values', 'wait', 'waivers', 'with'].includes(key)) { flags[key] = next; i++ } else flags[key] = true
   }
   return { pos, flags }
 }
@@ -315,16 +322,39 @@ async function run(argv: string[]): Promise<number> {
       let findings = r.findings
       let waived: Waived[] = []
       if (waiverPath) ({ findings, waived } = applyWaiverFile(waiverPath, r.pkg.folderName, r.findings))
-      if (flags.json) { console.log(JSON.stringify({ findings, waived, fingerprint: r.fingerprint }, null, 2)) } else {
+      const reach = stepReach(r, data)
+      if (flags.json) { console.log(JSON.stringify({ findings, waived, fingerprint: r.fingerprint, reach }, null, 2)) } else {
         printFindings(pos[0], findings, flags.github === true)
         printWaived(waived, flags.github === true)
         const errors = findings.filter(f => f.severity === 'error').length
         const warnings = findings.filter(f => f.severity === 'warning').length
         console.log(`\n${r.pkg.folderName}: 直すところ ${errors} / 確かめるところ ${warnings}${waived.length ? ` / 理由を書いて通したもの ${waived.length}` : ''}${data ? '' : '（見本データなし: 役割は確かめていません）'}`)
         if (r.fingerprint && r.manifest) console.log(`指紋（fingerprint v2）: ${r.fingerprint}\n運用担当の plugins.lock の行: <このリポジトリ> ${r.manifest.id}@${r.manifest.version} ${r.fingerprint}`)
+        for (const l of reachLines(reach)) console.log(l)
       }
       const failing = findings.filter(f => f.severity === 'error' || (flags.strict && f.severity === 'warning'))
       return failing.length > 0 ? 1 : 0
+    }
+    case 'flow': {
+      if (!pos[0]) { console.error('使い方: acb-kit flow <版のフォルダ> [--out 流れ.html]'); return 2 }
+      const { FlowRefused, flowLines, flowPage, readFlow } = await import('./flow')
+      try {
+        const flow = readFlow(pos[0])
+        const out = typeof flags.out === 'string' ? flags.out : `${resolve(pos[0]).split(sep).pop()!.replace('@', '-')}.flow.html`
+        mkdirSync(dirname(resolve(out)), { recursive: true })
+        writeFileSync(out, flowPage(flow))
+        console.log(`流れの図を書き出しました: ${out}（開くだけで見られます）`)
+        for (const line of flowLines(flow)) console.log(line)
+        return 0
+      } catch (err) {
+        if (err instanceof FlowRefused) { console.error(err.message); return 1 }
+        throw err
+      }
+    }
+    case 'made-up': {
+      if (!pos[0] || typeof flags.from !== 'string' || flags.report === true || flags.out === true) { console.error('使い方: acb-kit made-up <版のフォルダ> --from 依頼の文.md,仕事の説明.json [--report 渡す報告.md] [--out ページ.html]'); return 2 }
+      const { madeUpCommand } = await import('./made-up/command')
+      return madeUpCommand(pos[0], flags.from.split(',').map(f => f.trim()).filter(Boolean), flags.report as string | undefined, flags.out as string | undefined)
     }
     case 'preview': {
       if (!pos[0]) { console.error('使い方: acb-kit preview <版のフォルダ> [--data 見本.json] [--serve]'); return 2 }

@@ -1,0 +1,150 @@
+name: Windows parity
+
+# "Does the app do the same on Windows as on a Mac?" as a number: the app's tests, those that open a real window too,
+# run on both, compared by each test's name (.github/scripts/os-parity.mjs). What may still not pass on Windows is
+# listed, with its reason, in .github/scripts/windows-parity.json, and that list only shrinks. Not a required check.
+on:
+  schedule:
+    # Nightly (20:47 UTC = 05:47 JST).
+    - cron: '47 20 * * *'
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths: ['.github/scripts/windows-parity.json', '.github/scripts/os-parity*.mjs', '.github/workflows/windows-parity.yml']
+  workflow_dispatch:
+    inputs:
+      mac:
+        description: Count on a Mac too (GitHub lends few Macs, and the checks of main wait for the same ones)
+        type: boolean
+        default: false
+
+concurrency:
+  group: windows-parity-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  SYNC_SOAK_SEEDS: '1'
+  SYNC_SOAK_MIXED_SEEDS: '101'
+  SYNC_SOAK_PRIVATE_SEEDS: '201'
+  SYNC_SOAK_MEMBERS: '3'
+  SYNC_SOAK_ROUNDS: '6'
+
+jobs:
+  list:
+    name: The list only shrinks
+    if: ${{ github.event_name == 'pull_request' && !github.event.pull_request.draft }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - run: node --test .github/scripts/os-parity.test.mjs
+      # The checkout is the merge into the base branch: its first parent is the base.
+      - run: node .github/scripts/os-parity.mjs shrinks --base HEAD^1
+
+  windows:
+    name: ${{ matrix.group }} ${{ matrix.part }} (Windows)
+    if: ${{ github.event_name != 'pull_request' }}
+    runs-on: windows-latest
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        include: &parts
+          - { group: client, part: 1/2 }
+          - { group: client, part: 2/2 }
+          - { group: sync, part: 1/4 }
+          - { group: sync, part: 2/4 }
+          - { group: sync, part: 3/4 }
+          - { group: sync, part: 4/4 }
+          - { group: window, part: 1/2 }
+          - { group: window, part: 2/2 }
+    steps:
+      # The repository's files as they are: tests that read the source would otherwise compare CRLF. Undone right after,
+      # so that git treats a member's files as Git for Windows does.
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - run: git config --global --unset core.autocrlf
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+        with:
+          version: 9
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 20
+          cache: pnpm
+      # Every package (the tests read the server's rules too), with no install script: the server's SQLite would be
+      # compiled here, and nothing here opens a database.
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: The app's own git
+        working-directory: client/node_modules/dugite
+        run: node ./script/download-git.js
+      # Electron itself: no install script ran above. No other package's is needed.
+      - if: ${{ matrix.group == 'window' }}
+        working-directory: client
+        run: npx --no install-electron
+      # GitHub's temporary folders have names no member's has: a short one (RUNNER~1), or one below D:\a, which Git Bash
+      # reads as drive A.
+      - shell: pwsh
+        run: |
+          New-Item -ItemType Directory D:\tests-temp | Out-Null
+          "TEMP=D:\tests-temp", "TMP=D:\tests-temp" >> $env:GITHUB_ENV
+      - run: node .github/scripts/os-parity.mjs run --group ${{ matrix.group }} --part ${{ matrix.part }} --out "${{ runner.temp }}/parity"
+      - if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: parity-windows-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/parity/results.json
+          retention-days: 1
+
+  mac:
+    name: ${{ matrix.group }} ${{ matrix.part }} (Mac)
+    if: ${{ inputs.mac }}
+    runs-on: ${{ vars.MAC_RUNNER || 'macos-latest' }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include: *parts
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - run: node .github/scripts/os-parity.mjs run --group ${{ matrix.group }} --part ${{ matrix.part }} --out "$RUNNER_TEMP/parity"
+      - if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: parity-mac-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/parity/results.json
+          retention-days: 1
+
+  answer:
+    name: The same on Windows?
+    needs: [windows, mac]
+    if: ${{ !cancelled() && github.event_name != 'pull_request' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          pattern: parity-*
+          path: parity
+      - run: |
+          mkdir -p windows mac parity
+          # A part that left no result is told by the check, file by file.
+          find parity -maxdepth 1 -name 'parity-windows-*' -exec mv {} windows/ ';'
+          find parity -maxdepth 1 -name 'parity-mac-*' -exec mv {} mac/ ';'
+      # First: the names of the new failures stand at the top of the run's page.
+      - run: node .github/scripts/os-parity.mjs check --results windows
+      - if: ${{ !cancelled() && needs.mac.result != 'skipped' }}
+        run: node .github/scripts/os-parity.mjs compare --mac mac --windows windows

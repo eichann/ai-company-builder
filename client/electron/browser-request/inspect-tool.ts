@@ -95,7 +95,7 @@ export const browserWorkSchema = z.object({
   task: z.string().describe('サイトでしてほしい作業を一文で（1000字まで。カードに出る。Skill を使うときは係の AI には渡らない）。The task in one sentence; with a Skill it is shown on the card only.'),
   skill: z.string().optional().describe('会社の Skill を使うときだけ、その名前、または Skill のパス（全社は .claude/skills/<名前>、部署は <部署のフォルダ>/.claude/skills/<名前>）。同じ名前の Skill が全社と部署や複数の部署にあるときはパスで。The company or department Skill to follow, if any: its name, or its path when the name is not unique.'),
   said: z.array(z.string()).optional().describe('ユーザー本人がはっきり言った禁止・制約だけ、本人の言葉のまま（例：既存のものは変えない、登録の前で止めて）。10個まで、各300字まで。あなたの考えた手順や止まる条件は書かない。The prohibitions and limits the user said, in their words; never your own steps or stop conditions.'),
-  values: z.array(z.object({ label: z.string(), value: z.string() })).optional().describe('ユーザー本人が言った値（名前・日付・番号・本文など）。言われたとおりに、改行もそのまま入れる。16個まで、label 40字・value 5000字まで（合わせて10000字まで）。The values the user gave, exactly as given (line breaks kept).'),
+  values: z.array(z.object({ label: z.string(), value: z.string() })).optional().describe(`ユーザー本人が言った値（名前・日付・番号・本文など）。言われたとおりに、改行もそのまま入れる。${BROWSER_WORK_LIMITS.personValues}個まで、label 40字・value 5000字まで（合わせて10000字まで）。The values the user gave, exactly as given (line breaks kept).`),
   items: z.array(z.string()).optional().describe('読み取ってほしいものの見出し（10個まで、各40字まで）。読めなかったものは見出しで返る。'),
   decision: z.string().optional().describe('ふつうは入れない（同じ相談でユーザーが［そのまま進める］を押したカードは、アプリが見つけて続きにする）。カードの番号（bo_… / bf_…）が分かっているときだけ入れてよい。The stopped card the user answered; usually left out: the app finds the card pressed in this consultation.'),
   files: z.array(z.string()).optional().describe('サイトに添付して送るファイル（会社のフォルダからのパス。8個まで）。ユーザーが送ると言ったファイルだけ。係の AI がサイトの添付の欄に入れ、送る前にユーザーがカードでファイルを確かめて押す。係の AI にはファイルの名前と場所を伝えないので、ファイルの名前をサイトの欄に入力させたいときは、その文字を values に入れる。The company-folder files the user said to send with the write (paths from the company folder, 8 at most); the user checks each on the card before it is sent. The operator is not told their names: text to type into the site that holds a file name goes in values.'),
@@ -130,7 +130,7 @@ const BROWSER_ATTACH_PATH_MAX = 1024
 /** `list` as the AI gives it: a file and which column goes where, shapes only (list-work.ts reads the table and judges). */
 const listOf = (v: unknown): BrowserWorkList | null => {
   const o = v as { file?: unknown; columns?: unknown } | null
-  if (!o || typeof o !== 'object' || !personText(o.file, BROWSER_ATTACH_PATH_MAX) || !Array.isArray(o.columns) || o.columns.length > BROWSER_WORK_LIMITS.personValues) return null
+  if (!o || typeof o !== 'object' || !personText(o.file, BROWSER_ATTACH_PATH_MAX) || !Array.isArray(o.columns) || o.columns.length > BROWSER_WORK_LIMITS.listColumns) return null
   const columns = o.columns.map((c: { column?: unknown; label?: unknown } | null) => (c && personText(c.column, 200) && personText(c.label, BROWSER_WORK_LIMITS.personLabel) ? { column: c.column, label: c.label } : null))
   return columns.includes(null) ? null : { file: o.file, columns: columns as BrowserWorkList['columns'] }
 }
@@ -309,7 +309,7 @@ export interface BrowserWorkPlans {
   /** The member sent this message themselves: their words, and the files they put into it (features/browser/member-given.ts). */
   said?(message: { companyId: string; conversationId: string | null; companyRoot: string | null; texts: readonly string[]; files: readonly string[]; began: number | null }): void
   /** The same input for every row of a table (features/browser/list-work.ts); it answers once its card is up. */
-  list(input: { companyId: string; conversationId: string | null; companyRoot: string | null; site: string; task: string; skill: string; said: readonly string[]; onCard(cardId: string): void } & BrowserWorkList): Promise<WorkAnswered>
+  list(input: { companyId: string; conversationId: string | null; companyRoot: string | null; site: string; task: string; skill: string; said: readonly string[]; signal: AbortSignal; onCard(cardId: string): void } & BrowserWorkList): Promise<WorkAnswered>
   work(input: { companyId: string; conversationId: string | null; companyRoot: string | null; site: string; task: string; skill: string | null; draft?: { id: string; version: string } | null; said: readonly string[]; values: ReadonlyArray<{ label: string; value: string }>; items: readonly string[]; files?: readonly string[]; picked?: readonly string[]; decision?: string | null; trial?: boolean; remind?: ReminderAskInput | null; signal: AbortSignal; onCard(runId: string): void; ownWords?: OwnWords | null; askPerson?: (questions: ChoiceQuestion[], signal: AbortSignal) => Promise<ChoiceResult> }): Promise<WorkAnswered>
 }
 
@@ -490,7 +490,7 @@ export function browserInspectForTurn(
       companyId: turn.companyId, conversationId: turn.conversationId, companyRoot: turn.companyRoot ?? null, signal: turn.signal,
       site: input.site, task: input.task, skill: input.skill, draft: input.draft, said: input.said, values: input.values, items: input.items, files: input.files, picked: input.picked, decision: input.decision, trial: input.trial, ...(input.remind ? { remind: input.remind } : {}), onCard: turn.onCard,
       ...(turn.ownWords ? { ownWords: turn.ownWords } : {}), ...(turn.askPerson ? { askPerson: turn.askPerson } : {}),
-    }), browses.domains(turn.companyId), (input => works.list({ ...input, companyId: turn.companyId, conversationId: turn.conversationId, companyRoot: turn.companyRoot ?? null, onCard: turn.onCard })))
+    }), browses.domains(turn.companyId), (input => works.list({ ...input, companyId: turn.companyId, conversationId: turn.conversationId, companyRoot: turn.companyRoot ?? null, signal: turn.signal, onCard: turn.onCard })))
     // The member's own Skill draft from their own recordings: beside the write task it is made for.
     if (drafts && drafts.available()) tools.draft = createBrowserSkillDraftTool(drafts, turn.companyId, { conversationId: turn.conversationId, signal: turn.signal, ...(turn.onAppCard ? { onAppCard: turn.onAppCard } : {}) })
   }

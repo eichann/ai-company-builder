@@ -164,6 +164,8 @@ export interface BrowserPageSnapshot {
   viewport?: [number, number]
   /** How many usable elements the page had beyond `elements` (the cap, after the priority order); absent when none. */
   omitted?: number
+  /** How many frames (another page inside this one) it has in view of a reader, none of whose words, fields or buttons are here; absent: none. */
+  framesUnread?: number
   /**
    * The page has a password or one-time-code field somewhere, beyond the elements' cap too (hidden, in an open shadow root
    * or a same-origin frame): a sign-in page (`browserPageAsksSignIn`). Absent: none found.
@@ -507,6 +509,23 @@ export function typedResult(text: string, value: string | null): BrowserTypedNow
   return { result: 'value-changed', value: said, ...(sameButForm(want, got) ? { formOnly: true as const } : {}) }
 }
 
+/** What was typed is in: as typed, in the field's own form, or without the line breaks a one-line field never takes. */
+export const typedIn = (t: BrowserTypedNow): boolean => t.result === 'value-same' || t.result === 'line-breaks-dropped' || t.formOnly === true
+
+/** A typed or chosen field read again later (`fieldsNow`), against what was to be in it: as right after typing, a date in its field's own form too. */
+export function fieldNow(want: { text: string } | { option: string }, value: string | null): BrowserTypedNow {
+  if ('option' in want) return value === want.option ? { result: 'value-same' } : value === null ? { result: 'value-unknown' } : value === '' ? { result: 'value-empty' } : { result: 'value-changed', value: oneLine(value, L.name) }
+  if (value !== null && value !== '' && BROWSER_DATE_KINDS.some(kind => dateFieldValue(kind, want.text) === value)) return { result: 'value-same' }
+  return typedResult(want.text, value)
+}
+
+/** The window's answer to `browseFieldsNowScript` for `count` fields; null when it is not one. */
+export function readBrowserFieldsNow(text: unknown, count: number): Array<string | null> | null {
+  let v: unknown
+  try { v = typeof text === 'string' ? JSON.parse(text) : null } catch { return null }
+  return Array.isArray(v) && v.length === count && v.every((x): x is string | null => x === null || typeof x === 'string') ? v : null
+}
+
 export const BROWSER_BROWSE_STOPS = ['not-found', 'need-login', 'need-person', 'blocked'] as const
 export type BrowserBrowseStop = typeof BROWSER_BROWSE_STOPS[number]
 
@@ -580,7 +599,13 @@ export interface BrowserBrowseSurface {
    * address…), `refused` when the last check right before acting found the element is no longer what the snapshot showed,
    * or something else lies over it (agent-browser.md "What a press did").
    */
-  act(action: BrowserBrowseAction, signal: AbortSignal): Promise<BrowserActResult>
+  act(action: BrowserBrowseAction, signal: AbortSignal, how?: BrowserActHow): Promise<BrowserActResult>
+  /**
+   * What these fields (refs of the last snapshot; text, date and select) hold now, in order, in one read: a text field's value,
+   * a select's chosen option as its words. Null for one that is gone or a password field; null for all: not read. Optional: a
+   * surface without it reads none, and a `fill` then counts none as in.
+   */
+  fieldsNow?(refs: readonly number[]): Promise<Array<string | null> | null>
   /**
    * A write run's file into the file field `ref` (design 「ブラウザの添付」 12-23): only a stand-in the app made (a file of
    * zeros inside the app's own folder for them, `standIn`), only into a file field still as the snapshot showed it, with a
@@ -673,6 +698,7 @@ export function readBrowserPageSnapshot(text: unknown, host: string): BrowserPag
     ...(leftOut(v.textAfter) > 0 ? { textAfter: leftOut(v.textAfter) } : {}),
     ...(viewport ? { viewport } : {}),
     ...(omitted > 0 ? { omitted } : {}),
+    ...(leftOut(v.framesUnread) > 0 ? { framesUnread: Math.min(leftOut(v.framesUnread), 999) } : {}),
     ...(v.signIn === true ? { signIn: true } : {}),
   }
 }
@@ -938,6 +964,16 @@ export type BrowserOperatorHistoryEntry = Omit<BrowserBrowseHistoryEntry, 'do' |
   do?: string; type?: string; action?: string; ref?: number; target?: number; path?: string
 }
 
+/** `reopen`: the app asked for the page to be opened again (`unknown-reopen`), so a `go` to its own address keeps the screen its `#` names. Never the operator's to say. */
+export interface BrowserActHow { reopen?: boolean }
+
+/**
+ * What is known of a write a `fill`'s fields made that is not known to be with the site: `kept-back`, one to a target of the
+ * plan the app did not send because the fill had sent one; `unsent`, another one of the plan's that did not leave; `unsure`,
+ * one that may have nothing to do with the fields.
+ */
+export type BrowserFillLost = 'kept-back' | 'unsent' | 'unsure'
+
 export interface BrowserBrowseHistoryEntry {
   /** `fill`: many fields in one answer (browser-operator-fill.ts); `ref` is then the field it stopped at. */
   do: BrowserBrowseAction['do'] | BrowserAttachAction['do'] | 'fill'
@@ -946,15 +982,21 @@ export interface BrowserBrowseHistoryEntry {
    * `refused`: an action the window's check before acting refused (`why`), nothing done; or, in a write run, an action the
    * app did not do while a held write was being sent (`sending`: it could have made a second write).
    */
-  /** `stopped`: a `fill` that did not go on after what this entry says. `failed` there: whether the field `ref` is in is not known. */
+  /** `stopped`: a `fill` that did not go on after what this entry says, or a value whose save is not known (`saved`). `failed` there: whether the field `ref` is in is not known. */
   outcome: 'ok' | 'failed' | 'refused' | 'stopped'
   /** A `fill`: how many fields are known to be in, of how many; and those the site keeps in another form than typed. */
   filled?: number
   of?: number
   changed?: Array<{ ref: number; typed: BrowserTypedResult; value?: OutsideValue }>
+  /** Those of a `fill` that were in and, read once more at its end, hold something else or nothing (`gone`), or could not be read (`unsure`), by ref; not in `filled`. */
+  gone?: number[]
+  unsure?: number[]
+  /** A value put again into a field that held it, after a `fill` with a lost write, and no write followed: whether the site has it is not known (`unknown-reopen`: this page saves as it is filled). */
+  saved?: 'unknown' | 'unknown-reopen'
+  /** `one-by-one`: a `fill` after one with a write not known to be with the site: nothing entered. */
   /** `label`: typing that held a file's label (`attachOperatorLabel`): what reaches the site is only what the person asked. */
   /** `no-value` / `value-mixed`: a write run's `<<値N>>` named no value of the person's, or stood among other text (nothing typed). */
-  why?: BrowserAimRefusal | 'sending' | 'label' | 'no-value' | 'value-mixed'
+  why?: BrowserAimRefusal | 'sending' | 'label' | 'no-value' | 'value-mixed' | 'one-by-one'
   /**
    * What the action did ("What a press did"), in fixed words that explain themselves (no prompt line for them): the
    * element the click reached and whether its row is still the one shown (`click-unknown` when no click was told — with
@@ -1015,6 +1057,10 @@ export const optionsLeftOutWords = (count: number): string => `ほか${count}件
 export const textLeftOutWords = (p: Pick<BrowserPageSnapshot, 'textBefore' | 'textAfter'>): string =>
   `前に${p.textBefore ?? 0}字、後に${p.textAfter ?? 0}字ある。scroll で動くと、その所の文が出る`
 
+/** The page's frames as the operator is told them: how many and what that means, never where one leads. */
+export const framesUnreadWords = (count: number): string =>
+  `この画面には、中を読めない枠（別の画面を埋め込んだ所）が${count}個ある。中の文字・欄・ボタンは text にも elements にも無く、押すことも入れることもできない（画像に見えている文字は読んでよい）。探す物が見当たらない時は、無いと言い切らず、枠の中かもしれないと書く`
+
 /** The page now as both operators' materials show it: every word of it as outside text. */
 export function pageMaterial(p: BrowserPageSnapshot): unknown {
   const o = (s: string): OutsideValue => outsideValue(s)
@@ -1036,6 +1082,7 @@ export function pageMaterial(p: BrowserPageSnapshot): unknown {
       ...(e.focused ? { focused: true } : {}),
     })),
     ...(p.omitted ? { elementsLeftOut: p.omitted } : {}),
+    ...(p.framesUnread ? { framesUnread: framesUnreadWords(p.framesUnread) } : {}),
     ...(p.screen ? { screen: { width: p.screen[0], height: p.screen[1] } } : {}),
   }
 }
@@ -1127,6 +1174,16 @@ export const BROWSER_BROWSE_WORDS = {
 } as const
 const BW = BROWSER_BROWSE_WORDS
 
+/**
+ * A page the operator saw had frames it could not read (`framesUnread`): the consultation AI is told only that there were
+ * (how many is the page's own number, so it stands on the member's card alone).
+ */
+export const FRAMES_UNREAD_FOR_AI = '見た画面に、AI が中を読めない枠（別の画面を埋め込んだ所）がありました。その中に何があるかは分かりません。見つからなかった物を「無い」と言い切らず、必要なら、ユーザーにサイトの画面で確かめてもらってください。'
+/** The same when every heading asked for was read: whether something can be missing without anyone seeing it is in the request, which the consultation AI has and the app does not judge. */
+export const FRAMES_UNREAD_ALL_READ_FOR_AI = '頼んだ見出しは全部読めましたが、見た画面に、AI が中を読めない枠（別の画面を埋め込んだ所）がありました。「全部」「一覧」のように、抜けがあっても気づけない頼みだった時だけ、枠の中は見ていないとユーザーに短く伝えてください。ほかの時は言わなくてかまいません。'
+export const framesUnreadOnCard = (count: number): string =>
+  `見た画面に、AI が中を読めない枠（別の画面を埋め込んだ所）が${count}個ありました。その中にある物は、ここに入っていないかもしれません。`
+
 /** The chat AI's words for a finished run: fixed sentences and its own headings by number — never anything of the page. */
 export function browseWordsForAi(outcome: { kind: 'done' } | { kind: 'stopped'; why: BrowserBrowseStop }, items: readonly string[], unread: readonly number[]): string {
   const headings = unread.map(n => items[n - 1]).filter((h): h is string => typeof h === 'string')
@@ -1149,6 +1206,9 @@ export const BROWSER_BROWSE_CARD_WORDS = {
 } as const
 
 /** The member's card of one run (main's memory only): the operator's summary, each heading read or not, the note. */
+/** Every heading asked for was read (none asked for: nobody can say so). */
+export const readAllAsked = (done: boolean, items: readonly string[], unread: readonly number[]): boolean => done && items.length > 0 && unread.length === 0
+
 export function browseCard(input: {
   host: string
   items: readonly string[]
@@ -1156,10 +1216,15 @@ export function browseCard(input: {
   unread: readonly number[]
   /** The headings whose value the app read off the page itself (browser-carried.ts), each shown with the page's line. */
   carried?: ReadonlyArray<{ label: string; text: string; from: { line: string } }>
+  /** The most frames it could not read on one page it saw. */
+  framesUnread?: number
 }): BrowserCard {
   const C = BROWSER_BROWSE_CARD_WORDS
   const done = input.outcome.kind === 'done'
   const all = done && input.unread.length === 0
+  const frames = input.framesUnread ? [framesUnreadOnCard(input.framesUnread)] : []
+  // A map or an advertisement is a frame too: with all that was asked for read, it is no warning.
+  const aside = readAllAsked(done, input.items, input.unread)
   const carriedOf = (h: string) => input.carried?.find(v => v.label === h)
   const result = input.outcome.kind === 'done' && input.outcome.result.trim() !== '' ? input.outcome.result : null
   return {
@@ -1177,7 +1242,8 @@ export function browseCard(input: {
       }] : []),
     ],
     checks: [],
-    notes: [C.note, ...(input.carried?.length ? [C.toldAi] : [])],
+    notes: [C.note, ...(input.carried?.length ? [C.toldAi] : []), ...(aside ? [] : frames)],
+    ...(aside && frames.length > 0 ? { asides: frames } : {}),
   }
 }
 

@@ -21,7 +21,7 @@ export function ReminderPanel({ reminder, ports }: { reminder: ReminderOnRecord;
   const title = ended ? W.endedTitle : turn ? W.turn(turn, steps) : W.turnUnseen
   return (
     <InfoCard label={W.heading} data={{ 'data-reminder': ended ? 'ended' : 'on' }} state={ended ? 'plain' : 'awaiting'} title={title} where={W.heading}
-      line={ended ?? (coming[0] ? W.next(coming[0], steps) : W.noNext)} alerts={[...reminder.notes, ...missed.map(r => `${reminderTime(r)}\u3000${reminderOutcome(r)}`)]}
+      line={ended ?? (reminder.next ? W.next(reminder.next, steps) : W.noNext)} alerts={[...reminder.notes, ...missed.map(r => `${reminderTime(r)}\u3000${reminderOutcome(r)}`)]}
       others={ended ? undefined : <Button disabled={busy} onClick={() => press(() => ports.stop(reminder.id))}>{W.stop}</Button>}
       note={failure ? <span role="alert" className="text-danger-text">{failure}</span> : undefined}>
       {!ended && reminder.answered.length > 0 && <p className="mt-2 text-body text-text-muted">{W.answered(reminder.answered)}</p>}

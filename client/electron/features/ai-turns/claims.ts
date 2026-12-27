@@ -26,6 +26,7 @@ import type { RunRegistry } from '../../records/runs'
 import { isOccurrenceId, type JobRunResult } from '../../../../shared/core/jobs'
 import { createSetWatchTools } from './set-watch-tools'
 import { createOutsideWorkRuns, isOutsideWorkCandidate } from './outside-work-runs'
+import { arrivalTool } from './arrival-tool'
 import { createAskPerson, type RunNow } from './ask-person'
 import { createCorrectionRuns } from './correction-runs'
 import { correctedRunOf } from '../../../shared/ai-turn-steps/correction'
@@ -35,6 +36,7 @@ import {
   isPluginRunStep, parsePluginStepTurns, parsePluginStepsOn, parseProcedurePin, pluginStepFirstMessage, pluginStepToolAccess,
   type PluginStepProcedurePin, type PluginStepToolAccess, type QueuedPluginStep,
 } from '../../../shared/ai-turn-steps/plugin'
+import { ARRIVAL_READ_TOOL, ARRIVAL_WORDS, parseStepArrivals, withArrivals } from '../../../shared/ai-turn-steps/step-arrival'
 import { parseGoesOn } from '../../../shared/ai-turn-steps/goes-on'
 import { AI_RUN_CLAIM_TTL_MS } from '../../../../shared/core/ai-runs'
 import { WAITING_ANSWER_CODE } from '../../../../shared/core/run-questions'
@@ -148,7 +150,7 @@ export function createAiTurnClaims(deps: AiTurnClaimsDeps) {
    * hold was lost. `goesOn`: a run that goes on from a question, answered or given up on, with what was done `before`. `said`: its AI's last words, once it
    * ended its reply by itself.
    */
-  const pluginStarts = new Map<string, { runId: string; conversationId: string; state: string; at: string; auto: boolean; goesOn: { before: string | null } | null; said: string | null }>()
+  const pluginStarts = new Map<string, { runId: string; conversationId: string; state: string; at: string; auto: boolean; arrival: boolean; goesOn: { before: string | null } | null; said: string | null }>()
   /** The tool ceiling and deliverable folder of each plugin step's consultation (the chat server asks them). */
   const pluginTools = new Map<string, { step: string; access: PluginStepToolAccess; deliverableFolder: string }>()
   // A plugin step's AI asks a colleague (ask-person.ts). Only where a turn can be stopped (jobs' `stopTurn`).
@@ -360,9 +362,11 @@ export function createAiTurnClaims(deps: AiTurnClaimsDeps) {
     const { recordId } = turn
     const now = await recordOf(companyId, recordId)
     if (!now) return { claimed: false, reason: 'unavailable' }
-    const claimed = await session(companyId, 'POST', '/ai-run-claims', { recordId, step: turn.runStep, deviceId: deps.deviceId, conversationId, continues: true })
+    const { arrivalId } = turn
+    const claimed = arrivalId ? await session(companyId, 'POST', '/step-arrival-claims', { arrivalId, deviceId: deps.deviceId, conversationId })
+      : await session(companyId, 'POST', '/ai-run-claims', { recordId, step: turn.runStep, deviceId: deps.deviceId, conversationId, continues: true })
     if (!claimed || claimed.status >= 500) return { claimed: false, reason: 'unavailable' }
-    const given = claimed.status < 300 ? claimed.data as { run?: { id?: unknown; generation?: unknown; updatedAt?: unknown; operations?: unknown; procedure?: { pin?: unknown } | null }; continues?: unknown; questionsLeft?: unknown } | undefined : undefined
+    const given = claimed.status < 300 ? claimed.data as { run?: { id?: unknown; generation?: unknown; updatedAt?: unknown; operations?: unknown; procedure?: { pin?: unknown } | null }; continues?: unknown; questionsLeft?: unknown; step?: unknown } | undefined : undefined
     const run = given?.run
     if (!run || typeof run.id !== 'string' || typeof run.generation !== 'number') {
       // A person answered for this turn: should the PC that has it stop halfway, this one still goes on once that claim ran out.
@@ -375,7 +379,8 @@ export function createAiTurnClaims(deps: AiTurnClaimsDeps) {
       return { claimed: false, reason: 'unavailable' }
     }
     const pin = parseProcedurePin(run.procedure?.pin)
-    const on = await session(companyId, 'GET', `/me/plugin-steps/records/${encodeURIComponent(recordId)}`)
+    // Not a step the record waits at: what arrived says which, in the claim's own answer.
+    const on = arrivalId ? { status: 200, data: { steps: [given.step] } } : await session(companyId, 'GET', `/me/plugin-steps/records/${encodeURIComponent(recordId)}`)
     const step = on?.status === 200 ? parsePluginStepsOn(on.data)?.find(s => s.pluginId === turn.pluginId && s.step === turn.step) : undefined
     if (!pin || !step || !now.type) return giveBack('STEP_NOT_READABLE')
     // What a person answered goes to the AI, or the AI does not start.
@@ -390,13 +395,15 @@ export function createAiTurnClaims(deps: AiTurnClaimsDeps) {
     const deliverableFolder = step.deliverableFolder ?? turn.deliverableFolder
     // The server's time of the claim (what the record's times are compared with), else this PC's.
     const at = typeof run.updatedAt === 'string' && !Number.isNaN(Date.parse(run.updatedAt)) ? run.updatedAt : new Date().toISOString()
-    pluginStarts.set(heldKey(companyId, recordId), { runId: run.id, conversationId, state: now.state, at, auto, goesOn: goesOn && { before: goesOn.soFar }, said: null })
-    const access = pluginStepToolAccess(step, now.type, { automatic: auto })
+    pluginStarts.set(heldKey(companyId, recordId), { runId: run.id, conversationId, state: now.state, at, auto, arrival: arrivalId !== undefined, goesOn: goesOn && { before: goesOn.soFar }, said: null })
+    const ofStep = pluginStepToolAccess(step, now.type, { automatic: auto })
+    // The server lets such a run read its own record alone: a search is not offered (it would only be refused).
+    const access = arrivalId ? { ...ofStep, allowsRecordTool: (name: string) => name === ARRIVAL_READ_TOOL || (name !== 'records_query' && ofStep.allowsRecordTool(name)) } : ofStep
     const mayAsk = !!asking && typeof given.questionsLeft === 'number' && given.questionsLeft > 0
     pluginTools.set(conversationId, { step: turn.runStep, access: mayAsk ? asking.starts(conversationId, { companyId, runId: run.id, generation: run.generation }, access) : access, deliverableFolder })
     return {
       claimed: true, version: now.version,
-      message: pluginStepFirstMessage({ label: step.label, recordId, version: now.version, procedure: text, source: pin.source, deliverableFolder, auto, mayAsk, ...(goesOn ? { goesOn } : {}) }),
+      message: pluginStepFirstMessage({ label: step.label, recordId, version: now.version, procedure: text, source: pin.source, deliverableFolder, auto, mayAsk, ...(goesOn ? { goesOn } : {}), ...(arrivalId ? { startedBy: ARRIVAL_WORDS } : {}) }),
     }
   }
   // lane C ▲
@@ -456,8 +463,9 @@ export function createAiTurnClaims(deps: AiTurnClaimsDeps) {
       pluginTurns.clear()
       pluginStarts.clear()
     },
-    /** The one tool of the consultation's own run: `correction_report` of a correction, `ask_person` of a plugin step's; null for any other. */
+    /** The one tool of the consultation's own run: `correction_report` of a correction, of a plugin step's `ask_person`, or `arrival_read` when what arrived started it; null for any other. */
     runTools(conversationId: string) {
+      if ([...pluginStarts.values()].some(s => s.arrival && s.conversationId === conversationId)) return arrivalTool
       return corrections?.reportTools(conversationId) ?? asking?.toolsOf(conversationId) ?? null
     },
     /** ［直すのをやめる］ of the set `of` (`runId`: the open correction as the card read it). */
@@ -552,7 +560,8 @@ export function createAiTurnClaims(deps: AiTurnClaimsDeps) {
     async pluginTurns(companyId: string): Promise<QueuedPluginStep[]> {
       if (!COMPANY.test(companyId)) return []
       const r = await session(companyId, 'GET', '/me/plugin-step-turns')
-      const turns = r?.status === 200 ? parsePluginStepTurns(r.data) : null
+      const waiting = r?.status === 200 ? parsePluginStepTurns(r.data) : null
+      const turns = waiting && withArrivals(waiting, parseStepArrivals(r?.data))
       if (turns === null) return [...(pluginTurns.get(companyId)?.values() ?? [])]
       pluginTurns.set(companyId, new Map(turns.map(t => [t.recordId, t])))
       return turns
@@ -695,7 +704,8 @@ export function createAiTurnClaims(deps: AiTurnClaimsDeps) {
         pluginStarts.delete(heldKey(companyId, recordId))
         const record = await recordOf(companyId, recordId)
         // null: not known (nothing is said of the work then, it is looked at again later).
-        const done = !record ? null : started.auto ? await madeSince(companyId, recordId, started.at) : record.state !== started.state
+        // What arrived started it: no state says it is done, so it is once its AI ended its reply by itself.
+        const done = started.arrival ? started.said !== null : !record ? null : started.auto ? await madeSince(companyId, recordId, started.at) : record.state !== started.state
         // The turn after a question, ended by its AI and short of the end: to its person, never tried again by itself (ask-person.ts).
         // With no question left it stops there too, with the AI's words in the consultation.
         const h = held.get(heldKey(companyId, recordId))

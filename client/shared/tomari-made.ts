@@ -15,6 +15,7 @@
 import { normalizeRepoPath, pathKey } from '../../shared/core/paths'
 import { RECORD_ID_RE } from '../../shared/core/records'
 import { TOMARI_LIMITS, type TomariMadeCloud, type TomariMadeEntry } from './tomari-file'
+import type { FullPath } from './pc-path'
 
 /** Kinds the app shows itself (the editor, the document view, the PDF and media viewers). */
 export const TOMARI_MADE_APP_KINDS: ReadonlySet<string> = new Set([
@@ -76,7 +77,7 @@ export const TOMARI_MADE_WORDS = Object.freeze({
 /** `tomari:openMade`: opened (in the Mac's app or the browser), the app should show it (`path`), or why not. */
 export type TomariMadeOpenResult =
   | { ok: true; opened: 'mac' | 'cloud' }
-  | { ok: true; opened: 'app'; path: string }
+  | { ok: true; opened: 'app'; path: FullPath }
   | { ok: false; reason: keyof typeof TOMARI_MADE_WORDS.refused }
 
 /** The text a press on ［開く］ is marked for (the app's, never shown or sent): the item pressed. */

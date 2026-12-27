@@ -14,8 +14,8 @@
 export {
   validatePluginPackage, parsePluginManifest, settingValueProblem, PLUGIN_PACKAGE_DIR_RE, isPluginPackagePath,
 } from '../../shared/core/plugins'
-export type { PluginCallRequest, PluginManifest, PluginPackage, PluginReturn, PluginSetting, OperationUse } from '../../shared/core/plugin-declaration'
-export { asksFirst, comparePluginVersions, roleOfWho, PLUGIN_ACTORS, isTriggeredStep } from '../../shared/core/plugin-declaration'
+export type { PluginCallRequest, PluginManifest, PluginPackage, PluginReturn, PluginSetting, OperationUse, PluginStep } from '../../shared/core/plugin-declaration'
+export { asksFirst, comparePluginVersions, roleOfWho, PLUGIN_ACTORS, isArrivalStep, isTriggeredStep } from '../../shared/core/plugin-declaration'
 export { combineUse } from '../../shared/core/plugin-package'
 export { approverFor } from '../../shared/core/plugin-policies'
 export { DEFAULT_APPROVERS, parsePluginMapping, type PluginMapping } from '../../shared/core/plugin-mapping'
@@ -42,7 +42,7 @@ export { loosenedRules, offeringOnly, okByLabel, okNeededBy, ruleRefusal, rulesB
 export type { BrokenRule, RuleGap, TypeRule } from '../../shared/core/type-rules'
 export { CREATE_NOT_ALLOWED, DUPLICATE_RECORD, shownUniqueOnly, UNIQUE_DEFAULT_SAY, uniqueKeysOf } from '../../shared/core/type-create'
 export type { UniqueKey } from '../../shared/core/type-create'
-export { validateTypeDefinition, FIELD_KINDS, ACTION_ACTORS, ACTION_VIA, interfaceNames, interfaceDef } from '../../shared/core/record-types'
+export { validateTypeDefinition, parseTypeFile, FIELD_KINDS, ACTION_ACTORS, ACTION_VIA, interfaceNames, interfaceDef } from '../../shared/core/record-types'
 export { coreTypeDefinitions } from '../../shared/core/core-types'
 export { RECORD_ID_RE, isPersonalPath } from '../../shared/core/records'
 // A made document's paragraphs and version as the app's `documents.read` answers them (one rule; the hash handed in).
@@ -75,6 +75,12 @@ export { argDefaultOf, isActorArg, SERVICE_OWNED_TYPES, SERVICE_STATE_TYPES, SLO
 export { featuresFrom, toolAllowed } from '../../shared/core/features'
 export { recordTypeViewOnly, typeRetirementsFrom } from '../../shared/core/type-retirement'
 export { stepMayCompute, stepRunMayWrite } from '../../shared/core/plugin-step-runs'
+// What `check` says each step's AI may reach (step-reach.ts): the server's and the app's own rules, never a second table.
+export { automaticStepCeiling, connectorRoleOnlyReads, deliverableFolderOf } from '../../shared/core/plugin-step-runs'
+export { stepAllowsCall, stepAllowsOperation } from '../../shared/core/plugin-step-connector'
+export { jobStepCeiling } from '../../shared/core/plugin-step-jobs'
+export { CONNECTOR_ROLES } from '../../shared/core/connector-roles'
+export type { JobStepEvent } from '../../shared/core/triggers'
 
 import { BRIDGE_LOCAL_OPS as LOCAL } from '../../client/shared/plugin-bridge-ops'
 import { PLUGIN_BRIDGE_OPS as SERVER } from '../../shared/types/plugin-bridge'

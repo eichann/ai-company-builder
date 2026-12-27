@@ -252,6 +252,53 @@ describe('a screen asks the OK a type rule needs; approving runs the action once
     }
   })
 
+  it('the screen reads it back when it is opened again: waiting for whom, changed since, how it ended; not another deal\'s, not to who is not among its people', async () => {
+    const deal = makeDeal('開き直す案件')
+    const lines = async (m: Json, recordId = deal) => {
+      const r = await bridge(m, 'approvals.status', { recordId })
+      expect(r.ok, JSON.stringify(r)).toBe(true)
+      return r.value.value.approvals
+    }
+    expect(await lines(seller)).toEqual([])
+    const id = asked(await ask(deal, 20))
+    // The screen is handed some fields alone (`hands.bridge`): the values asked stay on ACB's card.
+    const line = { id, operation: 'set_discount', state: 'pending', askedAt: expect.any(String), input: null, waitingFor: [`名前-${manager.userId}`] }
+    expect(await lines(seller)).toEqual([line])
+    expect(await lines(manager)).toEqual([line])
+    expect(await lines(other)).toEqual([])
+    expect(await lines(seller, makeDeal('別の案件'))).toEqual([])
+    // With every field handed, the fields asked and no more (the service's own answer, before the door narrows it).
+    expect(services.approvals.onRecord(seller, 'sample-flow', [], deal)[0].asked).toEqual([{ field: 'discount', after: 20 }])
+
+    // The deal changed since: still pending, but the OK would write nothing. Asked again, the new one waits.
+    expect((await bridge(seller, 'records.act', { recordId: deal, action: 'set_next', expectedVersion: stateOf(deal).version, args: { next_step: '見積もりを送る' } })).ok).toBe(true)
+    expect(await lines(seller)).toEqual([{ ...line, outdated: true }])
+    const again = asked(await ask(deal, 20))
+    const now = await lines(seller)
+    expect(now.find((l: Json) => l.id === again)).toEqual({ ...line, id: again })
+    expect((await approve(manager, again)).ok).toBe(true)
+    expect((await lines(seller)).find((l: Json) => l.id === again)).toMatchObject({ state: 'approved', waitingFor: [], byName: `名前-${manager.userId}` })
+  })
+
+  it('only the requests about the record are opened: others of the plugin change neither its lines nor how much is read', async () => {
+    const deal = makeDeal('お願いの多い会社の案件')
+    const mine = [asked(await ask(deal, 20)), asked(await ask(deal, 21))]
+    const read = () => {
+      const spy = vi.spyOn(db, 'prepare')
+      try { return { lines: services.approvals.onRecord(seller, 'sample-flow', [], deal), reads: spy.mock.calls.length } } finally { spy.mockRestore() }
+    }
+    const alone = read()
+    expect(alone.lines.map((l: Json) => l.id).sort()).toEqual([...mine].sort())
+    for (let i = 0; i < 5; i++) asked(await ask(makeDeal(`ほかの案件 ${i}`), 20))
+    expect(read()).toEqual(alone)
+  })
+
+  it('what an OK was asked for that is no field of the record (its new state) is not told as one', async () => {
+    const deal = makeDeal('受注の OK を頼む案件')
+    asked(await bridge(seller, 'records.request_ok', { recordId: deal, action: 'win', input: { expectedVersion: stateOf(deal).version, args: { discount: 21, next_step: '契約書' } } }))
+    expect(services.approvals.onRecord(seller, 'sample-flow', [], deal)[0].asked.map((c: Json) => c.field).sort()).toEqual(['discount', 'next_step'])
+  })
+
   it('two approvals at once write once: one approves, the other is told it is decided, and the record moves one version', async () => {
     const deal = makeDeal('同時に承認する案件')
     const id = asked(await ask(deal, 22))
@@ -285,6 +332,7 @@ describe('a screen asks the OK a type rule needs; approving runs the action once
     db.prepare("UPDATE record_types SET definition = ? WHERE company_id = ? AND name = 'deal' AND version = ?").run(JSON.stringify(def), CO, row.version)
     try {
       // The card no longer tells the rule's words (they may not be why any more), on top or in the OK's words, and says so.
+      expect(services.approvals.onRecord(seller, 'sample-flow', [], second)[0].outdated).toBe(true)
       const card = (await services.approvals.get(manager, id2)).value.approval
       expect(card.glance).toMatchObject({ reasons: [], rulesChanged: true })
       expect(card.okRequest.says).toEqual([])

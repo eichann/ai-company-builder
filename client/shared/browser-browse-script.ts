@@ -569,6 +569,13 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
     if (!el || !el.isConnected || roleOf(el) === 'password') return null
     return { value: String(el.isContentEditable ? el.innerText : el.value) }
   }
+  // What fields of this snapshot hold now, whatever became of their rows since: null for one that is gone, never a password's.
+  const fieldsNow = list => list.map(ref => {
+    const el = refs[ref]
+    if (!el || !el.isConnected || roleOf(el) === 'password') return null
+    if (el.tagName.toLowerCase() === 'select') return el.selectedOptions.length === 1 ? String(el.selectedOptions[0].text).replace(/\\s+/g, ' ').trim() : ''
+    return String(el.isContentEditable ? el.innerText : el.value)
+  })
   // A listed tick box, radio or option's state now (after a press): its role and state, null when gone or the page does not say.
   const stateNow = ref => {
     const el = refs[ref]
@@ -683,7 +690,7 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
     return { result: !lastScroll.box ? 'already-at-end' : room(lastScroll.box, lastScroll.down) > 2 ? 'moved' : 'moved-to-end' }
   }
   const hasWords = said => { const want = letters(said); return want !== '' && letters(document.body ? document.body.innerText || '' : '').includes(want) }
-  window.__acbAim = { scrollBy, scrollToWords, scrolled, hasWords, at: aimAt, key: aimKey, focus: aimFocus, same: ref => !!refs[ref] && sameAsSeen(refs[ref]), press: pressRef, clicked, typing: typingRef, typedValue, stateNow, dateKind, putDate }
+  window.__acbAim = { scrollBy, scrollToWords, scrolled, hasWords, at: aimAt, key: aimKey, focus: aimFocus, same: ref => !!refs[ref] && sameAsSeen(refs[ref]), press: pressRef, clicked, typing: typingRef, typedValue, fieldsNow, stateNow, dateKind, putDate }
   const text = document.body ? String(document.body.innerText || '') : ''
   // A text too long to give whole: the part around the middle of the screen (what a scroll moves), a third of it before.
   const cutFrom = (() => {
@@ -706,6 +713,8 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
     }
     return 0
   })()
+  // The page's frames with room for a word: nothing in them is in the text or among the elements. Only how many: where one leads is never told.
+  const framesUnread = Array.from(document.querySelectorAll('iframe, frame')).filter(el => { const r = el.getBoundingClientRect(); return r.width >= 40 && r.height >= 16 && visible(el) }).length
   // A sign-in page: any password field at all — uncapped, hidden or not, in an open shadow root or a same-origin frame (the
   // operator is stopped before the screen is taken: browserPageAsksSignIn). Bounded walk; a frame that cannot be read is skipped.
   // A one-time-code field (a sign-in's second step): marked as one, or a short numeric field named or labelled as a code.
@@ -746,7 +755,7 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
     }
     return false
   })()
-  return JSON.stringify({ address: location.href, title: document.title, text: text.slice(cutFrom, cutFrom + MAX_TEXT), truncated: text.length > MAX_TEXT, textBefore: cutFrom, textAfter: Math.max(0, text.length - cutFrom - MAX_TEXT), elements, omitted: pool.length - chosen.length, viewport: [vw, vh], signIn })
+  return JSON.stringify({ address: location.href, title: document.title, text: text.slice(cutFrom, cutFrom + MAX_TEXT), truncated: text.length > MAX_TEXT, textBefore: cutFrom, textAfter: Math.max(0, text.length - cutFrom - MAX_TEXT), elements, omitted: pool.length - chosen.length, viewport: [vw, vh], signIn, framesUnread })
 })()`
 
 /**
@@ -945,6 +954,12 @@ export const BROWSE_TYPED_VALUE_SCRIPT = `(() => {
   const a = window.__acbAim
   const v = a ? a.typedValue() : null
   return v ? JSON.stringify(v) : null
+})()`
+
+/** What these fields of the last snapshot hold now (a list as JSON: `readBrowserFieldsNow`); null when the page is another one. */
+export const browseFieldsNowScript = (refs: readonly number[]): string => `(() => {
+  const a = window.__acbAim
+  return a ? JSON.stringify(a.fieldsNow(${JSON.stringify(refs)})) : null
 })()`
 
 /** The text of the box a page's print becomes (`BROWSER_NO_PRINT_SCRIPT`): the shell's sign, never shown. */

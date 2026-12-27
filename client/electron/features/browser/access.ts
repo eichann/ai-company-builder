@@ -151,18 +151,23 @@ export function createBrowserAccess(deps: BrowserAccessDeps) {
     const again = async (words: string): Promise<BrowserAccessPressResult> => ({ ok: false, said: words, state: await read(companyId, c.cardId, c.asks) })
     if (!userId || !was) return again(W.changed)
     const { facts, registers } = was
+    // What this press does goes under the name of the member who made it, or not at all.
+    const same = () => deps.userId() === userId
+    const gone = { ok: false as const, said: W.signedOut }
     // Looked at before anything is changed: a card that is out of date, or never said so, registers no PC either.
     let now = await preview(companyId, c.asks)
     if (now.kind !== 'ok') return { ok: false, said: said(now) }
     if (accessFacts(now.value) !== facts || (registersPc(now.value) && !registers)) return again(W.changed)
     if (registersPc(now.value)) {
       const pc = await deps.pc.view(companyId)
+      if (!same()) return gone
       const r = await deps.pc.register(companyId, pc.suggestedLabel, true)
       if (!r.ok) return { ok: false, said: r.message }
       now = await preview(companyId, c.asks)
       if (now.kind !== 'ok') return { ok: false, said: said(now) }
       if (accessFacts(now.value) !== facts) return again(W.changed)
     }
+    if (!same()) return gone
     const card: AskedCard = { cardId: c.cardId, companyId, userId, conversationId, requestId: null, asks: c.asks, hosts: now.value.sites.map(s => s.host) }
     // Before it goes: an answer that never comes is looked for, not sent again blindly.
     keep(card)

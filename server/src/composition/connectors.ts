@@ -286,7 +286,7 @@ export function wireConnectorsLane(deps: ConnectorsLaneDeps) {
     /** Lane B subscribes here for Slack's signals (a DM, a mention, an @channel for a member). */
     onSlackSignal(listen: (signal: SlackSignal) => void): void { signalListeners.push(listen) },
     /** The notices service's `outside` hook (composition.ts). */
-    noticesOutside: (companyId: string, rows: NotificationRow[]) => slackNotices.outside(companyId, rows),
+    noticesOutside: slackNotices.outside,
     /** メールを読む (the role, routed): the inbox (lane B) reads mail through this, never through Gmail. */
     mailReader: deps.core.roleProviders.mailReader,
     /** チャットの連絡を受け取る・返す (the role, routed): the card's thread and its replies (outbound-mail.md "Replies"). */

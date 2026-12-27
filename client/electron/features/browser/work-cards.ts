@@ -179,8 +179,8 @@ const trailOf = (trails: readonly OperatorTrailRecorder[]) => {
  * A stopped preview's view: what it asks of the member first (`next`), the fixed reason once, the operator's trail folded
  * beside it.
  */
-const previewStoppedView = (host: string, end: WorkEnd, at: number, trail: OperatorTrailRecorder, next: BrowserStopNext | null, screen: BrowserStopScreen | null, fromDraft: boolean): BrowserInspectionView => ({
-  card: workPreviewStoppedCard(end), readAt: new Date(at).toISOString(), siteLabel: host, ...trailOf([trail]),
+const previewStoppedView = (host: string, end: WorkEnd, at: number, trail: OperatorTrailRecorder, next: BrowserStopNext | null, screen: BrowserStopScreen | null, fromDraft: boolean, framesUnread: number | undefined): BrowserInspectionView => ({
+  card: workPreviewStoppedCard(end, framesUnread), readAt: new Date(at).toISOString(), siteLabel: host, ...trailOf([trail]),
   ...(next ? { next, ...(screen ? { screen } : {}) } : {}),
   // A draft's preview that stopped where the draft can be mended, asking nothing else: the AI's fix is one press.
   ...(fromDraft && next === null && draftCanMend(end) ? { fixDraft: true as const } : {}),
@@ -542,8 +542,8 @@ export function createWorkCards(deps: WorkCardsDeps) {
   }
 
   /** A preview that ended without a plan: its card says why, what it asks of the member first and what the operator tried. */
-  function previewStopped(of: WorkRequest, runId: string, got: { end: WorkEnd; next: BrowserStopNext | null; trail: OperatorTrailRecorder; screen: BrowserOperatorImage | null | undefined; signInAt: string | null | undefined; account: string | null; fromDraft: boolean }): { buttons: WorkCardButtons } {
-    const view = previewStoppedView(of.host, got.end, now(), got.trail, got.next, stopScreen(got.screen), got.fromDraft)
+  function previewStopped(of: WorkRequest, runId: string, got: { end: WorkEnd; next: BrowserStopNext | null; trail: OperatorTrailRecorder; screen: BrowserOperatorImage | null | undefined; signInAt: string | null | undefined; account: string | null; fromDraft: boolean; framesUnread: number | undefined }): { buttons: WorkCardButtons } {
+    const view = previewStoppedView(of.host, got.end, now(), got.trail, got.next, stopScreen(got.screen), got.fromDraft, got.framesUnread)
     if (of.signIn === signIn) keepPreview(of.userId, of.companyId, runId, view)
     keepDecidable(of, runId, got.next, got.signInAt, got.account)
     return { buttons: workCardButtons(view) }

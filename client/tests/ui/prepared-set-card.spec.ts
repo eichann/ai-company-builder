@@ -247,7 +247,7 @@ test('some of the change is left: the fields are named in one line, and the card
   await expect(c.locator('[data-set-stopped]')).toHaveCount(0)
   if (process.env.SET_CARD_SCREENSHOT) await c.screenshot({ path: process.env.SET_CARD_SCREENSHOT })
   await amount.getByText('くわしく').click()
-  await expect(amount).toContainText('まだ変えていません：確度・受注予定日・次の一歩')
+  await expect(amount).toContainText('この案では変えていません：確度・受注予定日・次の一歩')
   expectNoPageErrors(state)
 })
 

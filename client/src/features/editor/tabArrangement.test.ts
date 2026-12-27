@@ -112,6 +112,7 @@ test('the grouping is kept per company on this Mac, and an unreadable entry read
   assert.deepEqual(createTabGroupingStore(() => storage).get('co-a'), { byKind: true, collapsedKinds: ['task'], groups: [proposal], members: { [a]: 'g1' } })
   assert.deepEqual(parseGrouping({ byKind: 'yes', collapsedKinds: ['task', 'nope'], groups: [{ id: 'x', name: ' ' }, { id: 'y', name: 'Y', color: 'pink' }], members: { [a]: 'x', [b]: 'y' } }),
     { byKind: false, collapsedKinds: ['task'], groups: [{ id: 'y', name: 'Y', color: 'blue' }], members: { [b]: 'y' } })
+  assert.deepEqual(parseGrouping({ groups: [{ id: 'y', name: 'Y', color: 'blue' }], members: { 'C:\\co\\a.md': 'y' } }).members, { 'C:/co/a.md': 'y' }, 'kept under the spelling a file is opened by now')
   data.set('tabGroups:co-d', '{')
   assert.deepEqual(createTabGroupingStore(() => storage).get('co-d'), NO_GROUPING)
   store.update('co-a', () => NO_GROUPING)
