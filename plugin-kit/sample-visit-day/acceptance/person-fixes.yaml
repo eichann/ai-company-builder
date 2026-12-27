@@ -4,5 +4,6 @@ why: 返信に何が書いてあっても、日を決めるのは担当である
 steps:
   - { as: u-ueda, act: note_day, record: visit-000001, args: { wished_on: 2027-01-13, answer: 水曜の午後がよい }, expect: { status: 403 } }
   - { as: u-mori, act: note_day, record: visit-000001, args: { wished_on: 2027-01-13, answer: 水曜の午後がよい }, expect: { status: 200, state: asking } }
+  - { as: u-mori, act: note_day, record: visit-000001, args: { answer: 日は書いていなかった }, expect: { status: 200, state: asking } }
   - { as: u-ueda, act: fix, record: visit-000001, args: { day: 2027-01-13 }, expect: { status: 403 } }
   - { as: u-mori, act: fix, record: visit-000001, args: { day: 2027-01-13 }, expect: { status: 200, state: fixed } }

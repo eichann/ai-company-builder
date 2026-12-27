@@ -16,7 +16,7 @@ initial: asking
 final: [fixed, dropped]
 state_labels: { asking: 日を聞いている, fixed: 決まった, dropped: 取りやめた }
 actions:
-  note_day: { label: 希望の日を書く, who: [assignee, ai], args: { wished_on: date, answer: long_text }, via: [screen, plugin, run] }
+  note_day: { label: 希望の日を書く, who: [assignee, ai], args: { wished_on: date, answer: long_text }, optional: [wished_on], via: [screen, plugin, run] }
   fix:      { label: この日に決める, from: [asking], to: fixed, who: [assignee], args: { day: date }, via: [screen, plugin] }
   drop:     { label: 取りやめる, from: [asking], to: dropped, who: [assignee], ai_on_request: [assignee], via: [screen, plugin] }
 create_who: [anyone]
