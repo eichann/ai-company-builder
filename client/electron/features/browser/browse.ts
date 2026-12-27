@@ -228,7 +228,7 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
         record: { trail, log: steps },
       })
       const ended = got.kind === 'answer' ? got.answer : null
-      if (look && current() && !(ended?.do === 'stop' && asked.why === 'need-login') && (await mayGoOn()) === null && current()) {
+      if (look && current() && !(ended?.do === 'stop' && ended.why === 'need-login') && (await mayGoOn()) === null && current()) {
         await look.then({ step: turn => operator.step({ cli: resolved.cli, model: operator.model, parentEnv, signal: cut.signal, ...turn }), whole: ended?.do === 'done', timeLeft: () => deadline - now() })
       }
       if (got.kind === 'end') {
