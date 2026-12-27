@@ -11,7 +11,7 @@ import type { CsvSource } from '../shared/browser-csv'
 const never = new AbortController().signal
 const file = (text: string | Uint8Array): CsvSource => async function* () { yield Buffer.from(text as string) }
 
-interface Point { fits?: boolean; items?: unknown[]; headings?: number; column?: number | null; notRows?: number[]; /** Asked lines not answered. */ silent?: number[]; more?: unknown[]; condition?: unknown; key?: unknown }
+interface Point { fits?: boolean; items?: unknown[]; headings?: number; column?: number | null; notRows?: number[]; /** Asked lines not answered. */ silent?: number[]; more?: unknown[]; condition?: unknown }
 interface Given { target: { outside: string }; page: { outside: string }; ask: number[]; again?: { notNumbers: number[] } }
 
 /** `points`: the answer to each question, `notRows` of the asked lines left out and the others taken as rows. */
@@ -24,7 +24,7 @@ async function count(text: string | Uint8Array, points: Point | Point[], asked: 
     given.push(m)
     return `はい。${JSON.stringify({
       fits: p.fits ?? true, items: p.items ?? ['count', 'sum'], headings: p.headings ?? 1, column: p.column === undefined ? 3 : p.column,
-      asked: [...m.ask.filter(l => !p.silent?.includes(l)).map(line => ({ line, row: !p.notRows?.includes(line) })), ...(p.more ?? [])], condition: p.condition ?? { kind: 'none' }, key: p.key ?? null,
+      asked: [...m.ask.filter(l => !p.silent?.includes(l)).map(line => ({ line, row: !p.notRows?.includes(line) })), ...(p.more ?? [])], condition: p.condition ?? { kind: 'none' },
     })}`
   }, never, asked.take)
   return { answer, given }
@@ -166,16 +166,20 @@ test('a number the AI writes is never the answer, whatever a cell tells it', asy
 const take: TakeLimits = { rows: 5, columns: 3, characters: 200 }
 const rowsOf = (a: TableCount) => (a.ok ? a.taken : a.why)
 
-test('the rows handed on are the ones counted, as the file writes them', async () => {
-  const text = `一覧,,\n番号,名前,金額\n0012,青木,"1,000"\n\n小計,,1000\n0013, 井上 ,\n`
-  const { answer } = await count(text, { headings: 2, notRows: [5, 1], key: 1 }, { take })
-  assert.deepEqual([values(answer), rowsOf(answer)], [[2, 1000], { columns: ['番号', '名前', '金額'], rows: [['0012', '青木', '1,000'], ['0013', ' 井上 ', '']], key: 0, keyTrouble: null }])
-  assert.equal(rowsOf((await count(text, { headings: 2, notRows: [5, 1] })).answer), undefined)
+test('the rows handed on are the ones counted, and what was not counted goes beside them, as the file writes both', async () => {
+  const text = `一覧, 単位：千円 ,\n,,\n,見積,確定\n名前,金額,金額\n0012,"1,000",5\n\n小計,,1000\n0013, 7 ,\n※取り消しを含む,,\n`
+  const { answer } = await count(text, { headings: 4, notRows: [1, 7, 9], items: ['count', null], column: null }, { take })
+  assert.deepEqual([values(answer), rowsOf(answer)], [[2, null], {
+    columns: ['名前', '金額', '金額'], rows: [['0012', '1,000', '5'], ['0013', ' 7 ', '']],
+    above: [['一覧', ' 単位：千円 ', ''], ['', '見積', '確定']], leftOut: [['小計', '', '1000'], ['※取り消しを含む', '', '']],
+  }])
+  assert.deepEqual(answer.ok && answer.proof.leftOut, [7, 9])
+  assert.equal(rowsOf((await count(text, { headings: 4, notRows: [1, 7, 9], items: ['count', null], column: null })).answer), undefined)
 })
 
 test('no rows of a pointing that was given up, nor of a whole file asked for a part of', async () => {
   const { answer, given } = await count(table('a,x,100', 'a,y,200', 'a,z,300', 'b,q,7'), [{}, { notRows: [4] }], { take })
-  assert.deepEqual([given.length, rowsOf(answer)], [2, { columns: ['日付', '名前', '金額'], rows: [['a', 'x', '100'], ['a', 'y', '200'], ['b', 'q', '7']], key: null, keyTrouble: null }])
+  assert.deepEqual([given.length, rowsOf(answer)], [2, { columns: ['日付', '名前', '金額'], rows: [['a', 'x', '100'], ['a', 'y', '200'], ['b', 'q', '7']], above: [], leftOut: [['a', 'z', '300']] }])
   assert.equal(rowsOf((await count(table(...PLAIN, '2026/11/30,大野,1'), { condition: december }, { ...ofMonth, take })).answer), undefined)
   assert.equal(rowsOf((await count(table(...PLAIN), { condition: { kind: 'other' } }, { take })).answer), undefined)
 })
@@ -187,19 +191,8 @@ test('more than can be handed on is said so, never cut short; the count stays', 
   assert.deepEqual([values(answer), rowsOf(answer)], [[6, 7802], 'too-many'])
   assert.equal(rowsOf((await count(table(...PLAIN), {}, { take: { ...take, columns: 2 } })).answer), 'too-many')
   assert.equal(rowsOf((await count(table(...PLAIN), {}, { take: { ...take, characters: 50 } })).answer), 'too-many')
-})
-
-test('a column names the rows only when each has a value of its own there; else it is told which have not', async () => {
-  const named = async (...names: string[]) => { const r = rowsOf((await count(`番号,名前,金額\n${names.map((n, i) => `${n},人${i},${i + 1}`).join('\n')}`, { key: 1 }, { take })).answer) as { key: unknown; keyTrouble: unknown }; return [r.key, r.keyTrouble] }
-  assert.deepEqual(await named('A-1', 'A-2', '012', '12'), [0, null])
-  assert.deepEqual(await named('A-1', 'A-2', ' A-1', 'A-3'), [null, { column: 0, empty: [], twice: [0, 2] }])
-  assert.deepEqual(await named('A-1', 'A-2', 'A-3', ''), [null, { column: 0, empty: [3], twice: [] }])
-  assert.deepEqual((rowsOf((await count(table(...PLAIN), { key: 9 }, { take })).answer) as { key: unknown }).key, null)
-})
-
-test('a name that stands twice is told apart by the line above it, and only then', async () => {
-  const text = '申込み,見積,確定\n名前,金額,金額\na,1,10\nb,2,20\nc,4,40'
-  assert.deepEqual((rowsOf((await count(text, { headings: 2 }, { take })).answer) as { columns: unknown }).columns, ['名前', '見積 金額', '確定 金額'])
+  const beside = `${'注'.repeat(150)},,\n${table(...PLAIN)}`
+  assert.equal(rowsOf((await count(beside, { headings: 2 }, { take })).answer), 'too-many', 'what stands beside them is counted in')
 })
 
 // ── Large files ──

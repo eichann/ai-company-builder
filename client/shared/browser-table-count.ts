@@ -96,12 +96,11 @@ export async function surveyTable(source: CsvSource, signal: AbortSignal): Promi
 
 export const TABLE_COUNT_PROMPT = [
   'あなたは会社が登録したサイトから届いた表のファイルを読む係。JSON を1つ受け取り、次の1つの JSON だけを返す。',
-  '{"fits":<true か false>,"items":["count"か"sum"か null, …],"headings":<見出しの行の番号>,"column":<合計する列の番号か null>,"asked":[{"line":<行の番号>,"row":<true か false>}],"key":<1行ごとに違う番号の列の番号か null>,"condition":<下の3つのどれか>}',
+  '{"fits":<true か false>,"items":["count"か"sum"か null, …],"headings":<見出しの行の番号>,"column":<合計する列の番号か null>,"asked":[{"line":<行の番号>,"row":<true か false>}],"condition":<下の3つのどれか>}',
   'fits は、target が頼んでいる物の表なら true、違う物の表なら false。',
   'items は、items の1つずつについて、行の件数なら "count"、1つの列の合計なら "sum"、どちらでもない・決めきれないなら null。同じ順に全部返す。',
   'headings は列の名前が書いてある行。2行に分かれている時は下の行。見出しより下の行は、全部が数える行になる。数も計算もアプリがする。',
   'asked は、ask にある行の全部に答える。1件の中身なら "row":true。小計・合計・注意書き・見出しの前後の文など、件数に入れない行なら "row":false。ask に無い行は除けない。',
-  'key は、申込番号や伝票番号のように、その値で1行を見分けられる列。無ければ null。',
   'condition は、target に条件があるか。無ければ {"kind":"none"}。期間なら {"kind":"date","column":<日付の列の番号>,"from":"YYYY-MM-DD","to":"YYYY-MM-DD"}（今日は today）。店や状態など、ほかの条件が1つでもあれば {"kind":"other"}。ファイルがもう絞ってあるように見えても、target にある条件を書く。',
   'again がある時は、前の答え（previous）では数を出せなかった。notNumbers は合計する列で数字でなかった所、ask には答える行が増えている。答えの全部を、もう一度返す。',
   OPERATOR_OUTSIDE_LINE,
@@ -114,8 +113,6 @@ export interface TablePointing {
   items: Array<'count' | 'sum' | null>
   headings: number
   column: number | null
-  /** The column whose value names a row. */
-  key: number | null
   rows: ReadonlySet<number>
   leaveOut: ReadonlySet<number>
   condition: TableCondition
@@ -148,7 +145,7 @@ export function readPointing(text: string, items: number, ask: readonly number[]
   const c = v.condition as { kind?: unknown; column?: unknown; from?: unknown; to?: unknown } | null | undefined
   const condition: TableCondition | null = c?.kind === 'none' || c?.kind === 'other' ? { kind: c.kind }
     : c?.kind === 'date' && place(c.column) && day(c.from) && day(c.to) && c.from <= c.to ? { kind: 'date', column: c.column, from: c.from, to: c.to } : null
-  return condition && { fits: v.fits, items: takes, headings: v.headings, column, key: place(v.key) ? v.key : null, rows, leaveOut, condition }
+  return condition && { fits: v.fits, items: takes, headings: v.headings, column, rows, leaveOut, condition }
 }
 
 /** All the AI is given; null when the lines it must answer for do not fit. */
@@ -222,17 +219,16 @@ export interface TableProof {
   emptyLines: number
   period: { column: number; from: string; to: string } | null
 }
-/** How many rows may be handed on. */
+/** How much may be handed on. */
 export interface TakeLimits { rows: number; columns: number; characters: number }
-/** The rows that were counted, every cell as the file writes it. */
+/** The rows that were counted, and beside them what the file says that was not counted (a scale, a second line of headings, a note, a subtotal): every cell as the file writes it. What any of it means is for who reads it. */
 export interface TakenRows {
-  /** As the file heads them (with the line above where a name stands twice); one may be empty or stand twice still. */
-  columns: string[]
-  rows: string[][]
-  /** The column (from 0) whose value names a row: seen to be filled in every row and never the same twice; else null. */
-  key: number | null
-  /** Why the column that was to name the rows does not: which rows (from 0) are empty there, and which have a value another one has. */
-  keyTrouble: { column: number; empty: number[]; twice: number[] } | null
+  /** The line of headings: one may be empty, or stand twice. */
+  columns: readonly string[]
+  rows: ReadonlyArray<readonly string[]>
+  /** The lines over the headings, and those left out of the count (`TableProof.leftOut`, in the same order); empty ones aside. */
+  above: ReadonlyArray<readonly string[]>
+  leftOut: ReadonlyArray<readonly string[]>
 }
 
 /** `of`: the asked condition holds for every row (`asked`), or the numbers are of the whole file: a row was not seen to be of the period, or there is a condition the app cannot check. */
@@ -255,19 +251,6 @@ function readOnce<T>(read: (cell: string) => T): (cell: string) => T {
   }
 }
 
-/** A name is read as a text: the spaces around it aside, 0012 is not 12. */
-const nameOf = (cell: string) => cell.normalize('NFC').trim()
-
-function takenRows(columns: string[], rows: string[][], key: number | null): TakenRows {
-  const names = key === null ? [] : rows.map(r => nameOf(r[key]))
-  const times = new Map<string, number>()
-  for (const n of names) times.set(n, (times.get(n) ?? 0) + 1)
-  const which = (is: (name: string) => boolean) => names.flatMap((n, i) => (is(n) ? [i] : []))
-  const [none, twice] = [which(n => n === ''), which(n => n !== '' && times.get(n)! > 1)]
-  const named = none.length + twice.length === 0
-  return { columns, rows, key: named ? key : null, keyTrouble: named ? null : { column: key!, empty: none, twice } }
-}
-
 /** One pass by one pointing: the numbers, why there are none, or what has to be asked once more. */
 async function countBy(source: CsvSource, survey: TableSurvey, p: TablePointing, signal: AbortSignal, take: TakeLimits | null): Promise<TableCount | { again: Again }> {
   const odd = new Set(survey.odd)
@@ -280,10 +263,16 @@ async function countBy(source: CsvSource, survey: TableSurvey, p: TablePointing,
   let line = 0, above = 0, first = 0, last = 0, rows = 0, emptyCells = 0, emptyLines = 0
   let inPeriod = true
   let over: readonly string[] = []
-  let columns: string[] = []
-  // This pass's own: gone with it when it gives no answer.
-  let taken: string[][] | null = take && survey.width <= take.columns ? [] : null
+  // This pass's own: gone with it when it gives no answer. Null: not wanted, or more than can be handed on.
+  let taken = take && survey.width <= take.columns ? { columns: [] as readonly string[], rows: [] as string[][], above: [] as string[][], leftOut: [] as string[][] } : null
   let characters = 0
+  const keep = (cells: string[], to: 'rows' | 'above' | 'leftOut' | 'columns') => {
+    if (!take || !taken) return
+    characters += cells.reduce((n, c) => n + c.length, 0)
+    if (characters > take.characters || (to === 'rows' && taken.rows.length === take.rows)) taken = null
+    else if (to === 'columns') taken.columns = cells
+    else taken[to].push(cells)
+  }
   // What an adding up nobody marked would come to: all above it, all above it but the lines like it, and those since the last one.
   const all = new Sum(), plain = new Sum()
   let group = new Sum()
@@ -294,13 +283,12 @@ async function countBy(source: CsvSource, survey: TableSurvey, p: TablePointing,
       if (at !== null && cells.some(saysScale)) return no('scale-written')
       // A row over the headings would be left out without a word.
       if (!nothing && !odd.has(line) && (++above > L.above || cells.some(c => numberOf(c) !== null || dateOf(c) !== null))) return no('not-pointed')
+      if (!nothing) keep(cells, 'above')
       over = cells
       continue
     }
     if (line === p.headings) {
-      const own = cells.map(c => cleanLabel(c, 200))
-      const above = over.length === cells.length ? over.map(c => cleanLabel(c, 200)) : []
-      columns = own.map((c, i) => (c === '' || own.indexOf(c) !== own.lastIndexOf(c) ? `${above[i] ?? ''} ${c}`.trim() : c))
+      keep(cells, 'columns')
       if (nothing || cells.length !== survey.width || cells.some(c => numberOf(c) !== null || dateOf(c) !== null)) return no('not-pointed')
       if (at !== null) {
         if (saysScale(cells[at])) return no('scale-written')
@@ -314,6 +302,7 @@ async function countBy(source: CsvSource, survey: TableSurvey, p: TablePointing,
     if (p.leaveOut.has(line)) {
       if (at !== null && cells.some(saysScale)) return no('scale-written')
       leftOut.push(line)
+      keep(cells, 'leftOut')
       group = new Sum()
       continue
     }
@@ -322,11 +311,7 @@ async function countBy(source: CsvSource, survey: TableSurvey, p: TablePointing,
     rows++
     first ||= line
     last = line
-    if (take && taken) {
-      characters += cells.reduce((n, c) => n + c.length, 0)
-      if (taken.length === take.rows || characters > take.characters) taken = null
-      else taken.push(cells)
-    }
+    keep(cells, 'rows')
     if (onDay) { const d = date(cells[onDay.column - 1]); inPeriod &&= d !== null && d >= onDay.from && d <= onDay.to }
     if (at === null) continue
     if (empty(cells[at])) { emptyCells++; continue }
@@ -348,7 +333,7 @@ async function countBy(source: CsvSource, survey: TableSurvey, p: TablePointing,
   const of = p.condition.kind === 'other' ? 'whole-file-not-checked' : inPeriod ? 'asked' : 'whole-file-not-the-period'
   return {
     ok: true,
-    ...(take && of === 'asked' ? { taken: taken ? takenRows(columns, taken, p.key !== null && p.key <= survey.width ? p.key - 1 : null) : 'too-many' as const } : {}),
+    ...(take && of === 'asked' ? { taken: taken ?? 'too-many' as const } : {}),
     values: p.items.map(t => (t === 'count' ? rows : t === 'sum' ? sum : null)),
     of,
     proof: {
