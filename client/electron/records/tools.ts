@@ -204,7 +204,7 @@ async function notOwnRecord(access: RecordTurnAccess, recordId: string, expected
   if (memberId !== null && !others && fields.every(f => held[f] === memberId)) return null
   return {
     code: 'OTHERS_NOT_HERE',
-    error: 'ほかの人が関わる記録なので（その人に知らせが届くため）、ここではできません。メンバーに、その記録の画面から行うか、ふつうの相談で頼むよう伝えてください。 / Someone else is involved and would be told: the member does it on the record\'s screen or in an ordinary consultation.',
+    error: 'ほかの人が関わるので（その人に知らせが届くため）、ここではできません。メンバーに、それを開いて行うか（題で伝える。「記録」とは言わない）、ふつうの相談で頼むよう伝えてください。 / Someone else is involved and would be told: the member does it on the record\'s screen or in an ordinary consultation.',
   }
 }
 

@@ -27,7 +27,7 @@ test('a record changed since the card acts on nothing; ［やめる］ acts on n
   const acts = page.getByRole('list', { name: '受け取った操作' }).getByRole('listitem')
   const moved = page.getByRole('group', { name: '渡す案（AI から）' }).filter({ hasText: '見てもらう' })
   await moved.getByRole('button', { name: '渡す', exact: true }).click()
-  await expect(moved.getByRole('status')).toContainText('この案のあと、記録が変わりました')
+  await expect(moved.getByRole('status')).toContainText('この案のあと、内容が変わりました')
   const first = page.getByRole('group', { name: '渡す案（AI から）' }).filter({ hasText: '担当を替える' })
   await first.getByRole('button', { name: 'やめる' }).click()
   await expect(first.getByRole('status')).toHaveText('渡さないことにしました（何も変えていません）。')

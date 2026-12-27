@@ -35,6 +35,15 @@ export const THING_NAMES: Readonly<Record<Exclude<ThingKind, 'bundle' | 'other'>
 /** What waits for a person and is no record of its own, by its plain name (counted in a Mac notification). */
 export const WAITING_NAMES = Object.freeze({ question: 'AI からの質問', set: '確かめて送るもの' })
 
+/** The work a card or a sentence comes from, when its title is not at hand (owner 2026-12-27: never 「元の記録」). */
+export const SOURCE_WORK_NAME = '元の仕事'
+/** The button that opens one: by its title, cut to fit a button; without one, `SOURCE_WORK_NAME`. */
+export function openThingLabel(title?: string | null): string {
+  const letters = [...(title ?? '').trim()]
+  if (letters.length === 0) return `${SOURCE_WORK_NAME}を開く`
+  return `「${letters.length > 24 ? `${letters.slice(0, 24).join('')}…` : letters.join('')}」を開く`
+}
+
 /**
  * A 「決めたこと」 not confirmed yet (decision version 6, owner decision 2026-11-07): an AI's proposal,
  * not a decision until the person who decides says 「そうです」 — named apart on every screen.
@@ -53,6 +62,8 @@ export const AUTOMATION_NAMES = Object.freeze({
 
 /** The names those replaced, kept off every screen (`thing-words.test.ts` reads the sources). */
 export const RETIRED_AUTOMATION_NAMES: readonly string[] = ['定期の仕事', '時刻で動く手順', 'つなぎ先の手順', '自動（いまはクラウド）', '入力・保存まで']
+/** What a member cannot tell the meaning of (owner 2026-12-27): say the work's title or its kind's name instead. */
+export const RETIRED_RECORD_WORDS: readonly string[] = ['記録を開く', '記録を開いて', '記録の画面', '元の記録']
 
 /** A record as far as its look goes: its type, the type's label and interfaces, its state. */
 export interface ThingRecord {

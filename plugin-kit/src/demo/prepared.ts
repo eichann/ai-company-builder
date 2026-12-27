@@ -271,7 +271,7 @@ export function createPreparedSets(deps: {
       if (set.slots[at].became !== null) return no('NOT_DRAFT', 'もう送ったことになっています')
       if (hash !== hashAt(set, at)) return no('CONTENT_CHANGED', '内容が変わりました。もう一度確かめてください')
       const all = states(set)
-      if (restsOnOf(set.slots.map(x => x.send), at).some(j => all[j] === 'ready' || all[j] === 'waiting')) return no('SET_FIRST', '先に確かめる物があります。案件などの記録を開いて、［確かめて送る］から送ってください。')
+      if (restsOnOf(set.slots.map(x => x.send), at).some(j => all[j] === 'ready' || all[j] === 'waiting')) return no('SET_FIRST', '先に確かめる物があります。元の仕事を開いて、［確かめて送る］から送ってください。')
       deps.onPress()
       await send(set, at, set.by)
       return { ok: true, step: set.step, draft: draftOf(set, at)! }
