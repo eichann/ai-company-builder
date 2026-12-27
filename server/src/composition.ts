@@ -342,6 +342,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     conn, shared, push, agentBrowser, agentStops, agentPolicy, memberships: repos.memberships, hasCompanyFolder: companyFolders.has,
     catalog: options.browserConnectors, opened: options.browserOpened,
     // Built below; called only after construction.
+    stepWorkOf: (member, conversationId, recordId, skill) => pluginsLane.pluginSteps.siteWorkFor(member, conversationId, recordId, skill),
     memberOf: (companyId, userId) => access.memberOf(companyId, userId),
     noticesOutside: (companyId, rows) => connectorsLane.noticesOutside(companyId, rows),
   })

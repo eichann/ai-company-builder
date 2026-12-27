@@ -16,6 +16,8 @@
  *   POST /me/plugin-steps/meetings/:recordId/start              ［もう一度］: move it, once: { notStarted, started }
  *   POST /me/plugin-steps/consultations                         { conversationId, recordId, pluginId, step }: that consultation's
  *                                                               plugin power is the step's, for good (the C4 gate)
+ *   POST /me/plugin-steps/results                               { conversationId, runId, result }: how the consultation's work on
+ *                                                               a site ended (the app's word, never the AI's: no AI route): `on_result`
  *   GET  /me/plugin-steps/consultations/:conversationId         the step a consultation is bound to + its deliverable folder (or null)
  *
  * The automatic steps are claimed through POST /ai-run-claims (routes/ai-runs.ts)
@@ -80,3 +82,6 @@ pluginStepsRoute.get('/me/plugin-steps/consultations/:conversationId', companyMe
 
 pluginStepsRoute.post('/me/plugin-steps/consultations', companyMember, serviceBody, (c) =>
   answerNoStore(c, pluginSteps.bindConsultation(c.var.member, c.var.body)))
+
+pluginStepsRoute.post('/me/plugin-steps/results', companyMember, serviceBody, async (c) =>
+  answerNoStore(c, await pluginSteps.moveOnResult(c.var.member, c.var.body)))

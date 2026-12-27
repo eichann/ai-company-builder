@@ -7,6 +7,7 @@
  */
 import type { PluginPages } from './plugin-pages'
 import type { WhoSubject } from './who-subjects'
+import type { BrowserResultWord } from './browser-result'
 import { AI_RUN_FAILURE_CLASSES, type AiRunFailureClass } from './ai-runs'
 import { isMoneyField, type ActionVia, type NoteRule, type TypeDefinition } from './record-types'
 import type { PluginBrowser } from './plugin-browser-declaration'
@@ -672,6 +673,15 @@ export interface PluginStepOpening {
   field: string
 }
 
+/**
+ * The results `on_result` may name: only these. `done` is read back by the app; the other three say for sure what did not
+ * happen, and lead to a person's state alone (`plugin-package.ts`). Not here: `unknown`, `person` and `failed` are the
+ * person's turn where the record stands, and `already` may be no more than what the AI saw.
+ */
+export const STEP_MOVING_RESULTS = ['done', 'partial', 'absent', 'refused'] as const satisfies readonly BrowserResultWord[]
+export type StepMovingResult = typeof STEP_MOVING_RESULTS[number]
+export type PluginStepOnResult = Partial<Record<StepMovingResult, string>>
+
 export interface PluginStepCommon {
   label: string
   start: PluginStepStart
@@ -704,6 +714,13 @@ export interface PluginStepCommon {
    * `sentMove`). It stands for the button they would have pressed next. Absent = the record stays where it is.
    */
   onSent?: string
+  /**
+   * `on_result` (a `for` step with `start: person` and one of `browser_skills`): for how the work on the site ended
+   * (`BROWSER_RESULTS`, the app's word), the action of the step's own type that moves the record then, as the person who
+   * started the step (`plugin-steps.ts` `resultMove`). While it is there the step's AI moves that record nowhere itself.
+   * A result that is not named, or that says it waits for somebody, leaves the record where it is.
+   */
+  onResult?: PluginStepOnResult
   /**
    * The company Skills with a browser declaration the step uses (`browser_skills`, by name; `start: person` steps only). The
    * Skill's `browser.yaml` says the site and its writes; absent = the step names none.
