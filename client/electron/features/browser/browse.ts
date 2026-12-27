@@ -14,7 +14,7 @@ import {
   BROWSER_BROWSE_LIMITS as L, BROWSER_BROWSE_WORDS as W, browseCard, browseMaterial, browseWordsForAi, FRAMES_UNREAD_ALL_READ_FOR_AI, FRAMES_UNREAD_FOR_AI, parseBrowseAnswer, readAllAsked,
   type BrowserBrowseSurface,
 } from '../../../shared/browser-browse'
-import { carriedWordsForAi } from '../../../shared/browser-carried'
+import { carriedWordsForAi, localMinute } from '../../../shared/browser-carried'
 import type { CarriedValues } from './carried-values'
 import type { BrowserInspectionView } from '../../../shared/browser-inspection'
 import type { WorkAnswer } from '../../../shared/browser-frame-writes'
@@ -26,6 +26,9 @@ import { BROWSER_RUN_ID_RE, BROWSER_RUN_LIMITS, type BrowserRunEndReason, type B
 import type { BrowserAiSwitch } from './ai-switch'
 import type { BrowserContext } from './context'
 import type { BrowserLinesAnswer, BrowserRunsApi } from './lines-api'
+import { createFileReading } from './file-reading'
+import { FILE_NOTE, fileWordsForAi } from '../../../shared/browser-file-words'
+import type { ReceiveStore } from './receive-file'
 import { NO_PAGE_WRITES, operatePage } from './page-operation'
 import { readPageValues } from './page-values'
 import { sendEnd, type PendingEnds } from './pending-ends'
@@ -64,6 +67,8 @@ export interface BrowserBrowseDeps {
   toolset?: () => BrowserOperatorToolset
   /** Where the values read for the consultation's headings are held for its next write task; absent: none is read. */
   carried?: CarriedValues
+  /** Where a file the site hands out lies while it is read (receive-file.ts); absent, or no `carried`: every download stays refused. */
+  receive?: () => ReceiveStore
   /** The waits before the operator is asked again after no answer (tests shorten them). */
   againMs?: readonly number[]
 }
@@ -170,8 +175,16 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
       // `ai` mode: every write the page makes is refused, whatever the operator presses (step ⑤ adds writes).
       // Left in `finally` whatever `enter` answers or throws (a gate attached late must not keep the window in `ai` mode).
       entered = true
+      const renew = async () => (await deps.api.runContinue(companyId, runId, { wait: true })).kind === 'ok'
+      const files = deps.receive && deps.carried && input.conversationId ? createFileReading({
+        store: deps.receive(), target: input.task, items: input.items, today: localMinute(new Date(now()).toISOString()).slice(0, 10), renew, signal: cut.signal, current, timeLeft: () => deadline - now(),
+        ask: async (material, signal, timeoutMs) => {
+          const step = await operator.step({ cli: resolved.cli, model: operator.model, parentEnv, prompt: 'table', material, signal, timeoutMs: Math.min(L.roundMs, timeoutMs) })
+          return step.ok ? step.text : null
+        },
+      }) : null
       // On a company account screen (or moving there) the AI never starts: the person finishes the login first.
-      if (!(await win.enter(() => deps.stopped(companyId) || !current()))) { reason = win.signingIn?.() ? 'need-login' : 'refused'; return refused(win.signingIn?.() ? BROWSER_WORDS.signingIn : W.failed) }
+      if (!(await win.enter(() => deps.stopped(companyId) || !current(), undefined, files?.door))) { reason = win.signingIn?.() ? 'need-login' : 'refused'; return refused(win.signingIn?.() ? BROWSER_WORDS.signingIn : W.failed) }
 
       // Its trail for the member's card only (outside text: never the chat AI's words or the server's log).
       const trail = createOperatorTrail('browse', toolset)
@@ -189,7 +202,7 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
         operator: { toolset, prompt: 'browse', ask: turn => operator.step({ cli: resolved.cli, model: operator.model, parentEnv, prompt: 'browse', toolset, ...turn }) },
         task: {
           host, items: input.items.length, values: [],
-          material: turn => browseMaterial({ task: input.task, items: input.items, ...turn }),
+          material: turn => browseMaterial({ task: input.task, items: input.items, ...turn, ...(files ? { files: FILE_NOTE } : {}) }),
           read: (text, page) => {
             const parsed = parseBrowseAnswer(text, { snapshot: page, items: input.items.length })
             if ('problem' in parsed) return parsed
@@ -199,6 +212,7 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
           },
         },
         writes: NO_PAGE_WRITES,
+        ...(files ? { files } : {}),
         going: {
           // `whyNot` is told in this run's own reasons below; the loop only passes it on.
           current, whyNot: () => 'context-changed', steps: L.rounds, timeLeft: () => deadline - now(), signal: cut.signal,
@@ -220,8 +234,12 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
       if (end.kind === 'stopped') reason = end.why
       // The headings' values off the page the operator ended on (page-values.ts), what a stop meanwhile leaves out aside: what
       // the operator had read by then is still the member's card.
-      const labels = input.items.filter((_, i) => !answer.unread.includes(i + 1))
-      const read = deps.carried && input.conversationId && answer.do === 'done' ? await readPageValues({
+      // Once a file was read, its numbers are the answer or there is none: never one of the screen's in their place.
+      const file = answer.do === 'done' ? files?.result() ?? null : null
+      const items = file?.read?.labels ?? input.items
+      const unread = file?.read ? file.read.values.flatMap((v, i) => (v.value.kind === 'unsure' ? [i + 1] : [])) : answer.unread
+      const labels = file?.read ? items : items.filter((_, i) => !unread.includes(i + 1))
+      const read = file?.read ? file.read.values : deps.carried && input.conversationId && answer.do === 'done' ? await readPageValues({
         runId, ...(deps.log ? { log: deps.log } : {}), win, task: input.task, labels, operator, cli: resolved.cli, parentEnv, signal: cut.signal, current, timeLeft: () => deadline - now(),
         renew: async () => (await deps.api.runContinue(companyId, runId)).kind === 'ok',
       }) : []
@@ -229,17 +247,17 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
       if (deps.userId() !== userId) { outcome = 'stopped'; reason = 'context-changed'; return refused(W.interrupted) }
       const carried = deps.carried?.keep({ userId, companyId, conversationId: input.conversationId }, host, labels, read) ?? []
       // Asked for and not held (not read for certain, or a secret): said, so the AI does not look for its number.
-      const missing = read.length > 0 ? labels.filter(l => !carried.some(c => c.label === l)) : []
+      const missing = read.length > 0 && !file?.read ? labels.filter(l => !carried.some(c => c.label === l)) : []
       const k = key(userId, companyId, runId)
       const readAt = new Date(now()).toISOString()
       const view = (values: typeof carried): BrowserInspectionView => ({
-        card: browseCard({ host, items: input.items, outcome: end, unread: answer.unread, carried: values, ...(got.framesUnread ? { framesUnread: got.framesUnread } : {}) }),
+        card: browseCard({ host, items, outcome: end, unread, carried: values, ...(got.framesUnread ? { framesUnread: got.framesUnread } : {}), ...(file?.read ? { counted: true } : {}) }),
         readAt, siteLabel: host, trail: [trail.view()],
       })
       keep(k, view(carried))
       // The card's copy of the values goes when they do; the rest of the card stays.
       if (carried.length > 0) deps.carried?.whenGone(() => { if (cards.has(k)) cards.set(k, view([])) })
-      return { kind: 'card', runId, words: [browseWordsForAi(end.kind === 'done' ? { kind: 'done' } : end, input.items, answer.unread), !got.framesUnread ? '' : readAllAsked(end.kind === 'done', input.items, answer.unread) ? FRAMES_UNREAD_ALL_READ_FOR_AI : FRAMES_UNREAD_FOR_AI, carriedWordsForAi(carried, missing)].filter(w => w !== '').join('\n') }
+      return { kind: 'card', runId, words: [browseWordsForAi(end.kind === 'done' ? { kind: 'done' } : end, items, unread), !got.framesUnread ? '' : readAllAsked(end.kind === 'done', items, unread) ? FRAMES_UNREAD_ALL_READ_FOR_AI : FRAMES_UNREAD_FOR_AI, carriedWordsForAi(carried, missing), file ? fileWordsForAi(file.last) : ''].filter(w => w !== '').join('\n') }
     } finally {
       clearTimeout(timer)
       clearInterval(watchStop)

@@ -6,6 +6,7 @@
  * Reading and checking are main's; the operator only chooses. Pure (no Node, DOM or Electron): the
  * launch is `electron/agents/claude-browser-operator.ts`, the step loop `electron/features/browser/preview.ts`.
  */
+import { TABLE_COUNT_PROMPT } from './browser-table-count'
 import { outsideValue, type OutsideValue } from '../../shared/core/outside-text'
 import {
   BROWSER_ID_VALUE_RE, browserPlanProblem, explorePath, isPlainBrowserText,
@@ -70,13 +71,13 @@ export const BROWSER_OPERATOR_SYSTEM_PROMPT = [
 /**
  * Which of the operator's fixed system prompts a step starts with: the preview's (choose from the readers' items), the
  * window tools' (agent-browser.md "The operator's window tools"), or a write run's preview and work (step ⑤b, "Writes
- * within frames, in the app"), or the one that points at values on a page (browser-point.ts). A closed choice: nothing else can be passed.
+ * within frames, in the app"), or the ones that point at values on a page (browser-point.ts) and in a file (browser-table-count.ts). A closed choice: nothing else can be passed.
  */
-export type BrowserOperatorPrompt = 'preview' | 'point' | BrowserToolsetPrompt
+export type BrowserOperatorPrompt = 'preview' | 'point' | 'table' | BrowserToolsetPrompt
 
 /** The system prompt of a kind in a tool set (agent-browser.md "The operator's tool sets"; the preview's is every set's). */
 const operatorPrompt = (prompt: BrowserOperatorPrompt, toolset: BrowserOperatorToolset): string =>
-  prompt === 'preview' ? BROWSER_OPERATOR_SYSTEM_PROMPT : prompt === 'point' ? BROWSER_POINT_PROMPT : browserToolsetPrompt(toolset, prompt)
+  prompt === 'preview' ? BROWSER_OPERATOR_SYSTEM_PROMPT : prompt === 'point' ? BROWSER_POINT_PROMPT : prompt === 'table' ? TABLE_COUNT_PROMPT : browserToolsetPrompt(toolset, prompt)
 
 /**
  * The CLI's arguments, exactly (design memo §33 1-2; a test holds them). Only the system prompt differs per kind and tool

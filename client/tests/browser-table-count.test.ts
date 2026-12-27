@@ -36,7 +36,7 @@ const PLAIN = ['2026/12/1,青木,1000', '2026/12/2,井上,2500', '2026/12/3,上�
 
 test('a plain list: every row under the headings is counted and added, with where it came from', async () => {
   const { answer } = await count(table(...PLAIN), {})
-  assert.deepEqual(answer, { ok: true, values: [4, 7800], unit: null, of: 'asked', proof: { headings: 1, column: 3, first: 2, last: 5, leftOut: [], emptyCells: 0, emptyLines: 0, brackets: 0, period: null, sameNamed: [] } })
+  assert.deepEqual(answer, { ok: true, values: [4, 7800], kinds: ['count', 'sum'], unit: null, of: 'asked', proof: { headings: 1, column: 3, first: 2, last: 5, leftOut: [], emptyCells: 0, emptyLines: 0, brackets: 0, period: null, sameNamed: [] } })
   assert.deepEqual(values((await count(table(...PLAIN), { items: ['count', null], column: null })).answer), [4, null])
 })
 

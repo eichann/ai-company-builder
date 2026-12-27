@@ -1182,6 +1182,7 @@ const browserRunsHttp = createBrowserLinesHttp({ baseUrl: getServerApiUrl, cooki
 const browserLoginWaits = createLoginWaits({ userId: session.userId, person: personAtApp, tell: browserRunsHttp.runLoginWait })
 onSignOut.forget(() => browserLoginWaits.clear())
 const browserBrowses = wireBrowserBrowse({
+  receive: () => receiveStore,
   carried: browserCarried,
   aiSwitch: browserAiSwitch,
   userId: session.userId,

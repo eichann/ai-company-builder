@@ -20,6 +20,7 @@ import { BROWSER_REQUEST_SERVER } from './browser-plans'
 import { trailLine } from './browser-operator-trail'
 import type { BrowserWorkHooks } from './browser-frame-writes'
 import type { BrowserFileDoor } from './browser-receive'
+import type { BrowserFileWord } from './browser-file-words'
 
 /** The chat AI's one generic tool (`mcp__acb_browser__browser_browse`). */
 export const BROWSER_BROWSE_TOOL = 'browser_browse'
@@ -1008,6 +1009,8 @@ export interface BrowserBrowseHistoryEntry {
   dialogs?: Array<{ said: BrowserDialogWord; text: OutsideValue }>
   /** What the app stopped meanwhile (`BrowserStoppedWord`): its own words, no page text. */
   appStopped?: BrowserStoppedWord[]
+  /** What became of a file the site handed out: the app's own words, nothing of the file. */
+  file?: BrowserFileWord
   typed?: BrowserTypedResult
   value?: OutsideValue
   scrolled?: BrowserScrolled['result']
@@ -1098,6 +1101,8 @@ export function browseMaterial(input: {
   round: number
   /** What was wrong with its last answer (the app's fixed sentence), or null: none. */
   retry?: string | null
+  /** The run can receive a file: the app's fixed sentence. */
+  files?: string
 }): unknown {
   const o = (s: string): OutsideValue => outsideValue(s)
   return {
@@ -1108,6 +1113,7 @@ export function browseMaterial(input: {
     notes: o(input.notes ?? ''),
     round: input.round,
     roundsLeft: L.rounds - input.round,
+    ...(input.files ? { files: input.files } : {}),
     ...(input.retry ? { retry: input.retry } : {}),
   }
 }
@@ -1201,6 +1207,8 @@ export const BROWSER_BROWSE_CARD_WORDS = {
   readOk: '読めました（AI の判断です）',
   /** A value the app read off the page itself, where the AI pointed. */
   readFrom: (text: string, line: string) => `${text}（画面の行：「${line}」）`,
+  /** A number the app counted in a file the site handed out. */
+  countedIn: (text: string, line: string) => `${text}（${line}）`,
   toldAi: '「頼んだもの」のうち、数字と日付は相談の AI にも渡しました。番号と画面の行は渡していません。',
   note: 'AI がサイトの画面を読んでまとめたものです。機械で確かめた値ではありません。大事な値は、サイトの画面で確かめてください。',
 } as const
@@ -1218,6 +1226,8 @@ export function browseCard(input: {
   carried?: ReadonlyArray<{ label: string; text: string; from: { line: string } }>
   /** The most frames it could not read on one page it saw. */
   framesUnread?: number
+  /** They were counted in a file, not read off the page. */
+  counted?: boolean
 }): BrowserCard {
   const C = BROWSER_BROWSE_CARD_WORDS
   const done = input.outcome.kind === 'done'
@@ -1237,7 +1247,7 @@ export function browseCard(input: {
         heading: C.asked,
         rows: input.items.map((h, i) => ({
           label: h,
-          value: done && !input.unread.includes(i + 1) ? { status: 'read' as const, text: carriedOf(h) ? C.readFrom(carriedOf(h)!.text, carriedOf(h)!.from.line) : C.readOk } : { status: 'unreadable' as const },
+          value: done && !input.unread.includes(i + 1) ? { status: 'read' as const, text: carriedOf(h) ? (input.counted ? C.countedIn : C.readFrom)(carriedOf(h)!.text, carriedOf(h)!.from.line) : C.readOk } : { status: 'unreadable' as const },
         })),
       }] : []),
     ],

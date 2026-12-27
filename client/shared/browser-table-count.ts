@@ -246,7 +246,7 @@ export interface SumUnit { text: string; of: 'column' | 'table' }
 
 /** `of`: the asked condition holds for every row (`asked`), or the numbers are of the whole file: a row was not seen to be of the period, or there is a condition the app cannot check. */
 export type TableCount =
-  | { ok: true; values: Array<number | null>; unit: SumUnit | null; /** Asked for and what was asked holds: the rows, or `too-many`. */ taken?: TakenRows | 'too-many'; of: 'asked' | 'whole-file-not-the-period' | 'whole-file-not-checked'; proof: TableProof }
+  | { ok: true; values: Array<number | null>; /** What each value is. */ kinds: ReadonlyArray<'count' | 'sum' | null>; unit: SumUnit | null; /** Asked for and what was asked holds: the rows, or `too-many`. */ taken?: TakenRows | 'too-many'; of: 'asked' | 'whole-file-not-the-period' | 'whole-file-not-checked'; proof: TableProof }
   | { ok: false; why: TableCountProblem; /** `columns-of-one-name`: where they stand (from 1). */ sameNamed?: number[] }
 
 const no = (why: TableCountProblem, sameNamed: number[] = []) => ({ ok: false as const, why, ...(sameNamed.length > 0 ? { sameNamed } : {}) })
@@ -372,6 +372,7 @@ async function countBy(source: CsvSource, survey: TableSurvey, p: TablePointing,
   return {
     ok: true,
     ...(take && of === 'asked' ? { taken: taken ?? 'too-many' as const } : {}),
+    kinds: p.items,
     values: p.items.map(t => (t === 'count' ? rows : t === 'sum' ? sum : null)),
     unit: sum === null || units.size === 0 ? null : { text: [...units][0], of: unitOf },
     of,
