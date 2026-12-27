@@ -12,6 +12,7 @@
  */
 import type { BrowserSkillOperation, OperationGives } from '../../shared/core/browser-skill-operation'
 import { aroundOf, choiceSaid, evidence, LINK_MARKS, pointedPlaces, pointedValue, runAround, said, saysScale, spansOf, wholeCode, wholeDay, wholeNumber, type Pointed, type PointedPlace, type PointItem, type PointPage, type PointValue } from './browser-point'
+import { saysMinus, scaleAfter } from './browser-table-cells'
 import { bare, cellsOf, likeKey, names, readOwn, type SeenUnsure } from './browser-seen-state'
 
 /** `why`: null where a value was read. `altered`: something there changes how the words are read (千円). */
@@ -39,8 +40,8 @@ function cellValue(g: OperationGives, text: string): string | null {
 
 /** A mark of less than nothing in a place of its own right before the number's (▲ | 1,200). A lone - is not one: it says an empty place as often, and is the AI's to tell. */
 const signBefore = ({ line, words }: PointedPlace) => (line.cells ?? []).some((c, i, cells) => i > 0 && c.includes(said(words)) && /^[▲△▼▽]$/u.test(cells[i - 1]))
-/** A scale right after the number (3万円, 88%), where it is not the number that was pointed at. */
-const scaleAfter = ({ line, words }: PointedPlace) => spansOf(line.text, said(words)).some(s => /^ ?[十百千万億兆%‰]/u.test(line.text.slice(s.to)))
+/** A scale or a minus right beside the number, where it is not the number that was pointed at (3万円, 88%, マイナス3). */
+const changed = ({ line, words }: PointedPlace) => spansOf(line.text, said(words)).some(s => scaleAfter(line.text.slice(s.to)) || saysMinus(`${line.text.slice(0, s.from)}N${line.text.slice(s.to)}`))
 
 /** The rows whose own cell, in one and the same column, is the number and nothing else: two of them are two things. */
 function rowsNamed(page: PointPage, k: string): PointPage['lines'] {
@@ -121,7 +122,7 @@ export function readGive(at: PointedPlace | null, g: OperationGives, keyHeading:
   // The AI's own word that it is not what it says as it stands; and of a number, a scale over its column or beside it and a
   // sign in the place before it: they can only say no. (A choice is taken by what is said, not as it stands.)
   if (!choice && !at.plain) return no('altered')
-  if (g.kind === 'number' && ([at.line.text, ...around.over, ...(seen.kind === 'seen' ? [seen.read.headings.state] : [])].some(saysScale) || signBefore(at) || scaleAfter(at))) return no('altered')
+  if (g.kind === 'number' && ([at.line.text, ...around.over, ...(seen.kind === 'seen' ? [seen.read.headings.state] : [])].some(saysScale) || signBefore(at) || (seen.kind !== 'seen' && changed(at)))) return no('altered')
   if (seen.kind === 'seen') {
     const value: PointValue = choice ? { kind: 'choice', value: seen.value } : g.kind === 'text' ? textAt(at.line, seen.value) : JSON.parse(seen.value) as PointValue
     if (value.kind !== 'unsure') return { value, line: seen.line, around, why: null }

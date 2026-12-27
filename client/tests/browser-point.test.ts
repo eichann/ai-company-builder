@@ -52,12 +52,12 @@ test('never the middle of something longer, nor two places at once, nor more tha
 })
 
 test('a cell of a file is a number only when it is the whole of it, with its sign, currency and counter', () => {
-  for (const [cell, value] of [['1,200', 1200], ['¥1,200', 1200], ['１，２００円', 1200], ['48件', 48], ['-300', -300], ['-¥1,200', -1200], ['¥-1,200', -1200], ['−1,200', -1200], ['12.50', 12.5], ['0.125', 0.125], ['-0', 0]] as const) assert.equal(wholeNumber(cell), value, cell)
-  for (const cell of ['1,200円（税込）', '取消 1,200円', '合計 1,200', '▲1,200', '(1,200)', '1,200-', '+5', '0012', '1.200', '1.200,00', '12,00', '1 200', '1,200千円', '8.5%', '12kg', '1/2', '1½', '1200①', '10²', '100 -200', '12345678901234567890', '1234567890.123456789', '']) assert.equal(wholeNumber(cell), null, cell)
+  for (const [cell, value] of [['1,200', 1200], ['¥1,200', 1200], ['１，２００円', 1200], ['48件', 48], ['-300', -300], ['-¥1,200', -1200], ['¥-1,200', -1200], ['−1,200', -1200], ['12.50', 12.5], ['0.125', 0.125], ['-0', 0], ['‹1,200›', 1200], ['‹3件›', 3], ['‹1,200›円', 1200]] as const) assert.equal(wholeNumber(cell), value, cell)
+  for (const cell of ['1,200円（税込）', '取消 1,200円', '合計 1,200', '▲1,200', '(1,200)', '1,200-', '+5', '0012', '1.200', '1.200,00', '12,00', '1 200', '1,200千円', '8.5%', '12kg', '1/2', '1½', '1200①', '10²', '100 -200', '12345678901234567890', '1234567890.123456789', '‹1›‹2›', '']) assert.equal(wholeNumber(cell), null, cell)
 })
 
 test('a cell of a file is a day only when it is the whole of it, its weekday and time aside, and has its year', () => {
-  for (const cell of ['2026-12-04', '2026/12/4', '2026年12月4日（金）', '2026/12/04 10:12', '2026-12-04T10:12:00', '2026-12-04T10:12:00.000']) assert.equal(wholeDay(cell), '2026-12-04', cell)
+  for (const cell of ['2026-12-04', '2026/12/4', '2026年12月4日（金）', '2026/12/04 10:12', '2026-12-04T10:12:00', '2026-12-04T10:12:00.000', '‹2026/12/04›']) assert.equal(wholeDay(cell), '2026-12-04', cell)
   for (const cell of ['12/24', '2026/02/30', '2026/12/24〜2026/12/26', '2026-12-24-001', 'R-2026-12-24', '2026/12/24 取消', '期限 2026/12/24', '(木)2026/12/24(木)', '2026-12-24T23:00:00Z']) assert.equal(wholeDay(cell), null, cell)
 })
 

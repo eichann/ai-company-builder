@@ -459,22 +459,24 @@ function plainNumber(words: string): number | null {
   // Digits by themselves may be no amount: one that would be written otherwise (1.10) stays as it is.
   return run === words && !run.includes(',') && String(Number(run)) !== run ? null : wholeNumber(words)
 }
+/** A cell's own words: without the marks the page's reading puts around a link's. Two links in one cell are two things, and stay marked. */
+const cellWords = (cell: string): string => said(cell).replace(/^([^‹›]*)‹([^‹›]*)›([^‹›]*)$/, '$1$2$3').trim()
 /** The number `cell` is the whole of, with its sign, currency and counter (-¥1,200, 1.10, 48件); null: anything else is there too. */
 export function wholeNumber(cell: string): number | null {
-  const m = PLAIN_NUMBER.exec(said(cell))
+  const m = PLAIN_NUMBER.exec(cellWords(cell))
   const value = m && numberOf(m[4])
   return value === null ? null : value * (m![1] ?? m![2] ?? m![3] ? -1 : 1) || 0
 }
-/** The identifier `cell` is the whole of, every letter and digit kept (0012), a link's or a bracket's marks around it aside; null: a word is there too. */
+/** The identifier `cell` is the whole of, every letter and digit kept (0012), a bracket's marks around it aside; null: a word is there too. */
 export function wholeCode(cell: string): string | null {
-  const text = said(cell).replace(/^[‹『「〔]/, '').replace(/[›』」〕]$/, '')
+  const text = cellWords(cell).replace(/^[『「〔]/, '').replace(/[』」〕]$/, '')
   return CODE.test(text) ? text : null
 }
 /** What may stand after a day without making it another one: its weekday (or a holiday), and a time by the clock of here. */
 const DAY_REST = /^ ?日?(?: ?\((?:[日月火水木金土](?:[・/]?祝)?|祝日?)\))?(?:[T ]?(?:\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?<offset>[+-]\d{2}:?\d{2})?|\d{1,2}時(?:\d{1,2}分)?))?$/
 /** The day `cell` is the whole of, and what stands after it (`rest`: its weekday, a time); null for one without a year, or told by the clock of elsewhere (…Z, or an offset that is not this PC's). */
 function dayIn(cell: string): { day: string; rest: string } | null {
-  const text = said(cell)
+  const text = cellWords(cell)
   const [found] = text.matchAll(DATE_RE)
   const rest = found?.index === 0 ? DAY_REST.exec(text.slice(found[0].length)) : null
   const day = rest && dateFieldValue('date', found[0])
