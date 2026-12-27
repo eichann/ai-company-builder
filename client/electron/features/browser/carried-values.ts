@@ -1,7 +1,7 @@
 // The values read off sites, held for the consultation that read them until it uses them (shared/browser-carried.ts): main's
 // memory only, by member × company × consultation, for two hours — then deleted, not only refused. Numbers start at the app's start in milliseconds (far more than are ever read) and go up for every
 // consultation alike, so one still written in an old chat never names another value, a restart or a sign-out included; without a consultation nothing is held or found.
-import { carriedText, withCarriedValues, type CalcAnswer, type CalcFrom, type CarriedValue, type SiteFrom } from '../../../shared/browser-carried'
+import { CARRIED_MS, carriedText, withCarriedValues, type CalcAnswer, type CalcFrom, type CarriedValue, type SiteFrom } from '../../../shared/browser-carried'
 import type { WorkAnswered } from '../../../shared/browser-frame-writes'
 import type { Pointed } from '../../../shared/browser-point'
 import type { BrowserWorkInput } from './work'
@@ -10,7 +10,7 @@ import { isOwnWordsFragment } from '../../../shared/own-words'
 import { isSecretFieldName } from '../../../../shared/core/browser-recording'
 import { secretIn } from '../../../../shared/core/secret-patterns'
 
-export const CARRIED_LIMITS = Object.freeze({ ms: 2 * 60 * 60_000, perConversation: 200, conversations: 100 })
+export const CARRIED_LIMITS = Object.freeze({ ms: CARRIED_MS, perConversation: 200, conversations: 100 })
 /** How often what is over is looked for: by the clock, so a PC that slept through it deletes on waking. */
 const SWEEP_MS = 60_000
 
