@@ -1,0 +1,436 @@
+/**
+ * A business plugin's step started by what arrives from outside (`when: { outside: { event, about, match } }`): one row per
+ * arrival × step, whose turn is the current assignee's of the one record it is about. Nobody is chosen for it and no job is
+ * made of it; the record's state does not move. Its run is an ordinary run (services/ai-runs.ts) of the row.
+ *
+ * - **One record or none**: the record is found by the server, by the outside's number the record keeps (`match`), letter for
+ *   letter. None: the row waits — the number is often written on the record just after. Several: it never starts, and only
+ *   someone who reads all of them is told.
+ * - **One question, asked everywhere**: `judgeArrival`, at the list, in the claim's transaction, at every call, inside the
+ *   transaction of every write, at every renew. What no longer holds stops there.
+ * - What arrived is data: the AI reads it through one door (`signal`), of its own run only; the member's app gets no text.
+ * - The kept events are shared with the outside works: their state is never touched here.
+ */
+import { AI_TURN_BASE_ROUTES, pluginStepWrite } from '../../../shared/core/ai-turn-routes'
+import { DEFAULT_COMPANY_TIME_ZONE, companyNow, companyTimeMs } from '../../../shared/core/calendar'
+import { jobStepRouteAllowed } from '../../../shared/core/jobs'
+import { isArrivalStep, type ArrivalStep, type PluginManifest, type PluginStepProcedurePin } from '../../../shared/core/plugins'
+import type { TypeDefinition } from '../../../shared/core/record-types'
+import { STEP_ARRIVAL_WAIT_MS } from '../../../shared/core/triggers'
+import type { AiRunView } from '../../../shared/types/ai-runs'
+import type { PluginStepOnRecord } from '../../../shared/types/plugins'
+import type { StepArrivalClaimed, StepArrivalCount, StepArrivalSignal, StepArrivalTurn } from '../../../shared/types/step-arrivals'
+import type { AiRunRow } from '../../ports/ai-runs'
+import type { Clock, IdGenerator } from '../../ports/clock'
+import type { CompanyData, CompanyDataSource } from '../../ports/company-data'
+import type { RunSubjects } from '../../ports/run-subjects'
+import type { StepArrivalRow, StepSignalSource } from '../../ports/step-arrivals'
+import type { Transactions } from '../../ports/transactions'
+import { requireFullAccess, type Member } from '../access'
+import { notInStep } from '../not-in-step'
+import { ok, refuse, type Outcome, type Refusal } from '../outcome'
+import { parsePluginRunStep } from '../plugin-operation-checks'
+import { PLUGINS_FORBIDDEN } from './plugin-service-common'
+import type { PluginShelf } from './plugin-shelf'
+
+/** How many of a step's arrivals one person's AI starts in a company day; the rest wait. */
+export const STEP_ARRIVALS_PER_DAY = 20
+/** How many arrivals of one step one look takes; the next look goes on. */
+const TAKEN_PER_LOOK = 500
+/** How many records one look for numbers may answer before the numbers are asked in halves. */
+const MATCHED_AT_ONCE = 2000
+const TURNS_SHOWN = 20
+const COUNTED_DAYS = 7
+
+const NOTICE_KIND = 'step_not_started'
+
+const NOT_FOUND = { error: 'この知らせから始まる仕事はありません', code: 'ARRIVAL_NOT_FOUND' }
+/** What such a run's AI is told when it reaches for another record: never whether there is one. */
+const OWN_RECORD_ONLY = { error: 'この仕事では、はじまりの記録だけを読めます。見つからない事は、推測で埋めずに「見つからなかった」と書いてください', code: 'NOT_IN_STEP' }
+const NOT_NOW = { error: 'この知らせから始まる仕事は、いまは進められません', code: 'ARRIVAL_NOT_NOW' }
+
+/** Why an arrival never started, or stopped. Stored: words are added, never changed. */
+export type ArrivalReason =
+  | 'NO_RECORD' | 'SEVERAL_RECORDS' | 'NO_ASSIGNEE' | 'TOO_LATE' | 'STEP_OFF'
+  | 'NEWER' | 'RECORD_CHANGED' | 'ASSIGNEE_CHANGED' | 'RUN_STOPPED'
+/** Those whose work is left for its person to look at. */
+const LEFT_TO_A_PERSON: readonly string[] = ['TOO_LATE', 'ASSIGNEE_CHANGED', 'RUN_STOPPED']
+
+export interface ArrivalFacts {
+  /** The installed, running step still listens to this event of this connection. */
+  listens: boolean
+  /** The live, open records that hold its number now. */
+  matches: readonly string[]
+  /** The one record's current assignee. */
+  assignee: string | null
+  /** The run it started already: on which record, for whom. */
+  started: { recordId: string | null; userId: string } | null
+  /** A later occurrence for the same record has arrived. */
+  newer: boolean
+  late: boolean
+}
+export type ArrivalVerdict =
+  | { kind: 'turn'; recordId: string; assignee: string }
+  | { kind: 'wait'; recordId: string | null }
+  | { kind: 'end'; reason: ArrivalReason }
+
+/** What an arrival is now: somebody's turn, still waiting, or over. */
+export function judgeArrival(f: ArrivalFacts): ArrivalVerdict {
+  const end = (reason: ArrivalReason): ArrivalVerdict => ({ kind: 'end', reason })
+  if (!f.listens) return f.late ? end('STEP_OFF') : { kind: 'wait', recordId: null }
+  if (f.matches.length > 1) return end('SEVERAL_RECORDS')
+  const recordId = f.matches[0] ?? null
+  if (f.started && f.started.recordId !== recordId) return end('RECORD_CHANGED')
+  if (recordId === null) return f.late ? end('NO_RECORD') : { kind: 'wait', recordId }
+  if (f.newer) return end('NEWER')
+  if (f.started && f.started.userId !== f.assignee) return end('ASSIGNEE_CHANGED')
+  if (f.late) return end(f.assignee ? 'TOO_LATE' : 'NO_ASSIGNEE')
+  return f.assignee ? { kind: 'turn', recordId, assignee: f.assignee } : { kind: 'wait', recordId }
+}
+
+/**
+ * What a run started from outside may reach: text from outside steers it, so of the company's records its own alone — no
+ * search, no list, no other record's id — and what it writes there its step's gate decides again.
+ */
+function reaches(route: string, params: Readonly<Record<string, string | undefined>>, ownRecordId: string): boolean {
+  if (params.recordId !== undefined && params.recordId !== ownRecordId) return false
+  if (route === 'GET /item/:recordId' || route === 'GET /item/:recordId/history' || route === 'POST /item') return true
+  return ['action', 'create', 'files'].includes(pluginStepWrite(route, params)?.kind ?? '')
+}
+
+/** An installed, switched-on step that starts on arrivals. */
+export interface InstalledArrivalStep { pluginId: string; name: string; step: ArrivalStep; about: TypeDefinition; manifest: PluginManifest }
+
+/** Whom to tell that a step did not start: once a company day per step and `why`. */
+interface ArrivalNotStarted { userId: string; pluginId: string; step: string; why: 'several' | 'unbegun' | 'left' }
+
+export interface StepArrivalDeps {
+  companyData: CompanyDataSource
+  clock: Clock
+  ids: IdGenerator
+  transactions: Transactions
+  shelf: Pick<PluginShelf, 'find' | 'isStopped'>
+  /** plugin-steps.ts, which builds this: the steps installed and on, a claim's pin, and the step as it is on a record. */
+  arrivalSteps: (companyId: string) => InstalledArrivalStep[]
+  /** The record as the member may read it now; null when not (or removed). */
+  readable: (member: Member, recordId: string) => object | null
+  pinForRun: (member: Member, recordId: string, runStep: string) => Promise<Outcome<PluginStepProcedurePin>>
+  /** Why the step does not go on with that record now, as for a record's own turn (its Skill taken over, its meeting put elsewhere); null: it does. */
+  claimRefusal: (member: Member, recordId: string, runStep: string) => Refusal | null
+  stepToCorrect: (member: Member, recordId: string, runStep: string) => PluginStepOnRecord | null
+  memberOf: (companyId: string, userId: string) => Member | null
+  /** The company and the member let the AI go on by itself, this step included. */
+  runsByItself: (companyId: string, userId: string, runStep: string) => boolean
+  /** services/ai-runs.ts `claimArrival`. */
+  claimRun: (member: Member, asked: { arrivalId: string; step: string; deviceId: unknown; conversationId: unknown }, appBuild: string | null) => Promise<Outcome<{ run: AiRunView; created: boolean }>>
+  /** The notices (services/notifications.ts), each under its key: `noticeText` says what one says. */
+  tell: (companyId: string, notices: Array<{ userId: string; key: string }>) => void
+}
+
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
+const fieldsOf = (raw: string | undefined): Record<string, unknown> => { try { return raw ? JSON.parse(raw) as Record<string, unknown> : {} } catch { return {} } }
+const subjectOf = (row: Pick<StepArrivalRow, 'id'>) => ({ kind: 'step-arrival' as const, id: row.id })
+const runStepOf = (row: Pick<StepArrivalRow, 'pluginId' | 'step'>) => `${row.pluginId}__${row.step}`
+
+export function createStepArrivals(deps: StepArrivalDeps) {
+  const { companyData, clock, transactions } = deps
+  const iso = (ms: number) => new Date(ms).toISOString()
+  const dayStart = () => iso(companyTimeMs(`${companyNow(clock.nowMs(), DEFAULT_COMPANY_TIME_ZONE).slice(0, 10)}T00:00`, DEFAULT_COMPANY_TIME_ZONE))
+  /** A day from when it happened; one said to have happened later than it came counts from when it came. */
+  const isLate = (r: StepArrivalRow) => clock.nowMs() >= Math.min(Date.parse(r.occurredAt), Date.parse(r.receivedAt)) + STEP_ARRIVAL_WAIT_MS
+
+  /** The connection whose events a step hears now; null while its connector is off or gone. */
+  function sourceOf(handle: CompanyData, s: InstalledArrivalStep): StepSignalSource | null {
+    const connectorId = s.manifest.uses?.connector.id
+    const connector = connectorId ? handle.plugins.install(connectorId) : null
+    return connector?.enabled ? { connectorId: connector.pluginId, connectionId: connector.connectionId, event: s.step.when.event } : null
+  }
+  /** What a waiting row is decided by: its step as installed now, and the number its event carries. */
+  function listening(handle: CompanyData, installed: readonly InstalledArrivalStep[], row: StepArrivalRow, signal: (StepSignalSource & { fields: Record<string, unknown> }) | undefined) {
+    const s = installed.find(x => x.pluginId === row.pluginId && x.name === row.step)
+    const from = s ? sourceOf(handle, s) : null
+    if (!s || !from || !signal || from.connectorId !== signal.connectorId || from.connectionId !== signal.connectionId || from.event !== signal.event) return null
+    const value = signal.fields[s.step.when.match]
+    return typeof value === 'string' && value !== '' ? { match: s.step.when.match, about: s.about, value } : null
+  }
+
+  /** The live, open records of `about` by the number they hold, for these numbers. One pass over the type, however many. */
+  function recordsHolding(handle: CompanyData, { match, about }: { match: string; about: TypeDefinition }, values: readonly string[]): Map<string, string[]> {
+    const out = new Map<string, string[]>()
+    const look = (some: readonly string[]): void => {
+      if (some.length === 0) return
+      const rows = handle.records.candidates({ types: [about.name], states: about.states.filter(s => !about.final.includes(s)), fields: [{ name: match, values: [...some] }] }, MATCHED_AT_ONCE)
+      // Too many to be sure none was left out: ask in halves, down to one number (whose count is all that matters).
+      if (rows.length === MATCHED_AT_ONCE && some.length > 1) {
+        const half = Math.ceil(some.length / 2)
+        look(some.slice(0, half)); look(some.slice(half))
+        return
+      }
+      for (const s of handle.records.states(rows.map(r => r.id))) {
+        const value = fieldsOf(s.fields)[match]
+        if (typeof value === 'string') out.set(value, [...(out.get(value) ?? []), s.recordId])
+      }
+    }
+    look([...new Set(values)])
+    return out
+  }
+
+  const newestRun = (handle: CompanyData, row: StepArrivalRow): AiRunRow | null => handle.aiRuns.newestRunsOf(subjectOf(row), 1)[0] ?? null
+  /** Its own run brought the record to an end: that is the work done, not a record taken away from under it. */
+  const closedByIt = (handle: CompanyData, recordId: string, runId: string): boolean =>
+    handle.records.ledger(recordId).filter(e => e.fromState !== e.toState).at(-1)?.runId === runId
+  function verdict(handle: CompanyData, row: StepArrivalRow, listens: boolean, open: readonly string[]): ArrivalVerdict {
+    const run = newestRun(handle, row)
+    const matches = open.length === 0 && run && row.recordId && closedByIt(handle, row.recordId, run.id) ? [row.recordId] : open
+    const recordId = matches.length === 1 ? matches[0] : null
+    const assignee = recordId ? fieldsOf(handle.records.states([recordId])[0]?.fields).assignee : null
+    return judgeArrival({
+      listens, matches, late: isLate(row), newer: recordId !== null && handle.stepArrivals.newerExists(row, recordId),
+      assignee: typeof assignee === 'string' && assignee !== '' ? assignee : null, started: run ? { recordId: row.recordId, userId: run.userId } : null,
+    })
+  }
+  /** Whether each of one step's rows is still listened for, and the records holding its number now: looked up once for all of them. */
+  function look(handle: CompanyData, installed: readonly InstalledArrivalStep[], rows: readonly StepArrivalRow[]): (row: StepArrivalRow) => { listens: boolean; matches: readonly string[] } {
+    const signals = handle.stepArrivals.signals(rows)
+    const heard = new Map(rows.map(r => [r.id, listening(handle, installed, r, signals.get(r.id))]))
+    const values = [...heard.values()].flatMap(h => (h ? [h.value] : []))
+    const by = [...heard.values()].find(h => h !== null)
+    const found = by ? recordsHolding(handle, by, values) : new Map<string, string[]>()
+    return row => { const h = heard.get(row.id); return { listens: !!h, matches: h ? found.get(h.value) ?? [] : [] } }
+  }
+  /** The verdict on one row as everything stands now (reads only). */
+  function now(companyId: string, row: StepArrivalRow): { verdict: ArrivalVerdict; matches: readonly string[] } {
+    const handle = companyData.forCompany(companyId)
+    const { listens, matches } = look(handle, deps.arrivalSteps(companyId), [row])(row)
+    return { verdict: verdict(handle, row, listens, matches), matches }
+  }
+
+  const reads = (member: Member, recordIds: readonly string[]): boolean => recordIds.every(id => deps.readable(member, id) !== null)
+  const noticeKey = (n: ArrivalNotStarted) => `${NOTICE_KIND}:${n.why}:${n.pluginId}:${n.step}:${companyNow(clock.nowMs(), DEFAULT_COMPANY_TIME_ZONE).slice(0, 10)}`
+  const tell = (companyId: string, told: readonly ArrivalNotStarted[]) => { if (told.length > 0) deps.tell(companyId, told.map(n => ({ userId: n.userId, key: noticeKey(n) }))) }
+  /** Who looks at what did not start: never someone who does not read every record it could be about. */
+  function toTell(companyId: string, row: StepArrivalRow, reason: string, matches: readonly string[]): ArrivalNotStarted[] {
+    const begun = () => newestRun(companyData.forCompany(companyId), row) !== null
+    const why = reason === 'SEVERAL_RECORDS' ? 'several' as const : !LEFT_TO_A_PERSON.includes(reason) ? null : begun() ? 'left' as const : 'unbegun' as const
+    // As many as are looked up at once: there may be more, so nobody is known to read them all.
+    if (!why || matches.length === 0 || matches.length >= MATCHED_AT_ONCE) return []
+    const assignees = companyData.forCompany(companyId).records.states([...matches]).map(s => fieldsOf(s.fields).assignee).filter((u): u is string => typeof u === 'string' && u !== '')
+    return [...new Set(assignees)].filter(u => { const m = deps.memberOf(companyId, u); return m !== null && reads(m, matches) })
+      .map(userId => ({ userId, pluginId: row.pluginId, step: row.step, why }))
+  }
+  /** Writes what a verdict says of a waiting row; answers whom to tell once it is over. */
+  function settle(companyId: string, row: StepArrivalRow, v: ArrivalVerdict, matches: readonly string[]): ArrivalNotStarted[] {
+    const store = companyData.forCompany(companyId).stepArrivals
+    if (v.kind !== 'end') { if (v.recordId !== row.recordId) store.about(row.id, v.recordId); return [] }
+    return store.end(row.id, { state: 'stopped', reason: v.reason }, clock.now()) ? toTell(companyId, row, v.reason, matches) : []
+  }
+  function settleNow(companyId: string, row: StepArrivalRow): ArrivalVerdict {
+    const { verdict: v, told } = transactions.run(() => { const n = now(companyId, row); return { verdict: n.verdict, told: settle(companyId, row, n.verdict, n.matches) } })
+    tell(companyId, told)
+    return v
+  }
+
+  /**
+   * Since when the company has had this step listening to this event: what happened before is never begun — nobody had put
+   * the business in, or it was off. A version that had the step already does not count as a new beginning.
+   */
+  function since(companyId: string, s: InstalledArrivalStep): string {
+    let at = clock.now()
+    for (const h of companyData.forCompany(companyId).plugins.history(s.pluginId, 500)) {
+      if (!['install', 'enable', 'disable', 'change'].includes(h.action)) continue
+      at = h.at
+      if (h.action !== 'change') break
+      const before = (JSON.parse(h.change) as { version?: { before?: string } }).version?.before
+      const steps = before ? deps.shelf.find(companyId, s.pluginId, before)?.pkg.manifest.steps : undefined
+      const had = steps && Object.prototype.hasOwnProperty.call(steps, s.name) ? steps[s.name] : undefined
+      if (!had || !isArrivalStep(had) || had.when.event !== s.step.when.event) break
+    }
+    return at
+  }
+
+  const missing = () => refuse('not-found', NOT_FOUND.error, { code: NOT_FOUND.code })
+  const notNow = () => refuse('conflict', NOT_NOW.error, { code: NOT_NOW.code })
+  const rowOf = (companyId: string, id: unknown): StepArrivalRow | null => (typeof id === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(id) ? companyData.forCompany(companyId).stepArrivals.byId(id) : null)
+  /** The row is this member's to run by that verdict. */
+  const isTheirs = (member: Member, row: StepArrivalRow, v: ArrivalVerdict): boolean =>
+    row.state === 'waiting' && v.kind === 'turn' && v.assignee === member.userId && reads(member, [v.recordId]) && deps.runsByItself(member.companyId, member.userId, runStepOf(row))
+  /** Whether today's share of the step is not used up for the member. */
+  const roomToday = (member: Member, runStep: string): boolean =>
+    companyData.forCompany(member.companyId).aiRuns.madeByCount(member.userId, 'step-arrival', runStep, dayStart()) < STEP_ARRIVALS_PER_DAY
+  /** A run of it may begin: none yet and today's share not used up, or one left (its lease over, its retry time come). */
+  function mayBegin(member: Member, row: StepArrivalRow, room = () => roomToday(member, runStepOf(row))): boolean {
+    const run = newestRun(companyData.forCompany(member.companyId), row)
+    if (!run) return room()
+    const over = (t: string | null) => t === null || Date.parse(t) <= clock.nowMs()
+    return run.state === 'running' ? over(run.claimExpiresAt) : run.state === 'retry_later' && over(run.retryAt)
+  }
+  /** Asked of a live run: what no longer holds ends the row (its next call, renew or write finds nothing to go on with). */
+  function runStands(member: Member, run: { subject: { id: string } }, ends: boolean): StepArrivalRow | null {
+    const row = rowOf(member.companyId, run.subject.id)
+    if (!row || row.state !== 'waiting') return null
+    return isTheirs(member, row, ends ? settleNow(member.companyId, row) : now(member.companyId, row).verdict) ? row : null
+  }
+
+  const runSubjects: RunSubjects<Refusal> = {
+    async resolve(member, subject, step) {
+      const row = rowOf(member.companyId, subject.id)
+      if (!row || step !== runStepOf(row) || row.state !== 'waiting') return missing()
+      const v = settleNow(member.companyId, row)
+      // Not theirs: the same answer as none.
+      if (!isTheirs(member as Member, row, v) || v.kind !== 'turn') return missing()
+      if (!mayBegin(member as Member, row)) return notNow()
+      const held = deps.claimRefusal(member as Member, v.recordId, step)
+      if (held) return held
+      const pin = await deps.pinForRun(member as Member, v.recordId, step)
+      return pin.ok ? ok({ pin: pin.value }) : pin
+    },
+    // Asked again in the claim's transaction: the pin was awaited meanwhile.
+    claiming(member, subject) {
+      const row = rowOf(member.companyId, subject.id)
+      const v = row ? now(member.companyId, row).verdict : null
+      return row && v?.kind === 'turn' && isTheirs(member as Member, row, v) && mayBegin(member as Member, row) ? deps.claimRefusal(member as Member, v.recordId, runStepOf(row)) : notNow()
+    },
+    finishing(member, run) {
+      const as = run.state === 'done' ? { state: 'done' as const, reason: null } : run.state === 'retry_later' ? null : { state: 'stopped' as const, reason: 'RUN_STOPPED' }
+      if (as) companyData.forCompany(member.companyId).stepArrivals.end(run.subject.id, as, clock.now())
+      return null
+    },
+    routeRefusal(member, run, route, params) {
+      const row = runStands(member as Member, run, true)
+      if (!row) return notInStep()
+      if ((AI_TURN_BASE_ROUTES as readonly string[]).includes(route) || route === 'GET /arrival') return null
+      const step = row.recordId ? deps.stepToCorrect(member as Member, row.recordId, run.step) : null
+      if (!step || !row.recordId || !jobStepRouteAllowed(step, route)) return notInStep()
+      return reaches(route, params, row.recordId) ? null : refuse('forbidden', OWN_RECORD_ONLY.error, { code: OWN_RECORD_ONLY.code })
+    },
+    writeRefusal: (member, run) => (runStands(member as Member, run, false) ? null : notInStep('write')),
+    renewRefusal: (member, run) => (runStands(member as Member, run, true) ? null : notNow()),
+    hides(member, run) {
+      const row = rowOf(member.companyId, run.subject.id)
+      return !row || row.recordId === null || !reads(member as Member, [row.recordId])
+    },
+    bindsTokens: run => run.subject.kind === 'step-arrival' && parsePluginRunStep(run.step) !== null,
+    afterDone() { /* the row ended with the finish */ },
+    afterFailed(member, run) {
+      const row = rowOf(member.companyId, run.subject.id)
+      if (row?.reason !== 'RUN_STOPPED' || !row.recordId) return
+      const told = toTell(member.companyId, row, row.reason, [row.recordId])
+      tell(member.companyId, told)
+    },
+  }
+
+  return {
+    runSubjects,
+
+    /** What such a notice says now, from its key alone: no record is named. Null once the step is gone. */
+    noticeText(companyId: string, dedupeKey: string | null): string | null {
+      const [kind, why, pluginId, name] = dedupeKey?.split(':') ?? []
+      const s = kind === NOTICE_KIND ? deps.arrivalSteps(companyId).find(x => x.pluginId === pluginId && x.name === name) : undefined
+      if (!s) return null
+      return why === 'several'
+        ? `外のサービスから知らせが届きましたが、同じ番号の記録が2つ以上あるため、「${s.step.label}」を始めていません。記録の番号を確かめてください`
+        : why === 'unbegun'
+          ? `外のサービスから知らせが届きましたが、AI は「${s.step.label}」を始められませんでした。担当している記録を開いて、進めてください`
+          : `外のサービスから届いた知らせの「${s.step.label}」を、AI が終えられませんでした。担当している記録を開いて、続きを進めてください`
+    },
+
+    /** The business plugins with such a step: their connectors' events lists are read by the clock. */
+    pluginsListening: (companyId: string): string[] => [...new Set(deps.arrivalSteps(companyId).map(s => s.pluginId))],
+
+    /**
+     * The clock's look: takes what arrived for each step, once, and decides what waits. Answers how many were taken. A
+     * company with no such step and nothing waiting is asked two small questions and nothing more.
+     */
+    sweep(companyId: string): number {
+      const handle = companyData.forCompany(companyId)
+      const installed = deps.arrivalSteps(companyId)
+      const store = handle.stepArrivals
+      let taken = 0
+      for (const s of installed) {
+        const from = sourceOf(handle, s)
+        if (!from) continue
+        const at = { pluginId: s.pluginId, step: s.name }
+        for (const e of store.untaken(at, from, { received: iso(clock.nowMs() - STEP_ARRIVAL_WAIT_MS), occurred: since(companyId, s) }, TAKEN_PER_LOOK)) {
+          if (store.take({ id: deps.ids.newId(), ...at, kind: 'outside', sourceId: e.id, occurredAt: e.occurredAt, receivedAt: e.receivedAt })) taken++
+        }
+      }
+      const told: ArrivalNotStarted[] = []
+      for (const at of store.waitingSteps()) {
+        const rows = store.waitingOf(at.pluginId, at.step)
+        const seen = look(handle, installed, rows)
+        // First which record each is about: whether a later one arrived for the same record is asked of all of them.
+        for (const r of rows) { const m = seen(r).matches; if (m.length === 1 && r.recordId === null) store.about(r.id, m[0]) }
+        for (const r of rows) {
+          const { listens, matches } = seen(r)
+          if (matches.length === 0 && r.recordId === null && !isLate(r)) continue
+          told.push(...transactions.run(() => {
+            const row = store.byId(r.id)
+            return row?.state === 'waiting' ? settle(companyId, row, verdict(handle, row, listens, matches), matches) : []
+          }))
+        }
+      }
+      tell(companyId, told)
+      return taken
+    },
+
+    /** GET /me/plugin-step-turns `arrivals`: what the member's PC may take now. */
+    async turns(member: Member): Promise<StepArrivalTurn[]> {
+      const handle = companyData.forCompany(member.companyId)
+      const turns: StepArrivalTurn[] = []
+      const waiting = handle.stepArrivals.waitingSteps()
+      if (waiting.length === 0) return turns
+      const installed = deps.arrivalSteps(member.companyId)
+      for (const at of waiting) {
+        const s = installed.find(x => x.pluginId === at.pluginId && x.name === at.step)
+        const install = handle.plugins.install(at.pluginId)
+        if (!s || !install || !deps.runsByItself(member.companyId, member.userId, runStepOf(at)) || await deps.shelf.isStopped(at.pluginId, install.version)) continue
+        const rows = handle.stepArrivals.waitingOf(at.pluginId, at.step).filter(r => r.recordId !== null)
+        const mine = new Set(handle.records.states([...new Set(rows.map(r => r.recordId as string))]).filter(x => fieldsOf(x.fields).assignee === member.userId).map(x => x.recordId))
+        // The records are searched last and once for the whole step: every member's app asks this each minute.
+        const room = roomToday(member, runStepOf(at))
+        const free = rows.filter(r => mine.has(r.recordId as string) && mayBegin(member, r, () => room))
+        if (free.length === 0) continue
+        const seen = look(handle, installed, free)
+        for (const r of free) {
+          if (turns.length >= TURNS_SHOWN) return turns
+          const { listens, matches } = seen(r)
+          const v = verdict(handle, r, listens, matches)
+          if (v.kind === 'turn' && isTheirs(member, r, v) && !deps.claimRefusal(member, v.recordId, runStepOf(r))) {
+            turns.push({ arrivalId: r.id, pluginId: r.pluginId, step: r.step, label: s.step.label, recordId: v.recordId, occurredAt: r.occurredAt })
+          }
+        }
+      }
+      return turns
+    },
+
+    /** POST /step-arrival-claims: the assignee's app takes one; answered with the step it runs, on its record. */
+    async claim(member: Member, body: unknown, appBuild: string | null): Promise<Outcome<StepArrivalClaimed>> {
+      if (!isObj(body) || !Object.keys(body).every(k => ['arrivalId', 'deviceId', 'conversationId'].includes(k))) return refuse('bad-request', 'Body is { arrivalId, deviceId, conversationId }')
+      const row = rowOf(member.companyId, body.arrivalId)
+      if (!row) return missing()
+      const claimed = await deps.claimRun(member, { arrivalId: row.id, step: runStepOf(row), deviceId: body.deviceId, conversationId: body.conversationId }, appBuild)
+      if (!claimed.ok) return claimed
+      const recordId = rowOf(member.companyId, row.id)?.recordId ?? null
+      const step = recordId ? deps.stepToCorrect(member, recordId, runStepOf(row)) : null
+      return recordId && step ? ok({ run: claimed.value.run, created: claimed.value.created, recordId, step }) : notNow()
+    },
+
+    /** GET /api/records-ai/arrival: what arrived, for the run it started. */
+    signal(member: Member, runId: string | null): Outcome<StepArrivalSignal> {
+      const handle = companyData.forCompany(member.companyId)
+      const run = runId ? handle.aiRuns.byId(runId) : null
+      const row = run?.subject.kind === 'step-arrival' && run.userId === member.userId ? rowOf(member.companyId, run.subject.id) : null
+      const said = row ? handle.stepArrivals.signals([row]).get(row.id) : undefined
+      return row?.recordId && said ? ok({ event: said.event, occurredAt: row.occurredAt, recordId: row.recordId, fields: said.fields }) : missing()
+    },
+
+    /** GET /plugins/:pluginId/step-arrivals (owner / admin): how many of the last days' never started, and why. Numbers only. */
+    counts(member: Member, pluginId: string): Outcome<{ days: number; stopped: StepArrivalCount[] }> {
+      const allowed = requireFullAccess(member, PLUGINS_FORBIDDEN)
+      if (!allowed.ok) return allowed
+      return ok({ days: COUNTED_DAYS, stopped: companyData.forCompany(member.companyId).stepArrivals.stoppedCounts(pluginId, iso(clock.nowMs() - COUNTED_DAYS * 86_400_000)) })
+    },
+  }
+}
+
+export type StepArrivalService = ReturnType<typeof createStepArrivals>

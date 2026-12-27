@@ -54,6 +54,8 @@
  * - `left-out-choice`   an option or state added since the version beside it, which a 業務の関数 or a table names the
  *                       others of but not this one (left-out-choices.ts): a table certain to send it to `otherwise`
  *                       (warning), anything else to look at (info). Said, too, when that earlier version cannot be read.
+ * - `compute-record`    a 業務の関数 answering with a record's id of a type it does not read: every such answer is refused when it
+ *                       runs. Certain when it reads nothing (error); told by the name of the value otherwise (warning).
  * - `connector-use`     an object, operation or call the connector beside it (`real.connector`) does not declare, or one used in a
  *                       way it does not allow: the shelf refuses to put the two together (connector-use.ts).
  * - `sample-data`       the sample company itself (unknown people, roles, settings, states).
@@ -87,6 +89,8 @@ export type RuleId = 'package' | 'dead-end' | 'step-records' | 'not-written-back
   | 'waiver'
   /** Something the connector beside it does not declare (connector-use.ts). */
   | 'connector-use'
+  /** A 業務の関数 answering with a record it does not read. */
+  | 'compute-record'
 
 export interface Finding {
   rule: RuleId
@@ -161,11 +165,29 @@ export function checkPackage(pkg: PackageFiles, data: SampleData | null): CheckR
   findings.push(...sheetWordFindings(manifest, types))
   findings.push(...seenNumberFindings(types))
   findings.push(...ruleFindings(manifest, types))
+  findings.push(...computeRecordFindings(manifest))
   findings.push(...roleFindings(manifest, types, data))
   findings.push(...settingFindings(manifest, pkg))
   findings.push(...uiFindings(manifest, types, pkg))
   if (data) for (const p of sampleDataProblems(data, manifest, typesWithCore(types))) add('sample-data', 'error', 'sample', p)
   return { findings, manifest, types, fingerprint: fingerprintOf(pkg), pkg }
+}
+
+/** The core refuses an answer naming a record the function was not given (`computeAnswerProblem`), and the declaration does not say of which type a `record` is. */
+export function computeRecordFindings(manifest: PluginManifest): Finding[] {
+  return Object.entries(manifest.compute ?? {}).flatMap(([name, c]) => Object.entries(c.output).flatMap(([list, o]): Finding[] => {
+    const records = o.kind === 'list' ? Object.entries(o.of).filter(([, kind]) => kind === 'record').map(([k]) => k) : []
+    const where = `plugin.yaml: compute.${name}.output.${list}`
+    if (records.length > 0 && c.reads.length === 0) {
+      return [{ rule: 'compute-record', severity: 'error', where, message: `関数「${c.label}」は記録の id（${records.join('・')}）を答えますが、読む型がありません。答えられるのは reads に書いた型の記録だけなので、動かすと必ず断られます。reads にその型を足してください` }]
+    }
+    // `order` for the type `sales_order` is how such a value is usually named.
+    const named = (types: readonly string[], k: string) => types.find(t => t === k || t.endsWith(`_${k}`))
+    return records.flatMap((k): Finding[] => {
+      const type = named(c.reads, k) ? undefined : named(manifest.types, k)
+      return type === undefined ? [] : [{ rule: 'compute-record', severity: 'warning', where: `${where}.${k}`, message: `関数「${c.label}」の答え「${k}」は、型「${type}」の記録の id のようですが、reads に「${type}」がありません。答えられるのは reads に書いた型の記録だけで、ほかの型の id は動かすと断られます。reads に足すか、id でなく文字で渡すなら text にしてください` }]
+    })
+  }))
 }
 
 /**

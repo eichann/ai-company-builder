@@ -59,7 +59,7 @@ export const REFERENCE_MEANINGS = {
   step: {
     label: '画面に出す手順の名前',
     for: 'どの型の、どの状態のときの手順か（when と一方だけ）',
-    when: '時刻で始める手順のきっかけ（for と一方だけ、start: ai_turn だけ）。{ every: day, at: "08:00", business_days_only: true }／{ every: week, weekday: mon, at }／{ every: month, day: 1 か last, at }。動かす人は入れたあとに会社が決める',
+    when: '時刻や外の合図で始める手順のきっかけ（for と一方だけ、start: ai_turn だけ）。{ every: day, at: "08:00", business_days_only: true }／{ every: week, weekday: mon, at }／{ every: month, day: 1 か last, at }。時刻の手順を動かす人は入れたあとに会社が決める。{ outside: { event: つなぎ先の知らせ, about: 型, match: 番号の欄 } } は、合図の番号（match と同じ名前の項目）と同じ値の記録がちょうど1件ある時に、その記録の担当（assignee）の人の AI が始める',
     missed: 'when の手順で、PC が閉じていて遅れた回の扱い。省くと2時間以内なら一番新しい回だけ始める。skip は遅れた回を始めない。{ expires_after: 6h } で待つ長さ',
     start: 'ai_turn は、記録の担当（assignee か next_actor）の PC のアプリが自動で始める。person は人が始める',
     procedure: 'AI が読む手順書',
@@ -363,11 +363,11 @@ export const STEP_TOOL_MEANINGS: Record<string, { means: string; tools: readonly
 
 /**
  * The app's other AI tools, which no unattended step has for a procedure to name: a consultation's, and what the app gives a
- * run by itself (`ask_person`: when to ask is said by the app, never by a plugin) (compared with the app's own table in
+ * run by itself (`ask_person`, `arrival_read`: when to use them is said by the app, never by a plugin) (compared with the app's own table in
  * tests/procedure-tools.test.ts). A procedure of an `ai_turn` step naming one is refused (procedure-tools.ts).
  */
 export const CONSULTATION_TOOLS: readonly string[] = [
-  'ask_person', 'ask_user', 'browser_browse', 'browser_inspect', 'browser_request', 'browser_site_ask', 'browser_skill_draft', 'browser_work', 'browser_write', 'calendar_free_slots',
+  'arrival_read', 'ask_person', 'ask_user', 'browser_browse', 'browser_inspect', 'browser_request', 'browser_site_ask', 'browser_skill_draft', 'browser_work', 'browser_write', 'calendar_free_slots',
   'company_list', 'company_read_file', 'company_search', 'correction_report', 'drive_pick_files', 'drive_pick_folder', 'drive_picked',
   'drive_put', 'drive_put_check', 'drive_read', 'inbox_judge', 'inbox_read', 'inbox_reply_check',
   'job_proposal_create', 'job_proposal_places', 'job_report', 'job_step', 'minutes_link_bundle',
