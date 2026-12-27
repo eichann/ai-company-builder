@@ -1174,9 +1174,18 @@ describe('a question not answered is told again by ACB', () => {
     } finally { back() }
   })
 
+  it('one whose reminders are stopped is not told again beside another’s', async () => {
+    const a = await sent(), b = await sent()
+    at('2027-01-19T15:00'); expect(sweep()).toBe(1)
+    Q().stopReminders(ito, HAND, a.q)
+    at('2027-01-20T09:00'); expect(sweep()).toBe(1)
+    expect(Q().noticeOf(mori, 'run_question:2027-01-20:again')).toEqual({ questionId: b.q, text: REMINDED })
+    expect(Q().noticeOf(mori, 'run_question:2027-01-19:again')).toMatchObject({ questionId: a.q })
+  })
+
   it('told that no answer came, its person hears what comes after it alone; and the one asked, whose work it is by now, is not told of themselves', async () => {
     const { id, q } = await sent()
-    for (const d of ['19T15:00', '20T09:00', '21T09:00', '22T09:00']) { at(`2027-01-${d}`); expect(sweep()).toBe(1) }
+    for (const d of ['19T15:00', '20T09:00', '21T09:00', '22T10:00']) { at(`2027-01-${d}`); expect(sweep()).toBe(1) }
     setFields(id, { assignee: mori.userId })
     expect(Q().noticeOf(mori, `run_question:${q}:late`)).toBeNull()
     setFields(id, { assignee: ito.userId })

@@ -278,12 +278,11 @@ export function createRunQuestions(deps: RunQuestionDeps) {
   const waitedBy = (member: Member): WaitingQuestionView[] =>
     companyData.forCompany(member.companyId).runWaits.allWaiting().flatMap(wait => viewFor(member, wait) ?? [])
 
-  /** The words of the reminder of a day: what is still with the member of all they were reminded of; null: nothing, or a later one says it. */
+  /** The words of the reminder of a day: what is still with the member of what they were last reminded of that day; null: nothing. */
   function remindedNow(member: Member, day: string): { questionId: string; text: string } | null {
-    const still = withThem(member).filter(({ q }) => q.remindedAt !== null)
+    const still = withThem(member).filter(({ q }) => q.remindedAt !== null && local(member.companyId, q.remindedAt).slice(0, 10) === day)
     const oldest = still.at(-1)?.q
-    const last = still.map(({ q }) => q.remindedAt!).sort().at(-1)
-    if (!oldest || !last || local(member.companyId, last).slice(0, 10) !== day) return null
+    if (!oldest) return null
     return { questionId: oldest.id, text: still.length > 1 ? `AI からの質問が${still.length}件、返事を待っています` : `${calledPerson(deps.nameOf(oldest.askedBy))}の AI からの質問が、返事を待っています` }
   }
 
