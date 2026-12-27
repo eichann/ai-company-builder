@@ -42,7 +42,7 @@ import { isSameOrAncestorPath } from '../../shared/core/paths'
 import { externalToAcb, writeViews } from '../../shared/core/plugins'
 import type { LedgerValue } from '../../shared/core/record-ledger'
 import type { FieldDef, TypeDefinition } from '../../shared/core/record-types'
-import { newRecordId, RECORD_ID_RE } from '../../shared/core/records'
+import { fileLinkKind, newRecordId, RECORD_ID_RE } from '../../shared/core/records'
 import { approvalNext, mayWithdraw, parseApprovalState } from '../../shared/core/approval-machine'
 import { sourceKey, type Source } from '../../shared/core/source-slots'
 import type {
@@ -67,6 +67,7 @@ import type { ConcernedReading } from './record-access'
 import { concernedReadingOf, createApprovalAccess, createSourceOf, roleOfSpec, type ApprovalAccess, type ApprovalFacts, type ApprovalRoleHolders } from './approval-access'
 import { actorGone, audienceOfSources, credentialGone, type ActorInput, type ServiceRecordWriter, type ServiceWriteFailed } from './record-engine'
 import { currentTypes, ensureCoreTypes } from './record-index'
+import { compareVersions, filePlace, fixVersions, notFixed, sharedFileTargets, type FilePlace, type HandedFileVersions } from './record-engine/reviewed-files'
 import { RECORD_NOT_FOUND, RECORDS_DISABLED } from './records'
 import { titleWords } from './plugins'
 import { createJoinOf, type CreateJoin, type MeetingJoinPort, type ReadersOf } from './create-join'
@@ -145,6 +146,13 @@ export const SKILL_ASK_SUPERSEDED = { code: 'SKILL_ASK_SUPERSEDED', error: 'こ�
 export const OK_REQUEST_PLAIN = { code: 'OK_REQUEST_PLAIN', error: 'OK のお願いには、ファイル・つながり・判断の材料は付けられません。値の変更だけでお願いしてください。' }
 export const OK_REQUEST_PRIVATE = { code: 'OK_REQUEST_PRIVATE', error: '見られる人を決めた記録では、OK をお願いできません。見られる人の中で相談してください。' }
 export const OK_REQUEST_STALE = { code: 'APPROVAL_STALE', error: 'お願いした後に記録や決まりが変わったため、このお願いでは変えていません。もう一度お願いしてください。' }
+/** The file changed after the request, to an approver who sees every file it keeps (else the sentence above, which names none). */
+export const OK_REQUEST_FILE_CHANGED = 'お願いの後に、付いているファイルが変わりました。何も変えていません。いまの中身で、もう一度お願いが必要です。'
+/** Never of a file: the approver may not see the one it is about. */
+export const OK_REQUEST_UNCHECKED = { code: 'OK_REQUEST_UNCHECKED', error: 'お願いの中身を、いまは確かめられませんでした。何も変えていません。少し待ってから、もう一度押してください。' }
+export const OK_REQUEST_UNCHECKABLE = { code: 'OK_REQUEST_UNCHECKABLE', error: 'お願いの中身を確かめられないため、何も変えていません。お願いした人に、もう一度お願いしてもらってください。' }
+/** On the card: a file the viewer sees whose version the request does not keep. */
+export const OK_REQUEST_FILES_NOT_KEPT = '付いているファイルが、お願いの後に変わっていないかは確かめられません。開いて確かめてから押してください'
 export const OK_NOT_NEEDED = { code: 'OK_NOT_NEEDED', error: 'この変更に OK は要りません。そのまま変えられます。' }
 export const SKILL_ASK_PLACED = { code: 'SKILL_ASK_PLACED', error: 'この Skill はもう置いてあります。' }
 
@@ -217,6 +225,8 @@ export interface ApprovalDeps {
     plan(member: Member, actor: ActorInput, recordId: string, action: string, body: unknown): Promise<Outcome<PlannedAction>>
     act(member: Member, actor: ActorInput, recordId: string, action: string, body: unknown, held: HeldInWrite<Refusal>, approved: { okGiven: ReadonlySet<string>; changes: RecordActionApprovalPayload['changes'] }): Promise<Outcome<unknown>>
   }
+  /** How a linked file's version is read now (the record engine's): an OK request keeps them and compares them at the press. */
+  fileVersions?: HandedFileVersions
   /** The business plugin that owns an ACB type (null: none). */
   typeOwner?: (companyId: string, type: string) => string | null
   /** A business plugin's label as the company installed it (the card's `systemLabel`); null when unknown. */
@@ -684,6 +694,18 @@ export function createApprovalService(deps: ApprovalDeps) {
     }
   }
 
+  /** Where a company file is, and whether `member` reads it, as the folders' rules are now. */
+  function lookingAs(member: Member, handle: CompanyData): [FilePlace, (companyPath: string) => boolean] {
+    const scopes = handle.scopes.listWithRules()
+    return [filePlace(scopes), recordReader(member, scopes).file]
+  }
+
+  /** Whether a record's linked file is there for this viewer (a Drive file's row is every reader's, without its name). */
+  function seesTarget(viewer: Member, handle: CompanyData): (target: string) => boolean {
+    const [, reads] = lookingAs(viewer, handle)
+    return target => fileLinkKind(target) === 'drive' || reads(target)
+  }
+
   /** An OK request's card: the action's values before → after (while the viewer reads the record), and each rule's words. */
   function actionView(viewer: Member, a: Loaded, fp: { payload: RecordActionApprovalPayload; hash: string; version: number }): ApprovalView {
     const handle = companyData.forCompany(viewer.companyId)
@@ -693,6 +715,9 @@ export function createApprovalService(deps: ApprovalDeps) {
     const reads = readsNow(viewer, handle, payload.record.id)
     const { first, last } = requestOrigin(handle, a.row.id)
     const pending = a.state === 'pending'
+    // Only of files this viewer sees: one they may not read is not there for them, this sentence included.
+    const seen = pending && reads ? sharedFileTargets(handle.records.linksFrom([payload.record.id])).filter(seesTarget(viewer, handle)) : []
+    const filesNotKept = notFixed(seen, payload.files).length > 0 ? [OK_REQUEST_FILES_NOT_KEPT] : []
     // The rules whose OK is asked, as written when it was asked: one written otherwise since is not told (its words may
     // no longer be why), and the card says so.
     const asked = payload.rules.map(r => ({ r, rule: def?.rules?.[r.rule] }))
@@ -725,7 +750,8 @@ export function createApprovalService(deps: ApprovalDeps) {
       // written when the OK was asked.
       okRequest: { says: glance?.reasons ?? [] },
       glance: glance ? {
-        reasons: glance.reasons, rulesChanged: current.length < asked.length,
+        // `reasons` is what every app that may give an OK shows on top (OK_REASONS_APP_VERSION), so the sentence goes there.
+        reasons: [...glance.reasons, ...filesNotKept], rulesChanged: current.length < asked.length,
         steady: pending ? glance.steady.map(field => ({ field, label: def?.fields[field]?.label ?? field, shown: steadyShown(values[field] ?? null, def?.fields[field]) })) : [],
       } : { reasons: [], rulesChanged: false, steady: [] },
     }
@@ -1176,6 +1202,7 @@ export function createApprovalService(deps: ApprovalDeps) {
         action, args: isObj(b.args) ? b.args as Record<string, LedgerValue> : {}, note: typeof b.note === 'string' ? b.note : '',
         changes: p.changes.map(c => ({ field: c.field, before: c.before, after: c.after })),
         rules: needed.map(n => ({ rule: n.rule, by: n.by, hash: ruleHash(def, n.rule) })),
+        files: await fixVersions(deps.fileVersions, member, sharedFileTargets(handle.records.linksFrom([row.id])), ...lookingAs(member, handle)),
       }
       const isBundle = implementsInterface(def, 'bundle')
       const audienceNow = () => handle.records.byIds([row.id])[0]?.audience ?? null
@@ -1800,19 +1827,28 @@ export function createApprovalService(deps: ApprovalDeps) {
       return !!def && payload.rules.every(r => def.rules?.[r.rule]?.okBy === r.by && ruleHash(def, r.rule) === r.hash)
     }
     const approverActor = { id: member.userId, kind: 'human' as const, source: null, onBehalfOf }
-    const stale = async (): Promise<Outcome<{ approval: ApprovalView }>> => {
+    const stale = async (why: string = OK_REQUEST_STALE.error): Promise<Outcome<{ approval: ApprovalView }>> => {
       const next = approvalNext(a.state, 'mark_stale')
       const t = next.ok ? writer.transition(member.companyId, {
-        recordId: a.row.id, action: 'mark_stale', expectedVersion: a.version, to: next.to, fields: { next_actor: null }, actor: approverActor, note: OK_REQUEST_STALE.error, notify: [a.requestedBy],
+        recordId: a.row.id, action: 'mark_stale', expectedVersion: a.version, to: next.to, fields: { next_actor: null }, actor: approverActor, note: why, notify: [a.requestedBy],
       }) : null
       if (!t?.ok) logError('approvals', 'Marking an OK request stale failed', undefined, { company: logId(member.companyId) })
       const v = await view(member, load(member, a.row.id) ?? a)
-      return refuse('conflict', OK_REQUEST_STALE.error, { code: 'APPROVAL_STALE', ...(v ? { approval: v } : {}) })
+      return refuse('conflict', why, { code: 'APPROVAL_STALE', ...(v ? { approval: v } : {}) })
     }
     if (!asAsked()) return stale()
     // The one who asked, as they are now: the engine asks again what they may do (and again in the write).
     const requester = memberNow(deps.roleOf, member.companyId, a.requestedBy)
     if (requester === null) return refuse('forbidden', 'お願いした人がこの操作をできなくなったため、実行していません', { code: 'NOT_ALLOWED' })
+    // The files are still the versions the OK was asked for, looked at as the one who asked. Right before the write, whose
+    // transaction cannot wait for Google or git; the action runs in it, so nothing waits between the OK and its use.
+    const files = await compareVersions(deps.fileVersions, requester, payload.files ?? [], ...lookingAs(requester, handle))
+    if (files === 'changed') {
+      const sees = seesTarget(member, handle)
+      return stale((payload.files ?? []).every(f => 'kind' in f || sees(f.path)) ? OK_REQUEST_FILE_CHANGED : undefined)
+    }
+    if (files === 'cannot-open') return refuse('conflict', OK_REQUEST_UNCHECKABLE.error, { code: OK_REQUEST_UNCHECKABLE.code })
+    if (files === 'unchecked') return refuse('unavailable', OK_REQUEST_UNCHECKED.error, { code: OK_REQUEST_UNCHECKED.code })
     const actor: ActorInput = { kind: 'human', via: { plugin: payload.plugin.id, version: payload.plugin.version }, conversationId: null }
     const approverNow = (): boolean => {
       const now = memberNow(deps.roleOf, member.companyId, member.userId)

@@ -18,10 +18,17 @@
  *
  * What passed is the only `ReviewedAttachments` there is: the OK's entry copies those versions, so the ledger says which
  * versions the OK was for.
+ *
+ * An OK asked from a business screen (services/approvals.ts, `RecordActionApprovalPayload.files`) keeps the versions the
+ * same way and is compared by the same rule (`compareVersions`). It is asked of whoever a rule names, so both looks are
+ * the asker's own: the approver needs no Google connection of theirs, and is never told of a file they do not see.
  */
 import type { LedgerAttachment, LedgerEntry } from '../../../shared/core/record-ledger'
 import { handOverInForce, reviewHandOverOf } from '../../../shared/core/core-types'
+import type { FixedFile } from '../../../shared/core/approvals'
+import { findPrivateScope } from '../../../shared/core/permissions'
 import type { TypeDefinition } from '../../../shared/core/record-types'
+import { driveLinkFileId, isOwnOnlyLinkTarget } from '../../../shared/core/records'
 import type { RecordFileRepo } from '../../ports/record-files'
 import type { Member } from '../access'
 import { ok, refuse, type Outcome } from '../outcome'
@@ -73,6 +80,16 @@ export function handedFilesOf(type: string, action: string, def: TypeDefinition,
 /** A company file's place: the repository it is in and its path there (a private folder's own repository inside it). */
 export type FilePlace = (companyPath: string) => { repo: RecordFileRepo; path: string }
 
+/** Where a company file is kept: a private folder's own repository for a path inside one, else the company's. */
+export function filePlace(scopes: Parameters<typeof findPrivateScope>[0]): FilePlace {
+  return path => {
+    const priv = findPrivateScope(scopes, path)
+    return priv?.repoId
+      ? { repo: { kind: 'scope', repoId: priv.repoId }, path: path.slice(priv.path.length + 1) }
+      : { repo: { kind: 'company' }, path }
+  }
+}
+
 /**
  * The OK's check (see the file's head). `handed` is `handedFilesOf`'s answer; an empty list passes with nothing to copy.
  * `reads(path)`: the approver reads that company file now (one they cannot read is one they could not have looked at).
@@ -81,11 +98,25 @@ export type FilePlace = (companyPath: string) => { repo: RecordFileRepo; path: s
  */
 export async function checkReviewedFiles(files: HandedFileVersions | undefined, member: Member, handed: readonly LedgerAttachment[], placeOf: FilePlace, reads: (companyPath: string) => boolean): Promise<Outcome<ReviewedAttachments>> {
   if (handed.length === 0) return ok([] as unknown as ReviewedAttachments)
-  if (!files) return refuse('unavailable', REVIEWED_FILE_UNCHECKED.error, { code: REVIEWED_FILE_UNCHECKED.code })
+  switch (await compareVersions(files, member, handed, placeOf, reads)) {
+    case 'cannot-open': return refuse('forbidden', REVIEWED_FILE_CANNOT_OPEN.error, { code: REVIEWED_FILE_CANNOT_OPEN.code })
+    case 'changed': return refuse('conflict', REVIEWED_FILE_CHANGED.error, { code: REVIEWED_FILE_CHANGED.code })
+    case 'unchecked': return refuse('unavailable', REVIEWED_FILE_UNCHECKED.error, { code: REVIEWED_FILE_UNCHECKED.code })
+    case 'same': return ok(handed.map(a => ({ ...a })) as unknown as ReviewedAttachments)
+  }
+}
+
+/** `cannot-open`: `member` opens one no longer; `unchecked`: one could not be told now (Google busy, git failing). */
+export type VersionsNow = 'same' | 'changed' | 'cannot-open' | 'unchecked'
+
+/** Whether every file is still the version kept, looked at now with `member`'s own permission: the one comparison. */
+export async function compareVersions(files: HandedFileVersions | undefined, member: Member, kept: ReadonlyArray<LedgerAttachment | FixedFile>, placeOf: FilePlace, reads: (companyPath: string) => boolean): Promise<VersionsNow> {
+  if (kept.length === 0) return 'same'
+  if (!files) return 'unchecked'
   let changed = false
   let cannotOpen = false
   let unchecked = false
-  for (const a of handed) {
+  for (const a of kept) {
     if (!('kind' in a)) continue
     const now = await files.driveNow(member, a.fileId)
     if (now.kind === 'cannot-open') { cannotOpen = true; continue }
@@ -96,12 +127,12 @@ export async function checkReviewedFiles(files: HandedFileVersions | undefined, 
     if (now.sha256 === null) { unchecked = true; continue }
     if (now.sha256 !== a.sha256) changed = true
   }
-  for (const a of handed) {
+  for (const a of kept) {
     if ('kind' in a) continue
     if (!reads(a.path)) { cannotOpen = true; continue }
     const { repo, path } = placeOf(a.path)
     try {
-      const was = a.blob ?? await files.blobAt(member.companyId, repo, path, a.commit)
+      const was = 'commit' in a ? a.blob ?? await files.blobAt(member.companyId, repo, path, a.commit) : a.blob
       const is = await files.blobAt(member.companyId, repo, path, 'now')
       if (was === null || is !== was) changed = true
     } catch {
@@ -110,10 +141,45 @@ export async function checkReviewedFiles(files: HandedFileVersions | undefined, 
   }
   // A file the approver cannot open is said first (owner decision 2: only that sentence); then a changed version; then
   // what could not be told.
-  if (cannotOpen) return refuse('forbidden', REVIEWED_FILE_CANNOT_OPEN.error, { code: REVIEWED_FILE_CANNOT_OPEN.code })
-  if (changed) return refuse('conflict', REVIEWED_FILE_CHANGED.error, { code: REVIEWED_FILE_CHANGED.code })
-  if (unchecked) return refuse('unavailable', REVIEWED_FILE_UNCHECKED.error, { code: REVIEWED_FILE_UNCHECKED.code })
-  return ok(handed.map(a => ({ ...a })) as unknown as ReviewedAttachments)
+  return cannotOpen ? 'cannot-open' : changed ? 'changed' : unchecked ? 'unchecked' : 'same'
+}
+
+/** Most files whose version one OK request keeps (a Drive file's content is read for it); more are said on the card. */
+const FIXED_FILES_MAX = 20
+
+/** The files a record links that others than the linker may see at all: never one of a single person's own PC. */
+export function sharedFileTargets(links: ReadonlyArray<{ targetPath: string | null }>): string[] {
+  return [...new Set(links.flatMap(l => (l.targetPath !== null && !isOwnOnlyLinkTarget(l.targetPath) ? [l.targetPath] : [])))]
+}
+
+const targetOf = (f: FixedFile): string => ('kind' in f ? `drive:${f.fileId}` : f.path)
+
+/** The targets whose version `fixed` does not keep. */
+export function notFixed(targets: readonly string[], fixed: readonly FixedFile[] | undefined): string[] {
+  const kept = new Set((fixed ?? []).map(targetOf))
+  return targets.filter(t => !kept.has(t))
+}
+
+/**
+ * Each target at the version `member` opens now. What cannot be told (not theirs to open, Google busy, a folder, not on
+ * the server yet) is left out: asking for an OK never stops for it, and the card says it was not checked (`notFixed`).
+ */
+export async function fixVersions(files: HandedFileVersions | undefined, member: Member, targets: readonly string[], placeOf: FilePlace, reads: (companyPath: string) => boolean): Promise<FixedFile[]> {
+  const fixed: FixedFile[] = []
+  if (!files) return fixed
+  for (const target of targets.slice(0, FIXED_FILES_MAX)) {
+    const fileId = driveLinkFileId(target)
+    if (fileId !== null) {
+      const now = await files.driveNow(member, fileId)
+      if (now.kind === 'opened' && now.revisionId && now.sha256) fixed.push({ kind: 'drive', fileId, revisionId: now.revisionId, sha256: now.sha256 })
+      continue
+    }
+    if (!reads(target)) continue
+    const { repo, path } = placeOf(target)
+    const blob = await files.blobAt(member.companyId, repo, path, 'now').catch(() => null)
+    if (blob) fixed.push({ path: target, blob })
+  }
+  return fixed
 }
 
 /** The OK's own attachments: exactly the versions checked (a body naming files of its own is refused before). */
