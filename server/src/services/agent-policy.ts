@@ -12,6 +12,7 @@
  * (composition/plugins.ts); unbound, the answer has no `plugins` (an app then
  * leaves what it keeps as it is).
  */
+import { browserSettingsWire } from '../../shared/core/browser-operation'
 import type { AgentPolicy, BrowserSiteLevel } from '../../shared/types/agent-sandbox'
 import type { DistributedPlugin } from '../../shared/types/plugins'
 import type { TokenDigest } from '../ports/key-broker'
@@ -60,7 +61,8 @@ export function createAgentPolicyService(deps: AgentPolicyDeps) {
     const sandbox = deps.agentSandbox.policyFor(as)
     const stop = deps.agentStops.policyFor(as)
     const secondOpinion = { allowed: deps.secondOpinion.allowedFor(member.companyId) }
-    const browser = deps.agentBrowser.policyFor(member)
+    // A site with a limit in a list of its own: an app from before it must not open the whole host (`browserSettingsWire`).
+    const browser = browserSettingsWire(deps.agentBrowser.policyFor(member))
     // A registered domain's 「詳しい設定」 (redesign step ②): a field of its own, only when there is one, so
     // the `browser` part released apps validate keeps its shape (and its answer and version stay as before).
     const browserParts = deps.agentBrowser.sitePartsFor?.(member) ?? []

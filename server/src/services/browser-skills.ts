@@ -34,7 +34,7 @@
  *   reads that place now (`readsPath`, the core's read rules), asked at every permit.
  */
 import {
-  BROWSER_SKILL_PATH_MAX, BROWSER_SKILL_PROBLEM_WORDS, browserSkillDomainProblem, browserSkillFrames, browserSkillPathOf, browserSkillPlaceWords, browserSkillWriteLine,
+  browserSendMarkable, BROWSER_SKILL_PATH_MAX, BROWSER_SKILL_PROBLEM_WORDS, browserSkillDomainProblem, browserSkillFrames, browserSkillPathOf, browserSkillPlaceWords, browserSkillWriteLine,
   browserConfirmDropped, parseBrowserSkillDeclaration, parseBrowserSkillPath,
   type BrowserSkillDeclaration, type BrowserSkillFrames, type BrowserSkillPlace, type BrowserSkillProblem,
 } from '../../shared/core/browser-skill'
@@ -211,11 +211,9 @@ export function createBrowserSkillService(deps: BrowserSkillDeps) {
     return latest.mode === 'pre_approved' ? 'pre_approved' : 'approved'
   }
 
-  /** The writes a list's press could ever stand for: a person's own send, never one with a file nor one that deletes (nothing takes it back). */
   const markable = (d: BrowserSkillDeclaration, write: number): boolean => {
     const w = d.writes[write - 1]
-    return w !== undefined && w.confirm === 'person' && w.files === undefined
-      && w.method !== 'DELETE' && !Object.entries(w.fields).some(([k, v]) => k.toLowerCase() === '_method' && v.toLowerCase() === 'delete')
+    return w !== undefined && browserSendMarkable(w)
   }
 
   function viewOf(companyId: string, j: Judged): BrowserSkillView {

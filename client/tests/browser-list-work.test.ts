@@ -103,6 +103,8 @@ interface Over {
   /** What is seen at the site before the first row (absent: seen to the end, none of the rows). */
   look?: BrowserListsDeps['look']
   now?: () => number
+  /** What the n-th run wrote was looked for to the end and not seen. */
+  inVain?: (n: number) => boolean
 }
 const NONE_THERE: AlreadyThere = { there: {}, pages: 1, all: true, upTo: '' }
 
@@ -112,6 +114,7 @@ function world(subject: Subject, over: Over = {}) {
   const log: string[] = []
   const site: Array<Record<string, string>> = []
   let runs = 0
+  const waited: boolean[] = []
   const real = createBrowserListStore<KeptList>({ box: over.box ?? box, dir: () => at })
   const store: BrowserListStore<KeptList> = { ...real, save: (o, k) => (over.save && !over.save(k) ? false : real.save(o, k)) }
   const onDisk = () => real.all({ server: 's', userId: 'u-1', companyId: COMPANY })[0]?.kept
@@ -124,6 +127,7 @@ function world(subject: Subject, over: Over = {}) {
   let running = 0
   const work = async (input: BrowserWorkInput): Promise<{ words: string }> => {
     const n = ++runs
+    waited.push(input.row!.waits)
     assert.equal(++running, 1, 'one row at a time')
     try {
       const run = {
@@ -177,7 +181,7 @@ function world(subject: Subject, over: Over = {}) {
       // As the page's loop ends once the writer sends nothing more (page-operation.ts).
       const halted = writer.halted()
       const ran = chosen ? { kind: 'end', end: chosen } as const : halted ? { kind: 'end', end: halted === 'in-doubt' ? { kind: 'unknown' } : { kind: 'stopped', why: halted } } as const : { kind: 'answer', answer: { do: 'done' } } as const
-      input.row!.ended(workOutcomeOf({ writes: records, ran, inDoubt: writer.halted() === 'in-doubt', leftUnrecorded: over.strays?.(n) ?? false, landed: false, reads: [], personButtons: [] }))
+      input.row!.ended(workOutcomeOf({ writes: records, ran, inDoubt: writer.halted() === 'in-doubt', leftUnrecorded: over.strays?.(n) ?? false, landed: false, reads: [], personButtons: [] }), over.inVain?.(n))
       return { words: 'x' }
     } finally { running-- }
   }
@@ -196,7 +200,7 @@ function world(subject: Subject, over: Over = {}) {
   const first = async () => { const v = await until(x => !!x.first?.places || x.phase === 'stopped'); assert.ok(v.first?.places, JSON.stringify(v.stop)); await act({ do: 'first', row: v.first.row, pressed: true }); await until(x => x.first?.row !== v.first?.row || x.phase !== 'first'); return v.first }
   const toRest = async () => { start(); await first(); await first(); return until(v => v.phase !== 'first') }
   const pressRest = () => act({ do: 'press', edits: view().edits })
-  return { start, view, until, act, first, toRest, pressRest, log, site, runs: () => runs, requests, onDisk, reopen: () => { lists = wire() }, lists: () => lists, card: () => card, onCard: (id: string) => { card = id } }
+  return { start, view, until, act, first, toRest, pressRest, log, site, waited, runs: () => runs, requests, onDisk, reopen: () => { lists = wire() }, lists: () => lists, card: () => card, onCard: (id: string) => { card = id } }
 }
 
 const states = (v: BrowserListView) => v.table.rows.map((_, i) => v.states[i]?.state ?? 'todo')
@@ -825,13 +829,28 @@ describe('what stops it', () => {
     await w.until(x => x.phase === 'finished')
     assert.deepEqual(w.site.map(s => s.kind), ['desk', 'desk', 'desk2', 'desk2', 'desk2', 'desk2'])
   })
-  it('the site shows something else than was sent: that row is in, the rest waits', async () => {
-    const w = world(FURNITURE, { end: n => (n === 3 ? { kind: 'done', business: 'differs' } : null) })
-    await w.toRest()
-    await w.pressRest()
-    const v = await w.until(x => x.phase === 'stopped')
-    assert.deepEqual([v.stop?.kind, states(v).filter(s => s === 'done').length], ['could-not', 3])
-  })
+  for (const [business, why] of [['differs', T.differs(2)], ['still-before', T.stillBefore(2)]] as const) {
+    it(`read back as ${business}: the site took that row, and the rest waits`, async () => {
+      const w = world(FURNITURE, { end: n => (n === 3 ? { kind: 'done', business } : null) })
+      await w.toRest()
+      await w.pressRest()
+      const v = await w.until(x => x.phase === 'stopped')
+      assert.deepEqual([v.stop, states(v).filter(s => s === 'done').length, w.site.length], [{ kind: 'could-not', why }, 3, 3])
+    })
+  }
+  for (const [name, inVain, waits] of [
+    ['every row looked for in vain: after two of them the rest are looked for once each', () => true, [true, true, false, false, false, false]],
+    ['two in vain, but not one after the other: each is waited for', (n: number) => n % 2 === 1, [true, true, true, true, true, true]],
+    ['one seen after them: the next is waited for again', (n: number) => n !== 3, [true, true, false, true, true, false]],
+  ] as const) {
+    it(name, async () => {
+      const w = world(FURNITURE, { inVain })
+      await w.toRest()
+      await w.pressRest()
+      await w.until(x => x.phase === 'finished')
+      assert.deepEqual(w.waited, waits)
+    })
+  }
   for (const [how, answer] of [['in', 200], ['refused by the site', 422]] as const) {
     it(`the row is ${how}, and the login was out after it: it is never told as not sent, and the login goes on with the others`, async () => {
       const w = world(FURNITURE, { account: () => 'mark-a', unchanged: true, site: n => (n === 3 ? answer : 200), after: n => (n === 3 ? { kind: 'stopped', why: 'need-login' } : null) })

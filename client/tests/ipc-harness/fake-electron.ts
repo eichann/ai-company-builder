@@ -154,6 +154,7 @@ export const app = {
     if (!p) throw new Error(`fake electron: app.getPath('${name}') has no test path`)
     return p
   },
+  setPath: (name: string, to: string) => { fake.paths[name] = to },
   getAppPath: () => fake.paths.appPath ?? process.cwd(),
   getApplicationNameForProtocol: (url: string) => (fake.appSchemes.some(s => url.startsWith(s)) ? 'Fake App' : ''),
 }

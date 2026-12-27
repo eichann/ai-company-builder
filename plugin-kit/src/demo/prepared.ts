@@ -60,6 +60,8 @@ interface SlotNow {
   /** Another person's OK of it, from their own card. */
   outcome: AskedChange['outcome']
 }
+type RecordNow = Extract<ReturnType<World['get']>, { ok: true }>['value']['record']
+type ActionNow = NonNullable<ReturnType<World['types']['get']>>['actions'][string]
 interface SetNow { step: number; runId: string; script: PreparedScript; by: string; slots: SlotNow[]; at: string; pressing: boolean }
 
 export type PreparedPress = { ok: true; step: number; press: PressAnswer } | { ok: false; code: string; error: string }
@@ -116,6 +118,10 @@ export function createPreparedSets(deps: {
     }
   }
 
+  const afterSentView = (s: SetNow): Pick<OutboundMailView, 'afterSent'> => {
+    const m = afterSentOf(s)
+    return m ? { afterSent: { record: m.record.title, action: m.def.label, state: (m.def.to && world.types.get(m.record.type)?.stateLabels?.[m.def.to]) || null } } : {}
+  }
   function draftOf(s: SetNow, at: number): OutboundMailView | null {
     const { content, became, version, sentAt, byPerson } = s.slots[at]
     if (content?.kind !== 'mail') return null
@@ -127,6 +133,7 @@ export function createPreparedSets(deps: {
       id: idOf(s, at)!, state: became === 'sent' ? 'sent' : 'draft', version, hash: hashAt(s, at)!, channel: 'email', interactionId: null,
       from: deps.from, byMe: true, to: people(content.to, 'to'), cc: people(content.cc, 'cc'), subject: content.subject, body: content.body, bodyDeleted: false,
       linkCount: 0, meetingId: null, bundleId: null, sentAt, providerMessageId: null, lastChangedBy: byPerson ? 'human' : 'ai', wordsBy: byPerson ? 'human' : 'ai', updatedAt: s.at,
+      ...afterSentView(s),
     }
   }
   /** A change of a set as the 「承認のお願い」 it is (approvals.ts); null: that slot asks nobody. */
@@ -162,6 +169,18 @@ export function createPreparedSets(deps: {
     return { mine: labels(mine), same: labels(rest.filter(r => !left.includes(r))), left: labels(left) }
   }
 
+  /** What the mail of the set moves with it (the step's `on_sent`), while its record is still where the step prepared it. */
+  function afterSentOf(s: SetNow): { action: string; record: RecordNow; def: ActionNow } | null {
+    const step = world.manifest.steps[s.script.step]
+    const record = step?.onSent ? recordOf(s.script.record) : null
+    const def = record && step?.onSent ? world.types.get(record.type)?.actions[step.onSent] : undefined
+    return record && def && step?.onSent && record.state === step.for?.state ? { action: step.onSent, record, def } : null
+  }
+  async function moveOn(s: SetNow): Promise<void> {
+    const [m, member] = [afterSentOf(s), world.memberOf(s.by)]
+    if (m && member) await world.act(member, { kind: 'human' }, m.record.id, m.action, { expectedVersion: m.record.version, note: 'メールを送ったので進めました' })
+  }
+
   /** One slot done by who pressed: marked before anything is awaited, so nothing goes twice. */
   async function send(s: SetNow, at: number, by: string): Promise<SlotTry> {
     const x = s.slots[at]
@@ -180,6 +199,7 @@ export function createPreparedSets(deps: {
       if (!r.ok) return failed(String(r.body.code ?? 'REFUSED'), String(r.body.error))
     }
     x.sentAt = now()
+    if (x.content?.kind === 'mail') await moveOn(s)
     return { state: 'sent', code: null }
   }
 

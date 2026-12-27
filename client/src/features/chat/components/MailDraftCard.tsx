@@ -139,8 +139,17 @@ function MailContent({ row, draft, body, fills, onFill, busy, whomRef }: { row: 
         <ul aria-label="リンク" className="pl-4">{linksIn(draft.body ?? '').map((url, i) => <li key={i} className="break-all">{url}</li>)}</ul>
       </div>}
       {draft.state === 'draft' && draft.schedule && <p className="mt-2 text-small text-text-muted">{MAIL_WORDS.schedule(draft.schedule, draft.scheduleOnCalendar)}</p>}
+      {!row && <AfterSentNote draft={draft} />}
     </>
   )
+}
+
+/** The record this mail's sending moves; once sent, that it did not move (the server says neither when it moved). */
+export function AfterSentNote({ draft }: { draft: Pick<OutboundMailView, 'state' | 'afterSent'> | undefined }) {
+  if (!draft?.afterSent) return null
+  if (draft.state === 'draft' || draft.state === 'unknown') return <p data-after-sent className="mt-3 break-words text-small text-text-muted">{MAIL_WORDS[draft.state === 'draft' ? 'afterSent' : 'afterKnownSent'](draft.afterSent)}</p>
+  if (draft.state !== 'sent') return null
+  return <p role="status" data-not-moved className="mt-3 break-words rounded-control bg-warning-bg px-3 py-2 text-body font-medium text-warning-text">{MAIL_WORDS.notMoved(draft.afterSent)}</p>
 }
 
 /** Behind ［くわしく］: what needs no eye before the press. Null: nothing. */

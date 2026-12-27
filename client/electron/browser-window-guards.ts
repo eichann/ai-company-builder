@@ -12,9 +12,10 @@ import type { BrowserSiteSetting } from '../../shared/core/browser-operation'
 import type { BrowserBlockedLoad } from '../../shared/core/browser-blocked-hosts'
 import {
   BROWSER_WORDS, blockedLoadOf, browserProxyScript, createBlockedCollector, browserReadPartition, browserWritePartition, browserResponseHeaders, createRefusalTally, decideWindowRequest,
-  frameSeenByPageGate, hostForLog, isReadMethod, onSignInHost, proxyHelperHosts, proxyLetsSockets, windowNavigationAllowed,
+  frameSeenByPageGate, hostForLog, isReadMethod, navigationAllowed, onSignInHost, proxyHelperHosts, proxyLetsSockets, windowNavigationAllowed,
   type BrowserWindowMode, type BrowserWindowState,
 } from '../shared/browser-operation'
+import type { ArrivingFile, BrowserFileDoor } from '../shared/browser-receive'
 import type { BrowserSessionRequest, BrowserWriteOutcome, BrowserWriteSteps } from '../shared/browser-runner'
 import { BROWSER_RECORDING_BODY_MAX } from '../shared/browser-recorder'
 import type { SendHold } from './browser-send-hold'
@@ -129,6 +130,8 @@ export interface SessionState extends BrowserWindowState {
   sockets: boolean
   /** The writes the site has not answered yet, by the request's id. */
   sending: Set<number>
+  /** The run that can receive a file a press brings (`receiveFiles`); null: every download is refused. The second window's is the first one's. */
+  readonly files: BrowserFileDoor | null
 }
 /** The state as this file keeps it: which window has the session, and whether its page's gate is on, are written here alone. */
 type OwnedState = { -readonly [K in keyof SessionState]: SessionState[K] }
@@ -139,6 +142,14 @@ type OwnedState = { -readonly [K in keyof SessionState]: SessionState[K] }
  */
 export function gateIsOn(state: SessionState, on: boolean): void {
   (state as OwnedState).aiGateReady = on
+  // The window's own gate: its second window goes as soon as it has handed out a file.
+  if (!on && Object.prototype.hasOwnProperty.call(state, 'files')) receiveFiles(state, null)
+}
+
+/** The run that receives files from here on (null: none), until the window's gate goes. The one before it is over. */
+export function receiveFiles(state: SessionState, door: BrowserFileDoor | null): void {
+  state.files?.end()
+  ;(state as OwnedState).files = door
 }
 
 /** The state of a window the site opened (`openSecond`). */
@@ -147,6 +158,8 @@ export interface SecondWindowState extends SessionState {
   movedEarly: boolean
   /** Told of a move whose request was stopped before the gate was on; set by the window's opener (unset: stopped all the same). */
   moveStopped(method: string, url: string): void
+  /** Told of a file it brought, once that was received or refused; inside the browser's own event. */
+  fileCame(): void
 }
 
 /** The site's own second window, allowed: its title, and who is told once it is made, with the state it is judged by. */
@@ -314,7 +327,7 @@ export function createSiteGuards(log: Pick<Console, 'warn'>) {
     if (state) return { ses, state }
     const created: OwnedState = {
       site: null, mode: 'human', aiGateReady: false, helpers: [], signIns: [], contentsId: null, tally: createRefusalTally(), flushTimer: null,
-      blocked: createBlockedCollector(), onBlocked: null, onRefused: null, second: null, hold: null, sockets: true, sending: new Set(),
+      blocked: createBlockedCollector(), onBlocked: null, onRefused: null, second: null, hold: null, sockets: true, sending: new Set(), files: null,
     }
     states.set(partition, created)
     state = created
@@ -338,6 +351,7 @@ export function createSiteGuards(log: Pick<Console, 'warn'>) {
         refuse(created, hostForLog(details.url), decision.reason, details.resourceType)
       }
       if (decision.allow && !isReadMethod(details.method)) created.sending.add(details.id)
+      if (decision.allow && isReadMethod(details.method) && details.webContentsId !== undefined) created.files?.read({ id: details.id, window: details.webContentsId, url: details.url, type: details.resourceType })
       if (decision.allow && created.hold?.take({ ...request, body: bodyAroundFiles(details.uploadData) }, goes => callback({ cancel: !goes }))) return
       if (decision.allow && of.mode === 'ai' && !isReadMethod(details.method)) gatedWrites.add(details.id)
       callback({ cancel: !decision.allow })
@@ -362,15 +376,32 @@ export function createSiteGuards(log: Pick<Console, 'warn'>) {
       }
       callback({ cancel: true })
     })
-    ses.webRequest.onCompleted(details => { created.sending.delete(details.id) })
-    ses.webRequest.onErrorOccurred(details => { created.sending.delete(details.id) })
+    const over = (details: { id: number }) => { created.sending.delete(details.id); created.files?.answered(details.id) }
+    ses.webRequest.onCompleted(over)
+    ses.webRequest.onErrorOccurred(over)
     // The one response header hook: no reporting endpoints, no DNS prefetch of a page's links.
     ses.webRequest.onHeadersReceived((details, callback) => {
       callback({ responseHeaders: browserResponseHeaders(details.responseHeaders ?? {}, details.resourceType) })
     })
-    ses.on('will-download', (event, item) => {
-      event.preventDefault()
-      refuse(created, hostForLog(item.getURL()), 'download')
+    // The one yes to a download: a file a press of a run's AI brought, while the gate holds the window (receive-file.ts).
+    const received = (item: ArrivingFile, contents: WebContents | undefined): boolean => {
+      const { files, site: operated, second } = created
+      if (!files || !operated || !contents || created.mode !== 'ai' || !created.aiGateReady) return false
+      try {
+        // Only from a window whose own gate holds it, the site's second one too.
+        const window = contents.id
+        if (window !== created.contentsId && !(second?.contentsId === window && second.aiGateReady)) return false
+        return files.take(item, { window, origin: `https://${operated.host}`, onSite: url => navigationAllowed(operated, url, true) })
+      } catch {
+        return false
+      }
+    }
+    ses.on('will-download', (event, item, contents) => {
+      if (!received(item, contents)) {
+        event.preventDefault()
+        refuse(created, hostForLog(item.getURL()), 'download')
+      }
+      if (created.second && created.second.contentsId === contents?.id) created.second.fileCame()
     })
     // Set after the app's own `guardEverySession` handler (session-created): these replace it.
     ses.setPermissionRequestHandler((_contents, permission, callback) => {
@@ -400,7 +431,8 @@ export function createSiteGuards(log: Pick<Console, 'warn'>) {
       async guard(allow: (request: BrowserSessionRequest) => boolean) {
         ses.webRequest.onBeforeRequest((details, callback) => {
           let ok = false
-          try { ok = allow({ method: details.method, url: details.url, body: uploadBody(details.uploadData) }) === true } catch { ok = false }
+          // Whatever the asker allows, never outside the site and its limit.
+          try { ok = !!state.site && navigationAllowed(state.site, details.url, true) && allow({ method: details.method, url: details.url, body: uploadBody(details.uploadData) }) === true } catch { ok = false }
           if (!ok) refuse(state, hostForLog(details.url), label)
           callback({ cancel: !ok })
         })
@@ -459,6 +491,13 @@ export function createSiteGuards(log: Pick<Console, 'warn'>) {
         signIn.refused(onSignInHost(state.signIns, contents.getURL()) ? BROWSER_WORDS.signInOff : BROWSER_WORDS.redirectOff)
       }
     })
+    // A page may write any address of its host in the bar without a request (the History API). While the AI operates, one
+    // outside the site's limit ends the window: nothing it shows is taken for a page of the limit.
+    contents.on('did-navigate-in-page', (_event, url, isMainFrame) => {
+      if (!isMainFrame || state.mode !== 'ai' || !state.site?.within || navigationAllowed(state.site, url, true)) return
+      refuse(state, hostForLog(url), 'outside-limit')
+      contents.close()
+    })
     // No bypass of a certificate the system does not trust.
     contents.on('certificate-error', (event, url, _error, _certificate, callback) => {
       event.preventDefault()
@@ -472,6 +511,7 @@ export function createSiteGuards(log: Pick<Console, 'warn'>) {
       ;(callback as (certificate?: unknown) => void)()
       refuse(state, hostForLog(url), 'client-certificate')
     })
+    contents.on('input-event', (_event, input) => state.files?.input(contents.id, input.type))
     // HTTP authentication prompts and webviews are not offered.
     contents.on('login', (event, _details, _authInfo, callback) => { event.preventDefault(); callback() })
     contents.on('will-attach-webview', event => event.preventDefault())
@@ -492,12 +532,13 @@ export function createSiteGuards(log: Pick<Console, 'warn'>) {
         const own: SecondWindowState = Object.create(state, {
           site: { get: () => (state.mode === 'ai' && state.aiGateReady ? state.site : null) },
           mode: { value: 'ai', writable: true }, aiGateReady: { value: false, writable: true }, contentsId: { value: contents.id },
-          movedEarly: { value: false, writable: true }, moveStopped: { value: () => {}, writable: true },
+          movedEarly: { value: false, writable: true }, moveStopped: { value: () => {}, writable: true }, fileCame: { value: () => {}, writable: true },
         }) as SecondWindowState
         guardContents(contents, own, { reached() {}, refused() {}, mainTarget: null, refusedTarget: null })
         contents.on('will-frame-navigate', event => {
           if (!own.aiGateReady && event.isMainFrame && !event.defaultPrevented) own.movedEarly = true
         })
+        state.files?.opened(contents.id)
         may.opened(win, own)
         return contents
       },
