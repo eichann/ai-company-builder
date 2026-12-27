@@ -101,7 +101,7 @@ export interface AiTurnClaimsDeps {
    * pinned version, the new files under a place, and stopping a consultation's AI.
    * Absent: no job runs.
    */
-  jobs?: Pick<JobRunDeps, 'readShelfSkill' | 'fetchMark' | 'checkPoint' | 'newFiles' | 'stopTurn' | 'setWatch' | 'gate' | 'keepAwake'>
+  jobs?: Pick<JobRunDeps, 'readShelfSkill' | 'fetchMark' | 'checkPoint' | 'newFiles' | 'stopTurn' | 'siteReads' | 'setWatch' | 'gate' | 'keepAwake'>
 }
 
 const COMPANY = /^[A-Za-z0-9_-]{1,100}$/
@@ -464,10 +464,10 @@ export function createAiTurnClaims(deps: AiTurnClaimsDeps) {
       pluginTurns.clear()
       pluginStarts.clear()
     },
-    /** The one tool of the consultation's own run: `correction_report` of a correction, of a plugin step's `ask_person`, or `arrival_read` when what arrived started it; null for any other. */
+    /** The one tool of the consultation's own run: `correction_report` of a correction, of a plugin step's `ask_person`, `arrival_read` when what arrived started it, or `site_read` of a timed step that reads a site; null for any other. */
     runTools(conversationId: string) {
       if ([...pluginStarts.values()].some(s => s.arrival && s.conversationId === conversationId)) return arrivalTool
-      return corrections?.reportTools(conversationId) ?? asking?.toolsOf(conversationId) ?? null
+      return corrections?.reportTools(conversationId) ?? asking?.toolsOf(conversationId) ?? jobs?.siteTool(conversationId) ?? null
     },
     /** ［直すのをやめる］ of the set `of` (`runId`: the open correction as the card read it). */
     async stopCorrection(companyId: string, key: string, runId: string | null): Promise<StopCorrectionResult> {

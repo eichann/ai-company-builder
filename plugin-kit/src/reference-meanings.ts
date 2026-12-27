@@ -70,7 +70,7 @@ export const REFERENCE_MEANINGS = {
     computes: 'この手順の AI が呼んでよい業務の関数（compute）の名前。書かなければ1つも呼べない。tools に records が要る',
     sends: '自動で進んだ回に AI が準備した物を、人が確かめて1回押すと、書いた順に送る（中身は下の「sends[]」と「sends の使い方」）',
     browser_skills: 'この手順が使うブラウザの手順（browser.yaml のある会社の Skill）の名前。start: person の手順だけ。サイトと書き込み先は Skill の browser.yaml に書く',
-    site_reads: '時刻か議事録で始まる手順（when）が、人がいない回にサイトで読む物：{ skill: 会社の Skill, site: 開くサイト, record: 読む相手の型, takes: { サイトに渡す項目: 記録の欄 }, gives: { 返る項目: 記録の欄（名前が違う物だけ） } }。読むだけ。AI は Skill と記録を選ぶだけで、渡す欄はここに書いた物だけ。Skill のサイトか渡す項目が変わったら、ここを直して担当者が受け取り直すまで読まない。tools に records が要る',
+    site_reads: '時刻か議事録で始まる手順（when）が、人がいない回にサイトで読む物：{ skill: 会社の Skill, site: 開くサイト, record: 読む相手の型, takes: { サイトに渡す項目: 記録の欄 }, gives: { 返る項目: 記録の欄（名前が違う物だけ） } }。読むだけ。AI は道具 site_read で Skill と記録を選ぶだけで（1回に3件まで）、渡す欄はここに書いた物だけ。Skill の必ず要る値（required）が読めなければ、値は1つも渡らない。Skill のサイトか渡す項目が変わったら、ここを直して担当者が受け取り直すまで読まない。tools に records が要る',
     on_sent: 'メールが送れたら、送った人が押したのと同じように進める操作の名前（for の型の操作。sends が省けないメール1つだけの、start: ai_turn の手順だけ）。例：on_sent: thanked。送る前のカードに「送ると、…に進めます」と出る。届いたか分からない時は進まず、進まなかった時はカードがそう言う。操作は、人が記録の画面から押せて、値もメモも承認も要らず、決めた事として残らない（decision: true でない）物。この手順の AI が自分で記録を動かせる操作は、actions に書けない。Slack の文では進まない',
     opens_on: '手順の記録を、出来事から自動で1件作る（for と start: ai_turn の手順だけ）。{ minutes_read: { field: 会議を入れる欄 } } で、社外の人がいて、どの記録にもつながっていない会議の議事録が読まれた時に、読んだ人の担当で、1会議に1回だけ。その後つながりが選ばれたら動かない。型には会議を入れる欄（kind: record, target: meeting）と、人の欄だけの audience が要る。作られた記録は、担当の人が押す（お願いを承認する・メールを送る）か、記録の画面で部署に出すまで、本人だけに見える。その型の手順の tools に files_write は書けない',
     runs_as: 'この手順を動かす・使う人（[{ type: role, id: 役割の名前 }] か { type: user, id: … }。役割は roles に書いたもの）。会社の管理者が選ぶ時に、その人たちが先に選ばれた形で出る（決めるのは管理者）。when の手順には書いておく',

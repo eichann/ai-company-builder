@@ -1060,6 +1060,7 @@ export function createBrowserWindowShell(options: {
         ...(spec.look ? { look } : {}),
         leftOver: () => spec.openedBy === 'ai' && finished && !touched && !onScreen && !closed() && state.mode === 'human' && !contents.isLoading()
           && state.sending.size === 0 && !pageDebugger.record.active(),
+        person: () => spec.openedBy === 'person' || touched,
         // A run that opened the window again waits for its page before entering it (agent-browser.md "The window a run needs").
         whenLoaded: signal => pageDebugger.firstLoaded(signal, RUN_WINDOW_LOAD_MS),
       }

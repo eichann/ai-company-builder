@@ -278,6 +278,8 @@ const JOB_RECORD_TOOLS: ReadonlyArray<{ name: string; group: 'records' | 'outbou
   { name: 'mail_draft_show', group: 'outbound_draft', route: 'GET /outbound/:messageId' },
 ]
 export const JOB_REPORT_TOOL = 'job_report'
+/** Reads a site for a record, only what the step's `site_reads` names (features/browser/step-site-reads.ts). */
+export const SITE_READ_TOOL = 'site_read'
 /** クラウド実行 Level 2–3: an `auto` job's run confirms one meeting's note on ACB (what a continuation reads back). */
 export const JOB_STEP_TOOL = 'job_step'
 
@@ -320,7 +322,7 @@ const JOB_STEP_RECORD_TOOLS: ReadonlyArray<{ name: string; route: string }> = [
  * `actions` (`<type>__<action>`), a decision when it creates one; and the 業務の関数 it names. No plugin operation, no file or web tool (no place to
  * write, nothing outside), and `job_report` to end it.
  */
-export function jobStepToolAccess(step: Pick<JobStepRun, 'tools' | 'actions' | 'creates'> & Partial<Pick<JobStepRun, 'plugin' | 'computes'>>, source?: QueuedJobTurn['source']): JobToolAccess {
+export function jobStepToolAccess(step: Pick<JobStepRun, 'tools' | 'actions' | 'creates'> & Partial<Pick<JobStepRun, 'plugin' | 'computes' | 'siteReads'>>, source?: QueuedJobTurn['source']): JobToolAccess {
   const routed = new Set(JOB_STEP_RECORD_TOOLS.filter(t => jobStepRouteAllowed(step, t.route)).map(t => t.name))
   // A step started by a meeting's minutes: that one meeting's minutes too (the server lets only that meeting through, §15-5).
   if (source?.meetingId) routed.add('minutes_read')
@@ -341,6 +343,7 @@ export function jobStepToolAccess(step: Pick<JobStepRun, 'tools' | 'actions' | '
       if (tool !== null) routed.add(tool)
     }
   }
+  if (step.siteReads) routed.add(SITE_READ_TOOL)
   routed.add(JOB_REPORT_TOOL)
   const allowsRecordTool = (name: string) => routed.has(name)
   const allowsRecordCall = (name: string, input: unknown) => allowsRecordTool(name)
@@ -452,7 +455,7 @@ export function jobFirstMessage(input: { name: string; found: JobFound; procedur
  * what it may write, and how it ends — `job_report` closes the occurrence; it makes no やること of its own (what the step makes
  * is made through its tools, within what it declares).
  */
-export function jobStepFirstMessage(input: { name: string; procedure: string; step: Pick<JobStepRun, 'tools' | 'creates' | 'actions'>; deadline: string; source?: QueuedJobTurn['source'] }): string {
+export function jobStepFirstMessage(input: { name: string; procedure: string; step: Pick<JobStepRun, 'tools' | 'creates' | 'actions' | 'siteReads'>; deadline: string; source?: QueuedJobTurn['source'] }): string {
   const { step, source } = input
   // A step started by a meeting's minutes (2c): the meeting and the one record it is about — what the lock promises to say.
   const trigger = source?.meetingId ? [
@@ -478,6 +481,7 @@ export function jobStepFirstMessage(input: { name: string; procedure: string; st
     step.creates.length > 0 ? `- 作ってよい記録の種類は ${step.creates.map(t => `「${t}」`).join('・')} だけです。` : '- この手順では記録を作れません。',
     ...(step.actions.length > 0 ? [`- 進めてよい操作は ${step.actions.map(a => `「${a}」`).join('・')} だけです。`] : []),
     '- この仕事ではファイルを保存できません。',
+    ...(step.siteReads ? [`- サイトは ${SITE_READ_TOOL} で読めます（読むだけ）。読めるのは、${step.siteReads.map(r => `Skill「${r.skill}」で種類「${r.record}」の記録`).join('、')}だけです。読めなかった記録は変えず、最後の説明にまとめてください。`] : []),
     step.tools.includes('outbound_draft') ? '- 送る・承認するは人がします。メールは下書きまでにしてください。' : '- 送る・承認するは人がします。',
     AUTOMATIC_NO_SHELL_RULE,
     `- ${input.deadline} までに終えてください。それを過ぎると止まります。`,

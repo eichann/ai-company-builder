@@ -17,7 +17,7 @@
 import path from 'node:path'
 import { createHash } from 'node:crypto'
 import { readdir, realpath, stat } from 'node:fs/promises'
-import { JOB_EVENT_CHECK_KINDS, JOB_PC_CHECK_KINDS, JOB_SET_CHECK_KIND, JOB_SET_FIRST_READ_LOCK, JOB_TASK_SUMMARY_MAX, JOB_TASK_TITLE_MAX, isOccurrenceId, parseJobDecisionFile, parseJobRunResult, type JobDecision, type JobGrant, type JobRunResult } from '../../../../shared/core/jobs'
+import { JOB_EVENT_CHECK_KINDS, JOB_PC_CHECK_KINDS, JOB_SET_CHECK_KIND, JOB_SET_FIRST_READ_LOCK, JOB_STEP_SITE_LOCK, JOB_TASK_SUMMARY_MAX, JOB_TASK_TITLE_MAX, isOccurrenceId, parseJobDecisionFile, parseJobRunResult, type JobDecision, type JobGrant, type JobRunResult } from '../../../../shared/core/jobs'
 import { jobPathProblem } from '../../../../shared/core/jobs'
 import { diskKey } from '../../../../shared/core/paths'
 import { literalPathspec } from '../../../shared/git-pathspec'
@@ -30,6 +30,8 @@ import {
   CLAUDE_IN_RUN_GATE, SET_WATCH_UPDATES_FILE, SET_WATCH_UPDATES_FILE_MAX, parseSetReportInput, parseUpdateProposals, quotesNotInMinutes,
   runFolderName, setJobResult, setWatchFirstMessage, type DecisionGate,
 } from '../../../shared/ai-turn-steps/set-watch'
+import type { RecordToolProvider } from '../../records/tools'
+import type { StepSiteReads } from '../browser/step-site-reads'
 import type { PinnedCopy, RunFolder, SetRunRecord, SetWatchFs } from './set-watch-run'
 import { safeLog, type SafeLog } from '../../app-log'
 
@@ -97,6 +99,8 @@ export interface JobRunDeps {
    * record. Absent: set watches are not run here (their turns are not asked for, their claims never made).
    */
   setWatch?: SetWatchFs
+  /** Reading a site with nobody there, for a timed step that says so (`site_reads`; features/browser/step-site-reads.ts). Null: not here. */
+  siteReads?: () => StepSiteReads | null
   /** What judges a set watch (§5-0): Claude inside the run, unless a test hands another. */
   gate?: DecisionGate
   now?: () => number
@@ -195,6 +199,8 @@ interface Held {
   hold: HoldHandle | null
   /** A set watch's run (4b-4 PR5); absent for every other job. */
   /** A timed plugin step's run (schema 7): its `job_report` ends the occurrence and makes no やること. */
+  /** A timed step that reads a site: its one tool, for this run alone. */
+  siteTool?: RecordToolProvider
   /** Releases this run's keep-awake (set while the run is registered). */
   awake?: () => void
   step?: true
@@ -375,7 +381,7 @@ export function createJobRuns(deps: JobRunDeps) {
       // runs it here (its file work given) names it.
       // A plugin step's turn (schema 7) likewise: only to an app naming `plugin_step`, and only one that can read its text; one
       // started by a meeting's minutes only with its lock too (`JOB_STEP_APP_CHECKS`: this app reads that turn).
-      const checks = [...(deps.setWatch ? [JOB_SET_CHECK_KIND, JOB_SET_FIRST_READ_LOCK] : []), ...(deps.readStepProcedure ? JOB_STEP_APP_CHECKS : [])]
+      const checks = [...(deps.setWatch ? [JOB_SET_CHECK_KIND, JOB_SET_FIRST_READ_LOCK] : []), ...(deps.readStepProcedure ? JOB_STEP_APP_CHECKS : []), ...(deps.readStepProcedure && await deps.siteReads?.()?.able(companyId) ? [JOB_STEP_SITE_LOCK] : [])]
       const r = await deps.session(companyId, 'GET', `/me/job-turns?kinds=${JOB_KINDS_RUN.join(',')}${checks.length > 0 ? `&checks=${checks.join(',')}` : ''}`)
       // Lost answers are looked at only while the server answers, never in the listing's way (one pass at a time).
       if (r?.status === 200 && deps.setWatch && !reconciling.has(companyId)) {
@@ -417,6 +423,13 @@ export function createJobRuns(deps: JobRunDeps) {
         if (p === 'not-synced') return { claimed: false, reason: 'unavailable', retryAfterMs: NOT_SYNCED_RETRY_MS }
         point = p
       }
+      // One that reads a site: only where its sites can be read now. Asked before the run is taken, so waiting spends no try.
+      const siteReads = listedTurn.step?.siteReads ? deps.siteReads?.() ?? null : null
+      if (listedTurn.step?.siteReads) {
+        if (!siteReads || !(await siteReads.able(companyId))) return { claimed: false, reason: 'not-allowed' }
+        const retryAfterMs = await siteReads.wait(companyId, listedTurn.step.siteReads)
+        if (retryAfterMs !== null) return { claimed: false, reason: 'unavailable', retryAfterMs }
+      }
       const sentAt = now()
       const sentAtStamp = deps.clockStamp()
       // An event occurrence's claim names the kind and its check (the two locks of jobs.md "Old apps never run it"); a time
@@ -427,7 +440,7 @@ export function createJobRuns(deps: JobRunDeps) {
       // A timed plugin step (schema 7) likewise: only by an app that reads its text here.
       if (listedTurn.step && !deps.readStepProcedure) return { claimed: false, reason: 'not-allowed' }
       const answer = await deps.session(companyId, 'POST', '/job-run-claims', {
-        occurrenceId, deviceId: deps.deviceId, conversationId, checks: [...JOB_PC_CHECK_KINDS, ...(event ? JOB_EVENT_CHECK_KINDS : []), ...(listedTurn.set ? [JOB_SET_CHECK_KIND, JOB_SET_FIRST_READ_LOCK] : []), ...(listedTurn.step ? JOB_STEP_APP_CHECKS : [])],
+        occurrenceId, deviceId: deps.deviceId, conversationId, checks: [...JOB_PC_CHECK_KINDS, ...(event ? JOB_EVENT_CHECK_KINDS : []), ...(listedTurn.set ? [JOB_SET_CHECK_KIND, JOB_SET_FIRST_READ_LOCK] : []), ...(listedTurn.step ? JOB_STEP_APP_CHECKS : []), ...(siteReads ? [JOB_STEP_SITE_LOCK] : [])],
         ...(event ? { kinds: [...JOB_KINDS_RUN] } : {}), ...(point?.commit ? { checkedCommit: point.commit } : {}),
       })
       if (!answer || answer.status >= 500) return { claimed: false, reason: 'unavailable' }
@@ -527,6 +540,7 @@ export function createJobRuns(deps: JobRunDeps) {
       // A timed plugin step's grant is empty (the one parser's schema 7): no place to write, none to read.
       held.area = set ? setWriteArea(set, turn.grant) : jobWriteArea(turn.grant)
       if (turn.step) held.step = true
+      if (turn.step?.siteReads && siteReads) held.siteTool = siteReads.toolOf({ companyId, conversationId, reads: turn.step.siteReads })
       if (set) held.set = set
       held.timer = setTimeout(() => {
         held.timedOut = true
@@ -648,6 +662,11 @@ export function createJobRuns(deps: JobRunDeps) {
     continuable(companyId: string): Array<{ jobId: string; occurrenceId: string }> {
       return [...byConversation.values()].filter(h => h.companyId === companyId && h.cloudContinue && !h.handedOver && h.reported === null && live(h))
         .map(h => ({ jobId: h.jobId, occurrenceId: h.occurrenceId }))
+    },
+
+    /** The tool that reads a site, of a timed step's run this app holds; null for any other consultation. */
+    siteTool(conversationId: string): RecordToolProvider | null {
+      return byConversation.get(conversationId)?.siteTool ?? null
     },
 
     reporter(conversationId: string): ((result: unknown) => Promise<string | null>) | null {

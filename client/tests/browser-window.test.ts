@@ -148,7 +148,7 @@ const policy = (browser: unknown): AgentPolicy =>
   ({ version: 'v', sandbox: { mode: 'enforce', allowedDomains: [], deniedReadPaths: [], onUnavailable: 'record-only', source: 'company' }, ...(browser ? { browser } : {}) }) as AgentPolicy
 const on = (sites: BrowserSiteSetting[] = [site]) => ({ mode: 'on', sites, source: 'company' })
 
-function world(options: { clearFails?: boolean; slow?: boolean; developerAssetHosts?: boolean; record?: NonNullable<ReturnType<BrowserShell['open']>['record']>; look?: () => Promise<'need-login' | null>; leftOver?: () => boolean } = {}) {
+function world(options: { clearFails?: boolean; slow?: boolean; developerAssetHosts?: boolean; record?: NonNullable<ReturnType<BrowserShell['open']>['record']>; look?: () => Promise<'need-login' | null>; leftOver?: () => boolean; person?: () => boolean } = {}) {
   const opened: Array<BrowserWindowSpec & { closed: boolean; site: BrowserSiteSetting; close: () => void }> = []
   const loaded: string[] = []
   const fronted: string[] = []
@@ -166,6 +166,7 @@ function world(options: { clearFails?: boolean; slow?: boolean; developerAssetHo
         async whenLoaded() { loaded.push(spec.partition); return true },
         ...(options.record ? { record: options.record } : {}),
         ...(options.leftOver ? { leftOver: options.leftOver } : {}),
+        ...(options.person ? { person: options.person } : {}),
         ...(spec.look ? { look: options.look ?? (async () => lookPage(entry)) } : {}),
       }
     },
@@ -278,6 +279,34 @@ test('a window of the site opened during a look, whoever opens it, ends the look
     await end(w)
     assert.equal(page.closed(), closes, what)
   }
+})
+
+test('a run with nobody there: begins on no window that is there, and closes only one the person never came to; the login stays', () => {
+  let person = false, over = false
+  const w = world({ person: () => person, leftOver: () => over })
+  assert.equal(w.browser.siteForRun('c1', site.host), 'not-listed')
+  w.browser.policyAnswered('c1', policy(on()))
+  assert.equal(w.browser.siteForRun('c1', site.host), 'need-login')
+  assert.equal(w.browser.personAt('c1', site.host), false)
+  w.browser.open('c1', site.host)
+  assert.equal(w.browser.siteForRun('c1', site.host), 'window-open')
+  person = true
+  assert.equal(w.browser.personAt('c1', site.host), true)
+  w.browser.letGo('c1', site.host)
+  assert.equal(w.opened[0].closed, false)
+  person = false
+  over = true
+  assert.equal(w.browser.siteForRun('c1', site.host), 'free')
+  w.browser.letGo('c1', site.host)
+  assert.equal(w.opened[0].closed, true)
+  assert.equal(w.browser.siteForRun('c1', site.host), 'free', 'its login is still held')
+  // A window that cannot say is the person's.
+  const unsaid = world()
+  unsaid.browser.policyAnswered('c1', policy(on()))
+  unsaid.browser.open('c1', site.host)
+  assert.equal(unsaid.browser.personAt('c1', site.host), true)
+  unsaid.browser.letGo('c1', site.host)
+  assert.equal(unsaid.opened[0].closed, false)
 })
 
 test('a window left over from the AI\'s finished work gives way to a look; any other stays', async () => {

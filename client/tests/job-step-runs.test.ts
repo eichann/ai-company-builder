@@ -51,7 +51,7 @@ function fakeServer(over: Record<string, unknown> = {}, claimed: Record<string, 
   return { calls, fetch }
 }
 
-function claimsFor(server: ReturnType<typeof fakeServer>, text: string | null = TEXT, reads = true, awake?: { held: number; released: number }) {
+function claimsFor(server: ReturnType<typeof fakeServer>, text: string | null = TEXT, reads = true, awake?: { held: number; released: number }, siteReads?: Record<string, unknown>) {
   const base = { baseUrl: () => 'https://acb.example', cookies: () => ['s=1'] }
   const runs = createRunRegistry()
   const read: unknown[] = []
@@ -60,6 +60,7 @@ function claimsFor(server: ReturnType<typeof fakeServer>, text: string | null = 
     renewEveryMs: 3_600_000, fetch: server.fetch, agent: () => 'claude-code', windowOpen: () => true, aiAllowed: () => true, stopPolicyConfirmed: async () => true,
     log: { warn: () => {} }, ...(reads ? { readProcedure: async (_c: string, pin: unknown, file: string) => { read.push({ pin, file }); return text } } : {}),
     jobs: { readShelfSkill: async () => null, fetchMark: async () => 'mark-0', checkPoint: async () => ({ commit: 'c'.repeat(40) }), newFiles: async () => [], stopTurn: () => {},
+      ...(siteReads ? { siteReads: () => siteReads } : {}),
       ...(awake ? { keepAwake: () => { awake.held += 1; return () => { awake.released += 1 } } } : {}) } as NonNullable<Parameters<typeof createAiTurnClaims>[0]['jobs']>,
   })
   return { claims, read }
@@ -237,5 +238,44 @@ test('a claim answering a timed step for a listed minutes step (or the reverse) 
     const r = await claims.claim(COMPANY, OCC, 1, 'conv-step-0104')
     assert.equal(r.claimed, false)
     assert.match(JSON.stringify(server.calls.find(c => c.path === '/ai-runs/run-s1/finish')?.body), /TURN_NOT_READABLE/)
+  }
+})
+
+const SITE_READS = [{ skill: 'delivery-check', site: 'supplier.example.com', record: 'order', takes: { code: 'note' }, gives: { arrives_on: 'due' } }]
+const READING = { step: { ...STEP, siteReads: SITE_READS } }
+test('a step that reads a site: named and claimed only where a site can be read, and its one tool is that run\'s alone', async () => {
+  const asked: unknown[] = []
+  const tool = async () => null
+  const port = { able: async () => true, wait: async (_c: string, reads: unknown) => { asked.push(reads); return null }, toolOf: (run: unknown) => { asked.push(run); return tool } }
+  const server = fakeServer(READING)
+  const { claims } = claimsFor(server, TEXT, true, undefined, port)
+  await claims.jobTurns(COMPANY)
+  assert.match(server.calls.find(c => c.path === '/me/job-turns')?.query ?? '', /plugin_step_site/)
+  const r = await claims.claim(COMPANY, OCC, 1, 'conv-step-0009')
+  assert.ok(r.claimed, JSON.stringify(r))
+  assert.ok((server.calls.find(c => c.path === '/job-run-claims')?.body.checks as string[]).includes('plugin_step_site'))
+  assert.match(r.message ?? '', /site_read[^\n]*「delivery-check」で種類「order」/)
+  assert.deepEqual(asked, [SITE_READS, { companyId: COMPANY, conversationId: 'conv-step-0009', reads: SITE_READS }])
+  assert.equal(claims.runTools('conv-step-0009'), tool)
+  assert.equal(claims.runTools('conv-other-0001'), null)
+  assert.ok(claims.jobTools('conv-step-0009', 'job-procedure')?.allowsRecordTool('site_read'))
+  // A step that reads none has neither the tool nor the word of it.
+  assert.ok(!jobStepToolAccess(STEP as never).allowsRecordTool('site_read'))
+  assert.doesNotMatch(jobStepFirstMessage({ name: 'x', procedure: 'y', step: STEP as never, deadline: '9:00' }), /site_read/)
+})
+
+test('a step that reads a site is not taken while a site is in use or its login is gone, nor where none can be read: no try is spent', async () => {
+  const cases: Array<[Record<string, unknown> | undefined, unknown, boolean]> = [
+    [{ able: async () => true, wait: async () => 600_000, toolOf: () => null }, { claimed: false, reason: 'unavailable', retryAfterMs: 600_000 }, true],
+    [{ able: async () => false, wait: async () => null, toolOf: () => null }, { claimed: false, reason: 'not-allowed' }, false],
+    [undefined, { claimed: false, reason: 'not-allowed' }, false],
+  ]
+  for (const [port, answer, named] of cases) {
+    const server = fakeServer(READING)
+    const { claims } = claimsFor(server, TEXT, true, undefined, port)
+    await claims.jobTurns(COMPANY)
+    assert.equal(/plugin_step_site/.test(server.calls[0].query), named)
+    assert.deepEqual(await claims.claim(COMPANY, OCC, 1, 'conv-step-0010'), answer)
+    assert.equal(server.calls.some(c => c.path === '/job-run-claims'), false)
   }
 })
