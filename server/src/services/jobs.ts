@@ -41,10 +41,9 @@ import { nextJobSlot } from '../../shared/core/job-schedule'
 import { jobChainStopText } from '../../shared/core/job-words'
 import { RECORD_ID_RE } from '../../shared/core/records'
 import { companyNow } from './notifications'
-import { createJobEvents, eventShown, recordTriggerProblems, shownSlot, type AiStepStates } from './job-events'
+import { createJobEvents, eventShown, recordTriggerProblems, shownSlot, siteFieldNames, type AiStepStates } from './job-events'
 import { awaitsReviewDone, fieldsNow, setWatchSkillNames } from './job-set-watch'
 import { isMeetingPerson } from './meeting-people'
-import { currentTypes } from './record-index'
 import { DEFAULT_COMPANY_TIME_ZONE } from '../../shared/core/calendar'
 
 export const JOBS_FORBIDDEN = 'Only owners and admins can manage scheduled jobs'
@@ -499,18 +498,6 @@ export function createJobService(deps: JobServiceDeps) {
     return latest !== null && readsAll(handle, member, definitionOf(latest)) ? job.name : HIDDEN_JOB_NAME
   }
 
-  /** What the fields a step's site reads name are called now (a definition holds their machine names). */
-  function siteFieldNames(handle: CompanyData, d: JobDefinition | null): { fieldNames?: Record<string, string> } {
-    if (d?.run.kind !== 'plugin_step' || !d.run.siteReads) return {}
-    const types = currentTypes(handle.records)
-    const fieldNames: Record<string, string> = {}
-    for (const r of d.run.siteReads) for (const field of [...Object.values(r.takes), ...Object.values(r.gives ?? {})]) {
-      const label = types.get(r.record)?.definition.fields[field]?.label
-      if (label) fieldNames[`${r.record}.${field}`] = label
-    }
-    return { fieldNames }
-  }
-
   function view(member: Member, handle: CompanyData, job: JobRow, withVersions: boolean, reads: readonly number[] = SCHEMA_1_ONLY, reader: RecordReader = readerOf(member, handle)): JobView {
     // The name shown is the newest version's (`ai_jobs.name`). A responsible person who is not owner/admin
     // gets it only while they read every place that version names — an admin may have named the job after
@@ -542,7 +529,7 @@ export function createJobService(deps: JobServiceDeps) {
           version: v.version, fingerprint: shown ? v.fingerprint : null, consentFingerprint: shown ? v.consentFingerprint : null,
           definition: shown && readable ? definition : null,
           ...(readable ? {} : { needsUpdate: true as const }),
-          ...(shown && readable ? siteFieldNames(handle, definition) : {}),
+          ...(shown && readable ? siteFieldNames(handle.records, definition) : {}),
           createdBy: v.createdBy, createdAt: v.createdAt, approvedBy: v.approvedBy, approvedAt: v.approvedAt, acceptedBy: v.acceptedBy, acceptedAt: v.acceptedAt,
         }
       })
