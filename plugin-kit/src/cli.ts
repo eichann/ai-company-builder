@@ -16,6 +16,9 @@
  *                                                    pictures (.acb-kit/shots), then the acceptance cases on a test company
  *   acb-kit check <version folder> [--data f] [--json] [--strict] [--github] [--waivers f]
  *                                                    (warnings accepted in writing: acb-kit.waivers.json, waivers.ts)
+ *   acb-kit flow <version folder> [--out f]           the flow as one page a client reads, before any screen is made: who does
+ *                                                    what, where it goes back, and what is not decided yet (src/flow.ts;
+ *                                                    the types alone are enough)
  *   acb-kit preview <version folder> --data f [--serve] [--port n]
  *   acb-kit preview <version folder> --real [--data f] [--home d]
  *                                                    a disposable test company on the core's real server (src/real/)
@@ -325,6 +328,22 @@ async function run(argv: string[]): Promise<number> {
       }
       const failing = findings.filter(f => f.severity === 'error' || (flags.strict && f.severity === 'warning'))
       return failing.length > 0 ? 1 : 0
+    }
+    case 'flow': {
+      if (!pos[0]) { console.error('使い方: acb-kit flow <版のフォルダ> [--out 流れ.html]'); return 2 }
+      const { FlowRefused, flowLines, flowPage, readFlow } = await import('./flow')
+      try {
+        const flow = readFlow(pos[0])
+        const out = typeof flags.out === 'string' ? flags.out : `${resolve(pos[0]).split(sep).pop()!.replace('@', '-')}.flow.html`
+        mkdirSync(dirname(resolve(out)), { recursive: true })
+        writeFileSync(out, flowPage(flow))
+        console.log(`流れの図を書き出しました: ${out}（開くだけで見られます）`)
+        for (const line of flowLines(flow)) console.log(line)
+        return 0
+      } catch (err) {
+        if (err instanceof FlowRefused) { console.error(err.message); return 1 }
+        throw err
+      }
     }
     case 'preview': {
       if (!pos[0]) { console.error('使い方: acb-kit preview <版のフォルダ> [--data 見本.json] [--serve]'); return 2 }
