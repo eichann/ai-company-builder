@@ -98,8 +98,13 @@ describe('one write task', () => {
       // An empty one that reads empty is no second value; where nothing else was sent, it is the one.
       assert.deepEqual(of({ [a]: 'い', [b]: '3', [c]: '' }, { [a]: 'い', [c]: '' }), ['unknown', b])
       assert.deepEqual(of({ [c]: '' }, { [c]: '' })[0], 'done')
-      // Every field the procedure promised, however many others are there.
+      // What the procedure promised is what counts: all of it, be it one field; never without it, however many others are there.
+      assert.deepEqual(of(sent, { [c]: '12000' }, { promised: { [c]: '12000' } }), ['done', `${a},${b}`])
       assert.deepEqual(of(sent, { [a]: 'い', [b]: '3' }, { promised: { [c]: '12000' } })[0], 'unknown')
+      assert.deepEqual(of(sent, { [a]: 'い', [b]: '3' }, { promised: { [a]: 'い', [b]: '3', [c]: '12000' } })[0], 'unknown')
+      assert.deepEqual(of(sent, { [c]: '9' }, { promised: { [c]: '12000' } })[0], 'person')
+      // A procedure that promised no field says nothing of it.
+      assert.deepEqual(of(sent, { [a]: 'い' }, { promised: {} })[0], 'unknown')
       // Two places with one value each are not one place with two.
       const at = (after: Record<string, string>): AfterReadResult => ({ pattern: '/a', before: null, after: Object.entries(after), sent, from: 0 })
       assert.equal(writeResult(ended(['in'], 'done', { reads: [at({ [a]: 'い' }), at({ [b]: '3' })] }))!.result, 'unknown')
