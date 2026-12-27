@@ -614,6 +614,9 @@ function headsOver(page: PointPage, line: PointLine, words: string): string[] {
   return [...new Set(heads.flatMap(t => columns.flatMap(i => [t[i], t[t.length - own.length + i]])).filter(c => c))]
 }
 
+/** `Pointed.around` of a value read at these words. */
+export const aroundOf = (page: PointPage, line: PointLine, words: string) => ({ line: line.text.replace(LINK_MARKS, ''), over: headsOver(page, line, words) })
+
 /** The line as evidence: whole, or the part around the pointed words. */
 export function evidence(line: string, words: string): string {
   const [text, own] = [line, said(words)].map(t => t.replace(LINK_MARKS, ''))
@@ -622,8 +625,10 @@ export function evidence(line: string, words: string): string {
   return text.slice(from, from + L.evidence)
 }
 
+/** A line the AI pointed at and the words on it. */
+export interface PointedPlace { line: PointLine; words: string; plain: boolean }
 /** Where the AI pointed for each item (null: nowhere, twice, or no such line); null when its answer is not in its form at all. `plain`: its word that nothing changes how a number there is read. */
-export function pointedPlaces(text: string, items: number, page: PointPage): Array<{ line: PointLine; words: string; plain: boolean } | null> | null {
+export function pointedPlaces(text: string, items: number, page: PointPage): Array<PointedPlace | null> | null {
   let v: unknown
   try { v = JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1)) } catch { return null }
   const given = (v as { answers?: unknown } | null)?.answers
@@ -646,6 +651,6 @@ export function readPointed(text: string, items: number, page: PointPage): Point
     const value: PointValue = a && a.plain && !(a.line.cells && page.truncated) ? pointedValue(a.line, a.words) : { kind: 'unsure' }
     if (value.kind === 'unsure') return { value, line: null }
     const { line, words } = a!
-    return { value, line: evidence(line.text, words), around: { line: line.text.replace(LINK_MARKS, ''), over: headsOver(page, line, words) } }
+    return { value, line: evidence(line.text, words), around: aroundOf(page, line, words) }
   }) ?? null
 }
