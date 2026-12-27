@@ -11,7 +11,7 @@
  * Anything else is unread with its reason, never a guess. No site word and no business word here. Pure.
  */
 import type { BrowserSkillOperation, OperationGives } from '../../shared/core/browser-skill-operation'
-import { aroundOf, choiceSaid, evidence, LINK_MARKS, pointedPlaces, pointedValue, runAround, said, saysScale, spansOf, wholeCode, wholeDay, wholeNumber, type Pointed, type PointedPlace, type PointItem, type PointPage, type PointValue } from './browser-point'
+import { aroundOf, choiceSaid, evidence, headingSaid, LINK_MARKS, pointedPlaces, pointedValue, runAround, said, saysScale, spansOf, wholeCode, wholeDay, wholeNumber, type Pointed, type PointedPlace, type PointItem, type PointPage, type PointValue } from './browser-point'
 import { saysMinus, scaleAfter } from './browser-table-cells'
 import { bare, cellsOf, likeKey, names, readOwn, type SeenUnsure } from './browser-seen-state'
 
@@ -43,9 +43,60 @@ const signBefore = ({ line, words }: PointedPlace) => (line.cells ?? []).some((c
 /** A scale or a minus right beside the number, where it is not the number that was pointed at (3万円, 88%, マイナス3). */
 const changed = ({ line, words }: PointedPlace) => spansOf(line.text, said(words)).some(s => scaleAfter(line.text.slice(s.to)) || saysMinus(`${line.text.slice(0, s.from)}N${line.text.slice(s.to)}`))
 
-/** The rows whose own cell, in one and the same column, is the number and nothing else: two of them are two things. */
-function rowsNamed(page: PointPage, k: string): PointPage['lines'] {
-  const own = page.lines.flatMap(l => (l.cells ?? []).flatMap((c, i) => (bare(c) === k ? [{ l, at: `${l.cells!.length}/${i}` }] : [])))
+/** The number beside its own heading on the line (受講番号 | T-2, 受講番号：T-2, or on the line below), or null. */
+function numberBeside(page: PointPage, at: number, heads: readonly string[], k: string): string | null {
+  const cells = cellsOf(page.lines[at])
+  // A number has a digit where this one has: what stands beside a heading of a table is another heading.
+  const like = (s: string | undefined): s is string => s !== undefined && (/\p{N}/u.test(k) ? /\p{N}/u.test(s) : names(s, k))
+  for (const [i, c] of cells.entries()) {
+    const own = headingSaid(c), head = heads.find(h => own.startsWith(h))
+    if (head === undefined) continue
+    const rest = own.slice(head.length)
+    if (/^ ?[ :]/.test(rest) && like(rest)) return rest
+    const next = cells[i + 1] ?? (cells.length === 1 && page.lines[at + 1] ? cellsOf(page.lines[at + 1])[0] : undefined)
+    if (rest === '' && like(next)) return next
+  }
+  return null
+}
+
+/** The number in the column of its heading, of the table the line is a row of; an empty place there is the row's above it. */
+function numberInColumn(page: PointPage, at: number, heads: readonly string[], k: string): string | null {
+  const wide = (l: number) => page.lines[l].cells?.length === page.lines[at].cells?.length ? page.lines[l].cells : null
+  if (!wide(at)) return null
+  for (let top = at - 1; top >= 0; top--) {
+    const column = wide(top)?.findIndex(c => heads.includes(headingSaid(c))) ?? -1
+    if (column < 0 || numberBeside(page, top, heads, k) !== null) continue
+    for (let l = at; l > top; l--) { const value = bare(wide(l)?.[column] ?? ''); if (value !== '') return value }
+    return null
+  }
+  return null
+}
+
+/** The number's headings as the Skill writes them, where the page has one of them at all; none: the page calls it otherwise. */
+const headsOn = (page: PointPage, keyHeading: readonly string[]) => {
+  const heads = keyHeading.map(headingSaid).filter(h => h !== '')
+  return page.lines.some(l => cellsOf(l).some(c => heads.some(h => headingSaid(c).startsWith(h)))) ? heads : []
+}
+
+/** Another number stands under the number's heading at the pointed place: on its own line, else on the nearest one before it that says one (a card of its own). */
+function ofAnother(page: PointPage, line: PointedPlace['line'], heads: readonly string[], k: string): boolean {
+  if (heads.length === 0) return false
+  for (let at = page.lines.indexOf(line); at >= 0; at--) {
+    const number = numberBeside(page, at, heads, k) ?? numberInColumn(page, at, heads, k)
+    if (number !== null) return !names(number, k)
+  }
+  return false
+}
+
+/** The rows of the number: in the column of its heading, or where the page has no such heading those whose own cell in one and the same column is it and nothing else. Two of them are two things. */
+function rowsNamed(page: PointPage, k: string, heads: readonly string[]): PointPage['lines'] {
+  const own = page.lines.flatMap((l, at) => {
+    if (heads.length > 0) {
+      const beside = numberBeside(page, at, heads, k)
+      return l.cells && names(beside ?? numberInColumn(page, at, heads, k) ?? '', k) ? [{ l, at: beside === null ? 'row' : 'beside' }] : []
+    }
+    return (l.cells ?? []).flatMap((c, i) => (bare(c) === k ? [{ l, at: `${l.cells!.length}/${i}` }] : []))
+  })
   return own.filter(o => own.some(x => x.l !== o.l && x.at === o.at)).map(o => o.l)
 }
 
@@ -115,7 +166,8 @@ export function readGive(at: PointedPlace | null, g: OperationGives, keyHeading:
   const k = bare(said(key)), choice = g.kind === 'choice'
   const no = (why: PartRead['why'], twice = false): PartRead => ({ value: { kind: 'unsure' }, line: null, why, ...(twice ? { twice: true as const } : {}) })
   const seen = readOwn(at, { heading: headingOf(g), keyHeading: keyHeading.length > 0 ? keyHeading : null, state: choice, value: s => (choice ? choiceSaid(choicesOf(g), s) : cellValue(g, s)) }, page, key)
-  const two = seen.kind === 'seen' ? [] : rowsNamed(page, k)
+  const heads = headsOn(page, keyHeading)
+  const two = seen.kind === 'seen' ? [] : rowsNamed(page, k, heads)
   if (two.length > 0 && (!at || seen.kind === 'unsure' && seen.why === 'several' || two.includes(at.line))) return no('several', true)
   if (!at || (seen.kind === 'unsure' && AGAINST.has(seen.why))) return no(seen.kind === 'unsure' ? seen.why : 'not-pointed')
   const around = aroundOf(page, at.line, at.words)
@@ -127,7 +179,7 @@ export function readGive(at: PointedPlace | null, g: OperationGives, keyHeading:
     const value: PointValue = choice ? { kind: 'choice', value: seen.value } : g.kind === 'text' ? textAt(at.line, seen.value) : JSON.parse(seen.value) as PointValue
     if (value.kind !== 'unsure') return { value, line: seen.line, around, why: null }
   }
-  if (rowOfAnother(at, page, k)) return no('not-its-own')
+  if (ofAnother(page, at.line, heads, k) || rowOfAnother(at, page, k)) return no('not-its-own')
   const read = readByAi(at, g)
   return read ? { value: read.value, line: evidence(at.line.text, at.words), around, why: null, byAi: besides({ ...at, words: read.words }, g, read.value) ? 'part' : 'whole' } : no(seen.kind === 'unsure' ? seen.why : 'other-words')
 }

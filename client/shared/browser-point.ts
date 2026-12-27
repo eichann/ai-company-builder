@@ -536,7 +536,7 @@ export type ByAi = 'whole' | 'part'
  * never shown or handed on.
  */
 export interface Pointed {
-  value: PointValue; line: string | null; around?: { line: string; over: string[] }
+  value: PointValue; line: string | null; around?: { line: string; over: string[]; /** Over any place of the line: whether the line may be shown. */ row?: string[] }
   /** Of a company's Skill (browser-part-read.ts): the AI's reading, which the app could not make sure of itself. `part`: something else stands with the words in their place. */
   byAi?: ByAi
   /** The same: unread, for the page has two rows with the thing's number. */
@@ -566,7 +566,7 @@ function headsOver(page: PointPage, line: PointLine, words: string): string[] {
 }
 
 /** `Pointed.around` of a value read at these words. */
-export const aroundOf = (page: PointPage, line: PointLine, words: string) => ({ line: line.text.replace(LINK_MARKS, ''), over: headsOver(page, line, words) })
+export const aroundOf = (page: PointPage, line: PointLine, words: string) => ({ line: line.text.replace(LINK_MARKS, ''), over: headsOver(page, line, words), row: [...new Set(line.raw.split(CELLS).flatMap(p => headsOver(page, line, p)))] })
 
 /** The line as evidence: whole, or the part around the pointed words. */
 export function evidence(line: string, words: string): string {

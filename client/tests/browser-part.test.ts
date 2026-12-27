@@ -500,3 +500,44 @@ test('a day is the day with its weekday, a holiday or a time of here beside it, 
     }
   } finally { if (was === undefined) delete process.env.TZ; else process.env.TZ = was }
 })
+
+test('a value under another number of the same heading is never taken: a longer number, a card after the thing\'s own, a cell with a name beside the number', () => {
+  const read = (site: MadeSite, item: string, p: PointPage, key: string, line: number, words: string, means?: string) =>
+    readPart(JSON.stringify({ answers: [{ item: 1, line, words, altered: false, ...(means ? { means } : {}) }] }), operationOf(site), [item], p, key)![0]
+  const { orders, papers } = MADE_SITES
+  // Searched for 1042, and the only row is 11042's.
+  for (const head of [['注文番号', '会社', '配送'], ['会社', '注文番号', '配送']]) {
+    const row = head[0] === '会社' ? ['あ', '11042', '出荷済み'] : ['11042', 'あ', '出荷済み']
+    assert.equal(read(orders, 'ship_state', page('「1042」の検索結果', head, row), '1042', 3, '出荷済み', 'shipped').why, 'not-its-own')
+  }
+  // Cards one after another, however each writes its number.
+  for (const number of [(n: string) => [['受講番号', n]], (n: string) => [`受講番号：${n}`], (n: string) => [`受講番号 ${n}`], (n: string) => ['受講番号', n]] as Array<(n: string) => Array<string | string[]>>) {
+    for (const points of [['点', '88', '72'], ['得点', '88', '72']].map(([h, a, b]) => [[h, a], [h, b]])) {
+      const p = page(...number('T-1'), points[0], ...number('T-2'), points[1])
+      const at = (words: string) => p.lines.findIndex(l => l.cells?.[1] === words) + 1
+      assert.equal(read(papers, 'points', p, 'T-1', at('72'), '72').value.kind, 'unsure')
+      assert.deepEqual(points[0][0] === '点' ? read(papers, 'points', p, 'T-1', at('88'), '88').value : null, points[0][0] === '点' ? { kind: 'number', value: 88 } : null)
+    }
+  }
+  // Two rows of T-1, a name beside it; a row whose number is said once for the rows under it; a note that names T-1.
+  const named = page(['受講番号', '点', 'メモ'], ['T-1 佐藤', '88', ''], ['T-1 佐藤', '72', ''], ['T-2 田中', '60', ''], ['', '61', ''], ['T-3 鈴木', '50', 'T-1 の次'])
+  assert.deepEqual([2, 3].map(l => { const r = read(papers, 'points', named, 'T-1', l, l === 2 ? '88' : '72'); return [r.why, r.twice] }), [['several', true], ['several', true]])
+  assert.deepEqual([4, 5].map(l => read(papers, 'points', named, 'T-1', l, l === 4 ? '60' : '61').value.kind), ['unsure', 'unsure'])
+  assert.equal(read(papers, 'points', named, 'T-2', 4, '60').twice, true)
+  assert.deepEqual(read(papers, 'points', named, 'T-3', 6, '50').value, { kind: 'number', value: 50 })
+})
+
+test('the page\'s line is not kept with the AI\'s reading when something else on it is a secret: only that it is the AI\'s', () => {
+  const op = operationOf(MADE_SITES.papers)
+  const kept = (...lines: Array<string | string[]>) => {
+    const p = page(...lines), line = p.lines.findIndex(l => l.text.includes('88')) + 1
+    const read = readPart(JSON.stringify({ answers: [{ item: 1, line, words: '88', altered: false }] }), op, ['points'], p, 'T-1')!
+    return createCarriedValues({ first: 1 }).keep({ userId: 'u', companyId: 'c', conversationId: 'v' }, 'x.test', ['点数'], read).map(v => [v.byAi, v.from.line])
+  }
+  assert.deepEqual(kept(['受講番号', '点', '仮パスワード'], ['T-1', '88', 'abcd']), [['whole', '']])
+  assert.deepEqual(kept(['受講番号', 'T-1'], ['点', '88', '仮パスワード', 'abcd']), [['whole', '']])
+  assert.deepEqual(kept(['受講番号', '点', 'メモ'], ['T-1', '88', `ghp_${'a'.repeat(36)}`]), [['whole', '']])
+  assert.deepEqual(kept(['受講番号', '点', 'メモ'], ['T-1', '88', 'abcd']), [['whole', 'T-1 | 88 | abcd']])
+  const card = readCarriedRecordedCard({ id: 'c', companyId: 'c', items: [{ label: '点数', value: '88', site: 'x.test', at: '2026-12-27T00:00:00Z', aiRead: 'whole' }] })!
+  assert.equal(card.items[0].aiRead, 'whole')
+})

@@ -33,6 +33,8 @@ const holdsSecret = (text: string) => [...text.normalize('NFKC').matchAll(/([^:=
 /** Named a secret by its heading (on its whole line or over it), by its line or within itself, or shaped like a key: never carried, to a record or to a site. */
 const isSecret = (label: string, { line, over }: { line: string; over: readonly string[] }, text: string) =>
   namesSecret(label) || over.some(namesSecret) || namesSecret(headingWords(line, text)) || holdsSecret(text) || secretIn(text) !== null
+/** Something on the line is a secret, though the value is not: the person is told of the value without it (it stays in the consultation's history). */
+const lineHasSecret = ({ line, over, row = over }: { line: string; over: readonly string[]; row?: readonly string[] }) => row.some(namesSecret) || namesSecret(line) || secretIn(line) !== null
 /** One text written in two ways (width, spaces, brackets as outside text shows them) reads as one. */
 const sameText = (text: string) => said(text).replace(/\s+/g, '')
 
@@ -78,7 +80,7 @@ export function createCarriedValues({ now = Date.now, first = now(), every = (fn
       const added = read.flatMap((r, i): Array<CarriedValue<SiteFrom>> => {
         // A choice's id means something only to the record it was read for.
         const v = own[i] && r.value.kind === 'choice' ? { kind: 'choice' as const, text: r.value.value, shown: own[i].shown(r.value.value) } : carriedText(r.value)
-        return v && r.line !== null && pressValueShowable(v.text) && !isSecret(labels[i], r.around ?? { line: r.line, over: [] }, v.text) ? [{ number: next++, label: labels[i], ...v, ...(own[i] ? { own: own[i].own, ...(own[i].asked ? { asked: own[i].asked } : {}) } : {}), ...(r.byAi ? { byAi: r.byAi } : {}), from: { site, at, line: r.line } }] : []
+        return v && r.line !== null && pressValueShowable(v.text) && !isSecret(labels[i], r.around ?? { line: r.line, over: [] }, v.text) ? [{ number: next++, label: labels[i], ...v, ...(own[i] ? { own: own[i].own, ...(own[i].asked ? { asked: own[i].asked } : {}) } : {}), ...(r.byAi ? { byAi: r.byAi } : {}), from: { site, at, line: r.byAi && lineHasSecret(r.around ?? { line: r.line, over: [] }) ? '' : r.line } }] : []
       })
       add(k, added)
       return added
