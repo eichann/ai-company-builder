@@ -1,6 +1,7 @@
-import React, { useEffect, useState } from 'react'
+import React, { useState } from 'react'
 import { Warning } from '@phosphor-icons/react'
 import { useFileVersion } from '../hooks/useFileVersion'
+import { useReadOfFile } from '../hooks/useReadOfFile'
 import { localFileUrl } from '../../../../shared/local-file-url'
 import { localVideoUrl } from '../../../../shared/video-files'
 import { openVideoInOtherApp, readFileBinary } from '../api'
@@ -26,35 +27,17 @@ export function LocalImage({ filePath, alt, className, ...rest }: { filePath: st
   return <img {...rest} src={src} alt={alt} className={className} onError={() => setFailedSrc(src)} />
 }
 
+/** The PDF as a URL of its own; null when it is not there. */
+async function pdfUrl(filePath: string): Promise<string | null> {
+  const buffer = await readFileBinary(filePath)
+  return buffer ? URL.createObjectURL(new Blob([buffer], { type: 'application/pdf' })) : null
+}
+const letGo = (url: string | null) => { if (url) URL.revokeObjectURL(url) }
+
 export function PdfPreview({ filePath }: { filePath: string }) {
-  const [url, setUrl] = useState<string | null>(null)
-  const [missing, setMissing] = useState(false)
-  // Re-read when the file changes on disk (same name, new content).
-  const version = useFileVersion(filePath)
+  const url = useReadOfFile(filePath, pdfUrl, letGo)
 
-  useEffect(() => {
-    let blobUrl: string | null = null
-    let cancelled = false
-
-    readFileBinary(filePath).then(buffer => {
-      if (cancelled) return
-      if (buffer) {
-        const blob = new Blob([buffer], { type: 'application/pdf' })
-        blobUrl = URL.createObjectURL(blob)
-        setUrl(blobUrl)
-        setMissing(false)
-      } else {
-        setMissing(true)
-      }
-    })
-
-    return () => {
-      cancelled = true
-      if (blobUrl) URL.revokeObjectURL(blobUrl)
-    }
-  }, [filePath, version])
-
-  if (missing) {
+  if (url === null) {
     return (
       <div className="h-full flex items-center justify-center gap-1.5 text-gray-400 dark:text-zinc-500 text-sm">
         <Warning size={16} />

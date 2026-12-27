@@ -4,7 +4,7 @@
 // read by the browser's own parser (escapes undone) and only listed properties with safe values are written back.
 // A piece still being written (unclosed tags, a cut-off attribute or rule) is cleaned the same way: the HTML and CSS
 // parsers close what is open, and a tag cut inside an attribute is not an element at all.
-import { HTML_NS, SVG_NS, cleanTree, cssLoadsOrRuns, parseInert, type CleaningRules, type ElementFate } from './markupCleaning'
+import { HTML_NS, SVG_NS, cleanTree, cssLoadsOrRuns, parseInert, type CleaningRules, type ElementFate } from '../../shared/lib/markupCleaning'
 import { sanitizeSvg } from './svgCleaning'
 
 export interface CleanReplyHtml {
