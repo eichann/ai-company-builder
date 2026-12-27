@@ -352,12 +352,13 @@ export function listCountsWords(rows: readonly ListRowView[], verb?: ListVerb): 
   return [...counted].map(([words, n]) => `${words} ${n} 件`).join('・')
 }
 
-/** How far a list that stands still came: only rows known to be in are said to be, those nobody can say are told beside. */
-export function listProgressWords(rows: readonly ListRowView[], verb: ListVerb, byMember: boolean): string {
+/** How far a list that stands still came: only rows known to be in are said to be, those nobody can say are told beside, but the one it stopped at, which is named after. */
+export function listProgressWords(rows: readonly ListRowView[], verb: ListVerb, stop: ListStop): string {
   const { done, unknown, person, total } = listCounts(rows)
-  const end = byMember ? '止めました' : '止まりました'
+  const end = stop.kind === 'person' ? '止めました' : '止まりました'
+  const others = unknown - (stop.kind === 'unknown' ? 1 : 0)
   return done === 0 && unknown === 0 && person === 0 ? `まだ1件も${verb.and}いません。ここで${end}`
-    : `${total}件中${done}件${verb.and}、${end}${unknown > 0 ? `（ほか${unknown}件は、入ったか未確認）` : ''}`
+    : `${total}件中${done}件${verb.and}、${end}${others > 0 ? `（ほか${others}件は、入ったか未確認）` : ''}`
 }
 
 export const LIST_WORDS = Object.freeze({

@@ -222,7 +222,7 @@ export const BrowserListCard = memo(function BrowserListCard({ title, siteLabel,
   const notIn = view.rows.filter(r => r.state !== 'done' && !r.before && !(r.there !== null && !r.goes))
   const choosing = phase === 'rest' && !looking
   const byYou = view.rows.filter(r => states[r.row]?.byPerson).map(r => nameOf(r.row))
-  const words = stop ? listStopWords(stop, nameOf, listProgressWords(view.rows, v, stop.kind === 'person'), accountUnchecked) : null
+  const words = stop ? listStopWords(stop, nameOf, listProgressWords(view.rows, v, stop), accountUnchecked) : null
   const tooMany = view.going > BROWSER_REQUEST_PRESSES.list.max
   const ownCard = (phase === 'first' || phase === 'each') && first ? first : null
   const total: InfoValue | null = view.sums[0] ? { label: W.sumOf(view.sums[0].label), value: view.sums[0].text } : view.noSum ? { label: W.sum, value: <span className="text-body">{W.noSum}</span> } : null

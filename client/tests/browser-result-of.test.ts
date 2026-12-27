@@ -220,12 +220,13 @@ describe('a list', () => {
   it('stopped: how many of how many are in, those nobody knows of beside, and what it needs', () => {
     const said = (states: ListRowNow[], stop: ListStop, verb?: string) => {
       const run = list(states, stop)
-      return listStopWords(stop, r => `${r + 1}行目`, listProgressWords(listTableView(run.table, run.edits, run.states).rows, listVerb(verb), stop.kind === 'person')).headline
+      return listStopWords(stop, r => `${r + 1}行目`, listProgressWords(listTableView(run.table, run.edits, run.states).rows, listVerb(verb), stop)).headline
     }
     assert.equal(said(many([32, { state: 'done' }], [18, { state: 'todo' }]), { kind: 'login' }), '50件中32件入れて、止まりました。ログインが要ります')
     assert.equal(said(many([29, { state: 'done' }], [3, { state: 'done', unseen: true }], [18, { state: 'todo' }]), { kind: 'could-not', why: 'x' }, '登録する'), '50件中29件登録して、止まりました（ほか3件は、入ったか未確認）')
     assert.equal(said(many([5, { state: 'todo' }]), { kind: 'could-not', why: 'x', wait: 'permission' }), 'まだ1件も入れていません。ここで止まりました。許しが要ります')
-    assert.equal(said(many([2, { state: 'done' }], [1, { state: 'unknown' }]), { kind: 'unknown', row: 2 }), '3件中2件入れて、止まりました（ほか1件は、入ったか未確認）。3行目が入ったか分かりません')
+    assert.equal(said(many([2, { state: 'done' }], [1, { state: 'unknown' }]), { kind: 'unknown', row: 2 }), '3件中2件入れて、止まりました。3行目が入ったか分かりません')
+    assert.equal(said(many([1, { state: 'done' }], [1, { state: 'done', unseen: true }], [1, { state: 'unknown' }]), { kind: 'unknown', row: 2 }), '3件中1件入れて、止まりました（ほか1件は、入ったか未確認）。3行目が入ったか分かりません')
     assert.equal(said(many([2, { state: 'done' }], [1, { state: 'todo' }]), { kind: 'person' }), '3件中2件入れて、止めました')
   })
 })
