@@ -235,7 +235,14 @@ export interface AgentDescriptor<ModelId extends string = string> {
    * The oldest CLI 「ブラウザ操作」's operator starts (`capabilities.browserOperator`; the floor only,
    * design memo §33 1-5): its closed start's flags (`--safe-mode`, …) were checked on that version.
    */
-  readonly browserOperatorCli?: { readonly min: string }
+  readonly browserOperatorCli?: {
+    readonly min: string
+    /**
+     * Whether one operator stays for a whole piece of site work and remembers it. **The one switch back** to a new operator
+     * per step: false is exactly that. Both go once 20 pieces of work on real sites ended well with it on, 2027-01-31 at the latest.
+     */
+    readonly stays: boolean
+  }
   /** Present exactly when `capabilities.contextCompaction` (agent-registry.test.ts). */
   readonly contextCompaction?: AgentCompactionBounds
 }
@@ -297,7 +304,7 @@ const CLAUDE_CODE: AgentDescriptor<ClaudeModelId> = {
   },
   // The oldest CLI the operator's closed start with its screen image (`--input-format stream-json`, an image block) was
   // checked on (2.1.329–2.1.332 on the owner's Mac, 2026-11-27; agent-browser.md "The operator sees the screen").
-  browserOperatorCli: { min: '2.1.329' },
+  browserOperatorCli: { min: '2.1.329', stays: true },
   // `autoCompactWindow` (measured 2026-11-30 on CLI 2.1.116–2.1.332): below 100,000 the CLI ignores it; it compacts
   // about 33,000 below the window itself, so the whole window may be asked.
   contextCompaction: { minTokens: 100_000, maxShareOfWindow: 1, answersInEffect: true },

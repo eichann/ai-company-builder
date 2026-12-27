@@ -37,6 +37,15 @@
 //   9 a.m. in Japan it is yesterday (#766: today's task showed as past due). A day people see or a day a limit counts
 //   is the company's: `companyToday` / `companyDayOf` of shared/core/company-day.ts. Day arithmetic on a day string and a
 //   bound nobody sees (Slack's search window) are what is left.
+// - `browser-word-pattern`, `browser-word-list`, `browser-tool-arg`: rules of the app in the **middle** of browser work
+//   (reading a page, moving, filling: the AI's judgment; CLAUDE.md "Browser automation has three layers"). In every file of
+//   client/shared/browser-*.ts, client/electron/features/browser/ and client/electron/browser-request/, but for what
+//   browser-middle-not-counted.txt names with its reason (the bottom layer; the app's own notation):
+//   a pattern with Japanese words, a currency or a unit in it (a regex, `new RegExp`, `String.raw`, one inside a script run
+//   in the page); a list of short Japanese words something is judged by (`includes`, `has`, `some`…); a field the
+//   consultation AI fills in to call a browser_* tool (each property of its `z.object`, nested ones too). By syntax: a
+//   comment, a prompt and a sentence on screen are none of them. Not seen: one word compared alone (`x === '合計'`,
+//   `x.includes('円')`), the keys of an object, a pattern put together from another file's words.
 //
 // Counts are kept per file and kind in unguarded-calls-baseline.txt. More of a kind than went away
 // elsewhere fails; fewer fails too until the baseline is lowered in the same change (so the next
@@ -63,6 +72,10 @@ const ACCESS_FILE = 'server/src/services/access.ts'
 const SEND_WORDS_MAY_HAVE_LEFT = new Set(['unknown', 'server-error'])
 const STORED_WRITE_WORDS = new Set(['sent-unknown', 'external-ok'])
 
+const NOT_MIDDLE_FILE = path.join(DIR, 'browser-middle-not-counted.txt')
+const MIDDLE = /^client\/(shared\/browser-[^/]+|electron\/(features\/browser|browser-request)\/.+)(?<!\.test|\.d)\.ts$/
+const MIDDLE_WHY = '「中」（読む・移る・入れる）は AI に任せる：決まりを足さず、AI に読ませて決めさせる。機械で言い切れる事か「下」（照合・許可・ログイン・秘密）の物だけ、理由を1行つけて shared/guardrails/browser-middle-not-counted.txt に書く'
+
 export const KINDS = {
   'console': 'a raw use of console: log through lib/error-log.ts (logError) or the tagged loggers',
   'record-read-boolean': 'RecordReader.record / .stub answers true / false: a new reader of records waits for the checked-row type (第1期), or moves a call instead of adding one',
@@ -71,6 +84,9 @@ export const KINDS = {
   'stored-write-judged': "a stored write's word ('sent-unknown' / 'external-ok') compared by hand: ask storedWriteOutcome of shared/core/send-outcome.ts",
   'member-by-hand': 'a Member put together by hand: get it from services/access.ts (memberOf / member), which reads the membership and its role',
   'utc-day': "the UTC day of a moment (toISOString().slice(0, 10)): use companyToday / companyDayOf of shared/core/company-day.ts",
+  'browser-word-pattern': `ブラウザ操作の「中」に、日本語・通貨・単位の形の決まり。${MIDDLE_WHY}`,
+  'browser-word-list': `ブラウザ操作の「中」に、日本語の語を並べた判定。${MIDDLE_WHY}`,
+  'browser-tool-arg': `browser_* の道具に、相談の AI が埋める欄。${MIDDLE_WHY}`,
 }
 
 // Real paths: the server reaches shared/ through its `server/shared` link.
@@ -233,6 +249,111 @@ export function consoleUsesIn(fileName, text, file = rel(fileName)) {
   return declaresOwn ? [] : out
 }
 
+const WORDS = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\u3300-\u33ff¥￥€£￡₩％‰℃]|\\p\{(?:Script|sc|Script_Extensions|scx)=(?:Han|Hira|Kana|Hiragana|Katakana)/u
+const PATTERN_SIGNS = /\\[dDsSwWbBpP]|\(\?[:=!<]/
+const WORD_MAX = 12
+const JUDGES = new Set(['includes', 'has', 'some', 'every', 'indexOf', 'find', 'findIndex', 'filter', 'test'])
+const unescaped = s => s.replace(/\\u(?:\{([0-9a-f]+)\}|([0-9a-f]{4}))/gi, (_, a, b) => String.fromCodePoint(parseInt(a ?? b, 16)))
+const holdsWords = s => WORDS.test(unescaped(s))
+
+/** The rules in the middle of browser work in one file's text, by syntax, as { file, place, kind, line, text }. */
+export function browserMiddleIn(file, text) {
+  const out = []
+  const scan = (source, lineOffset, outerPlace) => {
+    const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS)
+    const nameOf = n => (n && (ts.isIdentifier(n) || ts.isStringLiteralLike(n)) ? n.text : undefined)
+    // The top-level declaration a node stands in: how browser-middle-not-counted.txt names a place.
+    const placeOf = node => {
+      if (outerPlace) return outerPlace
+      let n = node
+      while (n.parent && !ts.isSourceFile(n.parent)) n = n.parent
+      return nameOf(n.name) ?? (ts.isVariableStatement(n) ? n.declarationList.declarations.find(d => d.pos <= node.pos && node.end <= d.end)?.name.getText(sf) : undefined) ?? '(top)'
+    }
+    const add = (kind, node, place = placeOf(node)) => out.push({ file, place, kind, line: lineOffset + sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1, text: node.getText(sf).split('\n')[0].slice(0, 120) })
+    const consts = new Map() // a name → all it is declared with in the file, for `new RegExp(NAME)` and `z.object(NAME)`
+    const judged = new Set() // the names something is judged by: `NAME.includes(x)`, `new Set(NAME)`, `for (const w of NAME)`
+    const lists = []
+    // What stands around a value and changes nothing of it: `as const`, `satisfies`, brackets, `Object.freeze(…)`, `new Set(…)`.
+    const wraps = n => ts.isAsExpression(n) || ts.isSatisfiesExpression(n) || ts.isParenthesizedExpression(n) || ts.isNonNullExpression(n)
+    const holds = n => wraps(n) || ((ts.isCallExpression(n) || ts.isNewExpression(n)) && /^(?:Object\.freeze|Set)$/.test(n.expression.getText(sf)))
+    const bare = n => (wraps(n) ? bare(n.expression) : n)
+    const calledName = n => (ts.isPropertyAccessExpression(bare(n)) ? bare(n).name.text : bare(n).getText(sf))
+    const literalText = n => (ts.isTemplateExpression(n) ? n.head.rawText + n.templateSpans.map(s => s.literal.rawText).join(' ') : ts.isNoSubstitutionTemplateLiteral(n) ? n.rawText : n.text)
+    const isText = n => ts.isStringLiteralLike(n) || ts.isTemplateExpression(n)
+    const partsHoldWords = (node, seen = new Set()) => {
+      if (isText(node) && holdsWords(literalText(node))) return true
+      // `L.code`, `{ code: 32 }`: a field's name, never the file's own `code`.
+      if (ts.isIdentifier(node) && node.parent.name === node && !ts.isShorthandPropertyAssignment(node.parent)) return false
+      if (ts.isIdentifier(node) && consts.has(node.text) && !seen.has(node.text)) { seen.add(node.text); return consts.get(node.text).some(d => partsHoldWords(d, seen)) }
+      return !!ts.forEachChild(node, c => partsHoldWords(c, seen) || undefined)
+    }
+    const collect = node => {
+      if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) consts.set(node.name.text, [...(consts.get(node.name.text) ?? []), node.initializer])
+      if (ts.isPropertyAccessExpression(node) && JUDGES.has(node.name.text)) judged.add(calledName(node.expression))
+      if (ts.isNewExpression(node) && node.expression.getText(sf) === 'Set' && node.arguments?.[0]) judged.add(calledName(node.arguments[0]))
+      if (ts.isForOfStatement(node)) judged.add(calledName(node.expression))
+      ts.forEachChild(node, collect)
+    }
+    collect(sf)
+    const visit = (node, inPattern) => {
+      let within = inPattern
+      const found = () => { if (!within) add('browser-word-pattern', node); within = true }
+      if (ts.isRegularExpressionLiteral(node) && holdsWords(node.text)) found()
+      if ((ts.isNewExpression(node) || ts.isCallExpression(node)) && node.expression.getText(sf) === 'RegExp' && node.arguments?.[0] && partsHoldWords(node.arguments[0])) found()
+      if (isText(node)) {
+        const words = literalText(node)
+        // A script run in the page is a program of its own.
+        if (ts.isTemplateLiteral(node) && /^\s*\((?:async )?\([^)]*\) *=>/.test(words)) {
+          const program = ts.isTemplateExpression(node) ? node.head.text + node.templateSpans.map(s => '0' + s.literal.text).join('') : node.text
+          scan(program, lineOffset + sf.getLineAndCharacterOfPosition(node.getStart(sf)).line, placeOf(node))
+        } else if (holdsWords(words) && PATTERN_SIGNS.test(words)) found()
+      }
+      if (ts.isArrayLiteralExpression(node) && node.elements.length > 0 && node.elements.every(e => ts.isStringLiteralLike(e) && e.text.length <= WORD_MAX) && node.elements.some(e => WORDS.test(e.text))) lists.push(node)
+      if (/^client\/electron\/browser-request\//.test(file) && ts.isCallExpression(node) && /^(?:z\.(?:object|strictObject|looseObject)|.*\.(?:extend|safeExtend))$/s.test(node.expression.getText(sf)) && node.arguments[0]) {
+        const given = bare(node.arguments[0])
+        const shapes = (ts.isIdentifier(given) ? consts.get(given.text) ?? [] : [given]).map(bare).filter(ts.isObjectLiteralExpression)
+        for (const p of shapes.flatMap(o => o.properties)) {
+          const names = [p.name?.getText(sf) ?? '…']
+          for (let n = node; n.parent; n = n.parent) if (ts.isPropertyAssignment(n.parent)) names.unshift(n.parent.name.getText(sf))
+          add('browser-tool-arg', p, [placeOf(node), ...names].join('.'))
+        }
+      }
+      ts.forEachChild(node, c => visit(c, within))
+    }
+    visit(sf, false)
+    for (const list of lists) {
+      let n = list
+      while (holds(n.parent)) n = n.parent
+      const p = n.parent
+      const byName = (ts.isVariableDeclaration(p) || ts.isPropertyAssignment(p)) && judged.has(nameOf(p.name))
+      if (byName || (ts.isPropertyAccessExpression(p) && JUDGES.has(p.name.text)) || ts.isForOfStatement(p)) add('browser-word-list', list)
+    }
+  }
+  scan(text, 0)
+  return out
+}
+
+/** `path | reason` / `path#place | reason` of browser-middle-not-counted.txt, by what it names. */
+export function notMiddle(text = fs.readFileSync(NOT_MIDDLE_FILE, 'utf8')) {
+  const named = new Map()
+  for (const line of text.split('\n')) {
+    if (!line.trim() || line.startsWith('#')) continue
+    const [what, reason] = line.split(' | ')
+    if (!reason?.trim()) throw new Error(`browser-middle-not-counted.txt: 理由がありません：${line}`)
+    named.set(what.trim(), reason.trim())
+  }
+  return named
+}
+
+/** Every rule in the middle of browser work, `all`: those browser-middle-not-counted.txt names too. */
+export function findBrowserMiddle({ all = false } = {}) {
+  const left = all ? new Map() : notMiddle()
+  const files = ['client/shared', 'client/electron/features/browser', 'client/electron/browser-request']
+    .flatMap(d => fs.readdirSync(path.join(ROOT, d), { recursive: d !== 'client/shared' }).map(f => `${d}/${f.split(path.sep).join('/')}`))
+    .filter(f => MIDDLE.test(f)).sort()
+  return files.filter(f => !left.has(f)).flatMap(f => browserMiddleIn(f, fs.readFileSync(path.join(ROOT, f), 'utf8'))).filter(x => !left.has(`${x.file}#${x.place}`))
+}
+
 /** The app's main-process files (client/electron, tests excluded). */
 function clientElectronFiles(dir = CLIENT_ELECTRON) {
   if (!fs.existsSync(dir)) return []
@@ -286,14 +407,14 @@ export async function countsByBaseScript(scriptText) {
   fs.writeFileSync(copy, scriptText)
   try {
     const old = await import(pathToFileURL(copy).href)
-    return old.countsOf([...old.findUnguarded(old.serverProgram()), ...(old.findClientConsole ? old.findClientConsole() : [])])
+    return old.countsOf([...old.findUnguarded(old.serverProgram()), ...(old.findClientConsole ? old.findClientConsole() : []), ...(old.findBrowserMiddle ? old.findBrowserMiddle() : [])])
   } finally {
     fs.rmSync(copy, { force: true })
   }
 }
 
 async function main(argv) {
-  const found = [...findUnguarded(serverProgram()), ...findClientConsole()]
+  const found = [...findUnguarded(serverProgram()), ...findClientConsole(), ...findBrowserMiddle()]
   if (argv[0] === '--list') {
     for (const x of found) console.log(`${x.file}:${x.line}: ${x.kind}: ${x.text}`)
     return 0

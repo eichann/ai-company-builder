@@ -5,7 +5,8 @@
  * (`--setting-sources ""`, `--safe-mode`), no slash commands, no session file, one turn — in a new
  * empty folder, with an environment built from nothing (`browserOperatorEnv`),
  * the material as one stream-json user message on stdin (with the screen image beside it for the
- * window tools: `operatorInput`).
+ * window tools: `operatorInput`). A piece of work asks one start again and again instead (`openClaudeBrowserOperator`):
+ * the same arguments and checks, a new user message per step.
  *
  * - The CLI is resolved once per request to its real path (a regular, executable file) and that
  *   path is used for every step: nothing is looked up on PATH again.
@@ -26,6 +27,7 @@ import {
   BROWSER_OPERATOR_IMAGE_MAX_BYTES, BROWSER_OPERATOR_LIMITS, browserOperatorArgs, browserOperatorEnv, operatorInitProblem,
   type BrowserOperatorFailure, type BrowserOperatorImage, type BrowserOperatorRefusal, type BrowserOperatorPrompt,
 } from '../../shared/browser-operator'
+import { operatorSessionMaterial } from '../../shared/browser-operator-session'
 import { isFullPath, isProgramFile, neverRan, onInputRefused, startHostProcess, stopHostProcess } from '../host-process'
 
 /** The CLI fixed for one request: its real path and the folders its PATH needs. */
@@ -68,6 +70,12 @@ export function operatorInput(material: unknown, image?: BrowserOperatorImage | 
 }
 
 export type BrowserOperatorStepResult = { ok: true; text: string } | { ok: false; code: BrowserOperatorFailure | 'cancelled' }
+
+/** An operator that stays for a whole piece of work (`openClaudeBrowserOperator`). */
+export interface BrowserOperatorSession {
+  step(job: BrowserOperatorStepJob): Promise<BrowserOperatorStepResult>
+  close(): Promise<void>
+}
 
 type Start = typeof startHostProcess
 
@@ -179,73 +187,168 @@ export function readOperatorMessage(
   return undefined
 }
 
-/** One step: one fresh CLI start, its answer text, or why it stopped (the child is killed). */
-export async function runClaudeBrowserOperatorStep(job: BrowserOperatorStepJob, start: Start = startHostProcess): Promise<BrowserOperatorStepResult> {
-  if (job.signal.aborted) return { ok: false, code: 'cancelled' }
-  // A new empty working folder and TMPDIR for every step, removed afterwards (realpath: macOS /var → /private/var).
+/**
+ * The CLI is about to put its own summary in the place of what it was told, or did (`compact_boundary`): what the person
+ * forbade, the company's steps and which words were the page's own are then no longer there as they were given.
+ */
+const forgets = (message: unknown): boolean => {
+  const m = message as { type?: unknown; subtype?: unknown; status?: unknown } | null
+  return m?.type === 'system' && (m.subtype === 'compact_boundary' || m.status === 'compacting')
+}
+
+/** The CLI started for the operator: asked once, or again and again (`last`: nothing follows, so its end is waited for). */
+interface OperatorProcess {
+  ask(job: Pick<BrowserOperatorStepJob, 'material' | 'image' | 'signal' | 'timeoutMs'>, last: boolean): Promise<BrowserOperatorStepResult>
+  /** Ended with everything it started. Every answer but `ok` ends it by itself. */
+  stop(): Promise<void>
+  stopped(): boolean
+  /** It ended because it was about to forget what it was told (`forgets`). */
+  forgot(): boolean
+}
+
+/** Starts it in new empty folders of its own, removed when it ends (realpath: macOS /var → /private/var). Null: not started. */
+async function startOperator(job: Pick<BrowserOperatorStepJob, 'cli' | 'model' | 'parentEnv' | 'prompt'>, start: Start): Promise<OperatorProcess | null> {
   const cwd = await fs.realpath(await fs.mkdtemp(join(tmpdir(), 'acb-operator-')))
   let tmp: string
   try {
     tmp = await fs.realpath(await fs.mkdtemp(join(tmpdir(), 'acb-operator-tmp-')))
   } catch {
     await removeFolder(cwd)
-    return { ok: false, code: 'start-failed' }
+    return null
   }
+  const removeFolders = async () => { await removeFolder(cwd); await removeFolder(tmp) }
+  let child: ReturnType<Start>
   try {
-    return await new Promise<BrowserOperatorStepResult>(resolve => {
-      const env = browserOperatorEnv(job.parentEnv, { pathDirs: job.cli.pathDirs, tmpdir: tmp, windows: WINDOWS })
-      let child: ReturnType<Start>
-      try {
-        child = start({ command: job.cli.path, args: browserOperatorArgs(job.model, job.prompt), cwd, env, ownGroup: true })
-      } catch {
-        resolve({ ok: false, code: 'start-failed' })
-        return
+    const env = browserOperatorEnv(job.parentEnv, { pathDirs: job.cli.pathDirs, tmpdir: tmp, windows: WINDOWS })
+    child = start({ command: job.cli.path, args: browserOperatorArgs(job.model, job.prompt), cwd, env, ownGroup: true })
+  } catch {
+    await removeFolders()
+    return null
+  }
+  const expected = { cwd, model: job.model }
+  let ended: Promise<void> | null = null
+  let asked = 0
+  let bytes = 0
+  let forgot = false
+  /** The one question on its way: what its answer showed so far, and how it ends. */
+  let turn: { state: { init: boolean; text?: string }; last: boolean; end(result: BrowserOperatorStepResult): void } | null = null
+  const lines = createInterface({ input: child.stdout })
+  const stop = () => (ended ??= (() => {
+    lines.close()
+    // Whatever the outcome, nothing the CLI started (a hook's child too) outlives it: its whole group ends.
+    stopHostProcess(child, 'SIGKILL')
+    turn?.end({ ok: false, code: 'cancelled' })
+    return removeFolders()
+  })())
+  child.on('error', () => { turn?.end({ ok: false, code: 'start-failed' }); void stop() })
+  onInputRefused(child, () => { turn?.end({ ok: false, code: 'start-failed' }); void stop() })
+  child.stdout.on('data', (chunk: Buffer) => {
+    // Counted from one question to the next: what it writes while nothing is asked is held to the same limit.
+    if ((bytes += chunk.length) <= BROWSER_OPERATOR_LIMITS.outputBytes) return
+    if (turn) turn.end({ ok: false, code: 'bad-answer' })
+    else void stop()
+  })
+  lines.on('line', line => {
+    if (!line.trim()) return
+    // Between two questions the CLI says nothing that counts, but that it forgets.
+    if (!turn) {
+      let said: unknown
+      try { said = JSON.parse(line) } catch { return }
+      if (forgets(said)) void stop()
+      return
+    }
+    if (Buffer.byteLength(line) > BROWSER_OPERATOR_LIMITS.lineBytes) { turn.end({ ok: false, code: 'bad-answer' }); return }
+    let message: unknown
+    try { message = JSON.parse(line) } catch { turn.end({ ok: false, code: 'bad-answer' }); return }
+    // Told something before this question: it would answer without it.
+    if (asked > 1 && forgets(message)) { forgot = true; turn.end({ ok: false, code: 'bad-answer' }); return }
+    // Asked again, the same start answers: its `init` may come once more (checked like the first) or not at all.
+    if (asked > 1 && !turn.state.init && (message as { type?: unknown } | null)?.type !== 'system') turn.state.init = true
+    const problem = readOperatorMessage(message, turn.state, expected)
+    if (problem) turn.end({ ok: false, code: problem })
+    else if (!turn.last && turn.state.text !== undefined) turn.end({ ok: true, text: turn.state.text })
+  })
+  // Drained, never recorded: it may carry the material.
+  child.stderr.resume()
+  child.on('close', () => {
+    if (turn) turn.end(!turn.state.init ? { ok: false, code: 'start-failed' } : turn.state.text === undefined ? { ok: false, code: 'bad-answer' } : { ok: true, text: turn.state.text })
+    void stop()
+  })
+  return {
+    stopped: () => ended !== null,
+    forgot: () => forgot,
+    stop,
+    async ask(q, last) {
+      if (ended || turn) return { ok: false, code: 'start-failed' }
+      asked++
+      bytes = 0
+      const result = await new Promise<BrowserOperatorStepResult>(resolve => {
+        const cancel = () => turn?.end({ ok: false, code: 'cancelled' })
+        const timer = setTimeout(() => turn?.end({ ok: false, code: 'timeout' }), q.timeoutMs)
+        turn = {
+          state: { init: false }, last,
+          end(answer) {
+            turn = null
+            clearTimeout(timer)
+            q.signal.removeEventListener('abort', cancel)
+            resolve(answer)
+          },
+        }
+        if (q.signal.aborted) { cancel(); return }
+        q.signal.addEventListener('abort', cancel, { once: true })
+        const input = operatorInput(q.material, q.image)
+        if (last) child.stdin.end(input)
+        else child.stdin.write(input)
+      })
+      if (last || !result.ok) await stop()
+      return result
+    },
+  }
+}
+
+/** One step: one fresh CLI start, its answer text, or why it stopped (the child is killed). */
+export async function runClaudeBrowserOperatorStep(job: BrowserOperatorStepJob, start: Start = startHostProcess): Promise<BrowserOperatorStepResult> {
+  if (job.signal.aborted) return { ok: false, code: 'cancelled' }
+  const operator = await startOperator(job, start)
+  return operator ? operator.ask(job, true) : { ok: false, code: 'start-failed' }
+}
+
+/**
+ * One operator for a whole piece of work: the same closed start, asked step after step, so it remembers the pages it saw.
+ * It is told whole what one fresh start would be, then only what changed (`operatorSessionMaterial`). An answer that fails
+ * in any way ends it; the next step starts a new one, told everything again from the app's own history. So does one about to
+ * forget what it was told, in the same step: a long piece of work is no failure. What is no step of
+ * the work (pointing at a value, reading) is asked of a fresh start as before, and never reaches this one. `close` ends it:
+ * nothing of it is kept, and nothing is asked of it after.
+ */
+export function openClaudeBrowserOperator(start: Start = startHostProcess): BrowserOperatorSession {
+  let running: { operator: OperatorProcess; told: unknown } | null = null
+  let closed = false
+  return {
+    async step(job) {
+      if (job.prompt !== 'work-preview' && job.prompt !== 'work') return runClaudeBrowserOperatorStep(job, start)
+      if (closed || job.signal.aborted) return { ok: false, code: 'cancelled' }
+      const until = performance.now() + job.timeoutMs
+      const ask = async (): Promise<BrowserOperatorStepResult> => {
+        if (running?.operator.stopped()) running = null
+        if (!running) {
+          const operator = await startOperator({ ...job, prompt: 'work-session' }, start)
+          if (!operator) return { ok: false, code: 'start-failed' }
+          if (closed) { await operator.stop(); return { ok: false, code: 'cancelled' } }
+          running = { operator, told: null }
+        }
+        const { operator, told } = running
+        running.told = job.material
+        const answer = await operator.ask({ ...job, material: operatorSessionMaterial(told, job.material), timeoutMs: Math.max(1, until - performance.now()) }, false)
+        // Only one told something before forgets, so the new one, asked for the first time, is the last of this step.
+        return operator.forgot() && !closed && !job.signal.aborted ? ask() : answer
       }
-      const state: { init: boolean; text?: string } = { init: false }
-      const expected = { cwd, model: job.model }
-      let bytes = 0
-      let settled = false
-      let timer: ReturnType<typeof setTimeout> | undefined
-      const lines = createInterface({ input: child.stdout })
-      const finish = (result: BrowserOperatorStepResult) => {
-        if (settled) return
-        settled = true
-        clearTimeout(timer)
-        job.signal.removeEventListener('abort', cancel)
-        lines.close()
-        // Whatever the outcome, nothing the CLI started (a hook's child too) outlives the step: its whole group ends.
-        stopHostProcess(child, 'SIGKILL')
-        resolve(result)
-      }
-      function cancel() { finish({ ok: false, code: 'cancelled' }) }
-      timer = setTimeout(() => finish({ ok: false, code: 'timeout' }), job.timeoutMs)
-      job.signal.addEventListener('abort', cancel, { once: true })
-      child.on('error', () => finish({ ok: false, code: 'start-failed' }))
-      onInputRefused(child, () => finish({ ok: false, code: 'start-failed' }))
-      child.stdout.on('data', (chunk: Buffer) => {
-        bytes += chunk.length
-        if (bytes > BROWSER_OPERATOR_LIMITS.outputBytes) finish({ ok: false, code: 'bad-answer' })
-      })
-      lines.on('line', line => {
-        if (settled || !line.trim()) return
-        if (Buffer.byteLength(line) > BROWSER_OPERATOR_LIMITS.lineBytes) { finish({ ok: false, code: 'bad-answer' }); return }
-        let message: unknown
-        try { message = JSON.parse(line) } catch { finish({ ok: false, code: 'bad-answer' }); return }
-        const stop = readOperatorMessage(message, state, expected)
-        if (stop) finish({ ok: false, code: stop })
-      })
-      // Drained, never recorded: it may carry the material.
-      child.stderr.resume()
-      child.on('close', () => {
-        if (settled) return
-        if (!state.init) finish({ ok: false, code: 'start-failed' })
-        else if (state.text === undefined) finish({ ok: false, code: 'bad-answer' })
-        else finish({ ok: true, text: state.text })
-      })
-      child.stdin.end(operatorInput(job.material, job.image))
-    })
-  } finally {
-    await removeFolder(cwd)
-    await removeFolder(tmp)
+      return ask()
+    },
+    async close() {
+      closed = true
+      await running?.operator.stop()
+      running = null
+    },
   }
 }

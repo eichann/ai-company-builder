@@ -7,7 +7,7 @@ export interface StepArrivalRow {
   pluginId: string
   step: string
   kind: string
-  /** kind `outside`: the kept event's id. */
+  /** kind `outside`: the kept event's id. kind `all_settled`: the record and the version it entered the state at (services/plugins/step-settled.ts). */
   sourceId: string
   /** The one record it is about; null while there is not exactly one. */
   recordId: string | null
@@ -27,6 +27,15 @@ export interface StepArrivalRepository {
   untaken(at: { pluginId: string; step: string }, from: StepSignalSource, since: { received: string; occurred: string }, limit: number): Array<{ id: string; occurredAt: string; receivedAt: string }>
   /** False when this arrival was taken for the step already. */
   take(row: Pick<StepArrivalRow, 'id' | 'pluginId' | 'step' | 'kind' | 'sourceId' | 'occurredAt' | 'receivedAt'>): boolean
+  /** Whether this was taken for the step already. */
+  taken(at: Pick<StepArrivalRow, 'pluginId' | 'step' | 'kind' | 'sourceId'>): boolean
+  /**
+   * Forgets one that an older server ended because it did not know its kind (`STEP_OFF`) and nothing was begun of, so that it
+   * can be taken anew; whether there was one. For a kind that is never ended so by a server that knows it.
+   */
+  forgetUnknown(at: Pick<StepArrivalRow, 'pluginId' | 'step' | 'kind' | 'sourceId'>): boolean
+  /** Takes back a waiting row nothing was begun of. */
+  untake(id: string): void
   byId(id: string): StepArrivalRow | null
   /** The steps with a waiting row. */
   waitingSteps(): Array<{ pluginId: string; step: string }>

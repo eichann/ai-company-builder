@@ -40,7 +40,7 @@ import { aiStopCovers, type AiStopPolicyLike } from '../../../shared/core/agent-
 import { isValidSkillName } from '../../../shared/core/names'
 import { parseAiRunProcedure } from '../../../shared/core/ai-runs'
 import {
-  PLUGIN_CONTRACT_V2, STEP_MOVING_RESULTS, companySkillOverrideProblem, comparePluginVersions, isArrivalStep, isStateStep,
+  PLUGIN_CONTRACT_V2, STEP_MOVING_RESULTS, companySkillOverrideProblem, comparePluginVersions, isArrivalStep, isSettledStep, isStateStep,
   type PluginManifest, type PluginStep, type PluginStepProcedurePin, type StateStep, type StepMovingResult,
 } from '../../../shared/core/plugins'
 import { defaultBundleFolder } from '../../../shared/core/bundle-place'
@@ -150,7 +150,7 @@ export interface PluginStepDeps {
   /** The emergency stop in force for the member (`agentStops.policyFor`): while it covers an unattended run, the clock begins and tells nothing. */
   aiStops?: (member: Member) => AiStopPolicyLike
   /** The steps started by what arrives from outside (`when: { outside }`, step-arrivals.ts): how one runs, for whom, and who is told. */
-  arrivals: Pick<StepArrivalDeps, 'ids' | 'transactions' | 'oneStepFrom' | 'readByAllReadersOf' | 'runsByItself' | 'claimRun' | 'tell'>
+  arrivals: Pick<StepArrivalDeps, 'ids' | 'transactions' | 'oneStepFrom' | 'readByAllReaders' | 'runsByItself' | 'claimRun' | 'tell'>
   /** What a step's `opens_on` needs. Absent: nothing opens by itself. */
   opening?: {
     /** The record engine's create (its `create_who`, places and audiences) under the id given; an id already taken makes nothing. */
@@ -238,14 +238,27 @@ export function createPluginStepService(deps: PluginStepDeps) {
     return step ? { manifest: m, version: install.version, fingerprint: found.fingerprint, step } : null
   }
 
+  /** Of these, the records the member may read now. */
+  function rowsRead(member: Member, recordIds: readonly string[]): RecordRow[] {
+    const handle = companyData.forCompany(member.companyId)
+    const reader = recordReader(member, handle.scopes.listWithRules())
+    return handle.records.byIds([...recordIds]).filter(r => r.removedAt === null && reader.record(r))
+  }
+
   /** A record the member may read, with its state now; null when not (unreadable = missing). */
   function readable(member: Member, recordId: string): { row: RecordRow; state: string; fields: Record<string, unknown>; version: number } | null {
     if (typeof recordId !== 'string' || !RECORD_ID_RE.test(recordId)) return null
     const handle = companyData.forCompany(member.companyId)
-    const row = handle.records.byIds([recordId])[0]
-    if (!row || row.removedAt !== null || !recordReader(member, handle.scopes.listWithRules()).record(row)) return null
+    const [row] = rowsRead(member, [recordId])
+    if (!row) return null
     const s = handle.records.states([recordId])[0]
     return { row, state: s?.state ?? '', fields: parseFields(s?.fields), version: s?.version ?? 0 }
+  }
+
+  /** Whether the member may read every one of these now: `readable`, asked of many at once. */
+  function readsAll(member: Member, recordIds: readonly string[]): boolean {
+    const ids = [...new Set(recordIds)]
+    return ids.every(id => RECORD_ID_RE.test(id)) && rowsRead(member, ids).length === ids.length
   }
 
   /** The company's setting of a step (absent: the button, the folder from the label). */
@@ -801,7 +814,8 @@ export function createPluginStepService(deps: PluginStepDeps) {
       Object.keys(shelf.find(companyId, i.pluginId, i.version)?.pkg.manifest.steps ?? {}).flatMap(name => {
         const inst = installedStep(companyId, i.pluginId, name)
         const about = inst && isArrivalStep(inst.step) ? currentTypes(handle.records).get(inst.step.when.about)?.definition : undefined
-        return inst && isArrivalStep(inst.step) && about ? [{ pluginId: i.pluginId, name, step: inst.step, about, manifest: inst.manifest }] : []
+        const child = inst && isSettledStep(inst.step) ? currentTypes(handle.records).get(inst.step.when.of)?.definition ?? null : null
+        return inst && isArrivalStep(inst.step) && about ? [{ pluginId: i.pluginId, name, step: inst.step, about, child, manifest: inst.manifest }] : []
       }))
   }
 
@@ -1368,7 +1382,7 @@ export function createPluginStepService(deps: PluginStepDeps) {
   }
   /** A step started by what arrives from outside: one turn per arrival, of its record's assignee (step-arrivals.ts). */
   const arrivals = createStepArrivals({
-    ...deps.arrivals, companyData, clock, shelf, arrivalSteps, readable, memberOf: (companyId, userId) => deps.memberOf?.(companyId, userId) ?? null,
+    ...deps.arrivals, companyData, clock, shelf, arrivalSteps, readable, readsAll, memberOf: (companyId, userId) => deps.memberOf?.(companyId, userId) ?? null, membersOf: companyId => deps.membersOf?.(companyId) ?? [],
     pinForRun: (member, recordId, runStep) => service.pinForRun(member, recordId, runStep), stepToCorrect: (member, recordId, runStep) => service.stepToCorrect(member, recordId, runStep),
     claimRefusal: (member, recordId, runStep) => service.claimRefusal(member, recordId, runStep),
   })
