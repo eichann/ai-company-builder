@@ -32,7 +32,7 @@ vi.mock('../../src/lib/auth', () => ({
 
 import { renderPreReceiveHook } from '../../src/lib/git-server'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
-import { emptyFindings, renderReport } from '../../src/lib/push-check/report'
+import { hookErrorLine } from '../../src/lib/push-check/report'
 import { utf8Bytes } from '../../src/lib/push-check/rules'
 
 vi.setConfig({ testTimeout: 600_000, hookTimeout: 60_000 })
@@ -203,19 +203,14 @@ function attempt(repo: Repo, a: Attempt, envs = ROLE_ENVS): void {
   }
 }
 
-/**
- * An intended difference: what git cannot list is refused by the checks of keys, of names and of outside repositories
- * too, as by the others. Those sections are the last ones; everything before them still matches. Never applied.
- */
+/** An intended difference: what git cannot list is refused as not checked, not as something found. Never applied. */
 function attemptUnlistable(repo: Repo, label: string, stdin: string): void {
-  const unable = utf8Bytes('（変更内容を確認できませんでした: refs/heads/main）')
-  const added = (renderReport({ ...emptyFindings(), secrets: `  - ${unable}\n`, gitlinks: unable, winpaths: unable }) as Buffer).toString('latin1')
   for (const { label: role, env } of ROLE_ENVS) {
     const legacy = runHook(legacyHook, repo.bare, stdin, env)
     const next = runHook(newHook, repo.bare, stdin, env)
     const what = `${label} [${role}]`
     expect({ what, status: next.status, stdout: next.stdout, stderr: next.stderr })
-      .toEqual({ what, status: 1, stdout: legacy.stdout, stderr: legacy.stderr.replace(OLD_AUTORUN_ADVICE, NEW_AUTORUN_ADVICE) + added })
+      .toEqual({ what, status: legacy.status, stdout: legacy.stdout, stderr: hookErrorLine('変更の内容を読めませんでした').toString('latin1') })
     compared++
     if (legacy.stderr.includes(utf8Bytes('確認できませんでした'))) seen.add('UNABLE_TO_CHECK')
   }

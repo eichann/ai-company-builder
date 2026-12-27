@@ -1,19 +1,19 @@
 /**
- * A push git cannot read is refused as not checked, by the checks of keys, of file names and of folders of outside
- * repositories too (lib/push-check/check.ts "Every rule fails closed") — and one it can read, of any shape, passes.
+ * A push git cannot read is refused as not checked, never as something found in it: the [HOOK_ERROR] line, on which the
+ * apps send the same work again at the next sync (lib/push-check/check.ts "Every rule fails closed"). One it can read, of
+ * any shape, passes.
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { execFileSync } from 'child_process'
 import { chmodSync, mkdirSync, rmSync, writeFileSync } from 'fs'
-import { join } from 'path'
-import { runPushCheck } from '../../src/lib/push-check/check'
-import { utf8Bytes } from '../../src/lib/push-check/rules'
+import { dirname, join } from 'path'
+import { runPushCheck, type PushCheckContext } from '../../src/lib/push-check/check'
+import { emptyFindings } from '../../src/lib/push-check/report'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
 
 const ZERO = '0'.repeat(40)
 const UNKNOWN = 'e'.repeat(40)
-const UNABLE = `${utf8Bytes('（変更内容を確認できませんでした: refs/heads/main）')}\n`
-const ACCEPTED = { rejected: false, findings: { secrets: '', winpaths: '', gitlinks: '' } }
+const ACCEPTED = { rejected: false, findings: emptyFindings() }
 const before = { PATH: process.env.PATH, GIT_DIR: process.env.GIT_DIR }
 /** `repo`: the member's. `server`: the bare one, with refs of its own; it finds the member's objects, as those of a push under way. */
 let dir: string, repo: string, server: string, first: string, second: string, third: string
@@ -21,7 +21,7 @@ let dir: string, repo: string, server: string, first: string, second: string, th
 const at = (gitDir: string, args: string[]) => execFileSync('git', args, { cwd: repo, stdio: 'pipe', env: { ...process.env, GIT_DIR: gitDir, FAIL_ON: '' } }).toString().trim()
 const git = (...args: string[]) => at(join(repo, '.git'), args)
 const commit = (...files: string[]) => {
-  for (const f of files) writeFileSync(join(repo, f), `${f}\n`)
+  for (const f of files) { mkdirSync(dirname(join(repo, f)), { recursive: true }); writeFileSync(join(repo, f), `${f}\n`) }
   git('add', '-A')
   git('commit', '-q', '--no-verify', '--allow-empty', '-m', 'c')
   return git('rev-parse', 'HEAD')
@@ -58,16 +58,19 @@ afterAll(() => {
 
 /** The server's main is at `sha` (null: it has no ref at all). */
 const refs = (sha: string | null) => { at(server, sha === null ? ['update-ref', '-d', 'refs/heads/main'] : ['update-ref', 'refs/heads/main', sha]) }
-const check = (oldSha: string, newSha: string) =>
-  runPushCheck(Buffer.from(`${oldSha} ${newSha} refs/heads/main\n`), { pusherRole: 'owner', writeGate: { kind: 'allow-all' }, contentCheckAvailable: true })
+const OWNER: PushCheckContext = { pusherRole: 'owner', writeGate: { kind: 'allow-all' }, contentCheckAvailable: true }
+const check = (oldSha: string, newSha: string, by: Partial<PushCheckContext> = {}) =>
+  runPushCheck(Buffer.from(`${oldSha} ${newSha} refs/heads/main\n`), { ...OWNER, ...by })
+const notChecked = async (...push: Parameters<typeof check>) => {
+  const r = await check(...push)
+  expect({ rejected: r.rejected, findings: r.findings }).toEqual({ rejected: true, findings: emptyFindings() })
+  expect(r.output.toString()).toMatch(/^\[HOOK_ERROR\] サーバーで変更内容を確認できませんでした（.+）。時間をおいて再度同期してください\n$/)
+}
 
 describe('what git cannot list', () => {
-  it('the pushed tree', async () => {
-    expect(await check(first, UNKNOWN)).toMatchObject({ rejected: true, findings: { secrets: `  - ${UNABLE}`, winpaths: UNABLE, gitlinks: UNABLE } })
-  })
-
-  it('the changes since what is there', async () => {
-    expect(await check(UNKNOWN, third)).toMatchObject({ rejected: true, findings: { secrets: `  - ${UNABLE}`, winpaths: UNABLE, gitlinks: UNABLE } })
+  it('the pushed tree, or the changes since what is there', async () => {
+    await notChecked(first, UNKNOWN)
+    await notChecked(UNKNOWN, third)
   })
 })
 
@@ -75,22 +78,51 @@ describe('each step of the check of keys', () => {
   it.each([
     ['a new branch: the files of its last commit', ZERO, 'diff-tree --no-commit-id --name-only -r -z --diff-filter=d'],
     ['a new branch: what those files hold', ZERO, ' diff --no-color'],
-    ['a new branch: the commits new to the server', ZERO, '--not --all'],
     ['a new branch: what each commit changed', ZERO, ' -M -p '],
     ['a branch there already: what changed', '', ' diff --no-color'],
-    ['a branch there already: the commits new to the server', '', '--not --all'],
     ['a branch there already: what each commit changed', '', ' -M -p '],
   ])('%s', async (_what, oldSha, failing) => {
     process.env.FAIL_ON = failing
-    expect(await check(oldSha || first, third)).toMatchObject({ rejected: true, findings: { secrets: `  - ${UNABLE}` } })
+    await notChecked(oldSha || first, third)
   })
+})
 
-  it('a key found before the step that failed is named too', async () => {
-    writeFileSync(join(repo, 'key.md'), `${['AKIA', 'ABCDEFGHIJKLMNOP'].join('')}\n`)
-    const withKey = commit('d.md')
-    process.env.FAIL_ON = ' -M -p '
-    expect((await check(first, withKey)).findings.secrets).toBe(`  - key.md (AWS Access Key ID)\n  - ${UNABLE}`)
+describe('each other check', () => {
+  const MEMBER = { pusherRole: 'member' }
+  it.each<[string, string, Partial<PushCheckContext>, string[]]>([
+    ['the commits new to the server', '--not --all', {}, []],
+    ['file names: the whole tree', ' ls-tree ', {}, []],
+    ['file names: the new ones', '--diff-filter=A ', {}, []],
+    ['folders of outside repositories', 'core.quotePath=false diff-tree -r ', {}, []],
+    ['personal files', '--no-renames --diff-filter=d ', {}, []],
+    ['shared settings', '--no-renames --name-only ', MEMBER, []],
+    ['folders the member may not change', '--no-renames --name-only ', { writeGate: { kind: 'deny-all' } }, []],
+    ['skills that start by themselves: what changed', 'diff-tree -r --no-renames --no-abbrev -z ', MEMBER, ['.claude/skills/x/SKILL.md']],
+    ['skills that start by themselves: what each commit changed', '-c --no-renames --no-abbrev ', MEMBER, ['.claude/skills/x/SKILL.md']],
+    ['skills that start by themselves: what they hold', ' cat-file ', MEMBER, ['.claude/skills/x/SKILL.md']],
+    ['definitions of records: which changed', '-- .acb/types', {}, ['.acb/types/a.md']],
+    ['definitions of records: what they hold', ' cat-file ', {}, ['.acb/types/a.md']],
+  ])('%s', async (_what, failing, by, files) => {
+    const was = commit(...files)
+    for (const f of files) writeFileSync(join(repo, f), 'changed\n')
+    git('commit', '-qam', 'c', '--allow-empty')
+    refs(was)
+    // What the member may do anyway is not in question here.
+    const may = { ...by, ...(by.pusherRole === 'member' ? { skillEditing: { everywhere: true, folders: [] } } : {}) }
+    process.env.FAIL_ON = failing
+    await notChecked(was, git('rev-parse', 'HEAD'), may)
   })
+})
+
+it('what was found is told, and only that', async () => {
+  writeFileSync(join(repo, 'key.md'), `${['AKIA', 'ABCDEFGHIJKLMNOP'].join('')}\n`)
+  const withKey = commit('d.md')
+  for (const failing of [' -M -p ', ' ls-tree ']) {
+    process.env.FAIL_ON = failing
+    const r = await check(first, withKey)
+    expect(r.findings, failing).toEqual({ ...emptyFindings(), secrets: '  - key.md (AWS Access Key ID)\n' })
+    expect(r.output.toString()).not.toContain('HOOK_ERROR')
+  }
 })
 
 describe('a push git can read passes', () => {
