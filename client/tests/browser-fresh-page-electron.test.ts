@@ -23,6 +23,7 @@ interface Result {
   error?: string
   enter: Entered[]
   leave: Left[]
+  movedTo: Array<{ how: string; run: string; pressed: string; at: string; during: number; back: { url: string; asked: number }; again: number }>
   forms: Array<{ url: string; entered: boolean; another: boolean; sameAddress: boolean; reached: string[] }>
   openedAtSecondTry: Record<'enter' | 'leave', NotOpening>
   cut: Record<'enter' | 'leave', NotOpening>
@@ -126,6 +127,10 @@ test('opened afresh, the page is where it was: the same address to its fragment,
     assert.equal(c.loggedIn, true, label)
   }
   for (const c of result.enter) assert.equal(c.storage, 'yes', c.url)
+})
+
+test('where the window is, and how often its address was asked for, after the AI moved', { skip }, () => {
+  assert.deepEqual(result.movedTo, [])
 })
 
 test('a form\'s answer is opened afresh as a page: the form is never sent again', { skip }, () => {
