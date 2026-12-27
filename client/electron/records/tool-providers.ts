@@ -5,6 +5,7 @@
 import { createDriveTools, type DrivePicking } from '../features/google/drive'
 import { createInboxTools } from '../features/inbox/tools'
 import { createFreeSlotsTools } from '../features/calendar/free-slots-tool'
+import { createWorkStoryTools } from '../features/work-stories/tools'
 import { createTaskWaitTools } from '../features/ai-turns/task-wait-tools'
 import { createJobReportTools, createJobStepTools } from '../features/ai-turns/job-report-tool'
 import { createOutsideWorkTools } from '../features/ai-turns/outside-work-tools'
@@ -132,6 +133,8 @@ export function recordToolProviders(deps: RecordToolProviderDeps, turn: RecordTo
   // A task's wait that is over (ai-turns.md): the wait-over step's one read of its task.
   providers.push((access, signal) => createTaskWaitTools(access, signal))
   // lane C ▲
+  // 「仕事の説明」. Only in a company that turned it on: `FEATURE_TOOLS.workStories` (shared/core/features.ts) keeps them out elsewhere.
+  providers.push((access, signal) => Promise.resolve(createWorkStoryTools(access, signal)))
   // The turn's own reads, handed in with its narrowing (features/chat/narrowed-turn.ts: とまり's and a handed consultation's
   // carry their 「頼む案」).
   if (turn.reads) providers.push(...turn.reads)
