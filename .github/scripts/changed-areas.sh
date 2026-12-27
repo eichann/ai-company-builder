@@ -83,6 +83,7 @@ CLIENT=(
   client/ shared/ server/src/lib/ server/package.json admin/src/lib/
   manual/ admin/src/app/invite/
   .github/scripts/client-tests.mjs
+  client/tests/browser-row-words.test.ts
 )
 # Client tests that stay on macOS (.github/scripts/client-tests.mjs, list
 # MACOS) and the two Swift tests: the POSIX spawn wrappers, the recursive
@@ -103,7 +104,7 @@ CLIENT_MAC=(
   client/tests/browser-held-window-electron.test.ts client/tests/browser-held-window/
   client/tests/browser-window-electron.test.ts client/tests/browser-list-electron.test.ts client/tests/browser-one-row-electron.test.ts client/tests/browser-reading-electron.test.ts client/tests/browser-sample-through-electron.test.ts client/tests/browser-window-harness/ client/tests/browser-operator.test.ts
   client/tests/browser-after-send-electron.test.ts client/tests/browser-look-electron.test.ts client/tests/browser-held-reads-electron.test.ts
-  client/tests/browser-write-detach-electron.test.ts client/tests/browser-receive-electron.test.ts client/tests/browser-app-stopped-electron.test.ts client/tests/browser-operator-tools-electron.test.ts
+  client/tests/browser-operator-session.test.ts client/tests/browser-write-detach-electron.test.ts client/tests/browser-receive-electron.test.ts client/tests/browser-app-stopped-electron.test.ts client/tests/browser-operator-tools-electron.test.ts
   client/tests/document-preview-mac.test.ts
   client/tests/doc-frame-electron.test.ts client/tests/doc-frame-harness/
   client/tests/doc-player-electron.test.ts client/tests/doc-player-harness/

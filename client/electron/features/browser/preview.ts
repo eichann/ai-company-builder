@@ -46,7 +46,9 @@ export interface PreviewOperator {
     prompt?: 'browse' | 'work-preview' | 'work' | 'point' | 'reading' | 'already-there'
     /** The window tools' screen image (memory only, for this step: agent-browser.md "The operator sees the screen"). */
     image?: BrowserOperatorImage | null
-  }): Promise<{ ok: true; text: string } | { ok: false; code: BrowserOperatorFailure | 'cancelled' }>
+  }): Promise<{ ok: true; text: string; unseen?: true } | { ok: false; code: BrowserOperatorFailure | 'cancelled' }>
+  /** One operator for a whole piece of work, asked as `step` is; closed when the work is over, however it ended. Absent: a new one per step. */
+  open?(): Pick<PreviewOperator, 'step'> & { close(): Promise<void> }
 }
 
 export interface BrowserPreviewDeps {

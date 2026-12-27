@@ -7,7 +7,7 @@ import {
   AI_TURN_PASS_CAP, AI_TURN_PASS_INTERVAL_MS, MAX_ATTEMPTS_PER_RECORD, freshLog, logForToday, nextAiTurn, orderAiTurns,
   FAILED_REASON, URGENT_WITHIN_MS, aiTurnItems, askedAgain, handUrgent, handedOver, movedOn, recordOutcome, recordStarted, resumed, retried, usagePauseUntil, type AiTurnDecisionInput,
   canResumeAiTurns, retitledConsultation, closesWhenRunEnds, closesWhenRecordEnds, rememberedAutomatic, forgottenAutomatic,
-  automaticConsultationsOf, readAutomaticConsultations, AUTOMATIC_CONSULTATIONS_KEPT, type ConsultationHold, usagePause, usagePauseLifted, aiTurnNoticeText, STOP_UNCONFIRMED_TEXT, mayStartAiTurns, jobOutcome, notDeferred, withoutEarlierTurns, workConsultationStep, replyAsksTheMember, turnKey, isTurnOf,
+  automaticConsultationsOf, readAutomaticConsultations, AUTOMATIC_CONSULTATIONS_KEPT, type ConsultationHold, usagePause, usagePauseLifted, aiTurnNoticeText, siteWaitNotice, STOP_UNCONFIRMED_TEXT, mayStartAiTurns, jobOutcome, notDeferred, withoutEarlierTurns, workConsultationStep, replyAsksTheMember, turnKey, isTurnOf,
 } from './aiTurns'
 import type { AiTurnCandidate } from '../../../shared/ai-turn-steps/types'
 import { jobTurnCandidate, type QueuedJobTurn } from '../../../shared/ai-turn-steps/job'
@@ -487,4 +487,11 @@ test('a reply that ends with a question to the member is told apart from one tha
   assert.equal(replyAsksTheMember(reply('たたき台を作りました。')), false)
   // Only the AI's last reply counts (the member's own question does not).
   assert.equal(replyAsksTheMember([{ role: 'assistant', parts: [{ type: 'text', text: 'できました。' }] }, { role: 'user', parts: [{ type: 'text', text: 'ありがとう？' }] }]), false)
+})
+
+test('a turn held up at a site says which site and offers the one press that helps', () => {
+  const host = 'orders.example.test'
+  assert.deepEqual(siteWaitNotice('朝の確かめ', { host, for: 'window' }), { text: `「朝の確かめ」は、${host} の窓が開いているので待っています。窓を閉じても始まります。`, press: 'この窓で始める' })
+  assert.equal(siteWaitNotice('朝の確かめ', { host, for: 'login' }).press, '開いてログインする')
+  assert.equal(siteWaitNotice('朝の確かめ', { host, for: 'not-listed' }).press, null)
 })

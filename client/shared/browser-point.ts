@@ -539,6 +539,8 @@ export interface Pointed {
   value: PointValue; line: string | null; around?: { line: string; over: string[]; /** Over any place of the line: whether the line may be shown. */ row?: string[] }
   /** Of a company's Skill (browser-part-read.ts): the AI's reading, which the app could not make sure of itself. `part`: something else stands with the words in their place. */
   byAi?: ByAi
+  /** With `byAi`: what a procedure's words could put right (`words`), or how the value itself is written (`value`). */
+  byAiCause?: 'words' | 'value'
   /** The same, where the value's own line says no number: the nearest ones before and after it, each with its heading alone (outside text, for the person's card). */
   numbers?: string[]
   /** The same: unread, for the page has two rows with the thing's number. */
