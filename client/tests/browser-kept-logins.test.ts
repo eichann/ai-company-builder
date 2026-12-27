@@ -649,3 +649,34 @@ test('the chat server tells the gate an enforce Claude turn\'s working folder an
     server.server.close()
   }
 })
+
+test('a site with a limit never keeps its login on disk, and one kept before the limit goes', async () => {
+  const w = world()
+  w.browser.policyAnswered('c1', policy('enforce'))
+  w.browser.open('c1', SITE.host)
+  assert.equal(w.onDisk().length, 1)
+  w.browser.policyAnswered('c1', policy('enforce', [{ ...SITE, within: ['/forms/'] }]))
+  await settle()
+  assert.deepEqual([w.onDisk(), w.opened[0].closed], [[], true])
+  assert.deepEqual(w.browser.sites('c1'), { sites: [{ host: SITE.host }] })
+  w.browser.open('c1', SITE.host)
+  assert.doesNotMatch(w.opened[1].partition, /^persist:/)
+})
+
+test('another limit begins from nothing: the window closes, its session is cleared and never used for the new one; the same limit leaves both', () => {
+  const w = world()
+  const limited = (...within: string[]) => policy('observe', [{ ...SITE, ...(within.length > 0 ? { within } : {}) }])
+  w.browser.policyAnswered('c1', limited())
+  for (const next of [limited('/forms/'), limited('/forms/', '/static/'), limited()]) {
+    w.browser.open('c1', SITE.host)
+    const now = w.opened.at(-1)!
+    w.cleared.length = 0
+    w.browser.policyFailed('c1')
+    w.browser.policyAnswered('c1', next)
+    assert.deepEqual([now.closed, w.cleared], [true, [now.partition]])
+    w.browser.open('c1', SITE.host)
+    w.browser.policyAnswered('c1', next)
+    assert.equal(w.opened.at(-1)!.closed, false)
+    assert.notEqual(w.opened.at(-1)!.partition, now.partition)
+  }
+})
