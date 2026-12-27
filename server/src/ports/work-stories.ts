@@ -35,8 +35,8 @@ export interface WorkStoryVersionRow extends WorkStoryVersionLine {
 export interface WorkStoryRepository {
   /** One writer's own; there is no way to ask for a story's drafts without saying whose. */
   draftOf(storyId: string, userId: string): WorkStoryDraftRow | null
-  /** Save over the draft as it was at `seen` (0: there was none). False: it moved meanwhile, nothing written. */
-  saveDraft(row: Omit<WorkStoryDraftRow, 'rev'>, seen: number): boolean
+  /** Save over the draft as it was at `seen` (0: there was none). Its new `rev`; null: it moved meanwhile, nothing written. */
+  saveDraft(row: Omit<WorkStoryDraftRow, 'rev'>, seen: number): number | null
   /** False when that number is taken: two at once, one wins. */
   addVersion(row: Omit<WorkStoryVersionLine, 'kind' | 'erased'> & { kind: StoryVersionKind; story: string }): boolean
   version(storyId: string, version: number): WorkStoryVersionRow | null
@@ -44,6 +44,6 @@ export interface WorkStoryRepository {
   versions(storyId: string): WorkStoryVersionLine[]
   /** The operator's erasure (record-contents.ts): every writer's draft, and every version's text. How many texts went, drafts included. */
   erase(storyId: string): number
-  /** Forget one writer's own draft as it was at `seen`. False: it moved meanwhile, or there is none. */
+  /** Forget one writer's own draft as it was at `seen`. False: it moved meanwhile, or there is none. A later one never has a `rev` this one had. */
   dropDraft(storyId: string, userId: string, seen: number): boolean
 }

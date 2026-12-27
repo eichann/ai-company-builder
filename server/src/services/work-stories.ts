@@ -322,7 +322,7 @@ export function createWorkStories(deps: WorkStoryServiceDeps) {
         return refuse('bad-request', 'base: a version of this story, or null', { code: 'BAD_BASE' })
       }
       const saved = written.saveDraft({ storyId: row.id, userId: member.userId, base, story: given.text, updatedAt: deps.clock.now() }, rev)
-      return saved ? ok({ rev: rev + 1 }) : refuse('conflict', '読んだ後に、この下書きが書き変わりました。もう一度読んでから直してください', { code: 'DRAFT_MOVED' })
+      return saved ? ok({ rev: saved }) : refuse('conflict', '読んだ後に、この下書きが書き変わりました。もう一度読んでから直してください', { code: 'DRAFT_MOVED' })
     },
   }
 }

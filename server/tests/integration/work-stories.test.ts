@@ -408,6 +408,12 @@ describe('one made by mistake', () => {
     expect(ok(stories().discardDraft(m('tanaka'), id, { rev: 2 }))).toEqual({ removed: false })
     expect(ok(stories().get(m('tanaka'), id))).toMatchObject({ draft: null, versions: [{ version: 1 }] })
     expect(ok(stories().get(m('sato'), id)).draft).toMatchObject({ story: ORDER_NEXT })
+    // A screen from before the clearing never matches what she writes afterwards.
+    const again = ok(stories().saveDraft(m('tanaka'), id, { story: ORDER_NEXT, rev: 0, base: 1 })).rev
+    for (const rev of [0, 1, 2]) expect(code(stories().saveDraft(m('tanaka'), id, { story: ORDER, rev, base: 1 })), String(rev)).toBe('DRAFT_MOVED')
+    expect(code(stories().discardDraft(m('tanaka'), id, { rev: 2 }))).toBe('DRAFT_MOVED')
+    expect(ok(stories().get(m('tanaka'), id)).draft).toMatchObject({ rev: again, story: ORDER_NEXT })
+    expect(JSON.stringify(conn.prepare("SELECT story FROM work_story_drafts WHERE user_id = 'tanaka'").all())).not.toContain(ORDER.title + '"')
     // Alone on the list again, what was handed over still keeps it.
     const other = begin()
     handOver(other, 'tanaka')
