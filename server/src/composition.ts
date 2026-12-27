@@ -523,7 +523,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     okWaiverNoticeOf: (member, dedupeKey) => okWaivers.noticeText(member, dedupeKey),
     ...browserNoticeTexts(browser, browserSkillRequests),
     runQuestionNoticeOf: (member, dedupeKey) => runQuestions.noticeOf(member, dedupeKey),
-    stepNotStartedNoticeOf: (member, dedupeKey) => stepArrivals.noticeText(member.companyId, dedupeKey),
+    stepNotStartedNoticeOf: (member, dedupeKey) => stepArrivals.noticeText(member, dedupeKey),
     reminderNoticeOf: (member, dedupeKey) => entrustedReminders.noticeText(member, dedupeKey),
     jobOccurrenceNoticeOf: (member, jobId, occurrenceId) => jobs.occurrenceNotice(member, jobId, occurrenceId),
     jobChainStoppedOf: (member, jobId, at) => jobs.chainStopNotice(member, jobId, at),
@@ -840,6 +840,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
 
   const records = createRecordService({
     ...shared, concerned, indexer: recordIndexer, recordFiles, actsFor, whoMay: (member, recordId, actions) => recordEngine.whoMay(member, recordId, actions),
+    shownHistory: (member, recordId) => recordEngine.shownHistory(member, recordId),
     features: companyId => features.of(companyId),
     retirements: companyId => typeRetirement.retirements(companyId),
     roleOf: (companyId, userId) => access.memberOf(companyId, userId)?.role ?? null,
@@ -1031,7 +1032,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     hasCompanyFolder: companyFolders.has,
     switchStops: stepSwitchStops,
     arrivals: {
-      ids: shared.ids, transactions: shared.transactions, oneStepFrom: records.oneStepFrom, readByAllReadersOf: records.readByAllReadersOf, claimRun: aiRuns.claimArrival,
+      ids: shared.ids, transactions: shared.transactions, oneStepFrom: records.oneStepFrom, readByAllReaders: records.readByAllReaders, claimRun: aiRuns.claimArrival,
       runsByItself: (companyId, userId, stepKey) => autoRunOf(companyId, userId) === 'on' && !stepSwitchStops(companyId, userId, stepKey),
       tell: (companyId, notices) => { notifications.tellStepNotStarted(companyId, notices) },
     },
@@ -1257,8 +1258,10 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       // Received events of a kind of work's `start_on` become works for its responsible member (outside-works.md): no AI.
       // A connector's declared events list, read when due (outside-works.md "Reading the events list"): no AI.
       pollOutsideEvents: companyId => outsidePolls.runDue(companyId),
-      // The same events start a plugin's steps too, each on its own rows (step-arrivals.ts): no AI here either.
-      routeOutsideEvents: async companyId => await outsideWorks.routeEvents(companyId) + stepArrivals.sweep(companyId),
+      routeOutsideEvents: companyId => outsideWorks.routeEvents(companyId),
+      // The same events start a plugin's steps too, each on its own rows, and so does all of a record's own being over
+      // (step-arrivals.ts): no AI here either.
+      sweepStepArrivals: companyId => stepArrivals.sweep(companyId),
       // The holding place's retention (private-folders.md "Holding: the member's upload"): every company.
       // First a take-in a stopped process left halfway is settled (private-folders.md "Holding: review").
       sweepHolding: async companyId => { await holdingReview.settleStale(companyId); return privateHolding.sweep(companyId) },

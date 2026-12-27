@@ -13,6 +13,7 @@
  *   request, not a manager of another department;
  * - used once: two approvals at the same moment → one PATCH;
  * - precedents and their count only from what the viewer may read;
+ * - a request read as a record carries the send-back reason only while sent back (gone once withdrawn);
  * - another company's request id is the same 404 and nothing changes (CROSS);
  * - an absent approver's delegate approves only during the absence and only
  *   what they read themselves; the ledger and the card say 代わりに (本来は X);
@@ -477,12 +478,18 @@ describe('approving', () => {
 
   it('sent back with a reason: the requester\'s turn again; they withdraw it', async () => {
     const { approval } = await aiAsksAmount('1000000010', 700000)
+    const token = await tokenFor('ap-member')
+    const aiRead = () => call({ token, method: 'GET', path: `/api/records-ai/item/${approval.id}` })
+    expect((await aiRead()).body.data.sentBack).toBeUndefined()
     const back = await person('ap-boss', 'POST', `/${approval.id}/send-back`, { reason: '見積書の版が古い' })
     expect(back.body.data.approval).toMatchObject({ state: 'sent_back', outcome: { note: '見積書の版が古い', by: 'ap-boss' } })
+    const entry = services.recordEngine.history({ companyId: CO, userId: 'ap-member', role: 'member' }, approval.id).value.entries.find((e: Json) => e.action === 'send_back')
+    expect((await aiRead()).body.data.sentBack).toEqual({ by: 'ap-boss', at: entry.at, reason: '見積書の版が古い' })
     const turn = services.records.myTurn({ companyId: CO, userId: 'ap-member', role: 'member' })
     expect(turn.value.records.map((r: Json) => r.id)).toContain(approval.id)
     expect(await person('ap-boss', 'POST', `/${approval.id}/withdraw`)).toMatchObject({ status: 403, body: { code: 'NOT_REQUESTER' } })
     expect((await person('ap-member', 'POST', `/${approval.id}/withdraw`)).body.data.approval.state).toBe('withdrawn')
+    expect((await aiRead()).body.data.sentBack).toBeUndefined()
   })
 })
 

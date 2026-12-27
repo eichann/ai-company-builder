@@ -12,7 +12,7 @@ import { CONNECTOR_KEYS, CONNECTOR_V4_KEYS, NOT_IN_CONNECTOR, parseConnector } f
 import { FLOW_KEYS, parseFlow, stepSendsProblems } from './plugin-flow-declaration'
 import {
   PLUGIN_CONTRACT, PLUGIN_CONTRACTS, PLUGIN_CONTRACT_V2, PLUGIN_CONTRACT_V3, PLUGIN_CONTRACT_V4, PLUGIN_ID_RE, PLUGIN_VERSION_RE, type PluginKind, type PluginManifest, type PluginParsed, type PluginRole,
-  isArrivalStep,
+  isOutsideStep,
 } from './plugin-declaration'
 import { COMPANY_ID_RE, isStr, strList, unknownKeys } from './plugin-declaration-rules'
 import { isYamlMap, parseYamlLite } from './yaml-lite'
@@ -84,7 +84,7 @@ export function parsePluginManifest(text: string): PluginParsed<PluginManifest> 
   const uses = 'uses' in value ? value.uses : undefined
   // A connector is named to be used; what it tells is a use too, once a step starts on it.
   if (uses && !Object.values({ objects: uses.objects, operations: uses.operations, calls: uses.calls, events: uses.events, works: uses.works }).some(u => u && Object.keys(u).length > 0)
-    && !Object.values(value.steps ?? {}).some(isArrivalStep)) err('connector を書いたら、使う objects か operations を書いてください（知らせだけを使う時は、それで始まる手順を書いてください）')
+    && !Object.values(value.steps ?? {}).some(isOutsideStep)) err('connector を書いたら、使う objects か operations を書いてください（知らせだけを使う時は、それで始まる手順を書いてください）')
   if ('steps' in value && 'operations' in value) {
     for (const m of stepSendsProblems(value.steps, { ...uses?.operations, ...value.operations })) err(m)
   }

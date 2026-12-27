@@ -5,7 +5,8 @@
  * - `package`           the core's own rules (validatePluginPackage, with the mapping's money rule: no field that is
  *                       not money writes back the outside amount a money field reads) and the shelf's folder rules — the
  *                       same code the server runs, so a pass here is a pass on the shelf.
- * - `dead-end`          a state that is not final but no action leaves (work would stop there for good);
+ * - `dead-end`          a state that is not final but no action leaves (work would stop there for good); a step begun once
+ *                       all that belongs to a record is over that no person can have done again, or do themselves (warning);
  *                       a state nothing reaches (warning).
  * - `ai-turn-no-human`  a state where the AI holds the turn with no action a person may take there
  *                       (nobody could take the work back from the AI); an `ai_turn` step on a state that
@@ -63,7 +64,7 @@
  * - `sample-data`       the sample company itself (unknown people, roles, settings, states).
  */
 import {
-  APP_UI_VERSION, PRESS_NEEDS_UI_APP, BRIDGE_OPS, TYPE_LAYER_WORDS, carriesPluginId, stepRunNameProblems, aiTurnStates, bridgeVersionOf, roleOfWho, sheetCell, validatePluginPackage, reaches, handedTypes,
+  APP_UI_VERSION, PRESS_NEEDS_UI_APP, isSettledStep, BRIDGE_OPS, TYPE_LAYER_WORDS, carriesPluginId, stepRunNameProblems, aiTurnStates, bridgeVersionOf, roleOfWho, sheetCell, validatePluginPackage, reaches, handedTypes,
   type ActionDef, type PluginManifest, type TypeDefinition,
   readOkBy,
 } from './contract'
@@ -313,6 +314,19 @@ export function flowFindings(manifest: PluginManifest, types: Record<string, Typ
   }
   for (const [sname, step] of Object.entries(manifest.steps)) {
     const where = `plugin.yaml: steps.${sname}`
+    const parent = isSettledStep(step) ? types[step.when.about] : undefined
+    if (isSettledStep(step) && parent) {
+      const { about, state } = step.when
+      const label = parent.stateLabels?.[state] ?? state
+      // It starts once each time an action brings the record there: with none, what stopped halfway is never done again.
+      if (!Object.values(parent.actions).some(a => byAPerson(a) && a.to === state && fromStates(parent, a.from).some(s => s !== state))) {
+        out.push({ rule: 'dead-end', severity: 'warning', where, message: `手順「${step.label}」は、「${parent.label}」が「${label}」になるたびに1回だけ始まりますが、人が「${label}」に戻す操作がないので、やり直せません。ほかの状態から to: ${state} で戻す操作を、types/${about}.md に足してください` })
+      }
+      // Its assignee's AI may not come (turned off, a PC that is not opened): they are told that they can go on themselves.
+      if (!(step.actions ?? []).some(n => { const a = parent.actions[n.slice(about.length + 1)]; return a && byAPerson(a) })) {
+        out.push({ rule: 'dead-end', severity: 'warning', where, message: `手順「${step.label}」の結果を書く操作は AI だけのものなので、AI が始められない時（自動を切っている・PC を開かない）に、担当が自分で進められません。actions の操作の who に assignee を足してください` })
+      }
+    }
     // The core's one rule: the server refuses such a version at install, and the app would skip the step.
     for (const said of stepRunNameProblems({ id: manifest.id, steps: { [sname]: null } })) {
       out.push({ rule: 'step-name', severity: 'error', where, message: `${said}。ACB はこの版を入れられません。手順の名前（steps の見出し）を短くしてください` })

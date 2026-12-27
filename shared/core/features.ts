@@ -204,7 +204,7 @@ export const FEATURE_WORDS: Readonly<Record<FeatureId, { name: string; what: str
   }),
   workStories: Object.freeze({
     name: '仕事の説明',
-    what: '自分の仕事の進め方を AI に話すと、流れの図と説明にまとまり、仕組みを作る人に渡せます。はじめはオフです。',
+    what: '自分の仕事の進め方を AI に話すと、流れの図と説明にまとまり、仕組みを作る人に渡せます。AI への相談で「自分の仕事を説明したい」と話すと始まります。はじめはオフです。',
     whenOff: '新しく作ることも、書き足すことも、渡すこともできなくなります。これまでの説明は、見ることだけできます。',
   }),
 })
