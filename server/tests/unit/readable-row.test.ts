@@ -188,4 +188,14 @@ describe('the rows all of several people read', () => {
     expect(readByEveryone(records, [onlyA], people, open, none.concerned)).toEqual([])
     expect(none.made).toEqual(['u-a', 'u-b'])
   })
+  it('the company\'s data is opened for a person only for the kind of row they are asked of, once however many rows', () => {
+    const opened = { mail: 0, approval: 0 }
+    const counting = concernedReadingOf(
+      { forCompany: (c: string) => { opened.mail++; return companyData.forCompany(c) } } as unknown as CompanyDataSource,
+      { reading: m => { opened.approval++; return approvals.reading(m) } }, { visibility: () => 'parties_notice', emailOf: () => null })
+    const asked = (rows: RecordRow[]) => { opened.mail = 0; opened.approval = 0; readByEveryone(records, rows, [alice], open, counting); return { ...opened } }
+    expect(asked([row('task-0001aa', 'task'), row('task-0002aa', 'task')])).toEqual({ mail: 0, approval: 0 })
+    expect(asked([MAIL, row('outbound_message-0002aa', 'outbound_message')])).toEqual({ mail: 1, approval: 0 })
+    expect(asked([APPROVAL, row('approval-0002aa', 'approval')])).toEqual({ mail: 0, approval: 1 })
+  })
 })
