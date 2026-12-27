@@ -576,7 +576,7 @@ export function createBrowserWindowShell(options: {
       }
       /** Whatever the operator does in the page may have it send: what is asked of it then is made ready first (`during`). */
       const readyFor = (does: BrowserBrowseSurface & Required<Pick<BrowserBrowseSurface, 'attach'>>): BrowserBrowseSurface =>
-        ({ ...does, act: (...a) => pages.during(() => does.act(...a)), attach: (...a) => pages.during(() => does.attach(...a)) })
+        ({ ...does, act: (...a) => pages.during(() => does.act(...a), a[0]), attach: (...a) => pages.during(() => does.attach(...a)) })
       const browse: BrowserBrowseSurface = readyFor({
         async enter(stopped, work) {
           finished = false
