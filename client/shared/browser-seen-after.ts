@@ -27,8 +27,9 @@ const flat = (s: string) => s.normalize('NFC').replace(/\s+/g, ' ').trim()
 /** A line's cells; an empty one inside a row is not kept by the copy, one at its end may be. */
 const cellsOf = (line: string): string[] => line.split(/(?:^| )\|(?: |$)/).map(flat)
 
-/** A cell, and the column it says it is of: by the heading above it, or by its own 「金額：」. Null: nothing says. */
+/** A cell, and the column it says it is of: by the heading above it, or by its own 「金額：」. Null: nothing says; `OTHER`: it is of none of ours, or of two at once. */
 interface Cell { text: string; of: number | null }
+const OTHER = -1
 
 /** The line's cells with their columns, where the site's own words say so as they are written in the table. */
 function told(lines: readonly string[], at: number, names: ReadonlyArray<readonly string[]>, above: readonly string[] | null = headingsOf(lines, at, names)): Cell[] {
@@ -37,8 +38,8 @@ function told(lines: readonly string[], at: number, names: ReadonlyArray<readonl
     const m = /^([^：:]+?) ?[：:](.*)$/.exec(text)
     const own = m ? columnOf(names, m[1]) : -1
     if (own >= 0) return { text: m![2].trim(), of: own }
-    const c = above && above.indexOf(above[i]) === above.lastIndexOf(above[i]) ? columnOf(names, above[i]) : -1
-    return { text, of: c >= 0 ? c : null }
+    // Under a heading that is read, a value is that heading's alone: a 1 under 「No.」 is not the 1 that was sent as a number of things.
+    return { text, of: above === null ? null : above.indexOf(above[i]) === above.lastIndexOf(above[i]) ? columnOf(names, above[i]) : OTHER }
   })
 }
 const columnOf = (names: ReadonlyArray<readonly string[]>, word: string): number => names.findIndex(n => n.includes(word))
@@ -81,18 +82,20 @@ const isSame = (sent: string, shown: string): boolean =>
 const mayBeSame = (a: string, b: string): boolean => sameSpelling(a) === sameSpelling(b) || equal(wholeNumber(a), wholeNumber(b)) || sameDay(a, b) !== null
 
 /** The columns whose value stands in a cell of its own, never one that says it is another column's: one cell stands for one column. `before`: what may have stood there already, under any heading. */
-function standing(cells: readonly Cell[], values: readonly (string | null)[], before = false): Set<number> {
+function standing(cells: readonly Cell[], values: readonly (string | null)[], columns: number, before = false): Set<number> {
   const left = [...cells]
   const seen = new Set<number>()
   const take = (c: number, of: number | null) => {
     const v = values[c]
-    const at = v === null || flat(v) === '' || seen.has(c) ? -1 : left.findIndex(x => x.of === of && (before ? mayBeSame(v, x.text) : of !== null ? isSame(v, x.text) : x.text === flat(v)))
+    const at = v === null || flat(v) === '' || seen.has(c) ? -1 : left.findIndex(x => x.of === of && (before ? mayBeSame(v, x.text) : of !== null && of !== OTHER ? isSame(v, x.text) : x.text === flat(v)))
     if (at < 0) return
     left.splice(at, 1)
     seen.add(c)
   }
   values.forEach((_, c) => take(c, c))
   values.forEach((_, c) => take(c, null))
+  // The number the site gave has a name of the site's own, if any.
+  take(columns, OTHER)
   return seen
 }
 
@@ -123,15 +126,15 @@ function judge({ columns, labels, rows, targets, given = {}, before, after }: Se
   const sent = rows.map((r, i) => [...r, given[i] ?? ''])
   const NUMBER = columns.length
   const names = columns.map((c, i) => [c, labels?.[i] ?? c].map(flat).filter(n => n !== ''))
-  // Whatever its headings say: a value that stood there before under another one is still no proof.
-  const old = before.copy.lines.map((_, i) => told(before.copy.lines, i, names, null))
+  // Whatever its headings say: a value that stood there before under another one is still no proof. `days`: the same line as its headings do say.
+  const old = before.copy.lines.map((_, i) => ({ cells: told(before.copy.lines, i, names, null), days: told(before.copy.lines, i, names) }))
   // Only a page the operator went to: the one the window stood on may be the sent form, shown again.
   const pointed = Object.entries(at).flatMap(([key, line]) => {
     const row = Number(key)
     const from = opened.has(line) ? line : lines.findIndex((l, i) => opened.has(i) && l === lines[line])
     if (from < 0 || rows[row] === undefined) return []
     const cells = told(lines, from, names)
-    return [{ row, line: lines[from], cells, seen: standing(cells, sent[row]) }]
+    return [{ row, line: lines[from], cells, seen: standing(cells, sent[row], NUMBER) }]
   })
   const shown = new Set(pointed.flatMap(p => [...p.seen]))
   const blank = (v: string | null) => v !== null && flat(v) === ''
@@ -145,13 +148,20 @@ function judge({ columns, labels, rows, targets, given = {}, before, after }: Se
     /** What stands under the column's own heading. */
     const under = (c: number) => cells.filter(x => x.of === c && x.text !== '')
     if (filled.some(c => under(c).some(x => !isSame(values[c]!, x.text) && sameDay(values[c]!, x.text) !== 'maybe'))) return []
-    // What the list shows of other rows in this form it has to show of this one, unless its heading says it is there in another.
-    if ([...filled, ...(blank(values[NUMBER]) ? [] : [NUMBER])].some(c => shown.has(c) && !seen.has(c) && under(c).length === 0)) return []
+    // What the list shows of other rows in this form it has to show of this one.
+    if ([...filled, ...(blank(values[NUMBER]) ? [] : [NUMBER])].some(c => shown.has(c) && !seen.has(c))) return []
     if (!filled.some(c => seen.has(c)) || !seenEnough(seen.size, filled.length)) return []
     // Another row of the table with the same of all that was seen: nothing tells which of the two it is.
     if (sent.some((other, i) => i !== row && [...seen].every(c => other[c] === null || mayBeSame(other[c], values[c]!)))) return []
-    const found = values.map((v, c) => (seen.has(c) ? v : null))
-    if (old.some(was => standing(was, found, true).size === seen.size)) { alike.push(row); return [] }
+    // Another day tells it from what was there only where both lines say, under that column's heading, which day of which year.
+    const days = [...seen].filter(c => dayOf(values[c]!))
+    const byDay = days.length < seen.size ? days : []
+    const found = values.map((v, c) => (seen.has(c) && !byDay.includes(c) ? v : null))
+    const onAnother = (was: readonly Cell[], c: number) => {
+      const then = was.filter(x => x.of === c && x.text !== '')
+      return under(c).length > 0 && then.length > 0 && then.every(x => dayOf(x.text)?.year != null && sameDay(values[c]!, x.text) === null)
+    }
+    if (old.some(was => standing(was.cells, found, NUMBER, true).size === seen.size - byDay.length && !byDay.some(c => onAnother(was.days, c)))) { alike.push(row); return [] }
     const called = (is: (c: number) => boolean) => filled.filter(is).map(c => columns[c])
     return [[row, { saw: called(c => seen.has(c)), not: called(c => !seen.has(c)) } as unknown as OnPage]]
   }))

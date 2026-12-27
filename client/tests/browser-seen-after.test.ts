@@ -138,11 +138,39 @@ for (const { name, columns, rows } of SUBJECTS) {
       const item = (v: string) => rowsSeenAfter({ columns, rows: [sent], targets: [0], before: empty, after: look([page([[`${columns[0]}：${sent[0]}`, `${columns[1]}: ${sent[1]}`, `${columns[2]}：${v}`]])], { 0: columns[0] }) })
       assert.deepEqual([said(item('12000')), said(item('12,000')), said(item('11000'))], [{ 0: [columns, []] }, { 0: [columns, []] }, {}])
       // No heading, another word, the heading twice, or not as many cells: nothing says what it is of, and it is told as not seen.
-      for (const head of [['a', 'b', 'c'], ['a', columns[2], columns[2]], [...columns, '操作'], columns.slice(1)]) assert.deepEqual(at(head, [sent[0], sent[1], '11000']), { 0: [columns.slice(0, 2), [columns[2]]] }, head.join())
+      for (const head of [['a', 'b', 'c'], [...columns, '操作'], columns.slice(1)]) assert.deepEqual(at(head, [sent[0], sent[1], '11000']), { 0: [columns.slice(0, 2), [columns[2]]] }, head.join())
+      // The heading twice: whose of the two it is, nothing says, and neither counts.
+      assert.deepEqual(at(['a', columns[2], columns[2]], [sent[0], sent[1], '11000']), {})
       // Of another table on the page, text between them.
       assert.deepEqual(said(rowsSeenAfter({ columns, rows: [sent], targets: [0], before: empty, after: look([`${columns.join('\t')}\n別の表\n${[sent[0], sent[1], '11000'].join('\t')}`], { 0: sent[0] }) })), { 0: [columns.slice(0, 2), [columns[2]]] })
       // A value under another column's heading is not this column's.
       assert.deepEqual(at([columns[1], columns[0], 'x'], [sent[0], sent[1], 'y']), {})
+    })
+
+    it('the number the site gave is found under the site\'s own heading for it, letter by letter', () => {
+      const at = (given: string, shown: string) => Object.keys(rowsSeenAfter({ columns, rows: [[rows[0][0], rows[0][1], '']], targets: [0], given: { 0: given }, before: empty, after: look([page([['受付番号', columns[0], '備考'], [shown, rows[0][0], 'x']])], { 0: shown }) })).length
+      assert.deepEqual([at('1204', '1204'), at('1204', '1,204'), at('1204', '1205')], [1, 0, 0])
+    })
+
+    it('a value under a heading that is none of the table\'s is not one of its values: the site\'s own numbering above all', () => {
+      const sent = [[rows[0][0], rows[0][1], '1'], [rows[1][0], rows[1][1], '7']]
+      const at = (lines: ReadonlyArray<readonly string[]>, head: readonly string[] = ['No.', columns[0], columns[1], '登録日']) => said(rowsSeenAfter({ columns, rows: sent, targets: [0, 1], before: empty, after: look([page([head, ...lines])], { 0: lines[0].join(' | '), 1: lines[1].join(' | ') }) }))
+      // The list shows no number of things: the first row's 1 is the site's numbering, and the second row lacks nothing.
+      const two = [columns.slice(0, 2), [columns[2]]]
+      assert.deepEqual(at([['1', ...sent[0].slice(0, 2), '2027/1/5'], ['2', ...sent[1].slice(0, 2), '2027/1/5']]), { 0: two, 1: two })
+      // One name and a numbering that falls on what was sent: somebody else's row.
+      assert.deepEqual(at([['1', sent[0][0], 'よその所', '2027/1/5'], ['7', sent[1][0], 'よその所', '2027/1/5']], ['No.', columns[0], '備考', '登録日']), {})
+    })
+
+    it('another day tells two apart only where both lines say it, with its year, under that heading', () => {
+      const [a, b] = columns
+      const head = [a, b, '期限']
+      const line = [rows[0][0], rows[0][1]]
+      const at = (was: ReadonlyArray<readonly string[]>, now: ReadonlyArray<readonly string[]> = [head, [...line, '2027/2/1']]) => Object.keys(rowsSeenAfter({ columns: head, rows: [[...line, '2027-02-01']], targets: [0], before: look([page(was)]), after: look([page(now)], { 0: line.join(' | ') }) })).length
+      assert.equal(at([head, [...line, '2027/1/25']]), 1)
+      // Before: no such column, no heading, another one's, no year, no day; after: no heading.
+      for (const was of [[[a, b], line], [[...line, '2027/1/25']], [[a, b, '登録日'], [...line, '2027/1/25']], [head, [...line, '1/25']], [head, [...line, '未定']]]) assert.equal(at(was), 0, was.join())
+      assert.equal(at([head, [...line, '2027/1/25']], [[...line, '2027-02-01']]), 0)
     })
 
     it('the number alone is not the thing sent, though only one value was sent with it', () => {
