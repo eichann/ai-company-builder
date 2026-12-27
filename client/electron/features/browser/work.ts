@@ -55,7 +55,7 @@ import { isOwnWordsFragment, type OwnWords } from '../../../shared/own-words'
 import type { ChoiceQuestion, ChoiceResult } from '../../../shared/choice-prompt'
 import { createFrameWriter, type FrameWriteRecord, type PressAsk, type PromiseAsk, type WriterApplication, type WriterPress, type WriterPromise } from './frame-writes'
 import { BROWSER_PRESS_HOLD_MS } from '../../../../shared/core/browser-press'
-import { createSeenPlaces, shownTargets, type ShownTarget } from '../../../shared/browser-plan-targets'
+import { createSeenPlaces, letGo, shownTargets, type ShownTarget } from '../../../shared/browser-plan-targets'
 import { pressValueShowable, WORK_VALUE_ASK, workPlanPromiseValues, workValueQuestion } from '../../../shared/browser-frame-writes'
 import { createFormSends } from '../../../shared/browser-form-sends'
 import { browserPromiseState, browserPromiseValueKey, buildBrowserRunPromise, type BrowserRunPromiseAddition, type BrowserRunPromiseInput } from '../../../../shared/core/browser-run-promise'
@@ -550,8 +550,8 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       const run = frameRun as BrowserFrameRunStart
       const up = cards.open(request, {
         runId: run.runId, phase: run.needsApproval ? 'ready' : 'running', values: plan?.values ?? [], targets, mine: (input.values ?? []).map(v => ({ ...v })),
-        sentences: [...(trial ? [TW.planFirst] : []), ...workPlanSentences({ summary: plan ? forCard(plan.summary) : shown(input.task), affects: forCard(plan?.affects ?? ''), frames: workFrames(run.frames), oneOff: run.source === 'adhoc', targets }), ...(run.frames.some(f => f.showAll) ? [CW.pressKept] : []), ...draftMarks],
-        addresses: workPlanAddresses(workFrames(run.frames), draft !== null ? run.afterRead ?? [] : []),
+        sentences: [...(trial ? [TW.planFirst] : []), ...workPlanSentences({ summary: plan ? forCard(plan.summary) : shown(input.task), affects: forCard(plan?.affects ?? ''), frames: workFrames(run.frames), oneOff: run.source === 'adhoc' }), ...(run.frames.some(f => f.showAll) ? [CW.pressKept] : []), ...draftMarks],
+        addresses: workPlanAddresses(workFrames(run.frames), draft !== null ? run.afterRead ?? [] : [], run.source === 'adhoc'),
         planHash: run.planHash, approvalToken: run.approvalToken, trails: plan ? [previewTrail, workTrail] : [workTrail], reminder, ...(input.remind && !reminder ? { noReminder: input.remind.record } : {}),
       })
       card = up
@@ -626,8 +626,8 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
           return said(workWordsForAi({ kind: 'stopped', why }, input.items, [], [], false, [], up.buttons()))
         }
         // What they were shown and let go: each frame's own targets. One the server did not take is asked about when it comes.
-        for (const frame of promised && deps.api.framePromiseAdd ? new Set(targets.filter(t => t.open).map(t => t.frame)) : []) {
-          const addition: BrowserRunPromiseAddition = { frame, fields: [], targets: targets.filter(t => t.frame === frame).map(t => digest(t.id)), binds: [] }
+        for (const frame of promised && deps.api.framePromiseAdd ? new Set(targets.filter(letGo).map(t => t.frame)) : []) {
+          const addition: BrowserRunPromiseAddition = { frame, fields: [], targets: targets.filter(t => letGo(t) && t.frame === frame).map(t => digest(t.id)), binds: [] }
           const a = await deps.api.framePromiseAdd!(companyId, run.runId, addition).catch((): BrowserLinesAnswer => ({ kind: 'no-answer' }))
           if (a.kind === 'ok') added.push(addition)
         }
@@ -697,7 +697,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         ...(input.row ? { application: (row => () => row)(input.row) } : {}),
         given: input.values ?? [],
         // One-off only: a procedure's number is given as a value and entered as one, and it says itself where it writes.
-        ...(run.source === 'adhoc' ? { targets: { shown: new Set(targets.map(t => t.frame)), values: input.values ?? [] } } : {}),
+        ...(run.source === 'adhoc' ? { targets: { shown: new Set(targets.filter(t => t.id !== '').map(t => t.frame)), values: input.values ?? [] } } : {}),
         known: [...(input.values ?? []), ...(plan ? workPlanPromiseValues(plan.values, input.values ?? []) : [])],
         ...(run.source === 'adhoc' && !trial ? {
           comparesEntered: (n: { fields: number; entered: number; asked: number }) => (deps.log ?? safeLog).info('[browser] a one-off write compared with what was shown', {

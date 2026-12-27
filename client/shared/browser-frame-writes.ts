@@ -1488,13 +1488,11 @@ export const BROWSER_WORK_CARD_WORDS = {
   does: (times: ReadonlyArray<readonly [string, number]>) => `サイトへ書くこと：${times.map(([what, n]) => `${what} ${n}回まで`).join('、')}`,
   /** One of a run's writes by its place among them: the same name where it is spoken of without its address. */
   frameAt: (i: number, all: number) => (all > 1 ? `${i + 1}つ目の書く先` : '書く先'),
-  /** What a write sent on ［任せる］ alone carries: its fixed fields and the fields that take a promised value (a `_method` is said as what is done). A one-off write's `?` too: which record it is (unless `named` beside what is written to), or what is done, may stand there. */
-  carries: (f: WorkFrame, oneOff = false, named = false): string => {
+  /** What a write sent on ［任せる］ alone carries: its fixed fields and the fields that take a promised value (a `_method` is said as what is done). */
+  carries: (f: WorkFrame): string => {
     const fixed = Object.entries(f.fields).filter(([k]) => k !== '_method').map(([k, v]) => `${k}=${v}`)
     const bound = Object.entries(f.bind ?? {}).map(([k, label]) => `${k}＝「${label}」`)
-    const after = oneOff && f.query ? f.query.split('&') : [], number = (p: string) => /\d/.test(p.slice(p.indexOf('=') + 1))
-    const numbers = named ? [] : after.filter(number), others = after.filter(p => !number(p))
-    return [...(numbers.length > 0 ? [`番号：${numbers.join('、')}`] : []), ...(others.length > 0 ? [`アドレスに付く言葉：${others.join('、')}`] : []), ...(fixed.length > 0 ? [`決まった項目：${fixed.join('、')}`] : []), ...(bound.length > 0 ? [`約束した値を入れる項目：${bound.join('、')}`] : [])].join('。')
+    return [...(fixed.length > 0 ? [`決まった項目：${fixed.join('、')}`] : []), ...(bound.length > 0 ? [`約束した値を入れる項目：${bound.join('、')}`] : [])].join('。')
   },
   /** Where the run reads after it writes, to check what it wrote (the declaration's after_read), in one line. */
   afterRead: (addresses: readonly string[]) => `書いたあと確かめに読むところ：${addresses.join('、')}`,
@@ -1673,19 +1671,16 @@ export function workCardButtons(view: Partial<Pick<BrowserWriteView, 'next' | 'f
  * The plan card's sentences: what will be done, who else is affected, what is done at the site and how many times at most.
  * A write no card asks about again (not `confirm: person`) says here what it carries: ［任せる］ is the last look at it.
  */
-export function workPlanSentences(input: { summary: string; affects: string; frames: readonly WorkFrame[]; oneOff?: boolean; targets?: ReadonlyArray<{ frame: number }> }): string[] {
+export function workPlanSentences(input: { summary: string; affects: string; frames: readonly WorkFrame[]; oneOff?: boolean }): string[] {
   const times = new Map<string, number>()
   const does = input.oneOff ? doesOf : browserSkillWriteDoes
   for (const f of input.frames) times.set(does(f), (times.get(does(f)) ?? 0) + f.max)
   return [input.summary, ...(input.affects.trim() ? [CW.affects(input.affects)] : []), ...(times.size > 0 ? [CW.does([...times])] : []),
-    ...input.frames.flatMap((f, i) => {
-      const carries = f.confirm === 'person' ? '' : CW.carries(f, input.oneOff, input.targets?.some(t => t.frame === i + 1))
-      return carries === '' ? [] : [`${CW.frameAt(i, input.frames.length)}の${carries}`]
-    })]
+    ...input.frames.flatMap((f, i) => (f.confirm === 'person' || CW.carries(f) === '' ? [] : [`${CW.frameAt(i, input.frames.length)}の${CW.carries(f)}`]))]
 }
 /** Each frame whole — its address, its fixed fields, its count — and where the run reads after it: what the plan's check needs, folded. */
-export const workPlanAddresses = (frames: readonly WorkFrame[], afterRead: readonly string[] = []): string[] =>
-  [...frames.map((f, i) => `${CW.frameAt(i, frames.length)}：${browserSkillWriteLine(frameWrite(f))}`), ...(afterRead.length > 0 ? [CW.afterRead(afterRead)] : [])]
+export const workPlanAddresses = (frames: readonly WorkFrame[], afterRead: readonly string[] = [], oneOff = false): string[] =>
+  [...frames.map((f, i) => `${CW.frameAt(i, frames.length)}：${oneOff ? browserSkillWriteLine(frameWrite(f)).replace(`に${browserSkillWriteDoes(f)}：`, `に${doesOf(f)}：`) : browserSkillWriteLine(frameWrite(f))}`), ...(afterRead.length > 0 ? [CW.afterRead(afterRead)] : [])]
 
 const read = (text: string): BrowserCardValue => ({ status: 'read', text })
 /** A read value as the card shows it: at most `afterValue` characters (compared whole before this). */
@@ -1813,8 +1808,8 @@ export const writeLineSaid = (line: string): string =>
  * Where a write that waits for the person goes and what it does there: the kind, for the card's top line, in the words the
  * plan's line uses (`browserSkillWriteDoes`, never the method's name), and the frame's whole address, one press away.
  */
-export const workWaitingLine = (f: Pick<WorkFrame, 'method' | 'path' | 'query' | 'fields'>): { does: string; address: string } =>
-  ({ does: browserSkillWriteDoes(f), address: `${f.path}${f.query === null ? '' : `?${browserSkillQueryWords(f.query)}`}` })
+export const workWaitingLine = (f: Pick<WorkFrame, 'method' | 'path' | 'query' | 'fields'>, oneOff = false): { does: string; address: string } =>
+  ({ does: oneOff ? doesOf(f) : browserSkillWriteDoes(f), address: `${f.path}${f.query === null ? '' : `?${browserSkillQueryWords(f.query)}`}` })
 
 /**
  * The card's line of a held write refused as outside every frame (incident 2026-11-27: 「POST（枠の外）」 told nobody what

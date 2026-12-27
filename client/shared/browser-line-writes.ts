@@ -470,7 +470,7 @@ export function readBrowserWriteView(v: unknown, readCard: (c: unknown) => Brows
   const press = readPress(x.press)
   const fixDraft = readFixDraft(x.fixDraft)
   // Shown whole or no card to press: what is let go there is not asked about again.
-  if (x.targets !== undefined && !strList(x.targets, 8, 400)) return null
+  if (x.targets !== undefined && !strList(x.targets, 32, 1000)) return null
   // 催促 out of shape are left off whole: no row, and the request goes as it always did.
   const reminders = readReminderCard(x.reminders)
   return {

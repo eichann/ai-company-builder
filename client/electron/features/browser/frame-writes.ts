@@ -500,7 +500,7 @@ export function createFrameWriter(deps: FrameWriterDeps) {
         }
         h.asking = true
         asking++
-        const answer = await promise.ask({ frame: frame.frame, ...workWaitingLine(frame), items, addition, ...(unseen.length > 0 ? { unseen: unseen.map(({ label, shown, value }) => ({ label, shown, value })) } : {}) }).catch(() => 'failed' as const)
+        const answer = await promise.ask({ frame: frame.frame, ...workWaitingLine(frame, !!deps.targets), items, addition, ...(unseen.length > 0 ? { unseen: unseen.map(({ label, shown, value }) => ({ label, shown, value })) } : {}) }).catch(() => 'failed' as const)
         const allowed = answer === 'allowed'
         asking--
         askEnded = performance.now()
@@ -565,7 +565,7 @@ export function createFrameWriter(deps: FrameWriterDeps) {
       if (!byList && pressPort && fingerprint !== null) {
       h.asking = true
       asking++
-      const answer = await pressPort.ask({ frame: frame.frame, ...workWaitingLine(frame), items: held.page?.siteWindow ? [{ label: CW.pressFrom, value: CW.pressFromSiteWindow, byAi: false }, ...items] : items, verb: frame.button ?? BROWSER_CONFIRM_BUTTON_DEFAULT, fingerprint, ...(held.page ? { page: held.page } : {}) })
+      const answer = await pressPort.ask({ frame: frame.frame, ...workWaitingLine(frame, !!deps.targets), items: held.page?.siteWindow ? [{ label: CW.pressFrom, value: CW.pressFromSiteWindow, byAi: false }, ...items] : items, verb: frame.button ?? BROWSER_CONFIRM_BUTTON_DEFAULT, fingerprint, ...(held.page ? { page: held.page } : {}) })
         .catch(() => ({ kind: 'failed' as const }))
       asking--
       askEnded = performance.now()

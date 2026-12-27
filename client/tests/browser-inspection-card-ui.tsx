@@ -173,19 +173,19 @@ const planned = (kind: string | null): Pick<BrowserWriteView, 'values' | 'target
   const page = (address: string, title: string, sends?: string) => seen.saw({ address, title, text: title, elements: sends ? [{ ref: 0, role: 'button', name: '保存', path: null, logLabel: '', sends: { method: 'POST', path: '/shops/update', query: sends } }] : [] } as unknown as Parameters<typeof seen.saw>[0])
   const query = kind === 'query'
   const frames = (query ? [{ ...write, frame: 1, path: '/shops/update', query: 'id=13' }] : [{ ...write, frame: 1, path: '/tickets/{n}/reply' }, { ...write, frame: 2, path: '/tickets/{n}/delete' }]) as unknown as Parameters<typeof workPlanSentences>[0]['frames']
-  if (query) page('/shops/edit?id=13', '株式会社みほん食品', 'id=13')
+  if (query) page('/shops/edit?id=13', '取引先を直す — 株式会社みほん食品', 'id=13')
   else page('/tickets/4', '人数を増やした時の料金')
   const rows = shownTargets(query ? [{ path: '/shops/edit?id=13', name: '株式会社みほん食品' }] : [{ path: '/tickets/4', name: '人数を増やした時の料金', write: 1 }, { path: '/tickets/7', name: '7', write: 2 }], seen, frames, query ? [] : [{ value: '7' }])
   return {
     values: [{ name: 'v1', label: query ? '電話番号' : '本文', value: query ? '000-1111-2222' : '担当から今日中に連絡します。', needsConfirm: false, confirmed: false }],
-    targets: TARGET_WORDS.values(rows), sentences: workPlanSentences({ summary: query ? '取引先の電話番号を直します' : '4番の問い合わせに返信し、7番を削除します', affects: '', frames, oneOff: true, targets: rows }), addresses: workPlanAddresses(frames),
+    targets: TARGET_WORDS.values(rows), sentences: workPlanSentences({ summary: query ? '取引先の電話番号を直します' : '4番の問い合わせに返信し、7番を削除します', affects: '', frames, oneOff: true }), addresses: workPlanAddresses(frames, [], true),
   }
 }
 const frameView = (): BrowserWriteView => ({
   title: 'ブラウザ操作：AI が書く作業', siteLabel: 'shop.example.test',
   phase: frameStep === 'ready' ? 'ready' : frameStep === 'running' ? 'running' : frameStep === 'cancelled' ? 'failed' : 'finished',
   values: [{ name: 'v1', label: '複製元', value: '秋のクーポン（番号 3001）', needsConfirm: false, confirmed: false }],
-  targets: ['お客さまからの問い合わせ：納品書の再発行（番号 4）'],
+  targets: ['送る：/coupons'],
   // `?summary=long`: what the AI wrote of the work, as main hands it to the card (its value numbers already put as the values).
   sentences: [params.get('summary') === 'long' ? '新しい申請の画面で、『件名』に「社内報の印刷 500部」、『取引先』に「株式会社みほん食品」、『金額』に「88000」を入れて、［確認へ］、［申請する］の順に押します' : '秋のクーポンを複製して、冬のクーポンを作ります', 'サイトへ書くこと：送る（作る・保存する） 1回まで', '書く先の決まった項目：status=公開'],
   addresses: ['書く先：/coupons に送る（作る・保存する）：1回まで'],

@@ -17,6 +17,8 @@
  * - the after-read card shows both sides and labels who checked each item; bug 4's soft words;
  * - a `{made}` frame takes only an id this run's maker write returned and the server recorded (none read, none written).
  */
+import { BROWSER_SKILL_LIMITS } from '../../shared/core/browser-skill'
+import { createSeenPlaces, shownTargets, TARGET_WORDS } from '../shared/browser-plan-targets'
 import { BROWSER_OPERATOR_REFUSED_WORDS, type BrowserOperatorRefusal } from '../shared/browser-operator'
 import type { OwnWords } from '../shared/own-words'
 import type { ChoiceQuestion, ChoiceResult } from '../shared/choice-prompt'
@@ -2021,7 +2023,7 @@ test('a draft run\'s card says which writes may delete or change what exists (th
   assert.equal(sentences.some(x => x.includes(BROWSER_SKILL_DRAFT_WORDS.marks['id-in-body'])), false)
   // Where it writes and reads, address by address, stays on the card apart from what is said first (no address there).
   assert.equal(addresses?.length, 2)
-  assert.match(addresses![0], /^書く先：\/coupons に送る（作る・保存する）：1回まで/)
+  assert.match(addresses![0], /^書く先：\/coupons に送る：1回まで/)
   assert.equal(addresses![1], CW.afterRead(['/coupons/{n}', '/coupons']))
   assert.equal(sentences.some(x => x.includes('/coupons')), false, JSON.stringify(sentences))
   t.wiring.cancel(COMPANY, FRAME_RUN)
@@ -2593,7 +2595,7 @@ test('a one-off request: what the card showed it writes to is not asked about ag
     if (asked) { t.wiring.allow(COMPANY, FRAME_RUN, false); await t.done }
     return { card, asked: asked?.ask?.items ?? null, sent: t.w.site.requests.length, told: JSON.stringify([t.w.promises, t.w.materials.at(-1)]) }
   }
-  const on = ['人数を増やした時の料金（番号 4）：送る /tickets/4/reply']
+  const on = ['人数を増やした時の料金（番号 4）：送る /tickets/4/reply', '送る：/customers/（番号）/save']
   const same = await run('/tickets/4/reply')
   assert.deepEqual([same.card, same.asked, same.sent], [on, null, 1])
   assert.equal(same.told.includes('人数を増やした時の料金（'), false, 'the name stays on the card')
@@ -2603,7 +2605,7 @@ test('a one-off request: what the card showed it writes to is not asked about ag
   }
   // Each frame is let go its own item alone.
   const both = await run('/customers/4/save', { shows: { address: '/tickets/4', title: '人数を増やした時の料金', elements: [...snapshot().elements, { ref: 9, role: 'link', name: '見本商事', path: '/customers/9', logLabel: '' }] } }, { targets: [...targets, { path: '/customers/9', name: '見本商事' }] })
-  assert.deepEqual([both.card, both.asked], [[...on, '見本商事（番号 9）：送る /customers/9/save'], [CW.askTarget('4')]])
+  assert.deepEqual([both.card, both.asked], [[on[0], '見本商事（番号 9）：送る /customers/9/save'], [CW.askTarget('4')]])
   // A number among the values it puts in names nothing it writes to.
   assert.deepEqual((await run('/customers/4/save', {}, { values: [{ label: '数量', value: '4' }] })).asked, [CW.askTarget('4')])
   // A given value says what is written to only while it is not what the write carries as something else.
@@ -2649,22 +2651,22 @@ test('a one-off request: what the card showed it writes to is not asked about ag
   await own.done
   // What is let go must be read on the card: out of shape, no card.
   const card = { ...JSON.parse(JSON.stringify(viewOf(own.wiring))), card: null }
-  for (const bad of [[4], '4', Array.from({ length: 9 }, () => 'a'), ['a'.repeat(401)]]) assert.equal(readBrowserWriteView({ ...card, targets: bad }, () => null), null)
-  assert.ok(readBrowserWriteView({ ...card, targets: ['a'] }, () => null))
+  for (const bad of [[4], '4', Array.from({ length: 33 }, () => 'a'), ['a'.repeat(1001)]]) assert.equal(readBrowserWriteView({ ...card, targets: bad }, () => null), null)
+  // As many writes and as long addresses and names as a plan may have never cost the card.
+  const long = (i: number, name: string) => ({ method: 'POST' as const, path: `/${'p'.repeat(BROWSER_SKILL_LIMITS.path - 8)}${i}/{n}`, query: 'q'.repeat(BROWSER_SKILL_LIMITS.writeQuery), fields: {}, name })
+  const sixteen = Array.from({ length: BROWSER_SKILL_LIMITS.writes }, (_, i) => long(i, '名'.repeat(80)))
+  const rows = shownTargets(sixteen.map((f, i) => ({ path: f.path.replace('{n}', '9'.repeat(64)), name: f.name, write: i + 1 })), createSeenPlaces(), sixteen, [{ value: '9'.repeat(64) }])
+  assert.ok(readBrowserWriteView({ ...card, targets: TARGET_WORDS.values(rows) }, () => null))
   for (const to of ['/tickets/4/reply', '/tickets/7/close']) assert.deepEqual((await two(to)).asked, null, to)
   // Not on the card, or not taken by the server: asked as ever.
   assert.deepEqual((await run('/tickets/4/reply', {}, { targets: [{ path: '/tickets/5', name: '別の件名' }] })).asked, [CW.askTarget('4')])
   assert.deepEqual((await run('/tickets/4/reply', { promiseAdd: { kind: 'no-answer' } })).asked, [CW.askTarget('4')])
 })
 
-test('a one-off plan says on its card what follows a ? — a number as one, a word as it stands — and calls a POST only a send', () => {
-  const f = (query: string | null) => ({ frame: 1, method: 'POST', path: '/orders/update', query, fields: {}, max: 1 }) as unknown as Parameters<typeof workPlanSentences>[0]['frames'][number]
-  const says = (query: string | null, oneOff = true) => workPlanSentences({ summary: '直します', affects: '', frames: [f(query)], oneOff }).slice(1)
-  assert.deepEqual(says('action=delete&id=13'), ['サイトへ書くこと：送る 1回まで', '書く先の番号：id=13。アドレスに付く言葉：action=delete'])
-  assert.deepEqual(says(null), ['サイトへ書くこと：送る 1回まで'])
-  // Said once: not again where it stands beside what is written to.
-  assert.equal(workPlanSentences({ summary: '直します', affects: '', frames: [f('id=13')], oneOff: true, targets: [{ frame: 1 }] }).length, 2)
-  assert.deepEqual(says('id=13', false), ['サイトへ書くこと：送る（作る・保存する） 1回まで'])
+test('a one-off plan calls a POST only a send, in sight and folded: it may delete; a procedure says it as ever', () => {
+  const frames = [{ frame: 1, method: 'POST', path: '/orders/update', query: 'id=13', fields: {}, max: 1 }] as unknown as Parameters<typeof workPlanSentences>[0]['frames']
+  assert.deepEqual([workPlanSentences({ summary: '直します', affects: '', frames, oneOff: true })[1], workPlanSentences({ summary: '直します', affects: '', frames })[1]], ['サイトへ書くこと：送る 1回まで', 'サイトへ書くこと：送る（作る・保存する） 1回まで'])
+  assert.deepEqual([workPlanAddresses(frames, [], true), workPlanAddresses(frames)].map(([a]) => a.includes('（作る・保存する）')), [false, true])
 })
 
 test('a plan of as many values as one may name comes on the card whole, and none of them is asked about again', async () => {
@@ -4478,7 +4480,7 @@ test('a draft run meets the long-text road: "<<値N>>" types the person\'s text 
   assert.deepEqual(t.w.typed, [value])
   // The draft's write promises no field (`body: []`): the field is asked by name on ［書いてよい］, nothing sent yet.
   assert.deepEqual(asked?.ask?.items, [CW.askField('title')])
-  assert.deepEqual([asked?.ask?.does, asked?.ask?.address], ['送る（作る・保存する）', '/coupons'])
+  assert.deepEqual([asked?.ask?.does, asked?.ask?.address], ['送る', '/coupons'])
   assert.deepEqual(t.w.site.requests, [])
   t.wiring.allow(COMPANY, FRAME_RUN, true)
   await running
