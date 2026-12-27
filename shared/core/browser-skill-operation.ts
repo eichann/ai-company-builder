@@ -31,7 +31,8 @@ const L = BROWSER_SKILL_OPERATION_LIMITS
 export const OPERATION_TAKES_KINDS = ['code', 'text', 'number', 'date'] as const
 export const OPERATION_GIVES_KINDS = ['code', 'number', 'date', 'choice'] as const
 export type OperationTakesKind = typeof OPERATION_TAKES_KINDS[number]
-export type OperationGivesKind = typeof OPERATION_GIVES_KINDS[number]
+/** `text`: no kind was declared (a read only): the words as they stand, for a text field and the person alone. */
+export type OperationGivesKind = typeof OPERATION_GIVES_KINDS[number] | 'text'
 
 export interface OperationTakes {
   label: string
@@ -39,7 +40,7 @@ export interface OperationTakes {
   required: boolean
   /** It names the one thing asked about (a read has exactly one). */
   key: boolean
-  /** The site's own heading(s) of it. */
+  /** The site's own heading(s) of it: where to look, never a condition. Empty: not said. */
   heading: readonly string[]
 }
 export interface OperationGives {
@@ -48,7 +49,7 @@ export interface OperationGives {
   /** Without it the question is not answered. */
   required: boolean
   heading: readonly string[]
-  /** `choice` only: each answer's id and how the site writes it. */
+  /** `choice` only: each answer's id and, where the company said, how the site writes it (empty: the reader judges). */
   options: Readonly<Record<string, readonly string[]>> | null
 }
 export interface BrowserSkillOperation {
@@ -122,27 +123,27 @@ export function parseBrowserSkillOperation(text: string): BrowserSkillOperationP
     if (key && !read) err(`${at}key は effect: read だけに書けます`)
     if (key && i.kind !== 'code' && i.kind !== 'text') err(`${at}key（どの1件か）の kind は code か text です。数や日付では、別の物と区別できません`)
     if (key && i.required === false) err(`${at}key は省けません`)
-    if (key && headingOf(i).length === 0) err(`${at}key には heading（サイトでの見出し）が要ります`)
     if (!key && i.heading !== undefined) err(`${at}heading は key の項目だけに書けます`)
     takes[name] = { label: labelOf(i), kind: i.kind as OperationTakesKind, required: i.required !== false, key, heading: headingOf(i) }
   }
   const gives: Record<string, OperationGives> = {}
   for (const [name, at, i] of items('gives', L.gives, ['label', 'kind', 'required', 'heading', 'options'])) {
-    if (!(OPERATION_GIVES_KINDS as readonly unknown[]).includes(i.kind)) err(`${at}kind は ${OPERATION_GIVES_KINDS.join('・')} のどれかです（自由な文は返せません）`)
+    const free = i.kind === undefined && read
+    if (!free && !(OPERATION_GIVES_KINDS as readonly unknown[]).includes(i.kind)) err(`${at}kind は ${OPERATION_GIVES_KINDS.join('・')} のどれかです${read ? '（ふつうの文なら kind を書きません。文字の欄にだけ入ります）' : ''}`)
     let options: Record<string, readonly string[]> | null = null
     if (i.kind === 'choice') {
       const o = i.options
       if (!read) err(`${at}kind: choice は effect: read だけに書けます`)
-      if (headingOf(i).length === 0) err(`${at}kind: choice には heading（サイトでの見出し）が要ります。途中の段の状態と区別するためです`)
-      if (!isYamlMap(o) || Object.keys(o).length === 0 || Object.keys(o).length > L.options || !Object.entries(o).every(([id, words]) => ONTOLOGY_NAME_RE.test(id) && lines(words))) {
-        err(`${at}options は「選択肢（英小文字）: [サイトに書いてある言葉]」の形です（${L.options} 個まで、言葉はそれぞれ ${L.words} 個・${L.label} 字まで）`)
+      if (Array.isArray(o) && o.length > 0 && o.length <= L.options && o.every(id => typeof id === 'string' && ONTOLOGY_NAME_RE.test(id)) && new Set(o).size === o.length) options = Object.fromEntries((o as string[]).map(id => [id, []]))
+      else if (!isYamlMap(o) || Object.keys(o).length === 0 || Object.keys(o).length > L.options || !Object.entries(o).every(([id, words]) => ONTOLOGY_NAME_RE.test(id) && lines(words))) {
+        err(`${at}options は「選択肢（英小文字）: [サイトに書いてある言葉]」の形です（言葉を決めないなら [選択肢, 選択肢]。${L.options} 個まで、言葉はそれぞれ ${L.words} 個・${L.label} 字まで）`)
       } else {
         options = o as Record<string, string[]>
         const words = Object.values(options).flat().map(same)
         if (new Set(words).size !== words.length) err(`${at}options に同じ言葉が2度あります。どの選択肢か決められません`)
       }
     } else if (i.options !== undefined) err(`${at}options は kind: choice だけに書けます`)
-    gives[name] = { label: labelOf(i), kind: i.kind as OperationGivesKind, required: i.required === true, heading: headingOf(i), options }
+    gives[name] = { label: labelOf(i), kind: free ? 'text' : i.kind as OperationGivesKind, required: i.required === true, heading: headingOf(i), options }
   }
   for (const [key, group] of [['takes', takes], ['gives', gives]] as const) {
     const labels = Object.values(group).map(i => same(i.label))

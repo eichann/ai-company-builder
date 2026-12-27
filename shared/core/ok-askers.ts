@@ -18,6 +18,10 @@ const ASKER_FIELDS = ['assignee', 'requested_by'] as const
 /** What the ledger is read for: an entry's people, the state it moved to and what it changed. */
 export type AskerEntry = Pick<LedgerEntry, 'version' | 'fromState' | 'toState' | 'actorId' | 'onBehalfOf' | 'changes' | 'reversesVersion'>
 
+/** Whom a record is for, as these values name them. */
+export const askersNamed = (values: Readonly<Record<string, unknown>>): string[] =>
+  ASKER_FIELDS.map(f => values[f]).filter((v): v is string => typeof v === 'string' && v !== '')
+
 export interface AskedWrite {
   /** The values the write would leave: whoever it puts in as assignee or asker counts too. */
   after: Readonly<Record<string, unknown>>
@@ -37,7 +41,7 @@ export function askersOf(ledger: (() => readonly AskerEntry[]) | null, write: As
   const out = new Set<string>()
   const add = (v: unknown) => { if (typeof v === 'string' && v !== '') out.add(v) }
   write.askedBy.forEach(add)
-  ASKER_FIELDS.forEach(f => add(write.after[f]))
+  askersNamed(write.after).forEach(add)
   if (ledger === null) return out
   let history: readonly AskerEntry[]
   try { history = ledger() } catch { return null }

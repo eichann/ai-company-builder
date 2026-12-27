@@ -48,7 +48,7 @@ export async function madeUpCommand(dir: string, from: readonly string[], report
     writeFileSync(file, madeUpPage(page))
     const lines = sectionsOf(page).flatMap(s => [...s.waits, ...s.lines])
     console.log(`AI が決めた事 ${lines.length}件: ${file}（開くだけで見られます）`)
-    for (const l of lines) console.log(`- ${l.text}`)
+    for (const l of lines) console.log(`- ${l.text}${'near' in l && l.near !== undefined ? `（近い元の言葉：${l.near}）` : ''}`)
     return 0
   } catch (err) { return not(err instanceof Error ? err.message : String(err)) }
 }

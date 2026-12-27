@@ -101,7 +101,7 @@ export function askersOfPayload(records: Pick<RecordRepository, 'ledger'>, p: Ap
   if (!isRecordActionPayload(p) && !isPluginOperationPayload(p)) return null
   const after = Object.fromEntries(p.changes.map(c => [c.field, c.after]))
   const id = p.record?.id
-  return askersOf(id == null ? null : () => records.ledger(id), { after, moves: p.changes.some(c => c.field === 'state'), askedBy })
+  return askersOf(id == null ? null : () => records.ledger(id), { after, moves: p.changes.some(c => c.field === 'state'), askedBy: [...askedBy, ...(isPluginOperationPayload(p) ? p.askers ?? [] : [])] })
 }
 
 export function createApprovalAccess(deps: ApprovalAccessDeps) {
