@@ -7,6 +7,7 @@ import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { test } from 'node:test'
+import { AGENTS } from '../../client/shared/agents/registry'
 import { checkFolder } from '../src/checker'
 import { parsePluginManifest, type PluginManifest } from '../src/contract'
 import { PROOFS, reachLines, stepReach, type StepReach } from '../src/step-reach'
@@ -40,6 +41,7 @@ test('備品購入: 自動で始まる手順', () => {
   ◎ 書く 記録を動かす操作は「下書きを残す」「書けずに担当へ戻す」だけ
   ・ 作る 新しい記録の種類は絞られません（creates で絞れます）
   ・ 作る 記録に付けるファイルは絞られません
+  ◎ 人に聞く 同僚への質問を書けます（担当の人が押すまで届きません）
   ◎ 使えない メールの下書きと送信、つなぎ先への書き込み、Web の検索、サイトの操作、会社のファイル、PC のコマンドは使えません`)
 })
 
@@ -51,21 +53,25 @@ test('法人営業: 連携を使う、人の手順と自動の手順', () => {
   ◎ 書く 記録を動かす操作は「打ち合わせの反映を終える」「反映できずに担当へ渡す」「次のアクションを決める」だけ
   ・ 作る 新しい記録の種類は絞られません（creates で絞れます）
   ・ 作る 記録に付けるファイルは絞られません
+  ◎ 人に聞く 同僚への質問を書けます（担当の人が押すまで届きません）
   ◎ 使えない メールの下書きと送信、つなぎ先への書き込み、Web の検索、サイトの操作、会社のファイル、PC のコマンドは使えません
 
 手順「提案書を用意する」 人が始めて、その人と進める
   ◎ 読む 始めた人が見られない記録は、読めません
   ・ 読む・書く 記録も、PC にある会社のファイルも、この仕事の分だけには絞られません
-  ◎ 保存 ファイルを作る・直す道具で書けるのは、本人だけのフォルダ「提案書を用意する」の中だけ
-  ◎ つなぎ先 「HubSpot から最新を取る」「取引の項目を HubSpot に書き戻す」だけ。「金額」は、人が承認するまで書きません
+  ・ 保存 置き場所は本人だけのフォルダ（初めの設定では「提案書を用意する」）と頼みますが、必ず断る仕組みはありません
+  ・ 使える PC のコマンドと、会社の鍵を使うスクリプトは使えます。この仕事の分だけには絞られません
+  ◎ つなぎ先 このプラグインの操作は「HubSpot から最新を取る」「取引の項目を HubSpot に書き戻す」だけ。「金額」は、人が承認するまで書きません
   △ つなぎ先 書いた後にだれが見られるかは、つなぎ先の設定しだいです
   ・ 送る Web の検索と、サイトを開くことはできます
-  ◎ 送る メールは下書きまでで、送るのは人です
+  ◎ 送る ACB のメールの道具は下書きまでで、送るのは人です
   会社が「自動で始める」にした時の違い
   ◎ 書く 記録を動かす操作は「打ち合わせの反映を終える」「反映できずに担当へ渡す」「次のアクションを決める」だけ
   ・ 作る 新しい記録の種類は絞られません（creates で絞れます）
   ・ 作る 記録に付けるファイルは絞られません
-  ・ つなぎ先 会社が「自動」と決めた欄は、人が押さなくても書けます
+  ◎ 保存 ファイルを作る・直す道具で書けるのは、本人だけのフォルダ（初めの設定では「提案書を用意する」）の中だけ
+  ・ つなぎ先 会社が「人がいなくても書いてよい」と選んだ時だけ、選んだ欄を人の押しなしで書きます
+  ◎ 人に聞く 同僚への質問を書けます（担当の人が押すまで届きません）
   ◎ 使えない メールの下書きと送信、Web の検索、サイトの操作、PC のコマンドは使えません`)
 })
 
@@ -74,14 +80,16 @@ test('外のサイトへの申請: サイトは会社の Skill しだいと言�
 手順「備品の申請をサイトに入れる」 人が始めて、その人と進める
   ◎ 読む 始めた人が見られない記録は、読めません
   ・ 読む・書く 記録も、PC にある会社のファイルも、この仕事の分だけには絞られません
-  ◎ 保存 ファイルを作る・直す道具で書けるのは、本人だけのフォルダ「備品の申請をサイトに入れる」の中だけ
+  ・ 保存 置き場所は本人だけのフォルダ（初めの設定では「備品の申請をサイトに入れる」）と頼みますが、必ず断る仕組みはありません
+  ・ 使える PC のコマンドと、会社の鍵を使うスクリプトは使えます。この仕事の分だけには絞られません
   △ サイト 開くサイトは会社の Skill（goods-apply-form）で決まります。ここでは中身を見ていません
   ・ 送る Web の検索と、サイトを開くことはできます
-  ◎ 送る メールは下書きまでで、送るのは人です
+  ◎ 送る ACB のメールの道具は下書きまでで、送るのは人です
   会社が「自動で始める」にした時の違い
   ◎ 書く 記録を動かす操作は「サイトに入れ始める」「届いていた」だけ
   ・ 作る 新しい記録の種類は絞られません（creates で絞れます）
   ・ 作る 記録に付けるファイルは絞られません
+  ◎ 人に聞く 同僚への質問を書けます（担当の人が押すまで届きません）
   ◎ 使えない メールの下書きと送信、つなぎ先への書き込み、Web の検索、サイトの操作、会社のファイル、PC のコマンドは使えません`)
 })
 
@@ -138,6 +146,26 @@ test('人の手順: 道具が増えれば、絞られない物として言う', 
   // By itself: the web and the sending role are gone (the server's own ceiling), the files are not.
   assert.deepEqual([row(auto, 'web'), row(auto, 'connector.roles')?.items, row(auto, 'files.other')?.mark], [undefined, ['mail.read'], 'asked'])
   assert.deepEqual([row(auto, 'records.none')?.mark, row(auto, 'records.actions')?.items], ['refused', []])
+})
+
+test('人の手順の保存は、選べる AI の全部が守れる時だけ「ACB が断る」と言える', () => {
+  const every = Object.values(AGENTS).every(a => a.capabilities.writeGuard)
+  for (const name of ['sales', 'goods'] as const) {
+    const person = reachOf(name).find(r => r.start === 'person')!
+    assert.ok(every || row(person, 'files.write')?.mark === 'asked')
+  }
+})
+
+test('同じ役目の読む・送るを両方書いても、1つの言葉で言う', () => {
+  const [person, auto] = withSteps(`  look:
+    label: 調べる
+    for: { type: purchase, state: writing }
+    start: person
+    procedure: { default: steps/draft-order.md }
+    tools: [records]
+    connector_roles: [mail.read, mail.send]`)
+  assert.equal(row(person, 'connector.roles')?.text, 'ACB のメールや予定などの道具は「メールを読む・送る」だけ')
+  assert.equal(row(auto, 'connector.roles')?.text, 'ACB のメールや予定などの道具は「メールを読む・送る（読むだけ）」だけ')
 })
 
 test('連携が手元に無い時は、断るとも断らないとも言わない', () => {

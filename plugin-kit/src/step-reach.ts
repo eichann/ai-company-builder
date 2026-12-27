@@ -43,6 +43,7 @@ export const PROOFS = {
   toolCeiling: { file: STEP_TOOLS, title: 'the tool ceiling maps each declared tool and nothing else' },
   jobCeiling: { file: 'client/tests/job-step-runs.test.ts', title: "its ceiling: the server's routes for its tools, of the writes only what it declares, and job_report" },
   folder: { file: 'client/tests/step-deliverable-folder.test.ts', title: 'a step writes inside its deliverable folder; anywhere else is refused with the plain reason' },
+  asksPerson: { file: 'server/tests/integration/permission-paths.test.ts', title: '人に聞く' },
   mailByPerson: { file: 'server/tests/integration/outbound-mail.test.ts', title: 'an AI token reaches no send path; nothing is sent' },
 } as const satisfies Record<string, { file: string; title: string }>
 export type Proof = keyof typeof PROOFS
@@ -51,7 +52,7 @@ interface Said {
   /** Never changes for the same matter, whatever the words. */
   id: string
   start: ReachStart
-  about: '読む' | '書く' | '作る' | '保存' | 'つなぎ先' | 'サイト' | '送る' | '読む・書く' | '使えない'
+  about: '読む' | '書く' | '作る' | '保存' | 'つなぎ先' | 'サイト' | '送る' | '読む・書く' | '使える' | '使えない' | '人に聞く'
   text: string
   /** What the line is about, by its declared name (`purchase.save_text`, `update_deal`). */
   items?: string[]
@@ -120,7 +121,7 @@ function connectorRows(w: World, name: string, step: PluginStep, start: ReachSta
   const operations = Object.entries(manifest.operations).filter(([n, op]) => op.who.includes('ai') && reaches(op, call) && stepAllowsOperation(step, manifest, n))
   const calls = Object.entries(manifest.calls ?? {}).filter(([n, c]) => c.who.includes('ai') && c.kind !== 'act' && stepAllowsCall(step, manifest, n))
   const proof = start === 'person' ? 'personStep' as const : BY_START[start].operations
-  if (operations.length + calls.length === 0) return [{ ...said, id: 'connector.operations', mark: 'refused', text: '使える操作はありません', items: [], proof: [proof] }]
+  if (operations.length + calls.length === 0) return [{ ...said, id: 'connector.operations', mark: 'refused', text: 'このプラグインの操作で使える物はありません', items: [], proof: [proof] }]
   const first = operations.filter(([, op]) => asksFirst(op))
   const money = operations.filter(([, op]) => op.kind === 'update' && !asksFirst(op)).flatMap(([n, op]) => {
     const type = manifest.objects[op.object]?.recordType
@@ -128,14 +129,14 @@ function connectorRows(w: World, name: string, step: PluginStep, start: ReachSta
   })
   const rows: ReachRow[] = [{
     ...said, id: 'connector.operations', mark: 'refused',
-    text: `${quoted([...operations, ...calls].map(([, o]) => o.label))}だけ`
+    text: `${start === 'person' ? 'このプラグインの操作は' : ''}${quoted([...operations, ...calls].map(([, o]) => o.label))}だけ`
       + (first.length ? `。${quoted(first.map(([, o]) => o.label))}は、承認のお願いまでです` : '')
       + (money.length ? `。${quoted(money.map(f => f.label))}は、人が承認するまで書きません` : ''),
     items: [...operations, ...calls].map(([n]) => n),
     approval: [...first.map(([n]) => n), ...money.map(f => f.name)],
     proof: [proof, ...(first.length ? ['asksFirst' as const] : []), ...(money.length ? [start === 'person' ? 'moneyAsked' as const : 'moneyInRun' as const] : [])],
   }]
-  if (start !== 'person' && operations.some(([, op]) => op.kind === 'update' && !asksFirst(op))) rows.push({ ...said, id: 'connector.automatic', mark: 'asked', text: '会社が「自動」と決めた欄は、人が押さなくても書けます' })
+  if (start !== 'person' && operations.some(([, op]) => op.kind === 'update' && !asksFirst(op))) rows.push({ ...said, id: 'connector.automatic', mark: 'asked', text: '会社が「人がいなくても書いてよい」と選んだ時だけ、選んだ欄を人の押しなしで書きます' })
   if (operations.some(([, op]) => op.kind !== 'read')) rows.push({ ...said, id: 'connector.audience', mark: 'service', text: '書いた後にだれが見られるかは、つなぎ先の設定しだいです' })
   return rows
 }
@@ -143,28 +144,33 @@ function connectorRows(w: World, name: string, step: PluginStep, start: ReachSta
 /** The core connectors' roles (mail, calendar…) the step may use. */
 function roleRows(step: PluginStep, start: ReachStart): ReachRow[] {
   if (step.connectorRoles.length === 0) return []
-  const words = step.connectorRoles.map(r => { const n = r.split('.')[0]; return has(CONNECTOR_ROLES, n) ? CONNECTOR_ROLES[n as keyof typeof CONNECTOR_ROLES].label + (connectorRoleOnlyReads(r) ? '（読むだけ）' : '') : r })
-  return [{ id: 'connector.roles', start, about: 'つなぎ先', mark: 'refused', text: `メールや予定などの道具は${quoted(words)}だけ`, items: step.connectorRoles, proof: [start === 'person' ? 'personStep' : BY_START[start].roles] }]
+  // One word for each job, however many of its operations are written.
+  const words = [...new Set(step.connectorRoles.map(r => r.split('.')[0]))].map(n => (has(CONNECTOR_ROLES, n)
+    ? CONNECTOR_ROLES[n as keyof typeof CONNECTOR_ROLES].label + (step.connectorRoles.filter(r => r.split('.')[0] === n).every(connectorRoleOnlyReads) ? '（読むだけ）' : '') : n))
+  return [{ id: 'connector.roles', start, about: 'つなぎ先', mark: 'refused', text: `ACB のメールや予定などの道具は${quoted(words)}だけ`, items: step.connectorRoles, proof: [start === 'person' ? 'personStep' : BY_START[start].roles] }]
 }
 
-const folderRow = (name: string, step: PluginStep, start: ReachStart): ReachRow => {
+const folderOf = (name: string, step: PluginStep) => {
   const folder = deliverableFolderOf(name, step.label, null)
-  return { id: 'files.write', start, about: '保存', mark: 'refused', text: `ファイルを作る・直す道具で書けるのは、本人だけのフォルダ「${folder}」の中だけ`, folder, proof: ['folder'] }
+  return { id: 'files.write', about: '保存' as const, folder, said: `本人だけのフォルダ（初めの設定では「${folder}」）` }
 }
 
 function personRows(w: World, name: string, step: PluginStep): ReachRow[] {
   const start = 'person' as const
+  const { said, ...folder } = folderOf(name, step)
   const skills = step.browserSkills ?? []
   return [
     { id: 'records.unreadable', start, about: '読む', mark: 'refused', text: '始めた人が見られない記録は、読めません', proof: ['unreadable'] },
     { id: 'records.other', start, about: '読む・書く', mark: 'asked', text: '記録も、PC にある会社のファイルも、この仕事の分だけには絞られません' },
-    folderRow(name, step, start),
+    // When this may be said as refused: tests/step-reach.test.ts.
+    { ...folder, start, mark: 'asked', text: `置き場所は${said}と頼みますが、必ず断る仕組みはありません` },
+    { id: 'commands', start, about: '使える', mark: 'asked', text: 'PC のコマンドと、会社の鍵を使うスクリプトは使えます。この仕事の分だけには絞られません' },
     ...connectorRows(w, name, step, start),
-    ...(w.manifest.uses && !step.tools.includes('plugin_operations') ? [{ id: 'none', start, about: '使えない', mark: 'refused', text: 'つなぎ先の操作は使えません', items: ['connector'], proof: ['personStep'] } satisfies ReachRow] : []),
+    ...(w.manifest.uses && !step.tools.includes('plugin_operations') ? [{ id: 'none', start, about: '使えない', mark: 'refused', text: 'このプラグインからの、つなぎ先の操作は使えません', items: ['connector'], proof: ['personStep'] } satisfies ReachRow] : []),
     ...roleRows(step, start),
     ...(skills.length ? [{ id: 'sites', start, about: 'サイト', mark: 'service', text: `開くサイトは会社の Skill（${skills.join('、')}）で決まります。ここでは中身を見ていません`, items: skills } satisfies ReachRow] : []),
     { id: 'web', start, about: '送る', mark: 'asked', text: 'Web の検索と、サイトを開くことはできます' },
-    { id: 'mail', start, about: '送る', mark: 'refused', text: 'メールは下書きまでで、送るのは人です', proof: ['mailByPerson'] },
+    { id: 'mail', start, about: '送る', mark: 'refused', text: 'ACB のメールの道具は下書きまでで、送るのは人です', proof: ['mailByPerson'] },
   ]
 }
 
@@ -180,7 +186,7 @@ function unattendedRows(w: World, name: string, declared: PluginStep, start: Exc
     rows.push({ id: 'records.unreadable', start, about: '読む', mark: 'refused', text: '担当の人が見られない記録は、読めません', proof: ['unreadable'] })
     rows.push({ id: 'records.other', start, about: '読む', mark: 'asked', text: '担当の人が見られる記録は、ほかの仕事の物も読めます（この1件だけには絞られません）' })
   } else rows.push({ id: 'records.none', start, about: '読む', mark: 'refused', text: '記録を探して開く道具は持ちません', proof: [ceiling] })
-  if (start === 'event') rows.push({ id: 'minutes', start, about: '読む', mark: 'refused', text: '議事録は、きっかけになった会議の物だけ', proof: ['event'] })
+  if (start === 'event') rows.push({ id: 'minutes', start, about: '読む', mark: 'refused', text: '議事録の本文は、きっかけになった会議の物だけ', proof: ['event'] })
   if (files) rows.push({ id: 'files.other', start, about: '読む', mark: 'asked', text: 'PC にある会社のファイルも読めます（この仕事の分だけには絞られません）' })
 
   const run = callOf({ kind: 'ai', runId: name })
@@ -201,7 +207,10 @@ function unattendedRows(w: World, name: string, declared: PluginStep, start: Exc
     })
   }
   if (stepRunMayWrite(step, { kind: 'files' })) rows.push({ id: 'records.files', start, about: '作る', mark: 'asked', text: '記録に付けるファイルは絞られません' })
-  if (!inJob && step.tools.includes('files_write')) rows.push(folderRow(name, step, start))
+  if (!inJob && step.tools.includes('files_write')) {
+    const { said: where, ...folder } = folderOf(name, step)
+    rows.push({ ...folder, start, mark: 'refused', text: `ファイルを作る・直す道具で書けるのは、${where}の中だけ`, proof: ['folder'] })
+  }
 
   const connector = inJob ? [] : connectorRows(w, name, step, start)
   rows.push(...connector, ...roleRows(step, start))
@@ -209,6 +218,8 @@ function unattendedRows(w: World, name: string, declared: PluginStep, start: Exc
   if (web) rows.push({ id: 'web', start, about: '送る', mark: 'asked', text: 'Web の検索はできます（検索の言葉は外に出ます）' })
   const drafts = stepRunMayWrite(step, { kind: 'mail-draft' })
   if (drafts) rows.push({ id: 'mail', start, about: '送る', mark: 'refused', text: 'メールは下書きまでで、送るのは人です', proof: ['mailByPerson'] })
+  // A run a clock or a meeting started asks nobody (the same row of the table: refused).
+  if (!inJob) rows.push({ id: 'question', start, about: '人に聞く', mark: 'refused', text: '同僚への質問を書けます（担当の人が押すまで届きません）', proof: ['asksPerson'] })
   const cannot = ([
     [drafts, 'mail', 'メールの下書きと送信', inJob ? 'jobCeiling' : 'noRecords'],
     [connector.length > 0, 'connector', 'つなぎ先への書き込み', noOperations],
