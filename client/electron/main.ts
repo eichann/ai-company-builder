@@ -63,6 +63,9 @@ import { APP_LINK_SCHEME, appLinkInArgs } from './features/app-link/link'
 import { registerEnvIpc } from './features/env/ipc'
 import { registerBackupsIpc } from './features/backups/ipc'
 import { registerFsIpc } from './features/fs/ipc'
+import { registerDocumentPreviewIpc } from './features/document-preview/ipc'
+import { drawWithQuickLook } from './features/document-preview/quick-look'
+import { osAbilities } from './os-abilities'
 import { createPageSaver, registerReplyPagesIpc } from './features/reply-pages/ipc'
 import { wireSync, PRIVATE_HELD_DIR } from './features/sync/wire'
 import { isolateCheckoutFor } from './sync/private-sync'
@@ -200,7 +203,6 @@ import { LINES as LSTEP_LINES } from '../browser-lines/lstep'
 import { wireBrowserInspections } from './features/browser/inspect'
 import { wireBrowserWriteLines } from './features/browser/write-lines'
 import { wireBrowserBrowse } from './features/browser/browse'
-import { browserOperatorToolset } from '../shared/browser-operator-toolsets'
 import { readCsvTable } from '../shared/browser-csv'
 import { wireBrowserWork } from './features/browser/work'
 import { createCarriedValues, workWithCarried } from './features/browser/carried-values'
@@ -1190,8 +1192,6 @@ const browserBrowses = wireBrowserBrowse({
   parentEnv: () => shellEnv.env(),
   busyWindows: browserPlans.busyWindows,
   pendingEnds: browserPendingEnds,
-  // This PC's tool set for the operator (Settings → ブラウザ操作; agent-browser.md "The operator's tool sets").
-  toolset: () => browserOperatorToolset(config.load().browserOperatorToolset),
 })
 onSignOut.forget(() => browserBrowses.clear())
 // What a site shows of a record's thing (features/browser/seen.ts): ［状況を見る］ on its card, and the looks at the times of a
@@ -1301,7 +1301,6 @@ const browserWorks = wireBrowserWork({
   },
   busyWindows: browserPlans.busyWindows,
   pendingEnds: browserPendingEnds,
-  toolset: () => browserOperatorToolset(config.load().browserOperatorToolset),
   // A card began or stopped waiting for the member: 受け箱 and a business plugin's screen read the list again.
   onWaiting: companyId => appWindow.send('browserLines:waitingChanged', { companyId }),
   attachments: browserAttachments,
@@ -1562,6 +1561,13 @@ const files = registerFsIpc(ipc, {
   generation: () => session.generation(),
 })
 lifecycle.beforeQuit(() => files.closeWatchers())
+// A Word or Excel file shown to be read: drawn by macOS from a copy. Elsewhere nothing draws them yet.
+registerDocumentPreviewIpc(ipc, {
+  paths: allowedRoots,
+  ...(osAbilities().drawsDocuments ? { draw: drawWithQuickLook } : {}),
+  workRoot: path.join(app.getPath('userData'), 'document-previews'),
+  generation: () => session.generation(),
+})
 // A rich reply kept as a page in the member's 今日のフォルダ (features/reply-pages): main alone builds its path.
 registerReplyPagesIpc(ipc, {
   paths: allowedRoots,

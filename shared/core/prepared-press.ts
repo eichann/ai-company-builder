@@ -56,5 +56,8 @@ export function pressOutcome(states: readonly SlotState[], settled: readonly boo
   return open.every(s => s === 'waiting') ? 'waiting' : 'stopped'
 }
 
-/** The approval's reason when the run's own person presses what their run prepared (owner decision D1). */
+/**
+ * The approval's reason when a person presses what they looked at and no reason is theirs to give: the run's own person on
+ * what their run prepared (owner decision D1), and who is shown no reason of the request (`reasonHidden`). Never one to send back with.
+ */
 export const PRESSED_REASON = '内容を確かめて押しました'

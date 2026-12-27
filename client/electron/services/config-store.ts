@@ -21,11 +21,6 @@ export interface AppConfig {
   docbaseCookie?: string
   /** Extra environment variable names passed to AI processes (agents/agent-env.ts). */
   agentEnvPassthrough?: string[]
-  /**
-   * The operator's tool set of 「ブラウザ操作」 on this PC (`BROWSER_OPERATOR_TOOLSETS`; agent-browser.md "The operator's tool sets").
-   * Read through `browserOperatorToolset`: anything else is the default.
-   */
-  browserOperatorToolset?: string
   /** Where the last consultation window (「別ウィンドウで開く」) was; the next one opens there. */
   chatWindowBounds?: { x?: number; y?: number; width: number; height: number }
   /** とまり's settings per account (`features/tomari/settings.ts`; read through `readTomariSettings`). */

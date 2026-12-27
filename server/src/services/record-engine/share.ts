@@ -36,6 +36,9 @@ export const INVITE_ACTION = 'invite'
 /** The ledger action of taking people, groups or departments off a members-only record's list. */
 export const REMOVE_MEMBERS_ACTION = 'remove_members'
 
+/** Types only ever seen by the people on their list: 「部署に出す」 is not for them (a 「仕事の説明」, owner decision 2026-12-27). */
+const ON_THEIR_LIST_ONLY: ReadonlySet<string> = new Set(['work_story'])
+
 const STALE = 'ほかの人が先に変えました。最新の状態を見てからもう一度お試しください'
 /** The groups and departments on a row's list, as subjects (without who is in them). */
 const setsOf = (row: { memberSets?: readonly RecordSetSubject[] }): RecordSetSubject[] => (row.memberSets ?? []).map(s => ({ type: s.type, id: s.id }))
@@ -125,6 +128,7 @@ export function sharing(ctx: EngineContext) {
       // readable and members-only means the member is on its list.
       if (row.personalOwner !== member.userId && row.members === null) return conflict('この記録はもうほかの人にも見えています', 'NOT_PERSONAL')
       if (row.audience !== null) return conflict(AUDIENCE_DECIDED.error, AUDIENCE_DECIDED.code)
+      if (ON_THEIR_LIST_ONLY.has(row.type)) return conflict('この種類の記録は、部署や会社には出せません。見せたい人を招待してください', 'LIST_ONLY')
       const def = currentTypes(records).get(row.type)?.definition
       if (!def) return conflict('この記録の型の定義がありません', 'TYPE_UNKNOWN')
       const parsed = bodyOf(body)

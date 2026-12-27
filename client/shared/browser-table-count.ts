@@ -104,6 +104,7 @@ export const TABLE_COUNT_PROMPT = [
   'asked は、ask にある行の全部に答える。1件の中身なら "row":true。小計・合計・注意書き・見出しの前後の文など、件数に入れない行なら "row":false。ask に無い行は除けない。',
   'condition は、target に条件があるか。無ければ {"kind":"none"}。期間なら {"kind":"date","column":<日付の列の番号>,"from":"YYYY-MM-DD","to":"YYYY-MM-DD"}（今日は today）。店や状態など、ほかの条件が1つでもあれば {"kind":"other"}。ファイルがもう絞ってあるように見えても、target にある条件を書く。',
   'again がある時は、前の答え（previous）では数を出せなかった。notNumbers は合計する列で数字でなかった所、ask には答える行が増えている。答えの全部を、もう一度返す。',
+  'again に brackets がある時は、それが合計する列の数にかっこが付いた行。target・見出し・注意書き・行の言葉を見て、かっこがマイナス（返金・値引き・赤字など、引く数）と言い切れる時だけ、答えに "brackets":"minus" を足す。内数（ほかの行に含まれる数）かもしれない、どちらとも決まらない時は "brackets":null。',
   OPERATOR_OUTSIDE_LINE,
 ].join('\n')
 
@@ -117,9 +118,11 @@ export interface TablePointing {
   rows: ReadonlySet<number>
   leaveOut: ReadonlySet<number>
   condition: TableCondition
+  /** Numbers in brackets are for certain a minus. */
+  minus: boolean
 }
 /** Why the first pointing gave no number: what is asked once more. */
-interface Again { notNumbers: number[]; ask: number[] }
+interface Again { notNumbers: number[]; ask: number[]; /** Rows with their amount in brackets: a minus, or a part of another row (内数), as only the table's words tell. */ brackets: number[] }
 
 const place = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 1
 const day = (v: unknown): v is string => {
@@ -146,11 +149,11 @@ export function readPointing(text: string, items: number, ask: readonly number[]
   const c = v.condition as { kind?: unknown; column?: unknown; from?: unknown; to?: unknown } | null | undefined
   const condition: TableCondition | null = c?.kind === 'none' || c?.kind === 'other' ? { kind: c.kind }
     : c?.kind === 'date' && place(c.column) && day(c.from) && day(c.to) && c.from <= c.to ? { kind: 'date', column: c.column, from: c.from, to: c.to } : null
-  return condition && { fits: v.fits, items: takes, headings: v.headings, column, rows, leaveOut, condition }
+  return condition && { fits: v.fits, items: takes, headings: v.headings, column, rows, leaveOut, condition, minus: v.brackets === 'minus' }
 }
 
-/** All the AI is given; null when the lines it must answer for do not fit. */
-function material(asked: { target: string; items: readonly string[]; today: string }, survey: TableSurvey, ask: readonly number[], lines: ReadonlyMap<number, readonly string[]>, again?: { text: string; notNumbers: readonly number[] }): unknown {
+/** All the AI is given; null when the lines it must answer for, or judge by, do not fit. */
+function material(asked: { target: string; items: readonly string[]; today: string }, survey: TableSurvey, ask: readonly number[], lines: ReadonlyMap<number, readonly string[]>, again?: { text: string } & Omit<Again, 'ask'>): unknown {
   let left = L.shown
   const shown = new Map<number, string>()
   const show = (line: number) => {
@@ -162,8 +165,8 @@ function material(asked: { target: string; items: readonly string[]; today: stri
     shown.set(line, text)
   }
   const order = [...lines.keys()].sort((a, b) => a - b)
-  for (const line of [...order.slice(0, 10), ...ask, ...(again?.notNumbers ?? []), ...order]) show(line)
-  if (!ask.every(line => shown.has(line))) return null
+  for (const line of [...order.slice(0, 10), ...ask, ...(again?.notNumbers ?? []), ...(again?.brackets ?? []), ...order]) show(line)
+  if (![...ask, ...(again?.brackets ?? [])].every(line => shown.has(line))) return null
   return {
     target: outsideValue(asked.target),
     items: asked.items.map(outsideValue),
@@ -172,7 +175,7 @@ function material(asked: { target: string; items: readonly string[]; today: stri
     onlySomeLinesShown: shown.size < survey.lines,
     page: { outside: [...shown].sort(([a], [b]) => a - b).map(([line, text]) => `${line}: ${text}`).join('\n') },
     ask,
-    ...(again ? { again: { previous: again.text, notNumbers: again.notNumbers } } : {}),
+    ...(again ? { again: { previous: again.text, notNumbers: again.notNumbers, ...(again.brackets.length > 0 ? { brackets: again.brackets } : {}) } } : {}),
   }
 }
 
@@ -220,7 +223,7 @@ export interface TableProof {
   /** Cells of the added column with nothing in them; lines with nothing in them. */
   emptyCells: number
   emptyLines: number
-  /** Amounts in brackets, taken off: some tables write a part of the row above that way (内数), which is for the person to see. */
+  /** Amounts in brackets, taken off as the AI read them: for the person to see. */
   brackets: number
   period: { column: number; from: string; to: string } | null
   /** Columns (from 1) with a heading another one has too: why the AI may have left a sum open. */
@@ -267,7 +270,7 @@ async function countBy(source: CsvSource, survey: TableSurvey, p: TablePointing,
   const at = p.items.includes('sum') ? p.column! - 1 : null
   const onDay = p.condition.kind === 'date' ? p.condition : null
   if (Math.max(at ?? 0, (onDay?.column ?? 1) - 1) >= survey.width) return no('not-pointed')
-  const again: Again = { notNumbers: [], ask: [] }
+  const again: Again = { notNumbers: [], ask: [], brackets: [] }
   const leftOut: number[] = []
   const number = readOnce(cellNumber), date = readOnce(cellDay)
   let line = 0, above = 0, first = 0, last = 0, rows = 0, emptyCells = 0, emptyLines = 0
@@ -344,7 +347,7 @@ async function countBy(source: CsvSource, survey: TableSurvey, p: TablePointing,
     if (cells.some(unitInRow)) return no('scale-written')
     if (empty(cells[at])) { emptyCells++; continue }
     const is = number(cells[at])
-    if (is?.by === 'brackets') brackets++
+    if (is?.by === 'brackets' && ++brackets <= L.last && !p.minus) again.brackets.push(line)
     signs ||= is?.by === 'sign'
     const v = is?.value ?? null
     if (v === null) { if (again.notNumbers.length < L.last) again.notNumbers.push(line); continue }
@@ -357,9 +360,9 @@ async function countBy(source: CsvSource, survey: TableSurvey, p: TablePointing,
     }
     for (const s of [all, plain, group]) s.add(v)
   }
-  if (again.notNumbers.length + again.ask.length > 0) return { again }
+  if (again.notNumbers.length + again.ask.length + again.brackets.length > 0) return { again }
   if (rows === 0) return no('no-rows')
-  // Brackets are a minus, unless the file writes its minus in another way.
+  // A file that writes its minus in another way means something else by brackets, whatever the AI says.
   if (brackets > 0 && signs) return no('cells-not-numbers')
   // One said below the rows is as good as one above them.
   if (at !== null && units.size > 1) return no('scale-written')
@@ -390,9 +393,9 @@ export async function countTable(source: CsvSource, asked: { target: string; ite
     const survey = await surveyTable(source, signal)
     if (!survey) return no('too-many-odd-lines')
     let lines = survey.odd
-    let again: { text: string; notNumbers: number[] } | undefined
+    let again: { text: string; column: number | null } & Omit<Again, 'ask'> | undefined
     for (let turn = 0; turn < 2; turn++) {
-      const wanted = new Set([...lines, ...(again?.notNumbers ?? [])])
+      const wanted = new Set([...lines, ...(again?.notNumbers ?? []), ...(again?.brackets ?? [])])
       const held = new Map<number, string[]>()
       let line = 0
       for await (const some of readCsvLines(source, survey.writing, signal)) for (const cells of some) {
@@ -407,11 +410,13 @@ export async function countTable(source: CsvSource, asked: { target: string; ite
       if (!p || p.items.every(t => t === null)) return no('not-pointed')
       if (!p.fits) return no('another-table')
       if (p.condition.kind === 'none' && TIME_SAID.test([asked.target, ...asked.items].join('\n').normalize('NFKC'))) p.condition = { kind: 'other' }
+      // Said without having been shown them, or now of another column, it says nothing.
+      if (!again?.brackets.length || p.column !== again.column) p.minus = false
       const counted = await countBy(source, survey, p, signal, take)
       if (!('again' in counted)) return counted
-      if (turn === 1) return no(counted.again.notNumbers.length > 0 ? 'cells-not-numbers' : 'not-pointed')
+      if (turn === 1) return no(counted.again.notNumbers.length + counted.again.brackets.length > 0 ? 'cells-not-numbers' : 'not-pointed')
       lines = [...new Set([...lines, ...counted.again.ask])].sort((a, b) => a - b)
-      again = { text: text!, notNumbers: counted.again.notNumbers }
+      again = { text: text!, column: p.column, notNumbers: counted.again.notNumbers, brackets: counted.again.brackets }
     }
     return no('not-pointed')
   } catch (e) {

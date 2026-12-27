@@ -18,6 +18,8 @@ export interface OsAbilities {
   recognizesSpeech: boolean
   /** A window can lie under every app's ordinary windows. */
   keepsWindowBehind: boolean
+  /** The system draws a Word or Excel file to be read, with no window. */
+  drawsDocuments: boolean
 }
 
 /** `platform` is given by tests only. */
@@ -29,5 +31,6 @@ export function osAbilities(platform: NodeJS.Platform = process.platform): OsAbi
     recognizesSpeech: platform === 'darwin',
     // Elsewhere the call that lowers a window would keep it on top of them all.
     keepsWindowBehind: platform === 'darwin',
+    drawsDocuments: platform === 'darwin',
   }
 }

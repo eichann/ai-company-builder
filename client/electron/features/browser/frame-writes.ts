@@ -27,7 +27,7 @@
 // page's own retry is a new hold that needs a new unit. A write held when the run stops or the window goes is failed,
 // never sent. No Electron; the HTTP client and the clocks are injected.
 import {
-  BROWSER_WORK_CARD_WORDS as CW, createdIdOf, pickFrame, pressCardItems, pressHidesValue, pressValueShowable, pressWithEarlier, type PressCardItem, promiseCheckOf, readHeldWrite, sentBodyWhole, sentFields, workBrokenWriteLine, workRefusedWriteLine, workWaitingLine, workWriteLogStep, workWriteLine,
+  BROWSER_WORK_CARD_WORDS as CW, createdIdOf, leavesEmpty, pickFrame, pressCardItems, pressHidesValue, pressValueShowable, pressWithEarlier, sentEmptyAfter, sentEmptyNames, type PressCardItem, type SentEmpty, promiseCheckOf, readHeldWrite, sentBodyWhole, sentFields, workBrokenWriteLine, workRefusedWriteLine, workWaitingLine, workWriteLogStep, workWriteLine,
   type HeldBody, type HeldPageWrite, type HeldPageWriteAnswer, type HeldWritePage, type HeldWriteShape, type WorkFrame, type WorkWriteSeen, type WorkWriteWhy,
 } from '../../../shared/browser-frame-writes'
 import type { BrowserFieldHeading, BrowserFillLost } from '../../../shared/browser-browse'
@@ -196,6 +196,8 @@ export interface FrameWriterDeps {
   application?: () => WriterApplication | null
   /** The values the person gave or saw in the preview, by name: what names a field nobody declared on their card (`showAll`). */
   known?: ReadonlyArray<{ label: string; value: string }>
+  /** The person's own of them: one sent empty is named afterwards (`sentEmpty`). A value only seen in the preview is not: emptying it may be the task. */
+  given?: ReadonlyArray<{ label: string; value: string }>
   /**
    * A one-off request's run: no reviewed Skill says what its writes hold, so what the AI entered is compared with `known`
    * before one leaves (`unseenFields`). Told how many fields the write has, the AI entered and are asked about (numbers only).
@@ -278,6 +280,8 @@ export function createFrameWriter(deps: FrameWriterDeps) {
   let lastSent: PressCardItem[] | null = null
   /** What the person let go though it was not shown to them before (`UnseenField.id`). */
   const settled = new Set<string>()
+  /** What the done sends left empty of the given values. */
+  let sentEmpty: SentEmpty = { empty: new Map(), carried: new Set() }
   /** Held writes waiting for the person's answer on the card (no permit asked yet). */
   let asking = 0
   /** When the last question on the card was answered (`performance.now()`; 0: none yet): the send after it starts its own wait. */
@@ -589,6 +593,9 @@ export function createFrameWriter(deps: FrameWriterDeps) {
       const rows = pressCardItems({ path: frame.path, showAll: true }, shape, deps.known, headings)
       told = rows && [...rows, ...attached]
     }
+    // Its own names of its fields, where it leaves one empty and the person sees it on no card before it goes.
+    const unseenEmpty = !pressRef && !byList && (deps.given?.length ?? 0) > 0 && leavesEmpty(shape)
+    if (unseenEmpty) headings ??= (await held.page?.headings().catch(() => null)) ?? new Map()
     if (deps.readBefore) await deps.readBefore(shape.path).catch(() => {})
     if (await otherAccount()) return fail
     let permit: BrowserFramePermit | null = null
@@ -669,6 +676,7 @@ export function createFrameWriter(deps: FrameWriterDeps) {
     if (kind === 'unknown') halt('in-doubt')
     const tell = async (result: typeof kind, signedOut = false): Promise<void> => {
       lastSent = result === 'done' ? told : null
+      if (result === 'done') sentEmpty = sentEmptyAfter(sentEmpty, shape, deps.given ?? [], unseenEmpty ? headings : null)
       // What it made, when a later frame may write only to that (a done write of such a frame; none read → none kept) — and,
       // with the run's promise (a server that keeps ids of every frame), what any done write made: a target this run made. An
       // id the request itself carried (a body value or a path segment: an upsert, an id the caller chose) is not one the site
@@ -779,6 +787,8 @@ export function createFrameWriter(deps: FrameWriterDeps) {
       ...[...pending, ...(unseen && unseenHeld ? [unseenHeld] : [])].map(h => ({ state: 'sending' as const, frame: h.frame, afterAction: h.afterAction, why: null, ...(h.pressed ? { pressed: h.pressed } : {}) })),
     ],
     gaveUp: () => gaveUp,
+    /** The given values this run sent empty and never sent anywhere, by name (`sentEmptyAfter`). */
+    sentEmpty: () => sentEmptyNames(sentEmpty),
     fillLost: () => fillLost,
     /** The window lost the page while a write of it may have gone out that is in no record here. */
     leftUnrecorded: () => leftUnrecorded,

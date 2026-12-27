@@ -36,7 +36,6 @@ import type { ArchivedList, ArchivedSearchResult, ChatHistoryChange, ChatMetadat
 import type { RelayOffer } from './relay'
 import type { RelayCardAnswer, RelayCardStatus } from './relay-card'
 import type { PermissionMode } from './permission-mode'
-import type { BrowserOperatorToolset } from './browser-operator-toolsets'
 import type { EditorEditsReason } from './editor-disk-state'
 import type { DocumentImageResult } from './document-images'
 import type { WriteAccess } from './write-access'
@@ -79,6 +78,7 @@ import type { CompanyFolderKind } from './company-folder'
 import type { DocViewBounds, DocViewEvent, DocViewOpenResult } from './doc-frame'
 import type { DocQuoteFound, DocViewReview } from './doc-review-frame'
 import type { ManualExportResult, ManualOpenResult } from './manual'
+import type { DocumentPreviewResult } from './document-preview'
 import type { ReplyPageConsultation, ReplyPageSaveResult } from './reply-pages'
 // Lanes (ipc-and-main-process.md "Lane markers"): add only right under your lane's ▼.
 // lane A ▼
@@ -570,6 +570,8 @@ export interface IpcInvokeChannels {
    * `.mov` regular file inside the allowed roots, handed to the OS's own app; nothing else.
    */
   'fs:openVideo': { args: [path: string]; result: SimpleResult }
+  /** A Word or Excel file of the company folder drawn to be read (features/document-preview); nothing is written. */
+  'preview:open': { args: [path: string]; result: DocumentPreviewResult }
   /**
    * The HTML viewer (doc-frame.md): a view of its own showing the document, on the document session,
    * with a grant for the document's folder; the renderer gets only the view's id. Main window only.
@@ -967,8 +969,6 @@ export interface IpcInvokeChannels {
   'claudeSignIn:openPage': { args: []; result: boolean }
   'config:getPermissionMode': { args: []; result: PermissionMode }
   'config:setPermissionMode': { args: [mode: PermissionMode]; result: boolean }
-  'config:getBrowserOperatorToolset': { args: []; result: BrowserOperatorToolset }
-  'config:setBrowserOperatorToolset': { args: [toolset: BrowserOperatorToolset]; result: boolean }
   'config:getServerUrl': { args: []; result: string | null }
   // Main checks the address and asks the member in its own dialog before it changes (settings/server-address-ipc.ts)
   'config:setServerUrl': { args: [url: string]; result: SimpleResult }
@@ -1395,6 +1395,7 @@ export interface ElectronAPI {
   readFile: Invoke<'fs:readFile'>
   readFileBinary: Invoke<'fs:readFileBinary'>
   openVideo: Invoke<'fs:openVideo'>
+  openDocumentPreview: Invoke<'preview:open'>
   openDocView: Invoke<'docView:open'>
   closeDocView: Invoke<'docView:close'>
   setDocViewBounds: Invoke<'docView:setBounds'>
@@ -1471,8 +1472,6 @@ export interface ElectronAPI {
   openClaudeSignInPage: Invoke<'claudeSignIn:openPage'>
   getPermissionMode: Invoke<'config:getPermissionMode'>
   setPermissionMode: Invoke<'config:setPermissionMode'>
-  getBrowserOperatorToolset: Invoke<'config:getBrowserOperatorToolset'>
-  setBrowserOperatorToolset: Invoke<'config:setBrowserOperatorToolset'>
 
   // Server URL config
   getServerUrl: Invoke<'config:getServerUrl'>
