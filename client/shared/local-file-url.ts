@@ -13,13 +13,13 @@
  * with the drive first it is no URL at all (`C` would be the host and the rest its port).
  */
 
-import { isWindowsFolder } from './pc-path'
+import { isWindowsPath } from './pc-path'
 
 const PREFIX = 'local-file://'
 
 /** A Windows path as the part after `local-file://`; a path that starts with `/` (a Mac's) is itself. */
 function urlPath(p: string): string {
-  if (!isWindowsFolder(p)) return p
+  if (!isWindowsPath(p)) return p
   const written = p.replace(/\\/g, '/')
   return written.startsWith('/') ? written : `/${written}`
 }
@@ -46,7 +46,7 @@ export function localFilePathFromUrl(url: string): string | null {
   if (cut >= 0) rest = rest.slice(0, cut)
   try {
     const path = decodeURIComponent(rest)
-    return path.startsWith('/') && isWindowsFolder(path.slice(1)) ? path.slice(1) : path
+    return path.startsWith('/') && isWindowsPath(path.slice(1)) ? path.slice(1) : path
   } catch {
     return null
   }

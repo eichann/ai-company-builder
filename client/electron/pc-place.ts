@@ -8,7 +8,7 @@ import { isShareOf, isUnreadFromTop as isUnreadWord, isWindowsFolder, placeInCom
 const thisPc = (): string[] => [os.hostname(), ...Object.values(os.networkInterfaces()).flatMap(all => all ?? []).map(at => at.address)]
 
 const isOwnShare = (root: string, written: string | undefined): boolean =>
-  written !== undefined && /^[\\/]{2}/.test(written) && isWindowsFolder(root) && !root.startsWith('\\\\') && isShareOf(thisPc(), written)
+  written !== undefined && /^[\\/]{2}/.test(written) && isWindowsFolder(root) && !/^[\\/]{2}/.test(root) && isShareOf(thisPc(), written)
 
 export function placeInCompany(root: string, target: string, cwd?: string): WrittenPlace {
   return isOwnShare(root, target) || isOwnShare(root, cwd) ? { kind: 'unknown' } : placeOf(root, target, cwd)

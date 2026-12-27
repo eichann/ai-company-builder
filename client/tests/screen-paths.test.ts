@@ -5,7 +5,11 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { loadMain, writeFiles } from './ipc-harness/main-harness.ts'
-import { screenPath } from '../shared/pc-path'
+import { isWindowsFolder, placeInCompany, screenPath, writtenFrom } from '../shared/pc-path'
+import { companyRelativePath } from '../shared/review-request'
+import { companyPath } from '../shared/tool-display-text'
+import { shortPath } from '../src/features/chat/consultationStatus'
+import { pageCardOf } from '../src/features/chat/pageCards'
 import { AllowedRoots } from '../electron/allowed-roots'
 import { createChatPlaces } from '../electron/features/chat/place'
 import { parseRememberedCompany } from '../src/features/company/restore-company'
@@ -24,6 +28,30 @@ const nameOf = (p: string) => p.split('/').pop()
 test('a Windows path is given to the screen with `/`; everything else as it is', () => {
   assert.deepEqual(['C:\\会社\\営業\\a.md', 'c:/会社\\a.md', '\\\\server\\share\\a.md', 'C:/会社/a.md'].map(screenPath), ['C:/会社/営業/a.md', 'c:/会社/a.md', '//server/share/a.md', 'C:/会社/a.md'])
   for (const kept of ['/Users/m/会社/a\\b.md', '/Users/m/C:\\a.md', '/', '', '営業\\a.md', 'record:01ABC', 'C:', 'view:tasks']) assert.equal(screenPath(kept), kept)
+})
+
+test('a company folder on a share, kept by the screen and opened again, is still the one an AI names in another case', () => {
+  const kept = JSON.stringify({ id: 'co', createdAt: '2026-12-01', rootPath: screenPath('\\\\Server\\Share\\会社') })
+  const root = parseRememberedCompany<{ id: string; rootPath: string; createdAt: Date }>(kept)!.rootPath
+  assert.equal(root, '//Server/Share/会社')
+  for (const written of ['\\\\server\\share\\会社\\営業\\a.html', '//SERVER/share/会社/営業/a.html', '\\\\?\\UNC\\server\\share\\会社\\営業\\a.html']) {
+    assert.deepEqual(placeInCompany(root, written), { kind: 'inside', rel: '営業/a.html' }, written)
+    assert.deepEqual([companyRelativePath(written, root), companyPath(written, root), shortPath(written, root)], Array(3).fill('営業/a.html'), written)
+  }
+  assert.equal(pageCardOf('//server/share/会社/営業/a.html', root)?.path, `${root}/営業/a.html`)
+  for (const other of ['//server/other/会社/a.md', '//server2/share/会社/a.md', 'C:/会社/a.md']) assert.deepEqual(placeInCompany(root, other), { kind: 'outside' }, other)
+})
+
+test('a Mac\'s path written with two slashes is not a Windows one', { skip: path.sep === '\\' }, () => {
+  // Its company folder never is: the app keeps it resolved. (A share is known by its two slashes only there.)
+  const roots = new AllowedRoots()
+  roots.add('//Users/m/会社')
+  assert.deepEqual([...roots].map(r => [r, isWindowsFolder(r)]), [['/Users/m/会社', false]])
+  assert.equal(roots.validate('//Users/m/会社/a.md'), '/Users/m/会社/a.md')
+  assert.deepEqual(placeInCompany('/Users/m/会社', '//Users/m/会社/a.md'), { kind: 'inside', rel: 'a.md' })
+  // Written by an AI, as where a command works: `/c/a` stays a folder named `c`, and a `\\` stays part of a name.
+  assert.equal(writtenFrom('//c/会社', '/c/会社/a.md'), '/c/会社/a.md')
+  assert.equal(screenPath('//Users/m/a\\b.md'), '//Users/m/a\\b.md')
 })
 
 type Entry = { name: string; path: string; children?: Entry[] }
