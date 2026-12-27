@@ -392,7 +392,10 @@ export function registerSkillsIpc(ipc: IpcRegistrar, { paths, isShared, skillRef
     try {
       const skillMdPath = paths.validate(unsafeSkillMdPath)
       if (path.basename(skillMdPath) !== 'SKILL.md') return { success: false, error: 'Not a SKILL.md' }
-      const refused = fs.existsSync(skillMdPath) ? await skillRefusal(skillMdPath) : null
+      if (!fs.existsSync(skillMdPath)) {
+        return { success: false, error: 'SKILL.md not found' }
+      }
+      const refused = await skillRefusal(skillMdPath)
       if (refused) return { success: false, error: refused, code: 'refused' as const }
 
       // Read as text and written back: only what goes back to the same bytes (text-file.ts).
