@@ -49,7 +49,7 @@ export interface ListEdits {
  * for a row only when nothing about it is out of the ordinary. The others leave the press and go on their own cards after it.
  */
 export interface ListPerson {
-  /** Rows whose values do not all stand in one place of the member's own request. */
+  /** Rows whose values do not all stand in one place of the member's own request, nor came as they are out of a site's file. */
   foreign: readonly number[]
   /** Of those, the one cell that differs from the table the member gave. */
   changed?: Readonly<Record<number, { column: string; from: string; to: string }>>
@@ -59,7 +59,7 @@ export interface ListPerson {
   copied?: true
   /** …and an AI made it, in another consultation. */
   byAi?: true
-  /** Why the app has no copy, where it can tell. */
+  /** Why the app has no copy, where it can tell (`from-a-site`: only of a list kept before such rows counted as given). */
   noCopy?: 'by-ai' | 'saved-since' | 'not-put-in' | 'from-a-site'
   /** The columns the Skill names as amounts. */
   money: readonly number[]

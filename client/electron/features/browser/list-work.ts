@@ -743,13 +743,14 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
       if (again.some(e => e.sent.length > 0 && goesOn(e.l))) return no(T.unfinished)
       const before = [...new Set(earlier.flatMap(e => e.sent))]
       const written = rowsWrittenBy(table.rows, input.given?.texts ?? [])
-      const foreign = [...table.rows.keys()].filter(i => !input.given?.own?.has(i) && !written.has(i))
+      // A site's rows are the app's own copy of its file, taken cell for cell (rows-to-list.ts): there is nothing they could have become since.
+      const foreign = input.received ? [] : [...table.rows.keys()].filter(i => !input.given?.own?.has(i) && !written.has(i))
       const changed = Object.fromEntries([...(input.given?.changed ?? [])].filter(([row]) => foreign.includes(row)))
       const owner = { server: deps.server(), userId, companyId: input.companyId, cardId: `bq_${crypto.randomBytes(16).toString('hex')}` }
       const kept: KeptList = {
         task: {
           conversationId: input.conversationId, companyRoot: input.companyRoot, site: input.site, skill: input.skill, task: input.task, said: [...input.said],
-          columns: placed, foreign, changed, ...(input.given?.own ? { copied: true as const } : {}), ...(input.given?.byAi ? { byAi: true as const } : {}), ...(input.received ? { noCopy: 'from-a-site' as const, received: input.received.from } : input.given?.why ? { noCopy: input.given.why } : {}), ...(input.file ? { file: input.file } : {}), leftOut: input.received ? [...input.received.unused] : input.table.columns.filter((_, i) => !columns.some(c => c.at === i)),
+          columns: placed, foreign, changed, ...(input.given?.own ? { copied: true as const } : {}), ...(input.given?.byAi ? { byAi: true as const } : {}), ...(input.received ? { received: input.received.from } : input.given?.why ? { noCopy: input.given.why } : {}), ...(input.file ? { file: input.file } : {}), leftOut: input.received ? [...input.received.unused] : input.table.columns.filter((_, i) => !columns.some(c => c.at === i)),
         },
         run: leftAside(leftOutBefore(startList(table, () => crypto.randomUUID()), before, earlier.flatMap(e => e.known)), aside), seen: {}, doubt: null, since: new Date(now()).toISOString(), look: { state: 'looking' },
       }

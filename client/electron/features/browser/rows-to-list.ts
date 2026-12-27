@@ -4,7 +4,8 @@
 // - No list is begun until every heading has its column and every row its answer. Whatever fails before that wrote nothing,
 //   and the rows stay held to be asked for again.
 // - The consultation AI hears fixed words, counts and the Skill's own headings: nothing of the table, of a reason either.
-// - No row counts as the member's own words, though the same stands in them: it came from a site.
+// - Every value that goes on is a cell of the held rows as it stands: no AI's answer has a place for one. So one press may
+//   stand for them (list-work.ts), under the site, the hour and the dates they came from.
 import type { WorkAnswered } from '../../../shared/browser-frame-writes'
 import { checkedAside, narrowedTo, readRowChoice, readRowColumns, receivedOf, rowChoiceMaterial, rowColumnsMaterial, ROWS_TO_LIST_LIMITS as L, ROWS_TO_LIST_WORDS as W } from '../../../shared/browser-rows-to-list'
 import type { HeldRowsStore } from './held-rows'

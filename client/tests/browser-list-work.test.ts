@@ -1214,6 +1214,26 @@ describe('a write that is the person\'s own to send', () => {
       await w.until(x => x.phase === 'finished')
       assert.equal(w.site.length, onTheWay + alone.length - 1)
     })
+    it(`${name}: received from a site: two on their own cards, the rest with one press; a row left aside and chosen goes on its own`, async () => {
+      const w = world(subject, { run: listed() })
+      const last = subject.table.rows.length - 1
+      const from = { site: 'from.example.test', at: '2026-12-27T00:00:00.000Z', rows: last + 1, period: null, checked: false, unread: 0, beside: [] }
+      w.start({ received: { from, aside: { [last]: '備考に「取消」とあります' }, unused: [] } })
+      const pressed = [(await w.first()).row, (await w.first()).row]
+      const v = await w.until(x => x.phase === 'rest')
+      const t = listTableView(v.table, v.edits, v.states, v.person)
+      assert.deepEqual([t.going, t.each, v.received], [last - 2, 0, from])
+      await w.act({ do: 'edit', edits: { ...v.edits, go: { ...v.edits.go, [last]: true } } })
+      const chosen = w.view()
+      const u = listTableView(chosen.table, chosen.edits, chosen.states, chosen.person)
+      assert.deepEqual([u.going, u.each], [last - 2, 1])
+      await w.pressRest()
+      const card = await w.until(x => x.phase === 'each' && !!x.first?.places)
+      assert.deepEqual([card.first!.row, w.site.length, pressed.includes(last)], [last, last, false])
+      await w.first()
+      await w.until(x => x.phase === 'finished')
+      assert.equal(w.site.length, last + 1)
+    })
     it(`${name}: nothing of the member's own words: every row on its own card`, async () => {
       const w = world(subject, { run: listed() })
       w.start()

@@ -341,7 +341,7 @@ export const BrowserListCard = memo(function BrowserListCard({ title, siteLabel,
         <p data-sent-before className="mt-3 text-small text-text-muted">{W.before(before)} <button type="button" disabled={busy} onClick={onTakeBefore} className="rounded-small underline hover:text-text focus-visible:outline-none focus-visible:ring-focus focus-visible:ring-focus-ring">{W.takeBefore(v)}</button></p>
       )}
       {!choosing && !folds && <p className="mt-2 text-small text-text">{listCountsWords(view.rows, v)}</p>}
-      {received && <p data-list-received className="mt-3 break-words text-small text-text-muted">{RW.from(received, new Date(received.at).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }))}。{RW.chosenBy(received)}</p>}
+      {received && <p data-list-received className="mt-3 break-words text-small text-text-muted">{RW.from(received, new Date(received.at).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }))}。{RW.chosenBy(received)}{person && (choosing || ownCard) && <span className="ml-2">{W.lookFirst}</span>}</p>}
       {file && (
         <p data-list-file className="mt-3 break-words text-small text-text-muted">
           {W.file}{onOpenFile ? <button type="button" onClick={onOpenFile} className="rounded-small underline hover:text-text focus-visible:outline-none focus-visible:ring-focus focus-visible:ring-focus-ring">{file.path}</button> : file.path}{file.byAi && W.fileByAi}{person?.copied && !person.byAi && (choosing || ownCard) && <span className="ml-2">{W.lookFirst}</span>}
