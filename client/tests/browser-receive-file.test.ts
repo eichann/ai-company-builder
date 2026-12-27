@@ -8,7 +8,7 @@ import { EventEmitter } from 'node:events'
 import fs from 'node:fs'
 import path from 'node:path'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
-import { createFileReceiver, createReceiveStore, fileKind, shownName, type ReceivedFile } from '../electron/features/browser/receive-file'
+import { createFileReceiver, createReceiveStore, fileKind, shownName, type EnclosedOnly, type ReceivedFile } from '../electron/features/browser/receive-file'
 import { RECEIVE_LIMITS as L, type ArrivingFile } from '../shared/browser-receive'
 
 const SITE = 'https://op.test'
@@ -33,18 +33,24 @@ class Item extends EventEmitter implements ArrivingFile {
   whole(body: string | Buffer = CSV) { fs.writeFileSync(this.file, body); this.got = fs.statSync(this.file).size; this.emit('done', {}, 'completed') }
 }
 
+/** A computer whose AI is enclosed, until a test says otherwise; `before` is what the store asks to be told. */
+function enclosedPc(holds: (companyId: string) => boolean = () => true): EnclosedOnly & { before: Array<() => Promise<boolean>> } {
+  const before: Array<() => Promise<boolean>> = []
+  return { before, mayHold: companyId => holds(companyId), beforeUnenclosed: empty => { before.push(empty) } }
+}
+
 /** A run left in the middle of a test goes with it. */
 const running: Array<{ door: { end(): void } }> = []
 test.afterEach(() => { for (const run of running.splice(0)) run.door.end() })
 
 function world(more: { free?: number; accepts?: Array<'text' | 'pdf'>; use?: (file: ReceivedFile, signal: AbortSignal) => Promise<boolean>; timeLeft?: number; store?: ReturnType<typeof createReceiveStore> } = {}) {
   const root = path.join(makeTempDir('acb-receive-'), 'received')
-  const store = more.store ?? createReceiveStore({ root, mine: true, free: () => more.free ?? 10 * L.bytes })
+  const store = more.store ?? createReceiveStore({ enclosed: enclosedPc(), root, mine: true, free: () => more.free ?? 10 * L.bytes })
   const cut = new AbortController()
   const got: Array<[string, string]> = []
   const state = { at: 100_000, current: true, reads: 0 }
   const receiver = createFileReceiver({
-    store, accepts: more.accepts ?? ['text'], signal: cut.signal, now: () => state.at, current: () => state.current, timeLeft: () => more.timeLeft ?? 300_000, log: { info: () => {} },
+    companyId: 'c1', store, accepts: more.accepts ?? ['text'], signal: cut.signal, now: () => state.at, current: () => state.current, timeLeft: () => more.timeLeft ?? 300_000, log: { info: () => {} },
     use: more.use ?? (async file => { let all = ''; for await (const piece of file.read()) all += piece.toString('utf8'); got.push([file.name, all]); return true }),
   })
   const w = Object.assign(state, receiver, {
@@ -290,7 +296,7 @@ void test('a run that is slow to let go of its file takes nobody else\'s with it
   letGo()
   assert.deepEqual([await a, await b, reads], ['stopped', 'stopped', 1])
   assert.ok(fs.existsSync(path.dirname(item.file)))
-  assert.deepEqual(slow.store.place(), { why: 'cannot-receive-now' }, 'still one at a time')
+  assert.deepEqual(slow.store.place('c1'), { why: 'cannot-receive-now' }, 'still one at a time')
   item.whole()
   assert.equal(await other.outcome(), 'file-received')
 })
@@ -366,7 +372,7 @@ void test('the disk: room for it and more, or it is not begun, nor gone on with'
   assert.equal(await none.outcome(), 'no-space-on-this-computer')
   let free = 10 * L.bytes
   const root = path.join(makeTempDir('acb-receive-'), 'r')
-  const shrinking = arriving({ store: createReceiveStore({ root, mine: true, free: () => free }) })
+  const shrinking = arriving({ store: createReceiveStore({ enclosed: enclosedPc(), root, mine: true, free: () => free }) })
   free = L.freeToGoOn - 1
   assert.equal(await shrinking.outcome(), 'no-space-on-this-computer')
 })
@@ -438,14 +444,67 @@ void test('the folder is emptied as the app starts; when it cannot be, or anothe
   const root = path.join(makeTempDir('acb-receive-'), 'received')
   fs.mkdirSync(path.join(root, 'left'), { recursive: true })
   fs.writeFileSync(path.join(root, 'left', 'file'), CSV)
-  const other = createReceiveStore({ root, mine: false })
+  const other = createReceiveStore({ enclosed: enclosedPc(), root, mine: false })
   assert.equal(other.first, null)
   assert.ok(fs.existsSync(path.join(root, 'left', 'file')))
-  const store = createReceiveStore({ root, mine: true })
+  const store = createReceiveStore({ enclosed: enclosedPc(), root, mine: true })
   assert.deepEqual([store.first, fs.readdirSync(root)], [path.join(root, 'first'), ['first']])
   const inTheWay = path.join(makeTempDir('acb-receive-'), 'file')
   fs.writeFileSync(inTheWay, '')
   const warned: string[] = []
-  const no = createReceiveStore({ root: path.join(inTheWay, 'received'), mine: true, log: { warn: (what: string) => { warned.push(what) } } })
-  assert.deepEqual([no.first, 'why' in no.place(), warned.length], [null, true, 1])
+  const no = createReceiveStore({ enclosed: enclosedPc(), root: path.join(inTheWay, 'received'), mine: true, log: { warn: (what: string) => { warned.push(what) } } })
+  assert.deepEqual([no.first, 'why' in no.place('c1'), warned.length], [null, true, 1])
+})
+
+void test('only where the company\'s AI is enclosed: nothing is begun elsewhere, and one on its way goes when that ends', async () => {
+  const root = path.join(makeTempDir('acb-receive-'), 'received')
+  const asked: string[] = []
+  let safe = false
+  const store = createReceiveStore({ root, mine: true, enclosed: enclosedPc(c => { asked.push(c); return safe }) })
+  const w = world({ store })
+  w.press(); w.door.answered(w.reads_())
+  assert.equal(w.take(new Item()), false)
+  assert.deepEqual([await w.outcome(), asked, fs.readdirSync(root)], ['not-safe-on-this-computer', ['c1'], ['first']])
+  safe = true
+  w.press(); w.door.answered(w.reads_())
+  const item = new Item()
+  assert.equal(w.take(item), true)
+  fs.writeFileSync(item.file, CSV)
+  safe = false
+  await until(() => item.cancelled)
+  assert.equal(await w.outcome(), 'not-safe-on-this-computer')
+  assert.deepEqual([item.cancelled, w.got, fs.readdirSync(root)], [true, [], ['first']])
+})
+
+void test('before an AI turn that is not enclosed: one on its way, one being read and one an earlier run left are gone', async () => {
+  const root = path.join(makeTempDir('acb-receive-'), 'received')
+  const pc = enclosedPc()
+  const store = createReceiveStore({ root, mine: true, enclosed: pc })
+  const onItsWay = arriving({ store })
+  fs.writeFileSync(onItsWay.item.file, 'a,b')
+  fs.mkdirSync(path.join(root, 'left'))
+  fs.writeFileSync(path.join(root, 'left', 'file'), CSV)
+  assert.equal(await pc.before[0](), true)
+  await until(() => onItsWay.item.cancelled)
+  assert.deepEqual([fs.readdirSync(root), await onItsWay.outcome()], [['first'], 'not-safe-on-this-computer'])
+
+  let reading = false
+  const read = arriving({ store, use: (_file, signal) => new Promise(resolve => { reading = true; signal.addEventListener('abort', () => { reading = false; resolve(true) }) }) })
+  read.item.whole()
+  const said = read.outcome()
+  await until(() => reading)
+  assert.equal(await pc.before[0](), true)
+  await until(() => !reading)
+  assert.deepEqual([fs.readdirSync(root), await said], [['first'], 'not-safe-on-this-computer'])
+})
+
+void test('a file that cannot be removed is said to be left, so that turn does not start', async t => {
+  const pc = enclosedPc()
+  const store = createReceiveStore({ root: path.join(makeTempDir('acb-receive-'), 'received'), mine: true, enclosed: pc })
+  const { item } = arriving({ store })
+  fs.writeFileSync(item.file, 'a,b')
+  const refusing = t.mock.method(fs, 'rmSync', () => { throw Object.assign(new Error('EBUSY'), { code: 'EBUSY' }) })
+  assert.equal(await pc.before[0](), false)
+  refusing.mock.restore()
+  assert.equal(await pc.before[0](), true)
 })

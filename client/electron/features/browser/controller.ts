@@ -198,6 +198,8 @@ export function createBrowserController(deps: BrowserControllerDeps) {
     windows.delete(win.partition)
     try { win.handle.close() } catch { /* already gone */ }
   }
+  /** What else must be gone before an AI turn that is not enclosed (`enclosedOnly`). */
+  const emptiedBefore: Array<() => Promise<boolean>> = []
   const sitesOf = (companyId: string): BrowserSiteSetting[] | undefined => {
     const user = deps.userId()
     return user ? known.get(keyOf(user, companyId)) : undefined
@@ -391,7 +393,9 @@ export function createBrowserController(deps: BrowserControllerDeps) {
       // A PC where nothing was ever kept (none found at start, none handed out since) has nothing to read or refuse.
       // What was kept goes now: a run that then finds no window says why.
       if (wasKeeping) for (const [key, hosts] of keptHosts) for (const host of hosts) loginRemoved.add(`${key}\0${host}`)
-      const ok = deps.kept.maybeOnDisk() ? await removeKept({ all: true }, () => true) : true
+      const emptied = Promise.all(emptiedBefore.map(empty => empty().catch(() => false)))
+      const loginsGone = deps.kept.maybeOnDisk() ? await removeKept({ all: true }, () => true) : true
+      const ok = (await emptied).every(Boolean) && loginsGone
       if (wasKeeping) {
         const user = deps.userId()
         for (const [key, hosts] of keptHosts) {
@@ -400,6 +404,15 @@ export function createBrowserController(deps: BrowserControllerDeps) {
         }
       }
       return ok
+    },
+
+    /** For anything else of a site's that lies on this PC's disk (a received file): the kept logins' rule, asked at the moment. */
+    enclosedOnly: {
+      mayHold(companyId: string): boolean {
+        const user = deps.userId()
+        return !!user && !!sitesOf(companyId) && enclosed.get(keyOf(user, companyId)) === true && deps.kept?.keeping() === true
+      },
+      beforeUnenclosed(empty: () => Promise<boolean>): void { emptiedBefore.push(empty) },
     },
 
     /** 「開いてログインする」: only a site of the member's current, valid policy (the renderer's host is only a name). */
