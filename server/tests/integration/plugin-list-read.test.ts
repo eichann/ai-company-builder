@@ -552,7 +552,8 @@ describe('someone opens the list (the practice CRM)', () => {
  * number — read through the import service itself. Nothing in the read of lists knows either system.
  */
 describe('a help desk of another shape', () => {
-  interface Ticket { no: string; subject: string; prio: string; changed: string; agent?: string; slot?: string; queue?: string }
+  interface Ticket { no: string; subject: string; prio: string; changed: string; agent?: string; slot?: string; queue?: string; /** Merged there: asked for, this one answers. */ into?: string }
+  let inUse = true
   let tickets: Ticket[]
   let sent: ConnectorCall[]
   let imports: Json
@@ -578,7 +579,8 @@ describe('a help desk of another shape', () => {
     async call(_c: string, _p: unknown, call: ConnectorCall) {
       sent.push(call)
       if (call.endpoint === 'get') {
-        const one = tickets.find(t => t.no === call.id)
+        const asked = tickets.find(t => t.no === call.id)
+        const one = asked?.into ? tickets.find(t => t.no === asked.into) : asked
         return one ? { ok: true, status: 200, body: one } : { ok: false, kind: 'refused', reason: 'refused', status: 404 }
       }
       const { since, size, page } = call.body as Json
@@ -626,8 +628,8 @@ describe('a help desk of another shape', () => {
     startAgain = () => { imports = createPluginImportService({
       ...base, wire, connector: connector as Json, readsSome: () => true, keyStamp: () => null, tellTogether: services.notifications.tellTogether,
       plugins: {
-        active: async () => ({ ok: true, plugin }), outsideWordsFor: () => ({}),
-        listSource: (_c: string, type: string) => (type === 'ticket' ? { pluginId: 'desk-support', name: '見本のヘルプデスク', connectionId: 'c-desk', accountId: '-', keyId: null, searched: ['ticket'], ofType: ['ticket'] } : null),
+        active: async () => (inUse ? { ok: true, plugin } : { ok: false, value: { ok: false, status: 409, body: { error: 'off' } } }), outsideWordsFor: () => ({}),
+        listSource: (_c: string, type: string) => (type === 'ticket' && inUse ? { pluginId: 'desk-support', name: '見本のヘルプデスク', connectionId: 'c-desk', accountId: '-', keyId: null, searched: ['ticket'], ofType: ['ticket'] } : null),
       } as Json,
       writer: createExternalRecordWriter({ ...base, isMember: () => true, notify: (co: string, to: string[], change: Json) => services.notifications.recordChange(co, to, change) } as Json),
     }) }
@@ -736,8 +738,22 @@ describe('a help desk of another shape', () => {
       expect(leftOut()).toEqual(['24'])
     })
 
+    it('while the business is off nothing is asked for and it stays remembered; on again, it comes in', async () => {
+      change('21', { slot: 'B' })
+      inUse = false
+      try {
+        later(61 * MINUTE)
+        await open()
+        expect([asked(), leftOut()]).toEqual([[], ['22']])
+      } finally { inUse = true }
+      later(61 * MINUTE)
+      await open()
+      expect([slots()[22], leftOut()]).toEqual(['A', []])
+    })
+
     it.each([
       ['gone outside', () => { tickets = tickets.filter(t => t.no !== '22') }],
+      ['merged into another one there', () => { (tickets.find(t => t.no === '22') as Ticket).into = '23' }],
       ['moved to where this business does not read', () => { (plugin.mapping.objects.ticket.import as Json).pipelines = ['main']; (tickets.find(t => t.no === '22') as Ticket).queue = 'other' }],
     ])('%s: not asked for any more', async (_what, happen) => {
       later(61 * MINUTE)
