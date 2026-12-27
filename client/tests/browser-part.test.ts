@@ -336,3 +336,17 @@ test('the AI\'s word that a value is not what it says as it stands stops a day, 
   assert.deepEqual(read(false), [null, null, null, null])
   assert.deepEqual(read(true), [null, 'altered', 'altered', 'altered'])
 })
+
+test('a number, a day or an identifier with anything beside it in its cell is unread, never a part of it nor the other way round', () => {
+  const op = operationOf(MADE_SITES.papers)
+  const read = (item: string, heading: string, cell: string, words = cell) => {
+    const [r] = readPart(JSON.stringify({ answers: [{ item: 1, line: 2, words, altered: false }] }), op, [item], page(['受講番号', 'T-1'], [heading, cell]), 'T-1')!
+    return r.value.kind === 'unsure' ? r.why : r.value.value
+  }
+  for (const [cell, value] of [['1,200', 1200], ['1,200円', 1200], ['-3', -3]] as const) assert.equal(read('points', '得点', cell), value, cell)
+  for (const cell of ['(3)', '取消 1,200円', '1,200円（税込）', '▲3', '約3', '3千円']) assert.equal(read('points', '得点', cell), 'other-words', cell)
+  // Pointing at the number inside it alone does not make it one.
+  assert.deepEqual([read('points', '得点', '(3)', '3'), read('points', '得点', '取消 1,200円', '1,200円')], ['other-words', 'other-words'])
+  assert.deepEqual([read('passed_on', '修了日', '2026/12/20（日）'), read('passed_on', '修了日', '取消 2026/12/20'), read('passed_on', '修了日', '2026/12/20〜2026/12/22')], ['2026-12-20', 'other-words', 'other-words'])
+  assert.deepEqual(['C-0001', '0012', '「C-0001」', 'No.1042', '第1042号', '取消 C-0001'].map(c => read('certificate_no', '修了証番号', c)), ['C-0001', '0012', 'C-0001', 'other-words', 'other-words', 'other-words'])
+})

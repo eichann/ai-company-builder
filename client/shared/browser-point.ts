@@ -465,6 +465,11 @@ export function wholeNumber(cell: string): number | null {
   const value = m && numberOf(m[4])
   return value === null ? null : value * (m![1] ?? m![2] ?? m![3] ? -1 : 1) || 0
 }
+/** The identifier `cell` is the whole of, every letter and digit kept (0012), a link's or a bracket's marks around it aside; null: a word is there too. */
+export function wholeCode(cell: string): string | null {
+  const text = said(cell).replace(/^[‹『「〔]/, '').replace(/[›』」〕]$/, '')
+  return CODE.test(text) ? text : null
+}
 /** The day (YYYY-MM-DD) `cell` is the whole of, its weekday and time aside; null for one without a year, or told by the clock of elsewhere (…Z). */
 export function wholeDay(cell: string): string | null {
   const text = said(cell)
