@@ -1101,8 +1101,8 @@ export type WorkApprovedPlan = { summary: string; affects: string; values: reado
  * (address, title, text, element names and values), the item headings and the operator's own notes are outside text
  * (`{ outside }`, 【】 → 〔〕). What the operator works from is handed as written, each its own JSON value (the encoding is
  * the fence: nothing inside a value can end it), because the values it types come from them — a name written with 【】 must
- * reach the site with 【】 (incident 2026-11-27). A value the app carried from elsewhere, and the values the preview read,
- * are marked `{ outside }` with their letters unchanged:
+ * reach the site with 【】 (incident 2026-11-27). A value the app carried from elsewhere, and what the preview read off
+ * the site (not the person's own value the plan repeats), are marked `{ outside }` with their letters unchanged:
  * - `person`: what the person said — their prohibitions and limits (`said`) and values (`values`) — first;
  * - `steps`: the company Skill's steps, exactly the text the server sealed (null: no Skill, or none in it);
  * - `plan` (the work only): the preview's plan the person approved on the card, or null when there was no preview;
@@ -1139,6 +1139,11 @@ export function workMaterial(input: {
   const o = (s: string): OutsideValue => outsideValue(s)
   /** Outside text that may be typed: marked, its 【】 kept. */
   const carried = (s: string): OutsideValue => ({ outside: s })
+  /** In the plan, but the person's: their value by its number, or letters they gave or said themselves. */
+  const theirs = (value: string): boolean => {
+    const named = workValueNamed(value, input.person.values)
+    return !('text' in named) || named.text !== value || input.person.values.some(v => !v.outside && v.value === value) || input.person.said.some(s => value !== '' && s.includes(value))
+  }
   return {
     phase: input.phase,
     person: {
@@ -1147,7 +1152,7 @@ export function workMaterial(input: {
     },
     steps: input.steps === null || input.steps === '' ? null : input.steps,
     ...(input.phase === 'work' && input.personSends?.length ? { send: WORK_PERSON_SENDS } : {}),
-    ...(input.phase === 'work' ? { plan: input.plan ? { summary: input.plan.summary, affects: input.plan.affects, values: input.plan.values.map(v => ({ label: v.label, value: carried(v.value) })) } : null } : {}),
+    ...(input.phase === 'work' ? { plan: input.plan ? { summary: input.plan.summary, affects: input.plan.affects, values: input.plan.values.map(v => ({ label: v.label, value: theirs(v.value) ? v.value : carried(v.value) })) } : null } : {}),
     request: input.skill ? null : input.request,
     items: input.items.map((heading, i) => ({ number: i + 1, heading: o(heading) })),
     frames: input.frames ? input.frames.map(f => ({ frame: f.frame, method: f.method, path: f.path, ...(f.query !== null ? { query: f.query } : {}), fields: f.fields, left: f.left })) : null,

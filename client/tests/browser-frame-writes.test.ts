@@ -1293,13 +1293,13 @@ test('the number a site answered to a write goes on to the next site by its refe
   }
 })
 
-test('what the operator is handed: a carried value and what the preview read are marked as outside text with their letters unchanged, the person\'s own value and the plan\'s sentence as written', () => {
+test('what the operator is handed: a carried value and what the preview read are marked as outside text with their letters unchanged, the person\'s own value (in the plan too) and the plan\'s sentence as written', () => {
   const material = workMaterial({
     phase: 'work', request: 't', person: { said: ['【急】'], values: [{ label: '件名', value: '【秋】会' }, { label: 'メモ', value: '【見本】の部屋', outside: true }] }, skill: false, items: [], steps: null,
-    plan: { summary: '【登録】する', affects: 'なし', values: [{ label: '空き', value: '【空】あり' }] }, frames: null, page: snapshot(), history: [], writes: [], notes: '', round: 1, rounds: 20,
+    plan: { summary: '【登録】する', affects: 'なし', values: [{ label: '空き', value: '【空】あり' }, { label: '名', value: '<<値1>>' }, { label: '同じ', value: '【秋】会' }, { label: '言葉', value: '【急】' }, { label: '運んだ', value: '【見本】の部屋' }] }, frames: null, page: snapshot(), history: [], writes: [], notes: '', round: 1, rounds: 20,
   }) as { person: unknown; plan: unknown }
   assert.deepEqual(material.person, { said: ['【急】'], values: [{ number: 1, label: '件名', value: '【秋】会' }, { number: 2, label: 'メモ', value: { outside: '【見本】の部屋' } }] })
-  assert.deepEqual(material.plan, { summary: '【登録】する', affects: 'なし', values: [{ label: '空き', value: { outside: '【空】あり' } }] })
+  assert.deepEqual(material.plan, { summary: '【登録】する', affects: 'なし', values: [{ label: '空き', value: { outside: '【空】あり' } }, { label: '名', value: '<<値1>>' }, { label: '同じ', value: '【秋】会' }, { label: '言葉', value: '【急】' }, { label: '運んだ', value: { outside: '【見本】の部屋' } }] })
 })
 
 test('the mark is on what the operator reads alone: a write is held to the carried value and the preview\'s as they are, on the press card and in the permit\'s check', async () => {
