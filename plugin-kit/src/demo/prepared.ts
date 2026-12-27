@@ -143,13 +143,14 @@ export function createPreparedSets(deps: {
 
   /**
    * What became of each field of a change whose record moved on since it was prepared (the server's `overtakenOf`): the
-   * presser's own newest value, what it would have written, or neither. Null when neither explains it (someone else's change).
+   * presser's own newest value (their write, or one they gave the OK to), what it would have written, or neither. Null when neither explains it (someone else's change).
    */
   function overtakenOf(s: SetNow, x: SlotNow, now: Record<string, unknown>, by: string): PressOvertaken | null {
     if (x.content?.kind !== 'operation') return null
     const own = (f: string) => {
       const last = [...world.ledgerOf(s.script.record)].reverse().find(e => e.changes.some(c => c.field === f))
-      return now[f] !== x.before[f] && last?.actorId === by && last.actorKind === 'human'
+      const wrote = last && world.operationsOn(s.script.record).find(o => o.recordVersion === last.version)
+      return now[f] !== x.before[f] && !!wrote && ((wrote.actorKind === 'person' && wrote.actorId === by) || wrote.approvedBy === by)
     }
     const fields = Object.entries(x.content.fields)
     const mine = fields.filter(([f]) => own(f))

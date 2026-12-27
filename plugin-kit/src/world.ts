@@ -95,6 +95,8 @@ export interface KitOperation {
   undoneFields?: string[]
   actorId: string
   actorKind: 'person' | 'ai'
+  /** Whose OK it was written with, when it needed one. */
+  approvedBy: string | null
   at: string
 }
 
@@ -449,7 +451,9 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
       const next = { ...current, ...asked }
       // A rule's own OK (`ok_by`) comes only from who pressed on ACB's card, never from the screen that writes (type-rules.ts `writerOk`).
       const oks = okNeededBy(def, current, next).filter(o => opts.approvedBy !== undefined && [...holdersOf(o.by, row.rec, data), ...holdersOf('admin', null, data)].includes(opts.approvedBy))
-      const unmet = brokenRules(def, current, next, f => opts.approvedBy === undefined && own(def.fields, f) !== undefined, actor, recordId, new Set(oks.map(o => o.rule)))
+      // Whether this call may carry the field too (plugin-operations.ts): never one the mapping does not write.
+      const gives = (f: string) => opts.approvedBy === undefined && own(def.fields, f) !== undefined && !writeRules?.(operation, { [f]: null }, current as Record<string, LedgerValue>, actor.kind === 'ai').off.includes(f)
+      const unmet = brokenRules(def, current, next, gives, actor, recordId, new Set(oks.map(o => o.rule)))
       if (unmet) return unmet
     }
     const previous = Object.fromEntries(Object.keys(asked).map(f => [f, row.rec.fields?.[f] ?? null]))
@@ -461,7 +465,7 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
     // The engine names a plugin operation's change `<plugin>.<operation>` (plugin-operations.ts).
     if (changed.length > 0) keep(entryOf(row, actor, member, `${pluginId}.${operation}`, changed))
     const id = `op-${String(++operationSeq).padStart(8, '0')}`
-    operations.set(id, { id, recordId, operation, previous, fields: Object.keys(asked), recordVersion: row.version, undone: false, actorId: member.userId, actorKind: actor.kind === 'ai' ? 'ai' : 'person', at: row.updatedAt })
+    operations.set(id, { id, recordId, operation, previous, fields: Object.keys(asked), recordVersion: row.version, undone: false, actorId: member.userId, actorKind: actor.kind === 'ai' ? 'ai' : 'person', approvedBy: opts.approvedBy ?? null, at: row.updatedAt })
     outsideWrites.push({ recordId, at: row.updatedAt, fields: { ...asked as Record<string, LedgerValue> } })
     return { ok: true, value: { operation: { id, state: 'applied', undoable: true }, record: { id: recordId, version: row.version } } }
   }
@@ -515,7 +519,7 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
     // Written back outside too (plugin-operation-undo.ts): the outside service shows the values before again.
     outsideWrites.push({ recordId: op.recordId, at: row.updatedAt, fields: { ...previous as Record<string, LedgerValue> } })
     const id = `op-${String(++operationSeq).padStart(8, '0')}`
-    operations.set(id, { id, recordId: op.recordId, operation: 'undo', previous: {}, fields: names, recordVersion: row.version, undone: true, actorId: member.userId, actorKind: 'person', at: row.updatedAt })
+    operations.set(id, { id, recordId: op.recordId, operation: 'undo', previous: {}, fields: names, recordVersion: row.version, undone: true, actorId: member.userId, actorKind: 'person', approvedBy: null, at: row.updatedAt })
     return { ok: true, value: { operation: { id, state: 'applied', undoable: false }, record: { id: op.recordId, version: row.version } } }
   }
   function mayCreate(who: string[], member: Member, actor: Actor): boolean {

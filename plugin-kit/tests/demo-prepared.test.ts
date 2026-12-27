@@ -138,11 +138,11 @@ test('a value the person already put there themselves leaves nothing to do, as i
   const d = salesDemo(place())
   // The mail does not wait for the change here, so the outcome is the change's own.
   d.change('sample-corporate-sales@0.1.0/plugin.yaml', t => t.replace('kind: mail, optional: true', 'kind: mail, optional: true, rests_on: []'))
-  const press = async (by: string, fields: Record<string, string>) => {
+  const press = async (by: string, fields: Record<string, string>, approvedBy?: string) => {
     const p = played(d)
     p.open()
     const member = p.world.memberOf(by)!
-    const wrote = await p.world.runUpdate(member, { kind: 'human', via: { plugin: p.world.manifest.id, version: '0.1.0' } }, p.world.manifest.id, p.record, 'update_deal', { expectedVersion: 1, fields })
+    const wrote = await p.world.runUpdate(member, { kind: 'human', via: { plugin: p.world.manifest.id, version: '0.1.0' } }, p.world.manifest.id, p.record, 'update_deal', { expectedVersion: 1, fields }, approvedBy ? { approvedBy } : {})
     assert.equal(wrote.ok, true, JSON.stringify(wrote))
     const { runId, input } = p.seen()
     const r = await p.sets.press(runId, input)
@@ -152,6 +152,7 @@ test('a value the person already put there themselves leaves nothing to do, as i
   // The very values, by anyone; the presser's own other value; one field left over; someone else's other value.
   assert.deepEqual(await press('u-ogawa', { confidence: 'a', next_step: '見積もりを送る' }), ['done', 'not-sent', { mine: [], same: ['確度', '次のアクション'], left: [] }])
   assert.deepEqual(await press('u-tamura', { confidence: 'c', next_step: '電話する' }), ['done', 'not-sent', { mine: ['確度', '次のアクション'], same: [], left: [] }])
+  assert.deepEqual((await press('u-ogawa', { confidence: 'c', next_step: '電話する' }, 'u-tamura'))[0], 'done', 'they gave the OK to it')
   assert.deepEqual(await press('u-tamura', { confidence: 'c' }), ['stopped', 'not-sent', { mine: ['確度'], same: [], left: ['次のアクション'] }])
   assert.deepEqual(await press('u-ogawa', { confidence: 'c' }), ['stopped', 'not-sent', null])
 })
