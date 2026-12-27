@@ -28,7 +28,7 @@
  */
 import {
   AI_RUN_CLAIM_TTL_MS, AI_RUN_FAILURE_CLASSES, AI_RUN_PERSON_STATES, AI_RUN_STATE_LABELS, AI_RUN_STEP_RE,
-  DEVICE_ID_RE, FAILURE_CODE_RE, OPERATION_KEY_RE, OUTSIDE_WORK_RUN_STEP, WORK_CLOUD_RUN_STEP, parseAiRunProcedure, type AiRunFailureClass, type AiRunProcedure, type AiRunState,
+  DEVICE_ID_RE, FAILURE_CODE_RE, OPERATION_KEY_RE, OUTSIDE_WORK_RUN_STEP, TURN_STOPPED_CODES, WORK_CLOUD_RUN_STEP, parseAiRunProcedure, type AiRunFailureClass, type AiRunProcedure, type AiRunState,
 } from '../../shared/core/ai-runs'
 import { claimedAt, heldAt, nextRun, startRun, type AiRunMove } from '../../shared/core/ai-run-machine'
 import { CORRECTION_LEFT_LINE_MAX, CORRECTION_LEFT_MAX, SET_CORRECTED, parseCorrectionLines, storedCorrectionLeft } from '../../shared/core/run-correction'
@@ -228,6 +228,8 @@ export function createAiRunService(deps: AiRunDeps) {
     try { return work() } catch (e) { if (e instanceof SubjectRefused) return e.refusal; throw e }
   }
   const liveRun = (run: AiRunRow) => ({ id: run.id, subject: run.subject, step: run.step, userId: run.userId, state: run.state })
+  /** `RunSubjects.endsHere`; never a correction, which is over only once its AI said so: one cut off left its mail half corrected. */
+  const endsHere = (member: Member, run: AiRunRow): boolean => !run.revises && subjects.endsHere?.(member, liveRun(run)) === true
 
   /** Whether the member reads this record now (a missing one: no) — every type by its own rule, approvals and drafts too. */
   function readsNow(member: Member): (recordId: string) => boolean {
@@ -722,6 +724,8 @@ export function createAiRunService(deps: AiRunDeps) {
         code = (f.code as string | undefined) ?? null
       }
       const { r, run } = own
+      // The app goes by the record having moved. Judged here, so that apps from before such steps end them too.
+      if (code !== null && TURN_STOPPED_CODES.includes(code) && endsHere(member, run)) cls = code = null
       // What a PC job's run hands back (B PR 5a) is for that kind of run only.
       // What the AI could not correct (「直っていない所」): a correction's done finish only, and never cut to fit.
       const left = b.left === undefined ? [] : parseCorrectionLines(b.left)
@@ -861,7 +865,7 @@ export function createAiRunService(deps: AiRunDeps) {
     get(member: Member, runId: string, via: RunCaller = 'member'): Outcome<{ run: AiRunView }> {
       const own = ownRun(member, runId, via)
       if ('ok' in own) return own
-      return ok({ run: view(own.r, own.run, member) })
+      return ok({ run: { ...view(own.r, own.run, member), ...(own.run.state === 'running' && endsHere(member, own.run) ? { endsHere: true as const } : {}) } })
     },
 
     /**

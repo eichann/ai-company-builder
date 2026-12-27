@@ -159,6 +159,11 @@ export interface RunSubjects<Refused> {
    * record they do not read). Absent: never hidden.
    */
   hides?(member: RunSubjectMember, run: RunSubjectLiveRun): boolean
+  /**
+   * Whether the run's work ends where it stands, though its record has not moved: what is left is its person's press (a
+   * step with `on_sent` whose mail is prepared). Absent: a run whose record stayed is not over.
+   */
+  endsHere?(member: RunSubjectMember, run: RunSubjectLiveRun): boolean
   /** Whether a record token may be bound to this run at all (B PR 5a: a PC job's run); absent → only a record's run. */
   bindsTokens?(run: RunSubjectLiveRun): boolean
 }
