@@ -61,7 +61,9 @@ actions:
   not_arrived:   { label: 届いていなかった, from: [confirming], to: preparing, who: [assignee], ai_on_request: [assignee], hand_to: assignee, via: [screen, plugin] }
   sent_myself:   { label: 自分でサイトで出した, from: [preparing], to: applied, who: [assignee], ai_on_request: [assignee], args: { number: text, applied_on: date, seen_at: datetime, applicant: person }, optional: [applicant], hand_to: assignee, via: [screen, plugin] }
   # サイトに出ている状態を残すだけ。申請の状態は動かさない（動かすのは、下の人の操作）
-  look_at_site:  { label: サイトの状態を残す, from: [applied], who: [ai], args: { site_state: choice, site_seen_at: datetime }, via: [screen, run] }
+  # who に担当も書く。AI だけにすると「申請中」が AI の番になり、担当の「あなたの番」から消える
+  # via に run は書かない。サイトに入れる手順の AI が、見に行かずに書けてしまう
+  look_at_site:  { label: サイトで状況を見る, from: [applied], who: [assignee, ai], args: { site_state: choice, site_seen_at: datetime }, via: [screen] }
   # サイトで見た状況: 人が見て押す
   still_waiting: { label: まだ待っている, from: [applied], who: [assignee], ai_on_request: [assignee], args: { seen_at: datetime }, via: [screen, plugin] }
   approved:      { label: 承認された, from: [applied], to: approved, who: [assignee], ai_on_request: [assignee], args: { seen_at: datetime }, via: [screen, plugin] }
