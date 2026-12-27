@@ -33,7 +33,7 @@ export interface TryResult {
   reads: Array<{ page: string; lines: Array<{ heading: string; value: string }> }>
   /** Requests to anywhere but the sample's host: refused (counted). */
   outside: number
-  /** What the real app does not do yet (`buildReplica`'s `notYet`): `ok` is false while any is here. */
+  /** What the sample cannot show (`buildReplica`'s `notYet`): `ok` is false while any is here. */
   notYet: string[]
 }
 
