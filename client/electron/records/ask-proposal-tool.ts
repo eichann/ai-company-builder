@@ -87,7 +87,7 @@ export function askProposalProvider(companyId: string, ctx: AskProposalContext):
         let basis: AskProposalCardRef['basis'] = null
         if (input.basisId !== undefined) {
           const version = await versionOf(input.basisId)
-          if (version === null) return err('元の記録は見つかりません。', 'NOT_FOUND')
+          if (version === null) return err('元の仕事は見つかりません。', 'NOT_FOUND')
           basis = { recordId: input.basisId, version }
         }
         const card: AskProposalCardRef = {

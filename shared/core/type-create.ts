@@ -92,7 +92,7 @@ export function uniqueKeysOf(unique: Readonly<Record<string, UniqueKey>> | undef
 /** The code of a write refused because another record already holds the values of one of its type's `unique` keys. */
 export const DUPLICATE_RECORD = 'DUPLICATE_RECORD'
 /** What a business screen is told when a key it refused on has a field the screen is not handed. */
-export const UNIQUE_NOT_SHOWN = 'この画面に出ていない欄も合わせて、同じ物がもうあります。ACB で記録を開いて確かめてください。'
+export const UNIQUE_NOT_SHOWN = 'この画面に出ていない欄も合わせて、同じ物がもうあります。ACB でこの仕事を開いて確かめてください。'
 
 /**
  * A duplicate refusal as a business screen may see it (`shows`: the fields handed to it; null: every field). The one
