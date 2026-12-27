@@ -1097,6 +1097,17 @@ describe('a question not answered is told again by ACB', () => {
     expect(handle.runQuestions.byId(q).reminded).toBe(1)
   })
 
+  it('sent outside working hours, its business day begins when they next do: on Saturday morning, told on Tuesday', async () => {
+    for (const [when, none, first] of [['2027-01-16T08:30', '2027-01-18T09:00', '2027-01-19T09:00'], ['2027-01-18T20:00', '2027-01-19T17:59', '2027-01-20T09:00']]) {
+      const { q } = await sent()
+      db.prepare('UPDATE run_questions SET sent_at = ? WHERE id = ?').run(new Date(`${when}:00+09:00`).toISOString(), q)
+      at(none); expect(sweep(), when).toBe(0)
+      at(first); expect(sweep(), when).toBe(1)
+      Q().takeBack(ito, HAND, q)
+      db.prepare('UPDATE run_questions SET reminded_at = NULL').run()
+    }
+  })
+
   it('several questions are one notice a day, also when the first told is over or another falls due later that day', async () => {
     const a = await sent(), b = await sent()
     at('2027-01-19T15:00'); expect(sweep()).toBe(1)

@@ -8,7 +8,7 @@
  *
  * Pure (shared/core).
  */
-import { businessDaysAfter, inWorkingHours } from './business-days'
+import { businessDaysAfter, inWorkingHours, workingFrom } from './business-days'
 import { PLUGIN_RUN_STEP_SEPARATOR } from './plugin-run-step-name'
 
 export const RUN_QUESTION_MAX = 300
@@ -44,12 +44,12 @@ export type RunQuestionState = typeof RUN_QUESTION_STATES[number]
 export const RUN_QUESTION_REMINDERS = 3
 /**
  * Whether a question still open is due to be told again, the company's own time throughout (「YYYY-MM-DDTHH:MM」): one whole
- * business day after it was sent, then each business day from the morning. Days nobody looked (a server that was down)
+ * business day after it was sent (outside working hours: after they next begin), then each business day from the morning. Days nobody looked (a server that was down)
  * are not made up for: it is one reminder a day at most, however many are owed.
  */
 export function questionReminderDue(q: { sentAt: string; remindedAt: string | null }, now: string, companyHolidays: Iterable<string> = []): boolean {
   const holidays = [...companyHolidays]
-  return inWorkingHours(now, holidays) && (q.remindedAt === null ? now >= businessDaysAfter(q.sentAt, 1, holidays) : now.slice(0, 10) > q.remindedAt.slice(0, 10))
+  return inWorkingHours(now, holidays) && (q.remindedAt === null ? now >= businessDaysAfter(workingFrom(q.sentAt, holidays), 1, holidays) : now.slice(0, 10) > q.remindedAt.slice(0, 10))
 }
 
 /** From which states a question may become another (the database's trigger is made from it too). */
