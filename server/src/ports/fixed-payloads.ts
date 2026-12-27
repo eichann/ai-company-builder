@@ -1,12 +1,12 @@
 /**
  * Fixed content (固定した中身, milestone 4 design §3-2 / §4-3,
  * `.claude/rules/approvals.md`): what a person approves (an approval request)
- * or sends (an outbound mail), or hands over (a 「仕事の説明」), one row per version, never rewritten. The hash
+ * or sends (an outbound mail), one row per version, never rewritten. The hash
  * is computed by the server (`lib/content-hash.ts` `hashCanonical`) over the
  * canonical text (`shared/core/fixed-content.ts` `canonicalJson`, or the mail's
  * own canonical form). Bound to one company (the company handle).
  */
-export type FixedPayloadOwnerKind = 'approval' | 'outbound_message' | 'work_story'
+export type FixedPayloadOwnerKind = 'approval' | 'outbound_message'
 
 export interface FixedPayloadRow {
   ownerKind: FixedPayloadOwnerKind
@@ -26,8 +26,6 @@ export interface FixedPayloadRepository {
   latest(ownerKind: FixedPayloadOwnerKind, ownerId: string): FixedPayloadRow | null
   /** One version of an owner, or null. */
   at(ownerKind: FixedPayloadOwnerKind, ownerId: string, version: number): FixedPayloadRow | null
-  /** Every version of one owner, oldest first. */
-  allOf(ownerKind: FixedPayloadOwnerKind, ownerId: string): FixedPayloadRow[]
   /** The newest version of each owner listed (owners without one are left out). */
   latestOf(ownerKind: FixedPayloadOwnerKind, ownerIds: string[]): FixedPayloadRow[]
   /** Every approval version whose stored content still carries a quote of minutes (`basis`), with the meeting it names. */

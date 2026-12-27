@@ -5,32 +5,26 @@
  *   by the ordinary ways of such a record (record-engine/share.ts). Every way in below goes through `opened`, which asks
  *   first whether this member reads the record: a version or a draft is never answered without it.
  * - A draft is its writer's alone, whoever else is on the list: the store is only ever asked for the caller's own.
- * - A version never changes (`fixed_payloads`). This service reads them; making one is a person's press.
+ * - A version never changes (the table refuses it). This service reads them; making one is a person's press.
  * - The company's switch 「仕事の説明」 off (`typeOff`): nothing is made and no draft is saved; what there is stays readable.
  */
 import { FEATURE_OFF } from '../../shared/core/features'
-import { canonicalJson } from '../../shared/core/fixed-content'
 import { workStoryProblems, type WorkStory } from '../../shared/core/work-story'
 import type { Clock } from '../ports/clock'
 import type { CompanyDataSource } from '../ports/company-data'
-import type { FixedPayloadRow } from '../ports/fixed-payloads'
 import type { Transactions } from '../ports/transactions'
+import type { WorkStoryVersionRow } from '../ports/work-stories'
 import type { Member } from './access'
 import { ok, refuse, type Outcome, type Refusal } from './outcome'
+import { readableRows } from './readable-row'
 import { recordReader, type ConcernedReading } from './record-access'
 import type { ActorInput, ServiceRecordWriter } from './record-engine'
 import { RECORD_NOT_FOUND, RECORDS_DISABLED } from './records'
 
 export const WORK_STORY_TYPE = 'work_story'
 
-/** One version as it is stored (`canonical`): how the work is now, or how it could be, and the version it was made from. */
-export interface StoryVersion { kind: 'now' | 'proposal'; base: number | null; by: string; story: WorkStory }
-/** Stored for good: a part is only ever added, and `readVersion` then reads the versions without it. */
-export const versionText = (v: StoryVersion): string => canonicalJson(v)
-const readVersion = (row: FixedPayloadRow): StoryVersion | null => (row.canonical === null ? null : JSON.parse(row.canonical) as StoryVersion)
-
-/** A version without its text; `erased`: its text is gone (the operator's erasure), and with it who made it and from what. */
-export type StoryVersionLine = { version: number; at: string; hash: string } & ({ erased: true } | { kind: StoryVersion['kind']; base: number | null; by: string })
+/** A version without its text; `erased`: its text is gone (the operator's erasure). */
+export type StoryVersionLine = Pick<WorkStoryVersionRow, 'version' | 'kind' | 'base' | 'madeBy' | 'madeAt' | 'hash'> & { erased?: true }
 export interface StoryDraft { rev: number; base: number | null; story: WorkStory; updatedAt: string }
 export interface StoryView {
   id: string
@@ -53,10 +47,8 @@ export interface WorkStoryServiceDeps {
 }
 
 const off = () => refuse('conflict', FEATURE_OFF.error, { code: FEATURE_OFF.code })
-const lineOf = (row: FixedPayloadRow): StoryVersionLine => {
-  const v = readVersion(row)
-  return { version: row.version, at: row.createdAt, hash: row.hash, ...(v ? { kind: v.kind, base: v.base, by: v.by } : { erased: true as const }) }
-}
+const lineOf = ({ version, kind, base, madeBy, madeAt, hash, story }: WorkStoryVersionRow): StoryVersionLine =>
+  ({ version, kind, base, madeBy, madeAt, hash, ...(story === null ? { erased: true as const } : {}) })
 
 export function createWorkStories(deps: WorkStoryServiceDeps) {
   /** The story as the member reads it now, else the answer for one that does not exist. */
@@ -64,7 +56,7 @@ export function createWorkStories(deps: WorkStoryServiceDeps) {
     const handle = deps.companyData.forCompany(member.companyId)
     if (!handle.records.settings().enabled) return refuse('not-found', RECORDS_DISABLED.error, { code: RECORDS_DISABLED.code })
     const reader = recordReader(member, handle.scopes.listWithRules(), deps.concerned)
-    const row = handle.records.byIds([storyId]).find(r => r.type === WORK_STORY_TYPE && r.removedAt === null && reader.record(r))
+    const [row] = readableRows(reader, member, handle.records, handle.records.byIds([storyId]).filter(r => r.type === WORK_STORY_TYPE))
     return row ? { ok: true as const, handle, row } : refuse('not-found', RECORD_NOT_FOUND.error, { code: RECORD_NOT_FOUND.code })
   }
 
@@ -92,7 +84,7 @@ export function createWorkStories(deps: WorkStoryServiceDeps) {
             : refuse('bad-request', '仕事の説明を作れませんでした', { code: 'STORY_REFUSED' })
         }
         const id = made.record.id
-        deps.companyData.forCompany(member.companyId).workStoryDrafts.save({ storyId: id, userId: member.userId, base: null, body: given.text, updatedAt: deps.clock.now() }, 0)
+        deps.companyData.forCompany(member.companyId).workStories.saveDraft({ storyId: id, userId: member.userId, base: null, story: given.text, updatedAt: deps.clock.now() }, 0)
         return ok({ id, rev: 1 })
       })
     },
@@ -101,11 +93,11 @@ export function createWorkStories(deps: WorkStoryServiceDeps) {
       const found = opened(member, storyId)
       if (!found.ok) return found
       const { handle, row } = found
-      const d = handle.workStoryDrafts.of(row.id, member.userId)
+      const d = handle.workStories.draftOf(row.id, member.userId)
       return ok({
         id: row.id, title: row.title, writable: !deps.typeOff(member.companyId, WORK_STORY_TYPE),
-        versions: handle.fixedPayloads.allOf(WORK_STORY_TYPE, row.id).map(lineOf),
-        draft: d && { rev: d.rev, base: d.base, story: JSON.parse(d.body) as WorkStory, updatedAt: d.updatedAt },
+        versions: handle.workStories.versions(row.id).map(lineOf),
+        draft: d && { rev: d.rev, base: d.base, story: JSON.parse(d.story) as WorkStory, updatedAt: d.updatedAt },
       })
     },
 
@@ -113,9 +105,9 @@ export function createWorkStories(deps: WorkStoryServiceDeps) {
     version(member: Member, storyId: string, version: number): Outcome<StoryVersionLine & { story: WorkStory | null }> {
       const found = opened(member, storyId)
       if (!found.ok) return found
-      const row = Number.isInteger(version) ? found.handle.fixedPayloads.at(WORK_STORY_TYPE, found.row.id, version) : null
+      const row = Number.isInteger(version) ? found.handle.workStories.version(found.row.id, version) : null
       if (!row) return refuse('not-found', RECORD_NOT_FOUND.error, { code: RECORD_NOT_FOUND.code })
-      return ok({ ...lineOf(row), story: readVersion(row)?.story ?? null })
+      return ok({ ...lineOf(row), story: row.story === null ? null : JSON.parse(row.story) as WorkStory })
     },
 
     /**
@@ -131,10 +123,10 @@ export function createWorkStories(deps: WorkStoryServiceDeps) {
       const { rev, base } = body as { rev?: unknown; base?: unknown }
       if (typeof rev !== 'number' || !Number.isInteger(rev) || rev < 0) return refuse('bad-request', 'rev: the draft you read (0: none)', { code: 'REV_REQUIRED' })
       const { handle, row } = found
-      if (base !== null && !(typeof base === 'number' && Number.isInteger(base) && handle.fixedPayloads.at(WORK_STORY_TYPE, row.id, base))) {
+      if (base !== null && !(typeof base === 'number' && Number.isInteger(base) && handle.workStories.version(row.id, base))) {
         return refuse('bad-request', 'base: a version of this story, or null', { code: 'BAD_BASE' })
       }
-      const saved = handle.workStoryDrafts.save({ storyId: row.id, userId: member.userId, base, body: given.text, updatedAt: deps.clock.now() }, rev)
+      const saved = handle.workStories.saveDraft({ storyId: row.id, userId: member.userId, base, story: given.text, updatedAt: deps.clock.now() }, rev)
       return saved ? ok({ rev: rev + 1 }) : refuse('conflict', '読んだ後に、この下書きが書き変わりました。もう一度読んでから直してください', { code: 'DRAFT_MOVED' })
     },
   }

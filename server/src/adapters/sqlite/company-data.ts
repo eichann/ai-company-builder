@@ -11,7 +11,7 @@ import { sqliteConnectorRepository } from './connectors'
 import { sqliteDepartmentRepository } from './departments'
 import { sqliteGoogleDriveRepository } from './google-drive'
 import { sqliteFixedPayloadRepository } from './fixed-payloads'
-import { sqliteWorkStoryDraftRepository } from './work-story-drafts'
+import { sqliteWorkStoryRepository } from './work-stories'
 import { sqliteSheetCopyRepository } from './sheet-copies'
 import { sqliteEntrustedReminderRepository } from './entrusted-reminders'
 import { sqliteOkWaiverRepository } from './ok-waivers'
@@ -109,7 +109,7 @@ export function sqliteCompanyData(conn: Database.Database, options: { readerChan
         googleDrive: sqliteGoogleDriveRepository(conn, companyId),
         outbound: sqliteOutboundMailRepository(conn, companyId),
         fixedPayloads: sqliteFixedPayloadRepository(conn, companyId),
-        workStoryDrafts: sqliteWorkStoryDraftRepository(conn, companyId),
+        workStories: sqliteWorkStoryRepository(conn, companyId),
         sheetCopies: sqliteSheetCopyRepository(conn, companyId),
         okWaivers: sqliteOkWaiverRepository(conn, companyId),
         entrustedReminders: sqliteEntrustedReminderRepository(conn, companyId),

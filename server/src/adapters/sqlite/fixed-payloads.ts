@@ -33,10 +33,6 @@ export function sqliteFixedPayloadRepository(conn: Database.Database, companyId:
       ).get(companyId, ownerKind, ownerId, version) as Row | undefined
       return r ? toRow(r) : null
     },
-    allOf(ownerKind, ownerId) {
-      return (conn.prepare(`SELECT ${COLUMNS} FROM fixed_payloads WHERE company_id = ? AND owner_kind = ? AND owner_id = ? ORDER BY version`)
-        .all(companyId, ownerKind, ownerId) as Row[]).map(toRow)
-    },
     latestOf(ownerKind, ownerIds) {
       if (ownerIds.length === 0) return []
       const rows = conn.prepare(

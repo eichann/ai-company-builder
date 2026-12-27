@@ -1718,7 +1718,7 @@ async function seed(): Promise<World> {
     VALUES (?, 'question-other-1', 'wait-other-1', ?, ?, 'open', 'どちらですか？', ?, ?, ?)`).run(other, otherMember, USER.owner, otherMember, expires, expires)
   db.prepare("INSERT INTO records (company_id, id, type, title, personal_owner, created_at, updated_at) VALUES (?, 'work_story-other0001', 'work_story', '他社の仕事', '@members', ?, ?)").run(other, expires, expires)
   db.prepare("INSERT INTO record_viewers (company_id, record_id, user_id, added_by, added_at) VALUES (?, 'work_story-other0001', ?, ?, ?)").run(other, USER.owner, otherMember, expires)
-  db.prepare("INSERT INTO fixed_payloads (company_id, owner_kind, owner_id, version, canonical, hash, created_at) VALUES (?, 'work_story', 'work_story-other0001', 1, '{}', ?, ?)").run(other, `sha256:${'e'.repeat(64)}`, expires)
+  db.prepare("INSERT INTO work_story_versions (company_id, story_id, version, kind, made_by, made_at, hash, story) VALUES (?, 'work_story-other0001', 1, 'now', ?, ?, ?, '{}')").run(other, otherMember, expires, `sha256:${'e'.repeat(64)}`)
   // A 「ブラウザ操作」 plan of the other company's member, claimed, and its permitted execution holding its target
   // (rows as adapters/sqlite/browser-plans.ts writes them).
   db.prepare(`INSERT INTO browser_plans (company_id, id, user_id, connector_id, connector_version, operation, declaration_hash, checker_hash, facts_version,

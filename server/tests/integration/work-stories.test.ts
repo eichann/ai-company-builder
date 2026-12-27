@@ -13,14 +13,14 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import Database from 'better-sqlite3'
 import { initDatabase } from '../../src/db'
-import { migrateFixedPayloadStories } from '../../src/db/schema/fixed-payloads'
 import { sqliteCompanyData } from '../../src/adapters/sqlite/company-data'
 import { sqliteRecordContentEraser } from '../../src/adapters/sqlite/record-contents'
 import { sqliteTransactions } from '../../src/adapters/sqlite/transactions'
 import { createServices } from '../../src/composition'
 import { ensureCoreTypes } from '../../src/services/record-index'
 import { createRecordContentErasure } from '../../src/services/record-contents'
-import { versionText } from '../../src/services/work-stories'
+import { hashCanonical } from '../../src/lib/content-hash'
+import { canonicalJson } from '../../../shared/core/fixed-content'
 import type { Role } from '../../../shared/core/roles'
 import { GRANT, ORDER, ORDER_NEXT } from '../fixtures/work-stories'
 
@@ -69,8 +69,13 @@ const takeOff = (id: string, by: string, remove: unknown[]) => {
   return services.recordEngine.removeMembers(m(by), HUMAN, id, { expectedVersion: version.version, remove })
 }
 const user = (id: string) => ({ subjectType: 'user', subjectId: id })
-const handOver = (id: string, by: string, story = ORDER, kind: 'now' | 'proposal' = 'now', base: number | null = null) =>
-  services.fixedPayloads.fix('a', 'work_story', id, versionText({ kind, base, by, story }))!
+const handOver = (id: string, by: string, story = ORDER, kind: 'now' | 'proposal' = 'now', base: number | null = null) => {
+  const repo = sqliteCompanyData(conn).forCompany('a').workStories
+  const text = canonicalJson(story)
+  const row = { storyId: id, version: repo.versions(id).length + 1, kind, base, madeBy: by, madeAt: TS, hash: hashCanonical(text), story: text }
+  if (!repo.addVersion(row)) throw new Error('taken')
+  return row
+}
 
 describe('who sees a 「仕事の説明」', () => {
   it('its speaker alone at first: not the owner, an administrator or a colleague, by any of its ways in', () => {
@@ -157,11 +162,16 @@ describe('a version', () => {
     const first = handOver(id, 'tanaka', GRANT)
     handOver(id, 'sato', ORDER_NEXT, 'proposal', 1)
     expect(ok(stories().get(m('tanaka'), id)).versions).toMatchObject([
-      { version: 1, kind: 'now', base: null, by: 'tanaka', hash: first.hash }, { version: 2, kind: 'proposal', base: 1, by: 'sato' },
+      { version: 1, kind: 'now', base: null, madeBy: 'tanaka', hash: first.hash }, { version: 2, kind: 'proposal', base: 1, madeBy: 'sato' },
     ])
     expect(ok(stories().version(m('tanaka'), id, 1)).story).toEqual(GRANT)
     for (const v of [0, 3, Number.NaN, 1.5]) expect(code(stories().version(m('tanaka'), id, v)), String(v)).toBe('RECORD_NOT_FOUND')
-    expect(() => conn.prepare("UPDATE fixed_payloads SET canonical = '{}' WHERE owner_id = ? AND version = 1").run(id)).toThrow(/never rewritten/)
+    for (const change of ["story = '{}'", "kind = 'proposal'", "made_by = 'sato'"]) {
+      expect(() => conn.exec(`UPDATE work_story_versions SET ${change} WHERE version = 1`), change).toThrow(/never rewritten/)
+    }
+    // The same number twice (two presses at once): one version, the first.
+    expect(sqliteCompanyData(conn).forCompany('a').workStories.addVersion({ ...first, story: '{}' })).toBe(false)
+    expect(ok(stories().version(m('tanaka'), id, 1)).story).toEqual(GRANT)
   })
 })
 
@@ -190,36 +200,12 @@ describe('the operator’s erasure', () => {
       eraser: sqliteRecordContentEraser(conn), companyData, transactions: sqliteTransactions(conn), companyIds: () => ['a'],
       clock: { now: () => TS, nowMs: () => Date.parse(TS) }, writer: { transition: () => { throw new Error('nothing to move') } },
     }).eraseRecord('a', id, 'request-1')
-    const all = JSON.stringify(['fixed_payloads', 'work_story_drafts', 'record_contents'].map(t => conn.prepare(`SELECT * FROM ${t}`).all()))
+    const all = JSON.stringify(['work_story_versions', 'work_story_drafts', 'record_contents'].map(t => conn.prepare(`SELECT * FROM ${t}`).all()))
     expect(all).not.toContain(ORDER.notes[0].text)
     expect(all).not.toContain(ORDER.title)
     expect(all).toContain(GRANT.notes[0].text)
     expect(ok(stories().get(m('sato'), id))).toMatchObject({ versions: [{ version: 1, erased: true }, { version: 2, erased: true }], draft: null })
     expect(ok(stories().version(m('sato'), id, 1)).story).toBeNull()
     expect(ok(stories().get(m('tanaka'), other)).draft).toMatchObject({ story: GRANT })
-  })
-})
-
-describe('the store of fixed content made before 「仕事の説明」', () => {
-  it('keeps every approval and mail, their order and their protection, and then takes a story', () => {
-    const old = new Database(':memory:')
-    initDatabase(old)
-    const now = (old.prepare("SELECT sql FROM sqlite_master WHERE name = 'fixed_payloads'").get() as { sql: string }).sql
-    old.exec('DROP TABLE fixed_payloads')
-    old.exec(now.replace(", 'work_story'", ''))
-    old.prepare('INSERT INTO companies (id, name, slug, owner_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run('a', 'a', 'a', 'owner', TS, TS)
-    const hash = `sha256:${'a'.repeat(64)}`
-    const put = (kind: string, id: string, text: string | null) => old.prepare('INSERT INTO fixed_payloads VALUES (?, ?, ?, 1, ?, ?, ?, ?)').run('a', kind, id, text, hash, TS, text === null ? TS : null)
-    put('outbound_message', 'mail-1', null)
-    put('approval', 'approval-1', '{"amount":1}')
-    expect(() => put('work_story', 'story-1', '{}')).toThrow(/CHECK/)
-    const rows = () => old.prepare('SELECT rowid, * FROM fixed_payloads ORDER BY rowid').all()
-    const before = rows()
-    expect(migrateFixedPayloadStories(old)).toBe(true)
-    expect(rows()).toEqual(before)
-    expect((old.prepare("SELECT sql FROM sqlite_master WHERE name = 'fixed_payloads'").get() as { sql: string }).sql).toBe(now)
-    expect(() => old.exec("UPDATE fixed_payloads SET canonical = '{}'")).toThrow(/never rewritten/)
-    put('work_story', 'story-1', '{}')
-    expect(migrateFixedPayloadStories(old)).toBe(false)
   })
 })

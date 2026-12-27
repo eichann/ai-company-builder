@@ -86,6 +86,13 @@ export const CONCEPTS: readonly Concept[] = [
     },
   },
   {
+    id: 'work-stories', label: '仕事の説明', area: 'records', tables: ['work_story_drafts', 'work_story_versions'],
+    definition: '人が話した仕事の進め方（流れの図1枚と、番号に付く説明）。書きかけは書いた人だけの物で、渡した版は後から変わらない。',
+    differsFrom: {
+      'approved-content': '渡した版は、だれかが承認した中身ではない。何も実行せず、送りもしない。',
+    },
+  },
+  {
     id: 'approved-content', label: '承認した中身', area: 'approvals', tables: ['fixed_payloads'],
     definition: '承認した版の本文と指紋。送る直前にもう一度確かめる（#1296）。',
     differsFrom: { compute: '承認した版から変わっていないことを守る。業務の関数の確かめは「計算の答えが同じ」こと。' },
