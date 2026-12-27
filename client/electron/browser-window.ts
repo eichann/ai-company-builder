@@ -174,7 +174,8 @@ export function createBrowserWindowShell(options: {
       let finished = false
       let touched = false
       let onScreen = true
-      const touch = () => { touched = true }
+      let attended = true
+      const touch = () => { touched = true; attended = true }
       // On a Mac both are told when others' windows cover it wholly, or it comes out again; elsewhere only by hiding or minimizing it.
       win.on('hide', () => { onScreen = false })
       win.on('show', () => { onScreen = true })
@@ -188,7 +189,7 @@ export function createBrowserWindowShell(options: {
       const contentsId = contents.id
       // The AI's own presses and keys come here as well, while it has the window; it never turns a wheel or uses a trackpad.
       contents.on('input-event', (_event, input) => { if (/^(mouseWheel|gesture|touch)/.test(input.type) || (state.mode === 'human' && /^(mouseDown|rawKeyDown|keyDown|char)$/.test(input.type))) touch() })
-      const pageDebugger = createPageDebugger(contents, state, refuse, { onRecordingEnded: () => { if (!win.isDestroyed()) win.setTitle(`${BROWSER_WORDS.section} — ${spec.site.host}`) } })
+      const pageDebugger = createPageDebugger(contents, state, refuse, { attended: () => attended, onRecordingEnded: () => { if (!win.isDestroyed()) win.setTitle(`${BROWSER_WORDS.section} — ${spec.site.host}`) } })
       signIn.reached = () => pageDebugger.endForSignIn()
       let lastNotice = 0
       signIn.refused = words => {
@@ -217,6 +218,7 @@ export function createBrowserWindowShell(options: {
        */
       const setMode = async (mode: BrowserWindowMode, gate?: BrowserAiGate) => {
         if (mode === 'human') pages.closeSecond()
+        if (mode === 'human' && state.mode === 'ai') attended = win.isDestroyed() || win.isFocused()
         await pageDebugger.setMode(mode, gate)
         await site.matchMode(contentsId, mode)
       }
@@ -430,20 +432,20 @@ export function createBrowserWindowShell(options: {
         } catch { /* the entries stay */ }
       }
       /**
-       * An address with a fragment, opened from an empty page, both seen to load (from its own page it would only move within
-       * it). `kept`: the page not seen to be emptied. `emptied`: it was, and the address did not open, asked twice.
+       * An address opened from an empty page, both seen to load (`open`: to come, when the person gets it): one with a
+       * fragment would only move within its own page. `kept`: the page not seen to be emptied. `emptied`: it was, and the
+       * address did not open, asked twice.
        */
-      const openFromEmpty = async (url: string, signal: AbortSignal): Promise<'fresh' | 'kept' | 'emptied'> => {
+      const openFromEmpty = async (url: string, signal: AbortSignal, open = loadDocument): Promise<'fresh' | 'kept' | 'emptied'> => {
         const kept = contents.navigationHistory.getActiveIndex()
         if (!(await loadDocument(EMPTY_PAGE, signal))) return 'kept'
-        const opened = (await loadDocument(url, signal)) || ((await loadDocument(EMPTY_PAGE, signal)) && (await loadDocument(url, signal)))
+        const opened = (await open(url, signal)) || ((await loadDocument(EMPTY_PAGE, signal)) && (await open(url, signal)))
         if (!opened) return 'emptied'
         tidyBack(url, kept)
         return 'fresh'
       }
       /**
-       * The page around the AI's use of the window is always opened afresh, and this is the one place that does it (`enter`,
-       * `leave`), in `ai` mode with the gate as it is: `fresh` only once a new document of `url` was seen to load (a GET: a
+       * The page is opened afresh for the AI (`enter`; for the person, `openToGiveBack`), in `ai` mode with the gate as it is: `fresh` only once a new document of `url` was seen to load (a GET: a
        * form's answer is asked again as a page, never its form sent again). An address with a fragment is opened from an
        * empty page, both seen to load; the login and the fragment stay. It opens as on a first visit, without the site's service
        * worker (`withoutWorker`). `kept`: not opened afresh, the page not seen to be
@@ -455,6 +457,40 @@ export function createBrowserWindowShell(options: {
         if (!(await withoutWorker(signal))) return 'kept'
         if (!url.includes('#')) return (await loadDocument(url, signal)) ? 'fresh' : 'kept'
         return openFromEmpty(url, signal)
+      }
+      /** Asks for `url` under the gate; as its document comes, the window is the person's (`human`). True once it is; never without the gate. */
+      const comesForPerson = async (url: string, signal: AbortSignal): Promise<boolean> => {
+        if (contents.isDestroyed() || signal.aborted) return false
+        let given: Promise<void> | null = null
+        let onCome = () => {}
+        const came = new Promise<void>(resolve => { onCome = resolve })
+        const onNavigate = (_event: unknown, at: string) => {
+          if (at === EMPTY_PAGE || given || !browseReady()) return
+          browsing = false
+          given = setMode('human')
+          onCome()
+        }
+        contents.on('did-navigate', onNavigate)
+        try {
+          // Once the page came it goes on loading as any page the person opens: only one that did not is stopped.
+          await navigate(() => Promise.race([contents.loadURL(url), came]), signal)
+        } finally {
+          if (!contents.isDestroyed()) contents.removeListener('did-navigate', onNavigate)
+        }
+        if (given) await given
+        return given !== null
+      }
+      /**
+       * The page opened afresh for the person after the AI acted on it, and the window given back with it. The page the AI
+       * used goes first, under the gate (an empty page takes its place), and the gate stays until the new document comes:
+       * what the old page sends until then is refused (measured: a send can come after the empty page has loaded). From there on
+       * it is the person's page: had it loaded under the gate, the site's service worker and what the page sends as it
+       * starts would be refused to them. False: nothing was given back.
+       */
+      const openToGiveBack = async (url: string): Promise<boolean> => {
+        const signal = AbortSignal.timeout(BROWSER_BROWSE_LIMITS.settleMs)
+        signIn.refusedTarget = null
+        return (await withoutWorker(signal)) && (await openFromEmpty(url, signal, comesForPerson)) === 'fresh'
       }
       /**
        * The address for the person themselves, in `human` mode, once the earlier page was seen to go (`emptied`) and the AI did
@@ -633,23 +669,23 @@ export function createBrowserWindowShell(options: {
           confirmed = null
           okUnsent = null
           // What the operator's presses started on the page (a timer that sends later, an autosave, a retry) must not go out
-          // once the member has the window back: while the write gate still holds, the page is loaded afresh (a GET of the
-          // address it shows, else the site's start page) — that document and its timers are gone. A load that does not end
-          // in time is stopped, and the window is then emptied rather than handed back with that document.
+          // once the member has the window back: while the write gate still holds, that document and its timers go, and the
+          // page is asked for afresh (a GET of the address it shows, else the site's start page): `openToGiveBack`.
           // The page cannot refuse to go (a beforeunload is let go: `will-prevent-unload` and the dialog handler). When the
-          // fresh load cannot be made under the gate — the gate gone, the load refused or not ending — the window is closed
+          // fresh load cannot be made under the gate — the gate gone, the load refused or no answer in time — the window is closed
           // instead of handed back with that document (its login stays: the next run opens it again, agent-browser.md "The window a run needs"; review M, L1).
           if (actedOnPage) {
-            let opened: 'fresh' | 'kept' | 'emptied' = 'kept'
             signIn.refusedTarget = null
-            if (browseReady() && state.site) {
-              const host = state.site.host
-              const now = contents.getURL()
-              opened = await openAfresh(sameDomainPath(now, host) !== null ? now : `https://${host}/`)
+            const host = browseReady() ? state.site?.host : undefined
+            const now = contents.isDestroyed() ? '' : contents.getURL()
+            try {
+              if (!host || !(await openToGiveBack(sameDomainPath(now, host) !== null ? now : `https://${host}/`))) closeInstead()
+            } finally {
+              // Whatever failed on the way: the page shown is the person's, and may ask before it goes.
+              actedOnPage = false
             }
-            if (opened !== 'fresh' || !browseReady()) { closeInstead(); return }
+            return
           }
-          actedOnPage = false
           browsing = false
           if (state.contentsId === contentsId) await setMode('human')
         },

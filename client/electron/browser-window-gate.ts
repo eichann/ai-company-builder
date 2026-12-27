@@ -117,7 +117,11 @@ const NO_SUCH_REQUEST = 'Invalid InterceptionId.'
  */
 export function createPageDebugger<Page extends GatedPage>(
   contents: Page, state: SessionState, refuse: (state: SessionState, host: string, reason: string) => void,
-  { onRecordingEnded = () => {}, alive = false }: { onRecordingEnded?: () => void; alive?: boolean } = {},
+  { onRecordingEnded = () => {}, alive = false, attended = () => true }: {
+    onRecordingEnded?: () => void; alive?: boolean
+    /** False from the window's going back to the person, behind their work, until they turn to it: the page puts nothing before them. */
+    attended?: () => boolean
+  } = {},
 ) {
   const owner = createPageDebuggerOwner()
   let gate: PageGate<Page> | null = null
@@ -435,6 +439,8 @@ export function createPageDebugger<Page extends GatedPage>(
     const prints = (args[0] as { messageText?: unknown }).messageText === BROWSER_PRINT_SIGN
     if (prints && state.mode === 'ai') refuse(state, hostForLog(contents.getURL()), 'print')
     if (alive || (prints && state.mode === 'ai')) { answer(false, ''); return }
+    // Nor does a page given back put a box or the print panel before the person: called off, as in the AI's use.
+    if (!attended()) { answer(false, ''); return }
     // The page is the person's again, still with the print the AI's use gave it: theirs prints.
     if (prints) { answer(true, ''); setImmediate(() => { if (!contents.isDestroyed()) contents.print() }); return }
     for (const box of boxes) box.apply(contents, args)

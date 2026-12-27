@@ -36,6 +36,8 @@ interface Result {
   gateGoes: Record<'enter' | 'leave' | 'before', NotOpening>
   noFragment: Record<'askLogin' | 'notOpened' | 'notSeen', NotOpening>
   workerStays: Record<'enter' | 'leave' | 'noAnswer', NotOpening>
+  asksAsItOpens: { behind: { asked: unknown; ownPrint: unknown; boxes: string[]; prints: number }; turnedTo: string[] }
+  slowStart: Array<{ at: string; ai: { registered: boolean; started: number }; pressed: string; person: { registered: boolean; started: number; ended: boolean; another: boolean }; after: { ended: boolean; sameAddress: boolean } }>
   withWorker: Array<{
     at: string; controlled: boolean; kept: unknown; entered: boolean; pressed: string; ms: number; cleared: unknown[]; reached: string[]
     ai: { registered: boolean; workers: number; kept: unknown; loggedIn: boolean }
@@ -44,7 +46,7 @@ interface Result {
   }>
   notOffered: Record<'person' | 'ai' | 'again', string[]>
   sockets: { entered: boolean } & Record<'person' | 'ai' | 'changed' | 'again', { open: string[]; refused: string[] }>
-  pageBoxes: Record<'before' | 'ai' | 'after', { answer: string; box: string[] }>
+  pageBoxes: Record<'before' | 'ai' | 'untouched' | 'after', { answer: string; box: string[] }>
   between: Array<{ at: string; tried: unknown; url: string; reached: string[]; evil: number }>
 }
 let result: Result
@@ -217,6 +219,15 @@ test('the page is opened without the site\'s service worker, for the AI and for 
   }
 })
 
+test('the window is the person\'s as the page comes: what the site registers and sends as it starts is refused to the AI\'s page only', { skip }, () => {
+  assert.deepEqual(result.slowStart.map(c => c.at), ['/w/slow', '/w/slow#sec'])
+  for (const c of result.slowStart) {
+    assert.deepEqual([c.ai, c.pressed], [{ registered: false, started: 0 }, 'ok'], c.at)
+    assert.deepEqual(c.person, { registered: true, started: 201, ended: false, another: true }, `${c.at}: before its load ended`)
+    assert.deepEqual(c.after, { ended: true, sameAddress: true }, `${c.at}: the load is not stopped`)
+  }
+})
+
 test('a registration not seen to go stops the handover: the AI does not start, the window is closed and the person told', { skip }, () => {
   const { enter, leave, noAnswer } = result.workerStays
   assert.deepEqual([enter.entered, enter.stays, enter.another, enter.told], [false, true, false, []])
@@ -250,7 +261,13 @@ test('a 「戻る」 that cannot be tidied does not stop the handover: the page 
 test('a page\'s own question comes up as a box while the window is the person\'s, and never while the AI has it', { skip }, () => {
   assert.deepEqual(result.pageBoxes.before, { answer: 'ok', box: ['続けますか'] })
   assert.deepEqual(result.pageBoxes.ai, { answer: 'dismissed', box: [] })
+  // Given back behind the person's work: nothing comes before it until they turn to the window.
+  assert.deepEqual(result.pageBoxes.untouched, { answer: 'dismissed', box: [] })
   assert.deepEqual(result.pageBoxes.after, { answer: 'ok', box: ['戻りますか'] })
+})
+
+test('a page that asks and prints as it opens puts nothing before the person when the window is given back behind their work', { skip }, () => {
+  assert.deepEqual(result.asksAsItOpens, { behind: { asked: false, ownPrint: false, boxes: [], prints: 0 }, turnedTo: ['自分で押した'] })
 })
 
 test('while the AI has the window, a new WebSocket is refused to the page and to its shared worker; the person has them before and after', { skip }, () => {

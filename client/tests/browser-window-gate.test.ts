@@ -214,7 +214,7 @@ void test('a run under test has no way to send what it holds', async () => {
   w.window.close()
 })
 
-void test('while the AI works the page\'s questions are answered without a box, a file is never chosen and nothing is printed; the person gets the box as ever', async () => {
+void test('while the AI works the page\'s questions are answered without a box, a file is never chosen and nothing is printed; the person gets the box as ever once they turn to the window', async () => {
   const w = await opened()
   const asks = (type: string, message: string) => { w.contents.debugger.tells('Page.javascriptDialogOpening', { type, message }) }
   const answers = () => w.contents.debugger.sent.filter(c => c.method === 'Page.handleJavaScriptDialog').map(c => c.params.accept)
@@ -228,10 +228,26 @@ void test('while the AI works the page\'s questions are answered without a box, 
   const box = () => { w.contents.emit('-run-dialog', { messageText: 'よいですか？' }, () => {}); return w.contents.boxes }
   assert.equal(box(), 0, 'no box while the gate answers')
   await w.window.browse.leave()
+  assert.equal(box(), 0, 'given back behind their work: none before they turn to the window')
+  w.win.emit('focus')
   assert.equal(box(), 1)
   w.window.close()
   assert.match(w.log.join('\n'), /\(file-chooser\)/)
   assert.match(w.log.join('\n'), /\(print\)/)
+})
+
+void test('the window given back while its connections could not be switched: the page there may still ask the person before it goes', async () => {
+  const w = await opened()
+  assert.equal(await w.window.browse.enter(() => false), true)
+  await w.window.browse.act({ do: 'go', path: '/a' }, new AbortController().signal)
+  const kept = () => { let prevented = false; w.contents.emit('will-prevent-unload', { preventDefault: () => { prevented = true } }); return !prevented }
+  assert.equal(kept(), false, 'never while the AI has it')
+  const { setProxy } = w.ses
+  w.contents.on('did-navigate', () => { w.ses.setProxy = async () => { throw new Error('no switch') } })
+  await assert.rejects(w.window.browse.leave(), /no switch/)
+  w.ses.setProxy = setProxy
+  assert.equal(kept(), true)
+  w.window.close()
 })
 
 void test('one holder at a time: no recording while the AI has the window, no AI while it records; a recording only observes, and ends with its window or before a sign-in page', async () => {

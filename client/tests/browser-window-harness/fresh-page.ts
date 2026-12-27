@@ -1,7 +1,7 @@
 // The Electron side of tests/browser-fresh-page-electron.test.ts: the app's real browser window against a fictional local
 // HTTPS site that counts what reaches it. The page around the AI's use of the window is always opened afresh: each case
 // tells whether the document is another one, and what the site got from the page. Writes `<BROWSER_TEST_DIR>/result.json`.
-import { app, dialog } from 'electron'
+import { app, BrowserWindow, dialog } from 'electron'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import https from 'node:https'
@@ -95,6 +95,9 @@ window.kept = async () => [localStorage.getItem('kept'), document.cookie, await 
   await new Promise(done => { const q = indexedDB.open('kept', 1); q.onupgradeneeded = () => q.transaction.abort(); q.onerror = () => done('gone'); q.onsuccess = () => { const r = q.result.transaction('rows').objectStore('rows').get('row'); r.onsuccess = () => { q.result.close(); done(r.result) } } })]
 window.workers = async () => (await navigator.serviceWorker.getRegistrations()).length
 </script>`)
+/** A page that registers its service worker and sends as it starts, long before its load ends (a picture that comes late). */
+const SLOW_MS = 2000
+const SLOW_PAGE = `${WORKER_PAGE.replace('</script>', `window.started = save('start'); window.ended = false; onload = () => { ended = true }</script>`)}<img src="/slow">`
 const WORKER = `
 self.oninstall = () => self.skipWaiting()
 self.onactivate = e => e.waitUntil(clients.claim())
@@ -119,13 +122,14 @@ function startSite() {
         if (req.url === '/w/worker.js') { res.writeHead(200, { 'content-type': 'text/javascript' }); res.end(WORKER); return }
         pages.push({ path: String(req.url), loggedIn: String(req.headers.cookie).includes('login=yes') })
         if (req.url === '/never') return
+        if (req.url === '/slow') { setTimeout(() => { res.writeHead(404); res.end() }, SLOW_MS); return }
         if (noAnswer) return
         if (askLogin && req.headers.host?.startsWith('op.test')) { res.writeHead(302, { location: 'https://idp.test/login/' }); res.end(); return }
         if (cutNext) { cutNext = false; res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'content-length': '99999' }); res.write(PAGE); setTimeout(() => res.destroy(), 200); return }
         if (refuseNext > 0) { refuseNext--; res.writeHead(302, { location: 'https://evil.test/' }); res.end(); return }
       }
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'set-cookie': 'login=yes; Path=/; Secure; HttpOnly' })
-      res.end(req.url?.startsWith('/w/') ? WORKER_PAGE : neverEnds ? `${PAGE}<img src="/never">` : PAGE)
+      res.end(req.url === '/p/asks' ? PAGE.replace('</script>', `alert('お知らせ'); window.asked = confirm('続けますか'); print()</script>`) : req.url?.startsWith('/w/slow') ? SLOW_PAGE : req.url?.startsWith('/w/') ? WORKER_PAGE : neverEnds ? `${PAGE}<img src="/never">` : PAGE)
     })
   })
   server.on('upgrade', (req, socket) => {
@@ -166,6 +170,10 @@ async function open(at: string, move = '') {
   return { id, win, page, js, press, got, doc, url: () => (page.isDestroyed() ? 'closed' : page.getURL()) }
 }
 type Opened = Awaited<ReturnType<typeof open>>
+/** Until the page's load has ended (at most 5 s). */
+const loaded = async (o: Opened) => { for (let i = 0; i < 100 && !o.page.isDestroyed() && o.page.isLoading(); i++) await wait(50) }
+/** The window given back, and its page loaded (it is the person's from the moment it comes). */
+const handBack = async (o: Opened) => { await o.win.browse.leave(); await loaded(o) }
 const entries = (o: Opened) => o.page.navigationHistory.getAllEntries().map(e => e.url)
 
 /** `preview`: every write of the page is failed; `work`: a write that fits the approved frame is sent once by the app. */
@@ -197,7 +205,7 @@ async function entering(at: string, move: string | undefined, run: 'read' | 'pre
   // What the person's page had open is not there for a press of the operator's.
   const pressed = await o.press(`window.socket && socket.send('${o.id}-pressed')`)
   await wait(1200)
-  await o.win.browse.leave()
+  await handBack(o)
   o.win.close()
   return { ...out, pressed, reached: o.got() }
 }
@@ -208,7 +216,7 @@ async function leaving(at: string, move: string | undefined, act: (id: string) =
   const pressed = await o.press(`${act(o.id)}; ${move ?? ''}`)
   const during = o.got()
   const [doc, url, before] = [await o.doc(), o.url(), entries(o)]
-  await o.win.browse.leave()
+  await handBack(o)
   const out = { run, url, pressed, during, another: (await o.doc()) !== doc, sameAddress: o.url() === url, sameBack: !o.page.isDestroyed() && JSON.stringify(entries(o)) === JSON.stringify(before), loggedIn: pages.at(-1)?.loggedIn }
   await wait(3000)
   // The person has the window again: the page's own save goes out.
@@ -227,13 +235,35 @@ async function pageBoxes() {
   }
   const before = await ask('続けますか')
   // Left unanswered, the page would hold up every later case.
-  if (before.answer === 'no answer') { o.win.close(); return { before, ai: before, after: before } }
+  if (before.answer === 'no answer') { o.win.close(); return { before, ai: before, untouched: before, after: before } }
   await o.win.browse.enter(() => false)
   const ai = await ask('消しますか')
-  await o.win.browse.leave()
+  await handBack(o)
+  const untouched = await ask('続けて出ますか')
+  o.page.sendInputEvent({ type: 'mouseDown', x: 300, y: 300, button: 'left', clickCount: 1 })
+  o.page.sendInputEvent({ type: 'mouseUp', x: 300, y: 300, button: 'left', clickCount: 1 })
+  await wait(200)
   const after = await ask('戻りますか')
   o.win.close()
-  return { before, ai, after }
+  return { before, ai, untouched, after }
+}
+
+/** A page that asks and prints by itself as it opens: given back behind the person's work, then with the window in front. */
+async function asksAsItOpens() {
+  const o = await open('/p/a')
+  let prints = 0
+  o.page.print = () => { prints++ }
+  await o.win.browse.enter(() => false)
+  await o.press(`history.replaceState({}, '', '/p/asks')`)
+  const seen = async () => { await handBack(o); await wait(500); return { asked: await o.js('window.asked ?? null'), ownPrint: await o.js(`/native code/.test(String(print))`), boxes: notices.splice(from), prints } }
+  let from = notices.length
+  const behind = await seen()
+  BrowserWindow.fromWebContents(o.page)!.emit('focus')
+  from = notices.length
+  await Promise.race([o.js(`confirm('自分で押した')`), wait(3000)])
+  const turnedTo = notices.splice(from)
+  o.win.close()
+  return { behind, turnedTo }
 }
 
 /** The page the window shows is a form's answer: opened again as a page, the form never sent again. */
@@ -246,7 +276,7 @@ async function formAnswer(fragment: string) {
   const [doc, url] = [await o.doc(), o.url()]
   const entered = await o.win.browse.enter(() => false)
   const out = { url, entered, another: (await o.doc()) !== doc, sameAddress: o.url() === url, reached: o.got() }
-  await o.win.browse.leave()
+  await handBack(o)
   o.win.close()
   return out
 }
@@ -288,7 +318,7 @@ async function notOpening(when: 'enter' | 'leave', how: { refused: number } | { 
   const before = entries(o)
   fail()
   const entered = when === 'enter' ? await o.win.browse.enter(() => false) : null
-  if (when === 'leave') await o.win.browse.leave()
+  if (when === 'leave') await handBack(o)
   const ms = Date.now() - began
   refuseNext = 0
   // A closed window's page is gone a moment later.
@@ -327,7 +357,7 @@ async function between(when: 'enter' | 'leave') {
     return load(url)
   }
   if (when === 'enter') await o.win.browse.enter(() => false)
-  else await o.win.browse.leave()
+  else await handBack(o)
   const out = { at, tried, url: o.url(), reached: o.got(), evil: evil.length }
   if (when === 'enter') await o.win.browse.leave()
   o.win.close()
@@ -356,13 +386,33 @@ async function withWorker(at: string) {
   const began = Date.now()
   await told('leave', o.win.browse.leave())
   const ms = Date.now() - began
+  await loaded(o)
   const loggedIn = pages.at(-1)?.loggedIn
   const person = { registered: await o.js('registered'), kept: await o.js('kept()'), loggedIn, sameBack: JSON.stringify(entries(o)) === JSON.stringify(before) }
+  // Never waited for without a registration: `ready` would not answer.
+  if (person.registered !== true) throw new Error(`the site could not register its service worker for the person at ${at}`)
   await o.js('navigator.serviceWorker.ready.then(() => 0)')
   await told('load /w/next', o.page.loadURL('https://op.test/w/next'))
   const next = { workers: await o.js('workers()'), controlled: await o.js('!!navigator.serviceWorker.controller'), saves: await o.js(`save('${o.id}-person')`) }
   o.win.close()
   return { at, controlled, kept, entered, ai, pressed, ms, person, next, cleared, reached: o.got() }
+}
+
+/** A page that starts before its load ends: what it does as it starts is the AI's gate's to refuse, and the person's to have. */
+async function slowStart(at: string) {
+  const o = await open(at)
+  await o.win.browse.enter(() => false)
+  const ai = { registered: await o.js('registered'), started: await o.js('started') }
+  const pressed = await o.press('0')
+  const doc = await o.doc()
+  await o.win.browse.leave()
+  // Asked while the picture is still to come, once the page's own script has run.
+  for (let i = 0; i < 20 && (await o.js('typeof ended')) !== 'boolean'; i++) await wait(20)
+  const person = { registered: await o.js('registered'), started: await o.js('started'), ended: await o.js('ended'), another: (await o.doc()) !== doc }
+  await loaded(o)
+  const after = { ended: await o.js('ended'), sameAddress: o.url() === `https://op.test${at}` }
+  o.win.close()
+  return { at, ai, pressed, person, after }
 }
 
 /** Whether the pages of the window, and a frame in them, have a feature the window does not offer: the person's, the AI's, the person's again. */
@@ -373,7 +423,7 @@ async function notOffered() {
   await o.win.browse.enter(() => false)
   const ai = await has()
   await o.press('0')
-  await o.win.browse.leave()
+  await handBack(o)
   const again = await has()
   o.win.close()
   return { person, ai, again }
@@ -394,7 +444,7 @@ async function sockets() {
   o.win.updateSite({ ...site, assetHosts: ['parts.test'] })
   await wait(500)
   const changed = await made('changed')
-  await o.win.browse.leave()
+  await handBack(o)
   const again = await made('again')
   o.win.close()
   return { person, entered, ai, changed, again }
@@ -422,8 +472,10 @@ app.whenReady().then(async () => {
     forms: async () => [await formAnswer(''), await formAnswer('#x')],
     between: async () => [await between('enter'), await between('leave')],
     withWorker: async () => [await withWorker('/w/a'), await withWorker('/w/a#sec')],
+    slowStart: async () => [await slowStart('/w/slow'), await slowStart('/w/slow#sec')],
     notOffered,
     pageBoxes,
+    asksAsItOpens,
     sockets,
   }
   const notOpened = {
@@ -435,7 +487,7 @@ app.whenReady().then(async () => {
     openedForPerson: () => notOpening('enter', { refused: 2 }),
     notOpened: async () => ({ enter: await notOpening('enter', { refused: 3 }), leave: await notOpening('leave', { refused: 2 }) }),
     noFragment: async () => ({
-      askLogin: await notOpening('leave', { site: 'askLogin' }, '/p/a'), notOpened: await notOpening('leave', { refused: 1 }, '/p/a'),
+      askLogin: await notOpening('leave', { site: 'askLogin' }, '/p/a'), notOpened: await notOpening('leave', { refused: 2 }, '/p/a'),
       notSeen: await notOpening('leave', { stub: 'page' }, '/p/a'),
     }),
     notSeen: async () => ({
