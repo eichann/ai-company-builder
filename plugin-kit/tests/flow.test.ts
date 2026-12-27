@@ -34,7 +34,13 @@ test('どの見本も、段階の箱と矢印が宣言と同じ数で出て、�
     const moving = Object.values(types).filter(t => Object.keys(t.actions).length > 0)
     const pairs = moving.flatMap(t => [...new Set(Object.values(t.actions).flatMap(a => (a.from ?? t.states.filter(s => !t.final.includes(s))).filter(s => a.to !== null && a.to !== s).map(s => `${s}>${a.to}`)))])
     assert.equal(html.match(/<g class="box/g)?.length ?? 0, moving.flatMap(t => t.states).length, dir)
-    assert.equal(html.match(/data-arrow=/g)?.length ?? 0, pairs.length, dir)
+    // An end most states lead to is a sentence in its box, and what is taken back out of an end one below; every other pair is one line.
+    const flow = readFlow(dir)
+    const said = flow.types.flatMap(t => [...t.gathered.flatMap(g => g.from), ...t.arrows.filter(a => t.states[a.from - 1].turn === 'end')])
+    assert.equal((html.match(/data-arrow=/g)?.length ?? 0) + said.length, pairs.length, dir)
+    // At first only the picture and what is open: all the rest stands in a fold, and none is open.
+    assert.doesNotMatch(html, /<details[^>]* open/, dir)
+    assert.doesNotMatch(html.replace(/<details[\s\S]*?<\/details>/g, ''), /class="acts"|次に渡す人/, dir)
     assert.doesNotMatch(visible(html), /[a-z]+_[a-z]+|role:|link:|undefined|null/, dir)
     assert.doesNotMatch(html, /<script|https?:\/\/(?!www\.w3\.org)/, dir)
   }
@@ -45,6 +51,7 @@ test('OK が要る時に押せない操作は、条件が押す所にも図の�
   const t = flow.types[0]
   assert.equal(t.label, '備品の購入')
   assert.deepEqual(t.states[0].actions.find(a => a.label === '進める')?.conditions, ['OK の要否が「要る」の間、担当は押せません'])
+  assert.match(visible(flowPage(flow)), /点線：OK の要否が「要る」の間、担当は押せません/)
   assert.deepEqual(t.arrows.filter(a => a.conditional).map(a => [a.from, a.to]), [[1, 3]])
   // Who may press it, and to whom it is handed, are two things.
   const ask = t.states[0].actions.find(a => a.label === 'OK をお願いする')
@@ -66,11 +73,40 @@ test('差し戻し・取り下げ・終わった物を戻す道と、AI が止�
   const apply = readFlow(APPLY)
   assert.equal(apply.types[0].states[3].actions.find(a => a.label === '取り下げた')?.way, 'end')
   assert.deepEqual(apply.types[0].states[0].personSteps, ['備品の申請をサイトに入れる'])
-  assert.match(visible(flowPage(apply)), /終わった物を戻す/)
-  // Handing it over keeps the state: who may, and who has it next, are said as for any other.
-  assert.deepEqual(apply.types[0].states[0].actions.find(a => a.label === '引き継ぐ'), { label: '引き継ぐ', who: '申請を引き継げる人', to: null, way: 'stay', conditions: [], notes: ['次に渡す人：担当（知らせる）'] })
-  assert.equal(apply.types[0].states[2].actions.find(a => a.label === '承認された')?.notes[0], '担当が頼めば、AI も押せる')
+  assert.match(visible(flowPage(apply)), /終わったあとでも戻せる：5・6 → 3/)
+  // What keeps the state is a name; what every open state has is said once, with who.
+  assert.deepEqual(apply.types[0].states[2].stays, ['まだ待っている', '番号と出した日を直す'])
+  assert.deepEqual(apply.types[0].always, ['引き継ぐ（申請を引き継げる人）'])
   assert.deepEqual(apply.types[0].unread, ['外のサイトに送れたか分からなくなった時に、だれが確かめるか'])
+})
+
+test('どこからでも行ける終わりは1文にし、行けない段階があれば「途中のどこからでも」と言わない', () => {
+  const [buying, apply] = [readFlow(BUYING), readFlow(APPLY)]
+  assert.deepEqual(buying.types[0].gathered, [{ to: 6, from: [1, 2, 3, 4], every: true }])
+  assert.match(visible(flowPage(buying)), /途中のどこからでも終われる/)
+  // It cannot be taken back while it is not known whether it arrived.
+  assert.deepEqual(apply.types[0].gathered, [{ to: 6, from: [1, 3, 4], every: false }])
+  assert.match(visible(flowPage(apply)), /1・3・4 からでも終われる/)
+  assert.doesNotMatch(visible(flowPage(apply)), /途中のどこからでも/)
+})
+
+test('最後まで進む道が1文で出る。差し戻しは通らない', () => {
+  assert.deepEqual(readFlow(APPLY).types[0].through, ['準備中', '届いたか確かめ中', '申請中', '承認'])
+  assert.deepEqual(readFlow(BUYING).types[0].through, ['金額を確かめる', 'OK を待つ', '注文の文を用意する', '確かめて注文する', '注文した'])
+})
+
+test('AI に頼めることは最初に1回だけ言い、頼めない物にだけ印を付ける', () => {
+  const only = (html: string) => html.match(/>人だけ</g)?.length ?? 0
+  const [asked, never] = [flowPage(readFlow(APPLY)), flowPage(readFlow(BUYING))]
+  assert.equal(asked.match(/頼めば AI も/g)?.length, 1)
+  assert.equal(only(asked), 0)
+  assert.match(never, /人が押す所は、AI は押しません/)
+  assert.equal(only(never), 0)
+  changed(APPLY, d => edit(join(d, 'types/supply_request.md'), ['to: approved, who: [assignee], ai_on_request: [assignee],', 'to: approved, who: [assignee],']), d => {
+    const html = flowPage(readFlow(d))
+    assert.equal(only(html), 1)
+    assert.match(html, /「人だけ」の印は/)
+  })
 })
 
 test('check が止める行き止まりは、同じ段階が「まだ決まっていません」に出る', () => {
