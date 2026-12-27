@@ -110,13 +110,13 @@ test('an API key\'s consultation runs a command as sh reads it, on this computer
   } finally { fs.rmSync(dir, { recursive: true, force: true }) }
 })
 
-test('Git for Windows\' bash: a command that goes on too long, or says too much, is ended with what it started; one waiting for input is given none', async () => {
+test('Git for Windows\' bash: a command that goes on too long, or says too much, is answered without waiting for what it started; one waiting for input is given none', async () => {
   const bash = process.platform === 'win32' ? findWindowsGitBash(process.env)! : '/bin/bash'
   const run = (command: string, limitMs?: number) => new Promise<{ code: unknown; out: string }>(resolve =>
     runInGitBash(bash, command, os.tmpdir(), process.env, (error, out) => resolve({ code: error?.code, out }), limitMs))
   const started = Date.now()
-  assert.deepEqual(await run('echo first; sleep 60; echo never', 3000), { code: 'timeout', out: 'first\n' })
+  assert.deepEqual(await run('echo first; sleep 20; echo never', 3000), { code: 'timeout', out: 'first\n' })
+  assert.ok(Date.now() - started < 15_000, 'what still holds the output is not waited for')
   assert.equal((await run('yes 架空商事')).code, 'too much output')
   assert.deepEqual(await run('cat; echo end'), { code: undefined, out: 'end\n' })
-  assert.ok(Date.now() - started < 30_000, 'nothing it started is waited for')
 })

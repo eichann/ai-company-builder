@@ -6,7 +6,7 @@ import { exec } from 'child_process'
 import crypto from 'crypto'
 import { checkWritePath, decideGitDirWrite, decideRecordEdit, decideReservedWrite, decideToolWrite, keepBeforePersonalWrite, notePersonalWrite, type WriteGuard } from './write-guard'
 import { osAbilities } from './os-abilities'
-import { startHostProcess, stopHostProcess } from './host-process'
+import { onInputRefused, startHostProcess, stopHostProcess } from './host-process'
 import { findWindowsGitBash } from './windows-git-bash'
 import { agentEnv } from './agents/agent-env'
 import { withoutBrokerEnv } from '../shared/broker-env'
@@ -153,25 +153,41 @@ const COMMAND_MAX_OUTPUT = 1024 * 1024 // 1 MB
 type CommandEnd = (error: { code?: number | string | null } | null, stdout: string, stderr: string) => void
 
 /**
- * `exec` for Git for Windows' bash. Not `exec` itself: its time limit ends bash alone, and what bash started would go on
- * (and hold the answer back); host-process.ts ends all of it.
+ * `exec` for Git for Windows' bash. Not `exec` itself: past a limit it waits for whatever still holds the output, and what
+ * bash started may go on after bash is ended. Here the answer comes once bash itself has ended.
  */
 export function runInGitBash(bash: string, command: string, cwd: string, env: NodeJS.ProcessEnv, ended: CommandEnd, limitMs = COMMAND_TIMEOUT_MS): void {
   // The space makes Node quote the command whatever is in it: unquoted, this bash's start would expand its `*` before bash reads it.
-  const child = startHostProcess({ command: bash, args: ['-c', ` ${command}`], cwd, env, ownGroup: true })
+  const child = startHostProcess({ command: bash, args: ['-c', ` ${command}`], cwd, env })
   const said = { stdout: '', stderr: '' }
-  let failed: { code?: string } | null = null
-  const stop = (code: string) => { if (failed) return; failed = { code }; stopHostProcess(child) }
-  const timer = setTimeout(() => stop('timeout'), limitMs)
+  let failed: { code: string } | null = null
+  let told = false
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const end = (error: { code?: number | string | null } | null) => {
+    if (told) return
+    told = true
+    clearTimeout(timer)
+    child.stdout.destroy()
+    child.stderr.destroy()
+    ended(error, said.stdout, said.stderr)
+  }
+  const stop = (code: string) => {
+    if (failed) return
+    failed = { code }
+    if (child.exitCode !== null || child.signalCode !== null) { end(failed); return }
+    child.once('exit', () => end(failed))
+    stopHostProcess(child)
+  }
+  timer = setTimeout(() => stop('timeout'), limitMs)
   for (const name of ['stdout', 'stderr'] as const) {
     child[name].setEncoding('utf8').on('data', (text: string) => {
       if (said[name].length + text.length > COMMAND_MAX_OUTPUT) stop('too much output')
       else said[name] += text
     })
   }
-  child.stdin.on('error', () => { /* it ended without reading */ })
+  // It is given no input: one that ends without reading has not failed.
+  onInputRefused(child, () => {})
   child.stdin.end()
-  const end = (error: { code?: number | string | null } | null) => { clearTimeout(timer); ended(error, said.stdout, said.stderr) }
   child.once('error', error => end({ code: (error as NodeJS.ErrnoException).code }))
   child.once('close', code => end(failed ?? (code === 0 ? null : { code })))
 }
