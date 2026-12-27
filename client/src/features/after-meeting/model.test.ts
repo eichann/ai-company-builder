@@ -1,9 +1,9 @@
 // 「会議のあと」's card rules (4b-4 PR6-A): what leaves the PC, never twice, never more than ticked.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { EMPTY_MARK, itemKey, itemStatus, readProposalFile, type AfterMeetingMark, type ResultItem, type SetUpdateItem } from '../../../shared/after-meeting'
+import { EMPTY_MARK, itemKey, itemStatus, mayApply, mayUndoOutside, readProposalFile, type AfterMeetingMark, type ResultItem, type SetUpdateItem } from '../../../shared/after-meeting'
 import {
-  addedItem, applyAsk, createSkipped, defaultPick, handedOf, cardNotes, cardOffers, draftsFrom, edited, editorOf, isWeeklyReportTask, itemsToApply, newPressId, occurrenceOfTask, statusText, valueProblem, valueText, type DraftItem,
+  addedItem, applyAsk, createSkipped, defaultPick, handedOf, cardNotes, cardOffers, draftsFrom, edited, editorOf, isWeeklyReportTask, itemsToApply, newPressId, occurrenceOfTask, statusText, undoWords, valueProblem, valueText, type DraftItem,
 } from './model'
 
 const QUOTE = '来月から月額で始めたいと先方の部長が言った'
@@ -94,9 +94,47 @@ test('one mark takes back every item of the same outside write, and no item of a
   const mark: AfterMeetingMark = { ...EMPTY_MARK, undone: [a], applies: [{ id: 'a-0000000000000001', at: new Date(NOW).toISOString(), kind: 'apply', keys: [a, b] }] }
   const wrote = (i: 0 | 1, op: string, plugin = 'sample'): ResultItem => ({ 回: 'a-0000000000000001', 書き先: 'hubspot', 取引: '123', 項目: items[i].項目, 状態: '済み', 操作: op, プラグイン: plugin })
   const back = (second: ResultItem) => { const s = statusOf(mark, [wrote(0, 'op-1'), second])(b); return s.kind === 'result' && s.undone }
-  assert.equal(back(wrote(1, 'op-1')), true)
+  assert.equal(back(wrote(1, 'op-1')), 'values')
   assert.equal(back(wrote(1, 'op-2')), false)
   assert.equal(back(wrote(1, 'op-1', 'other')), false)
+})
+
+test('the 取引 the write made is taken back: what was written to it since goes too, whatever operation wrote it', () => {
+  const made: ResultItem = { 回: 'a-0000000000000001', 書き先: 'hubspot', 取引: '新規:株式会社サンプル', 項目: '取引を作る', 状態: '済み', 操作: 'op-1', プラグイン: 'sample', 案件: 'deal-made0001' }
+  const later = (over: Partial<ResultItem>): ResultItem => ({ ...made, 項目: '確度', 操作: 'op-2', ...over })
+  const mark: AfterMeetingMark = { ...EMPTY_MARK, undone: [itemKey(made)] }
+  const after = (r: ResultItem) => { const s = statusOf({ ...mark, applies: [{ id: made.回, at: new Date(NOW).toISOString(), kind: 'apply', keys: [itemKey(made), itemKey(r)] }] }, [made, r])(itemKey(r)); return s.kind === 'result' ? { undone: s.undone, line: statusText(s), again: mayUndoOutside(s), apply: mayApply(s) } : null }
+  const gone = { undone: 'trash', line: 'HubSpot のごみ箱に移しました', again: false, apply: false }
+  assert.deepEqual(after(made), gone)
+  assert.deepEqual(after(later({})), gone)
+  // Named by its number afterwards: the 案件 says it is the same 取引; another 案件 under the same name is not.
+  assert.deepEqual(after(later({ 取引: '1001' })), gone)
+  assert.equal(after(later({ 案件: 'deal-other001' }))?.undone, false)
+  assert.equal(after(later({ 案件: undefined, 取引: '1001' }))?.undone, false)
+  // A record of its own, the coefficient sheet and an item never written stay as they are.
+  assert.equal(after(later({ 項目: '商談の記録' }))?.undone, false)
+  assert.equal(after(later({ 書き先: '係数表', 項目: '計上月' }))?.undone, false)
+  assert.equal(after(later({ 状態: '承認待ち' }))?.line, '承認する人の承認待ち')
+  // The other way round: an item written later is taken back alone, the 取引 stays.
+  const one = later({})
+  const s = statusOf({ ...EMPTY_MARK, undone: [itemKey(one)] }, [made, one])
+  assert.deepEqual([itemKey(made), itemKey(one)].map(k => { const x = s(k); return x.kind === 'result' && x.undone }), [false, 'values'])
+})
+
+test('the words of taking a write back say the trash for what it made, and the values before only for a value', () => {
+  const r = (項目: string, 操作: string): ResultItem => ({ 回: 'a-0000000000000001', 書き先: 'hubspot', 取引: '新規:株式会社サンプル', 項目, 状態: '済み', 操作, プラグイン: 'sample' })
+  const [made, stage, log] = [r('取引を作る', 'op-1'), r('確度', 'op-2'), r('商談の記録', 'op-3')]
+  const all = [made, stage, log]
+  const deal = undoWords(made, [made, stage], all)
+  assert.equal(deal.message, '取引「新規:株式会社サンプル」を、HubSpot のごみ箱に移します。通知など、HubSpot の側で起きたことは元に戻りません。この取引に書いた項目も、「確度」を含めて一緒になくなります。')
+  assert.equal(deal.done('サンプル/研修導入'), '取引「サンプル/研修導入」を、この取引に書いた項目ごと HubSpot のごみ箱に移しました。')
+  assert.match(undoWords(made, [made], all).message, /この取引に書いた項目も、一緒になくなります。$/)
+  // An item the create itself wrote takes the 取引 with it too.
+  assert.equal(undoWords(r('金額', 'op-1'), [], all).title, deal.title)
+  assert.match(undoWords(log, [log], all).message, /^「商談の記録」（取引 新規:株式会社サンプル）を、HubSpot のごみ箱に移します。/)
+  const value = undoWords(stage, [stage], all)
+  assert.match(value.message, /書く前の値に戻します/)
+  assert.doesNotMatch(value.message + value.done(null), /ごみ箱/)
 })
 
 test('item words: an approval waits for its person, another assignee\'s deal is not written', () => {

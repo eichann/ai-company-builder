@@ -330,9 +330,11 @@ export function undoResultView(card: Pick<PluginOperationCard, 'systemLabel' | '
     const op = result.operation
     if (undoConfirmed(result)) return { done: true, tone: 'ok', message: card.kind === 'create' ? `${sys} のごみ箱に移しました。` : `変更前の値を ${sys} に書き戻しました。` }
     if (op.state === 'failed') return { done: false, tone: 'error', message: `${sys} に書けませんでした。何も変わっていません。` }
+    if (card.kind === 'create') return { done: true, tone: 'warn', message: `${sys} のごみ箱に移せたか分かりません。${sys} の画面で確かめてください。` }
     // The undo's own answer was lost: not known to have happened (never claimed).
     return { done: true, tone: 'warn', message: `書き戻しが ${sys} に届いたか分かりません。${sys} の画面で確かめてください。` }
   }
+  if (result.offline && card.kind === 'create') return { done: false, tone: 'warn', message: `${result.error} ${sys} のごみ箱に移せたか分かりません。${sys} の画面で確かめてください。` }
   if (result.offline) return { done: false, tone: 'warn', message: `${result.error} 書き戻せたかどうかは分かりません。もう一度押すと、サーバーが確かめてから書き戻します。` }
   switch (result.code) {
     case 'CHANGED_OUTSIDE': return {

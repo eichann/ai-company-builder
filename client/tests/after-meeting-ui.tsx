@@ -4,7 +4,8 @@
 // /tests/after-meeting-ui.html (&off=1: the company's switch off; &weekly=1: the Friday report's やること; &result=approval:
 // a result waiting for 田中さん's approval; &closedate=1: a 受注予定日 item too; &deals=1: the AI named 「新規:株式会社サンプル」
 // and two 案件 of that company exist; &result=written: 確度 and 金額 written by ONE operation, 受注予定日 by another (with
-// &closedate=1), taken back by the person; &undo=unknown: the server cannot say the write back arrived; &theme=dark)
+// &closedate=1), taken back by the person;
+// &result=made (with &deals=1): the 取引 made by one operation, 確度 written to it later by another; &undo=unknown: the server cannot say the write back arrived; &theme=dark)
 import { createRoot } from 'react-dom/client'
 import '../src/i18n'
 import '../src/index.css'
@@ -24,7 +25,9 @@ const results: ResultItem[] = params.get('result') === 'approval'
   ? [{ 回: 'a-0000000000000001', 書き先: 'hubspot', 取引: '1001', 項目: '金額', 状態: '承認待ち', 承認: 'approval-abc123', 承認する人: '田中' }]
   : params.get('result') === 'written'
     ? (['確度', '金額', '受注予定日'] as const).map(i => ({ 回: 'a-0000000000000001', 書き先: 'hubspot' as const, 取引: '1001', 項目: i, 状態: '済み' as const, プラグイン: 'sample', 操作: i === '受注予定日' ? 'op-2' : 'op-1' }))
-    : []
+    : params.get('result') === 'made'
+      ? (['取引を作る', '確度'] as const).map((i, n) => ({ 回: 'a-0000000000000001', 書き先: 'hubspot' as const, 取引: '新規:株式会社サンプル', 項目: i, 状態: '済み' as const, プラグイン: 'sample', 操作: `op-${n + 1}`, 案件: 'deal-sample01' }))
+      : []
 if (results.length > 0) mark = { ...mark, applies: [{ id: 'a-0000000000000001', at: new Date().toISOString(), kind: 'apply', keys: results.map(itemKey) }] }
 
 const deals = params.get('deals') === '1'

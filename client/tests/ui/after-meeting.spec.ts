@@ -124,6 +124,24 @@ test('［この項目を元に戻す］ names every item the same write takes ba
   expectNoPageErrors(state)
 })
 
+test('taking back the 取引 the consultation made says it goes to the trash with what was written to it, and all of it reads so', async ({ page }) => {
+  const state = await openPreview(page, 'after-meeting', { result: 'made', deals: '1' })
+  const item = (name: string) => page.getByRole('listitem', { name: `新規:株式会社サンプル の ${name}` })
+  await item('取引を作る').getByRole('button', { name: 'この項目を元に戻す' }).click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog).toContainText('HubSpot のごみ箱に移します')
+  await expect(dialog).toContainText('この取引に書いた項目も、「確度」を含めて一緒になくなります')
+  await expect(dialog).not.toContainText('書く前の値')
+  await dialog.getByRole('button', { name: 'ごみ箱に移す' }).click()
+  await expect(page.getByText('取引「サンプル/研修導入」を、この取引に書いた項目ごと HubSpot のごみ箱に移しました。')).toBeVisible()
+  for (const name of ['取引を作る', '確度']) {
+    await expect(item(name).getByRole('status')).toHaveText('HubSpot のごみ箱に移しました')
+    await expect(item(name).getByRole('button', { name: 'この項目を元に戻す' })).toHaveCount(0)
+  }
+  expect((await asked(page)).filter(a => 'undo' in a)).toEqual([{ undo: 'sample|op-1' }])
+  expectNoPageErrors(state)
+})
+
 test('a write back the server cannot confirm is not called 「元に戻しました」 and leaves no mark', async ({ page }) => {
   const state = await openPreview(page, 'after-meeting', { result: 'written', undo: 'unknown' })
   await page.getByRole('listitem', { name: '1001 の 確度' }).getByRole('button', { name: 'この項目を元に戻す' }).click()

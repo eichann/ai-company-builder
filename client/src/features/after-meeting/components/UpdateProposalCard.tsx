@@ -8,12 +8,12 @@ import { Button, Callout } from '../../../shared/ui/primitives'
 import { Dialog, DialogFooter, DialogTitle } from '../../../shared/ui/Dialog'
 import { ConfirmDialog } from '../../../shared/ui/ConfirmDialog'
 import { useInterval } from '../../../shared/hooks/useInterval'
-import { dealLocked, itemStatus, mayUndoOutside, pickedBefore, sameOutsideWrite, sheetWritten, type AfterMeetingRead, type DealChoice, type DealPick, type UpdateTarget } from '../../../../shared/after-meeting'
+import { dealLocked, itemStatus, mayUndoOutside, goesBackWith, pickedBefore, sheetWritten, undoKind, type AfterMeetingRead, type DealChoice, type DealPick, type UpdateTarget } from '../../../../shared/after-meeting'
 import { undoConfirmed, undoResultView } from '../../../../shared/plugin-operations'
 import { noteAfterMeeting, readAfterMeeting, undoOutsideWrite } from '../api'
 import {
   ADDABLE_OUTSIDE_ITEMS, ASK_MAX, SET_WATCH_OUTSIDE_LABEL, SET_WATCH_OUTSIDE_TARGET, addedItem, applyAsk, cardNotes, cardOffers, createSkipped, dealLine, dealsFor, dealsToChoose, defaultPick, draftsFrom, edited, handedItemOf, handedOf,
-  isNewDeal, itemsToApply, newPressId, redoDraftAsk, shareDraftAsk, sharesWords, sheetUndoAsk, statusText, statusTone, valueProblem, valueText, type DraftItem,
+  isNewDeal, itemsToApply, newPressId, redoDraftAsk, shareDraftAsk, sharesWords, sheetUndoAsk, statusText, statusTone, undoWords, valueProblem, valueText, type DraftItem,
 } from '../model'
 import { ValueEditor } from './ValueEditor'
 import { DraftButtons } from './DraftButtons'
@@ -118,14 +118,16 @@ export function UpdateProposalCard({ companyId, rootPath, occurrenceId, task }: 
     }
   }
 
-  // The server takes one write back whole: what the check before the press names is every item of that write.
+  // What the check before the press names: every item that goes with this one (the same write; all of a 取引 that is taken back).
   const goingBack = (d: DraftItem): DraftItem[] => {
     const s = statusOf(d.key)
     return list.filter(x => {
       const other = statusOf(x.key)
-      return x.key === d.key || (s.kind === 'result' && other.kind === 'result' && sameOutsideWrite(s.result, other.result))
+      return x.key === d.key || (s.kind === 'result' && other.kind === 'result' && !other.undone && goesBackWith(s.result, other.result, data.results))
     })
   }
+  const undoingStatus = undoing && statusOf(undoing.key)
+  const undoingWords = undoing && undoingStatus?.kind === 'result' ? undoWords(undoingStatus.result, goingBack(undoing), data.results) : null
   const undoOutside = async (d: DraftItem) => {
     const s = statusOf(d.key)
     if (!mayUndoOutside(s) || pressing.current) return
@@ -133,13 +135,12 @@ export function UpdateProposalCard({ companyId, rootPath, occurrenceId, task }: 
     setWorking(true)
     try {
       const r = await undoOutsideWrite(companyId, s.result.プラグイン, s.result.操作)
-      if (!r.success || !undoConfirmed(r)) { setMessage(undoResultView({ systemLabel: SET_WATCH_OUTSIDE_LABEL, fields: [] }, r).message); return }
-      // One mark is enough: every item of the same write reads as taken back (`itemStatus`).
+      if (!r.success || !undoConfirmed(r)) { setMessage(undoResultView({ systemLabel: SET_WATCH_OUTSIDE_LABEL, fields: [], kind: undoKind(s.result, data.results) === 'values' ? 'update' : 'create' }, r).message); return }
+      // One mark is enough: every item that goes with it reads as taken back (`itemStatus`).
       const n = await noteAfterMeeting(companyId, rootPath, occurrenceId, { kind: 'undone', key: d.key })
       if (n.success) setData(prev => (prev ? { ...prev, mark: n.mark } : prev))
       // What the server says it took back (the operation id came from the consultation's file): said, so a mismatch is seen.
-      const what = r.operation.recordTitle ? `「${r.operation.recordTitle}」の値` : `${SET_WATCH_OUTSIDE_LABEL} の値`
-      setMessage(`${what}を元に戻しました（${SET_WATCH_OUTSIDE_LABEL} のワークフローや通知は戻りません）。`)
+      setMessage(undoWords(s.result, [], data.results).done(r.operation.recordTitle))
     } finally {
       pressing.current = false
       setWorking(false)
@@ -330,9 +331,8 @@ export function UpdateProposalCard({ companyId, rootPath, occurrenceId, task }: 
           </DialogFooter>
         </Dialog>
       )}
-      {undoing && (
-        <ConfirmDialog isOpen title={`${SET_WATCH_OUTSIDE_LABEL} の値を元に戻しますか？`} confirmOnEnter={false} confirmText="元に戻す"
-          message={`${goingBack(undoing).map(x => `「${x.項目}」（取引 ${x.取引}）`).join('と')}を、相談の AI が書く前の値に戻します。${SET_WATCH_OUTSIDE_LABEL} の値が書いたときのままのときだけ戻ります。${SET_WATCH_OUTSIDE_LABEL} のワークフローや通知は戻りません。`}
+      {undoing && undoingWords && (
+        <ConfirmDialog isOpen title={undoingWords.title} confirmOnEnter={false} confirmText={undoingWords.press} message={undoingWords.message}
           onCancel={() => setUndoing(null)} onConfirm={() => void undoOutside(undoing)} />
       )}
     </section>
