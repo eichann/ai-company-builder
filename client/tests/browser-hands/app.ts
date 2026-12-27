@@ -2,6 +2,7 @@
 // window shown as the operator's is (behind, without the keyboard) and again as the front one, with an app menu that holds the
 // keys an app's does. Its answer: `<HANDS_DIR>/result.json`.
 import { app, BrowserWindow, clipboard, Menu } from 'electron'
+import { execFile } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { dragAt, hoverAt, insertText, pressAt, pressKey, pressKeys, turnWheel, type InputPage } from '../../electron/browser-window-input'
@@ -84,7 +85,7 @@ async function main() {
     const cut = dragAt(page, { x: 370, y: 180 }, { x: 600, y: 300 }); setTimeout(() => { stopped = true }, 60)
     said.dragStopped = [await cut, await took()]
     stopped = false
-    const cutPage = dragAt(page, { x: 380, y: 30 }, { x: 550, y: 50 }); setTimeout(() => { stopped = true }, 3)
+    const cutPage = dragAt(page, { x: 380, y: 30 }, { x: 550, y: 50 }); drags.add(() => { stopped = true })
     said.dragPageStopped = [await cutPage, await took()]
     stopped = false
     pressAt(page, 40, 120); said.clickAfterDrags = await took()
@@ -106,12 +107,13 @@ async function main() {
       heard[name] = await took()
     }
     said.heard = heard
-    said.app = { menu: [...menuSaid], quits: [...quits], visible: !win.isDestroyed() && win.isVisible(), minimized: win.isMinimized(), focused: win.isFocused(), otherVisible: other.isVisible(), clipboard: clipboard.readText(), windows: BrowserWindow.getAllWindows().length }
+    said.app = { menu: [...menuSaid], quits: [...quits], visible: !win.isDestroyed() && win.isVisible(), minimized: win.isMinimized(), focused: win.isFocused(), otherVisible: other.isVisible(), clipboard: await clipboard.readText(), windows: BrowserWindow.getAllWindows().length }
     // The other way in: what the menu would hear of a key that is not kept to the page (that this test can see it at all).
     menuSaid.length = 0
-    win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'N', modifiers: ['meta'] } as never)
-    win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'N', modifiers: ['meta'] } as never)
-    await wait(300)
+    if (place === 'front') {
+      for (const script of ['tell application "System Events" to keystroke "n" using command down']) await new Promise<void>(resolve => execFile('osascript', ['-e', script], { timeout: 15_000 }, (error, _out, err) => { said.controlSaid = error ? String(err || error).slice(0, 200) : 'ok'; resolve() }))
+    }
+    await wait(500)
     said.control = [...menuSaid]
     passes[place] = said
     win.destroy()

@@ -78,16 +78,18 @@ const DRAG_STEPS = 8
 const HELD: Array<'leftbuttondown'> = ['leftbuttondown']
 const DRAG_TOLD_MS = 200
 interface Point { x: number; y: number }
+const OUTSIDE: Point = { x: -20, y: -20 }
 /**
  * Pressed at one point, moved to another and let go there. A page's own drag (`draggable`) stays in the page: the computer's
- * is never begun, so nothing is carried out of the window. Let go whatever happens: at its start when it is stopped on the way.
+ * is never begun, so nothing is carried out of the window. Let go whatever happens: outside the page when it is stopped on the way
+ * (at its start it would be a press of what is there, at its end the drag itself).
  */
 export async function dragAt(page: InputPage, from: Point, to: Point): Promise<boolean | typeof NOT_PUT> {
   if (!page.still() || !(await page.debugger.command('Input.setInterceptDrags', { enabled: true }))) return NOT_PUT
   let carried: unknown = null
   let told: () => void = () => {}
   const off = page.debugger.onDrag(data => { carried = data; told() })
-  let last = from
+  let done = false
   let down = false
   const drag = (type: string, at: Point) => page.debugger.command('Input.dispatchDragEvent', { type, ...at, data: carried })
   try {
@@ -100,15 +102,16 @@ export async function dragAt(page: InputPage, from: Point, to: Point): Promise<b
     await new Promise<void>(resolve => { const timer = setTimeout(resolve, DRAG_TOLD_MS); told = () => { clearTimeout(timer); resolve() } })
     if (!page.still()) return false
     if (carried !== null) for (const type of ['dragEnter', 'dragOver', 'drop']) if (!(await drag(type, to))) return false
-    last = to
+    done = true
     return true
   } finally {
     off()
     if (down) {
-      if (carried !== null && last === from) await drag('dragCancel', from)
+      if (carried !== null && !done) await drag('dragCancel', from)
+      const at = done ? to : OUTSIDE
       if (!page.contents.isDestroyed()) {
-        if (last === from) page.contents.sendInputEvent({ type: 'mouseMove', ...from, button: 'left', modifiers: HELD })
-        page.contents.sendInputEvent({ type: 'mouseUp', ...last, button: 'left', clickCount: 1 })
+        if (!done) page.contents.sendInputEvent({ type: 'mouseMove', ...at, button: 'left', modifiers: HELD })
+        page.contents.sendInputEvent({ type: 'mouseUp', ...at, button: 'left', clickCount: 1 })
       }
     }
     await page.debugger.command('Input.setInterceptDrags', { enabled: false })
