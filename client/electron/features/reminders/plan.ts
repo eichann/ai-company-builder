@@ -192,7 +192,7 @@ export function onRecordOf(v: ReminderView, o: { via: string; now: number; again
     ]
     : v.endReason === 'rounds_over' && never.length > 0 ? [`${never.map(m => `${name(m)}さん`).join('・')}には、1通も送っていません。`] : []
   return {
-    id: v.id, via: o.via, steps: shownSteps(c),
+    id: v.id, about: c.title, via: o.via, steps: shownSteps(c),
     turn: turnAt === null || at.indexOf(turnAt) < 0 ? null : { step: at.indexOf(turnAt), people: now.filter(p => p.step === turnAt).map(p => name(p.member)) },
     rounds: v.rounds.map(r => ({
       from: localOf(r.from, c.timeZone), until: localOf(r.until, c.timeZone), over: r.state === 'over', why: r.reason === null ? null : reminderHoldWords(r.reason),
