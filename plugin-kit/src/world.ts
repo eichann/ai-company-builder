@@ -13,6 +13,8 @@
  */
 import { mayApprove, okApprover, type ApproverSpec } from '../../shared/core/approvals'
 import { addBusinessDays, addDays, inWorkingHours } from '../../shared/core/business-days'
+import { askersOf, nobodyElseText, ownOkText } from '../../shared/core/ok-askers'
+import { readOkBy } from '../../shared/core/type-rules'
 import { waitOfNotice, waitsOfDayText, waitStands, waitTellings, waitText } from '../../shared/core/type-waits'
 import { sampleLocal, sampleNow } from './sample-clock'
 import {
@@ -53,7 +55,7 @@ export interface ApprovalRequest {
  * An OK asked from a screen for an action a type rule's `ok_by` holds (`records.request_ok`, services/approvals.ts
  * `requestAction`): fixed to the record's version and the rules it needs; nothing is written until it is approved.
  */
-export interface OkRequest { id: string; recordId: string; version: number; action: string; input: Record<string, unknown>; rules: string[]; by: ApproverSpec; askedAt: string; changes: ReadonlyArray<{ field: string; after: LedgerValue }>; requestedBy: string; actor: Actor; state: 'pending' | 'approved' | 'stale' }
+export interface OkRequest { id: string; recordId: string; version: number; action: string; input: Record<string, unknown>; rules: string[]; by: ApproverSpec; askedAt: string; changes: ReadonlyArray<{ field: string; after: LedgerValue }>; requestedBy: string; actor: Actor; state: 'pending' | 'approved' | 'stale'; askers: ReadonlySet<string>; outcome: { by: string; at: string; note: string | null } | null }
 /** What one act would do, without writing (the engine's `planAct`): the OKs it needs, by rule. */
 export interface ActPlan { planned: true; oks: Array<{ rule: string; by: string }>; type: string }
 
@@ -109,6 +111,9 @@ export interface KitOperation {
 
 /** What the plugin's mapping says of a write (the demo's: demo/approvals.ts `writeRules`): the fields it never writes, those that ask first, and who gives that OK. */
 export type WriteRules = (operation: string, fields: Record<string, LedgerValue>, current: Record<string, LedgerValue>, byAi: boolean) => { off: string[]; prior: string[]; approver: ApproverSpec }
+
+/** No asker is left out of who may say an OK. */
+const NOBODY: ReadonlySet<string> = new Set()
 
 export function createWorld(input: { manifest: PluginManifest; types: Map<string, TypeDefinition>; data: SampleData; now?: () => string; writeRules?: WriteRules }) {
   const { manifest, types, data, writeRules } = input
@@ -390,8 +395,20 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
     askedInOrder.push(id)
     return { ok: true, value: { outcome: 'approval-requested', approval: card(a), existing: false } }
   }
+  /**
+   * Whose OK of this write is no other person's (`ok_by: other:…`, shared/core/ok-askers.ts), as the server asks it:
+   * nobody when none of its rules says so. The sample's own records have no past: their people are those they name now.
+   */
+  function askersFor(row: Row, oks: ReadonlyArray<{ by: string }>, after: Readonly<Record<string, unknown>>, moves: boolean, askedBy: string[]): ReadonlySet<string> {
+    if (!oks.some(o => readOkBy(o.by).notAsker)) return NOBODY
+    const kept = ledger.get(row.rec.id) ?? []
+    const named = Object.entries(row.rec.fields ?? {}).map(([field, v]) => ({ field, before: null, after: v as LedgerValue }))
+    const history = kept[0]?.version === 1 ? kept : [{ version: 1, fromState: null, toState: null, actorId: '', changes: named }, ...kept.map((e, i) => ({ ...e, version: i + 2 }))]
+    return askersOf(() => history, { after, moves, askedBy }) ?? NOBODY
+  }
   /** Whether this person may give an OK that `requestedBy` asked for (shared/core/approvals.ts, the server's own question). */
-  function mayGiveOk(spec: ApproverSpec, requestedBy: string, userId: string): boolean {
+  function mayGiveOk(spec: ApproverSpec, requestedBy: string, userId: string, askers: ReadonlySet<string> = NOBODY): boolean {
+    if (askers.has(userId)) return false
     const p = data.people.find(x => x.id === userId)
     return !!p && mayApprove(spec, {
       isRequester: userId === requestedBy, isDeptManager: p.deptManager === true, isAdmin: p.role === 'owner' || p.role === 'admin',
@@ -399,14 +416,15 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
     })
   }
   /** The one person a request is put to (approvals.ts `resolveApprover`): the first the rule names, else an owner / admin. */
-  function askedFor(spec: ApproverSpec, requestedBy: string): string | null {
+  function askedFor(spec: ApproverSpec, requestedBy: string, askers: ReadonlySet<string> = NOBODY): string | null {
     if (spec === 'self') return requestedBy
-    return (spec === 'admin' ? [] : holdersOf(spec, null, data).sort())[0] ?? holdersOf('admin', null, data).sort()[0] ?? null
+    const first = (who: string) => holdersOf(who, null, data).filter(id => !askers.has(id)).sort()[0]
+    return (spec === 'admin' ? undefined : first(spec)) ?? first('admin') ?? null
   }
   /** Who is waited for (approvals.ts `waitingFor`): the one asked and a role's holders; the one who asked only when it is theirs to give. */
-  function okGivers(spec: ApproverSpec, requestedBy: string): string[] {
-    const asked = [askedFor(spec, requestedBy), ...(spec.startsWith('role:') ? holdersOf(spec, null, data) : [])].filter(id => id !== null)
-    return [...new Set(asked)].filter(id => (id !== requestedBy || spec === 'self') && mayGiveOk(spec, requestedBy, id)).sort()
+  function okGivers(spec: ApproverSpec, requestedBy: string, askers: ReadonlySet<string> = NOBODY): string[] {
+    const asked = [askedFor(spec, requestedBy, askers), ...(spec.startsWith('role:') ? holdersOf(spec, null, data) : [])].filter(id => id !== null)
+    return [...new Set(asked)].filter(id => (id !== requestedBy || spec === 'self') && mayGiveOk(spec, requestedBy, id, askers)).sort()
   }
   /**
    * An OK given to a change a screen asked for: written once, as the one who asked (plugin-operation-approvals.ts
@@ -464,7 +482,9 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
       const current = row.rec.fields ?? {}
       const next = { ...current, ...asked }
       // A rule's own OK (`ok_by`) comes only from who pressed on ACB's card, never from the screen that writes (type-rules.ts `writerOk`).
-      const oks = okNeededBy(def, current, next).filter(o => opts.approvedBy !== undefined && [...holdersOf(o.by, row.rec, data), ...holdersOf('admin', null, data)].includes(opts.approvedBy))
+      const needed = okNeededBy(def, current, next)
+      const askers = askersFor(row, needed, next, false, [member.userId])
+      const oks = needed.filter(o => opts.approvedBy !== undefined && !(readOkBy(o.by).notAsker && askers.has(opts.approvedBy)) && [...holdersOf(readOkBy(o.by).who, row.rec, data), ...holdersOf('admin', null, data)].includes(opts.approvedBy))
       // Whether this call may carry the field too (plugin-operations.ts): never one the mapping does not write.
       const gives = (f: string) => opts.approvedBy === undefined && own(def.fields, f) !== undefined && !writeRules?.(operation, { [f]: null }, current as Record<string, LedgerValue>, actor.kind === 'ai').off.includes(f)
       // Refused at a person's press: said to them, also for what an AI prepared.
@@ -652,10 +672,15 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
     const row = rows.get(recordId)!
     const same = [...okRequests.values()].find(x => x.state === 'pending' && x.recordId === recordId && x.version === row.version && x.action === action && x.requestedBy === member.userId && JSON.stringify(x.input) === JSON.stringify(input))
     if (same) return { ok: true, value: { outcome: 'approval-requested', approval: { id: same.id }, existing: true } }
+    const by = okApprover(oks.map(o => o.by))
+    const args = isPlain(input.args) ? input.args : {}
+    const to = own(types.get(row.rec.type)?.actions ?? {}, action)?.to ?? null
+    const askers = askersFor(row, oks, args, to !== null && to !== row.rec.state, [member.userId])
+    if (askedFor(by, member.userId, askers) === null) return refuse('conflict', nobodyElseText(okByLabel(by, role => own(manifest.roles, role)?.label ?? null)), 'NO_APPROVER')
     const id = `okr-k${String(okRequests.size + 1).padStart(6, '0')}`
     askedInOrder.push(id)
-    okRequests.set(id, { id, recordId, version: row.version, action, input, rules: oks.map(o => o.rule), by: okApprover(oks.map(o => o.by)), askedAt: now(),
-      changes: Object.entries(isPlain(input.args) ? input.args : {}).filter(([f, v]) => own(types.get(row.rec.type)?.fields ?? {}, f) && v !== (row.rec.fields?.[f] ?? null)).map(([field, after]) => ({ field, after: after as LedgerValue })),
+    okRequests.set(id, { id, recordId, version: row.version, action, input, rules: oks.map(o => o.rule), by, askers, outcome: null, askedAt: now(),
+      changes: Object.entries(args).filter(([f, v]) => own(types.get(row.rec.type)?.fields ?? {}, f) && v !== (row.rec.fields?.[f] ?? null)).map(([field, after]) => ({ field, after: after as LedgerValue })),
       requestedBy: member.userId, actor, state: 'pending' })
     return { ok: true, value: { outcome: 'approval-requested', approval: { id }, existing: false } }
   }
@@ -665,17 +690,24 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
     return r && r.requestedBy === member.userId ? { ok: true, value: { state: r.state } } : refuse('not-found', 'Approval not found', 'APPROVAL_NOT_FOUND')
   }
   /**
-   * The one the rule names presses OK on ACB's card (the kit has no card: a test or the preview approves). The record
+   * The one the rule names (`by`; absent: the first who may) presses OK on ACB's card (the kit has no card: a test or the
+   * preview approves). The record
    * changed since the request → stale, nothing written; else the action runs once as the requester, with the OK.
    */
-  async function approveOk(approvalId: string): Promise<Outcome<unknown>> {
+  async function approveOk(approvalId: string, by?: string, note: string | null = null): Promise<Outcome<unknown>> {
     const r = okRequests.get(approvalId)
     if (!r || r.state !== 'pending') return refuse('conflict', 'このお願いは、もう待っていません', 'NOT_PENDING')
+    const givers = okGivers(r.by, r.requestedBy, r.askers)
+    const presser = by ?? givers[0] ?? askedFor(r.by, r.requestedBy, r.askers)
+    if (presser === null || !mayGiveOk(r.by, r.requestedBy, presser, r.askers)) {
+      return refuse('forbidden', presser !== null && r.askers.has(presser) ? ownOkText(givers.flatMap(id => data.people.find(p => p.id === id)?.name ?? [])) : 'この承認のお願いを承認できるのは、決められた人だけです', 'NOT_APPROVER')
+    }
     const row = rows.get(r.recordId)
     const requester = memberOf(r.requestedBy)
-    if (!row || row.version !== r.version || !requester) { r.state = 'stale'; return refuse('conflict', 'お願いの後で記録が変わったので、何も書きませんでした', 'APPROVAL_STALE') }
+    const outcome = { by: presser, at: now(), note }
+    if (!row || row.version !== r.version || !requester) { Object.assign(r, { state: 'stale', outcome }); return refuse('conflict', 'お願いの後で記録が変わったので、何も書きませんでした', 'APPROVAL_STALE') }
     const done = await act(requester, r.actor, r.recordId, r.action, r.input, { okGiven: new Set(r.rules) })
-    if (done.ok) r.state = 'approved'
+    if (done.ok) Object.assign(r, { state: 'approved', outcome })
     return done
   }
 
@@ -752,9 +784,10 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
     // The OKs asked from the screen for the record's own actions (approvals.ts `onRecord`).
     ...[...okRequests.values()].filter(a => a.recordId === recordId).map(a => ({
       id: a.id, operation: a.action, state: a.state, askedAt: a.askedAt, requestedBy: a.requestedBy, asked: a.changes,
-      waitingFor: a.state === 'pending' ? okGivers(a.by, a.requestedBy) : [],
+      waitingFor: a.state === 'pending' ? okGivers(a.by, a.requestedBy, a.askers) : [],
       outdated: a.state === 'pending' && rows.get(recordId)?.version !== a.version ? true as const : undefined,
-      mayGive: mayGiveOk(a.by, a.requestedBy, member.userId), outcome: null,
+      // Only who may read the line, asker or not (approval-access.ts `standingByRule`): `other:` takes the OK away, not the reading.
+      mayGive: mayGiveOk(a.by, a.requestedBy, member.userId), outcome: a.outcome,
     }))]
       // Only to the request's people, as the core's card (approval-access.ts `involvedIn`): who asked, who may approve, an owner / admin.
       .filter(a => a.requestedBy === member.userId || a.mayGive || a.waitingFor.includes(member.userId) || member.role === 'owner' || member.role === 'admin')

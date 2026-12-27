@@ -15,7 +15,7 @@
  */
 import { resolve } from 'node:path'
 import { byAPerson, fromStates, stateProblems } from './checker'
-import { aiTurnStates, isArrivalStep, isTriggeredStep, parsePluginManifest, parseTypeFile, roleOfWho, validatePluginPackage, type ActionDef, type PluginManifest, type TypeDefinition } from './contract'
+import { aiTurnStates, isArrivalStep, isTriggeredStep, parsePluginManifest, parseTypeFile, readOkBy, roleOfWho, validatePluginPackage, type ActionDef, type PluginManifest, type TypeDefinition } from './contract'
 import { readPackageFolder } from './package-files'
 import { kitText } from './parts'
 import { esc } from './press-page'
@@ -228,7 +228,7 @@ function typeOf(t: TypeDefinition, manifest: Manifest | null): FlowType {
 
   return {
     label: t.label, states, arrows: lines, gathered, through: through(t, lines).map(n => states[n - 1].name), always: always.map(a => `${a.label}（${words(a.who)}）`), open: uniq(open), unread,
-    rules: Object.values(t.rules ?? {}).map(r => `${r.say}${r.okBy ? `（OK を出す人：${word(r.okBy)}）` : ''}`),
+    rules: Object.values(t.rules ?? {}).map(r => `${r.say}${r.okBy ? `（OK を出す人：${word(readOkBy(r.okBy).who)}${readOkBy(r.okBy).notAsker ? '。頼んだ本人のほか' : ''}）` : ''}`),
   }
 }
 

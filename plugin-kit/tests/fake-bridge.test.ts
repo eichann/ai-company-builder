@@ -123,12 +123,15 @@ test('決まりが OK を求める変更は、画面からお願いでき（#151
     assert.deepEqual((await call('records.ok_status', { approvalId: approval.id }))?.ok && (await call('records.ok_status', { approvalId: approval.id }) as { data: unknown }).data, { state: 'pending' })
 
     // Opened again, the screen still learns that it waits, for whom, and for which action.
-    const standing = async () => ((await call('approvals.status', { recordId: 'deal-000001' })) as { data: { approvals: Array<{ id: string; operation: string; state: string; waitingFor: string[]; outdated?: true }> } }).data.approvals
+    const standing = async () => ((await call('approvals.status', { recordId: 'deal-000001' })) as { data: { approvals: Array<{ id: string; operation: string; state: string; waitingFor: string[]; outdated?: true; byName?: string; at?: string }> } }).data.approvals
     const [waits] = await standing()
     assert.deepEqual([waits.id, waits.operation, waits.state, waits.outdated], [approval.id, 'set_confidence', 'pending', undefined])
     assert.equal(waits.waitingFor.length > 0, true)
 
     assert.ok((await b.approveOk(approval.id)).ok)
+    // Who gave it and when, as the app tells the screen (approvals.ts `onRecord`).
+    const [given] = await standing()
+    assert.deepEqual([given.state, given.waitingFor, given.byName, typeof given.at], ['approved', [], waits.waitingFor[0], 'string'])
     assert.equal((await deal()).fields.confidence, 'a')
     assert.deepEqual((await call('records.ok_status', { approvalId: approval.id }) as { data: unknown }).data, { state: 'approved' })
     assert.equal((await b.approveOk(approval.id)).ok, false) // one request, one write
@@ -144,6 +147,46 @@ test('決まりが OK を求める変更は、画面からお願いでき（#151
     assert.equal((await b.approveOk(lateId)).ok, false)
     assert.equal((await deal()).fields.confidence, 'c')
     assert.deepEqual((await call('records.ok_status', { approvalId: lateId }) as { data: unknown }).data, { state: 'stale' })
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
+test('頼んだ本人は OK を出せない決まり（other:）は、下見でも本体と同じ: 本人は選ばれず、押しても断られ、ほかの人なら書かれる', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'acb-kit-other-'))
+  try {
+    const at = join(root, 'sample-corporate-sales@0.1.0')
+    cpSync(SAMPLE_DIR, at, { recursive: true })
+    const type = join(at, 'types', 'deal.md')
+    writeFileSync(type, readFileSync(type, 'utf8').replace('actions:\n', 'rules:\n  a_needs_ok: { when: { confidence: a }, ok_by: other:role:sales_manager, say: 頼んだ本人のほかの責任者の OK が要ります }\nactions:\n'))
+    const { check, data, world } = loadPlugin(at, SAMPLE_DATA)
+    const manifest = { ...check.manifest!, ui: { ...check.manifest!.ui!, bridge: 4 } } as typeof check.manifest & object
+    const assignee = world.record('deal-000001')!.fields!.assignee as string
+    const [admin, second] = [data.people.find(p => p.role === 'owner' || p.role === 'admin')!.id, data.people.find(p => p.role === 'member' && p.id !== assignee)!.id]
+    const ask = async (managers: string[]) => {
+      const w = createWorld({ manifest, data: { ...data, roles: { ...data.roles, sales_manager: managers } }, types: world.types })
+      const b = createFakeBridge(w)
+      b.viewAs(assignee)
+      const r = await b.onFrameMessage({ id: 1, op: 'records.request_ok', args: { recordId: 'deal-000001', action: 'set_confidence', input: { expectedVersion: 1, args: { confidence: 'a' } } } })
+      assert.ok(r && r.ok, JSON.stringify(r))
+      const [line] = ((await b.onFrameMessage({ id: 2, op: 'approvals.status', args: { recordId: 'deal-000001' } })) as { data: { approvals: Array<{ id: string; waitingFor: string[] }> } }).data.approvals
+      return { b, w, line }
+    }
+    const name = (id: string) => data.people.find(p => p.id === id)!.name
+    const { b, w, line } = await ask([assignee, second])
+    assert.deepEqual(line.waitingFor, [name(second)])
+    const own = await b.approveOk(line.id, assignee)
+    assert.ok(!own.ok && own.body.code === 'NOT_APPROVER' && own.body.error === `自分の分には OK を出せません。${name(second)}さんに頼んでください。`, JSON.stringify(own))
+    assert.notEqual(w.record('deal-000001')!.fields!.confidence, 'a')
+    assert.ok((await b.approveOk(line.id, second)).ok)
+    assert.equal(w.record('deal-000001')!.fields!.confidence, 'a')
+    // The only holder is the asker: an owner / admin is asked.
+    assert.deepEqual((await ask([assignee])).line.waitingFor, [name(admin)])
+    // Without `other:`, the only one who may is the asker, and the kit's own press is theirs.
+    writeFileSync(type, readFileSync(type, 'utf8').replace('ok_by: other:role:sales_manager', 'ok_by: role:sales_manager'))
+    const plain = loadPlugin(at, SAMPLE_DATA)
+    const alone = createFakeBridge(createWorld({ manifest, data: { ...data, people: data.people.filter(p => p.id === assignee || p.role === 'member'), roles: { ...data.roles, sales_manager: [assignee] } }, types: plain.world.types }))
+    alone.viewAs(assignee)
+    assert.ok((await alone.onFrameMessage({ id: 1, op: 'records.request_ok', args: { recordId: 'deal-000001', action: 'set_confidence', input: { expectedVersion: 1, args: { confidence: 'a' } } } }))?.ok)
+    assert.ok((await alone.approveOk()).ok)
   } finally { rmSync(root, { recursive: true, force: true }) }
 })
 
