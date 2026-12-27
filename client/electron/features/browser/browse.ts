@@ -73,9 +73,10 @@ export interface BrowserBrowseDeps {
 
 /** A read run for the app itself: every page as the operator saw it, then one step of a tool-less AI. No card, and no word of it to an AI. */
 export interface BrowseLook {
-  page(page: BrowserPageSnapshot): void
+  /** `opened`: loaded since the operator took the window: by an address it gave, or at another one than it stood on. A press alone may have loaded nothing. */
+  page(page: BrowserPageSnapshot, opened: boolean): void
   /** The operator is through (`whole`: it said it saw all it was asked to), before the window is given back. */
-  then(o: { step(turn: Pick<Parameters<PreviewOperator['step']>[0], 'prompt' | 'material' | 'timeoutMs'>): ReturnType<PreviewOperator['step']>; whole: boolean; timeLeft(): number }): Promise<void>
+  then(o: { step(turn: Pick<Parameters<PreviewOperator['step']>[0], 'prompt' | 'material' | 'timeoutMs'>): ReturnType<PreviewOperator['step']>; /** The site's account as the page's own mark says it (`BrowserBrowseSurface.accountMarker`). */ account(meta: string): Promise<string | null>; whole: boolean; timeLeft(): number }): Promise<void>
 }
 
 export type BrowserBrowseOutcome =
@@ -203,8 +204,24 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
       // Two things on the site have the record's number: by the operator where it stops, by the app on the page it ended on.
       let twice = false
       // The same window, its every page handed on as the operator sees it.
+      let went = false
+      let stood: string | null = null
       const watched = !look ? win : Object.assign(Object.create(win) as typeof win, {
-        async snapshot() { const page = await win.snapshot(); if (page) look.page(page); return page },
+        async snapshot() {
+          const page = await win.snapshot()
+          if (!page) return page
+          stood ??= page.address
+          went ||= page.address !== stood
+          look.page(page, went)
+          return page
+        },
+        async act(...[action, ...rest]: Parameters<typeof win.act>) {
+          const did = await win.act(action, ...rest)
+          if (action.do === 'go' && did.outcome === 'ok') went = true
+          // Back may show a page again as it was left (the sent form): it is stood on, not opened.
+          if (action.do === 'back') { went = false; stood = null }
+          return did
+        },
       })
       const got = await operatePage({
         win: watched,
@@ -232,7 +249,7 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
       })
       const ended = got.kind === 'answer' ? got.answer : null
       if (look && current() && !(ended?.do === 'stop' && ended.why === 'need-login') && (await mayGoOn()) === null && current()) {
-        await look.then({ step: turn => operator.step({ cli: resolved.cli, model: operator.model, parentEnv, signal: cut.signal, ...turn }), whole: ended?.do === 'done', timeLeft: () => deadline - now() })
+        await look.then({ step: turn => operator.step({ cli: resolved.cli, model: operator.model, parentEnv, signal: cut.signal, ...turn }), account: async meta => await win.accountMarker?.(meta).catch(() => null) ?? null, whole: ended?.do === 'done', timeLeft: () => deadline - now() })
       }
       if (got.kind === 'end') {
         outcome = got.reason === 'operator-failed' || got.reason === 'bad-answer' || got.reason === 'blocked' ? 'failed' : 'stopped'
