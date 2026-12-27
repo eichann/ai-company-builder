@@ -848,7 +848,7 @@ export function createBrowserWindowShell(options: {
           // What the field holds once the page settled, against what was typed (a cut, an empty date field, a refusal).
           if (typed !== null) done.typed = typedResult(typed, readBrowserTypedValue(await inWorld(BROWSE_TYPED_VALUE_SCRIPT, at.contents)))
           // A choice too: the page may have put the select back, or taken it away.
-          if (action.do === 'select') done.typed = fieldNow(action, readBrowserFieldsNow(await pages.whileHeld(browseFieldsNowScript([action.ref]), at.contents), 1)?.[0] ?? null)
+          if (action.do === 'select') done.typed = fieldNow(action, readBrowserFieldsNow(await pages.inWorldNow(browseFieldsNowScript([action.ref]), at.contents), 1)?.[0] ?? null)
           // A press on a tick box, radio or option: what it is now (a second press would un-tick what was meant).
           if (action.do === 'click' && 'ref' in action) {
             const state = readBrowserState(await inWorld(browseStateScript(action.ref), at.contents))
@@ -856,9 +856,9 @@ export function createBrowserWindowShell(options: {
           }
           return result(done)
         },
-        // Read only, of the page the refs are of; asked while a write of it may be held too.
+        // Read only, of the page the refs are of; not read while it goes on with a held write.
         async fieldsNow(refs) {
-          return browseReady() && !pages.changed() ? readBrowserFieldsNow(await pages.whileHeld(browseFieldsNowScript(refs), operated().contents), refs.length) : null
+          return browseReady() && !pages.changed() ? readBrowserFieldsNow(await pages.inWorldNow(browseFieldsNowScript(refs), operated().contents), refs.length) : null
         },
         // A write run's file (design 「ブラウザの添付」 12-23): only a stand-in of main's (zeros, inside its folder), only into
         // the file field the snapshot showed (found again through DevTools by its place among the page's file fields), told

@@ -788,6 +788,24 @@ void test('nothing stays ready in a page: gone once the action sent nothing, the
   ends.w.window.close()
 })
 
+void test('what the fields hold is not asked of a page loading behind its held write: not read, at once, with nothing sent to it', { timeout: 10_000 }, async () => {
+  const { w, c, browse, held, press, answer } = await heldForm()
+  const sent = press('f')
+  await until(() => held.length === 1)
+  const { world } = c
+  const asked: string[] = []
+  c.world = code => { asked.push(code); return world(code) }
+  const waiting = c.waiting
+  const now = await Promise.race([browse.fieldsNow!([1]), new Promise(r => setTimeout(() => r('waited'), 1_000))])
+  const got = [now, [...asked], c.waiting]
+  c.world = world
+  answer()
+  c.loaded()
+  await sent.stop()
+  w.window.close()
+  assert.deepEqual(got, [null, [], waiting])
+})
+
 void test('a page whose fetch is held is read as any other, and what the operator looks at is never what was made ready for a held one', async () => {
   const { w, c, browse, held, login, shows, press, answer } = await heldForm()
   const calls: string[] = []
