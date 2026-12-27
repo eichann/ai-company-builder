@@ -23,7 +23,7 @@
 // operator in the window (work-operator.ts), the page's writes (frame-writes.ts), what became of them (browser-work-outcome.ts).
 import { createHash, createHmac, randomBytes } from 'node:crypto'
 import { BROWSER_COMPANY_ID_RE } from '../../../shared/browser-plans'
-import type { BrowserBrowseSurface } from '../../../shared/browser-browse'
+import { FRAMES_UNREAD_FOR_AI, type BrowserBrowseSurface } from '../../../shared/browser-browse'
 import {
   BROWSER_WORK_CARD_WORDS as CW, BROWSER_WORK_WORDS as W, afterReadTarget, beforeReadAddress, createdIdOf, readBackLanded, readBackUnchanged, topFields, workFrameOf, workPersonButtons,
   workPlanAddresses, workPlanSentences, workWordsShown, workResultCard, workReceipts, workRefusedWords, workStopNext, type WorkCardButtons, workWordsForAi, workWriteLine,
@@ -507,14 +507,15 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         let buttons: WorkCardButtons | undefined
         if (previewEnd && previewRan.runId && deps.userId() === userId) {
           const { screen, signInAt } = previewed.kind === 'answer' ? previewed : { screen: null, signInAt: null }
-          buttons = cards.previewStopped(request, previewRan.runId, { end: previewEnd, next: previewNext, trail: previewTrail, screen, signInAt, account: account.first ?? null, fromDraft: draft !== null }).buttons
+          buttons = cards.previewStopped(request, previewRan.runId, { end: previewEnd, next: previewNext, trail: previewTrail, screen, signInAt, account: account.first ?? null, fromDraft: draft !== null, framesUnread: previewed.framesUnread }).buttons
           input.onCard(previewRan.runId)
           asked = stopAsks(previewNext)
         }
         // The preview's run must have let the domain go before the frames run starts (one lock across both, Codex review).
         if (!previewFinished.ok) return said(W.offline)
-        if (previewed.kind === 'end') return said(workWordsForAi(previewed.end, input.items, [], [], false, [], buttons))
-        if (previewed.answer.do === 'stop') return said(workWordsForAi({ kind: 'stopped', why: previewed.answer.why }, input.items, previewed.answer.unread, [], asked, [], buttons))
+        const withFrames = (words: string) => said(previewed.framesUnread ? `${words}\n${FRAMES_UNREAD_FOR_AI}` : words)
+        if (previewed.kind === 'end') return withFrames(workWordsForAi(previewed.end, input.items, [], [], false, [], buttons))
+        if (previewed.answer.do === 'stop') return withFrames(workWordsForAi({ kind: 'stopped', why: previewed.answer.why }, input.items, previewed.answer.unread, [], asked, [], buttons))
         if (previewed.answer.do !== 'plan') return said(W.failed)
         plan = previewed.answer
         // The page it opened on showed no account: the one it ended on. Neither does: the work's own first reading decides.
@@ -778,10 +779,12 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       const checks = answer?.do === 'done' ? answer.checks : []
       // The numbers the site answered for what the run made, of the approved Skill's shape only (gap 20, 12/23).
       const { receipts, seen } = oneValuePerLabel(workReceipts(records, workFrames(run.frames)), end.kind === 'done' ? [...pageValues].map(([i, read]) => ({ label: input.items[i], read })) : [])
+      const framesUnread = worked.kind === 'refused' ? undefined : worked.framesUnread
       const told = workResultCard({
         end, summary: answer?.do === 'done' ? shown(answer.result) : null,
         writes: records.map(r => ({ line: r.line, outcome: r.outcome, status: r.status, ...(r.refusal ? { refusal: r.refusal } : {}), ...(r.signedOut ? { signedOut: true as const } : {}) })),
         inDoubt: outcome.inDoubt.map(r => r.line), afterReads: reads, checks, comparedName: answer?.do === 'done' ? answer.comparedName : null, receipts, confirmed,
+        ...(framesUnread ? { framesUnread } : {}),
       })
       // The operator's question (need-person) or the window (need-login) first on the card; the AI hears only that it asks.
       // After any held write the answers are not offered (a new run would start the work over: Codex review).
@@ -801,7 +804,9 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       // A list's row: its number is that row's alone, and the AI is told of none of them.
       const onward = !input.row && toCarry.length > 0 && deps.userId() === userId ? deps.carried?.keep({ userId, companyId, conversationId: input.conversationId }, host, toCarry.map(c => c.label), toCarry.map(c => c.read)) ?? [] : null
       const carried = onward ? carriedWordsForAi(onward, seen.map(s => s.label).filter(l => !onward.some(c => c.label === l))) : ''
-      const answered = (onward: boolean) => [wordsFor(onward), carried].filter(Boolean).join('\n')
+      // Read back as promised: nothing was missed that the AI would have to speak of.
+      const frames = framesUnread && !(end.kind === 'done' && end.business === 'matched') ? FRAMES_UNREAD_FOR_AI : ''
+      const answered = (onward: boolean) => [wordsFor(onward), frames, carried].filter(Boolean).join('\n')
       if (!input.signal.aborted && workMayAskAgain(end)) return { ...said(answered(false)), again: answered(true) }
       const settled = !input.signal.aborted && outcome.settled
       // Nothing left for the person to do with it either: a look may close the window it opened (`leftOver`). A write whose

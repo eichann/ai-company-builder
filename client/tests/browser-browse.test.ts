@@ -26,7 +26,7 @@ import type { BrowserLinesAnswer, BrowserRunsApi } from '../electron/features/br
 import type { PreviewOperator } from '../electron/features/browser/preview'
 import { browserInspectForTurn, browserBrowseDescription } from '../electron/browser-request/inspect-tool'
 import {
-  BROWSER_BROWSE_LIMITS, BROWSER_BROWSE_WORDS as W, BROWSER_OPERATOR_BROWSE_PROMPT, browseHistoryEntry, browseLogStep, browserPageAsksSignIn, pageMaterial, browserDialog, pageWithScreen, parseBrowseAnswer, readBrowserAim, readBrowserPageSnapshot, readBrowserPressPoint, sameButForm, typedResult,
+  BROWSER_BROWSE_LIMITS, BROWSER_BROWSE_WORDS as W, BROWSER_OPERATOR_BROWSE_PROMPT, FRAMES_UNREAD_FOR_AI, browseHistoryEntry, browseLogStep, browserPageAsksSignIn, pageMaterial, browserDialog, pageWithScreen, parseBrowseAnswer, readBrowserAim, readBrowserPageSnapshot, readBrowserPressPoint, sameButForm, typedResult,
   type BrowserActResult, type BrowserAim, type BrowserBrowseAction, type BrowserBrowseSurface, type BrowserPageSnapshot,
 } from '../shared/browser-browse'
 import { BROWSER_OPERATOR_WORK_PREVIEW_PROMPT, BROWSER_OPERATOR_WORK_PROMPT } from '../shared/browser-frame-writes'
@@ -176,6 +176,22 @@ test('without a screen (the window could not draw one) the operator still gets t
   const r = await blind.run()
   assert.equal(r.kind, 'card')
   assert.deepEqual(blind.images, [null])
+})
+
+test('frames the operator could not read: how many on the member\'s card alone, that there were to the consultation AI; without them neither says a word', async () => {
+  const { w, wiring, run } = world({ answers: [JSON.stringify({ do: 'click', ref: 1 }), done('まとめ')] })
+  // The most on one page it saw, though the page it ended on had none.
+  let looks = 0
+  ;(w.window as BrowserBrowseSurface).snapshot = async () => ({ ...page(), ...(++looks === 1 ? { framesUnread: 7 } : {}) })
+  const r = await run()
+  assert.ok(r.kind === 'card')
+  assert.ok(r.words.includes(FRAMES_UNREAD_FOR_AI), r.words)
+  assert.doesNotMatch(r.words, /7/)
+  assert.match(JSON.stringify(wiring.card('u-1', COMPANY, r.runId)), /中を読めない枠（別の画面を埋め込んだ所）が7個ありました/)
+  const none = world({ answers: [done('まとめ')] })
+  const plain = await none.run()
+  assert.ok(plain.kind === 'card')
+  assert.doesNotMatch(plain.words + JSON.stringify(none.wiring.card('u-1', COMPANY, plain.runId)), /枠/)
 })
 
 test('switched off, a domain not registered, no window: nothing asked of the server, the window or the operator', async () => {
