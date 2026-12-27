@@ -10,7 +10,7 @@
 import { isDraftReason } from '../../shared/core/approvals'
 import type { ExternalReceipt, LedgerDecision } from '../../shared/core/record-ledger'
 import type { RecordRepository } from '../ports/records'
-import { linkAllowed, type RecordReader } from './record-access'
+import { linkAllowed, recordReader, type RecordReader } from './record-access'
 import { currentTypes } from './record-index'
 
 type SourceRule =
@@ -207,3 +207,7 @@ export function sourceFieldsView(records: RecordRepository, reader: RecordReader
     },
   }
 }
+
+/** The same judgement of a request's words for a member alone: by the plain reader (a record read by the people it concerns is not read). */
+export const requestWordsFor = (records: RecordRepository, scopes: Parameters<typeof recordReader>[1], member: RecordReader['member']): SourceFieldsView['request'] =>
+  sourceFieldsView(records, recordReader(member, scopes)).request

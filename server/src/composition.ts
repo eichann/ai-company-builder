@@ -722,6 +722,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       act: (m, actor, recordId, action, b, held, approved) => recordEngine.act(m, actor, recordId, action, b, held, approved),
     },
     linkedFiles: recordEngine.linkedFiles,
+    requestWords: recordEngine.requestWords,
     typeOwner: (companyId, type) => plugins.typeOwner(companyId, type),
     pluginLabel: (companyId, pluginId) => {
       const install = shared.companyData.forCompany(companyId).plugins.install(pluginId)
