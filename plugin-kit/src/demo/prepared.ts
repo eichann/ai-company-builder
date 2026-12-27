@@ -14,7 +14,7 @@ import type { ApproverSpec } from '../../../shared/core/approvals'
 import { pressOutcome, restsOnOf, slotGate, type SlotState } from '../../../shared/core/prepared-press'
 import type { DecideItemView } from '../../../shared/types/decide-list'
 import type { MailRecipientView, OutboundMailView } from '../../../shared/types/outbound-mail'
-import type { PreparedSetView, PressAnswer, PressSlotResult } from '../../../shared/types/prepared-press'
+import type { PreparedSetView, PressAnswer, PressOvertaken, PressSlotResult } from '../../../shared/types/prepared-press'
 import type { LedgerValue, PluginManifest } from '../contract'
 import type { World } from '../world'
 import { hashOf, type AskedChange, type AskedKeeper } from './approvals'
@@ -64,6 +64,8 @@ interface SetNow { step: number; runId: string; script: PreparedScript; by: stri
 
 export type PreparedPress = { ok: true; step: number; press: PressAnswer } | { ok: false; code: string; error: string }
 export type MailPress = { ok: true; step: number; draft: OutboundMailView } | { ok: false; code: string; error: string }
+
+interface SlotTry { state: SlotState; code: string | null; error?: string; overtaken?: PressOvertaken }
 
 const no = (code: string, error: string) => ({ ok: false as const, code, error })
 const NOTHING = no('PREPARED_NOTHING', '（デモ）用意したものがありません')
@@ -139,8 +141,29 @@ export function createPreparedSets(deps: {
     }
   }
 
-  /** One slot done: marked before anything is awaited, so nothing goes twice. */
-  async function send(s: SetNow, at: number): Promise<{ state: SlotState; code: string | null; error?: string }> {
+  /**
+   * What became of each field of a change whose record moved on since it was prepared (the server's `overtakenOf`): the
+   * presser's own newest value (their write, or one they gave the OK to), what it would have written, or neither. Null when neither explains it (someone else's change).
+   */
+  function overtakenOf(s: SetNow, x: SlotNow, now: Record<string, unknown>, by: string): PressOvertaken | null {
+    if (x.content?.kind !== 'operation') return null
+    const own = (f: string) => {
+      const last = [...world.ledgerOf(s.script.record)].reverse().find(e => e.changes.some(c => c.field === f))
+      const wrote = last && world.operationsOn(s.script.record).find(o => o.recordVersion === last.version)
+      return now[f] !== x.before[f] && !!wrote && ((wrote.actorKind === 'person' && wrote.actorId === by) || wrote.approvedBy === by)
+    }
+    const fields = Object.entries(x.content.fields)
+    const mine = fields.filter(([f]) => own(f))
+    const rest = fields.filter(([f]) => !own(f))
+    const left = rest.filter(([f, v]) => now[f] !== v)
+    if (mine.length === 0 && left.length > 0) return null
+    const label = (f: string) => world.types.get(world.record(s.script.record)?.type ?? '')?.fields[f]?.label ?? f
+    const labels = (list: typeof fields) => list.map(([f]) => label(f))
+    return { mine: labels(mine), same: labels(rest.filter(r => !left.includes(r))), left: labels(left) }
+  }
+
+  /** One slot done by who pressed: marked before anything is awaited, so nothing goes twice. */
+  async function send(s: SetNow, at: number, by: string): Promise<SlotTry> {
     const x = s.slots[at]
     x.became = 'sent'
     if (x.content?.kind === 'operation' && x.send.kind === 'operation') {
@@ -148,8 +171,12 @@ export function createPreparedSets(deps: {
       const member = world.memberOf(s.by)
       const rec = recordOf(s.script.record)
       if (!member || !rec) return failed('RECORD_NOT_FOUND', '記録が見つかりません')
-      if (Object.entries(x.before).some(([f, v]) => ((rec.fields[f] ?? null) as LedgerValue) !== v)) return failed('CHANGED_OUTSIDE', '用意したあとで値が変わったため、書いていません')
-      const r = await world.runUpdate(member, { kind: 'ai' }, world.manifest.id, rec.id, x.send.operation, { expectedVersion: rec.version, fields: x.content.fields }, { approved: true })
+      const values = Object.fromEntries(Object.keys(x.before).map(f => [f, (rec.fields[f] ?? null) as LedgerValue]))
+      if (Object.entries(x.before).some(([f, v]) => values[f] !== v)) {
+        const overtaken = overtakenOf(s, x, values, by)
+        return { ...failed('CHANGED_OUTSIDE', '用意したあとで値が変わったため、書いていません'), ...(overtaken ? { overtaken } : {}) }
+      }
+      const r = await world.runUpdate(member, { kind: 'ai' }, world.manifest.id, rec.id, x.send.operation, { expectedVersion: rec.version, fields: x.content.fields }, { approvedBy: by })
       if (!r.ok) return failed(String(r.body.code ?? 'REFUSED'), String(r.body.error))
     }
     x.sentAt = now()
@@ -189,7 +216,7 @@ export function createPreparedSets(deps: {
       async approve(id, by, reason) {
         for (const s of sets) for (let i = 0; i < s.slots.length; i++) {
           if (askedOf(s, i)?.id !== id) continue
-          const r = await send(s, i)
+          const r = await send(s, i, by)
           s.slots[i].outcome = { by, at: now(), note: reason }
           return r.state === 'sent' ? { ok: true } : { ok: false, code: r.code ?? 'REFUSED', error: r.error ?? '書けませんでした' }
         }
@@ -226,7 +253,7 @@ export function createPreparedSets(deps: {
       const all = states(set)
       if (restsOnOf(set.slots.map(x => x.send), at).some(j => all[j] === 'ready' || all[j] === 'waiting')) return no('SET_FIRST', '先に確かめる物があります。案件などの記録を開いて、［確かめて送る］から送ってください。')
       deps.onPress()
-      await send(set, at)
+      await send(set, at, set.by)
       return { ok: true, step: set.step, draft: draftOf(set, at)! }
     },
 
@@ -235,9 +262,9 @@ export function createPreparedSets(deps: {
       const s = sets.find(x => x.runId === runId && x.by === viewer())
       if (!s) return NOTHING
       if (s.pressing) return no('PRESS_IN_PROGRESS', 'いま送っています')
-      const answer = (list: Array<{ state: SlotState; code: string | null; error?: string }>, outcome?: 'changed'): PreparedPress => ({
+      const answer = (list: SlotTry[], outcome?: 'changed'): PreparedPress => ({
         ok: true, step: s.step,
-        press: { outcome: outcome ?? pressOutcome(list.map(x => x.state)), slots: s.slots.map((x, i): PressSlotResult => ({ slot: x.send.slot, kind: x.send.kind, id: idOf(s, i), ...list[i] })) },
+        press: { outcome: outcome ?? pressOutcome(list.map(x => x.state), list.map(x => x.overtaken?.left.length === 0)), slots: s.slots.map((x, i): PressSlotResult => ({ slot: x.send.slot, kind: x.send.kind, id: idOf(s, i), ...list[i] })) },
       })
       // Another text than the one shown starts nothing.
       const same = input.hash === setHash(s) && input.slots.length === s.slots.length && input.slots.every((x, i) => x.slot === s.slots[i].send.slot && x.hash === hashAt(s, i))
@@ -245,11 +272,11 @@ export function createPreparedSets(deps: {
       s.pressing = true
       deps.onPress()
       try {
-        const out: Array<{ state: SlotState; code: string | null; error?: string }> = []
+        const out: SlotTry[] = []
         // Read again for each: what an earlier slot became decides the next.
         for (let i = 0; i < s.slots.length; i++) {
           const state = states(s)[i]
-          out.push(state === 'ready' ? await send(s, i) : { state, code: null })
+          out.push(state === 'ready' ? await send(s, i, s.by) : { state, code: null })
         }
         return answer(out)
       } finally { s.pressing = false }
