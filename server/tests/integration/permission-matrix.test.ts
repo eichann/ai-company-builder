@@ -1073,6 +1073,10 @@ const MATRIX: Row[] = [
   r('POST /api/records-ai/outside-works/:workId/read', () => ({ path: '/api/records-ai/outside-works/nosuch/read' }), [401, 401, 401, 401, 401, 401], 'a session is not a record token'),
   r('POST /api/records-ai/outside-works/:workId/context/:name', () => ({ path: '/api/records-ai/outside-works/nosuch/context/person', body: {} }), [401, 401, 401, 401, 401, 401], 'a session is not a record token'),
   r('POST /api/records-ai/outside-works/:workId/write', () => ({ path: '/api/records-ai/outside-works/nosuch/write', body: {} }), [401, 401, 401, 401, 401, 401], 'a session is not a record token'),
+  // A plugin's step started from outside (step-arrivals.ts): the assignee's own turns; the counts are owners' / admins'.
+  r('POST /api/companies/:companyId/step-arrival-claims', w => ({ path: `${C(w)}/step-arrival-claims`, body: {} }), [404, 404, 404, 404, 404, 401]),
+  r('GET /api/companies/:companyId/plugins/:pluginId/step-arrivals', w => ({ path: `${C(w)}/plugins/sample-sales/step-arrivals` }), [200, 200, 403, 403, 404, 401]),
+  r('GET /api/records-ai/arrival', () => ({ path: '/api/records-ai/arrival' }), [401, 401, 401, 401, 401, 401], 'a session is not a record token'),
   // lane C ▲
 ]
 
@@ -1312,6 +1316,7 @@ const CROSS: CrossRow[] = [
   x('PUT /api/companies/:companyId/plugins/:pluginId/roles/:role', (w, id) => ({ path: `${C(w)}/plugins/${id}/roles/approver`, body: { userIds: [] } }), w => w.other.plugin, 'no-such-plugin'),
   x('PUT /api/companies/:companyId/plugins/:pluginId/roles/:role/bundles/:recordId', (w, id) => ({ path: `${C(w)}/plugins/other-sales/roles/approver/bundles/${id}`, body: { userIds: [] } }), w => w.other.record, 'deal-nosuch01'),
   x('GET /api/companies/:companyId/plugins/:pluginId/step-skills', (w, id) => ({ path: `${C(w)}/plugins/${id}/step-skills` }), w => w.other.plugin, 'no-such-plugin'),
+  x('GET /api/companies/:companyId/plugins/:pluginId/step-arrivals', (w, id) => ({ path: `${C(w)}/plugins/${id}/step-arrivals` }), w => w.other.plugin, 'no-such-plugin'),
   x('PUT /api/companies/:companyId/plugins/:pluginId/step-skills/:step', (w, id) => ({ path: `${C(w)}/plugins/${id}/step-skills/work`, body: { skill: null } }), w => w.other.plugin, 'no-such-plugin'),
   x('PUT /api/companies/:companyId/plugins/:pluginId/step-settings/:step', (w, id) => ({ path: `${C(w)}/plugins/${id}/step-settings/work`, body: { autoStart: false } }), w => w.other.plugin, 'no-such-plugin'),
   x('GET /api/companies/:companyId/me/plugin-steps/records/:recordId', (w, id) => ({ path: `${C(w)}/me/plugin-steps/records/${id}` }), w => w.other.record, 'deal-nosuch01'),

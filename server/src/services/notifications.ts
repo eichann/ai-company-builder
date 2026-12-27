@@ -146,6 +146,8 @@ export interface NotificationServiceDeps {
   keyRefusedNoticeOf?: (member: Member, dedupeKey: string | null) => string | null
   /** 「OK を省く」 (`ok_waiver`, services/ok-waivers.ts `noticeText`): its words for the member now, or null (not shown). Absent → never shown. */
   okWaiverNoticeOf?: (member: Member, dedupeKey: string | null) => string | null
+  /** A plugin's step that did not start, or stopped, on what arrived from outside (`step_not_started`, services/plugins/step-arrivals.ts `noticeText`), or null (not shown). Absent → never shown. */
+  stepNotStartedNoticeOf?: (member: Member, dedupeKey: string | null) => string | null
   /** An AI's question whose turn is the member's (`run_question`, services/run-questions.ts): its words and which question, or null (not shown). Absent → never shown. */
   runQuestionNoticeOf?: (member: Member, dedupeKey: string | null) => { questionId: string; text: string } | null
   /** The member's role in the company, or null (a notice goes only to someone who reads the record). */
@@ -1242,6 +1244,14 @@ export function createNotificationService(deps: NotificationServiceDeps) {
       })))
     },
 
+    /** A plugin's step did not start, or stopped, on what arrived from outside: each `key` (step and day) once per member. */
+    tellStepNotStarted(companyId: string, told: ReadonlyArray<{ userId: string; key: string }>): number {
+      return writeComputed(companyId, companyData.forCompany(companyId), told.map(t => ({
+        id: deps.ids.newId(), userId: t.userId, kind: 'step_not_started', recordId: '', recordVersion: 0, action: '', actorId: null, actorKind: null,
+        dedupeKey: t.key, createdAt: clock.now(), readAt: null,
+      })))
+    },
+
     /**
      * After an absence was set (services/absences.ts): how many of the
      * absentee's waiting items the delegate cannot read now; when the absence
@@ -1397,6 +1407,7 @@ export function createNotificationService(deps: NotificationServiceDeps) {
         if (r.kind === 'connection_broken') return r.recordId === '' && keyRefusedNotice(r) !== null
         if (r.kind === 'entrusted_reminder') return r.recordId === '' && reminderNotice(r) !== null
         if (r.kind === 'run_question') return r.recordId === '' && questionNotice(r) !== null
+        if (r.kind === 'step_not_started') return r.recordId === '' && (deps.stepNotStartedNoticeOf?.(member, r.dedupeKey) ?? null) !== null
         if (r.kind === 'ok_waiver') return r.recordId === '' && waiverNotice(r) !== null
         // After a restore (deployment.md): only while the member is an owner / admin (they alone can resume).
         if (r.kind === 'company_restored') return r.recordId === '' && hasFullAccess(member.role)
@@ -1497,6 +1508,9 @@ export function createNotificationService(deps: NotificationServiceDeps) {
             id: r.id, kind: r.kind, recordId: '', recordType: '', recordTitle: '', version: 0, text, questionId, tellNow: marks.ofQuestion(member.companyId, questionId), createdAt: r.createdAt, read,
             ...(!read && nowMs - Date.parse(r.createdAt) < ASKED_DESKTOP_FRESH_MS ? { desktop: { title: text, body: '開いて確かめてください' } } : {}),
           }
+        }
+        if (r.kind === 'step_not_started') {
+          return { id: r.id, kind: r.kind, recordId: '', recordType: '', recordTitle: '', version: 0, text: deps.stepNotStartedNoticeOf?.(member, r.dedupeKey) as string, createdAt: r.createdAt, read }
         }
         if (r.kind === 'ok_waiver') {
           return { id: r.id, kind: r.kind, recordId: '', recordType: '', recordTitle: '', version: 0, text: waiverNotice(r) as string, createdAt: r.createdAt, read }

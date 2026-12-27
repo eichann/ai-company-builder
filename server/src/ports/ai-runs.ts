@@ -85,6 +85,8 @@ export interface AiRunRepository {
   newestRunsOf(subject: RunSubject, limit: number): AiRunRow[]
   /** Whether a run of the subject was made at or after `atIso` (however many it has had). */
   madeSince(subject: RunSubject, atIso: string): boolean
+  /** How many runs of this kind and step were made for the member at or after `atIso`. */
+  madeByCount(userId: string, kind: RunSubject['kind'], step: string, atIso: string): number
   /** Runs of the member not closed yet, newest first — of every subject kind (callers choose what to show). */
   openOf(userId: string): AiRunRow[]
   /**

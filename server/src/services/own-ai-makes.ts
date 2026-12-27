@@ -37,7 +37,7 @@ export function workOfRun(companyData: CompanyDataSource, companyId: string, run
   const run = companyData.forCompany(companyId).aiRuns.byId(runId)
   if (!run) return null
   return coreStepCreateTypes(run.step) !== undefined ? { kind: 'built-in' }
-    : run.subject.kind === 'record' && run.step.includes('__') ? { kind: 'plugin-step', id: run.step } : null
+    : (run.subject.kind === 'record' || run.subject.kind === 'step-arrival') && run.step.includes('__') ? { kind: 'plugin-step', id: run.step } : null
 }
 
 export function createOwnAiMakes(deps: OwnAiMakesDeps): OwnAiMakes {

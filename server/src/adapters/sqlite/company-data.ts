@@ -16,6 +16,7 @@ import { sqliteEntrustedReminderRepository } from './entrusted-reminders'
 import { sqliteOkWaiverRepository } from './ok-waivers'
 import { sqliteRunQuestionRepository } from './run-questions'
 import { sqliteRunWaitRepository } from './run-waits'
+import { sqliteStepArrivalRepository } from './step-arrivals'
 import { sqliteGroupRepository, sqlitePermissionHistoryRepository } from './groups'
 import { sqliteHoldingItemRepository, sqliteHoldingTicketRepository } from './holding'
 import { sqliteInvitationRepository } from './invitations'
@@ -147,6 +148,7 @@ export function sqliteCompanyData(conn: Database.Database, options: { readerChan
         browserRuns: sqliteBrowserRunRepository(conn, companyId),
         browserFrames: sqliteBrowserFrameRepository(conn, companyId),
         outsideWorks: sqliteOutsideWorkRepository(conn, companyId),
+        stepArrivals: sqliteStepArrivalRepository(conn, companyId),
         // lane C ▲
         archive: sqliteCompanyRowsExport(conn, companyId),
       }

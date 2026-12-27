@@ -198,6 +198,11 @@ export const CONCEPTS: readonly Concept[] = [
     id: 'outside-events', label: '外からの出来事', area: 'connectors', definition: '外のサービスから届く・取りに行く出来事（Webhook・定期の読み取り）。',
     tables: ['webhook_endpoints', 'outside_events', 'outside_poll_cursors', 'outside_poll_runs'],
   },
+  {
+    id: 'step-arrivals', label: '知らせで始まる手順', area: 'plugins', tables: ['step_arrivals'],
+    definition: '外から届いた知らせ1件が、業務プラグインの手順1つを始めたか・待っているか・なぜ始めなかったか（知らせの中身は outside_events のまま）。実行は ai_runs（対象 step-arrival）。',
+    differsFrom: { 'outside-works': '外の仕事は外のサービスの1件に紐づく下書きで、決まった1人の物。こちらは会社の記録1件の、いまの担当の AI の番。', 'outside-events': '届いた知らせそのもの。ここは手順ごとの行き先だけを持つ。' },
+  },
   // ── APIキーの預かり ──
   { id: 'broker', label: 'APIキーの預かり', area: 'broker', definition: '会社の API キーを預かり、使わせる仕組み。', tables: ['broker_services', 'broker_keys', 'broker_tokens', 'broker_settings', 'broker_usage', 'broker_history'] },
   // ── プラグイン ──

@@ -37,7 +37,7 @@ import { aiStopCovers, type AiStopPolicyLike } from '../../../shared/core/agent-
 import { isValidSkillName } from '../../../shared/core/names'
 import { parseAiRunProcedure } from '../../../shared/core/ai-runs'
 import {
-  PLUGIN_CONTRACT_V2, companySkillOverrideProblem, comparePluginVersions, isStateStep,
+  PLUGIN_CONTRACT_V2, companySkillOverrideProblem, comparePluginVersions, isArrivalStep, isStateStep,
   type PluginManifest, type PluginStep, type PluginStepProcedurePin, type StateStep,
 } from '../../../shared/core/plugins'
 import { defaultBundleFolder } from '../../../shared/core/bundle-place'
@@ -59,6 +59,7 @@ import { ok, refuse, type Outcome, type Refusal } from '../outcome'
 import { parsePluginRunStep, runClaimedIn, stepOf } from '../plugin-operation-checks'
 import { PLUGIN_NOT_FOUND, PLUGINS_FORBIDDEN } from './plugin-service-common'
 import type { PluginShelf } from './plugin-shelf'
+import { createStepArrivals, type InstalledArrivalStep, type StepArrivalDeps } from './step-arrivals'
 import { recordReader } from '../record-access'
 import { currentTypes } from '../record-index'
 import { logCode, logError, logId } from '../../lib/error-log'
@@ -132,6 +133,8 @@ export interface PluginStepDeps {
   memberOf?: (companyId: string, userId: string) => Member | null
   /** The emergency stop in force for the member (`agentStops.policyFor`): while it covers an unattended run, the clock begins and tells nothing. */
   aiStops?: (member: Member) => AiStopPolicyLike
+  /** The steps started by what arrives from outside (`when: { outside }`, step-arrivals.ts): how one runs, for whom, and who is told. */
+  arrivals: Pick<StepArrivalDeps, 'ids' | 'transactions' | 'runsByItself' | 'claimRun' | 'tell'>
   /** What a step's `opens_on` needs. Absent: nothing opens by itself. */
   opening?: {
     /** The record engine's create (its `create_who`, places and audiences) under the id given; an id already taken makes nothing. */
@@ -633,7 +636,18 @@ export function createPluginStepService(deps: PluginStepDeps) {
     return m && m.role === 'business' ? m : null
   }
 
-  return {
+  /** The steps installed and on that start on what arrives from outside (step-arrivals.ts). */
+  function arrivalSteps(companyId: string): InstalledArrivalStep[] {
+    const handle = companyData.forCompany(companyId)
+    return handle.plugins.installs().filter(i => i.enabled).flatMap(i =>
+      Object.keys(shelf.find(companyId, i.pluginId, i.version)?.pkg.manifest.steps ?? {}).flatMap(name => {
+        const inst = installedStep(companyId, i.pluginId, name)
+        const about = inst && isArrivalStep(inst.step) ? currentTypes(handle.records).get(inst.step.when.about)?.definition : undefined
+        return inst && isArrivalStep(inst.step) && about ? [{ pluginId: i.pluginId, name, step: inst.step, about, manifest: inst.manifest }] : []
+      }))
+  }
+
+  const service = {
     stepSkills,
     stepJobs,
 
@@ -1137,6 +1151,12 @@ export function createPluginStepService(deps: PluginStepDeps) {
       return stepSkills(member, pluginId)
     },
   }
+  /** A step started by what arrives from outside: one turn per arrival, of its record's assignee (step-arrivals.ts). */
+  const arrivals = createStepArrivals({
+    ...deps.arrivals, companyData, clock, shelf, arrivalSteps, readable, memberOf: (companyId, userId) => deps.memberOf?.(companyId, userId) ?? null,
+    pinForRun: (member, recordId, runStep) => service.pinForRun(member, recordId, runStep), stepToCorrect: (member, recordId, runStep) => service.stepToCorrect(member, recordId, runStep),
+  })
+  return { ...service, arrivals }
 }
 
 export type PluginStepService = ReturnType<typeof createPluginStepService>

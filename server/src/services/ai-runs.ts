@@ -671,6 +671,14 @@ export function createAiRunService(deps: AiRunDeps) {
       return claimSubject(member, { kind: 'outside-work', id: workId }, OUTSIDE_WORK_RUN_STEP, deviceId, conversationId, appBuild, { pluginVersion: null, stepsVersion: null })
     },
 
+    /** A run of a plugin step's arrival (services/plugins/step-arrivals.ts `claim`): whose turn it is is that subject's. */
+    async claimArrival(member: Member, asked: { arrivalId: string; step: string; deviceId: unknown; conversationId: unknown }, appBuild?: string | null): Promise<Outcome<AiRunClaimed>> {
+      const { deviceId, conversationId } = asked
+      if (typeof deviceId !== 'string' || !DEVICE_ID_RE.test(deviceId)) return refuse('bad-request', 'deviceId is 8–100 letters, digits, _ or -')
+      if (!shortText(conversationId, 200)) return refuse('bad-request', 'conversationId is required (1–200 characters)')
+      return claimSubject(member, { kind: 'step-arrival', id: asked.arrivalId }, asked.step, deviceId, conversationId, appBuild, { pluginVersion: null, stepsVersion: null })
+    },
+
     /** POST …/ai-runs/:runId/renew { generation } — the holder extends its claim. */
     renew(member: Member, runId: string, body: unknown, via: RunCaller = 'member'): Outcome<{ run: AiRunView }> {
       const own = ownRun(member, runId, via)
@@ -758,7 +766,8 @@ export function createAiRunService(deps: AiRunDeps) {
       // A job occurrence's run is retried on its occurrence only (stage 4b-1, owner memo 「段4b 設計メモ」 §4-3 / D11:
       // `POST /jobs/:jobId/occurrences/:id/retry`, who may press it and when are that route's): a missing run here.
       // An outside work's run likewise: its work is looked at and closed on the work (outside-works.md).
-      if (run.subject.kind === 'occurrence' || run.subject.kind === 'outside-work') return refuse('not-found', RUN_NOT_FOUND.error, { code: RUN_NOT_FOUND.code })
+      // An arrival that stopped is over: its person was told, and goes on by hand.
+      if (run.subject.kind === 'occurrence' || run.subject.kind === 'outside-work' || run.subject.kind === 'step-arrival') return refuse('not-found', RUN_NOT_FOUND.error, { code: RUN_NOT_FOUND.code })
       const nowMs = clock.nowMs()
       // What a person's 「もう一度」 leaves: claimable, the failure forgotten; the run's operations (idempotency keys) stay.
       const moved = nextRun(run, { kind: 'give_back', nowMs, at: nowIso(nowMs), unsettled: unsettled(r.operations(run.id)).length > 0 })
@@ -823,7 +832,7 @@ export function createAiRunService(deps: AiRunDeps) {
       if ('ok' in own) return own
       // A job occurrence's run is reconciled on its occurrence only (stage 4b-1, D11: who may say what happened is that
       // route's — the version's responsible person while they read its record, or an owner / admin who does): missing here.
-      if (own.run.subject.kind === 'occurrence' || own.run.subject.kind === 'outside-work') return refuse('not-found', RUN_NOT_FOUND.error, { code: RUN_NOT_FOUND.code })
+      if (own.run.subject.kind === 'occurrence' || own.run.subject.kind === 'outside-work' || own.run.subject.kind === 'step-arrival') return refuse('not-found', RUN_NOT_FOUND.error, { code: RUN_NOT_FOUND.code })
       if (!isObj(body) || typeof body.done !== 'boolean') return refuse('bad-request', 'done is true or false')
       if (body.seen !== undefined && typeof body.seen !== 'string') return refuse('bad-request', 'seen is the operation\'s updatedAt')
       return reconcileRun(member.companyId, own.r, own.run, key, body.done, member.userId, member, body.seen)
@@ -887,7 +896,7 @@ export function createAiRunService(deps: AiRunDeps) {
       const row = repo(member.companyId).byId(run.id)
       if (!row || row.userId !== member.userId || !held(row, run.generation, clock.nowMs())) return refuse('conflict', RUN_SUPERSEDED.error, { code: RUN_SUPERSEDED.code })
       if (aiStopCovers(deps.aiStops(member), 'run-token')) return refuse('forbidden', AI_RUN_STOPPED.error, { code: AI_RUN_STOPPED.code })
-      return null
+      return subjects.writeRefusal?.(member, liveRun(row)) ?? null
     },
 
     /**

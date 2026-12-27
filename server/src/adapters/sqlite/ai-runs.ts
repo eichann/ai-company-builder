@@ -88,6 +88,10 @@ export function sqliteAiRunRepository(conn: Database.Database, companyId: string
       return conn.prepare('SELECT 1 FROM ai_runs WHERE company_id = ? AND subject_kind = ? AND record_id = ? AND created_at >= ? LIMIT 1')
         .get(companyId, subject.kind, subject.id, atIso) !== undefined
     },
+    madeByCount(userId, kind, step, atIso) {
+      return (conn.prepare('SELECT COUNT(*) AS n FROM ai_runs WHERE company_id = ? AND user_id = ? AND subject_kind = ? AND step = ? AND created_at >= ?')
+        .get(companyId, userId, kind, step, atIso) as { n: number }).n
+    },
     openOf(userId) {
       return toRuns(conn.prepare(`SELECT ${RUN_COLUMNS} FROM ai_runs WHERE company_id = ? AND user_id = ? AND closed_at IS NULL ORDER BY created_at DESC, id LIMIT 500`)
         .all(companyId, userId) as RunDbRow[])
