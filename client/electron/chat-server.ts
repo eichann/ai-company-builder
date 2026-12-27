@@ -62,7 +62,7 @@ import { createChatTurns } from './chat-turns'
 import { turnToolEvents } from './agents/tool-events'
 import { FILE_LINKED_PART_TYPE, taskTopicInstructions, taskTopicOf } from '../shared/consultation-task'
 import { RECORD_TOOLS_MISSING_PART_TYPE, recordToolsMissingInstructions, type RecordToolsMissingReason } from '../shared/record-tools-missing'
-import { REPLY_PAGE_FOLDER, replyPageFolderOf, replyStyleInstruction } from '../shared/reply-style'
+import { FILE_LINK_INSTRUCTION, REPLY_PAGE_FOLDER, replyPageFolderOf, replyStyleInstruction } from '../shared/reply-style'
 import { screenContextText } from '../shared/screen-context'
 import { SCREEN_EVENT_PART_TYPE } from '../shared/screen-events'
 import { parseScreenContext } from '../shared/plugin-bridge-ops'
@@ -625,7 +625,7 @@ export async function startChatServer(config: ChatServerConfig) {
           turnPrompt += `\n\nどの部署の話かは、話題・添付・開いているものから判断してください。分からなければユーザーの所属の部署の話とし、それでも分からなければ本人に聞いてください。全社の話と決めつけないでください。`
         }
       }
-      if (!aiTurnStep) finalSystemPrompt = `${finalSystemPrompt ? `${finalSystemPrompt}\n\n` : ''}${ACB_TOOLS_FIRST_INSTRUCTION}`
+      if (!aiTurnStep) finalSystemPrompt = `${finalSystemPrompt ? `${finalSystemPrompt}\n\n` : ''}${ACB_TOOLS_FIRST_INSTRUCTION}\n\n${FILE_LINK_INSTRUCTION}`
       if (referenceFiles && referenceFiles.length > 0) {
         const fileList = referenceFiles.map(p => `- ${p}`).join('\n')
         const refInstruction = `\n\n重要: ユーザーが以下のファイルを参照として添付しました。回答する前に、必ずこれらのファイルを読み込み、内容を踏まえて回答してください:\n${fileList}`
@@ -633,7 +633,7 @@ export async function startChatServer(config: ChatServerConfig) {
       }
     } else {
       finalSystemPrompt = (systemPrompt || config.buildSystemPrompt(workingDirectory)) + SECURITY_POLICY
-      if (!aiTurnStep) finalSystemPrompt += `\n\n${ACB_TOOLS_FIRST_INSTRUCTION}`
+      if (!aiTurnStep) finalSystemPrompt += `\n\n${ACB_TOOLS_FIRST_INSTRUCTION}\n\n${FILE_LINK_INSTRUCTION}`
       // Its executeCommand runs the same clone / init guard (chat-tools.ts).
       if (workingDirectory) finalSystemPrompt += `\n\n${externalRepositoryInstruction(companyRootPath)}`
     }

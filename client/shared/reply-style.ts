@@ -23,6 +23,12 @@ export function replyStyleOf(value: unknown): ReplyStyle {
   return value === 'rich' ? 'rich' : 'plain'
 }
 
+/**
+ * How a file is named in a reply, told to every consultation whatever its form: the chat opens such a link
+ * (`src/features/chat/companyFileLinks.ts`), and Markdown reads no link whose path has a space outside `<>`.
+ */
+export const FILE_LINK_INSTRUCTION = '返事で会社のフォルダのファイルを案内するときは [ファイル名](パス) のリンクで書き、パスに空白があれば [ファイル名](<パス>) と囲んでください。'
+
 /** The one line a rich reply adds to the turn (the owner: few words; the app, not the prompt, keeps diagrams safe). */
 export const RICH_REPLY_INSTRUCTION = '図があると分かりやすいときは、```mermaid か ```svg のコードブロックで図を入れてかまいません（アプリが図として表示します）。'
 
