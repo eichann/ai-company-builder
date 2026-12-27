@@ -1,6 +1,7 @@
 /**
  * `on_sent` of a plugin's step: the mail its run prepared went out → the record takes the step's action, as the person who
- * sent it, once. Real records, runs, plugin shelf and outgoing mail; only Google is a stand-in, saying what it is told to.
+ * sent it, once. Real records, runs, plugin shelf and outgoing mail, and the app's own claim and end of a run; only Google is
+ * a stand-in, saying what it is told to.
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createHash } from 'crypto'
@@ -12,10 +13,11 @@ import { insertRun } from '../helpers/run-move'
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 })
 vi.mock('../../src/lib/auth', () => ({
-  getUserFromRequest: vi.fn().mockResolvedValue(null),
+  getUserFromRequest: vi.fn(async (r: Request) => { const id = r.headers.get('x-test-user'); return id ? { id, email: `${id}@example.test`, name: id, image: null } : null }),
   getUsersByIds: vi.fn().mockReturnValue(new Map()),
   auth: { handler: vi.fn().mockResolvedValue(new Response('', { status: 200 })), api: { getSession: vi.fn().mockResolvedValue(null) } },
 }))
+vi.mock('../../../shared/core/run-questions', async original => ({ ...await original<object>(), RUN_QUESTIONS_APP_VERSION: '0.9.0' }))
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Json = any
@@ -237,16 +239,17 @@ describe('a mail the step\'s run prepared went out: its record goes on by itself
     expect(other.afterSent).toBeUndefined()
     await send(other)
     const [a] = [await draft(r), await draft(r)]
-    await send(a)
+    expect(mail.get(sato, a.id).value.draft.afterSent).toBeUndefined()
+    expect((await send(a)).value.draft).toMatchObject({ afterSent: MOVE })
     expect([stateOf(v), moved]).toEqual(['to_thank', []])
   })
 
-  it('sent while the run is still at work: the record stays, and the mail\'s card says so once the run is over', async () => {
+  it('sent while the run is still at work: the record stays, and the mail\'s card says so at once and once the run is over', async () => {
     const v = visit()
     const r = run(v, { state: 'running' })
     const d = await draft(r)
     expect(d.afterSent).toBeUndefined()
-    await send(d)
+    expect((await send(d)).value.draft).toMatchObject({ state: 'sent', afterSent: MOVE })
     expect([stateOf(v), moved]).toEqual(['to_thank', []])
     const { aiRuns } = companyData.forCompany(CO)
     const closed = nextRun(aiRuns.byId(r), { kind: 'closed', at: later() }) as Json
@@ -269,7 +272,7 @@ describe('a mail the step\'s run prepared went out: its record goes on by itself
     await steps.moveSent(sato, d.id)
     expect((await draft(run(v), false)).afterSent).toBeUndefined()
     const stopped = vi.spyOn(services.pluginShelf, 'stoppedNow').mockReturnValue(true)
-    try { await send(d) } finally { stopped.mockRestore() }
+    try { expect((await send(d)).value.draft).toMatchObject({ state: 'sent', afterSent: MOVE }) } finally { stopped.mockRestore() }
     expect([stateOf(v), moved]).toEqual(['to_thank', []])
   })
 
@@ -297,5 +300,102 @@ describe('a mail the step\'s run prepared went out: its record goes on by itself
     await act(sato, v, 'note', { memo: '次は1月' })
     await send(d)
     expect(stateOf(v)).toBe('thanked')
+  })
+})
+
+/** One of 佐藤's PCs: the app's own claim and end of a run, over the server's own routes. */
+async function pc() {
+  const { app } = await import('../../src/app')
+  const { createAiTurnClaims } = await import('../../../client/electron/features/ai-turns/claims')
+  const { createRunRegistry } = await import('../../../client/electron/records/runs')
+  const { createRecordsApi } = await import('../../../client/electron/records/api')
+  const asks: Array<{ path: string; body: Json }> = []
+  const fetch = (async (input: string, init: RequestInit) => {
+    const { pathname, search } = new URL(input)
+    if (init.method === 'POST') asks.push({ path: pathname, body: JSON.parse(String(init.body ?? '{}')) })
+    const headers = new Headers(init.headers)
+    return app.request(pathname + search, { ...init, headers: { ...Object.fromEntries(headers), ...(headers.has('authorization') ? {} : { 'x-test-user': sato.userId }) } })
+  }) as never
+  const runs = createRunRegistry()
+  const base = { baseUrl: () => 'https://acb.example', cookies: () => ['s=1'], fetch }
+  const claims = createAiTurnClaims({
+    ...base, records: createRecordsApi({ ...base, runOf: runs.runOf } as Json), runs, deviceId: `app-onsent-${++n}`, renewEveryMs: 3_600_000,
+    agent: () => 'claude-code', windowOpen: () => true, aiAllowed: () => true, stopPolicyConfirmed: async () => true, readProcedure: async () => '# お礼\n', log: { warn: () => {} },
+    jobs: { stopTurn: () => {} },
+  } as never) as Json
+  const queued = async (id: string) => (await claims.pluginTurns(CO)).some((t: Json) => t.recordId === id)
+  return {
+    claims, asks, queued,
+    async start(id: string): Promise<{ conversationId: string; runId: string }> {
+      expect(await queued(id), 'the AI\'s turn').toBe(true)
+      const conversationId = `conv-onsent-${String(++n).padStart(6, '0')}`
+      const claimed = await claims.claim(CO, id, 1, conversationId)
+      expect(claimed.claimed, JSON.stringify(claimed)).toBe(true)
+      return { conversationId, runId: runOf(id).id }
+    },
+  }
+}
+const runOf = (id: string) => companyData.forCompany(CO).aiRuns.newestRunsOf({ kind: 'record', id }, 1)[0]
+
+describe('from the AI\'s turn to the press, as the app has it', () => {
+  it('the AI leaves the draft and stops: its run is over, the work is no turn of an AI again, and the press moves the record', async () => {
+    // Whether its AI ended its reply by itself or was cut off with the draft there: the draft waits for its person.
+    for (const said of ['下書きを用意しました', null]) {
+      const v = visit()
+      const at = await pc()
+      const ai = await at.start(v)
+      const d = await draft(ai.runId)
+      at.claims.turnEnded(ai.conversationId, said)
+      expect(await at.claims.settle(CO, v)).toMatchObject({ outcome: 'done' })
+      // What every app sends of a record that stayed, those from before `on_sent` too: judged by the server.
+      expect(at.asks.find(a => a.path.endsWith('/finish'))?.body).toMatchObject({ outcome: 'failed', failure: { code: 'UNFINISHED' } })
+      expect(runOf(v)).toMatchObject({ state: 'done', attempts: 0, failureCode: null })
+      expect(await at.queued(v)).toBe(false)
+      // Also asked by an app whose list is older.
+      const { app } = await import('../../src/app')
+      const again = await app.request(`/api/companies/${CO}/ai-run-claims`, { method: 'POST', headers: { 'x-test-user': sato.userId, 'content-type': 'application/json' }, body: JSON.stringify({ recordId: v, step: 'sample-thanks__thank', deviceId: 'app-onsent-old', conversationId: `conv-onsent-old${n}` }) })
+      expect([again.status, (await again.json() as Json).code]).toEqual([409, 'NOT_AI_TURN'])
+
+      expect(mail.get(sato, d.id).value.draft.afterSent).toMatchObject(MOVE)
+      expect((await send(d)).value.outcome).toBe('sent')
+      expect(stateOf(v)).toBe('thanked')
+
+      // Back at the step by a person's press: it is the AI's turn anew.
+      await act(sato, v, 'again')
+      expect(await at.queued(v)).toBe(true)
+    }
+  })
+
+  it('without a draft, or with one thrown away, the run is not over: tried again later as ever', async () => {
+    for (const thrown of [false, true]) {
+      const v = visit()
+      const at = await pc()
+      const ai = await at.start(v)
+      if (thrown) expect((await mail.discard(sato, (await draft(ai.runId)).id)).ok).toBe(true)
+      at.claims.turnEnded(ai.conversationId, '終わりました')
+      expect(await at.claims.settle(CO, v)).toMatchObject({ outcome: 'put-back' })
+      expect(runOf(v)).toMatchObject({ state: 'retry_later', failureCode: 'UNFINISHED' })
+      expect(await at.queued(v)).toBe(true)
+    }
+  })
+
+  it('after a question was answered too: it ends with the draft, and goes back to nobody', async () => {
+    db.prepare('INSERT INTO client_activity (user_id, company_id, client_version, updated_at) VALUES (?, ?, ?, ?)').run(sato.userId, CO, '0.9.0', T0)
+    const v = visit()
+    const at = await pc()
+    const first = await at.start(v)
+    const { app } = await import('../../src/app')
+    const ask = (method: string, path: string, body?: Json) => app.request(`/api/companies/${CO}${path}`, { method, headers: { 'x-test-user': sato.userId, 'content-type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}) })
+    const http = async (path: string, body: Json) => (await ask('POST', path, body)).status
+    expect(await http(`/ai-runs/${first.runId}/question`, { generation: runOf(v).generation, to: null, question: 'どなたあてですか？' })).toBe(201)
+    at.claims.turnEnded(first.conversationId, null)
+    expect(await at.claims.settle(CO, v)).toMatchObject({ outcome: 'waits' })
+    const [waiting] = (await (await ask('GET', '/run-questions')).json() as Json).data.waiting
+    expect(await http(`/run-questions/${waiting.id}/answer-self`, { text: '森さんです' })).toBe(200)
+    const on = await at.start(v)
+    await draft(on.runId)
+    at.claims.turnEnded(on.conversationId, '下書きを用意しました')
+    expect(await at.claims.settle(CO, v)).toMatchObject({ outcome: 'done' })
+    expect(runOf(v)).toMatchObject({ id: first.runId, state: 'done' })
   })
 })

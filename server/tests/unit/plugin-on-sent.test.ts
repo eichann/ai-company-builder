@@ -70,6 +70,7 @@ describe('on_sent', () => {
     ['asks a note', 'thanked: { label: お礼を送った, from: [to_thank], to: thanked, who: [assignee], note: required }', /メモや値が要る/],
     ['asks a value', 'thanked: { label: お礼を送った, from: [to_thank], to: thanked, who: [assignee], args: { memo: text } }', /メモや値が要る/],
     ['asks an approval', 'thanked: { label: お礼を送った, from: [to_thank], to: thanked, who: [assignee], approval: prior }', /承認が要る操作/],
+    ['is a person\'s decision', 'thanked: { label: お礼を送った, from: [to_thank], to: thanked, who: [assignee], decision: true }', /人が決めた事として残る操作/],
   ])('refuses an action that is not that press: %s', (_what, action, said) => {
     expect(errors({ action })).toMatch(said)
   })

@@ -195,6 +195,7 @@ function onSentProblems(name: string, at: PluginStatePoint, actionName: string, 
   if (!a.who.some(w => w !== 'ai' && w !== 'system')) errors.push(`${where}: 人が押せる操作ではありません（who に人がいません）`)
   if (a.note === 'required' || Object.keys(a.args).length > 0) errors.push(`${where}: ひとことのメモや値が要る操作は書けません。人が画面で押す操作のままにしてください`)
   if (a.approval === 'prior') errors.push(`${where}: 承認が要る操作は書けません`)
+  if (a.decision) errors.push(`${where}: 人が決めた事として残る操作（decision: true）は書けません。人が画面で押す操作のままにしてください`)
   const mine = Object.entries(t.actions).filter(([n]) => !aiActions || aiActions.includes(`${at.type}.${n}`))
   const moves = mine.filter(([, x]) => x.to !== null && x.who.includes('ai') && reaches(x, { from: 'run', by: 'ai' })).map(([n]) => n)
   if (moves.length > 0) errors.push(`${where}: この手順の AI が、送る前に自分で記録を動かせます（${moves.join('・')}）。actions に、それ以外の操作だけを書いてください（無ければ []）`)

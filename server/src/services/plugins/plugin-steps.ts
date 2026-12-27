@@ -82,6 +82,8 @@ const RECORDS_DISABLED = { error: 'この会社では記録の機能が有効に
 const RECORD_NOT_FOUND = { error: '記録が見つかりません', code: 'RECORD_NOT_FOUND' } as const
 /** Work listed per call (a member's 「AI の番」 of plugin steps). */
 const TURNS_SHOWN = 500
+/** How many of a record's newest runs say whether a step did its part (`handedOver`). */
+const RUNS_LOOKED_AT = 20
 
 /**
  * Whether the member's own press brought the record to its state (`PluginStepTurn.pressed`): the ledger row of that
@@ -294,41 +296,61 @@ export function createPluginStepService(deps: PluginStepDeps) {
   const uiAppIn = (companyId: string) => (pluginId: string, version: string) => shelf.find(companyId, pluginId, version)?.pkg.manifest.ui?.app
   const atStep = (rec: { row: RecordRow; state: string }, step: PluginStep) => step.for !== undefined && rec.row.type === step.for.type && rec.state === step.for.state
   /**
+   * A step's `on_sent` for the work on a record, or null: what the installed version says, when the version the work was
+   * prepared by (its pin) says the same. `stopped`: the operator stopped either (`pinFor`).
+   */
+  function onSentOf(companyId: string, recordId: string, bound: { pluginId: string; step: string }): { step: PluginStep; action: string; stopped: boolean } | null {
+    const installed = installedStep(companyId, bound.pluginId, bound.step)
+    if (!installed?.step.onSent) return null
+    const said = { step: installed.step, action: installed.step.onSent, stopped: shelf.stoppedNow(bound.pluginId, installed.version) }
+    const pin = repo(companyId).pin(recordId, bound.pluginId, bound.step)?.pin
+    if (pin?.source !== 'plugin') return said
+    const pinned = shelf.find(companyId, pin.pluginId, pin.version)
+    if (!pinned || pinned.fingerprint !== pin.fingerprint || stepOf(pinned.pkg.manifest, bound.step)?.onSent !== said.action) return null
+    return { ...said, stopped: said.stopped || shelf.stoppedNow(pin.pluginId, pin.version) }
+  }
+  /**
    * The action a mail's going out runs (`on_sent`), or null — the one rule for what its card says before, what the server
    * does then, and whether the card says afterwards that the record stayed:
    * - the mail is the one mail its run prepared (never another draft of that run), and the run is finished;
    * - the version the work was prepared by names the same action, and neither it nor the installed one is stopped;
    * - the record stands at the step's state, and **came there before that run began** (a corrected set: its first run). Any
    *   move since ends it for good, a move back too, so it runs at most once however often it is asked.
+   * `after`: only what the card says of a mail that went while the record stayed, so not what held the move back then (the
+   * run still at work, the plugin stopped, a second mail).
    */
-  function sentMove(member: Member, messageId: string) {
+  function sentMove(member: Member, messageId: string, after = false) {
     const handle = companyData.forCompany(member.companyId)
     const { aiRuns, records } = handle
     const runId = records.ledger(messageId)[0]?.runId
     const run = runId ? aiRuns.byId(runId) : null
-    const recordId = run && run.userId === member.userId && run.state === 'done' ? aiRuns.recordOf(run) : null
+    const recordId = run && run.userId === member.userId && (after || run.state === 'done') ? aiRuns.recordOf(run) : null
     const bound = run && recordId ? parsePluginRunStep(run.step) : null
     if (!run || !recordId || !bound || !deps.prepared) return null
-    const installed = installedStep(member.companyId, bound.pluginId, bound.step)
-    const rec = installed?.step.onSent && !shelf.stoppedNow(bound.pluginId, installed.version) ? readable(member, recordId) : null
-    if (!installed?.step.onSent || !rec || !atStep(rec, installed.step)) return null
-    // Work prepared by an earlier version moves only as that version said too, and never once it is stopped (`pinFor`).
-    const pin = repo(member.companyId).pin(recordId, bound.pluginId, bound.step)?.pin
-    if (pin?.source === 'plugin') {
-      const pinned = shelf.find(member.companyId, pin.pluginId, pin.version)
-      if (!pinned || pinned.fingerprint !== pin.fingerprint || shelf.stoppedNow(pin.pluginId, pin.version)
-        || stepOf(pinned.pkg.manifest, bound.step)?.onSent !== installed.step.onSent) return null
-    }
+    const said = onSentOf(member.companyId, recordId, bound)
+    const rec = said && (after || !said.stopped) ? readable(member, recordId) : null
+    if (!said || !rec || !atStep(rec, said.step)) return null
     const runs = deps.prepared.chainOf(member.companyId, run.id)
     const mails = new Set(deps.prepared.heldBy(member.companyId, run.id).filter(i => i.kind === 'mail').map(i => i.id))
-    if (!mails.has(messageId) || records.states([...mails]).some(s => s.recordId !== messageId && s.state !== 'discarded')) return null
+    if (!mails.has(messageId) || !after && records.states([...mails]).some(s => s.recordId !== messageId && s.state !== 'discarded')) return null
     const began = aiRuns.byId(runs[runs.length - 1])?.createdAt
     const arrived = records.arrivals([recordId])[0]?.at
     if (!began || !arrived || arrived > began) return null
     const def = currentTypes(records).get(rec.row.type)?.definition
-    const action = def && Object.prototype.hasOwnProperty.call(def.actions, installed.step.onSent) ? def.actions[installed.step.onSent] : null
+    const action = def && Object.prototype.hasOwnProperty.call(def.actions, said.action) ? def.actions[said.action] : null
     if (!def || !action || action.to === null) return null
-    return { recordId, version: rec.version, title: rec.row.title, action: installed.step.onSent, label: action.label, to: def.stateLabels?.[action.to] ?? null }
+    return { recordId, version: rec.version, title: rec.row.title, action: said.action, label: action.label, to: def.stateLabels?.[action.to] ?? null }
+  }
+  /**
+   * A step with `on_sent` did its part since the record came to its state: the record waits for its person to send, and is
+   * no AI's turn again until it comes back there. A correction is asked for by itself.
+   */
+  function handedOver(companyId: string, recordId: string, pluginId: string, name: string, step: PluginStep): boolean {
+    if (!step.onSent || !onSentOf(companyId, recordId, { pluginId, step: name })) return false
+    const { aiRuns, records } = companyData.forCompany(companyId)
+    const arrived = records.arrivals([recordId])[0]?.at
+    return arrived !== undefined && aiRuns.newestRunsOf({ kind: 'record', id: recordId }, RUNS_LOOKED_AT)
+      .some(r => r.step === `${pluginId}__${name}` && r.state === 'done' && !r.revises && r.createdAt >= arrived)
   }
   const turnPeople = (member: Member) => [member.userId, ...deps.actsFor(member.companyId, member.userId)]
   const isMine = (member: Member, fields: Record<string, unknown>) => {
@@ -834,7 +856,7 @@ export function createPluginStepService(deps: PluginStepDeps) {
       // 「直す」: the member's earlier run of this step took the record on already.
       if (correcting) return 'yes'
       if (!atStep(rec, inst.step)) return 'not-ai-turn'
-      if (inst.step.start === 'ai_turn') return 'yes'
+      if (inst.step.start === 'ai_turn') return handedOver(member.companyId, recordId, bound!.pluginId, bound!.step, inst.step) ? 'not-ai-turn' : 'yes'
       // A person's step: only when the company starts it by itself and a meeting asked for it.
       return bound && startsByItself(member.companyId, bound.pluginId, bound.step, inst.step)
         && repo(member.companyId).openRequest(recordId, bound.pluginId, bound.step) ? 'yes' : 'not-ai-turn'
@@ -854,6 +876,14 @@ export function createPluginStepService(deps: PluginStepDeps) {
       const stands = !step || openingStands(member.companyId, bound.pluginId, step, records.byIds([recordId])[0], parseFields(records.states([recordId])[0]?.fields))
       if (stands && goesOnHere(member, recordId, runStep, parseFields(records.states([recordId])[0]?.fields)) && !takenBy(member.companyId, recordId, bound.pluginId, bound.step) && !deps.switchStops?.(member.companyId, member.userId, runStep)) return null
       return refuse('conflict', NOT_AI_TURN.error, { code: NOT_AI_TURN.code })
+    },
+
+    /** A step with `on_sent` leaves its record where it is: its run is over once the mail it is to prepare is there. */
+    endsHere(member: Member, run: { id: string; recordId: string; step: string }): boolean {
+      const bound = parsePluginRunStep(run.step)
+      if (!bound || !deps.prepared || !onSentOf(member.companyId, run.recordId, bound)) return false
+      const mails = deps.prepared.heldBy(member.companyId, run.id).filter(i => i.kind === 'mail').map(i => i.id)
+      return companyData.forCompany(member.companyId).records.states(mails).some(s => s.state !== 'discarded')
     },
 
     /** A run of a plugin step finished as done: it answers the request that started it (a later meeting's stays open). */
@@ -917,7 +947,7 @@ export function createPluginStepService(deps: PluginStepDeps) {
 
     /** What sending this mail moves (`on_sent`), as its card says it; null: nothing. */
     afterSent(member: Member, messageId: string): MailAfterSent | null {
-      const m = sentMove(member, messageId)
+      const m = sentMove(member, messageId, companyData.forCompany(member.companyId).records.states([messageId])[0]?.state === 'sent')
       return m && { record: m.title, action: m.label, state: m.to }
     },
 
@@ -1024,7 +1054,7 @@ export function createPluginStepService(deps: PluginStepDeps) {
         const s = states.get(row.id)
         for (const st of steps.filter(x => openingStands(member.companyId, x.pluginId, x.step, row, parseFields(s?.fields)))) {
           if (row.type !== st.step.for.type || (s?.state ?? '') !== st.step.for.state || takenBy(member.companyId, row.id, st.pluginId, st.name, taken)
-            || !goesOnHere(member, row.id, `${st.pluginId}__${st.name}`, parseFields(s?.fields))) continue
+            || !goesOnHere(member, row.id, `${st.pluginId}__${st.name}`, parseFields(s?.fields)) || handedOver(member.companyId, row.id, st.pluginId, st.name, st.step)) continue
           const pressed = pressedBy(member, arrived.get(row.id), uiAppIn(member.companyId))
           turns.push({ recordId: row.id, version: s?.version ?? 0, ...stepView(member.companyId, st.pluginId, st.name, st.step), ...(pressed ? { pressed: true as const } : {}), ...goesOnFrom(member.companyId, row.id, st) })
         }
