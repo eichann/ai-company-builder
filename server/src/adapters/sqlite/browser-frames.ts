@@ -4,13 +4,15 @@
  * compare-and-set; the CHECKs and triggers of db/schema/browser-frames.ts refuse anything else.
  */
 import type Database from 'better-sqlite3'
-import type { BrowserFrameRepository, BrowserRequestChange, BrowserRequestRow, FramePressRow, FrameRow, FrameRunRow, FrameDraftTrialResultRow, FrameTrialResultRow, FrameWriteRow } from '../../ports/browser-frames'
+import { BROWSER_RESULTS } from '../../../shared/core/browser-result'
+import type { BrowserFrameRepository, BrowserRequestChange, BrowserRequestRow, FramePressRow, FrameRow, FrameRunRow, FrameRunStep, FrameDraftTrialResultRow, FrameTrialResultRow, FrameWriteRow } from '../../ports/browser-frames'
 
 type RunDb = {
   id: string; user_id: string; host: string; device_id: string | null; conversation_id: string | null; source: string
   skill: string | null; declaration_hash: string | null; files: string | null; approval_seq: number | null; plan_hash: string; approval_token_hash: string | null; state: string
   approval: string | null; approved_at: string | null; end_reason: string | null; created_at: string; expires_at: string; ended_at: string | null
 }
+interface RunStepDb { run_id: string; record_id: string; plugin_id: string; step: string; arrival: number; list_id: string | null; list_row: number | null; result: string | null }
 const RUN_COLUMNS = 'id, user_id, host, device_id, conversation_id, source, skill, declaration_hash, files, approval_seq, plan_hash, approval_token_hash, state, approval, approved_at, end_reason, created_at, expires_at, ended_at'
 const toRun = (r: RunDb): FrameRunRow => ({
   id: r.id, userId: r.user_id, host: r.host, deviceId: r.device_id, conversationId: r.conversation_id, source: r.source as FrameRunRow['source'],
@@ -109,7 +111,32 @@ const WRITE_IN_DOUBT = `(w.state IN ('permitted', 'unknown') OR (w.state = 'refu
           AND NOT EXISTS (SELECT 1 FROM browser_frame_write_confirms c WHERE c.company_id = l.company_id AND c.run_id = l.run_id AND c.seq = l.seq)`
 
 export function sqliteBrowserFrameRepository(conn: Database.Database, companyId: string): BrowserFrameRepository {
+  const markOf = (r: RunStepDb): FrameRunStep => ({ recordId: r.record_id, pluginId: r.plugin_id, step: r.step, arrival: r.arrival, list: r.list_id !== null && r.list_row !== null ? { id: r.list_id, row: r.list_row } : null })
   return {
+    insertRunStep(runId, m, createdAt) {
+      conn.prepare(`INSERT INTO browser_frame_run_steps (company_id, run_id, record_id, plugin_id, step, arrival, list_id, list_row, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(companyId, runId, m.recordId, m.pluginId, m.step, m.arrival, m.list?.id ?? null, m.list?.row ?? null, createdAt)
+    },
+    runStep(runId) {
+      const r = conn.prepare('SELECT * FROM browser_frame_run_steps WHERE company_id = ? AND run_id = ?').get(companyId, runId) as RunStepDb | undefined
+      return r ? markOf(r) : null
+    },
+    setRunStepResult(runId, result) {
+      conn.prepare('UPDATE browser_frame_run_steps SET result = ? WHERE company_id = ? AND run_id = ?').run(result, companyId, runId)
+    },
+    worksOfStep(recordId, pluginId, step) {
+      const runs = conn.prepare(`SELECT s.*, r.state FROM browser_frame_run_steps s JOIN browser_frame_runs r ON r.company_id = s.company_id AND r.id = s.run_id
+        WHERE s.company_id = ? AND s.record_id = ? AND s.plugin_id = ? AND s.step = ? ORDER BY r.created_at, r.rowid`).all(companyId, recordId, pluginId, step) as Array<RunStepDb & { state: string }>
+      const writes = conn.prepare(`SELECT w.state, l.target, l.account, c.answer FROM browser_frame_writes w
+        LEFT JOIN browser_write_ledger l ON l.company_id = w.company_id AND l.run_id = w.run_id AND l.seq = w.seq
+        LEFT JOIN browser_frame_write_confirms c ON c.company_id = w.company_id AND c.run_id = w.run_id AND c.seq = w.seq
+        WHERE w.company_id = ? AND w.run_id = ? ORDER BY w.seq`)
+      return runs.map(r => ({
+        ...markOf(r), runId: r.run_id, ended: r.state === 'ended', result: BROWSER_RESULTS.find(x => x === r.result) ?? null,
+        writes: (writes.all(companyId, r.run_id) as Array<{ state: FrameWriteRow['state']; target: string | null; account: string | null; answer: 'done' | 'not_done' | null }>)
+          .map(w => ({ state: w.state, target: w.target, account: w.account, confirmed: w.answer })),
+      }))
+    },
     insertTrial(runId, createdAt) {
       conn.prepare('INSERT INTO browser_frame_trials (company_id, run_id, created_at) VALUES (?, ?, ?)').run(companyId, runId, createdAt)
     },

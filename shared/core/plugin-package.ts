@@ -211,7 +211,8 @@ function onSentProblems(name: string, at: PluginStatePoint, actionName: string, 
 
 /**
  * `on_result`: such an action for each result. All but `done` lead to a state where a person looks next: not one an AI's step
- * begins from by itself, and not an end nobody would open again.
+ * begins from by itself, and not an end nobody would open again. (Automatic work a company set up on a state may still begin
+ * there, as after a person's own press: it is not in the package.)
  */
 function onResultProblems(name: string, at: PluginStatePoint, onResult: PluginStepOnResult, steps: PluginManifest['steps'], owned: Record<string, TypeDefinition>): string[] {
   const t = own(owned, at.type)

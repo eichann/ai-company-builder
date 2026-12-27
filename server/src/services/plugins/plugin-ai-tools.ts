@@ -104,16 +104,17 @@ export function createPluginRunGate(deps: Pick<PluginServiceDeps, 'companyData' 
     return () => uses
   }
 
-  /** The AI's action would move the very record its step works on, where it stands for the step: with `on_result`, never the AI's to do. */
-  function movesByResult(member: Member, token: { runId: string | null; conversationId: string }, step: PluginStep, write: Extract<StepRunWrite, { kind: 'action' }>): boolean {
+  /** The record the AI's step goes on with by result alone (`on_result`), while it stands there: never the AI's to move. */
+  async function movedByResult(member: Member, token: { runId: string | null; conversationId: string }, recordId: string) {
     const { records, aiRuns, pluginSteps } = companyData.forCompany(member.companyId)
-    const run = token.runId === null ? null : aiRuns.byId(token.runId)
+    const runId = runNow(member, token)
+    const at = await stepNow(member, { runId, conversationId: token.conversationId })
+    if (!at || !at.step.onResult) return null
+    const run = runId === null ? null : aiRuns.byId(runId)
     const worksOn = run ? aiRuns.recordOf(run) : pluginSteps.consultationStep(member.userId, token.conversationId)?.recordId
-    const type = worksOn && write.recordId === worksOn ? typeOf(member, worksOn) : null
-    if (!worksOn || !type || records.states([worksOn])[0]?.state !== step.for?.state) return false
-    const actions = currentTypes(records).get(type)?.definition.actions ?? {}
-    return Object.prototype.hasOwnProperty.call(actions, write.action) && actions[write.action].to !== null
+    return recordId === worksOn && records.states([recordId])[0]?.state === at.step.for?.state ? { records } : null
   }
+  const movesByResult = () => refuse('forbidden', MOVES_BY_RESULT.error, { code: MOVES_BY_RESULT.code })
 
   return {
     allowsConnectorRole: roleAllowed,
@@ -139,18 +140,29 @@ export function createPluginRunGate(deps: Pick<PluginServiceDeps, 'companyData' 
      * word: the run the token is bound to, or — a token issued without one — the run claimed now in its conversation.
      * A consultation, also one a person started from a step or goes on with once the run waits for them, has neither
      * and passes — but for the record of a step with `on_result`, which goes on by how the work on the site ended, never by
-     * the AI's word (`movesByResult`). Asked for every act route (`routes/guards.ts`).
+     * the AI's word (`movedByResult`). Asked for every act route (`routes/guards.ts`).
      */
     async runWriteRefusal(member: Member, token: { runId: string | null; conversationId: string }, write: StepRunWrite): Promise<Refusal | null> {
       const runId = token.runId ?? runClaimedIn(companyData.forCompany(member.companyId), member.userId, token.conversationId, clock.nowMs())
       const at = await stepNow(member, { runId, conversationId: runId === null ? token.conversationId : null })
-      if (at && at.step.onResult && write.kind === 'action' && movesByResult(member, token, at.step, write)) return refuse('forbidden', MOVES_BY_RESULT.error, { code: MOVES_BY_RESULT.code })
+      const held = write.kind === 'action' && write.recordId ? await movedByResult(member, token, write.recordId) : null
+      if (held && write.kind === 'action') {
+        const actions = currentTypes(held.records).get(typeOf(member, write.recordId) ?? '')?.definition.actions ?? {}
+        if (Object.prototype.hasOwnProperty.call(actions, write.action) && actions[write.action].to !== null) return movesByResult()
+      }
       if (at === null || runId === null) return null
       // A route that answers for itself (a plugin's create, a Drive put) is never a `when` step's — a timed one's or an
       // arrival's: nobody is there to see it.
       if (write.kind === 'own-gate' && (companyData.forCompany(member.companyId).aiRuns.byId(runId)?.subject.kind === 'step-arrival'
         || await deps.occurrenceStepOf(member.companyId, runId) !== null)) return notInStep('write')
       return at !== false && stepRunMayWrite(at.step, write.kind === 'action' ? { ...write, type: typeOf(member, write.recordId) ?? write.type } : write) ? null : notInStep('write')
+    },
+
+    /** The same for an undo, whose entry is in the body (`version`): one that takes back a move of that record moves it too. */
+    async undoRefusal(member: Member, token: { runId: string | null; conversationId: string }, recordId: string, version: unknown): Promise<Refusal | null> {
+      const held = await movedByResult(member, token, recordId)
+      const entry = held?.records.ledger(recordId).find(e => e.version === version)
+      return entry && entry.fromState !== entry.toState ? movesByResult() : null
     },
   }
 }

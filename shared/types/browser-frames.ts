@@ -158,6 +158,12 @@ export interface BrowserFrameRunStart extends BrowserFrameRunView {
    */
   accountMarker?: string
   /**
+   * The business record this run is marked for (`forStep` in the start): the title as the server holds it, for the card. Its
+   * end may move that record (`on_result`). Absent: no record moves by this run, also when one was asked for but the
+   * consultation, the record's state or the Skill does not fit, and from an older server.
+   */
+  forStep?: { record: string; title: string }
+  /**
    * The write ledger (agent-browser.md "The write ledger across requests"): earlier writes of this member on this domain
    * whose result nobody knows (`unknown`, or still `permitted`, and not answered), of any earlier run however old, whose
    * frame may meet one of this run's frames. The app asks the person about each (［済んでいた］／［されていなかった］, the

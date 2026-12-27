@@ -737,6 +737,7 @@ export function acting(ctx: EngineContext) {
         ...(onBehalfOf ? { onBehalfOf } : {}),
         ...(call.from === 'plugin' && actor.via ? { via: { plugin: actor.via.plugin, version: actor.via.version } } : {}),
         ...(askedTurn || (actor.kind === 'ai' && actor.afterPress) ? { askedBy: member.userId } : {}),
+        ...(actor.kind === 'human' && actor.siteRunId ? { siteRunId: actor.siteRunId } : {}),
       }
       // A change that takes the member out of who reads it (the type's audience by its fields): asked once, by them only
       // (an approved request's write was asked when it was requested, and is not asked again). The row was read through

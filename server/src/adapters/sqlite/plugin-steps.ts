@@ -54,9 +54,9 @@ export function sqlitePluginStepRepository(conn: Database.Database, companyId: s
       return Object.fromEntries(rows.map(r => [r.step, r.skill]))
     },
     consultationStep(userId, conversationId) {
-      const r = conn.prepare('SELECT record_id, plugin_id, step FROM plugin_step_consultations WHERE company_id = ? AND user_id = ? AND conversation_id = ?')
-        .get(companyId, userId, conversationId) as { record_id: string; plugin_id: string; step: string } | undefined
-      return r ? { recordId: r.record_id, pluginId: r.plugin_id, step: r.step } : null
+      const r = conn.prepare('SELECT record_id, plugin_id, step, bound_at FROM plugin_step_consultations WHERE company_id = ? AND user_id = ? AND conversation_id = ?')
+        .get(companyId, userId, conversationId) as { record_id: string; plugin_id: string; step: string; bound_at: string } | undefined
+      return r ? { recordId: r.record_id, pluginId: r.plugin_id, step: r.step, boundAt: r.bound_at } : null
     },
     consultationsOn(userId, recordId, pluginId, limit) {
       const rows = conn.prepare(`SELECT conversation_id, step FROM plugin_step_consultations
