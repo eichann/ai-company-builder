@@ -737,7 +737,7 @@ describe('a conflict backup that fails', { concurrency: CONCURRENCY }, () => {
 
 /** A world where git can be made to refuse single calls: `refuse` says which. */
 function createRefusing(t: TestContext) {
-  const git = { refuse: (_method: string, _args: string[]): boolean => false }
+  const git: { refuse: (method: string, args: string[]) => boolean } = { refuse: () => false }
   const world = World.create(t, {
     members: [{ name: 'a' }, { name: 'b' }],
     seed: { 'x.md': '0\n', 'y.md': 'y\n' },
