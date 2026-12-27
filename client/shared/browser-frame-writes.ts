@@ -28,11 +28,11 @@ import type { HeldPart } from './browser-attach'
 import { pressValueShowable } from './shown-value'
 import { said } from './browser-point'
 import { BROWSER_WORDS } from './browser-operation'
-import { BROWSER_WRITE_CARD_WORDS, type BrowserWriteView } from './browser-line-writes'
+import { BROWSER_WRITE_CARD_WORDS, OWN_VALUES_MAX, type BrowserWriteView } from './browser-line-writes'
 import { answerProblemWords, BROWSER_STOP_WORDS, DRAFT_FIX_WORDS, stopQuestion, type BrowserAnswerProblem, type BrowserStopNext } from './browser-operator-trail'
 import type { BrowserOperatorToolset } from './browser-operator-toolset-choice'
 import {
-  BROWSER_BROWSE_LIMITS, BROWSER_BROWSE_STOPS, OPERATOR_ACTION_LINES, OPERATOR_MEMO_KEYS, OPERATOR_OUTSIDE_LINE, OPERATOR_REASON_LINE, OPERATOR_SCREEN_LINES, browseHeading, operatorReason, pageMaterial, parseBrowseAnswer,
+  BROWSER_BROWSE_LIMITS, BROWSER_BROWSE_STOPS, OPERATOR_ACTION_LINES, OPERATOR_MEMO_KEYS, OPERATOR_OUTSIDE_LINE, OPERATOR_REASON_LINE, OPERATOR_SCREEN_LINES, browseHeading, framesUnreadOnCard, operatorReason, pageMaterial, parseBrowseAnswer,
   type BrowserAttachAction, type BrowserBrowseAction, type BrowserBrowseStop, type BrowserFieldHeading, type BrowserOperatorHistoryEntry, type BrowserPageSnapshot, type BrowserPageWords,
 } from './browser-browse'
 
@@ -69,7 +69,9 @@ export const BROWSER_WORK_LIMITS = Object.freeze({
    */
   said: 10,
   saidChars: 300,
-  personValues: 16,
+  personValues: OWN_VALUES_MAX,
+  /** The columns of a table gone through row by row: its card shows every row with all of them side by side. */
+  listColumns: 16,
   personLabel: 40,
   /** One value may be long and hold line breaks (a form's text area); the operator types it by number (`<<値N>>`). */
   personValue: 5000,
@@ -1236,7 +1238,7 @@ const buttonList = (buttons: readonly string[]) => buttons.map(b => `［${b}］`
 
 export const BROWSER_WORK_WORDS = {
   off: 'ブラウザ操作は、このアプリではまだ使えません。ユーザーにそう伝えてください。',
-  badInput: '頼み方の形が正しくありません。site（下の一覧のサイト）、task（してほしいことを文で）、skill（会社や部署の Skill を使うときだけ、その名前か Skill のパス）、said（本人がはっきり言った禁止・制約。10個まで、各300字まで）、values（本人が言った値。改行もそのまま。{"label","value"} を16個まで、label 40字・value 5000字まで、合わせて10000字まで）、items（読んでほしいものの見出し。10個まで、各40字まで）、files（添付するファイルの会社のフォルダからのパス）、picked（つなぎ先のファイルの ID。files と合わせて8個まで）を入れて、もう一度呼んでください。',
+  badInput: `頼み方の形が正しくありません。site（下の一覧のサイト）、task（してほしいことを文で）、skill（会社や部署の Skill を使うときだけ、その名前か Skill のパス）、said（本人がはっきり言った禁止・制約。10個まで、各300字まで）、values（本人が言った値。改行もそのまま。{"label","value"} を${L.personValues}個まで、label 40字・value 5000字まで、合わせて10000字まで）、items（読んでほしいものの見出し。10個まで、各40字まで）、files（添付するファイルの会社のフォルダからのパス）、picked（つなぎ先のファイルの ID。files と合わせて8個まで）を入れて、もう一度呼んでください。`,
   /** A person's value holding a character that hides or turns text around (the cards could not show it as it is sent). */
   valueHidden: 'values の値に、見えない文字や文字の向きを変える文字（ゼロ幅の文字・ソフトハイフン・行区切りなど）が入っています。サイトに送る前に本人が確かめられないので、その文字を取り除いた値で、もう一度呼んでください。',
   notAllowed: 'このサイトは、会社の設定でいま書き込みに使えません。ユーザーにそう伝えてください。',
@@ -1537,14 +1539,14 @@ export const BROWSER_WORK_CARD_WORDS = {
  * the headline, a note and the memo — was 「最悪の UX」). What to decide is the view's `next`, drawn above it; what the
  * operator tried is the view's folded trail.
  */
-export function workPreviewStoppedCard(end: WorkEnd): BrowserCard {
+export function workPreviewStoppedCard(end: WorkEnd, framesUnread = 0): BrowserCard {
   return {
     title: BROWSER_WORK_CARD_WORDS.previewTitle,
     state: 'not_read',
     headline: end.kind === 'stopped' ? `${BROWSER_WORK_WORDS.stoppedBy[end.why]}${BROWSER_WORK_CARD_WORDS.stoppedNothingSent}` : BROWSER_WORK_CARD_WORDS.previewStopped,
     sections: [],
     checks: [],
-    notes: [],
+    notes: framesUnread > 0 ? [framesUnreadOnCard(framesUnread)] : [],
   }
 }
 const CW = BROWSER_WORK_CARD_WORDS
@@ -1639,6 +1641,10 @@ export interface WorkCardInput {
   receipts?: readonly WorkReceipt[]
   /** The site's confirm windows answered OK, by their text (`BrowserWorkHooks.confirmed`). */
   confirmed?: readonly string[]
+  /** The most frames the operator could not read on one page it saw. */
+  framesUnread?: number
+  /** It finished, and could not read every heading asked for. */
+  missed?: boolean
 }
 
 /** The card's rows for the site's confirm windows answered OK (none: no section). */
@@ -1696,6 +1702,9 @@ export function workResultCard(input: WorkCardInput): BrowserCard {
   // matched what the run promised and sent; a run nothing could be compared for is not ✓ (Codex review point 8).
   const business = input.end.kind === 'done' ? input.end.business ?? 'unconfirmed' : null
   const state: BrowserCard['state'] = input.end.kind !== 'done' ? 'not_read' : checks.length > 0 || business === 'differs' || business === 'refused' ? 'ng' : business === 'matched' ? 'all_ok' : 'not_read'
+  // Frames it could not read: in sight when it stopped or missed something they may hold; else a closer look (`notes`).
+  const frames = input.framesUnread ? framesUnreadOnCard(input.framesUnread) : null
+  const framesInSight = frames !== null && (input.end.kind !== 'done' || input.missed === true)
   return {
     title: CW.resultTitle,
     state,
@@ -1704,8 +1713,8 @@ export function workResultCard(input: WorkCardInput): BrowserCard {
       : input.receipts?.length ? CW.doneReceipt(input.receipts) : CW.doneUnconfirmed) : input.end.kind === 'unknown' ? CW.unknown
       : `${WW.stoppedBy[input.end.why]}${input.end.refusedWrite ? WW.alsoRefused : ''}${input.end.nothingWritten ? CW.stoppedNothingSent : CW.stoppedSplit}`,
     sections,
-    checks,
-    notes: input.inDoubt.map(CW.byHand),
+    checks: framesInSight ? [...checks, { label: frames, mark: 'unreadable', fields: [] }] : checks,
+    notes: [...input.inDoubt.map(CW.byHand), ...(frames !== null && !framesInSight ? [frames] : [])],
   }
 }
 

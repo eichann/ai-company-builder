@@ -20,6 +20,7 @@ import { OpenSiteWindow } from '../../../shared/ui/OpenSiteWindow'
 import { BROWSER_WORDS } from '../../../../shared/browser-operation'
 import { PressAsk, SettledButton } from './PressAsk'
 import { TextValue } from './TextValue'
+import { inPieces, useAllSeen } from './SeenPieces'
 import { StopAsk } from './StopAsk'
 import { BROWSER_STOP_WORDS as STOP } from '../../../../shared/browser-operator-trail'
 import { ReminderPanel } from '../../../shared/ui/reminders/ReminderPanel'
@@ -93,6 +94,7 @@ export const BrowserWriteCard = memo(function BrowserWriteCard({ companyId, card
   // Read again while a run goes on or answer buttons are up (an answer given in the card's other window shows here too),
   // backing off; the window coming to the front starts the count again.
   const [reads, setReads] = useState(0)
+  const { ref: entrusted, goToUnseen } = useAllSeen()
   useEventListener(window, 'focus', () => setReads(0))
   useInterval(() => {
     if (view?.result?.confirm) setReads(n => n + 1)
@@ -125,7 +127,7 @@ export const BrowserWriteCard = memo(function BrowserWriteCard({ companyId, card
   const { result, next } = view
   const mine = view.mine ?? []
   const given = mine.flatMap((v): InfoValue[] => (v.from ? [] : [{ label: v.label, value: <TextValue text={v.money ? pressMoneyText(v.value) : v.value} /> }]))
-  const preview = cardId.startsWith('bf_') ? view.values.map((v): InfoValue => ({ label: v.label, value: v.value })) : []
+  const preview = cardId.startsWith('bf_') ? view.values.map((v): InfoValue => ({ label: v.label, value: inPieces(v.value) })) : []
   const ready = view.phase === 'ready' && !!view.contentHash
   // A write task's card names its site by the domain; an opened line's card by a label, with the domain beside it.
   const seeHost = view.siteHost ?? (cardId.startsWith('bf_') ? view.siteLabel : null)
@@ -136,7 +138,7 @@ export const BrowserWriteCard = memo(function BrowserWriteCard({ companyId, card
   const read = view.card && (view.card.headline !== result?.headline || view.card.sections.length > 0 || view.card.checks.length > 0 || view.card.notes.length > 0 || view.card.account)
     ? readCard({ card: view.card, readAt: view.readAt ?? '', siteLabel: view.siteLabel }) : null
   const values = <>
-    <CarriedValues values={mine.map(v => (v.money && v.from && !('calc' in v.from) ? { ...v, value: pressMoneyText(v.value) } : v))} readAt={dayTime} written={wait?.written() ?? null} after={!!result} />
+    <CarriedValues values={mine.map(v => (v.money && v.from && !('calc' in v.from) ? { ...v, value: pressMoneyText(v.value) } : v))} readAt={dayTime} written={wait?.written() ?? null} after={!!result} draw={inPieces} />
     <Headed heading={W.ownValues} values={given} data={{ 'data-own-values': '' }} />
   </>
   const trail = view.trail ? <OperatorTrail trail={view.trail} asked={next && next.kind !== 'login' ? next.question : null} /> : null
@@ -241,7 +243,7 @@ export const BrowserWriteCard = memo(function BrowserWriteCard({ companyId, card
     <InfoCard cardRef={ready ? waitRef : undefined} label={view.title} data={{ 'data-write-phase': view.phase }} state={stateOf(view)} title={title} where={ready ? undefined : view.siteLabel}
       line={view.sentences[0]} alerts={[...(problem ? [problem] : []), ...checks.alerts]}
       values={ready ? [{ label: W.sendsTo, value: view.siteLabel }] : []}
-      primary={ready ? <SettledButton key={view.contentHash} disabled={busy} onPress={() => press(() => (ports.outbound ? runBrowserWrite(companyId, cardId, view.contentHash as string, ports.outbound) : runBrowserWrite(companyId, cardId, view.contentHash as string)))}>
+      primary={ready ? <SettledButton key={view.contentHash} disabled={busy} goToUnseen={goToUnseen} onPress={() => press(() => (ports.outbound ? runBrowserWrite(companyId, cardId, view.contentHash as string, ports.outbound) : runBrowserWrite(companyId, cardId, view.contentHash as string)))}>
         {busy ? W.entrusting : W.entrust}
       </SettledButton> : undefined}
       others={ready && view.cancellable ? <Button disabled={busy} onClick={() => press(() => (ports.outbound ? cancelBrowserWrite(companyId, cardId, ports.outbound) : cancelBrowserWrite(companyId, cardId)))}>{W.cancel}</Button> : undefined}
@@ -257,8 +259,11 @@ export const BrowserWriteCard = memo(function BrowserWriteCard({ companyId, card
             : <Button size="sm" disabled={busy} onClick={() => press(() => (ports.answers ? confirmBrowserWriteValue(companyId, cardId, v.name, ports.answers) : confirmBrowserWriteValue(companyId, cardId, v.name)))}>{W.confirm}</Button>),
         }))} />
       </>}
-      {preview.length > 0 && <Headed heading={W.previewValues} values={preview} />}
-      {values}
+      {/* What ［任せる］ lets go: like ［申請する］, the press counts once all of it has been on screen. */}
+      <div key={view.contentHash} ref={entrusted}>
+        {preview.length > 0 && <Headed heading={W.previewValues} values={preview} />}
+        {values}
+      </div>
       {read}
     </InfoCard>
   )

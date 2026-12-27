@@ -126,6 +126,12 @@ const EMBED_TRIES_PER_ID = 3
 /** An id as main holds it (Drive's characters only): safe inside a CSS string. */
 const SAFE_ID = /^[A-Za-z0-9_-]{10,128}$/
 
+/** The window out of full screen, and the app's page with it: on a Mac the page follows its window, elsewhere it has to be told. */
+function leaveFullScreen(win: BrowserWindow, owner: WebContents | null | undefined, mac: boolean) {
+  win.setFullScreen(false)
+  if (!mac) void owner?.executeJavaScript('document.fullscreenElement && document.exitFullscreen()').catch(() => {})
+}
+
 /**
  * The selector of the elements embedding Drive file `id` (an id main read from the document): an
  * `<iframe>` or `<video>` whose `src` names Drive and the id, or a `<video>` with such a `<source>`.
@@ -440,7 +446,7 @@ export function createDocViewShell(options: DocViewShellOptions): DocViewPort & 
         if (input.key === 'Escape' && htmlFullScreen.has(windowId)) {
           event.preventDefault()
           focusApp()
-          win.setFullScreen(false)
+          leaveFullScreen(win, owner, mac)
           return
         }
         // The app's shortcuts (⌘K, ⌘B, ⌘J, ⌘⇧V…): not the document's; the window runs them as if
@@ -711,7 +717,7 @@ export function createDrivePlayerShell(options: DrivePlayerShellOptions): DriveP
         if (input.key === 'Escape' && htmlFullScreen.has(windowId)) {
           event.preventDefault()
           focusApp()
-          win.setFullScreen(false)
+          leaveFullScreen(win, owner, mac)
           return
         }
         const key = { key: input.key, metaKey: input.meta, ctrlKey: input.control, shiftKey: input.shift, altKey: input.alt }

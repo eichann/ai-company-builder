@@ -29,6 +29,7 @@ import type { ConnectorRepository } from './connectors'
 import type { DepartmentRepository } from './departments'
 import type { GoogleDriveRepository } from './google-drive'
 import type { FixedPayloadRepository } from './fixed-payloads'
+import type { WorkStoryRepository } from './work-stories'
 import type { SheetCopyRepository } from './sheet-copies'
 import type { EntrustedReminderRepository } from './entrusted-reminders'
 import type { OkWaiverRepository } from './ok-waivers'
@@ -78,6 +79,7 @@ import type { BrowserSkillApprovalRepository } from './browser-skills'
 import type { BrowserRunRepository } from './browser-runs'
 import type { BrowserFrameRepository } from './browser-frames'
 import type { OutsideWorkRepository } from './outside-works'
+import type { StepArrivalRepository } from './step-arrivals'
 // lane C ▲
 export interface CompanyData {
   /** The company this handle is limited to. */
@@ -113,6 +115,8 @@ export interface CompanyData {
   readonly outbound: OutboundMailRepository
   /** Fixed content of approval requests and outbound mail, per version (ports/fixed-payloads.ts). */
   readonly fixedPayloads: FixedPayloadRepository
+  /** 「仕事の説明」: what each person is still writing, and the versions handed over (ports/work-stories.ts). */
+  readonly workStories: WorkStoryRepository
   /** Copies of records into ACB's own tab of a company spreadsheet: approved destinations and each copy (ports/sheet-copies.ts). */
   readonly sheetCopies: SheetCopyRepository
   /** 「OK を省く」: waivers given, the writes through them, who declined (ports/ok-waivers.ts). */
@@ -184,6 +188,8 @@ export interface CompanyData {
   readonly browserFrames: BrowserFrameRepository
   /** Outside works: one work about one outside subject, and its writes by idempotency key (ports/outside-works.ts, outside-works.md). */
   readonly outsideWorks: OutsideWorkRepository
+  /** What arrived from outside for a business plugin's step (ports/step-arrivals.ts). */
+  readonly stepArrivals: StepArrivalRepository
   // lane C ▲
   /** Every row of the company, table by table (the per-company export, src/cli/company-archive.ts). */
   readonly archive: CompanyRowsExport

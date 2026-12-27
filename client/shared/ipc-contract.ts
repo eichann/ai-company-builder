@@ -20,6 +20,7 @@
 // Types only: nothing here runs, and nothing here depends on Electron, Node
 // or React — a different shell (Tauri) implements the same contract.
 
+import type { FileText } from './file-text'
 import type { ChatAttentionReport } from './chat-attention'
 import type { HandoffCompletion, HandoffView } from './handoff'
 import type { AgentInteractionRequest, AgentInteractionResponse } from './agent-interaction'
@@ -562,7 +563,7 @@ export interface IpcInvokeChannels {
   'fs:openCompanyFolder': { args: [companyId: string, folder: string]; result: { success: boolean; error?: string; notKnown?: boolean } }
   'fs:readDirectory': { args: [path: string]; result: DirectoryEntry[] }
   'fs:readDirectoryTree': { args: [path: string, maxDepth: number]; result: DirectoryTreeNode[] }
-  'fs:readFile': { args: [path: string]; result: string | null }
+  'fs:readFile': { args: [path: string]; result: FileText }
   'fs:readFileBinary': { args: [path: string]; result: ArrayBuffer | null }
   /**
    * 「ほかのアプリで開く」 for a video the editor cannot play (files-and-editor.md "Videos"): a `.mp4` /

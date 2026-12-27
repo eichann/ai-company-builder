@@ -93,7 +93,7 @@ function mailDetail(input: Record<string, unknown>): string | undefined {
 const JUDGEMENT_WORDS: Record<string, string> = { reply: '返事が要る', task: 'やることにした', no_reply: '読めば済む', set_aside: 'やることにしない', unsure: '確認待ち' }
 
 /** The core types' labels (shared/core/core-types.ts), as plain strings. */
-export const CORE_TYPE_LABELS: Readonly<Record<string, string>> = { task: 'タスク', interaction: 'やりとり', meeting: '会議', approval: '承認のお願い', outbound_message: '送るもの', decision: '決めたこと', reply_request: '返事のお願い', project: 'プロジェクト' }
+export const CORE_TYPE_LABELS: Readonly<Record<string, string>> = { task: 'タスク', interaction: 'やりとり', meeting: '会議', approval: '承認のお願い', outbound_message: '送るもの', decision: '決めたこと', reply_request: '返事のお願い', project: 'プロジェクト', work_story: '仕事の説明' }
 export const CORE_ACTION_LABELS: Readonly<Record<string, string>> = {
   task__start: '進めている印をつける', task__request_review: '終わったので見てもらう', task__send_back: '差し戻す', task__assign: '担当を替える', task__wait: '返事待ちにする', task__set_due: '期限を変える', task__complete: '完了にする', task__cancel: '中止する', task__reopen: 'やり直す', task__finish_prep: '用意ができた', task__hand_over: '先に渡す', task__take_over: '自分で進める', task__accept: '引き受ける', task__decline: '受けられない', task__set_tags: 'タグを付ける', task__set_wait_until: '見込みの日時を決める', task__set_bundle: 'まとまりに入れる', task__set_when_done: '終わったらを決める', task__set_reviewer: '確かめる人を決める', task__adopt: '足す', task__dismiss: '要らない', task__propose_again: '案に戻す', task__keep_apart: '別のもの', task__retitle: '件名を直す', task__set_purpose: '目的を直す',
   interaction__handle: '対応済みにする', interaction__set_aside: 'やることにしない', interaction__ask_person: '確認待ちにする', interaction__confirm: '自分の担当にする', interaction__drop: 'やることにしない（自分で決める）', interaction__take_up: 'やることにする', interaction__settle: '済んだ', interaction__finish_reply_check: '返事のあとを確かめた', interaction__check_myself: '自分で確かめる', interaction__left_inbox: '受信トレイから外れた（自動）',
@@ -188,6 +188,7 @@ export const ACB_TOOL_DISPLAYS: Readonly<Record<string, ToolDisplay>> = {
   // A scheduled job's run hands back its one やること's title (job-report-tool.ts).
   // An automatic run's question to a colleague: not sent yet (its person reads it first).
   [records('ask_person')]: say('人への質問を書きました', '人への質問を書いています', '人への質問を {n} 件書きました'),
+  [records('arrival_read')]: say('届いた知らせを読みました', '届いた知らせを読んでいます', '届いた知らせを {n} 回読みました'),
   [records('correction_report')]: say('直しを終えました', '直しを終えています', '直しを {n} 回終えました'),
   [records('job_report')]: say('自動の仕事の結果を渡しました', '自動の仕事の結果を渡しています', '自動の仕事の結果を {n} 回渡しました'),
   [records('job_step')]: say('会議のまとめを残しました', '会議のまとめを残しています', '会議のまとめを {n} 件残しました'),
