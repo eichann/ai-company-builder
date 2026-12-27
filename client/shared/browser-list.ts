@@ -8,6 +8,7 @@
  * file, the list card and what runs it.
  */
 import { sameSpelling } from './written-values'
+import { BROWSER_WAIT_LABELS, countBrowserRows, type BrowserResultCounts, type BrowserRowCounted, type BrowserWait } from '../../shared/core/browser-result'
 import { BROWSER_REQUEST_PRESSES } from '../../shared/core/browser-request'
 
 /** A table as its reader hands it over (a file of a site, one a member attached): the words as they stand, row by row. */
@@ -27,9 +28,11 @@ export type ListRowState = 'todo' | 'sending' | 'done' | 'refused' | 'not-sent' 
  * A row's state with its reason; `byPerson`: nobody saw its result, and the member said it was in after looking at the site;
  * `unseen`: a `done` row the site took, and nothing read afterwards showed it there (said so, never 「入りました」);
  * `before`: a `todo` row an earlier list sent already; `there`: one seen at the site before anything was sent, with the site's
- * own line (`fixed`: the member changed its values since). Written by the app alone: no edit of the card's takes it off.
+ * own line (`fixed`: the member changed its values since); `read`: what was read back is another value than was sent; `earlier`: the
+ * list that sent a `before` row knew it to be in (absent: it did not, or was kept before this); `wait`: why it needs a person.
+ * Written by the app alone: no edit of the card's takes it off.
  */
-export interface ListRowNow { state: ListRowState; why?: string; byPerson?: true; unseen?: true; before?: true; there?: { line: string; fixed?: true } }
+export interface ListRowNow { state: ListRowState; why?: string; byPerson?: true; unseen?: true; before?: true; there?: { line: string; fixed?: true }; read?: 'differs'; earlier?: 'in'; wait?: BrowserWait }
 export type ListRowStates = Readonly<Record<number, ListRowNow>>
 
 /** Why a row looks unlike the others; `column` is the cell to look at. */
@@ -210,7 +213,7 @@ export function listAlone(table: ListTable, person: ListPerson, odds: ReadonlyMa
 }
 
 export interface ListCell { text: string; odd: boolean; /** Another value than the table gave: the member put it right here. */ edited: boolean }
-export interface ListRowView { row: number; cells: ListCell[]; state: ListRowState; unseen: boolean; before: boolean; /** Seen at the site: its line there. */ there: string | null; why: string | null; odds: ListOdd[]; goes: boolean; /** Goes on its own card, after the press, and why. */ alone: string[] | null }
+export interface ListRowView { row: number; cells: ListCell[]; state: ListRowState; unseen: boolean; before: boolean; /** Seen at the site: its line there. */ there: string | null; why: string | null; odds: ListOdd[]; goes: boolean; /** Goes on its own card, after the press, and why. */ alone: string[] | null; /** What it is counted as, everywhere it is counted. */ is: BrowserRowCounted; wait?: BrowserWait }
 export interface ListTableView {
   columns: Array<{ label: string; amount: boolean; choices: string[] | null }>
   rows: ListRowView[]
@@ -242,6 +245,24 @@ export const rowOpen = (states: ListRowStates, edits: ListEdits, row: number): b
   return (now?.state ?? 'todo') === 'todo' && edits.go[row] !== false && (!now?.there || now.there.fixed === true || edits.go[row] === true)
 }
 
+/**
+ * What a row is counted as, once for the card's numbers, its words and the list's result (`listResult`). `goes`: a press would
+ * send it. Whatever is not known to be in is never counted so, and one left out is not in.
+ */
+export function listRowCounted(now: ListRowNow | undefined, goes: boolean): { is: BrowserRowCounted; wait?: BrowserWait } {
+  switch (now?.state) {
+    case 'done': return now.byPerson ? { is: 'already' } : now.read === 'differs' ? { is: 'person', wait: 'unknown_write' } : now.unseen ? { is: 'unknown' } : { is: 'done' }
+    case 'refused': return { is: 'refused' }
+    case 'not-sent': return now.wait ? { is: 'person', wait: now.wait } : { is: 'failed' }
+    case 'unknown': return { is: 'unknown' }
+    case 'sending': return { is: 'not_yet' }
+    case 'todo':
+    case undefined: return goes ? { is: 'not_yet' } : now?.there || now?.earlier === 'in' ? { is: 'already' } : now?.before ? { is: 'unknown' } : { is: 'left_out' }
+  }
+}
+
+export const listCounts = (rows: readonly Pick<ListRowView, 'is'>[]): BrowserResultCounts => countBrowserRows(rows.map(r => r.is))
+
 /** What the card shows of the table: `states` is each row's own (absent: nothing sent), with the site's or the app's reason. */
 export function listTableView(table: ListTable, edits: ListEdits, states: ListRowStates, person?: ListPerson): ListTableView {
   const now = listEdited(table, edits)
@@ -257,7 +278,7 @@ export function listTableView(table: ListTable, edits: ListEdits, states: ListRo
     // One seen at the site is never one of many: the member looks at it on a card of its own.
     const there = state === 'todo' ? states[row]?.there : undefined
     const own = [...(there ? [there.fixed ? LIST_WORDS.thereFixed : LIST_WORDS.thereChosen] : []), ...(alone?.get(row) ?? [])]
-    return { row, state, alone: own.length > 0 ? own : null, there: there?.line ?? null, before: state === 'todo' && states[row]?.before === true, unseen: state === 'done' && states[row]?.unseen === true, why: states[row]?.why ?? null, odds: mine, goes, cells: cells.map((text, c) => ({ text, odd: mine.some(o => o.column === c), edited: text !== table.rows[row][c] })) }
+    return { row, state, ...listRowCounted(states[row], goes), alone: own.length > 0 ? own : null, there: there?.line ?? null, before: state === 'todo' && states[row]?.before === true, unseen: state === 'done' && states[row]?.unseen === true, why: states[row]?.why ?? null, odds: mine, goes, cells: cells.map((text, c) => ({ text, odd: mine.some(o => o.column === c), edited: text !== table.rows[row][c] })) }
   })
   const going = rows.filter(r => r.goes && r.alone === null)
   // Of the person's own list only what the Skill names an amount is added up, and only when every value is one.
@@ -283,7 +304,8 @@ export type ListStop =
   /** `firsts`: another approval of the Skill, so its first rows are looked at anew. */
   /** `account`: the site has another account than the list's; the member signs in there again. */
   /** `openSite`: its reason sends the member to look at the site. Only the button for it: how the list goes on is as for any other. */
-  | { kind: 'could-not'; why: string; firsts?: true; account?: true; openSite?: true }
+  /** `wait`: what it needs of a person, where the app can tell. */
+  | { kind: 'could-not'; why: string; firsts?: true; account?: true; openSite?: true; wait?: BrowserWait }
   /** One press is not enough for these rows, now or later: nothing on this card changes that. */
   | { kind: 'each'; why: string }
 
@@ -293,20 +315,49 @@ export const LIST_STATE_WORDS: Readonly<Record<ListRowState, string>> = Object.f
 })
 
 const LIST_UNSEEN = '送りました（入ったかは未確認）'
+const LIST_DIFFERS = '送りました（値が違って見えます）'
 
 /** What the press does to a row, in each form the card needs. */
-export interface ListVerb { go: string; goes: string; not: string; never: string; going: string; went: string; wentOf: (n: number) => string }
+export interface ListVerb { go: string; /** 「…て」, before what came after it. */ and: string; goes: string; not: string; never: string; going: string; went: string; wentOf: (n: number) => string }
 
 /** The forms of the press's own word: of a 「…する」 made from it, of any other the card's plain 「入れる」. */
 export function listVerb(verb = ''): ListVerb {
   const stem = /^(.+)する$/u.exec(verb.trim())?.[1]
   return stem === undefined
-    ? { go: verb.trim() || '入れる', goes: '入れます', not: '入れない', never: '入れません', going: '入れています', went: '入りました', wentOf: n => `${n}件が入りました` }
-    : { go: `${stem}する`, goes: `${stem}します`, not: `${stem}しない`, never: `${stem}しません`, going: `${stem}しています`, went: `${stem}しました`, wentOf: n => `${n}件を${stem}しました` }
+    ? { go: verb.trim() || '入れる', and: '入れて', goes: '入れます', not: '入れない', never: '入れません', going: '入れています', went: '入りました', wentOf: n => `${n}件が入りました` }
+    : { go: `${stem}する`, and: `${stem}して`, goes: `${stem}します`, not: `${stem}しない`, never: `${stem}しません`, going: `${stem}しています`, went: `${stem}しました`, wentOf: n => `${n}件を${stem}しました` }
 }
 
-export const listStateWords = (row: Pick<ListRowView, 'state' | 'unseen'>, verb: ListVerb = listVerb()): string =>
-  (row.unseen ? LIST_UNSEEN : row.state === 'done' ? verb.went : row.state === 'sending' ? verb.going : LIST_STATE_WORDS[row.state])
+/** A row's words, from what it is counted as; the state only says why where one count has two. */
+export function listStateWords(row: Pick<ListRowView, 'state' | 'is' | 'wait'>, verb: ListVerb = listVerb()): string {
+  switch (row.is) {
+    case 'done': return verb.went
+    case 'already': return row.state === 'done' ? '入っていました' : 'もうあります'
+    case 'person': return row.wait === 'unknown_write' ? LIST_DIFFERS : LIST_STATE_WORDS['not-sent']
+    case 'unknown': return row.state === 'unknown' ? LIST_STATE_WORDS.unknown : row.state === 'done' ? LIST_UNSEEN : '前に送りました（入ったかは未確認）'
+    case 'left_out': return verb.never
+    case 'not_yet': return row.state === 'sending' ? verb.going : LIST_STATE_WORDS.todo
+    case 'refused': return LIST_STATE_WORDS.refused
+    case 'absent':
+    case 'failed': return LIST_STATE_WORDS['not-sent']
+  }
+}
+
+/** How many of each, in the rows' own words: the numbers come to all the rows. */
+export function listCountsWords(rows: readonly ListRowView[], verb?: ListVerb): string {
+  const order: readonly BrowserRowCounted[] = ['done', 'already', 'unknown', 'person', 'refused', 'failed', 'absent', 'left_out', 'not_yet']
+  const counted = new Map<string, number>()
+  for (const is of order) for (const r of rows) if (r.is === is) counted.set(listStateWords(r, verb), (counted.get(listStateWords(r, verb)) ?? 0) + 1)
+  return [...counted].map(([words, n]) => `${words} ${n} 件`).join('・')
+}
+
+/** How far a list that stands still came: only rows known to be in are said to be, those nobody can say are told beside. */
+export function listProgressWords(rows: readonly ListRowView[], verb: ListVerb, byMember: boolean): string {
+  const { done, unknown, person, total } = listCounts(rows)
+  const end = byMember ? '止めました' : '止まりました'
+  return done === 0 && unknown === 0 && person === 0 ? `まだ1件も${verb.and}いません。ここで${end}`
+    : `${total}件中${done}件${verb.and}、${end}${unknown > 0 ? `（ほか${unknown}件は、入ったか未確認）` : ''}`
+}
 
 export const LIST_WORDS = Object.freeze({
   sameLogin: '前と同じアカウントでログインして、［同じアカウントで続ける］を押してください。違うアカウントだと、残りはそちらに入ります。',
@@ -386,6 +437,7 @@ export const LIST_WORDS = Object.freeze({
   pause: 'ここで止める',
   finishedOf: (all: number) => `${all}件のうち`,
   finishedUnseen: (n: number) => `${n} 件は${LIST_UNSEEN}`,
+  finishedDiffers: (names: readonly string[]) => `${names.join('と')}は、送った値と違って見えます。サイトで見てください。`,
   whole: (all: number) => `${all}件の表を見る`,
   fold: '表をたたむ',
   notIn: (n: number) => `入っていない行が ${n} 件あります`,
@@ -397,8 +449,6 @@ export const LIST_WORDS = Object.freeze({
   reopenedLogin: 'アプリが閉じました。続ける前に、サイトに前と同じアカウントでログインしているか確かめてください',
   retry: '入っていない行をもう一度確かめる',
   notChosen: 'いつもと違う行なので、選ばれるまで入れていません',
-  counts: (rows: readonly ListRowView[], v?: ListVerb) => (Object.keys(LIST_STATE_WORDS) as ListRowState[])
-    .flatMap(s => (s === 'done' ? [false, true] : [false]).map(unseen => [listStateWords({ state: s, unseen }, v), rows.filter(r => r.state === s && r.unseen === unseen).length] as const)).filter(([, n]) => n > 0).map(([w, n]) => `${w} ${n} 件`).join('・'),
   was: '入っていた',
   wasNot: '入っていなかった',
   openSite: 'サイトを開く',
@@ -424,13 +474,14 @@ export const LIST_WORDS = Object.freeze({
   rowColumn: '行',
 })
 
-/** Why it stands still, and what the member can do: a headline, a sentence. */
-export function listStopWords(stop: ListStop, name: (row: number) => string, accountUnchecked = false): { headline: string; note: string } {
+/** Why it stands still, and what the member can do: how far it came (`progress`) with what it needs, then a sentence. */
+export function listStopWords(stop: ListStop, name: (row: number) => string, progress: string, accountUnchecked = false): { headline: string; note: string } {
+  const headline = (needs?: string) => `${progress}${needs ? `。${needs}` : ''}`
   switch (stop.kind) {
-    case 'unknown': return { headline: `${name(stop.row)}が入ったか分かりません`, note: '二重に入れないように、残りも止めています。サイトで見て、どちらかを選んでください。どちらを選んでも、次の行から続けます。入っていなかった行は、最後にもう一度確かめて入れ直せます。' }
-    case 'login': return { headline: 'サイトのログインが切れたので、止まっています', note: `${stop.row === undefined ? '残りの行' : name(stop.row)}は、まだ送っていません。${accountUnchecked ? LIST_WORDS.sameLogin : stop.row === undefined ? 'ログインすると、残りから続けます。' : 'ログインすると、この行から続けます。'}` }
-    case 'could-not': return { headline: '続けられないので、残りを止めています', note: `${stop.why}。入った行はそのままです。残りをもう一度確かめると、続きから始めます。` }
-    case 'each': return { headline: 'この一覧は、まとめて任せられません', note: `${stop.why}残りは入れていません。相談で、1件ずつ頼んでください。` }
-    case 'person': return { headline: 'あなたが止めました', note: '止める前に送った行の結果は、下の表で見られます。残りは入れていません。' }
+    case 'unknown': return { headline: headline(`${name(stop.row)}が入ったか分かりません`), note: '二重に入れないように、残りも止めています。サイトで見て、どちらかを選んでください。どちらを選んでも、次の行から続けます。入っていなかった行は、最後にもう一度確かめて入れ直せます。' }
+    case 'login': return { headline: headline(BROWSER_WAIT_LABELS.sign_in), note: `${stop.row === undefined ? '残りの行' : name(stop.row)}は、まだ送っていません。${accountUnchecked ? LIST_WORDS.sameLogin : stop.row === undefined ? 'ログインすると、残りから続けます。' : 'ログインすると、この行から続けます。'}` }
+    case 'could-not': return { headline: headline(stop.wait && BROWSER_WAIT_LABELS[stop.wait]), note: `${stop.why}。入った行はそのままです。残りをもう一度確かめると、続きから始めます。` }
+    case 'each': return { headline: headline('この一覧は、まとめて任せられません'), note: `${stop.why}残りは入れていません。相談で、1件ずつ頼んでください。` }
+    case 'person': return { headline: progress, note: '止める前に送った行の結果は、下の表で見られます。残りは入れていません。' }
   }
 }

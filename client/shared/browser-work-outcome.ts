@@ -245,6 +245,10 @@ export interface WorkOutcome<W extends WorkWrite> {
   done: W[]
   inDoubt: W[]
   notDone: W[]
+  /** Of `notDone`, what no later write of the run put right: refused, or never sent. */
+  left: W[]
+  /** What reading back says of the writes the site took alone, however the run ended (`end.business` is of a run that ended by itself). */
+  readBack: WorkBusiness
   /**
    * The run as one thing, for whoever goes on after it (a list's next row): in doubt while anything of it is — a write, or
    * one that may have left unrecorded —, whatever else of it is known to be done; `done`: the site took a write of it.
@@ -301,6 +305,9 @@ export function workOutcomeOf<W extends WorkWrite>(input: WorkOutcomeInput<W>): 
   const numbered = inDoubt.filter(w => typeof w.write === 'number')
   return {
     end, done: by('done'), inDoubt, notDone: by('not-done'),
+    left: writes.filter((w, i) => told[i].is === 'not-done' && (w.outcome !== 'site-refused' || stillRefused(writes, i))),
+    // One the site took whose place nobody could tell was never read again.
+    readBack: by('done').some(w => w.path === null) ? 'unconfirmed' : workBusinessOf(by('done').length, input.reads),
     standing: end.kind === 'unknown' || inDoubt.length > 0 ? 'in-doubt' : outcomes.includes('done') ? 'done' : 'not-done',
     // A done run with a write still refused is no success: not known while that write is open, else by what was done.
     result: end.kind === 'done' && end.business !== 'refused' ? (end.business === 'nothing-sent' ? 'stopped' : 'succeeded')

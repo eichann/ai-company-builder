@@ -1,0 +1,218 @@
+/**
+ * What the app's endings of site work are in the shared words (client/shared/browser-result-of.ts). Two rules over every
+ * combination: what is not known to be in is never `done` nor counted as in; and where anything may have reached the site,
+ * nobody is told that nothing was sent (`failed`, `absent`: trying again would enter it twice). Then every line of the
+ * table, so a change of one is seen. Fictional rows.
+ */
+import { describe, it } from 'node:test'
+import assert from 'node:assert/strict'
+import { readBrowserResult, type BrowserResult } from '../../shared/core/browser-result'
+import { NO_LIST_EDITS, listCountsWords, listProgressWords, listRowCounted, listStopWords, listTableView, listVerb, type ListRowNow, type ListStop, type ListTable } from '../shared/browser-list'
+import { leftOutBefore, startList, type ListRun } from '../shared/browser-list-run'
+import { listResult, readResult, writeResult, type ReadEnded, type WriteEnded } from '../shared/browser-result-of'
+import { WORK_STOP_REASONS, workOutcomeOf, type AfterReadResult, type WorkOutcomeInput, type WorkStopReason, type WorkWrite } from '../shared/browser-work-outcome'
+
+type Kind = 'in' | 'other-value' | 'not-read' | 'no-place' | 'no-answer' | 'refused-unchanged' | 'refused-unread' | 'kept-back' | 'not-sent'
+const KINDS: readonly Kind[] = ['in', 'other-value', 'not-read', 'no-place', 'no-answer', 'refused-unchanged', 'refused-unread', 'kept-back', 'not-sent']
+const OUTCOME: Record<Kind, WorkWrite['outcome']> = { in: 'done', 'other-value': 'done', 'not-read': 'done', 'no-place': 'done', 'no-answer': 'unknown', 'refused-unchanged': 'site-refused', 'refused-unread': 'site-refused', 'kept-back': 'refused', 'not-sent': 'not-sent' }
+
+const ACCOUNT: readonly WorkStopReason[] = ['other-account', 'account-unread']
+const ran = (end: 'done' | WorkStopReason): WorkOutcomeInput<WorkWrite>['ran'] => (end === 'done' ? { kind: 'answer', answer: { do: 'done' } } : { kind: 'end', end: { kind: 'stopped', why: end } })
+function ended(kinds: readonly Kind[], end: 'done' | WorkStopReason, over: Partial<WriteEnded> & Partial<WorkOutcomeInput<WorkWrite>> = {}, samePlace = false): WriteEnded {
+  const path = (i: number) => (samePlace ? '/a' : `/a${i}`)
+  const writes = kinds.map((k, i): WorkWrite => ({
+    outcome: OUTCOME[k], line: `PUT ${path(i)}`, path: k === 'no-place' ? null : path(i), target: { method: 'PUT', override: null, path: path(i) }, write: i + 1, ...(k === 'refused-unchanged' ? { refusal: 'unchanged' as const } : {}),
+  }))
+  const placed = kinds.filter(k => OUTCOME[k] === 'done' && k !== 'no-place')
+  const reads = placed.map((k, from): AfterReadResult => ({ pattern: '/a', before: [['name', 'x']], after: k === 'not-read' ? null : [['name', k === 'in' ? 'A' : 'B']], sent: { name: 'A' }, from }))
+  return { outcome: workOutcomeOf({ writes, ran: ran(end), inDoubt: false, leftUnrecorded: false, landed: false, reads, personButtons: [], ...over }), oneWrite: over.oneWrite ?? false, wait: over.wait }
+}
+
+describe('one write task', () => {
+  it('every combination of up to three writes, every end: never done unless all of it was read back, never "nothing was sent" where something may have been', () => {
+    const lists: Kind[][] = [[]]
+    for (const a of KINDS) { lists.push([a]); for (const b of KINDS) { lists.push([a, b]); for (const c of KINDS) lists.push([a, b, c]) } }
+    let tried = 0
+    for (const kinds of lists) for (const end of ['done', ...WORK_STOP_REASONS.filter(r => r !== 'read-back')] as const) for (const leftUnrecorded of [false, true]) {
+      const got = writeResult(ended(kinds, end, { leftUnrecorded, oneWrite: true }))!
+      const where = `${kinds.join('+')} ${end} ${leftUnrecorded} → ${JSON.stringify(got)}`
+      tried++
+      assert.deepEqual(readBrowserResult(got), got, where)
+      const mayBeIn = leftUnrecorded || kinds.some(k => OUTCOME[k] === 'done' || k === 'no-answer' || k === 'refused-unread')
+      assert.equal(got.result === 'done', end === 'done' && !leftUnrecorded && kinds.length > 0 && kinds.every(k => k === 'in'), where)
+      if (mayBeIn) assert.ok(!['failed', 'absent', 'already', 'refused'].includes(got.result), where)
+      if (mayBeIn && got.result === 'person') assert.ok(got.wait === 'unknown_write' && kinds.includes('other-value'), where)
+      if (leftUnrecorded || kinds.includes('no-answer')) assert.equal(got.result, 'unknown', where)
+      if (got.result === 'refused') assert.ok(kinds.includes('refused-unchanged'), where)
+    }
+    assert.equal(tried, lists.length * 27 * 2)
+  })
+
+  it('each stop with nothing sent', () => {
+    const table: Record<WorkStopReason, BrowserResult> = {
+      'need-login': { result: 'person', wait: 'sign_in' }, 'site-window-login': { result: 'person', wait: 'sign_in' }, 'other-account': { result: 'person', wait: 'sign_in' }, 'account-unread': { result: 'person', wait: 'sign_in' },
+      'need-person': { result: 'person', wait: 'missing_fact' },
+      refused: { result: 'person', wait: 'permission' }, 'server-refused': { result: 'person', wait: 'permission' }, 'ai-stopped': { result: 'person', wait: 'permission' },
+      'earlier-unknown': { result: 'unknown', wait: 'unknown_write' }, 'earlier-done': { result: 'already' }, 'not-found': { result: 'absent' }, 'read-back': { result: 'partial' },
+      blocked: { result: 'failed' }, 'not-approved': { result: 'failed' }, 'stop-button': { result: 'failed' }, network: { result: 'failed' }, timeout: { result: 'failed' }, rounds: { result: 'failed' },
+      'window-closed': { result: 'failed' }, 'context-changed': { result: 'failed' }, operator: { result: 'failed' }, 'steps-unsealed': { result: 'failed' }, 'steps-too-large': { result: 'failed' },
+      'steps-missing': { result: 'failed' }, 'steps-changed': { result: 'failed' }, 'draft-steps-missing': { result: 'failed' }, 'draft-steps-changed': { result: 'failed' },
+    }
+    for (const why of WORK_STOP_REASONS) assert.deepEqual(writeResult(ended(ACCOUNT.includes(why) ? ['not-sent'] : [], why)), table[why], why)
+    // Of an account's stop no record at all is no proof that nothing left.
+    for (const why of ACCOUNT) assert.deepEqual(writeResult(ended([], why)), { result: 'unknown', wait: 'unknown_write' }, why)
+    // It said it was done, and sent nothing.
+    assert.deepEqual(writeResult(ended([], 'done')), { result: 'failed' })
+  })
+
+  it('what the AI says it needs a person for; a word it may not say, or none, is a fact it lacks', () => {
+    for (const wait of ['person_verification', 'missing_fact', 'ambiguous_target', 'permission'] as const) assert.deepEqual(writeResult(ended([], 'need-person', { wait })), { result: 'person', wait })
+    for (const wait of ['sign_in', 'unknown_write', 'toString', '', null, undefined, 3]) assert.deepEqual(writeResult(ended([], 'need-person', { wait })), { result: 'person', wait: 'missing_fact' }, String(wait))
+  })
+
+  it('some in, some not: what stopped it says whose turn it is', () => {
+    assert.deepEqual(writeResult(ended(['in'], 'need-login')), { result: 'partial', wait: 'sign_in' })
+    assert.deepEqual(writeResult(ended(['in', 'kept-back'], 'done')), { result: 'partial', wait: 'permission' })
+    assert.deepEqual(writeResult(ended(['in', 'refused-unchanged'], 'done')), { result: 'partial' })
+    assert.deepEqual(writeResult(ended(['in'], 'timeout')), { result: 'partial' })
+    // The next write is one that was sent before, and nobody knows.
+    assert.deepEqual(writeResult(ended(['in'], 'earlier-unknown')), { result: 'unknown', wait: 'unknown_write' })
+    assert.deepEqual(writeResult(ended(['refused-unchanged'], 'done')), { result: 'refused' })
+  })
+
+  it('refused once and then put right at the same place is not left over', () => {
+    assert.deepEqual(writeResult(ended(['refused-unchanged', 'in'], 'done', {}, true)), { result: 'done' })
+    assert.deepEqual(writeResult(ended(['refused-unchanged', 'in'], 'done')), { result: 'partial' })
+  })
+
+  it('an answer lost and the write read back as in: all of it only where the steps write once', () => {
+    const lost = (oneWrite: boolean) => writeResult(ended(['in'], 'done', { ran: { kind: 'end', end: { kind: 'unknown' } }, landed: true, oneWrite }))
+    assert.deepEqual([lost(true), lost(false)], [{ result: 'done' }, { result: 'partial' }])
+  })
+})
+
+describe('one reading', () => {
+  type Why = NonNullable<ReadEnded['values']>[number]['why']
+  const WHYS: readonly Why[] = [null, 'not-there', 'cut-short', 'not-its-own', 'several', 'not-pointed', 'other-words', 'altered']
+  const read = (whys: Why[], required = whys.map(() => true)) => readResult({ values: whys.map((why, i) => ({ why, required: required[i] })) })
+
+  it('one value: read, not found, or why a person is needed', () => {
+    assert.deepEqual(WHYS.map(w => read([w])), [
+      { result: 'done' }, { result: 'absent' }, { result: 'unknown' }, { result: 'unknown' }, { result: 'person', wait: 'ambiguous_target' },
+      { result: 'person', wait: 'missing_fact' }, { result: 'person', wait: 'missing_fact' }, { result: 'person', wait: 'missing_fact' },
+    ])
+  })
+
+  it('every three values, required or not: done only when every required one was read, absent only when nothing of the thing was there', () => {
+    for (const a of WHYS) for (const b of WHYS) for (const c of WHYS) for (let bits = 0; bits < 8; bits++) {
+      const whys = [a, b, c]
+      const required = whys.map((_, i) => (bits >> i & 1) === 1)
+      const asked = bits === 0 ? whys : whys.filter((_, i) => required[i])
+      const got = read(whys, required)!
+      const where = `${whys.join('+')} ${bits} → ${JSON.stringify(got)}`
+      assert.deepEqual(readBrowserResult(got), got, where)
+      assert.equal(got.result === 'done', asked.every(w => w === null), where)
+      assert.equal(got.result === 'partial', asked.some(w => w === null) && asked.some(w => w !== null), where)
+      assert.equal(got.result === 'absent', asked.every(w => w === 'not-there'), where)
+    }
+  })
+
+  it('stopped before the answer, or an answer not in its form: never done, whatever is said of the values', () => {
+    const values = [{ required: true, why: null }]
+    assert.deepEqual(readResult({ stopped: 'need-login', values }), { result: 'person', wait: 'sign_in' })
+    assert.deepEqual(readResult({ stopped: 'not-found', values }), { result: 'absent' })
+    assert.deepEqual(readResult({ stopped: 'need-person', values, wait: 'ambiguous_target' }), { result: 'person', wait: 'ambiguous_target' })
+    assert.deepEqual(readResult({ stopped: 'timeout', values }), { result: 'failed' })
+    assert.deepEqual([readResult({ values: null }), readResult({ values: [] })], [{ result: 'failed' }, { result: 'failed' }])
+  })
+})
+
+// ── A list ──────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+const names = (n: number): ListTable => ({ columns: ['講座', '会場'], rows: Array.from({ length: n }, (_, i) => [`講座 ${i + 1}`, `第${i + 1}会場`]) })
+const list = (states: ListRowNow[], stop: ListStop | null, go: Record<number, boolean> = {}): ListRun =>
+  ({ ...startList(names(states.length), () => 'x'), states: { ...states }, edits: { ...NO_LIST_EDITS, go }, phase: stop ? 'stopped' : 'finished', stop })
+
+/** Every way a row stands, and what it is counted as. `out`: left out by the member. */
+const ROWS: ReadonlyArray<{ now: ListRowNow; out?: true; is: string; wait?: string; words: string }> = [
+  { now: { state: 'done' }, is: 'done', words: '入りました' },
+  { now: { state: 'done', unseen: true }, is: 'unknown', words: '送りました（入ったかは未確認）' },
+  { now: { state: 'done', unseen: true, read: 'differs' }, is: 'person', wait: 'unknown_write', words: '送りました（値が違って見えます）' },
+  { now: { state: 'done', byPerson: true }, is: 'already', words: '入っていました' },
+  { now: { state: 'todo', there: { line: '1 | 講座' } }, is: 'already', words: 'もうあります' },
+  { now: { state: 'todo', before: true, earlier: 'in' }, out: true, is: 'already', words: 'もうあります' },
+  { now: { state: 'todo', before: true }, out: true, is: 'unknown', words: '前に送りました（入ったかは未確認）' },
+  { now: { state: 'todo' }, out: true, is: 'left_out', words: '入れません' },
+  { now: { state: 'todo' }, is: 'not_yet', words: 'まだ' },
+  { now: { state: 'refused' }, is: 'refused', words: '断られました（入っていません）' },
+  { now: { state: 'not-sent' }, is: 'failed', words: '入っていません' },
+  { now: { state: 'not-sent', wait: 'sign_in' }, is: 'person', wait: 'sign_in', words: '入っていません' },
+  { now: { state: 'unknown' }, is: 'unknown', words: '入ったか分かりません' },
+]
+const STOPS: readonly (ListStop | null)[] = [null, { kind: 'person' }, { kind: 'login' }, { kind: 'unknown', row: 0 }, { kind: 'each', why: '' }, { kind: 'could-not', why: '' }, { kind: 'could-not', why: '', account: true }, { kind: 'could-not', why: '', wait: 'permission' }, { kind: 'could-not', why: '', wait: 'unknown_write' }]
+
+describe('a list', () => {
+  it('each way a row stands: one count, and its words', () => {
+    for (const { now, out, is, wait, words } of ROWS) {
+      const run = list([now], null, out ? { 0: false } : {})
+      const [row] = listTableView(run.table, run.edits, run.states).rows
+      assert.deepEqual([row.is, row.wait, listCountsWords([row])], [is, wait, `${words} 1 件`], JSON.stringify(now))
+    }
+    assert.deepEqual(listRowCounted({ state: 'sending' }, false), { is: 'not_yet' })
+  })
+
+  it('a row kept before these facts were is not known to be in', () => {
+    assert.equal(listRowCounted({ state: 'done', unseen: true }, false).is, 'unknown')
+    const run = leftOutBefore(startList(names(2), () => 'x'), [0, 1], [1])
+    assert.deepEqual(listTableView(run.table, run.edits, run.states).rows.map(r => r.is), ['unknown', 'already'])
+  })
+
+  it('every three rows with every stop: the counts are of every row, only rows known to be in are counted in, and "nothing was sent" only when it is so', () => {
+    for (const a of ROWS) for (const b of ROWS) for (const c of ROWS) for (const stop of STOPS) {
+      const rows = [a, b, c]
+      const got = listResult(list(rows.map(r => r.now), stop, Object.fromEntries(rows.flatMap((r, i) => (r.out ? [[i, false]] : [])))))!
+      const where = `${JSON.stringify(rows.map(r => r.now))} ${JSON.stringify(stop)} → ${JSON.stringify(got)}`
+      assert.deepEqual(readBrowserResult(got), got, where)
+      assert.deepEqual([got.counts!.total, got.counts!.done], [3, rows.filter(r => r.is === 'done').length], where)
+      const doubt = stop?.kind === 'unknown' || (stop?.kind === 'could-not' && stop.wait === 'unknown_write')
+      assert.equal(got.result === 'done', !doubt && rows.every(r => r.is === 'done'), where)
+      if (doubt) assert.equal(got.result, 'unknown', where)
+      if (rows.some(r => r.is === 'unknown')) assert.equal(got.result, 'unknown', where)
+      const sent = rows.some(r => !['not_yet', 'left_out', 'failed'].includes(r.is) && r.wait !== 'sign_in')
+      if (sent) assert.ok(got.result !== 'failed' && got.result !== 'absent', where)
+      if (sent && got.result === 'person') assert.equal(rows.every(r => r.wait !== undefined), true, where)
+    }
+  })
+
+  it('while it goes, waits for a press or has a row on its way, it is no result', () => {
+    for (const phase of ['first', 'rest', 'running', 'each'] as const) assert.equal(listResult({ ...list([{ state: 'done' }], null), phase }), null, phase)
+    assert.equal(listResult(list([{ state: 'done' }, { state: 'sending' }], { kind: 'person' })), null)
+  })
+
+  const many = (...parts: Array<[number, ListRowNow]>) => parts.flatMap(([n, now]) => Array<ListRowNow>(n).fill(now))
+  it('forty-eight rows, as it may go', () => {
+    const all = (states: ListRowNow[], stop: ListStop | null = null, go: Record<number, boolean> = {}) => {
+      const { counts, ...rest } = listResult(list(states, stop, go))!
+      return [rest, Object.fromEntries(Object.entries(counts!).filter(([, n]) => n > 0))]
+    }
+    assert.deepEqual(all(many([48, { state: 'done' }])), [{ result: 'done' }, { done: 48, total: 48 }])
+    assert.deepEqual(all(many([32, { state: 'done' }], [16, { state: 'todo' }]), { kind: 'login' }), [{ result: 'partial', wait: 'sign_in' }, { done: 32, not_yet: 16, total: 48 }])
+    assert.deepEqual(all(many([48, { state: 'done', unseen: true }])), [{ result: 'unknown', wait: 'unknown_write' }, { unknown: 48, total: 48 }])
+    assert.deepEqual(all(many([48, { state: 'todo', there: { line: 'x' } }])), [{ result: 'already' }, { already: 48, total: 48 }])
+    assert.deepEqual(all(many([47, { state: 'done' }], [1, { state: 'todo' }]), null, { 47: false }), [{ result: 'partial' }, { done: 47, left_out: 1, total: 48 }])
+    assert.deepEqual(all(many([48, { state: 'todo' }]), { kind: 'login' }), [{ result: 'person', wait: 'sign_in' }, { not_yet: 48, total: 48 }])
+    assert.deepEqual(all(many([48, { state: 'todo' }]), { kind: 'person' }), [{ result: 'failed' }, { not_yet: 48, total: 48 }])
+  })
+
+  it('stopped: how many of how many are in, those nobody knows of beside, and what it needs', () => {
+    const said = (states: ListRowNow[], stop: ListStop, verb?: string) => {
+      const run = list(states, stop)
+      return listStopWords(stop, r => `${r + 1}行目`, listProgressWords(listTableView(run.table, run.edits, run.states).rows, listVerb(verb), stop.kind === 'person')).headline
+    }
+    assert.equal(said(many([32, { state: 'done' }], [18, { state: 'todo' }]), { kind: 'login' }), '50件中32件入れて、止まりました。ログインが要ります')
+    assert.equal(said(many([29, { state: 'done' }], [3, { state: 'done', unseen: true }], [18, { state: 'todo' }]), { kind: 'could-not', why: 'x' }, '登録する'), '50件中29件登録して、止まりました（ほか3件は、入ったか未確認）')
+    assert.equal(said(many([5, { state: 'todo' }]), { kind: 'could-not', why: 'x', wait: 'permission' }), 'まだ1件も入れていません。ここで止まりました。許しが要ります')
+    assert.equal(said(many([2, { state: 'done' }], [1, { state: 'unknown' }]), { kind: 'unknown', row: 2 }), '3件中2件入れて、止まりました（ほか1件は、入ったか未確認）。3行目が入ったか分かりません')
+    assert.equal(said(many([2, { state: 'done' }], [1, { state: 'todo' }]), { kind: 'person' }), '3件中2件入れて、止めました')
+  })
+})

@@ -17,7 +17,7 @@ import crypto from 'node:crypto'
 import { BROWSER_REQUEST_LIST, BROWSER_REQUEST_PRESSES, browserRequestPartText } from '../../../../shared/core/browser-request'
 import type { BrowserFrameRunStart, BrowserFrameWriteView } from '../../../../shared/types/browser-frames'
 import type { BrowserRequestView } from '../../../../shared/types/browser-requests'
-import { LIST_WORDS as W, listAlone, listEdited, listTableProblem, type ListEdits, type ListPerson, type ListRowNow, type ListStop, type ListTable } from '../../../shared/browser-list'
+import { LIST_WORDS as W, listAlone, listEdited, listRowCounted, listTableProblem, type ListEdits, type ListPerson, type ListRowNow, type ListStop, type ListTable } from '../../../shared/browser-list'
 import { accountUnchecked, again, answered, editedBy, goOn, itemOf, leftOutBefore, markThere, moved, nextRow, pressRest, putBack, putRight, rowEnded, sending, skipped, startList, stopped, takeBefore, waits, type ListRun } from '../../../shared/browser-list-run'
 import { listBeside, listDiffers, listExpected, listPart, listUnplaced, listSame, listSent, listShown, type ListSeen, type ListSent } from '../../../shared/browser-list-places'
 import { listRespelled } from '../../../shared/browser-list-spelling'
@@ -31,6 +31,8 @@ import { BROWSER_CONFIRM_BUTTON_DEFAULT } from '../../../../shared/core/browser-
 import { rowsWrittenBy } from '../../../shared/own-rows'
 import type { MemberRows } from './member-given'
 import { sameSpelling } from '../../../shared/written-values'
+import { STOP_RESULTS } from '../../../shared/browser-result-of'
+import type { BrowserResult, BrowserWait } from '../../../../shared/core/browser-result'
 import type { AlreadyThere, ListLook } from '../../../shared/browser-already-there'
 import type { BrowserListStore, ListKept, ListOwner } from './list-store'
 import type { BrowserFramesApi, BrowserLinesAnswer, BrowserRequestsApi } from './lines-api'
@@ -149,6 +151,9 @@ const rowOk = (values: Readonly<Record<string, string>>) => Object.values(values
 /** Ends that say nothing of the row: the list stands still at once, and the row waits as it was. */
 const NOT_THE_ROW: readonly WorkStopReason[] = ['network', 'stop-button', 'ai-stopped', 'window-closed', 'context-changed', 'server-refused', 'earlier-done', 'earlier-unknown', 'steps-unsealed', 'steps-too-large', 'steps-missing', 'steps-changed']
 
+/** What a stop needs of a person, in the shared words. */
+const waitOf = (why: WorkStopReason): { wait?: BrowserWait } => { const { wait }: BrowserResult = STOP_RESULTS[why]; return wait ? { wait } : {} }
+
 /** The server's word about a press or a row it does not let in. */
 function stopOf(a: Exclude<BrowserLinesAnswer, { kind: 'ok' }>): ListStop {
   if (a.kind === 'no-answer') return { kind: 'could-not', why: fact(BROWSER_WORK_WORDS.stoppedBy.network) }
@@ -160,10 +165,10 @@ function stopOf(a: Exclude<BrowserLinesAnswer, { kind: 'ok' }>): ListStop {
     case 'BROWSER_REQUEST_LIST_FIRST': return { kind: 'could-not', why: T.skillChanged, firsts: true }
     case 'BROWSER_REQUEST_LIST_NOT_AHEAD': return { kind: 'each', why: T.notAhead }
     case 'BROWSER_REQUEST_LIST_ONE_BY_ONE': return { kind: 'each', why: T.personSends }
-    case 'BROWSER_AI_STOPPED': return { kind: 'could-not', why: fact(BROWSER_WORK_WORDS.stoppedBy['ai-stopped']) }
-    case 'BROWSER_REQUEST_IN_DOUBT': return { kind: 'could-not', why: T.inDoubt }
+    case 'BROWSER_AI_STOPPED': return { kind: 'could-not', why: fact(BROWSER_WORK_WORDS.stoppedBy['ai-stopped']), ...waitOf('ai-stopped') }
+    case 'BROWSER_REQUEST_IN_DOUBT': return { kind: 'could-not', why: T.inDoubt, ...waitOf('earlier-unknown') }
     case 'BROWSER_REQUEST_RESTARTED': return { kind: 'could-not', why: T.restarted }
-    default: return { kind: 'could-not', why: T.refused }
+    default: return { kind: 'could-not', why: T.refused, ...waitOf('server-refused') }
   }
 }
 
@@ -225,14 +230,14 @@ function rowAfter(g: RowRun): { now: ListRowNow | null; stop: ListStop | null } 
   const ofEnd: ListStop | null = end?.kind !== 'stopped' ? null
     // 「まだ送っていません」 is said of this row only when it has no answer of its own.
     : end.why === 'need-login' ? { kind: 'login', ...(standing === 'done' || bySite ? {} : { row: g.row }) }
-      : end.why === 'other-account' || end.why === 'account-unread' ? { kind: 'could-not', why: end.why === 'other-account' ? T.accountChanged : T.accountUnread, openSite: true }
-      : NOT_THE_ROW.includes(end.why) ? { kind: 'could-not', why: end.why === 'earlier-unknown' ? T.inDoubt : fact(BROWSER_WORK_WORDS.stoppedBy[end.why]) } : null
-  if (standing === 'done') return { now: { state: 'done', ...(end?.kind === 'done' && end.business === 'matched' ? {} : { unseen: true as const }) }, stop: end?.kind === 'done' && end.business === 'differs' ? { kind: 'could-not', why: T.differs(g.row) } : g.stop ?? ofEnd }
+      : end.why === 'other-account' || end.why === 'account-unread' ? { kind: 'could-not', why: end.why === 'other-account' ? T.accountChanged : T.accountUnread, openSite: true, ...waitOf(end.why) }
+      : NOT_THE_ROW.includes(end.why) ? { kind: 'could-not', why: end.why === 'earlier-unknown' ? T.inDoubt : fact(BROWSER_WORK_WORDS.stoppedBy[end.why]), ...waitOf(end.why) } : null
+  if (standing === 'done') return { now: { state: 'done', ...(end?.kind === 'done' && end.business === 'matched' ? {} : { unseen: true as const }), ...(end?.kind === 'done' && end.business === 'differs' ? { read: 'differs' as const } : {}) }, stop: end?.kind === 'done' && end.business === 'differs' ? { kind: 'could-not', why: T.differs(g.row) } : g.stop ?? ofEnd }
   if (bySite) return { now: { state: 'refused', why: T.siteRefused(bySite.status) }, stop: ofEnd }
   const stop = g.stop ?? ofEnd ?? (g.ended ? null : { kind: 'could-not', why: fact(g.words || BROWSER_WORK_WORDS.failed) })
   // Let in once, the server never takes this row under this name again.
   // Said on the row too: the last row of a list leaves it through, with no stop to say why.
-  if (g.let) return { now: { state: 'not-sent', why: end?.kind === 'stopped' && (end.why === 'other-account' || end.why === 'account-unread') ? WORK_WRITE_WHY_WORDS[end.why] : T.notLeft }, stop }
+  if (g.let) return { now: { state: 'not-sent', why: end?.kind === 'stopped' && (end.why === 'other-account' || end.why === 'account-unread') ? WORK_WRITE_WHY_WORDS[end.why] : T.notLeft, ...(end?.kind === 'stopped' && (end.why === 'other-account' || end.why === 'account-unread') ? waitOf(end.why) : {}) }, stop }
   if (stop || g.halted) return { now: null, stop: g.halted ? null : stop }
   const refused = g.ended?.notDone.filter(r => r.why !== null).at(-1)
   const why = g.differs !== null ? W.heldOther(g.differs) : refused?.why ? WORK_WRITE_WHY_WORDS[refused.why] : end?.kind === 'stopped' ? fact(BROWSER_WORK_WORDS.stoppedBy[end.why]) : T.noWrite
@@ -290,16 +295,18 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
   }
 
   /**
-   * Rows of `table` this list has too (`all`), and those it sent or may have sent: by every value the site got, as the file
+   * Rows of `table` this list has too (`all`), those it sent or may have sent, and of them those it knew to be in (`known`: by the values that went, never by the file's from before the member's fix): by every value the site got, as the file
    * or the member's fix has it. Headings only one of the two has (the Skill changed between them) are not compared.
    */
-  function sharedWith(l: Live, table: ListTable, columns: readonly ListColumn[]): { all: number[]; sent: number[] } {
+  function sharedWith(l: Live, table: ListTable, columns: readonly ListColumn[]): { all: number[]; sent: number[]; known: number[] } {
     const { run, task } = l.kept
     const both = columns.map(c => c.label).filter(label => task.columns.some(c => c.label === label)).sort()
     const key = (row: readonly string[], cols: readonly ListColumn[]) => JSON.stringify(both.map(label => sameSpelling(row[cols.findIndex(c => c.label === label)] ?? '')))
     const rows = [run.table, listEdited(run.table, run.edits)].flatMap(t => t.rows.map((r, i) => ({ key: key(r, task.columns), sent: ['done', 'unknown', 'sending'].includes(run.states[i]?.state ?? 'todo') })))
     const among = (keys: Set<string>) => table.rows.flatMap((r, i) => (keys.has(key(r, columns)) ? [i] : []))
-    return both.length === 0 ? { all: [], sent: [] } : { all: among(new Set(rows.map(r => r.key))), sent: among(new Set(rows.filter(r => r.sent).map(r => r.key))) }
+    const went = listEdited(run.table, run.edits)
+    const inThere = went.rows.filter((_, i) => run.states[i]?.state === 'done' && ['done', 'already'].includes(listRowCounted(run.states[i], false).is))
+    return both.length === 0 ? { all: [], sent: [], known: [] } : { all: among(new Set(rows.map(r => r.key))), sent: among(new Set(rows.filter(r => r.sent).map(r => r.key))), known: among(new Set(inThere.map(r => key(r, task.columns)))) }
   }
   /** May it still send a row without the member asking for another list? One they stopped themselves may not. */
   const goesOn = ({ kept: { run } }: Live) => run.phase !== 'finished' && run.stop?.kind !== 'each' && run.stop?.kind !== 'person' && !(run.stop?.kind === 'could-not' && run.stop.account)
@@ -691,7 +698,7 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
           conversationId: input.conversationId, companyRoot: input.companyRoot, site: input.site, skill: input.skill, task: input.task, said: [...input.said],
           columns: placed, foreign, changed, ...(input.given?.own ? { copied: true as const } : {}), ...(input.given?.byAi ? { byAi: true as const } : {}), ...(input.given?.why ? { noCopy: input.given.why } : {}), ...(input.file ? { file: input.file } : {}), leftOut: input.table.columns.filter((_, i) => !columns.some(c => c.at === i)),
         },
-        run: leftOutBefore(startList(table, () => crypto.randomUUID()), before), seen: {}, doubt: null, since: new Date(now()).toISOString(), look: { state: 'looking' },
+        run: leftOutBefore(startList(table, () => crypto.randomUUID()), before, earlier.flatMap(e => e.known)), seen: {}, doubt: null, since: new Date(now()).toISOString(), look: { state: 'looking' },
       }
       // What cannot be kept (no OS keychain) is not begun: one by one, the member presses for each and nothing is to be remembered.
       if (!deps.store.save(owner, kept)) return no(T.oneByOne)

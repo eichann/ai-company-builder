@@ -46,9 +46,9 @@ export const startList = (table: ListTable, newId: () => string): ListRun => ({
   origin: `list:${newId()}`, table, edits: NO_LIST_EDITS, states: {}, tries: {}, phase: 'first', pressed: [], firstDone: 0, stop: null, missed: 0,
 })
 
-/** Rows an earlier list already sent: left out until the member chooses them. All of them: the list is through at once. */
-export const leftOutBefore = (run: ListRun, rows: readonly number[]): ListRun => onward({
-  ...run, states: Object.fromEntries(rows.map(row => [row, { state: 'todo', why: LIST_WORDS.sentBefore, before: true }])),
+/** Rows an earlier list already sent (`known`: and knew to be in): left out until the member chooses them. All of them: the list is through at once. */
+export const leftOutBefore = (run: ListRun, rows: readonly number[], known: readonly number[] = []): ListRun => onward({
+  ...run, states: Object.fromEntries(rows.map(row => [row, { state: 'todo', why: LIST_WORDS.sentBefore, before: true, ...(known.includes(row) ? { earlier: 'in' as const } : {}) }])),
   edits: { ...run.edits, go: Object.fromEntries(rows.map(row => [row, false])) },
 })
 

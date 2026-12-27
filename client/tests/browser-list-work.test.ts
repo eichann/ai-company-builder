@@ -27,7 +27,7 @@ import type { BrowserFrameRunStart } from '../../shared/types/browser-frames'
 import { workFrameOf, type HeldPageWrite } from '../shared/browser-frame-writes'
 import { workOutcomeOf, type WorkEnd } from '../shared/browser-work-outcome'
 import { BROWSER_LIST_TOOL_WORDS as T, type BrowserListView } from '../shared/browser-list-card'
-import { LIST_WORDS as W, listStateWords, listStopWords, listTableView } from '../shared/browser-list'
+import { LIST_WORDS as W, listCountsWords, listStateWords, listStopWords, listTableView } from '../shared/browser-list'
 import { rowsBesideCopy } from '../shared/own-rows'
 import { browserPromiseState } from '../../shared/core/browser-run-promise'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
@@ -399,7 +399,7 @@ describe('what may leave', () => {
     const v = await w.until(x => x.phase === 'stopped')
     assert.equal(w.site.length, 2)
     assert.equal(v.stop?.kind, 'could-not')
-    assert.match(listStopWords(v.stop!, String).note, /「kind」に、表と違う値/)
+    assert.match(listStopWords(v.stop!, String, '').note, /「kind」に、表と違う値/)
   })
   it('a password the page puts in by itself is said to be there, and not shown, on every card', async () => {
     const w = world({ ...FURNITURE, page: () => ({ passwd: 'himitsu-1', meta: '{"token":"himitsu-2","v":1}' }) })
@@ -423,7 +423,7 @@ describe('what may leave', () => {
     const w = world({ ...FURNITURE, page: () => ({ seq: `no-${++n}` }) })
     const v = await w.toRest()
     assert.equal(v.stop?.kind, 'each')
-    assert.match(listStopWords(v.stop!, String).note, /「seq」/)
+    assert.match(listStopWords(v.stop!, String, '').note, /「seq」/)
     await w.act({ do: 'go-on' })
     assert.equal(w.view().phase, 'stopped')
   })
@@ -704,9 +704,9 @@ describe('what stops it', () => {
         await w.pressRest()
         const v = await w.until(x => x.phase === 'stopped' || x.phase === 'finished')
         // The last row, once let go, leaves nothing to stand still for: the row says why itself.
-        if (v.phase === 'finished') assert.match(v.states[3].why ?? '', /サイトに(入っている人が|だれが入っているか)/)
+        if (v.phase === 'finished') { assert.match(v.states[3].why ?? '', /サイトに(入っている人が|だれが入っているか)/); assert.equal(v.states[3].wait, 'sign_in') }
         else {
-          assert.deepEqual(v.stop, { kind: 'could-not', why, openSite: true })
+          assert.deepEqual(v.stop, { kind: 'could-not', why, openSite: true, wait: 'sign_in' })
           // The site is one press away, and that is all: asked for again, it is still this list that goes on.
           assert.equal(w.lists().start({ companyId: COMPANY, conversationId: 'c-1', companyRoot: null, site: subject.site, skill: 'sample', task: '見本を登録する', said: [], table: subject.table, columns: subject.columns, still: () => true, onCard: () => {} }).words, T.unfinished)
         }
@@ -798,7 +798,7 @@ describe('what stops it', () => {
     }
     const [none, some] = [await stoppedAt(1), await stoppedAt(4)]
     assert.deepEqual([none.accountUnchecked, some.accountUnchecked], [undefined, true])
-    const note = (v: BrowserListView) => listStopWords(v.stop!, String, v.accountUnchecked).note
+    const note = (v: BrowserListView) => listStopWords(v.stop!, String, '', v.accountUnchecked).note
     assert.deepEqual([note(none).includes(W.sameLogin), note(some).includes(W.sameLogin)], [false, true])
   })
   it('the AI stopped by someone with the say: it stands still at once, and the row waits as it was', async () => {
@@ -830,6 +830,8 @@ describe('what stops it', () => {
     await w.pressRest()
     const v = await w.until(x => x.phase === 'stopped')
     assert.deepEqual([v.stop?.kind, states(v).filter(s => s === 'done').length], ['could-not', 3])
+    // Kept with the row: once the list goes on, nothing else says that its value is another.
+    assert.deepEqual(Object.values(v.states).map(s => s.read ?? null).sort(), ['differs', null, null])
   })
   for (const [how, answer] of [['in', 200], ['refused by the site', 422]] as const) {
     it(`the row is ${how}, and the login was out after it: it is never told as not sent, and the login goes on with the others`, async () => {
@@ -838,8 +840,8 @@ describe('what stops it', () => {
       await w.pressRest()
       const v = await w.until(x => x.phase === 'stopped' || x.phase === 'finished')
       assert.deepEqual([v.stop, w.site.length, states(v)[2]], [{ kind: 'login' }, 3, answer === 200 ? 'done' : 'refused'])
-      assert.deepEqual(listStopWords(v.stop!, W.rowName, v.accountUnchecked), { headline: 'サイトのログインが切れたので、止まっています', note: '残りの行は、まだ送っていません。ログインすると、残りから続けます。' })
-      assert.equal(listStopWords(v.stop!, W.rowName, true).note, `残りの行は、まだ送っていません。${W.sameLogin}`)
+      assert.deepEqual(listStopWords(v.stop!, W.rowName, '3件', v.accountUnchecked), { headline: '3件。ログインが要ります', note: '残りの行は、まだ送っていません。ログインすると、残りから続けます。' })
+      assert.equal(listStopWords(v.stop!, W.rowName, '', true).note, `残りの行は、まだ送っていません。${W.sameLogin}`)
       await w.act({ do: 'go-on' })
       await w.until(x => x.phase === 'finished')
       assert.equal(w.site.length, 6)
@@ -972,6 +974,17 @@ describe('the same rows asked for again', () => {
       assert.deepEqual([w.card(), w.site.length], [card, 1])
       // Other rows are not it.
       assert.equal(w.start({ table: { ...subject.table, rows: others(4) } }).words, T.started(4))
+    })
+    it(`${name}: of the rows sent before, those read back as in are there; the others may be, and are never said to be`, async () => {
+      const w = world(subject, { end: n => (n % 2 ? { kind: 'done', business: 'matched' } : { kind: 'done', business: 'unconfirmed' }) })
+      await w.toRest()
+      await w.pressRest()
+      const was = (await w.until(v => v.phase === 'finished')).states
+      w.start()
+      const v = await w.until(x => x.phase === 'finished')
+      const now = listTableView(v.table, v.edits, v.states).rows.map(r => r.is)
+      assert.deepEqual(now, subject.table.rows.map((_, i) => (was[i].unseen ? 'unknown' : 'already')))
+      assert.equal(new Set(now).size, 2)
     })
     for (const added of [1, 2]) {
       it(`${name}: ${added} row(s) added to a table that is through: only those go, and it is through again, day after day`, async () => {
@@ -1180,7 +1193,7 @@ describe('what became of a row', () => {
     const v = await w.until(x => x.phase === 'finished')
     const rows = listTableView(v.table, v.edits, v.states).rows
     assert.deepEqual(rows.map(r => listStateWords(r)).sort(), [...Array(3).fill('入りました'), ...Array(3).fill('送りました（入ったかは未確認）')])
-    assert.equal(W.counts(rows), '入りました 3 件・送りました（入ったかは未確認） 3 件')
+    assert.equal(listCountsWords(rows), '入りました 3 件・送りました（入ったかは未確認） 3 件')
   })
 })
 
@@ -1372,8 +1385,18 @@ describe('rows that are at the site already', () => {
     await w.act({ do: 'pause' })
   })
 
-  it('no line of the site, nor how far it was seen, is in what the AI hears', () => {
+  it('no line of the site, nor how far it was seen, is in what the AI hears: not when it asks, nor asking again once it was seen', async () => {
     const w = world(FURNITURE, { look: async () => seen({ 0: LINE }) })
-    assert.ok(!JSON.stringify(w.start()).includes(LINE))
+    const said = [w.start()]
+    const v = await w.until(x => !!x.first?.places)
+    assert.equal(v.states[0].there?.line, LINE)
+    // One row in and the app opened again: the same list is said to go on already.
+    await w.first()
+    await w.until(x => !!x.first?.places)
+    w.lists().clear()
+    w.reopen()
+    said.push(w.lists().start({ companyId: COMPANY, conversationId: 'c-1', companyRoot: null, site: FURNITURE.site, skill: 'sample', task: '見本を登録する', said: [], table: FURNITURE.table, columns: FURNITURE.columns, still: () => true, onCard: () => {} }))
+    assert.deepEqual(said.map(s => [s.words.length > 0, /no line of the table|40件/.test(JSON.stringify(s))]), [[true, false], [true, false]])
+    assert.equal(said[1].words, T.unfinished)
   })
 })

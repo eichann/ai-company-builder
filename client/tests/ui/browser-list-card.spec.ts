@@ -141,8 +141,8 @@ test('another subject goes through the same card', async ({ page }) => {
 
 test('a row nobody can say about: which, how far, and two answers; its row is in view', async ({ page }) => {
   await openPreview(page, 'browser-list-card', q({ at: 'unknown' }))
-  await expect(page.getByText('23行目　さくら印刷が入ったか分かりません')).toBeVisible()
-  await expect(page.getByText(/^まだ \d+ 件・登録しました \d+ 件・断られました（入っていません） 1 件・入ったか分かりません 1 件$/)).toBeVisible()
+  await expect(page.getByText(/^50件中\d+件登録して、止まりました（ほか\d+件は、入ったか未確認）。23行目　さくら印刷が入ったか分かりません$/)).toBeVisible()
+  await expect(page.getByText(/^登録しました \d+ 件・入ったか分かりません 1 件・断られました（入っていません） 1 件・.*まだ \d+ 件$/)).toBeVisible()
   await expect(row(page, 23)).toBeInViewport()
   await expect(row(page, 23)).toContainText('入ったか分かりません')
   await page.getByRole('button', { name: '入っていなかった' }).click()
