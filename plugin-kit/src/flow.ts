@@ -12,7 +12,7 @@
  * - no name of the machine's (a state's or role's code) is on the page.
  * To throw it away: this file, its test and its case in cli.ts.
  */
-import { basename, resolve } from 'node:path'
+import { resolve } from 'node:path'
 import { byAPerson, fromStates, stateProblems } from './checker'
 import { aiTurnStates, isTriggeredStep, parsePluginManifest, parseTypeFile, roleOfWho, validatePluginPackage, type ActionDef, type PluginManifest, type TypeDefinition } from './contract'
 import { readPackageFolder } from './package-files'
@@ -43,8 +43,6 @@ export interface FlowState {
   movers: string
   start: boolean
   actions: FlowAction[]
-  /** Pressed without the state changing: names only. */
-  stays: string[]
   aiSteps: string[]
   personSteps: string[]
   /** With the AI's turn: what a person may press when it has stopped. */
@@ -90,17 +88,16 @@ export function readFlow(dir: string): Flow {
   return flowOf(manifest, types, {
     draft: manifest === null ? '作っている途中の下書きです。AI がする仕事と、役割の名前は、まだ読めていません。' : whole?.ok ? null : '作っている途中の下書きです。まだ書き終わっていない所があります。',
     why: whole?.ok ? [] : whole ? whole.errors : ['plugin.yaml がまだありません'],
-    fallbackTitle: basename(resolve(dir)).split('@')[0],
   })
 }
 
-export function flowOf(manifest: Manifest | null, types: Record<string, TypeDefinition>, said: { draft: string | null; why: string[]; fallbackTitle: string }): Flow {
+export function flowOf(manifest: Manifest | null, types: Record<string, TypeDefinition>, said: { draft: string | null; why: string[] }): Flow {
   // As the plugin lists them: its main record first.
   const all = uniq([...(manifest?.types ?? []), ...Object.keys(types)]).flatMap(n => own(types, n) ?? [])
   const moving = all.filter(t => Object.keys(t.actions).length > 0)
   const missing = manifest ? manifest.types.filter(n => !own(types, n)).length : 0
   const out: Flow = {
-    title: manifest?.label ?? (all.length === 1 ? all[0].label : said.fallbackTitle), description: manifest?.description ?? null,
+    title: manifest?.label ?? all.map(t => t.label).join('・'), description: manifest?.description ?? null,
     types: moving.map(t => typeOf(t, manifest)), starts: Object.values(manifest?.steps ?? {}).filter(x => x.opensOn || isTriggeredStep(x)).map(startWords), still: all.filter(t => !moving.includes(t)).map(t => t.label), draft: said.draft, why: said.why,
   }
   if (missing > 0) out.draft = `作っている途中の下書きです。まだ書いていない記録の種類が ${missing} つあります。`
@@ -133,11 +130,12 @@ function typeOf(t: TypeDefinition, manifest: Manifest | null): FlowType {
   const told = (a: ActionDef) => a.notify.filter(n => n !== a.handTo || (a.who.length === 1 && a.who[0] === a.handTo))
 
   const actionOf = (a: ActionDef, s: string): FlowAction => {
-    const to = a.to as string
+    const to = a.to === null || a.to === s ? null : a.to
     return {
-      label: a.label, who: words(a.who), to: number(to), way: t.final.includes(to) ? 'end' : number(to) < number(s) ? 'back' : 'on',
+      label: a.label, who: words(a.who), to: to === null ? null : number(to), way: to === null ? 'stay' : t.final.includes(to) ? 'end' : number(to) < number(s) ? 'back' : 'on',
       conditions: conditionsOf(a),
       notes: [
+        ...(a.aiOnRequest?.length ? [`${uniq(a.aiOnRequest.map(field)).join('・')}が頼めば、AI も押せる`] : []),
         ...(a.note === 'required' ? ['ひとこと書いてから押す'] : []),
         // The one who pressed keeps it: nothing to say.
         ...(a.handTo && !(a.who.length === 1 && a.who[0] === a.handTo) ? [`次に渡す人：${field(a.handTo)}${a.notify.includes(a.handTo) ? '（知らせる）' : ''}`] : []),
@@ -159,8 +157,8 @@ function typeOf(t: TypeDefinition, manifest: Manifest | null): FlowType {
     return {
       n: number(s), name: nameOf(s), turn, start: s === t.initial || (t.createStates ?? []).includes(s),
       movers: words(who.some(w => w !== 'admin') ? who.filter(w => w !== 'admin') : who),
-      actions: out.map(a => actionOf(a, s)),
-      stays: actions.filter(a => (a.to === null || a.to === s) && (a.from ?? (end ? [] : [s])).includes(s)).map(a => a.label),
+      // Those that keep the state (handing it to another person) after those that move it.
+      actions: [...out, ...actions.filter(a => (a.to === null || a.to === s) && fromStates(t, a.from).includes(s))].map(a => actionOf(a, s)),
       aiSteps: here.filter(x => x.start === 'ai_turn').map(x => x.label),
       personSteps: here.filter(x => x.start === 'person').map(x => x.label),
       takeBack: turn === 'ai' ? out.filter(byAPerson).map(a => `［${a.label}］（${words(a.who.filter(w => w !== 'ai'))}）`) : [],
@@ -257,13 +255,12 @@ const list = (items: string[], cls = '') => (items.length === 0 ? '' : `<ul${cls
 
 function stateCard(s: FlowState, t: FlowType): string {
   const to = (n: number) => t.states[n - 1]
-  const rows = s.actions.map(a => `<li><p class="act"><b>［${esc(a.label)}］</b><span>${esc(a.who)}</span></p><p class="to">→ ${a.to}. ${esc(to(a.to as number).name)}${s.turn === 'end' ? '<i class="tag back">終わった物を戻す</i>' : WAY[a.way] ? `<i class="tag ${a.way}">${WAY[a.way]}</i>` : ''}</p>${a.conditions.map(c => `<p class="cond">${esc(c)}</p>`).join('')}${a.notes.map(n => `<p class="note">${esc(n)}</p>`).join('')}</li>`).join('')
+  const rows = s.actions.map(a => `<li><p class="act"><b>［${esc(a.label)}］</b><span>${esc(a.who)}</span></p><p class="to">${a.to === null ? '段階はそのまま' : `→ ${a.to}. ${esc(to(a.to).name)}`}${s.turn === 'end' && a.to !== null ? '<i class="tag back">終わった物を戻す</i>' : WAY[a.way] ? `<i class="tag ${a.way}">${WAY[a.way]}</i>` : ''}</p>${a.conditions.map(c => `<p class="cond">${esc(c)}</p>`).join('')}${a.notes.map(n => `<p class="note">${esc(n)}</p>`).join('')}</li>`).join('')
   const facts = [
     ...s.aiSteps.map(x => `AI がすること：${x}`),
     ...(s.turn === 'ai' && s.takeBack.length > 0 ? [`AI が止まった時：${s.takeBack.join('、')}`] : []),
     ...s.personSteps.map(x => `人が始めて、AI が手伝う：${x}`),
     ...s.waits,
-    ...(s.stays.length > 0 ? [`段階は変わらずにできること：${s.stays.join('・')}`] : []),
   ]
   return `<article class="state ${s.turn}"><h3>${s.n}. ${esc(s.name)}${s.start ? '<i class="tag">ここから始まる</i>' : ''}</h3><p class="turn">${esc(turnWords(s))}</p>${list(facts, 'facts')}${rows ? `<ul class="acts">${rows}</ul>` : ''}</article>`
 }

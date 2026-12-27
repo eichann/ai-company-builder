@@ -67,6 +67,9 @@ test('差し戻し・取り下げ・終わった物を戻す道と、AI が止�
   assert.equal(apply.types[0].states[3].actions.find(a => a.label === '取り下げた')?.way, 'end')
   assert.deepEqual(apply.types[0].states[0].personSteps, ['備品の申請をサイトに入れる'])
   assert.match(visible(flowPage(apply)), /終わった物を戻す/)
+  // Handing it over keeps the state: who may, and who has it next, are said as for any other.
+  assert.deepEqual(apply.types[0].states[0].actions.find(a => a.label === '引き継ぐ'), { label: '引き継ぐ', who: '申請を引き継げる人', to: null, way: 'stay', conditions: [], notes: ['次に渡す人：担当（知らせる）'] })
+  assert.equal(apply.types[0].states[2].actions.find(a => a.label === '承認された')?.notes[0], '担当が頼めば、AI も押せる')
   assert.deepEqual(apply.types[0].unread, ['外のサイトに送れたか分からなくなった時に、だれが確かめるか'])
 })
 
@@ -94,7 +97,7 @@ test('型だけでも描け、読めていない事は「決まっていない�
     assert.deepEqual(t.unread, ['「注文の文を用意する」で AI が何をするか'])
     assert.equal(t.open.some(o => o.includes('AI が何をするか')), false)
     assert.match(visible(flowPage(flow)), /下書き/)
-    assert.doesNotMatch(visible(flowPage(flow)), /manager/)
+    assert.doesNotMatch(visible(flowPage(flow)), /manager|sample-/)
   })
   // The declaration is there and names no step: now it is open.
   changed(BUYING, d => edit(join(d, 'plugin.yaml'), [/\nsteps:[\s\S]*?\n\nui:/.exec(readFileSync(join(d, 'plugin.yaml'), 'utf8'))![0], '\nui:']), d => {
