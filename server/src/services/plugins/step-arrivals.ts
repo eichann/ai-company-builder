@@ -128,6 +128,8 @@ export interface StepArrivalDeps {
   runsByItself: (companyId: string, userId: string, runStep: string) => boolean
   /** The record and those one step from it, as the member is shown them, the record fields of `types` counted (services/records.ts `oneStepFrom`). */
   oneStepFrom: (member: Member, recordId: string, types: readonly string[]) => ReadonlySet<string>
+  /** Of these records, the ones everyone who reads the first reads too (services/records.ts). */
+  readByAllReadersOf: (companyId: string, recordId: string, others: readonly string[]) => string[]
   /** services/ai-runs.ts `claimArrival`. */
   claimRun: (member: Member, asked: { arrivalId: string; step: string; deviceId: unknown; conversationId: unknown }, appBuild: string | null) => Promise<Outcome<{ run: AiRunView; created: boolean }>>
   /** The notices (services/notifications.ts), each under its key: `noticeText` says what one says. */
@@ -278,11 +280,11 @@ export function createStepArrivals(deps: StepArrivalDeps) {
     return isTheirs(member, row, ends ? settleNow(member.companyId, row) : now(member.companyId, row).verdict) ? row : null
   }
 
-  /** What this step made for the record before, as the member reads it now. */
+  /** What this step made for the record before, as the member reads it now — and everyone who reads the record, on which the run writes. */
   function madeFor(member: Member, row: StepArrivalRow, recordId: string): StepArrivalSignal['made'] {
     const handle = companyData.forCompany(member.companyId)
     const runs = handle.aiRuns.idsOn('step-arrival', handle.stepArrivals.ofRecord(row, recordId, ARRIVALS_LOOKED_BACK))
-    return handle.records.madeByRuns(runs, MADE_SHOWN).flatMap(id => {
+    return deps.readByAllReadersOf(member.companyId, recordId, handle.records.madeByRuns(runs, MADE_SHOWN)).flatMap(id => {
       const seen = deps.readable(member, id)
       return seen ? [{ id, type: seen.row.type, title: seen.row.title, state: seen.state }] : []
     })

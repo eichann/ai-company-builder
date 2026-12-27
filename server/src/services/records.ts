@@ -31,7 +31,7 @@ import type { Member } from './access'
 import { requireFullAccess } from './access'
 import { logError, logId } from '../lib/error-log'
 import { ok, refuse, type Outcome } from './outcome'
-import { keepPrimed, linkAllowed, recordReader, type KeepRow, type RecordReader, type ConcernedReading } from './record-access'
+import { keepPrimed, linkAllowed, recordReader, recordReaders, type KeepRow, type RecordReader, type ConcernedReading } from './record-access'
 import { MAIL_STUB_FIELDS } from '../../shared/core/mail-visibility'
 import { readableRows, readRow, whoAndWhenOnlySummary } from './readable-row'
 import { createWorkStories, type WorkStoryServiceDeps } from './work-stories'
@@ -101,6 +101,8 @@ export interface RecordServiceDeps {
    * (second authorization review #3). Without it the role the request started with stands.
    */
   roleOf?: (companyId: string, userId: string) => Role | null
+  /** Everyone in the company, for `readByAllReadersOf`. Absent → nobody is known, so nothing is read by all. */
+  membersOf?: (companyId: string) => Array<{ userId: string; role: Role }>
   /**
    * The 相手 records the caller is told are one with these (名寄せ, services/identities.ts `sameActor`: their group as the
    * caller sees it — live, readable, tied through readable members only). For `actor` queries; absent → the record alone.
@@ -642,11 +644,29 @@ export function createRecordService(deps: RecordServiceDeps) {
     return { records, scopes, reader: recordReader(member, scopes, deps.concerned), types: currentTypes(records), oldConnection: oldConnectionIds(member) }
   }
 
+  /**
+   * Of these records, the ones that everyone who reads record `id` now reads too, by every rule of who reads a record
+   * (`recordReaders`): what a run reads of them and writes on `id` reaches nobody who may not read it. Kept in their order.
+   */
+  function readByAllReadersOf(companyId: string, id: string, others: readonly string[]): string[] {
+    const { records, scopes } = deps.companyData.forCompany(companyId)
+    const rules = scopes.listWithRules()
+    const own = records.byIds([id])[0]
+    const readers = new Set(own ? recordReaders(companyId, own, deps.membersOf?.(companyId) ?? [], rules, deps.concerned) : [])
+    if (readers.size === 0 || others.length === 0) return []
+    const people = (deps.membersOf?.(companyId) ?? []).filter(m => readers.has(m.userId))
+    const all = new Set(records.byIds([...others]).filter(r => recordReaders(companyId, r, people, rules, deps.concerned).length === people.length).map(r => r.id))
+    return others.filter(o => all.has(o))
+  }
+
   return {
+    readByAllReadersOf,
+
     /**
      * The record `id` and those one step from it that the member is shown: linked either way, or pointed at by a field — its
      * own, or one of `types`' (a quote that names its deal holds no link). Read anew at each call: a link taken off, or a
-     * record no longer readable, is out at the next one. Two steps away is never in.
+     * record no longer readable, is out at the next one. Two steps away is never in, nor one that someone who reads `id` does
+     * not read (`readByAllReadersOf`).
      */
     oneStepFrom(member: Member, id: string, types: readonly string[]): ReadonlySet<string> {
       const { records, reader, types: known } = readView(member)
@@ -659,7 +679,8 @@ export function createRecordService(deps: RecordServiceDeps) {
       const back = types.flatMap(t => pointing(t).flatMap(name => records.candidates({ types: [t], fields: [{ name, values: [id] }] }, POINTED_AT_MOST).map(r => r.id)))
       const linked = [...records.linksFrom([id]).flatMap(l => (l.targetId === null ? [] : [l.targetId])), ...records.linksTo([id]).map(l => l.sourceId)]
       const near = records.byIds([...new Set([...linked, ...named, ...back])])
-      return new Set([id, ...near.filter(r => (linkAllowed(own, r) || linkAllowed(r, own)) && shown(r)).map(r => r.id)])
+      const allowed = near.filter(r => (linkAllowed(own, r) || linkAllowed(r, own)) && shown(r)).map(r => r.id)
+      return new Set([id, ...readByAllReadersOf(member.companyId, id, allowed)])
     },
 
     /** 「仕事の説明」 (work-stories.ts), read by this service's own rule of who reads a record and by no other. */

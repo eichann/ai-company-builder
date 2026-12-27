@@ -495,6 +495,29 @@ describe('what its run reads', () => {
     expect(await found(b, { ids: [addressee, slip] })).toEqual([])
   })
 
+  it('only what everyone who reads its own record reads: what it writes there, they all read', async () => {
+    const { b, addressee, together, slip } = await around()
+    const alone = (id: string) => db.prepare('UPDATE records SET folder = NULL, personal_owner = ? WHERE company_id = ? AND id = ?').run(mika.userId, CO, id)
+    alone(addressee); alone(slip)
+    // Its person alone reads them, and with their own hand still does.
+    for (const id of [addressee, slip]) expect((await call(mika.userId, 'GET', co(`/records/item/${id}`))).status).toBe(200)
+    const none = (await b.ai('GET', '/item/rec-none')).body
+    for (const id of [addressee, slip]) expect((await b.ai('GET', `/item/${id}`)).body).toEqual(none)
+    expect(await found(b, { ids: [addressee, slip, together] })).toEqual([together])
+    // A mail its person alone wrote so far: at a place everyone reads, read by its author alone.
+    const draft = await made('addressee')
+    db.prepare("UPDATE records SET type = 'outbound_message' WHERE company_id = ? AND id = ?").run(CO, draft)
+    setField(draft, 'requested_by', mika.userId)
+    link(draft, b.recordId, 'parcels')
+    expect((await call(mika.userId, 'GET', co(`/records/item/${draft}`))).status).toBe(200)
+    expect((await b.ai('GET', `/item/${draft}`)).body).toEqual(none)
+    // Its own record is its person's alone too: nobody else reads what is written there.
+    alone(b.recordId)
+    expect(await found(b, { ids: [addressee, slip, together] })).toEqual([addressee, slip, together].sort())
+    const got = await b.ai('GET', `/item/${draft}`)
+    expect([got.status, got.body.code]).toEqual([200, undefined])
+  })
+
   it('what this step made for the record before is told and read at its next start, as it stands; another record\'s is not', async () => {
     const make = async (b: Json, title: string) => {
       const r = await b.ai('POST', '/item', { type: 'task', title, folder: '現場', fields: { assignee: mika.userId } })
@@ -502,18 +525,19 @@ describe('what its run reads', () => {
       return r.body.data.record.id as string
     }
     const first = await begun(ORDER)
-    const [kept, gone] = [await make(first, '箱を用意する'), await make(first, '本人だけになった事')]
+    const [kept, gone, mine] = [await make(first, '箱を用意する'), await make(first, '本人だけになった事'), await make(first, '担当の人だけの事')]
     // Written on, not made: the record itself is none of what was made for it.
     expect((await first.ai('POST', `/item/${first.recordId}/actions/note_contents`, { expectedVersion: versionOf(first.recordId), args: { contents: '本' } })).status).toBe(200)
     expect((await finish(first)).status).toBe(200)
     const other = await begun(ORDER)
     const others = await make(other, 'ほかの荷物の箱を用意する')
     db.prepare('UPDATE records SET folder = NULL, personal_owner = ? WHERE company_id = ? AND id = ?').run(ren.userId, CO, gone)
+    db.prepare('UPDATE records SET folder = NULL, personal_owner = ? WHERE company_id = ? AND id = ?').run(mika.userId, CO, mine)
     vi.setSystemTime(Date.now() + 60_000)
     const again = await begun(ORDER, first.number, first.recordId)
     expect((await again.ai('GET', '/arrival')).body.data.made).toEqual([{ id: kept, type: 'task', title: '箱を用意する', state: 'todo' }])
     expect((await again.ai('GET', `/item/${kept}`)).status).toBe(200)
-    for (const id of [gone, others]) expect([id, (await again.ai('GET', `/item/${id}`)).status]).toEqual([id, 403])
+    for (const id of [gone, mine, others]) expect([id, (await again.ai('GET', `/item/${id}`)).status]).toEqual([id, 403])
     expect(await found(again, { type: 'task' })).toEqual([kept])
   })
 

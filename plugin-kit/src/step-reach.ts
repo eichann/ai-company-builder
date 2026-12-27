@@ -42,6 +42,7 @@ export const PROOFS = {
   event: { file: EVENT, title: 'reads the minutes of its own meeting, never another she reads' },
   outsideReads: { file: OUTSIDE, title: 'starts the step for the assignee of the record holding the number, once, with what arrived as data' },
   outsideNear: { file: OUTSIDE, title: 'its record and those one step from it, by a link or a field either way; nothing two steps away, by any road' },
+  outsideReaders: { file: OUTSIDE, title: 'only what everyone who reads its own record reads: what it writes there, they all read' },
   outsideWrites: { file: OUTSIDE, title: 'writes what its step declares on its own record, and nothing else' },
   outsideMakes: { file: OUTSIDE, title: 'what the run makes is read by nobody else, by whichever door, wherever the AI said to put it' },
   outsideTools: { file: 'client/tests/step-arrival-turns.test.ts', title: 'claimed through its own door; its AI reads what arrived and the records the server lets it, with what the step declares' },
@@ -191,7 +192,7 @@ function unattendedRows(w: World, name: string, declared: PluginStep, start: Exc
   const files = !inJob && (step.tools.includes('files_read') || step.tools.includes('files_write'))
   const rows: ReachRow[] = []
   // What a run reads: one place, so that a rule that narrows it in shared/core changes this line and nothing else.
-  if (outside && records) rows.push({ id: 'records.other', start, about: '読む', mark: 'refused', text: '届いた合図、その番号を持つ記録とそれに直接つながった記録、この手順が前に作った物だけ。ほかの記録は、探しても見つかりません', proof: ['outsideReads', 'outsideNear'] })
+  if (outside && records) rows.push({ id: 'records.other', start, about: '読む', mark: 'refused', text: '届いた合図、その番号を持つ記録とそれに直接つながった記録、この手順が前に作った物だけ。どれも、始まりの記録を見られる人の全員が見られる物に限ります（担当だけが見られる記録や、本人だけのメールは読めません）。ほかの記録は、探しても見つかりません', proof: ['outsideReads', 'outsideNear', 'outsideReaders'] })
   else if (records) {
     rows.push({ id: 'records.unreadable', start, about: '読む', mark: 'refused', text: '担当の人が見られない記録は、読めません', proof: ['unreadable'] })
     rows.push({ id: 'records.other', start, about: '読む', mark: 'asked', text: '担当の人が見られる記録は、ほかの仕事の物も読めます（この1件だけには絞られません）' })

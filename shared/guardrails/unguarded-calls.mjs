@@ -137,14 +137,17 @@ export function findUnguarded(program, { inFile = f => /^(server\/src|shared\/co
       return !!s && s.name === 'Member' && !!s.declarations?.some(d => rel(d.getSourceFile().fileName) === ACCESS_FILE)
     })
   }
-  // `{ companyId, userId, role }` whose type is inferred (handed to a Member later): exactly those three, the role a Role.
+  // `{ companyId, userId, role }` whose type is inferred (handed to a Member later): those three, the role a Role, and
+  // nothing a Member does not have (`recordsWithin`: a member narrowed by hand, put in a variable first).
+  const memberFields = new Set(program.getSourceFile(path.join(SERVER_SRC, 'services', 'access.ts'))?.statements
+    .find(s => ts.isInterfaceDeclaration(s) && s.name.text === 'Member')?.members.map(m => m.name.getText()) ?? [])
+  if (!memberFields.has('role')) throw new Error('unguarded calls: Member is no longer in services/access.ts — update ACCESS_FILE')
   const looksLikeMember = node => {
     const type = checker.getTypeAtLocation(node)
-    // Its type has exactly companyId, userId and role (written out, or a spread of a member with its role replaced), beside
-    // what a Member may carry and need not (`recordsWithin`).
-    const names = type.getProperties().filter(p => !(p.flags & ts.SymbolFlags.Optional)).map(p => p.name)
-    if (names.length !== 3 || !['companyId', 'userId', 'role'].every(n => names.includes(n))) return false
-    if (!node.properties.some(p => (ts.isPropertyAssignment(p) || ts.isShorthandPropertyAssignment(p)) && p.name.getText() === 'role')) return false
+    const names = type.getProperties().map(p => p.name)
+    if (!['companyId', 'userId', 'role'].every(n => names.includes(n)) || !names.every(n => memberFields.has(n))) return false
+    // Written out, or a spread of a member with its role or what it is kept to replaced: a plain copy is no new member.
+    if (!node.properties.some(p => (ts.isPropertyAssignment(p) || ts.isShorthandPropertyAssignment(p)) && !['companyId', 'userId'].includes(p.name.getText()))) return false
     const role = type.getProperty('role')
     const t = role && checker.getTypeOfSymbolAtLocation(role, node)
     return !!t && (t.isUnion() ? t.types : [t]).every(x => x.isStringLiteral() && ['owner', 'admin', 'member'].includes(x.value))
