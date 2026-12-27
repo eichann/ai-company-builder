@@ -233,13 +233,6 @@ describe('what is not such an answer', () => {
     expect(await says(sato.userId)).toBeUndefined()
   })
 
-  it('what the person themselves answered, though the mail went to them too: starts nothing', async () => {
-    const mail = await mailed(await recordOf(VISIT.type), [CUSTOMER, GOOGLE_SEED.member])
-    const came = await comes([mail.number], { threadId: 'srthread-own' })
-    await comes([mail.number, `<${came}@outside.example>`], { threadId: 'srthread-own', from: GOOGLE_SEED.member, to: CUSTOMER, labelIds: ['SENT'] })
-    expect(waits().map(w => w[2])).toEqual(['ANSWERED'])
-  })
-
   it('a mail sent before the business had the step: its answer starts nothing', async () => {
     const record = await recordOf(VISIT.type)
     const { number } = await mailed(record)
@@ -277,6 +270,14 @@ describe('what is not such an answer', () => {
     expect(db.prepare("SELECT COUNT(*) AS n FROM notifications WHERE company_id = ? AND kind = 'step_not_started'").get(CO)).toEqual({ n: 0 })
     // Owners and admins see how many, not whose or which.
     expect((await good(owner.userId, 'GET', `/plugins/${VISIT.plugin}/step-arrivals`)).stopped.map((x: Json) => [x.step, x.reason, x.count])).toEqual(expect.arrayContaining([[VISIT.step, 'ANSWERED', 1], [VISIT.step, 'TAKEN_UP', 1]]))
+  })
+
+  it('what the person themselves answered, though the mail went to them too: starts nothing', async () => {
+    const mail = await mailed(await recordOf(VISIT.type), [CUSTOMER, GOOGLE_SEED.member])
+    const came = await comes([mail.number], { threadId: 'srthread-own' })
+    await comes([mail.number, `<${came}@outside.example>`], { threadId: 'srthread-own', from: GOOGLE_SEED.member, to: CUSTOMER, labelIds: ['SENT'] })
+    await poll()
+    expect(waits().map(w => w[2])).toEqual(['ANSWERED'])
   })
 })
 
