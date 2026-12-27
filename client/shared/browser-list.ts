@@ -399,7 +399,6 @@ export const LIST_WORDS = Object.freeze({
   fileByAi: '（AI がこの相談で作りました）',
   /** Which of a row's values were seen there: the names every one of these rows has in common. */
   onPage: (n: number, saw: readonly string[]) => `${n}件は、サイトの画面で確かめました${saw.length > 0 ? `（${saw.join('・')}）` : ''}。`,
-  notOnPage: (names: readonly string[]) => `「${names.join('」「')}」は、送った値と同じ形では画面に出ていないので、確かめていません。`,
   checking: '送った行が入ったかを、サイトの画面で確かめています。',
   earlierUnknown: '前に送った分が、入ったか分かりません',
   sentBefore: '前の一覧で送った行と同じです。入れると二重になるかもしれません',

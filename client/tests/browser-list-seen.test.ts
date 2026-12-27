@@ -77,6 +77,11 @@ for (const { name, columns, rows } of SUBJECTS) {
       assert.deepEqual(Object.keys(ask({ after: look([page(mixed)], starts(mixed)) })), ['1', '2'])
     })
 
+    it('a row that sent one value alone is seen by that one', () => {
+      const alone = [[rows[0][0], '', ''], [...rows[1]]]
+      assert.deepEqual(said(ask({ rows: alone, targets: [0, 1], after: look([page([[rows[0][0], '', 'x'], [...rows[1]]])], starts(alone)) })), { 0: [[columns[0]], []], 1: [columns, []] })
+    })
+
     it('two rows of the table alike in all that is seen: neither', () => {
       const twice = [rows[0], [...rows[0].slice(0, 2), '77'], rows[2]]
       const two = twice.map(r => r.slice(0, 2))

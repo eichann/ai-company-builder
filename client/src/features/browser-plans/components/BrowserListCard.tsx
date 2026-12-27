@@ -8,6 +8,7 @@ import { useSettledPress } from '../../../shared/hooks/useSettledPress'
 import { BROWSER_REQUEST_PRESSES } from '../../../../../shared/core/browser-request'
 import { LIST_STATE_WORDS, LIST_WORDS as W, listCounts, listCountsWords, listForeignAtOnce, listProgressWords, listStateWords, listStopWords, listTableView, listVerb, type ListEdits, type ListRowState, type ListRowView, type ListTableView, type ListVerb } from '../../../../shared/browser-list'
 import { ALREADY_THERE_WORDS as THERE, type ListLook } from '../../../../shared/browser-already-there'
+import { BROWSER_WORK_CARD_WORDS } from '../../../../shared/browser-frame-writes'
 import { BROWSER_LIST_TOOL_WORDS as T, type BrowserListView } from '../../../../shared/browser-list-card'
 
 export interface BrowserListCardProps extends Omit<BrowserListView, 'leftOut' | 'busy'> {
@@ -250,7 +251,7 @@ export const BrowserListCard = memo(function BrowserListCard({ title, siteLabel,
   ]
   const more = [
     ...(ownCard && ownCard.of === undefined ? [W.firstNote] : []), ...(phase === 'running' ? [W.runningNote] : []), ...(choosing ? [W.sameOnly, W.editNote] : []),
-    ...(respelled.length > 0 ? [W.respelled(respelled)] : []), ...(leftOut.length > 0 ? [W.leftOut(leftOut)] : []), ...(notOnPage.length > 0 ? [W.notOnPage(notOnPage)] : []),
+    ...(respelled.length > 0 ? [W.respelled(respelled)] : []), ...(leftOut.length > 0 ? [W.leftOut(leftOut)] : []), ...(notOnPage.length > 0 ? [BROWSER_WORK_CARD_WORDS.notShown(notOnPage)] : []),
   ]
 
   // One of the two is the card's main button: the login first, going on once they came back.
