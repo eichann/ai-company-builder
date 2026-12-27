@@ -181,13 +181,6 @@
       "tests": [
         "Escape in a document shown full screen leaves full screen and gives the keyboard back to the app"
       ]
-    },
-    {
-      "kind": "app",
-      "why": "a document that loads takes the keyboard from the app",
-      "tests": [
-        "a document never takes the keyboard by itself (its load, focus(), autofocus), hidden or shown; a click gives it the keyboard"
-      ]
     }
   ],
   "tests/handoff.test.ts": [

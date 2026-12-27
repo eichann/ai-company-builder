@@ -10,6 +10,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { REAL_COMPUTER, World, type Member, type SyncOutcome } from '../sync-harness/world'
 import { settleAndCheck } from '../sync-harness/invariants'
+import { createGitSync } from '../../electron/sync/git-sync'
 import { privateBackupsDir } from '../../electron/sync/private-folders'
 import { INDEX_LOCK_STALE_MS, REPOSITORY_BUSY_MESSAGE, REPOSITORY_RECORD_MESSAGE, RECOVERY_FAILED_MESSAGE, RECOVERY_UNREADABLE_MESSAGE, lockFailureMessage, nestedRepoInTheWayMessage, recoveryBackupFailedMessage } from '../../electron/sync/interrupted'
 import { gitRunningIn, type Answer } from '../../electron/sync/live-git'
@@ -734,6 +735,142 @@ describe('a conflict backup that fails', { concurrency: CONCURRENCY }, () => {
   })
 })
 
+/** A world where git can be made to refuse single calls (`refuse` says which), or to tell a file's content only in part (`cutShort`). */
+function createRefusing(t: TestContext) {
+  const git: { refuse: (method: string, args: string[]) => boolean; cutShort: boolean } = { refuse: () => false, cutShort: false }
+  const world = World.create(t, {
+    members: [{ name: 'a' }, { name: 'b' }],
+    seed: { 'x.md': '0\n', 'y.md': 'y\n' },
+    impl: deps => createGitSync({
+      ...deps,
+      createGit: dir => new Proxy(deps.createGit(dir), {
+        get: (target, name) => {
+          const value: unknown = Reflect.get(target, name)
+          if (typeof value !== 'function') return value
+          return (...args: unknown[]) => git.refuse(String(name), args.flat().filter(arg => typeof arg === 'string'))
+            ? Promise.reject(new Error('fatal: refused'))
+            : name === 'binaryCatFile' && git.cutShort
+              ? (value.apply(target, args) as Promise<Buffer>).then(whole => whole.subarray(0, whole.length - 2))
+              : value.apply(target, args)
+        },
+      }),
+    }),
+  })
+  return { world, a: world.member('a'), b: world.member('b'), git }
+}
+
+describe('a version of the member\'s that cannot be read for its copy', { concurrency: CONCURRENCY }, () => {
+  const copies = (a: Member) => a.backups().flatMap(x => x.files.map(f => fs.readFileSync(path.join(a.dir, '.backups', x.folder, f), 'utf-8')))
+  const stopped = (out: SyncOutcome) => {
+    assert.equal(out.result.success, false)
+    assert.match(String(out.result.error), /あなたの版を保存できなかったため、同期を中止しました。変更はこのPCに残っています。もう一度同期しても直らないときは、管理者に連絡してください/)
+    assert.doesNotMatch(String(out.result.error), /[A-Za-z]{4}/, 'no git message for the member')
+  }
+
+  scenario('stops the sync with the work in place, however often, and goes through once it can be read', async t => {
+    const { world, a, b, git } = createRefusing(t)
+    b.write('x.md', 'b\n')
+    ok(await b.sync(), 'b')
+    a.write('x.md', 'a\n')
+
+    git.refuse = method => method === 'binaryCatFile'
+    for (let i = 0; i < 2; i++) {
+      stopped(await a.sync())
+      assert.equal(a.readText('x.md'), 'a\n')
+      assert.equal(world.serverFile('x.md')?.toString(), 'b\n')
+      assert.deepEqual(a.backups(), [], 'no empty backup for a try that saved nothing')
+    }
+
+    git.refuse = () => false
+    const out = ok(await a.sync(), 'a')
+    assert.deepEqual(out.result.conflictFiles, ['x.md'])
+    assert.deepEqual(copies(a), ['a\n'])
+    await settleAndCheck(world)
+  })
+
+  scenario('content that git told only in part is never kept as the copy: it stops the same way', async t => {
+    const { world, a, b, git } = createRefusing(t)
+    b.write('x.md', 'b\r\n')
+    ok(await b.sync(), 'b')
+    a.write('x.md', 'a whole\r\nversion\r\n')
+
+    git.cutShort = true
+    stopped(await a.sync())
+    assert.equal(a.readText('x.md'), 'a whole\r\nversion\r\n')
+    assert.deepEqual(a.backups(), [])
+
+    git.cutShort = false
+    ok(await a.sync(), 'a')
+    assert.deepEqual(copies(a), ['a whole\r\nversion\r\n'])
+    await settleAndCheck(world)
+  })
+
+  scenario('one earlier version of several stops it the same way', async t => {
+    const { world, a, b, git } = createRefusing(t)
+    for (const file of ['x.md', 'y.md']) b.write(file, 'b\n')
+    ok(await b.sync(), 'b')
+    a.write('x.md', 'first\n')
+    a.write('y.md', 'first y\n')
+    a.git(['commit', '-qam', 'first version'])
+    const first = a.git(['rev-parse', 'HEAD:x.md']).trim()
+    a.write('x.md', 'second\n')
+    a.write('y.md', 'second y\n')
+
+    git.refuse = (method, args) => method === 'binaryCatFile' && args.includes(first)
+    stopped(await a.sync())
+    assert.equal(a.readText('x.md'), 'second\n')
+
+    git.refuse = () => false
+    ok(await a.sync(), 'a')
+    for (const version of ['first\n', 'first y\n', 'second\n', 'second y\n']) assert.ok(copies(a).includes(version), version)
+    await settleAndCheck(world)
+  })
+
+  scenario('when what was begun cannot be undone either, the next sync undoes it and goes through', async t => {
+    const { world, a, b, git } = createRefusing(t)
+    b.write('x.md', 'b\n')
+    ok(await b.sync(), 'b')
+    a.write('x.md', 'a\n')
+
+    git.refuse = (method, args) => method === 'binaryCatFile' || (method === 'rebase' && args.includes('--abort'))
+    a.mayLeaveOperation = true
+    stopped(await a.sync())
+    assert.equal(fs.existsSync(a.path('.git/rebase-merge')), true, 'stopped half-way')
+
+    git.refuse = () => false
+    a.mayLeaveOperation = false
+    ok(await a.sync(), 'a')
+    assert.ok(copies(a).includes('a\n'))
+    await settleAndCheck(world)
+  })
+
+  scenario('a git that says nothing of which versions there are stops it too', async t => {
+    const { world, a, b } = createRefusing(t)
+    b.write('x.md', 'b\n')
+    ok(await b.sync(), 'b')
+    a.write('x.md', 'a\n')
+    a.emptyNextRaw(args => args[0] === 'ls-files' && args.includes('-u'))
+
+    stopped(await a.sync())
+    assert.equal(a.readText('x.md'), 'a\n')
+
+    ok(await a.sync(), 'a')
+    assert.deepEqual(copies(a), ['a\n'])
+    await settleAndCheck(world)
+  })
+
+  scenario('a file the member deleted has nothing to save, and does not stop it', async t => {
+    const { world, a, b } = createRefusing(t)
+    b.write('x.md', 'b\n')
+    ok(await b.sync(), 'b')
+    fs.rmSync(a.path('x.md'))
+
+    ok(await a.sync(), 'a')
+    assert.equal(a.readText('x.md'), 'b\n')
+    await settleAndCheck(world)
+  })
+})
+
 describe('an earlier version that cannot be saved', { concurrency: CONCURRENCY }, () => {
   scenario('stops the sync the same way', async t => {
     const { world, a, b } = create(t)
@@ -878,9 +1015,9 @@ describe('a leftover index.lock', { concurrency: CONCURRENCY }, () => {
     // … but another that began in the meantime is asked about, too.
     const next = { code: 0, stdout: '   43 S    git\n' }
     let listed = 0
-    assert.equal(await gitRunningIn(root, async (command, args) => {
+    assert.equal(await gitRunningIn(root, async command => {
       if (command === 'ps') return listed++ === 0 ? PS : next
-      return args.includes('43') ? { code: 0, stdout: `p43\nfcwd\nn${root}\n` } : { code: 1, stdout: '' }
+      return listed > 1 ? { code: 0, stdout: `p43\nfcwd\nn${root}\n` } : { code: 1, stdout: '' }
     }), 'yes')
     fs.rmSync(root, { recursive: true })
   })

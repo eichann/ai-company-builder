@@ -1,7 +1,8 @@
 /**
  * The company's AI sandbox setting (shared/core/agent-sandbox.ts) → each
  * agent's own built-in sandbox configuration (pure: no Node, Electron or SDK
- * imports; paths are POSIX — Windows is record-only, owner decision 2026-10-25).
+ * imports). Paths are POSIX, or a Windows PC's where the home folder is one
+ * (sandbox-windows.ts); Windows is record-only, owner decision 2026-10-25.
  *
  * The app does not sandbox anything itself. It hands this to:
  * - Claude Code: the SDK `sandbox` option (the CLI's `--settings` layer) plus
@@ -21,6 +22,8 @@
 
 import { normalizeSandboxDomain, sandboxAllowsHost, type AgentSandboxSettings } from '../../../shared/core/agent-sandbox'
 import { lookalikeKey } from '../../../shared/core/paths'
+import { isWindowsPath, mountedPath } from '../pc-path'
+import { windowsCachePlaces, windowsCommandNames, windowsPlace, windowsSecretPlaces, windowsWithin, type WindowsDataDirs } from './sandbox-windows'
 
 /**
  * Places no sandboxed AI command may read: SSH / cloud / package-registry
@@ -87,6 +90,8 @@ export interface SandboxHost {
   serverHost?: string
   /** Where the agent CLIs keep their settings when moved (`CODEX_HOME`, `CLAUDE_CONFIG_DIR`; absolute or `~/`). */
   agentConfigDirs?: { codex?: string; claude?: string }
+  /** A Windows PC's own facts: where its programs keep their data, and its names on the network. */
+  windows?: { dataDirs?: WindowsDataDirs; pcNames?: readonly string[] }
 }
 
 /**
@@ -110,6 +115,11 @@ export interface ResolvedSandbox {
   /** Only the company folder / tool folders that lie inside a denied place. */
   allowRead: string[]
   allowWrite: string[]
+  /**
+   * On a Windows PC only. `unread`: a place to deny is written in a way that cannot be read here, so the lists above
+   * lack it — never a sandbox to rely on (`decideTurnSandbox`, `sandboxKeepsPlaceUnread`).
+   */
+  windows?: { unread: boolean; dataDirs?: WindowsDataDirs; pcNames?: readonly string[] }
 }
 
 function trimSlash(value: string): string {
@@ -120,6 +130,7 @@ function trimSlash(value: string): string {
 
 /** `~/x` → `<home>/x`; absolute paths stay; anything else → undefined. */
 export function expandHomePath(value: string, home: string): string | undefined {
+  if (isWindowsPath(home)) return windowsPlace(value, home)
   const base = trimSlash(home)
   if (value === '~') return base
   if (value.startsWith('~/')) return trimSlash(`${base}/${value.slice(2)}`)
@@ -127,11 +138,17 @@ export function expandHomePath(value: string, home: string): string | undefined 
   return undefined
 }
 
-/** `inner` is `outer` or inside it (lexically, NFC). */
+/** `inner` is `outer` or inside it (lexically, NFC). A Windows spelling that only may be is not: `mayBeInside`. */
 export function isSameOrInside(inner: string, outer: string): boolean {
+  if (isWindowsPath(outer)) return windowsWithin(inner, outer) === 'yes'
   const a = trimSlash(inner.normalize('NFC'))
   const b = trimSlash(outer.normalize('NFC'))
   return a === b || a.startsWith(b === '/' ? '/' : `${b}/`)
+}
+
+/** The same where a yes keeps a place closed: a Windows spelling that may be the place counts as it. */
+function mayBeInside(inner: string, outer: string, pc: { windows?: { pcNames?: readonly string[] } }): boolean {
+  return isWindowsPath(outer) ? windowsWithin(inner, outer, pc.windows?.pcNames) !== 'no' : isSameOrInside(inner, outer)
 }
 
 function unique(values: Iterable<string | undefined>): string[] {
@@ -142,9 +159,13 @@ function unique(values: Iterable<string | undefined>): string[] {
 
 /** Merge the company setting with this computer's facts. */
 export function resolveSandbox(settings: Pick<AgentSandboxSettings, 'allowedDomains' | 'deniedReadPaths'>, host: SandboxHost): ResolvedSandbox {
+  const windows = isWindowsPath(host.home)
   const expand = (value: string) => expandHomePath(value, host.home)
-  const fixed = unique([...SECRET_READ_PATHS, ...agentLoginFiles(host.agentConfigDirs), ...(host.appDataDirs ?? [])].map(expand))
-  const denyRead = unique([...fixed, ...settings.deniedReadPaths.map(expand)])
+  let unread = false
+  const deny = (value: string) => { const place = expand(value); if (place === undefined) unread = true; return place }
+  const secrets = windows ? [...SECRET_READ_PATHS.filter(place => !/^~?\/Library\//.test(place)), ...windowsSecretPlaces(host.windows?.dataDirs)] : SECRET_READ_PATHS
+  const fixed = unique([...secrets, ...agentLoginFiles(host.agentConfigDirs), ...(host.appDataDirs ?? [])].map(deny))
+  const denyRead = unique([...fixed, ...settings.deniedReadPaths.map(deny)])
   // The company folder and the tools must stay readable when the company
   // denies a folder around them: re-allow one only when such a denied place
   // contains it, never one inside a secret place, and never one that would
@@ -152,14 +173,15 @@ export function resolveSandbox(settings: Pick<AgentSandboxSettings, 'allowedDoma
   const needed = unique([host.companyRoot, ...(host.toolDirs ?? [])].map(value => value ? expand(value) : undefined))
   const allowRead = needed.filter(root =>
     denyRead.some(denied => isSameOrInside(root, denied)) &&
-    !fixed.some(secret => isSameOrInside(root, secret)) &&
-    !denyRead.some(denied => !isSameOrInside(root, denied) && isSameOrInside(denied, root)))
+    !fixed.some(secret => mayBeInside(root, secret, host)) &&
+    !denyRead.some(denied => !isSameOrInside(root, denied) && mayBeInside(denied, root, host)))
   const allowedDomains = unique([
     ...settings.allowedDomains.map(normalizeSandboxDomain),
     normalizeSandboxDomain(host.serverHost),
   ])
-  const allowWrite = unique(CACHE_WRITE_PATHS.map(expand)).filter(path => !denyRead.some(denied => isSameOrInside(path, denied)))
-  return { allowedDomains, denyRead, allowRead, allowWrite }
+  const caches = windows ? windowsCachePlaces(host.windows?.dataDirs) : CACHE_WRITE_PATHS
+  const allowWrite = unique(caches.map(expand)).filter(path => !denyRead.some(denied => mayBeInside(path, denied, host)))
+  return { allowedDomains, denyRead, allowRead, allowWrite, ...(windows ? { windows: { ...host.windows, unread } } : {}) }
 }
 
 /** Claude Code's sandbox settings (the SDK's `SandboxSettings` subset the app sets). */
@@ -194,7 +216,7 @@ export function claudeSandboxOptions(resolved: ResolvedSandbox): { sandbox: Clau
     },
     permissionsDeny: [
       ...CLAUDE_WEB_TOOLS,
-      ...resolved.denyRead.flatMap(path => [`Read(/${path})`, `Read(/${path}/**)`]),
+      ...resolved.denyRead.map(mountedPath).flatMap(path => [`Read(/${path})`, `Read(/${path}/**)`]),
     ],
   }
 }
@@ -237,9 +259,10 @@ export function codexSandboxConfig(resolved: ResolvedSandbox): Record<string, un
  * (`codexSandboxConfig`) — and no allowed root or writable place contains it. Lexical (NFC), like the rest.
  */
 export function sandboxKeepsPlaceUnread(resolved: ResolvedSandbox, place: string, companyRoot: string | undefined): boolean {
-  if (companyRoot && isSameOrInside(place, companyRoot)) return false
-  if (resolved.allowRead.some(root => isSameOrInside(place, root))) return false
-  if (resolved.allowWrite.some(path => isSameOrInside(place, path))) return false
+  if (resolved.windows?.unread) return false
+  if (companyRoot && mayBeInside(place, companyRoot, resolved)) return false
+  if (resolved.allowRead.some(root => mayBeInside(place, root, resolved))) return false
+  if (resolved.allowWrite.some(path => mayBeInside(place, path, resolved))) return false
   return resolved.denyRead.some(denied =>
     isSameOrInside(place, denied) && !resolved.allowRead.some(root => isSameOrInside(root, denied)))
 }
@@ -301,6 +324,7 @@ export function sandboxConcern(resolved: ResolvedSandbox, tool: string, input: u
     const command = Array.isArray(value.command) ? value.command.filter(w => typeof w === 'string').join(' ') : typeof value.command === 'string' ? value.command : ''
     if (!command) return undefined
     if (commandHosts(command).some(host => !sandboxAllowsHost(resolved.allowedDomains, host))) return 'host'
+    if (isWindowsPath(home)) return windowsCommandNames(command, resolved.denyRead, home, resolved.windows?.dataDirs) ? 'read' : undefined
     const homeBase = trimSlash(home)
     const text = command.replace(/\$\{?HOME\}?(?=\/)/g, homeBase).replace(/(^|[\s'"=:])~(?=\/)/g, `$1${homeBase}`)
     if (resolved.denyRead.some(place => containsPath(text, place))) return 'read'
@@ -308,6 +332,10 @@ export function sandboxConcern(resolved: ResolvedSandbox, tool: string, input: u
   }
   if (READ_TOOLS.has(tool)) {
     const raw = [value.file_path, value.path, value.notebook_path].find((v): v is string => typeof v === 'string' && v.length > 0)
+    if (raw && isWindowsPath(home)) {
+      const place = windowsPlace(raw, home, cwd ?? home)
+      return place === undefined || resolved.denyRead.some(denied => mayBeInside(place, denied, resolved)) ? 'read' : undefined
+    }
     const named = raw ? expandHomePath(raw, home) ?? (cwd?.startsWith('/') ? `${cwd}/${raw}` : undefined) : undefined
     const path = named ? lexicalPath(named) : undefined
     if (path && resolved.denyRead.some(place => isSameOrInside(path, place))) return 'read'
@@ -321,8 +349,9 @@ const FILE_TOOL_KEYS: Readonly<Record<string, readonly string[]>> = {
   Write: ['file_path'], Edit: ['file_path'], MultiEdit: ['file_path'], NotebookEdit: ['notebook_path'],
 }
 
-/** `.` and `..` resolved in an absolute POSIX path (enforce never runs on Windows). */
+/** `.` and `..` resolved in an absolute path (`windowsPlace` has resolved a Windows one, as Windows does: before any link). */
 function lexicalPath(absolute: string): string {
+  if (isWindowsPath(absolute)) return absolute
   const out: string[] = []
   for (const part of absolute.split('/')) {
     if (part === '' || part === '.') continue
@@ -339,7 +368,7 @@ function rawAbsolute(value: string, home: string, base: string): string | undefi
 }
 
 /** One place a file tool names: `lexical` (`..` resolved as written) and `raw` (for the disk: links before `..`). */
-export interface FileToolPlace { lexical: string; raw: string; search: boolean }
+export interface FileToolPlace { lexical: string; raw: string; search: boolean; /** A Windows spelling that is not read: as it was given. */ unread?: true }
 
 /** The fixed folder a Glob pattern starts from (the segments before the first wildcard). */
 function globHead(pattern: string): string {
@@ -347,6 +376,9 @@ function globHead(pattern: string): string {
   const at = parts.findIndex(part => /[*?[\]{}]/.test(part))
   return (at < 0 ? parts : parts.slice(0, at)).join('/') || (pattern.startsWith('/') ? '/' : '.')
 }
+
+/** A pattern written on Windows may cut its folders with `\\`. */
+const asGlob = (pattern: string, home: string): string => isWindowsPath(home) ? pattern.replace(/\\/g, '/') : pattern
 
 const SEARCH_TOOLS = new Set(['Grep', 'Glob', 'LS'])
 
@@ -358,16 +390,22 @@ export function fileToolPlaces(tool: string, input: unknown, home: string, cwd: 
   const search = SEARCH_TOOLS.has(tool)
   const places: FileToolPlace[] = []
   const add = (raw: string | undefined) => { if (raw) places.push({ lexical: lexicalPath(raw), raw, search }) }
+  const absolute = (given: string, from: string): string | undefined => {
+    if (!isWindowsPath(home)) return rawAbsolute(given, home, from)
+    const place = windowsPlace(given, home, from)
+    if (place === undefined) places.push({ lexical: given, raw: given, search, unread: true })
+    return place
+  }
   let base = cwd
   for (const key of keys) {
     const given = value[key]
     if (typeof given !== 'string' || !given) continue
-    const raw = rawAbsolute(given, home, cwd)
+    const raw = absolute(given, cwd)
     add(raw)
     if (raw) base = raw
   }
-  if (tool === 'Glob' && typeof value.pattern === 'string' && value.pattern) add(rawAbsolute(globHead(value.pattern), home, base))
-  if (search && places.length === 0) add(cwd)
+  if (tool === 'Glob' && typeof value.pattern === 'string' && value.pattern) add(absolute(globHead(asGlob(value.pattern, home)), base))
+  if (search && places.length === 0) add(isWindowsPath(home) ? absolute(cwd, home) : cwd)
   return places
 }
 
@@ -377,7 +415,7 @@ function globMayClimb(pattern: string): boolean {
 }
 
 /** An absolute path's key on a folding disk, still absolute (`lookalikeKey` drops the leading `/`). */
-const placeKey = (place: string): string => `/${lookalikeKey(trimSlash(place.normalize('NFC')))}`
+const placeKey = (place: string): string => `/${lookalikeKey(trimSlash((isWindowsPath(place) ? place.replace(/\\/g, '/') : place).normalize('NFC')))}`
 
 /**
  * Under enforce: does this Claude Code file tool's call reach a place the sandbox keeps unread
@@ -412,10 +450,12 @@ export function deniedFileToolPlace(
   })
   const value = input && typeof input === 'object' ? input as Record<string, unknown> : {}
   // A pattern that may climb out of its head cannot be judged by its head: refused under enforce.
-  if (tool === 'Glob' && typeof value.pattern === 'string' && globMayClimb(value.pattern)) return value.pattern
+  if (tool === 'Glob' && typeof value.pattern === 'string' && globMayClimb(asGlob(value.pattern, place.home))) return value.pattern
   for (const written of fileToolPlaces(tool, input, place.home, place.cwd)) {
+    if (written.unread) return written.raw
     for (const candidate of [written.lexical, place.realPath(written.raw)]) {
       if (!candidate) continue
+      if (resolved.denyRead.some(d => isWindowsPath(d) && windowsWithin(candidate, d, resolved.windows?.pcNames) === 'unknown')) return candidate
       const key = placeKey(candidate)
       const hit = denied.find(d => isSameOrInside(key, d))
       if (hit !== undefined && !allowed.some(a => isSameOrInside(key, a) && isSameOrInside(a, hit))) return candidate
@@ -488,13 +528,14 @@ export type TurnSandboxDecision =
 
 /**
  * The member's mode for this turn. `enforce` with an agent that cannot take
- * the sandbox (registry `capabilities.sandbox`) runs as `observe`
+ * the sandbox (registry `capabilities.sandbox`), or with a place to deny that
+ * cannot be read on this Windows PC, runs as `observe`
  * (`degraded`: the caller applies the company's `onUnavailable`).
  */
 export function decideTurnSandbox(settings: AgentSandboxSettings, host: SandboxHost, canEnforce: boolean): TurnSandboxDecision {
   if (settings.mode === 'off') return { mode: 'off' }
   const resolved = resolveSandbox(settings, host)
-  if (settings.mode === 'enforce' && !canEnforce) return { mode: 'observe', resolved, onUnavailable: settings.onUnavailable, degraded: true }
+  if (settings.mode === 'enforce' && (!canEnforce || resolved.windows?.unread)) return { mode: 'observe', resolved, onUnavailable: settings.onUnavailable, degraded: true }
   return { mode: settings.mode, resolved, onUnavailable: settings.onUnavailable, degraded: false }
 }
 

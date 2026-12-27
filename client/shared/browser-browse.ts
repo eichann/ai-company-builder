@@ -595,7 +595,7 @@ export interface BrowserBrowseSurface {
    * address…), `refused` when the last check right before acting found the element is no longer what the snapshot showed,
    * or something else lies over it (agent-browser.md "What a press did").
    */
-  act(action: BrowserBrowseAction, signal: AbortSignal): Promise<BrowserActResult>
+  act(action: BrowserBrowseAction, signal: AbortSignal, how?: BrowserActHow): Promise<BrowserActResult>
   /**
    * What these fields (refs of the last snapshot; text, date and select) hold now, in order, in one read: a text field's value,
    * a select's chosen option as its words. Null for one that is gone or a password field; null for all: not read. Optional: a
@@ -958,6 +958,9 @@ export const BROWSER_OPERATOR_BROWSE_PROMPT = browseOperatorPrompt({ actions: OP
 export type BrowserOperatorHistoryEntry = Omit<BrowserBrowseHistoryEntry, 'do' | 'ref'> & {
   do?: string; type?: string; action?: string; ref?: number; target?: number; path?: string
 }
+
+/** `reopen`: the app asked for the page to be opened again (`unknown-reopen`), so a `go` to its own address keeps the screen its `#` names. Never the operator's to say. */
+export interface BrowserActHow { reopen?: boolean }
 
 /**
  * What is known of a write a `fill`'s fields made that is not known to be with the site: `kept-back`, one to a target of the

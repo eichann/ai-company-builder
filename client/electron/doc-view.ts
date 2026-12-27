@@ -79,6 +79,19 @@ const PLAYER_PAGE_RELOADS = 3
 /** Chromium's net error for a request a `webRequest` hook cancelled. */
 const ERR_BLOCKED_BY_CLIENT = -20
 
+/** A view that took the focus without the member's click in it gives the keyboard back to the app's page. */
+function giveKeyboardBack(contents: WebContents, view: { shown: () => boolean; gone: () => boolean; clickedAt: () => number; focusApp: () => void }) {
+  contents.on('focus', () => {
+    const hidden = !view.shown()
+    if (hidden) view.focusApp()
+    // A hidden one is looked at again at once: on Windows the view still takes the focus given away in its own event.
+    setTimeout(() => {
+      if (view.gone() || contents.isDestroyed() || !contents.isFocused()) return
+      if (!view.shown() || Date.now() - view.clickedAt() > FOCUS_CLICK_WINDOW_MS) view.focusApp()
+    }, hidden ? 0 : FOCUS_CHECK_DELAY_MS)
+  })
+}
+
 /** A scroll position read from a document: two finite numbers, else none. */
 function scrollPosition(value: unknown): [number, number] | null {
   if (!Array.isArray(value) || value.length !== 2 || !value.every(v => typeof v === 'number' && Number.isFinite(v))) return null
@@ -411,13 +424,7 @@ export function createDocViewShell(options: DocViewShellOptions): DocViewPort & 
       // the app (the chat, typing), a page reloading or calling focus() must not use an older click.
       contents.on('blur', () => { lastPointerAt = -Infinity })
       // Focus stealing: a page load, `focus()` or `autofocus` must not take the member's keyboard.
-      contents.on('focus', () => {
-        if (!shown) { focusApp(); return }
-        setTimeout(() => {
-          if (gone || contents.isDestroyed() || !contents.isFocused()) return
-          if (!shown || Date.now() - lastPointerAt > FOCUS_CLICK_WINDOW_MS) focusApp()
-        }, FOCUS_CHECK_DELAY_MS)
-      })
+      giveKeyboardBack(contents, { shown: () => shown, gone: () => gone, clickedAt: () => lastPointerAt, focusApp })
       // A link to the web the member pressed: the navigation lock refused it (guard); the app asks
       // the member before the browser opens it. A page navigating by itself is not asked about.
       contents.on('will-frame-navigate', event => {
@@ -697,13 +704,7 @@ export function createDrivePlayerShell(options: DrivePlayerShellOptions): DriveP
       })
       contents.on('blur', () => { lastPointerAt = -Infinity })
       // Loading a page focuses its view (measured for the document's): the keyboard stays the app's unless clicked.
-      contents.on('focus', () => {
-        if (!shown) { focusApp(); return }
-        setTimeout(() => {
-          if (gone || contents.isDestroyed() || !contents.isFocused()) return
-          if (!shown || Date.now() - lastPointerAt > FOCUS_CLICK_WINDOW_MS) focusApp()
-        }, FOCUS_CHECK_DELAY_MS)
-      })
+      giveKeyboardBack(contents, { shown: () => shown, gone: () => gone, clickedAt: () => lastPointerAt, focusApp })
       contents.on('before-input-event', (event, input) => {
         if (input.type !== 'keyDown' || win.isDestroyed()) return
         // Escape while the viewer is full screen leaves it (as in the document's view).

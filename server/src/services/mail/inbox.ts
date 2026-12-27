@@ -74,6 +74,7 @@ export function createInboxService(deps: InboxDeps) {
     internalDomains: settings.internalDomains,
     insideAddress: settings.insideAddress,
     registerSource: polling.registerSource,
+    readSentNumbers: polling.readSentNumbers,
     receive,
     receiveOwnReply,
     awaitOwnMessage,

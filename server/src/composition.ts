@@ -594,8 +594,9 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     }),
     concerned,
     files: gitRecordFileWriter(),
-    // The OK of 「見てもらう」 against the versions handed over (record-engine/reviewed-files.ts): git for company files, the
-    // approver's own Google permission for Drive files (the Google connector, built below; called after construction only).
+    // A linked file's version now (record-engine/reviewed-files.ts), for the OK of 「見てもらう」 and an OK request's: git for
+    // company files, the looking member's own Google permission for Drive files (the Google connector, built below; called
+    // after construction only).
     handedFiles: {
       blobAt: gitBlobAt,
       driveNow: (member, fileId) => googleDrive.versionNow(member, fileId),
@@ -720,6 +721,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       plan: (m, actor, recordId, action, b) => recordEngine.planAct(m, actor, recordId, action, b),
       act: (m, actor, recordId, action, b, held, approved) => recordEngine.act(m, actor, recordId, action, b, held, approved),
     },
+    linkedFiles: recordEngine.linkedFiles,
     typeOwner: (companyId, type) => plugins.typeOwner(companyId, type),
     pluginLabel: (companyId, pluginId) => {
       const install = shared.companyData.forCompany(companyId).plugins.install(pluginId)
@@ -962,6 +964,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   outboundMail.onReplySent(reply => { inboxLane.inbox.receiveOwnReply(reply.companyId, reply.userId, replyAsIncoming(reply), reply.schedule) })
   // A new mail sent with 「返事を待つ」 (outbound-mail.md "Waiting for their answer"): the inbox waits for their answer.
   outboundMail.onAwaitingReply(a => { inboxLane.inbox.awaitOwnMessage({ ...a, channel: 'email' }) })
+  // A mail went out: the number it really has is read, so their answer is known by it (services/mail/sent-numbers.ts).
+  outboundMail.onMailSent((companyId, userId) => { void inboxLane.inbox.readSentNumbers(companyId, userId) })
   // lane B ▼
   const inboxLane = wireInboxLane({
     conn, ...shared, memberships: repos.memberships, serviceRecords, contactEngine: recordEngine, concerned,
@@ -973,6 +977,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     roles: connectorsLane.connectorRoles,
     onSlackSignal: listen => connectorsLane.onSlackSignal(listen),
     inboxSources: coreConnectors.inboxSources,
+    mailReader: coreConnectors.roleProviders.mailReader,
     // 予定を入れる (inbox.md "A meeting time settled by her reply"): her own calendar, her own grant's write permission.
     calendarWriter: coreConnectors.roleProviders.calendarWriter,
     calendarReader: coreConnectors.roleProviders.calendar,

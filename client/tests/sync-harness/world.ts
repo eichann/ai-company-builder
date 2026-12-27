@@ -1412,7 +1412,7 @@ ${how === 'cut' ? 'print(stdout.subarray(0, 3)); cutOff()' : `later(${how}, stdo
     }
     const durationMs = Date.now() - started
     this.results.push(result)
-    if (this.inFlight === 0 && !this.mayLeaveOperation) this.assertNoOperationInProgress()
+    if (this.inFlight === 0 && !this.mayLeaveOperation) this.assertNoOperationInProgress(result)
     this.recordCommitted(before)
     return { result, dialogs, logs, durationMs }
   }
@@ -1446,7 +1446,7 @@ ${how === 'cut' ? 'print(stdout.subarray(0, 3)); cutOff()' : `later(${how}, stdo
     this.currentDialogs = []
     this.currentLogs = []
     const answer = await withTimeout(runAutoSync(host, this.dir, 'company', mode, state), this.world.syncTimeoutMs, `${this.name}'s automatic ${mode}`)
-    if (!this.mayLeaveOperation) this.assertNoOperationInProgress()
+    if (!this.mayLeaveOperation) this.assertNoOperationInProgress(answer)
     if (answer.status === 'sent') {
       this.results.push(answer.result)
       this.recordCommitted(before)
@@ -1471,11 +1471,13 @@ ${how === 'cut' ? 'print(stdout.subarray(0, 3)); cutOff()' : `later(${how}, stdo
     return this.currentDialogs
   }
 
-  assertNoOperationInProgress(): void {
+  /** `answer`: what the sync said. A refusal that leaves the stop in place on purpose looks the same on disk as a sync that lost its way. */
+  assertNoOperationInProgress(answer?: unknown): void {
     const gitDir = path.join(this.dir, '.git')
     for (const marker of ['rebase-merge', 'rebase-apply', 'MERGE_HEAD', 'CHERRY_PICK_HEAD', 'index.lock']) {
       if (fs.existsSync(path.join(gitDir, marker))) {
-        throw new Error(`${this.name}: sync left .git/${marker} behind`)
+        const said = answer === undefined ? '' : `; it answered ${JSON.stringify(answer)}; its log: ${JSON.stringify(this.currentLogs.slice(-20))}`
+        throw new Error(`${this.name}: sync left .git/${marker} behind${said}`)
       }
     }
   }

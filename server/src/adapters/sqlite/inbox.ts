@@ -50,6 +50,11 @@ export function sqliteInboxRepository(conn: Database.Database, companyId: string
         .get(companyId, channel, messageId) as MessageRow | undefined
       return r ? message(r) : null
     },
+    sentBySource(reporterId, sourceRef) {
+      const r = conn.prepare(`SELECT ${MESSAGE_COLS} FROM inbox_messages WHERE company_id = ? AND source_ref = ? AND channel = 'email' AND direction = 'out' AND reporter_id = ?
+          ORDER BY seen_at, message_id LIMIT 1`).get(companyId, sourceRef, reporterId) as MessageRow | undefined
+      return r ? message(r) : null
+    },
     interactionsOf(channel, messageIds) {
       if (messageIds.length === 0) return []
       const marks = messageIds.map(() => '?').join(', ')

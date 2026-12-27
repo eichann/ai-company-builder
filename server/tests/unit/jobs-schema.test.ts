@@ -31,6 +31,9 @@ const LATER_INDEXES = [
   'memberships_role_known_update',
   'invitations_role_known_insert',
   'invitations_role_known_update',
+  // services/mail/sent-numbers.ts: a sent mail by its real number, and by the pointer of its copy.
+  'idx_outbound_sends_number',
+  'idx_inbox_messages_source',
   // records.md "Delivery order": a delivery number once per company.
   'idx_record_ledger_delivery',
   // jobs.md "The set watch (schema 5)" (4b-4 PR2): the ledger's rows by the state they went into, in delivery order.
@@ -87,6 +90,8 @@ const LATER_COLUMNS: Record<string, string[]> = {
   outbound_mail_versions: ['basis_json TEXT'],
   // inbox.md "A meeting time settled by her reply": who wrote each mail that came in.
   inbox_messages: ['from_digest TEXT'],
+  // services/mail/sent-numbers.ts: the number a sent mail really has.
+  outbound_sends: ['sent_number TEXT'],
   // The outside object an update is still open on, one at a time (services/plugins/plugin-operation-sending.ts).
   plugin_operations: ['open_on TEXT', 'approval_id TEXT'],
 }

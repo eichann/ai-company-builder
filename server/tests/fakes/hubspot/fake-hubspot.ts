@@ -142,7 +142,7 @@ export interface FakeHubSpot {
   meeting(id: string): { properties: Record<string, string | null>; archived: boolean; dealIds: string[]; contactIds: string[] } | null
   /** Every object (archived ones too) carrying this `acb_operation_id`: "was it created, and how often?". */
   withOperationId(value: string): { type: 'deals' | 'meetings'; id: string; archived: boolean }[]
-  /** Changes the indexing delay for objects created from now on. */
+  /** Changes the indexing delay for objects created, and deals changed outside, from now on. */
   setSearchIndexDelay(ms: number): void
   /** Someone in HubSpot changes a deal (the design's §2-4 case): bumps hs_lastmodifieddate. */
   changeDealOutside(id: string, properties: Record<string, string>): void
@@ -882,6 +882,7 @@ export function createFakeHubSpot(options: FakeHubSpotOptions = {}): FakeHubSpot
   function changeDealOutside(id: string, properties: Record<string, string>) {
     const d = liveDeal(id)
     writeDeal(d, validateDealProperties(d, properties))
+    if (searchIndexDelayMs > 0) d.indexedAt = now() + searchIndexDelayMs
   }
 
   function getCompany(c: Context, id: string): Result {
