@@ -477,10 +477,11 @@ export function sqliteRecordRepository(conn: Database.Database, companyId: strin
     if (filter.changedSince !== undefined) { where.push('s.updated_at >= ?'); params.push(filter.changedSince) }
     if (filter.finishedSince) {
       // Now in a final state of its type, entered (from another state) at or after `since`.
+      // `+l.at`: read each record's own entries, never every entry of the company since then for each record.
       where.push(`r.type || ' ' || s.state IN (SELECT json_extract(value, '$.type') || ' ' || json_extract(value, '$.state') FROM json_each(?))`)
       params.push(JSON.stringify(filter.finishedSince.finals))
       where.push(`EXISTS (SELECT 1 FROM record_ledger l WHERE l.company_id = r.company_id AND l.record_id = r.id AND l.to_state = s.state
-        AND (l.from_state IS NULL OR l.from_state <> l.to_state) AND l.at >= ?)`)
+        AND (l.from_state IS NULL OR l.from_state <> l.to_state) AND +l.at >= ?)`)
       params.push(filter.finishedSince.since)
     }
     if (filter.link) {
