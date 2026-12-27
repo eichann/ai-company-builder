@@ -51,6 +51,32 @@ test('short gits of other folders, one after another, do not make this folder lo
   }
 })
 
+test('a look that failed or was cut off is no proof that a git has ended', { skip }, async t => {
+  const root = fs.realpathSync(makeTempDir('acb-live-git-'))
+  t.after(() => fs.rmSync(root, { recursive: true }))
+  /** Six looks, then the list that tells whether the gits without a place have ended. */
+  const LAST_LIST = 7
+  for (const code of [1, null]) {
+    const busy = busyComputer({ successorIn: elsewhere, staying: [42] })
+    let lists = 0
+    assert.equal(await gitRunningIn(root, async (command, args) => {
+      if (command === 'ps' && ++lists === LAST_LIST) return { code, stdout: '' }
+      return busy(command, args)
+    }), 'unknown', `the last list: ${code}`)
+    assert.equal(lists, LAST_LIST)
+  }
+  // Cut off, it may have told a part of the places: no other look makes up for it.
+  const busy = busyComputer({ successorIn: elsewhere })
+  let looks = 0
+  assert.equal(await gitRunningIn(root, async (command, args) => {
+    const told = await busy(command, args)
+    if (command === 'ps') return told
+    looks += 1
+    return { ...told, code: null }
+  }), 'unknown', 'lsof cut off')
+  assert.equal(looks, 1)
+})
+
 test('a sync that stopped half-way is cleaned up while other folders keep git busy, and the member\'s edit is kept', { skip }, async t => {
   const world = World.create(t, { members: [{ name: 'a' }, { name: 'b' }], seed: { 'x.md': '0\n' } })
   const [a, b] = world.members
