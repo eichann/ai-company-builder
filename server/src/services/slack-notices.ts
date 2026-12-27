@@ -31,7 +31,7 @@
  * member gets one message with how many and the first titles, not one each. None is dropped to the batch's cap.
  */
 import { implementsInterface, noTurnStates } from '../../shared/core/record-types'
-import { isWaitsBeforeKey, waitOfRoundKey, waitsBeforeText, waitStateLabel, waitText } from '../../shared/core/type-waits'
+import { dayOfWaitsKey, isWaitsBeforeKey, waitOfNotice, waitsBeforeText, waitsOfDayText, waitStateLabel, waitText } from '../../shared/core/type-waits'
 import type { CompanyDataSource } from '../ports/company-data'
 import type { NotificationRow, ToldOutside } from '../ports/notifications'
 import { currentTypes } from './record-index'
@@ -134,13 +134,20 @@ export function createSlackNotices(deps: SlackNoticesDeps) {
       if (row.kind === 'state_waiting') {
         // Written a moment ago for whoever reads the record: said only while it is still in that state.
         const entry = rec && rec.removedAt === null ? records.arrivals([rec.id])[0] : undefined
-        if (!rec || !state || entry?.version !== row.recordVersion) continue
+        const ofDay = dayOfWaitsKey(row.dedupeKey) !== null && Number(row.action) > 1
+        // A day's count stands though the one record it names moved on a moment ago.
+        if (!rec || !state || (!ofDay && entry?.version !== row.recordVersion)) continue
+        let values: Record<string, unknown> = {}
+        try { values = JSON.parse(state.fields) as Record<string, unknown> } catch { /* said without its day */ }
+        const wait = waitOfNotice(row.dedupeKey, def, state.state, values)
+        if (wait?.moved && !ofDay) continue
         const of = waits.get(row.userId) ?? { one: [], before: [] }
         waits.set(row.userId, of)
         const title = shortTitle(rec.title)
-        if (isWaitsBeforeKey(row.dedupeKey) && Number(row.action) > 1) of.before.push(waitsBeforeText(title, def?.label, Number(row.action)))
+        if (ofDay) of.before.push(waitsOfDayText(title, Number(row.action)))
+        else if (isWaitsBeforeKey(row.dedupeKey) && Number(row.action) > 1) of.before.push(waitsBeforeText(title, def?.label, Number(row.action)))
         else if (!of.one.some(o => o.recordId === rec.id)) {
-          of.one.push({ recordId: rec.id, title, label: waitStateLabel(def, state.state), text: waitText(title, def, waitOfRoundKey(row.dedupeKey), { state: state.state, standing: true }) })
+          of.one.push({ recordId: rec.id, title, label: waitStateLabel(def, state.state), text: waitText(title, def, wait?.wait ?? null, { state: state.state, standing: true, due: wait?.due ?? null }) })
         }
         continue
       }
