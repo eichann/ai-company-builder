@@ -1,0 +1,8 @@
+# What the training sample takes and gives (its site and its writes stand in browser.yaml alone).
+contract: 0
+label: 講座に申し込む
+about: 講座と受講する日を渡すと、1人分の受講を申し込む
+effect: write
+takes:
+  course: { label: 講座, kind: text }
+  day: { label: 受講する日, kind: date }
