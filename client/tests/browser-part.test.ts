@@ -472,6 +472,8 @@ test('what the AI points at is taken as it is written there; where something els
   const number = (cell: string, words?: string) => read('points', '得点', cell, words), code = (cell: string, words?: string) => read('certificate_no', '修了証番号', cell, words)
   assert.deepEqual([number('1,200'), number('1,200円'), number('1,200円', '1,200'), number('-3')], [[1200, undefined], [1200, undefined], [1200, undefined], [-3, undefined]])
   assert.deepEqual([number('1,200円(税込)', '1,200円'), number('取消 1,200円', '1,200円'), number('約3', '3')], [[1200, 'part'], [1200, 'part'], [3, 'part']])
+  // Under another heading the AI's; the counter beside it is the number's own, not another word.
+  assert.deepEqual([read('points', '点', '1,200円', '1,200'), read('certificate_no', '証書', 'No.1042 / A.1042', '1042')], [[1200, 'whole'], null])
   // A number with what makes it another one is none, however little of it is pointed at.
   assert.deepEqual([number('(3)'), number('(3)', '3'), number('▲3', '3'), number('3千円', '3'), number('取消 1,200円')], [null, null, null, null, null])
   assert.deepEqual([code('C-0001'), code('0012'), code('「C-0001」')], [['C-0001', undefined], ['0012', undefined], ['C-0001', undefined]])

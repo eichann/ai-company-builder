@@ -51,11 +51,11 @@ function rowsNamed(page: PointPage, k: string): PointPage['lines'] {
 /**
  * The line is a list's row of another thing: in the column where the thing's number stands, another one. A first column
  * holds the numbers themselves, so anything else there is another thing; any other column may hold a page's values beside
- * their headings, so there it must be written like the number (one of letters alone: in a table too wide for such a page). Of
+ * their headings, so there it must be written like the number (one of letters alone has no such form). Of
  * two columns, what is pointed at in the second is such a page's: 証書 No. | C-0001 below 受講番号 | T-1.
  */
 const rowOfAnother = ({ line: { cells }, words }: PointedPlace, page: PointPage, k: string) => cells !== null && page.lines.some(l =>
-  l.cells?.length === cells.length && l.cells.some((c, i) => (i === 0 || cells.length > 2 || cells[0].includes(said(words))) && names(c, k) && !names(cells[i], k) && (i === 0 || (!/\p{N}/u.test(k) && cells.length > 2) ? bare(cells[i]) !== '' : likeKey(cells[i], k).length > 0)))
+  l.cells?.length === cells.length && l.cells.some((c, i) => (i === 0 || cells.length > 2 || cells[0].includes(said(words))) && names(c, k) && !names(cells[i], k) && (i === 0 || !/\p{N}/u.test(k) ? bare(cells[i]) !== '' : likeKey(cells[i], k).length > 0)))
 
 /** The day the AI takes the words for, held to them: its month and day are written there, and so is its year where one is (in them or right before). */
 function dayMeant({ means, line, words }: PointedPlace): PointValue | null {
