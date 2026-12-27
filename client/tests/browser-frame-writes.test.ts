@@ -599,6 +599,8 @@ interface WorkWorld {
   /** Where 保存 writes to (else `/coupons`), and what the operator's page shows. */
   savePath?: string
   shows?: Partial<BrowserPageSnapshot>
+  /** From which look on it is that (default: the first). */
+  showsFrom?: number
   /** The server's answer to an addition to the promise (else taken). */
   promiseAdd?: BrowserLinesAnswer
   /** The account marker's digest each read gives, in order (the last one repeats); absent: the window cannot read it. */
@@ -659,7 +661,7 @@ function workWorld(over: Partial<WorkWorld> = {}) {
       if (++snapshots === w.saveOnSnapshot && hooks) {
         void hooks.holdWrite(held(w.site, 'POST', '/coupons', JSON_TYPE, '{"title":"自動"}', () => new Promise<void>(r => setTimeout(r, w.siteDelayMs ?? 0))))
       }
-      const buttons = w.sends ? { elements: [...(w.shows?.elements ?? snapshot().elements), { ref: 90, role: 'button' as const, name: '保存', logLabel: '保存', sends: w.sends }] } : {}
+      const buttons = w.sends ? { elements: [...((snapshots >= (w.showsFrom ?? 0) ? w.shows?.elements : undefined) ?? snapshot().elements), { ref: 90, role: 'button' as const, name: '保存', logLabel: '保存', sends: w.sends }] } : {}
       return { ...snapshot('', w.signInFrom !== undefined && snapshots >= w.signInFrom, w.files !== undefined), ...(w.framesUnread ? { framesUnread: w.framesUnread } : {}), ...w.shows, ...buttons }
     },
     // The screen of this moment (memory only, for the operator): a marker no other channel could carry by chance.
@@ -2439,8 +2441,8 @@ test('a one-off request: a value the AI entered as given goes without a question
 })
 
 test('a one-off request: a hidden field that is not as in the preview is asked about once before the write leaves, by name and value on the card alone', async () => {
-  const run = async (id: string, yes: boolean, sends: WorkWorld['sends'], plan: Record<string, unknown> = {}, shows?: WorkWorld['shows']) => {
-    const t = await oneOff({ saveBody: JSON.stringify({ title: '冬のクーポン', ticket_id: id }), sends, ...(shows ? { shows } : {}), answers: [JSON.stringify({ ...JSON.parse(PLAN), ...plan }), CLICK_SAVE, DONE_PLAIN] }, [])
+  const run = async (id: string, yes: boolean, sends: WorkWorld['sends'], plan: Record<string, unknown> = {}, shows?: WorkWorld['shows'], showsFrom = 0) => {
+    const t = await oneOff({ saveBody: JSON.stringify({ title: '冬のクーポン', ticket_id: id }), sends, ...(shows ? { shows, showsFrom } : {}), answers: [JSON.stringify({ ...JSON.parse(PLAN), ...plan }), CLICK_SAVE, DONE_PLAIN] }, [])
     const unsure = JSON.stringify(viewOf(t.wiring)).includes(CW.carriedUnknown)
     const asked = await Promise.race([t.done.then(() => null), untilPromiseAsk(t.wiring)])
     if (asked) { t.wiring.allow(COMPANY, FRAME_RUN, yes); await t.done }
@@ -2473,6 +2475,8 @@ test('a one-off request: a hidden field that is not as in the preview is asked a
   const empty = { path: '/coupons', carries: [['ticket_id', ['']]] as Array<[string, string[]]>, shows: ['title'] }
   const link = { address: '/tickets/T-4', elements: [...snapshot().elements, { ref: 9, role: 'link' as const, name: '別の件', path: '/tickets/T-7', logLabel: '' }] }
   assert.deepEqual((await run('T-7', true, empty, {}, link)).asked, [CW.askCarried({ name: 'ticket_id', was: '', now: 'T-7', brief: true })])
+  // Shown it only while it worked: as well.
+  assert.notEqual((await run('T-7', true, empty, {}, { elements: link.elements }, 2)).asked, null)
   for (const id of ['T-4', '-540']) {
     const own = await run(id, true, empty, {}, link)
     assert.deepEqual([own.asked, own.details], [null, [CW.sentUnseen('ticket_id', id)]], id)
