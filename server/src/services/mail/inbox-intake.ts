@@ -267,7 +267,7 @@ export function createInboxIntake(ctx: InboxContext, after: Pick<InboxOwnReply, 
   function receive(companyId: string, reporterId: string, raw: unknown, departmentOnly = false, sentWith: DraftSchedule | null = null): IntakeOutcome {
     const outcome = takeIn(companyId, reporterId, raw, departmentOnly, sentWith)
     const msg = outcome === 'skipped' || departmentOnly || !deps.replyCame ? null : readMessage(raw)
-    if (msg && msg.outgoing !== true) {
+    if (msg) {
       try { deps.replyCame?.(companyId, reporterId, msg) } catch (err) { logError('inbox', 'a step an answer starts was not put down', err) }
     }
     return outcome

@@ -114,8 +114,8 @@ const repliesOf = async (user = sato.userId) => (await good(user, 'GET', '/me/pl
 const messageOf = (mailId: string) => (db.prepare('SELECT interaction_id FROM inbox_messages WHERE company_id = ? AND source_ref = ?').get(CO, `gmail:${mailId}`) as Json)?.interaction_id as string
 /** Whether the member's own AI may take the message up now. */
 const theirAi = async (interactionId: string) => (await call(sato.userId, 'POST', co('/ai-run-claims'), { recordId: interactionId, step: 'inbox-triage', deviceId: 'device-sr-0002', conversationId: `conv-own-${++n}` })).status
-const appIs = (version: string) => db.prepare(`INSERT INTO client_activity (user_id, company_id, client_version, last_seen_at, updated_at) VALUES (?, ?, ?, ?, ?)
-  ON CONFLICT DO UPDATE SET client_version = excluded.client_version`).run(sato.userId, CO, version, ts(), ts())
+const appIs = (version: string, user = sato.userId) => db.prepare(`INSERT INTO client_activity (user_id, company_id, client_version, last_seen_at, updated_at) VALUES (?, ?, ?, ?, ?)
+  ON CONFLICT DO UPDATE SET client_version = excluded.client_version`).run(user, CO, version, ts(), ts())
 async function begin(id = rows().at(-1)!.id as string) {
   const claimed = await call(sato.userId, 'POST', co('/step-arrival-claims'), { arrivalId: id, deviceId: 'device-sr-0001', conversationId: `conv-sr-${id}` })
   expect(claimed.status, JSON.stringify(claimed.body)).toBe(201)
@@ -228,6 +228,7 @@ describe('what is not such an answer', () => {
       const refs = (await good(user, 'POST', '/outbound-recipients', { bundleId: recordId })).recipients
       return (await good(user, 'POST', '/outbound', { bundleId: recordId, toRefs: [refs[0].ref], subject: `お伺い ${++n}`, body: 'x' })).draft.answerRead
     }
+    appIs(MAIL_REPLY_APP_VERSION, tanaka.userId)
     expect([await says(sato.userId), await says(tanaka.userId)]).toEqual([true, undefined])
     appIs('0.11.0')
     expect(await says(sato.userId)).toBeUndefined()
