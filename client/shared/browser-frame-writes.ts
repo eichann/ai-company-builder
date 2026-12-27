@@ -350,8 +350,9 @@ export interface PressCardItem {
 
 /** A label as two are compared: without a form's marks of a required field. */
 const plainLabel = (label: string) => browserPromiseLabelKey(label.replace(/[\s:：*＊※（(【[]*(?:必須|任意)?[\s:：*＊※）)】\]]*$/u, ''))
-/** Whether a value of this name was given or seen, so an empty field of it is out of the ordinary. */
-const hasValueFor = (known: ReadonlyArray<{ label: string; value: string }>, label: string) => known.some(k => k.value.trim() !== '' && plainLabel(k.label) === plainLabel(label))
+/** The value given or seen under this name (its own name for it), so an empty field of it is out of the ordinary; null: none. */
+const valueNameFor = (known: ReadonlyArray<{ label: string; value: string }>, label: string): string | null =>
+  known.find(k => k.value.trim() !== '' && plainLabel(k.label) === plainLabel(label))?.label ?? null
 
 /** A whole number of yen as the card shows it (「1,200 円」); anything else as sent. Never through a float. */
 export function pressMoneyText(value: string): string {
@@ -391,7 +392,7 @@ export function pressCardItems(frame: Pick<WorkFrame, 'path' | 'bind' | 'show' |
     if (!values.every(pressValueShowable)) return null
     const shown = values.map(v => (money.has(k) ? pressMoneyText(v) : v))
     const empty = shown.every(v => v === '')
-    items.push({ label, value: empty ? BROWSER_WORK_CARD_WORDS.pressEmpty : shown.join('、'), byAi: !bound, ...(empty && hasValueFor(known, label) ? { leftOut: true as const } : {}), ...(money.has(k) ? { money: true as const } : {}), ...(values.join('、') !== shown.join('、') ? { sent: values.join('、') } : {}) })
+    items.push({ label, value: empty ? BROWSER_WORK_CARD_WORDS.pressEmpty : shown.join('、'), byAi: !bound, ...(empty && valueNameFor(known, label) !== null ? { leftOut: true as const } : {}), ...(money.has(k) ? { money: true as const } : {}), ...(values.join('、') !== shown.join('、') ? { sent: values.join('、') } : {}) })
   }
   // What changes from one application to the next first (owner 12-23: the person looks at those): amounts, then the values
   // the person did not give (the record it writes to among them), then the person's own; the page's order within each.
@@ -455,7 +456,7 @@ function pressEveryField(frame: Pick<WorkFrame, 'path'>, shape: HeldWriteShape, 
     if (asked === null && label === null && r.value !== '') return { rank: 2, label: field, value: BROWSER_WORK_CARD_WORDS.pressUnread, byAi: true }
     const heading = headingOf(r.name) ?? r.name
     const wrong = label !== null && plainLabel(heading) !== plainLabel(label) && known.some(k => plainLabel(k.label) === plainLabel(heading))
-    const leftOut = r.value === '' && hasValueFor(known, heading)
+    const leftOut = r.value === '' && valueNameFor(known, heading) !== null
     const whole = label === null ? field : BROWSER_WORK_CARD_WORDS.pressField(label, field, wrong)
     // Too long for a row's heading: the site's name alone, marked.
     const fits = whole.length <= 200
@@ -463,6 +464,40 @@ function pressEveryField(frame: Pick<WorkFrame, 'path'>, shape: HeldWriteShape, 
   })
   return [...target, ...[0, 1, 2].flatMap(rank => items.filter(i => i.rank === rank).map(({ label, value, byAi, wrongField, leftOut }) => ({ label, value, byAi, ...(wrongField ? { wrongField } : {}), ...(leftOut ? { leftOut } : {}) })))]
 }
+
+/** What a run's done sends left empty so far: each field a given value's name stands at, by that name; and the names whose value some send carried, in whatever field. */
+export interface SentEmpty { empty: ReadonlyMap<string, string>; carried: ReadonlySet<string> }
+
+const bodyValues = (shape: HeldWriteShape): Array<[string, string[]]> =>
+  [...shape.fields].filter(([k]) => !browserPromiseImplicitField(k)).map(([k, sent]) => { const nested = shape.nested?.get(k); return [k, nested === undefined ? sent.map(browserValueText) : [nested]] })
+const wentEmpty = (values: readonly string[]) => values.every(v => v === '')
+/** Whether a send leaves a field empty at all: only then is its page asked what it calls its fields. */
+export const leavesEmpty = (shape: HeldWriteShape): boolean => bodyValues(shape).some(([, v]) => wentEmpty(v))
+
+/**
+ * The same after one more done send, by the rule of the ［申請する］ card (`valueNameFor`): a field sent empty though a value of
+ * its name was given. A field a later send fills, to
+ * whatever address, is no longer one (a page that saves as it is typed into makes the thing at one and goes on at another). `headings`: the
+ * page's own names; null for a send the person saw on a card of its own, which adds none. A box whose empty text stands
+ * for something chosen in a hidden field is still named: what is said is only that it was sent empty.
+ */
+export function sentEmptyAfter(was: SentEmpty, shape: HeldWriteShape, given: ReadonlyArray<{ label: string; value: string }>, headings: ReadonlyMap<string, BrowserFieldHeading> | null): SentEmpty {
+  const empty = new Map(was.empty)
+  const body = bodyValues(shape)
+  for (const [k, v] of body) {
+    if (!wentEmpty(v)) { empty.delete(k); continue }
+    if (headings === null || isSecretFieldName(k) || headings.get(k)?.secret) continue
+    const name = valueNameFor(given, headings.get(k)?.heading ?? k)
+    if (name !== null) empty.set(k, name)
+  }
+  // Compared without spaces and widths. A short value inside a longer one says nothing (12 in 2012).
+  const bare = (v: string) => v.normalize('NFKC').replace(/\s+/g, '')
+  const sent = body.flatMap(([, v]) => v.map(bare))
+  const went = given.filter(k => { const v = bare(k.value); return sent.some(s => s === v || (v.length >= 4 && s.includes(v))) }).map(k => k.label)
+  return { empty, carried: new Set([...was.carried, ...went]) }
+}
+/** The given values the run sent empty and never sent anywhere, by their names. */
+export const sentEmptyNames = (s: SentEmpty): string[] => [...new Set(s.empty.values())].filter(name => !s.carried.has(name))
 
 /**
  * The card of a `show: all` write, with what this run sent the site right before it below its own rows (`earlier`: that
@@ -1348,6 +1383,9 @@ export const BROWSER_WORK_WORDS = {
 } as const
 const WW = BROWSER_WORK_WORDS
 
+/** Beside the outcome, for the consultation AI: fixed words, no name (the card has them). */
+export const SENT_EMPTY_FOR_AI = '渡した値のうち、空のまま送った欄があります（欄の名前はカードに出しています）。全部入ったとは言わず、ユーザーにサイトの画面で確かめてもらってください。'
+
 /**
  * The consultation AI's words for a write run: fixed sentences and headings the company or the chat AI itself wrote —
  * the chat AI's own `items` by number, and the Skill's `after_read` patterns that could not be read (company-reviewed text,
@@ -1503,6 +1541,8 @@ export const BROWSER_WORK_CARD_WORDS = {
   stoppedSplit: '送ったものと送っていないものを下に分けています。',
   compare: (name: string) => `「${name}」と違う項目があります。意図した変更か確かめてください。`,
   sentDiffers: '送った値と、読み直した値が違う項目があります。サイトの画面で確かめてください。',
+  /** A send nobody pressed for: the given values whose field went empty, by name. */
+  sentEmpty: '値を渡したのに、空のまま送った欄があります。サイトの画面で確かめてください',
   byHand: (line: string) => `サイトの画面で、次の書き込みが入っているか確かめてください：${line}。アプリはもう一度は送りません。`,
   confirmNotNow: 'この書き込みについては、いま答えられません。',
   confirmTooEarly: 'まだ送られるかもしれないため、少し待ってから押してください。',
@@ -1633,6 +1673,8 @@ export interface WorkCardInput {
   framesUnread?: number
   /** It finished, and could not read every heading asked for. */
   missed?: boolean
+  /** The given values it sent empty (`sentEmptyNames`). */
+  sentEmpty?: readonly string[]
 }
 
 /** The card's rows for the site's confirm windows answered OK (none: no section). */
@@ -1672,6 +1714,7 @@ export function workResultCard(input: WorkCardInput): BrowserCard {
   }
   if (promisedDiffers.length > 0) checks.push({ label: CW.promisedDiffers, mark: 'ng', fields: promisedDiffers })
   if (machineDiffers.length > 0) checks.push({ label: CW.sentDiffers, mark: 'ng', fields: machineDiffers })
+  if (input.sentEmpty?.length) checks.push({ label: CW.sentEmpty, mark: 'ng', fields: input.sentEmpty.map(name => name.slice(0, 200)) })
   if (input.checks.length > 0) {
     sections.push({
       heading: CW.aiChecks,
