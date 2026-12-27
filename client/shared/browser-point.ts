@@ -465,6 +465,11 @@ export function wholeNumber(cell: string): number | null {
   const value = m && numberOf(m[4])
   return value === null ? null : value * (m![1] ?? m![2] ?? m![3] ? -1 : 1) || 0
 }
+/** The identifier `cell` is the whole of, every letter and digit kept (0012), a link's or a bracket's marks around it aside; null: a word is there too. */
+export function wholeCode(cell: string): string | null {
+  const text = said(cell).replace(/^[‹『「〔]/, '').replace(/[›』」〕]$/, '')
+  return CODE.test(text) ? text : null
+}
 /** The day (YYYY-MM-DD) `cell` is the whole of, its weekday and time aside; null for one without a year, or told by the clock of elsewhere (…Z). */
 export function wholeDay(cell: string): string | null {
   const text = said(cell)
@@ -505,6 +510,7 @@ export function pointMaterial(target: string, items: readonly PointItem[], page:
   }
 }
 
+export type ByAi = 'whole' | 'part'
 /**
  * One item's value and the line it was read from (outside text, for the person's screen alone; null when unsure). `around`:
  * the whole line, and the words above the value that may be its heading (outside text too): only to judge what the value is,
@@ -512,8 +518,8 @@ export function pointMaterial(target: string, items: readonly PointItem[], page:
  */
 export interface Pointed {
   value: PointValue; line: string | null; around?: { line: string; over: string[] }
-  /** Of a company's Skill (browser-part-read.ts): the AI's reading, which the app could not make sure of itself. */
-  byAi?: true
+  /** Of a company's Skill (browser-part-read.ts): the AI's reading, which the app could not make sure of itself. `part`: something else stands with the words in their place. */
+  byAi?: ByAi
   /** The same: unread, for the page has two rows with the thing's number. */
   twice?: true
 }

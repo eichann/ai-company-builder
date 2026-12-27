@@ -1917,7 +1917,7 @@ function refusalForAi(error: RecordsApiError): { error: string; code: string; ve
 function recordedItems(recorded: readonly RecordedCarried[]): Pick<CarriedRecordedCard, 'items' | 'computed'> {
   const computed = recorded.flatMap(({ label, value: { text, from } }) => ('calc' in from ? [{ label, value: text.length > 200 ? `${text.slice(0, 199)}…` : text, calc: from.calc }] : []))
   return {
-    items: recorded.flatMap(({ label, shown, asked, value: { text, from, byAi } }) => ('calc' in from ? [] : [{ label, value: shown ?? text, site: from.site, at: from.at, ...(byAi ? { aiLine: from.line } : {}), ...(asked ? { asked } : {}) }])),
+    items: recorded.flatMap(({ label, shown, asked, value: { text, from, byAi } }) => ('calc' in from ? [] : [{ label, value: shown ?? text, site: from.site, at: from.at, ...(byAi ? { aiLine: from.line, ...(byAi === 'part' ? { aiPart: true as const } : {}) } : {}), ...(asked ? { asked } : {}) }])),
     ...(computed.length > 0 ? { computed } : {}),
   }
 }

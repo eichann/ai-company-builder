@@ -7,7 +7,7 @@
  * The consultation AI is told a number and a date; of an identifier or other words only that they are there, and the page's line never
  * (`carriedWordsForAi` is the one place that writes them). Pure.
  */
-import type { PointValue } from './browser-point'
+import type { ByAi, PointValue } from './browser-point'
 import { NOTE_MAX } from '../../shared/core/record-values'
 import { COMPUTE_LIMITS } from '../../shared/core/plugin-compute-declaration'
 import { emptyComputeInputs, type AiCompute } from '../../shared/core/plugin-compute-tools'
@@ -38,7 +38,7 @@ export interface CarriedValue<F extends CarriedFrom = CarriedFrom> {
   /** Read for one record by a company's Skill (features/browser/part.ts): it goes into that record as it was then, into that field, and into no other. */
   own?: OwnPlace
   /** The AI's reading: the app found the words on the page, not that they are what was asked. Said wherever the value goes. */
-  byAi?: true
+  byAi?: ByAi
   /** The record's field and what stood in it, by which the thing was looked up on the site: for the person's card alone. */
   asked?: { field: string; value: string }
   /** A choice in the site's words, for the person (`text` is the company's own id of it). */
@@ -113,7 +113,7 @@ export const CARRIED_WORDS = {
   intro: '次の値だけは、アプリがサイトから読みました。別のサイトに入れるときは、browser_work の values の value に <<読んだ値N>> とだけ書いてください（アプリが元の値に置き換え、どこで読んだかを送る前のカードに出します）。会社の記録に残すときも、記録の操作の文字の欄に <<読んだ値N>> とだけ書けば、アプリが元の値を入れます。値を自分で書き写さないでください。',
   code: '番号（ここには書いていません）',
   text: '文字（ここには書いていません）',
-  byAi: '（画面の書き方が説明書と違うので、係の AI の読みです）',
+  byAi: { whole: '（画面の書き方が説明書と違うので、係の AI の読みです）', part: '（係の AI の読みです。画面では、この値の前後に別の字も書いてあります。どんな字かはここには書いていないので、ユーザーに画面の行を見てもらってください）' },
   /** Asked for by its heading and not read: said as it is, never filled in. */
   missing: (labels: readonly string[]) => `次のサイトへ渡せる値として読めなかったもの：${labels.map(l => `「${l}」`).join('、')}。値を推測して書かないでください。`,
   misplaced: '<<読んだ値N>> は、browser_work の values の value に、それだけを書いてください（ほかの文字と混ぜない・task や said や items や label には書かない）。サイトには何も書いていません。直して、もう一度呼んでください。',
@@ -139,7 +139,7 @@ export const CARRIED_WORDS = {
   /** 経緯's and the consultation's line of a value the app put into a record. */
   recorded: (label: string, value: string | null, site: string, when: string) => `「${label}」${value === null ? '' : `の「${value}」`}は、アプリが ${site} で ${when} に読んで、記録に入れた値です`,
   /** Added to it for the AI's reading: what to look at (`line`: the page's own, on the person's card alone). */
-  recordedByAi: (line: string | null) => (line === null ? '（AI の読み）' : `。AI の読みなので、合っているか見てください。画面の行：「${line}」`),
+  recordedByAi: (how: ByAi, line?: string) => (line === undefined ? (how === 'part' ? '（AI の読み。前後に別の字あり）' : '（AI の読み）') : `。AI の読みなので、合っているか見てください。${how === 'part' ? '画面では、前後に別の字もあります。' : ''}画面の行：「${line}」`),
   /** The same of a computed one (`calc`: the function's label; null: the reader does not use its plugin). */
   recordedCalc: (label: string, value: string | null, calc: string | null) => `「${label}」${value === null ? '' : `の「${value}」`}は、${calc === null ? '計算' : `計算「${calc}」`}の答えです`,
   /** A value read for one record, named anywhere else. */
@@ -179,7 +179,7 @@ export const computedTimes = (values: readonly WorkValue[], readAt: (iso: string
 
 /** What the consultation AI is told of the values just read, and of the asked headings (`missing`) no value was read for; '' for neither. */
 export function carriedWordsForAi(values: readonly CarriedValue[], missing: readonly string[] = []): string {
-  const said = (v: CarriedValue) => `・${refOf(v)}「${v.label}」：${v.kind === 'code' || v.kind === 'text' ? CARRIED_WORDS[v.kind] : v.text}${v.byAi ? CARRIED_WORDS.byAi : ''}`
+  const said = (v: CarriedValue) => `・${refOf(v)}「${v.label}」：${v.kind === 'code' || v.kind === 'text' ? CARRIED_WORDS[v.kind] : v.text}${v.byAi ? CARRIED_WORDS.byAi[v.byAi] : ''}`
   const free = values.filter(v => !v.own)
   const own = values.filter(v => v.own)
   return [
@@ -281,7 +281,7 @@ export function withCarriedValues(
 
 /** A value the app put into a record, or the server for it: the field's own label, and what was read or answered. */
 export interface RecordedCarried { label: string; value: CarriedValue; /** By which field of the record it was looked up, by that field's name. */ asked?: { label: string; value: string }; /** A choice by the field's own name of it. */ shown?: string; /** Of a computed one: the field the server was asked to put it into. */ field?: string }
-interface NotedCarried { label: string; value: { from: Pick<SiteFrom, 'site' | 'at'>; byAi?: true } }
+interface NotedCarried { label: string; value: { from: Pick<SiteFrom, 'site' | 'at'>; byAi?: ByAi } }
 
 /**
  * Where a recorded value came from, in the entry's note: the one form the app writes and 経緯 reads (`splitCarriedNote`), a
@@ -289,19 +289,19 @@ interface NotedCarried { label: string; value: { from: Pick<SiteFrom, 'site' | '
  * outside text. Older apps show the note as it is.
  */
 const NOTE_HEAD = 'アプリが入れた値'
-const NOTE_LINE_RE = /^【アプリが入れた値】(.+)：(\S+) で (\d{4}-\d\d-\d\d \d\d:\d\d) に読みました(（AI の読み）)?$/
-const noteLine = ({ label, value: { from, byAi } }: NotedCarried): string => `【${NOTE_HEAD}】${label.replace(/\s+/g, ' ')}：${from.site} で ${localMinute(from.at)} に読みました${byAi ? CARRIED_WORDS.recordedByAi(null) : ''}`
+const NOTE_LINE_RE = /^【アプリが入れた値】(.+)：(\S+) で (\d{4}-\d\d-\d\d \d\d:\d\d) に読みました(（AI の読み(。前後に別の字あり)?）)?$/
+const noteLine = ({ label, value: { from, byAi } }: NotedCarried): string => `【${NOTE_HEAD}】${label.replace(/\s+/g, ' ')}：${from.site} で ${localMinute(from.at)} に読みました${byAi ? CARRIED_WORDS.recordedByAi(byAi) : ''}`
 /** The note of an entry that holds nothing but values the app read (features/browser/seen.ts). */
 export const carriedNote = (carried: readonly NotedCarried[]): string => carried.map(noteLine).join('\n')
 /** The app's words, however spaced, marked or wide they are written. */
 const claimsNote = (text: string) => text.normalize('NFKC').replace(/[^\p{L}\p{N}]+/gu, '').includes(NOTE_HEAD)
 
 /** An AI entry's note as its own words and the app's lines of where a value came from. Only for an entry of an AI: a person's note is theirs whole. */
-export function splitCarriedNote(note: string): { own: string; carried: Array<{ label: string; site: string; at: string; byAi?: true }> } {
-  const carried: Array<{ label: string; site: string; at: string; byAi?: true }> = []
+export function splitCarriedNote(note: string): { own: string; carried: Array<{ label: string; site: string; at: string; byAi?: ByAi }> } {
+  const carried: Array<{ label: string; site: string; at: string; byAi?: ByAi }> = []
   const own = note.split('\n').filter(line => {
     const m = NOTE_LINE_RE.exec(line)
-    if (m) carried.push({ label: m[1], site: m[2], at: m[3].replace(' ', 'T'), ...(m[4] ? { byAi: true as const } : {}) })
+    if (m) carried.push({ label: m[1], site: m[2], at: m[3].replace(' ', 'T'), ...(m[4] ? { byAi: m[5] ? 'part' as const : 'whole' as const } : {}) })
     return !m
   })
   return { own: own.join('\n'), carried }
@@ -399,7 +399,7 @@ export const askedLines = (of: ReadonlyArray<{ asked?: { label: string; value: s
 
 /** The values a write names by their numbers, for a person asked before it runs: which field, the value, where from; '' for none. */
 export const carriedToRecord = (carried: readonly RecordedCarried[]): string =>
-  [...carried.map(({ label, value, shown }) => CARRIED_WORDS.willRecord(label, shown ?? value.text, CARRIED_WORDS.cardFrom(value.from, carriedTime(value.from.at))) + (value.byAi ? CARRIED_WORDS.recordedByAi(null) : '')), ...askedLines(carried)].join('\n')
+  [...carried.map(({ label, value, shown }) => CARRIED_WORDS.willRecord(label, shown ?? value.text, CARRIED_WORDS.cardFrom(value.from, carriedTime(value.from.at))) + (value.byAi ? CARRIED_WORDS.recordedByAi(value.byAi) : '')), ...askedLines(carried)].join('\n')
 
 /** A run that would send a carried value with no card for the person to see first (a pre-approved Skill none of whose writes waits for a press). */
 export const carriedUnseen = (values: readonly WorkValue[] | undefined, run: { needsApproval: boolean; trial?: boolean; frames: ReadonlyArray<{ confirm?: 'person' }> }): boolean =>

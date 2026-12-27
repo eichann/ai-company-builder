@@ -11,7 +11,7 @@
  * Anything else is unread with its reason, never a guess. No site word and no business word here. Pure.
  */
 import type { BrowserSkillOperation, OperationGives } from '../../shared/core/browser-skill-operation'
-import { aroundOf, choiceSaid, evidence, LINK_MARKS, pointedPlaces, pointedValue, said, saysScale, spansOf, wholeDay, wholeNumber, type Pointed, type PointedPlace, type PointItem, type PointPage, type PointValue } from './browser-point'
+import { aroundOf, choiceSaid, evidence, LINK_MARKS, pointedPlaces, pointedValue, said, saysScale, spansOf, wholeCode, wholeDay, wholeNumber, type Pointed, type PointedPlace, type PointItem, type PointPage, type PointValue } from './browser-point'
 import { bare, cellsOf, likeKey, names, readOwn, type SeenUnsure } from './browser-seen-state'
 
 /** `why`: null where a value was read. `altered`: something there changes how the words are read (千円). */
@@ -28,13 +28,13 @@ export function partItem(g: OperationGives, key: string, today: string): PointIt
   return { label: `${where}。words は画面の文字のまま。答えに "means":"<${choices.map(c => c.value).join(' | ')} のうち、その文字の意味に当たる物。当たる物が無い・途中の段の話なら null>" も足す`, kind: 'choice', choices }
 }
 
-/** What one cell comes to as the declared kind (never a choice), as its JSON (`readOwn` compares texts), or null. */
+/** What one cell is the whole of as the declared kind (never a choice), as its JSON (`readOwn` compares texts), or null: with any word beside it (取消 1,200円) it is unread. */
 function cellValue(g: OperationGives, text: string): string | null {
   if (g.kind === 'text') return said(text).replace(LINK_MARKS, '').trim() || null
   if (g.kind === 'number') { const value = wholeNumber(text); return value === null ? null : JSON.stringify({ kind: 'number', value }) }
   if (g.kind === 'date') { const value = wholeDay(text); return value === null ? null : JSON.stringify({ kind: 'date', value }) }
-  const code = g.kind === 'code' ? /^[‹『「〔]?((?=[A-Za-z_-]*\d)[A-Za-z0-9][A-Za-z0-9_-]{0,31})[›』」〕]?$/.exec(said(text))?.[1] : undefined
-  return code === undefined ? null : JSON.stringify({ kind: 'code', value: code })
+  const value = wholeCode(text)
+  return value === null || g.kind !== 'code' ? null : JSON.stringify({ kind: 'code', value })
 }
 
 /** A mark of less than nothing in a place of its own right before the number's (▲ | 1,200). A lone - is not one: it says an empty place as often, and is the AI's to tell. */
@@ -51,10 +51,11 @@ function rowsNamed(page: PointPage, k: string): PointPage['lines'] {
 /**
  * The line is a list's row of another thing: in the column where the thing's number stands, another one. A first column
  * holds the numbers themselves, so anything else there is another thing; any other column may hold a page's values beside
- * their headings, so there it must be written like the number (one of letters alone: in a table too wide for such a page).
+ * their headings, so there it must be written like the number (one of letters alone: in a table too wide for such a page). Of
+ * two columns the second is such a page's: 証書 No. | C-0001 below 受講番号 | T-1.
  */
 const rowOfAnother = ({ line: { cells } }: PointedPlace, page: PointPage, k: string) => cells !== null && page.lines.some(l =>
-  l.cells?.length === cells.length && l.cells.some((c, i) => names(c, k) && !names(cells[i], k) && (i === 0 || (!/\p{N}/u.test(k) && cells.length > 2) ? bare(cells[i]) !== '' : likeKey(cells[i], k).length > 0)))
+  l.cells?.length === cells.length && l.cells.some((c, i) => (i === 0 || cells.length > 2) && names(c, k) && !names(cells[i], k) && (i === 0 || (!/\p{N}/u.test(k) && cells.length > 2) ? bare(cells[i]) !== '' : likeKey(cells[i], k).length > 0)))
 
 /** The day the AI takes the words for, held to them: its month and day are written there, and so is its year where one is (in them or right before). */
 function dayMeant({ means, line, words }: PointedPlace): PointValue | null {
@@ -85,7 +86,15 @@ function readByAi(at: PointedPlace, g: OperationGives): PointValue | null {
   }
   if (value.kind === g.kind) return value
   const whole = cellValue(g, at.words)
-  return whole !== null ? JSON.parse(whole) as PointValue : g.kind === 'date' ? dayMeant(at) : null
+  if (whole !== null) return JSON.parse(whole) as PointValue
+  // An identifier written with a word of its own (No.1042, 第1042号) stays as it is written there.
+  return g.kind === 'date' ? dayMeant(at) : g.kind === 'code' && value.kind === 'text' && /\p{N}/u.test(value.value) ? value : null
+}
+
+/** Something else stands with the words in their place (取消 1,200円, 1,200円（税込）): they are not all that is said there. */
+const besides = ({ line, words }: PointedPlace, g: OperationGives, value: PointValue) => {
+  const own = said(words).replace(LINK_MARKS, '').trim()
+  return !cellsOf(line).some(c => c.includes(own) && (c.replace(LINK_MARKS, '').trim() === own || cellValue(g, c) === JSON.stringify(value)))
 }
 
 /** Why the page was not one the AI's own reading may be taken from. */
@@ -110,7 +119,7 @@ export function readGive(at: PointedPlace | null, g: OperationGives, keyHeading:
   }
   if (rowOfAnother(at, page, k)) return no('not-its-own')
   const value = readByAi(at, g)
-  return value ? { value, line: evidence(at.line.text, at.words), around, why: null, byAi: true } : no(seen.kind === 'unsure' ? seen.why : 'other-words')
+  return value ? { value, line: evidence(at.line.text, at.words), around, why: null, byAi: besides(at, g, value) ? 'part' : 'whole' } : no(seen.kind === 'unsure' ? seen.why : 'other-words')
 }
 
 /** The values of `asked` (names of `gives`) of the thing numbered `key`, in their order; null when the AI's answer is not in its form. */

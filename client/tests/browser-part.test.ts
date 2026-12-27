@@ -22,7 +22,7 @@ import { createRecordTools } from '../electron/records/tools'
 import { createRecordsApi } from '../electron/records/api'
 import type { PreviewOperator } from '../electron/features/browser/preview'
 import { BROWSER_BROWSE_WORDS } from '../shared/browser-browse'
-import { askedLines, carriedToRecord, CARRIED_WORDS, splitCarriedNote, withCarriedValues } from '../shared/browser-carried'
+import { askedLines, carriedNote, carriedToRecord, carriedWordsForAi, CARRIED_WORDS, splitCarriedNote, withCarriedValues } from '../shared/browser-carried'
 import { readCarriedRecordedCard } from '../shared/carried-recorded-card'
 import type { AppCardPart } from '../shared/app-card'
 import { pointPage, type PointPage } from '../shared/browser-point'
@@ -352,7 +352,7 @@ test('a page made in another way is read by the AI: other headings, a card of he
   const names = Object.keys(op.gives)
   const answer = (at: Array<[number, string]>, choice = 'shipped') => JSON.stringify({ answers: at.map(([line, words], i) => ({ item: i + 1, line, words, altered: false, ...(i === 0 ? { means: choice } : {}) })) })
   for (const [p, at] of pages) {
-    assert.deepEqual(readPart(answer(at), op, names, p, '42')!.map(r => [(r.value as { value?: unknown }).value, r.byAi]), [['shipped', true], ['2026-12-20', true], [3, true]], p.lines[0].text)
+    assert.deepEqual(readPart(answer(at), op, names, p, '42')!.map(r => [(r.value as { value?: unknown }).value, !!r.byAi]), [['shipped', true], ['2026-12-20', true], [3, true]], p.lines[0].text)
     // Held to the page: words that are not there, a choice the company does not have, a number that is not on the page.
     assert.equal(readPart(answer([[at[0][0], '配達済み'], ...at.slice(1)] as typeof at), op, names, p, '42')![0].value.kind, 'unsure')
     assert.equal(readPart(answer(at, 'lost'), op, names, p, '42')![0].value.kind, 'unsure')
@@ -367,12 +367,12 @@ test('the AI\'s reading goes in and is said as such to the person, with the line
   const w = await world({ files: { 'operation.yaml': MADE_SITES.orders.operation.replace('heading: [出荷状況]', 'heading: [配送]').replace('出荷日, kind: date', '出荷日, kind: date, heading: [出た日]') } },
     [go('/orders?page=1'), DONE, p => points(['42', '出荷済み'], ['42', '2026/12/20'], null)(p).replace('"altered":false}', '"altered":false,"means":"shipped"}')])
   const words = await w.ask()
-  assert.equal(words.split(CARRIED_WORDS.byAi).length, 3)
+  assert.equal(words.split(CARRIED_WORDS.byAi.whole).length, 3)
   assert.doesNotMatch(words, /あおば商店/)
   await w.put({ ship_state: '<<読んだ値1>>', shipped_on: '<<読んだ値2>>' })
   assert.deepEqual(w.writes[0].body.args, { ship_state: 'shipped', shipped_on: '2026-12-20' })
   assert.match(readCarriedRecordedCard(w.cards[0].data)!.items[0].aiLine!, /42 \| あおば商店 \| 出荷済み/)
-  assert.deepEqual(splitCarriedNote(w.writes[0].body.note!).carried.map(c => c.byAi), [true, true])
+  assert.deepEqual(splitCarriedNote(w.writes[0].body.note!).carried.map(c => c.byAi), ['whole', 'whole'])
 })
 
 test('without a kind the words go into a text field as they stand, and the AI is told only that there are some', async () => {
@@ -408,7 +408,7 @@ test('a row of another thing and a scale over the number are refused however the
 test('a day without its year is the AI\'s reading: its month and day are those written, and never another year than the one there', () => {
   const op = operationOf(MADE_SITES.papers)
   const day = (words: string, means?: string) => readPart(JSON.stringify({ answers: [{ item: 1, line: 2, words, altered: false, ...(means ? { means } : {}) }] }), op, ['passed_on'], page(['受講番号', 'T-1'], ['認定', words]), 'T-1')![0]
-  for (const words of ['12月20日(日)', '12/20', '令和8年12月20日', '20/12']) assert.deepEqual([(day(words, '2026-12-20').value as { value?: string }).value, day(words, '2026-12-20').byAi], ['2026-12-20', true], words)
+  for (const words of ['12月20日(日)', '12/20', '令和8年12月20日', '20/12']) assert.deepEqual([(day(words, '2026-12-20').value as { value?: string }).value, day(words, '2026-12-20').byAi], ['2026-12-20', 'whole'], words)
   for (const [words, means] of [['12/20', undefined], ['12/20', '2026-12-21'], ['12/20', '2026-11-20'], ['2/30', '2026-02-30'], ['12/12', '2026-12-11'], ['2025年度の12/20', '2026-12-20'], ['12', '2026-12-12'], ['あした', '2026-12-28']] as const) assert.equal(day(words, means).value.kind, 'unsure', words)
 })
 
@@ -455,6 +455,26 @@ test('what is told of a value is what stands there as a whole: the company\'s wo
 
 test('a person asked before it is recorded is told that it is the AI\'s reading', () => {
   const value = { number: 1, label: '状態', kind: 'date' as const, text: '2026-12-20', from: { site: 'a.example.test', at: '2026-12-27T00:00:00.000Z', line: 'x' } }
-  const [ai, app] = [{ ...value, byAi: true as const }, value].map(v => carriedToRecord([{ label: '出荷日', value: v }]))
+  const [ai, app] = [{ ...value, byAi: 'whole' as const }, value].map(v => carriedToRecord([{ label: '出荷日', value: v }]))
   assert.deepEqual([ai.includes('AI の読み'), app.includes('AI の読み')], [true, false])
+})
+
+test('what the AI points at is taken as it is written there; where something else stands with it, that is told, to the AI, to the person and in the record, and it is never the app\'s own reading', () => {
+  const op = operationOf(MADE_SITES.papers)
+  const read = (item: string, heading: string, cell: string, words = cell) => {
+    const [r] = readPart(JSON.stringify({ answers: [{ item: 1, line: 2, words, altered: false }] }), op, [item], page(['受講番号', 'T-1'], [heading, cell]), 'T-1')!
+    return r.value.kind === 'unsure' ? null : [r.value.value, r.byAi]
+  }
+  const number = (cell: string, words?: string) => read('points', '得点', cell, words), code = (cell: string, words?: string) => read('certificate_no', '修了証番号', cell, words)
+  assert.deepEqual([number('1,200'), number('1,200円'), number('1,200円', '1,200'), number('-3')], [[1200, undefined], [1200, undefined], [1200, undefined], [-3, undefined]])
+  assert.deepEqual([number('1,200円(税込)', '1,200円'), number('取消 1,200円', '1,200円'), number('約3', '3')], [[1200, 'part'], [1200, 'part'], [3, 'part']])
+  // A number with what makes it another one is none, however little of it is pointed at.
+  assert.deepEqual([number('(3)'), number('(3)', '3'), number('▲3', '3'), number('3千円', '3'), number('取消 1,200円')], [null, null, null, null, null])
+  assert.deepEqual([code('C-0001'), code('0012'), code('「C-0001」')], [['C-0001', undefined], ['0012', undefined], ['C-0001', undefined]])
+  assert.deepEqual([code('No.1042'), code('No.1042', '1042'), code('第1042号'), code('第1042号', '1042'), code('取消 C-0001', 'C-0001'), code('なし')], [['No.1042', 'whole'], null, ['第1042号', 'whole'], ['1042', 'part'], ['C-0001', 'part'], null])
+
+  const value = { number: 1, label: '得点', kind: 'number' as const, text: '100', byAi: 'part' as const, from: { site: 'a.example.test', at: '2026-12-27T00:00:00.000Z', line: '得点 | 取消 100点' } }
+  assert.ok(carriedWordsForAi([value]).includes(CARRIED_WORDS.byAi.part))
+  assert.deepEqual(splitCarriedNote(carriedNote([{ label: '得点', value }])).carried.map(c => c.byAi), ['part'])
+  assert.match(carriedToRecord([{ label: '得点', value }]), /前後に別の字/)
 })
