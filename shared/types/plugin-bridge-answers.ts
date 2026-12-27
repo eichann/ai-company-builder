@@ -30,7 +30,7 @@ export interface ApprovalStatusLine {
   input: { fields: Record<string, string | number | boolean | null> } | null
   /** While pending: the names of those who may approve it now. */
   waitingFor: string[]
-  /** While pending, an action's OK only: the record changed since, so an approval would write nothing; ask again. */
+  /** While pending, an action's OK only: the record, its rules or the plugin changed since, so an approval would write nothing; ask again. */
   outdated?: true
   /** Once decided: who decided and when; `note` their words (not with `hands.bridge` written). */
   byName?: string

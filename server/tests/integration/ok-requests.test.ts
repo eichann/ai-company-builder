@@ -319,6 +319,7 @@ describe('a screen asks the OK a type rule needs; approving runs the action once
     db.prepare("UPDATE record_types SET definition = ? WHERE company_id = ? AND name = 'deal' AND version = ?").run(JSON.stringify(def), CO, row.version)
     try {
       // The card no longer tells the rule's words (they may not be why any more), on top or in the OK's words, and says so.
+      expect(services.approvals.onRecord(seller, 'sample-flow', [], second)[0].outdated).toBe(true)
       const card = (await services.approvals.get(manager, id2)).value.approval
       expect(card.glance).toMatchObject({ reasons: [], rulesChanged: true })
       expect(card.okRequest.says).toEqual([])
