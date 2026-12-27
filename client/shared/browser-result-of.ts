@@ -4,8 +4,8 @@
  * nothing of a run or a list reads these to decide what it does next — its own finer words stay, and stay in charge.
  *
  * What always holds, whatever ended how:
- * - never `done` while anything is not known, was not read back as promised, or was left unsent (also an approved write the
- *   run never came to);
+ * - never `done` while anything is not known, was not read back as promised, or was left unsent of what was decided for this
+ *   time (what a procedure allows besides, another kind of write or more of one, is nothing left over);
  * - never `failed` or `absent` where anything may be at the site, by this work or before it: trying again would enter it twice.
  *
  * Removing it: this file, and the counts on the list's card (`listCounts`).
@@ -40,24 +40,33 @@ const stopResult = (why: WorkStopReason, wait: unknown): BrowserResult => (why =
 
 export interface WriteEnded {
   outcome: WorkOutcome<WorkWrite>
-  /** Every write that was approved, by its line (`workWriteLine`), and how many times it may go; null: not known. */
+  /**
+   * What was decided to go this time, by its line (`workWriteLine`): what stood on the card the person pressed, a list's rows.
+   * Null: nobody said it in numbers. Then the AI's own word that it is through stands, with nothing it tried left over.
+   */
+  decided: ReadonlyArray<{ line: string; times: number }> | null
+  /** What may go at most (the approved procedure's writes); null: not known. Used up, nothing can be left, whoever says so or not. */
   approved: ReadonlyArray<{ line: string; max: number }> | null
   /** The AI's word for why it needs a person, unread; another word than the four is `missing_fact`. */
   wait?: unknown
 }
 
-/** Nothing that was approved is missing. One that may go several times counts only when it went as often: how many were meant, nobody said. */
-const allWent = (done: readonly WorkWrite[], approved: WriteEnded['approved']): boolean =>
-  !!approved?.length && approved.every(({ line }) => done.filter(w => w.line === line).length >= approved.filter(a => a.line === line).reduce((n, a) => n + a.max, 0))
+/** Each line went as often as all that is said of it comes to. */
+const wentAsOften = (done: readonly WorkWrite[], said: ReadonlyArray<{ line: string; times: number }>): boolean =>
+  said.length > 0 && said.every(({ line }) => done.filter(w => w.line === line).length >= said.filter(s => s.line === line).reduce((n, s) => n + s.times, 0))
 
-export const writeResult: ToBrowserResult<WriteEnded> = ({ outcome: o, approved, wait }) => {
+/** Nothing of this time's work is missing. Ended without the AI's word (an answer lost, read back as in), only what can be counted says so. */
+const allWent = (o: WriteEnded['outcome'], decided: WriteEnded['decided'], approved: WriteEnded['approved']): boolean =>
+  (decided ? wentAsOften(o.done, decided) : o.end.kind === 'done' || (approved !== null && wentAsOften(o.done, approved.map(a => ({ line: a.line, times: a.max })))))
+
+export const writeResult: ToBrowserResult<WriteEnded> = ({ outcome: o, decided, approved, wait }) => {
   const stop = o.end.kind === 'stopped' ? stopResult(o.end.why, wait) : null
   // A write nobody recorded is in doubt there already.
   if (o.standing === 'in-doubt' || stop?.result === 'unknown') return UNKNOWN
   if (o.done.length > 0) {
     if (o.readBack === 'differs') return waitsFor('unknown_write')
     if (o.readBack !== 'matched') return UNKNOWN
-    if (o.left.length === 0 && allWent(o.done, approved) && (o.end.kind === 'done' || (o.end.kind === 'stopped' && o.end.why === 'read-back'))) return { result: 'done' }
+    if (o.left.length === 0 && allWent(o, decided, approved) && (o.end.kind === 'done' || (o.end.kind === 'stopped' && o.end.why === 'read-back'))) return { result: 'done' }
     const why = stop?.wait ?? (o.left.some(w => w.outcome === 'refused') ? 'permission' : undefined)
     return { result: 'partial', ...(why ? { wait: why } : {}) }
   }

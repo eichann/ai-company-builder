@@ -696,6 +696,7 @@ export async function startSites(certDir: string, ports: { site: number; evil: n
       }
       if (url === '/worker.js') { res.setHeader('content-type', 'text/javascript'); res.end(WORKER); return }
       if (url.startsWith('/redirect-evil')) { res.writeHead(302, { location: 'https://evil.test/redirected' }); res.end(); return }
+      if (host === 'op.test' && url === '/limited/out') { res.writeHead(302, { location: '/beyond?by=redirect' }); res.end(); return }
       if (url === '/file.csv') { res.setHeader('content-type', 'text/csv'); res.setHeader('content-disposition', 'attachment; filename="file.csv"'); res.end('a,b'); return }
       if (url.endsWith('.css')) res.setHeader('content-type', 'text/css')
       else if (url.endsWith('.js')) res.setHeader('content-type', 'text/javascript')

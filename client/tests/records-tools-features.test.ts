@@ -69,6 +69,17 @@ test('features turned off take their tools and their view-only types\' actions a
   assert.deepEqual(createTypes(t), ['task'])
 })
 
+test('仕事の説明: its tools and how to ask are there only in a company that turned it on, and never from an older server', async () => {
+  for (const features of [undefined, {}, { workStories: false }]) {
+    const t = await toolsWith(features)
+    assert.deepEqual(names(t).filter(n => n.startsWith('work_story')), [], JSON.stringify(features))
+    assert.ok(!t.instructions.includes('仕事の説明'))
+  }
+  const on = await toolsWith({ workStories: true })
+  assert.deepEqual(names(on).filter(n => n.startsWith('work_story')), ['work_story_read', 'work_story_write'])
+  assert.ok(on.instructions.includes('work_story_write'))
+})
+
 test('決めたこと off alone: minutes are still read, but nothing asks the AI to record a decision', async () => {
   const t = await toolsWith({ decisions: false })
   const read = t.specs.find(s => s.name === 'minutes_read')!
