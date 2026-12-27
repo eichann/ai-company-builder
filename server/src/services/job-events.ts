@@ -131,6 +131,18 @@ export function shownSlot(occ: Pick<JobOccurrenceRow, 'eventSeq' | 'dueSlot' | '
   return occ.eventSeq !== null && occ.eventSeq !== undefined ? companyNow(Date.parse(occ.dueAt), occ.timeZone) : occ.dueSlot
 }
 
+/** What the fields a timed step's site reads name are called now (a definition holds their machine names). */
+export function siteFieldNames(records: CompanyData['records'], d: JobDefinition | null): { fieldNames?: Record<string, string> } {
+  if (d?.run.kind !== 'plugin_step' || !d.run.siteReads) return {}
+  const types = currentTypes(records)
+  const fieldNames: Record<string, string> = {}
+  for (const r of d.run.siteReads) for (const field of [...Object.values(r.takes), ...Object.values(r.gives ?? {})]) {
+    const label = types.get(r.record)?.definition.fields[field]?.label
+    if (label) fieldNames[`${r.record}.${field}`] = label
+  }
+  return { fieldNames }
+}
+
 /** The record's state and assignee at one of its versions (its ledger replayed), or null when the ledger cannot say. */
 function at(handle: CompanyData, recordId: string, version: number): { state: string | null; assignee: string | null } | null {
   try {

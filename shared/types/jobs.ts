@@ -47,6 +47,8 @@ export interface JobVersionView {
    * Absent otherwise (and from a server before 4-0).
    */
   needsUpdate?: true
+  /** The names now of the fields the definition's `siteReads` name: `<type>.<field>` → name. Only with `definition`, only when it has some. */
+  fieldNames?: Record<string, string>
   createdBy: string
   createdAt: string
   approvedBy: string | null
