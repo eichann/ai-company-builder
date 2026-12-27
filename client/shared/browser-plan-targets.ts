@@ -89,7 +89,7 @@ export function createSeenPlaces() {
     titlesOf: (to: string): string[] => [...new Set([...pages.values()].filter(p => p.sends.has(to)).flatMap(p => [...p.titles]))].filter(t => t !== ''),
   }
 }
-export type SeenPlaces = ReturnType<typeof createSeenPlaces>
+type SeenPlaces = ReturnType<typeof createSeenPlaces>
 
 /** The number of the item an address shows, as a write frame would carry it; null: not one of the frame's items. */
 function itemOf(frame: string, address: string): string | null {

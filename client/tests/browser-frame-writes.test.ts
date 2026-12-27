@@ -602,6 +602,8 @@ interface WorkWorld {
   /** Where 保存 writes to (else `/coupons`), and what the operator's page shows. */
   savePath?: string
   shows?: Partial<BrowserPageSnapshot>
+  /** From which look on it is that (default: the first). */
+  showsFrom?: number
   /** The server's answer to an addition to the promise (else taken). */
   promiseAdd?: BrowserLinesAnswer
   /** When what the site does not show yet is looked for again (absent: never). */
@@ -667,7 +669,7 @@ function workWorld(over: Partial<WorkWorld> = {}) {
       if (++snapshots === w.saveOnSnapshot && hooks) {
         void hooks.holdWrite(held(w.site, 'POST', '/coupons', JSON_TYPE, '{"title":"自動"}', () => new Promise<void>(r => setTimeout(r, w.siteDelayMs ?? 0))))
       }
-      const buttons = w.sends ? { elements: [{ ref: 0, role: 'button' as const, name: '保存', logLabel: '保存', sends: w.sends }] } : {}
+      const buttons = w.sends ? { elements: [...((snapshots >= (w.showsFrom ?? 0) ? w.shows?.elements : undefined) ?? snapshot().elements), { ref: 90, role: 'button' as const, name: '保存', logLabel: '保存', sends: w.sends }] } : {}
       return { ...snapshot('', w.signInFrom !== undefined && snapshots >= w.signInFrom, w.files !== undefined), ...(w.framesUnread ? { framesUnread: w.framesUnread } : {}), ...w.shows, ...buttons }
     },
     // The screen of this moment (memory only, for the operator): a marker no other channel could carry by chance.
@@ -2580,6 +2582,51 @@ test('a one-off request: a value the AI entered as given goes without a question
   again.wiring.allow(COMPANY, FRAME_RUN, true)
   await again.done
   assert.equal(again.w.site.requests.length, 2, 'the same value again is not asked again')
+})
+
+test('a one-off request: a hidden field that is not as in the preview is asked about once before the write leaves, by name and value on the card alone', async () => {
+  const run = async (id: string, yes: boolean, sends: WorkWorld['sends'], plan: Record<string, unknown> = {}, shows?: WorkWorld['shows'], showsFrom = 0) => {
+    const t = await oneOff({ saveBody: JSON.stringify({ title: '冬のクーポン', ticket_id: id }), sends, ...(shows ? { shows, showsFrom } : {}), answers: [JSON.stringify({ ...JSON.parse(PLAN), ...plan }), CLICK_SAVE, DONE_PLAIN] }, [])
+    const unsure = JSON.stringify(viewOf(t.wiring)).includes(CW.carriedUnknown)
+    const asked = await Promise.race([t.done.then(() => null), untilPromiseAsk(t.wiring)])
+    if (asked) { t.wiring.allow(COMPANY, FRAME_RUN, yes); await t.done }
+    return { unsure, asked: asked?.ask?.items ?? null, sent: t.w.site.requests.length, told: JSON.stringify([t.w.promises, t.w.checks, t.w.materials]), details: viewOf(t.wiring)?.addresses?.filter(a => a.startsWith('画面に出て')) }
+  }
+  const four = { path: '/coupons', carries: [['ticket_id', ['T-4']]] as Array<[string, string[]]> }
+  const same = await run('T-4', true, four)
+  assert.deepEqual([same.unsure, same.asked, same.sent], [false, null, 1])
+  for (const yes of [true, false]) {
+    const other = await run('T-7', yes, four)
+    assert.deepEqual([other.unsure, other.asked, other.sent], [false, [CW.askCarried({ name: 'ticket_id', was: 'T-4', now: 'T-7', brief: true })], yes ? 1 : 0])
+    for (const value of ['T-4', 'T-7']) assert.equal(other.told.includes(value), false, 'no value goes to the server or the operator')
+  }
+  assert.deepEqual((await run('T-7', true, four, { varies: ['ticket_id'] })).asked, null)
+  // The same said with the write it is of.
+  assert.deepEqual((await run('T-7', true, four, { writes: JSON.parse(PLAN).writes.map((w: object) => ({ ...w, varies: ['ticket_id'] })) })).asked, null)
+  // The answer stands for the same value again.
+  const again = await oneOff({
+    saveBody: '{"title":"冬のクーポン","ticket_id":"T-7"}', sends: four, answers: [PLAN, CLICK_SAVE, CLICK_SAVE, DONE_PLAIN],
+    frameStart: () => ({ kind: 'ok', value: { ...started({ needsApproval: true, adhoc: true }), frames: [{ frame: 1, method: 'POST', path: '/coupons', fields: {}, max: 2, used: 0, left: 2 }] } }),
+  }, [])
+  assert.ok(await untilPromiseAsk(again.wiring))
+  again.wiring.allow(COMPANY, FRAME_RUN, true)
+  await Promise.race([again.done, new Promise(resolve => setTimeout(resolve, 5000))])
+  assert.equal(again.w.site.requests.length, 2)
+  assert.equal((await run('T-7', true, undefined)).unsure, true)
+  // One the page put in at the send: not asked about, said on the card behind ［くわしく］ once it left.
+  const late = await run('T-7', true, { path: '/coupons', carries: [['kind', ['1']]], shows: ['title'] }, { varies: ['kind'] })
+  // One it had hidden and empty: asked about where what fills it is another item the site showed, else said like it.
+  const empty = { path: '/coupons', carries: [['ticket_id', ['']]] as Array<[string, string[]]>, shows: ['title'] }
+  const link = { address: '/tickets/T-4', elements: [...snapshot().elements, { ref: 9, role: 'link' as const, name: '別の件', path: '/tickets/T-7', logLabel: '' }] }
+  assert.deepEqual((await run('T-7', true, empty, {}, link)).asked, [CW.askCarried({ name: 'ticket_id', was: '', now: 'T-7', brief: true })])
+  // Shown it only while it worked: as well.
+  assert.notEqual((await run('T-7', true, empty, {}, { elements: link.elements }, 2)).asked, null)
+  for (const id of ['T-4', '-540']) {
+    const own = await run(id, true, empty, {}, link)
+    assert.deepEqual([own.asked, own.details], [null, [CW.sentUnseen('ticket_id', id)]], id)
+  }
+  assert.deepEqual([late.asked, late.sent, late.details], [null, 1, [CW.sentUnseen('ticket_id', 'T-7')]])
+  assert.equal(late.told.includes('T-7'), false)
 })
 
 test('a one-off request: what the card showed it writes to is not asked about again; another number, or the same one of another address, is', async () => {

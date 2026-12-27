@@ -115,3 +115,79 @@ test('a form no plan can name is said before the member is asked, not after they
   const write = { method: 'POST' as const, path: '/rooms/{n}', max: 1, fields: {} }
   assert.deepEqual([forms.cannotSend([write]), forms.cannotSend([{ ...write, fields: { _method: 'PUT' } }]), forms.cannotSend([{ ...write, path: '/halls/{n}' }])], [false, true, false])
 })
+
+/** A form that says by a hidden field which ticket it answers, with a token that is new each time. */
+const answers = (id: string, token = 'k-1') => `<form method="post" action="/tickets/reply"><input type="hidden" name="ticket_id" value="${id}"><input type="hidden" name="authenticity_token" value="s-1">
+  <input type="hidden" name="visit" value="${token}"><input type="hidden" name="both" value="x"><input name="both"><textarea name="body"></textarea><button>返信する</button></form>`
+const REPLY = { method: 'POST' as const, path: '/tickets/reply', max: 1, fields: {} }
+function shapeSent(body: string) {
+  const { url, body: text } = sent(body)
+  const held = readHeldWrite({ method: 'POST', url, host: HOST, contentType: 'application/x-www-form-urlencoded', body: { kind: 'text', text } })
+  assert.ok(held.ok)
+  return held.shape
+}
+
+test('the operator is told the names of what a form sends unseen, never a value of it nor a secret\'s name', () => {
+  const material = pageMaterial(shown(answers('T-4471', 'k-secret')).page)
+  const [button] = (material as { elements: Array<{ sendsTo?: { hidden?: Array<{ outside: string }> } }> }).elements.filter(e => e.sendsTo)
+  assert.deepEqual(button.sendsTo!.hidden!.map(h => h.outside), ['ticket_id', 'visit'])
+  for (const word of ['T-4471', 'k-secret', 's-1', 'authenticity_token']) assert.equal(JSON.stringify(material).includes(word), false, word)
+})
+
+test('a write whose hidden field is not as the preview held it is found; one that says nothing of the item, by the operator\'s word, is not', () => {
+  const forms = createFormSends()
+  forms.saw(shown(answers('4')).page)
+  assert.deepEqual(forms.elsewhere(shapeSent(answers('4', 'k-2')), ['visit']), [])
+  assert.deepEqual(forms.elsewhere(shapeSent(answers('7', 'k-2')), ['visit']), [{ name: 'ticket_id', was: '4', now: '7', brief: true }])
+  // Not said to vary: compared.
+  assert.deepEqual(forms.elsewhere(shapeSent(answers('4', 'k-2')), []).map(c => c.name), ['visit'])
+  assert.equal(forms.elsewhere(shapeSent(answers('4'.repeat(60))), ['visit'])[0].brief, false)
+  // However the page cases the method it stands for.
+  const patch = (id: string) => answers(id).replace('<textarea', '<input type="hidden" name="_method" value="patch"><textarea')
+  const cased = createFormSends()
+  cased.saw(shown(patch('4')).page)
+  assert.deepEqual(cased.elsewhere(shapeSent(patch('7')), ['visit']).map(c => c.name), ['ticket_id'])
+  // Two forms' values together say the item: a mix of them is neither's. Line breaks are as a form sends them.
+  const pair = (shop: string, id: string) => answers(id).replace('<textarea', `<input type="hidden" name="shop" value="${shop}"><input type="hidden" name="memo" value="1\n2"><textarea`)
+  const two = createFormSends()
+  for (const [shop, id] of [['A', '1'], ['B', '2']]) two.saw(shown(pair(shop, id)).page)
+  const crlf = (shop: string, id: string) => { const s = shapeSent(pair(shop, id)); return { ...s, fields: new Map([...s.fields, ['memo', ['1\r\n2']]]) } }
+  assert.deepEqual([two.elsewhere(crlf('A', '1'), ['visit']), two.elsewhere(crlf('A', '2'), ['visit']).length], [[], 1])
+  // One it held empty: asked about only where another item the site showed fills it — on a page of the work itself too.
+  const none = createFormSends()
+  none.saw(shown(answers('')).page)
+  const filled = (id: string) => none.elsewhere(shapeSent(answers(id)), ['visit']).map(c => c.name)
+  assert.deepEqual([filled('7'), filled('4'), filled('-540')], [[], [], []])
+  none.passed({ address: '/rooms/7/edit', elements: [] })
+  assert.deepEqual([filled('7'), filled('4'), filled('-540')], [['ticket_id'], [], []])
+  // Another address of the same page is another form.
+  assert.deepEqual(forms.elsewhere(shapeSent(answers('7').replace('/tickets/reply', '/tickets/close')), ['visit']), [])
+})
+
+test('what a page\'s program puts in at the send is told with its value; what the preview showed or held, a token and an empty one are not', () => {
+  const forms = createFormSends()
+  const empty = answers('').replace('/tickets/reply', '/tickets/late')
+  forms.saw(shown(empty).page)
+  const shape = shapeSent(empty)
+  const late = (more: Array<[string, string]>, path = shape.path) => forms.late({ ...shape, path, fields: new Map([...shape.fields, ...more.map(([k, v]) => [k, [v]] as [string, string[]])]) })
+  assert.deepEqual(late([]), [])
+  assert.deepEqual(late([['ticket_id', '7'], ['target', 'x'.repeat(90)], ['body', '書いた文'], ['visit', 'k-9'], ['csrf_token', 's-9'], ['api_key', 's-9'], ['blank', '']]),
+    ['画面に出ていない項目も送りました：ticket_id＝7', `画面に出ていない項目も送りました：target＝${'x'.repeat(80)}…`])
+  // No form of it was seen: the card has said already that it is not known.
+  assert.deepEqual(late([['ticket_id', '7']], '/tickets/other'), [])
+})
+
+test('the card says it is not known which item is written to: no form seen for an address that does not say it, or forms that held different ones', () => {
+  const forms = createFormSends()
+  assert.deepEqual([forms.unsure([REPLY], []), forms.unsure([{ ...REPLY, path: '/tickets/{n}/reply' }], [])], [true, false])
+  forms.saw(shown(answers('4')).page)
+  assert.equal(forms.unsure([REPLY], []), false)
+  forms.saw(shown(answers('4', 'k-2')).page)
+  assert.deepEqual([forms.unsure([REPLY], []), forms.unsure([REPLY], ['visit'])], [true, false])
+  forms.saw(shown(answers('7')).page)
+  assert.equal(forms.unsure([REPLY], ['visit']), true)
+  // Two items' own addresses each hold their own value.
+  const own = createFormSends()
+  for (const id of ['4', '7']) own.saw(shown(answers(id).replace('/tickets/reply', `/tickets/${id}/reply`)).page)
+  assert.equal(own.unsure([{ ...REPLY, path: '/tickets/{n}/reply' }], ['visit']), false)
+})

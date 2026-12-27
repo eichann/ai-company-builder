@@ -21,7 +21,7 @@
  *   (`moved` / `covered`). A press then says which element its click reached; typing, what the field holds
  *   (agent-browser.md "What a press did").
  */
-import { BROWSER_BROWSE_LIMITS as L } from './browser-browse'
+import { BROWSER_BROWSE_LIMITS as L, BROWSER_FORM_CARRIES } from './browser-browse'
 
 /** The isolated world the window's scripts run in (one number, never the page's own world 0). */
 export const BROWSER_BROWSE_WORLD = 1207
@@ -314,7 +314,14 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
     const said = (own, forms) => { const v = attrOf(el, own); return v === null ? attrOf(form, forms) : v }
     if ((said('formmethod', 'method') || '').trim().toLowerCase() !== 'post') return undefined
     const as = Array.from(document.querySelectorAll('input[name="_method"]')).filter(i => i.form === form && !i.matches(':disabled') && (i.checked || !/^(radio|checkbox)$/.test(i.type)))
-    try { return { href: new URL(said('formaction', 'action') || location.href, document.baseURI).href, as: as.map(i => i.value) } } catch { return undefined }
+    // What it sends that the page does not show: a name all of whose fields are hidden, with their values.
+    const carries = new Map(), shows = new Set()
+    for (const i of document.querySelectorAll('input[name], select[name], textarea[name], button[name]')) if (i.form === form && !i.matches(':disabled')) {
+      if (i.type === 'hidden') carries.set(attrOf(i, 'name'), [...(carries.get(attrOf(i, 'name')) || []), i.value])
+      else shows.add(attrOf(i, 'name'))
+    }
+    const unshown = [...carries].filter(([n, v]) => n && n !== '_method' && !shows.has(n) && n.length <= ${BROWSER_FORM_CARRIES.name} && v.join('').length <= ${BROWSER_FORM_CARRIES.value}).slice(0, ${BROWSER_FORM_CARRIES.fields})
+    try { return { href: new URL(said('formaction', 'action') || location.href, document.baseURI).href, as: as.map(i => i.value), carries: unshown, shows: [...shows].slice(0, ${BROWSER_FORM_CARRIES.fields}) } } catch { return undefined }
   }
   const elements = []
   for (const c of chosen) {

@@ -26,6 +26,7 @@ import { compareAfterRead, workMayAskAgain, type AfterReadResult, type WorkEnd, 
 import type { BrowserWriteOutcome, BrowserWriteSteps } from './browser-runner'
 import type { HeldPart } from './browser-attach'
 import type { EnteredField } from './browser-entered'
+import type { CarriedElsewhere } from './browser-form-sends'
 import { doesOf, planTargetsOf, type PlanTarget } from './browser-plan-targets'
 import { pressValueShowable } from './shown-value'
 import { said } from './browser-point'
@@ -787,7 +788,7 @@ export type WorkAnswer =
   /** A file the person sends into a file field (a write run's work only). */
   | BrowserAttachAction
   /** The preview's plan for the card: what will be done, who else is affected, the key values read, and (ad hoc) the frames. */
-  | { do: 'plan'; summary: string; affects: string; values: WorkPlanValue[]; writes: AdhocPlanWrite[] | null; unread: number[]; targets?: PlanTarget[] }
+  | { do: 'plan'; summary: string; affects: string; values: WorkPlanValue[]; writes: AdhocPlanWrite[] | null; unread: number[]; targets?: PlanTarget[]; varies?: string[] }
   /** Done writing: the summary for the card, the headings not read, what the operator checked (AI が確かめた). */
   | { do: 'done'; result: string; unread: number[]; checks: WorkCheck[]; comparedName: string | null }
   /**
@@ -854,7 +855,7 @@ export function parseWorkAnswer(text: string, ctx: { snapshot: BrowserPageSnapsh
     // words are cut to their caps instead of refused, and a Skill run's `writes: null` reads as none. Unknown keys, the
     // types, the item numbers and an ad-hoc plan's writes stay strict.
     if (ctx.phase !== 'preview') return { problem: 'plan' }
-    if (!answerHasOnly(v, ['do', 'summary', 'affects', 'values', 'writes', 'unread', 'targets'])) return { problem: 'plan-keys' }
+    if (!answerHasOnly(v, ['do', 'summary', 'affects', 'values', 'writes', 'unread', 'targets', 'varies'])) return { problem: 'plan-keys' }
     const summary = cut(v.summary, L.summary)
     if (!summary || summary.trim() === '') return { problem: 'plan-summary' }
     const affects = cut(v.affects ?? '', L.affects)
@@ -871,13 +872,18 @@ export function parseWorkAnswer(text: string, ctx: { snapshot: BrowserPageSnapsh
       values.push({ label, value, ...(value !== x.value ? { shortened: true as const } : {}) })
     }
     let writes: AdhocPlanWrite[] | null = null
+    // Said with the write it is of as often as beside the writes: read from both, and never part of a write itself.
+    const variesIn: unknown[] = [v.varies]
     if (ctx.adhoc) {
-      const parsed = browserSkillDeclarationFrom({ domain: ctx.domain, writes: v.writes })
+      const bare = Array.isArray(v.writes) ? v.writes.map((w) => { if (!isMap(w)) return w; const { varies, ...rest } = w; variesIn.push(varies); return rest }) : v.writes
+      const parsed = browserSkillDeclarationFrom({ domain: ctx.domain, writes: bare })
       if (!parsed.ok || browserAdhocWritesProblem(parsed.declaration.writes)) return { problem: 'plan-writes' }
       writes = parsed.declaration.writes.map(w => ({ method: w.method, path: w.path, ...(w.query !== null ? { query: w.query } : {}), max: w.max, fields: { ...w.fields } }))
     } else if (v.writes !== undefined && v.writes !== null) return { problem: 'plan-writes' }
     const targets = planTargetsOf(v.targets)
-    return withNotes({ do: 'plan', summary, affects, values, writes, unread, ...(targets.length > 0 ? { targets } : {}) })
+    // Lenient on the safe side: a field that is not taken as varying is compared (browser-form-sends.ts).
+    const varies = variesIn.flatMap(l => (Array.isArray(l) ? l : [])).filter((n): n is string => typeof n === 'string')
+    return withNotes({ do: 'plan', summary, affects, values, writes, unread, ...(targets.length > 0 ? { targets } : {}), ...(varies.length > 0 ? { varies } : {}) })
   }
   if (v.do === 'done') {
     if (ctx.phase !== 'work' || !answerHasOnly(v, ['do', 'result', 'unread', 'checks', 'compared_name'])) return { problem: 'done' }
@@ -1028,6 +1034,9 @@ const WORK_PLAN_VALUES_LINE = `values には、このあとサイトに入れる
 /** What is written to is on the plan's card too, by the site's own name for it (browser-plan-targets.ts): seen there, it is not asked about again. */
 const WORK_PLAN_TARGETS_LINE = 'targets には、書く先が前からある物（番号で決まる1件）の時だけ、その物を全部書く（なければ []）。writes の path は、書く物を表す番号の所だけ {n} にする（店や親の番号のように、どの物でも同じ番号はそのまま書く）。{"write":<writes の何番目か。1 から>,"path":"<その物のページのアドレス。下見で一度開く>","name":"<そのページに書いてある、その物の名前や件名。1字も変えずに写す>"}。'
 
+/** What a form sends unseen may say which item is written to: the app compares it with the preview's (browser-form-sends.ts), but for the names that say nothing of that. */
+const WORK_PLAN_VARIES_LINE = 'sendsTo の hidden は、そのフォームが送る、画面に出ていない欄の名前。varies には、書く writes の hidden のうち、どの相手・どの物に書くかと関係ない欄の名前だけを書く（開くたびに変わる合言葉、作業の中で選ぶと変わる欄）。迷う欄は書かない。無ければ []。'
+
 /** The write run's preview (read only): the operator reads what it needs and answers the plan for the member's card. */
 export const BROWSER_OPERATOR_WORK_PREVIEW_PROMPT = [
   WORK_INTRO('、頼まれた書く作業の下見をする'),
@@ -1037,6 +1046,7 @@ export const BROWSER_OPERATOR_WORK_PREVIEW_PROMPT = [
   '下見なので読むだけ。変えるボタンは押さない。',
   WORK_PLAN_VALUES_LINE,
   WORK_PLAN_TARGETS_LINE,
+  WORK_PLAN_VARIES_LINE,
   'writes は frames が null のときだけ [{"method":"POST|PUT|PATCH|DELETE","path":"/<決まった語で始まる。数字は {n}、ほかの1区切りは {x}>","max":<1〜20>}]。書く画面を下見で開き、送るボタンの sendsTo（そのボタンの送り先）のとおりに書く。sendsTo に query があれば "query":"<その値>" を、_method があれば "fields":{"_method":"<その値>"} を足す。',
   WORK_SOURCE_LINE(false),
   WORK_STOP_WHEN(false),
@@ -1547,6 +1557,12 @@ export const BROWSER_WORK_CARD_WORDS = {
   fieldsAdded: (names: readonly string[], others: number) => `：承認した時にはなかった項目${names.map(n => `「${n}」`).join('')}${others > 0 ? `${names.length > 0 ? 'ほか' : ''}${others}個` : ''}`,
   askField: (name: string) => `約束にない項目「${name}」も送ります`,
   askTarget: (segment: string) => `${/^\d+$/.test(segment) ? `番号 ${segment} の物` : `「${segment}」`}に書きます。この書き込みの相手としては、まだお見せしていません`,
+  /** What the form sends unseen is not what it was in the preview: the names are the page's own (browser-form-sends.ts). */
+  askCarried: (c: CarriedElsewhere) => `画面に出ていない項目「${c.name}」が、下見の時と違います${c.brief ? `（下見「${c.was}」、今「${c.now}」）` : ''}。下見とは別の物に書くかもしれません`,
+  /** A field a write sent that no form of the preview showed or held (browser-form-sends.ts `late`): behind ［くわしく］. */
+  sentUnseen: (name: string, value: string) => `画面に出ていない項目も送りました：${name}＝${value}`,
+  /** The plan's card: the app has nothing to compare what is written to with. */
+  carriedUnknown: 'どの件に書くかは、アプリでは確かめられていません',
   askValue: (name: string, value: string) => `項目「${name}」に「${value}」を入れます（この作業で約束した値がありません）`,
   askAllow: '書いてよい',
   askDeny: '書かない',

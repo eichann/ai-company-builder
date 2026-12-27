@@ -56,7 +56,7 @@ import type { ChoiceQuestion, ChoiceResult } from '../../../shared/choice-prompt
 import { createFrameWriter, type FrameWriteRecord, type PressAsk, type PromiseAsk, type WriterApplication, type WriterPress, type WriterPromise } from './frame-writes'
 import { BROWSER_PRESS_HOLD_MS } from '../../../../shared/core/browser-press'
 import { createSeenPlaces, letGo, shownTargets, type ShownTarget } from '../../../shared/browser-plan-targets'
-import { pressValueShowable, WORK_VALUE_ASK, workPlanPromiseValues, workValueQuestion } from '../../../shared/browser-frame-writes'
+import { pressValueShowable, WORK_VALUE_ASK, workPlanPromiseValues, workValueQuestion, type HeldWriteShape } from '../../../shared/browser-frame-writes'
 import { createFormSends } from '../../../shared/browser-form-sends'
 import { browserPromiseState, browserPromiseValueKey, buildBrowserRunPromise, type BrowserRunPromiseAddition, type BrowserRunPromiseInput } from '../../../../shared/core/browser-run-promise'
 import { createWorkCards, stopAsks, type WorkCard, type WorkCardsDeps, type WorkRequest } from './work-cards'
@@ -490,11 +490,13 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       let plan: Extract<WorkAnswer, { do: 'plan' }> | null = null
       /** What the plan's card shows it will write to. */
       let targets: ShownTarget[] = []
+      /** What the preview's forms send, and whether the plan's card says that which item is written to is not known (a one-off request only). */
+      const forms = createFormSends()
+      let unsure = false
       if (!frameRun || frameRun.needsApproval) {
         const places = createSeenPlaces()
         const previewFinished = { ok: false }
         const previewRan: { runId: string | null } = { runId: null }
-        const forms = createFormSends()
         const previewed = await runOperator({
           phase: 'preview', userId, companyId, host, win, operator, cli: resolved.cli, task: operatorTask, person, skill: skillRun, plan: null, items: operatorItems, steps, files: labelled.map(l => l.label), ...(typesLabel ? { typesLabel } : {}),
           adhoc: frameRun === null, frames: frameRun ? workFrames(frameRun.frames) : null, frameRunId: frameRun?.runId ?? null,
@@ -546,11 +548,12 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
           if (earlier) return stoppedBefore(earlier)
         }
         targets = shownTargets(plan.targets ?? [], places, frameRun.frames, input.values ?? [])
+        unsure = frameRun.source === 'adhoc' && forms.unsure(frameRun.frames, plan.varies ?? [])
       }
       const run = frameRun as BrowserFrameRunStart
       const up = cards.open(request, {
         runId: run.runId, phase: run.needsApproval ? 'ready' : 'running', values: plan?.values ?? [], targets, mine: (input.values ?? []).map(v => ({ ...v })),
-        sentences: [...(trial ? [TW.planFirst] : []), ...workPlanSentences({ summary: plan ? forCard(plan.summary) : shown(input.task), affects: forCard(plan?.affects ?? ''), frames: workFrames(run.frames), oneOff: run.source === 'adhoc' }), ...(run.frames.some(f => f.showAll) ? [CW.pressKept] : []), ...draftMarks],
+        sentences: [...(trial ? [TW.planFirst] : []), ...workPlanSentences({ summary: plan ? forCard(plan.summary) : shown(input.task), affects: forCard(plan?.affects ?? ''), frames: workFrames(run.frames), oneOff: run.source === 'adhoc' }), ...(unsure ? [CW.carriedUnknown] : []), ...(run.frames.some(f => f.showAll) ? [CW.pressKept] : []), ...draftMarks],
         addresses: workPlanAddresses(workFrames(run.frames), draft !== null ? run.afterRead ?? [] : [], run.source === 'adhoc'),
         planHash: run.planHash, approvalToken: run.approvalToken, trails: plan ? [previewTrail, workTrail] : [workTrail], reminder, ...(input.remind && !reminder ? { noReminder: input.remind.record } : {}),
       })
@@ -697,7 +700,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         ...(input.row ? { application: (row => () => row)(input.row) } : {}),
         given: input.values ?? [],
         // One-off only: a procedure's number is given as a value and entered as one, and it says itself where it writes.
-        ...(run.source === 'adhoc' ? { targets: { shown: new Set(targets.filter(t => t.id !== '').map(t => t.frame)), values: input.values ?? [] } } : {}),
+        ...(run.source === 'adhoc' ? { carried: (shape: HeldWriteShape) => forms.elsewhere(shape, plan?.varies ?? []), left: (shape: HeldWriteShape) => up.detail(forms.late(shape)), targets: { shown: new Set(targets.filter(t => t.id !== '').map(t => t.frame)), values: input.values ?? [] } } : {}),
         known: [...(input.values ?? []), ...(plan ? workPlanPromiseValues(plan.values, input.values ?? []) : [])],
         ...(run.source === 'adhoc' && !trial ? {
           comparesEntered: (n: { fields: number; entered: number; asked: number }) => (deps.log ?? safeLog).info('[browser] a one-off write compared with what was shown', {
@@ -735,7 +738,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       /** The site's confirm windows answered OK in the work, for the member's card (memory only, never logged). */
       const confirmed: string[] = []
       const worked = await runOperator({
-        trial, ...(deps.carried && input.conversationId && !trial ? { pageValues, sentPages } : {}),
+        trial, onPage: page => forms.passed(page), ...(deps.carried && input.conversationId && !trial ? { pageValues, sentPages } : {}),
         phase: 'work', userId, companyId, host, win, operator, cli: resolved.cli, task: operatorTask, person, skill: skillRun, plan: approvedPlan, items: operatorItems, steps,
         adhoc: run.source === 'adhoc', frames: () => writer.frames(), frameRunId: run.runId, cut, current, whyNot, conversation,
         // A write to a `confirm: person` frame is held for the card only with these (frame-writes.ts); else it is refused.
