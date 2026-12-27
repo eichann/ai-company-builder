@@ -916,7 +916,7 @@ export interface IpcInvokeChannels {
   'companySetup:myDepartments': { args: [companyId: string]; result: { success: boolean; departmentIds?: string[] } }
   /** 所属 and what it decides in place of the department tab (tasks.md "Each member's affiliation"); `unreadable` is never 全社. */
   'companySetup:myAffiliation': { args: [companyId: string]; result: MyAffiliationAnswer }
-  'companySetup:defaultParentFolder': { args: []; result: { success: boolean; folder?: string } }
+  'companySetup:defaultParentFolder': { args: []; result: { success: boolean; folder?: FullPath } }
   /** A company without the shared folder: its working folder on this PC (created with the department folders; no git). */
   'companySetup:openWorkingFolder': { args: [folder: string, companyId: string]; result: { success: boolean; error?: string } }
   'git:sparseGetExclusions': { args: [repoPath: string]; result: SparseExclusionsResult }

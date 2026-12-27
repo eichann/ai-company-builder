@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { ChatWindowContext } from '../../../../shared/chat-windows'
+import { screenPath } from '../../../../shared/pc-path'
 import { useIpcEvent } from '../../../shared/hooks/useIpcEvent'
 import { useAppStore } from '../../../stores/appStore'
 import { getChatSession, getChatWindowContext, onChatHistoryChanged } from '../api'
@@ -26,7 +27,7 @@ export function useChatWindowSelf(): ChatWindowSelfState {
       if (!alive) return
       if (!session) { setState({ kind: 'missing', message: 'この相談は削除されたか、参照できません。' }); return }
       // The chat reads the company from the store (its folder for the AI, the history file).
-      useAppStore.setState({ currentCompany: { id: context.companyId, name: context.companyName, rootPath: context.rootPath, departments: [], createdAt: new Date() } })
+      useAppStore.setState({ currentCompany: { id: context.companyId, name: context.companyName, rootPath: screenPath(context.rootPath), departments: [], createdAt: new Date() } })
       setState({ kind: 'ready', context })
     })()
     return () => { alive = false }
