@@ -187,12 +187,23 @@ export function readOperatorMessage(
   return undefined
 }
 
+/**
+ * The CLI is about to put its own summary in the place of what it was told, or did (`compact_boundary`): what the person
+ * forbade, the company's steps and which words were the page's own are then no longer there as they were given.
+ */
+const forgets = (message: unknown): boolean => {
+  const m = message as { type?: unknown; subtype?: unknown; status?: unknown } | null
+  return m?.type === 'system' && (m.subtype === 'compact_boundary' || m.status === 'compacting')
+}
+
 /** The CLI started for the operator: asked once, or again and again (`last`: nothing follows, so its end is waited for). */
 interface OperatorProcess {
   ask(job: Pick<BrowserOperatorStepJob, 'material' | 'image' | 'signal' | 'timeoutMs'>, last: boolean): Promise<BrowserOperatorStepResult>
   /** Ended with everything it started. Every answer but `ok` ends it by itself. */
   stop(): Promise<void>
   stopped(): boolean
+  /** It ended because it was about to forget what it was told (`forgets`). */
+  forgot(): boolean
 }
 
 /** Starts it in new empty folders of its own, removed when it ends (realpath: macOS /var → /private/var). Null: not started. */
@@ -218,6 +229,7 @@ async function startOperator(job: Pick<BrowserOperatorStepJob, 'cli' | 'model' |
   let ended: Promise<void> | null = null
   let asked = 0
   let bytes = 0
+  let forgot = false
   /** The one question on its way: what its answer showed so far, and how it ends. */
   let turn: { state: { init: boolean; text?: string }; last: boolean; end(result: BrowserOperatorStepResult): void } | null = null
   const lines = createInterface({ input: child.stdout })
@@ -237,11 +249,19 @@ async function startOperator(job: Pick<BrowserOperatorStepJob, 'cli' | 'model' |
     else void stop()
   })
   lines.on('line', line => {
-    // Between two questions the CLI says nothing that counts.
-    if (!turn || !line.trim()) return
+    if (!line.trim()) return
+    // Between two questions the CLI says nothing that counts, but that it forgets.
+    if (!turn) {
+      let said: unknown
+      try { said = JSON.parse(line) } catch { return }
+      if (forgets(said)) void stop()
+      return
+    }
     if (Buffer.byteLength(line) > BROWSER_OPERATOR_LIMITS.lineBytes) { turn.end({ ok: false, code: 'bad-answer' }); return }
     let message: unknown
     try { message = JSON.parse(line) } catch { turn.end({ ok: false, code: 'bad-answer' }); return }
+    // Told something before this question: it would answer without it.
+    if (asked > 1 && forgets(message)) { forgot = true; turn.end({ ok: false, code: 'bad-answer' }); return }
     // Asked again, the same start answers: its `init` may come once more (checked like the first) or not at all.
     if (asked > 1 && !turn.state.init && (message as { type?: unknown } | null)?.type !== 'system') turn.state.init = true
     const problem = readOperatorMessage(message, turn.state, expected)
@@ -256,6 +276,7 @@ async function startOperator(job: Pick<BrowserOperatorStepJob, 'cli' | 'model' |
   })
   return {
     stopped: () => ended !== null,
+    forgot: () => forgot,
     stop,
     async ask(q, last) {
       if (ended || turn) return { ok: false, code: 'start-failed' }
@@ -295,7 +316,8 @@ export async function runClaudeBrowserOperatorStep(job: BrowserOperatorStepJob, 
 /**
  * One operator for a whole piece of work: the same closed start, asked step after step, so it remembers the pages it saw.
  * It is told whole what one fresh start would be, then only what changed (`operatorSessionMaterial`). An answer that fails
- * in any way ends it; the next step starts a new one, told everything again from the app's own history. What is no step of
+ * in any way ends it; the next step starts a new one, told everything again from the app's own history. So does one about to
+ * forget what it was told, in the same step: a long piece of work is no failure. What is no step of
  * the work (pointing at a value, reading) is asked of a fresh start as before, and never reaches this one. `close` ends it:
  * nothing of it is kept, and nothing is asked of it after.
  */
@@ -306,16 +328,22 @@ export function openClaudeBrowserOperator(start: Start = startHostProcess): Brow
     async step(job) {
       if (job.prompt !== 'work-preview' && job.prompt !== 'work') return runClaudeBrowserOperatorStep(job, start)
       if (closed || job.signal.aborted) return { ok: false, code: 'cancelled' }
-      if (running?.operator.stopped()) running = null
-      if (!running) {
-        const operator = await startOperator({ ...job, prompt: 'work-session' }, start)
-        if (!operator) return { ok: false, code: 'start-failed' }
-        if (closed) { await operator.stop(); return { ok: false, code: 'cancelled' } }
-        running = { operator, told: null }
+      const until = performance.now() + job.timeoutMs
+      const ask = async (): Promise<BrowserOperatorStepResult> => {
+        if (running?.operator.stopped()) running = null
+        if (!running) {
+          const operator = await startOperator({ ...job, prompt: 'work-session' }, start)
+          if (!operator) return { ok: false, code: 'start-failed' }
+          if (closed) { await operator.stop(); return { ok: false, code: 'cancelled' } }
+          running = { operator, told: null }
+        }
+        const { operator, told } = running
+        running.told = job.material
+        const answer = await operator.ask({ ...job, material: operatorSessionMaterial(told, job.material), timeoutMs: Math.max(1, until - performance.now()) }, false)
+        // Only one told something before forgets, so the new one, asked for the first time, is the last of this step.
+        return operator.forgot() && !closed && !job.signal.aborted ? ask() : answer
       }
-      const material = operatorSessionMaterial(running.told, job.material)
-      running.told = job.material
-      return running.operator.ask({ ...job, material }, false)
+      return ask()
     },
     async close() {
       closed = true

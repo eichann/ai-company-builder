@@ -6,8 +6,11 @@
  */
 import { after, before, test } from 'node:test'
 import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
 import fs from 'node:fs'
 import path from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { openClaudeBrowserOperator, type BrowserOperatorStepJob } from '../electron/agents/claude-browser-operator'
 import { browserOperatorOf } from '../electron/agents/registry'
 import { AGENTS } from '../shared/agents/registry'
@@ -125,6 +128,40 @@ test('an operator that failed, or ended by itself, is never asked again: the nex
   await operator.close()
 })
 
+test('a CLI that puts a summary in the place of what it was told is ended, and the same step is answered by a new one told everything: no failure', async () => {
+  const all = (page: number) => ({ phase: 'work', page, person: { said: ['削除は押さない'] }, steps: '手順', history: [{ number: 1 }] })
+  const compacting = { type: 'system', subtype: 'status', status: 'compacting' }, boundary = { type: 'system', subtype: 'compact_boundary' }
+  // While it answers (the notice before, or only the one after), and between two questions.
+  for (const [first, second] of [[[], [compacting, answer('x')]], [[], ['$INIT', boundary, answer('x')]], [[boundary], null]] as Array<[unknown[], unknown[] | null]>) {
+    answers(['$INIT', answer('one'), ...first], ...(second ? [second] : []), ['$INIT', answer('two')], ['$INIT', answer('three')])
+    const operator = openClaudeBrowserOperator()
+    assert.equal((await operator.step(job(all(1)))).ok, true)
+    if (!second) assert.equal(await gone(starts()[0].pid), true)
+    assert.deepEqual(await operator.step(job(all(2))), { ok: true, text: 'two' })
+    assert.equal(await gone(starts()[0].pid), true)
+    assert.deepEqual(told().at(-1)!.material, all(2), 'everything as it was given')
+    assert.deepEqual(await operator.step(job(all(3))), { ok: true, text: 'three' })
+    assert.equal(starts().length, 2)
+    await operator.close()
+  }
+})
+
+test('the app gone, even without a word (a crash), the operator that stays ends by itself', async () => {
+  answers(['$INIT', answer('one')])
+  const file = path.join(dir, 'app.mts')
+  const module = (p: string) => JSON.stringify(pathToFileURL(path.join(import.meta.dirname, '..', p)).href)
+  fs.writeFileSync(file, `import { openClaudeBrowserOperator } from ${module('electron/agents/claude-browser-operator.ts')}
+const said = await openClaudeBrowserOperator().step({ ...${JSON.stringify({ cli, model: MODEL, material: { phase: 'work' }, timeoutMs: 20_000, parentEnv: { PATH: process.env.PATH }, prompt: 'work' })}, signal: new AbortController().signal })
+console.log(JSON.stringify(said)); setInterval(() => {}, 1000)`)
+  const app = spawn(process.execPath, ['--import', 'tsx', file], { cwd: path.join(import.meta.dirname, '..'), stdio: ['ignore', 'pipe', 'inherit'] })
+  const [said] = await once(app.stdout, 'data')
+  assert.match(String(said), /"ok":true/)
+  const { pid } = starts()[0]
+  process.kill(pid, 0)
+  app.kill('SIGKILL')
+  assert.equal(await gone(pid), true)
+})
+
 test('stopped or closed in the middle of an answer: the step ends at once and nothing runs on', async () => {
   for (const how of ['stop', 'close'] as const) {
     answers(['$INIT'])
@@ -169,6 +206,14 @@ test('after the first time it is told the page and what changed; what is gone is
   assert.equal(operatorSessionMaterial(preview, first), first)
 })
 
-test('one switch: only where it is on does an operator stay', () => {
-  assert.equal(typeof browserOperatorOf('claude-code')?.open, AGENTS['claude-code'].browserOperatorCli!.stays ? 'function' : 'undefined')
+test('one switch: only where it is on does an operator stay; off, the agent still has the one of a step', () => {
+  const cli = AGENTS['claude-code'].browserOperatorCli as { stays?: boolean }
+  const was = cli.stays
+  try {
+    for (const stays of [true, false]) {
+      cli.stays = stays
+      const operator = browserOperatorOf('claude-code')
+      assert.deepEqual([typeof operator?.step, typeof operator?.open], ['function', stays ? 'function' : 'undefined'])
+    }
+  } finally { cli.stays = was }
 })
