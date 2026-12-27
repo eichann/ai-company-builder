@@ -14,6 +14,7 @@ import { browserRecordingProblem, type BrowserRecordingContent } from '../../sha
 import { browserSkillDraftFrom } from '../../shared/core/browser-skill-draft'
 import { BROWSER_RECORDING_MAIN_WORDS } from '../electron/features/browser/recording'
 import { makeTempDir, stopWithTempDirs } from '../../shared/testing/temp-dirs'
+import { electronEnv } from './electron-env'
 import { electronPath, skip } from './real-electron'
 import { SITES, startSites } from './browser-held-window/sites'
 
@@ -41,7 +42,7 @@ async function run(scenario: { host: string; kind: string }) {
   const from = sites!.hits.length
   const child = spawn(electronPath(), [path.join(clientDir, 'tests/browser-held-window/app.ts')], {
     cwd: clientDir, stdio: ['ignore', 'pipe', 'pipe'],
-    env: { ...process.env, ELECTRON_RUN_AS_NODE: '', NODE_OPTIONS: '--import tsx', HELD_DIR: dir, HELD_PORT: String(port), HELD_SCENARIO: JSON.stringify(scenario) },
+    env: electronEnv({ HELD_DIR: dir, HELD_PORT: String(port), HELD_SCENARIO: JSON.stringify(scenario) }),
   })
   stopWithTempDirs(child)
   let out = ''

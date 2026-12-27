@@ -17,6 +17,7 @@ import net from 'node:net'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { makeTempDir, stopWithTempDirs } from '../../shared/testing/temp-dirs'
+import { electronEnv } from './electron-env'
 import { electronPath, skip } from './real-electron'
 import { browseHistoryEntry, type BrowserTypedNow } from '../shared/browser-browse'
 import { BROWSER_OPERATOR_TOOLSETS } from '../shared/browser-operator-toolset-choice'
@@ -107,7 +108,7 @@ before(async () => {
   const output = await new Promise<string>((resolve, reject) => {
     const child = spawn(electron, [path.join(clientDir, 'tests/browser-window-harness/main.ts')], {
       cwd: clientDir,
-      env: { ...process.env, ELECTRON_RUN_AS_NODE: '', NODE_OPTIONS: '--import tsx', BROWSER_TEST_DIR: dir, BROWSER_TEST_PORTS: ports.join(',') },
+      env: electronEnv({ BROWSER_TEST_DIR: dir, BROWSER_TEST_PORTS: ports.join(',') }),
       stdio: ['ignore', 'pipe', 'pipe'],
     })
     stopWithTempDirs(child)

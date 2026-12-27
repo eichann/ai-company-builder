@@ -18,6 +18,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { makeTempDir, stopWithTempDirs } from '../../shared/testing/temp-dirs'
+import { electronEnv } from './electron-env'
 import { electronPath, skip } from './real-electron'
 
 const clientDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -68,7 +69,7 @@ async function runHarness(scheme?: object): Promise<Result> {
   const output = await new Promise<string>((resolve, reject) => {
     const child = spawn(electron, [path.join(clientDir, 'tests/doc-player-harness/main.ts')], {
       cwd: clientDir,
-      env: { ...process.env, ELECTRON_RUN_AS_NODE: '', NODE_OPTIONS: '--import tsx', PLAYER_TEST_DIR: dir, ...(scheme ? { PLAYER_TEST_SCHEME: JSON.stringify(scheme) } : {}) },
+      env: electronEnv({ PLAYER_TEST_DIR: dir, ...(scheme ? { PLAYER_TEST_SCHEME: JSON.stringify(scheme) } : {}) }),
       stdio: ['ignore', 'pipe', 'pipe'],
     })
     stopWithTempDirs(child)
