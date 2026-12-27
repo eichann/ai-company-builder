@@ -57,6 +57,8 @@ export async function openRowsList(o: {
   match?: Parameters<typeof wireBrowserLists>[0]['match']
   /** The words the operator chooses for a value, where the table says it another way. */
   choose?: (value: string) => string
+  /** Why the operator stops instead of putting a value in (null: it goes on). */
+  stops?: (value: string) => string | null
   /** Where the site shows what it has: looked at before the first row. Absent: nothing is looked at, and the card says so. */
   kept?: string
   /** Where a row is read again once it was sent, where the Skill says one (`after_read`); it is then read as the app does. */
@@ -126,6 +128,8 @@ export async function openRowsList(o: {
       if (through && el(subject.more)) return say({ do: 'click', ref: el(subject.more)!.ref })
       const next = m.person.values.find(v => !filled.has(v.label))
       if (next) {
+        const why = o.stops?.(next.value)
+        if (why) return say({ do: 'stop', why, unread: [] })
         // A choice made with buttons is there by its own words.
         const field = el(next.label) ?? m.page.elements.find(e => e.role === 'radio' && e.name.outside === choose(next.value))
         if (!field) return say({ do: 'stop', why: 'blocked', unread: [] })

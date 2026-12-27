@@ -36,7 +36,7 @@ const dir = makeTempDir('acb-choices-')
 after(() => fs.rmSync(dir, { recursive: true, force: true }))
 
 /** The site: its page over the real scripts, and what it was sent. `offers`: what the page offers for the n-th row. */
-function siteOf(subject: Subject, kind: Kind, offers: (row: number) => readonly Option[], over: { beforeSend?: (document: Document, row: number) => void; confirms?: true; /** A field before it whose choice decides what this one offers. */ group?: { label: string; of: Readonly<Record<string, readonly Option[]>> } } = {}) {
+function siteOf(subject: Subject, kind: Kind, offers: (row: number) => readonly Option[], over: { beforeSend?: (document: Document, row: number) => void; confirms?: true; /** Fields of the form's own that the table says nothing of. */ also?: string; /** A field before it whose choice decides what this one offers. */ group?: { label: string; of: Readonly<Record<string, readonly Option[]>> } } = {}) {
   type Window = JSDOM['window'] & { __acbBrowse?: HTMLElement[] }
   let w!: Window
   let row = 0
@@ -56,7 +56,7 @@ function siteOf(subject: Subject, kind: Kind, offers: (row: number) => readonly 
     Object.defineProperty(w.HTMLElement.prototype, 'innerText', { get(this: HTMLElement) { return this.textContent } })
   }
   const groups = () => (over.group ? `<select name="group" aria-label="${over.group.label}"><option value="">選んでください</option>${Object.keys(over.group.of).map((g, i) => `<option value="g${i}">${g}</option>`).join('')}</select>` : '')
-  const form = () => { group = ''; load(`<form><label>${subject.who}<input name="who" aria-label="${subject.who}"></label>${groups()}<span id="what">${field()}</span><button type="button" id="send">登録</button></form>`) }
+  const form = () => { group = ''; load(`<form><label>${subject.who}<input name="who" aria-label="${subject.who}"></label>${groups()}<span id="what">${field()}</span>${over.also ?? ''}<button type="button" id="send">登録</button></form>`) }
   let hooks: Parameters<BrowserBrowseSurface['enter']>[1]
   let seen: PageChoices = new Map()
   const look = () => { const now = readPageChoices(w.eval(BROWSER_CHOICES_SCRIPT)); if (now) seen = choicesAfter(seen, now); return seen }
@@ -104,9 +104,9 @@ function siteOf(subject: Subject, kind: Kind, offers: (row: number) => readonly 
 
 type Match = NonNullable<Parameters<typeof openRowsList>[0]['match']>
 let n = 0
-async function listOf(subject: Subject, site: ReturnType<typeof siteOf>, words: readonly string[], showAll = false, choose?: (value: string) => string, match?: Match) {
+async function listOf(subject: Subject, site: ReturnType<typeof siteOf>, words: readonly string[], showAll = false, choose?: (value: string) => string, match?: Match, stops?: (value: string) => string | null) {
   const list = await openRowsList({
-    shell: site.shell as never, sites: { rows: site.raw } as never, dir, name: `choices-${++n}`, waits: { writeStartMs: 5, pressGapMs: 10 }, ...(choose ? { choose } : {}), ...(match ? { match } : {}),
+    shell: site.shell as never, sites: { rows: site.raw } as never, dir, name: `choices-${++n}`, waits: { writeStartMs: 5, pressGapMs: 10 }, ...(choose ? { choose } : {}), ...(match ? { match } : {}), ...(stops ? { stops } : {}),
     subject: {
       page: '/entry', bind: { who: subject.who, what: subject.what }, submit: '登録', done: '登録しました', more: 'もう1件', ...(showAll ? { showAll: true } : {}),
       csv: `${subject.who},${subject.what}\r\n${words.map((what, i) => `見本 ${i + 1},${what}\r\n`).join('')}`, columns: [subject.who, subject.what].map(column => ({ column, label: column })),
@@ -221,6 +221,27 @@ for (const [name, subject] of Object.entries(SUBJECTS)) for (const kind of ['sel
     answer([a])
     const v = await list.drive({ until: x => x.phase === 'stopped' && !x.busy })
     assert.deepEqual([v?.phase, v?.chosen, v?.edits.cells, site.sent()], ['stopped', undefined, {}, []])
+  })
+  it('the next page offers other things, the one put in for the row\'s word among them: the row begins again with what its word means there', async () => {
+    let sent = 0
+    const site = siteOf(subject, kind, () => numbered(sent === 0 ? [a, b] : [a, c]), { beforeSend: () => { sent++ } })
+    const list = await listOf(subject, site, ['略', '略'], false, undefined, async q => q.words.map(() => (q.choices.includes(c) ? c : a)))
+    const { v, said } = await onCards(list, subject.what)
+    const table = listTableView(v!.table, v!.edits, v!.states).rows.map(r => r.cells[1].text)
+    assert.deepEqual([v?.phase, site.sent().map(s => s.split('=')[1]).sort(), [...table].sort(), said], ['finished', ['101', '102'], [a, c].sort(), [a, c]], JSON.stringify([v?.stop, v?.states]))
+  })
+  it('the login runs out on a page that offers other things: the list stops for it, and no row goes on', async () => {
+    let sent = 0
+    const site = siteOf(subject, kind, () => (sent < 2 ? numbered(subject.offers) : subject.offers.map((o, i) => [String(i + 201), o])), { beforeSend: () => { sent++ } })
+    const list = await listOf(subject, site, all, false, undefined, undefined, v => (sent === 2 && subject.offers.includes(v as never) ? 'need-login' : null))
+    const v = await list.drive()
+    assert.deepEqual([v?.phase, v?.stop?.kind, site.sent().length], ['stopped', 'login', 2], JSON.stringify([v?.stop, v?.states]))
+  })
+  it('two choices that read the same in a field the table says nothing of: nothing is sent', async () => {
+    const site = siteOf(subject, kind, () => numbered(subject.offers), { also: '<select name="kind"><option value="1">同じ</option><option value="2">同じ</option></select>' })
+    const v = await (await listOf(subject, site, all, true)).drive()
+    assert.deepEqual([v?.phase, site.sent()], ['stopped', []])
+    assert.match(JSON.stringify(v?.stop), /1つに決まりません/)
   })
   it('an empty cell where nothing need be chosen goes in as before', async () => {
     const site = siteOf(subject, kind, () => numbered(subject.offers))
@@ -346,6 +367,14 @@ for (const [name, g] of Object.entries(GROUPED)) for (const kind of ['select', '
     const v = await list.drive()
     assert.deepEqual([v?.phase, site.sent()], ['finished', sentBy(of, rows)], JSON.stringify([v?.stop, v?.states]))
     assert.equal(list.log.filter(l => l === 'press').length, 5)
+  })
+  it('asked for again by what the site was sent, the last page having offered other things: the rows that went are known', async () => {
+    const { site, list, of } = await groupedOf(g, kind, [[one, a], [two, c]])
+    assert.equal((await list.drive())?.phase, 'finished')
+    list.write(`${g.who},${g.group},${g.what}\r\n見本 1,${one},${of[one][0][0]}\r\n見本 2,${two},${of[two][0][0]}\r\n`)
+    await list.start()
+    const v = list.view()!
+    assert.deepEqual([listTableView(v.table, v.edits, v.states).rows.map(r => [r.goes, r.before]), site.sent().length], [[[false, true], [false, true]], 2])
   })
   it('sorted by the first field: what the first pages did not offer goes one by one by its own page, the others by the one press', async () => {
     const rows = [[one, a], [one, b], [one, a], [two, d], [one, b]] as const

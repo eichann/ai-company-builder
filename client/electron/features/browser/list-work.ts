@@ -66,6 +66,8 @@ export interface KeptList extends ListKept {
   seen: Readonly<Record<number, ListSeen>>
   /** What the site's fields one chooses from offered then, by place; `label`: the Skill's heading for it. Absent: none (or an older app's list). */
   choices?: Readonly<Record<string, { label: string | null; of: FieldChoices }>>
+  /** What the site was sent for the words chosen there, by row and the Skill's heading: another page may offer other things under them. */
+  went?: Readonly<Record<number, Readonly<Record<string, string>>>>
   /** The table's words the AI took for a choice of the site's, by column; the table's cells are then those (`edits`). */
   chosen?: Readonly<Record<number, ReadonlyArray<{ from: string; to: string }>>>
   /** Fields that did not offer the first rows the same (one field's choice decides another's), by the Skill's heading. */
@@ -334,21 +336,23 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
   function sharedWith(l: Live, table: ListTable, columns: readonly ListColumn[]): { all: number[]; sent: number[]; known: number[] } {
     const { run, task } = l.kept
     const both = columns.map(c => c.label).filter(label => task.columns.some(c => c.label === label)).sort()
-    // By what the site is sent: 「初級」 and the number it stands for there are one row.
-    const cell = (label: string, said: string) => Object.values(sentFor(l, { [label]: said }))[0] ?? sameSpelling(said)
-    const key = (row: readonly string[], cols: readonly ListColumn[]) => JSON.stringify(both.map(label => cell(label, row[cols.findIndex(c => c.label === label)] ?? '')))
-    const rows = [run.table, listEdited(run.table, run.edits)].flatMap(t => t.rows.map((r, i) => ({ key: key(r, task.columns), sent: ['done', 'unknown', 'sending'].includes(run.states[i]?.state ?? 'todo') })))
-    const among = (keys: Set<string>) => table.rows.flatMap((r, i) => (keys.has(key(r, columns)) ? [i] : []))
+    // By its words, or by what the site is sent for them (a row that went: what it was sent): 「初級」 and the number it stands for there are one row.
+    const keys = (row: readonly string[], cols: readonly ListColumn[], went: Readonly<Record<string, string>> = {}) => {
+      const said = both.map(label => row[cols.findIndex(c => c.label === label)] ?? '')
+      return [said.map(sameSpelling), said.map((v, i) => went[both[i]] ?? Object.values(sentFor(l, { [both[i]]: v }))[0] ?? sameSpelling(v))].map(k => JSON.stringify(k))
+    }
+    const rows = [run.table, listEdited(run.table, run.edits)].flatMap(t => t.rows.map((r, i) => ({ keys: keys(r, task.columns, l.kept.went?.[i]), sent: ['done', 'unknown', 'sending'].includes(run.states[i]?.state ?? 'todo') })))
+    const among = (of: Set<string>) => table.rows.flatMap((r, i) => (keys(r, columns).some(k => of.has(k)) ? [i] : []))
     // Two rows alike and one of them in: one is known to be.
-    const known = (keys: string[]) => table.rows.flatMap((r, i) => { const at = keys.indexOf(key(r, columns)); return at < 0 ? [] : (keys.splice(at, 1), [i]) })
+    const known = (of: string[][]) => table.rows.flatMap((r, i) => { const mine = keys(r, columns); const at = of.findIndex(o => o.some(k => mine.includes(k))); return at < 0 ? [] : (of.splice(at, 1), [i]) })
     const went = listEdited(run.table, run.edits)
     // Known only where every column went: what the other list never sent is not known to be in.
     const whole = both.length === columns.length && both.length === task.columns.length
     // Nor what the page or the task put in beside the table (another month): it may be another thing this time.
     const seen = Object.values(l.kept.seen)
     const beside = seen.length === 0 || listBeside(seen, seen[0].sent).some(b => 'value' in b.from)
-    const inThere = !whole || beside ? [] : went.rows.filter((_, i) => run.states[i]?.state === 'done' && ['done', 'already'].includes(listRowCounted(run.states[i], false).is))
-    return both.length === 0 ? { all: [], sent: [], known: [] } : { all: among(new Set(rows.map(r => r.key))), sent: among(new Set(rows.filter(r => r.sent).map(r => r.key))), known: known(inThere.map(r => key(r, task.columns))) }
+    const inThere = !whole || beside ? [] : went.rows.flatMap((r, i) => (run.states[i]?.state === 'done' && ['done', 'already'].includes(listRowCounted(run.states[i], false).is) ? [keys(r, task.columns, l.kept.went?.[i])] : []))
+    return both.length === 0 ? { all: [], sent: [], known: [] } : { all: among(new Set(rows.flatMap(r => r.keys))), sent: among(new Set(rows.flatMap(r => (r.sent ? r.keys : [])))), known: known(inThere) }
   }
   /** May it still send a row without the member asking for another list? One they stopped themselves may not. */
   const goesOn = ({ kept: { run } }: Live) => run.phase !== 'finished' && run.stop?.kind !== 'each' && run.stop?.kind !== 'person' && !(run.stop?.kind === 'could-not' && run.stop.account)
@@ -382,11 +386,11 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
   }
   const offered = (l: Live) => Object.fromEntries(Object.entries(l.kept.choices ?? {}).map(([key, c]) => [key, c.of]))
   const expected = (l: Live, row: number) => listExpected(Object.values(l.kept.seen), rowOf(l, row), offered(l))
-  /** A field of the Skill's whose value stands for no one choice: nobody can say what goes in. */
+  /** A field whose value stands for no one choice: nobody can say what goes in, or two of them read the same on the card. */
   const unclear = (sent: ListSent, choices: PageChoices | undefined): ListStop | null => {
     const p = Object.entries(sent).find(([key, x]) => {
-      const of = x.label === null || x.words === undefined ? undefined : choices?.get(key.replace(/^field:/, ''))
-      return of !== undefined && (typeof x.words !== 'string' || 'why' in choiceValue(of, x.words))
+      const of = x.words === undefined ? undefined : choices?.get(key.replace(/^field:/, ''))
+      return of !== undefined && (typeof x.words === 'string' ? 'why' in choiceValue(of, x.words) : x.label !== null)
     })?.[1]
     return p ? { kind: 'each', why: W.choiceTwice(p.name) } : null
   }
@@ -536,15 +540,17 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
       const lacks = of && values[label] ? listLacks(label, values[label], of) : null
       return lacks && lacks.offers.length > 0 ? [{ ...lacks, column: task.columns.findIndex(c => c.label === label) }] : []
     })
-    /** Which choice it means is asked before the row goes on: this run of it is over. */
+    /** The row reads otherwise now than when this run of it began. */
+    const retold = () => JSON.stringify(rowOf(l, row)) !== JSON.stringify(values)
+    /** This run of the row is over, nothing of it sent: it begins again with what its words mean here. */
+    const askAnew = (choices: PageChoices | undefined): { why: 'outside-promise' } => { offered = choices; asks = true; going.cut.abort(); return { why: 'outside-promise' } }
+    /** Which choice it means is asked before the row goes on. */
     const mustAsk = (choices: PageChoices | undefined): boolean => {
       if (!first) return false
       noteVarying(l, bind, choices)
       // What this row was taken to say on another page is taken back too: it starts again as its table has it.
-      if (JSON.stringify(rowOf(l, row)) === JSON.stringify(values) && !lacksOf(choices).some(x => x.why === 'none' && !l.matched.has(matchKey(l, x.column, row)))) return false
-      offered = choices
-      asks = true
-      going.cut.abort()
+      if (!retold() && !lacksOf(choices).some(x => x.why === 'none' && !l.matched.has(matchKey(l, x.column, row)))) return false
+      askAnew(choices)
       return true
     }
     /** The site's account as it was right before the write was let go. */
@@ -572,6 +578,8 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
         // The other rows' words too: every one taken for another is on the card of this row.
         if (phase === 'first') { noteVarying(l, bind, choices); await matchWords(l, row, bind, choices, going.cut.signal) }
         if (halted()) return { why: 'run-over' }
+        // This row's own words mean another choice on this page: what is held is not of its table any more.
+        if (retold()) return askAnew(choices)
         const held = await askFirst(l, row, sent, going.cut.signal)
         if ('skip' in held) { skip = true; going.cut.abort(); return { why: 'not-pressed' } }
         if ('stop' in held) { got.stop = held.stop; return { why: 'not-pressed' } }
@@ -590,7 +598,9 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
       // On the disk first: a row that leaves is one this PC knows was on its way.
       going.let = true
       missed = listUnplaced([{ sent, row: values }], Object.keys(values).filter(label => values[label] !== '')) !== null
-      if (!set(l, l.kept.run, { seen, ...(offers && Object.keys(offers).length > 0 ? { choices: offers } : {}), doubt: { row, runId }, ...(account === null ? {} : { account }) })) {
+      const chose = Object.fromEntries(Object.values(sent).flatMap(p => (p.label !== null && p.words !== undefined ? [[p.label, p.values[0]] as const] : [])))
+      const went = Object.keys(chose).length > 0 ? { went: { ...l.kept.went, [row]: chose } } : {}
+      if (!set(l, l.kept.run, { seen, ...went, ...(offers && Object.keys(offers).length > 0 ? { choices: offers } : {}), doubt: { row, runId }, ...(account === null ? {} : { account }) })) {
         going.let = false
         got.stop = { kind: 'could-not', why: T.notKept }
         return { why: 'no-permit' }
@@ -653,19 +663,20 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
     if (skip) return { now: null, stop: null, skip: true }
     if (!first && !going.let && !got.stop && !halted()) {
       const other = Object.entries(bind).find(([field]) => { const [was, is] = [l.kept.choices?.[`field:${field}`]?.of, offered?.get(field)]; return was && is?.some(([, v]) => v !== '') && !sameOffers(was, is) })?.[1]
-      if (other !== undefined) return { now: null, stop: null, aside: W.ownOffers(other) }
+      // What ended the run for the whole list (a login) ends it here too.
+      if (other !== undefined && rowAfter({ row, let: false, halted: false, ...got, words }).stop === null) return { now: null, stop: null, aside: W.ownOffers(other) }
     }
     const lacks = going.let ? [] : lacksOf(offered)
     /** The site's choices were seen on the row's own page, and it is known that none is meant. */
     let notThere = false
-    if (lacks.length > 0 && !got.stop && first && l.kept.run.phase === phase && (asks || !halted())) {
+    if ((lacks.length > 0 || (asks && retold())) && !got.stop && first && l.kept.run.phase === phase && (asks || !halted())) {
       // The member's stop ends this too.
       going.cut = new AbortController()
       noteVarying(l, bind, offered)
       const known = await matchWords(l, row, bind, offered, going.cut.signal)
       // It is known now what the row's word means: the row starts again with it. Not known: the row says what can be chosen.
-      if (!halted() && JSON.stringify(rowOf(l, row)) !== JSON.stringify(values)) return { now: null, stop: null, respell: { edits: l.kept.run.edits } }
-      notThere = known && !halted()
+      if (!halted() && retold()) return { now: null, stop: null, respell: { edits: l.kept.run.edits } }
+      notThere = lacks.length > 0 && known && !halted()
     }
     if (lacks.length > 0) got.lacks = W.noChoice(lacks[0])
     // Ended here to ask: how its run ended says nothing.
