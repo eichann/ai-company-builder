@@ -15,6 +15,7 @@ import vm from 'node:vm'
 import { deflateSync } from 'node:zlib'
 import { fileURLToPath } from 'node:url'
 import { makeTempDir, stopWithTempDirs } from '../../shared/testing/temp-dirs'
+import { electronEnv } from './electron-env'
 import { electronPath, skip } from './real-electron'
 import { mayActByItself, oneColour, PAGE_COUNT_CODE, pagePlace, pdfPagesAllowed } from '../electron/features/doc-frames/pdf-pages'
 
@@ -63,7 +64,7 @@ before(async () => {
   const output = await new Promise<string>(resolve => {
     const child = spawn(electronPath(), [path.join(clientDir, 'tests/doc-frame-harness/pdf-pages.ts')], {
       cwd: clientDir, stdio: ['ignore', 'pipe', 'pipe'],
-      env: { ...process.env, ELECTRON_RUN_AS_NODE: '', NODE_OPTIONS: '--import tsx', DOC_TEST_DIR: dir, DOC_TEST_OUTSIDE: `http://127.0.0.1:${(outside.address() as AddressInfo).port}/` },
+      env: electronEnv({ DOC_TEST_DIR: dir, DOC_TEST_OUTSIDE: `http://127.0.0.1:${(outside.address() as AddressInfo).port}/` }),
     })
     stopWithTempDirs(child)
     let out = ''
