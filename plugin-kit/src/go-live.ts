@@ -147,11 +147,11 @@ export function goLiveList(manifestText: string, skills: ReadonlyArray<{ name: s
       what: `Skill「${s.name}」${steps ? `（手順「${steps.join('」「')}」で使います）` : ''}は、オーナーか管理者が会社のフォルダに入れると、その時点で承認されます（使うたびに確かめる形）。ほかの人が入れたときだけ、「Skill の承認」でブラウザの手順を確かめて承認します。サイトの登録（上の項目）が済んでから入れます。先に入れると、サイトが登録されるまで使えません。`,
       details: d.declaration.writes.map(browserSkillWriteLine),
     })
-    // A table of the same input goes by one press only so (the app's list takes one write a row): the default asks for each.
+    // The app's list (one write a row, its values from the table's columns) runs only once the admin chose so: without it, refused.
     const [send, ...more] = d.declaration.writes
-    if (more.length === 0 && send.max === 1 && browserSendMarkable(send)) approvals.push({
+    if (more.length === 0 && send.max === 1 && (send.bind || send.showAll) && browserSendMarkable(send)) approvals.push({
       who: 'オーナーか管理者',
-      what: `Skill「${s.name}」で同じ入力を何件も続けてするなら、「Skill の承認」で［前もって承認］を押し、「まとめて押せるようにする」を選びます。選ばないと、1件ずつ押します。`,
+      what: `Skill「${s.name}」で同じ入力を何件も続けてするなら、「Skill の承認」で［前もって承認］を押し、「まとめて押せるようにする」を選びます。選ぶまで、表からまとめて頼むことはできません（1件ずつ頼む形なら動きます）。`,
       details: ['社外の人に届く物、契約になる物、後で取り消せない物には選びません。', 'Skill を承認し直すと外れるので、選び直します。'],
     })
   }

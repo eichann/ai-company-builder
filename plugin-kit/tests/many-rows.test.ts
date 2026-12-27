@@ -46,5 +46,6 @@ test('go-live names 「まとめて押せるようにする」 only for a Skill 
   assert.equal(told(but('    confirm: person\n    button: 登録する\n', '')), false)
   assert.equal(told(but('max: 1', 'max: 2')), false)
   assert.equal(told(but('method: POST', 'method: DELETE')), false)
+  assert.equal(told(real.replace(/bind: \{[^}]*\}/, m => m.replace('bind', 'show'))), false)
   assert.equal(told(`${real}  - { method: POST, path: /learners/courses, max: 1 }\n`), false)
 })
