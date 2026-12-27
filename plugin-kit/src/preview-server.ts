@@ -44,7 +44,8 @@ h2{font-size:13px;margin:12px 0 4px;color:#555}
 </style></head><body>
 <nav><h2>画面</h2><div id="slots"></div><h2>見ている人</h2><select id="viewer"></select></nav>
 <main><iframe id="frame" sandbox="allow-scripts" allow="" referrerpolicy="no-referrer" title="プラグインの画面"></iframe></main>
-<aside><h2>橋への呼び出し</h2><div class="log" id="log"></div></aside>
+<aside><h2>時間を進める</h2><div id="now"></div><button id="morning">次の営業日の朝へ</button><form id="until"><input type="date" id="day" required aria-label="進める先の日"><button>この日の朝へ</button></form><p class="ng" id="clock-said" role="status"></p>
+<h2>時間がたって出た知らせ</h2><div class="log" id="told"></div><h2>橋への呼び出し</h2><div class="log" id="log"></div></aside>
 <script src="/__kit/turns.js"></script><script src="/__kit/host.js"></script>
 </body></html>`
 
@@ -96,6 +97,18 @@ const HOST_JS = `(() => {
     }
     frame.contentWindow.postMessage(current.hello, '*', [ch.port2])
   })
+  // The practice company's time: what is told on the way, then the screen again, at that time.
+  let time = null
+  function showTime(t) {
+    time = t
+    document.getElementById('now').textContent = t.now.replace('T', ' ')
+    document.getElementById('clock-said').textContent = t.refused || ''
+    document.getElementById('told').replaceChildren(...(t.told.length ? t.told.slice().reverse() : [null]).map(n => { const d = document.createElement('div'); d.textContent = n ? n.at.replace('T', ' ') + ' ' + n.name + 'へ：' + n.text : 'まだありません'; return d }))
+  }
+  async function advance(to) { const t = await post('/__kit/time', { to }); showTime(t); if (!t.refused && current) show(current) }
+  document.getElementById('morning').onclick = () => { if (time) void advance(time.nextMorning) }
+  document.getElementById('until').onsubmit = e => { e.preventDefault(); void advance(document.getElementById('day').value + 'T09:00') }
+  fetch('/__kit/time').then(r => r.json()).then(showTime)
   fetch('/__kit/state').then(r => r.json()).then(s => {
     state = s
     const list = document.getElementById('slots')
@@ -138,7 +151,7 @@ export async function startPreviewServer(loaded: Loaded, opts: { port?: number; 
   const slots = slotsOf(loaded)
   const files = new Map(loaded.check.pkg.files.filter(f => f.path.startsWith('ui/')).map(f => [f.path, f.bytes]))
   /** The sample's 「きょう」, before a screen's own scripts: a file under its folder, the only place its policy lets a script be. */
-  const today = opts.stillAt ?? loaded.data.today
+  let today = opts.stillAt ?? loaded.data.today
   const CLOCK = 'ui/__acb-kit-today.js'
   if (today) files.set(CLOCK, Buffer.from(clockScript(today, opts.stillAt !== undefined)))
   const withClock = (html: string) => {
@@ -185,6 +198,15 @@ export async function startPreviewServer(loaded: Loaded, opts: { port?: number; 
       if (req.method === 'GET' && url.pathname === '/__kit/document') {
         res.writeHead(bridge.madePage === null ? 404 : 200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'content-security-policy': "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:" })
         return res.end(bridge.madePage ?? '<p>まだ作っていません。画面で資料を作るボタンを押してから、読み込み直してください。</p>')
+      }
+      if (url.pathname === '/__kit/time') {
+        const to = req.method === 'POST' ? ((await body(req)) as { to?: unknown } | null)?.to : undefined
+        const refused = req.method === 'POST' ? world.advanceTo(String(to)) : null
+        if (req.method === 'POST' && refused === null) {
+          today = world.time().now
+          files.set(CLOCK, Buffer.from(clockScript(today, opts.stillAt !== undefined)))
+        }
+        return json(res, { ...world.time(), told: world.told(), refused })
       }
       if (req.method === 'GET' && url.pathname === '/__kit/log') return json(res, bridge.log)
       if (req.method === 'POST' && url.pathname === '/__kit/bridge') {
