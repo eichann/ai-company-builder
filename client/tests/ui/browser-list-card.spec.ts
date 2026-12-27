@@ -174,7 +174,7 @@ test('seen on the site\'s own list after they went: how many and by what, and wh
 
 test('a row not told apart from its like there: which one, and what to look for', async ({ page }) => {
   await openPreview(page, 'browser-list-card', q({ at: 'finished', alike: '1' }))
-  await expect(page.getByText(/1 件は送りました（入ったかは未確認）。21行目 あおば印刷は、同じ中身の行が前からサイトにもあり、見分けられませんでした。サイトで1つ増えていれば、入っています。/)).toBeVisible()
+  await expect(page.getByText(/1 件は送りました（入ったかは未確認）。21行目\sあおば印刷は、同じ中身の行が前からサイトにもあり、見分けられませんでした。サイトで1つ増えていれば、入っています。/)).toBeVisible()
 })
 
 test('while that is looked at: one line says so, nothing is said to be unknown yet, and it can be stopped', async ({ page }) => {
