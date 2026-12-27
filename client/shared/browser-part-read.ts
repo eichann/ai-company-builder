@@ -7,7 +7,7 @@
  * A heading left out of the declaration is the item's own label. No site word and no business word here. Pure.
  */
 import type { BrowserSkillOperation, OperationGives } from '../../shared/core/browser-skill-operation'
-import { aroundOf, choiceSaid, pointedPlaces, readCell, said, saysScale, type Pointed, type PointedPlace, type PointItem, type PointPage, type PointValue } from './browser-point'
+import { aroundOf, choiceSaid, pointedPlaces, said, saysScale, wholeDay, wholeNumber, type Pointed, type PointedPlace, type PointItem, type PointPage, type PointValue } from './browser-point'
 import { readOwn, seenItem, type SeenUnsure } from './browser-seen-state'
 
 /** `why`: null where a value was read. `altered`: the AI saw words that change how the number is read (千円). */
@@ -24,14 +24,10 @@ export function partItem(g: OperationGives): PointItem {
 
 /** What one cell comes to as the declared kind (never a choice), as its JSON (`readOwn` compares texts), or null. */
 function cellValue(g: OperationGives, text: string): string | null {
-  if (g.kind === 'code') {
-    const v = readCell({ label: '', kind: 'any' }, text)
-    const digits = /^[‹『「〔]?(\d+)[›』」〕]?$/.exec(said(text))?.[1]
-    return v.kind === 'code' ? JSON.stringify(v) : v.kind === 'number' && digits !== undefined ? JSON.stringify({ kind: 'code', value: digits }) : null
-  }
-  if (g.kind === 'choice') return null
-  const v = readCell({ label: '', kind: g.kind }, text)
-  return v.kind === g.kind ? JSON.stringify(v) : null
+  if (g.kind === 'number') { const value = wholeNumber(text); return value === null ? null : JSON.stringify({ kind: 'number', value }) }
+  if (g.kind === 'date') { const value = wholeDay(text); return value === null ? null : JSON.stringify({ kind: 'date', value }) }
+  const code = g.kind === 'code' ? /^[‹『「〔]?((?=[A-Za-z_-]*\d)[A-Za-z0-9][A-Za-z0-9_-]{0,31})[›』」〕]?$/.exec(said(text))?.[1] : undefined
+  return code === undefined ? null : JSON.stringify({ kind: 'code', value: code })
 }
 
 /** A mark of less than nothing in a place of its own right before the number's (▲ | 1,200). A lone - is not one: it says an empty place as often, and is the AI's to tell. */
