@@ -988,7 +988,9 @@ void test('what a field offers to choose from is as its page says it at the writ
   assert.equal(await now(), null, 'it has a choice, and does not say what it offers')
   offers(w.contents, '{"offers":[],"repeats":[]}')
   assert.deepEqual(await now(), [], 'it had the field as its write was held, and has it no more')
-  // Its confirmation has no such field any more.
+  offers(w.contents, '{"offers":[["what",[["安全の基本","1"]]]],"repeats":[]}')
+  await browse.snapshot()
+  // Its confirmation only repeats it.
   w.contents.emit('did-navigate', {}, 'https://op.test/confirm')
   offers(w.contents, '{"offers":[],"repeats":["what"]}')
   await browse.snapshot()

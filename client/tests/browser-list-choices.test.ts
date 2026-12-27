@@ -270,7 +270,7 @@ for (const [name, subject] of Object.entries(SUBJECTS)) for (const kind of ['sel
     const list = await listOf(subject, site, all)
     const { push } = list.log
     list.log.push = (...lines) => {
-      if (lines.some(l => l.startsWith('permit'))) for (const el of now!.querySelectorAll(kind === 'select' ? 'option' : 'label input[type=radio]')) el.setAttribute('aria-label', '別の物'), el.setAttribute('label', '別の物')
+      if (lines.some(l => l.startsWith('permit'))) for (const el of now!.querySelectorAll(kind === 'select' ? 'option' : 'label input[type=radio]')) { el.setAttribute('aria-label', '別の物'); el.setAttribute('label', '別の物') }
       return push.apply(list.log, lines)
     }
     const v = await list.drive({ until: x => Object.values(x.states).some(s => s.state === 'not-sent') })
