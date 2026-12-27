@@ -63,7 +63,7 @@ export function docViewPorts(): { views: DocViewControls; links: DocLinkOutbound
   return { views: window.electronAPI, links: window.electronAPI }
 }
 
-/** The file's text, or null when it is gone. */
+/** The file's text, null when it is gone, or that it is not text. */
 export function readFile(filePath: string, reads: EditorReads = window.electronAPI) {
   return reads.readFile(filePath)
 }

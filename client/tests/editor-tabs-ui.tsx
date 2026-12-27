@@ -7,6 +7,8 @@
 // &view=tabs: tabs close, the last one opened is a preview tab, a long
 // Markdown file, an image, a PDF and two videos; window.__acbWrites lists every save and
 // window.__acbPinned every pinned tab;
+// &view=not-text: the first files and an Excel file; window.__acbSetNotText(path, yes) makes a
+// file on "disk" not text, or text again;
 // &view=html: an HTML document and one at the company folder's top level; the document views are
 // faked and the editor sits between dividers as in the app (the left column's and the chat's beside it,
 // the bottom panel's under it; the left one drags) — window.__acbDocCalls lists every docView call, __acbDocEvent(e) sends a docView:event,
@@ -27,6 +29,7 @@ import { ToolRunGroup } from '../src/features/chat/components/ToolRows'
 import { planParts } from '../src/features/chat/toolRows'
 import { MarkdownMessage } from '../src/features/chat/components/MarkdownMessage'
 import type { UIMessage } from 'ai'
+import { NOT_TEXT } from '../shared/file-text'
 import { hasUnsavedEdits } from '../src/shared/lib/unsavedEdits'
 import { WindowCloseGuard } from '../src/app/WindowCloseGuard'
 import { SignInEndedBanner } from '../src/app/SignInEndedBanner'
@@ -92,6 +95,10 @@ const docCalls: unknown[][] = []
 const opened: string[] = []
 let docEvent: ((event: unknown) => void) | null = null
 let nextViewId = 7
+// Files that are not text on "disk" (?view=not-text: an Excel file; a spec adds others and sends the change).
+const notText = new Set<string>()
+if (params.get('view') === 'not-text') { files[`${ROOT}/営業部/売上.xlsx`] = ''; notText.add(`${ROOT}/営業部/売上.xlsx`) }
+Object.assign(window, { __acbSetNotText: (p: string, yes: boolean) => { if (yes) notText.add(p); else notText.delete(p); emitChanges?.([{ type: 'change', path: p }]) } })
 const writes: Array<[string, string]> = []
 // Saves of these paths fail (a spec adds them); closing the window as main asks it (close-guard.ts).
 const failWrites = new Set<string>()
@@ -107,7 +114,7 @@ const failBackups = { on: false, skip: false }
 let emitChanges: ((changes: { type: string; path: string }[]) => void) | null = null
 Object.assign(window, {
   electronAPI: {
-    readFile: async (p: string) => (p in files ? files[p] : null),
+    readFile: async (p: string) => (notText.has(p) ? NOT_TEXT : p in files ? files[p] : null),
     exists: async (p: string) => p in files,
     readFileBinary: async () => null,
     writeFile: async (p: string, content: string) => {
