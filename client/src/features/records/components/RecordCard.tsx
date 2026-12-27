@@ -18,7 +18,7 @@ import { ConfirmDialog } from '../../../shared/ui/ConfirmDialog'
 
 /** The server's 「この変更をすると、あなたはこの記録を見られなくなります」 (record-engine refusals `WOULD_LOSE_SIGHT`). */
 const LOSE_SIGHT_CODE = 'WOULD_LOSE_SIGHT'
-import { actOnRecord, shareRecord, undoRecordChange, unlinkRecord } from '../api'
+import { actOnRecord, recordReminders, shareRecord, undoRecordChange, unlinkRecord } from '../api'
 import { ShareWider } from '../../../shared/ui/ShareWider'
 import { lazyPart } from '../../../shared/ui/lazyPart'
 import { ownOnlyLinked, shareWithLinked, widensOnCard, type ShareFolder, type ShareTarget } from '../../../../shared/share-wider'
@@ -42,7 +42,7 @@ import type { TaskDriveLinkOptions } from '../../../../shared/tasks'
 import type { LinkedGroupExtra, LinkedRow } from '../../../shared/ui/LinkedColumn'
 
 // Only on the records that have a request to follow.
-const RecordReminders = lazyPart(() => import('./RecordReminders').then(m => m.RecordReminders))
+const RecordReminders = lazyPart(() => import('../../../shared/ui/reminders/RecordReminders').then(m => m.RecordReminders))
 // Read when 「非公開にする」 is pressed.
 const MakePrivateDialog = lazy(() => import('./MakePrivateDialog').then(m => ({ default: m.MakePrivateDialog })))
 
@@ -458,7 +458,7 @@ function CardBody({ companyId, card, rootPath, incoming, renderMeeting, onReload
       {detail?.kind !== 'meeting' && field}
       {body}
       {card.sites && !card.featureOff && <SiteStates companyId={companyId} recordId={record.id} rows={card.sites} onKept={onReload} />}
-      {card.reminders && !card.featureOff && <RecordReminders key={record.id} companyId={companyId} recordId={record.id} />}
+      {card.reminders && !card.featureOff && <RecordReminders key={record.id} companyId={companyId} recordId={record.id} calls={recordReminders()} />}
       {source}
       {sections}
     </RecordPage>

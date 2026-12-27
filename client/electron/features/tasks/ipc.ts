@@ -58,7 +58,7 @@ import {
   type ArchivedTasksResult, type PreparedPressInput, type PreparedPressResult, type PreparedSetResult, type SimilarItem, type BundleChoicesResult, type BundleCreateInput, type BundleKindsAnswer, type TaskActInput, type TaskCreateInput, type TaskListResult, type TaskProposalsResult, type TaskWriteResult,
 } from '../../../shared/tasks'
 import type { IpcRegistrar } from '../../ipc/registrar'
-import type { ReminderRow } from '../../../shared/reminder-views'
+import type { ReminderItem } from '../../../shared/reminder-views'
 import { waitingOnSite } from '../../../shared/seen-on-site'
 import type { AiTurnReads, MyTurnReads } from '../../services/turn-reads'
 import { createTagSuggester, type TagSuggestDeps } from './tag-suggest'
@@ -123,7 +123,7 @@ export interface TasksDeps {
    */
   turns?: MyTurnReads & AiTurnReads
   /** The member's own 催促 by record, and whose they are (features/reminders/desk.ts); absent or null → the rows without them. */
-  ownReminders?: (companyId: string) => Promise<{ member: string; rows: ReadonlyMap<string, ReminderRow> } | null>
+  ownReminders?: (companyId: string) => Promise<{ member: string; items: readonly ReminderItem[] } | null>
   /** Something of the company changed by the member's own write here: shared reads on their way are not joined. */
   changed?: (companyId: string) => void
 }
@@ -784,7 +784,7 @@ export function createTasksApi(deps: TasksDeps) {
         // Asked only where something on the list can have one. The list never fails for them.
         [...mine, ...ai].some(r => remindable.has(r.type)) ? deps.ownReminders?.(companyId).catch(() => null) : null,
       ])
-      const reminders = own?.member === id ? own.rows : null
+      const reminders = own?.member === id ? new Map(own.items.map(i => [i.recordId, i.row])) : null
       // An older server without the route: the types' own labels name them (as before).
       const bundleKinds = kinds?.status === 200 ? (kinds.json?.data as BundleKindsResult | undefined) ?? null : null
       return {

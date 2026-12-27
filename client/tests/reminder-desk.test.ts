@@ -405,8 +405,8 @@ test('a press from a screen is read whole or refused', () => {
 test('on the task list a record says one thing of the member’s own 催促: what goes on, else why the last one ended; never what they stopped', async () => {
   const w = world(), r = await prepared(w)
   await r.press({ hash: offerOf(r).hash })
-  const row = async () => (await w.desk.rows('c1'))?.rows.get('r1') ?? null
-  assert.deepEqual(await row(), { is: 'before_number' })
+  const row = async () => (await w.desk.items('c1'))?.items[0]?.row ?? null
+  assert.deepEqual((await w.desk.items('c1'))?.items, [{ recordId: 'r1', title: '研修の契約', row: { is: 'before_number' } }])
   w.s.number = 'R-1042'
   const v = w.kept[0]
   const going = async () => { const x = await row(); assert.equal(x?.is, 'going'); return x as Extract<typeof x, { is: 'going' }> }
@@ -434,13 +434,13 @@ test('on the task list a record says one thing of the member’s own 催促: wha
 test('the rows are the signed-in member’s, or none', async () => {
   const w = world(), r = await prepared(w)
   await r.press({ hash: offerOf(r).hash })
-  assert.equal((await w.desk.rows('c1'))?.member, 'me')
-  const asked = w.desk.rows('c1')
+  assert.equal((await w.desk.items('c1'))?.member, 'me')
+  const asked = w.desk.items('c1')
   w.s.me = 'other'
   assert.equal(await asked, null)
   w.s.me = 'me'
   w.s.offline = true
-  assert.equal(await w.desk.rows('c1'), null)
+  assert.equal(await w.desk.items('c1'), null)
 })
 
 const TODAY = '2026-12-15T01:30:00Z', LAST_NIGHT = '2026-12-14T14:00:00Z'
@@ -461,7 +461,7 @@ for (const [name, waitHours, reason, days, since, next] of [
   w.s.now = Date.parse('2026-12-15T02:00:00Z')
   v.rounds = days.map((d, i) => ({ round: i + 1, from: `2026-12-${d}T01:00:00Z`, until: `2026-12-${d}T08:00:00Z`, state: 'waiting' as const, reason: i === 0 ? reason : null, sends: [] }))
   v.people = [{ step: 2, member: 'b', turnSince: since, quiet: null }]
-  const row = (await w.desk.rows('c1'))?.rows.get('r1'), [card] = await w.desk.onRecord('c1', 'r1')
+  const row = (await w.desk.items('c1'))?.items[0]?.row, [card] = await w.desk.onRecord('c1', 'r1')
   assert.equal(row?.is === 'going' && (row.next?.from ?? null), next)
   assert.equal(card.next?.from ?? null, next, 'the card says the same')
   // The first step waits for nothing.
