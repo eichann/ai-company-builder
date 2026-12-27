@@ -75,6 +75,10 @@ test('a number the person gave, its name not found, stands on the card with the 
   const frames = [frame('/tickets/{n}/reply'), frame('/tickets/{n}/delete')]
   const rows = shownTargets([{ path: '/tickets/4', name: 'x', write: 1 }, { path: '/tickets/7', name: 'x', write: 2 }, { path: '/tickets/8', name: 'x', write: 2 }], createSeenPlaces(), frames, [{ value: '4' }, { value: '7' }])
   assert.deepEqual(TARGET_WORDS.values(rows), ['番号 4（名前は確かめられていません）：送る /tickets/4/reply', '番号 7（名前は確かめられていません）：送る /tickets/7/delete'])
+  // The number under its heading is no name of it, though the page says it.
+  const s = createSeenPlaces()
+  s.saw(place('/tickets/4', '問い合わせ', '番号：4 No.4'))
+  for (const name of ['番号：4', 'No.4', '4']) assert.deepEqual(shownTargets([{ path: '/tickets/4', name, write: 1 }], s, frames, [{ value: '4' }]).map(t => t.name), [''], name)
   const gone = frame('/tickets/{n}', 'DELETE'), over = { ...frame('/tickets/{n}'), fields: { _method: 'DELETE' } }
   assert.deepEqual([numberSaysItself(frames[0], frames), numberSaysItself(gone, [gone]), numberSaysItself(over, [over]), numberSaysItself(frames[0], [frames[0], frame('/notes')]), ...[frame('/tickets/7/delete'), { ...frame('/tickets/delete'), query: 'id=7' }].map(f => numberSaysItself(frames[0], [frames[0], f]))], [false, false, false, true, false, false])
 })

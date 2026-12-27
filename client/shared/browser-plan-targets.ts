@@ -48,6 +48,8 @@ const whole = (address: string) => address.split('#', 1)[0]
 const numbered = (query: string | null | undefined): boolean => (query ?? '').split('&').some(p => /\d/.test(p.slice(p.indexOf('=') + 1)))
 /** The last number an address spells out (`/api/v2` is a version). */
 const spelledId = (path: string): string | undefined => browserPathSegments(path).filter(s => /\d/.test(s) && !/^v\d+$/i.test(s)).at(-1)
+/** Only the number again under its heading (「番号：4」「No.4」): no name. */
+const onlyNumber = (name: string, id: string): boolean => words(name).replace(id, '').replace(/番号|番|号|第|no|id|\P{L}/giu, '') === ''
 const deletes = (f: Pick<Frame, 'method' | 'fields'>): boolean => (f.fields._method ?? f.method) === 'DELETE'
 
 /** What the operator was shown in a preview, by address: a page's own words, what names it elsewhere (its title, a link to it), and where its forms send. */
@@ -137,7 +139,7 @@ export function shownTargets(targets: readonly PlanTarget[], seen: SeenPlaces, f
         continue
       }
       const id = itemOf(f.path, t.path)!
-      const found = showable && words(name) !== id ? seen.named(t.path, name, (a) => { const other = itemOf(f.path, a); return other !== null && other !== id }) : null
+      const found = showable && !onlyNumber(name, id) ? seen.named(t.path, name, (a) => { const other = itemOf(f.path, a); return other !== null && other !== id }) : null
       if (found) add(i, id, name, found.title)
       else if (given.some(v => browserPromiseValueKey(v.value) === browserPromiseValueKey(id))) add(i, id, '')
     }
