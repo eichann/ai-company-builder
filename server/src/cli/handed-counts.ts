@@ -38,7 +38,7 @@ const APPROVAL_TYPE = 'approval'
 const DECIDED: ReadonlySet<string> = new Set(['approve', 'send_back'])
 export const VERDICTS = ['unreadable-opened', 'unreadable-listed', 'cannot-say', 'all-kept-readable'] as const
 /** What an AI may read that is not kept: said beside every count. */
-export const NOT_KEPT = 'company files (search, content, tree), the member\'s own calendar, reads through the broker, files and commands on the PC, the member\'s own tools'
+export const NOT_KEPT = 'company files (search, content, tree), the member\'s own calendar, the member\'s 決めること and 催促 as their app shows them, reads through the broker, files and commands on the PC, the member\'s own tools'
 export type Verdict = typeof VERDICTS[number]
 
 /** One request's: a known "not theirs to read" wins over what cannot be told. */

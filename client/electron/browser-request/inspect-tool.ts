@@ -28,6 +28,7 @@ import { BROWSER_BROWSE_LIMITS, BROWSER_BROWSE_TOOL, BROWSER_BROWSE_WORDS as BW,
 import { readingAnswers } from '../../shared/browser-reading'
 import { normalizeBrowserHost } from '../../../shared/core/browser-operation'
 import type { BrowserBrowseOutcome } from '../features/browser/browse'
+import type { PartAsk } from '../features/browser/part'
 import { BROWSER_WORK_LIMITS, BROWSER_WORK_TOOL, BROWSER_WORK_WORDS as KW, pressValueShowable, workHeading, type WorkAnswered } from '../../shared/browser-frame-writes'
 import { browserValueText } from '../../../shared/core/browser-run-promise'
 import { browserSkillRef } from '../../../shared/core/browser-skill'
@@ -315,10 +316,13 @@ export interface BrowserWorkPlans {
 }
 
 export const browserBrowseSchema = z.object({
-  site: z.string().describe('サイトのドメイン（下の一覧のどれか）。The registered domain, as listed in the description.'),
-  task: z.string().describe('サイトでしてほしいことを文で（読むだけ。1000字まで）。The read task in words (1000 characters at most).'),
+  site: z.string().optional().describe('サイトのドメイン（下の一覧のどれか）。part の時は書かない。The registered domain, as listed in the description.'),
+  task: z.string().optional().describe('サイトでしてほしいことを文で（読むだけ。1000字まで）。part の時は書かない。The read task in words (1000 characters at most).'),
   items: z.array(z.string()).optional().describe('読んでほしいものの見出し（10個まで、各40字まで）。読めなかったものは見出しで返る。Headings of what to read; the unread ones come back by heading.'),
   answers: z.array(z.string()).optional().describe('知りたいことの答えの候補（2〜6個、各60字まで）。サイトを見ずに、あなたの言葉で書く。別の AI が画面を読み、どれかと言い切れた時だけ、その候補が返る。二通りに読める言い方をせず、間の場合も入れる（例：全部届いた／一部だけ届いた／まだ届いていない）。The possible answers to what you want to know, in your own words; the one that is certain comes back.'),
+  part: z.string().optional().describe('会社の Skill のうち、渡す物と返る物が決まっている物（operation.yaml のある Skill）の名前。記録の1件について読み、その記録の欄に入れるときに使う。part のときは site・task・items・answers を書かず、record を書く。'),
+  record: z.string().optional().describe('part で調べる記録の id。どの1件か（番号）は、アプリがその記録の欄から取るので書かない。'),
+  with: z.record(z.string(), z.string()).optional().describe('部品の項目と記録の欄で名前が違う物だけ：{ 部品の項目の名前: 記録の欄の名前 }。手順書に書いてあるとおりに。'),
 })
 
 /** The browse tool's description for one turn: the shared words, then the domains this company registered. */
@@ -326,6 +330,7 @@ export function browserBrowseDescription(domains: readonly string[]): string {
   return 'ユーザーに頼まれたとき、会社が登録したサイトの画面を、別の係の AI に読んでもらう（読むだけ。サイトは何も変えない。保存や送信はアプリが止める）。' +
     'ユーザーがこのパソコンでそのサイトの窓を開いてログインしている必要がある。読み取った内容はカードとして相談に出て、ユーザーだけが見る。' +
     'あなたに返るのは決まった言葉（済みました／止まりました／読めなかったもの：あなたが渡した見出し／answers のうち言い切れた1つ）だけ。続きを決めるのに答えが要るときは answers を渡す。サイトの内容はあなたには見えないので、推測して書かない。' +
+    '手順書が、記録の1件について読む Skill（operation.yaml のある Skill）を名指ししている時は、part と record で呼ぶ。読めた値は、番号（<<読んだ値N>>）でその記録の欄に入れられる。\n' +
     '1回に数分かかることがある。ユーザーがはっきり頼んだときだけ呼ぶ。\n' +
     'Ask a separate operator AI to read pages of a domain the company registered, in the member\'s logged-in window (read only). ' +
     'The result is a card for the member; you get fixed words only.\n' +
@@ -333,8 +338,18 @@ export function browserBrowseDescription(domains: readonly string[]): string {
 }
 
 /** `browser_browse`'s tool: checks the input's shape, runs the read task, puts the card's reference into the reply. */
+/** The Skill and the record a call names; undefined: it names none; null: not in its form (what the Skill says itself is not said beside it). */
+function partAsked(a: Record<string, unknown>): PartAsk | undefined | null {
+  if (a.part === undefined && a.record === undefined && a.with === undefined) return undefined
+  const text = (v: unknown): v is string => typeof v === 'string' && v !== '' && v.length <= 200
+  const names = a.with ?? {}
+  if (!text(a.part) || !text(a.record) || ['site', 'task', 'items', 'answers'].some(k => a[k] !== undefined)) return null
+  if (typeof names !== 'object' || Array.isArray(names) || Object.keys(names as object).length > 20 || !Object.values(names as object).every(text)) return null
+  return { skill: a.part, record: a.record, with: names as Record<string, string> }
+}
+
 export function createBrowserBrowseTool(
-  run: (input: { site: string; task: string; items: string[]; answers: string[] }) => Promise<BrowserBrowseOutcome>,
+  run: (input: { site: string; task: string; items: string[]; answers: string[]; part?: PartAsk }) => Promise<BrowserBrowseOutcome>,
   onCard: (runId: string) => void,
   domains: readonly string[] = [],
 ): { description: string; execute(args: unknown): Promise<string> } {
@@ -346,6 +361,14 @@ export function createBrowserBrowseTool(
     async execute(args) {
       if (calls >= BROWSER_BROWSE_LIMITS.callsPerTurn) return BW.tooMany
       const a = (args && typeof args === 'object' ? args : {}) as Record<string, unknown>
+      const part = partAsked(a)
+      if (part === null) return BW.badPart
+      if (part) {
+        calls++
+        const outcome = await run({ site: '', task: '', items: [], answers: [], part }).catch(() => null)
+        if (outcome?.kind === 'card') onCard(outcome.runId)
+        return outcome?.words ?? BW.failed
+      }
       if (typeof a.site !== 'string' || normalizeBrowserHost(a.site) !== a.site) return BW.badInput
       if (typeof a.task !== 'string' || a.task.trim() === '' || a.task.length > BROWSER_BROWSE_LIMITS.task) return BW.badInput
       const given = a.items === undefined ? [] : a.items
@@ -376,7 +399,7 @@ export interface BrowserBrowsePlans {
   available(): boolean
   /** The domains this company registered (its current valid policy): the only ones the tool names. */
   domains(companyId: string): string[]
-  browse(input: { companyId: string; conversationId: string | null; site: string; task: string; items: readonly string[]; answers?: readonly string[]; signal: AbortSignal }): Promise<BrowserBrowseOutcome>
+  browse(input: { companyId: string; conversationId: string | null; site: string; task: string; items: readonly string[]; answers?: readonly string[]; signal: AbortSignal; part?: PartAsk }): Promise<BrowserBrowseOutcome>
 }
 
 export const browserWriteSchema = z.object({
@@ -485,7 +508,7 @@ export function browserInspectForTurn(
   const tools: BrowserInspectTools = browses && browses.available() ? {
     ...inspect,
     browse: createBrowserBrowseTool(input => browses.browse({
-      companyId: turn.companyId, conversationId: turn.conversationId, signal: turn.signal, site: input.site, task: input.task, items: input.items, answers: input.answers,
+      companyId: turn.companyId, conversationId: turn.conversationId, signal: turn.signal, site: input.site, task: input.task, items: input.items, answers: input.answers, ...(input.part ? { part: input.part } : {}),
     }), turn.onCard, browses.domains(turn.companyId)),
   } : inspect
   // A write task on a registered domain (step ⑤b): the same switch and turn signal; the domains are the browse wiring's.

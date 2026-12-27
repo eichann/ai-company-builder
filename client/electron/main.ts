@@ -126,6 +126,7 @@ import { createSeenOnSite } from './features/browser/seen'
 import { createConfirmedPlaces } from './features/browser/seen-confirmed'
 import { registerSeenOnSiteIpc } from './features/browser/seen-ipc'
 import { createReminderLooks, entrustedReminderOf, reminderLooksHttp } from './features/browser/reminder-looks'
+import { decideForAi } from './features/inbox/decide-for-ai'
 import { createDecideWatch } from './features/inbox/decide-watch'
 import type { DesktopTarget } from '../shared/notifications-app'
 import { createDecideReads } from './services/decide-reads'
@@ -215,7 +216,8 @@ import { registerBrowserListIpc, startListFromFile } from './features/browser/li
 import { createMemberGiven } from './features/browser/member-given'
 import { createBrowserListStore } from './features/browser/list-store'
 import { wireBrowserLists, type KeptList } from './features/browser/list-work'
-import { skillStepsHereOrShared } from './features/browser/skill-steps'
+import { createOpenPart } from './features/browser/part'
+import { sharedSkillPart, skillStepsHereOrShared } from './features/browser/skill-steps'
 import { createBrowserLinesHttp } from './features/browser/lines-api'
 import { createBrowserBlockedHttp } from './features/browser/blocked-api'
 import { createBrowserRunRecords } from './features/browser/run-records'
@@ -1186,6 +1188,7 @@ const browserLoginWaits = createLoginWaits({ userId: session.userId, person: per
 onSignOut.forget(() => browserLoginWaits.clear())
 const browserBrowses = wireBrowserBrowse({
   carried: browserCarried,
+  part: createOpenPart({ records: recordsApi, agent: () => config.authMode(), skill: (companyId, skill) => sharedSkillPart(companyFilesApi, companyId, skill) }),
   aiSwitch: browserAiSwitch,
   userId: session.userId,
   context: browserPlans.context,
@@ -1762,6 +1765,7 @@ app.whenReady().then(async () => {
       brokerTokens,
       drivePicking,
       reminders: { items: companyId => reminderDesk.items(companyId), userId: session.userId },
+      myTurnBeside: companyId => decideForAi(companyId, { decide: decideReads.decide, notices: notices.refreshNow, userId: session.userId }),
       writingStyle: companyId => writingStyles.forTurn(companyId),
       paths: allowedRoots,
       // Where each turn works: a registered root that is this account's folder of the company (features/chat/place.ts).

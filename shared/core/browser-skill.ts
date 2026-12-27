@@ -214,6 +214,11 @@ export const BROWSER_CONFIRM_BUTTON_DEFAULT = '申請する'
 /** The values `confirm` may take: only the person, today. */
 export const BROWSER_SKILL_CONFIRMS = ['person'] as const
 
+/** Whether one press may ever stand for many of this write (「まとめて押せるようにする」): a person's own send, never one with a file nor one that deletes (nothing takes it back). */
+export const browserSendMarkable = (w: BrowserSkillWrite): boolean =>
+  w.confirm === 'person' && w.files === undefined
+  && w.method !== 'DELETE' && !Object.entries(w.fields).some(([k, v]) => k.toLowerCase() === '_method' && v.toLowerCase() === 'delete')
+
 export interface BrowserSkillDeclaration {
   domain: string
   writes: readonly BrowserSkillWrite[]

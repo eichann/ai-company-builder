@@ -25,11 +25,11 @@ import { createHash, createHmac, randomBytes } from 'node:crypto'
 import { BROWSER_COMPANY_ID_RE } from '../../../shared/browser-plans'
 import { FRAMES_UNREAD_FOR_AI, type BrowserBrowseSurface } from '../../../shared/browser-browse'
 import {
-  BROWSER_WORK_CARD_WORDS as CW, BROWSER_WORK_WORDS as W, afterReadTarget, beforeReadAddress, createdIdOf, readBackLanded, readBackUnchanged, topFields, workFrameOf, workPersonButtons,
+  BROWSER_WORK_CARD_WORDS as CW, BROWSER_WORK_WORDS as W, afterReadTarget, beforeReadAddress, createdIdOf, readBackLanded, readBackStillBefore, readBackUnchanged, topFields, workFrameOf, workPersonButtons,
   workPlanAddresses, workPlanSentences, workWordsShown, workResultCard, workReceipts, workRefusedWords, workStopNext, type WorkCardButtons, workWordsForAi, workWriteLine,
   BROWSER_TRIAL_WORDS as TW, SENT_EMPTY_FOR_AI, workTrialCard, workTrialSeenOf, type WorkTrialSeen, type WorkAnswer, type WorkAnswered, type WorkApprovedPlan, type WorkFrame, type WorkPerson,
 } from '../../../shared/browser-frame-writes'
-import { workMayAskAgain, workOutcomeOf, type AccountStop, type AfterReadResult, type WorkEnd, type WorkOutcome, type WorkStopReason } from '../../../shared/browser-work-outcome'
+import { stillBefore, workMayAskAgain, workOutcomeOf, type AccountStop, type AfterReadResult, type WorkEnd, type WorkOutcome, type WorkStopReason } from '../../../shared/browser-work-outcome'
 import { browserNeverReadFits } from '../../../../shared/core/browser-frame-match'
 import { browserSkillRef, parseBrowserSkillDeclaration } from '../../../../shared/core/browser-skill'
 import { BROWSER_SKILL_DRAFT_WORDS, browserSkillDraftWriteBodyNotes, browserSkillDraftWriteHeld, browserSkillDraftWriteMarks } from '../../../../shared/core/browser-skill-draft'
@@ -60,6 +60,7 @@ import { createFormSends } from '../../../shared/browser-form-sends'
 import { browserPromiseState, browserPromiseValueKey, buildBrowserRunPromise, type BrowserRunPromiseAddition, type BrowserRunPromiseInput } from '../../../../shared/core/browser-run-promise'
 import { createWorkCards, stopAsks, type WorkCard, type WorkCardsDeps, type WorkRequest } from './work-cards'
 import type { BrowserFramesApi, BrowserLinesAnswer, BrowserRunsApi } from './lines-api'
+import { createLookAgain } from './look-again'
 import { sendEnd } from './pending-ends'
 import { logAmount, logId, safeLog } from '../../app-log'
 import type { PreviewOperator } from './preview'
@@ -95,6 +96,8 @@ export interface BrowserWorkDeps extends OperatorDeps, WorkCardsDeps {
   draftRead?(companyId: string, draftId: string): Promise<Pick<BrowserSkillDraftDetail, 'version' | 'steps' | 'declaration' | 'baseDeclaration' | 'notes'> | null>
   busyWindows?: Set<string>
   monoMs?: () => number
+  /** When what a site does not show yet is looked for again (default `LOOK_AGAIN_AT_MS`; tests shorten it). */
+  lookAgainAtMs?: readonly number[]
   /**
    * The files of one run that the person sends (design 「ブラウザの添付」 12-23; attach-files.ts), read from this company
    * folder. Absent: a request naming files is refused before anything opens.
@@ -118,8 +121,13 @@ export interface BrowserWorkRow extends WriterApplication, Pick<WriterPromise, '
    * right before its write is let go and again before the permit. False: nothing is sent.
    */
   sameAccount(mark: string): boolean
-  /** What became of the run once it got that far (never called: the answer's words say why it did not). */
-  ended(outcome: WorkOutcome<FrameWriteRecord>): void
+  /** Whether what is not seen after the write is waited for (look-again.ts); false: looked for once. */
+  waits: boolean
+  /**
+   * What became of the run once it got that far (never called: the answer's words say why it did not). `inVain`: what it
+   * wrote was looked for to the end and not seen.
+   */
+  ended(outcome: WorkOutcome<FrameWriteRecord>, inVain?: boolean): void
 }
 
 export interface BrowserWorkInput {
@@ -617,16 +625,19 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       // The work: the page's writes held, each sent once within the frames.
       const afterReads = run.afterRead ?? []
       const befores = new Map<string, Array<[string, string]> | null>()
-      /** One read: the card's rows, and the whole answer text (the write ledger's read-back compares it losslessly). */
-      const readBoth = async (address: string): Promise<{ top: Array<[string, string]> | null; text: string | null }> => {
+      /**
+       * One read: the card's rows, and the whole answer text (the write ledger's read-back compares it losslessly). `later`:
+       * there was nothing there, or no answer of the site: another look may see it (a login asked for or a page that is no
+       * data stays what it is).
+       */
+      const readBoth = async (address: string): Promise<{ top: Array<[string, string]> | null; text: string | null; later: boolean }> => {
         try {
           const r = await reader.read(address, cut.signal)
-          return r.status === 200 ? { top: topFields(r.body), text: r.body } : { top: null, text: null }
+          return r.status === 200 ? { top: topFields(r.body), text: r.body, later: false } : { top: null, text: null, later: r.status === 404 || r.status >= 500 }
         } catch {
-          return { top: null, text: null }
+          return { top: null, text: null, later: true }
         }
       }
-      const readTop = async (address: string) => (await readBoth(address)).top
       /** Each address read before a write, by the address itself, as its whole answer text (the read-back's "before"). */
       const beforeAt = new Map<string, string | null>()
       /**
@@ -739,6 +750,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         return said(TW.forAi[seen.outcome])
       }
       const held = writer.records()
+      const lookAgain = createLookAgain(current, input.row && !input.row.waits ? [] : deps.lookAgainAtMs)
       /**
        * The write ledger's machine check (agent-browser.md "The write ledger across requests"): the write in doubt (the one
        * with a permit; nothing more was permitted after it) read back at its very address — read before it, no other write
@@ -749,7 +761,16 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       const readBack = async (r: FrameWriteRecord | undefined): Promise<boolean> => {
         if (!r || r.path === null || typeof r.write !== 'number' || held.some(o => o !== r && o.path === r.path)) return false
         if (!afterReads.some(p => beforeReadAddress(p, r.path) === r.path) || !beforeAt.has(r.path)) return false
-        if (!r.sentWhole || !readBackLanded(r.sent, beforeAt.get(r.path) ?? null, (await readBoth(r.path)).text)) return false
+        const [address, was] = [r.path, beforeAt.get(r.path) ?? null]
+        // Nothing read before is no proof, however often it is read now.
+        if (!r.sentWhole || was === null || topFields(was) === null) return false
+        let seen = false
+        await lookAgain(async () => {
+          const now = await readBoth(address)
+          seen = readBackLanded(r.sent, was, now.text)
+          return seen || !(now.later || readBackStillBefore(r.sent, was, now.text))
+        })
+        if (!seen) return false
         const told = await deps.api.frameReport(companyId, run.runId, { write: r.write, result: 'done', reason: 'read-back' })
           .catch((): BrowserLinesAnswer => ({ kind: 'no-answer' }))
         return told.kind === 'ok'
@@ -761,24 +782,39 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       const doneRecords = records.filter(r => r.outcome === 'done' && r.path !== null)
       const done = doneRecords.map(r => ({ path: r.path as string, created: r.answerText ? createdIdOf(r.answerText) : null }))
       const reads: AfterReadResult[] = []
+      const addresses: Array<string | null> = []
+      let inVain = false
       if (doneRecords.length > 0) {
         for (const p of afterReads) {
           const target = afterReadTarget(p, done)
           reads.push({
             pattern: p, before: p.includes('{created}') ? 'created' : befores.get(p) ?? null,
-            after: target === null ? null : await readTop(target.address),
+            after: null,
             // What the write the address came from sent and what the run promised for it: the card's machine check.
             sent: target === null || target.from === null ? null : doneRecords[target.from].sent,
             promised: target === null || target.from === null ? null : doneRecords[target.from].promised ?? null,
             from: target === null ? null : target.from,
           })
+          addresses.push(target?.address ?? null)
         }
+        // All that may still come is looked for together at each time, so a slow one never takes another's looks.
+        const open = new Set(addresses.flatMap((a, i) => (a === null ? [] : [i])))
+        inVain = await lookAgain(async () => {
+          for (const i of [...open]) {
+            const now = await readBoth(addresses[i]!)
+            // A look without an answer takes nothing back of what an earlier one saw.
+            if (now.top) reads[i] = { ...reads[i], after: now.top }
+            // Something else came instead (a login asked for): what it wrote will not show there.
+            if (!now.later && (!now.top || !stillBefore(reads[i]))) open.delete(i)
+          }
+          return open.size === 0
+        })
       }
       const unreadAddresses = reads.filter(r => !r.after).map(r => r.pattern)
       // What became of the run, said once (browser-work-outcome.ts): the card (its 催促 too) and the AI's words only read it.
       const outcome = workOutcomeOf({ writes: records, ran: worked, inDoubt: writer.halted() === 'in-doubt', leftUnrecorded: writer.leftUnrecorded(), landed: landed !== undefined, reads, personButtons: workPersonButtons(run.frames) })
       const { end } = outcome
-      input.row?.ended(outcome)
+      input.row?.ended(outcome, inVain)
       const answer = worked.kind === 'answer' ? worked.answer : null
       const checks = answer?.do === 'done' ? answer.checks : []
       // The numbers the site answered for what the run made, of the approved Skill's shape only (gap 20, 12/23).

@@ -44,6 +44,12 @@ export interface BrowserSiteSetting {
    * hosts"). A released app before plan B still reads it.
    */
   assetHosts: string[]
+  /**
+   * The parts of the host the window stays in (`/whole/segments/`, at least one), for a host that serves many things to
+   * one login: everything else there is refused, the person's own browsing included, and its login is never kept on
+   * disk. The first is where the window starts. Absent: the whole host.
+   */
+  within?: string[]
 }
 
 /** - `off`: nobody gets the browser window, - `on`: members the company lets use it. */
@@ -60,6 +66,8 @@ export const DEFAULT_BROWSER_OPERATION_SETTINGS: BrowserOperationSettings = { mo
 export const BROWSER_OPERATION_LIMITS = {
   sites: 50,
   assetHosts: 20,
+  within: 4,
+  withinPath: 120,
 } as const
 
 /**
@@ -71,6 +79,22 @@ export function normalizeBrowserHost(input: unknown): string | undefined {
   const host = normalizeSandboxDomain(input)
   return host && !host.startsWith('*.') ? host : undefined
 }
+
+const WITHIN_RE = /^(?:\/[A-Za-z0-9_-][A-Za-z0-9._-]*)+\/$/
+
+/** Percent-encoded `/` `\` `.` (encoded again too), or a dot segment with a parameter (`/..;`): a path a server could read as leaving the prefix is never one under it. */
+const LEAVING_PATH_RE = /%(?:25)*(?:2f|5c|2e)|\/\.{1,2}(?:;|%(?:25)*3b)/i
+
+/** Is this path (a parsed URL's, `..` resolved) under one of the prefixes? */
+export function underPaths(prefixes: readonly string[], path: string): boolean {
+  return !LEAVING_PATH_RE.test(path) && prefixes.some(prefix => path.startsWith(prefix))
+}
+
+/** Is this path of the site's host one its window may reach (`within`)? */
+export const withinSite = (site: Pick<BrowserSiteSetting, 'within'>, path: string): boolean => !site.within || underPaths(site.within, path)
+
+/** Where the site's window starts. */
+export const browserStartUrl = (site: Pick<BrowserSiteSetting, 'host' | 'within'>): string => `https://${site.host}${site.within?.[0] ?? '/'}`
 
 function parseSite(input: unknown): { value: BrowserSiteSetting } | { error: string } {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return { error: 'site must be an object' }
@@ -88,7 +112,23 @@ function parseSite(input: unknown): { value: BrowserSiteSetting } | { error: str
     if (asset === host) return { error: 'assetHosts: the operated host cannot be an asset host' }
     if (!assetHosts.includes(asset)) assetHosts.push(asset)
   }
-  return { value: { host, level: body.level as BrowserOperationLevel, assetHosts } }
+  if (body.within === undefined) return { value: { host, level: body.level as BrowserOperationLevel, assetHosts } }
+  // Never read as "the whole host": a limit that is not one refuses the setting.
+  const within: unknown[] = Array.isArray(body.within) ? body.within : []
+  if (within.length === 0 || within.length > BROWSER_OPERATION_LIMITS.within) return { error: `within: 1 to ${BROWSER_OPERATION_LIMITS.within} paths` }
+  if (!within.every((p): p is string => typeof p === 'string' && p.length <= BROWSER_OPERATION_LIMITS.withinPath && WITHIN_RE.test(p))) return { error: 'within: each is /whole/segments/' }
+  if (new Set(within).size !== within.length) return { error: 'within: listed twice' }
+  return { value: { host, level: body.level as BrowserOperationLevel, assetHosts, within } }
+}
+
+/**
+ * The setting as it is stored and sent to the apps: a site with a limit (`within`) stands in a list of its own, which an
+ * app or a server from before it does not read. To them the site is not registered; among `sites` they would open its
+ * whole host. `parseBrowserOperationSettings` puts the two together again.
+ */
+export function browserSettingsWire<T extends BrowserOperationSettings>(settings: T): T & { limitedSites?: BrowserSiteSetting[] } {
+  const limitedSites = settings.sites.filter(s => s.within)
+  return limitedSites.length === 0 ? settings : { ...settings, sites: settings.sites.filter(s => !s.within), limitedSites }
 }
 
 /** Validate a stored or submitted setting (every field required; one entry per operated host). */
@@ -97,9 +137,12 @@ export function parseBrowserOperationSettings(input: unknown): { value: BrowserO
   const body = input as Record<string, unknown>
   if (!BROWSER_OPERATION_MODES.includes(body.mode as BrowserOperationMode)) return { error: 'mode must be off or on' }
   if (!Array.isArray(body.sites)) return { error: 'sites must be an array' }
-  if (body.sites.length > BROWSER_OPERATION_LIMITS.sites) return { error: `sites: at most ${BROWSER_OPERATION_LIMITS.sites} entries` }
+  const limited = body.limitedSites ?? []
+  if (!Array.isArray(limited) || limited.some(s => (s as { within?: unknown } | null)?.within === undefined)) return { error: 'limitedSites: each site has its limit (within)' }
+  const listed = [...body.sites, ...limited]
+  if (listed.length > BROWSER_OPERATION_LIMITS.sites) return { error: `sites: at most ${BROWSER_OPERATION_LIMITS.sites} entries` }
   const sites: BrowserSiteSetting[] = []
-  for (const item of body.sites) {
+  for (const item of listed) {
     const site = parseSite(item)
     if ('error' in site) return site
     if (sites.some(s => s.host === site.value.host)) return { error: 'sites: one entry per host' }
@@ -156,7 +199,7 @@ export interface BrowserRequest {
   resourceType: string
 }
 
-export type BrowserRequestRefusal = 'scheme' | 'port' | 'host' | 'asset-use' | 'bad-url'
+export type BrowserRequestRefusal = 'scheme' | 'port' | 'host' | 'outside-limit' | 'asset-use' | 'bad-url'
 export type BrowserRequestDecision = { allow: true; use: 'operate' | 'asset' } | { allow: false; reason: BrowserRequestRefusal }
 
 const ASSET_RESOURCE_TYPES = new Set(['script', 'stylesheet', 'font', 'image'])
@@ -174,7 +217,7 @@ const ASSET_METHODS = new Set(['GET', 'HEAD'])
 /**
  * Every request of the browser window of one site passes here (design memo
  * §17-3). HTTPS only (WSS to the operated host), default ports only; the
- * operated host is allowed any method — which writes may go out is decided
+ * operated host is allowed, under the site's limit (`within`), any method — which writes may go out is decided
  * per operation type by the runner, not by host; an asset host only for GET /
  * HEAD of scripts, styles, fonts and images; anything else is refused,
  * including navigations, frames and fetches to asset hosts.
@@ -186,7 +229,7 @@ export function decideBrowserRequest(site: BrowserSiteSetting & BrowserScriptLim
   const host = normalizeBrowserHost(url.hostname)
   if (url.protocol !== 'https:' && url.protocol !== 'wss:') return { allow: false, reason: 'scheme' }
   if (url.port !== '') return { allow: false, reason: 'port' }
-  if (host && host === site.host) return { allow: true, use: 'operate' }
+  if (host && host === site.host) return withinSite(site, url.pathname) ? { allow: true, use: 'operate' } : { allow: false, reason: 'outside-limit' }
   if (url.protocol === 'wss:' || !host || !site.assetHosts.includes(host)) return { allow: false, reason: 'host' }
   if (!ASSET_METHODS.has(request.method.toUpperCase()) || !ASSET_RESOURCE_TYPES.has(request.resourceType)) return { allow: false, reason: 'asset-use' }
   // A company-entered parts host loads scripts only when the admin said so (`scriptHosts`, agent-browser.md "A domain's
