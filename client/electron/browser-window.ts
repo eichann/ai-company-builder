@@ -174,7 +174,8 @@ export function createBrowserWindowShell(options: {
       let finished = false
       let touched = false
       let onScreen = true
-      const touch = () => { touched = true }
+      let attended = true
+      const touch = () => { touched = true; attended = true }
       // On a Mac both are told when others' windows cover it wholly, or it comes out again; elsewhere only by hiding or minimizing it.
       win.on('hide', () => { onScreen = false })
       win.on('show', () => { onScreen = true })
@@ -188,7 +189,7 @@ export function createBrowserWindowShell(options: {
       const contentsId = contents.id
       // The AI's own presses and keys come here as well, while it has the window; it never turns a wheel or uses a trackpad.
       contents.on('input-event', (_event, input) => { if (/^(mouseWheel|gesture|touch)/.test(input.type) || (state.mode === 'human' && /^(mouseDown|rawKeyDown|keyDown|char)$/.test(input.type))) touch() })
-      const pageDebugger = createPageDebugger(contents, state, refuse, { onRecordingEnded: () => { if (!win.isDestroyed()) win.setTitle(`${BROWSER_WORDS.section} — ${spec.site.host}`) } })
+      const pageDebugger = createPageDebugger(contents, state, refuse, { attended: () => attended, onRecordingEnded: () => { if (!win.isDestroyed()) win.setTitle(`${BROWSER_WORDS.section} — ${spec.site.host}`) } })
       signIn.reached = () => pageDebugger.endForSignIn()
       let lastNotice = 0
       signIn.refused = words => {
@@ -217,6 +218,7 @@ export function createBrowserWindowShell(options: {
        */
       const setMode = async (mode: BrowserWindowMode, gate?: BrowserAiGate) => {
         if (mode === 'human') pages.closeSecond()
+        if (mode === 'human' && state.mode === 'ai') attended = win.isDestroyed() || win.isFocused()
         await pageDebugger.setMode(mode, gate)
         await site.matchMode(contentsId, mode)
       }
@@ -481,7 +483,7 @@ export function createBrowserWindowShell(options: {
       /**
        * The page opened afresh for the person after the AI acted on it, and the window given back with it. The page the AI
        * used goes first, under the gate (an empty page takes its place), and the gate stays until the new document comes:
-       * what the old page still sends is refused (measured: a send can come after the empty page has loaded). From there on
+       * what the old page sends until then is refused (measured: a send can come after the empty page has loaded). From there on
        * it is the person's page: had it loaded under the gate, the site's service worker and what the page sends as it
        * starts would be refused to them. False: nothing was given back.
        */

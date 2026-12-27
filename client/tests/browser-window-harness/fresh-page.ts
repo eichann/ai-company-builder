@@ -1,7 +1,7 @@
 // The Electron side of tests/browser-fresh-page-electron.test.ts: the app's real browser window against a fictional local
 // HTTPS site that counts what reaches it. The page around the AI's use of the window is always opened afresh: each case
 // tells whether the document is another one, and what the site got from the page. Writes `<BROWSER_TEST_DIR>/result.json`.
-import { app, dialog } from 'electron'
+import { app, BrowserWindow, dialog } from 'electron'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import https from 'node:https'
@@ -129,7 +129,7 @@ function startSite() {
         if (refuseNext > 0) { refuseNext--; res.writeHead(302, { location: 'https://evil.test/' }); res.end(); return }
       }
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'set-cookie': 'login=yes; Path=/; Secure; HttpOnly' })
-      res.end(req.url?.startsWith('/w/slow') ? SLOW_PAGE : req.url?.startsWith('/w/') ? WORKER_PAGE : neverEnds ? `${PAGE}<img src="/never">` : PAGE)
+      res.end(req.url === '/p/asks' ? PAGE.replace('</script>', `alert('お知らせ'); window.asked = confirm('続けますか'); print()</script>`) : req.url?.startsWith('/w/slow') ? SLOW_PAGE : req.url?.startsWith('/w/') ? WORKER_PAGE : neverEnds ? `${PAGE}<img src="/never">` : PAGE)
     })
   })
   server.on('upgrade', (req, socket) => {
@@ -235,13 +235,35 @@ async function pageBoxes() {
   }
   const before = await ask('続けますか')
   // Left unanswered, the page would hold up every later case.
-  if (before.answer === 'no answer') { o.win.close(); return { before, ai: before, after: before } }
+  if (before.answer === 'no answer') { o.win.close(); return { before, ai: before, untouched: before, after: before } }
   await o.win.browse.enter(() => false)
   const ai = await ask('消しますか')
   await handBack(o)
+  const untouched = await ask('続けて出ますか')
+  o.page.sendInputEvent({ type: 'mouseDown', x: 300, y: 300, button: 'left', clickCount: 1 })
+  o.page.sendInputEvent({ type: 'mouseUp', x: 300, y: 300, button: 'left', clickCount: 1 })
+  await wait(200)
   const after = await ask('戻りますか')
   o.win.close()
-  return { before, ai, after }
+  return { before, ai, untouched, after }
+}
+
+/** A page that asks and prints by itself as it opens: given back behind the person's work, then with the window in front. */
+async function asksAsItOpens() {
+  const o = await open('/p/a')
+  let prints = 0
+  o.page.print = () => { prints++ }
+  await o.win.browse.enter(() => false)
+  await o.press(`history.replaceState({}, '', '/p/asks')`)
+  const seen = async () => { await handBack(o); await wait(500); return { asked: await o.js('window.asked ?? null'), ownPrint: await o.js(`/native code/.test(String(print))`), boxes: notices.splice(from), prints } }
+  let from = notices.length
+  const behind = await seen()
+  BrowserWindow.fromWebContents(o.page)!.emit('focus')
+  from = notices.length
+  await Promise.race([o.js(`confirm('自分で押した')`), wait(3000)])
+  const turnedTo = notices.splice(from)
+  o.win.close()
+  return { behind, turnedTo }
 }
 
 /** The page the window shows is a form's answer: opened again as a page, the form never sent again. */
@@ -453,6 +475,7 @@ app.whenReady().then(async () => {
     slowStart: async () => [await slowStart('/w/slow'), await slowStart('/w/slow#sec')],
     notOffered,
     pageBoxes,
+    asksAsItOpens,
     sockets,
   }
   const notOpened = {
