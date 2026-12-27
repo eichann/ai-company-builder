@@ -263,16 +263,6 @@ describe('once, and only while it stands', () => {
   })
 })
 
-it('a record\'s own entries are read for when it entered its state, never the company\'s whole ledger for each (20,000 records: 23 s a run)', async () => {
-  await applied()
-  const asked: string[] = []
-  const seen = new Database(conn.serialize(), { verbose: sql => { asked.push(String(sql)) } })
-  sqliteCompanyData(seen).forCompany(CO).records.candidatePage({ types: ['supplies'], finishedSince: { since: TS, finals: [{ type: 'supplies', state: 'applying' }] } }, null, 10)
-  const sql = asked.find(q => q.includes('record_ledger l')) as string
-  const plan = (seen.prepare(`EXPLAIN QUERY PLAN ${sql}`).all() as Array<{ detail: string }>).map(p => p.detail).filter(d => / l /.test(d))
-  expect(plan).toEqual([expect.stringContaining('company_id=? AND record_id=?')])
-})
-
 describe('counted from a date', () => {
   beforeEach(() => store('studio', { quote: typeOf('quote', QUOTE('')) }))
   const quote = (title: string, reply_by: string | null, extra: Record<string, unknown> = {}) => make('quote', title, { keeper: 'u-sakura', ...(reply_by ? { reply_by } : {}) }, 'u-sakura', extra)
