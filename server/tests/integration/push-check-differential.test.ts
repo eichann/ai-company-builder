@@ -32,6 +32,8 @@ vi.mock('../../src/lib/auth', () => ({
 
 import { renderPreReceiveHook } from '../../src/lib/git-server'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
+import { hookErrorLine } from '../../src/lib/push-check/report'
+import { utf8Bytes } from '../../src/lib/push-check/rules'
 
 vi.setConfig({ testTimeout: 600_000, hookTimeout: 60_000 })
 
@@ -198,6 +200,19 @@ function attempt(repo: Repo, a: Attempt, envs = ROLE_ENVS): void {
   if (a.stdin === undefined) {
     const owner = runHook(legacyHook, repo.bare, stdin, { ACB_PUSHER_ROLE: 'owner' })
     if (owner.status === 0) for (const [ref, sha] of a.updates) repo.setRef(ref, sha)
+  }
+}
+
+/** An intended difference: what git cannot list is refused as not checked, not as something found. Never applied. */
+function attemptUnlistable(repo: Repo, label: string, stdin: string): void {
+  for (const { label: role, env } of ROLE_ENVS) {
+    const legacy = runHook(legacyHook, repo.bare, stdin, env)
+    const next = runHook(newHook, repo.bare, stdin, env)
+    const what = `${label} [${role}]`
+    expect({ what, status: next.status, stdout: next.stdout, stderr: next.stderr })
+      .toEqual({ what, status: legacy.status, stdout: legacy.stdout, stderr: hookErrorLine('変更の内容を読めませんでした').toString('latin1') })
+    compared++
+    if (legacy.stderr.includes(utf8Bytes('確認できませんでした'))) seen.add('UNABLE_TO_CHECK')
   }
 }
 
@@ -541,8 +556,8 @@ describe('push checker vs legacy shell hook: identical output and status', () =>
       label: 'two refs sharing commits + a branch deletion',
       updates: [['refs/heads/main', a], ['refs/heads/feature', b], ['refs/heads/gone', ZERO]],
     })
-    attempt(repo, { label: 'unknown object', stdin: `${c0} ${'f'.repeat(40)} refs/heads/main\n`, updates: [] })
-    attempt(repo, { label: 'unknown old object', stdin: `${'e'.repeat(40)} ${a} refs/heads/main\n`, updates: [] })
+    attemptUnlistable(repo, 'unknown object', `${c0} ${'f'.repeat(40)} refs/heads/main\n`)
+    attemptUnlistable(repo, 'unknown old object', `${'e'.repeat(40)} ${a} refs/heads/main\n`)
     attempt(repo, { label: 'unterminated last line + extra spaces', stdin: `  ${c0}  ${a}   refs/heads/main  \n${c0} ${b} refs/heads/x`, updates: [] })
     attempt(repo, { label: 'empty input', stdin: '', updates: [] })
   })

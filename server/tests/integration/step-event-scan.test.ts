@@ -43,7 +43,9 @@ import { sqliteCompanyData } from '../../src/adapters/sqlite/company-data'
 import { sqliteMembershipRepository } from '../../src/adapters/sqlite/memberships'
 import { sqliteTransactions } from '../../src/adapters/sqlite/transactions'
 import { randomIds } from '../../src/adapters/system'
-import { parseJobDefinition, type JobDefinition } from '../../../shared/core/jobs'
+import { hashCanonical } from '../../src/lib/content-hash'
+import { canonicalJson } from '../../../shared/core/fixed-content'
+import { parseJobDefinition, storedJobDefinition, type JobDefinition } from '../../../shared/core/jobs'
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 120_000 })
 
@@ -168,6 +170,23 @@ describe('the scan', () => {
     expect(occurrences(job)).toEqual([expect.objectContaining({ state: 'due', outcome_code: null, event_record_id: p, event_meeting_id: m })])
     tick()
     expect(occurrences(job)).toHaveLength(1)
+  })
+
+  it('a version whose event this build does not know stands still: a meeting makes nothing of it, and it is read as nothing', async () => {
+    const id = await running()
+    // What a later build stored before this one ran again: the same shape, another event, approved and accepted.
+    const text = canonicalJson({ ...stepEvent(), trigger: { kind: 'step_event', event: 'a_later_event', about: 'project' } })
+    db.prepare(`INSERT INTO ai_job_versions (company_id, job_id, version, schema, definition, fingerprint, consent_fingerprint, acting_user_id, created_by, created_at, approved_by, approved_at, accepted_by, accepted_at)
+      SELECT company_id, job_id, 2, schema, ?, ?, consent_fingerprint, acting_user_id, created_by, created_at, approved_by, approved_at, accepted_by, accepted_at
+      FROM ai_job_versions WHERE company_id = ? AND job_id = ? AND version = 1`).run(text, hashCanonical(text), CO, id)
+    db.prepare('UPDATE ai_jobs SET latest_version = 2, approved_version = 2, approved_fingerprint = ? WHERE company_id = ? AND id = ?').run(hashCanonical(text), CO, id)
+    await read(meeting([await project()]))
+    tick()
+    expect(occurrences(id)).toEqual([])
+    expect(notices('job_skipped')).toEqual([])
+    expect(storedJobDefinition({ schema: 7, definition: text })).toBeNull()
+    expect(storedJobDefinition({ schema: 7, definition: canonicalJson({ ...stepEvent(), trigger: { kind: 'a_later_kind' } }) })).toBeNull()
+    expect(storedJobDefinition({ schema: 7, definition: canonicalJson(stepEvent()) })).toEqual(stepEvent())
   })
 
   it('two open ones: written skipped as unclear and told once to her alone', async () => {

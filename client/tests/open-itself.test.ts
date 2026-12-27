@@ -6,7 +6,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { openItself, openItselfSync, verifiedFileHooks } from '../electron/verified-files'
+import { nameTaken } from '../electron/file-guards'
+import { openItself, openItselfSync, sameFile, verifiedFileHooks } from '../electron/verified-files'
 
 let dir = ''
 beforeEach(() => {
@@ -48,4 +49,30 @@ test('a file is opened as itself in one place', () => {
     // An exclusive create never opens what is there, a link either.
     .flatMap(f => fs.readFileSync(path.join(root, f), 'utf8').split('\n').filter(line => line.includes('O_NOFOLLOW') && !line.includes('O_EXCL')).map(line => `${f}: ${line.trim()}`))
   assert.deepEqual(past, [], 'use openItself (electron/verified-files.ts)')
+})
+
+// As Windows numbers files: next to each other, and one and the same once made ordinary numbers.
+const [FIRST, NEXT] = [2n ** 60n, 2n ** 60n + 1n]
+
+test('two files whose large numbers are next to each other are two files', () => {
+  assert.equal(Number(FIRST), Number(NEXT))
+  assert.deepEqual([sameFile({ dev: 1n, ino: FIRST }, { dev: 1n, ino: NEXT }), sameFile({ dev: 1n, ino: FIRST }, { dev: 2n, ino: FIRST }), sameFile({ dev: 1n, ino: FIRST }, { dev: 1n, ino: FIRST })], [false, false, true])
+})
+
+test('a name another file has is taken, however near the two files\' numbers; another spelling of the file itself is not', async t => {
+  const numbers: Record<string, bigint> = { 'a.txt': FIRST, 'A.txt': FIRST, 'other.txt': NEXT }
+  t.mock.method(fs.promises, 'lstat', (async (file: string, options?: { bigint?: boolean }) => {
+    const ino = numbers[path.basename(file)]
+    return options?.bigint ? { dev: 1n, ino } : { dev: 1, ino: Number(ino) }
+  }) as never)
+  const at = (name: string) => path.join(dir, name)
+  assert.equal(await nameTaken(at('other.txt'), at('a.txt')), true)
+  assert.equal(await nameTaken(at('A.txt'), at('a.txt')), false)
+})
+
+test('whether two looks saw one file is decided in one place', () => {
+  const root = fileURLToPath(new URL('../electron', import.meta.url))
+  const past = (fs.readdirSync(root, { recursive: true }) as string[]).map(f => f.split(path.sep).join('/')).filter(f => f.endsWith('.ts') && f !== 'verified-files.ts')
+    .filter(f => /\bino\s*[!=]==?|[!=]==?\s*[\w.?!]+\.ino\b/.test(fs.readFileSync(path.join(root, f), 'utf8')))
+  assert.deepEqual(past, [], 'use sameFile (electron/verified-files.ts)')
 })

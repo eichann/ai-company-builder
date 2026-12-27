@@ -2,8 +2,12 @@ name: Windows package
 
 # The Windows app made the way it is distributed, then installed, started, closed and removed on GitHub's own Windows.
 # Not a required check. It is not signed, and what it makes is kept nowhere: no artifact and no release, since anyone
-# can download those from a public repository. Runs by hand and for a pull request that touches how the app is packed.
+# can download those from a public repository. Runs every night (what breaks it need not be a file that packs), by hand,
+# and for a pull request that touches how the app is packed. A night that fails opens one issue; the next good one closes it.
 on:
+  schedule:
+    # Nightly (19:17 UTC = 04:17 JST), between the Mac's checks (18:17) and the count on Windows (20:47).
+    - cron: '17 19 * * *'
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     branches: [main, 'next/**']
@@ -58,3 +62,27 @@ jobs:
         working-directory: client
         shell: pwsh
         run: ./scripts/try-windows-package.ps1
+
+  tell:
+    name: Say when a night fails
+    needs: package
+    if: ${{ !cancelled() && github.event_name == 'schedule' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RESULT: ${{ needs.package.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          TITLE: The nightly Windows package did not pass
+        run: |
+          open=$(gh issue list --state open --app github-actions --json number,title --jq '[.[] | select(.title == env.TITLE) | .number][0] // empty')
+          if [ "$RESULT" = success ]; then
+            [ -z "$open" ] || gh issue close "$open" --comment "Passes again: $RUN_URL"
+          elif [ -z "$open" ]; then
+            gh issue create --title "$TITLE" --body "The app could not be built, installed, started, closed or removed on GitHub's Windows: $RUN_URL. This issue closes by itself on the first night that passes."
+          fi

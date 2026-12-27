@@ -3,6 +3,7 @@
 test-results/
 playwright-report/
 *.demo.html
+*.flow.html
 node_modules/
 .DS_Store
 # acb-kit build-ui: its lock and its place of work while it builds
