@@ -115,7 +115,7 @@ async function world(type: keyof typeof TYPES, answers: (string | ((page: PointP
     carriedValue: n => carried.find({ userId: 'u-1', companyId: COMPANY, conversationId: CONVERSATION }, n),
   }))!
   return {
-    now, reads, read, id, left: site.left, looser: site.looser, materials, runs, ends, tokens, writes, busyWindows,
+    now, reads, read, id, left: site.left, materials, runs, ends, tokens, writes, busyWindows,
     ask: (args: Record<string, unknown> = { skill: read.skill, record: id }) => tools.execute('site_read', args),
     put: async (args: Record<string, unknown>) => (JSON.parse(await tools.execute(`${type}__note_result`, { id, expectedVersion: 4, ...args })) as { error?: string }).error,
   }
@@ -309,14 +309,12 @@ test('a value it could do without was not read: the others go in, and which fiel
 /** The operator's own word for what a choice it points at means, as it gives it where the words are not the Skill's. */
 const meant = (path: string, ...where: Parameters<typeof points>) => [go(path), DONE, (page: PointPage) => points(...where)(page).replace('"altered":false}', '"altered":false,"means":"shipped"}')]
 
-test('read where the page is written another way than the Skill says: with the thing\'s number not seen beside it, it is not read', async () => {
+test('read where the page is written another way than the Skill says: with nobody there it is not read, and what can be put right in the Skill is said', async () => {
   const w = await world('delivery', meant('/orders?page=1', ['42', '出荷済み'], ['42', '2026/12/20'], ['42', '3']), { operation: y => y.replace('heading: [出荷状況]', 'heading: [配送]') })
-  assert.equal(await w.ask(), W.notWhole(['出荷の状態']))
-  assert.deepEqual([w.left(), w.looser()], ['unread', []])
-  assert.deepEqual([{}, { byAi: 'whole', byNumber: true }, { byAi: 'whole', byNumber: false }, { byAi: 'whole' }, { byAi: 'part', byNumber: true }].map(p => goesOnAlone(p as Parameters<typeof goesOnAlone>[0])), [true, true, false, false, false])
-  const same = await world('delivery', ORDER)
-  await same.ask()
-  assert.deepEqual(same.looser(), [])
+  assert.equal(await w.ask(), `${W.notWhole(['出荷の状態'])}\n${W.otherwise(['出荷の状態'])}`)
+  assert.equal(w.left(), 'unread')
+  assert.deepEqual(w.writes, [])
+  assert.deepEqual([{}, { byAi: 'whole' as const }, { byAi: 'part' as const }].map(goesOnAlone), [true, false, false])
 })
 
 test('something else is written beside it: not read — none to write when it is required, the others alone when it is not, and a person looks', async () => {
@@ -324,7 +322,7 @@ test('something else is written beside it: not read — none to write when it is
   const only = (y: string) => y.replace('shipped: [出荷済み]', 'shipped: [出荷]')
   const operator = meant('/orders?page=1', ['42', '出荷'], ['42', '2026/12/20'], ['42', '3'])
   const must = await world('delivery', operator, { operation: only })
-  assert.equal(await must.ask(), W.notWhole(['出荷の状態']))
+  assert.equal(await must.ask(), `${W.notWhole(['出荷の状態'])}\n${W.otherwise(['出荷の状態'])}`)
   const may = await world('delivery', operator, { operation: y => only(y).replace('kind: choice, required: true', 'kind: choice').replace('出荷日, kind: date', '出荷日, kind: date, required: true') })
   const words = await may.ask()
   assert.ok(words.includes(W.partly(['出荷の状態'])) && !words.includes('（欄 ship_state に入れる）'), words)

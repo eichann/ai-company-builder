@@ -14,13 +14,12 @@
 //     reached to confirm it (fail closed: claims.ts `hold`'s guard, `JOB_CONFIRM_MAX_AGE_MS`);
 //   - settle: done with the reported title (the server makes the one やること), else a failure the server
 //     sends where it belongs.
-import type { JobReport } from './job-report-tool'
-import { CARRIED_WORDS } from '../../../shared/browser-carried'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
 import { readdir, realpath, stat } from 'node:fs/promises'
 import { JOB_EVENT_CHECK_KINDS, JOB_PC_CHECK_KINDS, JOB_SET_CHECK_KIND, JOB_SET_FIRST_READ_LOCK, JOB_STEP_SITE_LOCK, JOB_TASK_SUMMARY_MAX, JOB_TASK_TITLE_MAX, isOccurrenceId, parseJobDecisionFile, parseJobRunResult, type JobDecision, type JobGrant, type JobRunResult } from '../../../../shared/core/jobs'
 import { jobPathProblem } from '../../../../shared/core/jobs'
+import type { StepSiteRead } from '../../../../shared/core/step-site-reads'
 import { diskKey } from '../../../../shared/core/paths'
 import { literalPathspec } from '../../../shared/git-pathspec'
 import {
@@ -139,11 +138,9 @@ export const JOB_REPORT_REFUSED = '仕事が止められていたか、時間が
 
 /** The same of a run that did not read a site it set out to read: not done, whatever its words. */
 export const JOB_REPORT_SIGNED_OUT = 'サイトのログインが切れていて読めなかったため、この回は終わりにせず、戻しました。担当者がログインし直すと、もう一度動きます。できたとは言わず、そのとおり伝えて終えてください。'
-export const JOB_REPORT_UNREAD = 'サイトから読めなかった記録があるため、この回は「できました」にせず、人に確かめてもらいます。できたとは言わず、読めなかった記録と理由を伝えて終えてください。'
-
-/** A run that is done, with what a person is to know of where it read (`looser`): the AI ends with these very words. */
-const jobReportNote = (looser: readonly string[]): { note: string } | null => (looser.length === 0 ? null
-  : { note: `次の1行を、最後の返事にそのまま入れてください：「${looser.join('」「')}」は、${CARRIED_WORDS.otherWay}` })
+/** Not the end of it: the consultation stays, and what its person writes there is a turn of theirs, with their own tools (the site's card and the record's actions). */
+export const jobReportUnread = (reads: readonly StepSiteRead[]): string => 'サイトから確かに読めなかった記録があるため、この回は「できました」にせず、人に確かめてもらいます。できたとは言わず、読めなかった記録と項目と理由を伝え、最後にこう書いて終えてください：「この相談に『続けて』と書くと、サイトをもう一度読み、読んだ値と画面の行をお見せします。値を直接書いてもらっても、続きを進められます。」\n' +
+  `その後、本人がここに書いたら：「続けて」なら、サイトを読む道具に次のとおり渡して、その記録をもう一度読む（record は記録の id）。${reads.map(r => `種類 ${r.record}：${JSON.stringify({ part: r.skill, with: { ...r.takes, ...r.gives } })}`).join('、')}。カードの値と画面の行が合っているかを本人に聞き、合っていると答えてもらうまで記録に入れない。値を書いてもらったら、その値を記録に入れる。どちらも、入れた後に手順の続きを進める。`
 
 /** How long before the approved minutes run out the app stops its AI (the server refuses every call after them). */
 export const JOB_STOP_BEFORE_MS = 60_000
@@ -210,7 +207,8 @@ interface Held {
   hold: HoldHandle | null
   /** A set watch's run (4b-4 PR5); absent for every other job. */
   /** A timed plugin step's run (schema 7): its `job_report` ends the occurrence and makes no やること. */
-  /** A timed step that reads a site: its one tool and what it left unread, for this run alone. */
+  /** A timed step that reads a site: what it may read, its one tool and what it left unread, for this run alone. */
+  siteReads?: readonly StepSiteRead[]
   site?: StepSiteTool
   /** A tool that may write was let through: the run is not given back to be done over. */
   mayHaveWritten?: boolean
@@ -554,6 +552,7 @@ export function createJobRuns(deps: JobRunDeps) {
       held.area = set ? setWriteArea(set, turn.grant) : jobWriteArea(turn.grant)
       if (turn.step) held.step = true
       if (turn.step?.siteReads && siteReads) {
+        held.siteReads = turn.step.siteReads
         held.site = siteReads.toolOf({ companyId, conversationId, reads: turn.step.siteReads, lent: new Set(lent) })
         const { allowsRecordCall, ...ceiling } = held.access
         // Asked at every call, before it is made: from then on it may have written.
@@ -691,7 +690,7 @@ export function createJobRuns(deps: JobRunDeps) {
       return byConversation.get(conversationId)?.site?.tool ?? null
     },
 
-    reporter(conversationId: string): JobReport | null {
+    reporter(conversationId: string): ((result: unknown) => Promise<string | null>) | null {
       const h = byConversation.get(conversationId)
       // A set watch's run reports through its own tools (`setTools`), never this one.
       if (!h || h.set) return null
@@ -708,7 +707,7 @@ export function createJobRuns(deps: JobRunDeps) {
           : await deps.finishRun(h.companyId, h.occurrenceId, again ? { class: 'temporary', code: 'SITE_SIGNED_OUT' } : { class: 'bad-input', code: 'SITE_NOT_READ' })
         h.reported = !r || r.status >= 300 ? 'refused' : left === null ? 'done' : again ? 'again' : 'person'
         if (h.timer) clearTimeout(h.timer)
-        return h.reported === 'done' ? jobReportNote(h.site?.looser() ?? []) : h.reported === 'again' ? JOB_REPORT_SIGNED_OUT : h.reported === 'person' ? JOB_REPORT_UNREAD : JOB_REPORT_REFUSED
+        return h.reported === 'done' ? null : h.reported === 'again' ? JOB_REPORT_SIGNED_OUT : h.reported === 'person' ? jobReportUnread(h.siteReads ?? []) : JOB_REPORT_REFUSED
       }, { makesTask: !h.step })
     },
 

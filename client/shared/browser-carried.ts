@@ -139,10 +139,6 @@ export const CARRIED_WORDS = {
   /** 経緯's and the consultation's line of a value the app put into a record. */
   recorded: (label: string, value: string | null, site: string, when: string) => `「${label}」${value === null ? '' : `の「${value}」`}は、アプリが ${site} で ${when} に読んで、記録に入れた値です`,
   /** Added to it for the AI's reading: what to look at (`line`: the page's own, on the person's card alone). */
-  /** What was read with nobody there and is nobody's card: said at the run's end, after the value's name. */
-  otherWay: '見出しが説明書と違う所から読みました',
-  /** The same in the record's history, for whoever opens it next. */
-  historyByAi: (how: ByAi) => (how === 'part' ? '（AI の読み。前後に別の字あり）' : '（見出しが説明書と違う所からの、AI の読み）'),
   recordedByAi: (how: ByAi, line?: string) => (line === undefined ? (how === 'part' ? '（AI の読み。前後に別の字あり）' : '（AI の読み）') : `。AI の読みなので、合っているか見てください。${how === 'part' ? '画面では、前後に別の字もあります。' : ''}画面の行：「${line}」`),
   /** The same of a computed one (`calc`: the function's label; null: the reader does not use its plugin). */
   recordedCalc: (label: string, value: string | null, calc: string | null) => `「${label}」${value === null ? '' : `の「${value}」`}は、${calc === null ? '計算' : `計算「${calc}」`}の答えです`,

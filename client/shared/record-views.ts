@@ -368,7 +368,7 @@ export function historyLines(entries: Array<LedgerEntry & { computed?: ComputedF
     const { own, carried } = e.actorKind === 'ai' ? splitCarriedNote(e.note) : { own: e.note, carried: [] }
     const put = carried.map(c => {
       const named = e.changes.filter(x => fieldLabel(def, x.field).replace(/\s+/g, ' ') === c.label)
-      return `。${CARRIED_WORDS.recorded(c.label, named.length === 1 ? fieldText(def?.fields[named[0].field], named[0].after, people) : null, c.site, carriedTime(c.at))}${c.byAi ? CARRIED_WORDS.historyByAi(c.byAi) : ''}`
+      return `。${CARRIED_WORDS.recorded(c.label, named.length === 1 ? fieldText(def?.fields[named[0].field], named[0].after, people) : null, c.site, carriedTime(c.at))}${c.byAi ? CARRIED_WORDS.recordedByAi(c.byAi) : ''}`
     }).join('')
     // A 業務の関数's answer the server put in (its `computed`): 「計算」 alone for a reader who does not use its plugin.
     const answered = (e.computed ?? []).map(c => {

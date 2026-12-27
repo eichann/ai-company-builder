@@ -4,7 +4,6 @@
 // file tools, hand-off / recovery, and the member's answers (choice prompts,
 // tool approvals).
 
-import type { JobReport } from '../ai-turns/job-report-tool'
 import { instructionDepartments } from '../../../../shared/core/affiliation'
 import type { MyAffiliationAnswer } from '../../../../shared/types/task-settings'
 import { recoveryContext } from '../../handoff/recovery-context'
@@ -131,7 +130,7 @@ export interface ChatServerConfigDeps {
   /** The member's own writing-style summary beside a thread read for a reply (features/writing-style); absent = none. */
   writingStyle?: RecordToolProviderDeps['writingStyle']
   /** A scheduled job's run held for a consultation: its `job_report` (features/ai-turns/job-runs.ts); null otherwise. */
-  jobReport?: (conversationId: string) => JobReport | null
+  jobReport?: (conversationId: string) => ((result: unknown) => Promise<string | null>) | null
   /** An `auto` job's run held for this consultation (クラウド実行 Level 2–3): its `job_step`; null otherwise. */
   jobStep?: (conversationId: string) => ((input: { meetingId: string; note: string }) => Promise<string | null>) | null
   /** The one tool of a run held for a consultation: a correction's `correction_report`, a plugin step's `ask_person` (features/ai-turns/); null otherwise. */
