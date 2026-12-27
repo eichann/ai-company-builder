@@ -93,7 +93,7 @@
     },
     {
       "kind": "app",
-      "why": "a site's window that others cover is not known to be covered, so it is not closed by itself",
+      "why": "only a Mac says when others cover a window, so a site's window left behind others is not closed by itself",
       "tests": [
         "only a covered, untouched window of a work that ended for certain is left over"
       ]
