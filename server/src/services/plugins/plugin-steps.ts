@@ -382,6 +382,24 @@ export function createPluginStepService(deps: PluginStepDeps) {
     if (!bound || !step?.onResult || !rec || !atStep(rec, step) || !arrival || arrival.at > bound.boundAt || !step.browserSkills?.includes(parseBrowserSkillPath(skill)?.name ?? '')) return null
     return { recordId, pluginId: bound.pluginId, step: bound.step, arrival: arrival.version, title: rec.row.title }
   }
+  /** The mark of the member's own work in that consultation, with its run, or null. */
+  function markOf(member: Member, conversationId: string, runId: string) {
+    const { browserFrames } = companyData.forCompany(member.companyId)
+    const run = browserFrames.run(runId)
+    const mark = run && run.userId === member.userId && run.conversationId === conversationId ? browserFrames.runStep(runId) : null
+    return run && mark ? { run, mark } : null
+  }
+  /** What that work's end did already, while the record still stands where it put it: told again (the answer was lost), the same answer. */
+  function movedAlready(member: Member, conversationId: string, runId: string): PluginStepResultMove | null {
+    const { records } = companyData.forCompany(member.companyId)
+    const recordId = markOf(member, conversationId, runId)?.mark.recordId
+    const arrival = recordId === undefined ? undefined : records.arrivals([recordId])[0]
+    const rec = recordId !== undefined && arrival?.siteRunId === runId ? readable(member, recordId) : null
+    const entry = rec && recordId !== undefined ? records.ledger(recordId).find(e => e.version === arrival?.version) : undefined
+    if (!rec || !entry) return null
+    const def = currentTypes(records).get(rec.row.type)?.definition
+    return { record: rec.row.title, action: def?.actions[entry.action]?.label ?? entry.action, state: def?.stateLabels?.[rec.state] ?? null, moved: true }
+  }
   /**
    * The action the end of work on a site takes (`on_result`), or null; `notEnded`: the work is still going, tell it again
    * after its end. The result is the app's word; the work must be marked for the very wait the record stands in now
@@ -389,9 +407,9 @@ export function createPluginStepService(deps: PluginStepDeps) {
    */
   function resultMove(member: Member, conversationId: string, runId: string, r: BrowserResult) {
     const { browserFrames, pluginSteps } = companyData.forCompany(member.companyId)
-    const run = browserFrames.run(runId)
-    const mark = run && run.userId === member.userId && run.conversationId === conversationId ? browserFrames.runStep(runId) : null
-    if (!run || !mark) return null
+    const own = markOf(member, conversationId, runId)
+    if (!own) return null
+    const { run, mark } = own
     if (run.state !== 'ended') return 'notEnded' as const
     browserFrames.setRunStepResult(runId, r.result)
     const result = r.wait === undefined ? STEP_MOVING_RESULTS.find(x => x === r.result) : undefined
@@ -1037,8 +1055,8 @@ export function createPluginStepService(deps: PluginStepDeps) {
      * POST /me/plugin-steps/results { conversationId, runId, result } — the app tells how the work on a site ended, once the
      * turn it was asked in is over: the step's `on_result` action, as the person whose consultation it is. `move` null:
      * nothing goes on by itself, the record is the person's where it stands; `moved: false`: it was refused, and the person
-     * presses the action it names; `notEnded`: the work has not ended here yet, told again after its end. Never tried again
-     * by itself.
+     * presses the action it names; `notEnded`: the work has not ended here yet, told again after its end. Told again
+     * once it moved the record: the same answer, while the record stands there, and no second move.
      */
     async moveOnResult(member: Member, body: unknown): Promise<Outcome<{ move: PluginStepResultMove | null; notEnded?: true }>> {
       const b = typeof body === 'object' && body !== null && !Array.isArray(body) ? body as Record<string, unknown> : null
@@ -1046,8 +1064,11 @@ export function createPluginStepService(deps: PluginStepDeps) {
       if (typeof b?.conversationId !== 'string' || typeof b.runId !== 'string' || !result) return refuse('bad-request', 'conversationId, runId and result (one of the known results)')
       const m = resultMove(member, b.conversationId, b.runId, result)
       if (m === 'notEnded') return ok({ move: null, notEnded: true })
-      if (!m) return ok({ move: null })
+      if (!m) return ok({ move: movedAlready(member, b.conversationId, b.runId) })
       const failed = await takeMove(member, m, m.note, b.runId)
+      // Told twice at the same moment, the other one took it.
+      const taken = failed ? movedAlready(member, b.conversationId, b.runId) : null
+      if (taken) return ok({ move: taken })
       if (failed) logError('plugins', 'work on a site ended and its record did not move', undefined, { companyId: logId(member.companyId), reason: logCode(failed) })
       return ok({ move: { record: m.title, action: m.label, state: m.to, moved: !failed } })
     },

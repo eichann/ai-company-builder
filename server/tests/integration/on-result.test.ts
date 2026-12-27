@@ -169,8 +169,14 @@ describe('work on a site ended: the record goes on by what came of it', () => {
     expect(await tell(conv, run, DONE)).toMatchObject({ action: '登録した', state: '登録ずみ', moved: true })
     expect(stateOf(id)).toBe('registered')
     expect(entries(id).at(-1)).toMatchObject({ action: 'registered', actorId: sato.userId, actorKind: 'human', note: expect.stringMatching(/^サイト（s\d+\.courses\.acb-twin\.test）での作業の結果「できた」で進みました$/), siteRunId: run })
-    // Told again, and again once the person took it back: it stays where they put it.
-    expect(await tell(conv, run, DONE)).toBeNull()
+    // Told again (its answer was lost): the same answer, and no second move; only to the one whose work it was.
+    const moves = entries(id).length
+    expect(await tell(conv, run, DONE)).toEqual({ record: expect.stringMatching(/^架空商事/), action: '登録した', state: '登録ずみ', moved: true })
+    expect(await tell(conv, run, DONE, mori)).toBeNull()
+    expect(await tell(`${conv}-x`, run, DONE)).toBeNull()
+    expect(await tell(conv, work(conv, ['done']), DONE), 'another work of it moved nothing').toBeNull()
+    expect(entries(id)).toHaveLength(moves)
+    // The person took it back: it stays where they put it.
     await act(sato, id, 'back')
     expect(await tell(conv, run, DONE)).toBeNull()
     expect(stateOf(id)).toBe('to_register')
@@ -201,7 +207,7 @@ describe('work on a site ended: the record goes on by what came of it', () => {
   it('told twice at the same moment: one move', async () => {
     const { id, conv } = await begun()
     const run = work(conv, ['done'])
-    await Promise.all([tell(conv, run, DONE), tell(conv, run, DONE)])
+    for (const move of await Promise.all([tell(conv, run, DONE), tell(conv, run, DONE)])) expect(move).toMatchObject({ action: '登録した', moved: true })
     expect(entries(id).filter(e => e.action === 'registered')).toHaveLength(1)
   })
 
