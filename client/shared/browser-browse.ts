@@ -16,7 +16,7 @@ import { outsideValue, type OutsideValue } from '../../shared/core/outside-text'
 import { browserRunAddressPattern, browserRunLabel, type BrowserRunLogStep } from '../../shared/core/browser-run-log'
 import { BROWSER_RUN_BUDGETS } from '../../shared/core/browser-run-budget'
 import type { BrowserCard } from '../../shared/core/browser-card'
-import { browserOverrideMethod, browserSkillQueryHasPlaceholder, browserSkillQueryProblem, isBrowserSkillPath } from '../../shared/core/browser-skill'
+import { browserOverrideMethod, browserSkillQueryHasPlaceholder, browserSkillQueryProblem } from '../../shared/core/browser-skill'
 import { BROWSER_REQUEST_SERVER } from './browser-plans'
 import { BROWSER_FILL_MAX, trailLine } from './browser-operator-trail'
 import type { BrowserWorkHooks } from './browser-frame-writes'
@@ -680,7 +680,7 @@ export function readBrowserPageSnapshot(text: unknown, host: string): BrowserPag
     if (to && isMap(e.sends)) {
       const [at] = to.split('?', 1), query = to.slice(at.length + 1), as = Array.isArray(e.sends.as) ? e.sends.as.map(v => browserOverrideMethod(String(v))) : []
       const named = { query: query !== '' && browserSkillQueryProblem(query) === null && !browserSkillQueryHasPlaceholder(query), as: as.length === 1 && /^(PUT|PATCH|DELETE)$/.test(as[0]) }
-      const cannot = !isBrowserSkillPath(at) || (to !== at && !named.query) || (as.length > 0 && !named.as)
+      const cannot = (to !== at && !named.query) || (as.length > 0 && !named.as)
       el.sends = { path: at, ...(named.query ? { query } : {}), ...(named.as ? { as: as[0] } : {}), ...(cannot ? { cannotPlan: true } : {}) }
     }
     if (role !== 'password' && typeof e.value === 'string' && e.value !== '') el.value = oneLine(e.value, L.name)

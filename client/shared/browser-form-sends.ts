@@ -1,6 +1,6 @@
 /**
  * What the forms of the previewed pages said of where they send, kept to answer one question before the member is shown a
- * plan: is a write of it one the site's own form cannot make? A form whose address, query or `_method` no plan can name
+ * plan: is a write of it one the site's own form cannot make? A form whose query or `_method` no plan can name
  * (`cannotPlan`) is refused at the send, so a card for it would only waste the member's press. Pure.
  */
 import { browserFrameMismatch } from '../../shared/core/browser-frame-match'

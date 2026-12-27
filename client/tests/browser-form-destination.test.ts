@@ -94,6 +94,7 @@ test('a plan written as told is met by what the page really sends', () => {
     '<form method="post" action="/rooms?id=4&amp;tab=2"><button>送る</button></form>', '<form method="post" action="/rooms/4"><input type="hidden" name="_method" value="patch"><button>送る</button></form>',
     '<form method="post" action="/rooms/4?tab=2"><input type="hidden" name="_method" value="delete"><button formaction="/rooms/5?tab=3">送る</button></form>',
     '<form method="post" action="/rooms/4"><input type="hidden" name="_method" value="put" disabled><input type="image" alt="送る" src="/a.png"></form>',
+    '<form method="post" action="/rooms/4"><input type="radio" name="_method" value="put" checked><input type="radio" name="_method" value="delete"><button>送る</button></form>',
   ]) assert.deepEqual([body, fits(body), planned(body).cannot], [body, true, false])
 })
 
@@ -103,6 +104,10 @@ test('a form no plan can name is said before the member is asked, not after they
     two, '<form method="post" action="/rooms?back=%2Flist"><button>送る</button></form>', '<form method="post" action="/rooms?tab="><button>送る</button></form>',
     '<form method="post" action="/rooms?_method=delete"><button>送る</button></form>', '<form method="post" action="/rooms/4"><input type="hidden" name="_method" value="GET"><button>送る</button></form>',
   ]) assert.deepEqual([body, fits(body), planned(body).cannot], [body, false, true])
+  // A segment no plan spells out may still stand under {x}: the plan writes it so.
+  const named = createFormSends()
+  named.saw(shown('<form method="post" action="/users/a@b"><button>送る</button></form>').page)
+  assert.equal(named.cannotSend([{ method: 'POST', path: '/users/{x}', max: 1, fields: {} }]), false)
   // Another form seen makes the same write as planned: that one is asked about as ever.
   const forms = createFormSends()
   forms.saw(shown(two).page)
