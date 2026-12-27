@@ -1,6 +1,6 @@
 name: Windows parity
 
-# "Does the app do the same on Windows as on a Mac?" as a number: the app's tests that open no window, run on both,
+# "Does the app do the same on Windows as on a Mac?" as a number: the app's tests, those that open a real window too, run on both,
 # compared by each test's name (.github/scripts/os-parity.mjs). What may still not pass on Windows is listed, with its
 # reason, in .github/scripts/windows-parity.json, and that list only shrinks. Not a required check.
 on:
@@ -61,6 +61,8 @@ jobs:
           - { group: sync, part: 2/4 }
           - { group: sync, part: 3/4 }
           - { group: sync, part: 4/4 }
+          - { group: window, part: 1/2 }
+          - { group: window, part: 2/2 }
     steps:
       # The repository's files as they are: tests that read the source would otherwise compare CRLF. Undone right after,
       # so that git treats a member's files as Git for Windows does.
@@ -82,6 +84,10 @@ jobs:
       - name: The app's own git
         working-directory: client/node_modules/dugite
         run: node ./script/download-git.js
+      # Electron itself: no install script ran above. No other package's is needed.
+      - if: ${{ matrix.group == 'window' }}
+        working-directory: client
+        run: npx --no install-electron
       # GitHub's temporary folders have names no member's has: a short one (RUNNER~1), or one below D:\a, which Git Bash
       # reads as drive A.
       - shell: pwsh

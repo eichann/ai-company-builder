@@ -10,9 +10,11 @@ import { whyNoRealWindow } from './real-electron'
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
 
 test('no window opens unless GitHub Actions runs the test or ACB_REAL_WINDOWS=1 asks for it; the reason says how to', () => {
-  for (const env of [{}, { CI: 'true' }, { ACB_REAL_WINDOWS: '0' }, { DISPLAY: ':0' }]) assert.match(String(whyNoRealWindow(env, 'darwin')), /飛ばしました.*ACB_REAL_WINDOWS=1/)
-  assert.equal(whyNoRealWindow({ GITHUB_ACTIONS: 'true' }, 'darwin'), false)
-  assert.equal(whyNoRealWindow({ ACB_REAL_WINDOWS: '1' }, 'darwin'), false)
+  for (const platform of ['darwin', 'win32'] as const) {
+    for (const env of [{}, { CI: 'true' }, { ACB_REAL_WINDOWS: '0' }, { DISPLAY: ':0' }]) assert.match(String(whyNoRealWindow(env, platform)), /飛ばしました.*ACB_REAL_WINDOWS=1/)
+    assert.equal(whyNoRealWindow({ GITHUB_ACTIONS: 'true' }, platform), false)
+    assert.equal(whyNoRealWindow({ ACB_REAL_WINDOWS: '1' }, platform), false)
+  }
   assert.equal(whyNoRealWindow({ GITHUB_ACTIONS: 'true', DISPLAY: ':0' }, 'linux'), false)
   assert.match(String(whyNoRealWindow({ GITHUB_ACTIONS: 'true' }, 'linux')), /needs a window/)
 })
@@ -44,6 +46,11 @@ const files = ['client/tests', 'client/src', 'shared', 'server/tests', 'admin/te
 test('no test file starts Electron by itself: it takes it from real-electron.ts', () => {
   const holding = files.filter(f => START.test(code(f))).sort()
   assert.deepEqual(holding, Object.keys(NOT_A_START).sort(), 'take electronPath() and skip from tests/real-electron.ts')
+})
+
+test('no test sets ELECTRON_RUN_AS_NODE for itself: even an empty one starts plain Node on Windows (electron-env.ts leaves it out)', () => {
+  const own = ['client/tests/electron-env.ts', 'client/tests/real-windows.test.ts', ...Object.keys(NOT_A_START)]
+  assert.deepEqual(files.filter(f => !own.includes(f) && code(f).includes('ELECTRON_RUN_AS_NODE')), [])
 })
 
 test('a file that takes Electron from it is named *-electron.test.ts, which the Mac run starts one at a time and checks', () => {

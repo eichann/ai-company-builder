@@ -17,8 +17,8 @@ export function whyNoRealWindow(env: NodeJS.ProcessEnv, platform: NodeJS.Platfor
   if (env.GITHUB_ACTIONS !== 'true' && env[ASK] !== '1') {
     return `飛ばしました：本物の窓を開く試験です。動かすには ${ASK}=1 を付けてください（この PC に窓が出ます）`
   }
-  if (platform === 'darwin' || (platform === 'linux' && !!env.DISPLAY)) return false
-  return 'needs a window (macOS, or Linux with a display)'
+  if (platform === 'darwin' || platform === 'win32' || (platform === 'linux' && !!env.DISPLAY)) return false
+  return 'needs a window (macOS, Windows, or Linux with a display)'
 }
 
 export const skip = whyNoRealWindow(process.env, process.platform)
