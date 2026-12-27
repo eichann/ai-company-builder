@@ -47,7 +47,8 @@ export interface WriteEnded {
 
 export const writeResult: ToBrowserResult<WriteEnded> = ({ outcome: o, oneWrite, wait }) => {
   const stop = o.end.kind === 'stopped' ? stopResult(o.end.why, wait) : null
-  if (o.standing === 'in-doubt' || o.unrecorded || stop?.result === 'unknown') return UNKNOWN
+  // A write nobody recorded is in doubt there already.
+  if (o.standing === 'in-doubt' || stop?.result === 'unknown') return UNKNOWN
   if (o.done.length > 0) {
     if (o.readBack === 'differs') return waitsFor('unknown_write')
     if (o.readBack !== 'matched') return UNKNOWN
