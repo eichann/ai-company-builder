@@ -15,7 +15,8 @@ import { openClaudeBrowserOperator, type BrowserOperatorStepJob } from '../elect
 import { browserOperatorOf } from '../electron/agents/registry'
 import { AGENTS } from '../shared/agents/registry'
 import { BROWSER_OPERATOR_LIMITS, browserOperatorArgs } from '../shared/browser-operator'
-import { BROWSER_OPERATOR_WORK_PREVIEW_PROMPT, BROWSER_OPERATOR_WORK_PROMPT } from '../shared/browser-frame-writes'
+import { OPERATOR_REASON_LINE } from '../shared/browser-browse'
+import { BROWSER_OPERATOR_WORK_PREVIEW_PROMPT, BROWSER_OPERATOR_WORK_PROMPT, WORK_GETS_BOTH } from '../shared/browser-frame-writes'
 import { BROWSER_OPERATOR_SESSION_PROMPT, operatorSessionMaterial } from '../shared/browser-operator-session'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
 import { writeFakeProgram } from './fake-program'
@@ -129,6 +130,34 @@ test('an operator that failed, or ended by itself, is never asked again: the nex
   await operator.close()
 })
 
+const picture = { mediaType: 'image/jpeg' as const, data: new Uint8Array([0xff, 0xd8]) }
+const at = (address: string, phase = 'work') => job({ phase, page: { address: { outside: address }, screen: { width: 800, height: 600 } } }, { image: picture })
+/** What it was told of the picture at each of `jobs`, answering each with the next of `says`. */
+async function pictures(says: string[], jobs: BrowserOperatorStepJob[]) {
+  answers(...says.map(s => ['$INIT', answer(s)]))
+  const operator = openClaudeBrowserOperator()
+  const said = []
+  for (const j of jobs) said.push(await operator.step(j))
+  await operator.close()
+  // The picture, its size and what the app hears always agree: without the one there is not the other.
+  told().forEach((t, i) => assert.deepEqual([t.material.page.screen !== undefined, said[i]], [t.images === 1, { ok: true, text: says[i], ...(t.images === 1 ? {} : { unseen: true }) }]))
+  return told().map(t => t.images)
+}
+
+test('the picture goes along the first time, on another page or part of the work, and when it was asked for', async () => {
+  const back = '{"do":"back"}'
+  assert.deepEqual(await pictures([back, '次。{"do":"scroll","to":"down", "see": true}', '{"do":"back","see":false}', back, back, back], [at('/a'), at('/a'), at('/a'), at('/a'), at('/b'), at('/b', 'preview')]), [1, 0, 1, 0, 1, 1])
+})
+
+test('one that works by position on a page sees it every time from then on, until it goes elsewhere', async () => {
+  const press = '{"do":"click","x":10,"y":20}', key = '{"do":"key","key":"Tab"}'
+  assert.deepEqual(await pictures([key, press, key, key, key, key], [at('/a'), at('/a'), at('/a'), at('/a'), at('/b'), at('/b')]), [1, 0, 1, 1, 1, 0])
+})
+
+test('nothing of its prompt asks for notes or says that a picture comes every time', () => {
+  assert.doesNotMatch(BROWSER_OPERATOR_SESSION_PROMPT, /"notes"|毎回/)
+})
+
 test('a CLI that puts a summary in the place of what it was told is ended, and the same step is answered by a new one told everything: no failure', async () => {
   const all = (page: number) => ({ phase: 'work', page, person: { said: ['削除は押さない'] }, steps: '手順', history: [{ number: 1 }] })
   const compacting = { type: 'system', subtype: 'status', status: 'compacting' }, boundary = { type: 'system', subtype: 'compact_boundary' }
@@ -197,7 +226,9 @@ test('pointing at a value and reading are asked of a start of their own: what th
 test('it is told every line the operators of one step are told: what must not be pressed or followed is written once, for all of them', () => {
   const [, preview, work] = BROWSER_OPERATOR_SESSION_PROMPT.split(/^# phase が .*$/m).map((part) => part.split('\n'))
   for (const [part, prompt] of [[preview, BROWSER_OPERATOR_WORK_PREVIEW_PROMPT], [work, BROWSER_OPERATOR_WORK_PROMPT]] as const) {
-    assert.deepEqual(prompt.split('\n').filter((line) => !part.includes(line)), [])
+    // Only two lines are its own: what it gets with a step, and what it writes beside an answer.
+    const left = prompt.split('\n').filter((line) => !part.includes(line))
+    assert.deepEqual(left.map((line) => line === OPERATOR_REASON_LINE || line.includes(WORK_GETS_BOTH)), [true, true])
   }
 })
 

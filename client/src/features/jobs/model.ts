@@ -7,7 +7,7 @@ import { SET_WATCH_READ_SKILLS_MAX, jobProposalStateLine, jobProposalStateWord, 
 import type { JobProposalView } from '../../../../shared/types/job-proposals'
 import { JOB_SET_WATCH_OPENED, isAutoJob, isCloudJob, isRecordTrigger, isSetTrigger, type JobDefinition, type JobSetTrigger } from '../../../../shared/core/jobs'
 import {
-  JOB_EVENT_NOTE, SET_WATCH_NOT_RUN_NOTE, jobCloudGrantLines, jobCloudLines, SET_WATCH_SEEN_NOTE, jobCheckText, jobGrantLines, jobStepLines, jobMadeBeforeText, jobMissedText, jobOccurrenceText, jobOperationKindText,
+  JOB_EVENT_NOTE, SET_WATCH_NOT_RUN_NOTE, jobCloudGrantLines, jobCloudLines, SET_WATCH_SEEN_NOTE, jobCheckText, jobGrantLines, jobSiteReadsText, jobStepLines, type JobFieldNames, jobMadeBeforeText, jobMissedText, jobOccurrenceText, jobOperationKindText,
   jobPlacementText, jobRetryBlockText, jobRunText, jobRunsText, jobSetTriggerText, jobSlotText, jobTriggerText, setWatchConditionLines, setWatchGrantLines,
   setWatchJudgementText, setWatchMissedText, setWatchReadSkillsText, setWatchReasonLabels, setWatchSummaryLines,
 } from '../../../../shared/core/job-words'
@@ -118,16 +118,16 @@ export function proposalRows(proposals: readonly JobProposalView[], jobs: readon
  * The few lines 受け取る says first, the rest behind ［くわしく］ (owner FB #37; UX check 12-23 ★4): a set watch's three, a
  * business plugin's timed step's three (when, what, what leaves); none for any other job (every line is shown).
  */
-export function acceptSummaryLines(d: JobDefinition): string[] {
+export function acceptSummaryLines(d: JobDefinition, names?: JobFieldNames): string[] {
   const set = setWatchSummaryLines(d, 'responsible')
   if (set.length > 0) return set
   if (d.run.kind !== 'plugin_step') return []
   // One line per job, as the card in 受け箱 says it (「自動の仕事」 words of 2026-12-23): when, what, and what leaves.
-  const outside = d.run.tools.includes('outbound_draft') ? 'メールは下書きまでで、送るのは人です。' : '外部へ送信することはありません。'
-  return [`${jobTriggerText(d.trigger)}：業務の手順を、あなたの PC の AI が進めます。${outside}`]
+  const outside = d.run.tools.includes('outbound_draft') ? 'メールは下書きまでで、送るのは人です。' : d.run.siteReads ? '' : '外部へ送信することはありません。'
+  return [`${jobTriggerText(d.trigger)}：業務の手順を、あなたの PC の AI が進めます。${outside}`, ...(d.run.siteReads ? [jobSiteReadsText(d.run.siteReads, names)] : [])]
 }
 
-export function acceptanceLines(d: JobDefinition): string[] {
+export function acceptanceLines(d: JobDefinition, names?: JobFieldNames): string[] {
   const rights = `だれの権限で：あなた（動く場所：${jobPlacementText(d.placement)}）`
   const check = jobCheckText(d.check)
   if (isSetWatchDefinition(d) && isSetTrigger(d.trigger)) {
@@ -155,7 +155,7 @@ export function acceptanceLines(d: JobDefinition): string[] {
     rights,
     // A job allowed to run in the cloud (schema 6): where, whose subscription, what it reads, its limits, how it stops. A
     // business plugin's step started by `when:` (schema 7): what its step lets it do (its grant is empty).
-    ...(d.run.kind === 'plugin_step' ? jobStepLines(d.run, d.grant.limits)
+    ...(d.run.kind === 'plugin_step' ? jobStepLines(d.run, d.grant.limits, names)
       : isCloudJob(d) || isAutoJob(d) ? [...jobCloudLines(d), ...jobCloudGrantLines(d.grant)] : jobGrantLines(d.grant, d.trigger)),
     jobMissedText(d.missed, d.trigger),
   ]

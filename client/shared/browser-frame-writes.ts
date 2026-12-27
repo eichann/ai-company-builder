@@ -1040,7 +1040,9 @@ export function workPlanPromiseValues(values: readonly WorkPlanValue[], person: 
 /** When the operator may stop: these only (incident 2026-11-27: four stops, half of them on words the prompt itself gave). */
 const WORK_STOP_WHEN = (work: boolean) => `stop は、ログインが要る（need-login）、頼まれたものがない（not-found）、${work ? 'writes に「分からない」（blocked）、' : ''}どこにも答えのない分かれ道（need-person。question は「はい」で進められる問い）のときだけ。person.said と steps がぶつかるときは、書く前に一度だけ need-person で聞く。ほかは手順に沿って進める。`
 const COMMON_LINES = [OPERATOR_LINK_LINE, OPERATOR_OUTSIDE_LINE, ...OPERATOR_SCREEN_LINES, OPERATOR_REASON_LINE]
-const WORK_INTRO = (what: string) => `あなたは会社が登録したサイトで${what}係。毎回 JSON と画面の画像を受け取り、次の1つの JSON だけを返す。`
+/** What a fresh operator is told it gets; one that stays is told its own way (browser-operator-session.ts). */
+export const WORK_GETS_BOTH = '毎回 JSON と画面の画像を受け取り'
+const WORK_INTRO = (what: string) => `あなたは会社が登録したサイトで${what}係。${WORK_GETS_BOTH}、次の1つの JSON だけを返す。`
 
 /**
  * The plan's card is where the person sees what goes in, once: a value left out of it is asked about later, a second press

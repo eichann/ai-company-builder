@@ -197,7 +197,7 @@ export function createJobsApi(deps: JobsDeps) {
     const definition = appReadsJobDefinition(v.definition)
     // Hidden because this app cannot read its shape (the server's word, or one it sent anyway) — never a place's reason.
     const needsUpdate = v.needsUpdate === true || (v.definition !== null && definition === null)
-    return { version: v.version, fingerprint: v.fingerprint, definition, why, needsUpdate }
+    return { version: v.version, fingerprint: v.fingerprint, definition, why, needsUpdate, ...(definition && v.fieldNames ? { fieldNames: v.fieldNames } : {}) }
   }
 
   async function act<W extends string>(what: Fixed<W>, companyId: unknown, jobId: unknown, path: (id: string) => string, body?: unknown): Promise<JobActionResult> {
