@@ -95,6 +95,6 @@ export const ALREADY_THERE_WORDS = Object.freeze({
   line: (line: string) => `サイトの文：${line}`,
   /** How far it was seen, and when. */
   how: ({ all, pages, upTo, at }: Extract<ListLook, { state: 'seen' }>, time: (iso: string) => string) =>
-    `${time(at)}に、サイトの一覧を${all ? '最後まで見ました' : '見ました。まだ見ていない所があるかもしれません'}（${[`${pages}ページ`, ...(upTo ? [upTo] : [])].join('・')}）。`,
+    `${time(at)}に、サイトの一覧を${all ? '最後まで見ました' : '見ました。まだ見ていない所があるかもしれません'}（${[`${pages}画面`, ...(upTo ? [upTo] : [])].join('・')}）。`,
   none: '見た所に、同じ行はありませんでした。',
 })

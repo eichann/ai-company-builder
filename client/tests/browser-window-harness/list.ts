@@ -23,4 +23,17 @@ async function listScenario(sites: Sites, name: keyof typeof LIST_SUBJECTS) {
   }
 }
 
-runScenarios({ goods: sites => listScenario(sites, 'goods'), seats: sites => listScenario(sites, 'seats') })
+/** The same file asked for again on another PC, which knows nothing of the first time: only the site can tell. */
+async function againElsewhere(sites: Sites) {
+  const csv = '品名,場所,取得額\r\n長机,講堂,"31,000"\r\n演台,講堂,"52,000"\r\n譜面台,講堂,"4,200"\r\n'
+  const pc = (name: string) => openRowsList({ shell, sites, dir, name, subject: LIST_SUBJECTS.goods, csv, kept: '/rows/kept' })
+  const one = await pc('first-pc')
+  await one.start()
+  const first = await one.drive()
+  const two = await pc('other-pc')
+  await two.start()
+  const again = await two.drive()
+  return { first: rowStates(first), sent: one.site().length, again: { phase: again?.phase, look: again?.look, states: rowStates(again), there: Object.values(again?.states ?? {}).map(s => s.there?.line), sent: two.site().length, runs: two.runs() } }
+}
+
+runScenarios({ again: againElsewhere, goods: sites => listScenario(sites, 'goods'), seats: sites => listScenario(sites, 'seats') })

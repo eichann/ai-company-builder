@@ -7,6 +7,7 @@ import { useInView } from '../../../shared/hooks/useInView'
 import { useSettledPress } from '../../../shared/hooks/useSettledPress'
 import { BROWSER_REQUEST_PRESSES } from '../../../../../shared/core/browser-request'
 import { LIST_WORDS as W, listStateWords, listForeignAtOnce, listStopWords, listTableView, listVerb, type ListEdits, type ListRowState, type ListRowView, type ListTableView, type ListVerb } from '../../../../shared/browser-list'
+import { ALREADY_THERE_WORDS as THERE, type ListLook } from '../../../../shared/browser-already-there'
 import { BROWSER_LIST_TOOL_WORDS as T, type BrowserListView } from '../../../../shared/browser-list-card'
 
 export interface BrowserListCardProps extends Omit<BrowserListView, 'leftOut' | 'busy'> {
@@ -163,7 +164,7 @@ function SeenThere({ rows, look, name, busy, onTake }: { rows: readonly ListRowV
         {(open || rows.length <= OPEN.most ? rows : rows.slice(0, OPEN.first)).map(row => (
           <li key={row.row} data-there-row={row.row} className="flex flex-wrap items-center justify-between gap-2 py-2">
             <div className="min-w-0 flex-1">
-              <p className="break-words text-text">{name(row.row)}</p>
+              <p className="break-words text-body font-strong text-text">{name(row.row)}</p>
               <p className="break-words text-small text-text-muted">{THERE.line(row.there ?? '')}</p>
             </div>
             {onTake && <Button size="sm" disabled={busy} onClick={() => onTake(row.row)}>{THERE.take}</Button>}
@@ -220,7 +221,7 @@ export const BrowserListCard = memo(function BrowserListCard({ title, siteLabel,
   const ownCard = (phase === 'first' || phase === 'each') && first ? first : null
   const total: InfoValue | null = view.sums[0] ? { label: W.sumOf(view.sums[0].label), value: view.sums[0].text } : view.noSum ? { label: W.sum, value: <span className="text-body">{W.noSum}</span> } : null
   const count: InfoValue = { label: W.count(v), value: W.countOf(view.going) }
-  const whyNotIn = (row: ListRowView) => (row.state !== 'todo' ? [listStateWords(row, v), row.why] : row.why ? [row.why] : row.odds.length > 0 && !row.goes && edits.go[row.row] === undefined ? [W.notChosen, ...row.odds.map(o => o.why)] : [W.leftOutByYou(v)]).filter(Boolean).join('。')
+  const whyNotIn = (row: ListRowView) => (row.state !== 'todo' ? [listStateWords(row, v), row.why] : row.why ? [row.why] : row.there !== null ? row.alone ?? [] : row.odds.length > 0 && !row.goes && edits.go[row.row] === undefined ? [W.notChosen, ...row.odds.map(o => o.why)] : [W.leftOutByYou(v)]).filter(Boolean).join('。')
 
   // One row is looked at, or all is over: the table is one press away, but for the rows still to be put right.
   const folds = ownCard !== null || phase === 'finished'

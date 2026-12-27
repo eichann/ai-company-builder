@@ -333,3 +333,43 @@ test('a table the member gave, made by nobody knows whom: one quiet line beside 
     await expect(page.getByText('AI が作った')).toHaveCount(0)
   }
 })
+
+test('rows the site has already stay out, each with the site\'s own line and how far it was seen; one the member chose goes on its own card', async ({ page }) => {
+  const state = await openPreview(page, 'browser-list-card', q({ there: '1' }))
+  const there = page.locator('[data-there="2"]')
+  await expect(there).toContainText('サイトにもうある行が 2 件あります')
+  await expect(there).toContainText('最後まで見ました（2画面・60件中60件まで）')
+  await expect(page.locator('[data-there-row="3"]')).toContainText('サイトの文：104 | ひかり製作所')
+  await expect(row(page, 4)).toContainText('登録しません')
+  await expect(page.locator('[data-key-value]').first()).toHaveText('登録する件数43件')
+  await page.locator('[data-there-row="3"]').getByRole('button', { name: 'この行は入れてよい' }).click()
+  await expect(page.locator('[data-there="1"]')).toBeVisible()
+  await expect(page.locator('[data-odd-row="3"]')).toContainText('あなたが入れると選びました')
+  await expect(row(page, 4)).toContainText('あとで1件ずつ')
+  await expect(page.locator('[data-key-value]').first()).toHaveText('登録する件数43件')
+  expectNoPageErrors(state)
+})
+
+test('all but a few there: the first two in sight, the others one press away', async ({ page }) => {
+  await openPreview(page, 'browser-list-card', q({ there: 'many' }))
+  await expect(page.locator('[data-there-row]')).toHaveCount(2)
+  await page.locator('[data-there]').getByRole('button', { name: /^ほか \d+ 件も見る$/ }).click()
+  await expect(page.locator('[data-there-row]')).toHaveCount(48)
+})
+
+test('not seen to the end, or not at all: said before the press, and the press is there', async ({ page }) => {
+  await openPreview(page, 'browser-list-card', q({ look: 'part' }))
+  await expect(page.locator('[data-there="0"]')).toContainText('見た所に、同じ行はありませんでした。')
+  await expect(page.locator('[data-there="0"]')).toContainText('まだ見ていない所があるかもしれません（2画面・60件中40件まで）')
+  await openPreview(page, 'browser-list-card', q({ look: 'not-seen' }))
+  await expect(page.getByText('サイトにもう入っているかは、見られませんでした。前に入れた表なら、二重になるかもしれません。')).toBeVisible()
+  await expect(page.getByRole('button', { name: '45件を登録する' })).toBeEnabled()
+})
+
+test('while the site is looked at: one line says so, values can be put right, and nothing is there to press for', async ({ page }) => {
+  await openPreview(page, 'browser-list-card', q({ look: 'looking' }))
+  await expect(page.getByText('サイトにもう入っている行が無いか、見ています。')).toBeVisible()
+  await expect(row(page, 1).getByRole('button', { name: '1行目の会社名を直す' })).toBeVisible()
+  await expect(page.getByRole('button', { name: /件を登録する$/ })).toHaveCount(0)
+  await expect(page.locator('[data-odd-row]')).toHaveCount(0)
+})

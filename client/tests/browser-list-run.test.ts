@@ -4,7 +4,7 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { LIST_WORDS, type ListRowState, type ListTable } from '../shared/browser-list'
-import { again, answered, goOn, itemOf, nextRow, pressRest, reopened, rowEnded, sending, startList, stopped, type ListRun } from '../shared/browser-list-run'
+import { again, answered, editedBy, goOn, itemOf, leftOutBefore, markThere, nextRow, pressRest, reopened, rowEnded, sending, startList, stopped, takeBefore, waits, type ListRun } from '../shared/browser-list-run'
 
 const table: ListTable = { columns: ['品名', '置き場所', '金額'], rows: Array.from({ length: 20 }, (_, i) => [`机 ${i + 1}`, i % 4 === 0 ? '会議室' : '事務室', `${20_000 + i * 100}円`]) }
 let ids = 0
@@ -125,5 +125,34 @@ describe('the app closed on the way', () => {
   it('closed while signed out with rows in: which account is asked about where nothing tells it', () => {
     const out = stopped(send(pressed(), 'done'), { kind: 'login', row: 3 })
     assert.deepEqual([reopened(out).stop, reopened(out, 'mark').stop].map(s => s?.kind === 'could-not' && s.why), [LIST_WORDS.reopenedLogin, LIST_WORDS.reopened])
+  })
+})
+
+describe('a row seen at the site', () => {
+  const seen = () => markThere(start(), { 0: 'line' }, () => false)
+  const go = (r: ListRun, row: number): ListRun => editedBy(r, { ...r.edits, go: { ...r.edits.go, [row]: true } })
+  it('stays out until the member chose that very row or put it right; other edits, and the rows of an earlier list taken back, do not take it in', () => {
+    assert.equal(waits(seen(), 0), false)
+    assert.equal(waits(editedBy(seen(), { cells: { 1: { 1: '倉庫' } }, go: { 1: true } }), 0), false)
+    assert.equal(waits(go(seen(), 0), 0), true)
+    assert.equal(waits(editedBy(seen(), { cells: { 0: { 1: '倉庫' } }, go: {} }), 0), true)
+    const both = markThere(leftOutBefore(start(), [0, 1]), { 0: 'line' }, () => false)
+    const taken = takeBefore({ ...both, phase: 'rest' })
+    assert.deepEqual([waits(taken, 0), waits(taken, 1)], [false, true])
+  })
+  it('the site\'s way of writing its column takes no row in', () => {
+    const run = seen()
+    assert.equal(waits({ ...run, edits: { ...run.edits, cells: { 0: { 2: '20000' } } } }, 0), false)
+  })
+  it('chosen, it is never one of the press; not sent or refused after all, it is still one seen at the site', () => {
+    const rest = send(start(), 'done', 'done')
+    const row = nextRow(pressRest(rest))!
+    const run = pressRest(go(markThere(rest, { [row]: 'line' }, () => false), row))
+    assert.deepEqual([run.pressed.includes(row), run.each], [false, [row]])
+    for (const state of ['not-sent', 'refused'] as const) {
+      const at: ListRun = { ...run, phase: 'each', pressed: [] }
+      const back = again(rowEnded(sending(at, row), row, { state }))
+      assert.deepEqual(back.states[row].there, { line: 'line' }, state)
+    }
   })
 })

@@ -1063,3 +1063,22 @@ test('what follows the `#` of an address is never told to the operator, and an a
   assert.deepEqual([page.address, page.elements[0].path], ['/items?tab=1', '/items'])
   for (const path of ['/items#/items/7', '/#/items/7', '/items#']) assert.deepEqual(parseBrowseAnswer(JSON.stringify({ do: 'go', path }), { snapshot: page, items: 1 }), { problem: 'path' }, path)
 })
+
+test('a look for the app itself: every page as the operator saw it, then one step without tools while the window is held; no card, no words, and the run ended before it answers', async () => {
+  const { w, wiring, prompts, materials } = world({ answers: [JSON.stringify({ do: 'click', ref: 1 }), done('見ました'), '{"a":1}'] })
+  const pages: string[] = []
+  const at: unknown[] = []
+  const r = await wiring.browse({
+    companyId: COMPANY, conversationId: null, site: HOST, task: '一覧を見る', items: [], signal: new AbortController().signal,
+    look: { page: p => pages.push(p.text), async then({ step, whole }) { at.push(whole, w.left, await step({ prompt: 'already-there', material: { m: 1 }, timeoutMs: 1000 })) } },
+  })
+  assert.deepEqual([r, pages.length, at], [{ kind: 'refused', words: '' }, 2, [true, 0, { ok: true, text: '{"a":1}' }]])
+  assert.deepEqual([prompts.at(-1), materials.at(-1), w.finished.length, w.left], ['already-there', { m: 1 }, 1, 1])
+})
+
+test('a look that meets a sign-in reads nothing of it with the AI', async () => {
+  const { w, wiring } = world({ answers: [JSON.stringify({ do: 'stop', why: 'need-login', unread: [] })] })
+  let asked = 0
+  await wiring.browse({ companyId: COMPANY, conversationId: null, site: HOST, task: '一覧を見る', items: [], signal: new AbortController().signal, look: { page: () => {}, async then() { asked++ } } })
+  assert.deepEqual([asked, w.finished.length], [0, 1])
+})
