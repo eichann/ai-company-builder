@@ -5,6 +5,8 @@
  */
 import { after, before, test } from 'node:test'
 import assert from 'node:assert/strict'
+import type { ChildProcess } from 'node:child_process'
+import { EventEmitter } from 'node:events'
 import fs from 'node:fs'
 import path from 'node:path'
 import { createClaudeCode } from 'ai-sdk-provider-claude-code'
@@ -109,15 +111,16 @@ test('a write that fails before the program has ended decides nothing: its end d
   })
 })
 
-test('a program that takes no more input and goes on is a failure after a short wait, told once', { ...mac, timeout: 60_000 }, async t => {
-  const child = startHostProcess({ command: file('on-and-on', '#!/bin/sh\nexec 0<&-\nexec sleep 30\n'), args: [], env: host().env })
-  t.after(() => child.kill('SIGKILL'))
-  let told = 0
-  onInputRefused(child, () => { told++ }, 200)
-  const refused = new Promise(resolve => child.stdin.once('error', resolve))
-  child.stdin.end(MORE_THAN_A_PIPE)
-  await refused
-  assert.equal(told, 0)
-  await new Promise(resolve => setTimeout(resolve, 600))
-  assert.equal(told, 1)
+test('a program that takes no more input and goes on is a failure after a short wait, told once', async () => {
+  // Played: that the write does fail while the program is there is the self-test above.
+  const start = () => Object.assign(new EventEmitter(), { stdin: new EventEmitter(), exitCode: null, signalCode: null }) as unknown as ChildProcess
+  const [goesOn, ends] = [start(), start()]
+  const told: string[] = []
+  onInputRefused(goesOn, () => told.push('goes on'), 100)
+  onInputRefused(ends, () => told.push('ended'), 100)
+  for (const child of [goesOn, goesOn, ends]) child.stdin!.emit('error', new Error('EPIPE'))
+  ends.emit('exit', 1)
+  assert.deepEqual(told, [])
+  await new Promise(resolve => setTimeout(resolve, 300))
+  assert.deepEqual(told, ['goes on'])
 })

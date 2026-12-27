@@ -62,17 +62,10 @@
   ],
   "tests/app-git-askpass.test.ts": [
     {
-      "kind": "test",
-      "why": "made with a Mac's permissions and links",
-      "count": 2
-    }
-  ],
-  "tests/browser-frame-writes.test.ts": [
-    {
-      "kind": "test",
-      "why": "reads the sources by a URL's path",
+      "kind": "not-needed",
+      "why": "a Windows disk has no such permissions",
       "tests": [
-        "only the card reaches the person's answer: no AI tool, agent or chat server names it"
+        "loosened permissions are tightened again (nobody else may write it)"
       ]
     }
   ],
@@ -90,13 +83,6 @@
       "tests": [
         "Windows: the real Claude Code starts closed (its init passes every check) and only lacks a login"
       ]
-    }
-  ],
-  "tests/chat-tools-read.test.ts": [
-    {
-      "kind": "test",
-      "why": "made with a Mac's permissions and links",
-      "count": 5
     }
   ],
   "tests/choice-prompt.test.ts": [
@@ -189,6 +175,7 @@
       "kind": "not-needed",
       "why": "how a Mac starts a program; Windows' way: host-process-windows.test.ts",
       "tests": [
+        "a Mac's program told to stop is left to whoever runs it (the Agent SDK ends it after the same 2 s)",
         "a descriptor left open in the app is closed in the child, the standard three stay",
         "a start names the user it already is: that makes Node fork instead of posix_spawn, which fails under Electron (EBADF)",
         "arguments and the program's path reach the child exactly: none is read by the shell",
@@ -196,13 +183,6 @@
         "with a group of its own, a stop takes what the program started too",
         "without one, a stop ends the program alone (what it started is its own to end)"
       ]
-    }
-  ],
-  "tests/ipc-skill-asks.test.ts": [
-    {
-      "kind": "test",
-      "why": "made with a Mac's permissions and links",
-      "count": 3
     }
   ],
   "tests/nested-repos.test.ts": [
@@ -244,20 +224,23 @@
       "kind": "test",
       "why": "starts programs as on a Mac",
       "tests": [
-        "a program that takes no more input and goes on is a failure after a short wait, told once",
-        "a write that fails before the program has ended decides nothing: its end does",
+        "a write that fails before the program has ended decides nothing: its end does"
+      ]
+    },
+    {
+      "kind": "not-needed",
+      "why": "how a Mac starts a program; Windows' way: host-process-windows.test.ts",
+      "tests": [
         "found and did not run: each use says so, never as an answer that failed"
       ]
     }
   ],
   "tests/program-start.test.ts": [
     {
-      "kind": "test",
-      "why": "files a Mac would start",
+      "kind": "not-needed",
+      "why": "how a Mac starts a program; Windows' way: host-process-windows.test.ts",
       "tests": [
-        "Claude Code and Codex are looked for past what cannot be started",
-        "a program that may be started is a full path to a file that can be executed",
-        "an exit says \"never ran\" only as the shell says it, an error only when it is the start's"
+        "a program that may be started is a full path to a file that can be executed"
       ]
     }
   ],
@@ -361,17 +344,6 @@
       "why": "a Windows disk holds no such name",
       "tests": [
         "git:sync skill files > a name the server refuses: the member is told which file, nothing is retried, and renaming it ends it"
-      ]
-    }
-  ],
-  "tests/test-temp-dirs.test.ts": [
-    {
-      "kind": "test",
-      "why": "ends programs by signals, which Windows does not have",
-      "tests": [
-        "a child still writing in the folder is stopped before the folder goes",
-        "a folder goes when its process ends: normally, by an uncaught exception, by SIGTERM or SIGINT",
-        "the test files that left the most behind (kept logins, the document player) leave no temp folder"
       ]
     }
   ],
