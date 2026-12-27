@@ -36,6 +36,6 @@ export function keepRecordMentions(fallback: (url: string) => string): (url: str
 
 /** What the AI is told, once, with the record tools (`client/electron/records/tools.ts`). */
 export const RECORD_MENTION_INSTRUCTIONS =
-  `返事の中で記録（やること・決めたこと・会議・来た連絡・返事のお願い・下書き・案件・プロジェクト・承認など）を話に出すときは、道具の答えにあった id で [件名](${RECORD_MENTION_SCHEME}<id>) の形に書いてください（例：[見積書を直す](${RECORD_MENTION_SCHEME}task-0123ab)）。` +
+  `返事の中で記録（やること・決めたこと・会議・来た連絡・返事のお願い・下書き・案件・プロジェクト・承認など）を話に出すときは、道具の答えにあった id で [件名](${RECORD_MENTION_SCHEME}<id>) の形に、バッククォートで囲まずに書いてください（例：[見積書を直す](${RECORD_MENTION_SCHEME}task-0123ab)）。` +
   'アプリはこれを、そのメンバーが見られる記録なら今の件名のリンク（押すと記録が開く）に、見られない記録なら「見られない記録」に置き換えます。かっこの中の言葉は表示されないので、件名はこの形の外に書かなくてかまいません。' +
   'id は道具の答えに出てきたものだけを使い、推測して作らないでください。この形なら id はメンバーに見えません。この形の外では、これまでどおり id を見せないでください。'

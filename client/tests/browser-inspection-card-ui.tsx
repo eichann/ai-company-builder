@@ -5,6 +5,7 @@
 // `gone` (main has no card: the app was restarted) | `other-window` (a consultation's own window); `?theme=dark`.
 // `?manual=1`: the user manual's story — a made-up 配信ツール and 検証A社's seminar routes (no real site or service is
 // named; shoot it later from client/tests/manual/scenes.ts). Fictional data only.
+// `?aside=1`: something said under ［くわしく］ alone.
 // `?frame=1`: a write run's card (`bf_…`, step ⑤b): the plan with the key values read and ［任せる］／［やめる］; after
 // ［任せる］ main's card moves on by itself (running, then the after-read card), read again by the card's polling.
 // `?press=1` (with `frame=1`): a running write run's card waiting for the person's ［申請する］ (`confirm: person`): the
@@ -17,6 +18,7 @@ import { AssistantMessageParts } from '../src/features/chat/components/MessagePa
 import { BROWSER_INSPECTION_CARD_WORDS, BROWSER_INSPECTION_PART_TYPE, type BrowserInspectionRef, type BrowserInspectionView } from '../shared/browser-inspection'
 import type { BrowserWriteView } from '../shared/browser-line-writes'
 import type { BrowserCard, BrowserCardValue } from '../../shared/core/browser-card'
+import { framesUnreadOnCard } from '../shared/browser-browse'
 import { installElectronAPI } from './ui/fixtures/electron-api'
 import { CardWaitContext, type CardWait } from '../src/features/chat/cardWait'
 import { ReviewActionsContext, type ReviewActions } from '../src/features/chat/review-context'
@@ -41,6 +43,7 @@ const card: BrowserCard = {
   state: state === 'ng' ? 'ng' : state === 'not_read' ? 'not_read' : 'all_ok',
   headline: state === 'ng' ? '確かめで違いが見つかりました（✗ の行を見てください）。'
     : state === 'not_read' ? '読み取れなかったものがあります。読み取れなかった行は、サイトで確かめてください。' : '点検した項目は、すべて確かめられました。',
+  ...(params.get('aside') === '1' ? { asides: [framesUnreadOnCard(2)] } : {}),
   account: { label: 'LINE アカウント', value: read(MANUAL ? '検証A社 公式' : '9001001') },
   sections: [
     { heading: '点検する流入経路', rows: [{ label: '名前', value: read(NAME) }, { label: '受付の終わりの日', value: read('2026-12-03') }, { label: '受付の終わりの時刻', value: read('17:00') }] },

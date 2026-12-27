@@ -170,7 +170,10 @@ export function InspectionBody({ view, companyId, cardId, say, askRef }: { view:
     <InfoCard label={card.title} data={{ 'data-inspection-state': card.state }} state={next ? 'ask' : empty ? 'plain' : STATE[card.state]} title={asks ? BROWSER_STOP_WORDS.decide : said.title} where={view.siteLabel}
       line={asks ? undefined : said.rest || undefined} alerts={card.notes}
       primary={see ? <OpenSiteWindow size="md" label={BROWSER_WORDS.see} open={() => openBrowserSite(companyId, view.siteLabel)} /> : undefined}
-      more={view.trail ? <OperatorTrail trail={view.trail} asked={next && next.kind !== 'login' ? next.question : null} /> : undefined}>
+      more={view.trail || card.asides ? <>
+        {card.asides?.map((n, i) => <p key={i} className="mt-1">{n}</p>)}
+        {view.trail && <OperatorTrail trail={view.trail} asked={next && next.kind !== 'login' ? next.question : null} />}
+      </> : undefined}>
       {next && <StopAsk next={next} companyId={companyId} cardId={cardId} host={view.siteLabel} say={say} screen={view.screen} blockRef={askRef} />}
       {asks && <p role="status" className="mt-3 text-body text-text-muted">{card.headline}</p>}
       {view.fixDraft && <FixDraftAsk say={say} beside={!!next} />}

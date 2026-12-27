@@ -28,6 +28,16 @@ test('all ✓: every check marked ✓, the values the site showed, the shared-ac
   expectNoPageErrors(state)
 })
 
+test('an aside is under ［くわしく］ alone, not among what the card says at once', async ({ page }) => {
+  const state = await openPreview(page, 'browser-inspection-card', q({ aside: '1' }))
+  const aside = cardOf(page).getByText('AI が中を読めない枠（別の画面を埋め込んだ所）が2個ありました')
+  await expect(cardOf(page)).toContainText('点検した項目は、すべて確かめられました。')
+  await expect(aside).toBeHidden()
+  await cardOf(page).locator('summary').last().click()
+  await expect(aside).toBeVisible()
+  expectNoPageErrors(state)
+})
+
 test('a ✗: that check alone is ✗ with the field that made it; the others stay ✓', async ({ page }) => {
   const state = await openPreview(page, 'browser-inspection-card', q({ state: 'ng' }))
   const card = cardOf(page)
