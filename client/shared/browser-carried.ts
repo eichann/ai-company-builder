@@ -38,6 +38,9 @@ export interface CarriedValue<F extends CarriedFrom = CarriedFrom> {
   /** A computed value a record may take (`output`: its name in the answer); absent: read off a site, or the server does not take it. */
   record?: { call: ComputedCall; output: string }
 }
+/** How long what was read off a site is kept, in main and on every card that shows it. */
+export const CARRIED_MS = 2 * 60 * 60_000
+
 /** A value of a write task; `from` is set by the app alone, for one it carried there (the tool's input has no such key). */
 export interface WorkValue { label: string; value: string; from?: CarriedFrom; /** Went as an amount (the target's `money` field), as the app saw at the press. */ money?: true }
 
