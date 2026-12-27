@@ -574,7 +574,7 @@ test('a row menu appended at the end of a long page is listed first (production 
   assert.equal(r.moreClick, 'ok')
   // The menu's two choices are listed first, with their marks. Their numbers are new ones: a number is never used again.
   const open = r.menuOpen as { first: Array<{ ref: number; role: string; name: string; box: boolean }>; count: number; coveredBox: unknown; coveredListed: boolean }
-  assert.deepEqual(open.first.map(({ ref: _number, ...e }) => e), [{ role: 'item', name: 'コピーを作成', box: true }, { role: 'item', name: '削除', box: true }])
+  assert.deepEqual(open.first.map(e => ({ role: e.role, name: e.name, box: e.box })), [{ role: 'item', name: 'コピーを作成', box: true }, { role: 'item', name: '削除', box: true }])
   assert.equal(open.count, 400)
   assert.equal(open.coveredListed, true)
   assert.equal(open.coveredBox, null, 'no mark on what the open menu covers')
