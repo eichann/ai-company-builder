@@ -71,8 +71,7 @@ test('settings: a PC that never chose 「係の道具」 fills many fields at on
   assert.deepEqual([stored(), await h.invoke('config:getBrowserOperatorToolset')], [undefined, 'bulk'])
   assert.equal(await h.invoke('config:setBrowserOperatorToolset', 'current'), true)
   assert.deepEqual([stored(), await h.invoke('config:getBrowserOperatorToolset')], ['current', 'current'])
-  const { browserOperatorToolset: _chosen, ...rest } = JSON.parse(fs.readFileSync(configFile, 'utf-8'))
-  fs.writeFileSync(configFile, JSON.stringify(rest))
+  fs.writeFileSync(configFile, JSON.stringify({ ...JSON.parse(fs.readFileSync(configFile, 'utf-8')), browserOperatorToolset: undefined }))
 })
 
 test('settings: only a known operator tool set of 「ブラウザ操作」 is stored', async () => {
