@@ -48,8 +48,10 @@ export function readGive(at: PointedPlace | null, g: OperationGives, keyHeading:
   const choice = g.kind === 'choice'
   const seen = readOwn(at, { heading, keyHeading, state: choice, value: s => (choice ? choiceSaid(choices, s) : cellValue(g, s)) }, page, key)
   if (seen.kind !== 'seen') return no(seen.why)
-  // A scale over the column or beside the number, a sign in the place before it, and the AI's own word that something changes it: they can only say no.
-  if (g.kind === 'number' && (!at!.plain || saysScale(at!.line.text) || signBefore(at!) || saysScale(seen.read.headings.state))) return no('altered')
+  // The AI's own word that it is not what it says as it stands; and of a number, a scale over its column or beside it and a
+  // sign in the place before it: they can only say no. (A choice is taken by the company's word for it, not as it stands.)
+  if (!choice && !at!.plain) return no('altered')
+  if (g.kind === 'number' && (saysScale(at!.line.text) || signBefore(at!) || saysScale(seen.read.headings.state))) return no('altered')
   return { value: choice ? { kind: 'choice', value: seen.value } : JSON.parse(seen.value) as PointValue, line: seen.line, around: aroundOf(page, at!.line, at!.words), why: null }
 }
 

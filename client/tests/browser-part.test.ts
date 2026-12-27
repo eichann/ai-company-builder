@@ -328,3 +328,11 @@ test('two rows under the same heading that say different days or numbers, and a 
   const signed = (mark: string) => read('points', page(['受講番号', '増減', '得点'], ['T-1', mark, '1,200']), 2, '1,200')
   assert.deepEqual([signed('▲').why, signed('').why, signed('-').why], ['altered', null, null])
 })
+
+test('the AI\'s word that a value is not what it says as it stands stops a day, an identifier and a number alike; a choice is by its word', () => {
+  const op = operationOf(MADE_SITES.papers), names = ['verdict', 'passed_on', 'points', 'certificate_no']
+  const p = page(['受講番号', 'T-1'], ['判定', '合格'], ['修了日', '2026/12/20'], ['得点', '88'], ['修了証番号', 'C-0001'])
+  const read = (altered: boolean) => readPart(JSON.stringify({ answers: ['合格', '2026/12/20', '88', 'C-0001'].map((words, i) => ({ item: i + 1, line: i + 2, words, altered })) }), op, names, p, 'T-1')!.map(r => r.why)
+  assert.deepEqual(read(false), [null, null, null, null])
+  assert.deepEqual(read(true), [null, 'altered', 'altered', 'altered'])
+})
