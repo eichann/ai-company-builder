@@ -32,7 +32,7 @@ import { BROWSER_WRITE_CARD_WORDS, OWN_VALUES_MAX, type BrowserWriteView } from 
 import { answerProblemWords, BROWSER_STOP_WORDS, DRAFT_FIX_WORDS, stopQuestion, type BrowserAnswerProblem, type BrowserStopNext } from './browser-operator-trail'
 import type { BrowserOperatorToolset } from './browser-operator-toolset-choice'
 import {
-  BROWSER_BROWSE_LIMITS, BROWSER_BROWSE_STOPS, OPERATOR_ACTION_LINES, OPERATOR_MEMO_KEYS, OPERATOR_OUTSIDE_LINE, OPERATOR_REASON_LINE, OPERATOR_SCREEN_LINES, browseHeading, operatorReason, pageMaterial, parseBrowseAnswer,
+  BROWSER_BROWSE_LIMITS, BROWSER_BROWSE_STOPS, OPERATOR_ACTION_LINES, OPERATOR_MEMO_KEYS, OPERATOR_OUTSIDE_LINE, OPERATOR_REASON_LINE, OPERATOR_SCREEN_LINES, browseHeading, framesUnreadOnCard, operatorReason, pageMaterial, parseBrowseAnswer,
   type BrowserAttachAction, type BrowserBrowseAction, type BrowserBrowseStop, type BrowserFieldHeading, type BrowserOperatorHistoryEntry, type BrowserPageSnapshot, type BrowserPageWords,
 } from './browser-browse'
 
@@ -1539,14 +1539,14 @@ export const BROWSER_WORK_CARD_WORDS = {
  * the headline, a note and the memo — was 「最悪の UX」). What to decide is the view's `next`, drawn above it; what the
  * operator tried is the view's folded trail.
  */
-export function workPreviewStoppedCard(end: WorkEnd): BrowserCard {
+export function workPreviewStoppedCard(end: WorkEnd, framesUnread = 0): BrowserCard {
   return {
     title: BROWSER_WORK_CARD_WORDS.previewTitle,
     state: 'not_read',
     headline: end.kind === 'stopped' ? `${BROWSER_WORK_WORDS.stoppedBy[end.why]}${BROWSER_WORK_CARD_WORDS.stoppedNothingSent}` : BROWSER_WORK_CARD_WORDS.previewStopped,
     sections: [],
     checks: [],
-    notes: [],
+    notes: framesUnread > 0 ? [framesUnreadOnCard(framesUnread)] : [],
   }
 }
 const CW = BROWSER_WORK_CARD_WORDS
@@ -1641,6 +1641,10 @@ export interface WorkCardInput {
   receipts?: readonly WorkReceipt[]
   /** The site's confirm windows answered OK, by their text (`BrowserWorkHooks.confirmed`). */
   confirmed?: readonly string[]
+  /** The most frames the operator could not read on one page it saw. */
+  framesUnread?: number
+  /** It finished, and could not read every heading asked for. */
+  missed?: boolean
 }
 
 /** The card's rows for the site's confirm windows answered OK (none: no section). */
@@ -1698,6 +1702,9 @@ export function workResultCard(input: WorkCardInput): BrowserCard {
   // matched what the run promised and sent; a run nothing could be compared for is not ✓ (Codex review point 8).
   const business = input.end.kind === 'done' ? input.end.business ?? 'unconfirmed' : null
   const state: BrowserCard['state'] = input.end.kind !== 'done' ? 'not_read' : checks.length > 0 || business === 'differs' || business === 'refused' ? 'ng' : business === 'matched' ? 'all_ok' : 'not_read'
+  // Frames it could not read: in sight when it stopped or missed something they may hold; else a closer look (`notes`).
+  const frames = input.framesUnread ? framesUnreadOnCard(input.framesUnread) : null
+  const framesInSight = frames !== null && (input.end.kind !== 'done' || input.missed === true)
   return {
     title: CW.resultTitle,
     state,
@@ -1706,8 +1713,8 @@ export function workResultCard(input: WorkCardInput): BrowserCard {
       : input.receipts?.length ? CW.doneReceipt(input.receipts) : CW.doneUnconfirmed) : input.end.kind === 'unknown' ? CW.unknown
       : `${WW.stoppedBy[input.end.why]}${input.end.refusedWrite ? WW.alsoRefused : ''}${input.end.nothingWritten ? CW.stoppedNothingSent : CW.stoppedSplit}`,
     sections,
-    checks,
-    notes: input.inDoubt.map(CW.byHand),
+    checks: framesInSight ? [...checks, { label: frames, mark: 'unreadable', fields: [] }] : checks,
+    notes: [...input.inDoubt.map(CW.byHand), ...(frames !== null && !framesInSight ? [frames] : [])],
   }
 }
 
