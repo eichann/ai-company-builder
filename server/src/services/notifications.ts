@@ -50,7 +50,7 @@ import { TYPE_RETIREMENT_WORDS, type TypeRetirementReason } from '../../shared/c
 import type { AccountDirectory } from '../ports/accounts'
 import type { Clock, IdGenerator } from '../ports/clock'
 import type { CompanyData, CompanyDataSource } from '../ports/company-data'
-import type { NotificationRow, NoticesTogether, ToldTogether } from '../ports/notifications'
+import type { NotificationRow, NoticesTogether, ToldOutside } from '../ports/notifications'
 import type { RecordAccessRow, RecordRow } from '../ports/records'
 import type { AbsenceCover } from '../../shared/core/absences'
 import { hasFullAccess, type Member } from './access'
@@ -178,8 +178,8 @@ export interface NotificationServiceDeps {
    * kind switches: the DM is about 「あなたの番」 (like the Mac notification)
    * and has its own switch (Slack's 知らせの DM). Must not block.
    */
-  /** `together`: one run's notices (`tellTogether`), for whoever sends them to gather by member. */
-  outside?: (companyId: string, rows: NotificationRow[], together?: ToldTogether) => void
+  /** `how`: absent, they go as they are (just written, of one record). */
+  outside?: (companyId: string, rows: NotificationRow[], how?: ToldOutside) => void
   /**
    * Absence and the delegate (records.md "Absence and the delegate";
    * services/absences.ts, the one resolution point): who covers an absentee
@@ -719,11 +719,21 @@ export function createNotificationService(deps: NotificationServiceDeps) {
     return fresh.length
   }
 
-  function tellOutside(companyId: string, handle: CompanyData, fresh: NotificationRow[], together?: ToldTogether): void {
+  function tellOutside(companyId: string, handle: CompanyData, fresh: NotificationRow[], oneRun = false): void {
     // The morning summary and 「明日が期限」 are the app's own reminders, not an outside message.
+    // 「代わりの人に渡せない」 tells a manager of somebody else's turn: the app's bell only.
     // A passed wait is not the member's own turn: whoever turned the kind off gets no message outside either.
-    const outside = fresh.filter(r => r.kind !== 'morning_summary' && r.kind !== 'due_tomorrow' && (r.kind !== 'state_waiting' || kindsOf(handle, r.userId).state_waiting))
-    if (outside.length > 0) { try { deps.outside?.(companyId, outside, together) } catch { /* never fails the notices */ } }
+    const outside = fresh.filter(r => r.kind !== 'morning_summary' && r.kind !== 'due_tomorrow' && r.kind !== 'delegate_stopped' && (r.kind !== 'state_waiting' || kindsOf(handle, r.userId).state_waiting))
+    if (outside.length === 0) return
+    const readsNow = () => {
+      const now = companyData.forCompany(companyId)
+      const mayRead = readersIn(companyId, now)
+      return (row: NotificationRow) => {
+        const rec = now.records.byIds([row.recordId])[0]
+        return rec !== undefined && mayRead(row.userId, rec)
+      }
+    }
+    try { deps.outside?.(companyId, outside, { readsNow, oneRun }) } catch { /* never fails the notices */ }
   }
 
   const zoneOf = (companyId: string) => deps.timeZoneOf?.(companyId) ?? DEFAULT_COMPANY_TIME_ZONE
@@ -1040,7 +1050,7 @@ export function createNotificationService(deps: NotificationServiceDeps) {
       case 'after_meeting_not_started':
         return `${t}のあとの準備が、まだ始まっていません。会議を開いて［もう一度］を押してください`
       case 'ai_turn_stuck':
-        if (row.dedupeKey?.startsWith(STUCK_MORNING)) return `${t}${Number(row.action) > 1 ? `など ${row.action} 件` : ''}で、AI の番が 24 時間以上進んでいません。開いて確かめてください`
+        if (row.dedupeKey?.startsWith(STUCK_MORNING)) return `朝の時点で、${t}${Number(row.action) > 1 ? `など ${row.action} 件` : ''}の AI の番が 24 時間以上進んでいませんでした。開いて確かめてください`
         return `${t}の AI の番が 24 時間以上進んでいません。担当の人のアプリが閉じているかもしれません`
       case 'wait_over': {
         const to = entry()?.toState
@@ -1180,13 +1190,7 @@ export function createNotificationService(deps: NotificationServiceDeps) {
     async tellTogether<T>(companyId: string, run: (together: NoticesTogether) => Promise<T>): Promise<T> {
       const together: NoticesTogether = { rows: [] }
       try { return await run(together) } finally {
-        const handle = companyData.forCompany(companyId)
-        tellOutside(companyId, handle, together.rows, {
-          readsNow: row => {
-            const rec = handle.records.byIds([row.recordId])[0]
-            return rec !== undefined && readersIn(companyId, handle)(row.userId, rec)
-          },
-        })
+        tellOutside(companyId, companyData.forCompany(companyId), together.rows, true)
       }
     },
 

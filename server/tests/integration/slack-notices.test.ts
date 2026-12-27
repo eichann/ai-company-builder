@@ -59,8 +59,10 @@ let pending: Array<Promise<number>>
 let notices: ReturnType<typeof createNotificationService>
 let outside: ReturnType<typeof createExternalRecordWriter>
 let members: string[]
-/** Who is absent today, and who takes their turns. */
+/** Who is absent today, and who takes their turns (`nobody`: that one is absent too). */
 let covers: Record<string, string>
+/** Whom a turn that reaches nobody is told to. */
+let managers: string[]
 /** Asked during a pause between two members' messages. */
 let onPause: ((ms: number) => void) | null
 let warnings: string[]
@@ -97,6 +99,7 @@ beforeEach(async () => {
   members = [...MEMBERS]
   onPause = null
   covers = {}
+  managers = []
   const isMember = (co: string, userId: string) => co === 'c1' && members.includes(userId)
   const roleOf = (co: string, userId: string) => (isMember(co, userId) ? (userId === 'u-admin' ? 'admin' : 'member') : null)
   const operatorStopped = async () => false
@@ -122,9 +125,9 @@ beforeEach(async () => {
     outside: (co, rows) => { pending.push(slackNotices.deliver(co, rows)) },
   }).loginWaits
   notices = createNotificationService({
-    ...shared, roleOf, accounts, push: () => {}, coverOf: (_co, userId) => (covers[userId] ? { kind: 'delegate', delegateId: covers[userId] } : null),
+    ...shared, roleOf, accounts, push: () => {}, coverOf: (_co, userId) => (covers[userId] === 'nobody' ? { kind: 'stopped' } : covers[userId] ? { kind: 'delegate', delegateId: covers[userId] } : null),
     // composition.ts: the outside hook (fire and forget there; awaited here).
-    outside: (co, rows, together) => { pending.push(slackNotices.deliver(co, rows, together)) },
+    outside: (co, rows, how) => { pending.push(slackNotices.deliver(co, rows, how)) }, managersOf: () => managers,
   })
   const notify = (co: string, userIds: string[], change?: RecordChange) => { if (change) notices.recordChange(co, userIds, change) }
   engine = createRecordEngine({ ...shared, files: { appendHistoryLine: async () => true, fileAtCommit: async () => true }, managedFolders: () => [], isMember, roleOf, notify })
@@ -231,6 +234,14 @@ waits:
     expect(fake.posted.map(p => p.text)).toEqual(['ACB：「申請中」のままの記録が25件あります。「会議室のモニター」「申請0」ほか\n「会議室のモニター」など、知らせを始めた時点でもう時間が過ぎていた「備品の申請」が300件あります\nACB のアプリで開いてください。'])
     ok(await engine.act(m('u-alice'), HUMAN, rec.id, 'approve', { expectedVersion: 1 }))
     expect(await deliverNow([row])).toBe(0)
+  })
+
+  it('a turn that reaches nobody, told to a manager, is not the manager\'s turn: in ACB only', async () => {
+    covers = { 'u-admin': 'nobody' }
+    managers = ['u-bob']
+    ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title: '受け持つ人がいない仕事', fields: { assignee: 'u-admin' } }))
+    expect(source.forCompany('c1').notifications.list('u-bob', 10).map(n => n.kind)).toEqual(['delegate_stopped'])
+    expect(await dms()).toEqual([])
   })
 
   it('the AI\'s turn reaches nobody yet', async () => {
@@ -354,6 +365,19 @@ describe('many brought in by one run (an import)', () => {
     expect((await texts())[1]).toEqual(['D0TWO', turnsTogetherText(own(['あ', 'い', 'う', 'え']))])
   })
 
+  it('what each member reads is asked once for each of them, however many records they have', async () => {
+    const asked: string[] = []
+    const prepare = conn.prepare.bind(conn)
+    await notices.tellTogether('c1', async together => {
+      for (let i = 0; i < 12; i++) bring(`案件${i}`, i % 2 ? 'u-bob' : 'u-alice', together)
+      conn.prepare = ((sql: string) => { if (/FROM scope_rules|FROM scopes/.test(sql)) asked.push(sql); return prepare(sql) }) as typeof conn.prepare
+    })
+    await dms()
+    conn.prepare = prepare
+    expect(asked.length).toBeGreaterThan(0)
+    expect(asked.length / new Set(asked).size).toBe(2)
+  })
+
   it('who left the company, or turned the messages off, gets none; the ones after them still do', async () => {
     onPause = () => { members = members.filter(u => u !== 'u-alice') }
     await notices.tellTogether('c1', async together => {
@@ -374,7 +398,7 @@ describe('many brought in by one run (an import)', () => {
     const own = createSlackNotices({ companyData: source, sendNoticeDm: async (_c, u) => { sent.push(u); return { ok: true, json: {} } as never }, pause: async ms => { pauses.push(ms) } })
     const all = rows.map(u => ({ id: bring(u, 'u-bob'), u }))
     for (const r of all) conn.prepare("UPDATE record_state SET fields = json_set(fields, '$.assignee', ?) WHERE company_id = 'c1' AND record_id = ?").run(r.u, r.id)
-    await own.deliver('c1', all.map((r): NotificationRow => ({ id: r.id, userId: r.u, kind: 'asked', recordId: r.id, recordVersion: 1, action: '', actorId: null, actorKind: null, dedupeKey: null, createdAt: TS, readAt: null })), { readsNow: () => true })
+    await own.deliver('c1', all.map((r): NotificationRow => ({ id: r.id, userId: r.u, kind: 'asked', recordId: r.id, recordVersion: 1, action: '', actorId: null, actorKind: null, dedupeKey: null, createdAt: TS, readAt: null })), { readsNow: () => () => true, oneRun: true })
     expect([sent.length, pauses.length]).toEqual([25, 24])
   })
 })
