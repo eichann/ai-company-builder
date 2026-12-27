@@ -34,6 +34,7 @@ import { sameSpelling } from '../../../shared/written-values'
 import { STOP_RESULTS } from '../../../shared/browser-result-of'
 import type { BrowserResult, BrowserWait } from '../../../../shared/core/browser-result'
 import { ALREADY_THERE_WORDS, type AlreadyThere, type ListLook } from '../../../shared/browser-already-there'
+import type { BrowserForRecord } from './for-record'
 import type { BrowserListStore, ListKept, ListOwner } from './list-store'
 import type { BrowserFramesApi, BrowserLinesAnswer, BrowserRequestsApi } from './lines-api'
 import type { BrowserWorkInput } from './work'
@@ -57,6 +58,8 @@ interface ListTask {
   copied?: true
   byAi?: true
   noCopy?: ListPerson['noCopy']
+  /** The record of a business step the list is for. */
+  record?: string
 }
 export interface KeptList extends ListKept {
   task: ListTask
@@ -88,6 +91,7 @@ export interface BrowserListsDeps {
   look(input: { companyId: string; conversationId: string | null; site: string; task: string; table: ListTable; signal: AbortSignal }): Promise<AlreadyThere | null>
   api: BrowserRequestsApi & Pick<BrowserFramesApi, 'frameGet' | 'frameConfirm'>
   store: BrowserListStore<KeptList>
+  forRecord?: Pick<BrowserForRecord, 'row' | 'lineOfList' | 'listEnded'>
   /** A list of the company moved, began or stopped waiting for the member. */
   changed?(companyId: string): void
   now?: () => number
@@ -104,6 +108,7 @@ export interface BrowserListStart {
   said: readonly string[]
   table: ListTable
   columns: readonly ListColumn[]
+  record?: string | null
   /** The file the table was read from, for the card. */
   file?: BrowserListView['file']
   /** What the member gave by their own hand (member-given.ts; none: nothing of the table is taken for theirs). */
@@ -465,7 +470,7 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
     try {
       words = (await deps.work({
         companyId: l.owner.companyId, conversationId: task.conversationId, companyRoot: task.companyRoot, site: task.site, skill: task.skill, task: task.task, said: task.said,
-        values: Object.entries(values).map(([label, value]) => ({ label, value })), items: [], signal: going.cut.signal, onCard: () => {},
+        values: Object.entries(values).map(([label, value]) => ({ label, value })), items: [], signal: going.cut.signal, onCard: () => {}, forRecord: deps.forRecord?.row(l.owner, task.record, row),
         row: {
           let: letGo,
           sameAccount,
@@ -580,7 +585,7 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
         const open = run.phase === 'rest' ? openPlace(l) : null
         if (open !== null) set(l, stopped(run, { kind: 'each', why: open }))
       }
-    })().finally(() => { l.driving = null; tell(l) })
+    })().finally(() => { l.driving = null; tell(l); void deps.forRecord?.listEnded(l.owner, l.kept) })
   }
 
   /** The one press for the rest. */
@@ -685,7 +690,9 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
     const places = l.ask && l.ask.row === row
       ? Object.entries(l.ask.sent).map(([key, p]) => ({ column: task.columns.find(c => c.label === p.label)?.column ?? null, name: p.name, value: listShown(key, p) })) : null
     const beside = besideOf(l)
+    const about = deps.forRecord?.lineOfList(l.owner.cardId, task.record, run)
     return {
+      ...(about ? { about } : {}),
       ...(accountUnchecked(run, l.kept.account) ? { accountUnchecked: true as const } : {}),
       ...(beside.length > 0 ? { beside } : {}), ...(task.file ? { file: task.file } : {}),
       title: task.task, siteLabel: task.site, verb: run.person?.verb ?? LIST_VERB, table: run.table, edits: run.edits, states: run.states, phase: run.phase, ...(l.looking ? { look: { state: 'looking' as const } } : l.kept.look ? { look: l.kept.look } : {}), ...(run.person ? { person: run.person } : {}), ...(run.ended ? { ended: true as const } : {}), busy: l.acting, leftOut: [...task.leftOut],
@@ -741,7 +748,7 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
       const kept: KeptList = {
         task: {
           conversationId: input.conversationId, companyRoot: input.companyRoot, site: input.site, skill: input.skill, task: input.task, said: [...input.said],
-          columns: placed, foreign, changed, ...(input.given?.own ? { copied: true as const } : {}), ...(input.given?.byAi ? { byAi: true as const } : {}), ...(input.given?.why ? { noCopy: input.given.why } : {}), ...(input.file ? { file: input.file } : {}), leftOut: input.table.columns.filter((_, i) => !columns.some(c => c.at === i)),
+          columns: placed, foreign, changed, ...(input.given?.own ? { copied: true as const } : {}), ...(input.given?.byAi ? { byAi: true as const } : {}), ...(input.given?.why ? { noCopy: input.given.why } : {}), ...(input.file ? { file: input.file } : {}), ...(input.record ? { record: input.record } : {}), leftOut: input.table.columns.filter((_, i) => !columns.some(c => c.at === i)),
         },
         run: leftOutBefore(startList(table, () => crypto.randomUUID()), before, earlier.flatMap(e => e.known)), seen: {}, doubt: null, since: new Date(now()).toISOString(), look: { state: 'looking' },
       }

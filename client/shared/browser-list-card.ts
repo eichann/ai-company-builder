@@ -2,6 +2,7 @@
  * A list's card as main hands it to the window, what the member may do on it, and the fixed words the consultation AI hears
  * (owner decision 2026-12-24, 案2; electron/features/browser/list-work.ts drives it). Pure.
  */
+import type { RecordLine } from './browser-for-record'
 import type { ListLook } from './browser-already-there'
 import type { ListEdits, ListPerson, ListRowStates, ListStop, ListTable } from './browser-list'
 
@@ -16,6 +17,8 @@ export const LIST_VERB = '入れる'
 
 export interface BrowserListView {
   title: string
+  /** The record of a business step it is for, in one line (browser-for-record.ts). */
+  about?: RecordLine
   siteLabel: string
   verb: string
   table: ListTable

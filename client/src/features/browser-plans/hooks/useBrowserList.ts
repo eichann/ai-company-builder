@@ -43,7 +43,7 @@ export function useBrowserList(companyId: string, cardId: string, port?: Browser
   useEventListener(window, 'focus', again)
   // Stopped by the person while a row is out: how that row ended is still to come, and may be for them to answer.
   const view = shown.view
-  const moving = view && (view.busy || view.phase === 'first' || view.phase === 'running' || Object.values(view.states).some(r => r.state === 'sending'))
+  const moving = view && (view.busy || view.about?.checking || view.phase === 'first' || view.phase === 'running' || Object.values(view.states).some(r => r.state === 'sending'))
   useInterval(again, moving ? WRITE_CARD_LIVE_REFRESH_MS : null)
   const act = (action: BrowserListAction) => store.ask(() => (port ? actBrowserList(companyId, cardId, action, port) : actBrowserList(companyId, cardId, action)))
   return { ...shown, act }

@@ -27,7 +27,7 @@ import { FRAMES_UNREAD_FOR_AI, type BrowserBrowseSurface } from '../../../shared
 import {
   BROWSER_WORK_CARD_WORDS as CW, BROWSER_WORK_WORDS as W, afterReadTarget, beforeReadAddress, createdIdOf, readBackLanded, readBackStillBefore, readBackUnchanged, topFields, workFrameOf, workPersonButtons,
   workPlanAddresses, workPlanSentences, workWordsShown, workResultCard, workReceipts, workRefusedWords, workStopNext, type WorkCardButtons, workWordsForAi, workWriteLine,
-  BROWSER_TRIAL_WORDS as TW, SENT_EMPTY_FOR_AI, workTrialCard, workTrialSeenOf, type WorkTrialSeen, type WorkAnswer, type WorkAnswered, type WorkApprovedPlan, type WorkFrame, type WorkPerson,
+  BROWSER_TRIAL_WORDS as TW, SENT_EMPTY_FOR_AI, workTrialCard, workTrialSeenOf, type WorkTrialSeen, type WorkAnswer, type WorkAnswered, type WorkApprovedPlan, type WorkFrame, type WorkPerson, type PlanTimes,
 } from '../../../shared/browser-frame-writes'
 import { stillBefore, workMayAskAgain, workOutcomeOf, type AccountStop, type AfterReadResult, type WorkEnd, type WorkOutcome, type WorkStopReason } from '../../../shared/browser-work-outcome'
 import { browserNeverReadFits } from '../../../../shared/core/browser-frame-match'
@@ -59,6 +59,7 @@ import { pressValueShowable, WORK_VALUE_ASK, workPlanPromiseValues, workValueQue
 import { browserPromiseState, browserPromiseValueKey, buildBrowserRunPromise, type BrowserRunPromiseAddition, type BrowserRunPromiseInput } from '../../../../shared/core/browser-run-promise'
 import { createWorkCards, stopAsks, type WorkCard, type WorkCardsDeps, type WorkRequest } from './work-cards'
 import type { BrowserFramesApi, BrowserLinesAnswer, BrowserRunsApi } from './lines-api'
+import type { RunForRecord } from './for-record'
 import { createLookAgain } from './look-again'
 import { sendEnd } from './pending-ends'
 import { logAmount, logId, safeLog } from '../../app-log'
@@ -175,6 +176,8 @@ export interface BrowserWorkInput {
   trial?: boolean
   /** 催促 to offer with the request's press, as the AI read whom it goes through; absent / null: none. */
   remind?: ReminderAskInput | null
+  /** The record of a business step this work is for (for-record.ts). */
+  forRecord?: RunForRecord
   /** Only the list's own wiring gives one, always with a Skill. */
   row?: BrowserWorkRow
   signal: AbortSignal
@@ -267,7 +270,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
     const host = input.site
     if (!deps.registered(companyId, host)) return refused(W.notAllowed)
     if (deps.stopped(companyId)) return said(W.stopped)
-    const request: WorkRequest = { signIn: cards.signIn(), userId, companyId, host, conversationId: input.conversationId, follows, trial, task: input.task }
+    const request: WorkRequest = { signIn: cards.signIn(), userId, companyId, host, conversationId: input.conversationId, follows, trial, task: input.task, ...(input.forRecord && !input.row ? { about: input.forRecord.line } : {}) }
     // A stopped card this request continues, used once the run really starts (below): a refusal before that (no window,
     // busy, the Skill) keeps the member's answer.
     const goesOn = cards.continued(request, input.decision ?? null, input.row !== undefined)
@@ -399,7 +402,8 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       if (input.skill !== null) {
         const asTrial = trial ? { trial: 1 as const } : {}
         const skill = input.skill
-        const started = await startSayingPress(press => deps.api.frameStart(companyId, { skill, ...conversation, ...press, ...asTrial }))
+        const send = (body: Parameters<typeof deps.api.frameStart>[1]) => deps.api.frameStart(companyId, body)
+        const started = await startSayingPress(press => input.forRecord ? input.forRecord.start({ skill, ...conversation, ...press, ...asTrial }, send) : send({ skill, ...conversation, ...press, ...asTrial }))
         // The server's own no: no run was made. Without an answer one may have been.
         if (started.kind !== 'ok') return (started.kind === 'refused' ? refused : said)(workRefusedWords(started, now()))
         frameRun = frameStartOf(started.value)
@@ -491,7 +495,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         const previewRan: { runId: string | null } = { runId: null }
         const previewed = await runOperator({
           phase: 'preview', userId, companyId, host, win, operator, cli: resolved.cli, task: operatorTask, person, skill: skillRun, plan: null, items: operatorItems, steps, files: labelled.map(l => l.label), ...(typesLabel ? { typesLabel } : {}),
-          adhoc: frameRun === null, frames: frameRun ? workFrames(frameRun.frames) : null, frameRunId: frameRun?.runId ?? null,
+          adhoc: frameRun === null, counted: input.forRecord !== undefined && !input.row, frames: frameRun ? workFrames(frameRun.frames) : null, frameRunId: frameRun?.runId ?? null,
           cut, current, whyNot, conversation, neverReadFits, accountMarker: marker(), writer: null, trail: previewTrail, finished: previewFinished, ran: previewRan,
           onEntered: seeAccountInPreview,
         })
@@ -541,7 +545,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       const run = frameRun as BrowserFrameRunStart
       const up = cards.open(request, {
         runId: run.runId, phase: run.needsApproval ? 'ready' : 'running', values: plan?.values ?? [], mine: (input.values ?? []).map(v => ({ ...v })),
-        sentences: [...(trial ? [TW.planFirst] : []), ...workPlanSentences({ summary: plan ? forCard(plan.summary) : shown(input.task), affects: forCard(plan?.affects ?? ''), frames: workFrames(run.frames) }), ...(run.frames.some(f => f.showAll) ? [CW.pressKept] : []), ...draftMarks],
+        sentences: [...(trial ? [TW.planFirst] : []), ...workPlanSentences({ summary: plan ? forCard(plan.summary) : shown(input.task), affects: forCard(plan?.affects ?? ''), frames: workFrames(run.frames), ...(plan?.times ? { times: plan.times } : {}) }), ...(run.frames.some(f => f.showAll) ? [CW.pressKept] : []), ...draftMarks],
         addresses: workPlanAddresses(workFrames(run.frames), draft !== null ? run.afterRead ?? [] : []),
         planHash: run.planHash, approvalToken: run.approvalToken, trails: plan ? [previewTrail, workTrail] : [workTrail], reminder, ...(input.remind && !reminder ? { noReminder: input.remind.record } : {}),
       })
@@ -717,7 +721,9 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       const approvedPlan: WorkApprovedPlan | null = plan ? { summary: plan.summary, affects: plan.affects, values: plan.values } : null
       /** The site's confirm windows answered OK in the work, for the member's card (memory only, never logged). */
       const confirmed: string[] = []
+      const sends = input.forRecord && !input.row && !trial && !plan?.times ? { said: null as PlanTimes[] | null } : undefined
       const worked = await runOperator({
+        ...(sends ? { sends } : {}),
         trial, ...(deps.carried && input.conversationId && !trial ? { pageValues, sentPages } : {}),
         phase: 'work', userId, companyId, host, win, operator, cli: resolved.cli, task: operatorTask, person, skill: skillRun, plan: approvedPlan, items: operatorItems, steps,
         adhoc: run.source === 'adhoc', frames: () => writer.frames(), frameRunId: run.runId, cut, current, whyNot, conversation,
@@ -813,6 +819,12 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       const outcome = workOutcomeOf({ writes: records, ran: worked, inDoubt: writer.halted() === 'in-doubt', leftUnrecorded: writer.leftUnrecorded(), landed: landed !== undefined, reads, personButtons: workPersonButtons(run.frames) })
       const { end } = outcome
       input.row?.ended(outcome, inVain)
+      const lineOf = (f: BrowserFrameView) => workWriteLine(f.method, f.path, f.query ?? null)
+      input.forRecord?.ended(outcome, {
+        // What stood on the card the person pressed; where none is pressed, what the operator said before its first act.
+        decided: (plan?.times ?? sends?.said)?.map(t => ({ line: lineOf(run.frames.find(f => f.frame === t.frame)!), times: t.times })) ?? null,
+        approved: run.frames.map(f => ({ line: lineOf(f), max: f.max })),
+      })
       const answer = worked.kind === 'answer' ? worked.answer : null
       const checks = answer?.do === 'done' ? answer.checks : []
       // The numbers the site answered for what the run made, of the approved Skill's shape only (gap 20, 12/23).
@@ -873,8 +885,8 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         const until = Date.parse(ending.expiresAt)
         const stopped = trialStop
         const told = sendEnd(deps.pendingEnds, { runId: ending.runId, userId, companyId, until: Number.isFinite(until) ? until : now() }, () => deps.api.frameEnd(companyId, ending.runId, stopped ? { stop: stopped } : undefined))
-        // The next row's run starts right after this one: the domain must be free by then.
-        if (input.row) await told
+        // The next row's run starts right after this one: the domain must be free by then. A result is told after the end.
+        if (input.row || input.forRecord) await told
       }
     }
   }

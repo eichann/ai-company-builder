@@ -18,6 +18,7 @@
  * - a `{made}` frame takes only an id this run's maker write returned and the server recorded (none read, none written).
  */
 import { BROWSER_OPERATOR_REFUSED_WORDS, type BrowserOperatorRefusal } from '../shared/browser-operator'
+import { readFillAnswer } from '../shared/browser-operator-answer'
 import type { OwnWords } from '../shared/own-words'
 import type { ChoiceQuestion, ChoiceResult } from '../shared/choice-prompt'
 import { test } from 'node:test'
@@ -166,6 +167,27 @@ test('a plan\'s slips of form are taken where that is safe: a Skill run\'s write
   assert.ok('answer' in skill && skill.answer.do === 'plan' && skill.answer.writes === null)
   assert.deepEqual(parseWorkAnswer(plan({ writes: null }), { ...ctx, adhoc: true }), { problem: 'plan-writes' })
   assert.deepEqual(parseWorkAnswer(plan({ writes: [] }), { ...ctx, adhoc: false }), { problem: 'plan-writes' })
+  // What this time is about, of the procedure's own writes: each once, never more than may still go; where it is counted, never left out.
+  const frames = [{ frame: 1, left: 1 }, { frame: 2, left: 3 }]
+  const times = (writes: unknown, counted = true) => parseWorkAnswer(plan({ writes }), { ...ctx, adhoc: false, frames, counted })
+  const said = times([{ frame: 2, times: 3 }])
+  assert.deepEqual('answer' in said && said.answer.do === 'plan' && said.answer.times, [{ frame: 2, times: 3 }])
+  for (const bad of [null, [], [{ frame: 2, times: 4 }], [{ frame: 2, times: 0 }], [{ frame: 3, times: 1 }], [{ frame: 1, times: 1 }, { frame: 1, times: 1 }], [{ frame: 1 }]]) assert.deepEqual(times(bad), { problem: 'plan-writes' }, JSON.stringify(bad))
+  assert.ok('answer' in times(null, false))
+  // A work whose start asked nobody: its first answer says it, a fill's too; a stop owes none, and where nobody asked it is no key.
+  const work = { ...ctx, phase: 'work' as const, adhoc: false, frames }
+  const wait = (over: object = {}) => JSON.stringify({ do: 'wait', seconds: 1, ...over }), sends = [{ frame: 2, times: 2 }]
+  assert.deepEqual(parseWorkAnswer(wait(), { ...work, sends: 'owed' }), { problem: 'sends' })
+  assert.deepEqual(parseWorkAnswer(wait({ sends: [{ frame: 2, times: 9 }] }), { ...work, sends: 'owed' }), { problem: 'sends' })
+  const first = parseWorkAnswer(wait({ sends }), { ...work, sends: 'owed' })
+  assert.deepEqual('answer' in first && [first.answer.do, first.sends], ['wait', sends])
+  assert.ok(!('sends' in parseWorkAnswer(wait({ sends }), { ...work, sends: 'said' })))
+  const page = { ...snapshot(''), elements: snapshot('').elements }
+  const box = page.elements.find(e => e.role === 'textbox')!
+  const fill = readFillAnswer(JSON.stringify({ do: 'fill', fields: [{ ref: box.ref, text: '冬' }], sends }), one => parseWorkAnswer(one, { ...work, snapshot: page, sends: 'owed' }), false)
+  assert.ok(fill && 'fields' in fill, JSON.stringify(fill))
+  assert.deepEqual(parseWorkAnswer(wait({ sends }), work), { problem: 'keys' })
+  assert.ok('answer' in parseWorkAnswer(JSON.stringify({ do: 'stop', why: 'not-found', unread: [], question: null }), { ...work, sends: 'owed' }))
   // Overlong words for the card are cut to their caps (the long action list of the production trial), never refused.
   const long = parseWorkAnswer(plan({ summary: 'あ'.repeat(1500), affects: 'い'.repeat(600), values: [{ label: 'う'.repeat(50), value: `${'え'.repeat(300)}末尾` }] }), { ...ctx, adhoc: false })
   assert.ok('answer' in long && long.answer.do === 'plan')

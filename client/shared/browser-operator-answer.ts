@@ -50,13 +50,15 @@ export type BrowserFillRead = { fields: BrowserFillField[]; notes?: string; reas
  *
  * The answer as a `fill`; null when it is not one: the answer is then read as any other. Refused in a write run's preview, which was not told of it.
  */
+/** `sends`: how many writes a work is about, said beside its first answer; only a task that asked for it takes it. */
+const FILL_MEMO_KEYS: readonly string[] = [...OPERATOR_MEMO_KEYS, 'sends']
 export function readFillAnswer<A extends { do: string }>(text: string, readOne: ReadOne<A>, preview: boolean): BrowserFillRead | null {
   let v: unknown
   try { v = JSON.parse(text.trim()) } catch { return null }
   if (!isMap(v) || v.do !== 'fill') return null
   if (preview) return { problem: 'fill-preview' }
-  const memo = Object.fromEntries(Object.entries(v).filter(([k]) => OPERATOR_MEMO_KEYS.includes(k)))
-  if (Object.keys(v).some(k => k !== 'do' && k !== 'fields' && !OPERATOR_MEMO_KEYS.includes(k))) return { problem: 'keys' }
+  const memo = Object.fromEntries(Object.entries(v).filter(([k]) => FILL_MEMO_KEYS.includes(k)))
+  if (Object.keys(v).some(k => k !== 'do' && k !== 'fields' && !FILL_MEMO_KEYS.includes(k))) return { problem: 'keys' }
   if (!Array.isArray(v.fields) || v.fields.length === 0 || v.fields.length > BROWSER_FILL_MAX) return { problem: 'fill' }
   const fields: BrowserFillField[] = []
   let words: Omit<Extract<ReturnType<ReadOne<A>>, { answer: A }>, 'answer'> = {}

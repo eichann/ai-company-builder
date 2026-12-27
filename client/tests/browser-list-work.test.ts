@@ -105,6 +105,7 @@ interface Over {
   /** What is seen at the site before the first row (absent: seen to the end, none of the rows). */
   look?: BrowserListsDeps['look']
   now?: () => number
+  forRecord?: BrowserListsDeps['forRecord']
   /** What the n-th run wrote was looked for to the end and not seen. */
   inVain?: (n: number) => boolean
 }
@@ -189,7 +190,7 @@ function world(subject: Subject, over: Over = {}) {
       return { words: 'x' }
     } finally { running-- }
   }
-  const wire = () => wireBrowserLists({ server: () => 's', userId: () => 'u-1', work, look: over.look ?? (async () => NONE_THERE), api: server.requestsApi as never, store, log: { warn: () => {} }, ...(over.now ? { now: over.now } : {}) })
+  const wire = () => wireBrowserLists({ server: () => 's', userId: () => 'u-1', work, look: over.look ?? (async () => NONE_THERE), api: server.requestsApi as never, store, log: { warn: () => {} }, forRecord: over.forRecord, ...(over.now ? { now: over.now } : {}) })
   let lists = wire()
   open.push(() => lists.clear())
   let card = ''
@@ -239,6 +240,28 @@ for (const [name, subject] of [['a register of furniture', FURNITURE], ['booking
     assert.equal(w.log.filter(l => l === 'press').length, 3)
   })
 }
+
+it('a list for a record: each row begins for it, the kept list and the card know it, and its end is told once it stands still', async () => {
+  for (const subject of [FURNITURE, LECTURES]) {
+    const rows: unknown[] = []
+    const ends: string[] = []
+    const w = world(subject, { forRecord: {
+      row: (_o, record, row) => { rows.push([record, row]); return undefined },
+      lineOfList: (_id, record) => (record ? { line: `for ${record}` } : undefined),
+      listEnded: async (_o, kept) => { ends.push(`${kept.task.record} ${kept.run.phase}`) },
+    } })
+    w.start({ record: 'entry-a1b2c3d4' })
+    await w.first()
+    assert.equal(w.view().about?.line, 'for entry-a1b2c3d4')
+    assert.equal(w.onDisk()?.task.record, 'entry-a1b2c3d4')
+    await w.first()
+    await w.until(v => v.phase === 'rest')
+    await w.pressRest()
+    await w.until(v => v.phase === 'finished')
+    assert.deepEqual(rows, subject.table.rows.map((_, i) => ['entry-a1b2c3d4', i]))
+    assert.equal(ends.at(-1), 'entry-a1b2c3d4 finished')
+  }
+})
 
 /** The table as a program that keeps tables saves it: its mark, CRLF, a cell with a comma in quotes. */
 const csvOf = (t: Subject['table']) => Buffer.from(`\uFEFF${[t.columns, ...t.rows].map(r => r.map(c => (/[",]/.test(c) ? `"${c.replace(/"/g, '""')}"` : c)).join(',')).join('\r\n')}\r\n`)

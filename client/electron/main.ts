@@ -214,6 +214,7 @@ import { createRunAttachments } from './features/browser/attach-files'
 import { createPrivateFoldersApi } from './private-folders-api'
 import { createPendingEnds } from './features/browser/pending-ends'
 import { createLoginWaits } from './features/browser/login-wait'
+import { createForRecord } from './features/browser/for-record'
 import { registerBrowserListIpc, startListFromFile } from './features/browser/list-ipc'
 import { createMemberGiven } from './features/browser/member-given'
 import { createBrowserListStore } from './features/browser/list-store'
@@ -1327,7 +1328,11 @@ onSignOut.forget(() => browserWorks.clear())
 // The same input for each row of a table (list-work.ts): each row one run of the write task above; its card's IPC beside it.
 // How far a list went is kept on this PC only, sealed by the OS keychain.
 const browserListStore = createBrowserListStore<KeptList>({ box: secretBox, dir: () => path.join(userDataDir(), 'browser-lists') })
+// A work or a list for the record of a business step: how it ended is told to the server, which moves the record or not.
+const browserForRecord = createForRecord({ api: browserRunsHttp, pendingEnds: browserPendingEnds, userId: session.userId })
+onSignOut.forget(() => browserForRecord.clear())
 const browserLists = wireBrowserLists({
+  forRecord: browserForRecord,
   server: getServerApiUrl,
   userId: session.userId,
   work: input => browserWorks.work(input),
@@ -1750,7 +1755,7 @@ app.whenReady().then(async () => {
         browse: input => browserBrowses.browse(input),
       },
       browserWorks: {
-        available: browserWorks.available, work: workWithCarried(browserWorks.work, browserCarried, session.userId),
+        available: browserWorks.available, work: browserForRecord.work(workWithCarried(browserWorks.work, browserCarried, session.userId)),
         carriedValue: (companyId, conversationId, n) => browserCarried.find({ userId: session.userId() ?? '', companyId, conversationId }, n),
         said: memberGiven.said,
         list: startListFromFile({ lists: browserLists, files: browserAttachments, readTable: readCsvTable, makerOf: madeFiles.makerOf, given: memberGiven }),

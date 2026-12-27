@@ -115,7 +115,7 @@ function Rest() {
     <main className="min-h-screen bg-bg p-6">
       <div className="mx-auto max-w-3xl">
         <BrowserListCard title={demo?.title ?? (TRAINING ? '研修の席を予約する' : '取引先を登録する')} siteLabel={demo?.site ?? (TRAINING ? '研修の予約サイト' : '取引先の登録サイト')} verb={demo?.verb ?? (TRAINING ? '予約する' : '登録する')}
-          table={table} edits={edits} states={states} phase={phase} stop={stop} look={look} {...DEMO} onEdits={setEdits} onFirst={() => calls.push('first')} onSkip={() => calls.push('skip')} onTakeBefore={() => calls.push('take before')}
+          table={table} edits={edits} states={states} phase={phase} stop={stop} look={look} {...DEMO} {...(params.get('for') === '1' ? { about: { line: 'この作業は「架空商事の申し込み」のためです。' } } : {})} onEdits={setEdits} onFirst={() => calls.push('first')} onSkip={() => calls.push('skip')} onTakeBefore={() => calls.push('take before')}
           onPress={() => calls.push(`press ${JSON.stringify(edits)}`)} onCancel={() => calls.push('cancel')} onPause={() => calls.push('pause')}
           onAnswer={(row, was) => calls.push(`answer ${row} ${was}`)} onOpenSite={() => calls.push('open')} onGoOn={() => calls.push('go on')} />
       </div>

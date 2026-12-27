@@ -3,7 +3,7 @@
 // its log told at the end. It knows the site's page and the writer; never the member's card (work-cards.ts) nor what became
 // of the writes (browser-work-outcome.ts).
 import { browserPageAsksSignIn, type BrowserBrowseStop, type BrowserBrowseSurface, type BrowserPageSnapshot } from '../../../shared/browser-browse'
-import { BROWSER_WORK_LIMITS as L, BROWSER_WORK_WORDS as W, parseWorkAnswer, workMaterial, workPersonButtons, workRefusedWords, type HeldWritePage, type WorkApprovedPlan, type WorkFrame, type WorkPerson } from '../../../shared/browser-frame-writes'
+import { BROWSER_WORK_LIMITS as L, BROWSER_WORK_WORDS as W, parseWorkAnswer, type PlanTimes, workMaterial, workPersonButtons, workRefusedWords, type HeldWritePage, type WorkApprovedPlan, type WorkFrame, type WorkPerson } from '../../../shared/browser-frame-writes'
 import type { WorkStopReason } from '../../../shared/browser-work-outcome'
 import { BROWSER_RUN_ID_RE, BROWSER_RUN_LIMITS, type BrowserRunEndReason, type BrowserRunLogStep, type BrowserRunOutcome, type BrowserRunWriteStep } from '../../../../shared/core/browser-run-log'
 import { browserRunBudget } from '../../../../shared/core/browser-run-budget'
@@ -60,6 +60,10 @@ export interface OperatorRun {
   items: readonly string[]
   steps: string | null
   adhoc: boolean
+  /** Something goes on by how this work ends: its plan has to say how many writes it means. */
+  counted?: boolean
+  /** The work of such a run that no card said the number for: filled with the operator's own count, said with its first answer. */
+  sends?: { said: PlanTimes[] | null }
   frames: WorkFrame[] | null | (() => WorkFrame[])
   frameRunId: string | null
   /** Told when the app stops operating this run (its deadline), once it started. */
@@ -287,10 +291,15 @@ export function createOperatorRuns(deps: OperatorDeps) {
           host: o.host, items: o.items.length, values: o.person.values,
           material: turn => workMaterial({
             phase: o.phase, request: o.task, person: o.person, skill: o.skill, items: o.items, steps: o.steps, plan: o.plan,
-            frames: typeof o.frames === 'function' ? o.frames() : o.frames, writes: writer?.seen() ?? [], files: o.attach?.labels ?? o.files,
+            frames: typeof o.frames === 'function' ? o.frames() : o.frames, writes: writer?.seen() ?? [], owesSends: o.sends?.said === null, files: o.attach?.labels ?? o.files,
             personSends: o.holdsForPerson && writer ? personSendsNow(writer) : [], ...turn,
           }),
-          read: (text, page) => parseWorkAnswer(text, { snapshot: page, items: o.items.length, phase: o.phase, adhoc: o.adhoc, domain: o.host, files: o.attach?.labels.length ?? 0 }),
+          read: (text, page) => {
+            const got = parseWorkAnswer(text, { snapshot: page, items: o.items.length, phase: o.phase, adhoc: o.adhoc, frames: typeof o.frames === 'function' ? o.frames() : o.frames, ...(o.counted ? { counted: true } : {}), domain: o.host, files: o.attach?.labels.length ?? 0, ...(o.sends ? { sends: o.sends.said ? 'said' as const : 'owed' as const } : {}) })
+            // The first count stands: less said later would pass a part for the whole.
+            if ('sends' in got && got.sends && o.sends) o.sends.said ??= got.sends
+            return got
+          },
           ...(o.typesLabel ? { typesLabel: o.typesLabel } : {}), ...(o.attach ? { attach: o.attach } : {}),
         },
         writes: writer ? {
