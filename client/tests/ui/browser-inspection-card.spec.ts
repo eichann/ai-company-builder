@@ -87,8 +87,12 @@ test('a write run\'s card: the plan shows the key values read and ［任せる�
   // What came out otherwise is in sight with who checked it; the whole reading back is one press away.
   await expect(card.getByRole('note').filter({ hasText: '「前の回」と違う項目があります。意図した変更か確かめてください。' })).toBeVisible({ timeout: 10_000 })
   await expect(after).toBeHidden()
+  // What was sent and does not stand there: with the whole reading back, not a warning on every card.
+  const notShown = card.getByText('「memo」は、送った値と同じ形では画面に出ていないので、確かめていません。')
+  await expect(notShown).toBeHidden()
   await card.getByText('くわしく', { exact: true }).click()
   await expect(after).toBeVisible()
+  await expect(notShown).toBeVisible()
   await expect(after.locator('[data-checked-by="machine"]')).toContainText('機械で確かめた')
   await expect(after.locator('[data-checked-by="ai"]')).toContainText('AI が確かめた')
   await expect(after.locator('[data-checked-by="none"]')).toContainText('確かめていない')
