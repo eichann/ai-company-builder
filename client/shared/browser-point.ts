@@ -8,7 +8,7 @@
  * mean what they say, is the AI's judgment (12/27: the rules on what may stand beside a value stopped 12/24, 3時間 and names,
  * and caught nothing the AI had not). Only a plain number (1,200円) and a whole date are put in one form. A wrong row cannot be
  * noticed here: the line a value came from is handed back for the person's screen (`line`), never for a record or an AI.
- * A cell of a file (`readCell`) has no such AI beside it, and is still read by what stands in it.
+ * A cell of a file is a number or a day only when it is the whole of it (`wholeNumber`, `wholeDay`).
  *
  * No site word and no business word. Pure.
  */
@@ -370,90 +370,30 @@ export function spansOf(line: string, words: string): Span[] {
   return found
 }
 
-/** One answer a cell gives, and where it stands in it. */
-type Reading = Span & { value: PointValue }
-
 /** Whole: never the middle of something longer (R-2026-12-24, 2026-12-24-001). */
 const DATE_RE = /(?<![\p{Script=Latin}\p{N}_./:@%+-])\d{4} ?(?:[-/.]|年) ?\d{1,2} ?(?:[-/.]|月) ?\d{1,2}(?![\p{N}_/@%+-]|(?!T\d{2}:)\p{Script=Latin}|[.,:]\p{N})/gu
-const TIME_RE = /(?<![\p{N}:])\d{1,2}:\d{2}(?::\d{2})?(?![\p{N}:])/gu
 
 /** All that is written in one go with a digit in it: letters, digits and what joins them. A number or an identifier is the whole of one. */
 const RUN_RE = /[\p{Script=Latin}\p{N}](?:[\p{Script=Latin}\p{N}_.,/@+-]*[\p{Script=Latin}\p{N}])?/gu
 /** 1.200 is none: a thousand and more in some countries' writing, one and a bit in others'. */
-const NUMBER = /^(?![1-9]\d{0,2}\.\d{3}$)(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?$/
+const NUMBER = /^(?![1-9]\d{0,2}\.\d{3}(?!\d))(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?$/
 const CODE = new RegExp(`^(?=.*\\d)[A-Za-z0-9][A-Za-z0-9_-]{0,${L.code - 1}}$`)
 /** Digits a number would lose something of: a leading zero (0012), or more of them than a number holds. */
 const digitsAsWritten = (digits: string) => /^0\d/.test(digits) || digits.replace('.', '').length > L.digits
+/** The number a run of digits, commas and a point writes; null when it writes none, or one that cannot be held as written. */
+export function numberOf(run: string): number | null {
+  const digits = run.replace(/,/g, '')
+  return !NUMBER.test(run) || digitsAsWritten(digits) || String(Number(digits)).includes('e') ? null : Number(digits)
+}
 
-// What may stand right beside a value without changing it. Anything else there (a unit of scale, %, ▲, a range, another
-// word) is not explained, and the value is not taken: these lists only let through, so what nobody thought of stops.
-/** Brackets, bullets and a heading's end before it. ( is not here: (1,200) is a negative in accounts. */
-const OPENS = /(?:[‹「『〔・●•■◆★#№:=]|(?<!\p{L})No\.)$/iu
-const CLOSES = /^[)›」』〕。、;,](?!\d)|^[.:](?= |$)|^\((?!\d)/
 /** Counted one by one, so the number is as it is. */
 const UNIT = /^(?:円|個|件|名|人|点|枚|台|本|冊|部|回|箱)/
-const PARTICLE = /^(?:です|でした|でございます|を|は|が|の|に|と|で)/
 
 /**
  * A scale written anywhere in a cell's words: 千円（税抜）, 千円/月, 【千円】, 単位：千円, 売上高（百万円）, 税率(%). None where a digit
  * is right before it, which makes it a number of its own (10%, 3万円コース), nor in a name (千葉県, 万年筆).
  */
 const SCALE = /(?<![\p{N}十百千万億兆] ?)(?:[十百千万億兆]+(?:[円個件名人点枚台本冊部回箱]|[\p{Script=Katakana}\p{Script=Latin}]|(?!\p{L}))|[%‰])/u
-/** Words stuck to a number that say which one it is, not how to read it. */
-const SAYS_WHICH = /(?:税込み?|税抜き?|税別)$/
-
-/** Nothing unexplained before a value: `text` is what is left of its cell (for a number, without its sign and currency). */
-function explainedBefore(text: string, code: boolean): boolean {
-  const spaced = text === '' || text.endsWith(' ')
-  const t = text.trimEnd()
-  if (t === '') return true
-  if (OPENS.test(t) || (code && t.endsWith('('))) return !/\d ?.$/.test(t)
-  // The end of a sentence or of a bracket; one with digits in it may be the value's own beginning: (03) 1234.
-  if (/[)›」』〕。、;,]$/.test(t)) return !/\d[^(]{0,20}.$/.test(t)
-  if (/\p{L}$/u.test(t)) return spaced ? !/マイナス$/.test(t) : !code && SAYS_WHICH.test(t)
-  // A sign apart from an identifier says nothing of it; digits there may be its own beginning (03 1234, 03 - 1234).
-  return code && spaced && !/\p{N}[^\p{L}\p{N}]*$/u.test(t)
-}
-
-/** Nothing unexplained after a value; `text`: the cell from its end on. */
-function explainedAfter(text: string, code: boolean): boolean {
-  const unit = code ? null : UNIT.exec(text.trimStart())
-  const after = unit ? text.trimStart().slice(unit[0].length) : text
-  if (after.trim() === '') return true
-  if (CLOSES.test(after) || PARTICLE.test(after)) return true
-  if (!after.startsWith(' ')) return false
-  const apart = after.trimStart()
-  if (code) return !/^[^\p{L}\p{N}]*\p{N}/u.test(apart)
-  return CLOSES.test(apart) || /^[‹「『〔]/.test(apart) || PARTICLE.test(apart) || (unit !== null && /^\p{L}/u.test(apart))
-}
-
-/** The number written there with its sign; null when anything beside it is not explained or it cannot be held as written. */
-function numberAt(line: string, at: Span): number | null {
-  const run = line.slice(at.from, at.to)
-  if (!NUMBER.test(run) || digitsAsWritten(run.replace(/,/g, ''))) return null
-  // 第1042号: the pair says a number of its own.
-  const pair = line[at.from - 1] === '第' && line[at.to] === '号'
-  const text = line.slice(0, at.from - (pair ? 1 : 0))
-  // -1,200 -¥1,200 ¥-1,200; a dash apart from its number is a minus only where nothing is before it.
-  const m = /(?:(-)( ?))?(?:([¥$€£]) ?(-)?)?$/.exec(text) as RegExpExecArray
-  const own = text.slice(0, m.index)
-  // A currency begins a number whatever word is before it (残高¥1,200), but for a letter that makes it another one (A$).
-  const before = m[3] && !m[1] && /\p{L}$/u.test(own) && !/\p{Script=Latin}$/u.test(own) ? `${own} ` : own
-  const minus = m[1] ?? m[4]
-  if (SCALE.test(text) || (m[1] && m[4]) || !explainedBefore(before, false)) return null
-  if (m[1] && /[\p{L}\p{N}]$/u.test(before)) return null
-  if (m[2] === ' ' && !/^$|[:=] ?$/.test(before)) return null
-  if (!explainedAfter(line.slice(at.to + (pair ? 1 : 0)), false)) return null
-  const value = Number(run.replace(/,/g, '')) * (minus ? -1 : 1) || 0
-  return String(value).includes('e') ? null : value
-}
-
-function codeAt(line: string, at: Span): string | null {
-  const run = line.slice(at.from, at.to)
-  // Digits alone are an identifier only where a number would lose something of them.
-  if (!CODE.test(run) || (/^\d+$/.test(run) && !digitsAsWritten(run))) return null
-  return explainedBefore(line.slice(0, at.from), true) && explainedAfter(line.slice(at.to), true) ? run : null
-}
 
 /**
  * What may stand beside a choice's words in their row: when it was (a whole date, a month and day, a day with its time,
@@ -479,36 +419,6 @@ const SORT_MARKS = /[▲▼△▽▴▾↑↓↕⇅]/g
 /** A heading as it is compared: without the marks around it (a link's and a sorted list's too) and the colon after it. */
 export const headingSaid = (text: string): string => said(text).replace(MARKS, ' ').replace(LINK_MARKS, ' ').replace(SORT_MARKS, ' ').replace(/\s+/g, ' ').trim().replace(/ ?:$/, '')
 
-const spanOf = (m: RegExpMatchArray): Span => ({ from: m.index as number, to: (m.index as number) + m[0].length })
-
-const datesOf = (line: string): Reading[] => [...line.matchAll(DATE_RE)].flatMap(m => {
-  const value = dateFieldValue('date', m[0])
-  const text = line.slice(0, m.index)
-  // 営業2026-12-24 may be an identifier; 2026年 is a date whatever is before it.
-  const whole = m[0].includes('年') || !/\p{L}$/u.test(text) || explainedBefore(text, true)
-  return value && whole ? [{ ...spanOf(m), value: { kind: 'date' as const, value } }] : []
-})
-
-/** Every run with a digit in it that is no date or time, each read or `unsure`: one not explained beside the value makes the whole unsure. */
-function runsOf(line: string, codes: boolean): Reading[] {
-  const whens = [DATE_RE, TIME_RE].flatMap(re => [...line.matchAll(re)].map(spanOf))
-  return [...line.matchAll(RUN_RE)].filter(m => /\p{N}/u.test(m[0])).map(m => {
-    const s = spanOf(m)
-    return /^No\.\d/i.test(m[0]) ? { from: s.from + 3, to: s.to } : s
-  }).filter(s => !whens.some(w => w.from < s.to && s.from < w.to)).map(s => {
-    const number = numberAt(line, s)
-    const code = codes ? codeAt(line, s) : null
-    return { ...s, value: number !== null ? { kind: 'number', value: number } : code !== null ? { kind: 'code', value: code } : { kind: 'unsure' } }
-  })
-}
-
-const oneValue = (found: PointValue[]): PointValue => (new Set(found.map(v => JSON.stringify(v))).size === 1 ? found[0] : { kind: 'unsure' })
-
-/** The value a cell of a file holds, the cell alone. */
-export function readCell({ kind }: { label?: string; kind: 'number' | 'date' | 'any' }, cell: string): PointValue {
-  const text = said(cell)
-  return oneValue([...(kind === 'date' ? [] : runsOf(text, kind === 'any')), ...(kind === 'number' ? [] : datesOf(text))].map(r => r.value))
-}
 /** A scale is written in these words (千円, 単位：百万円, %): the numbers beside them are not what they seem. */
 export const saysScale = (text: string): boolean => SCALE.test(said(text))
 
@@ -545,22 +455,56 @@ function rawWords(raw: string, words: string): string | null {
 /** A number and nothing else but its currency and a counter; digits alone are one only when it holds them as they are (0012 and 1.10 it does not). */
 const PLAIN_NUMBER = new RegExp(`^(?:(-)?¥ ?|¥ ?(-)|(-))?(${NUMBER.source.slice(1, -1)}) ?(${UNIT.source.slice(1)})?$`)
 function plainNumber(words: string): number | null {
-  const m = PLAIN_NUMBER.exec(words)
-  if (!m) return null
-  const digits = m[4].replace(/,/g, '')
-  const value = Number(digits) * (m[1] ?? m[2] ?? m[3] ? -1 : 1) || 0
-  return digitsAsWritten(digits) || String(value).includes('e') || (m[0] === m[4] && !m[4].includes(',') && String(value) !== digits) ? null : value
+  const run = PLAIN_NUMBER.exec(words)?.[4]
+  // Digits by themselves may be no amount: one that would be written otherwise (1.10) stays as it is.
+  return run === words && !run.includes(',') && String(Number(run)) !== run ? null : wholeNumber(words)
+}
+/** A cell's own words: without the marks the page's reading puts around a link's. Two links in one cell are two things, and stay marked. */
+const cellWords = (cell: string): string => said(cell).replace(/^([^‹›]*)‹([^‹›]*)›([^‹›]*)$/, '$1$2$3').trim()
+/** The number `cell` is the whole of, with its sign, currency and counter (-¥1,200, 1.10, 48件); null: anything else is there too. */
+export function wholeNumber(cell: string): number | null {
+  const m = PLAIN_NUMBER.exec(cellWords(cell))
+  const value = m && numberOf(m[4])
+  return value === null ? null : value * (m![1] ?? m![2] ?? m![3] ? -1 : 1) || 0
+}
+/** The identifier `cell` is the whole of, every letter and digit kept (0012), a bracket's marks around it aside; null: a word is there too. */
+export function wholeCode(cell: string): string | null {
+  const text = cellWords(cell).replace(/^[『「〔]/, '').replace(/[』」〕]$/, '')
+  return CODE.test(text) ? text : null
+}
+/** What may stand after a day without making it another one: its weekday (or a holiday), and a time by the clock of here. */
+const DAY_REST = /^ ?日?(?: ?\((?:[日月火水木金土](?:[・/]?祝)?|祝日?)\))?(?:[T ]?(?:\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?<offset>[+-]\d{2}:?\d{2})?|\d{1,2}時(?:\d{1,2}分)?))?$/
+/** The day `cell` is the whole of, and what stands after it (`rest`: its weekday, a time); null for one without a year, or told by the clock of elsewhere (…Z, or an offset that is not this PC's). */
+function dayIn(cell: string): { day: string; rest: string } | null {
+  const text = cellWords(cell)
+  const [found] = text.matchAll(DATE_RE)
+  const rest = found?.index === 0 ? DAY_REST.exec(text.slice(found[0].length)) : null
+  const day = rest && dateFieldValue('date', found[0])
+  if (!day) return null
+  const [, sign, h, m] = /^([+-])(\d{2}):?(\d{2})$/.exec(rest.groups?.offset ?? '') ?? []
+  const here = !sign || new Date(`${day}T12:00:00`).getTimezoneOffset() === (sign === '-' ? 1 : -1) * (+h * 60 + +m)
+  return here ? { day, rest: rest[0].replace(/^ ?日/, '').trim() } : null
+}
+/** The day (YYYY-MM-DD) `cell` is the whole of, its weekday and time aside. */
+export const wholeDay = (cell: string): string | null => dayIn(cell)?.day ?? null
+
+/** All that is written in one go around the words (No.1042 around 1042); null: they stand in more than one such piece, or in none. */
+export function runAround(line: PointLine, words: string): string | null {
+  const own = said(words), runs = new Set([...line.text.matchAll(RUN_RE)].map(m => m[0]).filter(r => own !== '' && r.includes(own)))
+  return runs.size === 1 ? [...runs][0] : null
 }
 
 /** What the AI pointed at, as the line has it; unsure when it does not stand there whole, or reaches over two places. */
-function pointedValue(line: PointLine, pointed: string): PointValue {
+export function pointedValue(line: PointLine, pointed: string): PointValue {
   const [text, words] = [line.text, said(pointed)].map(t => t.replace(LINK_MARKS, '').trim())
   if (words === '' || words.length > L.evidence || words.includes(CELLS.trim()) || !spansOf(text, words).some(at => standsWhole(text, at))) return { kind: 'unsure' }
   const number = plainNumber(words)
   if (number !== null) return { kind: 'number', value: number }
-  const date = [...words.matchAll(DATE_RE)][0]?.[0] === words.replace(/日$/, '') ? dateFieldValue('date', words) : null
-  if (date) return { kind: 'date', value: date }
-  if (CODE.test(words)) return { kind: 'code', value: words }
+  // With a time or a weekday it is kept as it stands: nobody said that the day alone was asked for.
+  const date = dayIn(words)
+  if (date?.rest === '') return { kind: 'date', value: date.day }
+  const code = wholeCode(words)
+  if (code !== null) return { kind: 'code', value: code }
   const raw = rawWords(line.raw.replace(LINK_MARKS, ''), words)
   return raw === null ? { kind: 'unsure' } : { kind: 'text', value: raw }
 }
@@ -585,12 +529,19 @@ export function pointMaterial(target: string, items: readonly PointItem[], page:
   }
 }
 
+export type ByAi = 'whole' | 'part'
 /**
  * One item's value and the line it was read from (outside text, for the person's screen alone; null when unsure). `around`:
  * the whole line, and the words above the value that may be its heading (outside text too): only to judge what the value is,
  * never shown or handed on.
  */
-export interface Pointed { value: PointValue; line: string | null; around?: { line: string; over: string[] } }
+export interface Pointed {
+  value: PointValue; line: string | null; around?: { line: string; over: string[] }
+  /** Of a company's Skill (browser-part-read.ts): the AI's reading, which the app could not make sure of itself. `part`: something else stands with the words in their place. */
+  byAi?: ByAi
+  /** The same: unread, for the page has two rows with the thing's number. */
+  twice?: true
+}
 
 /**
  * What stands above the pointed words and may head them: the top of their column, in rows of the same width and, for a table
@@ -625,8 +576,8 @@ export function evidence(line: string, words: string): string {
   return text.slice(from, from + L.evidence)
 }
 
-/** A line the AI pointed at and the words on it. */
-export interface PointedPlace { line: PointLine; words: string; plain: boolean }
+/** A line the AI pointed at and the words on it. `means`: what it takes them for, where it was asked to say (one of the choices, a day whose year is not written). */
+export interface PointedPlace { line: PointLine; words: string; plain: boolean; means?: string }
 /** Where the AI pointed for each item (null: nowhere, twice, or no such line); null when its answer is not in its form at all. `plain`: its word that nothing changes how a number there is read. */
 export function pointedPlaces(text: string, items: number, page: PointPage): Array<PointedPlace | null> | null {
   let v: unknown
@@ -634,10 +585,10 @@ export function pointedPlaces(text: string, items: number, page: PointPage): Arr
   const given = (v as { answers?: unknown } | null)?.answers
   if (!Array.isArray(given)) return null
   return Array.from({ length: items }, (_, i) => {
-    const own = given.filter(a => (a as { item?: unknown } | null)?.item === i + 1) as Array<{ line?: unknown; words?: unknown; altered?: unknown }>
+    const own = given.filter(a => (a as { item?: unknown } | null)?.item === i + 1) as Array<{ line?: unknown; words?: unknown; altered?: unknown; means?: unknown }>
     const [a] = own
     const line = own.length === 1 && Number.isSafeInteger(a.line) ? page.lines[(a.line as number) - 1] : undefined
-    return line && typeof a.words === 'string' ? { line, words: a.words, plain: a.altered === false } : null
+    return line && typeof a.words === 'string' ? { line, words: a.words, plain: a.altered === false, ...(typeof a.means === 'string' ? { means: a.means } : {}) } : null
   })
 }
 

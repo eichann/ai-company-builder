@@ -78,7 +78,7 @@ export function createCarriedValues({ now = Date.now, first = now(), every = (fn
       const added = read.flatMap((r, i): Array<CarriedValue<SiteFrom>> => {
         // A choice's id means something only to the record it was read for.
         const v = own[i] && r.value.kind === 'choice' ? { kind: 'choice' as const, text: r.value.value, shown: own[i].shown(r.value.value) } : carriedText(r.value)
-        return v && r.line !== null && pressValueShowable(v.text) && !isSecret(labels[i], r.around ?? { line: r.line, over: [] }, v.text) ? [{ number: next++, label: labels[i], ...v, ...(own[i] ? { own: own[i].own, ...(own[i].asked ? { asked: own[i].asked } : {}) } : {}), from: { site, at, line: r.line } }] : []
+        return v && r.line !== null && pressValueShowable(v.text) && !isSecret(labels[i], r.around ?? { line: r.line, over: [] }, v.text) ? [{ number: next++, label: labels[i], ...v, ...(own[i] ? { own: own[i].own, ...(own[i].asked ? { asked: own[i].asked } : {}) } : {}), ...(r.byAi ? { byAi: r.byAi } : {}), from: { site, at, line: r.line } }] : []
       })
       add(k, added)
       return added

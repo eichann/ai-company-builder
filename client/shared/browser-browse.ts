@@ -533,7 +533,8 @@ export type BrowserBrowseAnswer =
   | BrowserBrowseAction
   /** Done: the summary for the member's card, and which of the asked headings (1-based) could not be read. */
   | { do: 'done'; result: string; unread: number[] }
-  | { do: 'stop'; why: BrowserBrowseStop; unread: number[] }
+  /** `twice`: two things on the site have the number that was asked for. */
+  | { do: 'stop'; why: BrowserBrowseStop; unread: number[]; twice?: true }
 
 /**
  * A row of a table as the browser lays it out: every column filled, a cell that reaches in from the left or from above written
@@ -746,7 +747,7 @@ const KEYS: Record<BrowserBrowseAnswer['do'], readonly string[]> = {
   click: ['do'], type: ['do', 'text'], select: ['do', 'ref', 'option'], go: ['do', 'path'], back: ['do'],
   wait: ['do'], scroll: ['do'], key: ['do', 'key'], done: ['do', 'result', 'unread'], stop: ['do', 'why', 'unread'],
 }
-const MAY: Partial<Record<BrowserBrowseAnswer['do'], readonly string[]>> = { click: ['ref', 'x', 'y'], type: ['ref'], wait: ['seconds', 'text'], scroll: ['to', 'text', 'ref', 'x', 'y'] }
+const MAY: Partial<Record<BrowserBrowseAnswer['do'], readonly string[]>> = { click: ['ref', 'x', 'y'], type: ['ref'], wait: ['seconds', 'text'], stop: ['twice'], scroll: ['to', 'text', 'ref', 'x', 'y'] }
 
 /** An address the operator may name: a path of the domain — `/`, no `//`, backslash, fragment, space or control. */
 export function browsePathProblem(path: unknown): string | null {
@@ -879,7 +880,7 @@ function parseAnswerBody(v: Record<string, unknown>, kind: keyof typeof KEYS, ct
     case 'stop': {
       const unread = unreadList(v.unread, ctx.items)
       if (!unread || !(BROWSER_BROWSE_STOPS as readonly unknown[]).includes(v.why)) return { problem: 'stop' }
-      return { answer: { do: 'stop', why: v.why as BrowserBrowseStop, unread } }
+      return { answer: { do: 'stop', why: v.why as BrowserBrowseStop, unread, ...(v.twice === true ? { twice: true as const } : {}) } }
     }
   }
 }
@@ -1163,6 +1164,9 @@ export const BROWSER_BROWSE_WORDS = {
   } satisfies Record<BrowserBrowseStop, string>,
   /** The site asks for a login in a window it opened (`BrowserBrowseSurface.inSiteWindow`). */
   siteWindowLogin: '止まりました：サイトが開いた小窓での確認（ログインなど）が要るため、AI はここから先へ進めません。サイトは読んだだけで、何も変えていません。ユーザーに、サイトにログインし直してからもう一度頼むか、それでも同じなら、いつものブラウザで進めるよう伝えてください。',
+  /** Of a company's Skill, asked for one thing by its number. */
+  twice: '同じ番号の行が2つありました。どちらの物か決められないので、値を読んでいません。',
+  stoppedTwice: '止まりました：同じ番号の行が2つありました。どちらの物か決められないので、値を読んでいません。',
   stoppedFooter: 'サイトは何も変えていません。ユーザーにカードを見て、サイトの画面で確かめてもらってください。',
   unread: (headings: readonly string[]) => `読めなかったもの：${headings.map(h => `「${h}」`).join('、')}`,
 } as const
@@ -1179,9 +1183,10 @@ export const framesUnreadOnCard = (count: number): string =>
   `見た画面に、AI が中を読めない枠（別の画面を埋め込んだ所）が${count}個ありました。その中にある物は、ここに入っていないかもしれません。`
 
 /** The chat AI's words for a finished run: fixed sentences and its own headings by number — never anything of the page. */
-export function browseWordsForAi(outcome: { kind: 'done' } | { kind: 'stopped'; why: BrowserBrowseStop }, items: readonly string[], unread: readonly number[]): string {
+export function browseWordsForAi(outcome: { kind: 'done' } | { kind: 'stopped'; why: BrowserBrowseStop }, items: readonly string[], unread: readonly number[], twice = false): string {
   const headings = unread.map(n => items[n - 1]).filter((h): h is string => typeof h === 'string')
-  const lines = outcome.kind === 'done' ? [BW.done] : [BW.stoppedBy[outcome.why], BW.stoppedFooter]
+  const lines = outcome.kind === 'done' ? [BW.done] : [twice ? BW.stoppedTwice : BW.stoppedBy[outcome.why], BW.stoppedFooter]
+  if (twice && outcome.kind === 'done') lines.push(BW.twice)
   if (headings.length > 0) lines.push(BW.unread(headings))
   return lines.join('\n')
 }
@@ -1215,6 +1220,8 @@ export function browseCard(input: {
   reading?: boolean
   /** The most frames it could not read on one page it saw. */
   framesUnread?: number
+  /** Two rows had the number that was asked for (`BROWSER_BROWSE_WORDS.twice`). */
+  twice?: boolean
 }): BrowserCard {
   const C = BROWSER_BROWSE_CARD_WORDS
   const done = input.outcome.kind === 'done'
@@ -1227,7 +1234,7 @@ export function browseCard(input: {
   return {
     title: C.title,
     state: all ? 'all_ok' : 'not_read',
-    headline: done ? C.done : `${C.stopped} ${BW.stoppedBy[(input.outcome as { why: BrowserBrowseStop }).why]}`,
+    headline: done ? `${C.done}${input.twice ? BW.twice : ''}` : `${C.stopped} ${input.twice ? BW.stoppedTwice : BW.stoppedBy[(input.outcome as { why: BrowserBrowseStop }).why]}`,
     sections: [
       { heading: C.section, rows: [{ label: input.host, value: result ? { status: 'read', text: result } : { status: 'unreadable' } }] },
       ...(input.items.length > 0 ? [{
