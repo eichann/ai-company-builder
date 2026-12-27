@@ -1,0 +1,73 @@
+// A table the app could not count by itself: an AI says how each row is taken, the app counts and adds
+// (client/shared/browser-table-reading.ts). The other reading is said only where there is one (owner's coordinator 2026-12-27).
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { readTable } from '../shared/browser-table-reading'
+import { readFile } from '../shared/browser-file-words'
+
+const never = new AbortController().signal
+const one = (more: object = {}) => ({ column: 2, skip: [1], countOnly: [], minus: [], times: [], triangles: null, brackets: null, how: '全部の行を数えました。', ...more })
+async function read(csv: string, readings: object[] | string, more: object = {}) {
+  const asked: unknown[] = []
+  const got = await readTable(async function* () { yield Buffer.from(csv) }, { target: '有効な取引', items: ['件数', '合計'], today: '2026-12-27' }, { ok: false, why: 'unsure' } as never,
+    async material => { asked.push(material); return typeof readings === 'string' ? readings : JSON.stringify({ items: ['count', 'sum'], unit: null, readings, ...more }) }, never)
+  return { got, asked }
+}
+const values = async (csv: string, ...readings: object[]) => { const { got } = await read(csv, readings); return got && [got.values, ...got.others.map(o => [o.by, o.values])] }
+
+test('the app adds what the AI said of each row: left out, counted only, taken off, in another unit', async () => {
+  const csv = 'x,金額\na,"1,000"\nb,300\nc,20\nd,5\ne,2\n'
+  assert.deepEqual(await values(csv, one({ skip: [1, 3], countOnly: [4], minus: [5], times: [{ by: 1000, lines: [6] }] })), [[4, 2995]])
+})
+
+test('▲ alone is taken off, and nothing more is said', async () => {
+  assert.deepEqual(await values('x,金額\na,100\nb,▲30\nc,△5\n', one()), [[3, 65]])
+})
+
+test('▲ and ▼ in one column: both ways, each added by the app; undecided: no number', async () => {
+  const csv = 'x,差\na,▲100\nb,▼30\nc,5\n'
+  assert.deepEqual(await values(csv, one({ triangles: 'plus' })), [[3, 75], ['app', [3, -65]]])
+  assert.deepEqual(await values(csv, one({ triangles: 'minus' })), [[3, -65], ['app', [3, 75]]])
+  assert.equal(await values(csv, one()), null)
+})
+
+test('brackets: the other way only when the table does not say what they mean', async () => {
+  const csv = 'x,金額\na,100\nb,(30)\n'
+  assert.deepEqual(await values(csv, one({ brackets: { as: 'minus', written: true } })), [[2, 70]])
+  assert.deepEqual(await values(csv, one({ brackets: { as: 'part', written: true } })), [[2, 100]])
+  assert.deepEqual(await values(csv, one({ brackets: { as: 'minus', written: false } })), [[2, 70], ['app', [2, 100]]])
+  assert.deepEqual(await values(csv, one({ brackets: { as: 'part', written: false } })), [[2, 100], ['app', [2, 70]]])
+  assert.equal(await values(csv, one()), null)
+  // In a row left out they turn nothing.
+  assert.deepEqual(await values(csv, one({ skip: [1, 3] })), [[1, 100]])
+})
+
+test('a second reading of the AI\'s is added by the app too, and said only when its number is another', async () => {
+  const csv = 'x,金額,金額\na,100,110\nb,30,33\n'
+  assert.deepEqual(await values(csv, one(), one({ column: 3, how: '後ろの列' })), [[2, 130], ['ai', [2, 143]]])
+  assert.deepEqual(await values(csv, one(), one({ how: '同じ' })), [[2, 130]])
+  // The marks' other way was said by the app: not a third line on them.
+  assert.deepEqual(await values('x,金額\na,100\nb,(30)\n', one({ brackets: { as: 'minus', written: false } }), one({ brackets: { as: 'plain', written: false } })), [[2, 70], ['app', [2, 100]]])
+})
+
+test('an answer the app cannot count by gives no number', async () => {
+  const csv = 'x,金額\na,100\nb,約30\n'
+  for (const [name, r] of Object.entries({
+    'a cell with no certain number': one(), 'a line that is not there': one({ skip: [1, 9] }), 'a line in two ways': one({ skip: [1, 3], minus: [3] }),
+    'no word of how': one({ how: ' ' }), 'every row left out': one({ skip: [1, 2, 3] }), 'a column that is not there': one({ column: 9 }), 'times not in its form': one({ skip: [1, 3], times: { by: 2 } }),
+  })) assert.equal((await read(csv, [r])).got, null, name)
+  assert.equal((await read(csv, 'わかりません')).got, null)
+})
+
+test('a table too long to be shown whole is not read: a part would be told as the whole', async () => {
+  const { got, asked } = await read('x,金額\n' + `${'長'.repeat(60)},1\n`.repeat(900), [one()])
+  assert.equal(got, null); assert.equal(asked.length, 0)
+})
+
+test('the card says the other way with its number alone, and which part was the AI\'s', async () => {
+  const { got } = await read('x,差\na,▲100\nb,▼30\n', [one({ triangles: 'plus' })])
+  const card = readFile(['件数', '合計'], got!)
+  assert.deepEqual(card.values, [{ label: '件数', text: '2' }, { label: '合計', text: '70' }])
+  assert.deepEqual(card.others, ['▲を減り、▼を増えと読むと 合計 −70'])
+  assert.match(card.by, /行の扱いは AI が決め/)
+})

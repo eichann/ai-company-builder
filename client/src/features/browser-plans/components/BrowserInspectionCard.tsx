@@ -1,6 +1,6 @@
 import { memo } from 'react'
 import { CheckCircle, Hourglass, WarningCircle, XCircle } from '@phosphor-icons/react'
-import { InfoCard, type InfoCardState } from '../../../shared/ui/InfoCard'
+import { Facts, InfoCard, KeyValues, type InfoCardState } from '../../../shared/ui/InfoCard'
 import { BROWSER_STOP_WORDS } from '../../../../shared/browser-operator-trail'
 import { splitHeadline } from '../model'
 import { BROWSER_CARD_CHECKED_BY_WORDS, BROWSER_CARD_MARK_WORDS, type BrowserCard, type BrowserCardMark, type BrowserCardRow, type BrowserCardValue } from '../../../../../shared/core/browser-card'
@@ -155,29 +155,49 @@ function InspectionDetails({ view, inWriteCard = false }: { view: BrowserInspect
   )
 }
 
+/** A file's numbers, large, and right under them how its rows were taken: never behind ［くわしく］, the number turns on it. */
+const value = (v: { label: string; text: string }) => ({ label: v.label, value: v.text })
+function Counted({ file }: { file: NonNullable<BrowserInspectionView['counted']> }) {
+  const [first, second, ...rest] = file.values
+  return (
+    <div data-counted-file>
+      {first && <KeyValues values={second ? [value(first), value(second)] : [value(first)]} />}
+      {rest.length > 0 && <Facts values={rest.map(value)} />}
+      <div className="mt-2 space-y-1 text-body text-text">
+        {file.how.map((h, i) => <p key={i}>{h}</p>)}
+        {file.others.map((h, i) => <p key={i} data-other-reading className="font-medium">{h}</p>)}
+        <p className="text-small text-text-muted">{file.by}</p>
+      </div>
+    </div>
+  )
+}
+
 /**
  * A card of what was read, in the app's one form. A write task's stopped preview puts what it asks first (`view.next`: the
  * operator's question with its two answers, or the window), then its fixed reason once.
  */
 export function InspectionBody({ view, companyId, cardId, say, askRef }: { view: BrowserInspectionView; companyId: string; cardId: string; say?: (text: string) => void; askRef?: (el: HTMLElement | null) => void }) {
-  const { card, next } = view
+  const { card, next, counted } = view
   const asks = next && next.kind !== 'login'
   // Nothing read: the card is its reason alone, so the reason is its title.
   const empty = card.sections.length === 0 && card.checks.length === 0 && !card.account
   const said = empty ? splitHeadline(card.headline) : { title: card.title, rest: card.headline }
   const see = cardId.startsWith('bo_') && !next
   return (
-    <InfoCard label={card.title} data={{ 'data-inspection-state': card.state }} state={next ? 'ask' : empty ? 'plain' : STATE[card.state]} title={asks ? BROWSER_STOP_WORDS.decide : said.title} where={view.siteLabel}
-      line={asks ? undefined : said.rest || undefined} alerts={card.notes}
+    <InfoCard label={card.title} data={{ 'data-inspection-state': card.state }} state={next ? 'ask' : empty ? 'plain' : STATE[card.state]} title={asks ? BROWSER_STOP_WORDS.decide : counted ? W.counted : said.title} where={view.siteLabel}
+      line={asks || counted ? undefined : said.rest || undefined} alerts={card.notes}
       primary={see ? <OpenSiteWindow size="md" label={BROWSER_WORDS.see} open={() => openBrowserSite(companyId, view.siteLabel)} /> : undefined}
-      more={view.trail || card.asides ? <>
+      more={view.trail || card.asides || counted ? <>
+        {counted?.proof.map((p, i) => <p key={i}>{p}</p>)}
+        {counted && <InspectionDetails view={view} />}
         {card.asides?.map((n, i) => <p key={i} className="mt-1">{n}</p>)}
         {view.trail && <OperatorTrail trail={view.trail} asked={next && next.kind !== 'login' ? next.question : null} />}
       </> : undefined}>
       {next && <StopAsk next={next} companyId={companyId} cardId={cardId} host={view.siteLabel} say={say} screen={view.screen} blockRef={askRef} />}
       {asks && <p role="status" className="mt-3 text-body text-text-muted">{card.headline}</p>}
       {view.fixDraft && <FixDraftAsk say={say} beside={!!next} />}
-      {!empty && <InspectionDetails view={view} />}
+      {counted && <Counted file={counted} />}
+      {!empty && !counted && <InspectionDetails view={view} />}
     </InfoCard>
   )
 }

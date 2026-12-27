@@ -11,6 +11,7 @@ import { makeTempDir } from '../../shared/testing/temp-dirs'
 import { wireBrowserBrowse } from '../electron/features/browser/browse'
 import { createBrowserContext } from '../electron/features/browser/context'
 import { createCarriedValues } from '../electron/features/browser/carried-values'
+import { readBrowserInspectionView } from '../shared/browser-inspection'
 import { createFileReading } from '../electron/features/browser/file-reading'
 import { createReceiveStore } from '../electron/features/browser/receive-file'
 import { readBrowserPageSnapshot, type BrowserBrowseSurface } from '../shared/browser-browse'
@@ -47,12 +48,12 @@ const hands = (body: string | Buffer, afterMs = 0): Press => (door, n) => {
 const pointing = (more: object = {}) => JSON.stringify({ fits: true, items: ['count', 'sum'], headings: 1, column: 3, asked: [{ line: 4, row: false }], key: null, condition: { kind: 'none' }, ...more })
 const click = '{"do":"click","ref":1}', done = '{"do":"done","result":"見ました","unread":[1,2]}'
 
-async function run(more: { press: Press; answers?: string[]; table?: string; receive?: boolean; onTable?: (signal: AbortSignal) => Promise<void> }) {
+async function run(more: { press: Press; answers?: string[]; table?: string; rows?: string; receive?: boolean; onTable?: (signal: AbortSignal) => Promise<void> }) {
   const root = path.join(makeTempDir('acb-file-reading-'), 'received')
   const store = createReceiveStore({ root, mine: true, free: () => 10 ** 12 })
   const answers = more.answers ?? [click, done]
   let door: BrowserFileDoor | undefined, presses = 0, steps = 0
-  const materials: unknown[] = [], tables: unknown[] = [], cut = new AbortController()
+  const materials: unknown[] = [], tables: unknown[] = [], rows: unknown[] = [], cut = new AbortController()
   const surface = {
     async enter(_s: unknown, _w: unknown, files?: BrowserFileDoor) { door = files; return true },
     async leave() { door?.end() }, finished() {}, pageClean: () => true, closed: () => false,
@@ -73,6 +74,7 @@ async function run(more: { press: Press; answers?: string[]; table?: string; rec
       model: 'm', resolve: async () => ({ ok: true, cli: { path: '/bin/claude', pathDirs: [] } }),
       async step(job) {
         if (job.prompt === 'table') { tables.push(job.material); await more.onTable?.(job.signal); return { ok: true, text: more.table ?? pointing() } }
+        if (job.prompt === 'rows') { rows.push(job.material); return more.rows === undefined ? { ok: false, code: 'failed' } : { ok: true, text: more.rows } }
         if (job.prompt === 'point') return { ok: true, text: '{"answers":[{"item":1,"line":1,"words":"99","altered":false},{"item":2,"line":2,"words":"99","altered":false}]}' }
         materials.push(job.material)
         return { ok: true, text: answers[steps++] ?? done }
@@ -80,7 +82,7 @@ async function run(more: { press: Press; answers?: string[]; table?: string; rec
     }) as never,
   })
   const got = wiring.browse({ companyId: 'company-1', conversationId: 'talk', site: HOST, task: '申込みの一覧', items: ['件数', '合計'], signal: cut.signal })
-  return { got, cut, materials, tables, finished, presses: () => presses, left: () => fs.readdirSync(root, { recursive: true }).map(String).filter(f => f !== 'first'), card: (id: string) => wiring.card('u-1', 'company-1', id) }
+  return { got, cut, materials, tables, rows, finished, presses: () => presses, left: () => fs.readdirSync(root, { recursive: true }).map(String).filter(f => f !== 'first'), card: (id: string) => wiring.card('u-1', 'company-1', id) }
 }
 const words = async (r: Awaited<ReturnType<typeof run>>) => (await r.got).words
 
@@ -103,6 +105,27 @@ test('a whole file asked for a part of is said to be the whole, in the heading t
   const said = await words(await run({ press: hands(CSV), table: pointing({ condition: { kind: 'date', column: 1, from: '2026-12-02', to: '2026-12-31' } }) }))
   assert.match(said, /件数（ファイル全体）/); assert.match(said, /頼まれた期間だけには絞れていません/)
   assert.match(await words(await run({ press: hands(CSV), table: pointing({ condition: { kind: 'other' } }) })), /確かめられていません/)
+})
+
+const taken = JSON.stringify({ items: ['count', 'sum'], unit: '円', readings: [{ column: 3, skip: [1, 3, 4], countOnly: [], minus: [], times: [], triangles: null, brackets: null, how: 'キャンセルの行は外しました。' }] })
+
+test('what the count could not tell, an AI without tools reads by row and the app adds: how is on the card alone', async () => {
+  const r = await run({ press: hands(CSV), table: pointing({ condition: { kind: 'other' } }), rows: taken })
+  const answer = await r.got
+  assert.ok(answer.kind === 'card')
+  assert.match(answer.words, /どの行を数え、どの行を引くかを係の AI が決め/); assert.doesNotMatch(answer.words, /ファイル全体|キャンセル/)
+  const view = r.card(answer.runId) as { counted?: { how: string[]; values: Array<{ label: string; text: string }> } }
+  assert.deepEqual(view.counted?.how, ['キャンセルの行は外しました。'])
+  assert.deepEqual(readBrowserInspectionView(structuredClone(view))?.counted, view.counted, 'the screen is handed it whole')
+  assert.equal(readBrowserInspectionView({ ...structuredClone(view), counted: { ...view.counted, how: undefined } })?.counted, undefined, 'never a number without its how')
+  assert.deepEqual(view.counted?.values.map(v => v.label), ['件数', '合計'])
+  assert.match(JSON.stringify(r.materials[1]), /"file":"file-read-by-an-ai-and-added-up-by-the-app"/)
+  assert.doesNotMatch(JSON.stringify([r.materials, r.finished]), /キャンセル/)
+  assert.equal(r.rows.length, 1)
+})
+
+test('counted for certain, or another table: no AI reads the rows', async () => {
+  for (const table of [pointing(), pointing({ fits: false })]) { const r = await run({ press: hands(CSV), table, rows: taken }); await r.got; assert.equal(r.rows.length, 0) }
 })
 
 test('a file that gave no number for certain: none, and never the screen\'s in its place', async () => {

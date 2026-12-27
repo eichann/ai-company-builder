@@ -1236,6 +1236,8 @@ export function browseCard(input: {
   // A map or an advertisement is a frame too: with all that was asked for read, it is no warning.
   const aside = readAllAsked(done, input.items, input.unread)
   const carriedOf = (h: string) => input.carried?.find(v => v.label === h)
+  const told = input.carried?.length ? [C.toldAi] : []
+  const asides = [...(input.counted ? told : []), ...(aside ? frames : [])]
   const result = input.outcome.kind === 'done' && input.outcome.result.trim() !== '' ? input.outcome.result : null
   return {
     title: C.title,
@@ -1252,8 +1254,9 @@ export function browseCard(input: {
       }] : []),
     ],
     checks: [],
-    notes: [C.note, ...(input.carried?.length ? [C.toldAi] : []), ...(aside ? [] : frames)],
-    ...(aside && frames.length > 0 ? { asides: frames } : {}),
+    // A number the app counted: `note` would be untrue of it, and what the consultation AI was told is no warning.
+    notes: [...(input.counted ? [] : [C.note, ...told]), ...(aside ? [] : frames)],
+    ...(asides.length > 0 ? { asides } : {}),
   }
 }
 

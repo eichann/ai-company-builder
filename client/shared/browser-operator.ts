@@ -7,6 +7,7 @@
  * launch is `electron/agents/claude-browser-operator.ts`, the step loop `electron/features/browser/preview.ts`.
  */
 import { TABLE_COUNT_PROMPT } from './browser-table-count'
+import { TABLE_READING_PROMPT } from './browser-table-reading'
 import { outsideValue, type OutsideValue } from '../../shared/core/outside-text'
 import {
   BROWSER_ID_VALUE_RE, browserPlanProblem, explorePath, isPlainBrowserText,
@@ -71,13 +72,13 @@ export const BROWSER_OPERATOR_SYSTEM_PROMPT = [
 /**
  * Which of the operator's fixed system prompts a step starts with: the preview's (choose from the readers' items), the
  * window tools' (agent-browser.md "The operator's window tools"), or a write run's preview and work (step ⑤b, "Writes
- * within frames, in the app"), or the ones that point at values on a page (browser-point.ts) and in a file (browser-table-count.ts). A closed choice: nothing else can be passed.
+ * within frames, in the app"), or the ones that point at values on a page (browser-point.ts) and in a file (browser-table-count.ts), or say how its rows are to be taken (browser-table-reading.ts). A closed choice: nothing else can be passed.
  */
-export type BrowserOperatorPrompt = 'preview' | 'point' | 'table' | BrowserToolsetPrompt
+export type BrowserOperatorPrompt = 'preview' | 'point' | 'table' | 'rows' | BrowserToolsetPrompt
 
 /** The system prompt of a kind in a tool set (agent-browser.md "The operator's tool sets"; the preview's is every set's). */
 const operatorPrompt = (prompt: BrowserOperatorPrompt, toolset: BrowserOperatorToolset): string =>
-  prompt === 'preview' ? BROWSER_OPERATOR_SYSTEM_PROMPT : prompt === 'point' ? BROWSER_POINT_PROMPT : prompt === 'table' ? TABLE_COUNT_PROMPT : browserToolsetPrompt(toolset, prompt)
+  prompt === 'preview' ? BROWSER_OPERATOR_SYSTEM_PROMPT : prompt === 'point' ? BROWSER_POINT_PROMPT : prompt === 'table' ? TABLE_COUNT_PROMPT : prompt === 'rows' ? TABLE_READING_PROMPT : browserToolsetPrompt(toolset, prompt)
 
 /**
  * The CLI's arguments, exactly (design memo §33 1-2; a test holds them). Only the system prompt differs per kind and tool

@@ -4,11 +4,12 @@
  */
 import type { BrowserDownloadWord } from './browser-receive'
 import type { TableCount, TableProof } from './browser-table-count'
+import type { TableReading } from './browser-table-reading'
 
 /** Told to the operator beside its action: words that explain themselves. */
 export type BrowserFileWord =
   | Exclude<BrowserDownloadWord, 'file-received'>
-  | 'file-read-and-counted-by-the-app' | 'file-read-but-it-has-other-dates-too' | 'file-read-but-the-condition-is-not-checked'
+  | 'file-read-and-counted-by-the-app' | 'file-read-by-an-ai-and-added-up-by-the-app' | 'file-read-but-it-has-other-dates-too' | 'file-read-but-the-condition-is-not-checked'
   | 'file-is-not-what-was-asked' | 'file-could-not-be-counted-for-certain'
   | 'site-still-at-work-with-the-press-before-if-it-makes-a-file-do-not-press-it-again'
 
@@ -19,7 +20,7 @@ export function fileWordOf(count: TableCount): BrowserFileWord {
 }
 
 /** What the operator is told with each step of a run that can receive one. */
-export const FILE_NOTE = 'サイトの書き出し・ダウンロードのボタンを押すと、アプリが CSV を受け取り、件数や合計を自分で数えます（Excel・PDF は読めません。3つまで）。頼まれた期間や条件に、サイトの側で絞ってから出してください。結果は history の file に出ます。中身はあなたには見えません。file-read-and-counted-by-the-app なら、数は分かっているので done で終えてください。'
+export const FILE_NOTE = 'サイトの書き出し・ダウンロードのボタンを押すと、アプリが CSV を受け取り、件数や合計を自分で数えます（Excel・PDF は読めません。3つまで）。頼まれた期間や条件に、サイトの側で絞ってから出してください。結果は history の file に出ます。中身はあなたには見えません。file-read-and-counted-by-the-app か file-read-by-an-ai-and-added-up-by-the-app なら、数は分かっているので done で終えてください。'
 
 /** A number of the whole file is never under the heading that was asked for: a later task would take it for the month's. */
 export const fileHeading = (label: string, count: TableCount): string => (count.ok && count.of !== 'asked' ? `${label}（ファイル全体）` : label)
@@ -38,6 +39,7 @@ const NOT_RECEIVED = 'サイトのファイルを受け取れませんでした�
 export function fileWordsForAi(last: BrowserFileWord): string {
   switch (last) {
     case 'file-read-and-counted-by-the-app': return ''
+    case 'file-read-by-an-ai-and-added-up-by-the-app': return 'この数は、どの行を数え、どの行を引くかを係の AI が決め、アプリが足したものです。どう扱ったかと、別の読み方がある時のその数は、ユーザーのカードに出ています。数を伝える時は、カードで扱い方を確かめるように添えてください。'
     case 'file-read-but-it-has-other-dates-too': return '数はファイル全体の件数・合計です。頼まれた期間だけには絞れていません。そのとおりにユーザーへ伝えてください。'
     case 'file-read-but-the-condition-is-not-checked': return '数はファイル全体の件数・合計です。頼まれた条件に絞れているかは確かめられていません。そのとおりにユーザーへ伝えてください。'
     case 'file-is-not-what-was-asked': return 'サイトが出したファイルは、頼まれた物の表ではなさそうでした。数は出していません。どのファイルがよいか、ユーザーに確かめてください。'
@@ -48,3 +50,46 @@ export function fileWordsForAi(last: BrowserFileWord): string {
     default: return NOT_RECEIVED
   }
 }
+
+/** The count's numbers as the member's card draws them (outside text in `how` and the AI's `others`: never the consultation AI's). */
+export interface CountedFile {
+  values: Array<{ label: string; text: string }>
+  /** Always right under the numbers, never behind ［くわしく］: how the rows were taken, what the file says of its unit, … */
+  how: string[]
+  /** The other way of reading it, one line each, with its number. */
+  others: string[]
+  /** Who did what. */
+  by: string
+  /** Where, by line and column. */
+  proof: string[]
+}
+
+const UNSURE = '読み取れませんでした'
+const shown = (n: number) => n.toLocaleString('ja-JP').replace('-', '−')
+
+export function countedFile(items: readonly string[], c: TableCount & { ok: true }): CountedFile {
+  const unit = c.unit?.of === 'column' ? c.unit.text : ''
+  return {
+    values: c.values.map((v, i) => ({ label: fileHeading(items[i], c), text: v === null ? UNSURE : `${shown(v)}${c.kinds[i] === 'sum' ? unit : ''}` })),
+    how: [
+      ...(c.of === 'whole-file-not-the-period' ? ['頼まれた期間だけには絞れていません。ファイル全体の数です'] : c.of === 'whole-file-not-checked' ? ['頼まれた条件に絞れているかは確かめられていません。ファイル全体の数です'] : []),
+      ...(c.unit?.of === 'table' ? [`ファイルに「単位：${c.unit.text}」とあります`] : []),
+      ...(c.proof.brackets > 0 && c.values.some((v, i) => v !== null && c.kinds[i] === 'sum') ? [`かっこの付いた数を${c.proof.brackets}件、引きました`] : []),
+      ...(c.values.includes(null) && c.proof.sameNamed.length > 0 ? [`同じ名前の列があります（左から${c.proof.sameNamed.join('・')}番目）`] : []),
+    ],
+    others: [], by: 'アプリが数えました',
+    proof: [...new Set(c.kinds.flatMap((k, i) => (k && c.values[i] !== null ? [proofLine(c.proof, k)] : [])))],
+  }
+}
+
+export function readFile(items: readonly string[], r: TableReading): CountedFile {
+  const text = (v: number, i: number) => `${shown(v)}${r.kinds[i] === 'sum' ? r.unit ?? '' : ''}`
+  return {
+    values: r.values.map((v, i) => ({ label: items[i], text: v === null ? UNSURE : text(v, i) })),
+    how: [r.how],
+    others: r.others.map(o => `${o.by === 'ai' ? `別の読み方：${o.how}` : o.how} ${o.values.flatMap((v, i) => (v === null || v === r.values[i] ? [] : [`${items[i]} ${text(v, i)}`])).join('、')}`),
+    by: '行の扱いは AI が決め、アプリが数えて足しました', proof: [],
+  }
+}
+/** Beside a value of such a reading wherever it is carried (the card before a send too). */
+export const readLine = (f: CountedFile): string => [f.by, ...f.how, ...f.others].join('。')

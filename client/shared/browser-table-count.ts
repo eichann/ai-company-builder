@@ -182,7 +182,7 @@ function material(asked: { target: string; items: readonly string[]; today: stri
 // ── Counting ────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 /** Decimals added without losing anything. */
-class Sum {
+export class Sum {
   n = 0
   private units = 0n
   private places = 0

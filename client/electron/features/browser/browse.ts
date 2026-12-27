@@ -178,8 +178,8 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
       const renew = async () => (await deps.api.runContinue(companyId, runId, { wait: true })).kind === 'ok'
       const files = deps.receive && deps.carried && input.conversationId ? createFileReading({
         store: deps.receive(), target: input.task, items: input.items, today: localMinute(new Date(now()).toISOString()).slice(0, 10), renew, signal: cut.signal, current, timeLeft: () => deadline - now(),
-        ask: async (material, signal, timeoutMs) => {
-          const step = await operator.step({ cli: resolved.cli, model: operator.model, parentEnv, prompt: 'table', material, signal, timeoutMs: Math.min(L.roundMs, timeoutMs) })
+        ask: async (prompt, material, signal, timeoutMs) => {
+          const step = await operator.step({ cli: resolved.cli, model: operator.model, parentEnv, prompt, material, signal, timeoutMs: Math.min(L.roundMs, timeoutMs) })
           return step.ok ? step.text : null
         },
       }) : null
@@ -252,7 +252,7 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
       const readAt = new Date(now()).toISOString()
       const view = (values: typeof carried): BrowserInspectionView => ({
         card: browseCard({ host, items, outcome: end, unread, carried: values, ...(got.framesUnread ? { framesUnread: got.framesUnread } : {}), ...(file?.read ? { counted: true } : {}) }),
-        readAt, siteLabel: host, trail: [trail.view()],
+        readAt, siteLabel: host, trail: [trail.view()], ...(file?.read?.counted && values.length > 0 && values.length === read.filter(r => r.line !== null).length ? { counted: file.read.counted } : {}),
       })
       keep(k, view(carried))
       // The card's copy of the values goes when they do; the rest of the card stays.

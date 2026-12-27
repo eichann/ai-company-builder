@@ -8,6 +8,7 @@
  * for each check, its label (the line's and the map's words) and its mark — ✓ / ✗ / 「読み取れませんでした」 — never a
  * value, a field heading of a ✗ or the account (owner decision, the PC-registration memo v2).
  */
+import type { CountedFile } from './browser-file-words'
 import { appCardKind } from './app-card'
 import { BROWSER_CARD_MARK_WORDS, type BrowserCard, type BrowserCardCheckedBy, type BrowserCardMark, type BrowserCardRow, type BrowserCardValue } from '../../shared/core/browser-card'
 import { BROWSER_REQUEST_SERVER, BROWSER_COMPANY_ID_RE } from './browser-plans'
@@ -66,6 +67,8 @@ export interface BrowserInspectionView {
   readAt: string
   /** The site's name as its reviewed declaration says it (「Lステップ」). */
   siteLabel: string
+  /** The numbers of a file the site handed out, and how its rows were taken; gone with the values. */
+  counted?: CountedFile
   /** An operator run's own trail (outside text, the person's card only; agent-browser.md "The operator's trail on the card"). */
   trail?: BrowserOperatorTrail
   /**
@@ -87,6 +90,7 @@ export const BROWSER_INSPECTION_CARD_WORDS = {
   notMainWindow: 'この点検のカードは、アプリのメインの窓の相談で開いてください（別の窓では開けません）。',
   badInput: '入力が正しくありません。',
   loading: '読み込んでいます…',
+  counted: 'サイトのファイルを数えました',
   readAt: '読み取った時刻',
   /** Shared by every card body: who read each part is said by its own heading or row (アプリ・係の AI・機械で確かめた). */
   siteValues: 'サイトから読み取った情報（相談の AI には渡していません）',
@@ -172,6 +176,15 @@ export function readBrowserCard(v: unknown): BrowserCard | null {
   }
 }
 
+const strings = (v: unknown, count: number, length: number): string[] | null => (Array.isArray(v) && v.length <= count && v.every(x => isStr(x, length)) ? [...v as string[]] : null)
+/** The whole of it or none: a number never without how its rows were taken (the card's own rows then say both). */
+function readCounted(v: unknown): CountedFile | null {
+  if (!isMap(v) || !Array.isArray(v.values) || v.values.length < 1 || v.values.length > 50 || !isStr(v.by, 200)) return null
+  const values = v.values.map(x => (isMap(x) && isStr(x.label, 200) && isStr(x.text, 200) ? { label: x.label, text: x.text } : null))
+  const [how, others, proof] = [strings(v.how, 10, 500), strings(v.others, 3, 1000), strings(v.proof, 10, 500)]
+  return how && others && proof && values.every(x => x !== null) ? { values, how, others, by: v.by, proof } : null
+}
+
 /** A view as the renderer is handed it, or null. */
 export function readBrowserInspectionView(v: unknown): BrowserInspectionView | null {
   if (!isMap(v) || !isStr(v.readAt, 40) || !isStr(v.siteLabel, 200)) return null
@@ -184,7 +197,8 @@ export function readBrowserInspectionView(v: unknown): BrowserInspectionView | n
   // The stop screen only beside what the card asks, and only in its exact shape (else left off; the card still shows).
   const screen = next && v.screen !== undefined ? readBrowserStopScreen(v.screen) : null
   const fixDraft = readFixDraft(v.fixDraft)
-  return { card, readAt: v.readAt, siteLabel: v.siteLabel, ...(trail ? { trail } : {}), ...(next ? { next } : {}), ...(screen ? { screen } : {}), ...(fixDraft ? { fixDraft } : {}) }
+  const counted = v.counted === undefined ? null : readCounted(v.counted)
+  return { card, readAt: v.readAt, siteLabel: v.siteLabel, ...(counted ? { counted } : {}), ...(trail ? { trail } : {}), ...(next ? { next } : {}), ...(screen ? { screen } : {}), ...(fixDraft ? { fixDraft } : {}) }
 }
 
 /**

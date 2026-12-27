@@ -3,12 +3,14 @@
 //
 // - Nobody but that AI is shown anything of a file: the operator and the consultation AI hear fixed words, the numbers are
 //   the app's own (shared/browser-file-words.ts).
+// - What it cannot count for certain an AI without tools reads row by row; the app adds all the same (browser-table-reading.ts).
 // - The count of the last file received stands, whatever an earlier one gave: the operator pressed again for a reason.
 // - All of it, the wait for the AI too, ends with the run's signal, and early enough to leave the run its own ending.
 // Removing the feature: this file, shared/browser-file-words.ts, and `files` in browse.ts and page-operation.ts.
 import { RECEIVE_LIMITS, type BrowserFileDoor } from '../../../shared/browser-receive'
 import { countTable, type TableCount } from '../../../shared/browser-table-count'
-import { fileHeading, fileWordOf, proofLine, type BrowserFileWord } from '../../../shared/browser-file-words'
+import { readTable, type TableReading } from '../../../shared/browser-table-reading'
+import { countedFile, fileHeading, fileWordOf, proofLine, readFile, readLine, type BrowserFileWord, type CountedFile } from '../../../shared/browser-file-words'
 import type { Pointed } from '../../../shared/browser-point'
 import type { FileNews } from './page-operation'
 import { createFileReceiver, type ReceiveStore } from './receive-file'
@@ -20,8 +22,12 @@ const TOO_SLOW = 'site-still-at-work-with-the-press-before-if-it-makes-a-file-do
 export interface FileReading extends FileNews {
   door: BrowserFileDoor
   /** What the files gave in the end (null: none was handed out). `read`: once one was received, the app's numbers, one for each heading or none for certain; no other source fills them. */
-  result(): { last: BrowserFileWord; read: { labels: string[]; values: Pointed[] } | null } | null
+  result(): { last: BrowserFileWord; read: { labels: string[]; values: Pointed[]; counted: CountedFile | null } | null } | null
 }
+
+/** The count did not answer what was asked, and a reading of the rows may: not of another table, nor of a file with no rows to read. */
+const mayBeRead = (c: TableCount): boolean => (c.ok ? c.of !== 'asked' || c.values.includes(null)
+  : !(['another-table', 'too-large', 'letters', 'not-a-table', 'no-rows'] as const).some(w => w === c.why))
 
 export function createFileReading(o: {
   store: ReceiveStore
@@ -29,8 +35,8 @@ export function createFileReading(o: {
   items: readonly string[]
   /** YYYY-MM-DD, on this PC's clock. */
   today: string
-  /** One closed question to the AI that points, no tools; null: no answer. */
-  ask(material: unknown, signal: AbortSignal, timeoutMs: number): Promise<string | null>
+  /** One closed question to an AI without tools: where the numbers stand (`table`), or how each row is to be taken (`rows`); null: no answer. */
+  ask(prompt: 'table' | 'rows', material: unknown, signal: AbortSignal, timeoutMs: number): Promise<string | null>
   /** The lease only, no step of the run's; false: the run may not go on. */
   renew(): Promise<boolean>
   signal: AbortSignal
@@ -41,6 +47,7 @@ export function createFileReading(o: {
   const over = new AbortController()
   const signal = AbortSignal.any([o.signal, over.signal])
   let count: TableCount | null = null
+  let reading: TableReading | null = null
   let last: BrowserFileWord | null = null
   let pressed: string | null = null
   /** Told of each once: a page that always has a question open is not kept from a press for good. */
@@ -49,21 +56,25 @@ export function createFileReading(o: {
   const receiver = createFileReceiver({
     store: o.store, accepts: ['text'], signal, current: o.current, timeLeft: o.timeLeft, ...(o.now ? { now: o.now } : {}),
     async use(file, fileSignal) {
-      count = null
+      count = reading = null
       const left = () => o.timeLeft() - RECEIVE_LIMITS.spareMs
       const until = AbortSignal.any([fileSignal, AbortSignal.timeout(Math.max(1, left()))])
-      count = await countTable(() => file.read(), { target: o.target, items: o.items, today: o.today },
-        (_prompt, material, s) => o.ask(material, s, Math.max(1, left())), until)
+      const asked = { target: o.target, items: o.items, today: o.today }
+      const counted = await countTable(() => file.read(), asked, (_prompt, material, s) => o.ask('table', material, s, Math.max(1, left())), until)
+      if (mayBeRead(counted)) reading = await readTable(() => file.read(), asked, counted, (material, s) => o.ask('rows', material, s, Math.max(1, left())), until)
+      count = counted
       return true
     },
   })
+
+  const wordOf = (c: TableCount): BrowserFileWord => (reading ? 'file-read-by-an-ai-and-added-up-by-the-app' : fileWordOf(c))
 
   async function came(patient: boolean): Promise<BrowserFileWord | null> {
     const timer = setInterval(() => { void o.renew().catch(() => false).then(goes => { if (!goes) over.abort() }) }, RENEW_MS)
     try {
       const said = await receiver.outcome(patient)
       if (said === null) return null
-      last = said === 'file-received' ? fileWordOf(count!) : said
+      last = said === 'file-received' ? wordOf(count!) : said
       return last
     } finally { clearInterval(timer) }
   }
@@ -86,9 +97,14 @@ export function createFileReading(o: {
       if (last === null) return null
       const c = count
       if (!c) return { last, read: null }
+      if (reading) {
+        const [counted, { values }] = [readFile(o.items, reading), reading]
+        return { last: wordOf(c), read: { labels: [...o.items], counted, values: values.map(v => (v === null ? { value: { kind: 'unsure' }, line: null } : { value: { kind: 'number', value: v }, line: readLine(counted) })) } }
+      }
       return {
-        last: fileWordOf(c),
+        last: wordOf(c),
         read: {
+          counted: c.ok ? countedFile(o.items, c) : null,
           labels: o.items.map(i => fileHeading(i, c)),
           values: !c.ok ? o.items.map(() => ({ value: { kind: 'unsure' }, line: null })) : c.values.map((v, i) => (v === null ? { value: { kind: 'unsure' }, line: null } : { value: { kind: 'number', value: v }, line: proofLine(c.proof, c.kinds[i] === 'sum' ? 'sum' : 'count') })),
         },
