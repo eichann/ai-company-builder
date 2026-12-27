@@ -5,6 +5,7 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { cellDay } from '../shared/browser-table-cells'
 import { countTable, surveyTable, readPointing, TABLE_COUNT_LIMITS, type TableCount, type TakeLimits } from '../shared/browser-table-count'
 import type { CsvSource } from '../shared/browser-csv'
 
@@ -35,14 +36,14 @@ const PLAIN = ['2026/12/1,青木,1000', '2026/12/2,井上,2500', '2026/12/3,上�
 
 test('a plain list: every row under the headings is counted and added, with where it came from', async () => {
   const { answer } = await count(table(...PLAIN), {})
-  assert.deepEqual(answer, { ok: true, values: [4, 7800], of: 'asked', proof: { headings: 1, column: 3, first: 2, last: 5, leftOut: [], emptyCells: 0, emptyLines: 0, period: null } })
+  assert.deepEqual(answer, { ok: true, values: [4, 7800], unit: null, of: 'asked', proof: { headings: 1, column: 3, first: 2, last: 5, leftOut: [], emptyCells: 0, emptyLines: 0, brackets: 0, period: null, sameNamed: [] } })
   assert.deepEqual(values((await count(table(...PLAIN), { items: ['count', null], column: null })).answer), [4, null])
 })
 
 test('title lines over the table, headings in two lines, empty lines and a last note', async () => {
   const text = '申込み一覧,,,\n出力日 2026/12/27,,,\n,,,\n,,金額,金額\n日付,名前,税抜,税込\n2026/12/1,青木,1000,1100\n\n2026/12/2,井上,2000,2200\n2026/12/3,上田,30,33\n\n※取り消しを含みません,,,\n'
   const { answer } = await count(text, { headings: 5, column: 4, notRows: [11] })
-  assert.deepEqual([values(answer), answer.ok && answer.proof], [[3, 3333], { headings: 5, column: 4, first: 6, last: 9, leftOut: [11], emptyCells: 0, emptyLines: 2, period: null }])
+  assert.deepEqual([values(answer), answer.ok && answer.proof], [[3, 3333], { headings: 5, column: 4, first: 6, last: 9, leftOut: [11], emptyCells: 0, emptyLines: 2, brackets: 0, period: null, sameNamed: [] }])
 })
 
 test('subtotals and the total are asked about, and are not counted', async () => {
@@ -69,14 +70,26 @@ test('a name that holds 計 is a row like any other', async () => {
   assert.deepEqual(also[0].ask, [2, 4])
 })
 
-test('money given back: a minus is taken off; brackets and ▲ give no sum, and cannot be left out to get one', async () => {
-  assert.deepEqual(values((await count(table(...PLAIN, '2026/12/5,大野,"-1,200"'), {})).answer), [5, 6600])
-  for (const back of ['"(1,200)"', '"（1,200）"', '"▲1,200"', '"△1,200"', '取消']) {
+test('money given back is taken off, however it is written', async () => {
+  for (const back of ['"-1,200"', '"(1,200)"', '"（1,200）"', '"▲1,200"', '"△ 1,200"', '"¥▲1,200"', '"(¥1,200)"', '"△1,200円"', '（１，２００円）'.replace('，', '')]) {
+    assert.deepEqual(values((await count(table(...PLAIN, `2026/12/5,大野,${back}`), {})).answer), [5, 6600], back)
+  }
+})
+
+test('what is no number for certain gives no sum, and cannot be left out to get one', async () => {
+  for (const back of ['取消', '▼1200', '△-1200', '-(1200)', '(-1200)', '+1200', '(1200', '1200)', '△', '()', '"(1,20)"', '(1200)(3)', '〔1200〕']) {
     const text = table(...PLAIN, `2026/12/5,大野,${back}`)
     const { answer, given } = await count(text, {})
-    assert.deepEqual([values(answer), given.length, given[1].again?.notNumbers], ['cells-not-numbers', 2, [6]], back)
+    assert.deepEqual([values(answer), given.length, given[1]?.again?.notNumbers], ['cells-not-numbers', 2, [6]], back)
     assert.equal(values((await count(text, [{}, { more: [{ line: 6, row: false }] }])).answer), 'not-pointed', back)
   }
+})
+
+test('brackets are taken off and told of; in a file that writes its minus otherwise they are something else', async () => {
+  const bracket = '2026/12/5,大野,(1200)'
+  for (const minus of ['-5', '△5']) assert.equal(values((await count(table(...PLAIN, bracket, `2026/12/6,加藤,${minus}`), {})).answer), 'cells-not-numbers', minus)
+  const { answer } = await count(table(...PLAIN, bracket, '2026/12/6,加藤,（100）'), {})
+  assert.deepEqual(answer.ok && [answer.values, answer.proof.brackets], [[6, 6500], 2])
 })
 
 test('numbers as they are written: commas, 円, full-width, decimals', async () => {
@@ -89,17 +102,31 @@ test('an empty cell is told of, a row that is short is not taken for one', async
   assert.equal(values((await count(table(...PLAIN, '2026/12/5,大野'), {})).answer), 'lines-of-another-width')
 })
 
-test('a scale written beside the table gives no sum', async () => {
+const told = (a: TableCount) => (a.ok ? [a.values, a.unit] : a.why)
+test('a table in 千円: added as written, never without what the file says of the unit, and of what it says it', async () => {
   const unit = `単位：千円,,\n${table(...PLAIN)}`
-  assert.equal(values((await count(unit, { headings: 2 })).answer), 'scale-written')
-  assert.equal(values((await count(table(...PLAIN).replace('金額', '金額（百万円）'), {})).answer), 'scale-written')
-  assert.equal(values((await count(`${table(...PLAIN)}\n金額は千円です,,`, { notRows: [6] })).answer), 'scale-written')
-  assert.deepEqual(values((await count(unit, { headings: 2, items: ['count', null] })).answer), [4, null])
+  assert.deepEqual(told((await count(unit, { headings: 2 })).answer), [[4, 7800], { text: '千円', of: 'table' }])
+  assert.deepEqual(told((await count(`${table(...PLAIN)}\n（単位：百万円）,,`, { notRows: [6] })).answer), [[4, 7800], { text: '百万円', of: 'table' }])
+  assert.deepEqual(told((await count(table(...PLAIN).replace('金額', '残り（百万円）'), {})).answer), [[4, 7800], { text: '百万円', of: 'column' }])
+  assert.deepEqual(told((await count(`,,（千円）\n${table(...PLAIN)}`, { headings: 2 })).answer), [[4, 7800], { text: '千円', of: 'column' }])
+  assert.deepEqual(told((await count(unit.replace('金額', '人数'), { headings: 2 })).answer), [[4, 7800], { text: '千円', of: 'table' }], 'what the column counts is for the reader')
+  assert.deepEqual(told((await count(unit, { headings: 2, items: ['count', null] })).answer), [[4, null], null])
+})
+
+test('a scale that cannot be told on in one word gives no sum', async () => {
+  for (const over of ['単位：千円・%,,', '金額は千円です,,', '千円,,', '単位：千円,単位：百万円,', '単位：千株,,']) assert.equal(told((await count(`${over}\n${table(...PLAIN)}`, { headings: 2 })).answer), 'scale-written', over)
+  assert.equal(told((await count(`${table(...PLAIN)}\n金額は千円です,,`, { notRows: [6] })).answer), 'scale-written')
+  for (const heading of ['売上（%）', '千円単位の金額', '売上（千円）（百万円）']) assert.equal(told((await count(table(...PLAIN).replace('金額', heading), {})).answer), 'scale-written', heading)
+  for (const own of ['百万円', '円']) assert.equal(told((await count(`単位：千円,,\n${table(...PLAIN).replace('金額', `金額（${own}）`)}`, { headings: 2 })).answer), 'scale-written', own)
+  for (const last of ['百万円', '円']) assert.equal(told((await count(`単位：千円,,\n${table(...PLAIN)}\n単位：${last},,`, { headings: 2, notRows: [7] })).answer), 'scale-written', last)
+  assert.equal(told((await count('名前,単位,金額\na,          千円          ,1\nb,円,2\nc,円,3', {})).answer), 'scale-written', 'a column of units')
 })
 
 test('two columns of one name: no sum, unless the line above tells them apart', async () => {
   const rows = '\na,1,10\nb,2,20\nc,4,40'
-  assert.equal(values((await count(`名前,金額,金額${rows}`, {})).answer), 'not-pointed')
+  assert.deepEqual((await count(`名前,金額,金額${rows}`, {})).answer, { ok: false, why: 'columns-of-one-name', sameNamed: [2, 3] })
+  const open = (await count(`名前,金額,金額${rows}`, { items: ['count', null] })).answer
+  assert.deepEqual(open.ok && [open.values, open.proof.sameNamed], [[3, null], [2, 3]], 'the AI left it open: where they stand is told all the same')
   assert.deepEqual(values((await count(`,見積,確定\n名前,金額,金額${rows}`, { headings: 2 })).answer), [3, 70])
 })
 
@@ -111,10 +138,19 @@ const ofMonth = { target: '今月の申込み' }
 test('a period is said to be met only when the app saw it in every row', async () => {
   const met = (await count(table(...PLAIN), { condition: december }, ofMonth)).answer
   assert.deepEqual(met.ok && [met.values, met.of, met.proof.period], [[4, 7800], 'asked', { column: 1, from: '2026-12-01', to: '2026-12-31' }])
-  for (const other of ['2026/11/30', '12/5', '令和8年12月5日', '']) {
+  for (const other of ['2026/11/30', '12/5', '8.12.5', '令和8年13月5日', '平成38年12月5日', 'R8.12', 'M8.12.5', '令和7年12月5日', '']) {
     const { answer } = await count(table(...PLAIN, `${other},大野,1`), { condition: december }, ofMonth)
     assert.deepEqual(answer.ok && [answer.values, answer.of, answer.proof.period], [[5, 7801], 'whole-file-not-the-period', null], other)
   }
+})
+
+test('a day of an era is a day', async () => {
+  for (const day of ['令和8年12月5日', 'R8.12.5', 'R08/12/05', '令8-12-5', '令和 8 年 12 月 5 日', '令和8年12月5日(土)', 'Ｒ８．１２．５']) {
+    const { answer } = await count(table(...PLAIN, `${day},大野,1`), { condition: december }, ofMonth)
+    assert.deepEqual(answer.ok && [answer.values, answer.of], [[5, 7801], 'asked'], day)
+  }
+  assert.deepEqual(['令和元年5月1日', 'H31.4.30', '昭和64年1月7日', '平成元年1月8日', '令和元年4月30日', 'H31.5.1', '昭和64年1月8日', '12月5日'].map(cellDay),
+    ['2019-05-01', '2019-04-30', '1989-01-07', '1989-01-08', null, null, null, null])
 })
 
 test('another condition cannot be checked, nor a period the AI kept silent about', async () => {

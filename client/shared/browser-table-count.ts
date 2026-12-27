@@ -21,7 +21,8 @@ import { outsideValue } from '../../shared/core/outside-text'
 import { OPERATOR_OUTSIDE_LINE } from './browser-browse'
 import { CsvUnreadable, csvWriting, readCsvLines, type CsvProblem, type CsvSource, type CsvWriting } from './browser-csv'
 import { cleanLabel } from './browser-page'
-import { readCell, said, saysScale } from './browser-point'
+import { readCell, said } from './browser-point'
+import { cellDay, cellNumber, saysAnyScale, unitAlone, unitInRow, unitOfColumn } from './browser-table-cells'
 
 export const TABLE_COUNT_LIMITS = Object.freeze({
   /** Lines the AI may be asked about; a file with more is not read. */
@@ -204,6 +205,8 @@ export type TableCountProblem =
   | 'another-table'
   /** The AI gave no answer in its form, or left the headings, the column or a line it was asked about undecided. */
   | 'not-pointed'
+  /** The pointed column has the same heading as another. */
+  | 'columns-of-one-name'
   | 'too-many-odd-lines' | 'lines-of-another-width' | 'cells-not-numbers' | 'scale-written' | 'no-rows'
 
 /** Where the numbers came from, for the person's card: numbers and dates only, never a word of the file. */
@@ -217,7 +220,11 @@ export interface TableProof {
   /** Cells of the added column with nothing in them; lines with nothing in them. */
   emptyCells: number
   emptyLines: number
+  /** Amounts in brackets, taken off: some tables write a part of the row above that way (内数), which is for the person to see. */
+  brackets: number
   period: { column: number; from: string; to: string } | null
+  /** Columns (from 1) with a heading another one has too: why the AI may have left a sum open. */
+  sameNamed: number[]
 }
 /** How much may be handed on. */
 export interface TakeLimits { rows: number; columns: number; characters: number }
@@ -231,14 +238,17 @@ export interface TakenRows {
   leftOut: ReadonlyArray<readonly string[]>
 }
 
+/** What the file says of a scale (千円), told wherever the sum is; the sum is as the file writes it. `of` the table: whether the added column is in it (or counts people) is for who reads it. */
+export interface SumUnit { text: string; of: 'column' | 'table' }
+
 /** `of`: the asked condition holds for every row (`asked`), or the numbers are of the whole file: a row was not seen to be of the period, or there is a condition the app cannot check. */
 export type TableCount =
-  | { ok: true; values: Array<number | null>; /** Asked for and what was asked holds: the rows, or `too-many`. */ taken?: TakenRows | 'too-many'; of: 'asked' | 'whole-file-not-the-period' | 'whole-file-not-checked'; proof: TableProof }
-  | { ok: false; why: TableCountProblem }
+  | { ok: true; values: Array<number | null>; unit: SumUnit | null; /** Asked for and what was asked holds: the rows, or `too-many`. */ taken?: TakenRows | 'too-many'; of: 'asked' | 'whole-file-not-the-period' | 'whole-file-not-checked'; proof: TableProof }
+  | { ok: false; why: TableCountProblem; /** `columns-of-one-name`: where they stand (from 1). */ sameNamed?: number[] }
 
-const no = (why: TableCountProblem) => ({ ok: false as const, why })
-const dateOf = (cell: string) => { const d = readCell({ label: '', kind: 'date' }, cell); return d.kind === 'date' ? d.value : null }
-const numberOf = (cell: string) => { const n = readCell({ label: '', kind: 'number' }, cell); return n.kind === 'number' ? n.value : null }
+const no = (why: TableCountProblem, sameNamed: number[] = []) => ({ ok: false as const, why, ...(sameNamed.length > 0 ? { sameNamed } : {}) })
+/** A row standing over the headings, or taken for them. */
+const hasValue = (cells: readonly string[]) => cells.some(c => cellNumber(c) !== null || cellDay(c) !== null)
 /** The same cell is read once: a column says the same days and amounts over and over, and reading is what takes the time. */
 function readOnce<T>(read: (cell: string) => T): (cell: string) => T {
   const known = new Map<string, T>()
@@ -259,9 +269,19 @@ async function countBy(source: CsvSource, survey: TableSurvey, p: TablePointing,
   if (Math.max(at ?? 0, (onDay?.column ?? 1) - 1) >= survey.width) return no('not-pointed')
   const again: Again = { notNumbers: [], ask: [] }
   const leftOut: number[] = []
-  const number = readOnce(numberOf), date = readOnce(dateOf)
+  const number = readOnce(cellNumber), date = readOnce(cellDay)
   let line = 0, above = 0, first = 0, last = 0, rows = 0, emptyCells = 0, emptyLines = 0
   let inPeriod = true
+  let sameNamed: number[] = []
+  let brackets = 0, signs = false
+  const units = new Set<string>()
+  let unitOf: SumUnit['of'] = 'table'
+  /** A line that is no row: the unit it says; false: a scale said in a way that cannot be told on. */
+  const besideRows = (cells: readonly string[]) => {
+    let sure = true
+    for (const c of cells) { const unit = unitAlone(c); if (unit) units.add(unit); else if (saysAnyScale(c)) sure = false }
+    return sure
+  }
   let over: readonly string[] = []
   // This pass's own: gone with it when it gives no answer. Null: not wanted, or more than can be handed on.
   let taken = take && survey.width <= take.columns ? { columns: [] as readonly string[], rows: [] as string[][], above: [] as string[][], leftOut: [] as string[][] } : null
@@ -280,27 +300,34 @@ async function countBy(source: CsvSource, survey: TableSurvey, p: TablePointing,
     line++
     const nothing = cells.every(empty)
     if (line < p.headings) {
-      if (at !== null && cells.some(saysScale)) return no('scale-written')
+      // The upper half of the headings says the scale of its own column.
+      const ownHead = line === p.headings - 1 && cells.length === survey.width
+      if (!besideRows(ownHead ? cells.filter((c, i) => i !== at || unitAlone(c)) : cells) && at !== null) return no('scale-written')
       // A row over the headings would be left out without a word.
-      if (!nothing && !odd.has(line) && (++above > L.above || cells.some(c => numberOf(c) !== null || dateOf(c) !== null))) return no('not-pointed')
+      if (!nothing && !odd.has(line) && (++above > L.above || hasValue(cells))) return no('not-pointed')
       if (!nothing) keep(cells, 'above')
       over = cells
       continue
     }
     if (line === p.headings) {
       keep(cells, 'columns')
-      if (nothing || cells.length !== survey.width || cells.some(c => numberOf(c) !== null || dateOf(c) !== null)) return no('not-pointed')
+      if (nothing || cells.length !== survey.width || hasValue(cells)) return no('not-pointed')
+      const names = cells.map((c, i) => said(`${over.length === cells.length ? over[i] : ''} ${c}`))
+      sameNamed = names.flatMap((n, i) => (n !== '' && names.indexOf(n) !== names.lastIndexOf(n) ? [i + 1] : []))
       if (at !== null) {
-        if (saysScale(cells[at])) return no('scale-written')
+        const heads = [cells[at], ...(over.length === cells.length && !unitAlone(over[at]) ? [over[at]] : [])]
+        const own = heads.map(unitOfColumn).filter(u => u !== null)
+        if (heads.some(h => saysAnyScale(h) && !unitOfColumn(h))) return no('scale-written')
+        own.forEach(u => units.add(u))
+        if (own.length > 0) unitOf = 'column'
         // Two columns of one name: nobody can say which was meant.
-        const names = cells.map((c, i) => said(`${over.length === cells.length ? over[i] : ''} ${c}`))
-        if (empty(cells[at]) || names.filter(n => n === names[at]).length > 1) return no('not-pointed')
+        if (empty(cells[at]) || sameNamed.includes(at + 1)) return no(empty(cells[at]) ? 'not-pointed' : 'columns-of-one-name', sameNamed)
       }
       continue
     }
     if (nothing) { emptyLines++; continue }
     if (p.leaveOut.has(line)) {
-      if (at !== null && cells.some(saysScale)) return no('scale-written')
+      if (!besideRows(cells) && at !== null) return no('scale-written')
       leftOut.push(line)
       keep(cells, 'leftOut')
       group = new Sum()
@@ -314,8 +341,12 @@ async function countBy(source: CsvSource, survey: TableSurvey, p: TablePointing,
     keep(cells, 'rows')
     if (onDay) { const d = date(cells[onDay.column - 1]); inPeriod &&= d !== null && d >= onDay.from && d <= onDay.to }
     if (at === null) continue
+    if (cells.some(unitInRow)) return no('scale-written')
     if (empty(cells[at])) { emptyCells++; continue }
-    const v = number(cells[at])
+    const is = number(cells[at])
+    if (is?.by === 'brackets') brackets++
+    signs ||= is?.by === 'sign'
+    const v = is?.value ?? null
     if (v === null) { if (again.notNumbers.length < L.last) again.notNumbers.push(line); continue }
     if (!p.rows.has(line) && v !== 0 && (all.is(v) || plain.is(v) || group.is(v))) {
       again.ask.push(line)
@@ -328,6 +359,10 @@ async function countBy(source: CsvSource, survey: TableSurvey, p: TablePointing,
   }
   if (again.notNumbers.length + again.ask.length > 0) return { again }
   if (rows === 0) return no('no-rows')
+  // Brackets are a minus, unless the file writes its minus in another way.
+  if (brackets > 0 && signs) return no('cells-not-numbers')
+  // One said below the rows is as good as one above them.
+  if (at !== null && units.size > 1) return no('scale-written')
   const sum = at === null ? null : all.n === 0 ? null : all.value()
   if (at !== null && sum === null) return no('cells-not-numbers')
   const of = p.condition.kind === 'other' ? 'whole-file-not-checked' : inPeriod ? 'asked' : 'whole-file-not-the-period'
@@ -335,10 +370,12 @@ async function countBy(source: CsvSource, survey: TableSurvey, p: TablePointing,
     ok: true,
     ...(take && of === 'asked' ? { taken: taken ?? 'too-many' as const } : {}),
     values: p.items.map(t => (t === 'count' ? rows : t === 'sum' ? sum : null)),
+    unit: sum === null || units.size === 0 ? null : { text: [...units][0], of: unitOf },
     of,
     proof: {
-      headings: p.headings, column: at === null ? null : at + 1, first, last, leftOut, emptyCells, emptyLines,
+      headings: p.headings, column: at === null ? null : at + 1, first, last, leftOut, emptyCells, emptyLines, brackets,
       period: onDay && inPeriod ? { column: onDay.column, from: onDay.from, to: onDay.to } : null,
+      sameNamed,
     },
   }
 }
