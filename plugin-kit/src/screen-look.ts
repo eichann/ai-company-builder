@@ -110,3 +110,16 @@ export function redPresses(code: string): Array<{ at: number; words: string }> {
   for (const m of code.matchAll(/['"]data-danger['"]\s*:\s*(?:true|!0)[^{}]*\}\s*,\s*['"`]([^'"`]+)['"`]/g)) take(m.index, m[1])
   return out
 }
+
+/** Words that send a person to carry a value by hand. Told, never refused: it lists some of the ways to say it, not all of them. */
+const CARRIED_BY_HAND = /貼(?:る|って|り付け|り直)|コピー(?!機|ライ|しました|できま)|書き写|打ち直|転記/
+/** What a screen says where a person is to copy, paste or type again what is already written somewhere: each text once, with its place. */
+export function carriedByHand(text: string, isScript: boolean): Array<{ at: number; words: string }> {
+  const said = isScript ? /'((?:[^'\\\n]|\\.)*)'|"((?:[^"\\\n]|\\.)*)"|`((?:[^`\\]|\\.)*)`/g : />([^<>]+)<|\bplaceholder\s*=\s*"([^"]*)"/g
+  const out = new Map<string, number>()
+  for (const m of text.matchAll(said)) {
+    const words = (m[1] ?? m[2] ?? m[3] ?? '').trim()
+    if (CARRIED_BY_HAND.test(words) && !out.has(words)) out.set(words, m.index)
+  }
+  return [...out].map(([words, at]) => ({ at, words }))
+}
