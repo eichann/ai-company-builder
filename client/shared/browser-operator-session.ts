@@ -5,18 +5,26 @@
  * the same answers, one after the other. Remembering gives it no right: what may be sent, where it may go and what the
  * person sees are the app's, asked at every step as before.
  */
-import { BROWSER_OPERATOR_WORK_PREVIEW_PROMPT, BROWSER_OPERATOR_WORK_PROMPT } from './browser-frame-writes'
+import { OPERATOR_REASON_LINE } from './browser-browse'
+import { BROWSER_OPERATOR_WORK_PREVIEW_PROMPT, BROWSER_OPERATOR_WORK_PROMPT, WORK_GETS_BOTH } from './browser-frame-writes'
+
+/** What stands for `OPERATOR_REASON_LINE`: it remembers, so it writes itself no notes, and its picture comes when it is needed. */
+const SESSION_REASON_LINE = 'どの答えにも "reason":"<理由。20字まで>" を足す。前の事は覚えているので notes は書かない。'
+const lean = (prompt: string) => prompt.replace(OPERATOR_REASON_LINE, SESSION_REASON_LINE).replace(WORK_GETS_BOTH, 'JSON を受け取り')
 
 export const BROWSER_OPERATOR_SESSION_PROMPT = [
   'あなたは1つの仕事を、下見から最後まで続けて受け持つ。1通に、答えの JSON を1つだけ返す。すると、した後の画面が次の1通で届く。前に見た画面は覚えていてよい。',
   '1通目には全部が入っている。次からは、page（いまの画面）のほかは、変わった物だけが入っている。無い物は前と同じ、null は無くなった物。history は、新しい行と変わった行だけ。',
+  '画面の画像は、初めと、画面が移った時と、頼んだ時だけ付く。目で見ないと決められない時は、答えに "see":true を足すと、した後の画面の画像が次の1通に付く。x と y で位置を書けるのは、その1通に画像が付いている時だけ。',
+  '一覧や表が画面の端まで続いている時は、その先を見てから「最後」「全部」「無い」と言う。',
   'phase が work に変わった1通には、また全部が入っている。計画は人が承認した。画面は開き直してあり、下見で入れた物は残っていない。前の番号は使わない。',
+  'ref は、いま届いた1通の page.elements の番号だけ。前の画面や前の画像の番号は、もう別の物を指す。',
   '',
   '# phase が preview の間',
-  BROWSER_OPERATOR_WORK_PREVIEW_PROMPT,
+  lean(BROWSER_OPERATOR_WORK_PREVIEW_PROMPT),
   '',
   '# phase が work の間',
-  BROWSER_OPERATOR_WORK_PROMPT,
+  lean(BROWSER_OPERATOR_WORK_PROMPT),
 ].join('\n')
 
 /** Told every time, changed or not: the page as it is now, and which part of the work this is. */
@@ -36,4 +44,33 @@ export function operatorSessionMaterial(before: unknown, now: unknown): unknown 
     } else if (ALWAYS.includes(key) || !same(was, is)) told[key] = is === undefined ? null : is
   }
   return told
+}
+
+/** How the picture of the screen goes with the steps so far: what of the work it was last told, and whether it goes along every time there. */
+export interface OperatorSight { place: unknown; always: boolean; asked: boolean }
+
+/**
+ * Whether the picture goes with `now`: the first time, on another page or part of the work, when it was asked for (`see`), and
+ * every time once the operator has worked by position on that page (a picture the page draws itself is worked by eye).
+ */
+export function operatorSessionShows(sight: OperatorSight | null, now: unknown): boolean {
+  return sight === null || sight.asked || sight.always || !same(sight.place, placeOf(now))
+}
+const placeOf = (m: unknown) => (isObject(m) ? [m.phase, isObject(m.page) ? m.page.address : null] : null)
+
+/** What the operator's answer to `now` says of the picture. The answer itself stays as it is, for the one parser to judge. */
+export function operatorSightAfter(sight: OperatorSight | null, now: unknown, text: string): OperatorSight {
+  const place = placeOf(now)
+  return {
+    place, asked: /"see"\s*:\s*true/.test(text),
+    always: /"x"\s*:\s*\d/.test(text) || (sight !== null && sight.always && same(sight.place, place)),
+  }
+}
+
+/** The material of a step no picture goes with: no size of one either, so that nothing is pointed at in an old one. */
+export function withoutPicture(material: unknown): unknown {
+  if (!isObject(material) || !isObject(material.page)) return material
+  const page = { ...material.page }
+  delete page.screen
+  return { ...material, page }
 }

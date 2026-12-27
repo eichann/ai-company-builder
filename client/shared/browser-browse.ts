@@ -802,11 +802,12 @@ export function parseBrowseAnswer(text: string, ctx: { snapshot: BrowserPageSnap
 }
 
 /**
- * The keys any operator answer may carry besides its own: its working notes, its short reason for the person's card, and
+ * The keys any operator answer may carry besides its own: its working notes, whether it asks to see the screen next (read by the
+ * one that stays alone: browser-operator-session.ts), its short reason for the person's card, and
  * `unlisted` — what it sees on the screen image that has no ref in `page.elements` (the card says 「画面にはあるが押せる部品
  * として拾えなかった」).
  */
-export const OPERATOR_MEMO_KEYS: readonly string[] = ['notes', 'reason', 'unlisted']
+export const OPERATOR_MEMO_KEYS: readonly string[] = ['notes', 'reason', 'unlisted', 'see']
 
 /** Both operators' prompts: how to say that something on the screen image has no ref (agent-browser.md "The operator sees the screen"). */
 export const OPERATOR_UNLISTED_LINE = '番号のない部品を位置で押した・押せなかったときは "unlisted":"<その部品>" も足す。'

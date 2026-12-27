@@ -27,7 +27,7 @@ import {
   BROWSER_OPERATOR_IMAGE_MAX_BYTES, BROWSER_OPERATOR_LIMITS, browserOperatorArgs, browserOperatorEnv, operatorInitProblem,
   type BrowserOperatorFailure, type BrowserOperatorImage, type BrowserOperatorRefusal, type BrowserOperatorPrompt,
 } from '../../shared/browser-operator'
-import { operatorSessionMaterial } from '../../shared/browser-operator-session'
+import { operatorSessionMaterial, operatorSessionShows, operatorSightAfter, withoutPicture, type OperatorSight } from '../../shared/browser-operator-session'
 import { isFullPath, isProgramFile, neverRan, onInputRefused, startHostProcess, stopHostProcess } from '../host-process'
 
 /** The CLI fixed for one request: its real path and the folders its PATH needs. */
@@ -69,7 +69,8 @@ export function operatorInput(material: unknown, image?: BrowserOperatorImage | 
   return `${JSON.stringify({ type: 'user', message: { role: 'user', content } })}\n`
 }
 
-export type BrowserOperatorStepResult = { ok: true; text: string } | { ok: false; code: BrowserOperatorFailure | 'cancelled' }
+/** `unseen`: the picture it was given did not go along (one that stays gets it when it is needed), so it can point at nothing in it. */
+export type BrowserOperatorStepResult = { ok: true; text: string; unseen?: true } | { ok: false; code: BrowserOperatorFailure | 'cancelled' }
 
 /** An operator that stays for a whole piece of work (`openClaudeBrowserOperator`). */
 export interface BrowserOperatorSession {
@@ -315,14 +316,15 @@ export async function runClaudeBrowserOperatorStep(job: BrowserOperatorStepJob, 
 
 /**
  * One operator for a whole piece of work: the same closed start, asked step after step, so it remembers the pages it saw.
- * It is told whole what one fresh start would be, then only what changed (`operatorSessionMaterial`). An answer that fails
+ * It is told whole what one fresh start would be, then only what changed (`operatorSessionMaterial`), with the picture of
+ * the screen when it is needed (`operatorSessionShows`). An answer that fails
  * in any way ends it; the next step starts a new one, told everything again from the app's own history. So does one about to
  * forget what it was told, in the same step: a long piece of work is no failure. What is no step of
  * the work (pointing at a value, reading) is asked of a fresh start as before, and never reaches this one. `close` ends it:
  * nothing of it is kept, and nothing is asked of it after.
  */
 export function openClaudeBrowserOperator(start: Start = startHostProcess): BrowserOperatorSession {
-  let running: { operator: OperatorProcess; told: unknown } | null = null
+  let running: { operator: OperatorProcess; told: unknown; sight: OperatorSight | null } | null = null
   let closed = false
   return {
     async step(job) {
@@ -335,13 +337,19 @@ export function openClaudeBrowserOperator(start: Start = startHostProcess): Brow
           const operator = await startOperator({ ...job, prompt: 'work-session' }, start)
           if (!operator) return { ok: false, code: 'start-failed' }
           if (closed) { await operator.stop(); return { ok: false, code: 'cancelled' } }
-          running = { operator, told: null }
+          running = { operator, told: null, sight: null }
         }
-        const { operator, told } = running
-        running.told = job.material
-        const answer = await operator.ask({ ...job, material: operatorSessionMaterial(told, job.material), timeoutMs: Math.max(1, until - performance.now()) }, false)
+        const now = running
+        const shows = operatorSessionShows(now.sight, job.material)
+        const material = operatorSessionMaterial(now.told, job.material)
+        now.told = job.material
+        const answer = await now.operator.ask({
+          ...job, material: shows ? material : withoutPicture(material), image: shows ? job.image : null, timeoutMs: Math.max(1, until - performance.now()),
+        }, false)
+        if (answer.ok) now.sight = operatorSightAfter(now.sight, job.material, answer.text)
         // Only one told something before forgets, so the new one, asked for the first time, is the last of this step.
-        return operator.forgot() && !closed && !job.signal.aborted ? ask() : answer
+        if (now.operator.forgot() && !closed && !job.signal.aborted) return ask()
+        return answer.ok && job.image && !shows ? { ...answer, unseen: true } : answer
       }
       return ask()
     },
