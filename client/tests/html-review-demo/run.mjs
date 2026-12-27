@@ -11,6 +11,9 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+// Left out, never '': on Windows an empty one still starts Electron as plain Node.
+delete process.env.ELECTRON_RUN_AS_NODE
+
 const clientDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const shotsAt = process.argv.indexOf('--shots')
 const shots = shotsAt > 0 ? path.resolve(process.argv[shotsAt + 1]) : ''
@@ -34,7 +37,7 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'acb-html-review-demo-'))
 const electron = createRequire(import.meta.url)('electron')
 const child = spawn(electron, [path.join(clientDir, 'tests/html-review-demo/main.ts')], {
   cwd: clientDir,
-  env: { ...process.env, ELECTRON_RUN_AS_NODE: '', NODE_OPTIONS: '--import tsx', DEMO_DIR: dir, DEMO_PAGE: `http://127.0.0.1:${port}/tests/html-review-ui.html`, DEMO_SHOTS: shots },
+  env: { ...process.env, NODE_OPTIONS: '--import tsx', DEMO_DIR: dir, DEMO_PAGE: `http://127.0.0.1:${port}/tests/html-review-ui.html`, DEMO_SHOTS: shots },
   stdio: 'inherit',
 })
 child.on('exit', code => {

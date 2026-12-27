@@ -48,9 +48,9 @@ test('no test file starts Electron by itself: it takes it from real-electron.ts'
   assert.deepEqual(holding, Object.keys(NOT_A_START).sort(), 'take electronPath() and skip from tests/real-electron.ts')
 })
 
-test('no test sets ELECTRON_RUN_AS_NODE for itself: even an empty one starts plain Node on Windows (electron-env.ts leaves it out)', () => {
-  const own = ['client/tests/electron-env.ts', 'client/tests/real-windows.test.ts', ...Object.keys(NOT_A_START)]
-  assert.deepEqual(files.filter(f => !own.includes(f) && code(f).includes('ELECTRON_RUN_AS_NODE')), [])
+test('nothing here sets ELECTRON_RUN_AS_NODE, since even an empty one starts plain Node on Windows (electron-env.ts leaves it out)', () => {
+  const sets = /ELECTRON_RUN_AS_NODE['"`]?\]?\s*[:=](?!=)/
+  assert.deepEqual(files.filter(f => sets.test(code(f))), [])
 })
 
 test('a file that takes Electron from it is named *-electron.test.ts, which the Mac run starts one at a time and checks', () => {
