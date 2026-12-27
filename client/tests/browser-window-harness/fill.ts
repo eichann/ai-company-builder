@@ -88,7 +88,7 @@ async function scenario(at: string, value: (name: string) => string, once = true
   const end = await operatePage({
     win: win.browse,
     operator: {
-      toolset: 'bulk', prompt: 'work',
+      prompt: 'work',
       async ask(turn) {
         told.push(turn.material as never)
         fills = told.length - 1

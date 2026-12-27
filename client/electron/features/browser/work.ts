@@ -44,7 +44,6 @@ import type { BrowserPreviewSurface } from '../../../shared/browser-runner'
 import { noWindowWords, type BrowserRunWindow } from '../../../shared/browser-operation'
 import { BROWSER_OPERATOR_REFUSED_WORDS } from '../../../shared/browser-operator'
 import { createOperatorTrail, type OperatorTrailRecorder } from '../../../shared/browser-operator-trail'
-import { DEFAULT_BROWSER_OPERATOR_TOOLSET, type BrowserOperatorToolset } from '../../../shared/browser-operator-toolsets'
 import type { BrowserAiSwitch } from './ai-switch'
 import type { BrowserContext } from './context'
 import type { CarriedValues } from './carried-values'
@@ -94,11 +93,6 @@ export interface BrowserWorkDeps extends OperatorDeps, WorkCardsDeps {
   draftRead?(companyId: string, draftId: string): Promise<Pick<BrowserSkillDraftDetail, 'version' | 'steps' | 'declaration' | 'baseDeclaration' | 'notes'> | null>
   busyWindows?: Set<string>
   monoMs?: () => number
-  /**
-   * This PC's tool set for the operator (agent-browser.md "The operator's tool sets"), read once per request (its preview
-   * and its work use the same); absent: `current`.
-   */
-  toolset?: () => BrowserOperatorToolset
   /**
    * The files of one run that the person sends (design 「ブラウザの添付」 12-23; attach-files.ts), read from this company
    * folder. Absent: a request naming files is refused before anything opens.
@@ -272,8 +266,6 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
     const decided = goesOn && goesOn.question !== null ? { question: goesOn.question, answer: 'proceed' as const } : null
     const operator = deps.operator()
     if (!operator) return said(W.noOperator)
-    // One tool set for the request's preview and work: only what the operator is told and how its answer is read.
-    const toolset = deps.toolset?.() ?? DEFAULT_BROWSER_OPERATOR_TOOLSET
     // The context is taken before the wait for the window, so a sign-in or setting change meanwhile is seen (Codex review).
     const stillCurrent = deps.context.capture({ companyId, signal: input.signal })
     const found = await deps.openWindow?.(companyId, host, input.signal)
@@ -467,8 +459,8 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       const neverReadFits = (pq: string) => neverRead.some(p => browserNeverReadFits(p, pq))
 
       // The operator's trails (the preview's, the work's): on the member's card only (agent-browser.md "The operator's trail on the card").
-      const previewTrail = createOperatorTrail('preview', toolset)
-      const workTrail = createOperatorTrail('work', toolset)
+      const previewTrail = createOperatorTrail('preview')
+      const workTrail = createOperatorTrail('work')
       // The Skill's account marker: read when the task first enters the window (the preview, whose plan the person approves for
       // that account, else the work), then before each permit; a write is sent only while it reads the same (a window without
       // the reader, a page without the marker: nothing is sent). A stopped card's request goes on with that card's account.
@@ -489,7 +481,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         const previewFinished = { ok: false }
         const previewRan: { runId: string | null } = { runId: null }
         const previewed = await runOperator({
-          phase: 'preview', userId, companyId, host, win, operator, toolset, cli: resolved.cli, task: operatorTask, person, skill: skillRun, plan: null, items: operatorItems, steps, files: labelled.map(l => l.label), ...(typesLabel ? { typesLabel } : {}),
+          phase: 'preview', userId, companyId, host, win, operator, cli: resolved.cli, task: operatorTask, person, skill: skillRun, plan: null, items: operatorItems, steps, files: labelled.map(l => l.label), ...(typesLabel ? { typesLabel } : {}),
           adhoc: frameRun === null, frames: frameRun ? workFrames(frameRun.frames) : null, frameRunId: frameRun?.runId ?? null,
           cut, current, whyNot, conversation, neverReadFits, accountMarker: marker(), writer: null, trail: previewTrail, finished: previewFinished, ran: previewRan,
           onEntered: seeAccountInPreview,
@@ -708,7 +700,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       const confirmed: string[] = []
       const worked = await runOperator({
         trial, ...(deps.carried && input.conversationId && !trial ? { pageValues, sentPages } : {}),
-        phase: 'work', userId, companyId, host, win, operator, toolset, cli: resolved.cli, task: operatorTask, person, skill: skillRun, plan: approvedPlan, items: operatorItems, steps,
+        phase: 'work', userId, companyId, host, win, operator, cli: resolved.cli, task: operatorTask, person, skill: skillRun, plan: approvedPlan, items: operatorItems, steps,
         adhoc: run.source === 'adhoc', frames: () => writer.frames(), frameRunId: run.runId, cut, current, whyNot, conversation,
         // A write to a `confirm: person` frame is held for the card only with these (frame-writes.ts); else it is refused.
         holdsForPerson: !trial && writerPromise !== null && !!deps.api.framePressRegister && !!deps.api.framePress,
