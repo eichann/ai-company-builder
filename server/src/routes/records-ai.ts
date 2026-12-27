@@ -56,7 +56,7 @@
 import { Hono } from 'hono'
 import type { Context } from 'hono'
 import { services } from '../composition'
-import type { Outcome, Refusal } from '../services/outcome'
+import { refuse, type Outcome, type Refusal } from '../services/outcome'
 import { RECORD_NOT_FOUND } from '../services/records'
 import type { Member } from '../services/access'
 import { aiActor, holderAgain, keyedWrite, noteEffect, stepRunCreateRefusal } from './record-ai-auth'
@@ -70,6 +70,8 @@ import { storedWriteOutcome, WriteEffect } from '../../shared/core/send-outcome'
 
 export const recordsAiRoute = new Hono()
 const { records, recordEngine, pluginOperations, decisions, approvals, minutes, outboundMail, peopleNames, aiRuns, pluginImport, pluginSteps } = services
+
+const DECISION_NOT_YET = { error: 'この仕事はまだ本人だけのものなので、「決めたこと」は残せません。決めた事は、本人に伝える文に書いてください', code: 'NOT_IN_STEP' }
 
 /** A look-up's answer with `people` (id → name) for the company members it names (services/people-names.ts). */
 function named<T>(c: Context, member: Member, result: Outcome<T>) {
@@ -96,7 +98,10 @@ recordsAiRoute.post('/decisions', aiActs, serviceBody, async (c) => {
   const h = c.var.holder
   const body = c.var.body
   return keyedWrite(c, h, 'decision', body, async (now) => {
-    const result = await decisions.record(now.member, aiActor(c, now), body)
+    const actor = aiActor(c, now)
+    // A decision is read by its folder's people: none of a record that is still its person's alone.
+    if (pluginSteps.callOf(now.member, actor).unpressed) return answer(c, refuse('forbidden', DECISION_NOT_YET.error, { code: DECISION_NOT_YET.code }))
+    const result = await decisions.record(now.member, actor, body)
     return answer(c, result, result.ok && result.value.created ? 201 : 200)
   })
 })

@@ -32,8 +32,9 @@ export function sqliteStepArrivalRepository(conn: Database.Database, companyId: 
       return new Map(found.map(({ id, fields, ...source }) => [id, { ...source, fields: JSON.parse(fields) as Record<string, unknown> }]))
     },
     newerExists(row, recordId) {
-      return conn.prepare('SELECT 1 FROM step_arrivals WHERE company_id = ? AND record_id = ? AND plugin_id = ? AND step = ? AND kind = ? AND occurred_at > ? LIMIT 1')
-        .get(companyId, recordId, row.pluginId, row.step, row.kind, row.occurredAt) !== undefined
+      return conn.prepare(`SELECT 1 FROM step_arrivals WHERE company_id = ? AND record_id = ? AND plugin_id = ? AND step = ? AND kind = ?
+          AND (MIN(occurred_at, received_at), received_at, source_id) > (MIN(?, ?), ?, ?) LIMIT 1`)
+        .get(companyId, recordId, row.pluginId, row.step, row.kind, row.occurredAt, row.receivedAt, row.receivedAt, row.sourceId) !== undefined
     },
     about(id, recordId) {
       conn.prepare("UPDATE step_arrivals SET record_id = ? WHERE company_id = ? AND id = ? AND state = 'waiting' AND record_id IS NOT ?").run(recordId, companyId, id, recordId)

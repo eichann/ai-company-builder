@@ -9,6 +9,9 @@
  * - what happened before the business was in, or a day ago, or before a later one, is never begun; one start per arrival;
  * - its run reads its own record and what arrived, nothing else of the company's, and writes what its step declares; it
  *   stops — call, renew, and inside a write — once the assignee changed, the record closed or a later one arrived;
+ * - on a record that is its person's alone (one that opened by itself), whatever the run makes is theirs alone too, by every
+ *   door that makes something, or is not made;
+ * - the list asks its records once however many wait, and nothing when none may begin;
  * - the kept events are not touched, and what stopped is counted without a number or a name.
  */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -27,6 +30,13 @@ vi.mock('../../src/lib/auth', () => ({
   getUsersByIds: vi.fn().mockReturnValue(new Map()),
   auth: { handler: vi.fn().mockResolvedValue(new Response('', { status: 200 })), api: { getSession: vi.fn().mockResolvedValue(null) } },
 }))
+
+/** The Skills a company's set watch takes over (skill → job), beside the real ones. */
+const takenOver = vi.hoisted(() => new Map<string, string>())
+vi.mock('../../src/services/job-set-watch', async importOriginal => {
+  const real = await importOriginal<typeof import('../../src/services/job-set-watch')>()
+  return { ...real, skillsTakenBySetWatches: (h: never) => new Map([...real.skillsTakenBySetWatches(h), ...takenOver]) }
+})
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Json = any
@@ -126,6 +136,7 @@ beforeAll(async () => {
   db.prepare('INSERT INTO companies (id, name, slug, owner_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run('sa-co2', 'sa-co2', 'sa-co2', ren.userId, ts(), ts())
   ensureCompanyScope(db, 'sa-co2')
   db.prepare('INSERT INTO memberships (id, user_id, company_id, role, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run('m-sa-two', ren.userId, 'sa-co2', 'owner', ts(), ts())
+  db.prepare('INSERT INTO departments (id, company_id, name, folder, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run('sa-d', CO, '現場', '現場', ts(), ts())
   db.prepare('INSERT INTO record_settings (company_id, enabled, updated_at, updated_by) VALUES (?, 1, ?, ?)').run(CO, ts(), 'x')
   const { ensureCoreTypes } = await import('../../src/services/record-index')
   const { sqliteCompanyData } = await import('../../src/adapters/sqlite/company-data')
@@ -227,6 +238,8 @@ describe('which record, and whose', () => {
     expect(rows().map(r => r.reason).sort()).toEqual(['NO_RECORD', 'TOO_LATE'])
     expect(noticesOf(mika.userId).length).toBe(1)
     expect(noticesOf(owner.userId)).toEqual([])
+    // It never began: that is what they are told, not that the AI could not finish it.
+    expect(services.stepArrivals.noticeText(CO, noticesOf(mika.userId)[0])).toContain('始められませんでした')
     // Counted for who set the business up, with no number of the outside's; to nobody else.
     const counts = await call(owner.userId, 'GET', co(`/plugins/${ORDER.business}/step-arrivals`))
     expect(counts.body.data.stopped).toEqual([{ step: ORDER.step, reason: 'NO_RECORD', count: 1 }, { step: ORDER.step, reason: 'TOO_LATE', count: 1 }])
@@ -341,6 +354,50 @@ describe('what is never begun', () => {
     expect(rows().sort((a, b) => a.occurred_at.localeCompare(b.occurred_at)).map(r => [r.state, r.reason])).toEqual([['stopped', 'NEWER'], ['waiting', null]])
   })
 
+  it('by when it happened or came, whichever is first, then by which came later: one from the future makes no later one old', async () => {
+    const id = await record(BOOKING, 'ahead', mika.userId)
+    const order = () => (db.prepare('SELECT a.state, a.reason, e.external_id FROM step_arrivals a JOIN outside_events e ON e.id = a.source_id AND e.company_id = a.company_id WHERE a.company_id = ? AND a.record_id = ?').all(CO, id) as Json[])
+    await deliver(BOOKING, 'ahead', { occurredAt: new Date(Date.now() + 100 * HOUR).toISOString() })
+    at(Date.now() + 1000)
+    const second = await deliver(BOOKING, 'ahead')
+    sweep()
+    expect(order().map(r => [r.external_id === second, r.state, r.reason]).sort()).toEqual([[false, 'stopped', 'NEWER'], [true, 'waiting', null]])
+    // Two that happened at one moment: one of them alone is begun, the one that came later.
+    const same = new Date(Date.now() + 1000).toISOString()
+    at(Date.now() + 2000)
+    await deliver(BOOKING, 'ahead', { occurredAt: same })
+    at(Date.now() + 1000)
+    const latest = await deliver(BOOKING, 'ahead', { occurredAt: same })
+    // …and with no time between them at all.
+    await deliver(BOOKING, 'ahead', { occurredAt: same })
+    sweep()
+    expect(order().filter(r => r.state === 'waiting').length).toBe(1)
+    expect((await turns()).length).toBe(1)
+    expect(latest).not.toBe(second)
+  })
+
+  it('the list searches the records once for the step, however many wait, and not at all when none may begin', async () => {
+    for (let i = 0; i < 8; i++) { await record(ORDER, `many-${i}`, mika.userId); await deliver(ORDER, `many-${i}`) }
+    sweep()
+    /** What the list answered, and how many times it searched the records of the type. */
+    const asked = async () => {
+      const spy = vi.spyOn(db, 'prepare')
+      try { return [(await turns()).length, spy.mock.calls.filter(c => String(c[0]).includes('r.removed_at IS NULL') && String(c[0]).includes('ORDER BY max(r.updated_at')).length] } finally { spy.mockRestore() }
+    }
+    expect(await asked()).toEqual([8, 1])
+    // Not theirs to begin, or none left of today's share: nothing is searched.
+    expect((await services.workSwitches.set(mika, { switch: 'autoRun', on: false })).ok).toBe(true)
+    expect(await asked()).toEqual([0, 0])
+    expect((await services.workSwitches.set(mika, { switch: 'autoRun', on: true })).ok).toBe(true)
+    const run = db.prepare('SELECT * FROM ai_runs WHERE company_id = ? AND id = ?').get(CO, (await begun(ORDER)).run.id) as Json
+    const columns = Object.keys(run)
+    for (let i = 0; i < STEP_ARRIVALS_PER_DAY; i++) {
+      const row = { ...run, id: `run-used-${++n}`, record_id: `none-${n}` }
+      db.prepare(`INSERT INTO ai_runs (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`).run(...columns.map(c => (row as Json)[c]))
+    }
+    expect(await asked()).toEqual([0, 0])
+  })
+
   it(`more than ${STEP_ARRIVALS_PER_DAY} a day for one person: the rest wait for the next`, async () => {
     for (let i = 0; i < STEP_ARRIVALS_PER_DAY; i++) expect((await finish(await begun(ORDER))).status).toBe(200)
     await record(ORDER, 'over', mika.userId)
@@ -349,6 +406,23 @@ describe('what is never begun', () => {
     expect([(await turns()).length, (await claim(mika.userId, last().id)).status]).toEqual([0, 409])
     at(Date.now() + 23 * HOUR)
     expect((await turns()).map(t => t.arrivalId)).toEqual([last().id])
+  })
+
+  it('not begun where a record\'s own turn would not be: its Skill is one a set watch takes over', async () => {
+    await record(ORDER, 'taken', mika.userId)
+    await deliver(ORDER, 'taken')
+    sweep()
+    expect((await turns()).length).toBe(1)
+    db.prepare('INSERT INTO plugin_step_skills (company_id, plugin_id, step, skill, updated_at, updated_by) VALUES (?, ?, ?, ?, ?, ?)').run(CO, ORDER.business, ORDER.step, 'packing', ts(), owner.userId)
+    takenOver.set('packing', 'job-packing')
+    try {
+      const claimed = await claim(mika.userId, last().id)
+      expect([(await turns()).length, claimed.status, claimed.body.code]).toEqual([0, 409, 'NOT_AI_TURN'])
+    } finally {
+      takenOver.clear()
+      db.prepare('DELETE FROM plugin_step_skills WHERE company_id = ?').run(CO)
+    }
+    expect((await turns()).length).toBe(1)
   })
 
   it('nothing while the member does not let the AI go on by itself, or the step is off in the company', async () => {
@@ -363,6 +437,57 @@ describe('what is never begun', () => {
     expect((await services.plugins.setEnabled(owner, ORDER.business, { enabled: false })).ok).toBe(true)
     expect([(await turns()).length, (await claim(mika.userId, last().id)).status]).toEqual([0, 404])
     expect((await services.plugins.setEnabled(owner, ORDER.business, { enabled: true })).ok).toBe(true)
+  })
+})
+
+describe('on a record that is its person\'s alone', () => {
+  const alone = (id: string) => db.prepare('UPDATE records SET folder = NULL, personal_owner = ? WHERE company_id = ? AND id = ?').run(mika.userId, CO, id)
+  /** Every door by which such a run may make something: the record made, or null when nothing is. */
+  const makes = (b: Json): Array<[string, () => Promise<{ status: number; body: Json }>]> => [
+    ...['task', 'project', 'packing_note'].map(type => [type, () => b.ai('POST', '/item', { type, title: `用意した物 ${++n}`, folder: '現場' })] as [string, () => Promise<Json>]),
+    ['decision', () => b.ai('POST', '/decisions', { folder: '現場', title: '箱は大きい方にする', why: '本が入らないため', source: '注文の知らせ' })],
+    ['mail draft', () => b.ai('POST', '/outbound', { subject: '発送のご連絡', body: '本日お送りします。' })],
+    ['drive file', () => b.ai('POST', '/google/drive/put', { name: 'a.md' })],
+  ]
+  const seenByRen = async (id: string) => (await call(ren.userId, 'GET', co(`/records/item/${id}`))).status
+
+  it('what the run makes is read by nobody else, by whichever door, wherever the AI said to put it', async () => {
+    const b = await begun(ORDER)
+    alone(b.recordId)
+    const made: string[] = []
+    for (const [what, make] of makes(b)) {
+      const r = await make()
+      if (r.status >= 400) { expect([what, r.status, r.body.code]).toEqual([what, 403, 'NOT_IN_STEP']); continue }
+      made.push(what)
+      const id = r.body.data.record.id as string
+      expect([what, await seenByRen(id), db.prepare('SELECT folder, personal_owner FROM records WHERE company_id = ? AND id = ?').get(CO, id)]).toEqual([what, 404, { folder: null, personal_owner: mika.userId }])
+    }
+    expect(made).toEqual(['task', 'project', 'packing_note'])
+    expect((await b.ai('POST', `/item/${b.recordId}/actions/note_contents`, { expectedVersion: versionOf(b.recordId), args: { contents: '本3冊' } })).status).toBe(200)
+    expect(await seenByRen(b.recordId)).toBe(404)
+  })
+
+  it('nobody asked for it, though its person made the record with their own hand', async () => {
+    const mine = await services.recordEngine.create(mika, { kind: 'human' }, { type: ORDER.type, title: '自分で作った荷物', fields: { [ORDER.field]: 'by-hand', assignee: mika.userId } })
+    await deliver(ORDER, 'by-hand')
+    sweep()
+    const { run } = (await claim(mika.userId, last().id)).body.data
+    expect(last().record_id).toBe(mine.value.record.id)
+    expect(services.pluginSteps.callOf(mika, { kind: 'ai', runId: run.id })).toEqual({ asked: false, inRun: true, unpressed: false })
+  })
+
+  it('on a record others read, it goes where the AI said', async () => {
+    const b = await begun(ORDER)
+    for (const [what, make] of makes(b).slice(0, 4)) {
+      const r = await make()
+      expect([what, r.status, await seenByRen(r.body.data?.record?.id)], JSON.stringify(r.body)).toEqual([what, 201, 200])
+    }
+  })
+
+  it('a run on a record its person no longer reads is as one that is not there', async () => {
+    const b = await begun(ORDER)
+    db.prepare('UPDATE records SET folder = NULL, personal_owner = ? WHERE company_id = ? AND id = ?').run(ren.userId, CO, b.recordId)
+    expect((await call(mika.userId, 'GET', co(`/ai-runs/${b.run.id}`))).status).toBe(404)
   })
 })
 
@@ -432,6 +557,7 @@ describe('while its run is going', () => {
     expect(failed.status, JSON.stringify(failed.body)).toBe(200)
     expect([last().state, last().reason]).toEqual(['stopped', 'RUN_STOPPED'])
     expect(noticesOf(mika.userId).length).toBe(1)
+    expect(services.stepArrivals.noticeText(CO, noticesOf(mika.userId)[0])).toContain('終えられませんでした')
     expect((await turns()).length).toBe(0)
   })
 })
