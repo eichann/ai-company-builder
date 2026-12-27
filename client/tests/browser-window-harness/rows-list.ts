@@ -43,6 +43,8 @@ export const rowStates = (v: BrowserListView | null): string[] => (v ? v.table.r
 
 export async function openRowsList(o: {
   shell: ReturnType<typeof createBrowserWindowShell>; sites: Sites; dir: string; subject: ListSubject
+  /** The app's own waits around a press, where the page stands in for one (absent: a real page's). */
+  waits?: { writeStartMs: number; pressGapMs: number }
   /** Tells this list's window and files from another's. */
   name: string
   /** Another table than the subject's. */
@@ -117,7 +119,7 @@ export async function openRowsList(o: {
       aiSwitch: () => true, userId: () => 'u-1', context: createBrowserContext({ userId: () => 'u-1', aiSwitch: () => true }),
       stopped: () => false, window: () => win.browse, reader: () => ({ async read() { return { status: 404, body: '' } }, closed: () => false }),
       registered: () => true, api: api as never, operator: () => operator, cliPath: () => '/bin/true', parentEnv: () => ({}),
-      writeStartMs: 300,
+      ...(o.waits ?? { writeStartMs: 300 }),
     })
     let working: Promise<unknown> = Promise.resolve()
     const lists = wireBrowserLists({

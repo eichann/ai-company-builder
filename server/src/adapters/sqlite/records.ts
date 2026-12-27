@@ -836,6 +836,10 @@ export function sqliteRecordRepository(conn: Database.Database, companyId: strin
     writtenByRun(runId) {
       return (conn.prepare('SELECT record_id FROM record_ledger WHERE company_id = ? AND run_id = ? GROUP BY record_id ORDER BY MIN(at), record_id').all(companyId, runId) as Array<{ record_id: string }>).map(r => r.record_id)
     },
+    madeByRuns(runIds, limit) {
+      return (conn.prepare(`SELECT record_id AS id FROM record_ledger WHERE company_id = ? AND run_id IN (SELECT value FROM json_each(?)) AND version = 1
+          ORDER BY at DESC, record_id LIMIT ?`).all(companyId, JSON.stringify(runIds), limit) as Array<{ id: string }>).map(r => r.id)
+    },
     ledger(recordId) {
       const entries = (conn.prepare(`SELECT record_id, version, action, from_state, to_state, actor_id, actor_kind, actor_source, at, note, changes, attachments,
           decision, is_decision, type_version, reverses_version, proposed_by, conversation_id, receipt, on_behalf_of, run_id, procedure, skills, via, asked_by FROM record_ledger WHERE company_id = ? AND record_id = ? ORDER BY version`)

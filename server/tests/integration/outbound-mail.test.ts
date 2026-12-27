@@ -2510,7 +2510,7 @@ describe('SEND-1: the draft as confirmed, or nothing — changes while the send 
     expect([stateOf(d.id).state, sendsOf(d.id)]).toEqual(['unknown', [{ outcome: 'unknown' }]])
     expect((await service.send(sato, d.id, { hash: d.hash })).body.code).toBe('NOT_DRAFT')
     expect(sent.length).toBe(before + 1)
-    expect(service.resolve(sato, d.id, { sent: false }).ok).toBe(true)
+    expect((await service.resolve(sato, d.id, { sent: false })).ok).toBe(true)
     expect(service.discard(sato, d.id).ok).toBe(true)
   })
 
@@ -2648,7 +2648,7 @@ describe('SEND-1: the draft as confirmed, or nothing — changes while the send 
         expect(posted.filter(p => p.startsWith(body)).length).toBe(1)
         expect(service.discard(sato, other.value.draft.id).ok).toBe(true)
         // Not stuck: 「送られていなかった」 → a draft again, sent by a new press (once); 「送られていた」 → sent.
-        const back = service.resolve(sato, d.id, { sent: false })
+        const back = await service.resolve(sato, d.id, { sent: false })
         expect(back.ok, JSON.stringify(back)).toBe(true)
         expect(back.value.draft.state).toBe('draft')
         expect(postsOf(body)).toBe(1)
@@ -2697,7 +2697,7 @@ describe('SEND-1: the draft as confirmed, or nothing — changes while the send 
       const before = posted.length
       // Before the clock: no way out — sending again and the person's answer are both refused.
       expect((await service.send(sato, d.id, { hash: d.hash })).body.code).toBe('SEND_IN_PROGRESS')
-      expect(service.resolve(sato, d.id, { sent: true }).body.code).toBe('NOT_UNKNOWN')
+      expect((await service.resolve(sato, d.id, { sent: true })).body.code).toBe('NOT_UNKNOWN')
       expect(service.settleInterrupted(CO)).toBeGreaterThanOrEqual(1)
       expect(stateOf(d.id).state).toBe('unknown')
       expect(rowsOf(d.id)).toEqual([{ outcome: 'unknown', reason: 'interrupted' }])
@@ -2707,7 +2707,7 @@ describe('SEND-1: the draft as confirmed, or nothing — changes while the send 
       expect(posted.length).toBe(before)
       expect((await service.send(sato, d.id, { hash: d.hash })).body.code).toBe('NOT_DRAFT')
       expect(posted.length).toBe(before)
-      expect(service.resolve(sato, d.id, { sent: true }).value.draft.state).toBe('sent')
+      expect((await service.resolve(sato, d.id, { sent: true })).value.draft.state).toBe('sent')
       expect(posted.length).toBe(before)
       db.prepare('DELETE FROM outbound_sends WHERE company_id = ? AND id = ?').run(CO, `slack-going-${fresh.id}`)
     })
@@ -2736,7 +2736,7 @@ describe('SEND-1: the draft as confirmed, or nothing — changes while the send 
         expect(replies.length).toBe(heard)
         expect((await service.send(sato, d.id, { hash: d.hash })).body.code).toBe('NOT_DRAFT')
         expect(postsOf(body)).toBe(late === 'posted' ? 1 : 0)
-        expect(service.resolve(sato, d.id, { sent: late === 'posted' }).value.draft.state).toBe(late === 'posted' ? 'sent' : 'draft')
+        expect((await service.resolve(sato, d.id, { sent: late === 'posted' })).value.draft.state).toBe(late === 'posted' ? 'sent' : 'draft')
       })
     }
   })
@@ -2827,7 +2827,7 @@ describe('SEND-1: the draft as confirmed, or nothing — changes while the send 
       expect(r.value).toMatchObject({ outcome: 'unknown', message: '届いたか分かりません。Slack で、この相手とのやりとりを確かめてください。' })
       expect((await press(d)).body.code).toBe('NOT_DRAFT')
       expect(postsOf('答えの返らない1通')).toBe(1)
-      expect(service.resolve(sato, d.id, { sent: false }).value.draft.state).toBe('draft')
+      expect((await service.resolve(sato, d.id, { sent: false })).value.draft.state).toBe('draft')
       expect((await press(d)).value.outcome).toBe('sent')
       expect(postsOf('答えの返らない1通')).toBe(2)
     })
@@ -2968,7 +2968,7 @@ describe('SEND-1: the draft as confirmed, or nothing — changes while the send 
         chatAnswers.push('unknown')
         expect((await press(a)).value.outcome).toBe('unknown')
         expect(read(b).earlierToSame.message).toMatch(/この件で同じ相手へ送ろうとしました（届いたか分かりません）$/)
-        expect(service.resolve(sato, a.id, { sent: false }).ok).toBe(true)
+        expect((await service.resolve(sato, a.id, { sent: false })).ok).toBe(true)
         expect(read(b).earlierToSame).toBeUndefined()
         expect((await press(a)).value.outcome).toBe('sent')
         db.prepare('UPDATE fixed_payloads SET canonical = NULL, body_deleted_at = ? WHERE company_id = ? AND owner_id = ?').run(ts(), CO, a.id)

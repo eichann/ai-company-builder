@@ -9,7 +9,7 @@
 import { BROWSER_BROWSE_LIMITS as L, type BrowserBrowseSurface, type BrowserPageWords } from '../../../shared/browser-browse'
 import { CARRIED_WORDS, carriedText } from '../../../shared/browser-carried'
 import type { HeldWritePage, WorkReceipt } from '../../../shared/browser-frame-writes'
-import { pointMaterial, pointPage, readPointed, said, type PointItem, type PointPage, type PointValue, type Pointed } from '../../../shared/browser-point'
+import { LINK_MARKS, pointMaterial, pointPage, readPointed, said, type PointItem, type PointPage, type PointValue, type Pointed } from '../../../shared/browser-point'
 import { logCode, logId, safeLog, type SafeLog } from '../../app-log'
 import type { PreviewOperator, PreviewOperatorCli } from './preview'
 
@@ -77,7 +77,9 @@ function standsOn(page: PointPage, value: PointValue): boolean {
     const [y, m, d] = value.value.split('-').map(Number)
     return new RegExp(`(?<!\\d)${y}\\D{1,3}0?${m}\\D{1,3}0?${d}(?!\\d)`).test(text)
   }
-  return new RegExp(`(?<![A-Za-z0-9_-])${escaped(value.value)}(?![A-Za-z0-9_-])`).test(text)
+  // A link's marks may stand within the words, or be all that parts them from the next.
+  const own = new RegExp(`(?<![A-Za-z0-9_-])${escaped(said(value.value))}(?![A-Za-z0-9_-])`)
+  return own.test(text) || own.test(text.replace(LINK_MARKS, ''))
 }
 
 type Read = { label: string; read: Pointed }
@@ -141,7 +143,7 @@ export async function readPageValues(o: {
     }).catch(() => ({ ok: false as const, code: 'failed' as const }))
     if (!o.current()) return 'stopped'
     if (!step.ok) return step.code === 'timeout' ? 'timeout' : 'failed'
-    return readPointed(step.text, items, page) ?? 'bad-answer'
+    return readPointed(step.text, items.length, page) ?? 'bad-answer'
   }
   const mayGoOn = async (): Promise<NotRead | null> => {
     if (timeLeft() <= 0) return 'no-time'
