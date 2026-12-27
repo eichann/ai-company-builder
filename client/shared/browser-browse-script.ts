@@ -314,7 +314,7 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
     const said = (own, forms) => { const v = attrOf(el, own); return v === null ? attrOf(form, forms) : v }
     if ((said('formmethod', 'method') || '').trim().toLowerCase() !== 'post') return undefined
     const as = Array.from(document.querySelectorAll('input[name="_method"]')).filter(i => i.form === form && !i.matches(':disabled'))
-    try { return { href: new URL(said('formaction', 'action') || location.href, document.baseURI).href, as: as.length === 1 ? as[0].value : '' } } catch { return undefined }
+    try { return { href: new URL(said('formaction', 'action') || location.href, document.baseURI).href, as: as.map(i => i.value) } } catch { return undefined }
   }
   const elements = []
   for (const c of chosen) {

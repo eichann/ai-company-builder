@@ -5,10 +5,12 @@ import assert from 'node:assert/strict'
 import { JSDOM } from 'jsdom'
 import { BROWSER_SNAPSHOT_SCRIPT } from '../shared/browser-browse-script'
 import { pageMaterial, readBrowserPageSnapshot } from '../shared/browser-browse'
+import { createFormSends } from '../shared/browser-form-sends'
+import { parseWorkAnswer, pickFrame, readHeldWrite } from '../shared/browser-frame-writes'
 
 const HOST = 'forms.example.test'
-/** Each button by its name, with where the operator is told it sends. */
-function told(body: string): Record<string, unknown> {
+/** The window of a page of the site, read as the app reads it. */
+function shown(body: string) {
   const dom = new JSDOM(`<!doctype html><html><body>${body}</body></html>`, { runScripts: 'dangerously', url: `https://${HOST}/rooms/4/edit?from=list` })
   const w = dom.window as unknown as { Element: { prototype: { getClientRects(): unknown[]; getBoundingClientRect(): unknown } }; eval(s: string): unknown; document: Document }
   Object.defineProperty((w as unknown as { HTMLElement: { prototype: object } }).HTMLElement.prototype, 'innerText', { get(this: Element) { return this.textContent } })
@@ -17,27 +19,94 @@ function told(body: string): Record<string, unknown> {
   w.Element.prototype.getClientRects = () => [box]
   w.Element.prototype.getBoundingClientRect = () => box
   ;(w.document as unknown as { elementFromPoint(): null }).elementFromPoint = () => null
-  const page = pageMaterial(readBrowserPageSnapshot(w.eval(BROWSER_SNAPSHOT_SCRIPT), HOST)!) as { elements: Array<{ name: { outside: string }; sendsTo?: { path: { outside: string } } }> }
-  return Object.fromEntries(page.elements.filter(e => e.sendsTo).map(e => [e.name.outside, { ...e.sendsTo, path: e.sendsTo!.path.outside }]))
+  return { window: dom.window, page: readBrowserPageSnapshot(w.eval(BROWSER_SNAPSHOT_SCRIPT), HOST)! }
+}
+type Told = { method: string; path: string; query?: string; _method?: string }
+/** Each button by its name, with where the operator is told it sends. */
+function told(body: string): Record<string, Told> {
+  const page = pageMaterial(shown(body).page) as { elements: Array<{ name: { outside: string }; sendsTo?: { method: string; path: { outside: string }; query?: { outside: string }; _method?: string } }> }
+  return Object.fromEntries(page.elements.filter(e => e.sendsTo).map(e => [e.name.outside, { ...e.sendsTo!, path: e.sendsTo!.path.outside, ...(e.sendsTo!.query ? { query: e.sendsTo!.query.outside } : {}) } as Told]))
 }
 
 test('a form\'s button says where it sends: its form\'s address, its own when it has one, the page\'s when neither', () => {
   assert.deepEqual(told(`<form method="post" action="/rooms/4/draft"><input name="a"><button>残す</button><button formaction="/rooms/4/apply">申請する</button><input type="submit" value="送る"></form>
     <form method="POST"><button>この画面へ</button></form><form><button formmethod="post" formaction="../9/copy">写す</button></form>`), {
     残す: { method: 'POST', path: '/rooms/4/draft' }, 申請する: { method: 'POST', path: '/rooms/4/apply' }, 送る: { method: 'POST', path: '/rooms/4/draft' },
-    この画面へ: { method: 'POST', path: '/rooms/4/edit' }, 写す: { method: 'POST', path: '/rooms/9/copy' },
+    この画面へ: { method: 'POST', path: '/rooms/4/edit', query: 'from=list' }, 写す: { method: 'POST', path: '/rooms/9/copy' },
   })
 })
 
-test('the method a form says it stands for goes with it when a plan can name it; a field named like the form\'s own words does not hide them', () => {
+test('the method a form says it stands for goes with it however it is cased; a field named like the form\'s own words does not hide them', () => {
   assert.deepEqual(told(`<form method="post" action="/rooms/4"><input type="hidden" name="_method" value="PUT"><input name="action" value="/x"><input name="method" value="get"><input name="getAttribute"><input name="querySelector"><button>直す</button></form>
     <form id="f" method="post" action="/rooms/6?key=k-9"><input type="hidden" name="_method" value="DELETE" disabled><button>写す</button></form><form method="post" action="/rooms/7" id="g"><button>やめる</button></form><input type="hidden" name="_method" value="PATCH" form="g">
-    <form method="post" action="/rooms/5"><input type="hidden" name="_method" value="put"><button>消す</button></form>`), {
-    直す: { method: 'POST', path: '/rooms/4', _method: 'PUT' }, 写す: { method: 'POST', path: '/rooms/6' }, やめる: { method: 'POST', path: '/rooms/7', _method: 'PATCH' }, 消す: { method: 'POST', path: '/rooms/5' },
+    <form method="post" action="/rooms/5"><input type="hidden" name="_method" value="delete"><button>消す</button></form>`), {
+    直す: { method: 'POST', path: '/rooms/4', _method: 'PUT' }, 写す: { method: 'POST', path: '/rooms/6', query: 'key=k-9' }, やめる: { method: 'POST', path: '/rooms/7', _method: 'PATCH' }, 消す: { method: 'POST', path: '/rooms/5', _method: 'DELETE' },
+  })
+})
+
+test('what follows the ? goes with the address when a plan can name it, never a key of the form\'s', () => {
+  assert.deepEqual(told(`<form method="post" action="/rooms?id=4&amp;tab=2"><button>直す</button></form><form method="post" action="/rooms?token=k-9"><button>送る</button></form>
+    <form method="post" action="/rooms?back=%2Flist"><button>戻す</button></form><form method="post" action="/rooms?_method=delete"><button>変える</button></form>`), {
+    直す: { method: 'POST', path: '/rooms', query: 'id=4&tab=2' }, 送る: { method: 'POST', path: '/rooms' }, 戻す: { method: 'POST', path: '/rooms' }, 変える: { method: 'POST', path: '/rooms' },
   })
 })
 
 test('none is told where nothing is sent by the form, or it goes to another site', () => {
   assert.deepEqual(told(`<form action="/search"><button>探す</button></form><form method="post" action="/a"><button type="button">開く</button><button type="reset">消す</button></form>
     <button>外のボタン</button><form method="post" action="https://other.example.test/a"><button>よそへ</button></form><form method="dialog"><button>閉じる</button></form>`), {})
+})
+
+/** What the page itself sends when the button is pressed: the browser's own form rules, not the app's reading of them. */
+function sent(body: string) {
+  const { window } = shown(body)
+  let out: { url: string; body: string } | null = null
+  window.document.addEventListener('submit', (e) => {
+    e.preventDefault()
+    const form = e.target as HTMLFormElement, by = (e as SubmitEvent).submitter as HTMLButtonElement | null
+    out = {
+      url: new URL((by?.hasAttribute('formaction') ? by.getAttribute('formaction') : form.getAttribute('action')) || window.location.href, window.location.href).href,
+      body: new URLSearchParams([...new window.FormData(form)].map(([k, v]) => [k, String(v)])).toString(),
+    }
+  })
+  window.document.querySelector<HTMLElement>('button, input[type=image]')!.click()
+  assert.ok(out, 'the page sends')
+  return out as { url: string; body: string }
+}
+/** The write as the operator plans it from what it was told, and whether the app says at once that it cannot be sent. */
+function planned(body: string) {
+  const [to] = Object.values(told(body))
+  const read = parseWorkAnswer(JSON.stringify({ do: 'plan', summary: 's', affects: '', values: [], unread: [], writes: [{ method: to.method, path: to.path, max: 1, ...(to.query ? { query: to.query } : {}), ...(to._method ? { fields: { _method: to._method } } : {}) }] }), { snapshot: null, items: 0, phase: 'preview', adhoc: true, domain: HOST })
+  const writes = 'answer' in read && read.answer.do === 'plan' ? read.answer.writes : null
+  const forms = createFormSends()
+  forms.saw(shown(body).page)
+  return { writes, cannot: writes !== null && forms.cannotSend(writes) }
+}
+const fits = (body: string) => {
+  const { writes } = planned(body), { url, body: text } = sent(body)
+  const held = readHeldWrite({ method: 'POST', url, host: HOST, contentType: 'application/x-www-form-urlencoded', body: { kind: 'text', text } })
+  if (!held.ok || !writes) return false
+  return 'frame' in pickFrame(writes.map((w, i) => ({ frame: i + 1, method: w.method, path: w.path, query: w.query ?? null, fields: w.fields, max: w.max, left: w.max })), held.shape)
+}
+
+test('a plan written as told is met by what the page really sends', () => {
+  for (const body of [
+    '<form method="post" action="/rooms/4/reply"><input name="a" value="1"><button>送る</button></form>', '<form method="post"><button>送る</button></form>',
+    '<form method="post" action="/rooms?id=4&amp;tab=2"><button>送る</button></form>', '<form method="post" action="/rooms/4"><input type="hidden" name="_method" value="patch"><button>送る</button></form>',
+    '<form method="post" action="/rooms/4?tab=2"><input type="hidden" name="_method" value="delete"><button formaction="/rooms/5?tab=3">送る</button></form>',
+    '<form method="post" action="/rooms/4"><input type="hidden" name="_method" value="put" disabled><input type="image" alt="送る" src="/a.png"></form>',
+  ]) assert.deepEqual([body, fits(body), planned(body).cannot], [body, true, false])
+})
+
+test('a form no plan can name is said before the member is asked, not after they pressed', () => {
+  const two = '<form method="post" action="/rooms/4"><input type="hidden" name="_method" value="put"><input type="hidden" name="_method" value="patch"><button>送る</button></form>'
+  for (const body of [
+    two, '<form method="post" action="/rooms?back=%2Flist"><button>送る</button></form>', '<form method="post" action="/rooms?tab="><button>送る</button></form>',
+    '<form method="post" action="/rooms?_method=delete"><button>送る</button></form>', '<form method="post" action="/rooms/4"><input type="hidden" name="_method" value="GET"><button>送る</button></form>',
+  ]) assert.deepEqual([body, fits(body), planned(body).cannot], [body, false, true])
+  // Another form seen makes the same write as planned: that one is asked about as ever.
+  const forms = createFormSends()
+  forms.saw(shown(two).page)
+  forms.saw(shown('<form method="post" action="/rooms/4"><button>写す</button></form>').page)
+  const write = { method: 'POST' as const, path: '/rooms/{n}', max: 1, fields: {} }
+  assert.deepEqual([forms.cannotSend([write]), forms.cannotSend([{ ...write, fields: { _method: 'PUT' } }]), forms.cannotSend([{ ...write, path: '/halls/{n}' }])], [false, true, false])
 })
