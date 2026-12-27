@@ -129,7 +129,7 @@ const WORDS_PATHS: Record<WordsPath, (marked: boolean) => Promise<boolean>> = {
     } finally { forgetPrivateReads(w.tomariId); forgetPrivateReads('handed-0001') }
   },
   // 「全部忘れる」 cleared とまり's record of the hand-off: the source kept with the consultation when it was handed
-  // (main.ts `handedTo`, called by the hand-off's claim) still names とまり.
+  // (wire.ts `handedTo`, called by the hand-off's claim) still names とまり.
   'tomari-hand-off-after-forget-all': async marked => {
     const w = await tomariWorld()
     const { marks, again } = keptMarks()

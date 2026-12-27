@@ -10,24 +10,23 @@
  *
  * Pure (no Node): the page runs it. What the FDE writes is read in prepared-script.ts.
  */
-import { mayApprove, type ApproverSpec } from '../../../shared/core/approvals'
-import { parseYen, yenText } from '../../../shared/core/money'
+import type { ApproverSpec } from '../../../shared/core/approvals'
 import { pressOutcome, restsOnOf, slotGate, type SlotState } from '../../../shared/core/prepared-press'
-import type { ApprovalFieldView, ApprovalView } from '../../../shared/types/approvals'
+import type { DecideItemView } from '../../../shared/types/decide-list'
 import type { MailRecipientView, OutboundMailView } from '../../../shared/types/outbound-mail'
 import type { PreparedSetView, PressAnswer, PressSlotResult } from '../../../shared/types/prepared-press'
 import type { LedgerValue, PluginManifest } from '../contract'
 import type { World } from '../world'
-import { outsideValue } from './outside-look'
+import { hashOf, type AskedChange, type AskedKeeper } from './approvals'
 
 export type PluginStepSend = NonNullable<PluginManifest['steps'][string]['sends']>[number]
 /** What the run put in a slot. `null`: an optional one it left empty. */
 export type PreparedContent =
   | { kind: 'mail'; to: string[]; cc: string[]; subject: string; body: string }
   | {
-    kind: 'operation'; fields: Record<string, LedgerValue>; label: string; service: string
+    kind: 'operation'; fields: Record<string, LedgerValue>
     /** Who gives its OK, by the plugin's mapping (`approval_by`). */
-    approver: ApproverSpec; approverLabel: string
+    approver: ApproverSpec
     /** The meeting's own words it rests on. */
     quote: string | null
   }
@@ -40,24 +39,12 @@ export interface PreparedScript {
 }
 
 /** What the guide says from the first press on, on every step after it. */
-export const NOT_SENT_NOTE = 'デモなので送っていません。カードに「送りました」と出ても、メールも、外のサービスへの書き込みも、どこにも出ていません。'
+export const NOT_SENT_NOTE = 'デモなので送っていません。「送りました」「なりました」と出ても、メールも外のサービスへの書き込みも、出ていません。'
 
 /** `名前 <address>`, or the address alone. */
 export function mailPerson(text: string): { name: string; email: string } | null {
   const [, name, email] = /^(?:(.*?)\s*<)?([^<>]*)>?$/.exec(text.trim()) ?? []
   return email && /^[^\s@]+@[^\s@]+$/.test(email) ? { name: name || email, email } : null
-}
-
-/** 64 hex digits that change with the text: the page only compares them (nothing is protected by it). */
-function hashOf(value: unknown): string {
-  const text = JSON.stringify(value)
-  let out = ''
-  for (let seed = 0; seed < 8; seed++) {
-    let h = 0x811c9dc5 ^ (seed * 0x9e3779b1)
-    for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193)
-    out += (h >>> 0).toString(16).padStart(8, '0')
-  }
-  return `sha256:${out}`
 }
 
 interface SlotNow {
@@ -70,6 +57,8 @@ interface SlotNow {
   version: number
   sentAt: string | null
   byPerson: boolean
+  /** Another person's OK of it, from their own card. */
+  outcome: AskedChange['outcome']
 }
 interface SetNow { step: number; runId: string; script: PreparedScript; by: string; slots: SlotNow[]; at: string; pressing: boolean }
 
@@ -90,7 +79,6 @@ export function createPreparedSets(deps: {
 }) {
   const { world, now, viewer } = deps
   const sets: SetNow[] = []
-  const personOf = (id: string) => world.data.people.find(p => p.id === id)
   const recordOf = (id: string) => { const m = world.memberOf(viewer()); const got = m && world.get(m, id); return got && got.ok ? got.value.record : null }
   const idOf = (s: SetNow, i: number): string | null => {
     const { content } = s.slots[i]
@@ -103,21 +91,14 @@ export function createPreparedSets(deps: {
     return null
   }
 
-  /** Whether the one looking may give this change's OK themselves (approvals.ts, the server's own question). */
-  function mayGive(spec: ApproverSpec, by: string): boolean {
-    const p = personOf(viewer())
-    const role = spec.startsWith('role:') ? spec.slice('role:'.length) : null
-    return mayApprove(spec, {
-      isRequester: viewer() === by, isDeptManager: p?.deptManager === true, isAdmin: p?.role === 'owner' || p?.role === 'admin',
-      holdsRole: role !== null && world.holdsRole('', '', role, viewer()),
-    })
-  }
+  /** Whether the one it was prepared for gives this change's OK by the one press; else it waits for the other person's own. */
+  const byThePress = (s: SetNow, spec: ApproverSpec) => world.mayGiveOk(spec, s.by, s.by)
   /** Each slot as a press now would meet it (the server's `slotViews`). */
   function states(s: SetNow): Array<SlotState | 'ready'> {
     const sends = s.slots.map(x => x.send)
     const before: SlotState[] = []
     return s.slots.map((x, i) => {
-      const back = x.became ?? (x.content === null ? 'absent' : x.content.kind === 'operation' && !mayGive(x.content.approver, s.by) ? 'waiting' : null)
+      const back = x.became ?? (x.content === null ? 'absent' : x.content.kind === 'operation' && !byThePress(s, x.content.approver) ? 'waiting' : null)
       const gate = back === null ? slotGate(sends, i, before) : null
       const state = back ?? (gate === 'hold' ? 'held' : gate === 'wait' ? 'waiting' : 'ready')
       before.push(state === 'ready' ? 'sent' : state)
@@ -146,32 +127,15 @@ export function createPreparedSets(deps: {
       linkCount: 0, meetingId: null, bundleId: null, sentAt, providerMessageId: null, lastChangedBy: byPerson ? 'human' : 'ai', wordsBy: byPerson ? 'human' : 'ai', updatedAt: s.at,
     }
   }
-  function approvalOf(s: SetNow, at: number): ApprovalView | null {
-    const { content, before, became } = s.slots[at]
+  /** A change of a set as the 「承認のお願い」 it is (approvals.ts); null: that slot asks nobody. */
+  function askedOf(s: SetNow, at: number): AskedChange | null {
+    const { content, before, became, outcome } = s.slots[at]
     const op = s.slots[at].send
-    const rec = recordOf(s.script.record)
-    if (content?.kind !== 'operation' || op.kind !== 'operation' || !rec) return null
-    const def = world.types.get(rec.type)
-    const shown = (f: string, v: LedgerValue) => (v === null || v === '' ? '（空）' : outsideValue(def, f, v, id => personOf(id)?.name ?? null))
-    const changes = Object.entries(content.fields).map(([field, after]): ApprovalFieldView => {
-      const money = def?.fields[field]?.money === true
-      const [b, a] = money ? [parseYen(before[field]), parseYen(after)] : [null, null]
-      const diff = b !== null && a !== null && a !== b ? parseYen(Math.abs(a - b)) : null
-      return {
-        field, label: def?.fields[field]?.label ?? field, before: before[field] as ApprovalFieldView['before'], after: after as ApprovalFieldView['after'],
-        beforeShown: shown(field, before[field]), afterShown: shown(field, after), changePercent: null,
-        mark: money ? 'money' : null, diffShown: diff === null ? null : `${a! > b! ? '+' : '−'}${yenText(diff)}`,
-      }
-    })
-    const role = content.approver.startsWith('role:') ? content.approver.slice('role:'.length) : null
-    const pending = became === null
+    if (content?.kind !== 'operation' || op.kind !== 'operation') return null
     return {
-      id: idOf(s, at)!, state: pending ? 'pending' : became === 'sent' ? 'approved' : 'stale', recordVersion: 1, pluginId: world.manifest.id, operation: op.operation,
-      operationLabel: content.label, systemLabel: content.service, recordId: rec.id, recordTitle: rec.title, changes, create: null, similar: null,
-      basis: { meetingId: null, meetingTitle: null, quote: content.quote }, precedents: { total: 0, items: [] }, materials: [], proposedReason: null,
-      requestedBy: s.by, requestedByAi: true, approver: mayGive(content.approver, s.by) ? s.by : null,
-      approverRule: role === null ? content.approver as ApprovalView['approverRule'] : 'role', ...(role === null ? {} : { approverRole: role }), approverRuleLabel: content.approverLabel,
-      hash: hashAt(s, at)!, version: 1, createdAt: s.at, viewerMayApprove: pending && mayGive(content.approver, s.by), viewerIsRequester: true, outcome: null,
+      id: idOf(s, at)!, state: became === null ? 'pending' : became === 'sent' ? 'approved' : 'stale', recordId: s.script.record, operation: op.operation,
+      fields: content.fields, before, approver: content.approver, requestedBy: s.by, requestedByAi: true, quote: content.quote, note: null, at: s.at, outcome,
+      hash: hashAt(s, at)!, inSet: byThePress(s, content.approver),
     }
   }
 
@@ -200,7 +164,7 @@ export function createPreparedSets(deps: {
       sets.unshift({
         step, runId: `run-demo${String(step).padStart(4, '0')}`, script, by, at: now(), pressing: false,
         slots: script.slots.map(({ send: declared, content }) => ({
-          send: declared, content: structuredClone(content), became: null, version: 1, sentAt: null, byPerson: false,
+          send: declared, content: structuredClone(content), became: null, version: 1, sentAt: null, byPerson: false, outcome: null,
           before: content?.kind === 'operation' ? Object.fromEntries(Object.keys(content.fields).map(f => [f, (fields[f] ?? null) as LedgerValue])) : {},
         })),
       })
@@ -211,7 +175,27 @@ export function createPreparedSets(deps: {
       return s ? view(s) : null
     },
     mail(id: string): OutboundMailView | null { const f = find(id); return f && draftOf(f.set, f.at) },
-    approval(id: string): ApprovalView | null { const f = find(id); return f && approvalOf(f.set, f.at) },
+    /** Their rows of 決めること: a set still to press is one row that opens its record (client/shared/decide-inbox.ts). */
+    rows: (): DecideItemView[] => sets.flatMap((s, n): DecideItemView[] => {
+      const record = recordOf(s.script.record)
+      const count = states(s).filter(x => x === 'ready').length
+      if (s.by !== viewer() || !record || count === 0 || sets.findIndex(x => x.script.record === s.script.record && x.by === s.by) !== n) return []
+      const own = s.slots.some((x, i) => x.send.kind === 'operation' && states(s)[i] === 'ready') ? { kind: 'approval' as const } : { kind: 'came_back' as const, back: 'draft_ready' as const }
+      return [{ ...own, key: `record:${record.id}`, recordId: record.id, recordType: record.type, title: record.title, at: s.at, due: null, set: { key: `set:${s.runId}`, recordId: record.id, title: record.title, count } }]
+    }),
+    /** Its changes as 「承認のお願い」, for whoever gives their OK (approvals.ts); an OK given there does that change alone. */
+    asks: {
+      asked: () => sets.flatMap(s => s.slots.flatMap((_x, i) => askedOf(s, i) ?? [])),
+      async approve(id, by, reason) {
+        for (const s of sets) for (let i = 0; i < s.slots.length; i++) {
+          if (askedOf(s, i)?.id !== id) continue
+          const r = await send(s, i)
+          s.slots[i].outcome = { by, at: now(), note: reason }
+          return r.state === 'sent' ? { ok: true } : { ok: false, code: r.code ?? 'REFUSED', error: r.error ?? '書けませんでした' }
+        }
+        return { ok: false, code: 'APPROVAL_NOT_FOUND', error: '（デモ）見本にないお願いです' }
+      },
+    } satisfies AskedKeeper,
 
     /** What the person changed in the mail's own card: a new text, so a new hash (the set is read again before a press). */
     editMail(id: string, change: { subject?: string; body?: string; toRefs?: string[]; ccRefs?: string[] }): MailPress {
