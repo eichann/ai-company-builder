@@ -2672,6 +2672,10 @@ test('sent is not done: "済みました" only when reading back matches what wa
   // The sent memo reads as sent, the promised title is not shown: still not confirmed.
   const missing = await run({ '/coupons/4242': '{"memo":"m"}' }, '{"title":"冬のクーポン","memo":"m"}')
   assert.ok(missing.words.startsWith(W.doneOnward(false)), missing.words)
+  // Shown in part: what is not there is said with the values; what the procedure itself fixes is nothing the person gave.
+  const part = workWorld({ promise: true, answers: [CLICK_SAVE, DONE_PLAIN], reads: { '/coupons/4242': '{"title":"冬のクーポン"}' }, saveBody: '{"title":"冬のクーポン","memo":"m","kind":"1"}', frameStart: () => ({ kind: 'ok', value: { ...BOUND({ fields: { kind: '1' } }), afterRead: ['/coupons/{created}'] } }) })
+  await part.tool.execute({ site: HOST, task: 'いつものクーポン', skill: 'coupons', values: PERSON })
+  assert.match(JSON.stringify(viewOf(part.wiring)?.card), new RegExp(CW.notShown(['memo'])))
   // The card with nothing read back and nothing compared is never all ✓.
   assert.equal(workResultCard({ end: { kind: 'done' }, summary: 'x', writes: [], inDoubt: [], afterReads: [], checks: [], comparedName: null }).state, 'not_read')
 })
