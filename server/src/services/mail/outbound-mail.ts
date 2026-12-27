@@ -50,7 +50,7 @@ import { memberSaid, provenNotSent, sendOutcomeOf } from '../../../shared/core/s
 import { CHAT_NOT_SHOWN_TEXT, CHAT_START_WORDS, earlierNotShownText, namesWhomShown, OUTBOUND_CHANNEL_WORDS, type EarlierToSame } from '../../../shared/core/outbound-words'
 import type { LedgerEntry, LedgerValue } from '../../../shared/core/record-ledger'
 import { RECORD_ID_RE } from '../../../shared/core/records'
-import type { MailAlreadySent, MailAttachmentView, MailRecipientsView, MailRecipientView, MailSendAnswer, OutboundMailState, OutboundMailView, RecordDocument } from '../../../shared/types/outbound-mail'
+import type { MailAfterSent, MailAlreadySent, MailAttachmentView, MailRecipientsView, MailRecipientView, MailSendAnswer, OutboundMailState, OutboundMailView, RecordDocument } from '../../../shared/types/outbound-mail'
 import type { FilledDocument } from '../../../shared/types/plugin-bridge-answers'
 import type { Clock, IdGenerator } from '../../ports/clock'
 import type { ChatSender, ChatSendResult } from '../../ports/chat'
@@ -235,6 +235,8 @@ export interface OutboundMailDeps {
   reviewDoneAwaited?: (companyId: string, userId: string) => boolean
   /** The member's own mail or reply, drafted in the run `runId`, went out: their press on what that run brought (plugin-steps.ts `pressed`). */
   sentOfRun?: (member: Member, runId: string) => void
+  /** What a mail's going out moves (a plugin step's `on_sent`): told on its card, and done once it is sent (plugin-steps.ts). Absent: nothing. */
+  onSent?: { tells: (member: Member, messageId: string) => MailAfterSent | null; moves: (member: Member, messageId: string) => Promise<void> }
   /**
    * The meeting's calendar attendees, re-read from Google now; null when they cannot be read (minutes, G7). `still`: the
    * right they were read with, asked again synchronously after every later await (minutes.ts `attendsNow`).
@@ -704,6 +706,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       // Never once the body is gone (retention; a version an older build cleaned keeps its column, but it is not shown).
       ...(mail.authorId === member.userId && mail.bodyDeletedAt === null && body !== null && (v.basis || (v.actorKind === 'ai' && !start)) ? { basis: replyContext.basisView(member, v.basis ?? null) } : {}),
       ...(schedule ? { schedule } : {}),
+      ...(mail.authorId === member.userId && !isChat(fields) && s.state !== 'discarded' ? toldAfterSent(member, mail.messageId) : {}),
       ...(s.state === 'draft' && mail.authorId === member.userId ? shownEarlier(earlierToSame(member, mail)) : {}),
       // Only her own draft, only with a time the rule still takes now: whether sending it would put it on her calendar (audit H04).
       ...(schedule && s.state === 'draft' && mail.authorId === member.userId ? {
@@ -1245,7 +1248,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       const gmailId = isObj(result.json) && typeof result.json.id === 'string' && /^[A-Za-z0-9_-]{1,100}$/.test(result.json.id) ? result.json.id : null
       if (!handle.outbound.finishSend(sendId, sendOutcomeOf(result), null, gmailId, at)) return lateAnswer(member, d.mail, MAIL_UNKNOWN_TEXT)
       const threadId = isObj(result.json) && typeof result.json.threadId === 'string' && /^[A-Za-z0-9_-]{1,100}$/.test(result.json.threadId) ? result.json.threadId : null
-      const answer = finishSent(member, d.mail, recordVersion, at, gmailId, content.to.concat(content.cc), actor, sendId, { threadId, waitDay }, resendNote(gate.reason))
+      const answer = await movedOn(member, d.mail, finishSent(member, d.mail, recordVersion, at, gmailId, content.to.concat(content.cc), actor, sendId, { threadId, waitDay }, resendNote(gate.reason)))
       // Everything of the send is settled and answered: what is told here can neither delay nor fail it.
       for (const listen of sentListeners) {
         try { listen(member.companyId, member.userId) } catch (err) { logError('outbound-mail', 'sent listener failed', err) }
@@ -1447,6 +1450,18 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
   function tellRun(member: Member, mail: OutboundMailRow): void {
     const runId = companyData.forCompany(member.companyId).records.ledger(mail.messageId)[0]?.runId
     if (runId) deps.sentOfRun?.(member, runId)
+  }
+
+  const toldAfterSent = (member: Member, messageId: string): Pick<OutboundMailView, 'afterSent'> => {
+    const afterSent = deps.onSent?.tells(member, messageId)
+    return afterSent ? { afterSent } : {}
+  }
+  /** Its last act once a mail is `sent`: the record it moves, then the mail as it reads after that. The send's own answer never changes. */
+  async function movedOn(member: Member, mail: OutboundMailRow, answer: Outcome<MailSendAnswer>): Promise<Outcome<MailSendAnswer>> {
+    if (!answer.ok || !deps.onSent) return answer
+    await deps.onSent.moves(member, mail.messageId)
+    const draft = viewOf(member, mail, mail.messageId)
+    return draft ? ok({ ...answer.value, draft }) : answer
   }
 
   /** The fields of a やること the app may finish now, or null. */
@@ -2596,7 +2611,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     onMailSent(listen: (companyId: string, userId: string) => void): void { sentListeners.push(listen) },
 
     /** After an unknown send: POST /outbound/:id/resolve { sent }. sent → `sent`; not sent → back to `draft` (sending again needs この内容で送る again). */
-    resolve(member: Member, messageId: unknown, rawBody: unknown): Outcome<{ draft: OutboundMailView }> {
+    async resolve(member: Member, messageId: unknown, rawBody: unknown): Promise<Outcome<{ draft: OutboundMailView }>> {
       const off = enabled(member.companyId)
       if (off) return off
       const d = ownDraft(member, messageId)
@@ -2615,9 +2630,9 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
         if (v) to = [...v.to, ...v.cc].map(r => r.email)
         const r = isChat(d.fields)
           ? finishChatSent(member, d.mail, d.recordVersion, at, null, { channelId: '', threadTs: '' }, actor, resendNote(last?.resendReason))
-          : finishSent(member, d.mail, d.recordVersion, at, null, to, actor, last?.id ?? null, {
+          : await movedOn(member, d.mail, finishSent(member, d.mail, d.recordVersion, at, null, to, actor, last?.id ?? null, {
             threadId: null, waitDay: typeof d.fields.reply_wait_until === 'string' ? d.fields.reply_wait_until : null,
-          }, resendNote(last?.resendReason))
+          }, resendNote(last?.resendReason)))
         return r.ok ? ok({ draft: r.value.draft }) : r
       }
       // Not sent: the 「返事を待つ」 of that try is chosen again at the next この内容で送る.

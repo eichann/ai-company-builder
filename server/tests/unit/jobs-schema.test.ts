@@ -55,6 +55,8 @@ const LATER_INDEXES = [
   'idx_plugin_operations_approval',
   // 「直す」 (services/prepared-press.ts): one correction per run, the runs that hold a prepared thing, what a run wrote.
   'idx_ai_runs_revises',
+  // The runs of one subject, closed ones too.
+  'idx_ai_runs_subject',
   'idx_ai_run_operations_ref',
   'idx_record_ledger_run',
 ]

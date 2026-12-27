@@ -21,6 +21,8 @@ export const EMPTY_PAGE = 'about:blank'
 /** The site's own window opens within this long after a real press (Chromium's own span for one press), and its gate is on within the next. */
 const SECOND_WINDOW_PRESS_MS = 5_000
 const SECOND_WINDOW_GATE_MS = 10_000
+/** A first page broken off may be a file on its way: the browser says so within this long, and of a window gone by then it names none. */
+const SECOND_WINDOW_FILE_MS = 1_000
 /** How long a script of main's own world is waited for. */
 const SCRIPT_MS = 5_000
 /**
@@ -176,6 +178,8 @@ export function createSitePages<Window extends SiteWindow<Page>, Page extends Si
         let waiting: string | null = null
         let gated = false
         let opening = 0
+        let fileCame = false
+        own.fileCame = () => { fileCame = true }
         const openWaiting = async () => {
           const to = waiting
           waiting = null
@@ -185,6 +189,13 @@ export function createSitePages<Window extends SiteWindow<Page>, Page extends Si
           } catch {
             // The end of the move broken off may be taken for this one's: known once the window stops loading.
             if (!c.isDestroyed() && c.isLoading()) await new Promise<void>(resolve => { c.once('did-stop-loading', () => resolve()); c.once('destroyed', () => resolve()) })
+            // Whoever takes a file has to be told which window brought it: this one stays until then, and
+            // is not closed inside the browser's own event for the file.
+            if (state.files && !fileCame && !c.isDestroyed()) await new Promise<void>(resolve => {
+              const timer = setTimeout(resolve, SECOND_WINDOW_FILE_MS)
+              own.fileCame = () => { clearTimeout(timer); setImmediate(resolve) }
+              c.once('destroyed', () => { clearTimeout(timer); resolve() })
+            })
             // Its first page never came (refused, offline): no empty window is left in the operator's way.
             if (second === page && !page.shown && mine === opening) closeSecond()
           }
