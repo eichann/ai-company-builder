@@ -23,6 +23,8 @@ export interface SiteFrom {
   at: string
   /** What it was read from: the page's own line, or the app's word for the site's answer to a write (`CARRIED_WORDS.answered`). */
   line: string
+  /** The AI's reading (`CarriedValue.byAi`): set where the value goes into a write, for the card before it is sent. */
+  byAi?: ByAi
 }
 /** Answered by a 業務の関数, by the names a person knows it by: which value of its answer (null: it has the one), on which values. */
 export interface CalcFrom {
@@ -64,7 +66,8 @@ export function readCarriedFrom(v: unknown): CarriedFrom | null {
     if (!given || given.length > COMPUTE_LIMITS.inputs || !given.every(g => g && str(g.label, 200) && str(g.value, GIVEN_MAX))) return null
     return { calc: f.calc, answer: f.answer, at: f.at, given: given.map(g => ({ label: g!.label as string, value: g!.value as string })), reads: f.reads }
   }
-  return str(f.site, 300) && str(f.line, 400) ? { site: f.site, at: f.at, line: f.line } : null
+  if (f.byAi !== undefined && f.byAi !== 'whole' && f.byAi !== 'part') return null
+  return str(f.site, 300) && str(f.line, 400) ? { site: f.site, at: f.at, line: f.line, ...(f.byAi ? { byAi: f.byAi } : {}) } : null
 }
 
 /** A read value as it is typed into a site; null: nothing to carry (unsure, or a choice, whose id means something to its caller only). */
@@ -165,7 +168,7 @@ export const CARRIED_WORDS = {
   /** `absent`: whether a value stands nowhere in what the member wrote (the AI put it there). */
   cardFrom: (from: CarriedFrom, when: string, absent: (value: string) => boolean = () => false) => ('calc' in from
     ? `${from.reads ? `会社の記録を読んで ${when} に計算。` : ''}計算「${from.calc}」の${from.answer === null ? '答え' : `「${from.answer}」`}（入れた値：${from.given.map(g => `${g.label} ${g.value}${absent(g.value) ? '（相談に書いていない値）' : ''}`).join('、') || 'なし'}）`
-    : `${from.site} で ${when} に読んだ値（元の文：「${from.line}」）`),
+    : `${from.site} で ${when} に読んだ値${from.line === '' ? '' : `（元の文：「${from.line}」）`}${from.byAi ? `。AI の読みなので、合っているか見てください${from.byAi === 'part' ? '（画面では、前後に別の字もあります）' : ''}` : ''}`),
   /** In place of a line, for a number the site answered to a write: its answer is no line of a page anyone saw. */
   answered: '送った時に、サイトが答えた番号',
   /** Added to a line of the page it ended on: the value stood on a page before the send too. */
@@ -252,6 +255,8 @@ export function calcWordsForAi(values: ReadonlyArray<CarriedValue<CalcFrom>>, un
   return { carryNote: notes.join('\n'), ...(values.length > 0 ? { carry: Object.fromEntries(values.map(v => [v.label, refOf(v)])) } : {}) }
 }
 
+const fromOf = (v: CarriedValue): CarriedFrom => ('calc' in v.from || !v.byAi ? { ...v.from } : { ...v.from, byAi: v.byAi })
+
 /** A write task's values with each reference replaced by the value it names, or why the task does not start. */
 export function withCarriedValues(
   input: { task: string; said?: readonly string[]; items: readonly string[]; values?: readonly WorkValue[] },
@@ -266,7 +271,7 @@ export function withCarriedValues(
     if (!looksLikeRef(v.value)) {
       const read = same(v.value)
       // The AI is shown a text's brackets and widths in one form: the site gets the letters that were read.
-      values.push(read ? { ...v, ...(read.kind === 'text' ? { value: read.text } : {}), from: { ...read.from } } : v)
+      values.push(read ? { ...v, ...(read.kind === 'text' ? { value: read.text } : {}), from: fromOf(read) } : v)
       continue
     }
     const m = REF_RE.exec(v.value.trim())
@@ -274,7 +279,7 @@ export function withCarriedValues(
     const carried = named(m, find)
     if (!carried) return { refused: (m[1] === HEADS.calc ? CARRIED_WORDS.calcGone : CARRIED_WORDS.gone)(Number(m[2])) }
     if (carried.kind === 'choice') return { refused: CARRIED_WORDS.choiceToSite }
-    values.push({ label: v.label, value: carried.text, from: { ...carried.from } })
+    values.push({ label: v.label, value: carried.text, from: fromOf(carried) })
   }
   return { values }
 }

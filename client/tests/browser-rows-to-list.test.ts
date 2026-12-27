@@ -12,6 +12,7 @@ import { siteAtWork, BROWSER_WORK_TOOL_ID } from '../shared/browser-browse'
 import { listTableView, rowOpen } from '../shared/browser-list'
 import { again, leftAside, leftOutBefore, nextRow, pressRest, reopened, rowEnded, sending, startList, takeBefore, type ListRun } from '../shared/browser-list-run'
 import { browserOperatorArgs } from '../shared/browser-operator'
+import { CARRIED_WORDS, readCarriedFrom, withCarriedValues } from '../shared/browser-carried'
 import { checkedAside, narrowedTo, readRowChoice, readRowColumns, rowChoiceMaterial, rowColumnsMaterial, ROWS_TO_LIST_LIMITS, ROWS_TO_LIST_WORDS as W, type ReceivedRows } from '../shared/browser-rows-to-list'
 
 const MARK = 'しるしの語'
@@ -229,5 +230,24 @@ describe('the tool', () => {
   it('while the rows are gone over, the chat says so with how many', () => {
     assert.deepEqual(siteAtWork(BROWSER_WORK_TOOL_ID, { ...ask, list: { rows, labels: ['a'] } }), { host: ask.site, task: '表を確かめています（48行）' })
     assert.equal(siteAtWork(BROWSER_WORK_TOOL_ID, { ...ask, list: { file: 'a.csv' } })!.task, '登録する')
+  })
+})
+
+describe('a value the AI read, on the card before it is sent', () => {
+  const value = (more: object) => ({ number: 1, label: '人数', kind: 'text' as const, text: '24名', from: { site: 'a.test', at: '2026-12-27T00:00:00.000Z', line: '人数 | 24名' }, ...more })
+  const sent = (more: object, by: 'name' | 'text' = 'name') => {
+    const got = withCarriedValues({ task: 't', items: [], values: [{ label: '人数', value: by === 'name' ? '<<読んだ値1>>' : '24名' }] }, () => value(more), () => value(more))
+    assert.ok('values' in got)
+    return CARRIED_WORDS.cardFrom(readCarriedFrom(structuredClone(got.values[0].from))!, '12/27 9:00')
+  }
+
+  it('is said to be the AI\'s, named or written out; one the app made sure of is not', () => {
+    assert.match(sent({ byAi: 'whole' }), /AI の読みなので、合っているか見てください$/)
+    assert.match(sent({ byAi: 'part' }, 'text'), /前後に別の字もあります/)
+    assert.doesNotMatch(sent({}), /AI の読み/)
+  })
+
+  it('no line of the page: nothing is quoted', () => {
+    assert.doesNotMatch(sent({ from: { site: 'a.test', at: '2026-12-27T00:00:00.000Z', line: '' } }), /元の文/)
   })
 })
