@@ -162,11 +162,12 @@ export function wireGoogle(deps: GoogleWiringDeps) {
     records: (companyId, userId, limit) => repos.agentEvents.page(companyId, { category: 'broker', tool: GOOGLE_RELAY_TOOL, ...(userId ? { userId } : {}) }, null, limit),
   })
 
-  // The cells of ACB's own tab in a company spreadsheet (a sheet copy, services/sheet-copies.ts): Google's words in the
+  // The cells of a tab in a company spreadsheet (a sheet copy, services/sheet-copies.ts): Google's words in the
   // adapter, every call through the relay with the member's own permission (its stops, switch and cap).
   const spreadsheetCells = createGoogleSheetCells({
     call: req => googleRelay.coreCall(req),
     domainOf: companyId => shared.companyData.forCompany(companyId).connectors.client()?.domain ?? '',
+    sharedDrivesOf: companyId => (shared.companyData.forCompany(companyId).connectors.relaySettings()?.sharedDrives ?? []).map(d => d.driveId),
   })
 
   // Google Drive (google-drive.md): picked files and folders only (drive.file), through the one Google client.
