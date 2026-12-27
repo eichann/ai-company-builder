@@ -1,6 +1,9 @@
 /**
  * Approval requests and drafts (records read by their people) in a readable record's 経緯 and in a cut query
  * (security review 2026-12-13 #1, with records.md "Links in 経緯 and versions" and "No leaks").
+ *
+ * Guards too: a record detail repeats a send-back reason only from the ledger entries this reader is shown —
+ * when that judgement carries no reason, the detail carries none either.
  */
 import { beforeEach, describe, expect, it } from 'vitest'
 import Database from 'better-sqlite3'
@@ -110,5 +113,22 @@ describe('records read by their people, in 経緯 and in a cut query', () => {
     expect(q.records.map(r => r.id)).toEqual([mine])
     expect(ok(service.query(m('u-mallory'), { type: 'approval', countOnly: true })).total).toBe(1)
     expect(ok(service.query(m('u-alice'), { type: 'approval', countOnly: true })).total).toBe(30)
+  })
+
+  it('a detail repeats a send-back reason only as the shown ledger carries it, and only for one record opened', async () => {
+    const approval = raw('approval', null, 'sent_back', { requested_by: 'u-alice', assignee: 'u-owner', operation: 'x.y', approver_rule: 'admin' })
+    let note = ''
+    let ledgerReads = 0
+    const service = createRecordService({
+      companyData: source, concerned: concernedOver(source), clock: { now: () => TS, nowMs: () => 0 }, indexer: { schedule: async () => {} },
+      shownHistory: () => { ledgerReads++; return { ok: true, value: { entries: [{ action: 'send_back', toState: 'sent_back', actorId: 'u-owner', at: TS, note }] } } },
+    })
+    const read = async () => ok(await service.get(m('u-alice'), approval))
+    expect((await read()).sentBack).toBeUndefined()
+    note = '金額の根拠が足りません'
+    expect((await read()).sentBack).toEqual({ by: 'u-owner', at: TS, reason: note })
+    ledgerReads = 0
+    expect(ok(service.detailNow(m('u-alice'), approval)).sentBack).toBeUndefined()
+    expect(ledgerReads).toBe(0)
   })
 })
