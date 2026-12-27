@@ -60,7 +60,7 @@ for (const [name, work] of WORKS) {
     const w = await startRealWorld({ pluginDir: work.dir, fixturePath: work.data })
     try {
       const cases: AcceptanceCase[] = readCases(join(work.dir, '..', 'acceptance')).map(r => { if (!r.parsed.ok) assert.fail(r.parsed.problems.join()); return r.parsed.value })
-      assert.equal(cases.length, 3)
+      assert.equal(cases.length, 4)
       assert.deepEqual((await runCases(w, cases, '0.1.0')).filter(r => !r.pass).map(r => [r.case.file, r.failure]), [])
 
       const { fields, title } = JSON.parse(readFileSync(work.data, 'utf8')).records[0]
