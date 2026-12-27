@@ -49,12 +49,12 @@ actions:
 # 申し込み
 `
 const RESULTS = 'on_result: { done: registered, absent: look }'
-function errors(change: { step?: [string, string]; type?: [string, string] } = {}): string {
+function errors(change: { step?: [string, string]; type?: [string, string]; also?: string } = {}): string {
   const step = change.step ? STEP.replace(...change.step) : STEP
   const type = change.type ? ENTRY.replace(...change.type) : ENTRY
   if (change.step) expect(step).not.toBe(STEP)
   if (change.type) expect(type).not.toBe(ENTRY)
-  const r = validatePluginPackage({ manifest: plugin(step), types: { entry: type }, steps: { 'steps/register.md': '# 申し込む\n' }, mapping: null, ui: [] })
+  const r = validatePluginPackage({ manifest: `${plugin(step)}${change.also ?? ''}`, types: { entry: type }, steps: { 'steps/register.md': '# 申し込む\n' }, mapping: null, ui: [] })
   return r.ok ? '' : r.errors.join('\n')
 }
 
@@ -87,5 +87,21 @@ describe('on_result', () => {
     expect(errors({ step: [RESULTS, `on_result: { ${result}: registered }`] })).toMatch(/AI の手順「tell」が自動で始まります/)
     expect(errors({ step: [RESULTS, `on_result: { ${result}: close }`] })).toMatch(/終わりの状態「closed」へは進められません/)
     expect(errors({ step: [RESULTS, 'on_result: { done: close }'] })).toBe('')
+  })
+  it.each(['absent', 'partial', 'refused'])('%s never leads to where an AI begins once all is settled either; done may, and another state may', result => {
+    const type: [string, string] = ['  memo:', '  goes_with: { label: 一緒の申し込み, kind: record, target: entry, source: server }\n  memo:']
+    const sums = (state: string) => ({ type, also: `  sum:
+    label: まとめる
+    when: { all_settled: { of: entry, by: goes_with, about: entry, state: ${state} } }
+    start: ai_turn
+    procedure: { default: steps/register.md }
+    tools: [records]
+    actions: [entry.look]
+    creates: []
+` })
+    const lead = (r: string): [string, string] => [RESULTS, `on_result: { ${r}: look }`]
+    expect(errors({ ...sums('to_look'), step: lead(result) })).toMatch(/AI の手順「sum」が自動で始まります/)
+    expect(errors({ ...sums('to_look'), step: lead('done') })).toBe('')
+    expect(errors({ ...sums('registered'), step: lead(result) })).toBe('')
   })
 })
