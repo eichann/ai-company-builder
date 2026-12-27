@@ -60,6 +60,8 @@ export interface QueuedPluginStep {
   /** What happened for the record started it (step-arrival.ts): the server's id of it, and which kind it was. */
   arrivalId?: string
   startedBy?: 'arrivals' | 'settled' | 'replies'
+  /** The server lets the AI of such a run ask a person, and hands on the answer (step-arrival.ts); an older one takes no `continues`. */
+  asksPeople?: true
 }
 
 /** The step's deliverable folder from the server's answer, else the core's default from its label. */

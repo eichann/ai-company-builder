@@ -926,9 +926,11 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       && meetsMinimumAppVersion(repos.clientActivity.forCompany(companyId).get(userId)?.client_version, RUN_QUESTIONS_APP_VERSION),
     timeZoneOf: () => DEFAULT_COMPANY_TIME_ZONE,
     holidaysOf: companyId => taskSettings.settingsOf(companyId).companyHolidays.map(h => h.date),
+    // Lane C is built below: read only when a question is taken back.
+    givenUp: (companyId, runId) => stepArrivals.givenUp(companyId, runId),
     changed: (companyId, userIds) => push.notify(companyId, userIds, { kind: 'records', version: shared.ids.newToken().slice(0, 32) }),
   })
-  followQuestions = runQuestions.workMoved
+  followQuestions = (companyId, entry) => { runQuestions.workMoved(companyId, entry); stepArrivals.recordChanged(companyId, entry.recordId) }
   // 「もう一度」 of an occurrence (jobs.md, B PR 5b; composition/jobs.ts).
   const { jobRetry } = wireJobRetry({
     shared, jobs, agentStops, aiRuns, taskSettings,
@@ -1039,6 +1041,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     switchStops: stepSwitchStops,
     arrivals: {
       ids: shared.ids, transactions: shared.transactions, oneStepFrom: records.oneStepFrom, readByAllReaders: records.readByAllReaders, readersOf: records.readersOf, claimRun: aiRuns.claimArrival,
+      goesOnFrom: (companyId, subject, runStep) => aiRuns.waits.standing(companyId, subject, runStep).goesOnFrom,
+      questionOver: (companyId, runId) => { runQuestions.turnOver(companyId, runId) },
       runsByItself: (companyId, userId, stepKey) => autoRunOf(companyId, userId) === 'on' && !stepSwitchStops(companyId, userId, stepKey),
       tell: (companyId, notices) => { notifications.tellStepNotStarted(companyId, notices) },
       ourNumber: (sendId, from) => outboundMail.numberOf(sendId, from),
@@ -1050,7 +1054,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       appTakesReplies: (companyId, userId) => meetsMinimumAppVersion(repos.clientActivity.forCompany(companyId).get(userId)?.client_version, MAIL_REPLY_APP_VERSION),
       drafted: (member, interactionId, draftId) => inboxLane.inbox.drafted(member, interactionId, draftId),
     },
-    standing: aiRuns.waits.standing,
+    standing: (companyId, recordId, runStep) => aiRuns.waits.standing(companyId, { kind: 'record', id: recordId }, runStep),
     pluginsDir: options.pluginsDir !== undefined ? options.pluginsDir : PLUGINS_DIR, publicUrl, pluginTrustNow: options.pluginTrustNow,
     stepJobWrites: { saveStepJob: (...a) => jobs.saveStepJob(...a), retireStepJob: (...a) => jobs.retireStepJob(...a) },
     membersOf: companyId => repos.memberships.listByCompany(companyId).flatMap(m => access.memberOf(companyId, m.user_id) ?? []),

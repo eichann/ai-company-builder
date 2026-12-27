@@ -675,11 +675,11 @@ export function createAiRunService(deps: AiRunDeps) {
     },
 
     /** A run of a plugin step's arrival (services/plugins/step-arrivals.ts `claim`): whose turn it is is that subject's. */
-    async claimArrival(member: Member, asked: { arrivalId: string; step: string; deviceId: unknown; conversationId: unknown }, appBuild?: string | null): Promise<Outcome<AiRunClaimed>> {
+    async claimArrival(member: Member, asked: { arrivalId: string; step: string; deviceId: unknown; conversationId: unknown; continues: boolean }, appBuild?: string | null): Promise<Outcome<AiRunClaimed>> {
       const { deviceId, conversationId } = asked
       if (typeof deviceId !== 'string' || !DEVICE_ID_RE.test(deviceId)) return refuse('bad-request', 'deviceId is 8–100 letters, digits, _ or -')
       if (!shortText(conversationId, 200)) return refuse('bad-request', 'conversationId is required (1–200 characters)')
-      return claimSubject(member, { kind: 'step-arrival', id: asked.arrivalId }, asked.step, deviceId, conversationId, appBuild, { pluginVersion: null, stepsVersion: null })
+      return claimSubject(member, { kind: 'step-arrival', id: asked.arrivalId }, asked.step, deviceId, conversationId, appBuild, { pluginVersion: null, stepsVersion: null }, null, asked.continues)
     },
 
     /** POST …/ai-runs/:runId/renew { generation } — the holder extends its claim. */

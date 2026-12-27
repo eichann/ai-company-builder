@@ -72,6 +72,8 @@ export interface RunQuestionDeps {
   timeZoneOf: (companyId: string) => string
   /** The company's own holidays. */
   holidaysOf: (companyId: string) => string[]
+  /** The work's person gave up on what this run waited for: whether what started the run is over by it (it has no 「もう一度」). In that change's transaction. */
+  givenUp: (companyId: string, runId: string) => boolean
   /** Something changed for these members: their apps read again. */
   changed: (companyId: string, userIds: string[]) => void
 }
@@ -227,7 +229,8 @@ export function createRunQuestions(deps: RunQuestionDeps) {
   }
 
   /** Taken back by the member, the run is the AI's again: it stopped for another. Said on the card, done by `takeBack`. */
-  const aiGoesOn = (member: Member, wait: RunWaitRow): boolean => wait.userId !== member.userId
+  const aiGoesOn = (member: Member, wait: RunWaitRow): boolean =>
+    wait.userId !== member.userId && companyData.forCompany(member.companyId).aiRuns.byId(wait.runId)?.subject.kind === 'record'
 
   /** The name of whom a question names; null: nobody, or not known any more. */
   function nameOfAsked(asked: RunAsked): string | null {
@@ -504,7 +507,7 @@ export function createRunQuestions(deps: RunQuestionDeps) {
       const done = byHand(by, () => {
         const found = forPerson(member, id)
         if (!waits.cancel(member.companyId, found.wait.id)) throw new Refused(over())
-        if (aiGoesOn(member, found.wait)) waits.passOn(member.companyId, found.wait.runId)
+        if (!deps.givenUp(member.companyId, found.wait.runId) && aiGoesOn(member, found.wait)) waits.passOn(member.companyId, found.wait.runId)
         return [member.userId, ...withAsked(found.q)]
       })
       if (!done.ok) return done
@@ -518,6 +521,13 @@ export function createRunQuestions(deps: RunQuestionDeps) {
       const q = wait && companyData.forCompany(companyId).runQuestions.ofWait(wait.id)
       // The work's readers hear of the entry itself; the one asked may not be one.
       if (q && withAsked(q).length > 0) deps.changed(companyId, withAsked(q))
+    },
+
+    /** What a run was started by is over: its question is with nobody any more. In that change's transaction. */
+    turnOver(companyId: string, runId: string): void {
+      const wait = waits.turnOver(companyId, runId)
+      const q = wait && companyData.forCompany(companyId).runQuestions.ofWait(wait.id)
+      if (wait) deps.changed(companyId, [...new Set([wait.userId, ...(q ? withAsked(q) : [])])])
     },
 
     /** What a work waits for, for its person; null: nothing, or not theirs. */

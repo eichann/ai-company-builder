@@ -364,7 +364,7 @@ export function createAiTurnClaims(deps: AiTurnClaimsDeps) {
     const now = await recordOf(companyId, recordId)
     if (!now) return { claimed: false, reason: 'unavailable' }
     const { arrivalId } = turn
-    const claimed = arrivalId ? await session(companyId, 'POST', '/step-arrival-claims', { arrivalId, deviceId: deps.deviceId, conversationId })
+    const claimed = arrivalId ? await session(companyId, 'POST', '/step-arrival-claims', { arrivalId, deviceId: deps.deviceId, conversationId, ...(turn.asksPeople ? { continues: true } : {}) })
       : await session(companyId, 'POST', '/ai-run-claims', { recordId, step: turn.runStep, deviceId: deps.deviceId, conversationId, continues: true })
     if (!claimed || claimed.status >= 500) return { claimed: false, reason: 'unavailable' }
     const given = claimed.status < 300 ? claimed.data as { run?: { id?: unknown; generation?: unknown; updatedAt?: unknown; operations?: unknown; procedure?: { pin?: unknown } | null }; continues?: unknown; questionsLeft?: unknown; step?: unknown } | undefined : undefined
