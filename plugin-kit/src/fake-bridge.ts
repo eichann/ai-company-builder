@@ -446,7 +446,7 @@ const GATE: Record<PluginBridgeOp, Handler> = {
   // The kit's records come from no outside connection, so none has an outside page: refused, as the door refuses a
   // record the plugin did not bring in through its connection.
   'outside.page': () => refused(),
-  // The preview has no approvals: an OK request and its state are refused (the test company and the app answer them).
+  // The preview shows no card to press OK on: a test presses it with `approveOk`.
   // A type rule's OK asked from the screen (#1511, operations/records-ok_needed|request_ok|ok_status): the type must be
   // one the screen is handed, the caller a person; the rule is named only when every field of its `when` is handed.
   'records.ok_needed': async (ctx, a) => {
