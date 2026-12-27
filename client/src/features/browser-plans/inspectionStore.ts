@@ -44,12 +44,13 @@ export function subscribeInspection(key: string, load: () => Promise<BrowserInsp
     loading.set(key, asked)
     void load()
       .catch((): BrowserInspectionGetResult => ({ ok: false, message: unreadable }))
-      .then(r => { if (loading.get(key) === asked) { putInspection(key, r, unreadable); lookAgain() } })
+      .then(r => {
+        if (loading.get(key) !== asked) return
+        putInspection(key, r, unreadable)
+        const view = entries.get(key)?.view
+        if (view?.reading) again.set(key, setTimeout(ask, Math.max(AFTER_MS, Date.parse(view.readAt) + CARRIED_MS + AFTER_MS - Date.now())))
+      })
       .finally(() => { if (loading.get(key) === asked) loading.delete(key) })
-  }
-  const lookAgain = () => {
-    const view = entries.get(key)?.view
-    if (view?.reading) again.set(key, setTimeout(ask, Math.max(AFTER_MS, Date.parse(view.readAt) + CARRIED_MS + AFTER_MS - Date.now())))
   }
   if (listening.size === 1) ask()
   return () => {
