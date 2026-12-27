@@ -74,11 +74,11 @@ const DEMO: Partial<Parameters<typeof BrowserListCard>[0]> = demo ? {
 } : {}
 // A day later, one more row: the fifty of yesterday stay out.
 if (at === 'before') for (let i = 0; i < table.rows.length; i++) if (!states[i]) states[i] = { state: 'todo', before: true, why: LIST_WORDS.sentBefore }
-// Two rows (`there=many`: all but the odd ones) the site has already, seen before the first went in; `look=not-seen` | `looking` | `part`.
+// Two rows (`there=many`: all but the odd ones) the site has already, seen before the first went in; `look=not-seen` | `looking` | `part`; `changed=1`: two rows put right since, one of them there.
 const THERE = params.get('there')
 if (THERE) for (const i of THERE === 'many' ? table.rows.keys() : [3, 5]) if (!states[i]) states[i] = { state: 'todo', there: { line: `${i + 101} | ${table.rows[i].join(' | ')}` } }
 const LOOK = params.get('look') ?? (THERE ? 'seen' : null)
-const look: BrowserListView['look'] = LOOK === null ? undefined : LOOK === 'looking' || LOOK === 'not-seen' ? { state: LOOK } : { state: 'seen', at: '2026-12-27T01:05:00.000Z', pages: 2, all: LOOK !== 'part', upTo: LOOK === 'part' ? '60件中40件まで' : '60件中60件まで' }
+const look: BrowserListView['look'] = LOOK === null ? undefined : LOOK === 'looking' || LOOK === 'not-seen' ? { state: LOOK } : { state: 'seen', at: '2026-12-27T01:05:00.000Z', pages: 2, all: LOOK !== 'part', upTo: LOOK === 'part' ? '60件中40件まで' : '60件中60件まで', ...(params.has('changed') ? { changed: [1, 3] } : {}) }
 if (LOOK === 'looking') for (const k of Object.keys(states)) delete states[Number(k)]
 const phase: BrowserListView['phase'] = LOOK === 'looking' ? 'first' : at === 'first' ? 'first' : at === 'before' ? 'finished' : at === 'rest' || at === 'running' || at === 'finished' ? at : 'stopped'
 

@@ -347,7 +347,19 @@ test('rows the site has already stay out, each with the site\'s own line and how
   await expect(page.locator('[data-odd-row="3"]')).toContainText('あなたが入れると選びました')
   await expect(row(page, 4)).toContainText('あとで1件ずつ')
   await expect(page.locator('[data-key-value]').first()).toHaveText('登録する件数43件')
+  // Both decided on: how far it was seen stays said, and never that none was there.
+  await page.locator('[data-there-row="5"]').getByRole('button', { name: 'この行は入れてよい' }).click()
+  await expect(page.locator('[data-there="0"]')).toContainText('最後まで見ました')
+  await expect(page.getByText('同じ行はありませんでした')).toHaveCount(0)
   expectNoPageErrors(state)
+})
+
+test('a row put right was looked for by its values from before: said with how far it was seen', async ({ page }) => {
+  await openPreview(page, 'browser-list-card', q({ there: '1', changed: '1' }))
+  await expect(page.locator('[data-there-changed]')).toHaveText('値を直した行が 1 件あります。サイトとは、直す前の値で見比べました。')
+  await openPreview(page, 'browser-list-card', q({ there: '1' }))
+  await expect(page.locator('[data-there="2"]')).toBeVisible()
+  await expect(page.locator('[data-there-changed]')).toHaveCount(0)
 })
 
 test('all but a few there: the first two in sight, the others one press away', async ({ page }) => {

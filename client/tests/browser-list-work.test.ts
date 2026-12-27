@@ -1302,7 +1302,9 @@ describe('rows that are at the site already', () => {
       v = await w.until(x => x.phase === 'rest')
       await w.pressRest()
       assert.deepEqual([w.view().phase, w.site.length], ['rest', last - 2])
-      await w.act({ do: 'edit', edits: { ...v.edits, go: { ...v.edits.go, 3: true } } })
+      await w.act({ do: 'edit', edits: { cells: { ...v.edits.cells, 0: { 1: 'x' } }, go: { ...v.edits.go, 0: false, 3: true } } })
+      const { look } = w.view()
+      assert.deepEqual(look?.state === 'seen' && look.changed, [0])
       await w.pressRest()
       v = await w.until(x => !!x.first?.places)
       assert.deepEqual([v.first?.row, w.site.length], [3, last - 2])
@@ -1328,12 +1330,14 @@ describe('rows that are at the site already', () => {
     const was = FURNITURE.table.rows[1][1]
     await w.act({ do: 'edit', edits: { cells: {}, go: { 0: true } } })
     assert.deepEqual([w.view().edits.go, w.view().message !== undefined], [{}, true])
-    await w.act({ do: 'edit', edits: { cells: { 1: { 1: `${was} 2` } }, go: {} } })
+    await w.act({ do: 'edit', edits: { cells: { 1: { 1: `${was} 2` }, 2: { 1: `${was} 3` } }, go: {} } })
     assert.equal(w.view().edits.cells[1][1], `${was} 2`)
     h.asked[0].answer(seen({ 0: LINE, 1: LINE }))
     v = await w.until(x => !!x.first?.places)
     // What was looked for is the value from before: the row is the member's to look at on its own card.
     assert.deepEqual([v.states[0].there, v.states[1].there], [{ line: LINE }, { line: LINE, fixed: true }])
+    // A row not found by its values from before may well be there by the new ones: which rows those are is kept for the card.
+    assert.deepEqual(v.look?.state === 'seen' && v.look.changed, [1, 2])
     await w.act({ do: 'pause' })
   })
 

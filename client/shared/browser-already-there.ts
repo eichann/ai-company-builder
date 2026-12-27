@@ -83,8 +83,8 @@ export function readAlreadyThere(text: string, rows: number, seen: SeenPages, wh
   return { there, pages: seen.pages, all: v.all && whole && !seen.cut, upTo: shown(v.upTo, L.upTo) }
 }
 
-/** How the look stands, as the list's card says it: it never says a row is not at the site, only what was looked at. */
-export type ListLook = { state: 'looking' } | { state: 'not-seen' } | { state: 'seen'; at: string; pages: number; all: boolean; upTo: string }
+/** How the look stands, as the list's card says it: it never says a row is not at the site, only what was looked at. `changed`: rows the member put right since, which were looked for by their values from before. */
+export type ListLook = { state: 'looking' } | { state: 'not-seen' } | { state: 'seen'; at: string; pages: number; all: boolean; upTo: string; changed?: number[] }
 
 export const ALREADY_THERE_WORDS = Object.freeze({
   looking: 'サイトにもう入っている行が無いか、見ています。待つ間に、表の値を直せます。',
@@ -97,4 +97,5 @@ export const ALREADY_THERE_WORDS = Object.freeze({
   how: ({ all, pages, upTo, at }: Extract<ListLook, { state: 'seen' }>, time: (iso: string) => string) =>
     `${time(at)}に、サイトの一覧を${all ? '最後まで見ました' : '見ました。まだ見ていない所があるかもしれません'}（${[`${pages}画面`, ...(upTo ? [upTo] : [])].join('・')}）。`,
   none: '見た所に、同じ行はありませんでした。',
+  changed: (n: number) => `値を直した行が ${n} 件あります。サイトとは、直す前の値で見比べました。`,
 })

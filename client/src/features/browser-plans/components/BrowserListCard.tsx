@@ -152,14 +152,16 @@ function PressRows({ label, disabled = false, onPress, showMore }: { label: stri
 }
 
 /** The rows seen at the site already, each with the site's own line; how far it was seen is always said. `onTake`: absent while a row is up. */
-function SeenThere({ rows, look, name, busy, onTake }: { rows: readonly ListRowView[]; look: Extract<ListLook, { state: 'seen' }>; name: (row: number) => string; busy: boolean; onTake?: (row: number) => void }) {
+function SeenThere({ rows, any, changed, look, name, busy, onTake }: { rows: readonly ListRowView[]; any: boolean; changed: number; look: Extract<ListLook, { state: 'seen' }>; name: (row: number) => string; busy: boolean; onTake?: (row: number) => void }) {
   const [open, setOpen] = useState(false)
   const how = THERE.how(look, iso => new Date(iso).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' }))
-  if (rows.length === 0) return <p data-there="0" className="mt-3 break-words text-small text-text-muted">{THERE.none}{how}</p>
+  const put = changed > 0 && <span data-there-changed className="block text-text">{THERE.changed(changed)}</span>
+  // Some were seen and the member has decided on each: never "none was there".
+  if (rows.length === 0) return <p data-there="0" className="mt-3 break-words text-small text-text-muted">{!any && THERE.none}{how}{put}</p>
   return (
     <div data-there={rows.length} className="mt-3 rounded-control border border-border p-3">
       <p className="text-body font-strong text-text">{THERE.there(rows.length)}</p>
-      <p className="break-words text-small text-text-muted">{THERE.thereNote}{how}</p>
+      <p className="break-words text-small text-text-muted">{THERE.thereNote}{how}{put}</p>
       <ul className="mt-2 divide-y divide-border">
         {(open || rows.length <= OPEN.most ? rows : rows.slice(0, OPEN.first)).map(row => (
           <li key={row.row} data-there-row={row.row} className="flex flex-wrap items-center justify-between gap-2 py-2">
@@ -320,7 +322,7 @@ export const BrowserListCard = memo(function BrowserListCard({ title, siteLabel,
         </Callout>
       )}
 
-      {look?.state === 'seen' && !ended && (ownCard || choosing || phase === 'finished') && <SeenThere rows={seenThere} look={look} name={nameOf} busy={busy} onTake={choosing || phase === 'finished' ? row => setGo(row, true) : undefined} />}
+      {look?.state === 'seen' && !ended && (ownCard || choosing || phase === 'finished') && <SeenThere rows={seenThere} any={view.rows.some(r => r.there !== null)} changed={view.rows.filter(r => r.there === null && r.state !== 'done' && look.changed?.includes(r.row)).length} look={look} name={nameOf} busy={busy} onTake={choosing || phase === 'finished' ? row => setGo(row, true) : undefined} />}
       {before > 0 && !ended && (choosing || phase === 'finished') && (
         <p data-sent-before className="mt-3 text-small text-text-muted">{W.before(before)} <button type="button" disabled={busy} onClick={onTakeBefore} className="rounded-small underline hover:text-text focus-visible:outline-none focus-visible:ring-focus focus-visible:ring-focus-ring">{W.takeBefore(v)}</button></p>
       )}

@@ -239,6 +239,9 @@ function rowAfter(g: RowRun): { now: ListRowNow | null; stop: ListStop | null } 
   return { now: { state: 'not-sent', why }, stop: null }
 }
 
+/** The rows whose values are not the same in both. */
+const changedRows = (was: ListTable, is: ListTable): number[] => is.rows.flatMap((cells, row) => (cells.some((c, i) => c !== was.rows[row][i]) ? [row] : []))
+
 export function wireBrowserLists(deps: BrowserListsDeps) {
   const now = deps.now ?? Date.now
   const lists = new Map<string, Live>()
@@ -511,8 +514,8 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
     if (cut.signal.aborted || after.phase === 'stopped' || lists.get(l.owner.cardId) !== l) return
     if (!got) { set(l, after, { look: { state: 'not-seen' } }); return }
     const { there, ...seen } = got
-    const as = listEdited(after.table, after.edits)
-    set(l, markThere(after, there, row => as.rows[row].some((c, i) => c !== table.rows[row][i])), { look: { state: 'seen', at: new Date(now()).toISOString(), ...seen } })
+    const changed = changedRows(table, listEdited(after.table, after.edits))
+    set(l, markThere(after, there, row => changed.includes(row)), { look: { state: 'seen', at: new Date(now()).toISOString(), ...seen, changed } })
   }
 
   /** Row after row until it is through, stands still, or waits for the member. */
@@ -621,7 +624,9 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
     // …also one left out here: what was sent must stay known (`sharedWith`).
     for (const [r, cells] of Object.entries(run.edits.cells)) if (run.states[Number(r)]?.state === 'done' && Object.entries(cells).some(([c, v]) => edits.cells[Number(r)]?.[Number(c)] !== v)) return T.notNow
     if (Object.keys(edits.go).some(r => run.table.rows[Number(r)] === undefined)) return T.notNow
-    set(l, editedBy(run, edits))
+    const { look } = l.kept
+    const changed = look?.state === 'seen' ? changedRows(listEdited(run.table, run.edits), listEdited(run.table, edits)) : []
+    set(l, editedBy(run, edits), look?.state === 'seen' && changed.length > 0 ? { look: { ...look, changed: [...new Set([...look.changed ?? [], ...changed])] } } : {})
     return null
   }
 
