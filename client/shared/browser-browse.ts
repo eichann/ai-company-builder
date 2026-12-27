@@ -104,8 +104,8 @@ export interface BrowserBrowseElement {
   name: string
   /** A link's path when it stays on the domain. */
   path?: string
-  /** Where a form's button sends (`POST`), when it stays on the domain; `as`: the method the form says it stands for (`_method`). */
-  sends?: { path: string; as?: 'PUT' | 'PATCH' | 'DELETE' }
+  /** Where a form's button sends (`POST`), when it stays on the domain (without a query: it may carry a key of the form's); `as`: its `_method`, when a plan can name it. */
+  sends?: { path: string; as?: string }
   /** A text field's current value (never a password's). */
   value?: string
   options?: string[]
@@ -675,8 +675,8 @@ export function readBrowserPageSnapshot(text: unknown, host: string): BrowserPag
     if (role === 'link' && path) el.path = path
     const to = role === 'button' && isMap(e.sends) ? sameDomainPath(e.sends.href, host) : null
     if (to && isMap(e.sends)) {
-      const as = (['PUT', 'PATCH', 'DELETE'] as const).find(m => m === String((e.sends as { as?: unknown }).as).toUpperCase())
-      el.sends = { path: to, ...(as ? { as } : {}) }
+      const as = e.sends.as
+      el.sends = { path: to.split('?', 1)[0], ...(typeof as === 'string' && /^(PUT|PATCH|DELETE)$/.test(as) ? { as } : {}) }
     }
     if (role !== 'password' && typeof e.value === 'string' && e.value !== '') el.value = oneLine(e.value, L.name)
     if (role === 'select' && Array.isArray(e.options)) {

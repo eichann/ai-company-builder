@@ -25,14 +25,15 @@ test('a form\'s button says where it sends: its form\'s address, its own when it
   assert.deepEqual(told(`<form method="post" action="/rooms/4/draft"><input name="a"><button>残す</button><button formaction="/rooms/4/apply">申請する</button><input type="submit" value="送る"></form>
     <form method="POST"><button>この画面へ</button></form><form><button formmethod="post" formaction="../9/copy">写す</button></form>`), {
     残す: { method: 'POST', path: '/rooms/4/draft' }, 申請する: { method: 'POST', path: '/rooms/4/apply' }, 送る: { method: 'POST', path: '/rooms/4/draft' },
-    この画面へ: { method: 'POST', path: '/rooms/4/edit?from=list' }, 写す: { method: 'POST', path: '/rooms/9/copy' },
+    この画面へ: { method: 'POST', path: '/rooms/4/edit' }, 写す: { method: 'POST', path: '/rooms/9/copy' },
   })
 })
 
-test('the method a form says it stands for goes with it; a field named like the form\'s own words does not hide them', () => {
-  assert.deepEqual(told(`<form method="post" action="/rooms/4"><input type="hidden" name="_method" value="put"><input name="action" value="/x"><input name="method" value="get"><button>直す</button></form>
-    <form method="post" action="/rooms/5"><input type="hidden" name="_method" value="無い方法"><button>消す</button></form>`), {
-    直す: { method: 'POST', path: '/rooms/4', _method: 'PUT' }, 消す: { method: 'POST', path: '/rooms/5' },
+test('the method a form says it stands for goes with it when a plan can name it; a field named like the form\'s own words does not hide them', () => {
+  assert.deepEqual(told(`<form method="post" action="/rooms/4"><input type="hidden" name="_method" value="PUT"><input name="action" value="/x"><input name="method" value="get"><input name="getAttribute"><input name="querySelector"><button>直す</button></form>
+    <form id="f" method="post" action="/rooms/6?key=k-9"><input type="hidden" name="_method" value="DELETE" disabled><button>写す</button></form><form method="post" action="/rooms/7" id="g"><button>やめる</button></form><input type="hidden" name="_method" value="PATCH" form="g">
+    <form method="post" action="/rooms/5"><input type="hidden" name="_method" value="put"><button>消す</button></form>`), {
+    直す: { method: 'POST', path: '/rooms/4', _method: 'PUT' }, 写す: { method: 'POST', path: '/rooms/6' }, やめる: { method: 'POST', path: '/rooms/7', _method: 'PATCH' }, 消す: { method: 'POST', path: '/rooms/5' },
   })
 })
 
