@@ -63,9 +63,6 @@ export const APPROVER_LABELS: Record<ApproverRule, string> = {
 
 export const APPROVAL_REASON_MAX = 2000
 
-/** What is kept as the reason of who approved without one, because the request's reason was not theirs to read (`reasonHidden`). */
-export const REASON_WITH_REQUESTER = '理由は書かずに承認しました。理由は、頼んだ人に聞いてください。'
-
 /** Why a reason is not acceptable, or null. Approving and sending back both need one. */
 export function approvalReasonProblem(reason: unknown): string | null {
   if (typeof reason !== 'string' || reason.trim() === '') return '理由を書いてください'

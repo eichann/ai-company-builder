@@ -175,16 +175,18 @@ test('a request whose record the viewer does not read now says so instead of an 
   }
 })
 
-test('a request whose reason is left out says whom to ask, never 「根拠：なし」, and starts the reason empty', async ({ page }) => {
+test('a request whose reason is left out says whom to ask, never 「根拠：なし」, and can be approved at once', async ({ page }) => {
   const state = await openPreview(page, 'approval-card', { kind: 'no-reason' })
   const card = page.getByRole('group', { name: '承認のお願い' })
-  await expect(card.getByText('理由は、頼んだ人に聞いてください（元の会議を、今は見られないためです）。', { exact: true })).toBeVisible()
+  await expect(card.getByText('理由は、頼んだ人に聞いてください。', { exact: true })).toBeVisible()
   await expect(card.getByRole('region', { name: '何がどう変わるか' })).toContainText('新しく作る')
-  await expect(card.getByRole('textbox')).toHaveValue('')
+  await expect(card.getByRole('textbox')).toHaveValue('内容を確かめて押しました')
   await expect(card).not.toContainText('根拠：なし')
   // Nobody makes up a reason to approve; sending back still says why.
   await expect(card.getByRole('button', { name: '差し戻す', exact: true })).toBeDisabled()
   await expect(card.getByRole('button', { name: '承認する', exact: true })).toBeEnabled()
+  await card.getByRole('textbox').fill('金額をもう一度確かめてください')
+  await expect(card.getByRole('button', { name: '差し戻す', exact: true })).toBeEnabled()
   expectNoPageErrors(state)
 })
 

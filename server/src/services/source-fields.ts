@@ -155,8 +155,8 @@ export function sourceFieldsView(records: RecordRepository, reader: RecordReader
     if (reader === null || !from) return NOTHING
     const words = from.record === null || target(from.record) !== null
     const meeting = from.meeting !== null && target(from.meeting) !== null
-    // No meeting named: the server knows of no source to ask about, so the record's rule alone decides.
-    const quote = words && (from.meeting === null || meeting || draftOf(id).requestedBy === reader.member.userId)
+    // A quote with no meeting named: from where cannot be told, so nobody is known to read it. Neither: the record's rule alone.
+    const quote = words && ((from.meeting === null && !from.quoted) || meeting || draftOf(id).requestedBy === reader.member.userId)
     return { words, meeting, quote, reason: quote || (words && records.ledger(id).find(e => e.version === 1)?.actorKind === 'human') }
   }
   const request = (id: string): RequestWordsShown => {

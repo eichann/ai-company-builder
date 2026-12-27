@@ -10,7 +10,8 @@ import { approveApproval, getApproval, placeAskedSkill, sameAsApproval, sendBack
 import { useAppStore } from '../../../stores/appStore'
 import { SKILL_PLACED } from '../../../../shared/skill-asks'
 import { putApproval } from '../approvalStore'
-import { answerHint, approvable, askForReasonText, changeAlerts, dayText, endedAstray, hasDetails, mayLeaveReasonEmpty, pressFinished, type ApprovalPress } from '../approvalCard'
+import { PRESSED_REASON } from '../../../../../shared/core/prepared-press'
+import { answerHint, approvable, askForReasonText, changeAlerts, dayText, endedAstray, hasDetails, pressFinished, startingReason, type ApprovalPress } from '../approvalCard'
 import { useApproval } from '../hooks/useApproval'
 import { useUnknownResult } from '../hooks/useUnknownResult'
 import { unknownMessage, type PressOutcome, type UnknownWords } from '../unknownResult'
@@ -78,7 +79,7 @@ export const ApprovalCard = memo(function ApprovalCard({ card, outbound, skillPl
   // A press whose answer never came: no press is offered until a read says what happened (never sent twice).
   // (Kept per request, not per card: a card shown again or a second card of it offers no press either.)
   const unknown = useUnknownResult<{ kind: ApprovalPress; before: ApprovalView['state'] }>(key)
-  const reason = edited ?? view?.proposedReason ?? ''
+  const reason = edited ?? (view ? startingReason(view) : '')
   const locked = busy || unknown.unsure !== null
 
   /** One read of the request: whether the press moved it from `before` (null: it could not be read). */
@@ -185,12 +186,13 @@ export const ApprovalCard = memo(function ApprovalCard({ card, outbound, skillPl
   const answering = canAnswer && !unknown.unsure
   const reasonEmpty = reason.trim() === ''
   const askReason = askForReasonText(view)
-  const emptyAllowed = mayLeaveReasonEmpty(view)
-  const hint = answering ? answerHint({ mustChoose, reasonEmpty: reasonEmpty && !emptyAllowed, rulesChanged: !approvable(view) }) : null
+  // The word it starts with when no reason is shown approves; a send-back says why in the approver's own words.
+  const ownWords = !reasonEmpty && reason !== PRESSED_REASON
+  const hint = answering ? answerHint({ mustChoose, reasonEmpty, rulesChanged: !approvable(view) }) : null
   const skillView = view.skill ? { ...view, skill: view.skill } : null
   const press = skillView
     ? <Button variant="primary" aria-describedby={hint ? hintId : undefined} disabled={busy || reasonEmpty} onClick={() => void placeSkill(view)}>{busy ? '置いています…' : '承認して置く'}</Button>
-    : <Button variant="primary" aria-describedby={hint ? hintId : undefined} disabled={busy || (reasonEmpty && !emptyAllowed) || mustChoose || !approvable(view)} onClick={() => void act('approve', view)}>{busy ? '承認しています…' : '承認する'}</Button>
+    : <Button variant="primary" aria-describedby={hint ? hintId : undefined} disabled={busy || reasonEmpty || mustChoose || !approvable(view)} onClick={() => void act('approve', view)}>{busy ? '承認しています…' : '承認する'}</Button>
   const placeAgain = skillView?.skill.viewerMayPlace && !unknown.unsure
   return (
     <InfoCard label="承認のお願い" data={{ 'data-state': view.state }} state={CARD_STATE[view.state]}
@@ -205,7 +207,7 @@ export const ApprovalCard = memo(function ApprovalCard({ card, outbound, skillPl
       alerts={astray ? [stateLine(view, names), ...changeAlerts(view)] : changeAlerts(view)}
       primary={answering ? press : placeAgain ? <Button variant="primary" disabled={locked} onClick={() => void placeSkill(view)}>もう一度置く</Button> : undefined}
       others={answering
-        ? <Button aria-describedby={hint ? hintId : undefined} disabled={busy || reasonEmpty} onClick={() => void act('send-back', view)}>{skillView ? '断る' : '差し戻す'}</Button>
+        ? <Button aria-describedby={hint ? hintId : undefined} disabled={busy || !ownWords} onClick={() => void act('send-back', view)}>{skillView ? '断る' : '差し戻す'}</Button>
         : canWithdraw && !canAnswer ? <Button disabled={locked} onClick={() => void act('withdraw', view)}>取り下げる</Button> : undefined}
       note={hint ? <span id={hintId}>{hint}</span> : undefined}
       actionsStay={answering}
@@ -224,7 +226,7 @@ export const ApprovalCard = memo(function ApprovalCard({ card, outbound, skillPl
       {waiverList && <OkWaiversDialog companyId={card.companyId} onClose={() => setWaiverList(false)} />}
       {unsureBox}
       {answering && <label className="mt-3 block text-small text-text-muted">
-        {skillView ? '理由（断るときは、お願いした人に届きます）' : emptyAllowed ? '理由（承認は、空のままで押せます）' : '理由'}
+        {skillView ? '理由（断るときは、お願いした人に届きます）' : view.reasonHidden && !view.proposedReason ? '理由（差し戻す時は、書き換えてください）' : '理由'}
         {view.proposedReason && edited === null && <span className="ml-1">{view.requestedByAi ? '（AI の下書き。直せます）' : '（お願いした人の下書き。直せます）'}</span>}
         <textarea value={reason} onChange={e => setEdited(e.target.value)} rows={2} maxLength={2000}
           className="mt-1 w-full rounded-control border border-border-control bg-bg p-2 text-body text-text focus:border-focus-border focus:outline-none" />

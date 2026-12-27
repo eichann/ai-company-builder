@@ -126,7 +126,7 @@ export interface ApprovalView {
   materials: ApprovalMaterial[]
   /** The AI's (or requester's) proposed reason: a draft for the approver, not authority. */
   proposedReason: string | null
-  /** The quote or the reason is left out: the viewer does not read the meeting it rests on now. Says that much, never which meeting. */
+  /** The quote or the reason is left out: the viewer is not known to read the meeting it rests on now. Says no more. */
   reasonHidden?: true
   requestedBy: string
   /** Whether the request came from the requester's AI. */
@@ -330,6 +330,8 @@ export interface ApprovalBatchItem {
   requestedByAi: boolean
   /** The requester's (or their AI's) reason, as written. */
   proposedReason: string | null
+  /** As the card's (`ApprovalView`): whom to ask is said instead. */
+  reasonHidden?: true
   createdAt: string
 }
 

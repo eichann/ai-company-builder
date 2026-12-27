@@ -30,7 +30,7 @@ import { serve, type ServerType } from '@hono/node-server'
 import { createFakeHubSpot, type FakeHubSpot } from '../fakes/hubspot/fake-hubspot'
 import { enableSampleSales, putSampleHub } from '../helpers/plugin-packages'
 import { canonicalTypeJson, parseTypeFile } from '../../../shared/core/record-types'
-import { REASON_WITH_REQUESTER } from '../../shared/core/approvals'
+import { PRESSED_REASON } from '../../shared/core/prepared-press'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
 import { openFirstApproval, runPhonePage } from '../helpers/phone-page'
 import { vaultDown } from '../helpers/vault-down'
@@ -674,7 +674,7 @@ describe('every other road to a record (security review 2026-12-13 #1, #2, #8)',
       const { card, lines, others } = await roads(user, id)
       // Every road that carries the request's own fields still tells who reads the record (the last is the batch cards).
       expect(others.slice(0, -1).filter(t => !t.includes(DRAFT)).length, user).toBe(0)
-      expect([card.create?.title, card.basis.quote, card.proposedReason, card.contentHidden], user).toEqual([TITLE, QUOTE, DRAFT, undefined])
+      expect([card.create?.title, card.basis.quote, card.proposedReason, card.contentHidden], user).toEqual([TITLE, user === 'ap-member' ? QUOTE : null, DRAFT, undefined]) // The quote names no meeting: who asked only.
       expect(lines.length, user).toBeGreaterThan(0)
       for (const l of lines) expect(l.summary, user).toContain(TITLE)
     }
@@ -835,7 +835,7 @@ describe('every other road to a record (security review 2026-12-13 #1, #2, #8)',
             for (const words of [QUOTE, FROM_MEETING]) expect(text, u).not.toContain(words)
           }
           const phone = await onPhone('ap-boss', approval.id)
-          expect(phone).toMatchObject({ reason: '', text: expect.stringContaining('理由は、頼んだ人に聞いてください') })
+          expect(phone).toMatchObject({ reason: PRESSED_REASON, text: expect.stringContaining('理由は、頼んだ人に聞いてください') })
           for (const words of [QUOTE, FROM_MEETING]) expect(phone.text).not.toContain(words)
           const shown = async (u: string) => { const c = await cardOf(u, approval.id); return [c.basis.quote, c.proposedReason, c.reasonHidden] }
           expect(await shown('ap-member')).toEqual([QUOTE, FROM_MEETING, undefined])
@@ -867,14 +867,14 @@ describe('every other road to a record (security review 2026-12-13 #1, #2, #8)',
         const deal = recordOf('1000000002')
         const approval = await amount('ai', deal, 1325000)
         const press = (what: string, reason: unknown) => person('ap-boss', 'POST', `/${approval.id}/${what}`, { hash: approval.hash, reason })
-        expect(await press('send-back', '')).toMatchObject({ status: 400, body: { code: 'REASON_REQUIRED' } })
+        for (const none of ['', PRESSED_REASON]) expect(await press('send-back', none)).toMatchObject({ status: 400, body: { code: 'REASON_REQUIRED' } })
         expect(await press('approve', undefined)).toMatchObject({ status: 400, body: { code: 'REASON_REQUIRED' } })
         attendeesOnly(false)
         expect(await press('approve', '')).toMatchObject({ status: 400, body: { code: 'REASON_REQUIRED' } })
         attendeesOnly(true)
         const r = await press('approve', ' ')
-        expect(r, JSON.stringify(r.body)).toMatchObject({ status: 200, body: { data: { approval: { state: 'approved', outcome: { note: REASON_WITH_REQUESTER } } } } })
-        expect(await historyOf('ap-boss', deal)).toContain(REASON_WITH_REQUESTER)
+        expect(r, JSON.stringify(r.body)).toMatchObject({ status: 200, body: { data: { approval: { state: 'approved', outcome: { note: PRESSED_REASON } } } } })
+        expect(await historyOf('ap-boss', deal)).toContain(PRESSED_REASON)
       })
 
       it('after the press: the deal\'s 経緯, its approval lines, the next request\'s precedents and the 決めたこと keep it from who does not read the meeting', async () => {

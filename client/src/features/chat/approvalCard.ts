@@ -3,6 +3,7 @@
 import { STATE_UNNAMED, type ApprovalFieldView, type ApprovalJoin, type ApprovalState, type ApprovalView } from '../../../../shared/types/approvals'
 import { GLANCE_ORDER, isStateChange } from '../../../../shared/core/approval-glance'
 import { stateWord } from '../../../shared/thing-words'
+import { PRESSED_REASON } from '../../../../shared/core/prepared-press'
 import { DEFAULT_COMPANY_TIME_ZONE } from '../../../../shared/core/calendar'
 import { meetingLinkSentence } from '../../../shared/minutes-app'
 import { companyDateText } from '../../../../shared/core/company-day'
@@ -52,11 +53,11 @@ export function hiddenText(view: Pick<ApprovalView, 'contentHidden' | 'recordGon
 
 /** Whose words are left out (`reasonHidden`), and whom to ask; null when nothing is. */
 export function askForReasonText(view: Pick<ApprovalView, 'reasonHidden' | 'proposedReason'>): string | null {
-  return view.reasonHidden ? `${view.proposedReason ? '根拠' : '理由'}は、頼んだ人に聞いてください（元の会議を、今は見られないためです）。` : null
+  return view.reasonHidden ? `${view.proposedReason ? '根拠' : '理由'}は、頼んだ人に聞いてください。` : null
 }
 
-/** Whether ［承認する］ may be pressed with no reason written: the request's own is kept from this viewer, so none is asked of them. */
-export const mayLeaveReasonEmpty = (view: Pick<ApprovalView, 'reasonHidden' | 'proposedReason'>): boolean => view.reasonHidden === true && !view.proposedReason
+/** What the reason starts with: the request's own, or — when it is kept from this viewer — the plain word of having looked. */
+export const startingReason = (view: Pick<ApprovalView, 'reasonHidden' | 'proposedReason'>): string => view.proposedReason ?? (view.reasonHidden ? PRESSED_REASON : '')
 
 /** What becomes of the meeting a new record was prepared from: before the press what it will do, after it how it stands. */
 export function joinText(join: Pick<ApprovalJoin, 'meeting' | 'typeLabel' | 'viewers'>, pending: boolean): string {

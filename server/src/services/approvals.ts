@@ -32,11 +32,12 @@
  * Anyone else gets the same 404 as a request that does not exist.
  */
 import {
-  APPROVER_LABELS, REASON_WITH_REQUESTER, SKILL_PLACED_ACTION, SKILL_SHARE_OPERATION, approvalPayloadCanonical, isPluginOperationPayload, isRecordActionPayload, okApprover, skillShareDestination, skillSharePayload, skillShareText, approvalReasonProblem, isSkillSharePayload, skillShareApproverRule,
+  APPROVER_LABELS, SKILL_PLACED_ACTION, SKILL_SHARE_OPERATION, approvalPayloadCanonical, isPluginOperationPayload, isRecordActionPayload, okApprover, skillShareDestination, skillSharePayload, skillShareText, approvalReasonProblem, isSkillSharePayload, skillShareApproverRule,
   type ApprovalPayload, type ApproverSpec, type FixedFile, type PluginApprovalPayload, type RecordActionApprovalPayload, type SkillShareApprovalPayload,
   isDraftReason,
 } from '../../shared/core/approvals'
 import { MEETING_TYPE } from '../../shared/core/minutes'
+import { PRESSED_REASON } from '../../shared/core/prepared-press'
 import { parseYen, yenText } from '../../shared/core/money'
 import { isSameOrAncestorPath } from '../../shared/core/paths'
 import { externalToAcb, writeViews } from '../../shared/core/plugins'
@@ -589,7 +590,7 @@ export function createApprovalService(deps: ApprovalDeps) {
   type WordsShown = ReturnType<ReturnType<ApprovalDeps['requestWords']>>
   /** Its quote is there and kept from who does not read the meeting (a request whose record they do not read says that instead). */
   const basisLeftOut = (payload: PluginApprovalPayload, told: WordsShown): boolean => told.words && !told.quote && !!payload.basis?.quote
-  /** They are shown no reason and an AI's is kept from them: the card's reason starts empty, and may stay so. */
+  /** They are shown no reason and an AI's is kept from them: none is asked of them to approve. */
   const reasonLeftOut = (a: Loaded, payload: PluginApprovalPayload | undefined, told: WordsShown): boolean =>
     told.words && !told.reason && (str(a.fields.reason) !== null || !!payload?.basis?.quote)
 
@@ -1518,9 +1519,9 @@ export function createApprovalService(deps: ApprovalDeps) {
         const correcting = () => corrections.sendRefusal(member.companyId, 'approval', a.row.id)
         const held = correcting()
         if (held) return held
-        // The request's reason is kept from them (the card says so and starts empty): they need not make one up to press.
+        // The request's reason is kept from them (the card says so and starts with this word; an older app starts empty): they need not make one up to press.
         const withoutOne = typeof b.reason === 'string' && b.reason.trim() === '' && reasonLeftOut(a, pluginPayloadOf(member.companyId, a.row.id)?.payload, deps.requestWords(member)(a.row.id))
-        const given = withoutOne ? REASON_WITH_REQUESTER : b.reason
+        const given = withoutOne ? PRESSED_REASON : b.reason
         const reasonProblem = approvalReasonProblem(given)
         if (reasonProblem) return refuse('bad-request', reasonProblem, { code: 'REASON_REQUIRED' })
         const reason = (given as string).normalize('NFC')
@@ -1705,7 +1706,8 @@ export function createApprovalService(deps: ApprovalDeps) {
         const b = isObj(body) ? body : {}
         const stand = standing(member, a)
         if (!stand.ok) return refuse('forbidden', 'この承認のお願いを差し戻せるのは、決められた人だけです', { code: 'NOT_APPROVER' })
-        const reasonProblem = approvalReasonProblem(b.reason)
+        // What an approver's reason may start with says nothing to who asked: a send-back is in their own words.
+        const reasonProblem = approvalReasonProblem(b.reason === PRESSED_REASON ? '' : b.reason)
         if (reasonProblem) return refuse('bad-request', reasonProblem, { code: 'REASON_REQUIRED' })
         const sending = approvalNext(a.state, 'send_back')
         if (!sending.ok) return refuse('conflict', 'このお願いはもう決まっています', { code: 'NOT_PENDING', state: a.state })
@@ -1937,9 +1939,10 @@ export function createApprovalService(deps: ApprovalDeps) {
     // wrote it from. Their own words always.
     const fewerRead = (row: RecordRow | undefined) => !row || row.personalOwner !== null || row.members !== null || row.typeAudience !== null
       || row.scopeId !== null || !isSameOrAncestorPath((row.path ?? row.folder ?? '').normalize('NFC'), dept.folder.normalize('NFC'))
-    const meetingId = requestOrigin(handle, a.row.id).first?.actorKind === 'human' ? null : handle.records.requestSources([a.row.id]).get(a.row.id)?.meeting ?? null
-    const meetingRow = meetingId === null ? undefined : handle.records.byIds([meetingId])[0]
-    const narrower = (a.about !== null && fewerRead(aboutRow)) || (meetingId !== null && (fewerRead(meetingRow) || meetingRow?.audience !== null))
+    const from = requestOrigin(handle, a.row.id).first?.actorKind === 'human' ? undefined : handle.records.requestSources([a.row.id]).get(a.row.id)
+    const fromMeeting = !!from && (from.meeting !== null || from.quoted)
+    const meetingRow = from?.meeting ? handle.records.byIds([from.meeting])[0] : undefined
+    const narrower = (a.about !== null && fewerRead(aboutRow)) || (fromMeeting && (fewerRead(meetingRow) || meetingRow?.audience !== null))
     const said = narrower && isDraftReason(reason, a.fields.reason) ? DRAFT_REASON_KEPT_ON_CARD : reason
     const body = (why: string) => ({
       folder: dept.folder, title: `${a.row.title}を承認`.slice(0, 120), why, source: `承認のお願い（${a.row.id}）`.slice(0, 300),

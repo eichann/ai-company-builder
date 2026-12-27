@@ -467,10 +467,11 @@ export interface RecordRepository {
   byIds(ids: string[]): RecordRow[]
   /**
    * What each approval request's words come from, by its fixed content (its newest version): `record` it is about (null =
-   * none: it makes a new record, or shares a Skill) and `meeting` it names as its basis (null = none named). A request
+   * none: it makes a new record, or shares a Skill) `meeting` it names as its basis (null = none named) and
+   * whether it carries a quote (`quoted`). A request
    * whose content is cleared or unreadable is left out: not known.
    */
-  requestSources(approvalIds: string[]): Map<string, { record: string | null; meeting: string | null }>
+  requestSources(approvalIds: string[]): Map<string, { record: string | null; meeting: string | null; quoted: boolean }>
   /** The approval request a plugin's write was made for (a ledger entry's receipt names the write), or null. */
   requestOfOperation(operationId: string): string | null
 
