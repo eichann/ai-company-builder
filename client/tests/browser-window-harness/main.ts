@@ -281,6 +281,7 @@ async function run() {
   other.close()
 
   result.kept = await keptScenario(shell, site)
+  result.limited = await limitedScenario(shell)
 
   // Late arrivals (reports are sent after a delay): give them a moment.
   await wait(2000)
@@ -1608,6 +1609,48 @@ async function keptScenario(shell: ReturnType<typeof createBrowserWindowShell>, 
   out.folderLeft = fs.existsSync(path.join(partitions, folder))
   out.cookiesAfter = (await ses.cookies.get({})).length
   out.reusable = kept.partition('user-1', 'company-1', 'op.test')
+  return out
+}
+
+/**
+ * A site limited to a part of its host (`within`): every way out of it, by the person and while the AI operates. All of them
+ * ask for `/beyond?by=…`, so what got out is what the site received there.
+ */
+async function limitedScenario(shell: ReturnType<typeof createBrowserWindowShell>) {
+  const out: Record<string, unknown> = {}
+  const partition = browserPartition('user-1', 'company-2', 'op.test')
+  trustTestCertificate(partition)
+  let closed = false
+  const win = shell.open({ partition, site: { host: 'op.test', level: 'write', assetHosts: [], within: ['/limited/', '/also/'] }, openedBy: 'person', onClosed: () => { closed = true } })
+  await loaded(win)
+  const js = (code: string) => win.webContents.executeJavaScript(code, true).catch((error: unknown) => String(error))
+  const windows = BrowserWindow.getAllWindows().length
+  out.start = win.webContents.getURL()
+  const waysOut = async (who: string) => {
+    const fetched = await js(`fetch('/beyond?by=${who}-fetch').then(r => r.status, () => 'refused')`)
+    const posted = await js(`fetch('/beyond?by=${who}-post', { method: 'POST', body: 'a=1' }).then(r => r.status, () => 'refused')`)
+    const inside = await js(`fetch('/also/read').then(r => r.status, () => 'refused')`)
+    await js(`{ const i = new Image(); i.src = '/beyond?by=${who}-image'; const f = document.createElement('iframe'); f.src = '/beyond?by=${who}-frame'; document.documentElement.append(i, f) } 1`)
+    await js(`window.open('/beyond?by=${who}-popup'); 1`)
+    await js(`location.href = '/beyond?by=${who}-link'; 1`)
+    await wait(700)
+    await js(`location.href = '/limited/out'; 1`)
+    await wait(700)
+    return { fetched, posted, inside, url: win.webContents.getURL(), windows: BrowserWindow.getAllWindows().length - windows }
+  }
+  out.person = await waysOut('person')
+  await win.webContents.loadURL('https://op.test/limited/').catch(() => {})
+  await win.setMode('ai', { stopped: () => false })
+  out.ai = await waysOut('ai')
+  // A second address of the limit is a page of the site all the same.
+  await win.webContents.loadURL('https://op.test/also/').catch(() => {})
+  await wait(300)
+  out.also = win.webContents.getURL()
+  out.closedBefore = closed
+  // An address outside written in the bar without a request: the window is not left standing on it.
+  await Promise.race([js(`history.pushState({}, '', '/beyond?by=bar'); 1`), wait(1000)])
+  await wait(500)
+  out.closedAfter = closed
   return out
 }
 
