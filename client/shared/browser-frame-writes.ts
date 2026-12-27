@@ -1088,7 +1088,8 @@ export const workPersonPressed = (button: string): string => `本人が、ACB �
  */
 export interface WorkPerson {
   said: readonly string[]
-  values: ReadonlyArray<{ label: string; value: string }>
+  /** `outside`: the app carried it from a site or a computation (`WorkValue.from`) — a value to enter, not the person's words. */
+  values: ReadonlyArray<{ label: string; value: string; outside?: true }>
   decided?: ReadonlyArray<{ question: string; answer: 'proceed' }>
 }
 
@@ -1100,7 +1101,8 @@ export type WorkApprovedPlan = { summary: string; affects: string; values: reado
  * (address, title, text, element names and values), the item headings and the operator's own notes are outside text
  * (`{ outside }`, 【】 → 〔〕). What the operator works from is handed as written, each its own JSON value (the encoding is
  * the fence: nothing inside a value can end it), because the values it types come from them — a name written with 【】 must
- * reach the site with 【】 (incident 2026-11-27):
+ * reach the site with 【】 (incident 2026-11-27). A value the app carried from elsewhere, and the values the preview read,
+ * are marked `{ outside }` with their letters unchanged:
  * - `person`: what the person said — their prohibitions and limits (`said`) and values (`values`) — first;
  * - `steps`: the company Skill's steps, exactly the text the server sealed (null: no Skill, or none in it);
  * - `plan` (the work only): the preview's plan the person approved on the card, or null when there was no preview;
@@ -1135,15 +1137,17 @@ export function workMaterial(input: {
   personSends?: readonly string[]
 }): unknown {
   const o = (s: string): OutsideValue => outsideValue(s)
+  /** Outside text that may be typed: marked, its 【】 kept. */
+  const carried = (s: string): OutsideValue => ({ outside: s })
   return {
     phase: input.phase,
     person: {
-      said: [...input.person.said], values: input.person.values.map((v, i) => ({ number: i + 1, label: v.label, value: v.value })),
+      said: [...input.person.said], values: input.person.values.map((v, i) => ({ number: i + 1, label: v.label, value: v.outside ? carried(v.value) : v.value })),
       ...(input.person.decided && input.person.decided.length > 0 ? { decided: input.person.decided.map(d => ({ question: o(d.question), answer: DECIDED_WORDS[d.answer] })) } : {}),
     },
     steps: input.steps === null || input.steps === '' ? null : input.steps,
     ...(input.phase === 'work' && input.personSends?.length ? { send: WORK_PERSON_SENDS } : {}),
-    ...(input.phase === 'work' ? { plan: input.plan ? { summary: input.plan.summary, affects: input.plan.affects, values: input.plan.values.map(v => ({ label: v.label, value: v.value })) } : null } : {}),
+    ...(input.phase === 'work' ? { plan: input.plan ? { summary: input.plan.summary, affects: input.plan.affects, values: input.plan.values.map(v => ({ label: v.label, value: carried(v.value) })) } : null } : {}),
     request: input.skill ? null : input.request,
     items: input.items.map((heading, i) => ({ number: i + 1, heading: o(heading) })),
     frames: input.frames ? input.frames.map(f => ({ frame: f.frame, method: f.method, path: f.path, ...(f.query !== null ? { query: f.query } : {}), fields: f.fields, left: f.left })) : null,
