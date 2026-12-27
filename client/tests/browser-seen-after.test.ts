@@ -239,6 +239,17 @@ for (const { name, columns, rows } of SUBJECTS) {
       assert.deepEqual(rowsSeenAfter({ columns, rows: twice, targets: [0, 1], before: empty, after: look([page([head, ...cells])], { 0: cells[0].join(' | '), 1: cells[1].join(' | ') }) }), {})
     })
 
+    it('what may be the same by its number or its day is enough to keep a row back, in the table and on the list before', () => {
+      const [a, b] = columns
+      const at = (head: string, values: string[], shown: string, was: string[]) => {
+        const line = (v: string) => [rows[0][0], rows[0][1], v]
+        const p = (cells: string[]) => look([page([[a, b, head], ...cells.map(line)])], { 0: line(shown).join(' | ') })
+        return Object.keys(rowsSeenAfter({ columns: [a, b, head], rows: values.map(line), targets: [0], before: was.length ? look([page([[a, b, head], ...was.map(line)])]) : empty, after: p([shown]) })).length
+      }
+      assert.deepEqual([at('数', ['3'], '3', []), at('数', ['3', '3個'], '3', []), at('数', ['3'], '3', ['3個']), at('数', ['3'], '3', ['4個'])], [1, 0, 0, 1])
+      assert.deepEqual([at('期限', ['2027-02-01', '2/1'], '2027-02-01', []), at('期限', ['2027-02-01', '2/2'], '2027-02-01', [])], [0, 1])
+    })
+
     it('a code is not a number: 0012 is not 12; and without a heading a value counts only as it was sent', () => {
       const at = (head: readonly string[], sent: string, shown: string) => said(rowsSeenAfter({ columns, rows: [[rows[0][0], rows[0][1], sent]], targets: [0], before: empty, after: look([page([head, [rows[0][0], rows[0][1], shown]])], { 0: rows[0][0] }) }))
       assert.deepEqual([at(columns, '0012', '12'), at(columns, '12', '0012'), at(columns, '0012', '0012')], [{}, {}, { 0: [columns, []] }])
@@ -270,6 +281,11 @@ it('a table of one column needs that one', () => {
   const rows = [['机 A'], ['机 B']]
   const after = look(['一覧\n机 A\n机 B'], { 0: '机 A', 1: '机 B' })
   assert.deepEqual(Object.keys(rowsSeenAfter({ columns: ['品名'], rows, targets: [0, 1], before: look(['一覧\nなし']), after })), ['0', '1'])
+})
+
+it('a table of days alone: a new day is seen, one that stood there however it was written is not', () => {
+  const at = (was: string) => Object.keys(rowsSeenAfter({ columns: ['休館日'], rows: [['2027-02-01']], targets: [0], before: look([`一覧\n休館日\t印\n${was}\tx`]), after: look(['一覧\n休館日\t印\n2027/2/1\tx'], { 0: '2027/2/1' }) })).length
+  assert.deepEqual([at('2027/1/25'), at('2027年2月1日'), at('2/1')], [1, 0, 0])
 })
 
 it('only a row the site took and nobody saw is said to be in: one refused, in doubt, or read as another value stays as it is', () => {

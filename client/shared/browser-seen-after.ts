@@ -27,8 +27,9 @@ const flat = (s: string) => s.normalize('NFC').replace(/\s+/g, ' ').trim()
 /** A line's cells; an empty one inside a row is not kept by the copy, one at its end may be. */
 const cellsOf = (line: string): string[] => line.split(/(?:^| )\|(?: |$)/).map(flat)
 
-/** A cell, and the column it says it is of: by the heading above it, or by its own 「金額：」. Null: nothing says; `OTHER`: it is of none of ours, or of two at once. */
+/** A cell, and the column it says it is of: by the heading above it, or by its own 「金額：」. Null: nothing says; `OTHER`: it is of none of ours. */
 interface Cell { text: string; of: number | null }
+/** What `columnOf` says of a heading that is none of ours. */
 const OTHER = -1
 
 /** The line's cells with their columns, where the site's own words say so as they are written in the table. */
@@ -39,7 +40,7 @@ function told(lines: readonly string[], at: number, names: ReadonlyArray<readonl
     const own = m ? columnOf(names, m[1]) : -1
     if (own >= 0) return { text: m![2].trim(), of: own }
     // Under a heading that is read, a value is that heading's alone: a 1 under 「No.」 is not the 1 that was sent as a number of things.
-    return { text, of: above === null ? null : above.indexOf(above[i]) === above.lastIndexOf(above[i]) ? columnOf(names, above[i]) : OTHER }
+    return { text, of: above === null ? null : columnOf(names, above[i]) }
   })
 }
 const columnOf = (names: ReadonlyArray<readonly string[]>, word: string): number => names.findIndex(n => n.includes(word))
