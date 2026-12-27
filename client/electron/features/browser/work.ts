@@ -766,6 +766,8 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
             // What the write the address came from sent and what the run promised for it: the card's machine check.
             sent: target === null || target.from === null ? null : doneRecords[target.from].sent,
             promised: target === null || target.from === null ? null : doneRecords[target.from].promised ?? null,
+            ...(target !== null && target.from !== null && doneRecords[target.from].sentWhole === false ? { sentWhole: false } : {}),
+            ...(target !== null && target.from !== null ? { fixed: Object.keys(run.frames[(doneRecords[target.from].frame ?? 0) - 1]?.fields ?? {}) } : {}),
             from: target === null ? null : target.from,
           })
         }

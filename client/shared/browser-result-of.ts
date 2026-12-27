@@ -22,10 +22,10 @@ const waitsFor = (wait: BrowserWait): BrowserResult => ({ result: 'person', wait
 
 /**
  * Each stop where it is sure that nothing was sent. Written out one by one: a new stop does not compile until somebody says
- * what it is. `need-person`: `writeResult` puts the AI's own reason in; `read-back` is only ever said of a write that is in.
+ * what it is. `account-unread`: the app could not tell who is signed in, which asks nobody to sign in. `need-person`: `writeResult` puts the AI's own reason in; `read-back` is only ever said of a write that is in.
  */
 export const STOP_RESULTS = {
-  'need-login': waitsFor('sign_in'), 'site-window-login': waitsFor('sign_in'), 'other-account': waitsFor('sign_in'), 'account-unread': waitsFor('sign_in'),
+  'need-login': waitsFor('sign_in'), 'site-window-login': waitsFor('sign_in'), 'other-account': waitsFor('sign_in'), 'account-unread': FAILED,
   'need-person': waitsFor('missing_fact'),
   refused: waitsFor('permission'), 'server-refused': waitsFor('permission'), 'ai-stopped': waitsFor('permission'),
   'earlier-unknown': UNKNOWN, 'earlier-done': { result: 'already' }, 'not-found': { result: 'absent' }, 'read-back': { result: 'partial' },

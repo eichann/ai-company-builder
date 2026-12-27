@@ -124,6 +124,10 @@ export interface AfterReadResult {
   sent: Record<string, string> | null
   /** The values the run promised for that write's bound fields (agent-browser.md "The run's promise"); null: none. */
   promised?: Record<string, string> | null
+  /** False: the write carried more than `sent` can say (a list, a nested value). */
+  sentWhole?: boolean
+  /** Fields of `sent` the approved procedure sends the same every time: nobody gave them for this one. */
+  fixed?: readonly string[]
   /** Which done write (its place among them) the address came from; null / absent: none. */
   from?: number | null
 }
@@ -132,12 +136,20 @@ export interface AfterReadResult {
 export interface AfterReadField { label: string; now: string; want: string | null; ok: boolean }
 
 /**
+ * How much of what was sent has to stand together at one place to say that it arrived: two of its values, or the only one.
+ * Not all: few sites show everything, and what was sent was compared with what the person approved before it left. The one
+ * rule of it, for a record read again and for a row looked for on a list.
+ */
+export const seenEnough = (seen: number, sent: number): boolean => seen >= (sent > 1 ? 2 : 1)
+
+/**
  * An after-read compared by the machine: each field against the value the run **promised** for it (a bound field) or else
  * the value the write sent. `differs`: fields read otherwise; `promisedDiffers`: of them, the promised ones;
- * `unconfirmed`: a promised field the read did not show; `compared`: how many could be compared. Not read: nothing of these.
+ * `unconfirmed`: a promised field the read did not show; `compared`: how many could be compared; `notShown`: what was sent
+ * for this one and stands nowhere in it; `arrived`: enough of it does (`seenEnough`). Not read: nothing of these.
  */
-export function compareAfterRead(r: AfterReadResult): { fields: AfterReadField[]; differs: string[]; promisedDiffers: string[]; unconfirmed: string[]; compared: number } {
-  if (!r.after) return { fields: [], differs: [], promisedDiffers: [], unconfirmed: [], compared: 0 }
+export function compareAfterRead(r: AfterReadResult): { fields: AfterReadField[]; differs: string[]; promisedDiffers: string[]; unconfirmed: string[]; compared: number; notShown: string[]; arrived: boolean } {
+  if (!r.after) return { fields: [], differs: [], promisedDiffers: [], unconfirmed: [], compared: 0, notShown: [], arrived: false }
   const has = (o: Record<string, string> | null | undefined, k: string): o is Record<string, string> => !!o && Object.prototype.hasOwnProperty.call(o, k)
   const fields = r.after.map(([label, now]): AfterReadField => {
     const want = has(r.promised, label) ? r.promised[label] : has(r.sent, label) ? r.sent[label] : null
@@ -146,7 +158,13 @@ export function compareAfterRead(r: AfterReadResult): { fields: AfterReadField[]
   const compared = fields.filter(f => f.want !== null)
   const differs = compared.filter(f => !f.ok).map(f => f.label)
   const shown = new Set(fields.map(f => f.label))
+  const sent = { ...r.sent, ...r.promised }
+  // One fixed by the procedure, or an empty one, says little of this very write: they count only where nothing else was sent.
+  const own = Object.keys(sent).filter(k => !r.fixed?.includes(k) && browserValueText(sent[k]).trim() !== '')
+  const asked = own.length > 0 ? own : Object.keys(sent)
   return {
+    notShown: asked.filter(k => !shown.has(k)),
+    arrived: seenEnough(compared.filter(f => f.ok && asked.includes(f.label)).length, asked.length + (r.sentWhole === false ? 1 : 0)),
     fields, differs, promisedDiffers: differs.filter(k => has(r.promised, k)),
     unconfirmed: Object.keys(r.promised ?? {}).filter(k => !shown.has(k)), compared: compared.length,
   }
@@ -175,6 +193,15 @@ export function workBusinessOf(done: number, reads: readonly AfterReadResult[], 
     }
   }
   return differs ? 'differs' : short ? 'unconfirmed' : 'matched'
+}
+
+/**
+ * The same for whoever goes on by it: `matched` only when every done write also `arrived` at some address that came from it.
+ * The card's own `matched` says that nothing compared was otherwise, however little could be.
+ */
+function readBackOf(done: number, reads: readonly AfterReadResult[]): WorkBusiness {
+  const found = workBusinessOf(done, reads)
+  return found === 'matched' && Array.from({ length: done }, (_, i) => i).some(i => !reads.some(r => r.from === i && compareAfterRead(r).arrived)) ? 'unconfirmed' : found
 }
 
 // ── What became of its writes ───────────────────────────────────────────────────────────────────────────────────────
@@ -247,7 +274,7 @@ export interface WorkOutcome<W extends WorkWrite> {
   notDone: W[]
   /** Of `notDone`, what no later write of the run put right: refused, or never sent. */
   left: W[]
-  /** What reading back says of the writes the site took alone, however the run ended (`end.business` is of a run that ended by itself). */
+  /** What reading back says of the writes the site took alone, however the run ended, for whoever goes on by it (`readBackOf`; `end.business` is the card's, of a run that ended by itself). */
   readBack: WorkBusiness
   /**
    * The run as one thing, for whoever goes on after it (a list's next row): in doubt while anything of it is — a write, or
@@ -307,7 +334,7 @@ export function workOutcomeOf<W extends WorkWrite>(input: WorkOutcomeInput<W>): 
     end, done: by('done'), inDoubt, notDone: by('not-done'),
     left: writes.filter((_, i) => told[i].is === 'not-done' && stillRefused(writes, i)),
     // One the site took whose place nobody could tell was never read again.
-    readBack: by('done').some(w => w.path === null) ? 'unconfirmed' : workBusinessOf(by('done').length, input.reads),
+    readBack: by('done').some(w => w.path === null) ? 'unconfirmed' : readBackOf(by('done').length, input.reads),
     standing: end.kind === 'unknown' || inDoubt.length > 0 ? 'in-doubt' : outcomes.includes('done') ? 'done' : 'not-done',
     // A done run with a write still refused is no success: not known while that write is open, else by what was done.
     result: end.kind === 'done' && end.business !== 'refused' ? (end.business === 'nothing-sent' ? 'stopped' : 'succeeded')
