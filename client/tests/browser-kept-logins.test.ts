@@ -624,7 +624,7 @@ test('a site with a limit never keeps its login on disk, and one kept before the
   assert.doesNotMatch(w.opened[1].partition, /^persist:/)
 })
 
-test('another limit begins from nothing: the window closes and its session is cleared; the same limit leaves both', () => {
+test('another limit begins from nothing: the window closes, its session is cleared and never used for the new one; the same limit leaves both', () => {
   const w = world()
   const limited = (...within: string[]) => policy('observe', [{ ...SITE, ...(within.length > 0 ? { within } : {}) }])
   w.browser.policyAnswered('c1', limited())
@@ -638,5 +638,6 @@ test('another limit begins from nothing: the window closes and its session is cl
     w.browser.open('c1', SITE.host)
     w.browser.policyAnswered('c1', next)
     assert.equal(w.opened.at(-1)!.closed, false)
+    assert.notEqual(w.opened.at(-1)!.partition, now.partition)
   }
 })
