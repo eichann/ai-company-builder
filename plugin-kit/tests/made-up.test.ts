@@ -79,6 +79,28 @@ test('日数・金額・見る人・押す人を宣言から全部出し、ふ�
   assert.deepEqual(all.filter(d => d.aiStopped).map(d => d.text), ['「読み取り」で4時間たつと、担当に知らせます'])
 })
 
+test('日付の欄を過ぎてからの知らせは、その日を過ぎてと言い、止まってからの日数とは書き分ける', () => {
+  const after = (label: string, field: string, state: string, days: number) => decisionsOf(manifest, { it: typeOf('it', `label: ${label}
+fields:
+  assignee: { label: 担当, kind: person, source: server }
+  day: { label: ${field}, kind: date, source: server }
+states: [open, done]
+state_labels: { open: ${state}, done: 終わり }
+initial: open
+final: [done]
+waits:
+  late: { state: open, after: { past: day, business_days: ${days} }, notify: [assignee], say: 声をかける番です }
+  long: { state: open, after: { business_days: ${days} }, notify: [assignee], say: 声をかける番です }
+actions:
+  end: { label: 終える, from: [open], to: done, who: [assignee] }
+`) }).filter(d => d.wait)
+  assert.deepEqual(said(after('貸し出し', '返す日', '貸し出し中', 1)), ['「貸し出し中」のまま「返す日」を1営業日過ぎると、担当に知らせます', '「貸し出し中」で1営業日たつと、担当に知らせます'])
+  const asked = after('納期の確認', '希望日', '返事待ち', 3)
+  assert.deepEqual(said(asked), ['「返事待ち」のまま「希望日」を3営業日過ぎると、担当に知らせます', '「返事待ち」で3営業日たつと、担当に知らせます'])
+  assert.deepEqual(sectionsOf({ title: '納期', placed: none(asked), written: [] }).at(-1)!.waits.map(d => d.wait!.long), ['「希望日」を過ぎて3営業日', '3営業日'])
+  assert.equal(joined(asked).length, 2)
+})
+
 test('見出しごとに分け、無い見出しは出さない。知らせは「どこで・どのくらいで・だれに」が1件ずつ残る', () => {
   const written = [{ say: '早い順に当てる', where: '希望日が早い順' }]
   const sections = sectionsOf({ title: '手配', placed: none(all), written })
