@@ -365,7 +365,7 @@ describe('a business record’s AI turn that is stuck and that nobody else asked
     at('2026-11-06T09:00')
     notices.sweep('a', 500)
     notices.sweep('a', 500)
-    expect(stuck('u-bob')).toEqual([expect.stringMatching(/^「見本(商店|物産)」など 2 件で、AI の番が 24 時間以上進んでいません。/)])
+    expect(stuck('u-bob')).toEqual([expect.stringMatching(/^朝の時点で、「見本(商店|物産)」など 2 件の AI の番が 24 時間以上進んでいませんでした。/)])
     for (const later of ['2026-11-07T12:00', '2026-11-09T09:30', '2026-11-20T09:30']) { at(later); notices.sweep('a', 500) }
     expect(stuck('u-bob')).toHaveLength(1)
     expect(stuck('u-alice')).toEqual([])
@@ -409,7 +409,7 @@ describe('a business record’s AI turn that is stuck and that nobody else asked
     conn.prepare("UPDATE plugin_installs SET enabled = 0 WHERE plugin_id = 'biz'").run()
     at('2026-11-06T09:30')
     notices.sweep('a', 500)
-    expect(stuck('u-bob')).toEqual(['「動いている案件」で、AI の番が 24 時間以上進んでいません。開いて確かめてください'])
+    expect(stuck('u-bob')).toEqual(['朝の時点で、「動いている案件」の AI の番が 24 時間以上進んでいませんでした。開いて確かめてください'])
     expect(rowsOf('ai_turn_stuck')).toHaveLength(1)
   })
 
@@ -430,7 +430,7 @@ describe('a business record’s AI turn that is stuck and that nobody else asked
     notices.sweep('a', 500)
     expect(stuck('u-alice')).toHaveLength(1)
     expect(stuck('u-bob')).toEqual([])
-    expect(stuck('u-carol')).toEqual(['「自分の仕事」で、AI の番が 24 時間以上進んでいません。開いて確かめてください'])
+    expect(stuck('u-carol')).toEqual(['朝の時点で、「自分の仕事」の AI の番が 24 時間以上進んでいませんでした。開いて確かめてください'])
   })
 })
 
