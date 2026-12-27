@@ -194,6 +194,13 @@ export function windowsFullPath(target: string, base: string, cwd?: string): str
   return path && [path.top, ...path.segments].join('/') + (path.segments.length === 0 ? '/' : '')
 }
 
+/** A full Windows path as Git Bash spells it (`C:\a` as `/c/a`), which Claude Code's permission rules take too; anything else as it is. */
+export function mountedPath(path: string): string {
+  if (!isWindowsPath(path)) return path
+  const slashed = path.replace(/\\/g, '/')
+  return DRIVE.test(path) ? `/${path[0].toLowerCase()}${slashed.slice(2)}` : slashed
+}
+
 declare const fullPath: unique symbol
 /** A full path as the screen gets it (`screenPath`): it may be read as any text, and only `screenPath` makes one. */
 export type FullPath = string & { readonly [fullPath]: true }
