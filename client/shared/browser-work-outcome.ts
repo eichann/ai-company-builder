@@ -137,7 +137,8 @@ export interface AfterReadResult {
 export interface AfterReadField { label: string; now: string; want: string | null; ok: boolean }
 
 /**
- * How much of what was sent has to stand together at one place to say that it arrived: two of its values, or the only one.
+ * How much of what was sent has to stand together at one place to say that it arrived, where no procedure of the company says
+ * what counts (its promised fields are then all of it, `compareAfterRead`): two of its values, or the only one.
  * Not all: few sites show everything, and what was sent was compared with what the person approved before it left. The one
  * rule of it, for a record read again and for a row looked for on a list.
  */
@@ -163,9 +164,11 @@ export function compareAfterRead(r: AfterReadResult): { fields: AfterReadField[]
   // One fixed by the procedure, or an empty one, says little of this very write: they count only where nothing else was sent.
   const own = Object.keys(sent).filter(k => !r.fixed?.includes(k) && browserValueText(sent[k]).trim() !== '')
   const asked = own.length > 0 ? own : Object.keys(sent)
+  const promised = Object.keys(r.promised ?? {})
   return {
     notShown: asked.filter(k => !shown.has(k)),
-    arrived: seenEnough(compared.filter(f => f.ok && asked.includes(f.label)).length, asked.length + (r.sentWhole === false ? 1 : 0)),
+    // What counts as done is the procedure's to say: its promised fields, every one of them and no more.
+    arrived: promised.length > 0 ? promised.every(k => fields.some(f => f.label === k && f.ok)) : seenEnough(compared.filter(f => f.ok && asked.includes(f.label)).length, asked.length + (r.sentWhole === false ? 1 : 0)),
     fields, differs, promisedDiffers: differs.filter(k => has(r.promised, k)),
     unconfirmed: Object.keys(r.promised ?? {}).filter(k => !shown.has(k)), compared: compared.length,
   }

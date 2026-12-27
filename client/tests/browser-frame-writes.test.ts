@@ -3515,6 +3515,11 @@ const accountRun = async (accounts: Array<string | null>, over: Partial<WorkWorl
   return { ...t, words, end: seen[0], result: viewOf(t.wiring)?.result, card: viewOf(t.wiring)?.card }
 }
 
+test('a write that also carried what cannot be compared is not said to have arrived by its one plain value', async () => {
+  const run = (saveBody: string) => accountRun([], { saveBody, reads: { '/coupons/4242': '{"title":"冬のクーポン"}' }, frameStart: () => ({ kind: 'ok', value: { ...started({ needsApproval: false }), afterRead: ['/coupons/{created}'] } }) })
+  assert.deepEqual([(await run('{"title":"冬のクーポン"}')).end.readBack, (await run('{"title":"冬のクーポン","tags":["a","b"]}')).end.readBack], ['matched', 'unconfirmed'])
+})
+
 test('kept back for the site\'s account before anything left: told as not sent, another account and an unreadable one each by its own name, whichever of the three looks found it', async () => {
   for (const [accounts, why] of [
     [['d-1', 'd-2'], 'other-account'], [['d-1', 'd-1', 'd-2'], 'other-account'], [['d-1', 'd-1', 'd-1', 'd-2'], 'other-account'],
