@@ -89,6 +89,16 @@ test('an undo that failed or stopped never makes a written item appliable again'
   assert.equal(cardOffers(drafts, back).sheetUndo, false)
 })
 
+test('one mark takes back every item of the same outside write, and no item of another write', () => {
+  const [a, b] = [itemKey(items[0]), itemKey(items[1])]
+  const mark: AfterMeetingMark = { ...EMPTY_MARK, undone: [a], applies: [{ id: 'a-0000000000000001', at: new Date(NOW).toISOString(), kind: 'apply', keys: [a, b] }] }
+  const wrote = (i: 0 | 1, op: string, plugin = 'sample'): ResultItem => ({ 回: 'a-0000000000000001', 書き先: 'hubspot', 取引: '123', 項目: items[i].項目, 状態: '済み', 操作: op, プラグイン: plugin })
+  const back = (second: ResultItem) => { const s = statusOf(mark, [wrote(0, 'op-1'), second])(b); return s.kind === 'result' && s.undone }
+  assert.equal(back(wrote(1, 'op-1')), true)
+  assert.equal(back(wrote(1, 'op-2')), false)
+  assert.equal(back(wrote(1, 'op-1', 'other')), false)
+})
+
 test('item words: an approval waits for its person, another assignee\'s deal is not written', () => {
   const st = (r: Partial<ResultItem>) => statusText({ kind: 'result', undone: false, via: 'apply', written: null, result: { 回: 'a-0000000000000001', 書き先: 'hubspot', 取引: '1', 項目: '金額', 状態: '済み', ...r } })
   assert.equal(st({ 状態: '承認待ち', 承認する人: '田中' }), '田中さんの承認待ち')

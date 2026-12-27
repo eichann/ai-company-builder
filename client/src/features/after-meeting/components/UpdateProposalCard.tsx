@@ -8,7 +8,8 @@ import { Button, Callout } from '../../../shared/ui/primitives'
 import { Dialog, DialogFooter, DialogTitle } from '../../../shared/ui/Dialog'
 import { ConfirmDialog } from '../../../shared/ui/ConfirmDialog'
 import { useInterval } from '../../../shared/hooks/useInterval'
-import { dealLocked, itemStatus, mayUndoOutside, pickedBefore, sheetWritten, type AfterMeetingRead, type DealChoice, type DealPick, type UpdateTarget } from '../../../../shared/after-meeting'
+import { dealLocked, itemStatus, mayUndoOutside, pickedBefore, sameOutsideWrite, sheetWritten, type AfterMeetingRead, type DealChoice, type DealPick, type UpdateTarget } from '../../../../shared/after-meeting'
+import { undoConfirmed, undoResultView } from '../../../../shared/plugin-operations'
 import { noteAfterMeeting, readAfterMeeting, undoOutsideWrite } from '../api'
 import {
   ADDABLE_OUTSIDE_ITEMS, ASK_MAX, SET_WATCH_OUTSIDE_LABEL, SET_WATCH_OUTSIDE_TARGET, addedItem, applyAsk, cardNotes, cardOffers, createSkipped, dealLine, dealsFor, dealsToChoose, defaultPick, draftsFrom, edited, handedItemOf, handedOf,
@@ -117,6 +118,14 @@ export function UpdateProposalCard({ companyId, rootPath, occurrenceId, task }: 
     }
   }
 
+  // The server takes one write back whole: what the check before the press names is every item of that write.
+  const goingBack = (d: DraftItem): DraftItem[] => {
+    const s = statusOf(d.key)
+    return list.filter(x => {
+      const other = statusOf(x.key)
+      return x.key === d.key || (s.kind === 'result' && other.kind === 'result' && sameOutsideWrite(s.result, other.result))
+    })
+  }
   const undoOutside = async (d: DraftItem) => {
     const s = statusOf(d.key)
     if (!mayUndoOutside(s) || pressing.current) return
@@ -124,7 +133,8 @@ export function UpdateProposalCard({ companyId, rootPath, occurrenceId, task }: 
     setWorking(true)
     try {
       const r = await undoOutsideWrite(companyId, s.result.プラグイン, s.result.操作)
-      if (!r.success) { setMessage(r.error); return }
+      if (!r.success || !undoConfirmed(r)) { setMessage(undoResultView({ systemLabel: SET_WATCH_OUTSIDE_LABEL, fields: [] }, r).message); return }
+      // One mark is enough: every item of the same write reads as taken back (`itemStatus`).
       const n = await noteAfterMeeting(companyId, rootPath, occurrenceId, { kind: 'undone', key: d.key })
       if (n.success) setData(prev => (prev ? { ...prev, mark: n.mark } : prev))
       // What the server says it took back (the operation id came from the consultation's file): said, so a mismatch is seen.
@@ -154,7 +164,7 @@ export function UpdateProposalCard({ companyId, rootPath, occurrenceId, task }: 
       </div>
       {notes.map(n => <Callout key={n} tone="warning">{n}</Callout>)}
       {data.problem === 'version' && <Callout tone="warning">このアプリでは表示できない形の更新案です。アプリを新しくしてください。</Callout>}
-      {data.problem === 'shape' && <Callout tone="warning">更新案のファイルを読めませんでした（形が違います）。［作り直す］で作り直せます。</Callout>}
+      {data.problem === 'shape' && <Callout tone="warning">更新案のファイルを読めませんでした（形が違います）。{task.open && '［項目を足す］から自分で入れられます。'}</Callout>}
       {data.problem === null && list.length === 0 && <p className="text-text-muted">この回には更新案がありません。</p>}
       {dealGroups.map((g, gi) => {
         const locked = dealLocked(g, data.mark, data.results, now) !== undefined
@@ -322,7 +332,7 @@ export function UpdateProposalCard({ companyId, rootPath, occurrenceId, task }: 
       )}
       {undoing && (
         <ConfirmDialog isOpen title={`${SET_WATCH_OUTSIDE_LABEL} の値を元に戻しますか？`} confirmOnEnter={false} confirmText="元に戻す"
-          message={`「${undoing.項目}」（取引 ${undoing.取引}）を、相談の AI が書く前の値に戻します。${SET_WATCH_OUTSIDE_LABEL} の値が書いたときのままのときだけ戻ります。${SET_WATCH_OUTSIDE_LABEL} のワークフローや通知は戻りません。`}
+          message={`${goingBack(undoing).map(x => `「${x.項目}」（取引 ${x.取引}）`).join('と')}を、相談の AI が書く前の値に戻します。${SET_WATCH_OUTSIDE_LABEL} の値が書いたときのままのときだけ戻ります。${SET_WATCH_OUTSIDE_LABEL} のワークフローや通知は戻りません。`}
           onCancel={() => setUndoing(null)} onConfirm={() => void undoOutside(undoing)} />
       )}
     </section>

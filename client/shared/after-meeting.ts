@@ -279,6 +279,16 @@ function answerOf(key: string, entry: ApplyEntry, results: readonly ResultItem[]
   return answered.length > 0 ? answered[answered.length - 1] : null
 }
 
+/** Did both results write through one outside operation: the server takes an operation back whole, never one of its items. */
+export function sameOutsideWrite(a: ResultItem, b: ResultItem): boolean {
+  return a.状態 === '済み' && b.状態 === '済み' && !!a.操作 && !!a.プラグイン && a.操作 === b.操作 && a.プラグイン === b.プラグイン
+}
+
+/** Taken back: this item was marked, or another item of the same outside write was (one mark is enough for all of them). */
+function takenBack(key: string, result: ResultItem, mark: AfterMeetingMark, results: readonly ResultItem[]): boolean {
+  return mark.undone.includes(key) || results.some(r => mark.undone.includes(itemKey(r)) && sameOutsideWrite(r, result))
+}
+
 export function itemStatus(key: string, mark: AfterMeetingMark, results: readonly ResultItem[], now: number): ItemStatus {
   const holding = mark.applies.filter(a => a.keys.includes(key))
   const entry = holding.length > 0 ? holding[holding.length - 1] : null
@@ -288,11 +298,14 @@ export function itemStatus(key: string, mark: AfterMeetingMark, results: readonl
   if (entry) {
     const result = answerOf(key, entry, results)
     if (!result) return now - Date.parse(entry.at) < APPLY_PENDING_MS ? { kind: 'pending', entry, written } : { kind: 'stopped', entry, written }
-    return { kind: 'result', result, undone: mark.undone.includes(key), via: entry.kind, written }
+    return { kind: 'result', result, undone: takenBack(key, result, mark, results), via: entry.kind, written }
   }
   // No press of this PC (a lost or trimmed mark): the file's last result for the item, if any.
   const mine = results.filter(r => itemKey(r) === key)
-  if (mine.length > 0) return { kind: 'result', result: mine[mine.length - 1], undone: mark.undone.includes(key), via: null, written: null }
+  if (mine.length > 0) {
+    const result = mine[mine.length - 1]
+    return { kind: 'result', result, undone: takenBack(key, result, mark, results), via: null, written: null }
+  }
   return { kind: 'new' }
 }
 

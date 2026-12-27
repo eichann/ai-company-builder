@@ -316,6 +316,11 @@ export const RECREATE_BUTTON_LABEL = 'もう一度作る'
 /** The server answers this, with its warning, until the person confirms. */
 export const RECREATE_NEEDS_CONFIRMATION = 'RECREATE_NEEDS_CONFIRMATION'
 
+/** The one rule of 「元に戻しました」, for every screen that takes an outside write back: the server confirmed it, not only answered. */
+export function undoConfirmed(result: PluginOperationResult): boolean {
+  return result.success && result.operation.state === 'applied'
+}
+
 /** The undo's answer, in the card's words. */
 export function undoResultView(card: Pick<PluginOperationCard, 'systemLabel' | 'fields' | 'kind'>, result: PluginOperationResult): CardActionView {
   const sys = card.systemLabel
@@ -323,7 +328,7 @@ export function undoResultView(card: Pick<PluginOperationCard, 'systemLabel' | '
   const shownOf = (field: string, value: PluginFieldValue) => shownValue(value, card.fields.find(f => f.field === field)?.valueLabels)
   if (result.success) {
     const op = result.operation
-    if (op.state === 'applied') return { done: true, tone: 'ok', message: card.kind === 'create' ? `${sys} のごみ箱に移しました。` : `変更前の値を ${sys} に書き戻しました。` }
+    if (undoConfirmed(result)) return { done: true, tone: 'ok', message: card.kind === 'create' ? `${sys} のごみ箱に移しました。` : `変更前の値を ${sys} に書き戻しました。` }
     if (op.state === 'failed') return { done: false, tone: 'error', message: `${sys} に書けませんでした。何も変わっていません。` }
     // The undo's own answer was lost: not known to have happened (never claimed).
     return { done: true, tone: 'warn', message: `書き戻しが ${sys} に届いたか分かりません。${sys} の画面で確かめてください。` }

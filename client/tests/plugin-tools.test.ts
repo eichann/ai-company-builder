@@ -30,7 +30,8 @@ import assert from 'node:assert/strict'
 import { createRecordsApi } from '../electron/records/api'
 import { createRecordTools, pluginCallToolSpecs } from '../electron/records/tools'
 import { createPluginOperationsApi } from '../electron/features/plugin-operations/ipc'
-import { PLUGIN_OPERATION_PART_TYPE, appliedNotice, readPluginOperationCard, reconcileResultView, shownValue, undoResultView, type PluginOperationCard } from '../shared/plugin-operations'
+import { PLUGIN_OPERATION_PART_TYPE, appliedNotice, readPluginOperationCard, reconcileResultView, shownValue, undoResultView, type PluginOperationCard, type PluginOperationResult } from '../shared/plugin-operations'
+import { undoNoticedAiChange } from '../src/features/notifications/api'
 import { sessionMessageToUIMessage, uiMessageToSessionMessage } from '../src/features/chat/chatSessionMessages'
 import type { PluginAiTools, PluginOperationRecordView } from '../../shared/types/plugins'
 
@@ -257,6 +258,14 @@ test('an undo that is refused or whose answer is lost never reads as done', () =
   const lost = undoResultView(card, { success: true, operation: opView({ operation: 'undo', state: 'sent-unknown' }) })
   assert.ok(!lost.message.includes('書き戻しました'))
   assert.match(undoResultView(card, { success: true, operation: opView({ operation: 'undo', state: 'applied' }) }).message, /書き戻しました/)
+})
+
+test('the inbox\'s ［元に戻す］ says done only when the server confirmed it, by the same rule as the chat\'s card', async () => {
+  const press = (answer: PluginOperationResult) => undoNoticedAiChange('co', 'sample', 'op-1', { undoPluginOperation: async () => answer })
+  assert.deepEqual(await press({ success: true, operation: opView({ operation: 'undo', state: 'applied' }) }), { success: true })
+  const lost = await press({ success: true, operation: opView({ operation: 'undo', state: 'sent-unknown' }) })
+  assert.match(lost.success ? 'done' : lost.error, /届いたか分かりません/)
+  assert.equal((await press({ success: false, offline: false, code: 'CHANGED_OUTSIDE', error: 'x' })).success, false)
 })
 
 test('the card is stored with the reply and comes back after a restart', async () => {

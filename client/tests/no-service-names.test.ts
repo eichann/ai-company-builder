@@ -38,7 +38,6 @@ const KNOWN: Record<string, number> = {
   // Member-facing sentences naming the first connector as an example (「外のシステム（HubSpot など）」) or where to check;
   // these screens are not told the connector's label: changing them is a wording change for the owner.
   'client/src/features/chat/components/MinutesBundleChoiceCard.tsx': 1,
-  'client/src/features/notifications/api.ts': 1,
   'client/src/features/tasks/components/BundleChooser.tsx': 1,
   // A script writing a site's opened lines (agent-browser.md).
   'client/scripts/browser-opened.ts': 1,
