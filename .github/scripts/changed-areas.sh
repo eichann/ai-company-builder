@@ -101,7 +101,7 @@ CLIENT_MAC=(
   client/tests/voice-helper.test.ts client/tests/voice-polisher.test.ts client/tests/voice-probe.test.ts
   client/tests/browser-fresh-page-electron.test.ts client/tests/browser-second-window-electron.test.ts client/tests/browser-fill-electron.test.ts
   client/tests/browser-held-window-electron.test.ts client/tests/browser-held-window/
-  client/tests/browser-window-electron.test.ts client/tests/browser-list-electron.test.ts client/tests/browser-one-row-electron.test.ts client/tests/browser-sample-through-electron.test.ts client/tests/browser-window-harness/ client/tests/browser-operator.test.ts
+  client/tests/browser-window-electron.test.ts client/tests/browser-list-electron.test.ts client/tests/browser-one-row-electron.test.ts client/tests/browser-reading-electron.test.ts client/tests/browser-sample-through-electron.test.ts client/tests/browser-window-harness/ client/tests/browser-operator.test.ts
   client/tests/browser-after-send-electron.test.ts client/tests/browser-look-electron.test.ts client/tests/browser-held-reads-electron.test.ts
   client/tests/browser-write-detach-electron.test.ts client/tests/browser-app-stopped-electron.test.ts client/tests/browser-operator-tools-electron.test.ts
   client/tests/document-preview-mac.test.ts

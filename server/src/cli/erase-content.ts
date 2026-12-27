@@ -9,6 +9,7 @@
  *   node --import tsx src/cli/erase-content.ts findings <companyId> <meetingId>            (「会議で分かったこと」 of a meeting: numbers only)
  *   node --import tsx src/cli/erase-content.ts finding <companyId> <findingId> <reason>   (one of them, and the approvals holding its words)
  *   node --import tsx src/cli/erase-content.ts approval <companyId> <approvalId>           (what it asked approval for; its record stays)
+ *   node --import tsx src/cli/erase-content.ts story   <companyId> <storyId>                (the versions and drafts of a 「仕事の説明」; its record stays)
  *   node --import tsx src/cli/erase-content.ts expired
  *   node --import tsx src/cli/erase-content.ts holding <companyId> <itemId> <reason>   (a held item: contents and names)
  *
@@ -19,7 +20,7 @@
  * restore from a backup brings the text back and the same ids must be erased
  * again (`content <companyId> restore-reapply <ids…>`). Lines `cleared approval …`
  * are kept there too: after a restore run `approval <companyId> <approvalId>` for
- * each. `check approval …` names one that may hold the words and was left alone: look at
+ * each, and for `cleared story …` run `story <companyId> <storyId>`. `check approval …` names one that may hold the words and was left alone: look at
  * it, and clear it the same way if it does.
  * Nothing here prints a text.
  */
@@ -64,7 +65,8 @@ async function main(argv: string[]): Promise<number> {
     const r = erasure.eraseRecord(args[0], args[1], args[2])
     for (const id of r.erased) console.log(`erased ${args[0]} ${id}`)
     copies(args[0], r)
-    console.log(`Erased ${r.erased.length} content(s) of record ${args[1]}; cleared the text of ${r.fixedPayloadsCleared} fixed content version(s).`)
+    if (r.storyTextsCleared > 0) console.log(`cleared story ${args[0]} ${args[1]}`)
+    console.log(`Erased ${r.erased.length} content(s) of record ${args[1]}; cleared the text of ${r.fixedPayloadsCleared} fixed content version(s) and ${r.storyTextsCleared} of a 仕事の説明.`)
     return 0
   }
   if (command === 'content' && args.length >= 3 && known(args[0])) {
@@ -91,6 +93,12 @@ async function main(argv: string[]): Promise<number> {
     const n = erasure.eraseApproval(args[0], args[1])
     if (n > 0) console.log(`cleared approval ${args[0]} ${args[1]}`)
     console.log(`Cleared ${n} fixed content version(s) (0: already cleared, or no such approval).`)
+    return 0
+  }
+  if (command === 'story' && args.length === 2 && known(args[0])) {
+    const n = erasure.eraseStory(args[0], args[1])
+    if (n > 0) console.log(`cleared story ${args[0]} ${args[1]}`)
+    console.log(`Cleared ${n} text(s) of a 仕事の説明 (0: already cleared, or no such one).`)
     return 0
   }
   if (command === 'expired' && args.length === 0) {

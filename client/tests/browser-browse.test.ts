@@ -147,9 +147,9 @@ function world(over: Partial<World> = {}) {
     ...(w.toolset ? { toolset: () => w.toolset! } : {}),
     ...(w.carried ? { carried: w.carried } : {}),
   })
-  const run = (input: Partial<{ task: string; items: string[]; signal: AbortSignal; conversationId: string | null }> = {}) => wiring.browse({
+  const run = (input: Partial<{ task: string; items: string[]; answers: string[]; signal: AbortSignal; conversationId: string | null }> = {}) => wiring.browse({
     companyId: COMPANY, conversationId: input.conversationId === undefined ? 'conv-1' : input.conversationId, site: HOST, task: input.task ?? '一覧の受付の終わりを並べて',
-    items: input.items ?? ['受付の終わり', '定員'], signal: input.signal ?? new AbortController().signal,
+    items: input.items ?? ['受付の終わり', '定員'], ...(input.answers ? { answers: input.answers } : {}), signal: input.signal ?? new AbortController().signal,
   })
   return { w, wiring, run, prompts, toolsets, materials, images }
 }
@@ -909,10 +909,10 @@ test('the values the app read: the AI hears a number and a date, of an identifie
   const card = JSON.stringify(readBrowserCard(wiring.card('u-1', COMPANY, RUN)!.card))
   for (const s of ['1200000（画面の行：「合計 | 1,200,000円」）', 'R-1042（画面の行：「申請番号 | R-1042」）', '数字と日付は相談の AI にも渡しました']) assert.ok(card.includes(s), s)
   // A second closed step that only points, on the page's rows: no screen, the server asked again before it, no new line for the operator.
-  assert.deepEqual(prompts, ['browse', 'point'])
+  assert.deepEqual(prompts, ['browse', 'point', 'reading'])
   assert.equal(images[1], null)
   assert.deepEqual(Object.keys(materials[1] as object), ['target', 'items', 'page'])
-  assert.deepEqual(w.calls, [`start ${COMPANY} ${HOST}`, `continue ${RUN}`, `continue ${RUN}`, `finish ${RUN}`])
+  assert.deepEqual(w.calls, [`start ${COMPANY} ${HOST}`, `continue ${RUN}`, `continue ${RUN}`, `continue ${RUN}`, `finish ${RUN}`])
   assert.ok(!JSON.stringify(w.finished).includes('1042'))
 })
 
@@ -924,7 +924,7 @@ test('no value is read without headings, a consultation, or for a heading the op
   ] as const) {
     const { run, prompts } = world({ words: ROWS, carried: createCarriedValues(), ...over, answers: [...over.answers] })
     assert.equal((await run({ ...input, items: [...input.items] })).kind, 'card')
-    assert.deepEqual(prompts, ['browse'])
+    assert.deepEqual(prompts, ['browse', 'reading'])
   }
   const failed = world({ words: ROWS, carried: createCarriedValues(), answers: [done('x'), '読めません'] })
   const r = await failed.run({ items: ['合計'] })
