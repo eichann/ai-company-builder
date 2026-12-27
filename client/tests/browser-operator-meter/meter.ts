@@ -16,7 +16,7 @@ import type { PreviewOperator } from '../../electron/features/browser/preview'
 import type { BrowserLinesAnswer } from '../../electron/features/browser/lines-api'
 import { resolveClaudeBrowserOperatorCli, runClaudeBrowserOperatorStep } from '../../electron/agents/claude-browser-operator'
 import { startHostProcess } from '../../electron/host-process'
-import { browserToolsetPrompt } from '../../shared/browser-operator-toolsets'
+import { browserOperatorArgs } from '../../shared/browser-operator'
 import { AGENTS } from '../../shared/agents/registry'
 import { startSites } from './sites'
 import { TASKS, type Task } from './tasks'
@@ -156,7 +156,7 @@ function operatorFor(task: Task, steps: Step[]): PreviewOperator {
       const { page, history, ...rest } = m
       steps.push({
         prompt,
-        systemChars: browserToolsetPrompt('current', prompt).length,
+        systemChars: browserOperatorArgs('m', prompt).at(-1)!.length,
         materialChars: len(m),
         text: len(page.text),
         elements: len(page.elements),

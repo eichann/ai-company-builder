@@ -591,6 +591,11 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   const clientActivity = createClientActivityService({ ...repos, ...shared })
   // 業務の関数's confirmed answers: kept by the door's writes, named by a record's 経緯.
   const computeConfirmations = sqliteComputeConfirmations(conn)
+  /** The company's clock and its own holidays. */
+  const companyDay = (companyId: string) => ({
+    now: companyNow(shared.clock.nowMs(), DEFAULT_COMPANY_TIME_ZONE),
+    holidays: taskSettings.settingsOf(companyId).companyHolidays.map(h => h.date),
+  })
   const recordEngine = createRecordEngine({
     ...shared,
     // The function's name only to who uses its plugin: a reader of the record may be somebody else.
@@ -636,10 +641,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     // 会議から AI が作るやること: 案として出す / 自動で作る (records.md "Task version 11").
     proposesFromMeeting: companyId => taskSettings.settingsOf(companyId).meetingTasks === 'propose',
     // 返事待ち's default 見込み (records.md "Task version 12"): the company's day and holidays.
-    companyDay: companyId => ({
-      now: companyNow(shared.clock.nowMs(), DEFAULT_COMPANY_TIME_ZONE),
-      holidays: taskSettings.settingsOf(companyId).companyHolidays.map(h => h.date),
-    }),
+    companyDay,
     // A task the AI makes from a message gets a due: the message's deadline, else this 目安 (inbox.md).
     replyGuideline: (companyId, receivedAt) => {
       const s = taskSettings.settingsOf(companyId)
@@ -729,6 +731,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       act: (m, actor, recordId, action, b, held, approved) => recordEngine.act(m, actor, recordId, action, b, held, approved),
     },
     linkedFiles: recordEngine.linkedFiles,
+    requestWords: recordEngine.requestWords,
     typeOwner: (companyId, type) => plugins.typeOwner(companyId, type),
     pluginLabel: (companyId, pluginId) => {
       const install = shared.companyData.forCompany(companyId).plugins.install(pluginId)
@@ -827,13 +830,11 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       const run = shared.companyData.forCompany(companyId).aiRuns.byId(runId)
       const bound = run ? parsePluginRunStep(run.step) : null
       if (!bound) return false
-      const a = await plugins.active(companyId, bound.pluginId).catch(() => null)
-      if (!a || !a.ok) return false
-      const steps = a.plugin.manifest.steps ?? {}
-      return sendsOneMail(Object.prototype.hasOwnProperty.call(steps, bound.step) ? steps[bound.step].sends : undefined)
+      return sendsOneMail((await plugins.stepSends(companyId, bound.pluginId).catch(() => null))?.sends(bound.step))
     },
     reviewDoneAwaited: (companyId, userId) => jobs.awaitsReviewDone(companyId, userId),
     sentOfRun: (member, runId) => pluginsLane.pluginSteps.pressed(member, { runId }),
+    onSent: { tells: (member, id) => pluginsLane.pluginSteps.afterSent(member, id), moves: (member, id) => pluginsLane.pluginSteps.moveSent(member, id) },
   })
 
   const records = createRecordService({
@@ -841,6 +842,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     features: companyId => features.of(companyId),
     retirements: companyId => typeRetirement.retirements(companyId),
     roleOf: (companyId, userId) => access.memberOf(companyId, userId)?.role ?? null,
+    membersOf: companyId => repos.memberships.listByCompany(companyId).flatMap(m => access.memberOf(companyId, m.user_id) ?? []),
     // A run of required work (F20) is not told to hold back the kinds the company requires it to make.
     onlyWhenAsked: (member, runId) => {
       const work = runId ? workOfRun(shared.companyData, member.companyId, runId) : null
@@ -915,6 +917,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     nameOf: userId => shared.accounts.byIds([userId]).get(userId)?.name?.trim() || null,
     appAnswers: (companyId, userId) => RUN_QUESTIONS_APP_VERSION !== null
       && meetsMinimumAppVersion(repos.clientActivity.forCompany(companyId).get(userId)?.client_version, RUN_QUESTIONS_APP_VERSION),
+    timeZoneOf: () => DEFAULT_COMPANY_TIME_ZONE,
+    holidaysOf: companyId => taskSettings.settingsOf(companyId).companyHolidays.map(h => h.date),
     changed: (companyId, userIds) => push.notify(companyId, userIds, { kind: 'records', version: shared.ids.newToken().slice(0, 32) }),
   })
   followQuestions = runQuestions.workMoved
@@ -1020,13 +1024,13 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   // lane C ▼
   const pluginsLane = wirePluginsLane({
     conn, companyData: shared.companyData, clock: shared.clock, ids: shared.ids, pluginShelf, agentPolicy, recordEngine, approvals, pluginOperations, runSubjects, actsFor,
-    usesPlugin: (member, pluginId) => pluginUse.uses(member, pluginId),
+    usesPlugin: (member, pluginId) => pluginUse.uses(member, pluginId), prepared: approvals.corrections,
     memberOf: access.memberOf, agentStops, isMember: (companyId, userId) => access.memberOf(companyId, userId) !== null,
     managedFolders: (companyId, userId) => permissionViews.managedFolders(companyId, userId),
     hasCompanyFolder: companyFolders.has,
     switchStops: stepSwitchStops,
     arrivals: {
-      ids: shared.ids, transactions: shared.transactions, claimRun: aiRuns.claimArrival,
+      ids: shared.ids, transactions: shared.transactions, oneStepFrom: records.oneStepFrom, readByAllReadersOf: records.readByAllReadersOf, claimRun: aiRuns.claimArrival,
       runsByItself: (companyId, userId, stepKey) => autoRunOf(companyId, userId) === 'on' && !stepSwitchStops(companyId, userId, stepKey),
       tell: (companyId, notices) => { notifications.tellStepNotStarted(companyId, notices) },
     },
@@ -1053,12 +1057,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     records: { whoMay: (m, id, actions) => recordEngine.whoMay(m, id, actions), act: (m, actor, id, action, b) => recordEngine.act(m, actor, id, action, b) },
     stepToCorrect: (m, recordId, runStep) => pluginsLane.pluginSteps.stepToCorrect(m, recordId, runStep),
     // The step's `sends:` as the plugin is installed now (its version and fingerprint are part of the set's hash).
-    plugin: async (companyId, pluginId) => {
-      const a = await plugins.active(companyId, pluginId).catch(() => null)
-      if (!a || !a.ok) return null
-      const steps = a.plugin.manifest.steps ?? {}
-      return { version: a.plugin.version, fingerprint: a.plugin.fingerprint, sends: step => (Object.prototype.hasOwnProperty.call(steps, step) ? steps[step].sends : undefined) }
-    },
+    plugin: (companyId, pluginId) => plugins.stepSends(companyId, pluginId).catch(() => null),
   })
 
   // What one meeting's reading made twice: owner/admin list and merge (minutes.md "Outputs made once").
@@ -1161,7 +1160,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     preparedPress,
     okWaivers,
     runQuestions,
-    workStories: records.workStories({ transactions: shared.transactions, writer: serviceRecords, typeOff }),
+    workStories: records.workStories({ transactions: shared.transactions, writer: serviceRecords, typeOff, invite: recordEngine.invite, companyDay }),
     // Where a plugin's sheet is copied: the admin's choice, and emptying rows left behind (services/sheet-copies.ts).
     sheetCopies,
     stepJobs,
@@ -1217,6 +1216,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
         return told.length
       },
       reminderSweep: companyId => entrustedReminders.sweep(companyId),
+      remindQuestions: companyId => runQuestions.remind(companyId),
       ...shared,
       companyIds: () => repos.companies.allIds(),
       writer: serviceRecords,

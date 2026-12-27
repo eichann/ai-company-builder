@@ -307,6 +307,8 @@ export interface PluginsLaneDeps {
   standing: (companyId: string, recordId: string, runStep: string) => { waiting: boolean; waitedFor: string | null; goesOnFrom: string | null }
   /** The jobs' writes of a plugin step started by `when:` (services/jobs.ts `saveStepJob` / `retireStepJob`). */
   stepJobWrites: { saveStepJob: JobService['saveStepJob']; retireStepJob: JobService['retireStepJob'] }
+  /** What a run and the runs it corrects prepared (services/prepared-press.ts). */
+  prepared: NonNullable<Parameters<typeof createPluginStepService>[0]['prepared']>
   /** The folders a business plugin's records are put in now (its mapping's; none without one). */
   foldersOf: (companyId: string, pluginId: string) => string[]
   /** The company's members now (whom a timed step may run as: the 動かす人 list, its `runs_as` suggestion). */
@@ -319,7 +321,7 @@ export function wirePluginsLane(deps: PluginsLaneDeps) {
     companyData: deps.companyData, stepJobWrites: deps.stepJobWrites, membersOf: deps.membersOf, clock: deps.clock, shelf: deps.pluginShelf, skillTree: (companyId, name) => (deps.hasCompanyFolder(companyId) ? companySkillTree(companyId, name) : Promise.resolve(null)), actsFor: deps.actsFor,
     act: (member, actor, recordId, action, body) => deps.recordEngine.act(member, actor, recordId, action, body),
     wouldAct: async (member, actor, recordId, action, body) => (await deps.recordEngine.planAct(member, actor, recordId, action, body)).ok,
-    memberOf: deps.memberOf, aiStops: member => deps.agentStops.policyFor(member),
+    prepared: deps.prepared, memberOf: deps.memberOf, aiStops: member => deps.agentStops.policyFor(member),
     opening: {
       create: (member, actor, body, chosen) => deps.recordEngine.create(member, actor, body, chosen),
       share: (member, actor, recordId, body) => deps.recordEngine.share(member, actor, recordId, body),

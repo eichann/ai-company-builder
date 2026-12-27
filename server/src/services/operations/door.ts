@@ -181,6 +181,15 @@ export function createOperationsDoor(deps: OperationsDoorDeps, operations: reado
   }
 
   /**
+   * Who calls, as they are now: the AI's entrance reads its token again (a member gone, a token revoked, a run fenced or
+   * stopped, what the run is kept to); the others, the membership. Null: no more, or not the one who came.
+   */
+  function memberAgain(caller: Caller): Member | null {
+    const now = byAi(caller) ? caller.now() : deps.memberNow(caller.member.companyId, caller.member.userId)
+    return sameMember(caller.member, now) ? now : null
+  }
+
+  /**
    * The call's scope, for every entrance in one place, with no await (the operation runs in the same synchronous
    * stretch): the operation is one the grant speaks, who calls now (the membership read again after the grant's
    * await: a member removed or demoted meanwhile reads with what they have now), and what each source lets them
@@ -192,15 +201,15 @@ export function createOperationsDoor(deps: OperationsDoorDeps, operations: reado
     // An answer on its way into a record is the AI's `compute.run` once more: a plugin that lets one be asked lets it be put there.
     const spoken = caller.surface === 'aiRecords' ? listedFor('ai', 'compute.run') : op
     if (g !== null && (!spoken || !g.speaks(spoken) || !deps.listedNow(caller.member.companyId, g.id, g.version, g.fingerprint))) return null
-    // The AI's entrance reads its token again (a member gone, a token revoked, a run fenced or stopped); the others, the membership.
-    const member = byAi(caller) ? caller.now() : deps.memberNow(caller.member.companyId, caller.member.userId)
-    if (!member || !sameMember(caller.member, member)) return null
+    const member = memberAgain(caller)
+    if (!member) return null
     return { member, records: grant.records, workSource: WORK_SOURCE_OF[caller.surface] }
   }
 
   /** The records tools for this caller, with the way to ask the same grant again after an await (records-tools.ts). */
-  function recordsTools({ member: asked, who }: Extract<Caller, { plugin: unknown }>, member: Member, plugin: Grant): Pick<ToolsOf, 'records' | 'compute' | 'approvals'> & { runs: ToolsOf['runs'] | null } {
-    return createRecordsTools(withLine, { asked, who, member, plugin, grantedAgain: () => granted(asked, plugin.id, plugin.version) })
+  function recordsTools(caller: Extract<Caller, { plugin: unknown }>, member: Member, plugin: Grant): Pick<ToolsOf, 'records' | 'compute' | 'approvals'> & { runs: ToolsOf['runs'] | null } {
+    const { member: asked, who } = caller
+    return createRecordsTools(withLine, { asked, who, member, plugin, memberAgain: () => memberAgain(caller), grantedAgain: () => granted(asked, plugin.id, plugin.version) })
   }
 
   /**
@@ -210,7 +219,7 @@ export function createOperationsDoor(deps: OperationsDoorDeps, operations: reado
    */
   function aiComputeTools(caller: AiCaller, op: AnyOperation, input: unknown, member: Member, plugin: Grant): ToolsOf['compute'] {
     const grantedAgain = async () => ((await aiMay(caller, op, input)).ok ? granted(caller.member, plugin.id, plugin.version) : null)
-    return createRecordsTools(withLine, { asked: caller.member, who: { kind: 'ai', unattended: deps.nobodyThere(member, caller.who) }, member, plugin, grantedAgain }).compute
+    return createRecordsTools(withLine, { asked: caller.member, who: { kind: 'ai', unattended: deps.nobodyThere(member, caller.who) }, member, plugin, memberAgain: () => memberAgain(caller), grantedAgain }).compute
   }
 
   /** The people tools: the caller's own id and name, nobody else's. */

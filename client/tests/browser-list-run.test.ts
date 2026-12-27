@@ -37,6 +37,19 @@ describe('a list from its first rows to its end', () => {
   it('a first row not in is not one of the two', () => {
     assert.equal(send(start(), 'done', 'refused').phase, 'first')
   })
+  it('a row left out goes on none of the three ways: the first ones, the one press, its own card', () => {
+    const out = (r: ListRun, row: number): ListRun => ({ ...r, edits: { ...r.edits, go: { ...r.edits.go, [row]: false } } })
+    const first = start()
+    assert.notEqual(nextRow(out(first, nextRow(first)!)), nextRow(first))
+    const run = pressed()
+    const next = nextRow(run)!
+    assert.ok(run.pressed.includes(next))
+    assert.equal(nextRow(out(run, next)), run.pressed.find(row => row !== next))
+    const rest = send(start(), 'done', 'done')
+    assert.ok(!pressRest(out(rest, next)).pressed.includes(next))
+    const each: ListRun = { ...run, phase: 'each', pressed: [], each: [next] }
+    assert.deepEqual([nextRow(each), nextRow(out(each, next))], [next, null])
+  })
   it('each list has a name of its own, also for the very same table', () => {
     const [a, b] = [start(), start()]
     assert.notEqual(a.origin, b.origin)

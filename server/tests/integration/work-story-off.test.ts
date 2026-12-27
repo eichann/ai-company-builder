@@ -53,7 +53,7 @@ describe('a company that never turned 「仕事の説明」 on', () => {
 
   it('takes none, and gives the kind once an administrator turns it on', () => {
     const admin = { companyId: 'a', userId: 'u-admin', role: 'admin' } as const
-    const begin = () => services.workStories.create({ companyId: 'a', userId: 'u-member', role: 'member' }, { kind: 'ai' }, { story: LUNCH })
+    const begin = () => services.workStories.create({ companyId: 'a', userId: 'u-member', role: 'member' }, { kind: 'ai' }, { story: LUNCH, requestId: 'press-000001' })
     expect(begin()).toMatchObject({ ok: false, body: { code: 'FEATURE_OFF' } })
     expect(services.features.set({ ...admin, role: 'member' }, { feature: 'workStories', on: true }).ok).toBe(false)
     expect(services.features.set(admin, { feature: 'workStories', on: true }).ok).toBe(true)

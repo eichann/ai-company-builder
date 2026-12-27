@@ -25,10 +25,10 @@ import { createHash } from 'node:crypto'
 import { readdirSync, readFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
 import {
-  workPlanAddresses, workPlanSentences, workWordsShown, BROWSER_WORK_CARD_WORDS as CW, WORK_NOT_PRESSED_WHILE_SENDING, WORK_PERSON_SENDS, WORK_LABEL_NOT_TYPED, WORK_PREVIEW_FILES, WORK_VALUE_NOT_TYPED, BROWSER_WORK_WORDS as W, afterReadAddress, beforeReadAddress, createdIdOf, frameRequestFor, parseWorkAnswer, readBackUnchanged,
+  workPlanAddresses, workPlanSentences, workWordsShown, BROWSER_WORK_CARD_WORDS as CW, BROWSER_WORK_LIMITS, WORK_NOT_PRESSED_WHILE_SENDING, WORK_PERSON_SENDS, WORK_LABEL_NOT_TYPED, WORK_PREVIEW_FILES, WORK_VALUE_NOT_TYPED, BROWSER_WORK_WORDS as W, afterReadAddress, beforeReadAddress, createdIdOf, frameRequestFor, parseWorkAnswer, readBackUnchanged,
   WORK_WRITE_SENDING, WORK_WRITE_SENDING_WORDS, WORK_WRITE_WHY_WORDS, WORK_WRITE_WORDS, workPersonPressed, pickFrame, readBackLanded, readBackStillBefore, readHeldWrite, sentBodyWhole, sentFields, workMaterial, workFrameOf, workRefusedWriteLine, workResultCard, workRetrySentence, workStopNext, workWordsForAi, 
   type HeldBody, type HeldPageWrite, type HeldPageWriteAnswer, type WorkFrame,
-  BROWSER_TRIAL_WORDS as TW, workTrialCard, workTrialSeenOf, workWindowSend,
+  BROWSER_TRIAL_WORDS as TW, SENT_EMPTY_FOR_AI, workTrialCard, workTrialSeenOf, workWindowSend,
 } from '../shared/browser-frame-writes'
 import { cardChecks } from '../src/features/browser-plans/model'
 import { createLookAgain, LOOK_AGAIN_AT_MS } from '../electron/features/browser/look-again'
@@ -40,6 +40,7 @@ import { browserRunWritesProblem } from '../../shared/core/browser-run-log'
 import { browserSkillDeclarationFrom } from '../../shared/core/browser-skill'
 import { browserSkillStepsText } from '../../shared/core/browser-skill-steps'
 import { BROWSER_SKILL_DRAFT_WORDS } from '../../shared/core/browser-skill-draft'
+import type { EnteredField } from '../shared/browser-entered'
 import { browserPromiseState } from '../../shared/core/browser-run-promise'
 import { BROWSER_FRAME_RUN_TIMES, BROWSER_RUN_BUDGETS } from '../../shared/core/browser-run-budget'
 import { createFrameWriter, type AfterSendLook, type FrameWritesApi } from '../electron/features/browser/frame-writes'
@@ -52,7 +53,6 @@ import type { BrowserLinesAnswer } from '../electron/features/browser/lines-api'
 import type { PreviewOperator } from '../electron/features/browser/preview'
 import type { BrowserWriteSteps } from '../shared/browser-runner'
 import { BROWSER_WRITE_CARD_WORDS, readBrowserWriteView, type BrowserWriteView } from '../shared/browser-line-writes'
-import { BROWSER_OPERATOR_TOOLSETS, type BrowserOperatorToolset } from '../shared/browser-operator-toolsets'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
 import { BROWSER_STOP_WORDS, draftFixMessage, readFixDraft } from '../shared/browser-operator-trail'
 import type { AttachRefusal, PreparedAttach, RunAttachments } from '../electron/features/browser/attach-files'
@@ -187,7 +187,7 @@ test('a plan\'s slips of form are taken where that is safe: a Skill run\'s write
   assert.deepEqual(parseWorkAnswer(plan({ summary: '  ' }), { ...ctx, adhoc: false }), { problem: 'plan-summary' })
   assert.deepEqual(parseWorkAnswer(plan({ affects: ['x'] }), { ...ctx, adhoc: false }), { problem: 'plan-affects' })
   assert.deepEqual(parseWorkAnswer(plan({ unread: [3] }), { ...ctx, adhoc: false }), { problem: 'plan-unread' })
-  assert.deepEqual(parseWorkAnswer(plan({ values: new Array(11).fill({ label: 'a', value: 'b' }) }), { ...ctx, adhoc: false }), { problem: 'plan-values' })
+  assert.deepEqual(parseWorkAnswer(plan({ values: new Array(21).fill({ label: 'a', value: 'b' }) }), { ...ctx, adhoc: false }), { problem: 'plan-values' })
   assert.deepEqual(parseWorkAnswer(plan({ values: [{ label: 'a', value: 2 }] }), { ...ctx, adhoc: false }), { problem: 'plan-value' })
   assert.deepEqual(parseWorkAnswer(plan({ values: [{ label: 'a', value: 'b', note: 'c' }] }), { ...ctx, adhoc: false }), { problem: 'plan-value' })
 })
@@ -602,8 +602,6 @@ interface WorkWorld {
   /** This PC's tool set (absent: main hands none, so `current`), and the set each operator step was started with. */
   /** Claude Code cannot be started on this computer, and why. */
   refusedCli?: BrowserOperatorRefusal
-  toolset?: BrowserOperatorToolset
-  toolsets: Array<string | null>
   /** The server's answer to a 事前テスト's check (default: would_permit, no card). */
   trialCheck?: () => BrowserLinesAnswer
   /** The site's own confirm window on each press (its text), and whether the run let the window say OK. */
@@ -630,7 +628,7 @@ const SCREEN_MARKER = 'ACB-SCREEN-4b9d'
 
 function workWorld(over: Partial<WorkWorld> = {}) {
   const w: WorkWorld = {
-    calls: [], typed: [], answers: [], site: { requests: [], answer: ok201 }, reads: {}, images: [], materials: [], continues: 0, promises: [], checks: [], applications: [], toolsets: [],
+    calls: [], typed: [], answers: [], site: { requests: [], answer: ok201 }, reads: {}, images: [], materials: [], continues: 0, promises: [], checks: [], applications: [],
     frameStart: body => ({ kind: 'ok', value: started({ needsApproval: true, adhoc: 'plan' in (body as object) }) }),
     runStart: () => ({ kind: 'ok', value: { runId: `bo_${'a'.repeat(32)}`, leaseMs: 120_000 } }),
     runFinish: async () => ({ kind: 'ok', value: {} }),
@@ -749,7 +747,6 @@ function workWorld(over: Partial<WorkWorld> = {}) {
     async resolve() { return w.refusedCli ? { ok: false, code: w.refusedCli } : { ok: true, cli: { path: '/bin/claude', pathDirs: [] } } },
     async step(job) {
       w.calls.push(`step ${job.prompt}`)
-      w.toolsets.push(job.toolset ?? null)
       w.images.push(job.image ? new TextDecoder().decode(job.image.data) : null)
       w.materials.push(job.material)
       await w.onStep?.(job.prompt)
@@ -768,7 +765,6 @@ function workWorld(over: Partial<WorkWorld> = {}) {
     pressGapMs: w.pressGapMs ?? 50,
     lookAgainAtMs: w.lookAgainAtMs ?? [],
     ...(w.now ? { now: w.now } : {}),
-    ...(w.toolset ? { toolset: () => w.toolset! } : {}),
     ...(w.onWaiting ? { onWaiting: w.onWaiting } : {}),
     ...(w.carried ? { carried: w.carried } : {}), ...(w.reminders ? { reminders: w.reminders } : {}),
     ...(w.attachments ? { attachments: w.attachments } : {}),
@@ -1246,6 +1242,23 @@ test('frames the operator could not read: a preview that did not find it and a w
   assert.ok(sure.startsWith(W.doneOnward(true)) && !sure.includes(FRAMES_UNREAD_FOR_AI), sure)
 })
 
+test('a given value a send left empty: its name on the finished card alone, and fixed words to the consultation AI; nothing of it when all went in', async () => {
+  const run = async (body: string) => {
+    const t = workWorld({
+      answers: [CLICK_SAVE, DONE_PLAIN], saveBody: body, heldPage: { headings: async () => new Map([['memo', { heading: '秘密の備考', secret: false }]]) },
+      frameStart: () => ({ kind: 'ok', value: started({ needsApproval: false }) }),
+    })
+    const said = await t.tool.execute({ site: HOST, task: 'x', skill: 'coupons', values: [{ label: '名前', value: '冬のクーポン' }, { label: '秘密の備考', value: '急ぎ' }] })
+    assert.equal(t.w.site.requests.length, 1)
+    return { said, alerts: cardChecks(viewOf(t.wiring)!.card!).alerts.join() }
+  }
+  const empty = await run('{"title":"冬のクーポン","memo":""}')
+  assert.ok(empty.said.includes(SENT_EMPTY_FOR_AI) && !empty.said.includes('秘密の備考'), empty.said)
+  assert.equal(empty.alerts, `${CW.sentEmpty}（秘密の備考）`)
+  const full = await run('{"title":"冬のクーポン","memo":"急ぎ"}')
+  assert.deepEqual([full.said.includes(SENT_EMPTY_FOR_AI), full.alerts], [false, ''])
+})
+
 test('a pre-approved Skill runs without the card or a preview; one whose text changed shows the card once', async () => {
   const pre = workWorld({ answers: [CLICK_SAVE, DONE_PLAIN], frameStart: () => ({ kind: 'ok', value: started({ needsApproval: false }) }) })
   const said = await pre.tool.execute({ site: HOST, task: 'いつものクーポン', skill: 'coupons' })
@@ -1300,6 +1313,43 @@ test('the number a site answered to a write goes on to the next site by its refe
   }
 })
 
+test('what the operator is handed: a carried value and what the preview read are marked as outside text with their letters unchanged, the person\'s own value (in the plan too) and the plan\'s sentence as written', () => {
+  const material = workMaterial({
+    phase: 'work', request: 't', person: { said: ['【急】'], values: [{ label: '件名', value: '【秋】会' }, { label: 'メモ', value: '【見本】の部屋', outside: true }] }, skill: false, items: [], steps: null,
+    plan: { summary: '【登録】する', affects: 'なし', values: [{ label: '空き', value: '【空】あり' }, { label: '名', value: '<<値1>>' }, { label: '同じ', value: '【秋】会' }, { label: '言葉', value: '【急】' }, { label: '運んだ', value: '【見本】の部屋' }, { label: '混ざり', value: '備考：<<値1>>' }, { label: '無い番号', value: '<<値9>>' }] }, frames: null, page: snapshot(), history: [], writes: [], notes: '', round: 1, rounds: 20,
+  }) as { person: unknown; plan: unknown }
+  assert.deepEqual(material.person, { said: ['【急】'], values: [{ number: 1, label: '件名', value: '【秋】会' }, { number: 2, label: 'メモ', value: { outside: '【見本】の部屋' } }] })
+  assert.deepEqual(material.plan, { summary: '【登録】する', affects: 'なし', values: [{ label: '空き', value: { outside: '【空】あり' } }, { label: '名', value: '<<値1>>' }, { label: '同じ', value: '【秋】会' }, { label: '言葉', value: '【急】' }, { label: '運んだ', value: { outside: '【見本】の部屋' } }, { label: '混ざり', value: { outside: '備考：<<値1>>' } }, { label: '無い番号', value: { outside: '<<値9>>' } }] })
+})
+
+test('the mark is on what the operator reads alone: a write is held to the carried value and the preview\'s as they are, on the press card and in the permit\'s check', async () => {
+  const plan = JSON.stringify({ do: 'plan', summary: '登録します', affects: '', values: [{ label: '部屋', value: '【西】201' }], writes: [{ method: 'POST', path: '/coupons', max: 1 }], unread: [] })
+  const world = workWorld({
+    promise: true, press: true, answers: [plan, CLICK_SAVE, DONE_PLAIN], saveBody: JSON.stringify({ title: '【秋】の部', room: '【西】201' }),
+    frameStart: b => ((b as { press?: number }).press === 1
+      ? { kind: 'ok', value: { ...started({ needsApproval: true, adhoc: true }), frames: [{ frame: 1, method: 'POST', path: '/coupons', fields: {}, max: 1, used: 0, left: 1, confirm: 'person', showAll: true }] } }
+      : { kind: 'refused', code: 'BROWSER_SKILL_DRAFT_PERSON_SENDS' }),
+  })
+  const words = world.wiring.work({
+    companyId: COMPANY, conversationId: 'conv-1', companyRoot: null, site: HOST, task: '登録して', skill: null, items: [],
+    values: [{ label: '件名', value: '【秋】の部', from: { site: 'list.example.test', at: '2026-12-27T01:00:00.000Z', line: '件名 | 【秋】の部' } }],
+    signal: new AbortController().signal, onCard: id => world.cards.push(id),
+  })
+  for (let i = 0; i < 400 && world.cards.length === 0; i++) await new Promise(resolve => setTimeout(resolve, 5))
+  await world.wiring.approve(COMPANY, FRAME_RUN, PLAN_HASH)
+  let view: BrowserWriteView | undefined
+  for (let i = 0; i < 400 && !view?.press; i++) { view = viewOf(world.wiring); await new Promise(resolve => setTimeout(resolve, 5)) }
+  await world.wiring.press(COMPANY, FRAME_RUN, view?.press?.seq ?? 0, true)
+  await words
+  const read = world.w.materials.at(-1) as { person: { values: unknown }; plan: { values: unknown } }
+  assert.deepEqual([read.person.values, read.plan.values], [[{ number: 1, label: '件名', value: { outside: '【秋】の部' } }], [{ label: '部屋', value: { outside: '【西】201' } }]])
+  assert.deepEqual(view?.press?.items, [{ label: '件名（サイトの欄：title）', value: '【秋】の部', byAi: false }, { label: '部屋（サイトの欄：room）', value: '【西】201', byAi: false }])
+  const promised = (world.w.promises[0] as { values: Array<{ digest: string }> }).values.map(v => v.digest)
+  const { fields } = world.w.checks[0] as { fields: Record<string, string> }
+  assert.deepEqual([fields.title, fields.room], promised)
+  assert.equal(world.w.site.requests.length, 1)
+})
+
 test('a value carried from another site: the card names where it was read before ［任せる］, the operator types it, the consultation AI is told nothing of it', async () => {
   const carried = createCarriedValues({ first: 1 })
   carried.keep({ userId: 'u-1', companyId: COMPANY, conversationId: 'conv-1' }, 'keihi.example.test', ['申請番号'], [{ value: { kind: 'code', value: '0012' }, line: '申請番号 | 0012' }])
@@ -1322,6 +1372,9 @@ test('a value carried from another site: the card names where it was read before
   await world.wiring.approve(COMPANY, FRAME_RUN, PLAN_HASH)
   assert.doesNotMatch((await words).words, /0012|申請番号/)
   assert.deepEqual(world.w.typed, ['0012'])
+  // The operator hears (the preview and the work) which value came from elsewhere; the person's own stays their word.
+  const told = (m: unknown) => (m as { person: { values: unknown } }).person.values
+  for (const m of world.w.materials) assert.deepEqual(told(m), [{ number: 1, label: '名前', value: { outside: '0012' } }, { number: 2, label: '件名', value: '見本' }])
 
   // A Skill that writes with no card first: stopped before the operator, the words saying how to go on.
   const pre = workWorld({ answers: [CLICK_SAVE, DONE_PLAIN], frameStart: () => ({ kind: 'ok', value: started({ needsApproval: false }) }) })
@@ -1388,43 +1441,16 @@ test('a page write outside the plan during the work is refused; the after-read c
   assert.equal(card.sections.find(s => s.heading === CW.writes)?.rows.length, 2)
 })
 
-test('every tool set: the same write task makes the same actions and the same one write within the frame; a write outside the frames is refused; a slip is asked again once in the set\'s own words (agent-browser.md "The operator\'s tool sets")', async () => {
-  // Each set presses the name field, types into it without naming it, goes back, slips once with another set's word, presses
-  // 自動保存 (a write outside every frame) and 保存. The sets that type into "the field pressed just before" first slip by
-  // typing before any press: asked again with their words, nothing typed.
-  const answers: Record<BrowserOperatorToolset, string[]> = {
-    current: ['{"do":"click","ref":3}', '{"do":"type","text":"冬のクーポン"}', '{"do":"back"}', '{"do":"set","ref":3,"value":"x"}', '{"do":"click","ref":2}', CLICK_SAVE, DONE_PLAIN],
-    get bulk() { return this.current },
-    compact: ['{"do":"click","ref":3}', '{"do":"set","value":"冬のクーポン"}', '{"do":"go","path":"back"}', '{"do":"type","ref":3,"text":"x"}', '{"do":"click","ref":2}', CLICK_SAVE, DONE_PLAIN],
-    playwright: [
-      '{"do":"browser_type","text":"冬のクーポン"}', '{"do":"browser_click","target":3,"element":"名前"}', '{"do":"browser_type","text":"冬のクーポン"}', '{"do":"browser_navigate_back"}',
-      '{"do":"click","ref":2}', '{"do":"browser_click","target":2}', '{"do":"browser_click","target":1,"element":"保存"}', DONE_PLAIN,
-    ],
-    openai: [
-      '{"type":"type","text":"冬のクーポン"}', '{"do":"click","ref":3}', '{"type":"type","text":"冬のクーポン"}', '{"do":"back"}',
-      '{"do":"wait","seconds":1}', '{"do":"click","ref":2}', CLICK_SAVE, DONE_PLAIN,
-    ],
-    anthropic: [
-      '{"action":"type","text":"冬のクーポン"}', '{"do":"click","ref":3}', '{"action":"type","text":"冬のクーポン"}', '{"do":"back"}',
-      '{"type":"type","text":"x"}', '{"do":"click","ref":2}', CLICK_SAVE, DONE_PLAIN,
-    ],
-  }
-  const runs = []
-  for (const toolset of BROWSER_OPERATOR_TOOLSETS) {
-    const { w, tool } = workWorld({ toolset, answers: answers[toolset], frameStart: () => ({ kind: 'ok', value: started({ needsApproval: false }) }) })
-    const said = await tool.execute({ site: HOST, task: 'x', skill: 'coupons', items: [] })
-    assert.deepEqual(w.toolsets, Array(answers[toolset].length).fill(toolset), toolset)
-    // Each slip was asked again once, in the words of the set (never acted on).
-    const retries = w.materials.map(m => (m as { retry?: unknown }).retry).filter(r => typeof r === 'string')
-    const focus = toolset === 'current' || toolset === 'bulk' || toolset === 'compact' ? [] : [workRetrySentence('focus', toolset)]
-    assert.deepEqual(retries, [...focus, workRetrySentence('shape', toolset)], toolset)
-    runs.push({ said, sent: w.site.requests.map(r => r.split(' ').slice(0, 2).join(' ')), acts: w.calls.filter(c => c.startsWith('act ') || c === 'framePermit') })
-  }
-  assert.deepEqual(runs[0].sent, ['POST /coupons'], 'the autosave outside the frames never reached the site')
-  for (const r of runs.slice(1)) assert.deepEqual(r, runs[0])
-  assert.deepEqual(runs[0].acts, ['act click', 'act type', 'act back', 'act click', 'act click', 'framePermit'])
-  // The re-ask names the set's own keys.
-  assert.notEqual(workRetrySentence('focus', 'openai'), workRetrySentence('focus', 'playwright'))
+test('a write task presses a field, types into it without naming it, goes back and saves: one write within the frame; a write outside the frames is refused; a slip is asked again once and never acted on', async () => {
+  const { w, tool } = workWorld({
+    // The fourth answer slips (another tool's word); then 自動保存 (a write outside every frame) and 保存.
+    answers: ['{"do":"click","ref":3}', '{"do":"type","text":"冬のクーポン"}', '{"do":"back"}', '{"do":"set","ref":3,"value":"x"}', '{"do":"click","ref":2}', CLICK_SAVE, DONE_PLAIN],
+    frameStart: () => ({ kind: 'ok', value: started({ needsApproval: false }) }),
+  })
+  await tool.execute({ site: HOST, task: 'x', skill: 'coupons', items: [] })
+  assert.deepEqual(w.materials.map(m => (m as { retry?: unknown }).retry).filter(r => typeof r === 'string'), [workRetrySentence('shape')])
+  assert.deepEqual(w.site.requests.map(r => r.split(' ').slice(0, 2).join(' ')), ['POST /coupons'], 'the autosave outside the frames never reached the site')
+  assert.deepEqual(w.calls.filter(c => c.startsWith('act ') || c === 'framePermit'), ['act click', 'act type', 'act back', 'act click', 'act click', 'framePermit'])
 })
 
 test('the incident of 2026-11-27: a write outside the frames, then the operator stuck → the AI and the card say the write did not fit, and the line names its address', async () => {
@@ -2481,6 +2507,72 @@ test('not in the promise yet is asked once on the card while the page waits: ［
   assert.equal(allow.w.calls.some(c => c.startsWith('frameReport unknown')), false)
 })
 
+/** The run ends by itself: a card that asks instead is refused at once (it would wait for minutes) and fails the test. */
+async function endsUnasked(wiring: ReturnType<typeof workWorld>['wiring'], done: Promise<unknown>) {
+  const asked = await Promise.race([done.then(() => null), untilPromiseAsk(wiring)])
+  if (asked) { wiring.allow(COMPANY, FRAME_RUN, false); await done }
+  assert.equal(asked, null)
+}
+/** A one-off run on the card's plan, whose page says these were entered, begun and approved. */
+async function oneOff(over: Partial<WorkWorld>, entered: EnteredField[], values = PERSON) {
+  const t = workWorld({ promise: true, answers: [PLAN, CLICK_SAVE, DONE_PLAIN], heldPage: { entered: async () => entered }, ...over })
+  const done = t.tool.execute({ site: HOST, task: 'クーポンを作って', values })
+  for (let i = 0; i < 50 && t.cards.length === 0; i++) await new Promise(resolve => setTimeout(resolve, 5))
+  await t.wiring.approve(COMPANY, FRAME_RUN, PLAN_HASH)
+  return { ...t, done }
+}
+const enteredField = (over: Partial<EnteredField> = {}): EnteredField => ({ key: 'title', name: 'title', heading: '名前', how: 'typed', value: '冬のクーポン', words: '冬のクーポン', here: true, ...over })
+
+test('a one-off request: a value the AI entered as given goes without a question; another waits for the person once, beside the one they saw', async () => {
+  const same = await oneOff({}, [enteredField()])
+  await same.done
+  assert.deepEqual([same.w.site.requests.length, viewOf(same.wiring)?.ask], [1, undefined])
+
+  const other = [enteredField({ value: '夏のクーポン', words: '夏のクーポン' })]
+  const body = '{"title":"夏のクーポン"}'
+  for (const yes of [false, true]) {
+    const t = await oneOff({ saveBody: body }, other, [])
+    const asked = await untilPromiseAsk(t.wiring)
+    assert.deepEqual(asked?.ask?.unseen, [{ label: '名前', shown: '冬のクーポン 88123', value: '夏のクーポン' }])
+    assert.deepEqual([asked?.ask?.items, t.w.site.requests.length, t.w.calls.includes('framePermit')], [[], 0, false])
+    t.wiring.allow(COMPANY, FRAME_RUN, yes)
+    await t.done
+    assert.equal(t.w.site.requests.length, yes ? 1 : 0)
+    // The app's own question: the server is told nothing of it, and the operator and the material no value.
+    assert.equal(t.w.calls.includes('framePromiseAdd'), false)
+    assert.equal(JSON.stringify([t.w.promises, t.w.checks]).includes('夏のクーポン'), false)
+  }
+  const again = await oneOff({ saveBody: body, answers: [PLAN, CLICK_SAVE, CLICK_SAVE, DONE_PLAIN], frameStart: () => ({ kind: 'ok', value: { ...started({ needsApproval: true, adhoc: true }), frames: [{ frame: 1, method: 'POST', path: '/coupons', fields: {}, max: 2, used: 0, left: 2 }] } }) }, other)
+  assert.ok(await untilPromiseAsk(again.wiring))
+  again.wiring.allow(COMPANY, FRAME_RUN, true)
+  await again.done
+  assert.equal(again.w.site.requests.length, 2, 'the same value again is not asked again')
+})
+
+test('a plan of as many values as one may name comes on the card whole, and none of them is asked about again', async () => {
+  const values = Array.from({ length: BROWSER_WORK_LIMITS.values }, (_, i) => ({ label: `欄${i}`, value: `${i}${'値'.repeat(BROWSER_WORK_LIMITS.value - 2)}`.slice(0, BROWSER_WORK_LIMITS.value) }))
+  const plan = JSON.stringify({ ...JSON.parse(PLAN), values })
+  const t = await oneOff({ answers: [plan, CLICK_SAVE, DONE_PLAIN] }, values.map((v, i) => enteredField({ key: `f${i}`, name: 'title', heading: v.label, value: v.value, words: v.value })), [])
+  assert.equal(readBrowserWriteView(JSON.parse(JSON.stringify(viewOf(t.wiring))), () => null)?.values.length, values.length)
+  await endsUnasked(t.wiring, t.done)
+  assert.equal(t.w.site.requests.length, 1)
+})
+
+test('what cannot be shown as it is, is not asked about and not sent; a Skill\'s run compares nothing; a page that cannot say goes on', async () => {
+  const hidden = await oneOff({ saveBody: '{"title":"夏\\u202e"}' }, [enteredField({ value: '夏\u202e', words: '夏\u202e' })])
+  await endsUnasked(hidden.wiring, hidden.done)
+  assert.deepEqual([hidden.w.site.requests.length, hidden.w.calls.includes('framePermit')], [0, false])
+  const secret = await oneOff({ saveBody: '{"title":"4821"}' }, [enteredField({ heading: '暗証番号', value: '4821', words: '4821' })])
+  await endsUnasked(secret.wiring, secret.done)
+  assert.deepEqual([secret.w.site.requests.length, secret.w.calls.includes('framePermit')], [0, false])
+  const skill = workWorld({ promise: true, answers: [CLICK_SAVE, DONE_PLAIN], frameStart: () => ({ kind: 'ok', value: BOUND() }), heldPage: { entered: async () => [enteredField({ name: 'memo', key: 'memo', heading: 'メモ', value: 'x', words: 'x' })] }, saveBody: '{"title":"冬のクーポン","memo":"x"}' })
+  await endsUnasked(skill.wiring, skill.tool.execute({ site: HOST, task: 'いつものクーポン', skill: 'coupons', values: PERSON }))
+  assert.equal(skill.w.site.requests.length, 1)
+  const silent = await oneOff({ heldPage: { entered: () => Promise.reject(new Error('gone')) } }, [])
+  await silent.done
+  assert.equal(silent.w.site.requests.length, 1)
+})
+
 test('targets: an open segment this run made, or one the person allowed, goes without a question; another is asked', async () => {
   const digest = (v: string) => `hmac:${createHash('sha256').update(`k\0${v}`).digest('hex')}`
   const asked: string[][] = []
@@ -3035,6 +3127,8 @@ for (const [job, person, body, rows] of [
     const plan = JSON.stringify({ do: 'plan', summary: '申請します', affects: '', values: [], writes: [{ method: 'POST', path: '/coupons', max: 1 }], unread: [] })
     const { w, wiring, tool, cards } = workWorld({
       promise: true, press: true, answers: [plan, CLICK_SAVE, DONE_PLAIN], saveBody: JSON.stringify(body),
+      // Every value goes on the card they press: nothing is asked before it.
+      heldPage: { entered: async () => [enteredField({ name: Object.keys(body)[0], heading: '見本', value: '見せていない値', words: '見せていない値' })] },
       frameStart: b => ((b as { press?: number }).press === 1
         ? { kind: 'ok', value: { ...started({ needsApproval: true, adhoc: true }), frames: [{ frame: 1, method: 'POST', path: '/coupons', fields: {}, max: 1, used: 0, left: 1, confirm: 'person', showAll: true }] } }
         : { kind: 'refused', code: 'BROWSER_SKILL_DRAFT_PERSON_SENDS' }),

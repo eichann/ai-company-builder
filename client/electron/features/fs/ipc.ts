@@ -3,7 +3,7 @@
 // writes are refused inside a folder not downloaded on this computer, at a
 // folder name the member may not use (a private folder they cannot read) and
 // on a skill file they may not change, and a new file, rename, move or copy never replaces what is already there.
-//   dialog:selectDirectory, fs:* (fs:startDrag is a send; fs:openVideo hands a video to the OS's app), fs:watch /
+//   dialog:selectDirectory, fs:* (fs:startDrag is a send; fs:openVideo hands a video, fs:openDocument a document, to the OS's app), fs:watch /
 //   fs:unwatch (sends fs:changes), editor:backupBeforeOverwrite, editor:backupEdits, editor:saveImage
 
 import fs from 'fs'
@@ -17,9 +17,11 @@ import type { DesktopShell, PathGuard, WindowPort } from '../ports'
 import { NAME_TAKEN_MESSAGE } from '../../../shared/file-names'
 import { isAtomicSaveRename, nameTaken, notDownloadedRefusal, personalLinkRefusal } from '../../file-guards'
 import { createCompanyWatchers } from './watchers'
-import { readTextFile } from './text-file'
+import { readTextFile } from '../../text-file'
 import { isNotText } from '../../../shared/file-text'
 import { companyRootRefusal, NOT_YOUR_COMPANY_FOLDER, type CompanyRootCheckDeps } from './company-roots'
+import { ownAppKind } from '../../../shared/own-app-files'
+import { isDocumentOf } from './document-kind'
 import { isVideoFileName } from '../../../shared/video-files'
 import { screenPath } from '../../../shared/pc-path'
 import { DROP_WORDS, dropRefusal } from '../../../shared/file-drop'
@@ -183,6 +185,20 @@ export function registerFsIpc(ipc: IpcRegistrar, deps: FsDeps): FsFeature {
       const safePath = paths.validate(filePath)
       if (!isVideoFileName(path.basename(safePath))) return { success: false, error: 'Not a video' }
       if (!(await fs.promises.lstat(safePath)).isFile()) return { success: false, error: 'Not a video' }
+      const problem = await shell.openPath(safePath)
+      return problem ? { success: false, error: problem } : { success: true }
+    } catch (error) {
+      return { success: false, error: error instanceof Error ? error.message : 'Unknown error' }
+    }
+  })
+
+  // A document opened in the app the member always uses for it, by their own press: only the kinds of the one list, a
+  // regular file and no link, and only when it is inside what its name says (document-kind.ts).
+  ipc.handle('fs:openDocument', async (_, filePath: string) => {
+    try {
+      const safePath = paths.validate(filePath)
+      const kind = ownAppKind(path.basename(safePath))
+      if (!kind || !(await isDocumentOf(safePath, kind))) return { success: false, error: 'Not a document' }
       const problem = await shell.openPath(safePath)
       return problem ? { success: false, error: problem } : { success: true }
     } catch (error) {

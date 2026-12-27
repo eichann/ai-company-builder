@@ -4,9 +4,11 @@
  *   acb-kit create <id> [--kind acb-only|connector] [--label 名前] [--dir .]
  *                                                    a new plugin <id>@0.1.0 and <id>.sample.json from a sample:
  *                                                    acb-only (records in ACB, no connector) or connector (default)
- *   acb-kit connectors [<id>] [--connectors dir] [--json]
+ *   acb-kit connectors [<id>] [--connectors dir] [--skills dir] [--plugins dir] [--json]
  *                                                    what the connectors here can do and cannot, read from their plugin.yaml
- *                                                    (src/connectors.ts); without an id, ACB's own tools for a step too
+ *                                                    (src/connectors.ts); without an id, ACB's own tools for a step too.
+ *                                                    The company's browser Skills as well (src/browser-parts.ts); <name>
+ *                                                    --before <the Skill's folder as it was> tells whom a change breaks
  *   acb-kit create <id> --with <connector id> [--connectors dir] [--label 名前] [--dir .]
  *                                                    a new plugin on that connector, a copy of it beside
  *   acb-kit try <version folder> [--data f] [--script f] [--out f] [--words-ok]
@@ -19,6 +21,9 @@
  *   acb-kit flow <version folder> [--out f]           the flow as one page a client reads, before any screen is made: who does
  *                                                    what, where it goes back, and what is not decided yet (src/flow.ts;
  *                                                    the types alone are enough)
+ *   acb-kit made-up <version folder> --from f,f [--report f] [--out f]
+ *                                                    what the AI settled and nobody had said: days, amounts, who reads and
+ *                                                    who presses, each looked for in the person's words (src/made-up/)
  *   acb-kit preview <version folder> --data f [--serve] [--port n]
  *   acb-kit preview <version folder> --real [--data f] [--home d]
  *                                                    a disposable test company on the core's real server (src/real/)
@@ -89,6 +94,7 @@ import { runComputeSteps } from './compute-cases'
 import { DemoRefused, buildDemo, demoMark, demoScriptFor } from './demo/export'
 import { demoNotYetFindings, notYetLines } from './demo/not-yet-said'
 import { demoRunsFor } from './demo/runs-for'
+import { findParts, partChangeLines, partListLines, partSpec, partSpecLines, skillDirOf } from './browser-parts'
 import { acbToolLines, acbTools, connectorSpec, findConnectors, listLines, specLines } from './connectors'
 import { PLUGIN_KINDS, createPlugin, createPluginWith, type PluginKind } from './create'
 import { decidedCommand, rulesCommand, rulesNotes } from './lessons/command'
@@ -124,7 +130,7 @@ function parseArgs(argv: string[]): { pos: string[]; flags: Record<string, strin
     if (!a.startsWith('--')) { pos.push(a); continue }
     const key = a.slice(2)
     const next = argv[i + 1]
-    if (next !== undefined && !next.startsWith('--') && ['apps', 'as', 'base', 'before', 'cases', 'company', 'connectors', 'data', 'demo', 'dir', 'home', 'kind', 'label', 'minutes', 'model', 'again', 'propose', 'screen', 'stop', 'out', 'plugin', 'port', 'record', 'replace', 'script', 'server', 'shots', 'skill', 'specs', 'values', 'wait', 'waivers', 'with'].includes(key)) { flags[key] = next; i++ } else flags[key] = true
+    if (next !== undefined && !next.startsWith('--') && ['apps', 'as', 'base', 'before', 'cases', 'company', 'connectors', 'data', 'demo', 'dir', 'from', 'home', 'kind', 'label', 'minutes', 'model', 'again', 'propose', 'screen', 'stop', 'out', 'plugin', 'plugins', 'port', 'record', 'replace', 'report', 'script', 'server', 'shots', 'skill', 'skills', 'specs', 'values', 'wait', 'waivers', 'with'].includes(key)) { flags[key] = next; i++ } else flags[key] = true
   }
   return { pos, flags }
 }
@@ -268,11 +274,22 @@ async function run(argv: string[]): Promise<number> {
   setWait(flags.wait)
   switch (cmd) {
     case 'connectors': {
-      const found = findConnectors(process.cwd(), typeof flags.connectors === 'string' ? flags.connectors : null)
+      const at = (flag: string | true | undefined) => (typeof flag === 'string' ? flag : null)
+      const found = findConnectors(process.cwd(), at(flags.connectors))
+      const parts = findParts(process.cwd(), at(flags.skills), at(flags.plugins))
       const one = pos[0] ? found.found.find(c => c.id === pos[0]) : null
-      if (pos[0] && !one) { console.error(`「${pos[0]}」という連携は見つかりませんでした。`); for (const line of listLines(found)) console.error(line); return 1 }
-      if (flags.json) console.log(JSON.stringify(one ? connectorSpec(one.manifest) : { ...found, found: found.found.map(c => ({ dir: c.dir, ...connectorSpec(c.manifest) })), acbTools: acbTools() }, null, 2))
-      else console.log((one ? specLines(connectorSpec(one.manifest)) : [...listLines(found), '', ...acbToolLines()]).join('\n'))
+      const part = pos[0] ? parts.found.find(p => p.name === pos[0]) : null
+      if (one && part) { console.error(`「${pos[0]}」は、連携とブラウザの手順の両方にあります。どちらのことか決められないので、片方の名前を変えてください。`); return 1 }
+      if (pos[0] && !one && !part) { console.error(`「${pos[0]}」という連携もブラウザの手順も、見つかりませんでした。`); for (const line of [...listLines(found), '', ...partListLines(parts)]) console.error(line); return 1 }
+      if (flags.before !== undefined) {
+        if (!part || typeof flags.before !== 'string') { console.error('使い方: acb-kit connectors <ブラウザの手順の名前> --before <前の手順のフォルダ>'); return 2 }
+        const change = partChangeLines(part, skillDirOf(flags.before), parts)
+        for (const line of change.lines) (change.ok ? console.log : console.error)(line)
+        return change.ok ? 0 : 1
+      }
+      if (part) { const spec = partSpec(part, parts); console.log(flags.json ? JSON.stringify(spec, null, 2) : partSpecLines(spec).join('\n')); return 0 }
+      if (flags.json) console.log(JSON.stringify(one ? connectorSpec(one.manifest) : { ...found, found: found.found.map(c => ({ dir: c.dir, ...connectorSpec(c.manifest) })), acbTools: acbTools(), browserSkills: { ...parts, found: parts.found.map(p => ({ dir: p.dir, ...partSpec(p, parts) })) } }, null, 2))
+      else console.log((one ? specLines(connectorSpec(one.manifest)) : [...listLines(found), '', ...partListLines(parts), '', ...acbToolLines()]).join('\n'))
       return 0
     }
     case 'create': {
@@ -347,6 +364,11 @@ async function run(argv: string[]): Promise<number> {
         if (err instanceof FlowRefused) { console.error(err.message); return 1 }
         throw err
       }
+    }
+    case 'made-up': {
+      if (!pos[0] || typeof flags.from !== 'string' || flags.report === true || flags.out === true) { console.error('使い方: acb-kit made-up <版のフォルダ> --from 依頼の文.md,仕事の説明.json [--report 渡す報告.md] [--out ページ.html]'); return 2 }
+      const { madeUpCommand } = await import('./made-up/command')
+      return madeUpCommand(pos[0], flags.from.split(',').map(f => f.trim()).filter(Boolean), flags.report as string | undefined, flags.out as string | undefined)
     }
     case 'preview': {
       if (!pos[0]) { console.error('使い方: acb-kit preview <版のフォルダ> [--data 見本.json] [--serve]'); return 2 }

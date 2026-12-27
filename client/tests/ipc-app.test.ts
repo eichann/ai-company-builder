@@ -37,6 +37,10 @@ test('quitting: the features\' quit hooks share one app listener per event, far 
   assert.ok(app.listenerCount('will-quit') <= 1, `will-quit: ${app.listenerCount('will-quit')} listeners`)
 })
 
+test('the browser engine begins every download in the app\'s own folder, once the app is ready', () => {
+  assert.equal(app.getPath('downloads'), path.join(h.userData, 'browser-received', 'first'))
+})
+
 test('settings: defaults, validation, persisted in userData/config.json', async () => {
   const configFile = path.join(h.userData, 'config.json')
   assert.equal(await h.invoke('config:getAuthMode'), 'claude-code')
@@ -65,27 +69,14 @@ test('settings: defaults, validation, persisted in userData/config.json', async 
   await h.invoke('config:setPermissionMode', 'auto')
 })
 
-test('settings: a PC that never chose 「係の道具」 fills many fields at once; one that chose a field at a time keeps it', async () => {
+test('settings: a config an older app wrote, with a choice this version no longer has, is read and saved as any other', async () => {
   const configFile = path.join(h.userData, 'config.json')
-  const stored = () => JSON.parse(fs.readFileSync(configFile, 'utf-8')).browserOperatorToolset
-  assert.deepEqual([stored(), await h.invoke('config:getBrowserOperatorToolset')], [undefined, 'bulk'])
-  assert.equal(await h.invoke('config:setBrowserOperatorToolset', 'current'), true)
-  assert.deepEqual([stored(), await h.invoke('config:getBrowserOperatorToolset')], ['current', 'current'])
-  fs.writeFileSync(configFile, JSON.stringify({ ...JSON.parse(fs.readFileSync(configFile, 'utf-8')), browserOperatorToolset: undefined }))
-})
-
-test('settings: only a known operator tool set of 「ブラウザ操作」 is stored', async () => {
-  const configFile = path.join(h.userData, 'config.json')
-  for (const bad of ['mcp', 'COMPACT', '', 1, null]) assert.equal(await h.invoke('config:setBrowserOperatorToolset', bad as never), false)
-  assert.equal(JSON.parse(fs.readFileSync(configFile, 'utf-8')).browserOperatorToolset, undefined)
-  assert.equal(await h.invoke('config:setBrowserOperatorToolset', 'compact'), true)
-  assert.equal(await h.invoke('config:getBrowserOperatorToolset'), 'compact')
-  assert.equal(JSON.parse(fs.readFileSync(configFile, 'utf-8')).browserOperatorToolset, 'compact')
-  for (const set of ['playwright', 'openai', 'anthropic'] as const) {
-    assert.equal(await h.invoke('config:setBrowserOperatorToolset', set), true)
-    assert.equal(await h.invoke('config:getBrowserOperatorToolset'), set)
-  }
-  assert.equal(await h.invoke('config:setBrowserOperatorToolset', 'current'), true)
+  const read = () => JSON.parse(fs.readFileSync(configFile, 'utf-8'))
+  fs.writeFileSync(configFile, JSON.stringify({ ...read(), browserOperatorToolset: 'compact' }))
+  await h.invoke('config:setPermissionMode', 'default')
+  assert.deepEqual([await h.invoke('config:getPermissionMode'), read().serverUrl], ['default', SERVER_URL])
+  await h.invoke('config:setPermissionMode', 'auto')
+  fs.writeFileSync(configFile, JSON.stringify({ ...read(), browserOperatorToolset: undefined }))
 })
 
 test('settings: no OS encryption → a new API key is refused, never stored in plain text', async () => {
@@ -495,6 +486,13 @@ test('skills: the scan (company-wide vs department, nested groups, private, nurt
   assert.equal(fs.readFileSync(md, 'utf-8'), skill('デルタ'))
   assert.deepEqual(await h.invoke('skills:toggleNurturing', path.join(root, '営業/チームA/.claude/skills/gamma/SKILL.md'), true), { success: false, error: 'No frontmatter found' })
   assert.deepEqual(await h.invoke('skills:toggleNurturing', path.join(root, 'missing', 'SKILL.md'), true), { success: false, error: 'SKILL.md not found' })
+
+  // A SKILL.md in another character code: read as text and written back, its words would be broken ones.
+  const sjis = Buffer.concat([Buffer.from('---\nname: '), Buffer.from([0x92, 0xf1, 0x88, 0xc4]), Buffer.from('\n---\n')])
+  fs.writeFileSync(md, sjis)
+  const notText = await h.invoke<{ success: boolean; code?: string }>('skills:toggleNurturing', md, true)
+  assert.deepEqual([notText.success, notText.code], [false, 'refused'])
+  assert.deepEqual(fs.readFileSync(md), sjis)
 
   // Only SKILL.md files inside a company; a .gitignore entry is one line;
   // a .gitignore that is a link out of the company is never written.

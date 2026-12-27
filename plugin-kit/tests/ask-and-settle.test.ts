@@ -12,7 +12,7 @@ import { checkFolder } from '../src/checker'
 import { readCases, runCases } from '../src/real/run-cases'
 import { startRealWorld } from '../src/real/world'
 import type { AcceptanceCase } from '../src/real/cases'
-import { COMMON_FROM, DELIVERY, FIRST_WORK, interviewDate } from './fixtures/interview-date'
+import { COMMON_FROM, COMMON_SCREEN_FROM, DELIVERY, FIRST_WORK, interviewDate } from './fixtures/interview-date'
 
 const root = mkdtempSync(join(tmpdir(), 'acb-ask-and-settle-'))
 after(() => rmSync(root, { recursive: true, force: true }))
@@ -22,6 +22,12 @@ test('どの仕事でも同じ所（欄・状態・操作・待ち）に、1つ�
   const text = readFileSync(join(DELIVERY.dir, 'types/order_line.md'), 'utf8')
   const common = text.split(COMMON_FROM)[1].split(/^unique:$/m)[0]
   assert.ok(common.includes('settle:') && common.includes('no_answer:'))
+  assert.doesNotMatch(common, FIRST_WORK)
+})
+
+test('画面も、「仕事ごとに変える所」のほかに、1つ目の仕事の言葉が無い', () => {
+  const common = readFileSync(join(DELIVERY.dir, 'ui/index.js'), 'utf8').split(COMMON_SCREEN_FROM)[1]
+  assert.ok(common.includes('settle'))
   assert.doesNotMatch(common, FIRST_WORK)
 })
 
@@ -40,7 +46,7 @@ for (const [name, work] of WORKS) {
     // The only way to the turn of settling is a reply that is written.
     assert.deepEqual(actions.filter(([, a]) => a.to === 'replied').map(([n, a]) => [n, a.args, a.optional ?? []]), [['answered', { answer: 'long_text' }, []]])
     assert.deepEqual(actions.filter(([, a]) => a.to === 'settled').map(([n, a]) => [n, a.who, a.from, a.aiOnRequest]), [['settle', ['assignee'], ['replied'], undefined]])
-    assert.deepEqual(actions.filter(([, a]) => a.who.includes('ai')).map(([n, a]) => [n, a.to]), [['drafted', 'to_send'], ['cannot_draft', 'to_send'], ['answered', 'replied']])
+    assert.deepEqual(actions.filter(([, a]) => a.who.includes('ai')).map(([n, a]) => [n, a.to]), [['drafted', 'to_send'], ['cannot_draft', 'to_write'], ['answered', 'replied']])
   })
 
   test(`${name}: 受け入れのケースが、本物のサーバーで通る。同じ物は2つ作れない`, { timeout: 300_000 }, async () => {

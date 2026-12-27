@@ -29,6 +29,8 @@ export interface StepArrivalSignal {
   occurredAt: string
   recordId: string
   fields: Record<string, unknown>
+  /** What this step's runs made for this record already, newest first: of what the member reads, up to 20. An older server leaves it out. */
+  made: Array<{ id: string; type: string; title: string; state: string }>
 }
 
 /**
