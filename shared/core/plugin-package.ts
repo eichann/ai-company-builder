@@ -226,7 +226,8 @@ function onResultProblems(name: string, at: PluginStatePoint, onResult: PluginSt
     const to = t && own(t.actions, actionName)?.to
     if (result === 'done' || !t || !to) return errors
     if (t.final.includes(to)) errors.push(`${where}: 「${BROWSER_RESULT_LABELS[result]}」の時は、終わりの状態「${to}」へは進められません。人が確かめる状態へ進めてください`)
-    const next = Object.entries(steps).find(([, s]) => s.start === 'ai_turn' && s.for?.type === at.type && s.for.state === to)
+    const next = Object.entries(steps).find(([, s]) => (s.start === 'ai_turn' && s.for?.type === at.type && s.for.state === to)
+      || (isSettledStep(s) && s.when.about === at.type && s.when.state === to))
     if (next) errors.push(`${where}: 「${BROWSER_RESULT_LABELS[result]}」の時に進めた先「${to}」で、AI の手順「${next[0]}」が自動で始まります。人が確かめる状態へ進めてください`)
     return errors
   })
