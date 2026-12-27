@@ -55,6 +55,7 @@ import { isOwnWordsFragment, type OwnWords } from '../../../shared/own-words'
 import type { ChoiceQuestion, ChoiceResult } from '../../../shared/choice-prompt'
 import { createFrameWriter, type FrameWriteRecord, type PressAsk, type PromiseAsk, type WriterApplication, type WriterPress, type WriterPromise } from './frame-writes'
 import { BROWSER_PRESS_HOLD_MS } from '../../../../shared/core/browser-press'
+import { createSeenPlaces, shownTargets, type ShownTarget } from '../../../shared/browser-plan-targets'
 import { pressValueShowable, WORK_VALUE_ASK, workPlanPromiseValues, workValueQuestion } from '../../../shared/browser-frame-writes'
 import { browserPromiseState, browserPromiseValueKey, buildBrowserRunPromise, type BrowserRunPromiseAddition, type BrowserRunPromiseInput } from '../../../../shared/core/browser-run-promise'
 import { createWorkCards, stopAsks, type WorkCard, type WorkCardsDeps, type WorkRequest } from './work-cards'
@@ -478,14 +479,17 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       const seeAccountInPreview = async () => { if (marker()) { await seeAccount(); account.first ??= undefined } }
       // The preview (read only): unless a pre-approved Skill version whose text nobody changed since.
       let plan: Extract<WorkAnswer, { do: 'plan' }> | null = null
+      /** What the plan's card shows it will write to. */
+      let targets: ShownTarget[] = []
       if (!frameRun || frameRun.needsApproval) {
+        const places = createSeenPlaces()
         const previewFinished = { ok: false }
         const previewRan: { runId: string | null } = { runId: null }
         const previewed = await runOperator({
           phase: 'preview', userId, companyId, host, win, operator, cli: resolved.cli, task: operatorTask, person, skill: skillRun, plan: null, items: operatorItems, steps, files: labelled.map(l => l.label), ...(typesLabel ? { typesLabel } : {}),
           adhoc: frameRun === null, frames: frameRun ? workFrames(frameRun.frames) : null, frameRunId: frameRun?.runId ?? null,
           cut, current, whyNot, conversation, neverReadFits, accountMarker: marker(), writer: null, trail: previewTrail, finished: previewFinished, ran: previewRan,
-          onEntered: seeAccountInPreview,
+          onEntered: seeAccountInPreview, places,
         })
         if (previewed.kind === 'refused') return said(previewed.words)
         // A preview that ended without a plan still leaves the member a card: why it stopped (the fixed words) and what the
@@ -529,10 +533,11 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
           const earlier = await askEarlier(frameRun, forCard(plan.summary))
           if (earlier) return stoppedBefore(earlier)
         }
+        targets = shownTargets(plan.targets ?? [], places, frameRun.frames)
       }
       const run = frameRun as BrowserFrameRunStart
       const up = cards.open(request, {
-        runId: run.runId, phase: run.needsApproval ? 'ready' : 'running', values: plan?.values ?? [], mine: (input.values ?? []).map(v => ({ ...v })),
+        runId: run.runId, phase: run.needsApproval ? 'ready' : 'running', values: plan?.values ?? [], targets, mine: (input.values ?? []).map(v => ({ ...v })),
         sentences: [...(trial ? [TW.planFirst] : []), ...workPlanSentences({ summary: plan ? forCard(plan.summary) : shown(input.task), affects: forCard(plan?.affects ?? ''), frames: workFrames(run.frames) }), ...(run.frames.some(f => f.showAll) ? [CW.pressKept] : []), ...draftMarks],
         addresses: workPlanAddresses(workFrames(run.frames), draft !== null ? run.afterRead ?? [] : []),
         planHash: run.planHash, approvalToken: run.approvalToken, trails: plan ? [previewTrail, workTrail] : [workTrail], reminder, ...(input.remind && !reminder ? { noReminder: input.remind.record } : {}),
@@ -608,6 +613,12 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
           up.stopped(why)
           return said(workWordsForAi({ kind: 'stopped', why }, input.items, [], [], false, [], up.buttons()))
         }
+        // What they were shown and let go: each frame's own targets. One the server did not take is asked about when it comes.
+        for (const frame of promised && deps.api.framePromiseAdd ? new Set(targets.flatMap(t => t.frames)) : []) {
+          const addition: BrowserRunPromiseAddition = { frame, fields: [], targets: targets.filter(t => t.frames.includes(frame)).map(t => digest(t.id)), binds: [] }
+          const a = await deps.api.framePromiseAdd!(companyId, run.runId, addition).catch((): BrowserLinesAnswer => ({ kind: 'no-answer' }))
+          if (a.kind === 'ok') added.push(addition)
+        }
       }
 
       // The work: the page's writes held, each sent once within the frames.
@@ -670,6 +681,8 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         press: () => writerPress,
         ...(input.row ? { application: (row => () => row)(input.row) } : {}),
         given: input.values ?? [],
+        // One-off only: a procedure's number is given as a value and entered as one, and it says itself where it writes.
+        ...(run.source === 'adhoc' ? { targets: { shown: targets.length > 0, values: input.values ?? [] } } : {}),
         known: [...(input.values ?? []), ...(plan ? workPlanPromiseValues(plan.values, input.values ?? []) : [])],
         ...(run.source === 'adhoc' && !trial ? {
           comparesEntered: (n: { fields: number; entered: number; asked: number }) => (deps.log ?? safeLog).info('[browser] a one-off write compared with what was shown', {

@@ -589,6 +589,11 @@ interface WorkWorld {
   signInFrom?: number
   /** The site's other window made the write: whether it is open behind the one the operator is shown, and what it shows. */
   heldPage?: Partial<NonNullable<HeldPageWrite['page']>>
+  /** Where 保存 writes to (else `/coupons`), and what the operator's page shows. */
+  savePath?: string
+  shows?: Partial<BrowserPageSnapshot>
+  /** The server's answer to an addition to the promise (else taken). */
+  promiseAdd?: BrowserLinesAnswer
   /** The account marker's digest each read gives, in order (the last one repeats); absent: the window cannot read it. */
   accounts?: Array<string | null>
   /** How often the window was asked for the account marker. */
@@ -645,7 +650,7 @@ function workWorld(over: Partial<WorkWorld> = {}) {
       if (++snapshots === w.saveOnSnapshot && hooks) {
         void hooks.holdWrite(held(w.site, 'POST', '/coupons', JSON_TYPE, '{"title":"自動"}', () => new Promise<void>(r => setTimeout(r, w.siteDelayMs ?? 0))))
       }
-      return { ...snapshot('', w.signInFrom !== undefined && snapshots >= w.signInFrom, w.files !== undefined), ...(w.framesUnread ? { framesUnread: w.framesUnread } : {}) }
+      return { ...snapshot('', w.signInFrom !== undefined && snapshots >= w.signInFrom, w.files !== undefined), ...(w.framesUnread ? { framesUnread: w.framesUnread } : {}), ...w.shows }
     },
     // The screen of this moment (memory only, for the operator): a marker no other channel could carry by chance.
     async screenshot() { w.calls.push('screenshot'); return { mediaType: 'image/jpeg', data: new TextEncoder().encode(`${SCREEN_MARKER}-${++shots}`) } },
@@ -661,7 +666,7 @@ function workWorld(over: Partial<WorkWorld> = {}) {
       if (action.do === 'click' && action.ref === w.losesHold) { hooks?.detached?.(true); return { outcome: 'ok' } }
       // 保存 makes the page's write (to the frame), 自動保存 one outside it.
       if (action.do === 'click' && hooks) {
-        const page = held(w.site, 'POST', action.ref === 1 ? '/coupons' : '/autosave', JSON_TYPE, w.saveBody ?? '{"title":"冬のクーポン","_token":"csrf-9"}',
+        const page = held(w.site, 'POST', action.ref === 1 ? w.savePath ?? '/coupons' : '/autosave', JSON_TYPE, w.saveBody ?? '{"title":"冬のクーポン","_token":"csrf-9"}',
           w.sendHangs ? () => new Promise<void>(() => {}) : w.siteDelayMs ? () => new Promise<void>(r => setTimeout(r, w.siteDelayMs)) : undefined)
         if (w.heldPage) page.page = { ...page.page!, ...w.heldPage }
         const pageHooks = hooks
@@ -709,7 +714,7 @@ function workWorld(over: Partial<WorkWorld> = {}) {
     async frameApprove(_c: string, _r: string, body: { planHash: string; approvalToken: string }) { w.calls.push(`frameApprove ${body.approvalToken === TOKEN}`); return w.frameApprove() },
     ...(w.promise ? {
       async framePromise(_c: string, _r: string, body: unknown) { w.calls.push('framePromise'); w.promises.push(body); return { kind: 'ok', value: { made: true } } as BrowserLinesAnswer },
-      async framePromiseAdd(_c: string, _r: string, body: unknown) { w.calls.push('framePromiseAdd'); w.promises.push(body); return { kind: 'ok', value: { added: 1 } } as BrowserLinesAnswer },
+      async framePromiseAdd(_c: string, _r: string, body: unknown) { w.calls.push('framePromiseAdd'); w.promises.push(body); return w.promiseAdd ?? { kind: 'ok', value: { added: 1 } } as BrowserLinesAnswer },
     } : {}),
     ...(w.press ? {
       async framePressRegister(_c: string, _r: string, body: { frame: number; fingerprint: string }) { w.calls.push(`framePressRegister ${body.frame}`); return { kind: 'ok', value: { press: 3, pressToken: PRESS_TOKEN, expiresAt: new Date(Date.now() + 600_000).toISOString() } } as BrowserLinesAnswer },
@@ -2367,6 +2372,44 @@ test('a one-off request: a value the AI entered as given goes without a question
   assert.equal(again.w.site.requests.length, 2, 'the same value again is not asked again')
 })
 
+test('a one-off request: what the card showed it writes to is not asked about again; another number, or the same one of another address, is', async () => {
+  const targets = [{ path: '/tickets/4', name: '人数を増やした時の料金' }]
+  const frames = ['/tickets/{n}/reply', '/customers/{n}/save'].map((path, i) => ({ frame: i + 1, method: 'POST', path, fields: {}, max: 1, used: 0, left: 1 }))
+  const run = async (savePath: string, over: Partial<WorkWorld> = {}, plan: Record<string, unknown> = {}, values: typeof PERSON = []) => {
+    const t = await oneOff({
+      savePath, shows: { address: '/tickets/4', title: '人数を増やした時の料金' }, frameStart: () => ({ kind: 'ok', value: { ...started({ needsApproval: true, adhoc: true }), frames } }),
+      answers: [JSON.stringify({ ...JSON.parse(PLAN), writes: frames.map(({ method, path, max }) => ({ method, path, max })), targets, ...plan }), CLICK_SAVE, DONE_PLAIN], ...over,
+    }, [], values)
+    const card = readBrowserWriteView(JSON.parse(JSON.stringify(viewOf(t.wiring))), () => null)?.targets
+    const asked = await Promise.race([t.done.then(() => null), untilPromiseAsk(t.wiring)])
+    if (asked) { t.wiring.allow(COMPANY, FRAME_RUN, false); await t.done }
+    return { card, asked: asked?.ask?.items ?? null, sent: t.w.site.requests.length, told: JSON.stringify([t.w.promises, t.w.materials.at(-1)]) }
+  }
+  const on = ['人数を増やした時の料金（番号 4）']
+  const same = await run('/tickets/4/reply')
+  assert.deepEqual([same.card, same.asked, same.sent], [on, null, 1])
+  assert.equal(same.told.includes('人数を増やした時の料金（'), false, 'the name stays on the card')
+  for (const [to, id] of [['/tickets/41/reply', '41'], ['/tickets/04/reply', '04'], ['/customers/4/save', '4']]) {
+    const other = await run(to)
+    assert.deepEqual([other.card, other.asked, other.sent], [on, [CW.askTarget(id)], 0], to)
+  }
+  // Each frame is let go its own item alone.
+  const both = await run('/customers/4/save', { shows: { address: '/tickets/4', title: '人数を増やした時の料金', elements: [...snapshot().elements, { ref: 9, role: 'link', name: '見本商事', path: '/customers/9', logLabel: '' }] } }, { targets: [...targets, { path: '/customers/9', name: '見本商事' }] })
+  assert.deepEqual([both.card, both.asked], [[...on, '見本商事（番号 9）'], [CW.askTarget('4')]])
+  // A number among the values it puts in names nothing it writes to.
+  assert.deepEqual((await run('/customers/4/save', {}, { values: [{ label: '数量', value: '4' }] })).asked, [CW.askTarget('4')])
+  // A given value says what is written to only while it is not what the write carries as something else.
+  const count = enteredField({ key: 'count', name: 'count', heading: '数量', value: '4', words: '4' })
+  const given = (values: typeof PERSON) => run('/tickets/4/reply', { saveBody: '{"count":"4"}', heldPage: { entered: async () => [count] } }, { targets: [] }, values)
+  assert.deepEqual((await given([{ label: '数量', value: '4' }])).asked, [CW.askTarget('4')])
+  assert.deepEqual((await given([{ label: '数量', value: '4' }, { label: '問い合わせの番号', value: '4' }])).asked, null)
+  // The card says what is written to: a given amount names no other item, though this write does not carry it.
+  assert.deepEqual((await run('/customers/7/save', {}, {}, [{ label: '金額', value: '7' }])).asked, [CW.askTarget('7')])
+  // Not on the card, or not taken by the server: asked as ever.
+  assert.deepEqual((await run('/tickets/4/reply', {}, { targets: [{ path: '/tickets/5', name: '別の件名' }] })).asked, [CW.askTarget('4')])
+  assert.deepEqual((await run('/tickets/4/reply', { promiseAdd: { kind: 'no-answer' } })).asked, [CW.askTarget('4')])
+})
+
 test('a plan of as many values as one may name comes on the card whole, and none of them is asked about again', async () => {
   const values = Array.from({ length: BROWSER_WORK_LIMITS.values }, (_, i) => ({ label: `欄${i}`, value: `${i}${'値'.repeat(BROWSER_WORK_LIMITS.value - 2)}`.slice(0, BROWSER_WORK_LIMITS.value) }))
   const plan = JSON.stringify({ ...JSON.parse(PLAN), values })
@@ -2386,6 +2429,14 @@ test('what cannot be shown as it is, is not asked about and not sent; a Skill\'s
   const skill = workWorld({ promise: true, answers: [CLICK_SAVE, DONE_PLAIN], frameStart: () => ({ kind: 'ok', value: BOUND() }), heldPage: { entered: async () => [enteredField({ name: 'memo', key: 'memo', heading: 'メモ', value: 'x', words: 'x' })] }, saveBody: '{"title":"冬のクーポン","memo":"x"}' })
   await endsUnasked(skill.wiring, skill.tool.execute({ site: HOST, task: 'いつものクーポン', skill: 'coupons', values: PERSON }))
   assert.equal(skill.w.site.requests.length, 1)
+  // A procedure's given number, entered in the page too, says where it writes as ever.
+  const byNumber = workWorld({
+    promise: true, answers: [CLICK_SAVE, DONE_PLAIN], savePath: '/products/4/save', saveBody: '{"product_id":"4"}',
+    frameStart: () => { const b = BOUND(); return { kind: 'ok', value: { ...b, frames: [{ frame: 1, method: 'POST', path: '/products/{n}/save', fields: {}, max: 1, used: 0, left: 1 }] } } },
+    heldPage: { entered: async () => [enteredField({ name: 'product_id', key: 'product_id', heading: '商品番号', value: '4', words: '4' })] },
+  })
+  await endsUnasked(byNumber.wiring, byNumber.tool.execute({ site: HOST, task: '在庫を直す', skill: 'coupons', values: [{ label: '商品番号', value: '4' }] }))
+  assert.equal(byNumber.w.site.requests.length, 1)
   const silent = await oneOff({ heldPage: { entered: () => Promise.reject(new Error('gone')) } }, [])
   await silent.done
   assert.equal(silent.w.site.requests.length, 1)
@@ -2404,7 +2455,7 @@ test('targets: an open segment this run made, or one the person allowed, goes wi
   }
   const writer = createFrameWriter({
     companyId: COMPANY, runId: FRAME_RUN, host: HOST, api, going: () => true, stepsSoFar: () => 0,
-    frames: [frame({ frame: 1, path: '/plans', max: 1, left: 1 }), frame({ frame: 2, path: '/plans/{n}/items', max: 4, left: 4 })],
+    frames: [frame({ frame: 1, path: '/plans', max: 1, left: 1 }), frame({ frame: 2, path: '/plans/{n}/items', max: 4, left: 4 }), frame({ frame: 3, path: '/orders/{n}/lines/{n}' })],
     promise: () => ({
       state: () => browserPromiseState({ values: [], binds: [], decisions: [] }, added), digest,
       ask: async (q) => { asked.push(q.items); if (allow) added.push(q.addition); return allow ? 'allowed' : 'denied' },
@@ -2418,12 +2469,15 @@ test('targets: an open segment this run made, or one the person allowed, goes wi
   assert.equal((await writer.hold(held(site, 'POST', '/plans/77/items', JSON_TYPE, '{}'))).kind, 'fulfill')
   assert.deepEqual(asked, [[CW.askTarget('77')]])
   assert.equal((permits[2] as { check: { segments: Array<string | null> } }).check.segments[1], digest('77'))
+  // One number in two places is one thing to take (the server takes no list with the same one twice).
+  assert.equal((await writer.hold(held(site, 'POST', '/orders/8/lines/8', JSON_TYPE, '{}'))).kind, 'fulfill')
+  assert.deepEqual([asked.pop()?.length, added.at(-1)?.targets], [2, [digest('8')]])
   // The same target again is not asked twice; another one is, and refused when the person says no.
   await writer.hold(held(site, 'POST', '/plans/77/items', JSON_TYPE, '{}'))
   allow = false
   assert.equal((await writer.hold(held(site, 'POST', '/plans/78/items', JSON_TYPE, '{}'))).kind, 'fail')
   assert.deepEqual(asked, [[CW.askTarget('77')], [CW.askTarget('78')]])
-  assert.equal(permits.length, 4)
+  assert.equal(permits.length, 5)
 })
 
 test('readBackUnchanged: "not saved" only when the read shows every sent field and reads exactly as before (independent review: a list page proves nothing)', () => {

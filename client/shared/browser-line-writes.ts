@@ -364,6 +364,8 @@ export interface BrowserWriteView {
   siteHost?: string
   phase: BrowserWriteCardPhase
   values: BrowserWriteCardValue[]
+  /** The things it writes to, each by the site's name and its number. Absent: none known before. */
+  targets?: string[]
   sentences: string[]
   /** Where it writes and reads, address by address (folded on the card). Absent: none. */
   addresses?: string[]
@@ -467,10 +469,12 @@ export function readBrowserWriteView(v: unknown, readCard: (c: unknown) => Brows
   // waits until the card's time and is not sent). Without this the card never shows its ［申請する］.
   const press = readPress(x.press)
   const fixDraft = readFixDraft(x.fixDraft)
+  // Shown whole or no card to press: what is let go there is not asked about again.
+  if (x.targets !== undefined && !strList(x.targets, 8, 400)) return null
   // 催促 out of shape are left off whole: no row, and the request goes as it always did.
   const reminders = readReminderCard(x.reminders)
   return {
-    title: x.title, siteLabel: x.siteLabel, ...(isStrMax(x.siteHost, 253) ? { siteHost: x.siteHost } : {}), phase: x.phase as BrowserWriteCardPhase, values, sentences: [...x.sentences], ...(planList(x.addresses) && x.addresses.length > 0 ? { addresses: [...x.addresses] } : {}), card,
+    title: x.title, siteLabel: x.siteLabel, ...(isStrMax(x.siteHost, 253) ? { siteHost: x.siteHost } : {}), phase: x.phase as BrowserWriteCardPhase, values, ...(x.targets ? { targets: [...x.targets as string[]] } : {}), sentences: [...x.sentences], ...(planList(x.addresses) && x.addresses.length > 0 ? { addresses: [...x.addresses] } : {}), card,
     readAt: x.readAt as string | null, contentHash: x.contentHash as string | null, message: x.message as string | null, result,
     ...(x.cancellable === true ? { cancellable: true } : {}), ...(trail ? { trail } : {}), ...(next ? { next } : {}), ...(screen ? { screen } : {}),
     ...(ask ? { ask } : {}), ...(press ? { press } : {}), ...(fixDraft ? { fixDraft } : {}), ...(mine ? { mine } : {}), ...(reminders ? { reminders } : {}),

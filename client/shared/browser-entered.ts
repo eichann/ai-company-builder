@@ -231,6 +231,12 @@ function sameValue(a: string, b: string): boolean {
   return BROWSER_DATE_KINDS.some(kind => { const d = dateFieldValue(kind, x); return d !== null && d === dateFieldValue(kind, y) })
 }
 
+/** In how many fields the AI entered this value and the write carries it. */
+export const enteredTimes = (entered: readonly EnteredField[], shape: Pick<HeldWriteShape, 'fields' | 'nested'>, value: string): number => {
+  const under = sentUnder(shape)
+  return entered.filter(e => e.name !== '' && e.how !== 'ticked' && e.how !== 'unticked' && (under.get(e.name) ?? []).some(v => sameValue(v, value))).length
+}
+
 /** A value of theirs stands among a row's words, and not as a part of a longer number or word. */
 const inRow = (row: string, value: string): boolean => {
   const [r, v] = [row, value].map(browserPromiseLabelKey)
