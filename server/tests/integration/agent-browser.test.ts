@@ -177,6 +177,26 @@ describe('「ブラウザ操作」', () => {
     }
   })
 
+  it('a site with a limit is registered for the company, and to an app or a server from before limits it is not', async () => {
+    const limited = { host: 'office.example.com', level: 'write', assetHosts: [], within: ['/forms/'] }
+    const saved = await call('br-owner', 'PUT', `${BASE}/agent-browser`, { mode: 'on', sites: [limited, ...on.sites] })
+    expect(saved.json.data.settings.sites).toEqual([...on.sites, limited])
+    const { browser } = await policyOf('br-admin')
+    expect([browser.sites, browser.limitedSites]).toEqual([on.sites, [limited]])
+    const row = db.prepare('SELECT settings FROM agent_browser_settings WHERE company_id = ?').get(CO) as { settings: string }
+    expect(JSON.parse(row.settings).sites).toEqual(on.sites)
+    // Registered all the same: people's levels, and another request for it raises the level without lifting the limit.
+    expect((await call('br-owner', 'PUT', `${BASE}/browser-site-grants/br-member`, { host: limited.host, level: 'write' })).status).toBe(200)
+    expect((await call('br-owner', 'PUT', `${BASE}/agent-browser`, { mode: 'on', sites: [{ ...limited, level: 'read' }, ...on.sites] })).status).toBe(200)
+    const owner = { companyId: CO, userId: 'br-owner', role: 'owner' as const }
+    expect(services.agentBrowser.addSites(owner, { sites: [{ host: limited.host, level: 'write' }], expected: services.agentBrowser.settingsFingerprint(CO) }).ok).toBe(true)
+    expect((await policyOf('br-admin')).browser.limitedSites).toEqual([limited])
+    // The limit alone is a change the apps hear of.
+    const { version } = await policyOf('br-admin')
+    await call('br-owner', 'PUT', `${BASE}/agent-browser`, { mode: 'on', sites: [{ ...limited, within: ['/forms/', '/static/'] }, ...on.sites] })
+    expect((await policyOf('br-admin')).version).not.toBe(version)
+  })
+
   it('a stored setting that no longer validates is read as off', async () => {
     db.prepare('UPDATE agent_browser_settings SET settings = ? WHERE company_id = ?').run(JSON.stringify({ mode: 'on', sites: [{ host: '*', level: 'write', assetHosts: [] }] }), CO)
     expect((await policyOf('br-admin')).browser).toEqual({ mode: 'off', sites: [], source: 'company' })

@@ -113,6 +113,9 @@ export function browserPartition(userId: string, companyId: string, host: string
   return `acb-browser-${hash}`
 }
 
+/** A site's limit, to compare (`BrowserSiteSetting.within`). */
+const limitOf = (site: BrowserSiteSetting): string => (site.within ?? []).join('\n')
+
 export interface BrowserControllerDeps {
   shell: BrowserShell
   /** The signed-in account (null while signed out). */
@@ -163,7 +166,7 @@ export function createBrowserController(deps: BrowserControllerDeps) {
   const notForMember = new Map<string, Set<string>>()
   const windows = new Map<string, OpenWindow>()
   /** Partitions used this run (their login lives until the app quits or they are cleared). */
-  const partitions = new Map<string, { userId: string; companyId: string; host: string }>()
+  const partitions = new Map<string, { userId: string; companyId: string; host: string; limit: string }>()
   const keyOf = (userId: string, companyId: string) => `${userId}\0${companyId}`
   interface ApartWindow { userId: string; companyId: string; site: BrowserSiteSetting; handle: BrowserWindowHandle | null; /** A look's: the ordinary window's session it uses. */ look?: string }
   /** The held windows (`openHeld`) and the looks' (`lookWindow`) open now: never among `windows`, so no run or preview can find one. */
@@ -267,7 +270,7 @@ export function createBrowserController(deps: BrowserControllerDeps) {
     // The two never share the session: a look refuses the writes of all of it, and could be written through by the other's page.
     closeHeld(w => w.look !== undefined && w.userId === user && w.companyId === companyId && w.site.host === host)
     const { partition, kept: keptPartition } = partitionOf(user, companyId, host)
-    if (!keptPartition) partitions.set(partition, { userId: user, companyId, host })
+    if (!keptPartition) partitions.set(partition, { userId: user, companyId, host, limit: limitOf(site) })
     const entry: OpenWindow = {
       userId: user, companyId, host, partition,
       handle: deps.shell.open({
@@ -308,7 +311,8 @@ export function createBrowserController(deps: BrowserControllerDeps) {
       const levels = policy.browserLevels ?? []
       notForMember.set(keyOf(user, companyId), new Set(levels.filter(l => l.level === 'none').map(l => l.host)))
       const disk = new Set(listed
-        .filter(s => browserLoginStorage(policy.sandbox.mode, levels.find(l => l.host === s.host)?.level) === 'disk')
+        // A host that serves many things to one login (`within`): never on disk.
+        .filter(s => !s.within && browserLoginStorage(policy.sandbox.mode, levels.find(l => l.host === s.host)?.level) === 'disk')
         .map(s => s.host))
       const keptBefore = [...keptHosts.get(keyOf(user, companyId)) ?? []]
       keptHosts.set(keyOf(user, companyId), disk)
@@ -321,6 +325,14 @@ export function createBrowserController(deps: BrowserControllerDeps) {
       const site = (host: string) => sites.find(s => s.host === host)
       // A held window keeps no rule older than the company's: it closes when its site's setting changed.
       closeHeld(w => w.userId === user && w.companyId === companyId && JSON.stringify(site(w.site.host)) !== JSON.stringify(w.site))
+      // Another limit (`within`) begins from nothing: no page, cache or worker of the earlier one stays.
+      for (const [partition, owner] of [...partitions]) {
+        const now = site(owner.host)
+        if (owner.userId !== user || owner.companyId !== companyId || !now || limitOf(now) === owner.limit) continue
+        const win = windows.get(partition)
+        if (win) closeWindow(win)
+        void clear(partition)
+      }
       for (const win of [...windows.values()]) {
         if (win.userId !== user || win.companyId !== companyId) continue
         const now = site(win.host)

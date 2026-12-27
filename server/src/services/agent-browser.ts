@@ -22,7 +22,7 @@ import {
   DEFAULT_BROWSER_OPERATION_SETTINGS,
   levelAllows,
   normalizeBrowserHost,
-  parseBrowserOperationSettings,
+  browserSettingsWire, parseBrowserOperationSettings,
   type BrowserOperationLevel,
   type BrowserOperationMode,
   type BrowserOperationSettings,
@@ -286,7 +286,7 @@ export function createAgentBrowserService(deps: AgentBrowserDeps) {
         deps.transactions.run(() => {
           agentBrowser.save(
             member.companyId,
-            { settings: JSON.stringify(after), updatedAt: at, updatedBy: member.userId },
+            { settings: JSON.stringify(browserSettingsWire(after)), updatedAt: at, updatedBy: member.userId },
             { id: ids.newId(), changedAt: at, changedBy: member.userId, change: JSON.stringify({ target: 'company', before, after }) },
           )
           const narrowed = hostsNoLongerWritable(before, after)
@@ -363,7 +363,7 @@ export function createAgentBrowserService(deps: AgentBrowserDeps) {
         const at = clock.now()
         agentBrowser.save(
           member.companyId,
-          { settings: JSON.stringify(after), updatedAt: at, updatedBy: member.userId },
+          { settings: JSON.stringify(browserSettingsWire(after)), updatedAt: at, updatedBy: member.userId },
           { id: ids.newId(), changedAt: at, changedBy: member.userId, change: JSON.stringify({ target: 'company', before, after, ...(input.run ? { run: input.run } : {}) }) },
         )
         return ok({ changed: true })
