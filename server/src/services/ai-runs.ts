@@ -228,6 +228,8 @@ export function createAiRunService(deps: AiRunDeps) {
     try { return work() } catch (e) { if (e instanceof SubjectRefused) return e.refusal; throw e }
   }
   const liveRun = (run: AiRunRow) => ({ id: run.id, subject: run.subject, step: run.step, userId: run.userId, state: run.state })
+  /** `RunSubjects.endsHere`; never a correction, which is over only once its AI said so: one cut off left its mail half corrected. */
+  const endsHere = (member: Member, run: AiRunRow): boolean => !run.revises && subjects.endsHere?.(member, liveRun(run)) === true
 
   /** Whether the member reads this record now (a missing one: no) — every type by its own rule, approvals and drafts too. */
   function readsNow(member: Member): (recordId: string) => boolean {
@@ -723,7 +725,7 @@ export function createAiRunService(deps: AiRunDeps) {
       }
       const { r, run } = own
       // The app goes by the record having moved. Judged here, so that apps from before such steps end them too.
-      if (code !== null && TURN_STOPPED_CODES.includes(code) && subjects.endsHere?.(member, liveRun(run))) cls = code = null
+      if (code !== null && TURN_STOPPED_CODES.includes(code) && endsHere(member, run)) cls = code = null
       // What a PC job's run hands back (B PR 5a) is for that kind of run only.
       // What the AI could not correct (「直っていない所」): a correction's done finish only, and never cut to fit.
       const left = b.left === undefined ? [] : parseCorrectionLines(b.left)
@@ -863,7 +865,7 @@ export function createAiRunService(deps: AiRunDeps) {
     get(member: Member, runId: string, via: RunCaller = 'member'): Outcome<{ run: AiRunView }> {
       const own = ownRun(member, runId, via)
       if ('ok' in own) return own
-      return ok({ run: { ...view(own.r, own.run, member), ...(own.run.state === 'running' && subjects.endsHere?.(member, liveRun(own.run)) ? { endsHere: true as const } : {}) } })
+      return ok({ run: { ...view(own.r, own.run, member), ...(own.run.state === 'running' && endsHere(member, own.run) ? { endsHere: true as const } : {}) } })
     },
 
     /**

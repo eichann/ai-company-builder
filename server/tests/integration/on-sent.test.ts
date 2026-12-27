@@ -118,7 +118,7 @@ beforeAll(async () => {
     act: async (...a: Json[]) => { const r = await services.recordEngine.act(...a); moved.push({ by: a[0].userId, kind: a[1].kind, action: a[3], ok: r.ok }); return r },
   })
   mail = createOutboundMailService({
-    corrections: { sendRefusal: () => null, standsFor: (_co, id) => id, chainOf: (_co, runId) => [runId] },
+    corrections: createRunCorrections({ companyData, reads: () => true, nowMs: () => Date.now() }),
     dailySendLimit: 300, companyData, concerned: concernedOver(companyData), transactions, clock: systemClock, ids: randomIds, roleOf: () => 'member',
     writer: createServiceRecordWriter({ companyData, transactions, clock: systemClock, ids: randomIds, isMember: () => true, roleOf: () => 'member', notify: () => {} }),
     payloads: createFixedPayloads({ companyData, clock: systemClock }), digest: text => createHash('sha256').update(text).digest('hex'),
@@ -397,5 +397,28 @@ describe('from the AI\'s turn to the press, as the app has it', () => {
     at.claims.turnEnded(on.conversationId, '下書きを用意しました')
     expect(await at.claims.settle(CO, v)).toMatchObject({ outcome: 'done' })
     expect(runOf(v)).toMatchObject({ id: first.runId, state: 'done' })
+  })
+
+  it('［AI に直してもらう］ cut off halfway is not over: its mail is held until the AI says it is corrected', async () => {
+    const v = visit()
+    const at = await pc()
+    const first = await at.start(v)
+    const d = await draft(first.runId)
+    at.claims.turnEnded(first.conversationId, '下書きを用意しました')
+    expect(await at.claims.settle(CO, v)).toMatchObject({ outcome: 'done' })
+
+    const key = `fix:${first.runId}`
+    const conversationId = `conv-onsent-fix${++n}`
+    // The set is read of a plugin with its connection ready; this sample needs none.
+    const { pkg, fingerprint } = services.pluginShelf.find(CO, 'sample-thanks', '0.1.0')
+    const active = vi.spyOn(services.plugins, 'active').mockResolvedValue({ ok: true, plugin: { manifest: pkg.manifest, version: '0.1.0', fingerprint } })
+    try {
+      expect(await at.claims.claim(CO, key, 1, conversationId, null, { words: '件名を短く', run: null })).toMatchObject({ claimed: true })
+    } finally { active.mockRestore() }
+    at.claims.turnEnded(conversationId, null)
+    await at.claims.settle(CO, key)
+    expect(runOf(v)).toMatchObject({ revises: first.runId, state: 'retry_later', failureCode: 'UNFINISHED' })
+    expect(await send(d)).toMatchObject({ ok: false, body: { code: expect.stringMatching(/^(BEING_CORRECTED|CORRECTION_HALTED)$/) } })
+    expect([mail.get(sato, d.id).value.draft.state, stateOf(v)]).toEqual(['draft', 'to_thank'])
   })
 })
