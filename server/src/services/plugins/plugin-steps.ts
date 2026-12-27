@@ -33,12 +33,14 @@
  * versions listed for the apps (`pinnedVersions` → C2's distribution).
  */
 import { createStepJobs, type StepJobDeps } from './plugin-step-jobs'
+import { BROWSER_RESULT_LABELS, readBrowserResult, type BrowserResult } from '../../../shared/core/browser-result'
+import { parseBrowserSkillPath } from '../../../shared/core/browser-skill'
 import { aiStopCovers, type AiStopPolicyLike } from '../../../shared/core/agent-stop'
 import { isValidSkillName } from '../../../shared/core/names'
 import { parseAiRunProcedure } from '../../../shared/core/ai-runs'
 import {
-  PLUGIN_CONTRACT_V2, companySkillOverrideProblem, comparePluginVersions, isArrivalStep, isStateStep,
-  type PluginManifest, type PluginStep, type PluginStepProcedurePin, type StateStep,
+  PLUGIN_CONTRACT_V2, STEP_MOVING_RESULTS, companySkillOverrideProblem, comparePluginVersions, isArrivalStep, isStateStep,
+  type PluginManifest, type PluginStep, type PluginStepProcedurePin, type StateStep, type StepMovingResult,
 } from '../../../shared/core/plugins'
 import { defaultBundleFolder } from '../../../shared/core/bundle-place'
 import { MEETING_BUNDLE_LINKED_ACTION, MEETING_NO_BUNDLE_ACTION, meetingAsksBundle } from '../../../shared/core/minutes'
@@ -46,7 +48,7 @@ import { automaticStepCeiling, deliverableFolderOf, deliverableFolderProblem } f
 import { goesOnWith } from '../../../shared/core/run-questions'
 import { RECORD_ID_RE, isPersonalPath, newRecordId } from '../../../shared/core/records'
 import { isGate, isSameOrAncestorPath } from '../../../shared/core/permissions'
-import type { PluginStepAfterMeeting, PluginStepContinuationView, PluginStepOnRecord, PluginStepSkillsView, PluginStepStartView, PluginStepTurn, PluginStepView } from '../../../shared/types/plugins'
+import type { PluginStepAfterMeeting, PluginStepContinuationView, PluginStepOnRecord, PluginStepResultMove, PluginStepSkillsView, PluginStepStartView, PluginStepTurn, PluginStepView } from '../../../shared/types/plugins'
 import type { LedgerEntry } from '../../../shared/core/record-ledger'
 import type { AiRunRow } from '../../ports/ai-runs'
 import type { Clock } from '../../ports/clock'
@@ -167,6 +169,9 @@ const MEETING_READ_ACTIONS: readonly string[] = ['finish_reading', MEETING_BUNDL
 
 /** What the record's history says of a move a mail's going out made (`on_sent`). */
 const SENT_MOVE_NOTE = 'メールを送ったので進めました'
+
+/** What it says of a move the end of work on a site made (`on_result`). */
+const resultMoveNote = (result: StepMovingResult) => `サイトでの作業の結果（${BROWSER_RESULT_LABELS[result]}）で進めました`
 
 /** Older than this, what did not begin is no longer offered: the まとまり has gone on by hand. */
 const NOT_STARTED_DAYS = 14
@@ -296,18 +301,45 @@ export function createPluginStepService(deps: PluginStepDeps) {
   const uiAppIn = (companyId: string) => (pluginId: string, version: string) => shelf.find(companyId, pluginId, version)?.pkg.manifest.ui?.app
   const atStep = (rec: { row: RecordRow; state: string }, step: PluginStep) => step.for !== undefined && rec.row.type === step.for.type && rec.state === step.for.state
   /**
-   * A step's `on_sent` for the work on a record, or null: what the installed version says, when the version the work was
-   * prepared by (its pin) says the same. `stopped`: the operator stopped either (`pinFor`).
+   * The action a step names for what ended (`on_sent`, `on_result`: `names`) for the work on a record, or null: what the
+   * installed version says, when the version the work was prepared by (its pin) says the same. `stopped`: the operator
+   * stopped either (`pinFor`).
    */
-  function onSentOf(companyId: string, recordId: string, bound: { pluginId: string; step: string }): { step: PluginStep; action: string; stopped: boolean } | null {
+  function namedMove(companyId: string, recordId: string, bound: { pluginId: string; step: string }, names: (step: PluginStep) => string | undefined): { step: PluginStep; action: string; stopped: boolean } | null {
     const installed = installedStep(companyId, bound.pluginId, bound.step)
-    if (!installed?.step.onSent) return null
-    const said = { step: installed.step, action: installed.step.onSent, stopped: shelf.stoppedNow(bound.pluginId, installed.version) }
+    const action = installed && names(installed.step)
+    if (!installed || !action) return null
+    const said = { step: installed.step, action, stopped: shelf.stoppedNow(bound.pluginId, installed.version) }
     const pin = repo(companyId).pin(recordId, bound.pluginId, bound.step)?.pin
     if (pin?.source !== 'plugin') return said
     const pinned = shelf.find(companyId, pin.pluginId, pin.version)
-    if (!pinned || pinned.fingerprint !== pin.fingerprint || stepOf(pinned.pkg.manifest, bound.step)?.onSent !== said.action) return null
+    const then = pinned && pinned.fingerprint === pin.fingerprint ? stepOf(pinned.pkg.manifest, bound.step) : null
+    if (!then || names(then) !== said.action) return null
     return { ...said, stopped: said.stopped || shelf.stoppedNow(pin.pluginId, pin.version) }
+  }
+  const onSentOf = (companyId: string, recordId: string, bound: { pluginId: string; step: string }) => namedMove(companyId, recordId, bound, s => s.onSent)
+  /**
+   * The named action on the record as it stands, or null: it stands at the step's state and **came there before the work
+   * began**. Any move since ends it for good, a move back too, so it is taken at most once however often it is asked.
+   */
+  function moveStanding(member: Member, recordId: string, said: { step: PluginStep; action: string }, began: string | undefined) {
+    const { records } = companyData.forCompany(member.companyId)
+    const rec = readable(member, recordId)
+    const arrived = records.arrivals([recordId])[0]?.at
+    if (!rec || !atStep(rec, said.step) || !began || !arrived || arrived > began) return null
+    const def = currentTypes(records).get(rec.row.type)?.definition
+    const action = def && Object.prototype.hasOwnProperty.call(def.actions, said.action) ? def.actions[said.action] : null
+    if (!def || !action || action.to === null) return null
+    return { recordId, version: rec.version, title: rec.row.title, action: said.action, label: action.label, to: def.stateLabels?.[action.to] ?? null }
+  }
+  type StandingMove = NonNullable<ReturnType<typeof moveStanding>>
+  /** Take it, as the person: the button they would have pressed next, with that button's rules. Never throws; not taken: why. */
+  async function takeMove(member: Member, m: StandingMove, note: string): Promise<string | null> {
+    if (!deps.act) return 'error'
+    try {
+      const done = await deps.act(member, { kind: 'human' }, m.recordId, m.action, { expectedVersion: m.version, note })
+      return done.ok ? null : done.kind
+    } catch { return 'error' }
   }
   /**
    * The action a mail's going out runs (`on_sent`), or null — the one rule for what its card says before, what the server
@@ -328,18 +360,34 @@ export function createPluginStepService(deps: PluginStepDeps) {
     const bound = run && recordId ? parsePluginRunStep(run.step) : null
     if (!run || !recordId || !bound || !deps.prepared) return null
     const said = onSentOf(member.companyId, recordId, bound)
-    const rec = said && (after || !said.stopped) ? readable(member, recordId) : null
-    if (!said || !rec || !atStep(rec, said.step)) return null
+    if (!said || !after && said.stopped) return null
     const runs = deps.prepared.chainOf(member.companyId, run.id)
     const mails = new Set(deps.prepared.heldBy(member.companyId, run.id).filter(i => i.kind === 'mail').map(i => i.id))
     if (!mails.has(messageId) || !after && records.states([...mails]).some(s => s.recordId !== messageId && s.state !== 'discarded')) return null
-    const began = aiRuns.byId(runs[runs.length - 1])?.createdAt
-    const arrived = records.arrivals([recordId])[0]?.at
-    if (!began || !arrived || arrived > began) return null
-    const def = currentTypes(records).get(rec.row.type)?.definition
-    const action = def && Object.prototype.hasOwnProperty.call(def.actions, said.action) ? def.actions[said.action] : null
-    if (!def || !action || action.to === null) return null
-    return { recordId, version: rec.version, title: rec.row.title, action: said.action, label: action.label, to: def.stateLabels?.[action.to] ?? null }
+    return moveStanding(member, recordId, said, aiRuns.byId(runs[runs.length - 1])?.createdAt)
+  }
+  /**
+   * The action the end of work on a site takes (`on_result`), or null. The result is the app's word; what this server holds
+   * of the same work must bear it out:
+   * - the work is this member's, of this consultation, ended, no test, and of the one Skill the step names;
+   * - nothing the consultation sent is in doubt (on its way, unanswered, refused and not read again), whatever the result;
+   * - `done` only with a write on record that went in;
+   * - a result that waits for somebody moves nothing.
+   */
+  function resultMove(member: Member, conversationId: string, runId: string, r: BrowserResult) {
+    const { pluginSteps, browserFrames } = companyData.forCompany(member.companyId)
+    const bound = pluginSteps.consultationStep(member.userId, conversationId)
+    const result = r.wait === undefined ? STEP_MOVING_RESULTS.find(x => x === r.result) : undefined
+    if (!bound || !result) return null
+    const said = namedMove(member.companyId, bound.recordId, bound, s => s.onResult?.[result])
+    if (!said || said.stopped) return null
+    const work = browserFrames.run(runId)
+    if (!work || work.userId !== member.userId || work.conversationId !== conversationId || work.state !== 'ended' || browserFrames.isTrial(runId)
+      || parseBrowserSkillPath(work.skill)?.name !== said.step.browserSkills?.[0]) return null
+    if (browserFrames.writesInDoubt().some(w => browserFrames.run(w.runId)?.conversationId === conversationId)) return null
+    if (result === 'done' && !browserFrames.writes(runId).some(w => w.state === 'done' || w.state === 'verified')) return null
+    const m = moveStanding(member, bound.recordId, said, work.createdAt)
+    return m && { ...m, result }
   }
   /**
    * A step with `on_sent` did its part since the record came to its state: the record waits for its person to send, and is
@@ -959,13 +1007,25 @@ export function createPluginStepService(deps: PluginStepDeps) {
     async moveSent(member: Member, messageId: string): Promise<void> {
       if (companyData.forCompany(member.companyId).records.states([messageId])[0]?.state !== 'sent') return
       const m = sentMove(member, messageId)
-      if (!m || !deps.act) return
-      let failed: string | null = null
-      try {
-        const done = await deps.act(member, { kind: 'human' }, m.recordId, m.action, { expectedVersion: m.version, note: SENT_MOVE_NOTE })
-        if (!done.ok) failed = done.kind
-      } catch { failed = 'error' }
+      const failed = m && await takeMove(member, m, SENT_MOVE_NOTE)
       if (failed) logError('plugins', 'a mail went out and its record did not move', undefined, { companyId: logId(member.companyId), reason: logCode(failed) })
+    },
+
+    /**
+     * POST /me/plugin-steps/results { conversationId, runId, result } — the app tells how the work on a site ended, once the
+     * turn it was asked in is over: the step's `on_result` action, as the person whose consultation it is. `move` null:
+     * nothing goes on by itself, the record is the person's where it stands; `moved: false`: it was refused, and the person
+     * presses the action it names. Never tried again by itself.
+     */
+    async moveOnResult(member: Member, body: unknown): Promise<Outcome<{ move: PluginStepResultMove | null }>> {
+      const b = typeof body === 'object' && body !== null && !Array.isArray(body) ? body as Record<string, unknown> : null
+      const result = readBrowserResult(b?.result)
+      if (typeof b?.conversationId !== 'string' || typeof b.runId !== 'string' || !result) return refuse('bad-request', 'conversationId, runId and result (one of the known results)')
+      const m = resultMove(member, b.conversationId, b.runId, result)
+      if (!m) return ok({ move: null })
+      const failed = await takeMove(member, m, resultMoveNote(m.result))
+      if (failed) logError('plugins', 'work on a site ended and its record did not move', undefined, { companyId: logId(member.companyId), reason: logCode(failed) })
+      return ok({ move: { record: m.title, action: m.label, state: m.to, moved: !failed } })
     },
 
     /** The pin a claim of `<pluginId>__<step>` runs with (pinned now when it is the work's first run). */
