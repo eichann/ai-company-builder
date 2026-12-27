@@ -101,7 +101,7 @@ CLIENT_MAC=(
   client/tests/voice-helper.test.ts client/tests/voice-polisher.test.ts client/tests/voice-probe.test.ts
   client/tests/browser-fresh-page-electron.test.ts client/tests/browser-second-window-electron.test.ts client/tests/browser-fill-electron.test.ts
   client/tests/browser-held-window-electron.test.ts client/tests/browser-held-window/
-  client/tests/browser-window-electron.test.ts client/tests/browser-list-electron.test.ts client/tests/browser-sample-through-electron.test.ts client/tests/browser-window-harness/ client/tests/browser-operator.test.ts
+  client/tests/browser-window-electron.test.ts client/tests/browser-list-electron.test.ts client/tests/browser-one-row-electron.test.ts client/tests/browser-sample-through-electron.test.ts client/tests/browser-window-harness/ client/tests/browser-operator.test.ts
   client/tests/browser-after-send-electron.test.ts client/tests/browser-look-electron.test.ts client/tests/browser-held-reads-electron.test.ts
   client/tests/browser-write-detach-electron.test.ts client/tests/browser-app-stopped-electron.test.ts client/tests/browser-operator-tools-electron.test.ts
   client/tests/doc-frame-electron.test.ts client/tests/doc-frame-harness/
@@ -110,7 +110,7 @@ CLIENT_MAC=(
   client/tests/video-electron.test.ts client/tests/video-electron-harness/ client/tests/fixtures/video/
   client/tests/reply-frame-electron.test.ts client/tests/reply-frame-electron-harness/
   client/tests/frame-leak-electron.test.ts client/tests/frame-leak-harness/
-  client/tests/pdf-pages-electron.test.ts client/tests/real-electron.ts
+  client/tests/pdf-pages-electron.test.ts client/tests/real-electron.ts client/tests/electron-env.ts
   client/index.html
   client/tests/ipc-harness/ ':(glob)client/tsconfig*.json' client/package.json shared/
   .github/scripts/client-tests.mjs

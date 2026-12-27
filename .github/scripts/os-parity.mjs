@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // "Does the app do the same on Windows as on a Mac?", answered by the app's own tests (client/tests, client/src and the
-// sync harness; not the ones that open a real window), each test counted by its name.
+// sync harness and those that open a real window), each test counted by its name.
 //
-//   node .github/scripts/os-parity.mjs run --group client|sync [--part 1/2] [--only a.test.ts,b.test.ts] --out <dir>
+//   node .github/scripts/os-parity.mjs run --group client|sync|window [--part 1/2] [--only a.test.ts,b.test.ts] --out <dir>
 //       runs them, one file per process, and writes <dir>/results.json. Red only when it could not run them.
 //   node .github/scripts/os-parity.mjs check --results <dir>
 //       holds Windows' results against windows-parity.json: a test that did not pass and is not listed is red, and so
@@ -140,9 +140,11 @@ const windowed = f => f.endsWith('-electron.test.ts')
 const GROUPS = {
   client: () => [...inDir('tests'), ...walk('src')].filter(f => !windowed(f)).sort(),
   sync: () => inDir('tests/sync').sort(),
+  /** One at a time: side by side, windows take the keyboard from each other. */
+  window: () => inDir('tests').filter(windowed).sort(),
 }
 /** Minutes a file may take before it is stopped and told as not ended. */
-const MINUTES = { client: 6, sync: 30 }
+const MINUTES = { client: 6, sync: 30, window: 25 }
 
 // ---- run ----
 
@@ -180,7 +182,7 @@ function runFile(file, out, minutes) {
 
 async function run() {
   const group = option('--group')
-  if (!GROUPS[group]) fail('run --group client|sync')
+  if (!GROUPS[group]) fail('run --group client|sync|window')
   const all = GROUPS[group]()
   const only = option('--only')?.split(',').filter(Boolean)
   const unknown = only?.filter(f => !all.includes(f)) ?? []
@@ -192,7 +194,7 @@ async function run() {
   const queue = [...files], results = []
   // Written as it goes: a job cut off half-way still says what it found.
   const save = () => fs.writeFileSync(path.join(out, 'results.json'), JSON.stringify(results))
-  await Promise.all(Array.from({ length: Math.min(files.length, os.availableParallelism()) }, async () => {
+  await Promise.all(Array.from({ length: group === 'window' ? 1 : Math.min(files.length, os.availableParallelism()) }, async () => {
     for (let file; (file = queue.shift());) {
       const r = await runFile(file, out, MINUTES[group])
       results.push(r)
@@ -223,7 +225,7 @@ if (process.argv[1] && fs.realpathSync(process.argv[1]) === fs.realpathSync(file
   else if (command === 'check') {
     const list = readList(fs.readFileSync(LIST, 'utf-8'))
     const problems = problemsOf(readResults(resultFiles(option('--results'))), list,
-      f => fs.existsSync(path.join(clientDir, f)), [...GROUPS.client(), ...GROUPS.sync()])
+      f => fs.existsSync(path.join(clientDir, f)), Object.values(GROUPS).flatMap(files => files()))
     // GitHub shows ten of these above the page: the new failures are first.
     for (const p of problems) console.log(`::error::${p.text.replaceAll('%', '%25').replace(/\s+/g, ' ')}`)
     say(pageOf(problems, list))
@@ -232,8 +234,7 @@ if (process.argv[1] && fs.realpathSync(process.argv[1]) === fs.realpathSync(file
     const mac = readResults(resultFiles(option('--mac')))
     const { total, same } = comparison(mac, readResults(resultFiles(option('--windows'))))
     if (total === 0) fail('no test passed on the Mac: nothing to compare')
-    const windows = inDir('tests').filter(windowed).length
-    say(`**Mac で通る試験 ${total} 本のうち、Windows で通る ${same} 本（${(Math.floor((same / total) * 1000) / 10).toFixed(1)}%）**。本物の窓を開く試験 ${windows} ファイルは、Windows ではまだ流していません。`)
+    say(`**Mac で通る試験 ${total} 本のうち、Windows で通る ${same} 本（${(Math.floor((same / total) * 1000) / 10).toFixed(1)}%）**`)
   } else if (command === 'shrinks') {
     const base = option('--base')
     const before = spawnSync('git', ['show', `${base}:.github/scripts/windows-parity.json`], { cwd: here, encoding: 'utf-8' })

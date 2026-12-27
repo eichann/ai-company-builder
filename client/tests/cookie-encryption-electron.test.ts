@@ -16,6 +16,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { makeTempDir, stopWithTempDirs } from '../../shared/testing/temp-dirs'
+import { electronEnv } from './electron-env'
 import { electronPath, skip } from './real-electron'
 
 const clientDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -41,7 +42,7 @@ function run(electron: string, dir: string, set: string | null): Promise<{ read:
     const tsx = pathToFileURL(require.resolve('tsx')).href
     const child = spawn(electron, [path.join(clientDir, 'tests/cookie-encryption-harness/main.ts')], {
       cwd: dir,
-      env: { ...process.env, ELECTRON_RUN_AS_NODE: '', NODE_OPTIONS: `--import ${tsx}`, COOKIE_TEST_DIR: dir, COOKIE_TEST_SET: set ?? '' },
+      env: electronEnv({ NODE_OPTIONS: `--import ${tsx}`, COOKIE_TEST_DIR: dir, COOKIE_TEST_SET: set ?? '' }),
       stdio: 'ignore',
     })
     stopWithTempDirs(child)
@@ -70,21 +71,33 @@ function cookieRow(dir: string): { file: string; value: string; encrypted: strin
   }
   const file = find(path.join(dir, 'userData', 'Partitions', 'acb-browser-keep-test'))
   assert.ok(file, 'the partition\'s cookie store is on disk')
-  const out = execFileSync('sqlite3', ['-readonly', '-separator', '|', file, "select value, hex(encrypted_value) from cookies where name = 'sid'"], { encoding: 'utf8' }).trim()
+  const sql = "select value, hex(encrypted_value) from cookies where name = 'sid'"
+  // GitHub's Windows has no sqlite3 program; its Python reads the same file.
+  const out = (process.platform === 'win32'
+    ? execFileSync('python', ['-I', '-c', "import sqlite3, sys; db = sqlite3.connect(sys.argv[1]); print('|'.join(db.execute(sys.argv[2]).fetchone())); db.close()", file, sql], { encoding: 'utf8' })
+    : execFileSync('sqlite3', ['-readonly', '-separator', '|', file, sql], { encoding: 'utf8' })).trim()
   const [value, encrypted] = out.split('|')
   return { file, value: value ?? '', encrypted: encrypted ?? '' }
 }
 
-test('with the fuse a cookie is stored encrypted; a store an unencrypted build wrote is still read', { skip: process.platform === 'darwin' ? skip : 'macOS only' }, async () => {
+/** A copy of this checkout's Electron, to flip its fuse as electron-builder does (on a Mac an APFS clone: cheap). */
+function copyOf(plain: string, work: string): string {
+  if (process.platform !== 'darwin') {
+    fs.cpSync(path.dirname(plain), path.join(work, 'electron'), { recursive: true })
+    return path.join(work, 'electron', path.basename(plain))
+  }
+  const app = path.join(work, 'Electron.app')
+  execFileSync('cp', ['-cR', plain.replace(/\/Contents\/MacOS\/Electron$/, ''), app])
+  return path.join(app, 'Contents', 'MacOS', 'Electron')
+}
+
+test('with the fuse a cookie is stored encrypted; a store an unencrypted build wrote is still read', { skip: process.platform === 'linux' ? 'macOS and Windows' : skip }, async () => {
   const work = makeTempDir('acb-cookie-enc-')
   try {
     const plain = electronPath()
-    // A copy of this checkout's Electron with the fuse flipped as electron-builder flips it (APFS clone: cheap).
-    const app = path.join(work, 'Electron.app')
-    execFileSync('cp', ['-cR', plain.replace(/\/Contents\/MacOS\/Electron$/, ''), app])
+    const flipped = copyOf(plain, work)
     const electronBuilder = createRequire(require.resolve('electron-builder'))
     const fuses = createRequire(electronBuilder.resolve('app-builder-lib'))('@electron/fuses') as typeof import('@electron/fuses')
-    const flipped = path.join(app, 'Contents', 'MacOS', 'Electron')
     await fuses.flipFuses(flipped, { version: fuses.FuseVersion.V1, resetAdHocDarwinSignature: true, [fuses.FuseV1Options.EnableCookieEncryption]: true })
 
     const dir = path.join(work, 'run')

@@ -6,6 +6,7 @@ import fs from 'node:fs'
 import net from 'node:net'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { electronEnv } from '../electron-env'
 import { makeTempDir, stopWithTempDirs } from '../../../shared/testing/temp-dirs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
@@ -30,7 +31,7 @@ export async function runHarness<T>(electron: string, harness: string, limitMs: 
   const output = await new Promise<string>((resolve, reject) => {
     const child = spawn(electron, [path.join(here, harness)], {
       cwd: path.join(here, '..', '..'),
-      env: { ...process.env, ELECTRON_RUN_AS_NODE: '', NODE_OPTIONS: '--import tsx', BROWSER_TEST_DIR: dir, BROWSER_TEST_PORTS: ports.join(',') },
+      env: electronEnv({ BROWSER_TEST_DIR: dir, BROWSER_TEST_PORTS: ports.join(',') }),
       stdio: ['ignore', 'pipe', 'pipe'],
     })
     stopWithTempDirs(child)
