@@ -11,9 +11,9 @@ const rowsOf = (subject: ListSubject) => subject.csv.trim().split('\r\n').length
 /** The goods with every number as the site writes it: no row is entered twice for that. */
 const PLAIN: ListSubject = { ...LIST_SUBJECTS.goods, csv: LIST_SUBJECTS.goods.csv.replace(/"([\d,]+)"/g, (_, n: string) => n.replace(/,/g, '')) }
 
-async function open(sites: Sites, name: string, subject: ListSubject): Promise<SampleList> {
-  Object.assign(sites.rowsWay, { account: 'acct-1', signedOut: false, cut: null, signOutIn: 0 })
-  const list = await openRowsList({ shell, sites, dir, subject, name: `sample-${name}`, marker: MARKER })
+async function open(sites: Sites, name: string, subject: ListSubject, readBack?: string): Promise<SampleList> {
+  Object.assign(sites.rowsWay, { account: 'acct-1', signedOut: false, cut: null, signOutIn: 0, shows: null })
+  const list = await openRowsList({ shell, sites, dir, subject, name: `sample-${name}`, marker: MARKER, ...(readBack ? { readBack } : {}) })
   return {
     ...list,
     site: () => list.site().map(({ body }) => {
@@ -23,6 +23,7 @@ async function open(sites: Sites, name: string, subject: ListSubject): Promise<S
     presses: () => list.log.filter(l => l === 'press').length,
     cutAt(row, saved) { sites.rowsWay.cut = { in: row, saved } },
     signOutAfter(row) { sites.rowsWay.signOutIn = row },
+    showsAfter(afterMs, never) { sites.rowsWay.shows = { afterMs, taken: [], ...(never ? { never } : {}) } },
     signIn(as) { Object.assign(sites.rowsWay, { signedOut: false, ...(as === 'other' ? { account: 'acct-2' } : {}) }) },
   }
 }
@@ -33,5 +34,5 @@ runScenarios({
     // Another PC once: what is missing for it is not in the page.
     return throughAndAgain(await open(sites, name, subject), { rows: rowsOf(subject), respelled: 1 }, name === 'goods')
   }])),
-  ...Object.fromEntries(Object.entries(SAMPLE_WAYS).map(([id, way]) => [id, async (sites: Sites) => way(await open(sites, `way-${id}`, PLAIN), rowsOf(PLAIN))])),
+  ...Object.fromEntries(Object.entries(SAMPLE_WAYS).map(([id, way]) => [id, async (sites: Sites) => id === '9' ? way(await open(sites, 'way-9', LIST_SUBJECTS.seats, '/rows/seats/{created}'), rowsOf(LIST_SUBJECTS.seats)) : way(await open(sites, `way-${id}`, PLAIN), rowsOf(PLAIN))])),
 })

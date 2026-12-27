@@ -9,6 +9,7 @@ import type { RecordEngineDeps } from './types'
 import { checkValue } from '../../../shared/core/record-values'
 import type { TypeDefinition } from '../../../shared/core/record-types'
 import { seenOfAnother } from '../../../shared/core/seen-on-site'
+import { askersOf } from '../../../shared/core/ok-askers'
 import { rulesRefusal, writerOk, type RuledWrite, type WriterHoldsInCompany } from './type-rules'
 import type { RoleHolders } from './types'
 import { meetingMaterial, type EvidenceActor } from './evidence'
@@ -21,6 +22,8 @@ export interface WriteAuthor {
   member: { companyId: string; userId: string; role: string }
   actor: { kind: string; via?: unknown }
   place: string
+  /** Who asked for the write besides the writer, whose own OK an `other:` rule never takes: the requester of an approved one, and whom they stood in for. */
+  askedBy: readonly (string | null)[]
   managedFolders(companyId: string, userId: string): string[]
   holdsOnRecord: RoleHolders['holdsOnRecord']
   /** A create (no record yet): whether they hold the role in the company's assignment. */
@@ -28,9 +31,9 @@ export interface WriteAuthor {
 }
 
 /** Whether `author`'s own write is the OK `ok_by` asks, by the engine's one rule (`writerOk`). */
-export function authorOks(type: string, recordId: string | null, author: WriteAuthor): (by: string) => boolean {
+export function authorOks(type: string, recordId: string | null, author: WriteAuthor, askers: () => ReadonlySet<string> | null): (by: string) => boolean {
   return writerOk({ deps: { managedFolders: author.managedFolders }, roles: () => ({ holdsOnRecord: author.holdsOnRecord, holdsInCompany: author.holdsInCompany }) },
-    author.member, author.actor, null, { type, id: recordId, place: author.place })
+    author.member, author.actor, null, { type, id: recordId, place: author.place, askers })
 }
 
 /** What a connector plugin brings in or wrote out for one record (P5 / P6). */
@@ -135,11 +138,12 @@ export function createExternalRecordWriter(deps: Pick<RecordEngineDeps, 'company
       const stored = w.recordId === null ? undefined : records.states([w.recordId])[0]
       let before: Record<string, LedgerValue> | null = null
       if (w.recordId !== null) { try { before = stored ? JSON.parse(stored.fields) as Record<string, LedgerValue> : {} } catch { before = {} } }
+      const after = { ...before, ...keptValues(companyId, def, w.fields).fields }
       return rulesRefusal(records, {
-        type: w.type, before, after: { ...before, ...keptValues(companyId, def, w.fields).fields }, by: w.by, gives: w.gives, recordId: w.recordId,
+        type: w.type, before, after, by: w.by, gives: w.gives, recordId: w.recordId,
         roleLabel: w.roleLabel, okGiven: w.okGiven, readable: w.readable,
         // A person's own write is their OK of an `ok_by` naming them, by the engine's one rule (`writerOk`).
-        writerOks: w.writerOks ?? (w.author === undefined ? undefined : authorOks(w.type, w.recordId, w.author)),
+        writerOks: w.writerOks ?? (w.author === undefined ? undefined : authorOks(w.type, w.recordId, w.author, () => askersOf(w.recordId === null ? null : () => records.ledger(w.recordId!), { after, moves: false, askedBy: w.author!.askedBy }))),
       })
     },
 

@@ -27,6 +27,7 @@ const clientDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
 interface Shown { visible: boolean; behind: boolean; appKeepsKeyboard: boolean }
 
 interface Hit { host: string; method: string; path: string; body: string }
+interface LimitTry { fetched: unknown; posted: unknown; inside: unknown; url: string; windows: number }
 interface Result {
   error?: string
   notificationPermission: string
@@ -68,6 +69,7 @@ interface Result {
   verify: Record<string, unknown>
   confirms: Record<'read' | 'preview' | 'work' | 'trial', Record<string, unknown>>
   kept: Record<string, unknown>
+  limited: { start: string; person: LimitTry; ai: LimitTry; also: string; closedBefore: boolean; closedAfter: boolean }
   whenLoadedCut: boolean
   whenLoaded: boolean
   whenLoadedUrl: string
@@ -179,6 +181,20 @@ test('a kept login lives in Partitions/<its name> (its page-less sessions in mem
   assert.equal(kept.folderLeft, false)
   assert.equal(kept.cookiesAfter, 0, 'the live session holds nothing either')
   assert.equal(kept.reusable, null, 'a removed partition is never used again in this run')
+})
+
+test('a site limited to a part of its host: nothing of the rest is reached, by the person or while the AI operates', { skip }, () => {
+  const { limited } = result
+  assert.equal(limited.start, 'https://op.test/limited/', 'it starts at the first part')
+  for (const tried of [limited.person, limited.ai]) {
+    assert.deepEqual([tried.fetched, tried.posted, tried.inside], ['refused', 'refused', 200])
+    assert.match(tried.url, /^https:\/\/op\.test\/limited\//, 'the window stays in it')
+    assert.equal(tried.windows, 0)
+  }
+  assert.deepEqual(result.hits.filter(h => h.path.startsWith('/beyond')), [], 'link, form, image, frame, second window, redirect: the site received none')
+  assert.ok(result.hits.some(h => h.path === '/limited/out'), 'the redirect was really asked for')
+  assert.equal(limited.also, 'https://op.test/also/')
+  assert.deepEqual([limited.closedBefore, limited.closedAfter], [false, true], 'an address outside, written without a request, ends the window')
 })
 
 test('the window itself refuses popups, navigations and frames off the operated host (not only the request hook)', { skip }, () => {
@@ -650,7 +666,8 @@ test(`the completion regression: a company Skill's copy-and-register task runs t
   for (const m of r.workMaterials as Array<{ person: unknown; steps: unknown; plan: unknown; request: unknown }>) {
     assert.deepEqual(m.person, { said: ['元の行は変えない'], values: [{ number: 1, label: '名前', value: '【冬の回】' }, { number: 2, label: '日付', value: '2026-12-03' }] })
     assert.match(String(m.steps), /B設定/)
-    assert.deepEqual(m.plan, { summary: '秋の回をコピーして登録します', affects: 'なし', values: [{ label: 'コピー元', value: '秋の回' }] })
+    // Read off the site by the preview: marked as from there.
+    assert.deepEqual(m.plan, { summary: '秋の回をコピーして登録します', affects: 'なし', values: [{ label: 'コピー元', value: { outside: '秋の回' } }] })
     assert.equal(m.request, null)
   }
 })

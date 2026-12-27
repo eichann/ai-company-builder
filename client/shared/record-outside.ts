@@ -23,9 +23,21 @@ const isRecord = (v: Record<string, unknown>): boolean =>
 
 const isEntry = (v: Record<string, unknown>): boolean => typeof v.recordId === 'string' && typeof v.action === 'string' && Array.isArray(v.changes)
 
-export function markRecordOutside(answer: unknown, kindOf: FieldKindOf): unknown {
+/** Marks texts as outside ones, and says once of them all what the mark means and what in them reads like an instruction. */
+export function outsideMarks() {
   const texts: string[] = []
-  const mark = (text: string) => { texts.push(text); return outsideValue(text) }
+  return {
+    mark: (text: string) => { texts.push(text); return outsideValue(text) },
+    said: (): { outsideNote?: string; instructionLike?: string[] } => {
+      if (texts.length === 0) return {}
+      const flags = outsideTextFlags(texts.join('\n'))
+      return { outsideNote: OUTSIDE_VALUE_NOTE, ...(flags.length > 0 ? { instructionLike: flags.map(l => INSTRUCTION_LIKE_WORDS[l] ?? l) } : {}) }
+    },
+  }
+}
+
+export function markRecordOutside(answer: unknown, kindOf: FieldKindOf): unknown {
+  const { mark, said } = outsideMarks()
   const change = (recordId: string, c: unknown): unknown => {
     if (!isObject(c) || typeof c.field !== 'string' || c.field === 'state' || c.field.startsWith('links.')) return c
     const kind = kindOf(recordId.slice(0, recordId.lastIndexOf('-')), c.field)
@@ -51,11 +63,5 @@ export function markRecordOutside(answer: unknown, kindOf: FieldKindOf): unknown
     return out
   }
   const marked = walk(answer)
-  if (texts.length === 0 || !isObject(marked)) return marked
-  const flags = outsideTextFlags(texts.join('\n'))
-  return {
-    outsideNote: OUTSIDE_VALUE_NOTE,
-    ...(flags.length > 0 ? { instructionLike: flags.map(l => INSTRUCTION_LIKE_WORDS[l] ?? l) } : {}),
-    ...marked,
-  }
+  return isObject(marked) ? { ...said(), ...marked } : marked
 }
