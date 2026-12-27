@@ -81,6 +81,19 @@ export function externalToAcb(
 }
 
 /**
+ * Of `fields`, those whose value outside now ACB has no word for: whoever changes one sees an older value, not the one they
+ * would replace. Not one naming someone who left the company (known, and shown as nobody), nor one the answer does not hold.
+ */
+export function unreadableFields(
+  pkg: { manifest: PluginManifest; types: Record<string, TypeDefinition> }, mapping: PluginMapping, objectName: string,
+  properties: ExternalProperties, fields: readonly string[],
+): string[] {
+  const { values } = externalToAcb(pkg, mapping, objectName, properties)
+  const rules = mapping.objects[objectName]?.fields ?? {}
+  return fields.filter(f => rules[f] !== undefined && properties[rules[f].from] !== undefined && !Object.prototype.hasOwnProperty.call(values, f))
+}
+
+/**
  * The fields of `changes` writing money — a money field (`money: true`), or any field into an outside money property
  * (`moneyProperties`) — whose new value is not whole yen (#1268). An approval request made before this check, or kept
  * from an older server, is read again with it before anything is sent.

@@ -24,7 +24,7 @@ import { describe, expect, it } from 'vitest'
 import { existsSync, readFileSync, readdirSync } from 'fs'
 import { join } from 'path'
 import {
-  acbToExternal, approverFor, checkMappingAgainstProperties, closingMoveFields, combineUse, effectiveFieldPolicy, effectiveOperationPolicy, externalToAcb, moneyNotWholeYen, moneyPropertiesNotWholeYen, withoutLeavers, writeViews,
+  acbToExternal, approverFor, checkMappingAgainstProperties, closingMoveFields, combineUse, effectiveFieldPolicy, effectiveOperationPolicy, externalToAcb, moneyNotWholeYen, moneyPropertiesNotWholeYen, unreadableFields, withoutLeavers, writeViews,
   mappingPlaceProblems, newMappingProblems, parsePluginManifest, parsePluginMapping, pluginAvailableTo, typeNameLayerProblem, validatePluginPackage,
   type AcbValue, type PluginMapping, type PluginPackage,
 } from '../../../shared/core/plugins'
@@ -501,6 +501,9 @@ describe('translating values', () => {
     const now = withoutLeavers(p.mapping, id => id !== 'member-a')
     expect(externalToAcb(p, now, 'deal', { owner_id: '75123001' })).toMatchObject({ values: { assignee: null }, problems: [expect.stringContaining('会社にいない')] })
     expect(externalToAcb(p, now, 'deal', { owner_id: '75123002' })).toEqual({ values: { assignee: 'member-b' }, problems: [] })
+    // Known, so they may be replaced; a number no row has may not.
+    expect(unreadableFields(p, now, 'deal', { owner_id: '75123001' }, ['assignee', 'next_step'])).toEqual([])
+    expect(unreadableFields(p, now, 'deal', { owner_id: '99' }, ['assignee', 'next_step'])).toEqual(['assignee'])
     // 「担当者なし」 is never sent as the number of the person who left, nor is that person.
     expect(acbToExternal(p, now, 'deal', { assignee: null }).ok).toBe(false)
     expect(acbToExternal(p, now, 'deal', { assignee: 'member-a' }).ok).toBe(false)

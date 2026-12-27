@@ -63,6 +63,10 @@ export const outsideWords = (s: string) => ({
   autoAcknowledgement: `この欄の変更をきっかけに動く ${s} のワークフローがないか確かめました`,
 })
 
+/** A change refused because ACB has no word for what these fields (their labels) hold outside now. */
+export const outsideValueUnknown = (s: string, fields: readonly string[]) =>
+  `いま ${s} の「${fields.join('」「')}」に、ACB では読めない値が入っています。上書きしないよう、何も変えていません。管理者に相談してください`
+
 export type OutsideWords = ReturnType<typeof outsideWords>
 
 /**

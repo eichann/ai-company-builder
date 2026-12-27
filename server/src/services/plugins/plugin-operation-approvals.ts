@@ -29,7 +29,7 @@ import { VAULT_UNAVAILABLE } from '../../ports/secret-cipher'
 import { withNow, type Precheck } from './plugin-connector'
 import { createPolicy, placeOf, type OperationChecks } from '../plugin-operation-checks'
 import {
-  accountRefused, conflict, isObj, isoOf, notActive, notFound, notSentVault, operationOff, rawOf, stripTitle,
+  accountRefused, changedMeanwhile, conflict, isObj, isoOf, notActive, notFound, notSentVault, operationOff, overUnreadable, rawOf, stripTitle,
   type OperationActor, type OperationView, type PluginOperationDeps, type Serialised,
 } from './plugin-operation-common'
 import { attachedInput, newRecordWrite, noteOf, recordInput } from './plugin-operation-inputs'
@@ -162,7 +162,7 @@ export function createOperationApprovals(
       const translated = acbToExternal(pkg, plugin.mapping, op.object, asked)
       if (!translated.ok) return refuse('bad-request', '書き戻せない値があります（何も変えていません）', { code: 'BAD_VALUE', errors: translated.errors })
       const current = valuesOf(member.companyId, recordId)
-      if (current.version !== b.expectedVersion) return conflict('ほかの人が先に変えました。最新の状態を見てからもう一度お試しください', 'VERSION_CONFLICT', { version: current.version })
+      if (current.version !== b.expectedVersion) return changedMeanwhile(current.version)
       return records.refusalNow(member, recordId, await serialised(`${member.companyId}|${plugin.connectionId}|${link.object}|${link.externalId}`, async () => {
         const account = await importer.verifyAccount(member.companyId, plugin, precheck)
         if (!account.ok || account.accountId !== link.accountId) return accountRefused(account, words(member.companyId, pluginId).accountOfRecord)
@@ -172,12 +172,17 @@ export function createOperationApprovals(
         // The precheck again before the answer is written into the record (Codex follow-up round 3).
         if (precheck.now?.()) return refuse('unavailable', words(member.companyId, pluginId).currentUnreadable, { code: 'OUTSIDE_UNAVAILABLE' })
         const seen = importer.applyOne(member.companyId, plugin, link.accountId, link.object, outside, {}, null, null)
+        const unreadable = overUnreadable(plugin, link.object, outside.properties, names)
+        if (unreadable) return unreadable
         if (seen?.changed) {
           const now = externalToAcb(pkg, plugin.mapping, link.object, outside.properties).values
           return conflict(words(member.companyId, pluginId).changedFirst, 'VERSION_CONFLICT', {
             version: valuesOf(member.companyId, recordId).version, current: Object.fromEntries(names.map(n => [n, now[n] ?? null])),
           })
         }
+        // Someone else's write may have gone first while this one waited: what was asked for was read before it.
+        const version = valuesOf(member.companyId, recordId).version
+        if (version !== b.expectedVersion) return changedMeanwhile(version)
         // After what the outside holds was brought in: a field filled there is not missing.
         const unmet = checks.unmetRules(member.companyId, plugin, {
           object: op.object, recordId, asked, written: translated.properties, by: actor, gives: f => effectiveFieldPolicy(plugin, plugin.mapping, operation, f) !== 'off',

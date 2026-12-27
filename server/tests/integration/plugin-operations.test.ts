@@ -431,6 +431,46 @@ describe('one write per outside object at a time', () => {
     expect([a.status, b.status].sort()).toEqual([200, 409])
     expect(patches()).toBe(n + 1)
   })
+
+  it('an approval asked for while another write on the same version goes first is refused, as a direct one is', async () => {
+    const id = recordOf('1000000007')
+    const member = { companyId: CO, userId: 'op-member', role: 'member' }
+    fake.changeDealOutside('1000000007', { dealstage: 'qualifiedtobuy' })
+    await person('op-member', 'POST', `/records/${id}/operations/refresh_deal`, {})
+    fake.faults.delayMs = 30
+    const body = update(id, { next_step: '先に書いたほう' })
+    const [first, asked] = await Promise.all([
+      person('op-member', 'POST', `/records/${id}/operations/update_deal`, body),
+      services.pluginOperations.prepareApproval(member, { kind: 'human' }, 'sample-sales', id, 'update_deal', { expectedVersion: body.expectedVersion, fields: { stage: 'final', next_step: '前の画面のまま' } }),
+    ])
+    fake.faults.delayMs = 0
+    expect([first.status, asked.ok, asked.body?.code]).toEqual([200, false, 'VERSION_CONFLICT'])
+  })
+})
+
+describe('a value outside that ACB has no word for', () => {
+  const member = { companyId: CO, userId: 'op-member', role: 'member' }
+  const mapping = async (text: string) => expect((await services.plugins.saveMapping(owner, 'sample-sales', { text, acknowledgeAuto: ACK })).ok).toBe(true)
+
+  it('is not written over, directly or by an approval; another field of the record still is', async () => {
+    const id = recordOf('1000000007')
+    // The mapping lists neither what the confidence nor the stage becomes there.
+    await mapping(MAPPING.replace('medium: b, ', '').replace('appointmentscheduled: first_meeting, ', ''))
+    try {
+      fake.changeDealOutside('1000000007', { juchu_kakudo: 'medium', dealstage: 'appointmentscheduled' })
+      const n = patches()
+      const direct = await person('op-member', 'POST', `/records/${id}/operations/update_deal`, update(id, { confidence: 'a' }))
+      expect(direct).toMatchObject({ status: 409, body: { code: 'OUTSIDE_VALUE_UNKNOWN', fields: ['confidence'] } })
+      expect(direct.body.error).toContain('管理者に相談')
+      expect(await services.pluginOperations.prepareApproval(member, { kind: 'human' }, 'sample-sales', id, 'update_deal', { expectedVersion: versionOf(id), fields: { stage: 'final' } }))
+        .toMatchObject({ ok: false, body: { code: 'OUTSIDE_VALUE_UNKNOWN', fields: ['stage'] } })
+      expect(patches()).toBe(n)
+      expect((await person('op-member', 'POST', `/records/${id}/operations/update_deal`, update(id, { next_step: '別の欄は書ける' }))).status).toBe(200)
+    } finally {
+      fake.changeDealOutside('1000000007', { juchu_kakudo: 'high', dealstage: 'qualifiedtobuy' })
+      await mapping(MAPPING)
+    }
+  })
 })
 
 describe('外への書き込みが途中で切れた・重なった時も、外と ACB がずれたままにならない', () => {
@@ -1450,13 +1490,13 @@ describe('a write outside that breaks a rule of the record\'s type (shared/core/
   })
 
   it('writing back a previous value ACB cannot read is not taken for the value it replaces', async () => {
-    // The mapping no longer lists 「medium」.
-    expect((await services.plugins.saveMapping(owner, 'sample-sales', { text: MAPPING.replace('medium: b, ', ''), acknowledgeAuto: ACK })).ok).toBe(true)
     try {
       fake.changeDealOutside('1000000010', { juchu_kakudo: 'medium', hs_next_step: '日程を決める' })
       await person('op-member', 'POST', `/records/${id}/operations/refresh_deal`, {})
       const w = await person('op-member', 'POST', `/records/${id}/operations/update_deal`, update(id, { confidence: 'a' }))
       expect(w.status).toBe(200)
+      // The mapping no longer lists 「medium」.
+      expect((await services.plugins.saveMapping(owner, 'sample-sales', { text: MAPPING.replace('medium: b, ', ''), acknowledgeAuto: ACK })).ok).toBe(true)
       rule('{ when: { next_step: 日程を決める }, need: { confidence: a }, say: 見本 }')
       const n = sent()
       expect(await person('op-member', 'POST', `/operations/${w.body.data.operation.id}/undo`)).toMatchObject({ status: 409, body: { code: 'RULE_NOT_MET' } })
