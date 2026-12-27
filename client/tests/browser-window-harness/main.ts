@@ -1556,9 +1556,16 @@ async function keptScenario(shell: ReturnType<typeof createBrowserWindowShell>, 
   await loaded(win)
   await win.webContents.executeJavaScript(`document.cookie = 'sid=kept; Secure; Max-Age=3600'; 1`, true)
   const ses = session.fromPartition(partition)
-  await ses.cookies.flushStore()
+  // The page's cookie may reach the session after its script ran, and a flush before that writes nothing: flushed again
+  // until the folder is there, for a while. What follows (the removal leaves nothing) then starts from a folder that is there.
+  const made = () => fs.existsSync(path.join(partitions, folder))
+  for (const until = Date.now() + 10_000; ;) {
+    await ses.cookies.flushStore()
+    if (made() || Date.now() > until) break
+    await wait(50)
+  }
   out.cookiesKept = (await ses.cookies.get({})).length
-  out.folderMade = fs.existsSync(path.join(partitions, folder))
+  out.folderMade = made()
   out.pagelessOnDisk = fs.readdirSync(partitions).filter(name => name.startsWith(folder) && name !== folder)
   win.close()
   out.removed = await kept.remove({ all: true })
