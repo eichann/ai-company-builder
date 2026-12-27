@@ -79,8 +79,30 @@ test('日数・金額・見る人・押す人を宣言から全部出し、ふ�
   assert.deepEqual(all.filter(d => d.aiStopped).map(d => d.text), ['「読み取り」で4時間たつと、担当に知らせます'])
 })
 
+test('日付の欄を過ぎてからの知らせは、その日を過ぎてと言い、止まってからの日数とは書き分ける', () => {
+  const after = (label: string, field: string, state: string, days: number) => decisionsOf(manifest, { it: typeOf('it', `label: ${label}
+fields:
+  assignee: { label: 担当, kind: person, source: server }
+  day: { label: ${field}, kind: date, source: server }
+states: [open, done]
+state_labels: { open: ${state}, done: 終わり }
+initial: open
+final: [done]
+waits:
+  late: { state: open, after: { past: day, business_days: ${days} }, notify: [assignee], say: 声をかける番です }
+  long: { state: open, after: { business_days: ${days} }, notify: [assignee], say: 声をかける番です }
+actions:
+  end: { label: 終える, from: [open], to: done, who: [assignee] }
+`) }).filter(d => d.wait)
+  assert.deepEqual(said(after('貸し出し', '返す日', '貸し出し中', 1)), ['「貸し出し中」のまま「返す日」を1営業日過ぎると、担当に知らせます', '「貸し出し中」で1営業日たつと、担当に知らせます'])
+  const asked = after('納期の確認', '希望日', '返事待ち', 3)
+  assert.deepEqual(said(asked), ['「返事待ち」のまま「希望日」を3営業日過ぎると、担当に知らせます', '「返事待ち」で3営業日たつと、担当に知らせます'])
+  assert.deepEqual(sectionsOf({ title: '納期', placed: none(asked), written: [] }).at(-1)!.waits.map(d => d.wait!.long), ['「希望日」を過ぎて3営業日', '3営業日'])
+  assert.equal(joined(asked).length, 2)
+})
+
 test('見出しごとに分け、無い見出しは出さない。知らせは「どこで・どのくらいで・だれに」が1件ずつ残る', () => {
-  const written = [{ say: '早い順に当てる', where: '希望日が早い順' }]
+  const written = [{ say: '早い順に当てる', where: '希望日が早い順', near: null }]
   const sections = sectionsOf({ title: '手配', placed: none(all), written })
   assert.deepEqual(sections.map(s => [s.head, s.lines.length]), [['お金', 1], ['見る人', 2], ['押す人', 4], ['手順の決まり', 1], ['知らせる時・始める時', 0]])
   // The one for an AI that stopped is only a number to open.
@@ -144,7 +166,24 @@ test('手順の文の決まりは、その文が本当にあり、報告で伝�
     { say: 'あ'.repeat(81), where: '空なら急ぎでないとする。', told: null },
     null,
   ] }))
-  assert.deepEqual(got, [{ say: '早い順に当てる', where: '希望日が早い順に当てる。' }])
+  assert.deepEqual(got, [{ say: '早い順に当てる', where: '希望日が早い順に当てる。', near: null }])
+})
+
+test('手順の決まりに近い元の言葉は、本当にある時だけ、その決まりのすぐ下に並ぶ。決まりは一覧から消えない', async () => {
+  const works = [
+    { source: 'いつも最後の荷物が届く日だけを書く。', near: 'いつも最後の荷物が届く日だけを書く。', where: '最後の分が届く日はいつですか' },
+    { source: '部屋は人数より大きい所を選ぶ。', near: '部屋は人数より大きい所を選ぶ。', where: '定員が人数以上の部屋だけを挙げる' },
+  ]
+  for (const { source, near, where } of works) {
+    const ask = (words: unknown): Ask => async () => ({ rules: [{ say: '決まりの1行', where, near: words, told: null }] })
+    const [there] = await writtenRules({ source, report: '', written: where }, ask(near))
+    const [madeUp] = await writtenRules({ source, report: '', written: where }, ask('元の文章に無い言葉'))
+    assert.deepEqual([there.near, madeUp.near], [near, null])
+    const [beside, alone] = [there, madeUp].map(w => madeUpPage({ title: '手配', placed: [], written: [w] }).replace(/<style>[\s\S]*?<\/style>/, ''))
+    for (const html of [beside, alone]) assert.match(html, /<h2>手順の決まり<\/h2>.*決まりの1行/)
+    assert.ok(beside.includes(`近い元の言葉：<q>${near}</q>`))
+    assert.doesNotMatch(alone, /近い/)
+  }
 })
 
 test('ページ: すぐ見えるのは元の言葉が無い物だけ。元の言葉は件数で、開くと並ぶ。文章は印として働かない', () => {
