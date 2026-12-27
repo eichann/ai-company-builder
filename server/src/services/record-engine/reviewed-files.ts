@@ -140,6 +140,8 @@ async function openDrive(files: HandedFileVersions, member: Member, fileIds: rea
  * rename or a move keeps it), never a Google document's `version:<n>`, which moves with changes nobody sees (google-drive.md).
  */
 const revisionTells = (revisionId: string) => !revisionId.startsWith('version:')
+/** Kept in place of a Google document's `version:<n>`: the number moves by itself, and the same request must stay the same one. */
+const NO_REVISION = 'version:*'
 
 /**
  * Whether every file is still the version kept, looked at now with `member`'s own permission: the one comparison. A file
@@ -218,7 +220,9 @@ export async function fixVersions(files: HandedFileVersions | undefined, member:
     const fileId = driveLinkFileId(target)
     if (fileId !== null) {
       const now = driveNow(fileId)
-      if (now.kind === 'opened' && now.revisionId && (now.sha256 || revisionTells(now.revisionId))) fixed.push({ kind: 'drive', fileId, revisionId: now.revisionId, sha256: now.sha256 })
+      if (now.kind !== 'opened' || !now.revisionId) continue
+      const tells = revisionTells(now.revisionId)
+      if (tells || now.sha256) fixed.push({ kind: 'drive', fileId, revisionId: tells ? now.revisionId : NO_REVISION, sha256: now.sha256 })
       continue
     }
     if (!reads(target)) continue

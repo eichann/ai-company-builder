@@ -239,6 +239,23 @@ describe('an OK is for the files as they were when it was asked', () => {
     })
   })
 
+  it('a Google document whose number alone moved: asked again it is the same one request, and the OK goes through; rewritten, nothing is written', async () => {
+    google.setDriveFileBytes(driveFile, Buffer.from('見積 100万円'), 'application/vnd.google-apps.document')
+    try {
+      const deal = await dealWith(drive())
+      const id = await ask(deal)
+      const number = google.driveFile(driveFile)!.version
+      await services.googleDrive.versionNow(sato, driveFile)
+      expect(google.driveFile(driveFile)!.version).toBeGreaterThan(number)
+      expect(await ask(deal)).toBe(id)
+      expect((await press(id)).ok).toBe(true)
+      const again = await ask(deal, 25)
+      google.editDriveFile(driveFile, '見積 900万円')
+      expect(await press(again)).toMatchObject({ ok: false, body: { code: 'APPROVAL_STALE', error: expect.stringContaining(FILE_CHANGED) } })
+      expect(stateOf(deal).discount).toBe(20)
+    } finally { google.setDriveFileBytes(driveFile, Buffer.from('%PDF-1.4\n%%EOF\n'), 'application/pdf') }
+  })
+
   it('a company file moved with its content as it was: the OK goes through; moved and rewritten: nothing is written', async () => {
     const [moved, rewritten] = ['営業部/見積書 1月.md', '営業部/見積書 2月.md']
     const deal = await dealWith({ path: PATH })

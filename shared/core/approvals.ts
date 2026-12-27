@@ -160,7 +160,8 @@ export interface RecordActionApprovalPayload {
 
 /**
  * A file at one version: a company file by its git blob id, a Drive file by its revision and the sha256 of its content
- * (null: ACB reads no content of its kind — Excel, Word, an image; its revision alone says which version it is).
+ * (null: ACB reads no content of its kind — Excel, Word, an image; its revision alone says which version it is). A
+ * Google document's revision is no number here: it moves by itself, and its content alone is compared.
  */
 export type FixedFile = { path: string; blob: string } | { kind: 'drive'; fileId: string; revisionId: string; sha256: string | null }
 
