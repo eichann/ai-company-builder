@@ -14,6 +14,7 @@
  * - the list asks its records once however many wait, and nothing when none may begin;
  * - the kept events are not touched, and what stopped is counted without a number or a name.
  */
+import { SCAN_CAP } from '../../src/services/records'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { chmodSync, cpSync, readdirSync, rmSync, writeFileSync } from 'fs'
 import { createHmac, randomBytes } from 'crypto'
@@ -516,12 +517,31 @@ describe('what its run reads', () => {
     expect(await found(again, { type: 'task' })).toEqual([kept])
   })
 
+  it('however many others match a search, they push out none it reads, and it is not told there are more', async () => {
+    const { b, together } = await around()
+    const row = db.prepare('SELECT * FROM records WHERE company_id = ? AND id = ?').get(CO, together) as Json
+    const columns = Object.keys(row)
+    const add = db.prepare(`INSERT INTO records (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`)
+    db.transaction(() => {
+      for (let i = 0; i <= SCAN_CAP; i++) add.run(...Object.values({ ...row, id: `parcel-m${String(i).padStart(9, '0')}`, updated_at: '2099-01-01T00:00:00.000Z' }))
+    })()
+    const r = (await b.ai('POST', '/query', { type: 'parcel' })).body.data
+    expect(r.records.map((x: Json) => x.id)).toContain(together)
+    expect(r.more).toBeUndefined()
+    db.prepare("DELETE FROM records WHERE company_id = ? AND id LIKE 'parcel-m%'").run(CO)
+  })
+
   it('it brings no other record near by writing, and writes on none beside its own', async () => {
     const { b, together, far } = await around()
     const act = (id: string, action: string, args: Json) => b.ai('POST', `/item/${id}/actions/${action}`, { expectedVersion: versionOf(id), args })
     const missing = await act(b.recordId, 'pack_with', { packed_with: 'parcel-0000000000' })
     expect([missing.status, missing.body.code]).toEqual([400, 'BAD_VALUE'])
     expect((await act(b.recordId, 'pack_with', { packed_with: far[0] })).body).toEqual(missing.body)
+    const slipFor = (parcel: string) => b.ai('POST', '/item', { type: 'slip', title: '新しい送り状', folder: '現場', fields: { parcel } })
+    const none = await slipFor('parcel-0000000000')
+    expect([none.status, none.body.code]).toEqual([400, 'BAD_VALUE'])
+    expect((await slipFor(far[0])).body).toEqual(none.body)
+    expect((await slipFor(b.recordId)).status).toBe(201)
     expect((await b.ai('GET', `/item/${far[0]}`)).status).toBe(403)
     expect((await act(together, 'note_contents', { contents: 'x' })).body.code).toBe('NOT_IN_STEP')
     expect((await act(b.recordId, 'pack_with', { packed_with: together })).status).toBe(200)

@@ -23,7 +23,7 @@ import { withFieldValues } from '../../../shared/core/who-subjects'
 import { applyAcceptance } from './acceptance'
 import { followLinkName, followWords, placeWithin, WIDER_THAN_BUNDLE } from './bundle-place'
 import { inAudience, linkAllowed, type RecordReader } from '../record-access'
-import type { EngineContext } from './context'
+import { OUT_OF_REACH, outOfReach, type EngineContext } from './context'
 import { evidenceToWrite, refId } from './evidence'
 import { checkReviewedFiles, filePlace, handedFilesOf, okAttachments, withBlob } from './reviewed-files'
 import { linkLedgerValue, MAX_LINK_TARGETS, withLinkTargets } from './links'
@@ -508,8 +508,7 @@ export function acting(ctx: EngineContext) {
         }
         const v = checkValue({ ...def.fields[name], kind }, rawArgs[name], isMember)
         if (v !== null && typeof v === 'object') return bad(`${name}: ${v.error}`, 'BAD_VALUE')
-        // A run kept near its record cannot bring another near by pointing a field at it.
-        if (kind === 'record' && member.recordsWithin && !member.recordsWithin.has(v as string)) return bad(`${name}: この仕事で読める記録の id で入れてください`, 'BAD_VALUE')
+        if (kind === 'record' && outOfReach(member, v)) return bad(`${name}: ${OUT_OF_REACH}`, 'BAD_VALUE')
         args[name] = v
       }
 

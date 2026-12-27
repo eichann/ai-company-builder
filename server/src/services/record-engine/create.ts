@@ -16,7 +16,7 @@ import { RECORDS_DISABLED } from '../records'
 import { acceptanceOf, MESSAGE_SOURCE_TYPES, messageOriginLinks, proposalOf, SLOT_FIELDS, TASK_KIND_FIELD } from '../../../shared/core/core-types'
 import { DEFAULT_TASK_SETTINGS, replyTarget } from '../../../shared/core/task-settings'
 import { applyAcceptance } from './acceptance'
-import type { EngineContext } from './context'
+import { OUT_OF_REACH, outOfReach, type EngineContext } from './context'
 import { interfaceLinkMisses, interfaceLinkRefusal } from './links'
 import { AI_ASKS_BY_CARD, ASSIGNEE_CANNOT_READ, outsideTypeAudience, OWNER_CANNOT_READ, REVIEWER_CANNOT_READ, bad, FILE_NOT_LINKABLE, fileLinksUnavailable, FOLDER_NOT_PLACEABLE, featureOffRefusal, LINK_TARGET_NOT_FOUND, PLACE_REQUIRED, AI_PLACE_REQUIRED, AI_PLUGIN_PLACE_REQUIRED, AI_FROM_MESSAGE_OWN_ONLY, runFenceRefusal, TYPE_CREATED_BY_SERVICE } from './refusals'
 import { placeFromMessageForAi, writtenPlaceOf, type AiPlacementFromMessage } from './ai-placement'
@@ -397,6 +397,7 @@ export function creating(ctx: EngineContext) {
         if (f.onCreate) { const no = notOnCreate(f); return bad(no.error, no.code) }
         const v = checkValue(f, value, isMember)
         if (v !== null && typeof v === 'object') return bad(`${name}: ${v.error}`, 'BAD_VALUE')
+        if (f.kind === 'record' && outOfReach(member, v)) return bad(`${name}: ${OUT_OF_REACH}`, 'BAD_VALUE')
         fields[name] = v
       }
       // The state it starts in: `initial`, or one the type lists in `create_states` (task: `preparing`, the AI's turn).

@@ -97,7 +97,7 @@ export function judgeArrival(f: ArrivalFacts): ArrivalVerdict {
  * gate decides again.
  */
 function reaches(route: string, params: Readonly<Record<string, string | undefined>>, ownRecordId: string, near: () => ReadonlySet<string>): boolean {
-  if (route === 'GET /item/:recordId' || route === 'GET /item/:recordId/history') return params.recordId !== undefined && near().has(params.recordId)
+  if (route === 'GET /item/:recordId' || route === 'GET /item/:recordId/history') return params.recordId !== undefined && (params.recordId === ownRecordId || near().has(params.recordId))
   if (params.recordId !== undefined && params.recordId !== ownRecordId) return false
   if (route === 'POST /item' || route === 'POST /query') return true
   return ['action', 'create', 'files'].includes(pluginStepWrite(route, params)?.kind ?? '')

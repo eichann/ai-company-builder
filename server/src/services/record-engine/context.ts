@@ -21,6 +21,10 @@ import { recordSummaries } from '../records'
 import { bad, FOLDER_NOT_PLACEABLE } from './refusals'
 import type { ActorInput, AfterActionListener, RecordChange, RecordEngineDeps, RoleHolders } from './types'
 
+/** A run kept near its record (`Member.recordsWithin`) points no field at another: nothing is brought near that way, and it is not told whether there is one. */
+export const outOfReach = (member: Member, value: unknown): boolean => member.recordsWithin !== undefined && value !== null && !member.recordsWithin.has(String(value))
+export const OUT_OF_REACH = 'この仕事で読める記録の id で入れてください'
+
 export function engineContext(deps: RecordEngineDeps) {
   const { companyData, transactions, clock } = deps
   /** Business roles' holders (plan C3), bound once by the plugins lane (`useRoles`); none until then. */

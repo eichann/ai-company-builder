@@ -608,6 +608,8 @@ export function createRecordService(deps: RecordServiceDeps) {
       if (!linkTarget) return refuse('not-found', RECORD_NOT_FOUND.error, { code: RECORD_NOT_FOUND.code })
       filter.link = q.link
     }
+    // Kept near a record: only those are looked through, so how many others match tells nothing (nor costs anything).
+    if (member.recordsWithin) filter.ids = filter.ids?.filter(id => member.recordsWithin?.has(id)) ?? [...member.recordsWithin]
     if (filter.types?.length === 0 || filter.ids?.length === 0) return ok({ total: 0, records: [], ...(linksCut ? { more: true as const } : {}) })
 
     const old = oldConnectionIds(member)

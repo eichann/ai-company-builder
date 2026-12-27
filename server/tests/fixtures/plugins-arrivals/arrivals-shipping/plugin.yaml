@@ -14,4 +14,4 @@ steps:
     procedure: { default: steps/prepare_parcel.md, overridable: true }
     tools: [records, outbound_draft]
     actions: [parcel.note_contents, parcel.pack_with]
-    creates: [task, project, decision, packing_note]
+    creates: [task, project, decision, packing_note, slip]
