@@ -35,6 +35,7 @@
 //   otherfile  … what was read is not that file: nothing shown, no press; ［読み直す］ reads it again, and it is
 //   homework   … and 案 of the meeting are offered beside it; the press adds the ticked ones, one of them refused
 //   nomail     the run prepared no mail (an optional slot left empty): said plainly, only the change is pressed
+//   moves      sending the mail moves its record (`on_sent`), and it does; `stays`: it went, the record did not move
 //   (any)      ［…のカードを開く］ writes the card it opened into `#opened` (`card.open`)
 //   correct    ［AI に直してもらう］: `window.server` is the runner and the server — `start()` answers the runner's claim,
 //              `end(left)` ends the correction, `break()` leaves it halfway, `givenBack()` started on the server and could
@@ -110,6 +111,7 @@ const draft: OutboundMailView = {
   ...(FILE ? { attachments: [{ name: '提案書（架空商事様）.pdf', size: 1_250_000, sha256: PROPOSAL, bytesDeleted: false }] } : {}),
 } as unknown as OutboundMailView
 
+if (CASE === 'moves' || CASE === 'stays') draft.afterSent = { record: '研修導入（架空商事）', action: 'お礼を送った', state: 'お礼ずみ' }
 type Slot = PreparedSetView['slots'][number]
 let states: { amount: Slot['state']; thanks: Slot['state'] } = CASE === 'over' ? { amount: 'sent', thanks: 'sent' } : CASE === 'broken' ? { amount: 'not-sent', thanks: 'absent' } : CASE === 'allwait' ? { amount: 'waiting', thanks: 'waiting' } : CASE === 'unknown' ? { amount: 'sent', thanks: 'unknown' } : { amount: 'ready', thanks: 'ready' }
 const noMail = CASE === 'nomail'
@@ -206,7 +208,7 @@ installElectronAPI({
     document.getElementById('pressed')!.textContent += `${JSON.stringify({ id, hash, recipientsShown: rest[5] })}\n`
     return { success: true, outcome: 'sent', draft: { ...draft, state: 'sent' } as OutboundMailView }
   },
-  getOutboundMail: async () => { if (PAGE) return { success: true, draft: { ...draft, ...(PAGE === 'others' ? { byMe: false } : PAGE === 'first' ? { first: { recordId: 'deal-preview01', ...(params.has('waits') ? { waitsFor: params.get('waits') || null } : {}) } } : { state: PAGE }) } as OutboundMailView }; mailReads++; document.getElementById('mail-reads')!.textContent = String(mailReads); return { success: true, draft: CASE === 'drift' ? { ...draft, hash: H('c'), version: 2 } : { ...draft, state: states.thanks === 'unknown' ? 'unknown' : states.thanks === 'sent' ? 'sent' : 'draft' } as OutboundMailView } },
+  getOutboundMail: async () => { if (CASE === 'moves' && states.thanks === 'sent') delete draft.afterSent; if (PAGE) return { success: true, draft: { ...draft, ...(PAGE === 'others' ? { byMe: false } : PAGE === 'first' ? { first: { recordId: 'deal-preview01', ...(params.has('waits') ? { waitsFor: params.get('waits') || null } : {}) } } : { state: PAGE }) } as OutboundMailView }; mailReads++; document.getElementById('mail-reads')!.textContent = String(mailReads); return { success: true, draft: CASE === 'drift' ? { ...draft, hash: H('c'), version: 2 } : { ...draft, state: states.thanks === 'unknown' ? 'unknown' : states.thanks === 'sent' ? 'sent' : 'draft' } as OutboundMailView } },
   readOutboundMailAttachmentPages: async (_c: string, _id: string, sha256: string) => {
     if (sha256 !== PROPOSAL) throw new Error('another file')
     pagesRead++

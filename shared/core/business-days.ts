@@ -214,3 +214,11 @@ export function inWorkingHours(local: string, companyHolidays: Iterable<string> 
   const t = local.slice(11, 16)
   return isBusinessDay(local.slice(0, 10), companyHolidays) && t >= WORKING_HOURS.from && t < WORKING_HOURS.until
 }
+
+/** `local` itself in working hours, else when they next begin (so what came in later never passes earlier). */
+export function workingFrom(local: string, companyHolidays: Iterable<string> = []): string {
+  const day = local.slice(0, 10)
+  if (inWorkingHours(local, companyHolidays)) return local
+  const today = isBusinessDay(day, companyHolidays) && local.slice(11, 16) < WORKING_HOURS.from
+  return `${today ? day : addBusinessDays(day, 1, companyHolidays)}T${WORKING_HOURS.from}`
+}

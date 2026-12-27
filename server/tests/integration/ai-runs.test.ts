@@ -997,6 +997,7 @@ describe('実行の権利が切れた後は、だれも引き受け直してい�
     claimedNow: 'asks whether a live claim holds',
     stoppedOn: 'asks whether the run stopped',
     runStopped: 'asks the emergency stop (the fence is asked first)',
+    recordsWithin: 'reads: which records the run is kept to',
     routeRefusal: 'a token’s route scope (the fence is asked first)',
     waits: 'a run that waits (run-waits.ts): its one act under the claim, `enter`, is refused so in run-questions.test.ts',
   }

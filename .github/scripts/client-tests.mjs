@@ -56,6 +56,7 @@ const MACOS = {
   'tests/browser-list-electron.test.ts': 'launches the real Electron app, which needs a display',
   // One row read off a page, entered into another once, and read back there: same reason.
   'tests/browser-one-row-electron.test.ts': 'launches the real Electron app, which needs a display',
+  'tests/browser-reading-electron.test.ts': 'launches the real Electron app, which needs a display',
   // How far one job goes from a site's list to another site, stage by stage: same reason.
   'tests/browser-sample-through-electron.test.ts': 'launches the real Electron app, which needs a display',
   // What a held window lets out (「送る前に止める」): the unit tests show the rules, only a real window shows that nothing gets past.
@@ -63,6 +64,8 @@ const MACOS = {
   'tests/pdf-pages-electron.test.ts': 'launches the real Electron app, which needs a display',
   // A held page write when the window's DevTools connection goes (agent-browser.md "Writes within frames, in the app"): same reason.
   'tests/browser-write-detach-electron.test.ts': 'launches the real Electron app, which needs a display',
+  // A file a site hands out, received or refused by the window: same reason.
+  'tests/browser-receive-electron.test.ts': 'launches the real Electron app, which needs a display',
   // A page still loading while its form's send is held answers no question: only a real window shows it.
   'tests/browser-after-send-electron.test.ts': 'launches the real Electron app, which needs a display',
   // What the app still reads of a page whose send is held: same reason.
@@ -101,6 +104,7 @@ const SECONDS = {
   'tests/browser-second-window-electron.test.ts': 160,
   'tests/browser-list-electron.test.ts': 150,
   'tests/frame-leak-electron.test.ts': 130,
+  'tests/browser-receive-electron.test.ts': 120,
   'tests/doc-frame-electron.test.ts': 115,
   'tests/doc-player-electron.test.ts': 100,
 }

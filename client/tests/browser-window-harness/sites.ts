@@ -7,6 +7,7 @@ import dgram from 'node:dgram'
 import fs from 'node:fs'
 import https from 'node:https'
 import path from 'node:path'
+import { readingPage } from './reading-pages'
 
 export interface Hit { host: string; method: string; path: string; body: string }
 /** A write run's save as the site saw it: the page's cookie and CSRF header as they arrived, when it started and was answered. */
@@ -572,6 +573,7 @@ export async function startSites(certDir: string, ports: { site: number; evil: n
         res.end(json ? '{"ok":true}' : page.replace('<title>', `<meta name="rows-account" content="${way.account}"><title>`))
         return
       }
+      if (host === 'op.test' && url.startsWith('/reading/')) { res.setHeader('content-type', 'text/html; charset=utf-8'); res.end(readingPage(url)); return }
       if (host === 'op.test' && (url === '/rows/orders' || url === '/rows/kept')) {
         const kept = state.rows.filter(r => r.path === '/rows/goods').map(r => new URLSearchParams(r.body)).map(f => ['nm', 'plc', 'amt'].map(k => f.get(k) ?? ''))
         res.setHeader('content-type', 'text/html; charset=utf-8')

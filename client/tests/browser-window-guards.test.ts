@@ -246,7 +246,6 @@ async function showing(sampleReaches = true, answer = true, spec: Partial<Browse
   w.contents.runs = async code => {
     const url = /fetch\("([^"]+)"/.exec(code)?.[1]
     if (!url || !sampleReaches) return
-
     met.push({ way: w.ses.proxies.at(-1)!, closedAfter: engine.happened.at(-1)!, cancel: (await w.ses.asks(w.from({ url, method: 'POST' }))).cancel })
   }
   const seen: Array<{ kind: string; stopped?: boolean }> = []

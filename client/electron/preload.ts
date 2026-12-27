@@ -17,7 +17,6 @@ import type { StartupRendererReport } from '../shared/startup-timeline'
 import type { EditorEditsReason } from '../shared/editor-disk-state'
 import type { AgentInteractionResponse } from '../shared/agent-interaction'
 import type { PermissionMode } from '../shared/permission-mode'
-import type { BrowserOperatorToolset } from '../shared/browser-operator-toolsets'
 import type { CreatePrivateFolderRequest, SetPrivateFolderMembersRequest } from '../shared/private-folder-ui'
 import type { GoogleFeature, GoogleRelayService } from '../shared/google'
 import type { MailAwaitReply, MailDraftEdit, MailReplyInput } from '../shared/outbound-mail'
@@ -153,6 +152,7 @@ const api: ElectronAPI = {
   readFile: (path: string) => invoke('fs:readFile', path),
   readFileBinary: (path: string) => invoke('fs:readFileBinary', path),
   openVideo: (path: string) => invoke('fs:openVideo', path),
+  openDocument: (path: string) => invoke('fs:openDocument', path),
   openDocumentPreview: (path: string) => invoke('preview:open', path),
   openDocView: (filePath: string, companyId?: string) => invoke('docView:open', filePath, companyId),
   closeDocView: (viewId: number, keepPlace?: boolean) => invoke('docView:close', viewId, keepPlace),
@@ -463,8 +463,6 @@ const api: ElectronAPI = {
   getPermissionMode: () => invoke('config:getPermissionMode'),
   setPermissionMode: (mode: PermissionMode) =>
     invoke('config:setPermissionMode', mode),
-  getBrowserOperatorToolset: () => invoke('config:getBrowserOperatorToolset'),
-  setBrowserOperatorToolset: (toolset: BrowserOperatorToolset) => invoke('config:setBrowserOperatorToolset', toolset),
 
   // Server URL config
   getServerUrl: () => invoke('config:getServerUrl'),

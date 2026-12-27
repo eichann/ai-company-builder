@@ -28,7 +28,8 @@ const drive = (id: string, rest = '/preview') => `https://drive.google.com/file/
 const MAIN = 1
 const OTHER_WINDOW = 2
 const AREA = { x: 10, y: 20, width: 800, height: 600 }
-const tick = () => new Promise(resolve => setTimeout(resolve, 5))
+/** Every promise already able to go on has gone on (no time is waited for: only `load` below reads real files). */
+const turn = () => new Promise(resolve => setImmediate(resolve))
 
 test('a player\'s address: only its token and the page, its video, a known action or where its video is', () => {
   const t = 'a'.repeat(32)
@@ -122,11 +123,17 @@ function world(options: {
   let clock = 1_000_000
   const areas = new Map<number, DocViewBounds | null>()
   let next = 100
-  const load = async (id: number, url: string) => {
+  /** The page loads under way: they read real files, so how long they take is the machine's (`settle` waits for them). */
+  const loading = new Set<Promise<void>>()
+  const load = (id: number, url: string) => {
     shownUrl.set(id, url)
-    const answer = await frames.serve({ url, method: 'GET' })
-    await answer.arrayBuffer()
-    if (answer.status === 200) hooksOf.get(id)?.onPageStart(id, url)
+    const done = (async () => {
+      const answer = await frames.serve({ url, method: 'GET' })
+      await answer.arrayBuffer()
+      if (answer.status === 200) hooksOf.get(id)?.onPageStart(id, url)
+    })().finally(() => loading.delete(done))
+    loading.add(done)
+    return done
   }
   const shell: DocViewPort = {
     onWindowReset: () => {},
@@ -216,7 +223,14 @@ function world(options: {
   const ipc = { handle: (channel: string, fn: (event: unknown, ...args: unknown[]) => unknown) => { handlers.set(channel, fn) }, on: () => {} }
   registerDocViewsIpc(ipc as never, { frames, views, fromMainWindow: ((event: { main: boolean }) => event.main) as never, openExternal: async url => { opened.push(url) } })
   const ev = (main: boolean, windowId = MAIN) => ({ main, sender: { id: windowId } })
-  const settle = async () => { for (let i = 0; i < 5; i++) { await tick(); while (queued.length > 0) queued.shift()!() } }
+  /** Until nothing is left to happen: no page loading, nothing queued, every promise gone on. */
+  const settle = async () => {
+    do {
+      await Promise.all(loading)
+      while (queued.length > 0) queued.shift()!()
+      await turn()
+    } while (loading.size > 0 || queued.length > 0)
+  }
   const open = async (companyId: unknown = 'c1') => {
     const result = await handlers.get('docView:open')!(ev(true), path.join(root, '営業/report.html'), companyId) as { ok: true; viewId: number }
     assert.ok(result.ok)

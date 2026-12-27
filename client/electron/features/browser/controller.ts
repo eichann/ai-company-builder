@@ -23,7 +23,7 @@
 //   asks for it adds (`developerAssetHosts`; "Asset hosts").
 import { createHash, randomUUID } from 'node:crypto'
 import { browserLoginStorage, type BrowserSiteSetting } from '../../../../shared/core/browser-operation'
-import type { AiTurnFacts, KeptLogins } from './kept-logins'
+import { turnEnclosesKeptLogins, type AiTurnFacts, type KeptLogins } from './kept-logins'
 import type { AgentPolicy } from '../../../../shared/types/agent-sandbox'
 import type { BrowserLoginHelper } from '../../../../shared/core/plugin-browser-declaration'
 import {
@@ -199,6 +199,8 @@ export function createBrowserController(deps: BrowserControllerDeps) {
     windows.delete(win.partition)
     try { win.handle.close() } catch { /* already gone */ }
   }
+  /** What else must be gone before an AI turn that is not enclosed (`enclosedOnly`). */
+  const emptiedBefore: Array<{ place: string; empty: () => Promise<boolean> }> = []
   const sitesOf = (companyId: string): BrowserSiteSetting[] | undefined => {
     const user = deps.userId()
     return user ? known.get(keyOf(user, companyId)) : undefined
@@ -397,13 +399,15 @@ export function createBrowserController(deps: BrowserControllerDeps) {
      */
     async beforeAiTurn(turn: AiTurnFacts): Promise<boolean> {
       if (!deps.kept) return true
-      if (deps.turnEnclosesKept?.(turn)) return true
+      if (deps.turnEnclosesKept?.(turn) && emptiedBefore.every(({ place }) => turnEnclosesKeptLogins(place, turn))) return true
       const wasKeeping = deps.kept.keeping()
       deps.kept.stop()
       // A PC where nothing was ever kept (none found at start, none handed out since) has nothing to read or refuse.
       // What was kept goes now: a run that then finds no window says why.
       if (wasKeeping) for (const [key, hosts] of keptHosts) for (const host of hosts) loginRemoved.add(`${key}\0${host}`)
-      const ok = deps.kept.maybeOnDisk() ? await removeKept({ all: true }, () => true) : true
+      const emptied = Promise.all(emptiedBefore.map(({ empty }) => empty().catch(() => false)))
+      const loginsGone = deps.kept.maybeOnDisk() ? await removeKept({ all: true }, () => true) : true
+      const ok = (await emptied).every(Boolean) && loginsGone
       if (wasKeeping) {
         const user = deps.userId()
         for (const [key, hosts] of keptHosts) {
@@ -412,6 +416,15 @@ export function createBrowserController(deps: BrowserControllerDeps) {
         }
       }
       return ok
+    },
+
+    /** For anything else of a site's that lies on this PC's disk (a received file): the kept logins' rule, asked at the moment. */
+    enclosedOnly: {
+      mayHold(companyId: string): boolean {
+        const user = deps.userId()
+        return !!user && !!sitesOf(companyId) && enclosed.get(keyOf(user, companyId)) === true && deps.kept?.keeping() === true
+      },
+      beforeUnenclosed(place: string, empty: () => Promise<boolean>): void { emptiedBefore.push({ place, empty }) },
     },
 
     /** 「開いてログインする」: only a site of the member's current, valid policy (the renderer's host is only a name). */
