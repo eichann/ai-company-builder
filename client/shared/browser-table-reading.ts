@@ -12,8 +12,8 @@ import { OPERATOR_OUTSIDE_LINE } from './browser-browse'
 import { CsvUnreadable, csvWriting, readCsvLines, type CsvSource } from './browser-csv'
 import { cleanLabel } from './browser-page'
 import { said } from './browser-point'
-import { cellNumber, cellShape } from './browser-table-cells'
-import { IN_BRACKETS, Sum, TABLE_COUNT_LIMITS as L, type TableCount } from './browser-table-count'
+import { cellDay, cellNumber, cellShape } from './browser-table-cells'
+import { IN_BRACKETS, oneOfEach, Sum, TABLE_COUNT_LIMITS as L, type TableCount, type TableProof } from './browser-table-count'
 
 export interface TableReading {
   values: Array<number | null>
@@ -24,6 +24,10 @@ export interface TableReading {
   how: string
   /** Rows counted whose cell in the added column is empty: said by the app, the AI may not have seen it. */
   emptyCells: number
+  /** The rows counted, of all the lines with something in them. */
+  rows: { counted: number; of: number }
+  /** `TableProof.days` of these rows. */
+  days: TableProof['days']
   /** The other ways of taking the rows. `by` the app: words of its own; the AI's are outside text. */
   others: Array<{ how: string; by: 'app' | 'ai'; values: Array<number | null> }>
 }
@@ -81,7 +85,7 @@ export function parseTableReading(text: string, items: number, lines: number): {
   try { v = JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1)) } catch { return null }
   if (!isObject(v) || !Array.isArray(v.items) || v.items.length !== items || !Array.isArray(v.readings) || v.readings.length < 1 || v.readings.length > 2) return null
   const readings = v.readings.map(r => readOne(r, lines))
-  const kinds = v.items.map(k => (k === 'count' || k === 'sum' ? k : null))
+  const kinds = oneOfEach(v.items.map(k => (k === 'count' || k === 'sum' ? k : null)))
   return readings.every(r => r !== null) && kinds.some(k => k !== null) ? { kinds, unit: typeof v.unit === 'string' && v.unit.trim() !== '' ? cleanLabel(v.unit, 10) : null, readings } : null
 }
 
@@ -104,6 +108,8 @@ const empty = (c: string | undefined) => c === undefined || c.trim() === ''
 /** The app's part. Null: the reading leaves a mark of the column undecided, or a row that is added has no number. */
 function take(table: ReadonlyArray<readonly string[]>, r: Reading): { count: number; sum: number | null; emptyCells: number; both: boolean; brackets: boolean } | null {
   const rows = table.flatMap((cells, i) => (r.skip.has(i + 1) || cells.every(empty) ? [] : [{ at: i + 1, cell: r.column === null ? '' : cells[r.column - 1] }]))
+  // Cut short or shifted: which of its cells stands in which column, nobody can say.
+  if (new Set(rows.map(x => table[x.at - 1].length)).size > 1) return null
   if (r.column === null) return { count: rows.length, sum: null, emptyCells: 0, both: false, brackets: false }
   const added = rows.filter(x => !r.countOnly.has(x.at) && !empty(x.cell)).map(x => ({ at: x.at, is: marked(x.cell) }))
   // What a row's own words say of it (返品) is not turned round with the marks.
@@ -169,5 +175,10 @@ export async function readTable(source: CsvSource, asked: { target: string; item
   // Of the marks the app has said the other way already.
   const sameRows = second && second.column === first.column && ['skip', 'countOnly', 'minus', 'times'].every(k => String([...second[k as 'skip']].sort()) === String([...first[k as 'skip']].sort()))
   if (second && !(sameRows && others.length > 0)) beside(second.how, 'ai', second)
-  return { values: valuesOf(main), kinds, unit: parsed.unit ?? (refused.ok ? refused.unit?.text ?? null : null), how: first.how, emptyCells: kinds.includes('sum') ? main.emptyCells : 0, others }
+  const at = refused.ok ? refused.proof.days?.column : undefined
+  const days = at === undefined ? [] : table.flatMap((cells, i) => (first.skip.has(i + 1) ? [] : [cellDay(cells[at - 1] ?? '')])).filter(d => d !== null).sort()
+  return {
+    rows: { counted: main.count, of: shown.length }, days: at !== undefined && days.length > 0 ? { column: at, from: days[0], to: days[days.length - 1] } : null,
+    values: valuesOf(main), kinds, unit: parsed.unit ?? (refused.ok ? refused.unit?.text ?? null : null), how: first.how, emptyCells: kinds.includes('sum') ? main.emptyCells : 0, others,
+  }
 }

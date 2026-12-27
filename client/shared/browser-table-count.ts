@@ -148,6 +148,9 @@ function formsSaid(v: unknown, forms: readonly FormFound[]): Map<string, FormDo>
   return said.length === forms.length && does.size === forms.length ? does : null
 }
 
+/** There is one sum and one count: two headings of one kind (売上の合計, 手数料の合計) would both be given it, so none of them is. */
+export const oneOfEach = (items: ReadonlyArray<'count' | 'sum' | null>) => items.map(t => (items.indexOf(t) === items.lastIndexOf(t) ? t : null))
+
 /** The answer in its form, or null: every item, every line asked about once, and no other line. */
 export function readPointing(text: string, items: number, ask: readonly number[], forms: readonly FormFound[] = []): TablePointing | null {
   let v: Record<string, unknown> | null
@@ -167,7 +170,7 @@ export function readPointing(text: string, items: number, ask: readonly number[]
   const c = v.condition as { kind?: unknown; column?: unknown; from?: unknown; to?: unknown } | null | undefined
   const condition: TableCondition | null = c?.kind === 'none' || c?.kind === 'other' ? { kind: c.kind }
     : c?.kind === 'date' && place(c.column) && day(c.from) && day(c.to) && c.from <= c.to ? { kind: 'date', column: c.column, from: c.from, to: c.to } : null
-  return condition && { fits: v.fits, items: takes, headings: v.headings, column, rows, leaveOut, condition, forms: formsSaid(v.forms, forms) }
+  return condition && { fits: v.fits, items: oneOfEach(takes), headings: v.headings, column, rows, leaveOut, condition, forms: formsSaid(v.forms, forms) }
 }
 
 /** All the AI is given; null when the lines it must answer for, or judge by, do not fit. */
@@ -250,7 +253,8 @@ export interface TableProof {
   emptyLines: number
   /** Rows that are counted and not added, as the AI said of how their amount is written (`AmountForm`). */
   notAdded: number[]
-  period: { column: number; from: string; to: string } | null
+  /** Where a time was asked for: the first and the last day that stand in the rows counted (not those asked for; a row may have none). */
+  days: { column: number; from: string; to: string } | null
   /** Columns (from 1) with a heading another one has too: why the AI may have left a sum open. */
   sameNamed: number[]
 }
@@ -304,6 +308,7 @@ async function countBy(source: CsvSource, survey: TableSurvey, p: TablePointing,
   const number = readOnce(cellNumber), shape = readOnce(cellShape), date = readOnce(cellDay)
   let line = 0, above = 0, first = 0, last = 0, rows = 0, emptyCells = 0, emptyLines = 0
   let inPeriod = true
+  let firstDay: string | null = null, lastDay: string | null = null
   let sameNamed: number[] = []
   let signs = false
   const units = new Set<string>()
@@ -371,7 +376,7 @@ async function countBy(source: CsvSource, survey: TableSurvey, p: TablePointing,
     first ||= line
     last = line
     keep(cells, 'rows')
-    if (onDay) { const d = date(cells[onDay.column - 1]); inPeriod &&= d !== null && d >= onDay.from && d <= onDay.to }
+    if (onDay) { const d = date(cells[onDay.column - 1]); inPeriod &&= d !== null && d >= onDay.from && d <= onDay.to; if (d) [firstDay, lastDay] = [firstDay && firstDay < d ? firstDay : d, lastDay && lastDay > d ? lastDay : d] }
     if (at === null) continue
     if (cells.some(unitInRow)) return no('scale-written')
     if (empty(cells[at])) { emptyCells++; continue }
@@ -427,7 +432,7 @@ async function countBy(source: CsvSource, survey: TableSurvey, p: TablePointing,
     of,
     proof: {
       headings: p.headings, column: at === null ? null : at + 1, first, last, leftOut, emptyCells, emptyLines, notAdded,
-      period: onDay && inPeriod ? { column: onDay.column, from: onDay.from, to: onDay.to } : null,
+      days: onDay && firstDay && lastDay ? { column: onDay.column, from: firstDay, to: lastDay } : null,
       sameNamed,
     },
   }

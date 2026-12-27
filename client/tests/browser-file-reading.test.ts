@@ -117,7 +117,7 @@ test('what the count could not tell, an AI without tools reads by row and the ap
   assert.ok(answer.kind === 'card')
   assert.match(answer.words, /どの行を数え、どの行を引くかを係の AI が決め/); assert.doesNotMatch(answer.words, /ファイル全体|キャンセル/)
   const view = r.card(answer.runId) as { counted?: { how: string[]; values: Array<{ label: string; text: string }> } }
-  assert.deepEqual(view.counted?.how, ['キャンセルの行は外しました。'])
+  assert.deepEqual(view.counted?.how, ['キャンセルの行は外しました。', '見出しなども入れた4行のうち、1行を数えました'])
   assert.deepEqual(readBrowserInspectionView(structuredClone(view))?.counted, view.counted, 'the screen is handed it whole')
   assert.equal(readBrowserInspectionView({ ...structuredClone(view), counted: { ...view.counted, how: undefined } })?.counted, undefined, 'never a number without its how')
   assert.deepEqual(view.counted?.values.map(v => v.label), ['件数', '合計'])
@@ -126,7 +126,9 @@ test('what the count could not tell, an AI without tools reads by row and the ap
   assert.equal(r.rows.length, 1)
 })
 
-test('counted for certain, or another table: no AI reads the rows', async () => {
+test('counted for certain, or another table, or rows that do not line up: no AI reads the rows', async () => {
+  const torn = await run({ press: hands(CSV.replace('500\n', '500,9\n')), table: pointing({ asked: [{ line: 3, row: true }, { line: 4, row: false }] }), rows: taken })
+  assert.doesNotMatch(await words(torn), /1500|1000/); assert.equal(torn.rows.length, 0)
   for (const table of [pointing(), pointing({ fits: false })]) { const r = await run({ press: hands(CSV), table, rows: taken }); await r.got; assert.equal(r.rows.length, 0) }
 })
 
@@ -138,8 +140,11 @@ test('a file that gave no number for certain: none, and never the screen\'s in i
 })
 
 test('one that could not be received says why; the page may still answer', async () => {
-  const said = await words(await run({ press: hands(Buffer.concat([Buffer.from('504b0304', 'hex'), Buffer.from('xl/workbook.xml')])), answers: [click, '{"do":"done","result":"見ました","unread":[]}'] }))
-  assert.match(said, /Excel のファイルでした/); assert.match(said, /99/)
+  const r = await run({ press: hands(Buffer.concat([Buffer.from('504b0304', 'hex'), Buffer.from('xl/workbook.xml')])), answers: [click, '{"do":"done","result":"見ました","unread":[]}'] })
+  const answer = await r.got
+  assert.ok(answer.kind === 'card')
+  assert.match(answer.words, /Excel のファイルでした/); assert.match(answer.words, /99/)
+  assert.match(JSON.stringify(r.card(answer.runId)), /サイトのファイルは受け取れませんでした/)
 })
 
 test('the run says it is done while the page still makes the file: it is waited for, and the operator is asked again', async () => {
@@ -159,6 +164,11 @@ test('of two files one after the other, the later one\'s numbers', async () => {
   const r = await run({ press: (door, n) => hands(n === 1 ? CSV : later)(door, n), answers: [click, click, done] })
   const said = await words(r)
   assert.match(said, /1700/); assert.doesNotMatch(said, /1500/)
+  assert.match(said, /最後に受け取ったファイルだけの数です/)
+  const answer = await r.got
+  assert.ok(answer.kind === 'card')
+  assert.equal((r.card(answer.runId) as { counted: { how: string[] } }).counted.how[0], '最後に受け取ったファイルだけの数です')
+  assert.doesNotMatch(await words(await run({ press: hands(CSV) })), /最後に受け取った/)
 })
 
 test('a later one that could not be read to its end: not the earlier one\'s numbers', async () => {

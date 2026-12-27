@@ -65,11 +65,11 @@ test('a table too long to be shown whole is not read: a part would be told as th
 })
 
 test('what an empty cell, a decimal unit and a small number come to is told as it is', async () => {
-  const { got } = await read('x,金額\na,1.0011\nb,\nc\nd,0.0004\n', [one({ times: [{ by: 1000, lines: [2] }] })])
+  const { got } = await read('x,金額\na,1.0011\nb,\nc,\nd,0.0004\n', [one({ times: [{ by: 1000, lines: [2] }] })])
   assert.deepEqual(got!.values, [4, 1001.1004])
   const card = readFile(['件数', '合計'], got!)
   assert.equal(card.values[1].text, '1,001.1004')
-  assert.match(card.how[1], /空の行が2行/)
+  assert.match(card.how.join(), /空の行が2行/)
   assert.equal(await values('x,金額\na,100\n', one({ times: [{ by: 1e-9, lines: [2] }] })), null)
 })
 
@@ -83,4 +83,14 @@ test('the card says the other way with its number alone, and which part was the 
   assert.deepEqual(card.values, [{ label: '件数', text: '2' }, { label: '合計', text: '70' }])
   assert.deepEqual(card.others, ['▲を減り、▼を増えと読むと 合計 −70'])
   assert.match(card.by, /行の扱いは AI が決め/)
+})
+
+test('two sums asked for at once have no number here either; a row cut short or shifted stops it, unless it is left out', async () => {
+  const csv = 'x,売上,手数料\na,100,10\nb,200,20\n'
+  const got = await readTable(async function* () { yield Buffer.from(csv) }, { target: '取引', items: ['件数', '売上の合計', '手数料の合計'], today: '2026-12-27' }, { ok: false, why: 'unsure' } as never,
+    async () => JSON.stringify({ items: ['count', 'sum', 'sum'], unit: null, readings: [one()] }), never)
+  assert.deepEqual(got?.values, [2, null, null])
+  assert.equal(await values('x,金額,メモ\na,100,\nb,1,200,\n', one()), null)
+  assert.equal(await values('x,金額,メモ\na,100,\nb\n', one()), null)
+  assert.deepEqual(await values('x,金額,メモ\na,100,\n以上\n', one({ skip: [1, 3] })), [[1, 100]])
 })

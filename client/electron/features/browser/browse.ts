@@ -28,7 +28,7 @@ import type { BrowserAiSwitch } from './ai-switch'
 import type { BrowserContext } from './context'
 import type { BrowserLinesAnswer, BrowserRunsApi } from './lines-api'
 import { createFileReading } from './file-reading'
-import { FILE_NOTE, fileWordsForAi, ROWS_LABEL } from '../../../shared/browser-file-words'
+import { FILE_NOTE, fileWordsForAi, LAST_FILE_ONLY, ROWS_LABEL } from '../../../shared/browser-file-words'
 import type { ReceiveStore } from './receive-file'
 import { NO_PAGE_WRITES, operatePage } from './page-operation'
 import { readPageValues } from './page-values'
@@ -292,14 +292,14 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
       const k = key(userId, companyId, runId)
       const readAt = new Date(now()).toISOString()
       const view = (values: typeof carried, seen: typeof reading): BrowserInspectionView => ({
-        card: browseCard({ host, items: shown, outcome: end, unread, carried: values, reading: !!seen, ...(file?.read ? { counted: true } : {}), ...(got.framesUnread ? { framesUnread: got.framesUnread } : {}) }),
+        card: browseCard({ host, items: shown, outcome: end, unread, carried: values, reading: !!seen, ...(file?.read ? { counted: true } : file ? { fileLost: true } : {}), ...(got.framesUnread ? { framesUnread: got.framesUnread } : {}) }),
         readAt, siteLabel: host, trail: [trail.view()],
         ...(file?.read?.counted && values.length > 0 && values.length === read.filter(r => r.line !== null).length ? { counted: file.read.counted } : {}), ...(seen ? { reading: { ...seen, ...(seen.answer === null && end.kind === 'done' && end.result.trim() !== '' ? { soFar: end.result } : {}) } } : {}),
       })
       keep(k, view(carried, reading))
       // The card's copy of the values goes when they do, and the reading with them; the rest of the card stays.
       if (carried.length > 0 || reading) deps.carried?.whenGone(() => { if (cards.has(k)) cards.set(k, view([], null)) })
-      return { kind: 'card', runId, words: [browseWordsForAi(end.kind === 'done' ? { kind: 'done' } : end, shown, unread), !got.framesUnread ? '' : readAllAsked(end.kind === 'done', shown, unread) ? FRAMES_UNREAD_ALL_READ_FOR_AI : FRAMES_UNREAD_FOR_AI, carriedWordsForAi(carried, missing), file ? fileWordsForAi(file.last) : '', readingWordsForAi(reading, answers.length > 0 && !file?.read)].filter(w => w !== '').join('\n') }
+      return { kind: 'card', runId, words: [browseWordsForAi(end.kind === 'done' ? { kind: 'done' } : end, shown, unread), !got.framesUnread ? '' : readAllAsked(end.kind === 'done', shown, unread) ? FRAMES_UNREAD_ALL_READ_FOR_AI : FRAMES_UNREAD_FOR_AI, carriedWordsForAi(carried, missing), file ? fileWordsForAi(file.last) : '', file?.read?.several ? `${LAST_FILE_ONLY}。ユーザーにもそう伝えてください。` : '', readingWordsForAi(reading, answers.length > 0 && !file?.read)].filter(w => w !== '').join('\n') }
     } finally {
       clearTimeout(timer)
       clearInterval(watchStop)

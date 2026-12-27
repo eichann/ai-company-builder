@@ -184,7 +184,7 @@ const strings = (v: unknown, count: number, length: number): string[] | null => 
 function readCounted(v: unknown): CountedFile | null {
   if (!isMap(v) || !Array.isArray(v.values) || v.values.length < 1 || v.values.length > 50 || !isStr(v.by, 200)) return null
   const values = v.values.map(x => (isMap(x) && isStr(x.label, 200) && isStr(x.text, 200) ? { label: x.label, text: x.text } : null))
-  const [how, others, proof] = [strings(v.how, 10, 500), strings(v.others, 3, 1000), strings(v.proof, 10, 500)]
+  const [how, others, proof] = [strings(v.how, 20, 500), strings(v.others, 3, 1000), strings(v.proof, 10, 500)]
   return how && others && proof && values.every(x => x !== null) ? { values, how, others, by: v.by, proof } : null
 }
 

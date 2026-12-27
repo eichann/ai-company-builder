@@ -38,12 +38,14 @@ export const sumHeading = (label: string, unit: string | null): string | null =>
 export function proofLine(p: TableProof, value: 'count' | 'sum'): string {
   const out = p.leftOut.length === 0 ? '' : `、除いた行は${p.leftOut.length}行（${p.leftOut.slice(0, 5).join('・')}${p.leftOut.length > 5 ? ' ほか' : ''}行目）`
   const empty = value === 'sum' && p.emptyCells > 0 ? `、空のマス${p.emptyCells}` : ''
-  const period = p.period ? `、${p.period.column}列目の日付は全部 ${p.period.from}〜${p.period.to}` : ''
+  const period = p.days ? `、${p.days.column}列目の日付は ${p.days.from}〜${p.days.to}` : ''
   return `サイトが出した CSV の${value === 'sum' ? `${p.column}列目、` : ''}${p.first}〜${p.last}行目をアプリが${value === 'sum' ? '合計' : '数えました'}${out}${empty}${period}`
 }
 
 const EXCEL = 'サイトが出したのは Excel のファイルでした。今読めるのは CSV だけです。サイトで CSV を選べるか、ユーザーに確かめてください。'
 const NOT_RECEIVED = 'サイトのファイルを受け取れませんでした。件数や合計を推測して書かず、ユーザーに、サイトで直接ダウンロードして確かめるよう伝えてください。'
+/** Files are not added up: told on the card and to the consultation AI alike. */
+export const LAST_FILE_ONLY = '最後に受け取ったファイルだけの数です'
 /** The consultation AI's sentence of what came of the run's files; empty: they answered what was asked. */
 export function fileWordsForAi(last: BrowserFileWord): string {
   switch (last) {
@@ -76,6 +78,7 @@ export interface CountedFile {
 /** Of amounts with something written beside the number: the person's card alone, it is the file's own words. */
 const FORM_DID = { add: '合計に足しました', subtract: '合計から引きました', leave: '合計に入れていません' } as const
 const emptyCells = (n: number) => (n > 0 ? [`足す列が空の行が${n}行あります（件数には入り、合計には足していません）`] : [])
+const daysOf = (days: TableProof['days']) => (days ? [`数えた行の日付は、${days.from}${days.from === days.to ? '' : `〜${days.to}`}です`] : [])
 const UNSURE = '読み取れませんでした'
 const shown = (n: number) => n.toLocaleString('ja-JP', { maximumFractionDigits: 20 }).replace('-', '−')
 
@@ -84,6 +87,7 @@ export function countedFile(items: readonly string[], c: TableCount & { ok: true
   return {
     values: c.values.map((v, i) => ({ label: fileHeading(items[i], c), text: v === null ? UNSURE : `${shown(v)}${c.kinds[i] === 'sum' ? unit : ''}` })),
     how: [
+      ...daysOf(c.proof.days),
       ...(c.of === 'whole-file-not-the-period' ? ['頼まれた期間だけには絞れていません。ファイル全体の数です'] : c.of === 'whole-file-not-checked' ? ['頼まれた条件に絞れているかは確かめられていません。ファイル全体の数です'] : []),
       ...(c.unit?.of === 'table' ? [`ファイルに「単位：${c.unit.text}」とあります`] : []),
       ...(c.values.some((v, i) => v !== null && c.kinds[i] === 'sum') ? c.forms.map(f => `「${cleanLabel(f.shape, 40)}」と書いた${f.count}件は、${FORM_DID[f.did]}（N は数。AI の判断です）`) : []),
@@ -99,7 +103,7 @@ export function readFile(items: readonly string[], r: TableReading): CountedFile
   const text = (v: number, i: number) => `${shown(v)}${r.kinds[i] === 'sum' ? r.unit ?? '' : ''}`
   return {
     values: r.values.map((v, i) => ({ label: items[i], text: v === null ? UNSURE : text(v, i) })),
-    how: [r.how, ...emptyCells(r.emptyCells)],
+    how: [...daysOf(r.days), r.how, `見出しなども入れた${r.rows.of}行のうち、${r.rows.counted}行を数えました`, ...emptyCells(r.emptyCells)],
     others: r.others.map(o => `${o.by === 'ai' ? `別の読み方：${o.how}` : o.how} ${o.values.flatMap((v, i) => (v === null || v === r.values[i] ? [] : [`${items[i]} ${text(v, i)}`])).join('、')}`),
     by: '行の扱いは AI が決め、アプリが数えて足しました', proof: [],
   }
