@@ -7,7 +7,8 @@
  * - a broken shape is refused with codes that never carry the text;
  * - words that look like arrows or numbers are not read as such;
  * - a change since the base is told by number (split and merged boxes with where they come from), the words of a condition
- *   included, and a change the reading cannot name is still told: never "nothing changed" when something did.
+ *   included, and that the picture changed is always told, whether or not the reading can name it;
+ * - a broken or huge picture is read in no time and never stops the server.
  */
 import { describe, expect, it } from 'vitest'
 import { compareWithBase, numberCheck, readFlow, WORK_STORY_FLOW_MAX, WORK_STORY_MAX, workStoryProblems, type WorkStory } from '../../../shared/core/work-story'
@@ -100,6 +101,30 @@ describe('reading the picture', () => {
   })
 })
 
+describe('a picture that would stop the reading', () => {
+  const full = (part: string) => `flowchart TD\ns1 ${part.repeat(Math.floor((WORK_STORY_FLOW_MAX - 20) / part.length))}`
+  const many = Array.from({ length: 1_500 }, (_, i) => `a${i}`).join('&')
+  it.each<[string, string]>([
+    ...['[', '(', '{', '[(', '"', '|', '.', '-', '=', '~', '<', '&', ' ', '%', 's1["', 's1[a', '-.', '<br ', 'a-->'].map((p): [string, string] => [`${p} over and over`, full(p)]),
+    ['closing brackets in quotes', `flowchart TD\ns1["${']'.repeat(19_900)}x"]`],
+    ['every box to every box', `flowchart TD\n${many} --> ${many}`],
+  ])('%s: it is over at once, and the story is still taken', (_, flow) => {
+    const story = { ...GRANT, flow }
+    const start = performance.now()
+    expect(workStoryProblems(story)).toEqual([])
+    numberCheck(story)
+    compareWithBase(GRANT, story)
+    expect(performance.now() - start).toBeLessThan(1_000)
+  })
+
+  it('too many boxes or arrows is a picture that cannot be read, and nothing said is lost', () => {
+    const story = { ...GRANT, flow: `flowchart TD\n${many} --> s3` }
+    expect(readFlow(story.flow).boxes.size).toBe(0)
+    expect(readFlow(`flowchart TD\n${many.replace(/(a\d+)&?/g, '$1[甲]\n')}`).boxes.size).toBe(0)
+    expect(numberCheck(story).loose).toEqual(expect.arrayContaining(GRANT.notes.filter(n => /^s/.test(n.at))))
+  })
+})
+
 describe('what changed since the base', () => {
   it('a reworked job: gone, split, merged, renamed and explained anew are told by number, the rest is not', () => {
     const changes = compareWithBase(ORDER, ORDER_NEXT)
@@ -114,18 +139,28 @@ describe('what changed since the base', () => {
 
   it('a condition on an arrow that changed is told, though the arrow is the same', () => {
     const now = { ...ORDER, flow: ORDER.flow.replace('|10万円以上|', '|5万円以上|') }
-    expect(compareWithBase(ORDER, now)).toEqual([{ kind: 'arrow-words', at: 's2>s3', was: ['10万円以上'], now: ['5万円以上'] }])
+    expect(compareWithBase(ORDER, now)).toEqual([{ kind: 'picture' }, { kind: 'arrow-words', at: 's2>s3', was: ['10万円以上'], now: ['5万円以上'] }])
   })
 
   it('a second arrow between the same two boxes is told', () => {
     const now = { ...ORDER, flow: `${ORDER.flow}\n  s1 -->|急ぎ| s2` }
-    expect(compareWithBase(ORDER, now)).toEqual([{ kind: 'arrow-words', at: 's1>s2', was: [''], now: ['', '急ぎ'] }])
+    expect(compareWithBase(ORDER, now)).toEqual([{ kind: 'picture' }, { kind: 'arrow-words', at: 's1>s2', was: [''], now: ['', '急ぎ'] }])
   })
 
   it('a change of the picture the reading cannot name is still told', () => {
     const drawn = 'sequenceDiagram\n  田中->>課長: 承認のお願い'
     expect(kinds({ ...LUNCH, flow: drawn }, { ...LUNCH, flow: drawn.replace('課長', '部長') })).toEqual(['picture'])
     expect(kinds(LUNCH, { ...LUNCH, flow: `${LUNCH.flow}\nstyle s5 stroke:#c00` })).toEqual(['picture'])
+  })
+
+  it('and it is told next to a change that could be named: the one does not hide the other', () => {
+    const now = { ...ORDER, flow: ORDER.flow.replace('|10万円以上|', '|5万円以上|').replace('s5 & s6 --> join', 's5 & s6 -.-> join') }
+    expect(kinds(ORDER, now)).toEqual(['picture', 'arrow-words s2>s3'])
+  })
+
+  it('a picture that cannot be read is not told as every box being gone', () => {
+    expect(kinds(LUNCH, { ...LUNCH, flow: 'まだ図になっていません' })).toEqual(['picture'])
+    expect(kinds({ ...LUNCH, flow: '' }, LUNCH)).toContain('box-added s1')
   })
 
   it('title and trouble are told, and explanations written in another order are not a change', () => {

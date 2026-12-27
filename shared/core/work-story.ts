@@ -11,6 +11,10 @@
  * The reading of the picture is light on purpose (boxes, arrows and their words of a flowchart). What it cannot read is
  * still told as a change of the picture (`picture`), never as "nothing changed".
  *
+ * Adding a part later: `format` becomes 2. This strict check is for WRITING only. A reader looks at `format` first, fills the
+ * parts an older one does not have with empty ones, and says 「アプリを新しくしてください」 for a newer one it does not know:
+ * a version already handed over never changes, so it must stay readable as it is.
+ *
  * Pure (server/tests/unit/core-purity.test.ts).
  */
 import { isObj, keysExactly } from './strict-shape'
@@ -21,6 +25,9 @@ export const WORK_STORY_TITLE_MAX = 200
 export const WORK_STORY_FLOW_MAX = 20_000
 /** All of it together, as JSON: one limit, so that no single long explanation is refused. */
 export const WORK_STORY_MAX = 200_000
+
+/** More boxes or arrows than this is not a picture anyone reads: it is taken as one that cannot be read. */
+const DRAWN_MAX = 500
 
 /** `at`: a box `s3`, an arrow `s3>s5`, the whole work `all`, or something that may happen any time `any`. */
 export interface WorkStoryNote { at: string; text: string }
@@ -76,12 +83,24 @@ export interface FlowReading {
   arrows: Map<string, string[]>
 }
 
-const LINK = /(<?(?:-\.+-?|\.+-|-{2,}|={2,}|~{3,})[>ox]?)/
+const LINK = /(<?(?:-\.+-?|\.{1,9}-|-{2,}|={2,}|~{3,})[>ox]?)/
 /** A link that only opens its words: `a -- words --> b`. */
 const OPENS_WORDS = /^<?(?:--|-\.|==)$/
 const plain = (s: string) => s.normalize('NFC').replace(/<br\s*\/?>/gi, ' ').replace(/\s+/g, ' ').trim()
 
-/** The boxes and arrows of a flowchart; empty for any other text. */
+const EDGE = new Set('|()[]{}/\\ \t\n')
+function inside(s: string): string {
+  let from = 0
+  let to = s.length
+  while (from < to && EDGE.has(s[from])) from++
+  while (to > from && EDGE.has(s[to - 1])) to--
+  return s.slice(from, to)
+}
+
+/**
+ * The boxes and arrows of a flowchart; empty for any other text and for one with too many of them.
+ * Every step is linear in the text (a broken picture must not stop the server): no pattern below may scan the same run twice.
+ */
 export function readFlow(flow: string): FlowReading {
   const boxes = new Map<string, string>()
   const arrows = new Map<string, string[]>()
@@ -91,13 +110,13 @@ export function readFlow(flow: string): FlowReading {
   const kept: string[] = []
   const aside = (m: string) => `\uE000${kept.push(m) - 1}\uE001`
   const back = (s: string): string => s.replace(/\uE000(\d+)\uE001/g, (_, n: string) => back(kept[Number(n)] ?? ''))
-  const words = (s: string) => plain(back(s).replace(/^[\s|([{/\\]+|[\s|)\]}/\\]+$/g, '').replace(/^"|"$/g, ''))
+  const words = (s: string) => plain(inside(back(s)).replace(/^"|"$/g, ''))
   const text = flow.slice(head.index + head[0].length)
     .replace(/[\uE000\uE001]/g, '')
     .replace(/^[ \t]*%%.*$/gm, '')
     .replace(/"[^"]*"/g, aside)
     .replace(/\|[^|\n]*\|/g, aside)
-    .replace(/[[({]+[^\])}\n]*[\])}]+/g, aside)
+    .replace(/[[({][^\])}\n]*(?:[\])}]+|$)/gm, aside)
 
   // `alone`: a line that is only a box. A bare word there is not one (`end`, `subgraph …`, `style …`).
   const boxOf = (s: string, alone: boolean): string | null => {
@@ -106,6 +125,7 @@ export function readFlow(flow: string): FlowReading {
     if (m[2] || !boxes.has(m[1])) boxes.set(m[1], m[2] ? words(m[2]) : '')
     return m[1]
   }
+  let drawn = 0
   for (const raw of text.split(/[\n;]/)) {
     const line = raw.trim()
     if (line === '') continue
@@ -119,10 +139,12 @@ export function readFlow(flow: string): FlowReading {
       if (onArrow && kept[Number(onArrow[1])].startsWith('|')) { said = words(onArrow[0]); next = next.slice(onArrow[0].length) }
       const after = next.split('&').map(s => boxOf(s, false))
       for (const a of before) for (const b of after) {
+        if (++drawn > DRAWN_MAX) return { boxes: new Map(), arrows: new Map() }
         if (a !== null && b !== null) arrows.set(`${a}>${b}`, [...(arrows.get(`${a}>${b}`) ?? []), said])
       }
       before = after
     }
+    if (boxes.size > DRAWN_MAX) return { boxes: new Map(), arrows: new Map() }
   }
   return { boxes, arrows }
 }
@@ -152,7 +174,7 @@ export type WorkStoryChange =
   | { kind: 'box-added'; at: string; now: string; from: string[] }
   | { kind: 'box-words'; at: string; was: string; now: string }
   | { kind: 'arrow-gone' | 'arrow-added' | 'arrow-words' | 'notes' | 'open'; at: string; was: string[]; now: string[] }
-  /** The picture's text is not the same, and the reading found nothing to name: look at both pictures. */
+  /** The picture's text is not the same. Always told, next to what could be named: the rest is seen only in the two pictures. */
   | { kind: 'picture' }
 
 /** What changed from the version `now` is based on. Empty only when both say the same (`from` is where numbers come from, not something said). */
@@ -163,24 +185,30 @@ export function compareWithBase(base: WorkStory, now: WorkStory): WorkStoryChang
   const a = readFlow(base.flow)
   const b = readFlow(now.flow)
   const origins = now.from.map(o => ({ at: place(o.at), was: o.was.map(place) })).filter(o => b.boxes.has(o.at))
-  const picture: WorkStoryChange[] = []
-  for (const [at, was] of a.boxes) {
-    const words = b.boxes.get(at)
-    if (words === undefined) picture.push({ kind: 'box-gone', at, was, became: origins.filter(o => o.was.includes(at)).map(o => o.at) })
-    else if (words !== was) picture.push({ kind: 'box-words', at, was, now: words })
-  }
-  for (const [at, words] of b.boxes) {
-    // Only what the base really has: a number from elsewhere is not an origin.
-    if (!a.boxes.has(at)) picture.push({ kind: 'box-added', at, now: words, from: origins.filter(o => o.at === at).flatMap(o => o.was).filter(w => a.boxes.has(w)) })
-  }
-  eachPlace(a.arrows, b.arrows, (at, was, is) =>
-    picture.push({ kind: was.length === 0 ? 'arrow-added' : is.length === 0 ? 'arrow-gone' : 'arrow-words', at, was, now: is }))
-  if (picture.length === 0 && base.flow.trim() !== now.flow.trim()) picture.push({ kind: 'picture' })
-  changes.push(...picture)
+  if (base.flow.trim() !== now.flow.trim()) changes.push({ kind: 'picture' })
+  // A picture that cannot be read has no boxes to say 「なくなった」 or 「増えた」 of; an empty one really has none.
+  const read = [[base, a], [now, b]] as const
+  if (read.every(([story, flow]) => flow.boxes.size > 0 || story.flow.trim() === '')) changes.push(...namedChanges(a, b, origins))
 
   for (const kind of ['notes', 'open'] as const) {
     eachPlace(byPlace(base[kind]), byPlace(now[kind]), (at, was, is) => changes.push({ kind, at, was, now: is }))
   }
+  return changes
+}
+
+function namedChanges(a: FlowReading, b: FlowReading, origins: readonly WorkStoryOrigin[]): WorkStoryChange[] {
+  const changes: WorkStoryChange[] = []
+  for (const [at, was] of a.boxes) {
+    const words = b.boxes.get(at)
+    if (words === undefined) changes.push({ kind: 'box-gone', at, was, became: origins.filter(o => o.was.includes(at)).map(o => o.at) })
+    else if (words !== was) changes.push({ kind: 'box-words', at, was, now: words })
+  }
+  for (const [at, words] of b.boxes) {
+    // Only what the base really has: a number from elsewhere is not an origin.
+    if (!a.boxes.has(at)) changes.push({ kind: 'box-added', at, now: words, from: origins.filter(o => o.at === at).flatMap(o => o.was).filter(w => a.boxes.has(w)) })
+  }
+  eachPlace(a.arrows, b.arrows, (at, was, is) =>
+    changes.push({ kind: was.length === 0 ? 'arrow-added' : is.length === 0 ? 'arrow-gone' : 'arrow-words', at, was, now: is }))
   return changes
 }
 
