@@ -95,6 +95,8 @@ export interface KitOperation {
   undoneFields?: string[]
   actorId: string
   actorKind: 'person' | 'ai'
+  /** Whose OK it was written with, when it needed one. */
+  approvedBy: string | null
   at: string
 }
 
@@ -363,8 +365,8 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
     const rules = row && declared?.kind === 'update' ? writeRules?.(operation, asked, current, _actor.kind === 'ai') : undefined
     if (rules?.off.length) return notWritten(rules.off)
     if (rules?.prior.length === 0) return refuse('conflict', 'この変更は承認なしで書けます', 'APPROVAL_NOT_NEEDED')
-    // One pending request per operation, record and input: asking again answers the first (approvals.ts).
-    const same = [...approvals.values()].find(x => x.state === 'pending' && x.operation === operation && x.recordId === recordId && JSON.stringify(x.input) === JSON.stringify(input))
+    // One pending request per person, operation, record and input: asking again answers their first (approvals.ts).
+    const same = [...approvals.values()].find(x => x.state === 'pending' && x.requestedBy === member.userId && x.operation === operation && x.recordId === recordId && JSON.stringify(x.input) === JSON.stringify(input))
     if (same) return { ok: true, value: { outcome: 'approval-requested', approval: card(same), existing: true } }
     const id = `approval-${String(++approvalSeq).padStart(6, '0')}`
     const a: ApprovalRequest = {
@@ -410,7 +412,7 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
     }
     // Marked before anything is awaited: one request, one write.
     Object.assign(a, { state: 'approved', outcome })
-    const done = await runUpdate(requester, { kind: 'human', via: { plugin: manifest.id, version: manifest.version } }, manifest.id, row.rec.id, a.operation, { expectedVersion: row.version, fields: a.input.fields }, { approved: true })
+    const done = await runUpdate(requester, { kind: 'human', via: { plugin: manifest.id, version: manifest.version } }, manifest.id, row.rec.id, a.operation, { expectedVersion: row.version, fields: a.input.fields }, { approvedBy: by })
     if (!done.ok) Object.assign(a, { state: 'pending', outcome: null })
     return done
   }
@@ -424,9 +426,9 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
   /**
    * 「その場で直す」 (plugin-operations.ts `run`, updates only): who and the version as for a request, then every field must be
    * automatic (`field_policy_defaults: auto`, or `ai_prior` for a person's write; never money) — else `APPROVAL_REQUIRED` — and the values are written.
-   * `approved`: a person's press gave the OK (a demo's 「確かめて送る」); every other check stays.
+   * `approvedBy`: whose press gave the OK (a demo's 「確かめて送る」); every other check stays, the type's rules too.
    */
-  async function runUpdate(member: Member, actor: Actor, pluginId: string, recordId: string, operation: string, body: unknown, opts: { approved?: true } = {}): Promise<Outcome<unknown>> {
+  async function runUpdate(member: Member, actor: Actor, pluginId: string, recordId: string, operation: string, body: unknown, opts: { approvedBy?: string } = {}): Promise<Outcome<unknown>> {
     const use = own(manifest.uses?.operations, operation)
     if (!use) return refuse('not-found', 'この操作はありません', 'OPERATION_NOT_FOUND')
     // Where it may be called from (the core's run checks `via`: plugin-operation-checks.ts); a read operation is not told apart here.
@@ -442,8 +444,18 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
     const rules = own(manifest.operations, operation)?.kind === 'update' ? writeRules?.(operation, asked as Record<string, LedgerValue>, (row.rec.fields ?? {}) as Record<string, LedgerValue>, actor.kind === 'ai') : undefined
     if (rules?.off.length) return notWritten(rules.off)
     const prior = rules?.prior ?? Object.keys(asked).filter(f => !auto(f) || def?.fields[f]?.money === true)
-    if (prior.length > 0 && !opts.approved) return refuse('conflict', '承認が要る欄があります', 'APPROVAL_REQUIRED', { fields: prior })
+    if (prior.length > 0 && opts.approvedBy === undefined) return refuse('conflict', '承認が要る欄があります', 'APPROVAL_REQUIRED', { fields: prior })
     if (b.expectedVersion !== row.version) return refuse('conflict', 'ほかの人が先に変えました。最新の状態を見てからもう一度お試しください', 'VERSION_CONFLICT', { version: row.version })
+    if (def) {
+      const current = row.rec.fields ?? {}
+      const next = { ...current, ...asked }
+      // A rule's own OK (`ok_by`) comes only from who pressed on ACB's card, never from the screen that writes (type-rules.ts `writerOk`).
+      const oks = okNeededBy(def, current, next).filter(o => opts.approvedBy !== undefined && [...holdersOf(o.by, row.rec, data), ...holdersOf('admin', null, data)].includes(opts.approvedBy))
+      // Whether this call may carry the field too (plugin-operations.ts): never one the mapping does not write.
+      const gives = (f: string) => opts.approvedBy === undefined && own(def.fields, f) !== undefined && !writeRules?.(operation, { [f]: null }, current as Record<string, LedgerValue>, actor.kind === 'ai').off.includes(f)
+      const unmet = brokenRules(def, current, next, gives, actor, recordId, new Set(oks.map(o => o.rule)))
+      if (unmet) return unmet
+    }
     const previous = Object.fromEntries(Object.keys(asked).map(f => [f, row.rec.fields?.[f] ?? null]))
     row.rec = { ...row.rec, fields: { ...row.rec.fields, ...asked as Record<string, string | number | boolean | null> } }
     row.version++
@@ -453,7 +465,7 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
     // The engine names a plugin operation's change `<plugin>.<operation>` (plugin-operations.ts).
     if (changed.length > 0) keep(entryOf(row, actor, member, `${pluginId}.${operation}`, changed))
     const id = `op-${String(++operationSeq).padStart(8, '0')}`
-    operations.set(id, { id, recordId, operation, previous, fields: Object.keys(asked), recordVersion: row.version, undone: false, actorId: member.userId, actorKind: actor.kind === 'ai' ? 'ai' : 'person', at: row.updatedAt })
+    operations.set(id, { id, recordId, operation, previous, fields: Object.keys(asked), recordVersion: row.version, undone: false, actorId: member.userId, actorKind: actor.kind === 'ai' ? 'ai' : 'person', approvedBy: opts.approvedBy ?? null, at: row.updatedAt })
     outsideWrites.push({ recordId, at: row.updatedAt, fields: { ...asked as Record<string, LedgerValue> } })
     return { ok: true, value: { operation: { id, state: 'applied', undoable: true }, record: { id: recordId, version: row.version } } }
   }
@@ -507,7 +519,7 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
     // Written back outside too (plugin-operation-undo.ts): the outside service shows the values before again.
     outsideWrites.push({ recordId: op.recordId, at: row.updatedAt, fields: { ...previous as Record<string, LedgerValue> } })
     const id = `op-${String(++operationSeq).padStart(8, '0')}`
-    operations.set(id, { id, recordId: op.recordId, operation: 'undo', previous: {}, fields: names, recordVersion: row.version, undone: true, actorId: member.userId, actorKind: 'person', at: row.updatedAt })
+    operations.set(id, { id, recordId: op.recordId, operation: 'undo', previous: {}, fields: names, recordVersion: row.version, undone: true, actorId: member.userId, actorKind: 'person', approvedBy: null, at: row.updatedAt })
     return { ok: true, value: { operation: { id, state: 'applied', undoable: false }, record: { id: op.recordId, version: row.version } } }
   }
   function mayCreate(who: string[], member: Member, actor: Actor): boolean {
