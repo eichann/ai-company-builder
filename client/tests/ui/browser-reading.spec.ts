@@ -46,3 +46,12 @@ test('a heading that could not be read stays in sight beside the reading', async
   await expect(page.getByText('読み取れませんでした')).toBeVisible()
   await shot(page, 'reading-unread')
 })
+
+test('asked without answers, the summary of every page looked at stays in sight: the reading is of the last one alone', async ({ page }) => {
+  await openPreview(page, 'browser-inspection-card', q({ reading: 'open' }))
+  const part = page.locator('[data-site-reading="read"]')
+  await expect(part.locator('[data-says]')).toContainText('この画面には書いてありません')
+  await expect(part.locator('[data-so-far]')).toContainText('注文は、11月が3件、12月が5件でした。')
+  await expect(part.locator('[data-told]')).toHaveCount(0)
+  await shot(page, 'reading-open')
+})

@@ -41,9 +41,9 @@ export function SiteReadingPart({ reading }: { reading: SiteReading }) {
         )}
       </div>
       {reading.answer !== null && <p data-told className="mt-2 text-small text-text-muted">{W.told(reading.answer)}</p>}
-      {unsure && reading.soFar && (
+      {reading.answer === null && reading.soFar && (
         <div data-so-far className="mt-3">
-          <p className="text-small text-text-muted">{W.soFar}</p>
+          <p className="text-small text-text-muted">{unsure ? W.soFar : W.all}</p>
           <p className={`mt-1 ${cut} break-words text-body text-text`}>{reading.soFar}</p>
         </div>
       )}

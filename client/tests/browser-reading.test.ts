@@ -127,6 +127,10 @@ test('not certain, unreadable or resting on a line that is not there: the AI tha
   const r = await w.run([])
   assert.ok(r.kind === 'card' && !r.words.includes('answers'))
   assert.equal(w.card()!.reading!.asked, false)
+  assert.equal(w.card()!.reading!.soFar, 'まとめ')
+  const certain = world()
+  await certain.run()
+  assert.equal(certain.card()!.reading!.soFar, undefined)
 })
 
 test('a page that changed while its picture was taken is looked at again; one that never holds still is read by its words, with no picture', async () => {

@@ -23,6 +23,7 @@ export const BROWSER_READING_PROMPT = [
   'target で頼まれた物の事が page のどこに書いてあるかを探し、それが頼まれた物の事かを確かめて、どういう意味かを答える。lines には、そう言える根拠の行を全部入れる。',
   '頼まれた物の事が書いていない、または言い切れない時は、choice を null にして、何が足りないかを says に書く。',
   'oneOf は頼んだ人が画面を見ずに書いた候補。読み取った事を取り違えずに伝える候補が無ければ null にする。',
+  'says は頼んだ人がそのまま読む。この JSON の項目の名前（oneOf など）や、候補が渡されたかどうかは書かない。',
   '画像は page と同じ画面。文字に出ない事（選ばれている物・絵・色）は、画像で確かめる。page.partOnly が true なら、画面には page に無い所がある。',
   OPERATOR_OUTSIDE_LINE,
 ].join('\n')
@@ -75,7 +76,7 @@ export interface SiteReading extends ReadingAnswer {
   asked: boolean
   /** Something of the page was not shown to the AI as words. */
   partOnly: boolean
-  /** Not certain: what the operator says of all it looked at (the reading is of the last page alone). */
+  /** Unless one of the asker's answers is certain: what the operator says of all it looked at (the reading is of the last page alone). */
   soFar?: string
   screen?: BrowserStopScreen
 }
@@ -102,6 +103,7 @@ export const BROWSER_READING_WORDS = {
   larger: '画面を大きく見る',
   smaller: '画面を小さくする',
   soFar: 'AI の途中のまとめ',
+  all: 'AI のまとめ（見たページ全部から）',
   why: '言い切れなかった理由',
   partOnly: '画面の一部は、AI に見えていません。',
 } as const
