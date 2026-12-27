@@ -370,7 +370,7 @@ export function createPluginStepService(deps: PluginStepDeps) {
   }
   /**
    * Which wait of which step the member's work on a site with `skill` is for, or null: `recordId` is the record of the step
-   * this consultation was started from, it stands there since before the consultation was, and the step uses that Skill.
+   * this consultation was started from, it stands there since before the consultation was, and the step uses that Skill and goes on by its result.
    * Kept with the work at its start (services/browser-frames.ts), so its end can move that record and no other.
    */
   function siteWorkFor(member: Member, conversationId: string, recordId: string, skill: string) {
@@ -379,7 +379,7 @@ export function createPluginStepService(deps: PluginStepDeps) {
     const step = bound && bound.recordId === recordId ? installedStep(member.companyId, bound.pluginId, bound.step)?.step : undefined
     const rec = step && readable(member, recordId)
     const arrival = records.arrivals([recordId])[0]
-    if (!bound || !step || !rec || !atStep(rec, step) || !arrival || arrival.at > bound.boundAt || !step.browserSkills?.includes(parseBrowserSkillPath(skill)?.name ?? '')) return null
+    if (!bound || !step?.onResult || !rec || !atStep(rec, step) || !arrival || arrival.at > bound.boundAt || !step.browserSkills?.includes(parseBrowserSkillPath(skill)?.name ?? '')) return null
     return { recordId, pluginId: bound.pluginId, step: bound.step, arrival: arrival.version, title: rec.row.title }
   }
   /**
@@ -388,7 +388,7 @@ export function createPluginStepService(deps: PluginStepDeps) {
    * (`siteWorkFor`), and what this server holds of the step's works must bear the result out (`siteWorksBearOut`).
    */
   function resultMove(member: Member, conversationId: string, runId: string, r: BrowserResult) {
-    const { browserFrames } = companyData.forCompany(member.companyId)
+    const { browserFrames, pluginSteps } = companyData.forCompany(member.companyId)
     const run = browserFrames.run(runId)
     const mark = run && run.userId === member.userId && run.conversationId === conversationId ? browserFrames.runStep(runId) : null
     if (!run || !mark) return null
@@ -400,8 +400,11 @@ export function createPluginStepService(deps: PluginStepDeps) {
     const works = browserFrames.worksOfStep(mark.recordId, mark.pluginId, mark.step)
     const work = works.find(w => w.runId === runId)
     const doubts = new Set(browserFrames.writesInDoubt().map(w => w.runId))
-    // Work of this consultation marked for nothing may have been about the same record (an older app, no record named).
-    const unmarked = [...doubts].some(id => browserFrames.runStep(id) === null && browserFrames.run(id)?.conversationId === conversationId)
+    // Work marked for nothing, of anyone's consultation about this record, may have been for it (an older app, no record named).
+    const unmarked = [...doubts].some((id) => {
+      const other = browserFrames.runStep(id) === null ? browserFrames.run(id) : null
+      return !!other?.conversationId && pluginSteps.consultationStep(other.userId, other.conversationId)?.recordId === mark.recordId
+    })
     if (!work || unmarked || !siteWorksBearOut(works, work, r, doubts)) return null
     const m = moveStanding(member, mark.recordId, said, arrival => arrival.version === mark.arrival)
     return m && { ...m, note: resultMoveNote(result, run.host) }

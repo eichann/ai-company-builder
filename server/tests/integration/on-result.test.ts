@@ -34,6 +34,13 @@ contract: 2
 description: 見本
 types: [entry]
 steps:
+  look:
+    label: 確かめる
+    for: { type: entry, state: to_look }
+    start: person
+    procedure: { default: steps/register.md }
+    tools: [records]
+    browser_skills: [course-entry]
   register:
     label: サイトに申し込む
     for: { type: entry, state: to_register }
@@ -254,10 +261,61 @@ describe('what the server holds of the work must bear the result out', () => {
     expect(stateOf(id)).toBe('to_register')
   })
 
-  it('a doubt of the consultation\'s work marked for nothing holds it: it may have been about this record', async () => {
+  it('a doubt of work marked for nothing holds it, whoever\'s consultation about this record it was; one about another does not', async () => {
     const { conv } = await begun()
     work(conv, ['unknown'], { for: null })
     expect(await tell(conv, work(conv, ['done']), DONE)).toBeNull()
+    const { id, conv: before } = await begun()
+    work(before, ['unknown'], { for: null })
+    await act(sato, id, 'hand', { assignee: mori.userId })
+    const mine = `${before}-mori`
+    await services.pluginSteps.startPerson(mori, id, 'sample-courses', 'register')
+    expect(services.pluginSteps.bindConsultation(mori, { conversationId: mine, recordId: id, pluginId: 'sample-courses', step: 'register' }).ok).toBe(true)
+    expect(await tell(mine, work(mine, ['done'], { who: mori }), DONE, mori)).toBeNull()
+    const other = await begun(), free = await begun()
+    work(other.conv, ['unknown'], { for: null })
+    expect(await tell(free.conv, work(free.conv, ['done']), DONE)).toMatchObject({ moved: true })
+  })
+
+  it.each([
+    ['turned down, put right', ['refused'], { result: 'refused' }, null],
+    ['not known, answered as not there', ['unknown'], { result: 'unknown', wait: 'unknown_write' }, 'not_done'],
+    ['not known, answered as there', ['unknown'], { result: 'unknown', wait: 'unknown_write' }, 'done'],
+    ['partly, then a login', ['done'], { result: 'partial', wait: 'sign_in' }, null],
+    ['needed a login', [], { result: 'person', wait: 'sign_in' }, null],
+  ] as const)('an ordinary second try goes on: %s, and then done', async (_what, writes, first, answer) => {
+    const { id, conv } = await begun()
+    const before = work(conv, [...writes])
+    if (writes[0] === 'refused') framesOf().insertRefusalCheck(before, 1, later())
+    expect(await tell(conv, before, first)).toBeNull()
+    if (answer) said(before, answer)
+    expect(await tell(conv, work(conv, ['done']), DONE)).toMatchObject({ moved: true })
+    expect(stateOf(id)).toBe('registered')
+  })
+
+  it('tried again after a login: what it then finds not to be there still counts; after another answer it does not', async () => {
+    const { id, conv } = await begun()
+    expect(await tell(conv, work(conv, []), { result: 'person', wait: 'sign_in' })).toBeNull()
+    expect(await tell(conv, work(conv, []), { result: 'absent' })).toMatchObject({ moved: true })
+    expect(stateOf(id)).toBe('to_look')
+    const other = await begun()
+    expect(await tell(other.conv, work(other.conv, []), { result: 'already' })).toBeNull()
+    expect(await tell(other.conv, work(other.conv, []), { result: 'absent' })).toBeNull()
+  })
+
+  it('a result word this server does not know is another result, never none', async () => {
+    const { conv } = await begun()
+    const before = work(conv, [])
+    db.prepare('UPDATE browser_frame_run_steps SET result = ? WHERE run_id = ?').run('later-word', before)
+    expect(await tell(conv, work(conv, ['done']), DONE)).toBeNull()
+  })
+
+  it('many rows told of by work no list marked: every one done, or it stays', async () => {
+    const { conv } = await begun()
+    const run = work(conv, ['done'])
+    expect(await tell(conv, run, { result: 'done', counts: counts({ done: 1, not_yet: 1, total: 2 }) })).toBeNull()
+    expect(await tell(conv, run, { result: 'done', counts: counts({ total: 0 }) })).toBeNull()
+    expect(await tell(conv, run, { result: 'done', counts: counts({ done: 2, total: 2 }) })).toMatchObject({ moved: true })
   })
 
   it.each([
@@ -312,6 +370,15 @@ describe('what the server holds of the work must bear the result out', () => {
     await act(sato, id, 'back')
     expect(services.pluginSteps.siteWorkFor(sato, conv, id, '.claude/skills/course-entry')).toBeNull()
     expect(stateOf(id)).toBe('to_register')
+  })
+
+  it('a step that goes on by no result marks nothing', async () => {
+    const { id } = await begun()
+    await act(sato, id, 'look')
+    expect((await services.pluginSteps.startPerson(sato, id, 'sample-courses', 'look')).ok).toBe(true)
+    const conv = `conv-onr-look-${n}`
+    expect(services.pluginSteps.bindConsultation(sato, { conversationId: conv, recordId: id, pluginId: 'sample-courses', step: 'look' }).ok).toBe(true)
+    expect(services.pluginSteps.siteWorkFor(sato, conv, id, '.claude/skills/course-entry')).toBeNull()
   })
 
   it('another consultation\'s work, or another member asking: the record stays', async () => {

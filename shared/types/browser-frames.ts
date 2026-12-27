@@ -160,7 +160,8 @@ export interface BrowserFrameRunStart extends BrowserFrameRunView {
   /**
    * The business record this run is marked for (`forStep` in the start): the title as the server holds it, for the card. Its
    * end may move that record (`on_result`). Absent: no record moves by this run, also when one was asked for but the
-   * consultation, the record's state or the Skill does not fit, and from an older server.
+   * consultation, the record's state, the step or the Skill does not fit. An older server refuses a start that names one
+   * (`BROWSER_FRAME_BAD_REQUEST`, nothing started): the app starts again without it.
    */
   forStep?: { record: string; title: string }
   /**

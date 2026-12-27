@@ -132,7 +132,7 @@ export function sqliteBrowserFrameRepository(conn: Database.Database, companyId:
         LEFT JOIN browser_frame_write_confirms c ON c.company_id = w.company_id AND c.run_id = w.run_id AND c.seq = w.seq
         WHERE w.company_id = ? AND w.run_id = ? ORDER BY w.seq`)
       return runs.map(r => ({
-        ...markOf(r), runId: r.run_id, ended: r.state === 'ended', result: BROWSER_RESULTS.find(x => x === r.result) ?? null,
+        ...markOf(r), runId: r.run_id, ended: r.state === 'ended', result: r.result === null ? null : BROWSER_RESULTS.find(x => x === r.result) ?? 'other',
         writes: (writes.all(companyId, r.run_id) as Array<{ state: FrameWriteRow['state']; target: string | null; account: string | null; answer: 'done' | 'not_done' | null }>)
           .map(w => ({ state: w.state, target: w.target, account: w.account, confirmed: w.answer })),
       }))

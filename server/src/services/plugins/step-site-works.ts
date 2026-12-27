@@ -23,7 +23,10 @@ export function siteWorksBearOut(works: readonly FrameRunStepWork[], work: Frame
   const now = works.filter(w => w.arrival === work.arrival)
   if (now.some(w => !w.ended)) return false
   const others = now.filter(w => w.runId !== work.runId && (work.list === null || w.list?.id !== work.list.id))
-  if (others.some(w => w.result !== null && w.result !== r.result && !cameToNothing(w))) return false
+  // Sure of what it did, a work goes on from tries that were stopped, turned down or not known: what they sent is judged by
+  // its writes below. One that says it was there before, or not there at all, says otherwise of the very thing.
+  const otherwise = (w: FrameRunStepWork) => r.result === 'done' ? w.result === 'already' || w.result === 'absent' || w.result === 'other' : !cameToNothing(w)
+  if (others.some(w => w.result !== null && w.result !== r.result && otherwise(w))) return false
   // One row's work never speaks for its list: the result is the whole list's, with every row counted.
   if (work.list !== null && !r.counts) return false
   if (r.result !== 'done') return true
@@ -31,7 +34,8 @@ export function siteWorksBearOut(works: readonly FrameRunStepWork[], work: Frame
   // What did not go in, and never did since for that very item, on that account.
   const left = writes.some((x, i) => isOut(x.w) && !writes.slice(i + 1).some(y => isIn(y.w) && sameItem(x.of, y.of) && y.w.target === x.w.target && y.w.account === x.w.account))
   if (left) return false
+  if (r.counts && (r.counts.total === 0 || r.counts.done !== r.counts.total)) return false
   if (work.list === null) return work.writes.some(isIn)
   const rows = new Set(now.filter(w => w.list?.id === work.list?.id && w.writes.some(isIn)).map(w => w.list?.row))
-  return r.counts !== undefined && r.counts.total > 0 && r.counts.done === r.counts.total && rows.size === r.counts.total
+  return rows.size === r.counts?.total
 }
