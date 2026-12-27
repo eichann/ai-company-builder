@@ -42,6 +42,7 @@ import type { AgentStopPolicy } from '../../shared/types/agent-stop'
 import type { Clock, IdGenerator } from '../ports/clock'
 import type { CompanyDataSource } from '../ports/company-data'
 import type { TokenDigest } from '../ports/key-broker'
+import type { Handed } from '../ports/records'
 import type { Member } from './access'
 import { AI_RUN_STOPPED } from './ai-runs'
 import { ok, refuse, type Outcome } from './outcome'
@@ -94,6 +95,9 @@ export interface RecordAiTokenDeps {
   }
 }
 
+/** How long what an AI was handed is kept to be counted (`noteHanded`). */
+export const HANDED_KEPT_DAYS = 90
+
 const UNAUTHORIZED = { error: 'Unauthorized', code: 'RECORD_TOKEN_INVALID' }
 
 export function createRecordAiTokenService(deps: RecordAiTokenDeps) {
@@ -125,6 +129,7 @@ export function createRecordAiTokenService(deps: RecordAiTokenDeps) {
       if (!records.settings().enabled) return refuse('not-found', 'この会社では記録の機能が有効になっていません', { code: 'RECORDS_DISABLED' })
       const now = clock.nowMs()
       records.pruneAiTokens(new Date(now - 86_400_000).toISOString())
+      records.pruneHanded(new Date(now - HANDED_KEPT_DAYS * 86_400_000).toISOString())
       // A consultation's new turn ends its earlier turns' tokens (one whose end was never heard — the app offline
       // then — would otherwise count against the member for its two hours). A run's tokens are its run's.
       if (run === null) records.revokeConversationAiTokens(member.userId, conversationId, new Date(now).toISOString())
@@ -151,6 +156,11 @@ export function createRecordAiTokenService(deps: RecordAiTokenDeps) {
     revoke(member: Member, tokenId: string): Outcome<{ revoked: true }> {
       const done = companyData.forCompany(member.companyId).records.revokeAiToken(member.userId, tokenId, clock.now())
       return done ? ok({ revoked: true }) : refuse('not-found', 'Token not found')
+    },
+
+    /** What an answer to this token handed its AI (routes/ai-handed.ts), kept for its consultation to be counted. */
+    noteHanded(holder: Pick<RecordTokenHolder, 'member' | 'conversationId'>, handed: readonly Handed[]): void {
+      if (handed.length > 0) companyData.forCompany(holder.member.companyId).records.noteHanded(holder.member.userId, holder.conversationId, handed, clock.now())
     },
 
     /** The holder of `Authorization: Bearer <token>`, or the 401 / 403 answer. */

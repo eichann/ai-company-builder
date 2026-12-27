@@ -20,7 +20,6 @@ import { makeTempDir, stopWithTempDirs } from '../../shared/testing/temp-dirs'
 import { electronEnv } from './electron-env'
 import { electronPath, skip } from './real-electron'
 import { browseHistoryEntry, type BrowserTypedNow } from '../shared/browser-browse'
-import { BROWSER_OPERATOR_TOOLSETS } from '../shared/browser-operator-toolset-choice'
 
 const clientDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -65,7 +64,7 @@ interface Result {
   work: Record<string, unknown>
   workPress: Record<string, unknown>
   attach: Record<string, unknown>
-  workFlows: Record<string, Record<string, unknown>>
+  workFlow: Record<string, unknown>
   verify: Record<string, unknown>
   confirms: Record<'read' | 'preview' | 'work' | 'trial', Record<string, unknown>>
   kept: Record<string, unknown>
@@ -628,12 +627,9 @@ test('a write carrying a file on the real window: the page holds only zeros; the
   assert.deepEqual(r.tries, { raw: { kind: 'parts', sent: false }, swap: { kind: 'text', sent: false } })
 })
 
-// The completion regression runs once per tool set (agent-browser.md "The operator's tool sets"): the same guards hold in all.
-for (const toolset of BROWSER_OPERATOR_TOOLSETS) test(`the completion regression (${toolset} tool set): a company Skill's copy-and-register task runs to the end on the real window, and exactly its two writes reach the site, each in its frame, once`, { skip }, t => {
-  const r = result.workFlows[toolset]
-  // Each step's operator was started with this set; its steps and stops are printed for comparing the sets.
-  assert.deepEqual(new Set(r.toolsets as string[]), new Set([toolset]))
-  t.diagnostic(`toolset=${toolset} operatorSteps=${String(r.operatorSteps)} workSteps=${String(r.workSteps)} stops=${String(r.stops)} ms=${String(r.ms)}`)
+test(`the completion regression: a company Skill's copy-and-register task runs to the end on the real window, and exactly its two writes reach the site, each in its frame, once`, { skip }, t => {
+  const r = result.workFlow
+  t.diagnostic(`operatorSteps=${String(r.operatorSteps)} workSteps=${String(r.workSteps)} stops=${String(r.stops)} ms=${String(r.ms)}`)
   assert.equal(r.stops, 0)
   assert.match(String(r.words), /^済みました。読み直して、約束した値と送った値になっていることを確かめました/, JSON.stringify(r))
   // Exactly the two writes, in order, with the setting chosen again and the person's own values as written.

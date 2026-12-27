@@ -15,7 +15,7 @@ import type { BrowserLinesAnswer } from './lines-api'
 import { sendEnd } from './pending-ends'
 import type { PageLook, PageLooked } from './seen'
 
-export type BrowserLookDeps = Omit<BrowserBrowseDeps, 'toolset' | 'busyWindows' | 'log' | 'window' | 'openWindow' | 'carried' | 'againMs'> & {
+export type BrowserLookDeps = Omit<BrowserBrowseDeps, 'busyWindows' | 'log' | 'window' | 'openWindow' | 'carried' | 'againMs'> & {
   /** One site serves one run at a time, on every path: the plans' own set (`browserPlans.busyWindows`), never a new one. */
   busyWindows: Set<string>
   /**

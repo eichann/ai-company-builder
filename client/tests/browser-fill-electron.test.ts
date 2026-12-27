@@ -1,5 +1,5 @@
 /**
- * Many fields in one answer (`fill`, shared/browser-operator-fill.ts) in the app's real window: forty fields of a page
+ * Many fields in one answer (`fill`, shared/browser-operator-answer.ts) in the app's real window: forty fields of a page
  * that counts them as they are typed go in on one answer; a row whose own words change takes more answers; a page that
  * saves by itself, asks something, or turns a field into a password field ends it there with a true count, and nothing
  * after it is entered (tests/browser-window-harness/fill.ts).
