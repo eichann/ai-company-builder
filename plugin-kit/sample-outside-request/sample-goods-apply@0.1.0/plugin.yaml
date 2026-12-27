@@ -9,6 +9,7 @@ description: 外のサイトに申請を出し、承認を待ち、差し戻さ�
 types: [supply_request]
 
 roles:
+  approver: { label: 購入の承認者, description: 高い買い物に OK を出す人 }
   desk: { label: 申請を引き継げる人, description: 担当が休みの時などに、申請を引き継いで続ける人 }
 
 hands:
