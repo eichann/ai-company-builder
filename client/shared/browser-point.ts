@@ -473,7 +473,7 @@ export function wholeDay(cell: string): string | null {
 }
 
 /** What the AI pointed at, as the line has it; unsure when it does not stand there whole, or reaches over two places. */
-function pointedValue(line: PointLine, pointed: string): PointValue {
+export function pointedValue(line: PointLine, pointed: string): PointValue {
   const [text, words] = [line.text, said(pointed)].map(t => t.replace(LINK_MARKS, '').trim())
   if (words === '' || words.length > L.evidence || words.includes(CELLS.trim()) || !spansOf(text, words).some(at => standsWhole(text, at))) return { kind: 'unsure' }
   const number = plainNumber(words)
@@ -510,7 +510,13 @@ export function pointMaterial(target: string, items: readonly PointItem[], page:
  * the whole line, and the words above the value that may be its heading (outside text too): only to judge what the value is,
  * never shown or handed on.
  */
-export interface Pointed { value: PointValue; line: string | null; around?: { line: string; over: string[] } }
+export interface Pointed {
+  value: PointValue; line: string | null; around?: { line: string; over: string[] }
+  /** Of a company's Skill (browser-part-read.ts): the AI's reading, which the app could not make sure of itself. */
+  byAi?: true
+  /** The same: unread, for the page has two rows with the thing's number. */
+  twice?: true
+}
 
 /**
  * What stands above the pointed words and may head them: the top of their column, in rows of the same width and, for a table
@@ -545,8 +551,8 @@ export function evidence(line: string, words: string): string {
   return text.slice(from, from + L.evidence)
 }
 
-/** A line the AI pointed at and the words on it. */
-export interface PointedPlace { line: PointLine; words: string; plain: boolean }
+/** A line the AI pointed at and the words on it. `means`: what it takes them for, where it was asked to say (one of the choices, a day whose year is not written). */
+export interface PointedPlace { line: PointLine; words: string; plain: boolean; means?: string }
 /** Where the AI pointed for each item (null: nowhere, twice, or no such line); null when its answer is not in its form at all. `plain`: its word that nothing changes how a number there is read. */
 export function pointedPlaces(text: string, items: number, page: PointPage): Array<PointedPlace | null> | null {
   let v: unknown
@@ -554,10 +560,10 @@ export function pointedPlaces(text: string, items: number, page: PointPage): Arr
   const given = (v as { answers?: unknown } | null)?.answers
   if (!Array.isArray(given)) return null
   return Array.from({ length: items }, (_, i) => {
-    const own = given.filter(a => (a as { item?: unknown } | null)?.item === i + 1) as Array<{ line?: unknown; words?: unknown; altered?: unknown }>
+    const own = given.filter(a => (a as { item?: unknown } | null)?.item === i + 1) as Array<{ line?: unknown; words?: unknown; altered?: unknown; means?: unknown }>
     const [a] = own
     const line = own.length === 1 && Number.isSafeInteger(a.line) ? page.lines[(a.line as number) - 1] : undefined
-    return line && typeof a.words === 'string' ? { line, words: a.words, plain: a.altered === false } : null
+    return line && typeof a.words === 'string' ? { line, words: a.words, plain: a.altered === false, ...(typeof a.means === 'string' ? { means: a.means } : {}) } : null
   })
 }
 
