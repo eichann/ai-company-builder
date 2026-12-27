@@ -67,13 +67,15 @@ if (htmlView) {
   files[PAGE_DOC] = '<!doctype html><h1>プランの比べ表</h1><script>parent.__pwned = 1; fetch("https://evil.example/x")</script>'
 }
 // The AI's reply text (the AI may have read a planted instruction): two pages of the company folder are cards; a
-// web address, a file outside the company folder, a climb, the top level and a Markdown file stay ordinary links.
+// web address stays a link, a file outside the company folder and a climb are text, other files of the folder open as files.
 const REPLY_TEXT = [
   `プランを比べるページを作りました。[プランの比べ表](${encodeURI(PAGE_DOC)})`,
   '',
   '先月の報告はこちら：[11月の売上](営業部/報告/11月の売上.html)',
   '',
-  '[ネットの表](https://evil.example/営業部/x.html) [よそ](/tmp/よそ.html) [上へ](営業部/../../x.html) [会社案内](会社案内.html) [提案書](営業部/提案書.md)',
+  '[ネットの表](https://evil.example/営業部/x.html) [よそ](/tmp/よそ.html) [上へ](営業部/../../x.html) [会社案内](会社案内.html) [提案書](営業部/提案書.md:3)',
+  '',
+  '[消した資料](営業部/消した資料.md) `営業部/提案書.md` `営業部/これから作る.md`',
 ].join('\n')
 // The AI's lines of one reply: an HTML file written in the company folder (［見る］), one read, a
 // Markdown file written, an HTML file written outside the company folder, a write that failed.

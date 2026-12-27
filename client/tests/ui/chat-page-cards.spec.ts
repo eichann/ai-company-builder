@@ -28,13 +28,13 @@ test('only links to HTML pages of the company folder are cards; a card opens its
   await expect.poll(() => opens(page)).toEqual([DOC])
 
   // The page in the member's 今日のフォルダ and a page of a department: cards. The web, a file outside the company
-  // folder, a climb, the top level and a Markdown file stay ordinary links.
+  // folder, a climb, the top level and a Markdown file are no cards.
   await expect(cards(page)).toHaveCount(2)
   await expect(cards(page).first()).toContainText('プランの比べ表')
   await expect(cards(page).first()).toContainText('ページ・あなただけに見えます・プランの比べ表.html')
   await expect(cards(page).last()).toContainText('11月の売上')
   await expect(cards(page).last()).not.toContainText('あなただけ')
-  await expect(reply(page).getByRole('link')).toHaveText(['ネットの表', 'よそ', '上へ', '会社案内', '提案書'])
+  await expect(reply(page).getByRole('link')).toHaveText(['ネットの表'])
 
   // Pressing a card opens that page's tab as 見る: the viewer's own open, with exactly the page's path.
   await cards(page).first().click()
@@ -54,5 +54,23 @@ test('only links to HTML pages of the company folder are cards; a card opens its
   expect(await page.evaluate(() => (window as unknown as { __pwned?: unknown }).__pwned)).toBeUndefined()
   await expect(page.locator('iframe, object, embed')).toHaveCount(0)
   expect(outside).toEqual([])
+  expectNoPageErrors(state)
+})
+
+// The owner's report (2026-12-27): links to files that looked like links and did nothing when pressed.
+test('a link to another file of the company folder opens it, one that is gone says so, and a path in backticks is pressed only when the file is here', async ({ page }) => {
+  const state = await openPreview(page, 'editor-tabs', { view: 'html' })
+  const files = reply(page).locator('[data-company-file]')
+  await expect(files).toHaveText(['会社案内', '提案書', '消した資料', '営業部/提案書.md'])
+
+  await reply(page).getByRole('button', { name: '消した資料' }).click()
+  await expect(reply(page).getByRole('status')).toHaveText('（このファイルは、このPCには見つかりませんでした）')
+  await expect(page.getByTitle(`${ROOT}/営業部/消した資料.md`, { exact: true })).toHaveCount(0)
+
+  for (const link of [files.nth(1), files.nth(3)]) {
+    await link.click()
+    await expect(page.getByTitle(`${ROOT}/営業部/提案書.md`, { exact: true })).toBeVisible()
+    await cards(page).last().click()
+  }
   expectNoPageErrors(state)
 })
