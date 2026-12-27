@@ -400,6 +400,8 @@ test('a row of another thing and a scale over the number are refused however the
   // Numbers of letters alone, in the first column or in a later one.
   assert.deepEqual([2, 3].map(l => points(page(['人', '点'], ['ABC', '88'], ['ABD', '72']), 'ABC', l, l === 2 ? '88' : '72').value.kind), ['number', 'unsure'])
   assert.deepEqual([2, 3].map(l => points(page(['名前', '人', '点'], ['あ', 'ABC', '88'], ['い', 'WXYZ', '72']), 'ABC', l, l === 2 ? '88' : '72').value.kind), ['number', 'unsure'])
+  // Of two columns: beside another one's number, but not the second value of one page.
+  assert.deepEqual([2, 3].map(l => points(page(['金額', '人'], ['1200', 'T-1'], ['3400', 'T-2']), 'T-1', l, l === 2 ? '1200' : '3400').value.kind), ['number', 'unsure'])
   // A thousand said by a heading the Skill does not know.
   assert.equal(points(page(['人', '点（千）'], ['T-1', '88']), 'T-1', 2, '88').why, 'altered')
   assert.equal(points(page('T-1', '点（千）', '88'), 'T-1', 3, '88').why, 'altered')
@@ -409,7 +411,7 @@ test('a day without its year is the AI\'s reading: its month and day are those w
   const op = operationOf(MADE_SITES.papers)
   const day = (words: string, means?: string) => readPart(JSON.stringify({ answers: [{ item: 1, line: 2, words, altered: false, ...(means ? { means } : {}) }] }), op, ['passed_on'], page(['受講番号', 'T-1'], ['認定', words]), 'T-1')![0]
   for (const words of ['12月20日(日)', '12/20', '令和8年12月20日', '20/12']) assert.deepEqual([(day(words, '2026-12-20').value as { value?: string }).value, day(words, '2026-12-20').byAi], ['2026-12-20', 'whole'], words)
-  for (const [words, means] of [['12/20', undefined], ['12/20', '2026-12-21'], ['12/20', '2026-11-20'], ['2/30', '2026-02-30'], ['12/12', '2026-12-11'], ['2025年度の12/20', '2026-12-20'], ['12', '2026-12-12'], ['あした', '2026-12-28']] as const) assert.equal(day(words, means).value.kind, 'unsure', words)
+  for (const [words, means] of [['12/20', undefined], ['12/20', '2026-12-21'], ['12/20', '2026-11-20'], ['3月4日', '2026-04-03'], ['2/30', '2026-02-30'], ['12/12', '2026-12-11'], ['2025年度の12/20', '2026-12-20'], ['12', '2026-12-12'], ['あした', '2026-12-28']] as const) assert.equal(day(words, means).value.kind, 'unsure', words)
 })
 
 test('the same number in two rows is told in fixed words, to the person and to the AI, by the app where it reads and by the operator where it stops; under no known heading too', async () => {
@@ -473,7 +475,7 @@ test('what the AI points at is taken as it is written there; where something els
   // A number with what makes it another one is none, however little of it is pointed at.
   assert.deepEqual([number('(3)'), number('(3)', '3'), number('▲3', '3'), number('3千円', '3'), number('取消 1,200円')], [null, null, null, null, null])
   assert.deepEqual([code('C-0001'), code('0012'), code('「C-0001」')], [['C-0001', undefined], ['0012', undefined], ['C-0001', undefined]])
-  assert.deepEqual([code('No.1042'), code('No.1042', '1042'), code('第1042号'), code('第1042号', '1042'), code('取消 C-0001', 'C-0001'), code('なし')], [['No.1042', 'whole'], null, ['第1042号', 'whole'], ['1042', 'part'], ['C-0001', 'part'], null])
+  assert.deepEqual([code('No.1042'), code('No.1042', '1042'), code('第1042号'), code('第1042号', '1042'), code('取消 C-0001', 'C-0001'), code('なし')], [['No.1042', 'whole'], ['No.1042', 'whole'], ['第1042号', 'whole'], ['1042', 'part'], ['C-0001', 'part'], null])
 
   const value = { number: 1, label: '得点', kind: 'number' as const, text: '100', byAi: 'part' as const, from: { site: 'a.example.test', at: '2026-12-27T00:00:00.000Z', line: '得点 | 取消 100点' } }
   assert.ok(carriedWordsForAi([value]).includes(CARRIED_WORDS.byAi.part))

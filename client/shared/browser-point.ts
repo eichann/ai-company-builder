@@ -486,6 +486,12 @@ function dayIn(cell: string): { day: string; rest: string } | null {
 /** The day (YYYY-MM-DD) `cell` is the whole of, its weekday and time aside. */
 export const wholeDay = (cell: string): string | null => dayIn(cell)?.day ?? null
 
+/** All that is written in one go around the words (No.1042 around 1042); null: they stand in more than one such piece, or in none. */
+export function runAround(line: PointLine, words: string): string | null {
+  const own = said(words), runs = new Set([...line.text.matchAll(RUN_RE)].map(m => m[0]).filter(r => own !== '' && r.includes(own)))
+  return runs.size === 1 ? [...runs][0] : null
+}
+
 /** What the AI pointed at, as the line has it; unsure when it does not stand there whole, or reaches over two places. */
 export function pointedValue(line: PointLine, pointed: string): PointValue {
   const [text, words] = [line.text, said(pointed)].map(t => t.replace(LINK_MARKS, '').trim())

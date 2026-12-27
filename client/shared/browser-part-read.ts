@@ -11,7 +11,7 @@
  * Anything else is unread with its reason, never a guess. No site word and no business word here. Pure.
  */
 import type { BrowserSkillOperation, OperationGives } from '../../shared/core/browser-skill-operation'
-import { aroundOf, choiceSaid, evidence, LINK_MARKS, pointedPlaces, pointedValue, said, saysScale, spansOf, wholeCode, wholeDay, wholeNumber, type Pointed, type PointedPlace, type PointItem, type PointPage, type PointValue } from './browser-point'
+import { aroundOf, choiceSaid, evidence, LINK_MARKS, pointedPlaces, pointedValue, runAround, said, saysScale, spansOf, wholeCode, wholeDay, wholeNumber, type Pointed, type PointedPlace, type PointItem, type PointPage, type PointValue } from './browser-point'
 import { bare, cellsOf, likeKey, names, readOwn, type SeenUnsure } from './browser-seen-state'
 
 /** `why`: null where a value was read. `altered`: something there changes how the words are read (千円). */
@@ -52,10 +52,10 @@ function rowsNamed(page: PointPage, k: string): PointPage['lines'] {
  * The line is a list's row of another thing: in the column where the thing's number stands, another one. A first column
  * holds the numbers themselves, so anything else there is another thing; any other column may hold a page's values beside
  * their headings, so there it must be written like the number (one of letters alone: in a table too wide for such a page). Of
- * two columns the second is such a page's: 証書 No. | C-0001 below 受講番号 | T-1.
+ * two columns, what is pointed at in the second is such a page's: 証書 No. | C-0001 below 受講番号 | T-1.
  */
-const rowOfAnother = ({ line: { cells } }: PointedPlace, page: PointPage, k: string) => cells !== null && page.lines.some(l =>
-  l.cells?.length === cells.length && l.cells.some((c, i) => (i === 0 || cells.length > 2) && names(c, k) && !names(cells[i], k) && (i === 0 || (!/\p{N}/u.test(k) && cells.length > 2) ? bare(cells[i]) !== '' : likeKey(cells[i], k).length > 0)))
+const rowOfAnother = ({ line: { cells }, words }: PointedPlace, page: PointPage, k: string) => cells !== null && page.lines.some(l =>
+  l.cells?.length === cells.length && l.cells.some((c, i) => (i === 0 || cells.length > 2 || cells[0].includes(said(words))) && names(c, k) && !names(cells[i], k) && (i === 0 || (!/\p{N}/u.test(k) && cells.length > 2) ? bare(cells[i]) !== '' : likeKey(cells[i], k).length > 0)))
 
 /** The day the AI takes the words for, held to them: its month and day are written there, and so is its year where one is (in them or right before). */
 function dayMeant({ means, line, words }: PointedPlace): PointValue | null {
@@ -64,6 +64,8 @@ function dayMeant({ means, line, words }: PointedPlace): PointValue | null {
   if (!m || !day || Number.isNaN(day.getTime()) || day.toISOString().slice(0, 10) !== means) return null
   const own = said(words), left = (own.match(/\d+/g) ?? []).map(Number)
   const years = [...left.filter(n => n >= 1000), ...spansOf(line.text, own).map(s => Number(/(\d{4}) ?年 ?$/.exec(line.text.slice(0, s.from))?.[1] ?? m[1]))]
+  const [, month, date] = /(\d{1,2}) ?月 ?(\d{1,2})/.exec(own) ?? []
+  if (month !== undefined && (+month !== +m[2] || +date !== +m[3])) return null
   const has = (n: number) => { const i = left.indexOf(n); if (i >= 0) left.splice(i, 1); return i >= 0 }
   return has(+m[2]) && has(+m[3]) && years.every(y => y === +m[1]) ? { kind: 'date', value: means! } : null
 }
@@ -75,23 +77,27 @@ function textAt(line: PointedPlace['line'], words: string): PointValue {
 }
 
 /** What the AI's words come to as the declared kind; null: nothing of it. */
-function readByAi(at: PointedPlace, g: OperationGives): PointValue | null {
+function readByAi(at: PointedPlace, g: OperationGives): { value: PointValue; words: string } | null {
+  const took = (value: PointValue | null, words = at.words) => value && { value, words }
   // A day pointed at without its time (2026-12-24T10:12) is in the middle of what is written there: the place as a whole says it.
   const place = g.kind === 'date' ? cellsOf(at.line).filter(c => c.includes(said(at.words))).map(wholeDay) : []
-  if (place.length === 1 && place[0] !== null) return { kind: 'date', value: place[0] }
-  const value = pointedValue(at.line, at.words)
+  if (place.length === 1 && place[0] !== null) return took({ kind: 'date', value: place[0] })
+  // So is an identifier pointed at without the word it is written with (the 1042 of No.1042).
+  const run = g.kind === 'code' && pointedValue(at.line, at.words).kind === 'unsure' ? runAround(at.line, at.words) : null
+  const words = run ?? at.words
+  const value = pointedValue(at.line, words)
   if (value.kind === 'unsure') return null
-  if (g.kind === 'text') return textAt(at.line, at.words)
+  if (g.kind === 'text') return took(textAt(at.line, at.words))
   if (g.kind === 'choice') {
     // The company's own words for another choice, there as a whole, are not the AI's to read otherwise.
     const declared = [at.words, ...cellsOf(at.line).filter(c => c.includes(said(at.words)))].map(t => choiceSaid(choicesOf(g), said(t)))
-    return at.means !== undefined && Object.keys(g.options ?? {}).includes(at.means) && declared.every(d => d === null || d === at.means) ? { kind: 'choice', value: at.means } : null
+    return at.means !== undefined && Object.keys(g.options ?? {}).includes(at.means) && declared.every(d => d === null || d === at.means) ? took({ kind: 'choice', value: at.means }) : null
   }
-  if (value.kind === g.kind) return value
-  const whole = cellValue(g, at.words)
-  if (whole !== null) return JSON.parse(whole) as PointValue
+  if (value.kind === g.kind) return took(value, words)
+  const whole = cellValue(g, words)
+  if (whole !== null) return took(JSON.parse(whole) as PointValue, words)
   // An identifier written with a word of its own (No.1042, 第1042号) stays as it is written there.
-  return g.kind === 'date' ? dayMeant(at) : g.kind === 'code' && value.kind === 'text' && /\p{N}/u.test(value.value) ? value : null
+  return took(g.kind === 'date' ? dayMeant(at) : g.kind === 'code' && value.kind === 'text' && /\p{N}/u.test(value.value) ? value : null, words)
 }
 
 /** Something else stands with the words in their place (取消 1,200円, 1,200円（税込）): they are not all that is said there. */
@@ -121,8 +127,8 @@ export function readGive(at: PointedPlace | null, g: OperationGives, keyHeading:
     if (value.kind !== 'unsure') return { value, line: seen.line, around, why: null }
   }
   if (rowOfAnother(at, page, k)) return no('not-its-own')
-  const value = readByAi(at, g)
-  return value ? { value, line: evidence(at.line.text, at.words), around, why: null, byAi: besides(at, g, value) ? 'part' : 'whole' } : no(seen.kind === 'unsure' ? seen.why : 'other-words')
+  const read = readByAi(at, g)
+  return read ? { value: read.value, line: evidence(at.line.text, at.words), around, why: null, byAi: besides({ ...at, words: read.words }, g, read.value) ? 'part' : 'whole' } : no(seen.kind === 'unsure' ? seen.why : 'other-words')
 }
 
 /** The values of `asked` (names of `gives`) of the thing numbered `key`, in their order; null when the AI's answer is not in its form. */
