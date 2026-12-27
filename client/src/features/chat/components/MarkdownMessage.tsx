@@ -6,7 +6,9 @@ import { splitMarkdownBlocks } from '../markdownBlocks'
 import { CodeHighlighter, PlainCodeBlock } from './codeHighlighter'
 import { ChatDiagram } from './ChatDiagram'
 import { diagramOf } from '../diagrams'
-import { chatLinks } from './ChatLink'
+import { ChatFileWords, ChatLink } from './ChatLink'
+import { chatLinkReading } from '../chatLinkReading'
+import { FILE_WORDS } from '../companyFileLinks'
 import { CHAT_MARKDOWN_CLASS } from '../richReply'
 
 interface MarkdownMessageProps {
@@ -15,10 +17,10 @@ interface MarkdownMessageProps {
 
 type Components = Record<string, unknown>
 
-function makeComponents(isDark: boolean, highlight: boolean, links: ReturnType<typeof chatLinks>): Components {
+function makeComponents(isDark: boolean, highlight: boolean, rootPath: string | undefined): Components {
   return {
     ...chatMarkdownSafety.components,
-    a: links.a,
+    a: ({ href, children }: { href?: string; children?: React.ReactNode }) => <ChatLink href={href} rootPath={rootPath}>{children}</ChatLink>,
     code({ className, children, ...props }: React.HTMLAttributes<HTMLElement> & { className?: string }) {
       const match = /language-(\w+)/.exec(className || '')
       const lang = match?.[1]
@@ -29,7 +31,7 @@ function makeComponents(isDark: boolean, highlight: boolean, links: ReturnType<t
       const isBlock = !!match || codeText.includes('\n')
 
       if (!isBlock) {
-        const code = (
+        const words = (
           <code
             className="px-1 py-0.5 rounded-small bg-gray-200/70 dark:bg-zinc-700/70 text-[0.85em] font-mono text-gray-900 dark:text-zinc-100"
             {...props}
@@ -37,7 +39,7 @@ function makeComponents(isDark: boolean, highlight: boolean, links: ReturnType<t
             {children}
           </code>
         )
-        return links.inCode(codeText, code)
+        return FILE_WORDS in props ? <ChatFileWords text={codeText} rootPath={rootPath}>{words}</ChatFileWords> : words
       }
       // A code block still being streamed is shown plain; it is highlighted
       // once, when its closing fence arrives.
@@ -58,10 +60,10 @@ function makeComponents(isDark: boolean, highlight: boolean, links: ReturnType<t
 }
 
 /** One top-level block; unchanged blocks of a streaming reply are not parsed again. */
-const MarkdownBlockView = memo(function MarkdownBlockView({ text, components, links }: { text: string; components: Components; links: ReturnType<typeof chatLinks> }) {
+const MarkdownBlockView = memo(function MarkdownBlockView({ text, components, reading }: { text: string; components: Components; reading: ReturnType<typeof chatLinkReading> }) {
   return (
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    <Markdown remarkPlugins={links.remarkPlugins} skipHtml={chatMarkdownSafety.skipHtml} urlTransform={links.urlTransform} components={components as any}>
+    <Markdown remarkPlugins={reading.remarkPlugins} skipHtml={chatMarkdownSafety.skipHtml} urlTransform={reading.urlTransform} components={components as any}>
       {text}
     </Markdown>
   )
@@ -77,16 +79,16 @@ export const MarkdownMessage = memo(function MarkdownMessage({ content }: Markdo
   const isDark = theme === 'dark'
   const rootPath = useAppStore((s) => s.currentCompany?.rootPath)
 
-  const links = useMemo(() => chatLinks(rootPath), [rootPath])
-  const components = useMemo(() => makeComponents(isDark, true, links), [isDark, links])
-  const streamingComponents = useMemo(() => makeComponents(isDark, false, links), [isDark, links])
+  const reading = useMemo(() => chatLinkReading(rootPath), [rootPath])
+  const components = useMemo(() => makeComponents(isDark, true, rootPath), [isDark, rootPath])
+  const streamingComponents = useMemo(() => makeComponents(isDark, false, rootPath), [isDark, rootPath])
   const blocks = useMemo(() => splitMarkdownBlocks(content), [content])
 
   return (
     // One class list with the rich reply's frame (richReplyFrame.ts), so a reply there reads like this one.
     <div className={CHAT_MARKDOWN_CLASS}>
       {blocks.map((block, index) => (
-        <MarkdownBlockView key={index} text={block.text} components={block.openFence ? streamingComponents : components} links={links} />
+        <MarkdownBlockView key={index} text={block.text} components={block.openFence ? streamingComponents : components} reading={reading} />
       ))}
     </div>
   )

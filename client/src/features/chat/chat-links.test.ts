@@ -1,19 +1,20 @@
-// How the AI writes a file or a record in a reply, and what the member can press: rendered with the exact props
+// How the AI writes a file or a record in a reply, and what the member can press: rendered with the reading and the link
 // MarkdownMessage uses (it cannot be loaded in plain Node: chat-remote-images.test.ts). What a press does and a path in
 // backticks, which asks whether the file is here: tests/ui/chat-page-cards.spec.ts.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { createElement } from 'react'
+import { createElement, type ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import Markdown from 'react-markdown'
-import { chatLinks } from './components/ChatLink'
+import { ChatLink } from './components/ChatLink'
+import { chatLinkReading } from './chatLinkReading'
 import { companyFileInCode } from './companyFileLinks'
 
 const ROOT = '/Users/demo/会社'
 
 function draw(text: string, root = ROOT): string {
-  const { remarkPlugins, urlTransform, a } = chatLinks(root)
-  return renderToStaticMarkup(createElement(Markdown, { remarkPlugins, urlTransform, components: { a }, skipHtml: true, children: text }))
+  const a = ({ href, children }: { href?: string; children?: ReactNode }) => createElement(ChatLink, { href, rootPath: root }, children)
+  return renderToStaticMarkup(createElement(Markdown, { ...chatLinkReading(root), components: { a }, skipHtml: true, children: text }))
 }
 const fileIn = (html: string) => /data-company-file="([^"]*)"/.exec(html)?.[1] ?? null
 
@@ -67,4 +68,12 @@ test('in backticks only a whole path below a folder is asked about, never a bare
   for (const code of ['package.json', '営業/*.md', '../よそ.md', '/tmp/よそ.md', '営業/', 'acb-record:task-0123ab', 'https://example.com/a.md', 'npm run build']) {
     assert.equal(companyFileInCode(code, ROOT), null, code)
   }
+})
+
+test('a path in backticks is one to ask about in running text only: not in a link\'s own words, nor in a code block', () => {
+  const marked = (text: string) => (draw(text).match(/data-file-words/g) ?? []).length
+  assert.equal(marked('- **`営業/a.md`** と `営業/資 料.md`'), 2)
+  // Its words are the link's: a button in a button would open two files with one press.
+  for (const text of ['[`営業/a.md`](営業/b.md)', '[`営業/a.md`](https://example.com)', '```\n営業/a.md\n```', '    営業/a.md', '`npm run build`']) assert.equal(marked(text), 0, text)
+  assert.equal(fileIn(draw('[`営業/a.md`](営業/b.md)')), '営業/b.md')
 })

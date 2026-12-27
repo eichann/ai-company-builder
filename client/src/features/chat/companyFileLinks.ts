@@ -78,16 +78,20 @@ export function keepCompanyFiles(rootPath: string | undefined, fallback: (url: s
 }
 
 /** What this reads of a Markdown tree (mdast). */
-interface MarkdownNode { type: string; value?: string; url?: string; children?: MarkdownNode[] }
+interface MarkdownNode { type: string; value?: string; url?: string; data?: { hProperties?: Record<string, string> }; children?: MarkdownNode[] }
+
+/** On the `code` element of words in backticks that name a file: ChatFileWords draws them. */
+export const FILE_WORDS = 'data-file-words'
 
 /** `[name](a path)` left as text; one pair of parentheses may be in the path (`資料 (1).md`). */
 const WRITTEN_LINK = /(!?)\[([^[\]\n]{1,300})\]\(([^()<>\n]*(?:\([^()<>\n]*\)[^()<>\n]*)*)\)/g
 
 /**
- * remark plugin: a link whose path has a space and no `<>` is no link in Markdown, so the member saw its brackets. It
- * becomes one only when the path is a file of the company folder; every other text stays as it is written.
+ * remark plugin: the files of the company folder that Markdown does not read as links. A link whose path has a space and
+ * no `<>` becomes one (the member saw its brackets); words in backticks that are a file's path are marked. Never inside a
+ * link, which already says where it goes, nor in a code block; every other text stays as it is written.
  */
-export function linksWithSpaces(rootPath: string | undefined) {
+export function companyFilesInText(rootPath: string | undefined) {
   const read = (value: string): MarkdownNode[] => {
     const out: MarkdownNode[] = []
     let from = 0
@@ -104,6 +108,7 @@ export function linksWithSpaces(rootPath: string | undefined) {
   const visit = (node: MarkdownNode) => {
     node.children = node.children?.flatMap(child => {
       if (child.type === 'text') return read(child.value ?? '')
+      if (child.type === 'inlineCode' && companyFileInCode(child.value ?? '', rootPath)) return [{ ...child, data: { hProperties: { [FILE_WORDS]: '' } } }]
       if (child.type !== 'link' && child.type !== 'linkReference') visit(child)
       return [child]
     })
