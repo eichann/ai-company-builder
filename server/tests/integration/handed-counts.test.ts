@@ -43,7 +43,12 @@ async function call(opts: { user?: string; token?: string; method: string; path:
   const res = await app.request(opts.path, { method: opts.method, headers, ...(opts.body !== undefined ? { body: JSON.stringify(opts.body) } : {}) })
   return { status: res.status, body: await res.json() as Json }
 }
-const ai = (token: string, method: string, path: string, body?: unknown) => call({ token, method, path: `/api/records-ai${path}`, body })
+/** What the answer hands is kept beside it, not before it: a turn of the loop for that. */
+async function ai(token: string, method: string, path: string, body?: unknown) {
+  const r = await call({ token, method, path: `/api/records-ai${path}`, body })
+  await new Promise(done => setTimeout(done, 5))
+  return r
+}
 async function tokenFor(user: string, conversationId: string): Promise<{ token: string; id: string }> {
   const r = await call({ user, method: 'POST', path: `/api/companies/${CO}/me/record-tokens`, body: { conversationId, agent: 'claude-code', scope: 'act' } })
   expect(r.status, JSON.stringify(r.body)).toBe(201)

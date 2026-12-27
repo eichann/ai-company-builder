@@ -267,14 +267,14 @@ function recordToken(needs: 'read' | 'act') {
     })
     const route = aiRouteOf(c)
     await next()
-    // What the answer hands the AI, read before the gate (which awaits nothing) and kept only when it leaves. A count's
-    // material, never a guard: one that cannot be kept is logged, and the answer goes.
-    const handed = await handedBy(c, route)
     // The answer gate for the token, with no await; lost → the token's own refusal (401, a stopped run's 403). A
     // refusal is gated too (it may name what it refused).
     await answerGate(c, () => { const now = tokenNow(); return now instanceof Response ? now : null })
     if (!c.res.ok) return
-    try { services.recordAiTokens.noteHanded(holder, handed) } catch (error) { logError('record-tokens', 'what the AI was handed could not be kept', error) }
+    // What the answer hands the AI, from a copy and never waited for: nothing may stand between the gate and the answer's
+    // leaving. A count's material, not a guard: one that cannot be kept is logged.
+    void handedBy(c, route).then(handed => services.recordAiTokens.noteHanded(holder, handed))
+      .catch((error: unknown) => logError('record-tokens', 'what the AI was handed could not be kept', error))
   }))
 }
 

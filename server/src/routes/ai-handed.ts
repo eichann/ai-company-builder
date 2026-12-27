@@ -24,7 +24,7 @@ interface Hands {
   opened?: (data: Obj) => string[]
   /** The Drive file the request's body names. */
   file?: true
-  /** Text from outside, with no record that says who reads it. */
+  /** Text with no record that says who reads it (from outside, mostly). */
   unnamed?: true
 }
 const NOTHING: Hands = {}
@@ -53,11 +53,14 @@ export const HANDS: Readonly<Record<AiRouteId, Hands>> = {
   'GET /inbox/reply-context/:recordId': { path: true, opened: d => each(d.items, 'ref') },
   'GET /calendar/busy': OUTSIDE,
   'GET /google/drive/status': NOTHING, 'POST /google/drive/read': { file: true }, 'POST /google/drive/put': NOTHING, 'GET /google/drive/puts/:putId': NOTHING,
+  // 「仕事の説明」 is no record: who reads it is its own rule, not asked by the count.
+  'POST /work-stories': NOTHING, 'GET /work-stories/:storyId': OUTSIDE, 'GET /work-stories/:storyId/versions/:version': OUTSIDE,
+  'PUT /work-stories/:storyId/draft': NOTHING,
   'GET /job-proposals-ai/places': NOTHING, 'POST /job-proposals-ai/candidates': NOTHING,
 }
 
 /**
- * What the handler's answer hands, read from its copy: asked before the answer gate (which awaits nothing), kept after it.
+ * What an answer hands, read from a copy of it made at once (nothing is awaited before the copy).
  * An answer that cannot be read as its route promises is 'unnamed', never nothing.
  */
 export async function handedBy(c: Context, [route, params]: readonly [string, Record<string, string>]): Promise<Handed[]> {

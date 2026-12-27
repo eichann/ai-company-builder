@@ -166,7 +166,7 @@ export const recordSchema = `
       how TEXT NOT NULL CHECK (how IN ('opened', 'listed')),
       first_at TEXT NOT NULL,
       PRIMARY KEY (company_id, user_id, conversation_id, kind, ref, how)
-    ) WITHOUT ROWID;
+    );
     CREATE INDEX IF NOT EXISTS idx_ai_handed_first_at ON ai_handed(company_id, first_at);
 
     -- The last commit indexed per repository (repo: 'company' or a private

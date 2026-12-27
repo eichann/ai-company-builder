@@ -235,7 +235,8 @@
       "outcome#Outcome",
       "outcome#Refusal",
       "outcome#RefusalKind",
-      "record-access#ConcernedReading"
+      "record-access#ConcernedReading",
+      "record-access#recordReader"
     ],
     "company": [
       "absences#createAbsenceService",
