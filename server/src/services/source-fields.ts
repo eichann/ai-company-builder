@@ -8,9 +8,9 @@
  * Dedup keys stay internal: `source_key` is never answered (the slot reads it from storage).
  */
 import { isDraftReason } from '../../shared/core/approvals'
-import type { LedgerDecision } from '../../shared/core/record-ledger'
+import type { ExternalReceipt, LedgerDecision } from '../../shared/core/record-ledger'
 import type { RecordRepository } from '../ports/records'
-import { linkAllowed, type RecordReader } from './record-access'
+import { linkAllowed, recordReader, type RecordReader } from './record-access'
 import { currentTypes } from './record-index'
 
 type SourceRule =
@@ -27,8 +27,8 @@ type SourceRule =
   /** Never answered: a key kept for the server's own look-ups. */
   | { from: 'internal' }
   /**
-   * An approval request's draft reason: shown while the reader reads the record the request is about — the one its
-   * fixed content names, never its links (they hold it only when it is a まとまり, and can change). About none: shown.
+   * An approval request's draft reason: by what the request's words come from (`SourceFieldsView.request`), which its
+   * fixed content names — never its links (they hold it only when it is a まとまり, and can change).
    */
   | { from: 'request' }
 
@@ -71,16 +71,37 @@ export function sourceFieldsOf(records: RecordRepository, type: string): readonl
 
 type Row = { id: string; type: string; scopeId: string | null }
 
+/**
+ * What this reader is shown now of an approval request's own words. The one judgement of every road that carries them:
+ * the card, the lists, 経緯, the AI's tools, the 決めたこと an approval leaves.
+ */
+export interface RequestWordsShown {
+  /** Its values, title and reason at all: they read the record it is about (about none: yes). */
+  words: boolean
+  /** The meeting it names as its basis: its title, a way to it. */
+  meeting: boolean
+  /** The sentence quoted from that meeting: to who reads the meeting, and to who asked. */
+  quote: boolean
+  /**
+   * The reason written with it. One an AI wrote may tell the meeting's words, so it follows the quote; a person's own is
+   * theirs to say.
+   */
+  reason: boolean
+}
+
 export interface SourceFieldsView {
+  /** What of this approval request's own words may be shown to this reader now. */
+  request(approvalId: string): RequestWordsShown
   /** Whether `field` of `row`, holding `value`, may be shown to this reader now. A field that is no source's: true. */
   shows(row: Row, field: string, value: unknown): boolean
   /** `fields` without the source values this reader may not see now. */
   project<T>(row: Row, fields: Record<string, T>): Record<string, T>
   /**
    * A ledger entry without the changes of a source field this reader may not see (both values shown, or the line out),
-   * and without a decider's reason that is only the request's draft left as it was (`isDraftReason`).
+   * and without a reason that is only a request's draft left as it was (`isDraftReason`): a decider's on the request, and
+   * the one an approved write carried into the 経緯 of the record it changed.
    */
-  entry<E extends { changes: Array<{ field: string; before: unknown; after: unknown }>; note?: string; decision?: LedgerDecision | null }>(row: Row, entry: E): E
+  entry<E extends { changes: Array<{ field: string; before: unknown; after: unknown }>; note?: string; decision?: LedgerDecision | null; receipt?: ExternalReceipt | null }>(row: Row, entry: E): E
 }
 
 /**
@@ -122,36 +143,51 @@ export function sourceFieldsView(records: RecordRepository, reader: RecordReader
     const t = target(id)
     return t !== null && linkAllowed(row, t)
   }
-  const about = new Map<string, string | null | undefined>()
-  const showsRequest = (id: string): boolean => {
-    if (!about.has(id)) about.set(id, records.requestTargets([id]).get(id))
-    const of = about.get(id)
-    return of === null || (of !== undefined && target(of) !== null)
+  const NOTHING: RequestWordsShown = { words: false, meeting: false, quote: false, reason: false }
+  const requests = new Map<string, RequestWordsShown>()
+  const draftOf = (id: string): { reason: unknown; requestedBy: unknown } => {
+    let fields: Record<string, unknown> = {}
+    try { fields = JSON.parse(records.states([id])[0]?.fields ?? '{}') as Record<string, unknown> } catch { /* none to tell */ }
+    return { reason: fields.reason ?? null, requestedBy: fields.requested_by ?? null }
   }
-  /** The request's draft when this reader may not see it; else null. */
-  const hiddenDraft = (row: Row): unknown => {
-    if (!TYPE_RULES[row.type]?.reason) return null
-    let draft: unknown = null
-    try { draft = (JSON.parse(records.states([row.id])[0]?.fields ?? '{}') as Record<string, unknown>).reason } catch { return null }
-    return shows(row, 'reason', draft) ? null : draft
+  const judge = (id: string): RequestWordsShown => {
+    const from = reader === null ? undefined : records.requestSources([id]).get(id)
+    if (reader === null || !from) return NOTHING
+    const words = from.record === null || target(from.record) !== null
+    const meeting = from.meeting !== null && target(from.meeting) !== null
+    // A quote with no meeting named: from where cannot be told, so nobody is known to read it. Neither: the record's rule alone.
+    const quote = words && ((from.meeting === null && !from.quoted) || meeting || draftOf(id).requestedBy === reader.member.userId)
+    return { words, meeting, quote, reason: quote || (words && records.ledger(id).find(e => e.version === 1)?.actorKind === 'human') }
+  }
+  const request = (id: string): RequestWordsShown => {
+    const known = requests.get(id) ?? judge(id)
+    requests.set(id, known)
+    return known
+  }
+  /** The request whose draft an entry's reasons may be: the row itself, or the one the entry's approved write was made for. */
+  const requestBehind = (row: Row, e: { receipt?: ExternalReceipt | null }): string | null => {
+    if (TYPE_RULES[row.type]?.reason) return row.id
+    return e.receipt?.approvedBy && e.receipt.operationId ? records.requestOfOperation(e.receipt.operationId) : null
   }
   const shows = (row: Row, field: string, value: unknown): boolean => {
     const rule = rulesOf(row.type).includes(field) ? TYPE_RULES[row.type]?.[field] ?? SOURCE_RULES[field] : undefined
     if (!rule) return true
     if (value === null || value === undefined || value === '') return true
     if (reader === null || rule.from === 'internal') return false
-    if (rule.from === 'request') return showsRequest(row.id)
+    if (rule.from === 'request') return request(row.id).reason
     if (rule.from === 'record') return typeof value === 'string' && reaches(row, value)
     const source = linkedAtCreate(row, rule.link)
     return source !== null && reaches(row, source)
   }
   return {
+    request,
     shows,
     entry(row, e) {
       const changes = e.changes.filter(c => shows(row, c.field, c.before) && shows(row, c.field, c.after))
       const seen = changes.length === e.changes.length ? e : { ...e, changes }
-      const draft = hiddenDraft(row)
-      if (draft === null) return seen
+      const asked = requestBehind(row, e)
+      if (asked === null || request(asked).reason) return seen
+      const draft = draftOf(asked).reason
       const note = isDraftReason(e.note, draft)
       const reason = isDraftReason(e.decision?.reason, draft)
       return note || reason
@@ -171,3 +207,7 @@ export function sourceFieldsView(records: RecordRepository, reader: RecordReader
     },
   }
 }
+
+/** The same judgement of a request's words for a member alone: by the plain reader (a record read by the people it concerns is not read). */
+export const requestWordsFor = (records: RecordRepository, scopes: Parameters<typeof recordReader>[1], member: RecordReader['member']): SourceFieldsView['request'] =>
+  sourceFieldsView(records, recordReader(member, scopes)).request
