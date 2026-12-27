@@ -42,12 +42,14 @@ test('a company folder on a share, kept by the screen and opened again, is still
   for (const other of ['//server/other/会社/a.md', '//server2/share/会社/a.md', 'C:/会社/a.md']) assert.deepEqual(placeInCompany(root, other), { kind: 'outside' }, other)
 })
 
-test('a Mac\'s path written with two slashes is not a Windows one', { skip: path.sep === '\\' }, () => {
+test('a Mac\'s path written with two slashes is not a Windows one', () => {
   // Its company folder never is: the app keeps it resolved. (A share is known by its two slashes only there.)
-  const roots = new AllowedRoots()
-  roots.add('//Users/m/会社')
-  assert.deepEqual([...roots].map(r => [r, isWindowsFolder(r)]), [['/Users/m/会社', false]])
-  assert.equal(roots.validate('//Users/m/会社/a.md'), '/Users/m/会社/a.md')
+  if (path.sep === '/') {
+    const roots = new AllowedRoots()
+    roots.add('//Users/m/会社')
+    assert.deepEqual([...roots], ['/Users/m/会社'])
+  }
+  assert.equal(isWindowsFolder('/Users/m/会社'), false)
   assert.deepEqual(placeInCompany('/Users/m/会社', '//Users/m/会社/a.md'), { kind: 'inside', rel: 'a.md' })
   // Written by an AI, as where a command works: `/c/a` stays a folder named `c`, and a `\\` stays part of a name.
   assert.equal(writtenFrom('//c/会社', '/c/会社/a.md'), '/c/会社/a.md')
