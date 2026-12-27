@@ -1,5 +1,5 @@
 /**
- * The cells of ACB's own tab (ports/spreadsheet-cells.ts) in Google's own words: the URLs and the JSON of the three
+ * The cells of a tab (ports/spreadsheet-cells.ts) in Google's own words: the URLs and the JSON of its
  * calls, built and read back here, and nothing else. Each call is handed to `call`, which composition wires to the
  * relay with the member's own permission (services/google-relay.ts `coreCall`): the admin's stops, the AI emergency
  * stop, the company's switch and the member's daily cap apply there, and the Google client records every call. This
@@ -8,16 +8,18 @@
  * The calls:
  * - who may open the file: `GET /drive/v3/files/<id>/permissions` (`supportsAllDrives`: a shared drive's members come
  *   as inherited permissions), every page, judged by `fileAudience`;
+ * - whose the file is (`GET /drive/v3/files/<id>`, its owners and shared drive) and its tabs' names (`GET
+ *   /v4/spreadsheets/<id>`, `SHEET_NAMES_FIELDS`: never a cell);
  * - the tab's rows: `values:batchGetByDataFilter` on the tab's own id (a rename does not move it), stored values;
  * - a write: one `batchUpdate` of `updateCells` / `appendCells` on that tab, each cell a typed value (a text is never
  *   read as a formula), `beforeSend` asked right before it leaves;
  * - adding ACB's tab: one `batchUpdate` of `addSheet` (the id ACB chose) and a warning-only `addProtectedRange` on it.
  * Links: `https://docs.google.com/spreadsheets/d/<id>/…` (a bare id is taken too).
  */
-import { DRIVE_PERMISSIONS_FIELDS } from '../../shared/core/google'
-import { fileAudience, type FileAudience } from '../../shared/core/google-relay'
+import { DRIVE_OWNER_FIELDS, DRIVE_PERMISSIONS_FIELDS } from '../../shared/core/google'
+import { fileAudience, fileOwnership, SHEET_NAMES_FIELDS, type FileAudience } from '../../shared/core/google-relay'
 import { SHEET_TAB_WARNING, type SheetCell } from '../../shared/core/plugin-sheets-declaration'
-import type { SheetCallFailure, SheetCaller, SheetCells, SheetValue } from '../ports/spreadsheet-cells'
+import { MAX_SHEET_TAB_ID, type SheetCallFailure, type SheetCaller, type SheetCells, type SheetValue } from '../ports/spreadsheet-cells'
 
 /** One call as the relay takes it (services/google-relay.ts `RelayCoreRequest`). */
 export interface GoogleCoreCall {
@@ -55,7 +57,10 @@ export function createGoogleSheetCells(deps: {
   call(req: GoogleCoreCall): Promise<GoogleCoreAnswer>
   /** The company's Google Workspace domain ('' when unknown: nobody is then "inside"). */
   domainOf(companyId: string): string
+  /** The shared drives the company registered for writes (their ids). */
+  sharedDrivesOf(companyId: string): readonly string[]
 }): SheetCells {
+  const log = (caller: SheetCaller) => `sheets.${caller.purpose ?? 'copy'}`
   const badId: SheetCallFailure = { ok: false, kind: 'not-sent', reason: 'bad-file-id' }
   return {
     async audience(caller, spreadsheetId, approvedGroups) {
@@ -67,7 +72,7 @@ export function createGoogleSheetCells(deps: {
         const r = await deps.call({
           who: caller, api: 'drive', method: 'GET', path: `/drive/v3/files/${spreadsheetId}/permissions`,
           query: { fields: DRIVE_PERMISSIONS_FIELDS, supportsAllDrives: 'true', pageSize: '100', ...(pageToken ? { pageToken } : {}) },
-          operation: 'sheets.copy.audience',
+          operation: `${log(caller)}.audience`,
         })
         if (!r.ok) return r
         const body = (r.json ?? {}) as { permissions?: unknown; nextPageToken?: unknown }
@@ -79,6 +84,25 @@ export function createGoogleSheetCells(deps: {
       return { ok: true, ...UNSURE }
     },
 
+    async about(caller, spreadsheetId) {
+      if (!SPREADSHEET_ID_RE.test(spreadsheetId)) return badId
+      const owner = await deps.call({
+        who: caller, api: 'drive', method: 'GET', path: `/drive/v3/files/${spreadsheetId}`,
+        query: { fields: DRIVE_OWNER_FIELDS, supportsAllDrives: 'true' }, operation: `${log(caller)}.owner`,
+      })
+      if (!owner.ok) return owner
+      const names = await deps.call({
+        who: caller, api: 'sheets', method: 'GET', path: `/v4/spreadsheets/${spreadsheetId}`, query: { fields: SHEET_NAMES_FIELDS }, operation: `${log(caller)}.names`,
+      })
+      if (!names.ok) return names
+      const body = (names.json ?? {}) as { properties?: { title?: unknown }; sheets?: unknown }
+      // A chart alone has no cells, and an outside data source's tab takes none: rows go into neither.
+      const tabs = (Array.isArray(body.sheets) ? body.sheets as Array<{ properties?: { sheetId?: unknown; title?: unknown; sheetType?: unknown; gridProperties?: { columnCount?: unknown } } }> : [])
+        .flatMap(({ properties: p }) => (p && (p.sheetType === undefined || p.sheetType === 'GRID') && typeof p.title === 'string' && typeof p.gridProperties?.columnCount === 'number'
+          ? [{ id: typeof p.sheetId === 'number' ? p.sheetId : 0, title: p.title, columns: p.gridProperties.columnCount }] : []))
+      return { ok: true, ownership: fileOwnership(owner.json, deps.domainOf(caller.companyId), deps.sharedDrivesOf(caller.companyId)), title: typeof body.properties?.title === 'string' ? body.properties.title : '', tabs }
+    },
+
     async readCells(caller, spreadsheetId, tabId, width) {
       if (!SPREADSHEET_ID_RE.test(spreadsheetId)) return badId
       const r = await deps.call({
@@ -87,7 +111,7 @@ export function createGoogleSheetCells(deps: {
           dataFilters: [{ gridRange: { sheetId: tabId, startRowIndex: 0, startColumnIndex: 0, endColumnIndex: width } }],
           majorDimension: 'ROWS', valueRenderOption: 'UNFORMATTED_VALUE', dateTimeRenderOption: 'FORMATTED_STRING',
         },
-        operation: 'sheets.copy.read',
+        operation: `${log(caller)}.read`,
       })
       if (!r.ok) return r.kind === 'refused' && INVALID.has(r.reason) ? { ok: true, rows: null } : r
       const ranges = (r.json as { valueRanges?: unknown } | null)?.valueRanges
@@ -106,7 +130,7 @@ export function createGoogleSheetCells(deps: {
         : { updateCells: { start: { sheetId: tabId, rowIndex: row.at, columnIndex: 0 }, rows: [{ values: row.cells.map(cellValue) }], fields: 'userEnteredValue' } })
       const r = await deps.call({
         who: caller, api: 'sheets', method: 'POST', path: `/v4/spreadsheets/${spreadsheetId}:batchUpdate`, body: { requests },
-        operation: 'sheets.copy.write', beforeSend,
+        operation: `${log(caller)}.write`, beforeSend,
       })
       return r.ok ? { ok: true } : r
     },
@@ -136,6 +160,11 @@ export function createGoogleSheetCells(deps: {
       const s = link.trim()
       if (SPREADSHEET_ID_RE.test(s)) return s
       return LINK_RE.exec(s)?.[1] ?? null
+    },
+
+    tabOf(link) {
+      const gid = /[?#&]gid=(\d{1,10})(?:[&#]|$)/.exec(link.trim())?.[1]
+      return gid === undefined || Number(gid) > MAX_SHEET_TAB_ID ? null : Number(gid)
     },
 
     linkOf(spreadsheetId, tabId) {
