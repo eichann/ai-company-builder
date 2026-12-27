@@ -7,12 +7,15 @@
  * - `OnPage` is made here and nowhere else, so no AI's word alone makes a row "in".
  * - The answer is "seen" or nothing: a row left out was not seen, which says nothing of whether it is in.
  * - It is never said on the page as it was before the send: both looks are needed, each to its end.
- * - Compared is what was sent, letter by letter, a cell of the line at a time. A value the site writes another way is not
- *   seen; one that stands under its own heading as something else (rounded, cut short) keeps the row from being seen at all.
+ * - Compared is what was sent, a cell of the line at a time: letter by letter, and under the column's own heading a day or a
+ *   whole number written another way too, where the whole cell is that and nothing else (`isSame`). One that stands there as
+ *   something else (rounded, cut short, 2027.10 for 2027.1) keeps the row from being seen at all.
+ * - What only may be the same (`mayBeSame`) is ever a reason not to say "seen", never one to say it.
  * Pure.
  */
 import type { LookedThere } from './browser-already-there'
-import { CELLS, wholeDay, wholeNumber } from './browser-point'
+import { writtenWays } from './browser-list-spelling'
+import { CELLS, wholeNumber } from './browser-point'
 import { seenEnough } from './browser-work-outcome'
 import { sameSpelling } from './written-values'
 
@@ -50,17 +53,43 @@ function headingsOf(lines: readonly string[], at: number, names: ReadonlyArray<r
   return null
 }
 
-/** The same value written another way (12,000 and 12000, 3 and 3名, 2027/2/1 and 2027-02-01). */
-const same = (a: string, b: string): boolean =>
-  sameSpelling(a) === sameSpelling(b) || [wholeNumber, wholeDay].some(whole => { const v = whole(a); return v !== null && v === whole(b) })
+const equal = <T>(a: T | null, b: T | null): boolean => a !== null && a === b
+/** What stands around a cell's number: its currency or counter. */
+const unitOf = (s: string) => s.normalize('NFKC').replace(/[-\d,.\s]/g, '').replace('¥', '円')
+/** For sure the same whole number: 12,000 and 12000, 24 and 24名; not 3箱 and 3個, nor what a point or a leading zero makes doubtful. */
+const sameCount = (a: string, b: string): boolean =>
+  !/[.．]/.test(a + b) && equal(wholeNumber(a), wholeNumber(b)) && (unitOf(a) === unitOf(b) || unitOf(a) === '' || unitOf(b) === '')
+/** A day as a cell writes it, wholly: its year, weekday and time where it says them. */
+interface Day { year: string | null; of: string; time: string | null }
+function dayOf(cell: string): Day | null {
+  const m = /^(?:(\d{4})(?:([-/.])(\d{1,2})\2(\d{1,2})|年(\d{1,2})月(\d{1,2})日)|(\d{1,2})(?:\/(\d{1,2})|月(\d{1,2})日))(?: ?[(（]([日月火水木金土])[)）])?(?:[ T](\d{1,2}:\d{2})(?::00)?)?$/.exec(flat(cell))
+  if (!m) return null
+  const [month, day] = [m[3] ?? m[5] ?? m[7], m[4] ?? m[6] ?? m[8] ?? m[9]].map(Number)
+  // A leap year where none is said: 2/29 is a day.
+  const at = new Date(Date.UTC(Number(m[1] ?? 2000), month - 1, day))
+  if (at.getUTCMonth() !== month - 1 || at.getUTCDate() !== day) return null
+  // Not that day's own weekday: one of the two is wrong, and nothing says which.
+  if (m[1] && m[10] && '日月火水木金土'[at.getUTCDay()] !== m[10]) return null
+  return { year: m[1] ?? null, of: `${month}/${day}`, time: m[11]?.padStart(5, '0') ?? null }
+}
+/** Both write a day, and it is the same one: `sure` when both say its year, and its time or neither does; `maybe` when one says less than the other. */
+function sameDay(a: string, b: string): 'sure' | 'maybe' | null {
+  const [x, y] = [dayOf(a), dayOf(b)]
+  if (!x || !y || x.of !== y.of || (x.year && y.year && x.year !== y.year) || (x.time && y.time && x.time !== y.time)) return null
+  return x.year && y.year && !x.time === !y.time ? 'sure' : 'maybe'
+}
+/** For sure the same: one of the ways the value may be written, or a cell that is wholly that number with its counter, or that day (with its own weekday, and the same time where one is said). */
+const isSame = (sent: string, shown: string): boolean =>
+  writtenWays(flat(sent)).has(shown) || sameCount(sent, shown) || sameDay(sent, shown) === 'sure'
+const mayBeSame = (a: string, b: string): boolean => sameSpelling(a) === sameSpelling(b) || equal(wholeNumber(a), wholeNumber(b)) || sameDay(a, b) !== null
 
-/** The columns whose value stands in a cell of its own, never one that says it is another column's: one cell stands for one column. */
-function standing(cells: readonly Cell[], values: readonly (string | null)[]): Set<number> {
+/** The columns whose value stands in a cell of its own, never one that says it is another column's: one cell stands for one column. `before`: what may have stood there already, under any heading. */
+function standing(cells: readonly Cell[], values: readonly (string | null)[], before = false): Set<number> {
   const left = [...cells]
   const seen = new Set<number>()
   const take = (c: number, of: number | null) => {
     const v = values[c]
-    const at = v === null || flat(v) === '' || seen.has(c) ? -1 : left.findIndex(x => x.of === of && x.text === flat(v))
+    const at = v === null || flat(v) === '' || seen.has(c) ? -1 : left.findIndex(x => x.of === of && (before ? mayBeSame(v, x.text) : of !== null ? isSame(v, x.text) : x.text === flat(v)))
     if (at < 0) return
     left.splice(at, 1)
     seen.add(c)
@@ -85,8 +114,13 @@ export interface SeenAfterAsk {
 }
 
 /** The rows seen on the site's list after they went, and not before. */
-export function rowsSeenAfter({ columns, labels, rows, targets, given = {}, before, after }: SeenAfterAsk): Readonly<Record<number, OnPage>> {
-  if (!before.seen.all || !after.seen.all) return {}
+export const rowsSeenAfter = (ask: SeenAfterAsk): Readonly<Record<number, OnPage>> => judge(ask).seen
+/** Of the others, those that stand there now with all that was sent, as something alike did before: a person can count them, nothing here can. */
+export const rowsAlikeBefore = (ask: SeenAfterAsk): readonly number[] => judge(ask).alike
+
+function judge({ columns, labels, rows, targets, given = {}, before, after }: SeenAfterAsk): { seen: Readonly<Record<number, OnPage>>; alike: readonly number[] } {
+  if (!before.seen.all || !after.seen.all) return { seen: {}, alike: [] }
+  const alike: number[] = []
   const { lines, opened, at } = after.copy
   // The number stands beside the columns, with no name a heading could have.
   const sent = rows.map((r, i) => [...r, given[i] ?? ''])
@@ -104,7 +138,7 @@ export function rowsSeenAfter({ columns, labels, rows, targets, given = {}, befo
   })
   const shown = new Set(pointed.flatMap(p => [...p.seen]))
   const blank = (v: string | null) => v !== null && flat(v) === ''
-  return Object.fromEntries(pointed.filter(p => targets.includes(p.row)).flatMap(({ row, line, cells, seen }): Array<[number, OnPage]> => {
+  const seen = Object.fromEntries(pointed.filter(p => targets.includes(p.row)).flatMap(({ row, line, cells, seen }): Array<[number, OnPage]> => {
     // One line of the site is one thing there: said of two rows, nothing tells whose it is.
     if (pointed.some(p => p.row !== row && p.line === line)) return []
     const values = sent[row]
@@ -113,15 +147,16 @@ export function rowsSeenAfter({ columns, labels, rows, targets, given = {}, befo
     const filled = columns.flatMap((_, c) => (blank(values[c]) ? [] : [c]))
     /** What stands under the column's own heading. */
     const under = (c: number) => cells.filter(x => x.of === c && x.text !== '')
-    if (filled.some(c => under(c).some(x => !same(x.text, values[c]!)))) return []
+    if (filled.some(c => under(c).some(x => !isSame(values[c]!, x.text) && sameDay(values[c]!, x.text) !== 'maybe'))) return []
     // What the list shows of other rows in this form it has to show of this one, unless its heading says it is there in another.
     if ([...filled, ...(blank(values[NUMBER]) ? [] : [NUMBER])].some(c => shown.has(c) && !seen.has(c) && under(c).length === 0)) return []
     if (!filled.some(c => seen.has(c)) || !seenEnough(seen.size, filled.length)) return []
     // Another row of the table with the same of all that was seen: nothing tells which of the two it is.
-    if (sent.some((other, i) => i !== row && [...seen].every(c => other[c] === null || flat(other[c]) === flat(values[c]!)))) return []
+    if (sent.some((other, i) => i !== row && [...seen].every(c => other[c] === null || mayBeSame(other[c], values[c]!)))) return []
     const found = values.map((v, c) => (seen.has(c) ? v : null))
-    if (old.some(was => standing(was, found).size === seen.size)) return []
+    if (old.some(was => standing(was, found, true).size === seen.size)) { alike.push(row); return [] }
     const called = (is: (c: number) => boolean) => filled.filter(is).map(c => columns[c])
     return [[row, { saw: called(c => seen.has(c)), not: called(c => !seen.has(c)) } as unknown as OnPage]]
   }))
+  return { seen, alike }
 }

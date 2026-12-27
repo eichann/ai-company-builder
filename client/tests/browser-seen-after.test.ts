@@ -8,7 +8,7 @@ import assert from 'node:assert/strict'
 import { readAlreadyThere, seenPages, type LookedThere } from '../shared/browser-already-there'
 import type { ListRowNow } from '../shared/browser-list'
 import { seenIn, startList } from '../shared/browser-list-run'
-import { rowsSeenAfter, type OnPage } from '../shared/browser-seen-after'
+import { rowsAlikeBefore, rowsSeenAfter, type OnPage } from '../shared/browser-seen-after'
 
 /** A look: its pages as the operator went to them, `there` the row pointed at by the text its line begins with. */
 function look(pages: ReadonlyArray<string | { stood: string }>, there: Record<number, string> = {}, rows = 9, whole = true): LookedThere {
@@ -130,13 +130,13 @@ for (const { name, columns, rows } of SUBJECTS) {
       const at = (head: readonly string[], cells: readonly string[], over: Partial<Parameters<typeof rowsSeenAfter>[0]> = {}) =>
         said(rowsSeenAfter({ columns, rows: [sent], targets: [0], before: empty, after: look([page([head, cells])], { 0: cells[0] }), ...over }))
       for (const other of ['1.2万', '12,00…', '11000', '—']) assert.deepEqual(at(columns, [sent[0], sent[1], other]), {}, other)
-      // Written another way it is the same, though not letter by letter.
-      for (const way of ['12,000', '12,000円', '¥12,000', '12000件']) assert.deepEqual(at(columns, [sent[0], sent[1], way]), { 0: [columns.slice(0, 2), [columns[2]]] }, way)
+      // Written another way it is the same.
+      for (const way of ['12,000', '12,000円', '¥12,000', '12000件']) assert.deepEqual(at(columns, [sent[0], sent[1], way]), { 0: [columns, []] }, way)
       // By the site's own word for it; by 「見出し：」 in the cell itself, which also shows what is the same.
       const own = ['番号', '所', '額']
       assert.deepEqual([at(own, [sent[0], sent[1], '11000']), at(own, [sent[0], sent[1], '11000'], { labels: own })], [{ 0: [columns.slice(0, 2), [columns[2]]] }, {}])
       const item = (v: string) => rowsSeenAfter({ columns, rows: [sent], targets: [0], before: empty, after: look([page([[`${columns[0]}：${sent[0]}`, `${columns[1]}: ${sent[1]}`, `${columns[2]}：${v}`]])], { 0: columns[0] }) })
-      assert.deepEqual([said(item('12000')), said(item('12,000')), said(item('11000'))], [{ 0: [columns, []] }, { 0: [columns.slice(0, 2), [columns[2]]] }, {}])
+      assert.deepEqual([said(item('12000')), said(item('12,000')), said(item('11000'))], [{ 0: [columns, []] }, { 0: [columns, []] }, {}])
       // No heading, another word, the heading twice, or not as many cells: nothing says what it is of, and it is told as not seen.
       for (const head of [['a', 'b', 'c'], ['a', columns[2], columns[2]], [...columns, '操作'], columns.slice(1)]) assert.deepEqual(at(head, [sent[0], sent[1], '11000']), { 0: [columns.slice(0, 2), [columns[2]]] }, head.join())
       // Of another table on the page, text between them.
@@ -164,7 +164,64 @@ for (const { name, columns, rows } of SUBJECTS) {
     it('a day written another way under its heading is the same day; another day is not', () => {
       const [a, , c] = columns
       const at = (day: string) => said(rowsSeenAfter({ columns: [a, '期限', c], rows: [[rows[0][0], '2027-02-01', '5']], targets: [0], before: empty, after: look([page([[a, '期限', c], [rows[0][0], day, '5']])], { 0: rows[0][0] }) }))
-      assert.deepEqual([at('2027/2/1'), at('2027年2月1日（月）'), at('2027/2/2')], [{ 0: [[a, c], ['期限']] }, { 0: [[a, c], ['期限']] }, {}])
+      assert.deepEqual([at('2027/2/1'), at('2027年2月1日（月）'), at('2027/2/2')], [{ 0: [[a, '期限', c], []] }, { 0: [[a, '期限', c], []] }, {}])
+    })
+
+    it('the same thing on another day was there before: told apart by the day, however the site writes it', () => {
+      const [a, b] = columns
+      const line = (day: string) => page([[a, b, '期限'], [rows[0][0], rows[0][1], day]])
+      const at = (was: string, now = '2027/2/1') => Object.keys(rowsSeenAfter({ columns: [a, b, '期限'], rows: [[rows[0][0], rows[0][1], '2027-02-01']], targets: [0], before: look([line(was)]), after: look([line(now)], { 0: rows[0][0] }) })).length
+      assert.deepEqual([at('2027/1/25'), at('2027/2/1'), at('2027年2月1日'), at('2027年2月1日', '2027-02-01'), at('2/1')], [1, 0, 0, 0, 0])
+    })
+
+    it('a time beside the day has to be the same one, and a weekday that day\'s own', () => {
+      const [a, b] = columns
+      const head = [a, b, '期限']
+      const at = (sent: string, day: string, was: string[][] = []) => said(rowsSeenAfter({ columns: head, rows: [[rows[0][0], rows[0][1], sent]], targets: [0], before: look([page([head, ...was])]), after: look([page([head, [rows[0][0], rows[0][1], day]])], { 0: rows[0][0] }) }))
+      const [all, less] = [{ 0: [head, []] }, { 0: [[a, b], ['期限']] }]
+      assert.deepEqual(['2027/2/1 10:00', '2027年2月1日(月) 10:00', '2027-02-01T10:00:00'].map(d => at('2027-02-01 10:00', d)), [all, all, all])
+      assert.deepEqual(['2027-02-01 15:00', '2027/2/1 15:00', '2/1 15:00', '2027/2/2 10:00', '2027/2/1 10:00〜12:00', '2027/2/1 10:00:30'].map(d => at('2027-02-01 10:00', d)), Array(6).fill({}))
+      assert.deepEqual([at('2027-02-01 10:00', '2027/2/1'), at('2027-02-01', '2027/2/1 10:00'), at('2027-02-01 10:00', '2/1 10:00')], [less, less, less])
+      assert.deepEqual(['2027年2月1日（月）', '2027/2/1(月)', '2027年2月1日（火）', '2027/2/1 (日)', '2027/2/31'].map(d => at('2027-02-01', d)), [all, all, {}, {}, {}])
+      // The same at another time was there before: another one. At the same time, or one that is not said: maybe this one.
+      assert.deepEqual(['2027/2/1 15:00', '2027/2/1 10:00', '2027/2/1'].map(d => at('2027-02-01 10:00', '2027/2/1 10:00', [[rows[0][0], rows[0][1], d]])), [all, {}, {}])
+    })
+
+    it('a day without its year proves nothing and says nothing against: the rest has to be enough, and not have been there before', () => {
+      const [a, b] = columns
+      const head = [a, b, '期限']
+      const at = (day: string, was: string[][] = []) => said(rowsSeenAfter({ columns: head, rows: [[rows[0][0], rows[0][1], '2027-12-01']], targets: [0], before: look([page([head, ...was])]), after: look([page([head, [rows[0][0], rows[0][1], day]])], { 0: rows[0][0] }) }))
+      for (const day of ['12/1', '12月1日(水)', '2027/12/1 10:00']) assert.deepEqual(at(day), { 0: [[a, b], ['期限']] }, day)
+      assert.deepEqual([at('12/2'), at('1/12'), at('2026/12/1'), at('12/1', [[rows[0][0], rows[0][1], '11/24']])], [{}, {}, {}, {}])
+      // With the day alone beside one value, one value is all there is.
+      assert.deepEqual(rowsSeenAfter({ columns: [a, '期限'], rows: [[rows[0][0], '2027-12-01']], targets: [0], before: empty, after: look([page([[a, '期限'], [rows[0][0], '12/1']])], { 0: rows[0][0] }) }), {})
+    })
+
+    it('kept back only because something alike stood there before: told, so that a person can count them', () => {
+      const ask1 = { columns, rows, targets: [0, 1, 2], before: look([page([rows[2]])]), after: look([page(rows.slice(1))], { 1: rows[1][0], 2: rows[2][0] }) }
+      assert.deepEqual([Object.keys(rowsSeenAfter(ask1)), rowsAlikeBefore(ask1), rowsAlikeBefore({ ...ask1, before: empty })], [['1'], [2], []])
+      const run = seenIn({ ...startList({ columns: [...columns], rows: rows.map(r => [...r]) }, () => 'x'), states: { 1: { state: 'done', unseen: true }, 2: { state: 'done', unseen: true }, 0: { state: 'refused' } } }, rowsSeenAfter(ask1), [0, ...rowsAlikeBefore(ask1)])
+      assert.deepEqual([run.states[1].unseen, run.states[2], run.states[0]], [undefined, { state: 'done', unseen: true, alike: true }, { state: 'refused' }])
+    })
+
+    it('two rows of the table that differ only in how a value is written are alike', () => {
+      const twice = [[rows[0][0], rows[0][1], '1200'], [rows[0][0], rows[0][1], '1,200']]
+      const cells = [[...twice[0], 'x'], [...twice[0], 'y']]
+      const head = [...columns, '別']
+      assert.deepEqual(rowsSeenAfter({ columns, rows: twice, targets: [0, 1], before: empty, after: look([page([head, ...cells])], { 0: cells[0].join(' | '), 1: cells[1].join(' | ') }) }), {})
+    })
+
+    it('a code is not a number: 0012 is not 12; and without a heading a value counts only as it was sent', () => {
+      const at = (head: readonly string[], sent: string, shown: string) => said(rowsSeenAfter({ columns, rows: [[rows[0][0], rows[0][1], sent]], targets: [0], before: empty, after: look([page([head, [rows[0][0], rows[0][1], shown]])], { 0: rows[0][0] }) }))
+      assert.deepEqual([at(columns, '0012', '12'), at(columns, '12', '0012'), at(columns, '0012', '0012')], [{}, {}, { 0: [columns, []] }])
+      // What one of the looser comparisons of the app takes for the same.
+      for (const [sent, shown] of [['2027.1', '2027.10'], ['1.2', '1.20'], ['1', '①'], ['1234', '12 34'], ['3箱', '3個'], ['ABC', 'abc']]) {
+        assert.deepEqual([at(columns, sent, shown), at(columns, shown, sent)], [{}, {}], `${sent} ${shown}`)
+        // Nor without a heading, where it is only not seen.
+        assert.deepEqual([at(['a', 'b', 'c'], sent, shown), at(['a', 'b', 'c'], shown, sent)], Array(2).fill({ 0: [columns.slice(0, 2), [columns[2]]] }), `${sent} ${shown}`)
+      }
+      for (const [sent, shown] of [['1234.5', '1,234.5'], ['12000', '12,000円'], ['3', '3名'], ['2027-02-01', '2027年2月1日（月）']]) assert.deepEqual(at(columns, sent, shown), { 0: [columns, []] }, `${sent} ${shown}`)
+      assert.deepEqual(at(['a', 'b', 'c'], '12', '12名'), { 0: [columns.slice(0, 2), [columns[2]]] })
     })
 
     it('of many rows, one written another way under its heading is no reason to leave it out', () => {

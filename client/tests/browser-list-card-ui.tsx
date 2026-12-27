@@ -58,7 +58,8 @@ if (at !== 'rest' && at !== 'before') for (let i = 0; i < (at === 'finished' ? t
 if (at !== 'rest' && at !== 'before') states[12] = { state: 'refused', why: 'サイトの返事：同じ名前の取引先があります' }
 if (params.get('seen') === '1') states[0] = { state: 'done', byPerson: true }
 if (at === 'finished') states[20] = { state: 'done', unseen: true }
-// `page=1`: the rows from the fifth on were seen on the site's own list, which shows no amount; `checking=1`: it is being looked at.
+// `page=1`: the rows from the fifth on were seen on the site's own list, which shows no amount; `checking=1`: it is being looked at; `alike=1`: the unseen row had its like there before.
+if (params.get('alike') === '1') states[20] = { state: 'done', unseen: true, alike: true }
 if (params.get('page') === '1') for (const i of Object.keys(states).map(Number)) if (i >= 4 && states[i].state === 'done' && !states[i].unseen) states[i] = { state: 'done', page: { saw: table.columns.slice(0, 2), not: table.columns.slice(2) } as never }
 if (at === 'running') states[22] = { state: 'sending' }
 if (at === 'unknown') states[22] = { state: 'unknown' }

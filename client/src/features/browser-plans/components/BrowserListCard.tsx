@@ -212,6 +212,8 @@ export const BrowserListCard = memo(function BrowserListCard({ title, siteLabel,
   const onPage = view.rows.flatMap(r => (r.page ? [r.page] : []))
   const notOnPage = view.columns.map(c => c.label).filter(label => onPage.some(p => p.not.includes(label)))
   const pageLine = onPage.length > 0 ? W.onPage(onPage.length, view.columns.map(c => c.label).filter(label => onPage.every(p => p.saw.includes(label)))) : ''
+  const alike = view.rows.filter(r => r.alike).map(r => nameOf(r.row))
+  const alikeLine = alike.length > 0 ? W.alike(alike) : ''
   const differs = view.rows.filter(r => r.is === 'person' && r.wait === 'unknown_write').map(r => nameOf(r.row))
   const odd = view.rows.filter(r => r.state === 'todo' && !r.before && (r.there === null || r.goes) && (person || r.there !== null ? r.alone !== null : r.odds.length > 0 || r.why !== null))
   const before = view.rows.filter(r => r.before).length
@@ -238,9 +240,9 @@ export const BrowserListCard = memo(function BrowserListCard({ title, siteLabel,
   const whole = !folds || wholeIn === phase
   const rows = whole ? view.rows : phase === 'finished' && !ended ? notIn : []
 
-  const line = phase === 'stopped' ? words && `${stop?.kind === 'person' ? `${words.headline}。` : ''}${words.note}${checking ? W.checking : pageLine}`
+  const line = phase === 'stopped' ? words && `${stop?.kind === 'person' ? `${words.headline}。` : ''}${words.note}${checking ? W.checking : `${pageLine}${alikeLine}`}`
     : looking ? THERE.looking
-    : phase === 'finished' ? [...(ended ? [W.moved] : []), ...(checking ? [W.checking] : pageLine ? [pageLine] : []), ...(sentUnseen > 0 && !checking ? [`${W.finishedUnseen(sentUnseen)}。`] : []), ...(differs.length > 0 ? [W.finishedDiffers(differs)] : []), ...(byYou.length > 0 ? [W.seenByYou(byYou)] : [])].join('') || undefined
+    : phase === 'finished' ? [...(ended ? [W.moved] : []), ...(checking ? [W.checking] : pageLine ? [pageLine] : []), ...(sentUnseen > 0 && !checking ? [`${W.finishedUnseen(sentUnseen)}。${alikeLine}`] : []), ...(differs.length > 0 ? [W.finishedDiffers(differs)] : []), ...(byYou.length > 0 ? [W.seenByYou(byYou)] : [])].join('') || undefined
       : phase === 'running' ? W.running(done, view.rows.length, v)
         : ownCard ? (ownCard.of === undefined ? W.first(ownCard.nth, view.rows.length, v) : W.eachOne(ownCard.nth, ownCard.of)) : choosing ? W.rest({ going: view.going, each: view.each, left: view.left - before }, v) : undefined
   const alerts = [

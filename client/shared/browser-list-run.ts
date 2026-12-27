@@ -198,10 +198,11 @@ export function putBack(run: ListRun, row: number): ListRun {
 }
 
 /** Seen on the site's own list after they went: only rows the site took that nobody saw in; what was read otherwise stays. */
-export const seenIn = (run: ListRun, rows: Readonly<Record<number, OnPage>>): ListRun => ({
+export const seenIn = (run: ListRun, rows: Readonly<Record<number, OnPage>>, alike: readonly number[] = []): ListRun => ({
   ...run, states: Object.fromEntries(Object.entries(run.states).map(([row, now]) => {
     const page = rows[Number(row)]
-    if (!page || !toSee(now)) return [row, now]
+    if (!toSee(now)) return [row, now]
+    if (!page) return [row, alike.includes(Number(row)) ? { ...now, alike: true as const } : now]
     const seen: ListRowNow = { ...now, page }
     delete seen.unseen
     return [row, seen]

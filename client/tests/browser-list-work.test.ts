@@ -1619,6 +1619,17 @@ describe('looked for on the site once the rows went', () => {
     })
   }
 
+  it('the like of one row was there before: that row alone is kept as such, for its words on the card', async () => {
+    let was: readonly string[] = []
+    const { w } = shown(FURNITURE, (ask, at) => { was = held(at, FURNITURE)[1]; return list(held(at, FURNITURE), ask.table) })
+    const alike = await through(w)
+    assert.ok(Object.values(alike.states).every(x => !x.alike))
+    await gone(w)
+    const again: ReturnType<typeof world> = world(FURNITURE, { end: () => UNSEEN, look: async ask => (ask.after ? list(held(again, FURNITURE), ask.table) : list([was], { rows: [] })) })
+    const v = await through(again)
+    assert.deepEqual(listTableView(v.table, v.edits, v.states).rows.map(r => [r.is, r.alike]), FURNITURE.table.rows.map((_, i) => (i === 1 ? ['unknown', true] : ['done', false])))
+  })
+
   it('what was read back as another value stays so, whatever the page shows; the row in doubt too', async () => {
     const { w, asks } = shown(FURNITURE, (ask, at) => list(held(at, FURNITURE), ask.table), { end: n => (n === 3 ? { kind: 'done', business: 'differs' } : UNSEEN) })
     const v = await through(w)
