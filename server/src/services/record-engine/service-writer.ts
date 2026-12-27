@@ -111,6 +111,8 @@ export interface ServiceTransitionInput {
   note?: string
   /** The record's own title from now on, by the one title rule. Kept in the ledger as `record.title` before / after. */
   title?: string
+  /** The title until now was its writer's own, told to nobody: the ledger keeps only the new one (`before` null). */
+  titleWasOwn?: true
   /** Keep the entry as a decision with this reason (approving, sending back). */
   decisionReason?: string
   /** Also tell these members (besides the assignee and next actor). */
@@ -486,7 +488,7 @@ export function createServiceRecordWriter(deps: Pick<RecordEngineDeps, 'companyD
       }
       const titled = input.title === undefined ? { title: row.title } : normalizeRecordTitle(input.title)
       if ('error' in titled) return fail('bad-value', titled.error)
-      if (titled.title !== row.title) changes.push({ field: RECORD_TITLE_CHANGE, before: row.title, after: titled.title })
+      if (titled.title !== row.title) changes.push({ field: RECORD_TITLE_CHANGE, before: input.titleWasOwn ? null : row.title, after: titled.title })
       const currentLinks = records.linksFrom([row.id])
       const newLinks: RecordLinkRow[] = []
       for (const [name, targets] of Object.entries(input.links ?? {})) {
