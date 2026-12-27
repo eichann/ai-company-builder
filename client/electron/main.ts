@@ -203,6 +203,7 @@ import { LINES as LSTEP_LINES } from '../browser-lines/lstep'
 import { wireBrowserInspections } from './features/browser/inspect'
 import { wireBrowserWriteLines } from './features/browser/write-lines'
 import { wireBrowserBrowse } from './features/browser/browse'
+import { wireAlreadyThere } from './features/browser/already-there'
 import { browserOperatorToolset } from '../shared/browser-operator-toolsets'
 import { readCsvTable } from '../shared/browser-csv'
 import { wireBrowserWork } from './features/browser/work'
@@ -1317,6 +1318,7 @@ const browserLists = wireBrowserLists({
   server: getServerApiUrl,
   userId: session.userId,
   work: input => browserWorks.work(input),
+  look: wireAlreadyThere(browserBrowses.browse),
   api: browserRunsHttp,
   store: browserListStore,
   changed: companyId => appWindow.send('browserLines:waitingChanged', { companyId }),
