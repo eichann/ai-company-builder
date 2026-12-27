@@ -344,7 +344,7 @@ describe('its draft', () => {
     const requests = () => db.prepare("SELECT s.record_id AS id, s.state FROM record_state s JOIN records r ON r.company_id = s.company_id AND r.id = s.record_id WHERE s.company_id = ? AND r.type = 'reply_request' ORDER BY r.rowid").all(CO) as Json[]
     const mine = requests().at(-1)!
     expect(mine.state).toBe('waiting_reply')
-    await comes([number])
+    await comes([number], { threadId: google.sent.at(-1)!.threadId })
     expect(requests().at(-1)).toEqual({ id: mine.id, state: 'checking' })
     const b = await begin()
     const [to] = (await b.ai('POST', '/outbound-recipients', {})).body.data.recipients
