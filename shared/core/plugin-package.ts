@@ -18,7 +18,8 @@ import { parsePluginManifest } from './plugin-manifest'
 import { MAPPING_SECTIONS, moneyPropertyProblems } from './plugin-mapping'
 import { workContextProblems } from './plugin-work-context'
 import type { PluginStepArrivalWhen } from './triggers'
-import { isMoneyField, parseTypeFile, type TypeDefinition } from './record-types'
+import { isMoneyField, parseTypeFile, reaches, type TypeDefinition } from './record-types'
+import { readOkBy } from './type-rules'
 import { isYamlMap, parseYamlLite } from './yaml-lite'
 
 /**
@@ -100,7 +101,8 @@ export function validatePluginPackage(input: {
         if (a.type === 'role' && !declaredRole(manifest, `role:${a.id}`)) errors.push(`型「${tname}」の audience の役割「${a.id}」は、このプラグインの roles にない役割です`)
       }
       for (const [rname, r] of Object.entries(t.rules ?? {})) {
-        if (r.okBy?.startsWith('role:') && !declaredRole(manifest, r.okBy)) errors.push(`型「${tname}」の決まり「${rname}」の ok_by「${r.okBy}」は、このプラグインの roles にない役割です`)
+        const okWho = r.okBy === undefined ? undefined : readOkBy(r.okBy).who
+        if (okWho?.startsWith('role:') && !declaredRole(manifest, okWho)) errors.push(`型「${tname}」の決まり「${rname}」の ok_by「${r.okBy}」は、このプラグインの roles にない役割です`)
       }
     }
     errors.push(...flowProblems(manifest, owned, stepFiles, uiFiles), ...useProblems(manifest, owned), ...handsProblems(manifest.hands, owned, manifest.uses))
@@ -178,6 +180,31 @@ function openingProblems(name: string, at: PluginStatePoint, opens: PluginStepOp
 }
 
 /**
+ * `on_sent`: the action must be one the person could press then and there with nothing to fill in — of the plugin's own type
+ * (a core やること is finished by the core), from the step's state to another, on a screen, by a person, with no words, value
+ * or approval asked. And the step's AI may move the record nowhere itself: "sent" would stand there before anything went.
+ */
+function onSentProblems(name: string, at: PluginStatePoint, actionName: string, aiActions: readonly string[] | undefined, owned: Record<string, TypeDefinition>): string[] {
+  const where = `手順「${name}」の on_sent「${actionName}」`
+  const t = own(owned, at.type)
+  if (!t) return [`${where}: 型「${at.type}」は、このプラグインの types の型ではありません`]
+  const a = own(t.actions, actionName)
+  if (!a) return [`${where}: 型「${at.type}」にない操作です`]
+  const errors: string[] = []
+  if (a.from && !a.from.includes(at.state)) errors.push(`${where}: 状態「${at.state}」から押せる操作ではありません（from に「${at.state}」がありません）`)
+  if (a.to === null || a.to === at.state) errors.push(`${where}: 記録を次の状態へ動かす操作（to のある操作）にしてください`)
+  if (!reaches(a, { from: 'core', by: 'person' })) errors.push(`${where}: 記録の画面から押せない操作です（via に screen がありません）。進まなかった時に、人が押せる必要があります`)
+  if (!a.who.some(w => w !== 'ai' && w !== 'system')) errors.push(`${where}: 人が押せる操作ではありません（who に人がいません）`)
+  if (a.note === 'required' || Object.keys(a.args).length > 0) errors.push(`${where}: ひとことのメモや値が要る操作は書けません。人が画面で押す操作のままにしてください`)
+  if (a.approval === 'prior') errors.push(`${where}: 承認が要る操作は書けません`)
+  if (a.decision) errors.push(`${where}: 人が決めた事として残る操作（decision: true）は書けません。人が画面で押す操作のままにしてください`)
+  const mine = Object.entries(t.actions).filter(([n]) => !aiActions || aiActions.includes(`${at.type}.${n}`))
+  const moves = mine.filter(([, x]) => x.to !== null && x.who.includes('ai') && reaches(x, { from: 'run', by: 'ai' })).map(([n]) => n)
+  if (moves.length > 0) errors.push(`${where}: この手順の AI が、送る前に自分で記録を動かせます（${moves.join('・')}）。actions に、それ以外の操作だけを書いてください（無ければ []）`)
+  return errors
+}
+
+/**
  * A step started by an outside signal: its record is somebody's (`assignee`, whose AI runs it) and keeps the outside's
  * number in a short text field, which the signal's value is compared with letter for letter.
  */
@@ -220,6 +247,7 @@ function flowProblems(manifest: PluginManifest, owned: Record<string, TypeDefini
     }
     if (step.for) point(`手順「${name}」`, step.for)
     if (step.for && step.opensOn) errors.push(...openingProblems(name, step.for, step.opensOn, owned))
+    if (step.for && step.onSent) errors.push(...onSentProblems(name, step.for, step.onSent, step.actions, owned))
     if (isArrivalStep(step)) errors.push(...arrivalProblems(name, step.when, owned, !!manifest.uses))
     for (const a of step.actions ?? []) {
       const [type, action] = a.split('.')

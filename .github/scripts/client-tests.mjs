@@ -27,6 +27,7 @@ const MACOS = {
   // not a shipped platform). These tests spawn real children through them.
   'tests/agent-env.test.ts': 'spawns through the /bin/sh fd-closing wrapper',
   'tests/host-process.test.ts': 'the /bin/sh fd-closing wrapper itself',
+  'tests/document-preview-mac.test.ts': "asks macOS's own Quick Look what it draws",
   'tests/program-start-run.test.ts': 'starts found programs of every use through the /bin/sh wrapper',
   'tests/disk-key.test.ts': 'compares diskKey with what the case-insensitive APFS volume does',
   'tests/commit-message.test.ts': 'spawns a fake CLI through claude-oneshot (the /bin/sh wrapper)',
@@ -55,6 +56,7 @@ const MACOS = {
   'tests/browser-list-electron.test.ts': 'launches the real Electron app, which needs a display',
   // One row read off a page, entered into another once, and read back there: same reason.
   'tests/browser-one-row-electron.test.ts': 'launches the real Electron app, which needs a display',
+  'tests/browser-reading-electron.test.ts': 'launches the real Electron app, which needs a display',
   // How far one job goes from a site's list to another site, stage by stage: same reason.
   'tests/browser-sample-through-electron.test.ts': 'launches the real Electron app, which needs a display',
   // What a held window lets out (「送る前に止める」): the unit tests show the rules, only a real window shows that nothing gets past.

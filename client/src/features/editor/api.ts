@@ -37,11 +37,25 @@ export type EditorRefusals = ElectronPort<'reservedPathRefusal'>
  */
 export type DocViewControls = ElectronPort<'openDocView' | 'closeDocView' | 'setDocViewBounds' | 'setDocViewZoom' | 'reloadDocView' | 'onDocViewEvent' | 'setDocViewReview' | 'findDocViewQuote' | 'openDocViewDriveVideo' | 'playDocViewDriveVideo' | 'playDocViewLinkedVideo'>
 
+/** A Word or Excel file drawn to be read (main hands over its markup; only a closed frame shows it). */
+export type DocumentPreviews = ElectronPort<'openDocumentPreview'>
+
+export function openDocumentPreview(filePath: string, previews: DocumentPreviews = window.electronAPI) {
+  return previews.openDocumentPreview(filePath)
+}
+
 /** 「ほかのアプリで開く」: a video the editor cannot play, handed to this computer's own app for it. */
 export type VideoOutbound = ElectronPort<'openVideo'>
 
 export function openVideoInOtherApp(filePath: string, outbound: VideoOutbound = window.electronAPI) {
   return outbound.openVideo(filePath)
+}
+
+/** Hands a document to the app the member always uses for it. */
+export type OwnAppOutbound = ElectronPort<'openDocument'>
+
+export function openInOwnApp(filePath: string, outbound: OwnAppOutbound = window.electronAPI) {
+  return outbound.openDocument(filePath)
 }
 
 /** Opening a link of a document in the member's browser, after they said yes. */

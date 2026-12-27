@@ -258,7 +258,7 @@ test('client/shared imports only itself and the repository shared/', () => {
  * cards, the run (work.ts), the server and Electron reach it only through the ports it is handed.
  */
 const PAGE_OPERATION_MAY_IMPORT = [
-  'shared/browser-browse', 'shared/browser-frame-writes', 'shared/browser-work-outcome', 'shared/browser-operator-trail', 'shared/browser-operator-toolsets', '../shared/core/browser-run-log',
+  'shared/browser-browse', 'shared/browser-frame-writes', 'shared/browser-work-outcome', 'shared/browser-operator-trail', 'shared/browser-operator-answer', '../shared/core/browser-run-log',
 ]
 
 test('the browser operator\'s loop knows no permission, card, server or window shell: it imports only the page\'s and the answers\' rules', () => {
@@ -294,6 +294,7 @@ const HOST_PROCESS_CALLERS: Record<string, string> = {
   'electron/agents/claude-web-reader.ts': 'agentEnv',
   'electron/agents/claude-second-opinion.ts': 'agentEnv',
   'electron/agents/claude-browser-operator.ts': 'browserOperatorEnv: built from nothing',
+  'electron/features/document-preview/quick-look.ts': 'macOS\'s own tools: where they are, HOME and TMPDIR',
   'electron/voice-probe.ts': 'VOICE_HELPER_ENV: the few names the app\'s own helper reads',
 }
 

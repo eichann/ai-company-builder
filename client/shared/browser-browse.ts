@@ -17,7 +17,7 @@ import { browserRunAddressPattern, browserRunLabel, type BrowserRunLogStep } fro
 import { BROWSER_RUN_BUDGETS } from '../../shared/core/browser-run-budget'
 import type { BrowserCard } from '../../shared/core/browser-card'
 import { BROWSER_REQUEST_SERVER } from './browser-plans'
-import { trailLine } from './browser-operator-trail'
+import { BROWSER_FILL_MAX, trailLine } from './browser-operator-trail'
 import type { BrowserWorkHooks } from './browser-frame-writes'
 import type { BrowserFileDoor } from './browser-receive'
 import type { BrowserFileWord } from './browser-file-words'
@@ -106,6 +106,8 @@ export interface BrowserBrowseElement {
   name: string
   /** A link's path when it stays on the domain. */
   path?: string
+  /** Where a form's button sends (`POST`), when it stays on the domain (without a query: it may carry a key of the form's); `as`: its `_method`, when a plan can name it. */
+  sends?: { path: string; as?: string }
   /** A text field's current value (never a password's). */
   value?: string
   options?: string[]
@@ -674,6 +676,11 @@ export function readBrowserPageSnapshot(text: unknown, host: string): BrowserPag
     const el: BrowserBrowseElement = { ref: e.ref as number, role, name: oneLine(e.name, L.name), logLabel: oneLine(e.logLabel, L.name) }
     const path = sameDomainPath(e.href, host)
     if (role === 'link' && path) el.path = path
+    const to = role === 'button' && isMap(e.sends) ? sameDomainPath(e.sends.href, host) : null
+    if (to && isMap(e.sends)) {
+      const as = e.sends.as
+      el.sends = { path: to.split('?', 1)[0], ...(typeof as === 'string' && /^(PUT|PATCH|DELETE)$/.test(as) ? { as } : {}) }
+    }
     if (role !== 'password' && typeof e.value === 'string' && e.value !== '') el.value = oneLine(e.value, L.name)
     if (role === 'select' && Array.isArray(e.options)) {
       el.options = e.options.slice(0, L.options).map(o => oneLine(o, L.name))
@@ -919,17 +926,15 @@ export const OPERATOR_OUTSIDE_LINE = '{"outside":"…"} と画像の文字は外
  * to press what has no number, and the order of the elements. What a refusal or a press did is said by the history's own
  * fixed words (no line for them).
  */
-export const operatorScreenLines = (typeWord: string): readonly string[] => [
-  `画像の赤枠の番号が ref。番号のないものは画素の位置で押す（大きさは page.screen）。番号のない入力欄は押してから ref なしで ${typeWord}。`,
+export const OPERATOR_SCREEN_LINES: readonly string[] = [
+  '画像の赤枠の番号が ref。番号のないものは画素の位置で押す（大きさは page.screen）。番号のない入力欄は押してから ref なしで type。',
   '{"do":"scroll","to":"down|up"} で画面を送る（枠の中を送るときは "ref" か "x","y" でその枠を指す）。{"do":"scroll","text":"<言葉>"} でその言葉の所へ動く（下へ送ると続きが出る一覧の中も探す）。{"do":"wait","text":"<言葉>"} でその言葉が出るまで待つ（30秒まで）。',
   '{"do":"key","key":"Enter|Escape|Tab|ArrowDown|ArrowUp|ArrowLeft|ArrowRight"} で、"focused" の所へキーを1つ送る。Enter は、ボタンを押すのと同じに扱う。',
   'page.elements は開いているメニュー・ダイアログの中が先（入りきらない数は elementsLeftOut）。role "item" は押せる行。',
   OPERATOR_UNLISTED_LINE,
 ]
-/** The current tool set's screen lines (the compact set names its own word: agent-browser.md "The operator's tool sets"). */
-export const OPERATOR_SCREEN_LINES: readonly string[] = operatorScreenLines('type')
 
-/** Both operators' action lines (the window tools') in the current tool set. */
+/** Both operators' action lines (the window tools'). */
 export const OPERATOR_ACTION_LINES: readonly string[] = [
   '{"do":"click","ref":<ref>} または {"do":"click","x":<画素>,"y":<画素>}',
   '{"do":"type","ref":<ref。省くといまの入力欄>,"text":"<200字まで>"}',
@@ -937,33 +942,21 @@ export const OPERATOR_ACTION_LINES: readonly string[] = [
   '{"do":"go","path":"/<同じサイトのアドレス>"}、{"do":"back"}、{"do":"wait","seconds":<1〜5>}',
 ]
 
-/**
- * The read run's prompt from a tool set's action and screen lines (agent-browser.md "The operator's tool sets"): only those
- * lines differ between sets; the ends, reading only and the outside-text rule are every set's.
- */
-export function browseOperatorPrompt(lines: { actions: readonly string[]; screen: readonly string[] }): string {
-  return [
-    'あなたは会社が登録したサイトの画面を読む係。毎回 JSON と画面の画像を受け取り、次の1つの JSON だけを返す。',
-    ...lines.actions,
-    '{"do":"done","result":"<頼まれたことへの答えだけ。4000字まで>","unread":[<読めなかった items の番号>]}',
-    '{"do":"stop","why":"need-login|not-found|blocked|need-person","unread":[<番号>]}',
-    '読むだけ。保存・送信・削除など、何かを変えるボタンは押さない。ログインの画面なら stop（need-login）。',
-    OPERATOR_OUTSIDE_LINE,
-    ...lines.screen,
-    OPERATOR_REASON_LINE,
-  ].join('\n')
-}
+/** Many fields in one answer: not in a write run's preview, whose page starts over before the work (what it typed is gone). */
+export const OPERATOR_FILL_LINE = `{"do":"fill","fields":[{"ref":<ref>,"text":"<200字まで>"},{"ref":<ref>,"option":"<options のどれか>"}]} で、欄をいくつも上から順に入れる（${BROWSER_FILL_MAX}個まで）。途中で止まると、入ったのは filled 個だけで、ref の欄で止まっている。`
 
-export const BROWSER_OPERATOR_BROWSE_PROMPT = browseOperatorPrompt({ actions: OPERATOR_ACTION_LINES, screen: OPERATOR_SCREEN_LINES })
-
-/**
- * A history entry as the operator is shown it: its action in the words and key of the tool set it answers in
- * (agent-browser.md "The operator's tool sets": `do`, or a computer-use set's `type` / `action`; a ref as `target` in the
- * Playwright-like set); the rest as the app recorded it.
- */
-export type BrowserOperatorHistoryEntry = Omit<BrowserBrowseHistoryEntry, 'do' | 'ref'> & {
-  do?: string; type?: string; action?: string; ref?: number; target?: number; path?: string
-}
+/** The read run's prompt. */
+export const BROWSER_OPERATOR_BROWSE_PROMPT = [
+  'あなたは会社が登録したサイトの画面を読む係。毎回 JSON と画面の画像を受け取り、次の1つの JSON だけを返す。',
+  ...OPERATOR_ACTION_LINES,
+  OPERATOR_FILL_LINE,
+  '{"do":"done","result":"<頼まれたことへの答えだけ。4000字まで>","unread":[<読めなかった items の番号>]}',
+  '{"do":"stop","why":"need-login|not-found|blocked|need-person","unread":[<番号>]}',
+  '読むだけ。保存・送信・削除など、何かを変えるボタンは押さない。ログインの画面なら stop（need-login）。',
+  OPERATOR_OUTSIDE_LINE,
+  ...OPERATOR_SCREEN_LINES,
+  OPERATOR_REASON_LINE,
+].join('\n')
 
 /** `reopen`: the app asked for the page to be opened again (`unknown-reopen`), so a `go` to its own address keeps the screen its `#` names. Never the operator's to say. */
 export interface BrowserActHow { reopen?: boolean }
@@ -976,7 +969,7 @@ export interface BrowserActHow { reopen?: boolean }
 export type BrowserFillLost = 'kept-back' | 'unsent' | 'unsure'
 
 export interface BrowserBrowseHistoryEntry {
-  /** `fill`: many fields in one answer (browser-operator-fill.ts); `ref` is then the field it stopped at. */
+  /** `fill`: many fields in one answer (browser-operator-answer.ts); `ref` is then the field it stopped at. */
   do: BrowserBrowseAction['do'] | BrowserAttachAction['do'] | 'fill'
   ref?: number
   /**
@@ -1076,6 +1069,7 @@ export function pageMaterial(p: BrowserPageSnapshot): unknown {
     elements: p.elements.map(e => ({
       ref: e.ref, role: e.role, name: o(e.name),
       ...(e.path !== undefined ? { path: o(e.path) } : {}),
+      ...(e.sends ? { sendsTo: { method: 'POST', path: o(e.sends.path), ...(e.sends.as ? { _method: e.sends.as } : {}) } } : {}),
       ...(e.value !== undefined ? { value: o(e.value) } : {}),
       ...(e.options ? { options: e.options.map(o) } : {}),
       ...(e.optionsLeftOut ? { optionsLeftOut: optionsLeftOutWords(e.optionsLeftOut) } : {}),
@@ -1090,12 +1084,15 @@ export function pageMaterial(p: BrowserPageSnapshot): unknown {
   }
 }
 
+/** Said beside the company's steps, in the material itself (no prompt line for a run without them). */
+export const COMPANY_STEPS_HOW = '会社が決めた、このサイトの進み方。これに沿い、画面が違う時は自分で道を探す。'
+
 /** The material of one step: the request (outside text), the page now (outside text), the operator's own steps so far. */
 export function browseMaterial(input: {
   task: string
   items: readonly string[]
   page: BrowserPageSnapshot
-  history: readonly BrowserOperatorHistoryEntry[]
+  history: readonly BrowserBrowseHistoryEntry[]
   /** The operator's notes from its previous step (its own words, outside text to it as well). */
   notes?: string
   round: number
@@ -1103,10 +1100,13 @@ export function browseMaterial(input: {
   retry?: string | null
   /** The run can receive a file: the app's fixed sentence. */
   files?: string
+  /** The company's own steps of this site (its shared Skill), or absent: the operator finds the way. */
+  steps?: string | null
 }): unknown {
   const o = (s: string): OutsideValue => outsideValue(s)
   return {
     task: o(input.task),
+    ...(input.steps ? { companySteps: { how: COMPANY_STEPS_HOW, text: input.steps } } : {}),
     items: input.items.map((heading, i) => ({ number: i + 1, heading: o(heading) })),
     page: pageMaterial(input.page),
     history: input.history.map(h => ({ ...h })),
@@ -1154,7 +1154,9 @@ export function browseHeading(v: unknown): string | null {
 
 export const BROWSER_BROWSE_WORDS = {
   off: 'ブラウザ操作は、このアプリではまだ使えません。ユーザーにそう伝えてください。',
+  badPart: 'part（会社の Skill の名前）と record（記録の id）を書き、site・task・items・answers は書かずに、もう一度呼んでください。with は、名前が違う欄だけを { 部品の項目: 記録の欄 } で書きます。サイトは見ていません。',
   badInput: '頼み方の形が正しくありません。site（下の一覧のサイト）、task（してほしいことを文で）、items（読んでほしいものの見出し。10個まで、各40字まで）を入れて、もう一度呼んでください。',
+  badAnswers: 'answers の形が正しくありません。答えの候補を2〜6個、同じものを入れずに、各60字まで（「」は使わない）で入れて、もう一度呼んでください。',
   notAllowed: 'このサイトは、会社の設定でいまは使えません。ユーザーにそう伝えてください。',
   notGranted: 'ユーザーには、このサイトを AI に見てもらう許可がありません。管理者に頼むようユーザーに伝えてください。',
   stopped: 'AI の動きが止められているため、サイトを見ませんでした。ユーザーにそう伝えてください。',
@@ -1210,6 +1212,7 @@ export const BROWSER_BROWSE_CARD_WORDS = {
   /** A number the app counted in a file the site handed out. */
   countedIn: (text: string, line: string) => `${text}（${line}）`,
   toldAi: '「頼んだもの」のうち、数字と日付は相談の AI にも渡しました。番号と画面の行は渡していません。',
+  toldAiChoice: '「頼んだもの」のうち、数字と日付と、会社が決めた選択肢のどれかは、相談の AI にも渡しました。番号と画面の行は渡していません。',
   note: 'AI がサイトの画面を読んでまとめたものです。機械で確かめた値ではありません。大事な値は、サイトの画面で確かめてください。',
 } as const
 
@@ -1223,7 +1226,9 @@ export function browseCard(input: {
   outcome: { kind: 'done'; result: string } | { kind: 'stopped'; why: BrowserBrowseStop }
   unread: readonly number[]
   /** The headings whose value the app read off the page itself (browser-carried.ts), each shown with the page's line. */
-  carried?: ReadonlyArray<{ label: string; text: string; from: { line: string } }>
+  carried?: ReadonlyArray<{ label: string; text: string; shown?: string; from: { line: string } }>
+  /** The card shows a reading with its grounds and its picture, itself told as an AI's: no second note about it. */
+  reading?: boolean
   /** The most frames it could not read on one page it saw. */
   framesUnread?: number
   /** They were counted in a file, not read off the page. */
@@ -1236,7 +1241,7 @@ export function browseCard(input: {
   // A map or an advertisement is a frame too: with all that was asked for read, it is no warning.
   const aside = readAllAsked(done, input.items, input.unread)
   const carriedOf = (h: string) => input.carried?.find(v => v.label === h)
-  const told = input.carried?.length ? [C.toldAi] : []
+  const told = input.carried?.length ? [input.carried.some(v => v.shown !== undefined) ? C.toldAiChoice : C.toldAi] : []
   const asides = [...(input.counted ? told : []), ...(aside ? frames : [])]
   const result = input.outcome.kind === 'done' && input.outcome.result.trim() !== '' ? input.outcome.result : null
   return {
@@ -1249,13 +1254,13 @@ export function browseCard(input: {
         heading: C.asked,
         rows: input.items.map((h, i) => ({
           label: h,
-          value: done && !input.unread.includes(i + 1) ? { status: 'read' as const, text: carriedOf(h) ? (input.counted ? C.countedIn : C.readFrom)(carriedOf(h)!.text, carriedOf(h)!.from.line) : C.readOk } : { status: 'unreadable' as const },
+          value: done && !input.unread.includes(i + 1) ? { status: 'read' as const, text: carriedOf(h) ? (input.counted ? C.countedIn : C.readFrom)(carriedOf(h)!.shown ?? carriedOf(h)!.text, carriedOf(h)!.from.line) : C.readOk } : { status: 'unreadable' as const },
         })),
       }] : []),
     ],
     checks: [],
     // A number the app counted: `note` would be untrue of it, and what the consultation AI was told is no warning.
-    notes: [...(input.counted ? [] : [C.note, ...told]), ...(aside ? [] : frames)],
+    notes: [...(input.counted || input.reading ? [] : [C.note]), ...(input.counted ? [] : told), ...(aside ? [] : frames)],
     ...(asides.length > 0 ? { asides } : {}),
   }
 }

@@ -16,21 +16,23 @@ import {
 } from '../../../shared/browser-browse'
 import { carriedWordsForAi, localMinute } from '../../../shared/browser-carried'
 import type { CarriedValues } from './carried-values'
+import { readingWordsForAi } from '../../../shared/browser-reading'
 import type { BrowserInspectionView } from '../../../shared/browser-inspection'
 import type { WorkAnswer } from '../../../shared/browser-frame-writes'
 import { BROWSER_OPERATOR_REFUSED_WORDS } from '../../../shared/browser-operator'
 import { createOperatorTrail } from '../../../shared/browser-operator-trail'
-import { DEFAULT_BROWSER_OPERATOR_TOOLSET, type BrowserOperatorToolset } from '../../../shared/browser-operator-toolsets'
 import { BROWSER_WORDS, noWindowWords, type BrowserRunWindow } from '../../../shared/browser-operation'
 import { BROWSER_RUN_ID_RE, BROWSER_RUN_LIMITS, type BrowserRunEndReason, type BrowserRunLogStep, type BrowserRunOutcome } from '../../../../shared/core/browser-run-log'
 import type { BrowserAiSwitch } from './ai-switch'
 import type { BrowserContext } from './context'
 import type { BrowserLinesAnswer, BrowserRunsApi } from './lines-api'
 import { createFileReading } from './file-reading'
-import { FILE_NOTE, fileWordsForAi } from '../../../shared/browser-file-words'
+import { FILE_NOTE, fileWordsForAi, ROWS_LABEL } from '../../../shared/browser-file-words'
 import type { ReceiveStore } from './receive-file'
 import { NO_PAGE_WRITES, operatePage } from './page-operation'
 import { readPageValues } from './page-values'
+import { PART_WORDS, type OpenPart, type PartAsk } from './part'
+import { readForPerson } from './reading'
 import { sendEnd, type PendingEnds } from './pending-ends'
 import type { PreviewOperator } from './preview'
 import { safeLog, type SafeLog, logId, logCode } from '../../app-log'
@@ -63,12 +65,12 @@ export interface BrowserBrowseDeps {
   log?: Pick<SafeLog, 'warn' | 'info'>
   /** Ends the server did not hear (a lost `finish`): retried, and flushed before this member's next task. */
   pendingEnds?: PendingEnds
-  /** This PC's tool set for the operator (agent-browser.md "The operator's tool sets"), read once per run; absent: `current`. */
-  toolset?: () => BrowserOperatorToolset
   /** Where the values read for the consultation's headings are held for its next write task; absent: none is read. */
   carried?: CarriedValues
   /** Where a file the site hands out lies while it is read (receive-file.ts); absent, or no `carried`: every download stays refused. */
   receive?: () => ReceiveStore
+  /** What a company's Skill reads for one of its records (part.ts); absent: no Skill can be named. */
+  part?: OpenPart
   /** The waits before the operator is asked again after no answer (tests shorten them). */
   againMs?: readonly number[]
 }
@@ -108,14 +110,21 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
 
   /** The consultation AI's read task: a card for the member, fixed words for the AI. Off: nothing read, started or sent. */
   async function browse(input: {
-    companyId: string; conversationId: string | null; site: string; task: string; items: readonly string[]; signal: AbortSignal
+    companyId: string; conversationId: string | null; site: string; task: string; items: readonly string[]; answers?: readonly string[]; signal: AbortSignal; /** Instead of the site, the task and the items: the Skill and the record say them. */ part?: PartAsk
   }): Promise<BrowserBrowseOutcome> {
     const refused = (words: string): BrowserBrowseOutcome => ({ kind: 'refused', words })
     if (!deps.aiSwitch()) return refused(W.off)
     const userId = deps.userId()
     if (!userId || !BROWSER_COMPANY_ID_RE.test(input.companyId)) return refused(W.failed)
     const { companyId } = input
-    const host = input.site
+    if (input.part && (!deps.part || !deps.carried || !input.conversationId)) return refused(PART_WORDS.off)
+    const opened = input.part ? await deps.part!(companyId, input.part) : null
+    if (opened && 'refused' in opened) return refused(opened.refused)
+    if (deps.userId() !== userId || input.signal.aborted) return refused(W.interrupted)
+    const part = opened?.part ?? null
+    const host = part?.site ?? input.site
+    const task = part?.task ?? input.task
+    const items = part ? part.gives.map(g => g.label) : input.items
     // Only a domain the company registered (its current valid policy): the request's host is a name, nothing more.
     if (!deps.registered(companyId, host)) return refused(W.notAllowed)
     if (deps.stopped(companyId)) return refused(W.stopped)
@@ -149,8 +158,6 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
     }
 
     const steps: BrowserRunLogStep[] = []
-    // One tool set for the whole run: only what the operator is told and how its answer is read (the same actions after).
-    const toolset = deps.toolset?.() ?? DEFAULT_BROWSER_OPERATOR_TOOLSET
     let outcome: BrowserRunOutcome = 'failed'
     let reason: BrowserRunEndReason | undefined
     let entered = false
@@ -175,9 +182,12 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
       // `ai` mode: every write the page makes is refused, whatever the operator presses (step ⑤ adds writes).
       // Left in `finally` whatever `enter` answers or throws (a gate attached late must not keep the window in `ai` mode).
       entered = true
-      const renew = async () => (await deps.api.runContinue(companyId, runId, { wait: true })).kind === 'ok'
-      const files = deps.receive && deps.carried && input.conversationId ? createFileReading({
-        store: deps.receive(), target: input.task, items: input.items, today: localMinute(new Date(now()).toISOString()).slice(0, 10), renew, signal: cut.signal, current, timeLeft: () => deadline - now(),
+      // A Skill's reading of a page is declared: a file is no answer to it.
+      const files = deps.receive && deps.carried && input.conversationId && !part ? createFileReading({
+        store: deps.receive(), target: input.task,
+        // How many rows, where nothing was asked for: a file is said to be of something.
+        items: input.items.length > 0 ? input.items : [ROWS_LABEL], today: localMinute(new Date(now()).toISOString()).slice(0, 10),
+        renew: async () => (await deps.api.runContinue(companyId, runId, { wait: true })).kind === 'ok', signal: cut.signal, current, timeLeft: () => deadline - now(),
         ask: async (prompt, material, signal, timeoutMs) => {
           const step = await operator.step({ cli: resolved.cli, model: operator.model, parentEnv, prompt, material, signal, timeoutMs: Math.min(L.roundMs, timeoutMs) })
           return step.ok ? step.text : null
@@ -187,7 +197,7 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
       if (!(await win.enter(() => deps.stopped(companyId) || !current(), undefined, files?.door))) { reason = win.signingIn?.() ? 'need-login' : 'refused'; return refused(win.signingIn?.() ? BROWSER_WORDS.signingIn : W.failed) }
 
       // Its trail for the member's card only (outside text: never the chat AI's words or the server's log).
-      const trail = createOperatorTrail('browse', toolset)
+      const trail = createOperatorTrail('browse')
       // The server's last refusal of a step, for the consultation AI's words.
       let refusal: Exclude<BrowserLinesAnswer, { kind: 'ok' }> | null = null
       // The server asks again before every step: the PC, the setting, the stop, the person's level; the lease renewed.
@@ -199,12 +209,12 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
       }
       const got = await operatePage({
         win,
-        operator: { toolset, prompt: 'browse', ask: turn => operator.step({ cli: resolved.cli, model: operator.model, parentEnv, prompt: 'browse', toolset, ...turn }) },
+        operator: { prompt: 'browse', ask: turn => operator.step({ cli: resolved.cli, model: operator.model, parentEnv, prompt: 'browse', ...turn }) },
         task: {
-          host, items: input.items.length, values: [],
-          material: turn => browseMaterial({ task: input.task, items: input.items, ...turn, ...(files ? { files: FILE_NOTE } : {}) }),
+          host, items: items.length, values: [],
+          material: turn => browseMaterial({ task, items, ...(part ? { steps: part.steps } : {}), ...(files ? { files: FILE_NOTE } : {}), ...turn }),
           read: (text, page) => {
-            const parsed = parseBrowseAnswer(text, { snapshot: page, items: input.items.length })
+            const parsed = parseBrowseAnswer(text, { snapshot: page, items: items.length })
             if ('problem' in parsed) return parsed
             const answer: WorkAnswer = parsed.answer.do === 'done' ? { ...parsed.answer, checks: [], comparedName: null }
               : parsed.answer.do === 'stop' ? { ...parsed.answer, question: null } : parsed.answer
@@ -234,30 +244,44 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
       if (end.kind === 'stopped') reason = end.why
       // The headings' values off the page the operator ended on (page-values.ts), what a stop meanwhile leaves out aside: what
       // the operator had read by then is still the member's card.
+      const asked = items.flatMap((_, i) => (answer.unread.includes(i + 1) ? [] : [i]))
       // Once a file was read, its numbers are the answer or there is none: never one of the screen's in their place.
       const file = answer.do === 'done' ? files?.result() ?? null : null
-      const items = file?.read?.labels ?? input.items
-      const unread = file?.read ? file.read.values.flatMap((v, i) => (v.value.kind === 'unsure' ? [i + 1] : [])) : answer.unread
-      const labels = file?.read ? items : items.filter((_, i) => !unread.includes(i + 1))
+      const labels = file?.read ? file.read.labels : asked.map(i => items[i])
+      const reader = part?.reader(asked)
+      const renew = async () => (await deps.api.runContinue(companyId, runId)).kind === 'ok'
       const read = file?.read ? file.read.values : deps.carried && input.conversationId && answer.do === 'done' ? await readPageValues({
-        runId, ...(deps.log ? { log: deps.log } : {}), win, task: input.task, labels, operator, cli: resolved.cli, parentEnv, signal: cut.signal, current, timeLeft: () => deadline - now(),
-        renew: async () => (await deps.api.runContinue(companyId, runId)).kind === 'ok',
+        runId, ...(deps.log ? { log: deps.log } : {}), win, task, labels, ...(reader ? { by: reader } : {}), operator, cli: resolved.cli, parentEnv, signal: cut.signal, current, timeLeft: () => deadline - now(),
+        renew,
       }) : []
+      // What was asked for, understood by an AI without tools and shown beside the page's own lines. `carried` holds the two
+      // hours it is kept for: without it nothing is read.
+      const answers = input.answers ?? []
+      // A Skill's own answers are declared: nothing is left to understand.
+      const reading = deps.carried && !part && !file?.read && answer.do === 'done' ? await readForPerson({
+        win, task: input.task, answers, operator, cli: resolved.cli, parentEnv, signal: cut.signal, renew, current, timeLeft: () => deadline - now(),
+        none: why => (deps.log ?? safeLog).info('[browser] page not read for the person', { run: logId(runId), why: logCode(why) }),
+      }) : null
       // Kept for this member only, in memory: the card is the one place what the operator read is shown.
       if (deps.userId() !== userId) { outcome = 'stopped'; reason = 'context-changed'; return refused(W.interrupted) }
-      const carried = deps.carried?.keep({ userId, companyId, conversationId: input.conversationId }, host, labels, read) ?? []
+      const carried = deps.carried?.keep({ userId, companyId, conversationId: input.conversationId }, host, labels, read, part ? asked.map(i => part.gives[i]) : []) ?? []
       // Asked for and not held (not read for certain, or a secret): said, so the AI does not look for its number.
-      const missing = read.length > 0 && !file?.read ? labels.filter(l => !carried.some(c => c.label === l)) : []
+      const missing = !part && !file?.read && read.length > 0 ? labels.filter(l => !carried.some(c => c.label === l)) : []
+      // A Skill's answer the app could not make sure of is unread, whatever the operator said of it.
+      const unread = part ? items.flatMap((label, i) => (carried.some(c => c.label === label) ? [] : [i + 1]))
+        : file?.read ? file.read.values.flatMap((v, i) => (v.value.kind === 'unsure' ? [i + 1] : [])) : answer.unread
+      const shown = file?.read ? file.read.labels : items
       const k = key(userId, companyId, runId)
       const readAt = new Date(now()).toISOString()
-      const view = (values: typeof carried): BrowserInspectionView => ({
-        card: browseCard({ host, items, outcome: end, unread, carried: values, ...(got.framesUnread ? { framesUnread: got.framesUnread } : {}), ...(file?.read ? { counted: true } : {}) }),
-        readAt, siteLabel: host, trail: [trail.view()], ...(file?.read?.counted && values.length > 0 && values.length === read.filter(r => r.line !== null).length ? { counted: file.read.counted } : {}),
+      const view = (values: typeof carried, seen: typeof reading): BrowserInspectionView => ({
+        card: browseCard({ host, items: shown, outcome: end, unread, carried: values, reading: !!seen, ...(file?.read ? { counted: true } : {}), ...(got.framesUnread ? { framesUnread: got.framesUnread } : {}) }),
+        readAt, siteLabel: host, trail: [trail.view()],
+        ...(file?.read?.counted && values.length > 0 && values.length === read.filter(r => r.line !== null).length ? { counted: file.read.counted } : {}), ...(seen ? { reading: { ...seen, ...(seen.answer === null && end.kind === 'done' && end.result.trim() !== '' ? { soFar: end.result } : {}) } } : {}),
       })
-      keep(k, view(carried))
-      // The card's copy of the values goes when they do; the rest of the card stays.
-      if (carried.length > 0) deps.carried?.whenGone(() => { if (cards.has(k)) cards.set(k, view([])) })
-      return { kind: 'card', runId, words: [browseWordsForAi(end.kind === 'done' ? { kind: 'done' } : end, items, unread), !got.framesUnread ? '' : readAllAsked(end.kind === 'done', items, unread) ? FRAMES_UNREAD_ALL_READ_FOR_AI : FRAMES_UNREAD_FOR_AI, carriedWordsForAi(carried, missing), file ? fileWordsForAi(file.last) : ''].filter(w => w !== '').join('\n') }
+      keep(k, view(carried, reading))
+      // The card's copy of the values goes when they do, and the reading with them; the rest of the card stays.
+      if (carried.length > 0 || reading) deps.carried?.whenGone(() => { if (cards.has(k)) cards.set(k, view([], null)) })
+      return { kind: 'card', runId, words: [browseWordsForAi(end.kind === 'done' ? { kind: 'done' } : end, shown, unread), !got.framesUnread ? '' : readAllAsked(end.kind === 'done', shown, unread) ? FRAMES_UNREAD_ALL_READ_FOR_AI : FRAMES_UNREAD_FOR_AI, carriedWordsForAi(carried, missing), file ? fileWordsForAi(file.last) : '', readingWordsForAi(reading, answers.length > 0 && !file?.read)].filter(w => w !== '').join('\n') }
     } finally {
       clearTimeout(timer)
       clearInterval(watchStop)
@@ -268,8 +292,7 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
       // The log and the lock: always told (no value in it); lost to the network = kept and sent again until its lease is
       // over (agent-browser.md "Letting a domain go"; a run past its lease counts as ended on the server anyway).
       const body = { outcome, ...(reason ? { reason } : {}), ...runLogFor(started.value, steps) }
-      // This PC's own record of which tool set the run used (agent-browser.md "The operator's tool sets"); never the server's.
-      ;(deps.log ?? safeLog).info('[browser] operator run ended', { run: logId(runId), phase: logCode('read'), toolset: logCode(toolset), outcome: logCode(outcome), reason: logCode(reason) })
+      ;(deps.log ?? safeLog).info('[browser] operator run ended', { run: logId(runId), phase: logCode('read'), outcome: logCode(outcome), reason: logCode(reason) })
       void sendEnd(deps.pendingEnds, { runId, userId, companyId, until: now() + BROWSER_RUN_LIMITS.leaseMs }, () => deps.api.runFinish(companyId, runId, body))
     }
   }

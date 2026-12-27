@@ -139,6 +139,11 @@ export interface RunSubjects<Refused> {
    */
   routeRefusal?(member: RunSubjectMember, run: RunSubjectLiveRun, route: string, params: Readonly<Record<string, string | undefined>>): Refused | null
   /**
+   * The records such a run is kept to, of those its member reads; null when it is not. Asked with every call, and put on
+   * the member the call's services are given (routes/record-ai-auth.ts), so each read, count and link is within it.
+   */
+  recordsWithin?(member: RunSubjectMember, run: RunSubjectLiveRun): ReadonlySet<string> | null
+  /**
    * Inside the transaction of a write the run makes, right before it (`writeFence`): the subject's refusal when the run may
    * not write now — what it began from no longer holds. Reads only: a refusal rolls the write back. Absent: nothing to ask.
    */
@@ -154,6 +159,11 @@ export interface RunSubjects<Refused> {
    * record they do not read). Absent: never hidden.
    */
   hides?(member: RunSubjectMember, run: RunSubjectLiveRun): boolean
+  /**
+   * Whether the run's work ends where it stands, though its record has not moved: what is left is its person's press (a
+   * step with `on_sent` whose mail is prepared). Absent: a run whose record stayed is not over.
+   */
+  endsHere?(member: RunSubjectMember, run: RunSubjectLiveRun): boolean
   /** Whether a record token may be bound to this run at all (B PR 5a: a PC job's run); absent → only a record's run. */
   bindsTokens?(run: RunSubjectLiveRun): boolean
 }

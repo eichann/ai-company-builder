@@ -24,23 +24,26 @@ fields:
   next_actor:    { label: 次に動く人, kind: person, source: server }
   waiting_on:    { label: 待っている相手, kind: text, source: server }
   due:           { label: いつまでに, kind: date, source: server }
-states: [preparing, to_send, waiting, replied, settled, cancelled]
-state_labels: { preparing: 聞く文を用意中, to_send: 送る番, waiting: 返事待ち, replied: 決める番, settled: 決まった, cancelled: 取り消し }
+states: [preparing, to_write, to_send, waiting, replied, settled, cancelled]
+state_labels: { preparing: 聞く文を用意中, to_write: 聞く文を書く番, to_send: 送る番, waiting: 返事待ち, replied: 決める番, settled: 決まった, cancelled: 取り消し }
 initial: preparing
 final: [settled, cancelled]
 actions:
   # ai_on_request: 担当が相談で頼めば、担当の AI が代わりに押せる（自動で進む AI は押せない）。settle には付けない: 決めるのは人
-  write_myself:  { label: 聞く文を自分で書く, from: [preparing, to_send], to: to_send, who: [assignee], ai_on_request: [assignee], args: { inquiry: long_text }, hand_to: assignee, via: [screen, plugin] }
+  write_myself:  { label: 聞く文を自分で書く, from: [preparing, to_write, to_send], to: to_send, who: [assignee], ai_on_request: [assignee], args: { inquiry: long_text }, hand_to: assignee, via: [screen, plugin] }
   drafted:       { label: 聞く文ができた, from: [preparing], to: to_send, who: [ai], args: { inquiry: long_text }, hand_to: assignee, via: [run] }
-  cannot_draft:  { label: 聞く文を用意できない, from: [preparing], to: to_send, who: [ai], note: required, hand_to: assignee, via: [run] }
+  # 「送る番」には、書けた時だけ進む: 前に聞いた時の文が、送る文として残らない
+  cannot_draft:  { label: 聞く文を用意できない, from: [preparing], to: to_write, who: [ai], note: required, hand_to: assignee, via: [run] }
   sent:          { label: 送った, from: [to_send], to: waiting, who: [assignee], ai_on_request: [assignee], hand_to: assignee, via: [screen, plugin] }
   # メールの返事も電話の答えも、ここに書く。書くと「決める番」に進む: 「返事待ち」の間に残っている答えは、前に聞いた時の物
   answered:      { label: 相手の答えを書く, from: [waiting, replied], to: replied, who: [assignee, ai], args: { answer: long_text }, hand_to: assignee, via: [screen, plugin, run] }
   settle:        { label: この日で決める, from: [replied], to: settled, who: [assignee], args: { settled_on: date }, note: optional, decision: true, via: [screen, plugin] }
   ask_again:     { label: もう一度聞く, from: [waiting, replied, settled, cancelled], to: preparing, who: [assignee], ai_on_request: [assignee], note: required, hand_to: assignee, via: [screen, plugin] }
-  cancel:        { label: 取り消す, from: [preparing, to_send, waiting, replied], to: cancelled, who: [assignee], ai_on_request: [assignee], note: optional, via: [screen, plugin] }
+  cancel:        { label: 取り消す, from: [preparing, to_write, to_send, waiting, replied], to: cancelled, who: [assignee], ai_on_request: [assignee], note: optional, via: [screen, plugin] }
 waits:
   no_answer: { state: waiting, after: { business_days: 2 }, notify: [assignee], say: 返事が来ていれば確かめ、まだなら電話する番です }
+  # 日付の欄を過ぎても決まらない間は、営業日ごとにまとめて1件
+  late: { state: waiting, after: { past: wished, business_days: 1 }, every: business_day, notify: [assignee], say: 相手に電話するか、わけを書いて決める番です }
   not_settled: { state: replied, after: { business_days: 2 }, notify: [assignee], say: 相手の答えを見て、決めるか、もう一度聞く番です }
 unique:
   one_line: { fields: [order_no, line_no], say: この発注番号の明細は、もうあります }

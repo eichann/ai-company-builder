@@ -238,8 +238,17 @@ test('the plan the person approved on the preview\'s card is the work\'s materia
   await w.approveWhenReady()
   assert.equal((await done).startsWith(WW.doneNothingSent), true)
   assert.equal('plan' in w.materials[0], false, 'the preview has no plan of its own yet')
+  // Read off the site by the preview, not given by the person: its letters as they are, marked as from there.
   for (const m of w.materials.slice(1)) {
-    assert.deepEqual(m.plan, { summary: '元の行をコピーして【回】の名前で登録します', affects: 'なし', values: [{ label: 'コピー元', value: '【秋の回】' }] })
+    assert.deepEqual(m.plan, { summary: '元の行をコピーして【回】の名前で登録します', affects: 'なし', values: [{ label: 'コピー元', value: { outside: '【秋の回】' } }] })
+  }
+  // The same plan of a person who gave that value, or said it: their own word, unmarked.
+  for (const theirs of [{ values: [{ label: '元', value: '【秋の回】' }] }, { said: ['【秋の回】をコピーして'] }]) {
+    const own = world({ answers: [PLAN, CLICK, DONE], needsApproval: true, seal: sealOf(STEPS), ...theirs })
+    const ran = own.run()
+    await own.approveWhenReady()
+    await ran
+    assert.deepEqual((own.materials.at(-1)!.plan as { values: unknown }).values, [{ label: 'コピー元', value: '【秋の回】' }])
   }
   const pre = world({ answers: [CLICK, DONE], needsApproval: false, seal: sealOf(STEPS) })
   await pre.run()

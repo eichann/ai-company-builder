@@ -49,6 +49,9 @@ export function createRunWaits(deps: RunWaitDeps) {
   }
 
   return {
+    /** Whether the work stands still for this wait now. */
+    holding: (companyId: string, wait: RunWaitRow): boolean => holds(wait, companyData.forCompany(companyId).aiRuns.byId(wait.runId)),
+
     /** The holder's turn ends here, to wait. In the caller's transaction, with whatever names the wait. */
     enter(member: Member, at: { id: string; generation: number }, w: { soFar: string | null }): Outcome<RunWaitRow> {
       const { aiRuns, runWaits } = companyData.forCompany(member.companyId)

@@ -26,6 +26,7 @@ import { installElectronAPI } from './ui/fixtures/electron-api'
 import { CardWaitContext, type CardWait } from '../src/features/chat/cardWait'
 import { ReviewActionsContext, type ReviewActions } from '../src/features/chat/review-context'
 import { BROWSER_WORK_CARD_WORDS, workCardButtons, workPreviewStoppedCard, workResultCard } from '../shared/browser-frame-writes'
+import { browseCard } from '../shared/browser-browse'
 import { BROWSER_STOP_WORDS, type BrowserOperatorTrail, type BrowserStopNext } from '../shared/browser-operator-trail'
 
 const params = new URLSearchParams(location.search)
@@ -67,7 +68,40 @@ const card: BrowserCard = {
   ],
   notes: ['アクションは、ほかの流入経路と共有されていることがあります。同じアクションを指す流入経路は、どれも同じ動きをします。'],
 }
-const view: BrowserInspectionView = { card, readAt: new Date().toISOString(), siteLabel: MANUAL ? '配信ツール' : 'Lステップ' }
+// `?reading=1` | `unsure` | `unread` | `open` (asked without answers; two pages looked at) | `frames` (the same, and a page had a frame the AI could not read): what an AI understood of a site's page, with the page's lines and its picture.
+const FRAMES = params.get('reading') === 'frames'
+const READING = FRAMES ? 'open' : params.get('reading')
+function pictured(title: string, rows: string[][]): string {
+  const c = document.createElement('canvas')
+  c.width = 1100; c.height = 700
+  const g = c.getContext('2d')!
+  const say = (text: string, x: number, y: number, font = '22px sans-serif', colour = '#223') => { g.font = font; g.fillStyle = colour; g.fillText(text, x, y) }
+  g.fillStyle = '#fff'; g.fillRect(0, 0, 1100, 700)
+  g.fillStyle = '#1f4e79'; g.fillRect(0, 0, 1100, 64)
+  say('みほん備品 — ご注文の状況', 32, 42, 'bold 26px sans-serif', '#fff')
+  say(title, 32, 128, 'bold 24px sans-serif')
+  for (const [i, row] of rows.entries()) {
+    g.strokeStyle = '#ccd'; g.strokeRect(32, 160 + i * 64, 1036, 64)
+    row.forEach((t, n) => say(t, 56 + n * 380, 200 + i * 64))
+  }
+  return c.toDataURL('image/jpeg', 0.8).split(',')[1]
+}
+const SO_FAR = '注文の履歴に、会議用の机の注文が2件ありました。12月18日の2台はお届け済み、12月24日の1台は準備中です。'
+const OPEN = '注文は、11月が3件、12月が5件でした。'
+const readingView = (): BrowserInspectionView => ({
+  card: browseCard({
+    host: 'orders.example.test', items: READING === 'unread' ? ['お届け先'] : [], unread: READING === 'unread' ? [1] : [], reading: true, ...(FRAMES ? { framesUnread: 1 } : {}),
+    outcome: { kind: 'done', result: READING === 'open' ? OPEN : READING === 'unsure' ? SO_FAR : '会議用の机は2台の注文。1台目は12月24日にお届け済み、2台目は破損で送り直し中。' },
+  }),
+  readAt: new Date().toISOString(), siteLabel: 'orders.example.test',
+  trail: [{ phase: 'browse', steps: [{ action: 'click', page: '/orders', label: '注文の状況を見る', reason: '注文のページを開くため' }], more: 0, end: { kind: 'done', reason: null }, notes: null }],
+  reading: READING === 'open'
+    ? { says: '12月の注文は5件です。11月の件数は、この画面には書いてありません。', answer: null, asked: false, soFar: OPEN, grounds: ['12月のご注文 | 5件'], partOnly: false, screen: { mediaType: 'image/jpeg', base64: pictured('ご注文の履歴 12月', [['12月のご注文', '5件']]) } }
+    : READING === 'unsure'
+    ? { says: '会議用の机の注文が2件あり、どちらの事か決められません。', answer: null, asked: true, soFar: SO_FAR, grounds: ['12月18日 会議用の机 2台 | お届け済み', '12月24日 会議用の机 1台 | 準備中'], partOnly: true, screen: { mediaType: 'image/jpeg', base64: pictured('ご注文の履歴', [['12月18日 会議用の机 2台', 'お届け済み'], ['12月24日 会議用の机 1台', '準備中']]) } }
+    : { says: '1台は届いていて、もう1台は破損で送り直し中です。', answer: '一部だけ届いた', asked: true, grounds: ['1台目 | お届け済み | 12月24日', '2台目 | 破損のため送り直し中 | 12月29日 予定'], partOnly: false, screen: { mediaType: 'image/jpeg', base64: pictured('ご注文 会議用の机（2台）', [['1台目', 'お届け済み', '12月24日'], ['2台目', '破損のため送り直し中', '12月29日 予定']]) } },
+})
+const view: BrowserInspectionView = READING ? readingView() : { card, readAt: new Date().toISOString(), siteLabel: MANUAL ? '配信ツール' : 'Lステップ' }
 
 // A write run's card: ready (the plan) → after ［任せる］ running → on the next read finished with the after-read card.
 const HASH = `sha256:${'a'.repeat(64)}`
@@ -145,7 +179,9 @@ const frameView = (): BrowserWriteView => ({
   result: frameStep === 'finished' ? { outcome: 'succeeded', headline: afterCard.headline, done: ['POST /coupons'], notDone: [], unknown: [], byHand: [], confirm: null } : null,
   ...(frameStep === 'ready' ? { cancellable: true } : {}),
   ...(pressView() ? { press: pressView() } : {}),
-  // `?ask=1`: a write outside the run's promise waits for ［書いてよい］.
+  // `?ask=1`: a write outside the run's promise waits for ［書いてよい］; `unseen`: one whose value nobody was shown; `new`: two that no value was shown of.
+  ...(params.get('ask') === 'unseen' ? { phase: 'running' as const, contentHash: null, cancellable: false, ask: { does: '送る（作る・保存する）', address: '/coupons/3001', items: [], unseen: [{ label: '金額', shown: '12,000', value: '120,000' }] } } : {}),
+  ...(params.get('ask') === 'new' ? { phase: 'running' as const, contentHash: null, cancellable: false, ask: { does: '送る（作る・保存する）', address: '/coupons/3001', items: [], unseen: [{ label: '理由', shown: null, value: '在庫が少ないため' }, { label: '知らせる', shown: null, value: '印を外しました' }] } } : {}),
   ...(params.get('ask') === '1' ? { phase: 'running' as const, contentHash: null, cancellable: false, ask: { does: '送る（作る・保存する）', address: '/coupons/3001/publish', items: ['状態：公開'] } } : {}),
   // `?own=16` | `40` | `41`: how the card holds many values the member gave, and more than it takes; the 20th left empty.
   ...(params.has('own') ? { mine: Array.from({ length: Number(params.get('own')) }, (_, i) => ({ label: `寸法 ${i + 1}`, value: i === 19 ? '' : String(1200 + i) })) } : {}),

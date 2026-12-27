@@ -14,7 +14,7 @@ import type { ResolvedWhoSubject } from '../../../shared/core/who-subjects'
 import type {
   AudienceSubjectRef, DriveLinkMeta, RecordAccessRow, RecordAudience, RecordAudienceSubject, RecordCandidateFilter, RecordLinkRow, RecordMemberSet, RecordProblemRow, RecordRepoKey, RecordRepository,
   RecordRow, RecordStateRow, RecordTypeRow,
-  MeetingEventRow,
+  Handed, MeetingEventRow,
 } from '../../ports/records'
 import { BUNDLE_PART_ENDED_ACTION, CORE_STATE_ACTION, coreTypeDefinitions, DECISION_VERSION, INTERACTION_VERSION, PROJECT_VERSION, MIGRATION_ACTOR, OUTSIDE_TIME_ACTION, REPLY_REQUEST_VERSION, TASK_VERSION } from '../../../shared/core/core-types'
 import { canonicalTypeJson, RETIRED_INTERFACE_NAMES, type TypeDefinition } from '../../../shared/core/record-types'
@@ -836,6 +836,10 @@ export function sqliteRecordRepository(conn: Database.Database, companyId: strin
     writtenByRun(runId) {
       return (conn.prepare('SELECT record_id FROM record_ledger WHERE company_id = ? AND run_id = ? GROUP BY record_id ORDER BY MIN(at), record_id').all(companyId, runId) as Array<{ record_id: string }>).map(r => r.record_id)
     },
+    madeByRuns(runIds, limit) {
+      return (conn.prepare(`SELECT record_id AS id FROM record_ledger WHERE company_id = ? AND run_id IN (SELECT value FROM json_each(?)) AND version = 1
+          ORDER BY at DESC, record_id LIMIT ?`).all(companyId, JSON.stringify(runIds), limit) as Array<{ id: string }>).map(r => r.id)
+    },
     ledger(recordId) {
       const entries = (conn.prepare(`SELECT record_id, version, action, from_state, to_state, actor_id, actor_kind, actor_source, at, note, changes, attachments,
           decision, is_decision, type_version, reverses_version, proposed_by, conversation_id, receipt, on_behalf_of, run_id, procedure, skills, via, asked_by FROM record_ledger WHERE company_id = ? AND record_id = ? ORDER BY version`)
@@ -967,14 +971,19 @@ export function sqliteRecordRepository(conn: Database.Database, companyId: strin
       return resolveRows((conn.prepare(`SELECT ${COLUMNS} FROM records WHERE company_id = ? AND removed_at IS NULL AND id IN (SELECT value FROM json_each(?))`)
         .all(companyId, JSON.stringify(ids)) as Row[]).map(toRecord))
     },
-    requestTargets(approvalIds) {
+    requestSources(approvalIds) {
       if (approvalIds.length === 0) return new Map()
       const rows = conn.prepare(`
-        SELECT owner_id, json_extract(canonical, '$.record.id') AS target FROM fixed_payloads f
+        SELECT owner_id, json_extract(canonical, '$.record.id') AS record, json_extract(canonical, '$.basis.meetingId') AS meeting,
+          COALESCE(json_extract(canonical, '$.basis.quote'), '') <> '' AS quoted FROM fixed_payloads f
           WHERE company_id = ? AND owner_kind = 'approval' AND owner_id IN (SELECT value FROM json_each(?))
             AND version = (SELECT MAX(version) FROM fixed_payloads g WHERE g.company_id = f.company_id AND g.owner_kind = 'approval' AND g.owner_id = f.owner_id)
-            AND CASE WHEN json_valid(canonical) THEN 1 ELSE 0 END`).all(companyId, JSON.stringify(approvalIds)) as Array<{ owner_id: string; target: string | null }>
-      return new Map(rows.map(r => [r.owner_id, r.target]))
+            AND CASE WHEN json_valid(canonical) THEN 1 ELSE 0 END`).all(companyId, JSON.stringify(approvalIds)) as Array<{ owner_id: string; record: string | null; meeting: string | null; quoted: number }>
+      return new Map(rows.map(r => [r.owner_id, { record: r.record, meeting: r.meeting, quoted: r.quoted === 1 }]))
+    },
+    requestOfOperation(operationId) {
+      const r = conn.prepare('SELECT approval_id FROM plugin_operations WHERE company_id = ? AND id = ?').get(companyId, operationId) as { approval_id: string | null } | undefined
+      return r?.approval_id ?? null
     },
 
     head(repo) {
@@ -1022,6 +1031,22 @@ export function sqliteRecordRepository(conn: Database.Database, companyId: strin
     },
     pruneAiTokens(before) {
       conn.prepare('DELETE FROM record_ai_tokens WHERE company_id = ? AND expires_at < ?').run(companyId, before)
+    },
+    noteHanded(userId, conversationId, handed, at) {
+      // One statement: all of an answer's or none.
+      conn.prepare(`INSERT OR IGNORE INTO ai_handed (company_id, user_id, conversation_id, kind, ref, how, first_at)
+        SELECT ?, ?, ?, json_extract(value, '$.kind'), json_extract(value, '$.ref'), json_extract(value, '$.how'), ? FROM json_each(?)`)
+        .run(companyId, userId, conversationId, at, JSON.stringify(handed))
+    },
+    handedTo(userId, conversationId, until) {
+      return conn.prepare('SELECT kind, ref, how FROM ai_handed WHERE company_id = ? AND user_id = ? AND conversation_id = ? AND first_at <= ?')
+        .all(companyId, userId, conversationId, until) as Handed[]
+    },
+    handedSince() {
+      return (conn.prepare('SELECT MIN(first_at) AS at FROM ai_handed WHERE company_id = ?').get(companyId) as { at: string | null }).at
+    },
+    pruneHanded(before) {
+      conn.prepare('DELETE FROM ai_handed WHERE company_id = ? AND first_at < ?').run(companyId, before)
     },
 
     problems(limit) {

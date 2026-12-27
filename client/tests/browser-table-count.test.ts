@@ -12,8 +12,8 @@ import type { CsvSource } from '../shared/browser-csv'
 const never = new AbortController().signal
 const file = (text: string | Uint8Array): CsvSource => async function* () { yield Buffer.from(text as string) }
 
-interface Point { fits?: boolean; items?: unknown[]; headings?: number; column?: number | null; notRows?: number[]; /** Asked lines not answered. */ silent?: number[]; more?: unknown[]; condition?: unknown; brackets?: unknown }
-interface Given { target: { outside: string }; page: { outside: string }; ask: number[]; again?: { notNumbers: number[]; brackets?: number[] } }
+interface Point { fits?: boolean; items?: unknown[]; headings?: number; column?: number | null; notRows?: number[]; /** Asked lines not answered. */ silent?: number[]; more?: unknown[]; condition?: unknown; /** What to do with each form of amount, by how it is written; or the answer itself. */ forms?: Record<string, string | null> | unknown[] }
+interface Given { target: { outside: string }; page: { outside: string }; ask: number[]; again?: { notNumbers: number[]; forms?: Array<{ form: number; written: { outside: string }; count: number; canAdd: boolean; lines: number[] }> } }
 
 /** `points`: the answer to each question, `notRows` of the asked lines left out and the others taken as rows. */
 async function count(text: string | Uint8Array, points: Point | Point[], asked: { target?: string; items?: string[]; take?: TakeLimits } = {}) {
@@ -25,7 +25,8 @@ async function count(text: string | Uint8Array, points: Point | Point[], asked: 
     given.push(m)
     return `はい。${JSON.stringify({
       fits: p.fits ?? true, items: p.items ?? ['count', 'sum'], headings: p.headings ?? 1, column: p.column === undefined ? 3 : p.column,
-      asked: [...m.ask.filter(l => !p.silent?.includes(l)).map(line => ({ line, row: !p.notRows?.includes(line) })), ...(p.more ?? [])], condition: p.condition ?? { kind: 'none' }, brackets: p.brackets,
+      asked: [...m.ask.filter(l => !p.silent?.includes(l)).map(line => ({ line, row: !p.notRows?.includes(line) })), ...(p.more ?? [])], condition: p.condition ?? { kind: 'none' },
+      forms: Array.isArray(p.forms) ? p.forms : m.again?.forms?.map(f => ({ form: f.form, do: p.forms ? (p.forms as Record<string, string | null>)[f.written.outside] : undefined })),
     })}`
   }, never, asked.take)
   return { answer, given }
@@ -36,14 +37,14 @@ const PLAIN = ['2026/12/1,青木,1000', '2026/12/2,井上,2500', '2026/12/3,上�
 
 test('a plain list: every row under the headings is counted and added, with where it came from', async () => {
   const { answer } = await count(table(...PLAIN), {})
-  assert.deepEqual(answer, { ok: true, values: [4, 7800], kinds: ['count', 'sum'], unit: null, of: 'asked', proof: { headings: 1, column: 3, first: 2, last: 5, leftOut: [], emptyCells: 0, emptyLines: 0, brackets: 0, period: null, sameNamed: [] } })
+  assert.deepEqual(answer, { ok: true, values: [4, 7800], kinds: ['count', 'sum'], forms: [], unit: null, of: 'asked', proof: { headings: 1, column: 3, first: 2, last: 5, leftOut: [], emptyCells: 0, emptyLines: 0, notAdded: [], period: null, sameNamed: [] } })
   assert.deepEqual(values((await count(table(...PLAIN), { items: ['count', null], column: null })).answer), [4, null])
 })
 
 test('title lines over the table, headings in two lines, empty lines and a last note', async () => {
   const text = '申込み一覧,,,\n出力日 2026/12/27,,,\n,,,\n,,金額,金額\n日付,名前,税抜,税込\n2026/12/1,青木,1000,1100\n\n2026/12/2,井上,2000,2200\n2026/12/3,上田,30,33\n\n※取り消しを含みません,,,\n'
   const { answer } = await count(text, { headings: 5, column: 4, notRows: [11] })
-  assert.deepEqual([values(answer), answer.ok && answer.proof], [[3, 3333], { headings: 5, column: 4, first: 6, last: 9, leftOut: [11], emptyCells: 0, emptyLines: 2, brackets: 0, period: null, sameNamed: [] }])
+  assert.deepEqual([values(answer), answer.ok && answer.proof], [[3, 3333], { headings: 5, column: 4, first: 6, last: 9, leftOut: [11], emptyCells: 0, emptyLines: 2, notAdded: [], period: null, sameNamed: [] }])
 })
 
 test('subtotals and the total are asked about, and are not counted', async () => {
@@ -70,14 +71,15 @@ test('a name that holds 計 is a row like any other', async () => {
   assert.deepEqual(also[0].ask, [2, 4])
 })
 
-test('money given back is taken off, however it is written', async () => {
-  for (const back of ['"-1,200"', '"(1,200)"', '"（1,200）"', '"▲1,200"', '"△ 1,200"', '"¥▲1,200"', '"(¥1,200)"', '"△1,200円"', '（１，２００円）'.replace('，', '')]) {
-    assert.deepEqual(values((await count(table(...PLAIN, `2026/12/5,大野,${back}`), { brackets: 'minus' })).answer), [5, 6600], back)
+test('money given back with a minus or ▲ is taken off, however it is written', async () => {
+  for (const back of ['"-1,200"', '"▲1,200"', '"△ 1,200"', '"¥▲1,200"', '"△1,200円"', '"-¥1,200"', '−1200円']) {
+    const { answer, given } = await count(table(...PLAIN, `2026/12/5,大野,${back}`), {})
+    assert.deepEqual([values(answer), given.length], [[5, 6600], 1], back)
   }
 })
 
-test('what is no number for certain gives no sum, and cannot be left out to get one', async () => {
-  for (const back of ['取消', '▼1200', '△-1200', '-(1200)', '(-1200)', '+1200', '(1200', '1200)', '△', '()', '"(1,20)"', '(1200)(3)', '〔1200〕']) {
+test('a cell whose number is not certain gives no sum, and cannot be left out to get one', async () => {
+  for (const back of ['0012', '1.200', '"1,20"', '(1200)(3)', '1200円 2個', 'A1200', '3/5', '⑤', '長'.repeat(41), '999999999999999999']) {
     const text = table(...PLAIN, `2026/12/5,大野,${back}`)
     const { answer, given } = await count(text, {})
     assert.deepEqual([values(answer), given.length, given[1]?.again?.notNumbers], ['cells-not-numbers', 2, [6]], back)
@@ -85,27 +87,70 @@ test('what is no number for certain gives no sum, and cannot be left out to get 
   }
 })
 
-test('brackets are a minus only when the AI says so, shown the rows that have them; else there is no sum', async () => {
-  const bracket = '2026/12/5,大野,(1200)', two = table(...PLAIN, bracket, '2026/12/6,加藤,（100）')
-  const { answer, given } = await count(two, [{}, { brackets: 'minus' }])
-  assert.deepEqual(answer.ok && [answer.values, answer.proof.brackets, given.map(g => g.again?.brackets)], [[6, 6500], 2, [undefined, [6, 7]]])
-  // The table of the trial that was added up wrongly: 「※（ ）は内数」.
-  const part = `※（ ）は内数,,\n${two}`
-  for (const brackets of [null, undefined, 'part', true]) assert.equal(values((await count(part, [{ headings: 2, brackets: 'minus' }, { headings: 2, brackets }])).answer), 'cells-not-numbers', `${brackets}: said before the rows were shown is not said`)
-  const far = await count(table(...Array.from({ length: 200 }, (_, i) => `2026/12/1,${i},${i === 100 ? '(5)' : 7}`)), { brackets: 'minus' })
+test('an amount with anything beside it is added, taken off or left out as the AI says of how it is written, and every form is told', async () => {
+  const text = table(...PLAIN, '2026/12/5,大野,"1,200円（税込）"', '2026/12/6,加藤,300円（税込）', '2026/12/7,木村,"取消 1,200円"', '2026/12/8,久保,返金 50円', '2026/12/9,近藤,未定')
+  const forms = { 'N円(税込)': 'add', '取消 N円': 'leave', '返金 N円': 'subtract', 未定: 'leave' }
+  const { answer, given } = await count(text, [{}, { forms }])
+  assert.deepEqual(given[1].again?.forms?.map(f => [f.written.outside, f.count, f.canAdd, f.lines]), [['N円(税込)', 2, true, [6, 7]], ['取消 N円', 1, true, [8]], ['返金 N円', 1, true, [9]], ['未定', 1, false, [10]]])
+  assert.deepEqual(answer.ok && [answer.values, answer.forms, answer.proof.notAdded], [[9, 9250], [
+    { shape: 'N円(税込)', count: 2, did: 'add' }, { shape: '取消 N円', count: 1, did: 'leave' }, { shape: '返金 N円', count: 1, did: 'subtract' }, { shape: '未定', count: 1, did: 'leave' },
+  ], [8, 10]])
+  assert.deepEqual((await count(text, { items: ['count', null], column: null })).given.length, 1, 'no sum, no question')
+})
+
+test('one form left undecided, answered twice, or in another way gives no sum', async () => {
+  const text = table(...PLAIN, '2026/12/5,大野,取消 1200円', '2026/12/6,加藤,約300円')
+  const both = [{ form: 1, do: 'leave' }, { form: 2, do: 'add' }]
+  assert.deepEqual(values((await count(text, [{}, { forms: both }])).answer), [6, 8100])
+  for (const forms of [undefined, [], both.slice(1), [...both, both[0]], [...both, { form: 3, do: 'add' }], [{ form: 1, do: null }, both[1]], [{ form: 1, do: 1200 }, both[1]], [both[0], both[0]]]) {
+    assert.equal(values((await count(text, [{}, { forms }])).answer), 'cells-not-numbers', JSON.stringify(forms))
+  }
+  assert.equal(values((await count(text, [{ forms: both }, {}])).answer), 'cells-not-numbers', 'said before the forms were shown is not said')
+  const columns = '名前,金額,税\na,約1,約10\nb,2,20\nc,3,30'
+  assert.equal(values((await count(columns, [{ column: 2 }, { column: 3, forms: { 約N: 'add' } }])).answer), 'cells-not-numbers', 'said of another column')
+})
+
+test('what is no number, or is written in a scale, can only be left out; a column with nothing to add has no sum', async () => {
+  for (const [cell, shape] of [['取消', '取消'], ['1.2万', 'N万'], ['12%', 'N%'], ['3千円', 'N千円'], ['5割', 'N割'], ['500K', 'NK'], ['1.5M円', 'NM円'], ['千円 500', '千円 N'], ['3 百万円（税込）', 'N 百万円(税込)']]) {
+    const text = table(...PLAIN, `2026/12/5,大野,${cell}`)
+    assert.equal(values((await count(text, [{}, { forms: { [shape]: 'add' } }])).answer), 'cells-not-numbers', cell)
+    assert.deepEqual(values((await count(text, [{}, { forms: { [shape]: 'leave' } }])).answer), [5, 7800], cell)
+  }
+  assert.equal(values((await count(table('1,a,約5', '2,b,約6'), [{}, { forms: { 約N: 'leave' } }])).answer), 'cells-not-numbers')
+  assert.equal(values((await count(table(...PLAIN, '1,a,約5', '2,b,約N'), [{}, { forms: { 約N: 'add' } }])).answer), 'cells-not-numbers', 'a letter N is no number')
+})
+
+test('an amount with a minus among words is taken off or left out, never added', async () => {
+  for (const [cell, shape] of [['取消 -1200円', '取消 -N円'], ['▼1200', '▼N'], ['"1,200-"', 'N-'], ['1200円-', 'N円-'], ['マイナス1200', 'マイナスN'], ['△-1200', '△-N'], ['△¥-1200', '△¥-N'], ['-(1200)', '-(N)'], ['返金 ▲¥1200', '返金 ▲¥N']]) {
+    const text = table(...PLAIN, `2026/12/5,大野,${cell}`)
+    const sums = await Promise.all(['add', 'subtract', 'leave'].map(async does => values((await count(text, [{}, { forms: { [shape]: does } }])).answer)))
+    assert.deepEqual(sums, ['cells-not-numbers', [5, 6600], [5, 7800]], cell)
+  }
+  assert.equal(values((await count(table(...PLAIN, '1,a,(5)', '2,b,返金 -5'), [{}, { forms: { '(N)': 'subtract', '返金 -N': 'subtract' } }])).answer), 'cells-not-numbers', 'two ways to write a minus')
+})
+
+test('a column of free words is not asked about', async () => {
+  const { answer, given } = await count(table(...PLAIN, ...Array.from({ length: 11 }, (_, i) => `2026/12/5,大野,${'あいうえおかきくけこさ'[i]}5円`)), {})
+  assert.deepEqual([values(answer), given.length], ['cells-not-numbers', 1])
+})
+
+test('amounts in brackets are asked about like any other form, shown the rows that have them', async () => {
+  const two = table(...PLAIN, '2026/12/5,大野,(1200)', '2026/12/6,加藤,（100）')
+  assert.deepEqual(values((await count(two, [{}, { forms: { '(N)': 'subtract' } }])).answer), [6, 6500])
+  assert.deepEqual(values((await count(`※（ ）は内数,,\n${two}`, [{ headings: 2 }, { headings: 2, forms: { '(N)': 'leave' } }])).answer), [6, 7800])
+  const far = await count(table(...Array.from({ length: 200 }, (_, i) => `2026/12/1,${i},${i === 100 ? '(5)' : 7}`)), {})
   assert.match(far.given[1].page.outside, /^102: .*\(5\)$/m, 'a row in the middle is shown too')
   const wide = (i: number) => `2026/12/1,${i},${i === 100 ? '(5)' : 7},${Array(12).fill(`${i}${'長'.repeat(58)}`).join(',')}`
-  const full = await count(`日付,名前,金額,${Array.from({ length: 12 }, (_, i) => `列${i}`).join(',')}\n${Array.from({ length: 200 }, (_, i) => wide(i)).join('\n')}`, { brackets: 'minus' })
+  const full = await count(`日付,名前,金額,${Array.from({ length: 12 }, (_, i) => `列${i}`).join(',')}\n${Array.from({ length: 200 }, (_, i) => wide(i)).join('\n')}`, {})
   assert.match(full.given[1].page.outside, /^102: .*\(5\)/m, 'and where not every line has room')
-  const heavy = Array.from({ length: 30 }, (_, i) => `2026/12/1,${i},${i < 20 ? '(5)' : 7},${Array(45).fill('長'.repeat(58)).join(',')}`)
-  assert.equal(values((await count(`日付,名前,金額,${Array.from({ length: 45 }, (_, i) => `列${i}`).join(',')}\n${heavy.join('\n')}`, { brackets: 'minus' })).answer), 'too-many-odd-lines', 'not all of them have room')
-  const columns = '名前,金額,税\na,(1),(10)\nb,2,20\nc,3,30'
-  assert.equal(values((await count(columns, [{ column: 2 }, { column: 3, brackets: 'minus' }])).answer), 'cells-not-numbers', 'said of another column')
-  assert.deepEqual((await count(two, { items: ['count', null], column: null })).given.length, 1, 'no sum, no question')
 })
 
 test('in a file that writes its minus otherwise brackets are something else, whatever the AI says', async () => {
-  for (const minus of ['-5', '△5']) assert.equal(values((await count(table(...PLAIN, '2026/12/5,大野,(1200)', `2026/12/6,加藤,${minus}`), { brackets: 'minus' })).answer), 'cells-not-numbers', minus)
+  for (const minus of ['-5', '△5']) for (const does of ['subtract', 'add', 'leave']) assert.equal(values((await count(table(...PLAIN, '2026/12/5,大野,(1200)', `2026/12/6,加藤,${minus}`), { forms: { '(N)': does } })).answer), 'cells-not-numbers', minus)
+})
+
+test('a heading line that holds an amount written with words is no heading', async () => {
+  for (const cell of ['500円（税込）', '(500)']) assert.equal(values((await count(`日付,名前,金額\nx,y,${cell}\n${PLAIN.join('\n')}`, { headings: 2 })).answer), 'not-pointed', cell)
 })
 
 test('numbers as they are written: commas, 円, full-width, decimals', async () => {

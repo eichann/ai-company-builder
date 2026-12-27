@@ -13,21 +13,20 @@ import {
 import { workRetrySentence, workValueNamed, type WorkAnswer } from '../../../shared/browser-frame-writes'
 import type { WorkEnd, WorkStopReason, WriterHalt } from '../../../shared/browser-work-outcome'
 import { answerProblemOf, type BrowserTrailFill, type OperatorTrailRecorder } from '../../../shared/browser-operator-trail'
-import { readToolsetAnswer, readToolsetFill, toolsetHistory, type BrowserFillField, type BrowserOperatorToolset, type BrowserToolsetPrompt } from '../../../shared/browser-operator-toolsets'
+import { operatorAnswerText, readFillAnswer, type BrowserFillField } from '../../../shared/browser-operator-answer'
 import type { BrowserRunEndReason, BrowserRunLogStep } from '../../../../shared/core/browser-run-log'
 
-/** The operator AI: asked for one step at a time, told and read in one tool set (agent-browser.md "The operator's tool sets"). */
+/** The operator AI: asked for one step at a time. */
 export interface PageOperator {
-  toolset: BrowserOperatorToolset
-  /** What it is asked for: some of a set's words are not in every one of its prompts. */
-  prompt: BrowserToolsetPrompt
+  /** What it is asked for: a write run's preview has no `fill`. */
+  prompt: 'browse' | 'work-preview' | 'work'
   ask(turn: { material: unknown; image: BrowserOperatorImage | null; timeoutMs: number; signal: AbortSignal }): Promise<{ ok: true; text: string } | { ok: false }>
 }
 
 /** What the loop knows at one step, for the task's material. */
 export interface PageOperationTurn {
   page: BrowserPageSnapshot
-  history: ReturnType<typeof toolsetHistory>
+  history: readonly BrowserBrowseHistoryEntry[]
   notes: string
   round: number
   rounds: number
@@ -349,7 +348,7 @@ async function operate(o: PageOperation, saw: (page: BrowserPageSnapshot) => voi
     if (left <= 0) return outOfTime()
     const step = await o.operator.ask({
       signal: o.going.signal, timeoutMs: Math.min(BL.roundMs, left),
-      material: o.task.material({ page, history: toolsetHistory(o.operator.toolset, history), notes, round, rounds: o.going.steps, retry }),
+      material: o.task.material({ page, history, notes, round, rounds: o.going.steps, retry }),
       image,
     })
     if (o.writes.halted()) return writesHalted()
@@ -362,14 +361,13 @@ async function operate(o: PageOperation, saw: (page: BrowserPageSnapshot) => voi
       continue
     }
     unanswered = 0
-    const read = readToolsetAnswer(o.operator.toolset, step.text, { page, history, host: o.task.host })
-    const many = 'problem' in read ? null : readToolsetFill(o.operator.toolset, o.operator.prompt, read.text, one => o.task.read(one, page))
-    const parsed = many ?? ('problem' in read ? read : o.task.read(read.text, page))
+    const text = operatorAnswerText(step.text, { page, history })
+    const parsed = readFillAnswer(text, one => o.task.read(one, page), o.operator.prompt === 'work-preview') ?? o.task.read(text, page)
     if ('problem' in parsed) {
       // Out of form: nothing is done, and the rule it broke is told with the next of the run's steps. Only the steps and
       // the time end a run for it (owner's policy 2026-12-24), the card's trail naming the rule.
       const problem = answerProblemOf(parsed.problem)
-      if (round < o.going.steps) { retry = workRetrySentence(problem, o.operator.toolset); continue }
+      if (round < o.going.steps) { retry = workRetrySentence(problem); continue }
       o.record.trail.problem(problem)
       return { kind: 'end', reason: 'bad-answer', end: stopped('operator') }
     }
@@ -382,7 +380,7 @@ async function operate(o: PageOperation, saw: (page: BrowserPageSnapshot) => voi
     // A plan whose values carry a file's label would promise the person text the run never types (independent review of
     // #1629): asked again once like an answer out of form, then the run ends naming it.
     if (answer.do === 'plan' && o.task.typesLabel && answer.values.some(v => o.task.typesLabel?.(v.value))) {
-      if (!planLabelAsked && round < o.going.steps) { planLabelAsked = true; retry = workRetrySentence('plan-label', o.operator.toolset); continue }
+      if (!planLabelAsked && round < o.going.steps) { planLabelAsked = true; retry = workRetrySentence('plan-label'); continue }
       o.record.trail.problem('plan-label')
       return { kind: 'end', reason: 'bad-answer', end: stopped('operator') }
     }

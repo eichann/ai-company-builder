@@ -12,8 +12,8 @@ import { OPERATOR_OUTSIDE_LINE } from './browser-browse'
 import { CsvUnreadable, csvWriting, readCsvLines, type CsvSource } from './browser-csv'
 import { cleanLabel } from './browser-page'
 import { said } from './browser-point'
-import { cellNumber } from './browser-table-cells'
-import { Sum, TABLE_COUNT_LIMITS as L, type TableCount } from './browser-table-count'
+import { cellNumber, cellShape } from './browser-table-cells'
+import { IN_BRACKETS, Sum, TABLE_COUNT_LIMITS as L, type TableCount } from './browser-table-count'
 
 export interface TableReading {
   values: Array<number | null>
@@ -91,8 +91,10 @@ function marked(cell: string): { size: number; mark: Mark } | null {
   const text = said(cell)
   const down = /^¥? ?[▼▽]/.test(text)
   const n = cellNumber(down ? text.replace(/[▼▽]/, '▲') : text)
-  if (n === null) return null
-  if (n.by === 'brackets') return { size: Math.abs(n.value), mark: 'brackets' }
+  if (n === null) {
+    const { shape, number } = cellShape(text) ?? { shape: '', number: null }
+    return number !== null && IN_BRACKETS.test(shape) ? { size: number, mark: 'brackets' } : null
+  }
   if (down || /^¥? ?[▲△]/.test(text)) return { size: Math.abs(n.value), mark: down ? 'down' : 'up' }
   return { size: n.value, mark: null }
 }

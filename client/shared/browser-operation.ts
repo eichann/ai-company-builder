@@ -5,7 +5,7 @@
  * rules are tested under Node and the real-Electron test checks the wiring.
  */
 import {
-  browserAiStopped, decideBrowserRequest, normalizeBrowserHost,
+  browserAiStopped, decideBrowserRequest, normalizeBrowserHost, underPaths, withinSite,
   type BrowserRequest, type BrowserRequestRefusal, type BrowserSiteSetting,
 } from '../../shared/core/browser-operation'
 import { METHOD_OVERRIDE_HEADERS, type BrowserLoginHelper } from '../../shared/core/plugin-browser-declaration'
@@ -65,9 +65,9 @@ export const BROWSER_WORDS = {
   /** The login is kept on this PC (agent-browser.md "Keeping a login on disk"). */
   loginKept: 'ログインはこの PC に残ります（アプリを開き直してもそのままです）。囲いのない AI がこの PC で動くときは、その前に消します。',
   /** A run found no window because the app removed the login kept on this PC (`noWindowWords`). */
-  loginRemoved: 'この PC に覚えていたサイトのログインは、安全のため消しました（会社の「AI の囲い」の設定が変わったか、囲いのない AI がこの PC で動いたため）。',
+  loginRemoved: 'この PC に覚えていたサイトのログインは、安全のため消しました（会社の「AI の囲い」かサイトの設定が変わったか、囲いのない AI がこの PC で動いたため）。',
   /** An AI turn could not start because a kept login could not be removed first. */
-  keptNotRemoved: 'この PC に覚えていたサイトのログインを消せなかったため、AI を始めませんでした。もう一度お試しください。',
+  keptNotRemoved: 'この PC にあるサイトのログインか、サイトから受け取ったファイルを消せなかったため、AI を始めませんでした。もう一度お試しください。',
   open: '開いてログインする',
   /** The site's window again (it may be behind ACB's): brought to the front, or opened when it was closed. */
   showWindow: 'サイトの窓を開く',
@@ -198,8 +198,8 @@ export function blockedLoadOf(decision: BrowserWindowDecision, request: Pick<Bro
 }
 
 /**
- * Where a frame of the window may navigate: https on the operated host, its
- * default port, no user in the address. A subframe may also be an empty
+ * Where a frame of the window may navigate: https on the operated host, under
+ * the site's limit (`within`), its default port, no user in the address. A subframe may also be an empty
  * document (`about:blank`, `about:srcdoc`: nothing is fetched). Everything
  * else — another host, `http:`, `file:`, `javascript:`, a custom scheme — is
  * refused and never handed to the system (no external browser, no app).
@@ -209,7 +209,7 @@ export function navigationAllowed(site: BrowserSiteSetting, url: string, mainFra
   let parsed: URL
   try { parsed = new URL(url) } catch { return false }
   if (parsed.protocol !== 'https:' || parsed.port !== '' || parsed.username || parsed.password) return false
-  return normalizeBrowserHost(parsed.hostname) === site.host
+  return normalizeBrowserHost(parsed.hostname) === site.host && withinSite(site, parsed.pathname)
 }
 
 /** An https page of a host other than the window's site (an error page or an empty document is not). */
@@ -229,9 +229,6 @@ export function offSite(state: Pick<BrowserWindowState, 'site'>, url: string): b
 
 export type LoginHelperRefusal = 'ai-login-helper' | 'login-helper-path' | 'login-helper-use'
 
-/** Percent-encoded `/` `\` `.`: a path that a server could read as leaving the prefix is never one of a helper's. */
-const ENCODED_PATH_PART_RE = /%(2f|5c|2e)/i
-
 /** Is the address on a declared helper's host, https and its default port, without a user? Then that helper. */
 function helperHostOf(helpers: readonly BrowserLoginHelper[], url: string): { helper: BrowserLoginHelper; path: string } | null {
   let parsed: URL
@@ -249,7 +246,7 @@ function helperHostOf(helpers: readonly BrowserLoginHelper[], url: string): { he
 export function loginHelperOf(helpers: readonly BrowserLoginHelper[], url: string): (BrowserLoginHelper & { inPrefix: boolean }) | null {
   const found = helperHostOf(helpers, url)
   if (!found) return null
-  const inPrefix = found.path.startsWith(found.helper.pathPrefix) && !ENCODED_PATH_PART_RE.test(found.path)
+  const inPrefix = underPaths([found.helper.pathPrefix], found.path)
   return { ...found.helper, inPrefix }
 }
 
@@ -325,9 +322,7 @@ export function signInOf(signIns: readonly BrowserSignInProvider[], url: string)
   const host = normalizeBrowserHost(parsed.hostname)
   const provider = host ? signIns.find(p => p.host === host) : undefined
   if (!provider) return null
-  const path = parsed.pathname
-  const inPrefix = !ENCODED_PATH_PART_RE.test(path) && provider.pathPrefixes.some(prefix => path.startsWith(prefix))
-  return { ...provider, inPrefix }
+  return { ...provider, inPrefix: underPaths(provider.pathPrefixes, parsed.pathname) }
 }
 
 /** Is this address on a sign-in provider's host (any path)? The window is then on, or going to, a company account screen. */
@@ -581,7 +576,7 @@ export function browserWindowSite(site: BrowserSiteSetting, declared: readonly s
   for (const host of [...declared, ...(developer ? site.assetHosts : [])]) {
     if (normalizeBrowserHost(host) === host && host !== site.host && !assetHosts.includes(host)) assetHosts.push(host)
   }
-  return { host: site.host, level: site.level, assetHosts }
+  return { ...site, assetHosts }
 }
 
 /** The site as its window applies it, with the login helpers it lends while a person logs in. */

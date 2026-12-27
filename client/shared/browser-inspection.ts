@@ -14,6 +14,7 @@ import { BROWSER_CARD_MARK_WORDS, type BrowserCard, type BrowserCardCheckedBy, t
 import { BROWSER_REQUEST_SERVER, BROWSER_COMPANY_ID_RE } from './browser-plans'
 import { BROWSER_LIST_REF_RE } from './browser-list-card'
 import { BROWSER_RUN_ID_RE } from '../../shared/core/browser-run-log'
+import { readSiteReading, type SiteReading } from './browser-reading'
 import { readBrowserOperatorTrail, readBrowserStopNext, readBrowserStopScreen, readFixDraft, type BrowserOperatorTrail, type BrowserStopNext, type BrowserStopScreen } from './browser-operator-trail'
 
 /** The consultation AI's inspection tool (`mcp__acb_browser__browser_inspect`; electron/browser-request/inspect-tool.ts). */
@@ -71,6 +72,8 @@ export interface BrowserInspectionView {
   counted?: CountedFile
   /** An operator run's own trail (outside text, the person's card only; agent-browser.md "The operator's trail on the card"). */
   trail?: BrowserOperatorTrail
+  /** What an AI understood of the page the run ended on, with the page's lines and its picture (the person's card only; two hours). */
+  reading?: SiteReading
   /**
    * What a write task's stopped preview asks of the member first (its question with ［そのまま進める］［やめる］, or
    * ［開いてログインする］); absent: nothing (agent-browser.md "The stopped card asks one thing").
@@ -198,7 +201,8 @@ export function readBrowserInspectionView(v: unknown): BrowserInspectionView | n
   const screen = next && v.screen !== undefined ? readBrowserStopScreen(v.screen) : null
   const fixDraft = readFixDraft(v.fixDraft)
   const counted = v.counted === undefined ? null : readCounted(v.counted)
-  return { card, readAt: v.readAt, siteLabel: v.siteLabel, ...(counted ? { counted } : {}), ...(trail ? { trail } : {}), ...(next ? { next } : {}), ...(screen ? { screen } : {}), ...(fixDraft ? { fixDraft } : {}) }
+  const reading = v.reading === undefined ? null : readSiteReading(v.reading)
+  return { card, readAt: v.readAt, siteLabel: v.siteLabel, ...(counted ? { counted } : {}), ...(trail ? { trail } : {}), ...(next ? { next } : {}), ...(screen ? { screen } : {}), ...(fixDraft ? { fixDraft } : {}), ...(reading ? { reading } : {}) }
 }
 
 /**

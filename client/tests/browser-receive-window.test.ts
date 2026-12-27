@@ -10,7 +10,7 @@ import type * as Fake from './browser-window-fake/electron'
 import { engine, opened, until } from './browser-window-fake/window'
 import { NO_PAGE_WRITES, operatePage } from '../electron/features/browser/page-operation'
 import { parseWorkAnswer } from '../shared/browser-frame-writes'
-import { BROWSE_CLICKED_SCRIPT, BROWSE_TYPED_VALUE_SCRIPT, BROWSER_SNAPSHOT_SCRIPT, browseAimScript, browseFocusScript, browsePointScript } from '../shared/browser-browse-script'
+import { BROWSE_CLICKED_SCRIPT, BROWSE_TYPED_VALUE_SCRIPT, BROWSER_SNAPSHOT_SCRIPT, browseAimScript, browseFieldsNowScript, browseFocusScript, browsePointScript } from '../shared/browser-browse-script'
 import { createOperatorTrail } from '../shared/browser-operator-trail'
 import type { BrowserFileDoor } from '../shared/browser-receive'
 import type { BrowserWorkHooks } from '../shared/browser-frame-writes'
@@ -132,14 +132,14 @@ void test('many fields filled in one answer end the press before like any other 
   const looked = JSON.stringify({ address: 'https://op.test/', elements: [{ ref: 1, role: 'button', name: '出力' }, { ref: 2, role: 'textbox', name: '店' }, { ref: 3, role: 'textbox', name: '品' }] })
   w.contents.world = code => code === BROWSER_SNAPSHOT_SCRIPT ? looked
     : code === browseFocusScript(2) || code === browseFocusScript(3) ? true
-      : code === BROWSE_TYPED_VALUE_SCRIPT ? JSON.stringify({ value: 'みほん' }) : world(code)
+      : code === BROWSE_TYPED_VALUE_SCRIPT ? JSON.stringify({ value: 'みほん' }) : code === browseFieldsNowScript([2, 3]) ? '["みほん","みほん"]' : world(code)
   const answers = ['{"do":"click","ref":1}', '{"do":"fill","fields":[{"ref":2,"text":"みほん"},{"ref":3,"text":"みほん"}]}', '{"do":"wait","seconds":1}']
   const trail = createOperatorTrail('browse', 'bulk')
   await operatePage({
     win: w.window.browse, writes: NO_PAGE_WRITES, record: { trail, log: [] },
     operator: { toolset: 'bulk', ask: async () => ({ ok: true, text: answers.shift()! }) },
     task: { host: 'op.test', items: 0, values: [], material: () => null, read: (text, snapshot) => parseWorkAnswer(text, { snapshot, items: 0, phase: 'work', adhoc: true, domain: 'op.test' }) },
-    going: { current: () => true, whyNot: () => 'context-changed', nextStep: async () => null, steps: 3, timeLeft: () => 60_000, signal: go() },
+    going: { current: () => true, whyNot: () => 'context-changed', nextStep: async () => null, nextField: async () => null, steps: 3, timeLeft: () => 60_000, signal: go() },
   })
   const steps = w.told.filter(t => /^(over|press|end)/.test(t))
   assert.deepEqual(trail.view().steps.map(s => [s.action, s.fill?.names.length]), [['click', undefined], ['fill', 2], ['wait', undefined]])

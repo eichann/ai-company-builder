@@ -19,9 +19,9 @@ async function on<T>(platform: string, work: () => Promise<T>): Promise<T> {
 }
 
 test('what each system can do today', () => {
-  assert.deepEqual(osAbilities('darwin'), { enclosesCommands: true, runsCodex: true, commandsRunInShAlone: true, recognizesSpeech: true, keepsWindowBehind: true })
-  assert.deepEqual(osAbilities('linux'), { enclosesCommands: true, runsCodex: true, commandsRunInShAlone: true, recognizesSpeech: false, keepsWindowBehind: false })
-  assert.deepEqual(osAbilities('win32'), { enclosesCommands: false, runsCodex: false, commandsRunInShAlone: false, recognizesSpeech: false, keepsWindowBehind: false })
+  assert.deepEqual(osAbilities('darwin'), { enclosesCommands: true, runsCodex: true, commandsRunInShAlone: true, recognizesSpeech: true, keepsWindowBehind: true, drawsDocuments: true })
+  assert.deepEqual(osAbilities('linux'), { enclosesCommands: true, runsCodex: true, commandsRunInShAlone: true, recognizesSpeech: false, keepsWindowBehind: false, drawsDocuments: false })
+  assert.deepEqual(osAbilities('win32'), { enclosesCommands: false, runsCodex: false, commandsRunInShAlone: false, recognizesSpeech: false, keepsWindowBehind: false, drawsDocuments: false })
 })
 
 test('where Codex cannot run, every way to it says so and starts nothing', async () => {

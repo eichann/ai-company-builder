@@ -2,7 +2,7 @@ import { SERVICE_MADE_TYPES, SERVICE_OWNED_TYPES, SERVICE_RECEIPT_TYPES, SERVICE
 import { findPrivateScope, type ScopeWithRules } from '../../../shared/core/permissions'
 import { normalizeRepoPath } from '../../../shared/core/paths'
 import { implementsInterface, normalizeRecordTitle, titleOnOneLine, type TypeDefinition } from '../../../shared/core/record-types'
-import { SYSTEM_ACTOR_PREFIX, type LedgerChange, type LedgerEntry, type LedgerValue, type LedgerVia } from '../../../shared/core/record-ledger'
+import { RECORD_TITLE_CHANGE, SYSTEM_ACTOR_PREFIX, type LedgerChange, type LedgerEntry, type LedgerValue, type LedgerVia } from '../../../shared/core/record-ledger'
 import { newRecordId, RECORD_ID_RE } from '../../../shared/core/records'
 import type { RecordSummary } from '../../../shared/types/records'
 import type { RecordAccessRow, RecordAudience, RecordLinkRow, RecordMemberSet, RecordRepository, RecordRow } from '../../ports/records'
@@ -14,6 +14,7 @@ import { followLinkName, linkedParents, placeWithin } from './bundle-place'
 import { interfaceLinkMisses } from './links'
 import { listLedgerValue, MEMBERS_MAX, meetingMembers, withNamedPeople } from './members'
 import { ASSIGNEE_CANNOT_READ } from './refusals'
+import { writeTitle } from './act'
 import type { RecordChange, RecordEngineDeps } from './types'
 import { checkValue } from '../../../shared/core/record-values'
 import type { Role } from '../../../shared/core/roles'
@@ -108,6 +109,8 @@ export interface ServiceTransitionInput {
   links?: Record<string, string[]>
   actor: ServiceActor
   note?: string
+  /** The record's own title from now on, by the one title rule. Kept in the ledger as `record.title` before / after. */
+  title?: string
   /** Keep the entry as a decision with this reason (approving, sending back). */
   decisionReason?: string
   /** Also tell these members (besides the assignee and next actor). */
@@ -416,6 +419,7 @@ export function createServiceRecordWriter(deps: Pick<RecordEngineDeps, 'companyD
         ],
         attachments: [], decision: null, isDecision: false, typeVersion: def.version, reversesVersion: null,
         proposedBy: input.actor.kind === 'human' && input.actor.proposedBy === 'ai' ? 'ai' : null, conversationId: input.actor.conversationId ?? null,
+        ...(input.actor.onBehalfOf ? { onBehalfOf: input.actor.onBehalfOf } : {}),
         runId: runOf(input.actor),
         ...(input.actor.kind === 'human' && input.actor.via ? { via: { plugin: input.actor.via.plugin, version: input.actor.via.version } } : {}),
       }
@@ -481,6 +485,9 @@ export function createServiceRecordWriter(deps: Pick<RecordEngineDeps, 'companyD
         const before = now[field] ?? null
         if (before !== after) changes.push({ field, before, after })
       }
+      const titled = input.title === undefined ? { title: row.title } : normalizeRecordTitle(input.title)
+      if ('error' in titled) return fail('bad-value', titled.error)
+      if (titled.title !== row.title) changes.push({ field: RECORD_TITLE_CHANGE, before: row.title, after: titled.title })
       const currentLinks = records.linksFrom([row.id])
       const newLinks: RecordLinkRow[] = []
       for (const [name, targets] of Object.entries(input.links ?? {})) {
@@ -551,6 +558,7 @@ export function createServiceRecordWriter(deps: Pick<RecordEngineDeps, 'companyD
         if (replacedLinks) records.replaceLinks(row.id, replacedLinks)
         if (joined.length > 0) records.addMembers(row.id, joined, input.actor.id, at)
         if (moved) records.setPlace(row.id, moved, at)
+        if (titled.title !== row.title) writeTitle(records, row.id, titled.title, at)
         records.appendLedger(entry)
         return true
       })
@@ -561,6 +569,21 @@ export function createServiceRecordWriter(deps: Pick<RecordEngineDeps, 'companyD
       const alsoActor = input.actor.kind === 'ai' && (input.notify ?? []).includes(input.actor.id)
       tell(companyId, input.actor.id, [next.assignee, next.next_actor, ...(input.notify ?? [])], { type: row.type, entry, fields: next }, input.quiet, alsoActor)
       return { ok: true, record: recordSummaries(records, [row]).get(row.id) as RecordSummary, entry }
+    },
+
+    /**
+     * Take away a record its actor made by mistake: only one nobody but they are on the list of, of a service-owned type
+     * with no state (a 「仕事の説明」 not handed over yet). It is found by nobody from then on; its number is never used again.
+     */
+    discard(companyId: string, recordId: string, actor: ServiceActor): boolean {
+      const records = companyData.forCompany(companyId).records
+      const row = RECORD_ID_RE.test(recordId) ? records.byIds([recordId])[0] : undefined
+      const def = row && currentTypes(records).get(row.type)?.definition
+      if (!row || row.removedAt !== null || !def || !SERVICE_OWNED_TYPES.includes(row.type) || def.states.length > 0) return false
+      if (row.members?.length !== 1 || row.members[0] !== actor.id || (row.memberSets ?? []).length > 0) return false
+      deps.transactions.run(() => records.markRemoved(row.id, deps.clock.now()))
+      try { deps.recordChanged?.(companyId, row.id) } catch { /* the app's own check catches up */ }
+      return true
     },
 
     /**

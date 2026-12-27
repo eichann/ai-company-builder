@@ -134,6 +134,8 @@ export function migrateAiRunSubjects(conn: Database.Database): void {
   for (const c of ['revises', 'revise_left']) if (!cols.has(c)) conn.exec(`ALTER TABLE ai_runs ADD COLUMN ${c} TEXT`)
   conn.exec(`
     CREATE UNIQUE INDEX IF NOT EXISTS idx_ai_runs_open_subject ON ai_runs(company_id, subject_kind, record_id, step) WHERE closed_at IS NULL;
+    -- The runs of one subject, closed ones too (newestRunsOf, idsOn), without reading every run of the company.
+    CREATE INDEX IF NOT EXISTS idx_ai_runs_subject ON ai_runs(company_id, subject_kind, record_id);
     CREATE UNIQUE INDEX IF NOT EXISTS idx_ai_runs_revises ON ai_runs(company_id, revises) WHERE revises IS NOT NULL;
     CREATE INDEX IF NOT EXISTS idx_ai_run_operations_ref ON ai_run_operations(company_id, ref_id) WHERE ref_id IS NOT NULL;
 

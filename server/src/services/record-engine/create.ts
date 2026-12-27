@@ -16,10 +16,11 @@ import { RECORDS_DISABLED } from '../records'
 import { acceptanceOf, MESSAGE_SOURCE_TYPES, messageOriginLinks, proposalOf, SLOT_FIELDS, TASK_KIND_FIELD } from '../../../shared/core/core-types'
 import { DEFAULT_TASK_SETTINGS, replyTarget } from '../../../shared/core/task-settings'
 import { applyAcceptance } from './acceptance'
-import type { EngineContext } from './context'
+import { OUT_OF_REACH, outOfReach, type EngineContext } from './context'
 import { interfaceLinkMisses, interfaceLinkRefusal } from './links'
 import { AI_ASKS_BY_CARD, ASSIGNEE_CANNOT_READ, outsideTypeAudience, OWNER_CANNOT_READ, REVIEWER_CANNOT_READ, bad, FILE_NOT_LINKABLE, fileLinksUnavailable, FOLDER_NOT_PLACEABLE, featureOffRefusal, LINK_TARGET_NOT_FOUND, PLACE_REQUIRED, AI_PLACE_REQUIRED, AI_PLUGIN_PLACE_REQUIRED, AI_FROM_MESSAGE_OWN_ONLY, runFenceRefusal, TYPE_CREATED_BY_SERVICE } from './refusals'
 import { placeFromMessageForAi, writtenPlaceOf, type AiPlacementFromMessage } from './ai-placement'
+import { askersOf } from '../../../shared/core/ok-askers'
 import { readsRecord, rulesRefusal, writerOk } from './type-rules'
 import { mayAct } from './act'
 import { CREATE_NOT_ALLOWED } from '../../../shared/core/type-create'
@@ -397,6 +398,7 @@ export function creating(ctx: EngineContext) {
         if (f.onCreate) { const no = notOnCreate(f); return bad(no.error, no.code) }
         const v = checkValue(f, value, isMember)
         if (v !== null && typeof v === 'object') return bad(`${name}: ${v.error}`, 'BAD_VALUE')
+        if (f.kind === 'record' && outOfReach(member, v)) return bad(`${name}: ${OUT_OF_REACH}`, 'BAD_VALUE')
         fields[name] = v
       }
       // The state it starts in: `initial`, or one the type lists in `create_states` (task: `preparing`, the AI's turn).
@@ -666,7 +668,7 @@ export function creating(ctx: EngineContext) {
         const gives = (f: string) => def.fields[f]?.source === 'server' && !def.fields[f].money && !def.fields[f].onCreate && f !== SLOT_FIELDS.apartBy
         const refusal = runFenceRefusal(deps, member, actor) ?? held?.check()
           ?? rulesRefusal(records, { type: def.name, before: null, after: fields, by: actor, gives, roleLabel: r => ctx.roles()?.labelOnType(member.companyId, def.name, r) ?? null,
-            writerOks: writerOk(ctx, member, actor, null, { type: def.name, id: null, place: folder ?? '' }), recordId: null, readable: readsRecord(records, reader) })
+            writerOks: writerOk(ctx, member, actor, null, { type: def.name, id: null, place: folder ?? '', askers: () => askersOf(null, { after: fields, moves: false, askedBy: [member.userId] }) }), recordId: null, readable: readsRecord(records, reader) })
         if (refusal) return refusal
         records.upsert({
           id, type: def.name, typeVersion: def.version, scopeId: null, path: null, folder, personalOwner, members, audience, typeAudience: null,

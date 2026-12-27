@@ -15,14 +15,22 @@
  */
 import { resolve } from 'node:path'
 import { byAPerson, fromStates, stateProblems } from './checker'
-import { aiTurnStates, isArrivalStep, isTriggeredStep, parsePluginManifest, parseTypeFile, roleOfWho, validatePluginPackage, type ActionDef, type PluginManifest, type TypeDefinition } from './contract'
+import { aiTurnStates, isArrivalStep, isTriggeredStep, parsePluginManifest, parseTypeFile, readOkBy, roleOfWho, validatePluginPackage, type ActionDef, type PluginManifest, type TypeDefinition } from './contract'
 import { readPackageFolder } from './package-files'
 import { kitText } from './parts'
 import { esc } from './press-page'
+import { waitDateField, type TypeWait } from '../../shared/core/type-waits'
 import { waitsForRole } from './waiting-states'
 
 type Manifest = PluginManifest
 type Step = Manifest['steps'][string]
+
+/** 「働く時間で 4 時間」「「返事の期限」を過ぎて 1 営業日」: how long a wait is. */
+const waitLength = (w: TypeWait, field: (name: string) => string): string => {
+  if ('workingHours' in w.after) return `働く時間で ${w.after.workingHours} 時間`
+  const from = waitDateField(w)
+  return `${from === null ? '' : `「${field(from)}」を過ぎて `}${w.after.businessDays} 営業日`
+}
 
 export interface FlowAction {
   label: string
@@ -183,7 +191,7 @@ function typeOf(t: TypeDefinition, manifest: Manifest | null): FlowType {
       aiSteps: here.filter(x => x.start === 'ai_turn').map(x => x.label),
       personSteps: here.filter(x => x.start === 'person').map(x => x.label),
       takeBack: turn === 'ai' ? out.filter(byAPerson).map(a => `［${a.label}］（${words(a.who.filter(w => w !== 'ai'))}）`) : [],
-      waits: Object.values(t.waits ?? {}).filter(w => w.state === s).map(w => `${'workingHours' in w.after ? `働く時間で ${w.after.workingHours} 時間` : `${w.after.businessDays} 営業日`}たっても動かなければ、${w.notify.map(field).join('・')}に知らせる`),
+      waits: Object.values(t.waits ?? {}).filter(w => w.state === s).map(w => `${waitLength(w, field)}たっても動かなければ、${w.every ? '営業日ごとに1回、' : ''}${w.notify.map(field).join('・')}に知らせる`),
     }
   })
 
@@ -220,7 +228,7 @@ function typeOf(t: TypeDefinition, manifest: Manifest | null): FlowType {
 
   return {
     label: t.label, states, arrows: lines, gathered, through: through(t, lines).map(n => states[n - 1].name), always: always.map(a => `${a.label}（${words(a.who)}）`), open: uniq(open), unread,
-    rules: Object.values(t.rules ?? {}).map(r => `${r.say}${r.okBy ? `（OK を出す人：${word(r.okBy)}）` : ''}`),
+    rules: Object.values(t.rules ?? {}).map(r => `${r.say}${r.okBy ? `（OK を出す人：${word(readOkBy(r.okBy).who)}${readOkBy(r.okBy).notAsker ? '。頼んだ本人のほか' : ''}）` : ''}`),
   }
 }
 

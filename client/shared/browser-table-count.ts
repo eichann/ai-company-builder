@@ -9,7 +9,10 @@
  *   line the app asked about. So no row is ever left out that the app did not notice as unlike the others.
  * - Each line the app asked about has an answer, else there is no number.
  * - The count and the sum are of the same rows.
- * - A cell of the added column that is no number, a line of another width, a scale written beside the table (千円): no number.
+ * - The app adds only a cell that is a plain number and nothing else. The others are put together by how they are written
+ *   (「N円（税込）」, 「取消 N円」) and the AI says of each form: add, take off, or leave out. What was done with each is always
+ *   in the answer (`forms`), for the person's card; one form left undecided: no number.
+ * - A cell whose number is not certain, a line of another width, a scale written beside the table (千円): no number.
  * - What was asked for a period is said to be of it only when the app read every row's date and found it within.
  * - Rows are handed on (`take`) only as what was counted, in the pass that counted them, and only when they are what was
  *   asked for: never those of a pointing that was given up, nor of a whole file that was asked for a part of.
@@ -21,8 +24,8 @@ import { outsideValue } from '../../shared/core/outside-text'
 import { OPERATOR_OUTSIDE_LINE } from './browser-browse'
 import { CsvUnreadable, csvWriting, readCsvLines, type CsvProblem, type CsvSource, type CsvWriting } from './browser-csv'
 import { cleanLabel } from './browser-page'
-import { readCell, said } from './browser-point'
-import { cellDay, cellNumber, saysAnyScale, unitAlone, unitInRow, unitOfColumn } from './browser-table-cells'
+import { said, wholeDay } from './browser-point'
+import { cellDay, cellNumber, cellShape, saysAmount, saysAnyScale, saysMinus, unitAlone, unitInRow, unitOfColumn } from './browser-table-cells'
 
 export const TABLE_COUNT_LIMITS = Object.freeze({
   /** Lines the AI may be asked about; a file with more is not read. */
@@ -33,6 +36,8 @@ export const TABLE_COUNT_LIMITS = Object.freeze({
   shown: 40_000, first: 60, last: 20, cell: 60,
   /** Rows above the headings that look like any other (the upper half of headings in two lines). */
   above: 1,
+  /** Forms of amounts the AI may be asked about, letters of one, and the rows of each it is shown. More is a column of free words. */
+  forms: 10, form: 40, ofForm: 3,
 })
 const L = TABLE_COUNT_LIMITS
 
@@ -42,6 +47,8 @@ const ADDS_UP = /計|累積|平均|(?<![a-z])(?:sub)?-?total(?![a-z])/i
 /** The request speaks of a time: then an answer without a word on the period is not taken as "no condition". */
 const TIME_SAID = /今[日週月年期]|本[日月年]|昨[日年]|[先前翌来][日週月年期]|\d ?[年月日]|年度|上期|下期|四半期|直近|以降|以前|以内|期間|まで/
 
+/** (1,200): a minus, or a part of another row (内数), as only the table's words tell. */
+export const IN_BRACKETS = /^¥? ?\( ?¥? ?N(?: ?円)? ?\)(?: ?円)?$/
 const empty = (cell: string | undefined) => cell === undefined || cell.trim() === ''
 const addsUp = (cells: readonly string[]) => cells.some(c => ADDS_UP.test(c.normalize('NFKC').replace(ORDINARY, '')))
 
@@ -104,11 +111,12 @@ export const TABLE_COUNT_PROMPT = [
   'asked は、ask にある行の全部に答える。1件の中身なら "row":true。小計・合計・注意書き・見出しの前後の文など、件数に入れない行なら "row":false。ask に無い行は除けない。',
   'condition は、target に条件があるか。無ければ {"kind":"none"}。期間なら {"kind":"date","column":<日付の列の番号>,"from":"YYYY-MM-DD","to":"YYYY-MM-DD"}（今日は today）。店や状態など、ほかの条件が1つでもあれば {"kind":"other"}。ファイルがもう絞ってあるように見えても、target にある条件を書く。',
   'again がある時は、前の答え（previous）では数を出せなかった。notNumbers は合計する列で数字でなかった所、ask には答える行が増えている。答えの全部を、もう一度返す。',
-  'again に brackets がある時は、それが合計する列の数にかっこが付いた行。target・見出し・注意書き・行の言葉を見て、かっこがマイナス（返金・値引き・赤字など、引く数）と言い切れる時だけ、答えに "brackets":"minus" を足す。内数（ほかの行に含まれる数）かもしれない、どちらとも決まらない時は "brackets":null。',
+  'again に forms がある時は、それが合計する列で、数のほかにも何か書いてあるマスの形（N は数、count は件数、lines はその行の一部）。target・見出し・注意書き・行の言葉を見て、答えに "forms":[{"form":<番号>,"do":<"add"か"subtract"か"leave"か null>}, …] を足し、全部の形に1回ずつ答える。合計に足すなら "add"、引くなら "subtract"、合計に入れない（取り消した分、ほかの行に含まれる内数、数でない言葉など）なら "leave"。どれとも言い切れなければ null。かっこだけの付いた数（「(N)」）は、引く数か内数かが、かっこの外の言葉（注意書き・見出し・行の言葉・target）から分かる時だけ決め、書き方の習慣だけなら null。N には符号が入っていないので、引く印の付いた形（「-N」「▲N」など）には "add" を使わない。canAdd が false の形は、"leave" か null だけ。どう扱ったかは、アプリが人に見せる。',
   OPERATOR_OUTSIDE_LINE,
 ].join('\n')
 
 export type TableCondition = { kind: 'none' } | { kind: 'other' } | { kind: 'date'; column: number; from: string; to: string }
+export type FormDo = 'add' | 'subtract' | 'leave'
 /** Where the AI pointed, in the numbers it was shown (from 1). */
 export interface TablePointing {
   fits: boolean
@@ -118,20 +126,30 @@ export interface TablePointing {
   rows: ReadonlySet<number>
   leaveOut: ReadonlySet<number>
   condition: TableCondition
-  /** Numbers in brackets are for certain a minus. */
-  minus: boolean
+  /** What to do with each form asked about, by its `shape`; null: not every one was decided. */
+  forms: ReadonlyMap<string, FormDo> | null
 }
 /** Why the first pointing gave no number: what is asked once more. */
-interface Again { notNumbers: number[]; ask: number[]; /** Rows with their amount in brackets: a minus, or a part of another row (内数), as only the table's words tell. */ brackets: number[] }
+interface Again { notNumbers: number[]; ask: number[]; forms: FormFound[] }
+/** Cells of the added column written alike: how many, whether there is a number to add, and some of their lines. */
+interface FormFound { shape: string; count: number; canAdd: boolean; lines: number[] }
 
 const place = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 1
-const day = (v: unknown): v is string => {
-  const read = typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) ? readCell({ label: '', kind: 'date' }, v) : null
-  return read?.kind === 'date' && read.value === v
+const day = (v: unknown): v is string => typeof v === 'string' && wholeDay(v) === v
+
+/** An answer for every form, each once, and none that adds what has a minus; else null. */
+function formsSaid(v: unknown, forms: readonly FormFound[]): Map<string, FormDo> | null {
+  const said = Array.isArray(v) ? v as Array<{ form?: unknown; do?: unknown } | null> : []
+  const does = new Map<string, FormDo>()
+  forms.forEach((f, i) => {
+    const is = said.find(a => a?.form === i + 1)?.do
+    if (is === 'leave' || is === 'subtract' || (is === 'add' && !saysMinus(f.shape))) does.set(f.shape, is)
+  })
+  return said.length === forms.length && does.size === forms.length ? does : null
 }
 
 /** The answer in its form, or null: every item, every line asked about once, and no other line. */
-export function readPointing(text: string, items: number, ask: readonly number[]): TablePointing | null {
+export function readPointing(text: string, items: number, ask: readonly number[], forms: readonly FormFound[] = []): TablePointing | null {
   let v: Record<string, unknown> | null
   try { v = JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1)) as typeof v } catch { return null }
   if (!v || typeof v.fits !== 'boolean' || !Array.isArray(v.items) || v.items.length !== items || !place(v.headings)) return null
@@ -149,7 +167,7 @@ export function readPointing(text: string, items: number, ask: readonly number[]
   const c = v.condition as { kind?: unknown; column?: unknown; from?: unknown; to?: unknown } | null | undefined
   const condition: TableCondition | null = c?.kind === 'none' || c?.kind === 'other' ? { kind: c.kind }
     : c?.kind === 'date' && place(c.column) && day(c.from) && day(c.to) && c.from <= c.to ? { kind: 'date', column: c.column, from: c.from, to: c.to } : null
-  return condition && { fits: v.fits, items: takes, headings: v.headings, column, rows, leaveOut, condition, minus: v.brackets === 'minus' }
+  return condition && { fits: v.fits, items: takes, headings: v.headings, column, rows, leaveOut, condition, forms: formsSaid(v.forms, forms) }
 }
 
 /** All the AI is given; null when the lines it must answer for, or judge by, do not fit. */
@@ -164,9 +182,10 @@ function material(asked: { target: string; items: readonly string[]; today: stri
     left -= text.length
     shown.set(line, text)
   }
+  const ofForms = again?.forms.flatMap(f => f.lines) ?? []
   const order = [...lines.keys()].sort((a, b) => a - b)
-  for (const line of [...order.slice(0, 10), ...ask, ...(again?.notNumbers ?? []), ...(again?.brackets ?? []), ...order]) show(line)
-  if (![...ask, ...(again?.brackets ?? [])].every(line => shown.has(line))) return null
+  for (const line of [...order.slice(0, 10), ...ask, ...(again?.notNumbers ?? []), ...ofForms, ...order]) show(line)
+  if (![...ask, ...ofForms].every(line => shown.has(line))) return null
   return {
     target: outsideValue(asked.target),
     items: asked.items.map(outsideValue),
@@ -175,7 +194,7 @@ function material(asked: { target: string; items: readonly string[]; today: stri
     onlySomeLinesShown: shown.size < survey.lines,
     page: { outside: [...shown].sort(([a], [b]) => a - b).map(([line, text]) => `${line}: ${text}`).join('\n') },
     ask,
-    ...(again ? { again: { previous: again.text, notNumbers: again.notNumbers, ...(again.brackets.length > 0 ? { brackets: again.brackets } : {}) } } : {}),
+    ...(again ? { again: { previous: again.text, notNumbers: again.notNumbers, ...(again.forms.length > 0 ? { forms: again.forms.map((f, i) => ({ form: i + 1, written: outsideValue(f.shape), count: f.count, canAdd: f.canAdd, lines: f.lines })) } : {}) } } : {}),
   }
 }
 
@@ -229,12 +248,14 @@ export interface TableProof {
   /** Cells of the added column with nothing in them; lines with nothing in them. */
   emptyCells: number
   emptyLines: number
-  /** Amounts in brackets, taken off as the AI read them: for the person to see. */
-  brackets: number
+  /** Rows that are counted and not added, as the AI said of how their amount is written (`AmountForm`). */
+  notAdded: number[]
   period: { column: number; from: string; to: string } | null
   /** Columns (from 1) with a heading another one has too: why the AI may have left a sum open. */
   sameNamed: number[]
 }
+/** Amounts written alike with something beside the number, and what was done with them. `shape` is the file's words with N for the number: outside text, for the person's card alone. */
+export interface AmountForm { shape: string; count: number; did: FormDo }
 /** How much may be handed on. */
 export interface TakeLimits { rows: number; columns: number; characters: number }
 /** The rows that were counted, and beside them what the file says that was not counted (a scale, a second line of headings, a note, a subtotal): every cell as the file writes it. What any of it means is for who reads it. */
@@ -252,12 +273,12 @@ export interface SumUnit { text: string; of: 'column' | 'table' }
 
 /** `of`: the asked condition holds for every row (`asked`), or the numbers are of the whole file: a row was not seen to be of the period, or there is a condition the app cannot check. */
 export type TableCount =
-  | { ok: true; values: Array<number | null>; /** What each value is. */ kinds: ReadonlyArray<'count' | 'sum' | null>; unit: SumUnit | null; /** Asked for and what was asked holds: the rows, or `too-many`. */ taken?: TakenRows | 'too-many'; of: 'asked' | 'whole-file-not-the-period' | 'whole-file-not-checked'; proof: TableProof }
+  | { ok: true; values: Array<number | null>; /** What each value is. */ kinds: ReadonlyArray<'count' | 'sum' | null>; unit: SumUnit | null; /** Of the sum: every form of amount that is no plain number. */ forms: readonly AmountForm[]; /** Asked for and what was asked holds: the rows, or `too-many`. */ taken?: TakenRows | 'too-many'; of: 'asked' | 'whole-file-not-the-period' | 'whole-file-not-checked'; proof: TableProof }
   | { ok: false; why: TableCountProblem; /** `columns-of-one-name`: where they stand (from 1). */ sameNamed?: number[] }
 
 const no = (why: TableCountProblem, sameNamed: number[] = []) => ({ ok: false as const, why, ...(sameNamed.length > 0 ? { sameNamed } : {}) })
 /** A row standing over the headings, or taken for them. */
-const hasValue = (cells: readonly string[]) => cells.some(c => cellNumber(c) !== null || cellDay(c) !== null)
+const hasValue = (cells: readonly string[]) => cells.some(c => cellNumber(c) !== null || cellDay(c) !== null || saysAmount(c))
 /** The same cell is read once: a column says the same days and amounts over and over, and reading is what takes the time. */
 function readOnce<T>(read: (cell: string) => T): (cell: string) => T {
   const known = new Map<string, T>()
@@ -276,13 +297,15 @@ async function countBy(source: CsvSource, survey: TableSurvey, p: TablePointing,
   const at = p.items.includes('sum') ? p.column! - 1 : null
   const onDay = p.condition.kind === 'date' ? p.condition : null
   if (Math.max(at ?? 0, (onDay?.column ?? 1) - 1) >= survey.width) return no('not-pointed')
-  const again: Again = { notNumbers: [], ask: [], brackets: [] }
+  const again: Again = { notNumbers: [], ask: [], forms: [] }
+  const forms = new Map<string, FormFound>()
+  const notAdded: number[] = []
   const leftOut: number[] = []
-  const number = readOnce(cellNumber), date = readOnce(cellDay)
+  const number = readOnce(cellNumber), shape = readOnce(cellShape), date = readOnce(cellDay)
   let line = 0, above = 0, first = 0, last = 0, rows = 0, emptyCells = 0, emptyLines = 0
   let inPeriod = true
   let sameNamed: number[] = []
-  let brackets = 0, signs = false
+  let signs = false
   const units = new Set<string>()
   let unitOf: SumUnit['of'] = 'table'
   /** A line that is no row: the unit it says; false: a scale said in a way that cannot be told on. */
@@ -353,10 +376,27 @@ async function countBy(source: CsvSource, survey: TableSurvey, p: TablePointing,
     if (cells.some(unitInRow)) return no('scale-written')
     if (empty(cells[at])) { emptyCells++; continue }
     const is = number(cells[at])
-    if (is?.by === 'brackets' && ++brackets <= L.last && !p.minus) again.brackets.push(line)
-    signs ||= is?.by === 'sign'
-    const v = is?.value ?? null
-    if (v === null) { if (again.notNumbers.length < L.last) again.notNumbers.push(line); continue }
+    signs ||= is?.signed === true
+    let v = is?.value ?? null
+    if (is === null) {
+      const written = shape(cells[at])
+      if (written === null || written.shape.length > L.form) { if (again.notNumbers.length < L.last) again.notNumbers.push(line); continue }
+      let form = forms.get(written.shape)
+      if (!form) {
+        if (forms.size === L.forms) return no('cells-not-numbers')
+        forms.set(written.shape, form = { shape: written.shape, count: 0, canAdd: written.number !== null, lines: [] })
+      }
+      form.count++
+      signs ||= saysMinus(written.shape)
+      if (form.lines.length < L.ofForm) form.lines.push(line)
+      // Before the AI has said, brackets as a minus and the rest as they are: only to notice an adding up nobody marked.
+      const does = p.forms?.get(written.shape) ?? (written.number === null ? 'leave' : IN_BRACKETS.test(written.shape) ? 'subtract' : 'add')
+      if (does === 'leave') { notAdded.push(line); continue }
+      // Told to add what is no number, or a cell with a letter N where the others have one.
+      if (written.number === null) { again.notNumbers.push(line); continue }
+      v = does === 'subtract' ? -written.number || 0 : written.number
+    }
+    if (v === null) continue
     if (!p.rows.has(line) && v !== 0 && (all.is(v) || plain.is(v) || group.is(v))) {
       again.ask.push(line)
       if (again.ask.length + odd.size > L.asked) return no('too-many-odd-lines')
@@ -366,10 +406,12 @@ async function countBy(source: CsvSource, survey: TableSurvey, p: TablePointing,
     }
     for (const s of [all, plain, group]) s.add(v)
   }
-  if (again.notNumbers.length + again.ask.length + again.brackets.length > 0) return { again }
+  const found = [...forms.values()]
+  if (found.some(f => !p.forms?.has(f.shape))) again.forms = found
+  if (again.notNumbers.length + again.ask.length + again.forms.length > 0) return { again: { ...again, forms: found } }
   if (rows === 0) return no('no-rows')
   // A file that writes its minus in another way means something else by brackets, whatever the AI says.
-  if (brackets > 0 && signs) return no('cells-not-numbers')
+  if (signs && found.some(f => IN_BRACKETS.test(f.shape))) return no('cells-not-numbers')
   // One said below the rows is as good as one above them.
   if (at !== null && units.size > 1) return no('scale-written')
   const sum = at === null ? null : all.n === 0 ? null : all.value()
@@ -380,10 +422,11 @@ async function countBy(source: CsvSource, survey: TableSurvey, p: TablePointing,
     ...(take && of === 'asked' ? { taken: taken ?? 'too-many' as const } : {}),
     kinds: p.items,
     values: p.items.map(t => (t === 'count' ? rows : t === 'sum' ? sum : null)),
+    forms: found.map(f => ({ shape: f.shape, count: f.count, did: p.forms!.get(f.shape)! })),
     unit: sum === null || units.size === 0 ? null : { text: [...units][0], of: unitOf },
     of,
     proof: {
-      headings: p.headings, column: at === null ? null : at + 1, first, last, leftOut, emptyCells, emptyLines, brackets,
+      headings: p.headings, column: at === null ? null : at + 1, first, last, leftOut, emptyCells, emptyLines, notAdded,
       period: onDay && inPeriod ? { column: onDay.column, from: onDay.from, to: onDay.to } : null,
       sameNamed,
     },
@@ -402,7 +445,7 @@ export async function countTable(source: CsvSource, asked: { target: string; ite
     let lines = survey.odd
     let again: { text: string; column: number | null } & Omit<Again, 'ask'> | undefined
     for (let turn = 0; turn < 2; turn++) {
-      const wanted = new Set([...lines, ...(again?.notNumbers ?? []), ...(again?.brackets ?? [])])
+      const wanted = new Set([...lines, ...(again?.notNumbers ?? []), ...(again?.forms.flatMap(f => f.lines) ?? [])])
       const held = new Map<number, string[]>()
       let line = 0
       for await (const some of readCsvLines(source, survey.writing, signal)) for (const cells of some) {
@@ -413,17 +456,17 @@ export async function countTable(source: CsvSource, asked: { target: string; ite
       if (!given) return no('too-many-odd-lines')
       const text = await ask(TABLE_COUNT_PROMPT, given, signal)
       signal.throwIfAborted()
-      const p = text === null ? null : readPointing(text, asked.items.length, lines)
+      const p = text === null ? null : readPointing(text, asked.items.length, lines, again?.forms)
       if (!p || p.items.every(t => t === null)) return no('not-pointed')
       if (!p.fits) return no('another-table')
       if (p.condition.kind === 'none' && TIME_SAID.test([asked.target, ...asked.items].join('\n').normalize('NFKC'))) p.condition = { kind: 'other' }
-      // Said without having been shown them, or now of another column, it says nothing.
-      if (!again?.brackets.length || p.column !== again.column) p.minus = false
+      // Said of the forms of another column, it says nothing.
+      if (again && p.column !== again.column) p.forms = null
       const counted = await countBy(source, survey, p, signal, take)
       if (!('again' in counted)) return counted
-      if (turn === 1) return no(counted.again.notNumbers.length + counted.again.brackets.length > 0 ? 'cells-not-numbers' : 'not-pointed')
+      if (turn === 1) return no(counted.again.notNumbers.length + counted.again.forms.length > 0 ? 'cells-not-numbers' : 'not-pointed')
       lines = [...new Set([...lines, ...counted.again.ask])].sort((a, b) => a - b)
-      again = { text: text!, column: p.column, notNumbers: counted.again.notNumbers, brackets: counted.again.brackets }
+      again = { text: text!, column: p.column, notNumbers: counted.again.notNumbers, forms: counted.again.forms }
     }
     return no('not-pointed')
   } catch (e) {

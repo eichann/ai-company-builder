@@ -63,6 +63,9 @@ import { APP_LINK_SCHEME, appLinkInArgs } from './features/app-link/link'
 import { registerEnvIpc } from './features/env/ipc'
 import { registerBackupsIpc } from './features/backups/ipc'
 import { registerFsIpc } from './features/fs/ipc'
+import { registerDocumentPreviewIpc } from './features/document-preview/ipc'
+import { drawWithQuickLook } from './features/document-preview/quick-look'
+import { osAbilities } from './os-abilities'
 import { createPageSaver, registerReplyPagesIpc } from './features/reply-pages/ipc'
 import { wireSync, PRIVATE_HELD_DIR } from './features/sync/wire'
 import { isolateCheckoutFor } from './sync/private-sync'
@@ -123,6 +126,7 @@ import { createSeenOnSite } from './features/browser/seen'
 import { createConfirmedPlaces } from './features/browser/seen-confirmed'
 import { registerSeenOnSiteIpc } from './features/browser/seen-ipc'
 import { createReminderLooks, entrustedReminderOf, reminderLooksHttp } from './features/browser/reminder-looks'
+import { decideForAi } from './features/inbox/decide-for-ai'
 import { createDecideWatch } from './features/inbox/decide-watch'
 import type { DesktopTarget } from '../shared/notifications-app'
 import { createDecideReads } from './services/decide-reads'
@@ -200,7 +204,6 @@ import { LINES as LSTEP_LINES } from '../browser-lines/lstep'
 import { wireBrowserInspections } from './features/browser/inspect'
 import { wireBrowserWriteLines } from './features/browser/write-lines'
 import { wireBrowserBrowse } from './features/browser/browse'
-import { browserOperatorToolset } from '../shared/browser-operator-toolsets'
 import { readCsvTable } from '../shared/browser-csv'
 import { wireBrowserWork } from './features/browser/work'
 import { createReceiveStore } from './features/browser/receive-file'
@@ -213,7 +216,8 @@ import { registerBrowserListIpc, startListFromFile } from './features/browser/li
 import { createMemberGiven } from './features/browser/member-given'
 import { createBrowserListStore } from './features/browser/list-store'
 import { wireBrowserLists, type KeptList } from './features/browser/list-work'
-import { skillStepsHereOrShared } from './features/browser/skill-steps'
+import { createOpenPart } from './features/browser/part'
+import { sharedSkillPart, skillStepsHereOrShared } from './features/browser/skill-steps'
 import { createBrowserLinesHttp } from './features/browser/lines-api'
 import { createBrowserBlockedHttp } from './features/browser/blocked-api'
 import { createBrowserRunRecords } from './features/browser/run-records'
@@ -1034,12 +1038,6 @@ const lstep = lstepConnector()
 // leaves none behind); the window puts nothing but a stand-in from here into a page.
 const browserStandInRoot = () => path.join(userDataDir(), 'browser-attach')
 try { fs.rmSync(browserStandInRoot(), { recursive: true, force: true }) } catch { /* emptied at the next start */ }
-// The one file at a time a site hands out to a run lies here while it arrives and is read (receive-file.ts): emptied as the app starts.
-const personsDownloads = app.getPath('downloads')
-const receiveStore = createReceiveStore({ root: path.join(userDataDir(), 'browser-received'), mine: hasInstanceLock })
-if (receiveStore.first) startDownloadsIn(receiveStore.first)
-lifecycle.willQuit(() => receiveStore.clear())
-onSignOut.forget(() => receiveStore.clear())
 const browserShell = createBrowserWindowShell({
   standInRoot: browserStandInRoot, appWindow: mainWindowHost.window,
   notify: (title, words) => desktopShell.notify(title, words, () => mainWindowHost.focus()),
@@ -1073,6 +1071,13 @@ const browser = createBrowserController({
   // What a window refused that the company's 「詳しい設定」 could add, for an owner / admin to decide (never added by itself).
   reportBlocked: createBrowserBlockedHttp({ baseUrl: getServerApiUrl, cookies: session.cookies }),
 })
+// The one file at a time a site hands out to a run lies here while it arrives and is read (receive-file.ts): emptied as the app starts.
+// In the app's data folder like the kept logins, so what keeps an AI turn from reading those keeps it from reading this.
+const personsDownloads = app.getPath('downloads')
+const receiveStore = createReceiveStore({ root: path.join(userDataDir(), 'browser-received'), enclosed: browser.enclosedOnly, mine: hasInstanceLock })
+if (receiveStore.first) startDownloadsIn(receiveStore.first)
+lifecycle.willQuit(() => receiveStore.clear())
+onSignOut.forget(() => receiveStore.clear())
 // This account's site logins (「ブラウザ操作」).
 onSignOut.forget(() => browser.signedOut())
 agentControl.policy.onPolicy((companyId, policy) => browser.policyAnswered(companyId, policy))
@@ -1184,6 +1189,7 @@ onSignOut.forget(() => browserLoginWaits.clear())
 const browserBrowses = wireBrowserBrowse({
   receive: () => receiveStore,
   carried: browserCarried,
+  part: createOpenPart({ records: recordsApi, agent: () => config.authMode(), skill: (companyId, skill) => sharedSkillPart(companyFilesApi, companyId, skill) }),
   aiSwitch: browserAiSwitch,
   userId: session.userId,
   context: browserPlans.context,
@@ -1198,8 +1204,6 @@ const browserBrowses = wireBrowserBrowse({
   parentEnv: () => shellEnv.env(),
   busyWindows: browserPlans.busyWindows,
   pendingEnds: browserPendingEnds,
-  // This PC's tool set for the operator (Settings → ブラウザ操作; agent-browser.md "The operator's tool sets").
-  toolset: () => browserOperatorToolset(config.load().browserOperatorToolset),
 })
 onSignOut.forget(() => browserBrowses.clear())
 // What a site shows of a record's thing (features/browser/seen.ts): ［状況を見る］ on its card, and the looks at the times of a
@@ -1309,7 +1313,6 @@ const browserWorks = wireBrowserWork({
   },
   busyWindows: browserPlans.busyWindows,
   pendingEnds: browserPendingEnds,
-  toolset: () => browserOperatorToolset(config.load().browserOperatorToolset),
   // A card began or stopped waiting for the member: 受け箱 and a business plugin's screen read the list again.
   onWaiting: companyId => appWindow.send('browserLines:waitingChanged', { companyId }),
   attachments: browserAttachments,
@@ -1570,6 +1573,13 @@ const files = registerFsIpc(ipc, {
   generation: () => session.generation(),
 })
 lifecycle.beforeQuit(() => files.closeWatchers())
+// A Word or Excel file shown to be read: drawn by macOS from a copy. Elsewhere nothing draws them yet.
+registerDocumentPreviewIpc(ipc, {
+  paths: allowedRoots,
+  ...(osAbilities().drawsDocuments ? { draw: drawWithQuickLook } : {}),
+  workRoot: path.join(app.getPath('userData'), 'document-previews'),
+  generation: () => session.generation(),
+})
 // A rich reply kept as a page in the member's 今日のフォルダ (features/reply-pages): main alone builds its path.
 registerReplyPagesIpc(ipc, {
   paths: allowedRoots,
@@ -1630,7 +1640,7 @@ registerOutboundMailIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cookie
 registerTasksIpc(ipc, {
   baseUrl: getServerApiUrl, cookies: session.cookies,
   turns: turnReads,
-  ownReminders: companyId => reminderDesk.rows(companyId),
+  ownReminders: companyId => reminderDesk.items(companyId),
   changed: companyId => inFlightReads.changed(companyId),
   filesRefused: (companyId, shown) => madePdfs.refusal(companyId, shown),
   // Tag suggestions: a Haiku model through the company's key (the broker's relay), text only.
@@ -1755,6 +1765,8 @@ app.whenReady().then(async () => {
       serverUrl: getServerApiUrl,
       brokerTokens,
       drivePicking,
+      reminders: { items: companyId => reminderDesk.items(companyId), userId: session.userId },
+      myTurnBeside: companyId => decideForAi(companyId, { decide: decideReads.decide, notices: notices.refreshNow, userId: session.userId }),
       writingStyle: companyId => writingStyles.forTurn(companyId),
       paths: allowedRoots,
       // Where each turn works: a registered root that is this account's folder of the company (features/chat/place.ts).

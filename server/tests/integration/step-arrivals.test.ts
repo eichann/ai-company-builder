@@ -14,6 +14,7 @@
  * - the list asks its records once however many wait, and nothing when none may begin;
  * - the kept events are not touched, and what stopped is counted without a number or a name.
  */
+import { SCAN_CAP } from '../../src/services/records'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { chmodSync, cpSync, readdirSync, rmSync, writeFileSync } from 'fs'
 import { createHmac, randomBytes } from 'crypto'
@@ -91,8 +92,8 @@ const last = () => rows().at(-1)
 const turns = async (user = mika.userId) => (await call(user, 'GET', co('/me/plugin-step-turns'))).body.data.arrivals as Json[]
 const claim = (user: string, arrivalId: string, key = 'one') => call(user, 'POST', co('/step-arrival-claims'), { arrivalId, deviceId: `device-sa-${key}-0001`, conversationId: `conv-sa-${user}-${arrivalId}` })
 /** Arrived, looked at, taken: the run and its AI's token. */
-async function begun(x: Case, number = `N-${++n}`) {
-  const recordId = await record(x, number, mika.userId)
+async function begun(x: Case, number = `N-${++n}`, on?: string) {
+  const recordId = on ?? await record(x, number, mika.userId)
   await deliver(x, number)
   sweep()
   const arrivalId = last().id as string
@@ -176,12 +177,13 @@ describe.each([['an order to ship', ORDER], ['a booking that moved', BOOKING]] a
     const other = await record(x, `other-${n}`, ren.userId)
     const b = await begun(x)
     expect(b.step).toMatchObject({ pluginId: x.business })
-    expect((await b.ai('GET', '/arrival')).body.data).toEqual({ event: x.event, occurredAt: last().occurred_at, recordId: b.recordId, fields: { [x.field]: b.number, ...x.extra } })
+    expect((await b.ai('GET', '/arrival')).body.data).toEqual({ event: x.event, occurredAt: last().occurred_at, recordId: b.recordId, fields: { [x.field]: b.number, ...x.extra }, made: [] })
     expect((await b.ai('GET', `/item/${b.recordId}`)).status).toBe(200)
-    // Of the company's records, its own alone: no search, no other's id — one there is and one there is not answer alike.
-    const refused = await Promise.all([b.ai('POST', '/query', { types: [x.type] }), b.ai('GET', `/item/${other}`), b.ai('GET', '/item/rec-none')])
+    // Of the company's records, none that is not near it: a search finds its own alone, and another's id answers as one there is not.
+    expect((await b.ai('POST', '/query', { type: x.type })).body.data).toMatchObject({ total: 1, records: [{ id: b.recordId }] })
+    const refused = await Promise.all([other, 'rec-none'].map(id => b.ai('GET', `/item/${id}`)))
     for (const r of refused) expect([r.status, r.body.code]).toEqual([403, 'NOT_IN_STEP'])
-    expect(refused[1].body).toEqual(refused[2].body)
+    expect(refused[0].body).toEqual(refused[1].body)
     // The event is the outside works' too: nothing of it was changed.
     expect(db.prepare('SELECT DISTINCT state FROM outside_events WHERE company_id = ?').all(CO)).toEqual([{ state: 'received' }])
     expect(sweep()).toBe(0)
@@ -440,6 +442,136 @@ describe('what is never begun', () => {
   })
 })
 
+describe('what its run reads', () => {
+  const made = async (type: string, more: Json = {}) => {
+    const r = await services.recordEngine.create(owner, { kind: 'human' }, { type, title: `見本 ${++n}`, ...more })
+    expect(r.ok, JSON.stringify(r)).toBe(true)
+    return r.value.record.id as string
+  }
+  const link = (from: string, to: string, name = 'addressee') => db.prepare('INSERT INTO record_links (company_id, source_id, name, position, target_id) VALUES (?, ?, ?, 0, ?)').run(CO, from, name, to)
+  /** The run's record; one step from it, a link and a field each way; and what is two steps away. */
+  async function around() {
+    const addressee = await made('addressee')
+    const together = await record(ORDER, `near-${++n}`, mika.userId)
+    const b = await begun(ORDER)
+    const slip = await made('slip', { fields: { parcel: b.recordId } })
+    setField(b.recordId, 'packed_with', together)
+    link(b.recordId, addressee)
+    const note = await made('packing_note')
+    link(note, b.recordId, 'parcels')
+    const sibling = await record(ORDER, `far-${++n}`, mika.userId)
+    link(sibling, addressee)
+    return { b, addressee, together, slip, note, far: [sibling, await made('slip', { fields: { parcel: together } })] }
+  }
+  const found = async (b: Json, body: Json) => { const r = await b.ai('POST', '/query', body); return r.status === 200 ? (r.body.data.records as Json[]).map(x => x.id as string).sort() : r.body }
+
+  it('its record and those one step from it, by a link or a field either way; nothing two steps away, by any road', async () => {
+    const { b, addressee, together, slip, note, far } = await around()
+    for (const id of [b.recordId, addressee, together, slip, note]) expect([id, (await b.ai('GET', `/item/${id}`)).status, (await b.ai('GET', `/item/${id}/history`)).status]).toEqual([id, 200, 200])
+    const none = (await b.ai('GET', '/item/rec-none')).body
+    for (const id of far) for (const path of [`/item/${id}`, `/item/${id}/history`]) expect((await b.ai('GET', path)).body).toEqual(none)
+    expect(none.error).toContain('それにつながった記録だけ')
+    // A search by type, by id or from a record: the same few, and counted as such.
+    expect(await found(b, { type: 'parcel' })).toEqual([b.recordId, together].sort())
+    expect((await b.ai('POST', '/query', { type: 'parcel', countOnly: true })).body.data.total).toBe(2)
+    expect(await found(b, { type: 'slip' })).toEqual([slip])
+    expect(await found(b, { ids: [addressee, together, slip, ...far] })).toEqual([addressee, together, slip].sort())
+    expect(await found(b, { linkedTo: { id: addressee } })).toEqual([b.recordId])
+    expect(await found(b, { linkedTo: { id: far[0] } })).toEqual(await found(b, { linkedTo: { id: 'parcel-0000000000' } }))
+    // The record beside it does not tell of its other links.
+    const beside = (await b.ai('GET', `/item/${addressee}`)).body.data
+    expect(beside.links.map((l: Json) => l.record.id)).toEqual([b.recordId])
+    expect(JSON.stringify(beside)).not.toContain(far[0])
+    // The member themself reads it, as before.
+    expect((await call(mika.userId, 'GET', co(`/records/item/${far[0]}`))).status).toBe(200)
+  })
+
+  it('as they stand at each call: a link taken off, or a record the member no longer reads, is out', async () => {
+    const { b, addressee, slip } = await around()
+    db.prepare("DELETE FROM record_links WHERE company_id = ? AND source_id = ? AND name = 'addressee'").run(CO, b.recordId)
+    db.prepare('UPDATE records SET personal_owner = ? WHERE company_id = ? AND id = ?').run(ren.userId, CO, slip)
+    const none = (await b.ai('GET', '/item/rec-none')).body
+    for (const id of [addressee, slip]) expect((await b.ai('GET', `/item/${id}`)).body).toEqual(none)
+    expect(await found(b, { ids: [addressee, slip] })).toEqual([])
+  })
+
+  it('only what everyone who reads its own record reads: what it writes there, they all read', async () => {
+    const { b, addressee, together, slip } = await around()
+    const alone = (id: string) => db.prepare('UPDATE records SET folder = NULL, personal_owner = ? WHERE company_id = ? AND id = ?').run(mika.userId, CO, id)
+    alone(addressee); alone(slip)
+    // Its person alone reads them, and with their own hand still does.
+    for (const id of [addressee, slip]) expect((await call(mika.userId, 'GET', co(`/records/item/${id}`))).status).toBe(200)
+    const none = (await b.ai('GET', '/item/rec-none')).body
+    for (const id of [addressee, slip]) expect((await b.ai('GET', `/item/${id}`)).body).toEqual(none)
+    expect(await found(b, { ids: [addressee, slip, together] })).toEqual([together])
+    // A mail its person alone wrote so far: at a place everyone reads, read by its author alone.
+    const draft = await made('addressee')
+    db.prepare("UPDATE records SET type = 'outbound_message' WHERE company_id = ? AND id = ?").run(CO, draft)
+    setField(draft, 'requested_by', mika.userId)
+    link(draft, b.recordId, 'parcels')
+    expect((await call(mika.userId, 'GET', co(`/records/item/${draft}`))).status).toBe(200)
+    expect((await b.ai('GET', `/item/${draft}`)).body).toEqual(none)
+    // Its own record is its person's alone too: nobody else reads what is written there.
+    alone(b.recordId)
+    expect(await found(b, { ids: [addressee, slip, together] })).toEqual([addressee, slip, together].sort())
+    const got = await b.ai('GET', `/item/${draft}`)
+    expect([got.status, got.body.code]).toEqual([200, undefined])
+  })
+
+  it('what this step made for the record before is told and read at its next start, as it stands; another record\'s is not', async () => {
+    const make = async (b: Json, title: string) => {
+      const r = await b.ai('POST', '/item', { type: 'task', title, folder: '現場', fields: { assignee: mika.userId } })
+      expect(r.status, JSON.stringify(r.body)).toBe(201)
+      return r.body.data.record.id as string
+    }
+    const first = await begun(ORDER)
+    const [kept, gone, mine] = [await make(first, '箱を用意する'), await make(first, '本人だけになった事'), await make(first, '担当の人だけの事')]
+    // Written on, not made: the record itself is none of what was made for it.
+    expect((await first.ai('POST', `/item/${first.recordId}/actions/note_contents`, { expectedVersion: versionOf(first.recordId), args: { contents: '本' } })).status).toBe(200)
+    expect((await finish(first)).status).toBe(200)
+    const other = await begun(ORDER)
+    const others = await make(other, 'ほかの荷物の箱を用意する')
+    db.prepare('UPDATE records SET folder = NULL, personal_owner = ? WHERE company_id = ? AND id = ?').run(ren.userId, CO, gone)
+    db.prepare('UPDATE records SET folder = NULL, personal_owner = ? WHERE company_id = ? AND id = ?').run(mika.userId, CO, mine)
+    vi.setSystemTime(Date.now() + 60_000)
+    const again = await begun(ORDER, first.number, first.recordId)
+    expect((await again.ai('GET', '/arrival')).body.data.made).toEqual([{ id: kept, type: 'task', title: '箱を用意する', state: 'todo' }])
+    expect((await again.ai('GET', `/item/${kept}`)).status).toBe(200)
+    for (const id of [gone, mine, others]) expect([id, (await again.ai('GET', `/item/${id}`)).status]).toEqual([id, 403])
+    expect(await found(again, { type: 'task' })).toEqual([kept])
+  })
+
+  it('however many others match a search, they push out none it reads, and it is not told there are more', async () => {
+    const { b, together } = await around()
+    const row = db.prepare('SELECT * FROM records WHERE company_id = ? AND id = ?').get(CO, together) as Json
+    const columns = Object.keys(row)
+    const add = db.prepare(`INSERT INTO records (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`)
+    db.transaction(() => {
+      for (let i = 0; i <= SCAN_CAP; i++) add.run(...Object.values({ ...row, id: `parcel-m${String(i).padStart(9, '0')}`, updated_at: '2099-01-01T00:00:00.000Z' }))
+    })()
+    const r = (await b.ai('POST', '/query', { type: 'parcel' })).body.data
+    expect(r.records.map((x: Json) => x.id)).toContain(together)
+    expect(r.more).toBeUndefined()
+    db.prepare("DELETE FROM records WHERE company_id = ? AND id LIKE 'parcel-m%'").run(CO)
+  })
+
+  it('it brings no other record near by writing, and writes on none beside its own', async () => {
+    const { b, together, far } = await around()
+    const act = (id: string, action: string, args: Json) => b.ai('POST', `/item/${id}/actions/${action}`, { expectedVersion: versionOf(id), args })
+    const missing = await act(b.recordId, 'pack_with', { packed_with: 'parcel-0000000000' })
+    expect([missing.status, missing.body.code]).toEqual([400, 'BAD_VALUE'])
+    expect((await act(b.recordId, 'pack_with', { packed_with: far[0] })).body).toEqual(missing.body)
+    const slipFor = (parcel: string) => b.ai('POST', '/item', { type: 'slip', title: '新しい送り状', folder: '現場', fields: { parcel } })
+    const none = await slipFor('parcel-0000000000')
+    expect([none.status, none.body.code]).toEqual([400, 'BAD_VALUE'])
+    expect((await slipFor(far[0])).body).toEqual(none.body)
+    expect((await slipFor(b.recordId)).status).toBe(201)
+    expect((await b.ai('GET', `/item/${far[0]}`)).status).toBe(403)
+    expect((await act(together, 'note_contents', { contents: 'x' })).body.code).toBe('NOT_IN_STEP')
+    expect((await act(b.recordId, 'pack_with', { packed_with: together })).status).toBe(200)
+  })
+})
+
 describe('on a record that is its person\'s alone', () => {
   const alone = (id: string) => db.prepare('UPDATE records SET folder = NULL, personal_owner = ? WHERE company_id = ? AND id = ?').run(mika.userId, CO, id)
   /** Every door by which such a run may make something: the record made, or null when nothing is. */
@@ -500,6 +632,7 @@ describe('while its run is going', () => {
     expect([(await act(other, 'note_contents', { contents: 'x' })).body.code, (await act(b.recordId, 'send')).status >= 400]).toEqual(['NOT_IN_STEP', true])
     const task = await b.ai('POST', '/item', { type: 'task', title: '箱を用意する', folder: '現場' })
     expect(task.status, JSON.stringify(task.body)).toBe(201)
+    expect(task.body.data.record).toMatchObject({ title: '箱を用意する', state: 'todo' })
     expect((await b.ai('POST', '/item', { type: 'parcel', title: '別の荷物' })).status).toBe(403)
     expect((await b.ai('GET', '/approvals')).status).toBe(403)
   })

@@ -23,12 +23,13 @@ import { withFieldValues } from '../../../shared/core/who-subjects'
 import { applyAcceptance } from './acceptance'
 import { followLinkName, followWords, placeWithin, WIDER_THAN_BUNDLE } from './bundle-place'
 import { inAudience, linkAllowed, type RecordReader } from '../record-access'
-import type { EngineContext } from './context'
+import { OUT_OF_REACH, outOfReach, type EngineContext } from './context'
 import { evidenceToWrite, refId } from './evidence'
 import { checkReviewedFiles, filePlace, handedFilesOf, okAttachments, withBlob } from './reviewed-files'
 import { linkLedgerValue, MAX_LINK_TARGETS, withLinkTargets } from './links'
 import { linksShown, scrubLedger } from './personal-links'
 import { AI_HANDS_BY_CARD, ASSIGNEE_CANNOT_READ, MATERIAL_NOT_USABLE, OWNER_CANNOT_READ, REVIEWER_CANNOT_READ, bad, conflict, fileLinksUnavailable, OK_BY_CANNOT_READ, featureOffRefusal, runFenceRefusal, serviceStateOnly, STATE_CHANGED_BY_SERVICE, WOULD_LOSE_SIGHT } from './refusals'
+import { askersOf } from '../../../shared/core/ok-askers'
 import { okWaiverFor, readsRecord, recordWaiverUses, rulesJudged, rulesRefusal, writerOk } from './type-rules'
 import { okByLabel, okNeededBy } from '../../../shared/core/type-rules'
 import { actorGone, credentialGone, type ActorInput } from './types'
@@ -153,6 +154,8 @@ export interface PlannedAct {
   /** The record's version the action was prepared on (its write is a compare-and-set on it). */
   version: number
   typeVersion: number | null
+  /** The absent member the one asking stands in for (they may do it only as that member's delegate). */
+  onBehalfOf: string | null
   before: Record<string, LedgerValue>
   after: Record<string, LedgerValue>
   changes: LedgerChange[]
@@ -508,6 +511,7 @@ export function acting(ctx: EngineContext) {
         }
         const v = checkValue({ ...def.fields[name], kind }, rawArgs[name], isMember)
         if (v !== null && typeof v === 'object') return bad(`${name}: ${v.error}`, 'BAD_VALUE')
+        if (kind === 'record' && outOfReach(member, v)) return bad(`${name}: ${OUT_OF_REACH}`, 'BAD_VALUE')
         args[name] = v
       }
 
@@ -765,7 +769,7 @@ export function acting(ctx: EngineContext) {
       }
       // 「OK を省く」: a waiver in force lets the write skip a rule's OK (judged in the write itself; `planned` asks the same).
       const waivers = ctx.companyData.forCompany(member.companyId).okWaivers
-      const waiverFor = okWaiverFor(ctx, records, waivers, member.companyId, row)
+      const waiverFor = okWaiverFor(ctx, records, waivers, member.companyId, row, nextState !== current.state)
       return ok({
         unchanged: null,
         planned: (() => {
@@ -774,7 +778,7 @@ export function acting(ctx: EngineContext) {
           const okNeeded = okNeededBy(def, current.fields, nextFields).filter(o => !waiverFor?.(o.rule, o.by, nextFields))
             .map(o => ({ ...o, label: okByLabel(o.by, roleLabel), say: def.rules?.[o.rule]?.say ?? '' }))
           return {
-            type: row.type, version: current.version, typeVersion: row.typeVersion ?? null, before: current.fields, after: nextFields, changes, okNeeded,
+            type: row.type, version: current.version, typeVersion: row.typeVersion ?? null, onBehalfOf, before: current.fields, after: nextFields, changes, okNeeded,
             waits: attachments.length > 0 || checksFiles || decision !== null || okStatement !== null,
             // The OKs asked count as given and the waived ones as skipped: what remains is what the write breaks besides.
             rest: () => rulesRefusal(records, { type: row.type, before: current.fields, after: nextFields, by: actor, gives: f => Object.prototype.hasOwnProperty.call(action.args, f),
@@ -796,7 +800,7 @@ export function acting(ctx: EngineContext) {
           // files to fetch: `waits` refuses it), so nothing can change in between (ok-requests.test.ts).
           const judged = rulesJudged(records, { type: row.type, before: current.fields, after: nextFields, by: actor, gives: f => Object.prototype.hasOwnProperty.call(action.args, f), roleLabel: r => ctx.roles()?.labelOnType(member.companyId, row.type, r) ?? null,
             okGiven: approved?.okGiven,
-            writerOks: writerOk(ctx, member, actor, onBehalfOf, { type: row.type, id: row.id, place: row.path ?? row.folder ?? '' }), waiverFor, recordId: row.id, readable: readsRecord(records, reader) })
+            writerOks: writerOk(ctx, member, actor, onBehalfOf, { type: row.type, id: row.id, place: row.path ?? row.folder ?? '', askers: () => askersOf(() => records.ledger(row.id), { after: nextFields, moves: nextState !== current.state, askedBy: [] }) }), waiverFor, recordId: row.id, readable: readsRecord(records, reader) })
           if (judged.refusal) return judged.refusal
           if (!records.writeState({ recordId: row.id, state: nextState, fields: JSON.stringify(nextFields), version: entry.version, updatedAt: at }, expected)) return false
           // One of the turn's `AI_ASKED_PER_TURN`, taken with the write (a write refused gives it back).

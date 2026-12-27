@@ -197,6 +197,8 @@ export interface RecordsScope {
   who: { kind: 'human' } | { kind: 'ai'; unattended: boolean }
   /** That membership as the scope read it. */
   member: Member
+  /** The one who asked, read again as the entrance reads them (an AI: its token, with what its run is kept to); null: no more. */
+  memberAgain: () => Member | null
   plugin: RecordsGrant
   /** The same grant asked again from the start; null: no longer given. The door's own promise, with no await added between it and what is asked after it. */
   grantedAgain: () => Promise<RecordsGrant | null>
@@ -222,7 +224,7 @@ const NAMES_PER_QUERY = 50
  * by leaving a check out), and after any await asks the grant, the membership and the record again (`stillNow` /
  * `holdsNow`). `asked`: who the entrance said came; `member`: that membership as the scope read it.
  */
-export function createRecordsTools(deps: RecordsToolsDeps, { asked, who, member, plugin, grantedAgain }: RecordsScope): Pick<ToolsOf, 'records' | 'compute' | 'approvals'> & { runs: ToolsOf['runs'] | null } {
+export function createRecordsTools(deps: RecordsToolsDeps, { asked, who, member, plugin, memberAgain, grantedAgain }: RecordsScope): Pick<ToolsOf, 'records' | 'compute' | 'approvals'> & { runs: ToolsOf['runs'] | null } {
   const caller: { member: Member; actor: ActorInput } = { member, actor: { kind: who.kind, via: { plugin: plugin.id, version: plugin.version } } }
   /** A record of the plugin's types the person can read, else null (one answer for all the rest). */
   const recordOf = (recordId: unknown, as: Member = caller.member) => {
@@ -247,7 +249,7 @@ export function createRecordsTools(deps: RecordsToolsDeps, { asked, who, member,
    */
   const holdsNow = (recordId: string | null, role?: string): Held | null => {
     if (!deps.listedNow(asked.companyId, plugin.id, plugin.version, plugin.fingerprint)) return null
-    const now = deps.memberNow(asked.companyId, asked.userId)
+    const now = memberAgain()
     if (now === null || (role !== undefined && now.role !== role)) return null
     if (recordId === null) return { member: now, record: null }
     const fresh = recordOf(recordId, now)
@@ -313,7 +315,7 @@ export function createRecordsTools(deps: RecordsToolsDeps, { asked, who, member,
     rowsOf: (type, as) => handedRows({ type }, [], as),
     stillNow: () => stillNow(null),
     holdsNow: () => holdsNow(null),
-    memberNow: () => deps.memberNow(caller.member.companyId, caller.member.userId),
+    memberNow: memberAgain,
     versionOf: recordId => { const r = deps.records.get(caller.member, recordId); return r.ok ? r.value.record.version : null },
   })
   /**

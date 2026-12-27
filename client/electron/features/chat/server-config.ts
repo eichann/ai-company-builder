@@ -14,7 +14,7 @@ import type { ChatSessionSummary } from '../../../shared/chat-history'
 import type { AppCardPart, AppCardSink } from '../../../shared/app-card'
 import type { CompanyFilesApi } from '../../company-files/api'
 import { missingReasonOf, type RecordsApi } from '../../records/api'
-import { createRecordTools, type ExtraRecordTools } from '../../records/tools'
+import { createRecordTools, type ExtraRecordTools, type MyTurnBeside } from '../../records/tools'
 import type { CarriedValue, KeepAnswers } from '../../../shared/browser-carried'
 import { mailAttachmentReader, type MadeFrom, type PdfOfDocument, type PdfOfPage } from '../../records/mail-attachments'
 import { originOfFile } from '../../private-origin'
@@ -192,6 +192,9 @@ export interface ChatServerConfigDeps {
   /** A Drive put of a consultation made a new file (records/tool-providers.ts): とまり's 「作ったもの」. */
   driveMade?: RecordToolProviderDeps['driveMade']
   paragraphRewrites?: RecordToolProviderDeps['paragraphRewrites']
+  reminders?: RecordToolProviderDeps['reminders']
+  /** 決めること in front of `records_my_turn` (features/inbox/decide-for-ai.ts), for the member signed in as the turn begins. Asked of whoever wires the app (the types); a test of something else leaves it out. */
+  myTurnBeside: (companyId: string) => MyTurnBeside
   /** The records tool created a record in a consultation (its success, by id): とまり's 「作ったもの」 (owner 2026-12-17 B). */
   recordMade?: (companyId: string, conversationId: string, recordId: unknown) => void
   /** A card the record tools put into a consultation's reply (a business plugin's run opens a confirm for a mail draft: plugin-steps/runs.ts). */
@@ -361,6 +364,7 @@ export function createChatServerConfig(deps: ChatServerConfigDeps) {
         return { ...attached, ...(origin ? { origin } : {}), ...(madeFrom?.unfilled ? { unfilled: madeFrom.unfilled } : {}) }
       } : undefined
       return createRecordTools(access, signal, { tools, companyId, conversationId, department, largeContext, onRecordChanged, onRecordCreated, onAppCard, jobProposals: jobProposals && !readOnly, memberId: deps.memberId?.() ?? null, toolProviders, readMailAttachment: readAttachment, pagePdf: deps.pagePdf,
+        ...(deps.myTurnBeside ? { myTurnBeside: deps.myTurnBeside(companyId) } : {}),
         carriedValue: n => deps.browserWorks?.carriedValue(companyId, conversationId, n) ?? null,
         ...(deps.browserWorks ? { keepAnswers: answers => deps.browserWorks!.keepAnswers(companyId, conversationId, answers), answersToSites: deps.browserWorks.available() } : {}),
         ...(deps.jobMinutesRead ? { onMinutesText: (recordId: string, text: string, docVersion: string | null) => deps.jobMinutesRead?.(conversationId, recordId, text, docVersion) } : {}) })

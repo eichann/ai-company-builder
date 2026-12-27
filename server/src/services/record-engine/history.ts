@@ -7,7 +7,7 @@ import { RECORD_NOT_FOUND, RECORDS_DISABLED } from '../records'
 import type { EngineContext } from './context'
 import { evidenceToShow, scrubEvidence } from './evidence'
 import { linksShown, scrubLedger, scrubLinkValue } from './personal-links'
-import { sourceFieldsView } from '../source-fields'
+import { requestWordsFor, sourceFieldsView, type RequestWordsShown } from '../source-fields'
 
 export function ledgerReading(ctx: EngineContext) {
   const { open } = ctx
@@ -24,6 +24,15 @@ export function ledgerReading(ctx: EngineContext) {
      */
     shownHistory(member: Member, recordId: string): Outcome<{ entries: Array<LedgerEntry & { cause: LedgerCause; whole: boolean; computed?: ComputedField[] }> }> {
       return shownHistory(member, recordId)
+    },
+
+    /**
+     * What `member` is shown now of approval requests' own words, by the judgement 経緯 keeps to (source-fields.ts): for
+     * approvals.ts, which draws them.
+     */
+    requestWords(member: Member): (approvalId: string) => RequestWordsShown {
+      const { records, scopes } = ctx.companyData.forCompany(member.companyId)
+      return requestWordsFor(records, scopes.listWithRules(), member)
     },
 
     /** The record's server values as they were at `version` (§13.11). */

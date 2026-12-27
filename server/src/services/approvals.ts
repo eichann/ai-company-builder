@@ -32,11 +32,12 @@
  * Anyone else gets the same 404 as a request that does not exist.
  */
 import {
-  APPROVER_LABELS, SKILL_PLACED_ACTION, SKILL_SHARE_OPERATION, approvalPayloadCanonical, isPluginOperationPayload, isRecordActionPayload, okApprover, skillShareDestination, skillSharePayload, skillShareText, approvalReasonProblem, isSkillSharePayload, skillShareApproverRule,
+  APPROVER_LABELS, SKILL_PLACED_ACTION, SKILL_SHARE_OPERATION, approvalPayloadCanonical, isPluginOperationPayload, isRecordActionPayload, notAskersOk, okApprover, okApproverWith, skillShareDestination, skillSharePayload, skillShareText, approvalReasonProblem, isSkillSharePayload, skillShareApproverRule,
   type ApprovalPayload, type ApproverSpec, type FixedFile, type PluginApprovalPayload, type RecordActionApprovalPayload, type SkillShareApprovalPayload,
   isDraftReason,
 } from '../../shared/core/approvals'
 import { MEETING_TYPE } from '../../shared/core/minutes'
+import { PRESSED_REASON } from '../../shared/core/prepared-press'
 import { parseYen, yenText } from '../../shared/core/money'
 import { isSameOrAncestorPath } from '../../shared/core/paths'
 import { externalToAcb, writeViews } from '../../shared/core/plugins'
@@ -64,7 +65,8 @@ import { ok, refuse, type Outcome, type Refusal } from './outcome'
 import type { ActivePlugin } from './plugins'
 import { BY_PLACE, readsRecordNow, recordReader } from './record-access'
 import type { ConcernedReading } from './record-access'
-import { concernedReadingOf, createApprovalAccess, createSourceOf, roleOfSpec, type ApprovalAccess, type ApprovalFacts, type ApprovalRoleHolders } from './approval-access'
+import { nobodyElseText, ownOkText } from '../../shared/core/ok-askers'
+import { askersOfPayload, concernedReadingOf, createApprovalAccess, createSourceOf, roleOfSpec, storedApprover, type Standing, type ApprovalAccess, type ApprovalFacts, type ApprovalRoleHolders } from './approval-access'
 import { actorGone, audienceOfSources, credentialGone, type ActorInput, type ServiceRecordWriter, type ServiceWriteFailed } from './record-engine'
 import { currentTypes, ensureCoreTypes } from './record-index'
 import { RECORD_NOT_FOUND, RECORDS_DISABLED } from './records'
@@ -165,10 +167,10 @@ export interface ApprovalOperations {
   run(member: Member, actor: ActorInput, pluginId: string, recordId: string, operation: string, body: unknown): Promise<Outcome<unknown>>
   createRecord(member: Member, actor: ActorInput, pluginId: string, operation: string, body: unknown): Promise<Outcome<unknown>>
   prepareApproval(member: Member, actor: ActorInput, pluginId: string, recordId: string | null, operation: string, input: unknown):
-    Promise<Outcome<{ payload: PluginApprovalPayload; approver: ApproverSpec; folder: string | null; still: () => string | null }>>
+    Promise<Outcome<{ payload: PluginApprovalPayload; approver: ApproverSpec; folder: string | null; onBehalfOf: string | null; still: () => string | null }>>
   /** The audience a record the plugin makes is in now (records.md "Audiences"); null = none. */
   newRecordAudience(companyId: string, pluginId: string): RecordAudience | null
-  executeApproved(approver: Member, requestedFor: { userId: string; actorKind: 'human' | 'ai'; conversationId: string | null; source?: string | null; approvalId?: string | null; reason?: string | null },
+  executeApproved(approver: Member, requestedFor: { userId: string; onBehalfOf: string | null; actorKind: 'human' | 'ai'; conversationId: string | null; source?: string | null; approvalId?: string | null; reason?: string | null },
     payload: PluginApprovalPayload, reason: string, approverNow?: () => boolean, approvedOnBehalfOf?: string | null, rulesAsAsked?: () => boolean, newLinks?: () => Record<string, string[]>): Promise<Outcome<PluginOperationRecordView>>
   similarRecords(member: Member, pluginId: string, operation: string, input: { title: string; meetingId: string | null }): Promise<Outcome<SimilarRecords>>
 }
@@ -178,6 +180,8 @@ export interface PlannedAction {
   type: string
   version: number
   typeVersion: number | null
+  /** The absent member the one asking stands in for, if any. */
+  onBehalfOf: string | null
   before: Record<string, LedgerValue>
   after: Record<string, LedgerValue>
   changes: Array<{ field: string; before: LedgerValue; after: LedgerValue }>
@@ -236,6 +240,12 @@ export interface ApprovalDeps {
     /** Whether a file the viewer sees on the record has no version kept. */
     notKept(viewer: Member, recordId: string, kept: readonly FixedFile[] | undefined): boolean
   }
+  /**
+   * What this member is shown now of a request's own words (the record engine's `requestWords`): its values, its meeting's
+   * title, the quote it rests on, the reason written with it. The one rule of the card, the lists and 経緯, so what is
+   * hidden on one is hidden on the others. Asked anew for each answer, after its awaits.
+   */
+  requestWords(member: Member): (approvalId: string) => { words: boolean; meeting: boolean; quote: boolean; reason: boolean }
   /** The business plugin that owns an ACB type (null: none). */
   typeOwner?: (companyId: string, type: string) => string | null
   /** A business plugin's label as the company installed it (the card's `systemLabel`); null when unknown. */
@@ -364,7 +374,7 @@ export function createApprovalService(deps: ApprovalDeps) {
   }
 
   /** Whether `member` qualifies to approve this request (themselves or as an absentee's delegate: approval-access.ts). */
-  const standing = (member: Member, a: Loaded): { ok: boolean; onBehalfOf: string | null } => access.standing(member, a)
+  const standing = (member: Member, a: Loaded): Standing => access.standing(member, a)
   const qualifies = (member: Member, a: Loaded): boolean => standing(member, a).ok
 
   /** Whether the caller's app can show this request's card (a Skill asked to be shared: only an app that says so). */
@@ -524,6 +534,7 @@ export function createApprovalService(deps: ApprovalDeps) {
       .filter(r => r.removedAt === null && departmentOf(handle, r.folder)?.id === dept.id)
     const payloads = new Map(fixed.currentOf(viewer.companyId, 'approval', rows.map(r => r.id)).map(p => [p.ownerId, p]))
     const items: Array<ApprovalPrecedent & { sortAt: string }> = []
+    const told = deps.requestWords(viewer)
     for (const r of rows) {
       const p = parse(viewer.companyId, handle, r)
       const fp = payloads.get(r.id)
@@ -546,7 +557,7 @@ export function createApprovalService(deps: ApprovalDeps) {
       items.push({
         approvalId: r.id, at: last?.at ?? r.updatedAt, sortAt: last?.at ?? r.updatedAt, state: p.state,
         fields: shared.map(c => ({ label: def?.fields[c.field]?.label ?? c.field, beforeShown: shownFor(viewer.companyId)(c.before, def?.fields[c.field]), afterShown: shownFor(viewer.companyId)(c.after, def?.fields[c.field]) })),
-        reason: last && last.note ? last.note : null, nowShown,
+        reason: last ? decidersNote(last.note, p, told(r.id).reason) : null, nowShown,
       })
     }
     items.sort((x, y) => (x.sortAt < y.sortAt ? 1 : x.sortAt > y.sortAt ? -1 : 0))
@@ -587,14 +598,6 @@ export function createApprovalService(deps: ApprovalDeps) {
   }
 
   /**
-   * Whether this member is shown the words a plugin operation's request carries (its values, the title of what it would
-   * add, the quote it rests on, the draft reason written with it): a request about a record, only while they read that record now — the one rule of the
-   * card and the list, so what is hidden on one is hidden on the other. One that makes a new record is about none.
-   */
-  const contentShown = (member: Member, handle: CompanyData, payload: PluginApprovalPayload): boolean =>
-    !payload.record || readsNow(member, handle, payload.record.id)
-
-  /**
    * What a card without its content says of why: the record is there and the member does not read it now, or it is gone
    * (a removed record is none to `byIds`; the fixed content named a real one). Nothing of the record is told either way.
    */
@@ -602,6 +605,13 @@ export function createApprovalService(deps: ApprovalDeps) {
     const there = handle.records.byIds([recordId]).some(r => r.removedAt === null)
     return { contentHidden: true, ...(there ? {} : { recordGone: true as const }) }
   }
+
+  type WordsShown = ReturnType<ReturnType<ApprovalDeps['requestWords']>>
+  /** Its quote is there and kept from who does not read the meeting (a request whose record they do not read says that instead). */
+  const basisLeftOut = (payload: PluginApprovalPayload, told: WordsShown): boolean => told.words && !told.quote && !!payload.basis?.quote
+  /** They are shown no reason and an AI's is kept from them: none is asked of them to approve. */
+  const reasonLeftOut = (a: Loaded, payload: PluginApprovalPayload | undefined, told: WordsShown): boolean =>
+    told.words && !told.reason && (str(a.fields.reason) !== null || !!payload?.basis?.quote)
 
   /** The decider's reason on the card: their own words always; the request's draft left as it was, by the draft's rule. */
   const decidersNote = (note: string, a: Loaded, shows: boolean): string | null =>
@@ -680,7 +690,8 @@ export function createApprovalService(deps: ApprovalDeps) {
     const pending = a.state === 'pending'
     // The request's words came from the record: shown only while the viewer reads it now (review #8) — asked after the
     // awaits above; a request about a record that went private after it was made shows none of them.
-    const shows = contentShown(viewer, handle, payload)
+    const told = deps.requestWords(viewer)(a.row.id)
+    const shows = told.words
     // The OK this request's write also needs (`ok_by`; the approver's own press gives it, owner decision 2026-12-22):
     // the rules' words on the card, and the request kept out of a batch approval (approval-batches.ts `keyOf`). Read
     // with the rules as they are now, while pending and while the viewer reads the record; a rule written otherwise
@@ -700,19 +711,20 @@ export function createApprovalService(deps: ApprovalDeps) {
         ? fieldViews(payload, def, shownFor(viewer.companyId)).map(c => (okSays.length > 0 && okRules?.fields.has(c.field) ? { ...c, mark: 'rule' as const } : c)) : [],
       create: shows ? create : null, similar, similarRequests: requests, join: joinView(viewer, handle, a, payload, plugin),
       basis: {
-        meetingId: meetingRow && reader.record(meetingRow) ? meetingRow.id : null,
-        meetingTitle: meetingRow && reader.record(meetingRow) ? meetingRow.title : null,
-        quote: shows ? payload.basis?.quote ?? null : null,
+        meetingId: meetingRow && told.meeting ? meetingRow.id : null,
+        meetingTitle: meetingRow && told.meeting ? meetingRow.title : null,
+        quote: told.quote ? payload.basis?.quote ?? null : null,
       },
       precedents: precedents(viewer, handle, a, payload, def),
       materials: materials(viewer, handle, a, payload),
-      proposedReason: shows ? str(a.fields.reason) : null,
+      proposedReason: told.reason ? str(a.fields.reason) : null,
+      ...(basisLeftOut(payload, told) || reasonLeftOut(a, payload, told) ? { reasonHidden: true as const } : {}),
       requestedBy: a.requestedBy, requestedByAi: first?.actorKind === 'ai',
       approver: str(a.fields.assignee), ...ruleView(viewer.companyId, a),
       hash: fp.hash, version: fp.version, createdAt: a.row.createdAt,
       viewerMayApprove: pending && qualifies(viewer, a), viewerIsRequester: a.requestedBy === viewer.userId,
       outcome: pending || !last || last.version === 1 ? null : {
-        at: last.at, by: last.actorId, onBehalfOf: last.onBehalfOf ?? null, note: decidersNote(last.note, a, shows), resultOperationId: str(a.fields.result_operation_id),
+        at: last.at, by: last.actorId, onBehalfOf: last.onBehalfOf ?? null, note: decidersNote(last.note, a, told.reason), resultOperationId: str(a.fields.result_operation_id),
       },
     }
   }
@@ -921,26 +933,41 @@ export function createApprovalService(deps: ApprovalDeps) {
   /**
    * Whom to ask (a member id), by the server's data; null when nobody fits. A
    * role (plan C3): its first holder for this まとまり who can read the place,
-   * else an owner / admin (who always qualifies).
+   * else an owner / admin (who always qualifies). `askers`: those whose OK this request does not take (`other:`), passed
+   * over at every step; null (nobody can tell who they are): nobody fits.
    */
   function resolveApprover(member: Member, rule: ApproverSpec, place: RecordAccessRow,
-    work: { pluginId: string; bundle: string | null }): string | null {
+    work: { pluginId: string; bundle: string | null }, askers: ReadonlySet<string> | null = new Set()): string | null {
+    if (askers === null) return null
     const handle = companyData.forCompany(member.companyId)
-    if (rule === 'self') return member.userId
-    const reads = (userId: string) => canReadPlace(member.companyId, handle, userId, place)
+    if (rule === 'self' && !askers.has(member.userId)) return member.userId
+    const reads = (userId: string) => !askers.has(userId) && canReadPlace(member.companyId, handle, userId, place)
     const role = roleOfSpec(rule)
     const roles = access.roles()
     if (role !== null && roles !== null) {
       const first = [...roles.holders(member.companyId, work.pluginId, role, work.bundle)].sort().find(reads)
       if (first) return first
     }
-    if (rule === 'dept_manager') {
+    // A `self` request the asker may not say OK to themselves goes to who else `self` lets approve (`mayApprove`).
+    if (rule === 'dept_manager' || rule === 'self') {
       const dept = departmentOf(handle, place.folder)
       const managers = dept ? [...handle.scopes.departmentManagerIds(dept.id)].sort() : []
       const first = managers.find(reads)
       if (first) return first
     }
     return [...deps.admins(member.companyId)].sort().find(reads) ?? null
+  }
+
+  /** Nobody but its askers could say this OK (`other:`): what to do, by the name the company knows the approver by. */
+  function nobodyElse(member: Member, rule: ApproverSpec, pluginId: string): string {
+    const role = roleOfSpec(rule)
+    const label = role !== null ? access.roles()?.label(member.companyId, pluginId, role) ?? '承認する人' : APPROVER_LABELS[rule === 'self' ? 'admin' : rule as Exclude<ApproverSpec, `role:${string}`>]
+    return nobodyElseText(label)
+  }
+
+  /** The refusal of an OK on one's own (`other:`), naming who may give it instead. */
+  function ownOk(companyId: string, a: Loaded): Refusal {
+    return refuse('forbidden', ownOkText(waitingFor(companyId, a).flatMap(id => deps.memberName?.(companyId, id) ?? [])), { code: 'NOT_APPROVER' })
   }
 
   /**
@@ -988,12 +1015,16 @@ export function createApprovalService(deps: ApprovalDeps) {
   async function fileRequest(member: Member, actor: ActorInput, r: {
     canonical: string; rule: ApproverSpec; place: RecordAccessRow; audienceNow: () => RecordAudience | null
     work: { pluginId: string; bundle: string | null }; opName: string; title: string; proposed: string | null
+    /** Some rule's OK is never the asker's own (`other:`): what is asked, and the absent member the asker stands in for. */
+    notAskers: { payload: ApprovalPayload; onBehalfOf: string | null } | null
     links: Record<string, string[]>; gone: () => boolean; shared: ((except: readonly string[]) => { recordId: string; by: string } | null) | null; unasked?: (approver: string) => Refusal | null
   }, held?: HeldInWrite<Refusal>): Promise<Outcome<ApprovalRequested>> {
     const handle = companyData.forCompany(member.companyId)
     const hashNow = fixedHash(r.canonical)
-    const approver = resolveApprover(member, r.rule, r.place, r.work)
-    if (!approver) return refuse('conflict', '承認できる人が見つかりません。管理者に相談してください。', { code: 'NO_APPROVER' })
+    // Whose OK it does not take (`other:` on one of its rules), as the people and the record's history are now.
+    const askersNow = () => (r.notAskers ? askersOfPayload(handle.records, r.notAskers.payload, [member.userId, r.notAskers.onBehalfOf]) : undefined)
+    const approver = resolveApprover(member, r.rule, r.place, r.work, askersNow())
+    if (!approver) return refuse('conflict', r.notAskers ? nobodyElse(member, r.rule, r.work.pluginId) : '承認できる人が見つかりません。管理者に相談してください。', { code: 'NO_APPROVER' })
     const id = newRecordId(TYPE, deps.ids.newToken().slice(0, 16))
     let failure: Refusal | null = null
     // What answers instead of a new request: decided in the same transaction as the insert, so two
@@ -1005,7 +1036,7 @@ export function createApprovalService(deps: ApprovalDeps) {
         // the caller's own precheck (`gone`) — and the approver chosen again for the people as they are now.
         if (actorGone(actor)) { failure = credentialGone(); throw new Error('requester-gone') }
         if (r.gone()) { failure = refuse('not-found', RECORD_NOT_FOUND.error, { code: RECORD_NOT_FOUND.code }); throw new Error('requester-gone') }
-        if (resolveApprover(member, r.rule, r.place, r.work) !== approver) {
+        if (resolveApprover(member, r.rule, r.place, r.work, askersNow()) !== approver) {
           failure = refuse('conflict', '承認できる人が見つかりません。管理者に相談してください。', { code: 'NO_APPROVER' })
           throw new Error('approver-changed')
         }
@@ -1038,11 +1069,11 @@ export function createApprovalService(deps: ApprovalDeps) {
           audience: r.audienceNow(),
           fields: {
             requested_by: member.userId, assignee: approver, next_actor: approver, operation: r.opName,
-            approver_rule: roleOfSpec(r.rule) !== null ? 'role' : r.rule, approver_role: roleOfSpec(r.rule),
+            ...storedApprover(r.rule, !!r.notAskers),
             payload_hash: fixedNow.hash, payload_version: fixedNow.version, reason: r.proposed,
           },
           links: r.links,
-          actor: { id: member.userId, kind: actor.kind, source: actor.source ?? null, conversationId: actor.conversationId ?? null, proposedBy: actor.proposedBy ?? null, runId: actor.runId ?? null, via: actor.via ?? null },
+          actor: { id: member.userId, kind: actor.kind, source: actor.source ?? null, conversationId: actor.conversationId ?? null, proposedBy: actor.proposedBy ?? null, runId: actor.runId ?? null, via: actor.via ?? null, onBehalfOf: r.notAskers?.onBehalfOf ?? null },
           note: '承認をお願いしました',
         })
         if (!made.ok) { failure = writeFailure(made); throw new Error('not-created') }
@@ -1114,12 +1145,14 @@ export function createApprovalService(deps: ApprovalDeps) {
       // prepareApproval refuses it (ACB_STOPPED), as the AI's token does as a whole.
       const prepared = await operations.prepareApproval(member, actor, pluginId, recordId, operation, body)
       if (!prepared.ok) return prepared
-      const { approver: rule, folder, still } = prepared.value
+      const { approver, folder, onBehalfOf, still } = prepared.value
       const handle = companyData.forCompany(member.companyId)
       const plugin = await deps.plugin(member.companyId, pluginId).catch(() => null)
       // The `ok_by` rules its write needs, as written now: a different set at the press or the send makes it stale.
       const typeDef = typeOf(handle, prepared.value.payload.record?.id ?? null, plugin, prepared.value.payload.object)
       const payload: PluginApprovalPayload = typeDef ? { ...prepared.value.payload, rules: rulesAsked(handle, typeDef, plugin, prepared.value.payload) } : prepared.value.payload
+      // `other:` (no asker's own press): the one asked is one whose press those rules take. Without it, as the company's rule says.
+      const rule = notAskersOk(payload) ? okApproverWith(approver, (payload.rules ?? []).map(r => r.by)) : approver
       // The basis must be a meeting record the requester may read (else it would point at what they cannot see).
       const meetingId = payload.basis.meetingId
       let linkMeeting = false
@@ -1155,6 +1188,7 @@ export function createApprovalService(deps: ApprovalDeps) {
       const def = typeDef
       return fileRequest(member, actor, {
         canonical, rule, place, audienceNow, work: { pluginId, bundle: workBundle }, opName, proposed,
+        notAskers: notAskersOk(payload) ? { payload, onBehalfOf } : null,
         title: titleOf(payload, def, plugin?.manifest.operations[operation]?.label ?? operation),
         links: { ...(payload.record && isBundle ? { bundle: [payload.record.id] } : {}), ...(meetingId && linkMeeting ? { meeting: [meetingId] } : {}) },
         // The operation's own precheck (`still`: the role and the operation's `who`, the record, the installs).
@@ -1222,6 +1256,7 @@ export function createApprovalService(deps: ApprovalDeps) {
         canonical: approvalPayloadCanonical(payload), rule: okApprover(needed.map(n => n.by)), place, audienceNow,
         work: { pluginId, bundle: isBundle ? row.id : handle.records.linksFrom([row.id]).find(l => l.name === 'bundle')?.targetId ?? null },
         opName: `${pluginId}.${action}`, proposed: null,
+        notAskers: notAskersOk(payload) ? { payload, onBehalfOf: p.onBehalfOf } : null,
         title: `${def.actions[action]?.label ?? action}の OK`.slice(0, 200),
         links: isBundle ? { bundle: [row.id] } : {},
         // Read again in the transaction: the requester still reads the record, and it is still the version asked about.
@@ -1398,8 +1433,12 @@ export function createApprovalService(deps: ApprovalDeps) {
         ...handle.records.candidates({ ...byOperation, link: { name: 'bundle', id: recordId } }, SCAN_MAX),
         ...handle.records.candidates(byOperation, SCAN_MAX),
       ].map(r => [r.id, r])).values()]
+      // The record each is about, all in one read: only this record's are opened (each costs several reads).
+      const about = handle.records.requestSources(rows.map(r => r.id))
       const lines: RecordApprovalLine[] = []
+      const told = deps.requestWords(member)
       for (const r of rows) {
+        if (about.get(r.id)?.record !== recordId) continue
         const a = load(member, r.id, true)
         if (!a || a.about !== recordId || a.pluginId !== pluginId) continue
         const op = (str(a.fields.operation) ?? '').slice(pluginId.length + 1)
@@ -1416,7 +1455,7 @@ export function createApprovalService(deps: ApprovalDeps) {
           asked: changes.map(c => ({ field: c.field, after: c.after })),
           waitingFor: pending ? waitingFor(member.companyId, a) : [],
           ...(pending && action && (action.record.version !== version || !actionAsAsked(handle, action)) ? { outdated: true as const } : {}),
-          outcome: pending || !last || last.version === 1 ? null : { by: last.actorId, at: last.at, note: last.note || null },
+          outcome: pending || !last || last.version === 1 ? null : { by: last.actorId, at: last.at, note: decidersNote(last.note, a, told(a.row.id).reason) },
         })
       }
       lines.sort((x, y) => (x.askedAt < y.askedAt ? 1 : x.askedAt > y.askedAt ? -1 : 0))
@@ -1504,7 +1543,7 @@ export function createApprovalService(deps: ApprovalDeps) {
         const aboutRow = a.about ? handle.records.byIds([a.about])[0] : undefined
         const readsAbout = aboutRow ? aboutRow.removedAt === null && recordReader(member, handle.scopes.listWithRules()).record(aboutRow) : false
         // The request's words in the line only while the viewer reads its record: the card's rule (review #8).
-        const words = fp && contentShown(member, handle, fp.payload)
+        const words = fp && deps.requestWords(member)(a.row.id).words
           ? fp.payload.changes.map(c => `${shownValue(c.before)} → ${shownValue(c.after)}`).join('、') || (fp.payload.create?.title ?? '') : ''
         const okValues = isRecordActionPayload(skill) && readsAbout
           ? skill.changes.filter(c => c.field !== 'state' && !c.field.startsWith('links.')).map(c => `${shownValue(c.before as PluginFieldValue)} → ${shownValue(c.after as PluginFieldValue)}`).join('、') : ''
@@ -1532,13 +1571,16 @@ export function createApprovalService(deps: ApprovalDeps) {
         if (!a) return notFound()
         const b = isObj(body) ? body : {}
         const stand = standing(member, a)
-        if (!stand.ok) return refuse('forbidden', 'この承認のお願いを承認できるのは、決められた人だけです', { code: 'NOT_APPROVER' })
+        if (!stand.ok) return stand.asker ? ownOk(member.companyId, a) : refuse('forbidden', 'この承認のお願いを承認できるのは、決められた人だけです', { code: 'NOT_APPROVER' })
         const correcting = () => corrections.sendRefusal(member.companyId, 'approval', a.row.id)
         const held = correcting()
         if (held) return held
-        const reasonProblem = approvalReasonProblem(b.reason)
+        // The request's reason is kept from them (the card says so and starts with this word; an older app starts empty): they need not make one up to press.
+        const withoutOne = typeof b.reason === 'string' && b.reason.trim() === '' && reasonLeftOut(a, pluginPayloadOf(member.companyId, a.row.id)?.payload, deps.requestWords(member)(a.row.id))
+        const given = withoutOne ? PRESSED_REASON : b.reason
+        const reasonProblem = approvalReasonProblem(given)
         if (reasonProblem) return refuse('bad-request', reasonProblem, { code: 'REASON_REQUIRED' })
-        const reason = (b.reason as string).normalize('NFC')
+        const reason = (given as string).normalize('NFC')
         const approving = approvalNext(a.state, 'approve')
         if (!approving.ok) return refuse('conflict', 'このお願いはもう決まっています', { code: 'NOT_PENDING', state: a.state })
         // The approved-content gate (approved-content.ts): the hash the approver was shown must be the newest version's,
@@ -1582,7 +1624,7 @@ export function createApprovalService(deps: ApprovalDeps) {
         }
         const { first } = requestOrigin(handle, a.row.id)
         const requestedFor = {
-          userId: a.requestedBy, actorKind: first?.actorKind === 'ai' ? 'ai' as const : 'human' as const,
+          userId: a.requestedBy, onBehalfOf: first?.onBehalfOf ?? null, actorKind: first?.actorKind === 'ai' ? 'ai' as const : 'human' as const,
           conversationId: first?.conversationId ?? null, source: first?.actorSource ?? null,
           // The operation it starts keeps this approval's id: at most one per approval, also after a crash.
           approvalId: a.row.id,
@@ -1720,7 +1762,8 @@ export function createApprovalService(deps: ApprovalDeps) {
         const b = isObj(body) ? body : {}
         const stand = standing(member, a)
         if (!stand.ok) return refuse('forbidden', 'この承認のお願いを差し戻せるのは、決められた人だけです', { code: 'NOT_APPROVER' })
-        const reasonProblem = approvalReasonProblem(b.reason)
+        // What an approver's reason may start with says nothing to who asked: a send-back is in their own words.
+        const reasonProblem = approvalReasonProblem(b.reason === PRESSED_REASON ? '' : b.reason)
         if (reasonProblem) return refuse('bad-request', reasonProblem, { code: 'REASON_REQUIRED' })
         const sending = approvalNext(a.state, 'send_back')
         if (!sending.ok) return refuse('conflict', 'このお願いはもう決まっています', { code: 'NOT_PENDING', state: a.state })
@@ -1939,9 +1982,14 @@ export function createApprovalService(deps: ApprovalDeps) {
     const aboutRow = a.about ? handle.records.byIds([a.about])[0] : undefined
     const isBundle = !!aboutRow && implementsInterface(currentTypes(handle.records).get(aboutRow.type)?.definition, 'bundle')
     // The decision is read by the department and searched by its words: the draft left as it was is copied there only
-    // while the record is not read by fewer than the department (or the request is about none). Their own words always.
-    const narrower = a.about !== null && (!aboutRow || aboutRow.personalOwner !== null || aboutRow.members !== null || aboutRow.typeAudience !== null
-      || aboutRow.scopeId !== null || !isSameOrAncestorPath((aboutRow.path ?? aboutRow.folder ?? '').normalize('NFC'), dept.folder.normalize('NFC')))
+    // while the record is not read by fewer than the department (or the request is about none), nor is the meeting an AI
+    // wrote it from. Their own words always.
+    const fewerRead = (row: RecordRow | undefined) => !row || row.personalOwner !== null || row.members !== null || row.typeAudience !== null
+      || row.scopeId !== null || !isSameOrAncestorPath((row.path ?? row.folder ?? '').normalize('NFC'), dept.folder.normalize('NFC'))
+    const from = requestOrigin(handle, a.row.id).first?.actorKind === 'human' ? undefined : handle.records.requestSources([a.row.id]).get(a.row.id)
+    const fromMeeting = !!from && (from.meeting !== null || from.quoted)
+    const meetingRow = from?.meeting ? handle.records.byIds([from.meeting])[0] : undefined
+    const narrower = (a.about !== null && fewerRead(aboutRow)) || (fromMeeting && (fewerRead(meetingRow) || meetingRow?.audience !== null))
     const said = narrower && isDraftReason(reason, a.fields.reason) ? DRAFT_REASON_KEPT_ON_CARD : reason
     const body = (why: string) => ({
       folder: dept.folder, title: `${a.row.title}を承認`.slice(0, 120), why, source: `承認のお願い（${a.row.id}）`.slice(0, 300),

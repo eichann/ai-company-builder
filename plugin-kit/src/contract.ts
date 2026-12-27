@@ -38,7 +38,7 @@ export type { ComputeEngine, ComputeEngineResult, ComputeRun } from '../../share
 export { sheetCell } from '../../shared/core/plugin-sheets-declaration'
 export { compareTypeDefinitions } from '../../shared/core/record-types'
 export type { TypeDefinition, ActionDef, ActionVia, FieldDef, FieldKind } from '../../shared/core/record-types'
-export { loosenedRules, offeringOnly, okByLabel, okNeededBy, ruleRefusal, rulesBrokenBy, rulesUnmetBy, shownRulesOnly, unmetRules } from '../../shared/core/type-rules'
+export { loosenedRules, offeringOnly, okByLabel, okNeededBy, readOkBy, ruleRefusal, rulesBrokenBy, rulesUnmetBy, shownRulesOnly, unmetRules } from '../../shared/core/type-rules'
 export type { BrokenRule, RuleGap, TypeRule } from '../../shared/core/type-rules'
 export { CREATE_NOT_ALLOWED, DUPLICATE_RECORD, shownUniqueOnly, UNIQUE_DEFAULT_SAY, uniqueKeysOf } from '../../shared/core/type-create'
 export type { UniqueKey } from '../../shared/core/type-create'

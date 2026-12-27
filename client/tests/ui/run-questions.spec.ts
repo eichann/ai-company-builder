@@ -54,6 +54,26 @@ test('ACB can ask: one press sends exactly what was read, then it waits, comes b
   expectNoPageErrors(errors)
 })
 
+test('ACB reminds the one asked: said in one line before it is sent, stopped with one press, and back with its person when no answer came', async ({ page }) => {
+  await openPreview(page, 'run-questions', { case: 'reminds' })
+  await expect(card(page).locator('[data-reminders]')).toHaveText('返事が無い時は、3回まで ACB で知らせます')
+  await shot(pane(page), 'r1-ask')
+  await press(page, '聞く')
+  await expect(card(page)).toContainText('田中 太郎さんに聞いています')
+  expect(await calls(page)).toEqual([{ kind: 'send', to: { member: 'u-tanaka' }, question: QUESTION, reminders: true }])
+  await expect(card(page).locator('[data-reminders]')).toHaveCount(0)
+  expect(await names(page)).toEqual(['自分で答える', '知らせを止める', '取り下げる'])
+  await shot(pane(page), 'r2-waiting')
+  await press(page, '知らせを止める')
+  await expect(button(page, '知らせを止める')).toHaveCount(0)
+  await expect(card(page)).toContainText('田中 太郎さんに聞いています')
+  expect((await calls(page)).at(-1)).toEqual({ kind: 'stopReminders' })
+  await openPreview(page, 'run-questions', { case: 'unanswered' })
+  await expect(card(page)).toContainText('田中 太郎さんから、まだ返事がありません')
+  expect(await names(page)).toEqual(['自分で答える', '取り下げる'])
+  await shot(pane(page), 'r3-unanswered')
+})
+
 test('ACB cannot ask: they ask by themselves, with the text to copy, and say whom they heard it from', async ({ page, context }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write'])
   await openPreview(page, 'run-questions', { case: 'yourself' })

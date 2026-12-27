@@ -3,6 +3,7 @@
  * the consultation AI in fixed words with no value and nothing of the file, to the member's card where the app read. Pure.
  */
 import type { BrowserDownloadWord } from './browser-receive'
+import { cleanLabel } from './browser-page'
 import type { TableCount, TableProof } from './browser-table-count'
 import type { TableReading } from './browser-table-reading'
 
@@ -18,6 +19,9 @@ export function fileWordOf(count: TableCount): BrowserFileWord {
   return count.of === 'asked' ? 'file-read-and-counted-by-the-app'
     : count.of === 'whole-file-not-the-period' ? 'file-read-but-it-has-other-dates-too' : 'file-read-but-the-condition-is-not-checked'
 }
+
+/** What is counted when only the file was asked for. */
+export const ROWS_LABEL = '件数'
 
 /** What the operator is told with each step of a run that can receive one. */
 export const FILE_NOTE = 'サイトの書き出し・ダウンロードのボタンを押すと、アプリが CSV を受け取り、件数や合計を自分で数えます（Excel・PDF は読めません。3つまで）。頼まれた期間や条件に、サイトの側で絞ってから出してください。結果は history の file に出ます。中身はあなたには見えません。file-read-and-counted-by-the-app か file-read-by-an-ai-and-added-up-by-the-app なら、数は分かっているので done で終えてください。'
@@ -64,6 +68,8 @@ export interface CountedFile {
   proof: string[]
 }
 
+/** Of amounts with something written beside the number: the person's card alone, it is the file's own words. */
+const FORM_DID = { add: '合計に足しました', subtract: '合計から引きました', leave: '合計に入れていません' } as const
 const emptyCells = (n: number) => (n > 0 ? [`足す列が空の行が${n}行あります（件数には入り、合計には足していません）`] : [])
 const UNSURE = '読み取れませんでした'
 const shown = (n: number) => n.toLocaleString('ja-JP', { maximumFractionDigits: 20 }).replace('-', '−')
@@ -75,7 +81,7 @@ export function countedFile(items: readonly string[], c: TableCount & { ok: true
     how: [
       ...(c.of === 'whole-file-not-the-period' ? ['頼まれた期間だけには絞れていません。ファイル全体の数です'] : c.of === 'whole-file-not-checked' ? ['頼まれた条件に絞れているかは確かめられていません。ファイル全体の数です'] : []),
       ...(c.unit?.of === 'table' ? [`ファイルに「単位：${c.unit.text}」とあります`] : []),
-      ...(c.proof.brackets > 0 && c.values.some((v, i) => v !== null && c.kinds[i] === 'sum') ? [`かっこの付いた数を${c.proof.brackets}件、引きました`] : []),
+      ...(c.values.some((v, i) => v !== null && c.kinds[i] === 'sum') ? c.forms.map(f => `「${cleanLabel(f.shape, 40)}」と書いた${f.count}件は、${FORM_DID[f.did]}（N は数。AI の判断です）`) : []),
       ...(c.values.some((v, i) => v !== null && c.kinds[i] === 'sum') ? emptyCells(c.proof.emptyCells) : []),
       ...(c.values.includes(null) && c.proof.sameNamed.length > 0 ? [`同じ名前の列があります（左から${c.proof.sameNamed.join('・')}番目）`] : []),
     ],

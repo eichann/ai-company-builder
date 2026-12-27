@@ -8,7 +8,6 @@ import type { WorkStopReason } from '../../../shared/browser-work-outcome'
 import { BROWSER_RUN_ID_RE, BROWSER_RUN_LIMITS, type BrowserRunEndReason, type BrowserRunLogStep, type BrowserRunOutcome, type BrowserRunWriteStep } from '../../../../shared/core/browser-run-log'
 import { browserRunBudget } from '../../../../shared/core/browser-run-budget'
 import type { OperatorTrailRecorder } from '../../../shared/browser-operator-trail'
-import type { BrowserOperatorToolset } from '../../../shared/browser-operator-toolsets'
 import { readPageValues, type SentPages } from './page-values'
 import type { AfterSendLook, FrameWriter } from './frame-writes'
 import type { BrowserLinesAnswer, BrowserRunsApi } from './lines-api'
@@ -34,7 +33,7 @@ export interface OperatorDeps {
   againMs?: readonly number[]
   /** Ends the server did not hear (a lost `end` / `finish`): retried, and flushed before this member's next task. */
   pendingEnds?: PendingEnds
-  /** This PC's log (which tool set each operator run used; agent-browser.md "The operator's tool sets"); absent: the console. */
+  /** This PC's log (how each operator run ended); absent: the console. */
   log?: Pick<SafeLog, 'info'>
 }
 
@@ -53,7 +52,6 @@ export interface OperatorRun {
   host: string
   win: BrowserBrowseSurface
   operator: PreviewOperator
-  toolset: BrowserOperatorToolset
   cli: PreviewOperatorCli
   task: string
   person: WorkPerson
@@ -282,8 +280,8 @@ export function createOperatorRuns(deps: OperatorDeps) {
       const got = await operatePage({
         win: o.win,
         operator: {
-          toolset: o.toolset, prompt,
-          ask: turn => o.operator.step({ cli: o.cli, model: o.operator.model, parentEnv, prompt, toolset: o.toolset, ...turn }),
+          prompt,
+          ask: turn => o.operator.step({ cli: o.cli, model: o.operator.model, parentEnv, prompt, ...turn }),
         },
         task: {
           host: o.host, items: o.items.length, values: o.person.values,
@@ -365,8 +363,7 @@ export function createOperatorRuns(deps: OperatorDeps) {
       }
       // Not heard (the network): kept and sent again until its lease is surely over — the lock goes with it, and a run past
       // its lease counts as ended on the server anyway (agent-browser.md "Letting a domain go").
-      // This PC's own record of which tool set the run used (agent-browser.md "The operator's tool sets"); never the server's.
-      ;(deps.log ?? safeLog).info('[browser] operator run ended', { run: logId(browseRunId), phase: logCode(o.phase), toolset: logCode(o.toolset), outcome: logCode(outcome), reason: logCode(reason) })
+      ;(deps.log ?? safeLog).info('[browser] operator run ended', { run: logId(browseRunId), phase: logCode(o.phase), outcome: logCode(outcome), reason: logCode(reason) })
       const finished = await sendEnd(deps.pendingEnds, { runId: browseRunId, userId: o.userId, companyId: o.companyId, until: now() + BROWSER_RUN_LIMITS.leaseMs }, finishAll)
       if (o.finished) o.finished.ok = finished.kind === 'ok'
     }

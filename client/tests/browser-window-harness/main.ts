@@ -38,7 +38,6 @@ import { wireBrowserWork } from '../../electron/features/browser/work'
 import { createBrowserContext } from '../../electron/features/browser/context'
 import type { PreviewOperator } from '../../electron/features/browser/preview'
 import type { BrowserLinesAnswer } from '../../electron/features/browser/lines-api'
-import { BROWSER_OPERATOR_TOOLSETS, type BrowserOperatorToolset } from '../../shared/browser-operator-toolsets'
 
 // A window wholly behind another one draws no frame on macOS, and this one opens on a machine somebody is using.
 // Never the app in front on the Mac it runs on, but for the few seconds `focusScenario` needs.
@@ -240,13 +239,7 @@ async function run() {
   result.work = await workScenarios(win, sites)
   result.workPress = await workPressScenario(win, sites)
   result.attach = await attachScenario(win, sites, dir)
-  // The same regression in every tool set (agent-browser.md "The operator's tool sets"): the site starts afresh for each.
-  const flows: Record<string, unknown> = {}
-  for (const toolset of BROWSER_OPERATOR_TOOLSETS) {
-    sites.flow.length = 0
-    flows[toolset] = await workFlowScenario(win, sites, toolset)
-  }
-  result.workFlows = flows
+  result.workFlow = await workFlowScenario(win, sites)
   result.verify = await verifyScenarios(win)
   result.confirms = await confirmScenarios(win, sites)
 
@@ -281,6 +274,7 @@ async function run() {
   other.close()
 
   result.kept = await keptScenario(shell, site)
+  result.limited = await limitedScenario(shell)
 
   // Late arrivals (reports are sent after a delay): give them a moment.
   await wait(2000)
@@ -1052,37 +1046,11 @@ async function workPressScenario(win: BrowserShellWindow, sites: Sites) {
  * each within its frame and once, must reach the site: any later guard that stops this flow fails it. Since the run's
  * promise (agent-browser.md "The run's promise", "Sent is not done") the Skill binds the registration's name and date to
  * the person's values and lists the copy's body: the promise is made, nothing is asked, the copy's id counts as made by
- * the run, and reading the copy back matches what was promised — "済みました". Run once per tool set (agent-browser.md "The
- * operator's tool sets"): the operator answers in that set's words; its steps and stops are counted for comparison.
+ * the run, and reading the copy back matches what was promised — "済みました".
  */
-async function workFlowScenario(win: BrowserShellWindow, sites: Sites, toolset: BrowserOperatorToolset) {
-  const out: Record<string, unknown> = { toolset }
-  const toolsets: Array<string | null> = []
+async function workFlowScenario(win: BrowserShellWindow, sites: Sites) {
+  const out: Record<string, unknown> = {}
   let stops = 0
-  // A computer-use set types into the field pressed just before: its typing is a press of the field, then the text.
-  let typeNext: string | null = null
-  // Today's action in the set's words.
-  const inSet = (o: Record<string, unknown>): Record<string, unknown> => {
-    switch (toolset) {
-      case 'current':
-      case 'bulk': return o
-      case 'compact':
-        if (o.do === 'type') return { do: 'set', ref: o.ref, value: o.text }
-        if (o.do === 'select') return { do: 'set', ref: o.ref, value: o.option }
-        return o
-      case 'playwright':
-        if (o.do === 'click') return { do: 'browser_click', target: o.ref, element: '部品' }
-        if (o.do === 'type') return { do: 'browser_type', target: o.ref, element: '入力欄', text: o.text }
-        if (o.do === 'select') return { do: 'browser_select_option', target: o.ref, element: '設定', values: [o.option] }
-        if (o.do === 'wait') return { do: 'browser_wait_for', time: o.seconds }
-        return o
-      case 'openai':
-      case 'anthropic':
-        if (o.do === 'type') { typeNext = o.text as string; return { do: 'click', ref: o.ref } }
-        if (o.do === 'wait') return toolset === 'openai' ? { type: 'wait' } : { action: 'wait', duration: o.seconds }
-        return o
-    }
-  }
   await win.webContents.loadURL('https://op.test/flow')
   await wait(300)
   const RUN = `bf_${'f'.repeat(32)}`
@@ -1134,31 +1102,22 @@ async function workFlowScenario(win: BrowserShellWindow, sites: Sites, toolset: 
     async step(job) {
       const m = job.material as Material
       materials.push(m)
-      toolsets.push(job.toolset ?? null)
       const answer = (o: Record<string, unknown>) => {
         if (o.do === 'stop') stops++
-        return { ok: true as const, text: JSON.stringify(inSet(o)) }
+        return { ok: true as const, text: JSON.stringify(o) }
       }
       if (job.prompt === 'work-preview') {
         return answer({ do: 'plan', summary: '秋の回をコピーして登録します', affects: 'なし', values: [{ label: 'コピー元', value: '秋の回' }], unread: [] })
-      }
-      // The text after its field was pressed (a computer-use set's own `type`, into the field pressed just before).
-      if (typeNext !== null) {
-        const text = typeNext
-        typeNext = null
-        return { ok: true as const, text: JSON.stringify(toolset === 'openai' ? { type: 'type', text } : { action: 'type', text }) }
       }
       const el = (name: string) => m.page.elements.find(e => e.name.outside === name)
       const value = (label: string) => m.person.values.find(v => v.label === label)?.value ?? ''
       if (done.registered && m.page.text.outside.includes('登録しました')) return answer({ do: 'done', result: '登録しました', unread: [] })
       const register = el('登録')
       if (register) {
-        if (!done.name && toolset === 'bulk') {
+        if (!done.name) {
           done.name = done.date = true
           return answer({ do: 'fill', fields: ['名前', '日付'].map(n => ({ ref: el(n)?.ref, text: value(n) })) })
         }
-        if (!done.name) { done.name = true; return answer({ do: 'type', ref: el('名前')?.ref, text: value('名前') }) }
-        if (!done.date) { done.date = true; return answer({ do: 'type', ref: el('日付')?.ref, text: value('日付') }) }
         if (!done.registered) { done.registered = true; return answer({ do: 'click', ref: register.ref }) }
         return answer({ do: 'wait', seconds: 1 })
       }
@@ -1191,7 +1150,6 @@ async function workFlowScenario(win: BrowserShellWindow, sites: Sites, toolset: 
     registered: () => true, api: api as never, operator: () => operator, cliPath: () => '/bin/true', parentEnv: () => ({}),
     skillSteps: async () => ({ kind: 'text', text: STEPS }),
     writeStartMs: 200, pressGapMs: 300,
-    toolset: () => toolset,
   })
   const started = Date.now()
   const working = works.work({
@@ -1213,11 +1171,10 @@ async function workFlowScenario(win: BrowserShellWindow, sites: Sites, toolset: 
   out.workMaterials = materials.filter(m => m.phase === 'work').map(m => ({ person: m.person, steps: m.steps, plan: m.plan, request: m.request }))
   out.promises = promises
   out.checks = checks
-  // For comparing the tool sets: the operator's steps (the preview's and the work's), its stops and the set each was started with.
+  // The operator's steps (the preview's and the work's) and its stops.
   out.operatorSteps = materials.length
   out.workSteps = materials.filter(m => m.phase === 'work').length
   out.stops = stops
-  out.toolsets = toolsets
   const card = works.card('company-1', RUN)
   out.cardState = card?.ok ? card.view.card?.state ?? null : null
   await win.webContents.loadURL('https://op.test/').catch(() => {})
@@ -1608,6 +1565,48 @@ async function keptScenario(shell: ReturnType<typeof createBrowserWindowShell>, 
   out.folderLeft = fs.existsSync(path.join(partitions, folder))
   out.cookiesAfter = (await ses.cookies.get({})).length
   out.reusable = kept.partition('user-1', 'company-1', 'op.test')
+  return out
+}
+
+/**
+ * A site limited to a part of its host (`within`): every way out of it, by the person and while the AI operates. All of them
+ * ask for `/beyond?by=…`, so what got out is what the site received there.
+ */
+async function limitedScenario(shell: ReturnType<typeof createBrowserWindowShell>) {
+  const out: Record<string, unknown> = {}
+  const partition = browserPartition('user-1', 'company-2', 'op.test')
+  trustTestCertificate(partition)
+  let closed = false
+  const win = shell.open({ partition, site: { host: 'op.test', level: 'write', assetHosts: [], within: ['/limited/', '/also/'] }, openedBy: 'person', onClosed: () => { closed = true } })
+  await loaded(win)
+  const js = (code: string) => win.webContents.executeJavaScript(code, true).catch((error: unknown) => String(error))
+  const windows = BrowserWindow.getAllWindows().length
+  out.start = win.webContents.getURL()
+  const waysOut = async (who: string) => {
+    const fetched = await js(`fetch('/beyond?by=${who}-fetch').then(r => r.status, () => 'refused')`)
+    const posted = await js(`fetch('/beyond?by=${who}-post', { method: 'POST', body: 'a=1' }).then(r => r.status, () => 'refused')`)
+    const inside = await js(`fetch('/also/read').then(r => r.status, () => 'refused')`)
+    await js(`{ const i = new Image(); i.src = '/beyond?by=${who}-image'; const f = document.createElement('iframe'); f.src = '/beyond?by=${who}-frame'; document.documentElement.append(i, f) } 1`)
+    await js(`window.open('/beyond?by=${who}-popup'); 1`)
+    await js(`location.href = '/beyond?by=${who}-link'; 1`)
+    await wait(700)
+    await js(`location.href = '/limited/out'; 1`)
+    await wait(700)
+    return { fetched, posted, inside, url: win.webContents.getURL(), windows: BrowserWindow.getAllWindows().length - windows }
+  }
+  out.person = await waysOut('person')
+  await win.webContents.loadURL('https://op.test/limited/').catch(() => {})
+  await win.setMode('ai', { stopped: () => false })
+  out.ai = await waysOut('ai')
+  // A second address of the limit is a page of the site all the same.
+  await win.webContents.loadURL('https://op.test/also/').catch(() => {})
+  await wait(300)
+  out.also = win.webContents.getURL()
+  out.closedBefore = closed
+  // An address outside written in the bar without a request: the window is not left standing on it.
+  await Promise.race([js(`history.pushState({}, '', '/beyond?by=bar'); 1`), wait(1000)])
+  await wait(500)
+  out.closedAfter = closed
   return out
 }
 

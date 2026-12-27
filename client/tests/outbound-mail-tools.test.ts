@@ -209,6 +209,12 @@ test('a stored card keeps 「返事を待つ」 as offered; one stored before (o
   assert.equal(readMailDraft({ ...draft(), awaitReply: { expected: true, defaultUntil: 'soon' } })?.awaitReply, undefined)
 })
 
+test('the record a mail moves is kept as the server said it; malformed says nothing', () => {
+  const afterSent = { record: 'さくら商事', action: 'お礼を送った', state: null }
+  assert.deepEqual(readMailDraft({ ...draft(), afterSent })?.afterSent, afterSent)
+  assert.equal(readMailDraft({ ...draft(), afterSent: { ...afterSent, state: 3 } })?.afterSent, undefined)
+})
+
 // The time a reply settles is shown on the card she confirms (inbox.md "A meeting time the AI chose for a reply"); a
 // malformed one (or none) shows nothing rather than a wrong time.
 test('a card shows the time its reply settles; a malformed one shows none', () => {
