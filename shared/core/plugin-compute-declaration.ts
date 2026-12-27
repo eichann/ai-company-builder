@@ -340,7 +340,8 @@ export function computeProblems(
   const named = new Set<string>()
   // Only an app that speaks bridge 3 reads `compute` and `functions/` (an older one leaves the whole package out): a
   // package that has them says so, and so is shown only by such apps.
-  if (compute !== undefined && (bridge === null || bridge < 3)) errors.push('業務の関数（compute）を使う包みは、ui の bridge を 3 にしてください（読めない古いアプリには出さないためです）')
+  if (compute !== undefined && bridge === null) errors.push('業務の関数（compute）を使う包みには、画面（ui、bridge: 3）が要ります（読めない古いアプリには出さないためです）。画面をまだ作らない段では、見出し1つだけの仮の画面を ui に書いてください')
+  else if (compute !== undefined && bridge !== null && bridge < 3) errors.push('業務の関数（compute）を使う包みは、ui の bridge を 3 にしてください（読めない古いアプリには出さないためです）')
   for (const [name, c] of Object.entries(compute ?? {})) {
     const where = `業務の関数「${name}」`
     for (const t of c.reads) {
