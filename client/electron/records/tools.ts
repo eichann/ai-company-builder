@@ -1276,6 +1276,9 @@ export interface RecordTools {
   readScreenRecord(recordId: string): Promise<{ fields: string[] } | null>
 }
 
+/** Something of the app's own put in front of `records_my_turn`'s answer, for a turn as it begins; null = not offered in this one. */
+export type MyTurnBeside = (access: RecordTurnAccess) => { /** Said to the AI. */ instructions: string; read(): Promise<Record<string, unknown>> } | null
+
 /**
  * The record tools for one turn, or null when the company map is off (or
  * unreachable). `actions`: whether this agent may change state (registry
@@ -1334,6 +1337,8 @@ export interface RecordToolsOptions {
   keepAnswers?: KeepAnswers
   /** This turn can write on a site, so an answer may go there too. */
   answersToSites?: boolean
+  /** What stands in front of `records_my_turn`'s answer in the member's own turn (features/inbox/decide-for-ai.ts); absent = its records alone. */
+  myTurnBeside?: MyTurnBeside
   /** Card ids (default: random). */
   newId?: () => string
   now?: () => Date
@@ -1440,10 +1445,12 @@ export async function createRecordTools(access: RecordTurnAccess, signal?: Abort
       error: 'quote の文が議事録に見つかりません。議事録の文を、言い換えずにそのまま写してください（6〜300字）。 / The quote is not in the minutes: copy the minutes text exactly.',
     }
   }
+  const myTurn = options.myTurnBeside?.(access) ?? null
   return {
     specs: [...specs, ...extraSpecs],
     instructions: recordsInstructions(features) + onlyWhenAskedInstructions(onlyWhenAsked) + (offersJobProposals ? JOB_PROPOSAL_INSTRUCTIONS : '')
       + (askedTurn && specs.some(s => s.askedCard) ? AI_ASKED_INSTRUCTIONS : '')
+      + (myTurn?.instructions ?? '')
       + (specs.some(s => s.settleProposal) ? SETTLE_PROPOSAL_INSTRUCTIONS : '')
       + (specs.some(s => s.bundleProposal) ? BUNDLE_PROPOSAL_INSTRUCTIONS : '') + extraInstructions,
     close: () => access.close(),
@@ -1574,7 +1581,9 @@ export async function createRecordTools(access: RecordTurnAccess, signal?: Abort
         if (spec.format) return spec.format(answer, parsed.data, { minutesChars: options.largeContext ? MINUTES_READ_CHARS_LARGE : MINUTES_READ_CHARS_STANDARD }) + told
         // A record's title, summary and text fields may be outside text, in a look-up's answer and in an action's own alike (record-outside.ts).
         const shown = markRecordOutside(answer, fieldKindOf)
-        const out = JSON.stringify(shown)
+        // In front, so that a long list is cut behind it. After the server's answer: the token may have been renewed by it.
+        const beside = spec.name === 'records_my_turn' ? await myTurn?.read() : undefined
+        const out = JSON.stringify(beside ? { ...beside, ...(shown as object) } : shown)
         return out.length > MAX_OUTPUT ? `${out.slice(0, MAX_OUTPUT)}…（長いため切り詰めました / truncated）` : out
       } catch (error) {
         if (error instanceof RecordsApiError && spec.name === JOB_PROPOSAL_PLACES_TOOL) return JSON.stringify(jobProposalRefusalForAi(error.code, error.message))

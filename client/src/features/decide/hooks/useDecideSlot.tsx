@@ -2,7 +2,7 @@
 // AppShell reaches this feature only here; the feature uses today's parts (the inbox's list, the cards, the task list)
 // through what AppShell hands in, and none of them knows this one (architecture-boundaries.test.ts).
 import { useMemo, useState, type ReactNode } from 'react'
-import { withAccessRows, withQuestionRows, withSetRows, decideOpenOf, decideRecordIds, noticeOpenOf, type DecideOpen, decideTakesHanded, fallsBackToToday, meetingsAskedOn, rowMarksOf, type DecideRow, type RowMark } from '../../../../shared/decide-inbox'
+import { withAccessRows, decideOpenOf, decideRecordIds, decideShown, noticeOpenOf, type DecideOpen, decideTakesHanded, fallsBackToToday, meetingsAskedOn, rowMarksOf, type DecideRow, type RowMark } from '../../../../shared/decide-inbox'
 import type { NoticesState } from '../../../../shared/notifications-app'
 import { runCommand } from '../../../shared/commands/commands'
 import { useWorkThrough } from '../../../shared/hooks/useWorkThrough'
@@ -95,7 +95,7 @@ export function useDecideSlot({ companyId, notices, store, onOpenRecord, activeR
   const reading = (switchOn || tasksOff) && !!companyId
   const read = useDecideState(companyId, reading, tasksOff)
   // The list as drawn: one set still to press is one row (what is left out elsewhere still names each of its items).
-  const state = useMemo(() => withAccessRows(withQuestionRows(withSetRows(read)), notices), [read, notices])
+  const state = useMemo(() => decideShown(read, notices), [read, notices])
   // An older server, or no 決めること for the member here: today's 受け箱 and やること, without a word.
   const on = reading && !fallsBackToToday(state)
   const aiDone = useAiDone(companyId, on)
