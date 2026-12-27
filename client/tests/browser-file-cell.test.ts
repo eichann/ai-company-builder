@@ -86,9 +86,23 @@ test('a row of another width than its headings gives nothing', async () => {
   assert.deepEqual([(await read('番号,金額\nP-1,5000', 'P-1', ['金額'], at)).values, (await read('番号,金額\nP-1,5000,青木', 'P-1', ['金額'], at)).values], [[5000], [null]])
 })
 
-test('what else the value\'s cell says is told beside it', async () => {
-  const fee = (cell: string) => read(`番号,参加費\nE-1,"${cell}"`, 'E-1', ['参加費'], [['番号', '番号'], ['E-1', '3,000円'], ['番号', '参加費']])
-  assert.deepEqual([(await fee('3,000円')).lines, (await fee('取消 3,000円')).lines].map(l => l[0]!.includes('マスには「取消 3,000円」とあります')), [false, true])
+test('a value is all that its cell says; with anything else in it nothing is taken, and the card has what the cell says', async () => {
+  const cell = async (written: string, words: string) => {
+    const { got } = await read(`番号,参加費,名前\nE-1,"${written}",青木`, 'E-1', ['参加費', '名前'], [['番号', '番号'], ['E-1', words], ['番号', '参加費'], ['E-1', '青木'], ['番号', '名前']])
+    assert.ok(got.ok)
+    const [fee, name] = got.read
+    assert.deepEqual([name.value, name.cell], [{ kind: 'text', value: '青木' }, undefined], 'the other values stand')
+    return fee.value.kind === 'unsure' ? { cell: fee.cell, line: fee.line, over: fee.around?.over } : fee.value.value
+  }
+  for (const [written, words, value] of [['3,000円', '3,000円', 3000], ['¥3,000', '3,000', 3000], ['2027/1/20（水）', '2027/1/20', '2027-01-20'], ['「AB-1」', 'AB-1', 'AB-1'], ['取消', '取消', '取消']] as const) assert.equal(await cell(written, words), value, written)
+  for (const [written, words] of [['取消 3,000円', '3,000円'], ['1,200円(税込)', '1,200円'], ['取消 2027/1/20', '2027/1/20'], ['AB-1 退会', 'AB-1'], ['青木 退会', '青木'], ['R-300', '300']]) {
+    assert.deepEqual(await cell(written, words), { cell: written, line: null, over: ['参加費'] }, written)
+  }
+})
+
+test('a cell the app is not sure of is not given back as one', async () => {
+  const { got } = await course('R-1042', 'R-1041', 'AB 1203')
+  assert.deepEqual(got.ok && got.read, [{ value: { kind: 'unsure' }, line: null }])
 })
 
 test('a number the file does not have, an answer out of form and an unreadable file say so', async () => {

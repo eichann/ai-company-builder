@@ -6,14 +6,16 @@
  * - The app reads every line of the file: the rows of that number are those whose cell in the pointed column is the number,
  *   whole. A value is taken off one of them alone, in the column of its own heading.
  * - A heading that stands over two columns, and a number where the file says a scale (千円), give no value.
- * - What the app cannot tell is said for the person's card beside the value (`Pointed.line`): what else its cell says
- *   (取消 3,000円), how many other rows have that number, and that the same letters stand in another column too.
+ * - A value is all that its cell says. With anything else in it (取消 3,000円) nothing is taken: what the cell says is given
+ *   back for the person's card (`cell`), who can tell what it means.
+ * - What the app cannot tell is said for that card beside the value (`Pointed.line`): how many other rows have that number,
+ *   and that the same letters stand in another column too.
  *
  * The key is the caller's to check: letters of the member's own words. No site word and no business word. Pure. Removing the
  * feature: this file.
  */
 import { CsvUnreadable, csvWriting, readCsvLines, type CsvProblem, type CsvSource } from './browser-csv'
-import { BROWSER_POINT_PROMPT, evidence, headingSaid, pointedPlaces, pointMaterial, pointPage, readPointed, said, type Pointed, type PointItem, type PointedPlace } from './browser-point'
+import { BROWSER_POINT_PROMPT, evidence, headingSaid, pointedPlaces, pointMaterial, pointPage, readPointed, said, wholeCode, wholeDay, wholeNumber, type Pointed, type PointItem, type PointedPlace, type PointValue } from './browser-point'
 import { saysAnyScale, unitInRow } from './browser-table-cells'
 
 export const FILE_CELL_LIMITS = Object.freeze({
@@ -28,7 +30,9 @@ const L = FILE_CELL_LIMITS
 
 /** `not-there`: no cell of the file is that number. `many-of-that-number`: more rows of it than the AI can be shown. */
 export type FileCellProblem = CsvProblem | 'not-there' | 'not-pointed' | 'many-of-that-number'
-export type FileCells = { ok: true; read: Pointed[] } | { ok: false; why: FileCellProblem }
+/** `cell`: of a value that was not taken though its cell is known, what that cell says (outside text, for the person's screen alone; `around` tells whether it may be shown). */
+export type FileCell = Pointed & { cell?: string }
+export type FileCells = { ok: true; read: FileCell[] } | { ok: false; why: FileCellProblem }
 
 interface FileLook {
   lines: number
@@ -69,7 +73,15 @@ async function look(source: CsvSource, key: string, signal: AbortSignal): Promis
   return seen
 }
 
-const NONE: Pointed = { value: { kind: 'unsure' }, line: null }
+const NONE: FileCell = { value: { kind: 'unsure' }, line: null }
+
+/** The words pointed at are all that the cell says, a number's currency and counter and a day's weekday and time aside. */
+function allOf(cell: string, words: string, value: PointValue): boolean {
+  if (said(cell) === said(words)) return true
+  if (value.kind === 'number') return wholeNumber(cell) === value.value
+  if (value.kind === 'date') return wholeDay(cell) === value.value
+  return value.kind === 'code' && wholeCode(cell) === value.value
+}
 
 /** The values of `items` (the asker's own names) of the thing numbered `key`, in their order: `unsure` for each that is not certain. */
 export async function readFileCells(source: CsvSource, asked: { target: string; key: string; items: readonly string[] }, ask: (prompt: string, material: unknown, signal: AbortSignal) => Promise<string | null>, signal: AbortSignal): Promise<FileCells> {
@@ -118,14 +130,16 @@ export async function readFileCells(source: CsvSource, asked: { target: string; 
     const values = asked.items.map((_, i) => {
       const [place, value, head] = [places[i * 2 + 1], read[i * 2 + 1], headed(places[i * 2 + 2])]
       const line = place ? numbers[place.line.at] : 0
-      if (!place || !head || value.value.kind === 'unsure' || !rows.includes(line) || head.line >= rows[0]) return null
+      if (!place || !head || !rows.includes(line) || head.line >= rows[0]) return null
       const cells = cellsOf(place)
       if (cells.length !== own.width || cells.length !== head.width || !said(cells[head.column]).includes(said(place.words))) return null
       const over = shown.flatMap(([n, c]) => (n <= head.line && c.length === cells.length ? [c[head.column]] : []))
-      if (value.value.kind === 'number' && (seen.scales > 0 || seen.scaled.has(head.column) || cells.some(unitInRow) || shown.some(([n, c]) => n < head.line && n < own.line && c.some(saysAnyScale)))) return null
-      return { line, read: { value: value.value, around: { line: place.line.text, over }, line: [
+      const around = { line: place.line.text, over }
+      const unread = { line, read: { ...NONE, around, cell: evidence(said(cells[head.column]), place.words) } }
+      if (value.value.kind === 'unsure' || !allOf(cells[head.column], place.words, value.value)) return unread
+      if (value.value.kind === 'number' && (seen.scales > 0 || seen.scaled.has(head.column) || cells.some(unitInRow) || shown.some(([n, c]) => n < head.line && n < own.line && c.some(saysAnyScale)))) return unread
+      return { line, read: { value: value.value, around, line: [
         `「${own.name}」が ${key} の行（${line}行目）の「${head.name}」`,
-        ...(said(cells[head.column]) !== said(place.words) ? [`マスには「${evidence(said(cells[head.column]), place.words)}」とあります`] : []),
         ...(rows.length > 1 ? [`同じ番号の行が、ほかに${rows.length - 1}行あります。選んだ行：${evidence(place.line.text, place.words)}`] : []),
         ...(elsewhere > 0 ? [`「${own.name}」でない列に ${key} がある行も、${elsewhere}行あります`] : []),
       ].join('。') } }
