@@ -18,7 +18,7 @@ const flat = (s: string) => s.normalize('NFC').replace(/\s+/g, ' ').trim()
 
 /** The columns whose value stands on the line as a cell of its own: one cell stands for one column. */
 function standing(line: string, values: readonly (string | null)[]): Set<number> {
-  const cells = line.split(' | ').map(flat)
+  const cells = line.split(/(?:^| )\|(?: |$)/).map(flat)
   const seen = new Set<number>()
   values.forEach((v, c) => {
     const at = v === null || flat(v) === '' ? -1 : cells.indexOf(flat(v))
