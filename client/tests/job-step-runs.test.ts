@@ -246,7 +246,7 @@ const READING = { step: { ...STEP, siteReads: SITE_READS } }
 test('a step that reads a site: named and claimed only where a site can be read, and its one tool is that run\'s alone', async () => {
   const asked: unknown[] = []
   const tool = async () => null
-  const port = { able: async () => true, wait: async (_c: string, reads: unknown) => { asked.push(reads); return null }, toolOf: (run: unknown) => { asked.push(run); return { tool, left: () => null } } }
+  const port = { able: async () => true, wait: async (_c: string, reads: unknown) => { asked.push(reads); return null }, toolOf: (run: unknown) => { asked.push(run); return { tool, left: () => null, looser: () => [] } } }
   const server = fakeServer(READING)
   const { claims } = claimsFor(server, TEXT, true, undefined, port)
   await claims.jobTurns(COMPANY)
@@ -287,7 +287,7 @@ test('a run that did not read all it set out to is not done: given back when a l
     ['signed-out', false, 'temporary', 'put-back'], ['signed-out', true, 'bad-input', 'failed'], ['unread', false, 'bad-input', 'failed'],
   ] as const) {
     const lent: unknown[] = []
-    const port = { able: async () => true, wait: async (_c: string, _r: unknown, l: unknown) => { lent.push(l); return null }, toolOf: (run: { lent: unknown }) => { lent.push(run.lent); return { tool: async () => null, left: () => left } } }
+    const port = { able: async () => true, wait: async (_c: string, _r: unknown, l: unknown) => { lent.push(l); return null }, toolOf: (run: { lent: unknown }) => { lent.push(run.lent); return { tool: async () => null, left: () => left, looser: () => ['出荷日'] } } }
     const server = fakeServer(READING)
     const { claims } = claimsFor(server, TEXT, true, undefined, port)
     await claims.jobTurns(COMPANY)
@@ -298,7 +298,9 @@ test('a run that did not read all it set out to is not done: given back when a l
     for (const [name, allowed] of [['records_get', true], ['records_query', true], ['site_read', true], ['task__close', false]] as const) assert.equal(tools.allowsRecordCall!(name, {}), allowed, name)
     if (wrote) assert.ok(tools.allowsRecordCall!('task__set_due', {}))
     const said = await claims.jobReporter('conv-step-0011')!({ title: '確かめました', summary: '2件' })
-    assert.equal(said === null, left === null, String(said))
+    // Done: what was read where the page is written another way is to be said in the AI's last words.
+    if (left === null) assert.match((said as { note: string }).note, /「出荷日」は、見出しが説明書と違う所から読みました/)
+    else assert.equal(typeof said, 'string')
     const finish = server.calls.filter(c => /finish/.test(c.path))
     assert.equal(finish.length, 1)
     assert.equal((finish[0].body.failure as { class?: string } | undefined)?.class, failure)

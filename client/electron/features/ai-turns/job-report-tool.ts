@@ -9,8 +9,8 @@ import { JOB_STEP_NOTE_MAX } from '../../../../shared/core/cloud-continue'
 import type { ExtraRecordTools, RecordToolDescriptor } from '../../records/tools'
 import { recordToolDisplay } from '../../../shared/acb-tool-displays'
 
-/** A job run's report (job-runs.ts `reporter`): `makesTask` false for a timed plugin step's run (it ends the occurrence only). */
-export type JobReport = ((result: unknown) => Promise<string | null>) & { makesTask?: boolean }
+/** A job run's report (job-runs.ts `reporter`): null: done; `note`: done, and what to say of it; a text: refused, and why. `makesTask` false for a timed plugin step's run (it ends the occurrence only). */
+export type JobReport = ((result: unknown) => Promise<string | { note: string } | null>) & { makesTask?: boolean }
 
 export function createJobReportTools(report: JobReport): ExtraRecordTools {
   // A timed plugin step's run (schema 7) makes no やること: its title only names what it did (never 「作りました」 for one).
@@ -36,8 +36,9 @@ export function createJobReportTools(report: JobReport): ExtraRecordTools {
       const parsed = spec.schema.safeParse(input ?? {})
       if (!parsed.success) return JSON.stringify({ error: '入力が正しくありません。' })
       // The run is finished here: the answer is the server's (made, or refused — the AI must not claim it then).
-      const refused = await report({ title: parsed.data.title, summary: parsed.data.summary ?? null })
-      return JSON.stringify(refused ? { error: refused } : { ok: true, note: makesTask ? 'やることを作りました。これで終えてください。' : 'この回を終えました。これで終えてください。' })
+      const said = await report({ title: parsed.data.title, summary: parsed.data.summary ?? null })
+      const refused = typeof said === 'string' ? said : null
+      return JSON.stringify(refused ? { error: refused } : { ok: true, note: makesTask ? 'やることを作りました。これで終えてください。' : `この回を終えました。これで終えてください。${typeof said === 'object' && said ? said.note : ''}` })
     },
   }
 }

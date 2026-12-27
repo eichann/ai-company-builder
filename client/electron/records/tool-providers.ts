@@ -7,7 +7,7 @@ import { createInboxTools } from '../features/inbox/tools'
 import { createFreeSlotsTools } from '../features/calendar/free-slots-tool'
 import { createWorkStoryTools } from '../features/work-stories/tools'
 import { createTaskWaitTools } from '../features/ai-turns/task-wait-tools'
-import { createJobReportTools, createJobStepTools } from '../features/ai-turns/job-report-tool'
+import { createJobReportTools, createJobStepTools, type JobReport } from '../features/ai-turns/job-report-tool'
 import { createOutsideWorkTools } from '../features/ai-turns/outside-work-tools'
 import type { PathGuard } from '../features/ports'
 import type { PrivateFolderGuards } from '../features/private-folders/guards'
@@ -33,7 +33,7 @@ export interface RecordToolProviderDeps {
   paths?: PathGuard
   privateFolders: Pick<PrivateFolderGuards, 'readable'>
   /** A scheduled job's run held for this consultation: its `job_report` (main's claim); null for any other consultation. */
-  jobReport?: (conversationId: string) => ((result: unknown) => Promise<string | null>) | null
+  jobReport?: (conversationId: string) => JobReport | null
   /** An `auto` job's run held for this consultation (クラウド実行 Level 2–3): its `job_step`; null otherwise. */
   jobStep?: (conversationId: string) => ((input: { meetingId: string; note: string }) => Promise<string | null>) | null
   /** A scheduled job's run held for this consultation: its write area (drive_put reads only from there); null otherwise. */

@@ -114,7 +114,7 @@ async function world(type: keyof typeof TYPES, answers: (string | ((page: PointP
     carriedValue: n => carried.find({ userId: 'u-1', companyId: COMPANY, conversationId: CONVERSATION }, n),
   }))!
   return {
-    now, reads, read, id, left: site.left, materials, runs, ends, tokens, writes, busyWindows,
+    now, reads, read, id, left: site.left, looser: site.looser, materials, runs, ends, tokens, writes, busyWindows,
     ask: (args: Record<string, unknown> = { skill: read.skill, record: id }) => tools.execute('site_read', args),
     put: async (args: Record<string, unknown>) => (JSON.parse(await tools.execute(`${type}__note_result`, { id, expectedVersion: 4, ...args })) as { error?: string }).error,
   }
@@ -301,6 +301,37 @@ test('a value it could do without was not read: the others go in, and which fiel
   const words = await w.ask()
   assert.ok(words.endsWith(W.partly(['個数'])), words)
   assert.equal(w.left(), null)
+})
+
+// Nobody is there to see a mark (`byAi`): whether a page says it as the Skill does decides what becomes of the value.
+/** The operator's own word for what a choice it points at means, as it gives it where the words are not the Skill's. */
+const meant = (path: string, ...where: Parameters<typeof points>) => [go(path), DONE, (page: PointPage) => points(...where)(page).replace('"altered":false}', '"altered":false,"means":"shipped"}')]
+
+test('read where the page is written another way than the Skill says: it goes in, and is named for the person', async () => {
+  const w = await world('delivery', meant('/orders?page=1', ['42', '出荷済み'], ['42', '2026/12/20'], ['42', '3']), { operation: y => y.replace('heading: [出荷状況]', 'heading: [配送]') })
+  assert.match(await w.ask(), /読んだ値1/)
+  assert.deepEqual([w.left(), w.looser()], [null, ['出荷の状態']])
+  const same = await world('delivery', ORDER)
+  await same.ask()
+  assert.deepEqual(same.looser(), [])
+})
+
+test('something else is written beside it: not read — none to write when it is required, the others alone when it is not, and a person looks', async () => {
+  const operator = meant('/orders?page=1', ['42', '出荷'], ['42', '2026/12/20'], ['42', '3'])
+  const must = await world('delivery', operator, {})
+  assert.equal(await must.ask(), W.notWhole(['出荷の状態']))
+  const may = await world('delivery', operator, { operation: y => y.replace('kind: choice, required: true', 'kind: choice').replace('出荷日, kind: date', '出荷日, kind: date, required: true') })
+  const words = await may.ask()
+  assert.ok(words.includes(W.partly(['出荷の状態'])) && !words.includes('（欄 ship_state に入れる）'), words)
+  assert.match(words, /「出荷日」/)
+  assert.deepEqual([must.left(), may.left()], ['unread', 'unread'])
+})
+
+test('two things on the site have the number: said as that, not as a thing that was not found', async () => {
+  const w = await world('delivery', [JSON.stringify({ do: 'stop', why: 'need-person', unread: [], twice: true })])
+  assert.equal(await w.ask(), W.twice)
+  assert.match(W.twice, /同じ番号の行が2つ/)
+  assert.equal(w.left(), 'unread')
 })
 
 test('only a PC and an AI that can read a site take such a step', async () => {

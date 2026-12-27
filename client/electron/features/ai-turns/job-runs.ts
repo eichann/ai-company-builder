@@ -14,6 +14,8 @@
 //     reached to confirm it (fail closed: claims.ts `hold`'s guard, `JOB_CONFIRM_MAX_AGE_MS`);
 //   - settle: done with the reported title (the server makes the one やること), else a failure the server
 //     sends where it belongs.
+import type { JobReport } from './job-report-tool'
+import { CARRIED_WORDS } from '../../../shared/browser-carried'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
 import { readdir, realpath, stat } from 'node:fs/promises'
@@ -138,6 +140,10 @@ export const JOB_REPORT_REFUSED = '仕事が止められていたか、時間が
 /** The same of a run that did not read a site it set out to read: not done, whatever its words. */
 export const JOB_REPORT_SIGNED_OUT = 'サイトのログインが切れていて読めなかったため、この回は終わりにせず、戻しました。担当者がログインし直すと、もう一度動きます。できたとは言わず、そのとおり伝えて終えてください。'
 export const JOB_REPORT_UNREAD = 'サイトから読めなかった記録があるため、この回は「できました」にせず、人に確かめてもらいます。できたとは言わず、読めなかった記録と理由を伝えて終えてください。'
+
+/** A run that is done, with what a person is to know of where it read (`looser`): the AI ends with these very words. */
+const jobReportNote = (looser: readonly string[]): { note: string } | null => (looser.length === 0 ? null
+  : { note: `次の1行を、最後の返事にそのまま入れてください：「${looser.join('」「')}」は、${CARRIED_WORDS.otherWay}` })
 
 /** How long before the approved minutes run out the app stops its AI (the server refuses every call after them). */
 export const JOB_STOP_BEFORE_MS = 60_000
@@ -685,7 +691,7 @@ export function createJobRuns(deps: JobRunDeps) {
       return byConversation.get(conversationId)?.site?.tool ?? null
     },
 
-    reporter(conversationId: string): ((result: unknown) => Promise<string | null>) | null {
+    reporter(conversationId: string): JobReport | null {
       const h = byConversation.get(conversationId)
       // A set watch's run reports through its own tools (`setTools`), never this one.
       if (!h || h.set) return null
@@ -702,7 +708,7 @@ export function createJobRuns(deps: JobRunDeps) {
           : await deps.finishRun(h.companyId, h.occurrenceId, again ? { class: 'temporary', code: 'SITE_SIGNED_OUT' } : { class: 'bad-input', code: 'SITE_NOT_READ' })
         h.reported = !r || r.status >= 300 ? 'refused' : left === null ? 'done' : again ? 'again' : 'person'
         if (h.timer) clearTimeout(h.timer)
-        return h.reported === 'done' ? null : h.reported === 'again' ? JOB_REPORT_SIGNED_OUT : h.reported === 'person' ? JOB_REPORT_UNREAD : JOB_REPORT_REFUSED
+        return h.reported === 'done' ? jobReportNote(h.site?.looser() ?? []) : h.reported === 'again' ? JOB_REPORT_SIGNED_OUT : h.reported === 'person' ? JOB_REPORT_UNREAD : JOB_REPORT_REFUSED
       }, { makesTask: !h.step })
     },
 

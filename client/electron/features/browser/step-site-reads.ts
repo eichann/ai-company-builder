@@ -9,6 +9,8 @@
 //   read) unless they pressed to let this run use it, and one they come to meanwhile is let go of at once and not gone back to;
 // - one read at a time, however many the AI asks for at once; only a window a read opened is closed after it;
 // - a login that is not there costs no run: the run is not taken, and the person is told on the screen and, away, outside ACB;
+// - nobody is there to see a mark: a value with something else written beside it (`byAi: 'part'`) counts as not read, and one
+//   read where the page is written another way than the Skill says (`whole`) goes on, said at the end (`looser`) and in the record;
 // - a run that did not read all it set out to is known (`left`), so that it is not told as done;
 // - the record is read with the run's own token; a value the Skill requires and that is not read for certain leaves none to write.
 // To throw it away: this file, `siteReads` in ai-turns/job-runs.ts, and their lines in main.ts.
@@ -76,6 +78,7 @@ export const SITE_READ_WORDS = {
   } satisfies Record<Exclude<BrowserBrowseStop, 'need-login'>, string>,
   notWhole: (missing: readonly string[]) => `必ず要る値（${missing.map(l => `「${l}」`).join('・')}）が確かに読めなかったので、ほかの値も渡しません。読めたことにせず、${NOT_WRITTEN}`,
   partly: (missing: readonly string[]) => `確かに読めなかった項目：${missing.map(l => `「${l}」`).join('・')}。その欄は変えず、最後の説明に書いてください。`,
+  twice: `${BW.twice}${NOT_WRITTEN}`,
   nothing: `値は1つも確かに読めませんでした。${NOT_WRITTEN}`,
   done: 'サイトを読みました（サイトは何も変えていません）。',
 } as const
@@ -83,7 +86,7 @@ export const SITE_READ_WORDS = {
 const isStop = (reason: string | undefined): reason is Exclude<BrowserBrowseStop, 'need-login'> => reason !== undefined && Object.prototype.hasOwnProperty.call(SITE_READ_WORDS.stopped, reason)
 
 /** A run's tool, and what it left unread: `signed-out` = a site asked for a login meanwhile. */
-export interface StepSiteTool { tool: RecordToolProvider; left(): 'signed-out' | 'unread' | null }
+export interface StepSiteTool { tool: RecordToolProvider; left(): 'signed-out' | 'unread' | null; /** What was read where the page is written another way than the Skill says, by name: a person is told. */ looser(): readonly string[] }
 
 export function createStepSiteReads(deps: StepSiteReadsDeps) {
   /** Sites whose missing login the person is told of → the run that tells it, until the login is there again. */
@@ -103,7 +106,7 @@ export function createStepSiteReads(deps: StepSiteReadsDeps) {
     if (ended.kind === 'ok') telling.set(key, runId)
   }
 
-  async function read(run: SiteReadingRun, since: number, over: Map<string, string>, asked: { read: StepSiteRead; recordId: string }, access: RecordTurnAccess, turn: AbortSignal): Promise<{ words: string; read?: true; signedOut?: true }> {
+  async function read(run: SiteReadingRun, since: number, over: Map<string, string>, asked: { read: StepSiteRead; recordId: string }, access: RecordTurnAccess, turn: AbortSignal): Promise<{ words: string; read?: true; signedOut?: true; looser?: string[] }> {
     const { companyId, conversationId } = run
     const { site, record } = asked.read
     const lent = run.lent?.has(site) === true
@@ -119,6 +122,7 @@ export function createStepSiteReads(deps: StepSiteReadsDeps) {
     let missing: string[] = []
     let kept: CarriedValue[] = []
     let reason: string | undefined
+    let beside = false
     const { browse } = deps
     const task = wireBrowserBrowse({
       ...browse,
@@ -148,7 +152,9 @@ export function createStepSiteReads(deps: StepSiteReadsDeps) {
       },
       carried: {
         ...browse.carried,
-        keep: (...a) => {
+        keep: (scope, host, labels, points, own) => {
+          beside = points.some(p => p.byAi === 'part')
+          const a = [scope, host, labels, points.map(p => (p.byAi === 'part' ? { value: { kind: 'unsure' as const }, line: null } : p)), own] as const
           // Tried in a store of its own first: a value held but not told could still be named by a guessed number.
           const would = createCarriedValues({ every: () => () => {} }).keep(...a)
           missing = required.filter(label => !would.some(v => v.label === label))
@@ -169,11 +175,12 @@ export function createStepSiteReads(deps: StepSiteReadsDeps) {
         return { words: ends, signedOut: true }
       }
       if (got.kind === 'refused') return { words: `${got.words}\n${NOT_WRITTEN}` }
+      if (got.twice) return { words: SITE_READ_WORDS.twice }
       if (isStop(reason)) return { words: SITE_READ_WORDS.stopped[reason] }
       if (missing.length > 0) return { words: SITE_READ_WORDS.notWhole(missing) }
       if (kept.length === 0) return { words: SITE_READ_WORDS.nothing }
       const left = Object.values(gives).map(g => g.label).filter(label => !kept.some(v => v.label === label))
-      return { words: [SITE_READ_WORDS.done, carriedWordsForAi(kept), ...(left.length > 0 ? [SITE_READ_WORDS.partly(left)] : [])].join('\n'), read: true }
+      return { words: [SITE_READ_WORDS.done, carriedWordsForAi(kept), ...(left.length > 0 ? [SITE_READ_WORDS.partly(left)] : [])].join('\n'), looser: kept.filter(v => v.byAi === 'whole').map(v => v.label), ...(beside ? {} : { read: true as const }) }
     } finally {
       clearInterval(watch)
       if (opened && !busy()) deps.windows.letGo(companyId, site)
@@ -208,6 +215,7 @@ export function createStepSiteReads(deps: StepSiteReadsDeps) {
       /** What was asked for and not read (yet). */
       const unread = new Set<string>()
       let signedOut = false
+      const looser = new Set<string>()
       /** The reads, one after another. */
       let queue: Promise<unknown> = Promise.resolve()
       /** Sites this run goes to no more, and what is said of each. */
@@ -240,13 +248,14 @@ export function createStepSiteReads(deps: StepSiteReadsDeps) {
             const got: Awaited<ReturnType<typeof read>> = await read(run, since, over, asked, access, turn).catch(() => ({ words: `${BW.failed}\n${NOT_WRITTEN}` }))
             if (got.read) unread.delete(key)
             if (got.signedOut) signedOut = true
+            for (const label of got.looser ?? []) looser.add(label)
             return got.words
           })
           queue = mine
           return mine
         },
       })
-      return { tool, left: () => (unread.size === 0 ? null : signedOut ? 'signed-out' : 'unread') }
+      return { tool, left: () => (unread.size === 0 ? null : signedOut ? 'signed-out' : 'unread'), looser: () => [...looser] }
     },
   }
 }
