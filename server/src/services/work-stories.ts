@@ -22,7 +22,7 @@ import type { Clock } from '../ports/clock'
 import type { CompanyDataSource } from '../ports/company-data'
 import type { RecordRow } from '../ports/records'
 import type { Transactions } from '../ports/transactions'
-import type { WorkStoryVersionRow } from '../ports/work-stories'
+import type { WorkStoryVersionLine } from '../ports/work-stories'
 import type { Member } from './access'
 import { ok, refuse, type Outcome, type Refusal } from './outcome'
 import { listedUserIds } from './record-access'
@@ -31,7 +31,7 @@ import type { ActorInput, ServiceRecordWriter } from './record-engine'
 export const WORK_STORY_TYPE = 'work_story'
 
 /** A version without its text; `erased`: its text is gone (the operator's erasure). */
-export type StoryVersionLine = Pick<WorkStoryVersionRow, 'version' | 'kind' | 'base' | 'madeBy' | 'madeAt' | 'hash'> & { erased?: true }
+export type StoryVersionLine = Pick<WorkStoryVersionLine, 'version' | 'kind' | 'base' | 'madeBy' | 'madeAt' | 'hash'> & { erased?: true }
 /** `hash`: of what is saved, for the press that hands over exactly what was on screen. */
 export interface StoryDraft { rev: number; hash: string; base: number | null; story: WorkStory; updatedAt: string }
 export interface StoryView {
@@ -69,8 +69,8 @@ export interface WorkStoryServiceDeps {
 }
 
 const off = () => refuse('conflict', FEATURE_OFF.error, { code: FEATURE_OFF.code })
-const lineOf = ({ version, kind, base, madeBy, madeAt, hash, story }: WorkStoryVersionRow): StoryVersionLine =>
-  ({ version, kind, base, madeBy, madeAt, hash, ...(story === null ? { erased: true as const } : {}) })
+const lineOf = ({ version, kind, base, madeBy, madeAt, hash, erased }: WorkStoryVersionLine): StoryVersionLine =>
+  ({ version, kind, base, madeBy, madeAt, hash, ...(erased ? { erased: true as const } : {}) })
 
 /** The やること never says which work: a title is seen in notices, and by whoever the やること is shown to later. */
 const TASK_TITLE = {

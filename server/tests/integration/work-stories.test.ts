@@ -409,7 +409,9 @@ describe('a company’s archive', () => {
     expect(restoreCompanyRows(fresh, 'a', JSON.parse(JSON.stringify(own.archive.exportRows())))).toMatchObject({ ok: true })
     const back = sqliteCompanyData(fresh).forCompany('a').workStories
     expect(back.versions(id)).toEqual(own.workStories.versions(id))
-    expect(back.versions(gone)).toMatchObject([{ version: 1, story: null }])
+    expect(back.versions(gone)).toMatchObject([{ version: 1, erased: true }])
+    expect(back.version(gone, 1)?.story).toBeNull()
+    expect(back.version(id, 2)).toEqual(own.workStories.version(id, 2))
     expect(back.draftOf(id, 'tanaka')).toEqual(own.workStories.draftOf(id, 'tanaka'))
   })
 })
