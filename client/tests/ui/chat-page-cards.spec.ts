@@ -63,10 +63,14 @@ test('a link to another file of the company folder opens it, one that is gone sa
   const files = reply(page).locator('[data-company-file]')
   // A path in backticks is asked about when it comes into view; both of them are below the window's edge at first.
   await reply(page).locator('code').last().scrollIntoViewIfNeeded()
-  await expect(files).toHaveText(['会社案内', '提案書', '消した資料', '営業部/提案書.md'])
+  await expect(files).toHaveText(['会社案内', '提案書', '消した資料', '営業部/提案書.md', '12月の資料'])
 
   await reply(page).getByRole('button', { name: '消した資料' }).click()
   await expect(reply(page).getByRole('status')).toHaveText('（このファイルは、このPCには見つかりませんでした）')
+  // A folder named like a file opens no empty document.
+  await reply(page).getByRole('button', { name: '12月の資料' }).click()
+  await expect(reply(page).getByRole('status')).toHaveCount(2)
+  await expect(page.getByTitle(`${ROOT}/営業部/2026.12`, { exact: true })).toHaveCount(0)
   await expect(page.getByTitle(`${ROOT}/営業部/消した資料.md`, { exact: true })).toHaveCount(0)
 
   for (const link of [files.nth(1), files.nth(3)]) {

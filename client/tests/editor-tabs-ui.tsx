@@ -75,7 +75,7 @@ const REPLY_TEXT = [
   '',
   '[ネットの表](https://evil.example/営業部/x.html) [よそ](/tmp/よそ.html) [上へ](営業部/../../x.html) [会社案内](会社案内.html) [提案書](営業部/提案書.md:3)',
   '',
-  '[消した資料](営業部/消した資料.md) `営業部/提案書.md` `営業部/これから作る.md`',
+  '[消した資料](営業部/消した資料.md) `営業部/提案書.md` `営業部/これから作る.md` [12月の資料](営業部/2026.12) `営業部/2026.12`',
 ].join('\n')
 // The AI's lines of one reply: an HTML file written in the company folder (［見る］), one read, a
 // Markdown file written, an HTML file written outside the company folder, a write that failed.
@@ -111,6 +111,11 @@ Object.assign(window, {
   electronAPI: {
     readFile: async (p: string) => (p in files ? files[p] : null),
     exists: async (p: string) => p in files,
+    // 営業部/2026.12 is a folder.
+    getStats: async (p: string) => {
+      const isDirectory = p === `${ROOT}/営業部/2026.12`
+      return p in files || isDirectory ? { success: true, data: { isDirectory, isFile: !isDirectory, size: 1, mtime: '', ctime: '' } } : { success: false }
+    },
     readFileBinary: async () => null,
     writeFile: async (p: string, content: string) => {
       if (failWrites.has(p)) return false

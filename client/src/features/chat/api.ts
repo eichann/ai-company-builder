@@ -59,8 +59,8 @@ export type ChatServerReads = ElectronPort<'getChatServerInfo' | 'onChatServerIn
 export type ChatOutbound = ElectronPort<'openExternal'>
 /** Writing on this computer: a rich reply kept as a page in the member's 今日のフォルダ (main builds the path). */
 export type ReplyPageWrites = ElectronPort<'saveReplyPage'>
-/** Reading on this computer: whether a page kept earlier is still there. */
-export type FileThereReads = ElectronPort<'exists'>
+/** Reading on this computer: whether a page kept earlier, or a file a reply names, is still there. */
+export type FileThereReads = ElectronPort<'getStats'>
 
 type Args<K extends keyof ElectronAPI> = ElectronAPI[K] extends (...args: infer A) => unknown ? A : never
 
@@ -351,9 +351,9 @@ export function openInBrowser(url: string, outbound: ChatOutbound = window.elect
   return outbound.openExternal(url)
 }
 
-/** Whether the file is on this computer (false as well when main lets nobody open it). */
-export function fileIsHere(filePath: string, reads: FileThereReads = window.electronAPI) {
-  return reads.exists(filePath)
+/** Whether it is a file on this computer (false for a folder, and when main lets nobody open it). */
+export async function fileIsHere(filePath: string, reads: FileThereReads = window.electronAPI) {
+  return (await reads.getStats(filePath)).data?.isFile === true
 }
 
 export function saveReplyPage(rootPath: string, todayFolder: string, consultation: Args<'saveReplyPage'>[2], html: string, writes: ReplyPageWrites = window.electronAPI) {

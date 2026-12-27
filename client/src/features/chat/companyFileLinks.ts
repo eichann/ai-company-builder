@@ -4,8 +4,9 @@
  *
  * The reply's text is the AI's, which may have read a planted instruction, so only one plain file inside the company
  * folder is named: an absolute path under its root or a path relative to it, with no `.` / `..` / empty segment, no
- * `.git`, no name that starts with a dot, no scheme (`https:`, `file:`, `javascript:` stay what they are), no query and
- * no hidden character. A line (`:12`) and a fragment (`#…`) after the name are read as a place in that file and left out.
+ * `.git`, no scheme (`https:`, `file:`, `javascript:` stay what they are), no query and no hidden character. The file's own
+ * name has an extension and does not start with a dot; a folder on the way may (`.personal/`). A folder named like a file
+ * (`2026.12`) passes here: whether it is a file is asked of the disk before opening (api.ts `fileIsHere`). A line (`:12`) and a fragment (`#…`) after the name are read as a place in that file and left out.
  * Opening is the app's own `file.open`; main checks the path again (roots, links, folders the member cannot read).
  */
 import { isWindowsFolder, isWrittenFromTop, placeInCompany } from '../../../shared/pc-path'

@@ -44,7 +44,7 @@ export function ChatLink({ href, rootPath, children }: { href?: string; rootPath
   if (card) return <ChatPageCard card={card}>{children}</ChatPageCard>
   const file = companyFileOf(href, rootPath)
   if (file) return <FileLink file={file}>{children}</FileLink>
-  if (isWebAddress(href)) return <a href={href} target="_blank" rel="noopener noreferrer" className={LINK}>{children}</a>
+  if (isWebAddress(href)) return <a href={href} target="_blank" rel="noopener noreferrer" title={href} className={LINK}>{children}</a>
   return <span>{children}</span>
 }
 
