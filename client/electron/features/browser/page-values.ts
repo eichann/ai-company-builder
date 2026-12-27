@@ -110,6 +110,8 @@ export async function readPageValues(o: {
   /** The labels (by place) the operator said are not on the page it ended on: read off `sent` alone. */
   notHere?: readonly number[]
   sent?: Pick<SentPages, 'last'> | null
+  /** How the answers are asked and read where the caller knows more of them than their labels (browser-part-read.ts), off a page known whole; absent: whichever value stands at each label. */
+  by?: { item: (i: number) => PointItem; read: (answer: string, at: readonly number[], page: PointPage) => Pointed[] | null }
   operator: PreviewOperator
   cli: PreviewOperatorCli
   parentEnv: Readonly<Record<string, string | undefined>>
@@ -129,7 +131,8 @@ export async function readPageValues(o: {
   let asked = ''
   const pageNow = async () => {
     const seen = await words().catch(() => null)
-    return seen ? pointPage(seen) : null
+    // Words of a frame are not among them: for who must know the page whole, it is cut short.
+    return seen ? pointPage(o.by && seen.frames ? { ...seen, truncated: true } : seen) : null
   }
 
   /** The AI asked once where these labels' answers stand on this page; the app reads them there. */
@@ -137,13 +140,13 @@ export async function readPageValues(o: {
     if (page.lines.length === 0) return 'no-page'
     const left = timeLeft()
     if (left <= 0) return 'no-time'
-    const items = at.map((i): PointItem => ({ label: o.labels[i], kind: 'any' }))
+    const items = at.map((i): PointItem => o.by?.item(i) ?? { label: o.labels[i], kind: 'any' })
     const step = await o.operator.step({
       cli: o.cli, model: o.operator.model, signal: o.signal, timeoutMs: Math.min(L.roundMs, left), parentEnv: o.parentEnv, prompt: 'point', material: pointMaterial(o.task, items, page),
     }).catch(() => ({ ok: false as const, code: 'failed' as const }))
     if (!o.current()) return 'stopped'
     if (!step.ok) return step.code === 'timeout' ? 'timeout' : 'failed'
-    return readPointed(step.text, items.length, page) ?? 'bad-answer'
+    return (o.by ? o.by.read(step.text, at, page) : readPointed(step.text, items.length, page)) ?? 'bad-answer'
   }
   const mayGoOn = async (): Promise<NotRead | null> => {
     if (timeLeft() <= 0) return 'no-time'

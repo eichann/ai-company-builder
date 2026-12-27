@@ -238,9 +238,9 @@ void test('main\'s own requests while the person has the window: their way out i
 })
 
 /** A window opened to show work without sending it, shown from here on: what the page's send made on purpose met, and who was asked. */
-async function showing(sampleReaches = true, answer = true) {
+async function showing(sampleReaches = true, answer = true, spec: Partial<BrowserWindowSpec> = {}) {
   const asked: unknown[] = []
-  const w = await opened({ loginFrom: newPartition() }, { askSend: async (_win, about) => { asked.push(about); return answer } })
+  const w = await opened({ loginFrom: newPartition(), ...spec }, { askSend: async (_win, about) => { asked.push(about); return answer } })
   const opening = w.ses.proxies.at(-1)!
   const met: Array<{ cancel: unknown; way: Fake.FakeSession['proxies'][number]; closedAfter: string }> = []
   w.contents.runs = async code => {
@@ -352,4 +352,78 @@ void test('whether a page\'s gate is on is written in one place, whichever windo
     .match(/\.aiGateReady\s*(?:[-+*/%&|^?<>]*=(?!=)|\+\+|--)|(?<![.\w])aiGateReady\b/g) ?? []).map(m => `${f}: ${m.replace(/\s+/g, ' ')}`))
   assert.deepEqual(writes.sort(), ['.aiGateReady =', 'aiGateReady', 'aiGateReady'].map(m => `browser-window-guards.ts: ${m}`),
     'say it with gateIsOn (browser-window-guards.ts); its two other places make the state')
+})
+
+/** A host that serves many things to one login: the window stays in one part of it (`within`), whoever operates. */
+const LIMITED = { ...SITE, within: ['/forms/', '/static/forms/'] } as BrowserWindowSpec['site']
+
+void test('a site with a limit starts in it and reaches nothing outside: no request, frame, move, redirect, socket or window, the person\'s own included', async () => {
+  for (const w of [await opened({ site: LIMITED }), await operated(undefined, {}, { site: LIMITED })]) {
+    assert.ok(w.contents.loads.every(url => url === 'https://op.test/forms/'), 'it starts at the first path')
+    for (const [url, ok] of [
+      ['https://op.test/forms/d/1', true], ['https://op.test/static/forms/a.js', true],
+      ['https://op.test/document/d/1', false], ['https://op.test/', false], ['https://op.test/forms', false], ['https://op.test/formsx/1', false],
+      ['https://op.test/forms/../document/1', false], ['https://op.test/forms/%2e%2e/document/1', false], ['https://op.test/forms/..%2fdocument/1', false],
+      ['https://op.test/forms/..;/document/1', false], ['https://op.test/forms/.;x=1/a', false], ['https://op.test/forms/..%3b/document/1', false], ['https://op.test/forms/%252e%252e/document/1', false], ['https://op.test/forms/a..;b/1', true],
+    ] as const) {
+      assert.equal((await w.ses.asks(w.from({ url }))).cancel, !ok, `request ${url}`)
+      for (const isMainFrame of [true, false]) {
+        assert.equal(w.contents.tells('will-frame-navigate', { url, isMainFrame }), !ok, `move ${url}`)
+        assert.equal(w.contents.tells('will-redirect', { url, isMainFrame }), !ok, `redirect ${url}`)
+      }
+      // A worker the page left running.
+      if (!ok) assert.equal((await w.ses.asks({ url })).cancel, true, `worker ${url}`)
+    }
+    assert.equal((await w.ses.asks(w.from({ url: 'wss://op.test/document/live', resourceType: 'webSocket' }))).cancel, true)
+    assert.match(refusals(w), /to op\.test \(outside-limit\)/)
+  }
+  const w = await operated(undefined, {}, { site: LIMITED })
+  w.press()
+  assert.equal(w.contents.opens!({ url: 'https://op.test/picker' }).action, 'deny')
+  assert.equal(w.contents.opens!({ url: 'https://op.test/forms/picker' }).action, 'allow')
+  w.window.close()
+})
+
+void test('main\'s own reads stay in the limit as well, whatever asks for them', async () => {
+  const w = await opened({ site: LIMITED })
+  const sent: string[] = []
+  engine.network.answers = r => { r.session.hooks.onBeforeRequest({ method: r.method, url: r.url }, a => { if (!a.cancel) sent.push(r.url) }); return { status: 200, headers: {}, body: '' } }
+  for (const path of ['/forms/a', '/document/a']) await w.window.preview.read(path, new AbortController().signal)
+  assert.deepEqual(sent, ['https://op.test/forms/a'])
+  w.window.close()
+})
+
+void test('an address outside the limit written in the bar without a request ends the window the AI operates, and is not where the AI begins', async () => {
+  const w = await operated(undefined, {}, { site: LIMITED })
+  w.contents.tells('did-navigate-in-page', {}, 'https://op.test/forms/d/2', true)
+  assert.equal(w.win.destroyed, false)
+  w.contents.tells('did-navigate-in-page', {}, 'https://op.test/document/d/1', true)
+  assert.equal(w.win.destroyed, true)
+
+  const person = await opened({ site: LIMITED })
+  person.contents.url = 'https://op.test/document/d/1'
+  person.contents.tells('did-navigate-in-page', {}, person.contents.url, true)
+  assert.equal(person.win.destroyed, false, 'nothing of the outside can load there: the person goes on')
+  assert.equal(await person.window.browse.enter(() => false), true)
+  assert.equal(person.contents.getURL(), 'https://op.test/forms/')
+  person.window.close()
+})
+
+void test('handed back after the AI\'s work, the window is loaded afresh where it is in the limit, else where the site starts', async () => {
+  for (const [at, back] of [['https://op.test/forms/d/9', 'https://op.test/forms/d/9'], ['https://op.test/document/d/1', 'https://op.test/forms/']]) {
+    const w = await operated(undefined, {}, { site: LIMITED })
+    await w.window.browse.act({ do: 'key', key: 'Enter' }, new AbortController().signal)
+    w.contents.url = at
+    const before = w.contents.loads.length
+    await w.window.browse.leave()
+    assert.deepEqual(w.contents.loads.slice(before), [back])
+    assert.equal(w.win.destroyed, false)
+    w.window.close()
+  }
+})
+
+void test('a window opened to show work starts on a site with a limit too: its stopped send is one the limit lets through', async () => {
+  const w = await showing(true, true, { site: LIMITED })
+  assert.deepEqual([w.ok, w.met.length, w.met[0]?.cancel], [true, 1, true])
+  w.window.close()
 })
