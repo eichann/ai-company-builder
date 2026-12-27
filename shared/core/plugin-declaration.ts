@@ -689,6 +689,12 @@ export interface PluginStepCommon {
    */
   sends?: PluginStepSend[]
   /**
+   * `on_sent` (a `for` step with `start: ai_turn` whose `sends:` is one mail that is not optional): the action of the
+   * step's own type that moves the record once that mail went out, as the person who sent it (`plugin-steps.ts`
+   * `sentMove`). It stands for the button they would have pressed next. Absent = the record stays where it is.
+   */
+  onSent?: string
+  /**
    * The company Skills with a browser declaration the step uses (`browser_skills`, by name; `start: person` steps only). The
    * Skill's `browser.yaml` says the site and its writes; absent = the step names none.
    */

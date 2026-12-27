@@ -28,6 +28,9 @@ export interface RunContinuation {
   withheld: number
 }
 
+export const RUN_QUESTION_REMINDER_STATES = ['offered', 'on', 'none', 'unanswered'] as const
+export type RunQuestionReminders = typeof RUN_QUESTION_REMINDER_STATES[number]
+
 /** A question with the member now. */
 export interface AskedQuestionView {
   id: string
@@ -65,6 +68,12 @@ export interface WaitingQuestionView {
   soFar: string | null
   createdAt: string
   sentAt: string | null
+  /**
+   * ACB's own reminders to the one asked. `offered`: sent from a card that says so, it is reminded of; `on`: it is; `none`: it
+   * is not (stopped, or sent without); `unanswered`: all were told and no answer came, so its person looks at it again.
+   * Absent: a server that reminds nobody.
+   */
+  reminders?: RunQuestionReminders
 }
 
 /**

@@ -453,7 +453,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       goesOn?.use()
       // A value's label names a field, it is never typed: told to the operator with the files hidden like the request (Codex
       // review of #1629). The promise keeps the labels as said (a Skill's field binds by its label).
-      const person: WorkPerson = { said: (input.said ?? []).map(hide), values: (input.values ?? []).map(v => ({ label: hide(v.label), value: v.value })), ...(decided ? { decided: [decided] } : {}) }
+      const person: WorkPerson = { said: (input.said ?? []).map(hide), values: (input.values ?? []).map(v => ({ label: hide(v.label), value: v.value, ...(v.from ? { outside: true as const } : {}) })), ...(decided ? { decided: [decided] } : {}) }
       // The consultation AI's request is withheld only when the Skill's steps are what the operator works from: a Skill with
       // no steps here (none in it, or a company without the company folder) keeps the request, as before (Codex review).
       const skillRun = steps !== null

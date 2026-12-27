@@ -192,11 +192,13 @@ export function recordReader(member: Member, scopes: ScopeWithRules[], concerned
   // A 「やりとり」 may be a sent mail's (`MAIL_RECEIPT_TYPE`, outbound-mail.md "Who reads a sent mail"): asked of the
   // rule like the concerned types, so a road without it reads no interaction at all (default deny, not by place).
   const asks = (r: RecordAccessRow): boolean => asksRule(r.type)
+  // No id: a place asked about, not a record.
+  const near = (r: RecordAccessRow): boolean => member.recordsWithin === undefined || r.id === '' || member.recordsWithin.has(r.id)
   return {
     member: { companyId: member.companyId, userId: member.userId, role: member.role },
     placeOnly: concerned === BY_PLACE,
-    record: r => withinAudiences(r, member) && byPlace(r) && (concerns === null || !asks(r) || concerns.reads(r)),
-    stub: r => concerns !== null && !!concerns.stub && asks(r) && withinAudiences(r, member) && byPlace(r) && !concerns.reads(r) && concerns.stub(r),
+    record: r => near(r) && withinAudiences(r, member) && byPlace(r) && (concerns === null || !asks(r) || concerns.reads(r)),
+    stub: r => near(r) && concerns !== null && !!concerns.stub && asks(r) && withinAudiences(r, member) && byPlace(r) && !concerns.reads(r) && concerns.stub(r),
     prime: rows => {
       if (concerns === null) return
       const of = rows.filter(asks)

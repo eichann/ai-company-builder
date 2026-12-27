@@ -1,0 +1,13 @@
+{
+  "today": "2026-12-22",
+  "viewer": "u-mori",
+  "people": [
+    { "id": "u-mori", "name": "森（見本）", "role": "member" },
+    { "id": "u-tanaka", "name": "田中（見本）", "role": "member" },
+    { "id": "u-kanri", "name": "管理者（見本）", "role": "admin" }
+  ],
+  "records": [
+    { "id": "course-000001", "type": "course", "title": "見本商事 新任リーダー研修", "state": "dividing", "fields": { "assignee": "u-mori", "next_actor": "u-mori", "brief": "1月20日、10人、半日。題は「部下への頼み方」。\n前回の研修で問題になった件には、今回は必ず対応すること。" } }
+  ],
+  "real": { "audience": ["u-mori", "u-tanaka"] }
+}

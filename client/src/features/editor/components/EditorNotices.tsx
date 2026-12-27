@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import { X, Warning } from '@phosphor-icons/react'
 import { ReadOnlyBadge } from '../../../shared/ui/ReadOnlyBadge'
 import type { OpenFile } from '../hooks/useOpenFiles'
@@ -26,11 +27,12 @@ export function MissingFileNotice() {
  * In place of a file that is not text (an Excel or Word file, a zip, a CSV in another character code): its letters would
  * be broken ones, and saving them would break the file. `where`: its place in the company folder.
  */
-export function NotTextPane({ where, missing }: { where: string; missing: boolean }) {
+export function NotTextPane({ where, missing, children }: { where: string; missing: boolean; children?: ReactNode }) {
   return (
     <div data-testid="not-text" className="h-full flex flex-col items-center justify-center gap-2 p-6 text-center text-body text-text-muted">
       <p>{missing ? 'このファイルは削除されたか、移動されました。' : 'このファイルの中身は、ここでは表示できません。ふだん使っているアプリで開いてください。'}</p>
       <p className="text-small break-all">{where}</p>
+      {children}
     </div>
   )
 }
