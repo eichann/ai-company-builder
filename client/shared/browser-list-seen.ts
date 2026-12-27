@@ -9,6 +9,7 @@
  * Pure.
  */
 import type { LookedThere } from './browser-already-there'
+import { seenEnough } from './browser-work-outcome'
 
 declare const judged: unique symbol
 /** The row's columns whose sent value stands on its line, and those that do not. */
@@ -57,7 +58,7 @@ export function rowsSeenAfter({ columns, rows, targets, before, after }: SeenAft
     const filled = columns.flatMap((_, c) => (blank(values[c]) ? [] : [c]))
     // With no other row to tell what the list shows, all of it has to be there.
     const must = pointed.length > 1 ? filled.filter(c => shown.has(c)) : filled
-    if (seen.size < Math.min(2, columns.length) || !must.every(c => seen.has(c))) return []
+    if (!seenEnough(seen.size, filled.length) || !must.every(c => seen.has(c))) return []
     // Another row of the table with the same of all that was seen: nothing tells which of the two it is.
     if (rows.some((other, i) => i !== row && [...seen].every(c => other[c] === null || flat(other[c]) === flat(values[c]!)))) return []
     if (before.copy.lines.some(l => { const was = standing(l, values.map((v, c) => (seen.has(c) ? v : null))); return was.size === seen.size })) return []
