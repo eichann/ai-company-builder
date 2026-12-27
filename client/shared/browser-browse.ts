@@ -19,6 +19,7 @@ import type { BrowserCard } from '../../shared/core/browser-card'
 import { BROWSER_REQUEST_SERVER } from './browser-plans'
 import { BROWSER_FILL_MAX, trailLine } from './browser-operator-trail'
 import type { BrowserWorkHooks } from './browser-frame-writes'
+import type { BrowserFileDoor } from './browser-receive'
 
 /** The chat AI's one generic tool (`mcp__acb_browser__browser_browse`). */
 export const BROWSER_BROWSE_TOOL = 'browser_browse'
@@ -565,9 +566,10 @@ export interface BrowserBrowseSurface {
    * `ai` mode with a gate that refuses every write; false when it could not (closed, a recording, not loaded). With `work`
    * (a write run, step ⑤b) every write the page makes is held and handed to `work.holdWrite` instead, and a read
    * `work.neverRead` names is refused. `work.accountMarker`: the mark `accountMarker` will be asked for while a write is held;
-   * without it a page whose form is held does not answer that (it is made ready before each action).
+   * without it a page whose form is held does not answer that (it is made ready before each action). `files` (a run that only reads): the file a
+   * press brings may be received instead of refused, until the window is given back or its gate goes.
    */
-  enter(stopped: () => boolean, work?: BrowserWorkHooks & { accountMarker?: string }): Promise<boolean>
+  enter(stopped: () => boolean, work?: BrowserWorkHooks & { accountMarker?: string }, files?: BrowserFileDoor): Promise<boolean>
   leave(): Promise<void>
   /**
    * The work came to its end for certain (told after `leave`; the next `enter` takes it back): nothing of it is in doubt, stopped

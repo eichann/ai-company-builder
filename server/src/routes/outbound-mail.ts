@@ -95,7 +95,7 @@ outboundMailRoute.post('/outbound/:messageId/send', companyMember, serviceBody, 
 
 outboundMailRoute.post('/outbound/:messageId/resolve', companyMember, serviceBody, async (c) => {
   const m = c.var.member
-  return answer(c, outboundMail.resolve(m, c.req.param('messageId'), c.var.body))
+  return answer(c, await outboundMail.resolve(m, c.req.param('messageId'), c.var.body))
 })
 
 outboundMailRoute.post('/outbound/:messageId/discard', companyMember, async (c) => {

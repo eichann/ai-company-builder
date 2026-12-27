@@ -761,10 +761,10 @@ test('a window on a company account screen (「ログインの時に移る先」
 const ROWS = `合計\t1,200,000円\n申請日\t2026年12月24日\n申請番号\tR-1042\n会社名\t株式会社みほん\n${INJECTION}`
 const HEADINGS = ['合計', '申請日', '申請番号', '会社名']
 const pointed = JSON.stringify({ answers: [
-  { item: 1, line: 1, words: '1,200,000円', altered: false }, { item: 2, line: 2, words: '2026年12月24日' }, { item: 3, line: 3, words: 'R-1042' }, { item: 4, line: 4, words: '株式会社みほん' },
+  { item: 1, line: 1, words: '1,200,000円', altered: false }, { item: 2, line: 2, words: '2026年12月24日', altered: false }, { item: 3, line: 3, words: 'R-1042', altered: false }, { item: 4, line: 4, words: '株式会社みほん', altered: false },
 ] })
 
-test('the values the app read: the AI hears a number and a date, of an identifier only that there is one, of free text and the rows nothing; the card shows each with its row', async () => {
+test('the values the app read: the AI hears a number and a date, of an identifier and of other words only that they are there, of the rows nothing; the card shows each with its row', async () => {
   const carried = createCarriedValues({ first: 1 })
   const { run, wiring, prompts, materials, images, w } = world({ words: ROWS, carried, answers: [done('読みました'), pointed] })
   const r = await run({ items: HEADINGS })
@@ -772,9 +772,10 @@ test('the values the app read: the AI hears a number and a date, of an identifie
   assert.ok(words.includes('<<読んだ値1>>「合計」：1200000'), words)
   assert.ok(words.includes('<<読んだ値2>>「申請日」：2026-12-24'))
   assert.ok(words.includes(`<<読んだ値3>>「申請番号」：${CARRIED_WORDS.code}`))
+  assert.ok(words.includes(`<<読んだ値4>>「会社名」：${CARRIED_WORDS.text}`))
   for (const s of ['1042', 'みほん', INJECTION, '1,200,000円', '|']) assert.ok(!words.includes(s), s)
   const card = JSON.stringify(readBrowserCard(wiring.card('u-1', COMPANY, RUN)!.card))
-  for (const s of ['1200000（画面の行：「合計 | 1,200,000円」）', 'R-1042（画面の行：「申請番号 | R-1042」）', '数字と日付は相談の AI にも渡しました']) assert.ok(card.includes(s), s)
+  for (const s of ['1200000（画面の行：「合計 | 1,200,000円」）', 'R-1042（画面の行：「申請番号 | R-1042」）', '株式会社みほん（画面の行：「会社名 | 株式会社みほん」）', '数字と日付は相談の AI にも渡しました']) assert.ok(card.includes(s), s)
   // A second closed step that only points, on the page's rows: no screen, the server asked again before it, no new line for the operator.
   assert.deepEqual(prompts, ['browse', 'point', 'reading'])
   assert.equal(images[1], null)
@@ -873,7 +874,7 @@ test('after two hours a value is deleted, not only refused: from what is held an
   assert.ok(card().includes('R-1042'))
   t += 1
   tick()
-  for (const s of ['1200000', '1,200,000', 'R-1042']) assert.ok(!card().includes(s), s)
+  for (const s of ['1200000', '1,200,000', 'R-1042', '株式会社みほん']) assert.ok(!card().includes(s), s)
   assert.ok(card().includes('読みました'))
   assert.equal(ticks.size, 0)
   // Deleted: a clock set back brings nothing again.
