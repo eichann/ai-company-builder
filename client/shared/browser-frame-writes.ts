@@ -1019,7 +1019,7 @@ export const BROWSER_OPERATOR_WORK_PREVIEW_PROMPT = [
   WORK_STOP_LINE,
   '下見なので読むだけ。変えるボタンは押さない。',
   WORK_PLAN_VALUES_LINE,
-  'writes は frames が null のときだけ [{"method":"POST|PUT|PATCH|DELETE","path":"/<決まった語で始まる。数字は {n}、ほかの1区切りは {x}>","max":<1〜20>}]。',
+  'writes は frames が null のときだけ [{"method":"POST|PUT|PATCH|DELETE","path":"/<決まった語で始まる。数字は {n}、ほかの1区切りは {x}>","max":<1〜20>}]。書く画面を下見で開き、送るボタンの sendsTo（そのボタンの送り先）のとおりに書く。sendsTo に _method があれば "fields":{"_method":"<その値>"} も足す。',
   WORK_SOURCE_LINE(false),
   WORK_STOP_WHEN(false),
   ...COMMON_LINES,

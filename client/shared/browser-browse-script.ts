@@ -304,6 +304,16 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
   // What has the focus (inside open shadow roots too): where a key goes.
   const focusedOf = () => { let a = document.activeElement; while (a && a.shadowRoot && a.shadowRoot.activeElement) a = a.shadowRoot.activeElement; return a === document.body || a === document.documentElement ? null : a }
   const focusNow = focusedOf()
+  // Where a form's button sends what the form holds, as the page says it (attributes: a field named "action" or "method" hides
+  // the form's own property). A form that only reads (a search) and a button that sends nothing have none.
+  const sendsOf = el => {
+    const form = nativeButton(el) && (el.type === 'submit' || el.type === 'image') ? el.form : null
+    if (!form) return undefined
+    const said = (own, forms) => (el.hasAttribute(own) ? el : form).getAttribute(el.hasAttribute(own) ? own : forms)
+    if ((said('formmethod', 'method') || '').trim().toLowerCase() !== 'post') return undefined
+    const as = form.querySelector('input[name="_method"]')
+    try { return { href: new URL(said('formaction', 'action') || location.href, document.baseURI).href, as: as ? String(as.value) : '' } } catch { return undefined }
+  }
   const elements = []
   for (const c of chosen) {
     const el = c.el
@@ -315,6 +325,7 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
       const role = roleOf(el)
       item = { ref, role, name: nameOf(el, role), logLabel: logLabelOf(el, role) }
       if (role === 'link') item.href = el.href
+      if (role === 'button') item.sends = sendsOf(el)
       if (role === 'textbox') item.value = clean(el.isContentEditable ? el.innerText : el.value)
       if (role === 'select') {
         item.options = Array.from(el.options).slice(0, MAX_OPTIONS).map(o => clean(o.text))
