@@ -351,6 +351,9 @@ test('rows the site has already stay out, each with the site\'s own line and how
   await page.locator('[data-there-row="5"]').getByRole('button', { name: 'この行は入れてよい' }).click()
   await expect(page.locator('[data-there="0"]')).toContainText('最後まで見ました')
   await expect(page.getByText('同じ行はありませんでした')).toHaveCount(0)
+  await openPreview(page, 'browser-list-card', q({ there: 'in' }))
+  await expect(page.locator('[data-there="0"]')).toContainText('最後まで見ました')
+  await expect(page.getByText('同じ行はありませんでした')).toHaveCount(0)
   expectNoPageErrors(state)
 })
 

@@ -1304,7 +1304,7 @@ describe('rows that are at the site already', () => {
       assert.deepEqual([w.view().phase, w.site.length], ['rest', last - 2])
       await w.act({ do: 'edit', edits: { cells: { ...v.edits.cells, 0: { 1: 'x' } }, go: { ...v.edits.go, 0: false, 3: true } } })
       const { look } = w.view()
-      assert.deepEqual(look?.state === 'seen' && look.changed, [0])
+      assert.deepEqual(look?.state === 'seen' && Object.keys(look.changed), ['0'])
       await w.pressRest()
       v = await w.until(x => !!x.first?.places)
       assert.deepEqual([v.first?.row, w.site.length], [3, last - 2])
@@ -1337,7 +1337,7 @@ describe('rows that are at the site already', () => {
     // What was looked for is the value from before: the row is the member's to look at on its own card.
     assert.deepEqual([v.states[0].there, v.states[1].there], [{ line: LINE }, { line: LINE, fixed: true }])
     // A row not found by its values from before may well be there by the new ones: which rows those are is kept for the card.
-    assert.deepEqual(v.look?.state === 'seen' && v.look.changed, [1, 2])
+    assert.deepEqual(v.look?.state === 'seen' && Object.keys(v.look.changed), ['1', '2'])
     await w.act({ do: 'pause' })
   })
 

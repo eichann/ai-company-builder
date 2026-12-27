@@ -322,7 +322,7 @@ export const BrowserListCard = memo(function BrowserListCard({ title, siteLabel,
         </Callout>
       )}
 
-      {look?.state === 'seen' && !ended && (ownCard || choosing || phase === 'finished') && <SeenThere rows={seenThere} any={view.rows.some(r => r.there !== null)} changed={view.rows.filter(r => r.there === null && r.state !== 'done' && look.changed?.includes(r.row)).length} look={look} name={nameOf} busy={busy} onTake={choosing || phase === 'finished' ? row => setGo(row, true) : undefined} />}
+      {look?.state === 'seen' && !ended && (ownCard || choosing || phase === 'finished') && <SeenThere rows={seenThere} any={Object.values(states).some(s => s.there)} changed={view.rows.filter(r => r.there === null && r.state !== 'done' && r.row in look.changed).length} look={look} name={nameOf} busy={busy} onTake={choosing || phase === 'finished' ? row => setGo(row, true) : undefined} />}
       {before > 0 && !ended && (choosing || phase === 'finished') && (
         <p data-sent-before className="mt-3 text-small text-text-muted">{W.before(before)} <button type="button" disabled={busy} onClick={onTakeBefore} className="rounded-small underline hover:text-text focus-visible:outline-none focus-visible:ring-focus focus-visible:ring-focus-ring">{W.takeBefore(v)}</button></p>
       )}

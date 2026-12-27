@@ -3,8 +3,9 @@
 // stop the rest; a row in doubt stands everything still.
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { LIST_WORDS, type ListRowState, type ListTable } from '../shared/browser-list'
-import { again, answered, editedBy, goOn, itemOf, leftOutBefore, markThere, nextRow, pressRest, reopened, rowEnded, sending, startList, stopped, takeBefore, waits, type ListRun } from '../shared/browser-list-run'
+import { LIST_WORDS, listEdited, type ListEdits, type ListRowState, type ListTable } from '../shared/browser-list'
+import { again, answered, editedBy, goOn, itemOf, leftOutBefore, markThere, nextRow, pressRest, putRight, reopened, rowEnded, sending, startList, stopped, takeBefore, waits, type ListRun } from '../shared/browser-list-run'
+import type { PutRight } from '../shared/browser-already-there'
 
 const table: ListTable = { columns: ['品名', '置き場所', '金額'], rows: Array.from({ length: 20 }, (_, i) => [`机 ${i + 1}`, i % 4 === 0 ? '会議室' : '事務室', `${20_000 + i * 100}円`]) }
 let ids = 0
@@ -130,12 +131,18 @@ describe('the app closed on the way', () => {
 
 describe('a row seen at the site', () => {
   const seen = () => markThere(start(), { 0: 'line' }, () => false)
-  const go = (r: ListRun, row: number): ListRun => editedBy(r, { ...r.edits, go: { ...r.edits.go, [row]: true } })
+  const edited = (r: ListRun, edits: ListEdits, before: PutRight = {}) => editedBy(r, edits, putRight(before, listEdited(table, r.edits), listEdited(table, edits)))
+  const go = (r: ListRun, row: number): ListRun => edited(r, { ...r.edits, go: { ...r.edits.go, [row]: true } })
   it('stays out until the member chose that very row or put it right; other edits, and the rows of an earlier list taken back, do not take it in', () => {
     assert.equal(waits(seen(), 0), false)
-    assert.equal(waits(editedBy(seen(), { cells: { 1: { 1: '倉庫' } }, go: { 1: true } }), 0), false)
+    assert.equal(waits(edited(seen(), { cells: { 1: { 1: '倉庫' } }, go: { 1: true } }), 0), false)
     assert.equal(waits(go(seen(), 0), 0), true)
-    assert.equal(waits(editedBy(seen(), { cells: { 0: { 1: '倉庫' } }, go: {} }), 0), true)
+    assert.equal(waits(edited(seen(), { cells: { 0: { 1: '倉庫' } }, go: {} }), 0), true)
+    // Put back to what was looked for, it is there again.
+    const other = { cells: { 0: { 1: '倉庫' } }, go: {} }
+    const put = putRight({}, table, listEdited(table, other))
+    assert.deepEqual(put, { 0: table.rows[0] })
+    assert.equal(waits(edited(edited(seen(), other), { cells: { 0: { 1: table.rows[0][1] } }, go: {} }, put), 0), false)
     const both = markThere(leftOutBefore(start(), [0, 1]), { 0: 'line' }, () => false)
     const taken = takeBefore({ ...both, phase: 'rest' })
     assert.deepEqual([waits(taken, 0), waits(taken, 1)], [false, true])

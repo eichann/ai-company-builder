@@ -11,6 +11,7 @@
  * - A row in doubt stands everything still until the member answers.
  */
 import { BROWSER_REQUEST_LIST } from '../../shared/core/browser-request'
+import type { PutRight } from './browser-already-there'
 import { LIST_WORDS, NO_LIST_EDITS, listAlone, listEdited, listOdds, listTableView, rowOpen, type ListEdits, type ListPerson, type ListRowNow, type ListRowStates, type ListStop, type ListTable } from './browser-list'
 
 export interface ListRun {
@@ -56,11 +57,23 @@ export const markThere = (run: ListRun, there: Readonly<Record<number, string>>,
   ...run, states: { ...run.states, ...Object.fromEntries(Object.entries(there).map(([row, line]) => [row, { ...run.states[Number(row)], state: 'todo', there: { line, ...(fixed(Number(row)) ? { fixed: true } : {}) } }])) },
 })
 
-/** The member put values right: of a row seen at the site, that was of other values. */
-export const editedBy = (run: ListRun, edits: ListEdits): ListRun => {
-  const cells = (e: ListEdits, row: string) => JSON.stringify(run.table.rows[Number(row)].map((c, i) => e.cells[Number(row)]?.[i] ?? c))
-  return { ...run, edits, states: Object.fromEntries(Object.entries(run.states).map(([row, now]) => [row, now.there && cells(run.edits, row) !== cells(edits, row) ? { ...now, there: { ...now.there, fixed: true } } : now])) }
+/**
+ * The rows put right since the site was looked at, each with the values it was looked for by. Put back to those values, it is
+ * a row that was looked for again.
+ */
+export function putRight(before: PutRight, was: ListTable, is: ListTable): PutRight {
+  const same = (a: readonly string[], b: readonly string[]) => a.every((c, i) => c === b[i])
+  return Object.fromEntries(is.rows.flatMap((cells, row): Array<[string, string[]]> => {
+    const of = before[row] ?? was.rows[row]
+    // The app may have written a value the site's way since: only the member's own edit counts.
+    return (before[row] !== undefined || !same(was.rows[row], cells)) && !same(of, cells) ? [[String(row), [...of]]] : []
+  }))
 }
+
+/** The member put values right: of a row seen at the site, that was of other values. */
+export const editedBy = (run: ListRun, edits: ListEdits, changed: PutRight): ListRun => ({
+  ...run, edits, states: Object.fromEntries(Object.entries(run.states).map(([row, now]) => [row, now.there ? { ...now, there: { line: now.there.line, ...(changed[Number(row)] ? { fixed: true } : {}) } } : now])),
+})
 
 /** The member wants the rows an earlier list sent once more: they are rows like any other. */
 export function takeBefore(run: ListRun): ListRun {

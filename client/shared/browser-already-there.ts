@@ -83,8 +83,11 @@ export function readAlreadyThere(text: string, rows: number, seen: SeenPages, wh
   return { there, pages: seen.pages, all: v.all && whole && !seen.cut, upTo: shown(v.upTo, L.upTo) }
 }
 
-/** How the look stands, as the list's card says it: it never says a row is not at the site, only what was looked at. `changed`: rows the member put right since, which were looked for by their values from before. */
-export type ListLook = { state: 'looking' } | { state: 'not-seen' } | { state: 'seen'; at: string; pages: number; all: boolean; upTo: string; changed?: number[] }
+/** Rows put right since the look, each with the values it was looked for by. */
+export type PutRight = Readonly<Record<number, readonly string[]>>
+
+/** How the look stands, as the list's card says it: it never says a row is not at the site, only what was looked at. `changed`: what the member put right since. */
+export type ListLook = { state: 'looking' } | { state: 'not-seen' } | { state: 'seen'; at: string; pages: number; all: boolean; upTo: string; changed: PutRight }
 
 export const ALREADY_THERE_WORDS = Object.freeze({
   looking: 'サイトにもう入っている行が無いか、見ています。待つ間に、表の値を直せます。',

@@ -18,7 +18,7 @@ import { BROWSER_REQUEST_LIST, BROWSER_REQUEST_PRESSES, browserRequestPartText }
 import type { BrowserFrameRunStart, BrowserFrameWriteView } from '../../../../shared/types/browser-frames'
 import type { BrowserRequestView } from '../../../../shared/types/browser-requests'
 import { LIST_WORDS as W, listAlone, listEdited, listTableProblem, type ListEdits, type ListPerson, type ListRowNow, type ListStop, type ListTable } from '../../../shared/browser-list'
-import { accountUnchecked, again, answered, editedBy, goOn, itemOf, leftOutBefore, markThere, moved, nextRow, pressRest, putBack, rowEnded, sending, skipped, startList, stopped, takeBefore, waits, type ListRun } from '../../../shared/browser-list-run'
+import { accountUnchecked, again, answered, editedBy, goOn, itemOf, leftOutBefore, markThere, moved, nextRow, pressRest, putBack, putRight, rowEnded, sending, skipped, startList, stopped, takeBefore, waits, type ListRun } from '../../../shared/browser-list-run'
 import { listBeside, listDiffers, listExpected, listPart, listUnplaced, listSame, listSent, listShown, type ListSeen, type ListSent } from '../../../shared/browser-list-places'
 import { listRespelled } from '../../../shared/browser-list-spelling'
 import { BROWSER_LIST_TOOL_WORDS as T, LIST_VERB, type BrowserListAction, type BrowserListResult, type BrowserListView, type ListColumn } from '../../../shared/browser-list-card'
@@ -238,9 +238,6 @@ function rowAfter(g: RowRun): { now: ListRowNow | null; stop: ListStop | null } 
   const why = g.differs !== null ? W.heldOther(g.differs) : refused?.why ? WORK_WRITE_WHY_WORDS[refused.why] : end?.kind === 'stopped' ? fact(BROWSER_WORK_WORDS.stoppedBy[end.why]) : T.noWrite
   return { now: { state: 'not-sent', why }, stop: null }
 }
-
-/** The rows whose values are not the same in both. */
-const changedRows = (was: ListTable, is: ListTable): number[] => is.rows.flatMap((cells, row) => (cells.some((c, i) => c !== was.rows[row][i]) ? [row] : []))
 
 export function wireBrowserLists(deps: BrowserListsDeps) {
   const now = deps.now ?? Date.now
@@ -514,8 +511,8 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
     if (cut.signal.aborted || after.phase === 'stopped' || lists.get(l.owner.cardId) !== l) return
     if (!got) { set(l, after, { look: { state: 'not-seen' } }); return }
     const { there, ...seen } = got
-    const changed = changedRows(table, listEdited(after.table, after.edits))
-    set(l, markThere(after, there, row => changed.includes(row)), { look: { state: 'seen', at: new Date(now()).toISOString(), ...seen, changed } })
+    const changed = putRight({}, table, listEdited(after.table, after.edits))
+    set(l, markThere(after, there, row => row in changed), { look: { state: 'seen', at: new Date(now()).toISOString(), ...seen, changed } })
   }
 
   /** Row after row until it is through, stands still, or waits for the member. */
@@ -625,8 +622,8 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
     for (const [r, cells] of Object.entries(run.edits.cells)) if (run.states[Number(r)]?.state === 'done' && Object.entries(cells).some(([c, v]) => edits.cells[Number(r)]?.[Number(c)] !== v)) return T.notNow
     if (Object.keys(edits.go).some(r => run.table.rows[Number(r)] === undefined)) return T.notNow
     const { look } = l.kept
-    const changed = look?.state === 'seen' ? changedRows(listEdited(run.table, run.edits), listEdited(run.table, edits)) : []
-    set(l, editedBy(run, edits), look?.state === 'seen' && changed.length > 0 ? { look: { ...look, changed: [...new Set([...look.changed ?? [], ...changed])] } } : {})
+    const changed = look?.state === 'seen' ? putRight(look.changed, listEdited(run.table, run.edits), listEdited(run.table, edits)) : {}
+    set(l, editedBy(run, edits, changed), look?.state === 'seen' ? { look: { ...look, changed } } : {})
     return null
   }
 
