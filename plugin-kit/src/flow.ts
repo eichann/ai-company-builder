@@ -15,7 +15,7 @@
  */
 import { resolve } from 'node:path'
 import { byAPerson, fromStates, stateProblems } from './checker'
-import { aiTurnStates, isArrivalStep, isTriggeredStep, parsePluginManifest, parseTypeFile, roleOfWho, validatePluginPackage, type ActionDef, type PluginManifest, type TypeDefinition } from './contract'
+import { aiTurnStates, isArrivalStep, isSettledStep, isTriggeredStep, parsePluginManifest, parseTypeFile, roleOfWho, validatePluginPackage, type ActionDef, type PluginManifest, type TypeDefinition } from './contract'
 import { readPackageFolder } from './package-files'
 import { kitText } from './parts'
 import { esc } from './press-page'
@@ -123,7 +123,7 @@ export function flowOf(manifest: Manifest | null, types: Record<string, TypeDefi
   const missing = manifest ? manifest.types.filter(n => !own(types, n)).length : 0
   const out: Flow = {
     title: manifest?.label ?? all.map(t => t.label).join('・'),
-    types: moving.map(t => typeOf(t, manifest)), starts: Object.values(manifest?.steps ?? {}).filter(x => x.opensOn || isTriggeredStep(x) || isArrivalStep(x)).map(startWords), still: all.filter(t => !moving.includes(t)).map(t => t.label), draft: said.draft, why: said.why,
+    types: moving.map(t => typeOf(t, manifest)), starts: Object.values(manifest?.steps ?? {}).filter(x => x.opensOn || isTriggeredStep(x) || isArrivalStep(x)).map(x => startWords(x, types)), still: all.filter(t => !moving.includes(t)).map(t => t.label), draft: said.draft, why: said.why,
   }
   if (missing > 0) out.draft = `作っている途中の下書きです。まだ書いていない記録の種類が ${missing} つあります。`
   return out
@@ -247,8 +247,9 @@ function through(t: TypeDefinition, arrows: FlowType['arrows']): number[] {
 /** Said for each event there is: a new one does not compile until it has its words here. */
 const EVENT_WORDS: Record<Extract<NonNullable<Step['when']>, { kind: 'event' }>['event'], string> = { minutes_read: '会議の議事録が読まれた時' }
 
-function startWords(s: Step): string {
+function startWords(s: Step, types: Record<string, TypeDefinition>): string {
   if (s.opensOn) return `${EVENT_WORDS[s.opensOn.event]}：AI が「${s.label}」を始める`
+  if (isSettledStep(s)) return `「${own(types, s.when.about)?.label ?? s.when.about}」に属する「${own(types, s.when.of)?.label ?? s.when.of}」が、登録した分は全部済んだ時：AI が「${s.label}」を始める`
   if (isArrivalStep(s)) return `外のサービスから合図が届いた時：AI が「${s.label}」を始める`
   if (!isTriggeredStep(s)) return s.label
   if (s.when.kind === 'event') return `${EVENT_WORDS[s.when.event]}：AI が「${s.label}」を始める`

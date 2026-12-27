@@ -15,7 +15,7 @@ export {
   validatePluginPackage, parsePluginManifest, settingValueProblem, PLUGIN_PACKAGE_DIR_RE, isPluginPackagePath,
 } from '../../shared/core/plugins'
 export type { PluginCallRequest, PluginManifest, PluginPackage, PluginReturn, PluginSetting, OperationUse, PluginStep } from '../../shared/core/plugin-declaration'
-export { asksFirst, comparePluginVersions, roleOfWho, PLUGIN_ACTORS, isArrivalStep, isTriggeredStep } from '../../shared/core/plugin-declaration'
+export { asksFirst, comparePluginVersions, roleOfWho, PLUGIN_ACTORS, isArrivalStep, isSettledStep, isTriggeredStep } from '../../shared/core/plugin-declaration'
 export { combineUse } from '../../shared/core/plugin-package'
 export { approverFor } from '../../shared/core/plugin-policies'
 export { DEFAULT_APPROVERS, parsePluginMapping, type PluginMapping } from '../../shared/core/plugin-mapping'

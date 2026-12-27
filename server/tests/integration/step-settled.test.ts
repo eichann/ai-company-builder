@@ -267,13 +267,15 @@ describe('its run', () => {
   it('reads the record and what belongs to it, nothing else; writes on the record alone; makes nothing', async () => {
     const { parent, own } = await waiting(QUOTES, 2)
     const other = await waiting(QUOTES, 1)
+    // Points at it, and does not belong to it.
+    const next = await made('request', { assignee: mika.userId, last_time: parent })
     for (const id of own) await act(id, 'receive')
     const b = await begin(parent)
     expect(await found(b)).toEqual([parent, ...own].sort())
     expect(await found(b, { type: 'quote', ids: [...own, ...other.own] })).toEqual([...own].sort())
     for (const id of [parent, ...own]) expect((await b.ai('GET', `/item/${id}`)).status).toBe(200)
     const none = (await b.ai('GET', '/item/quote-000000000000')).body
-    for (const id of [other.parent, ...other.own]) expect((await b.ai('GET', `/item/${id}`)).body).toEqual(none)
+    for (const id of [next, other.parent, ...other.own]) expect((await b.ai('GET', `/item/${id}`)).body).toEqual(none)
     expect((await b.ai('GET', '/arrival')).status).toBe(403)
     expect((await b.ai('POST', `/item/${own[0]}/actions/reopen`, { expectedVersion: versionOf(own[0]), args: {} })).status).toBe(403)
     const count = () => (db.prepare('SELECT COUNT(*) AS n FROM records WHERE company_id = ?').get(CO) as Json).n
@@ -282,6 +284,7 @@ describe('its run', () => {
       expect((await b.ai('POST', path, body)).status, path).toBe(403)
     }
     expect(count()).toBe(before)
+    expect((await b.ai('POST', `/item/${parent}/file-links`, { path: '現場/x.md' })).body.code).toBe('NOT_IN_STEP')
   })
 
   it('begun, more that come or are asked again do not stop it, and it is not begun again', async () => {

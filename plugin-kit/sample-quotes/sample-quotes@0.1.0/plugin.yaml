@@ -1,0 +1,28 @@
+# 見本の相見積もり: ask several shops, wait for every answer (or give one up), and the AI compares them once — `when: { all_settled }`.
+# To be copied for any work where one record waits for all of its own (../README.md). Fictional names only.
+id: sample-quotes
+label: 見本の相見積もり
+version: 0.1.0
+kind: official
+contract: 3
+description: 何社かに見積もりを頼み、頼んだ分が全部済んだら AI が比べ、担当が1社に決める（見本）
+types: [request, quote]
+
+steps:
+  compare:
+    label: 見積もりを比べる
+    when: { all_settled: { of: quote, by: request }, about: request, state: collecting }
+    start: ai_turn
+    procedure: { default: steps/compare.md, overridable: true }
+    tools: [records]
+    actions: [request.write_comparison]
+    creates: []
+
+hands:
+  bridge:
+    request: {}
+    quote: {}
+
+ui:
+  bridge: 4
+  tab: { label: 相見積もり, icon: Scale, entry: ui/index.html }

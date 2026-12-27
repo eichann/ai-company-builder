@@ -6,6 +6,7 @@ fields:
   title:      { label: 件名, kind: text, source: file }
   comparison: { label: 比べた結果, kind: text, source: server }
   assignee:   { label: 担当, kind: person, source: server }
+  last_time:  { label: 前回の依頼, kind: record, target: request, source: server }
 states: [preparing, collecting, choosing, done]
 initial: preparing
 final: [done]
