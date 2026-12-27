@@ -46,6 +46,8 @@ export type ReminderSendState = 'sending' | 'sent' | 'not_sent' | 'unknown'
 /** One entrusted reminder, seen by the member who entrusted it alone. */
 export interface ReminderOnRecord {
   id: string
+  /** What they are about. */
+  about: string
   via: string
   steps: ReminderStepShown[]
   /** Whose turn it was when last looked at; null: not seen yet, or it could not be read. */
@@ -83,6 +85,9 @@ export type ReminderRow =
   /** In the panel's words. */
   | { is: 'ended'; why: string }
 
+/** The member's own on one record, for a list of them. `title`: what they are about. */
+export interface ReminderItem { recordId: string; title: string; row: ReminderRow }
+
 /** What the member has not allowed yet: ACB hears that a colleague answered (`hear`), or writes in their name (`send`). */
 export type ReminderNeed = 'hear' | 'send'
 
@@ -117,7 +122,7 @@ export interface ReminderPorts {
 }
 
 /** `YYYY-MM-DDTHH:MM` as 「12/16（水）」. */
-function dayOf(local: string): string {
+export function reminderDay(local: string): string {
   const [y, m, d] = local.slice(0, 10).split('-').map(Number)
   return `${m}/${d}（${'日月火水木金土'[new Date(Date.UTC(y, m - 1, d)).getUTCDay()]}）`
 }
@@ -125,7 +130,7 @@ const clock = (local: string) => local.slice(11).replace(/^0/, '')
 const hours = (t: ReminderTime) => `${clock(t.from)}〜${clock(t.until)}`
 
 /** 「12/16（水）9:00〜11:00」 */
-export const reminderTime = (t: ReminderTime): string => `${dayOf(t.from)}${hours(t)}`
+export const reminderTime = (t: ReminderTime): string => `${reminderDay(t.from)}${hours(t)}`
 
 /** All the times in one line, a day named once: 「12/16（水）9:00〜11:00・16:00〜18:00、12/17（木）9:00〜11:00」. */
 export function reminderTimes(times: readonly ReminderTime[]): string {
@@ -187,7 +192,7 @@ export const REMINDER_WORDS = {
   often: (o: Pick<ReminderOffer, 'steps' | 'texts'>) => `${onlyPerson(o.steps) ? '' : '1人に'}1日1通、${o.texts.length}通まで`,
   /** All of when, in one line; each time is one press away. */
   pace: (o: Pick<ReminderOffer, 'steps' | 'waitHours' | 'texts' | 'times'>) => {
-    const [first, last] = [dayOf(o.times[0].from), dayOf(o.times[o.times.length - 1].from)]
+    const [first, last] = [reminderDay(o.times[0].from), reminderDay(o.times[o.times.length - 1].from)]
     return `番になって${waitName(o.waitHours)}後から、${REMINDER_WORDS.often(o)}（${first === last ? first : `${first}〜${last}`}）`
   },
   wait: '番になってから最初の1通まで',
@@ -223,11 +228,12 @@ export const REMINDER_WORDS = {
   later: '申請は済みました。催促はまだ任せられていません。',
   laterButton: '催促も任せる',
   heading: '任せた催促',
+  noneHere: '催促の様子は、いまは見られません。',
   turn: (t: NonNullable<ReminderOnRecord['turn']>, steps: readonly ReminderStepShown[]) =>
     `${onlyPerson(steps) || !steps[t.step] ? '' : `${steps[t.step].name}・`}${named(t.people)}の承認を待っています`,
   turnUnseen: '承認を待っています',
   next: (t: ReminderTime, steps: readonly ReminderStepShown[]) => `次の催促は ${reminderTime(t)}、${onlyPerson(steps) ? toWhom(steps) : 'そのとき番の人'}へ`,
-  looked: (at: string) => `最後に確かめたのは ${dayOf(at)}${clock(at)}`,
+  looked: (at: string) => `最後に確かめたのは ${reminderDay(at)}${clock(at)}`,
   notLooked: 'まだ様子を確かめていません',
   noNext: 'これより後の催促はありません',
   answered: (people: readonly string[]) => `${named(people)}から連絡が来たので、その後の催促は送りません。`,
@@ -348,13 +354,13 @@ export function readReminderOnRecord(v: unknown): ReminderOnRecord | null {
   }))
   const answered = textsOf(r.answered)
   const notes = textsOf(r.notes)
-  if (!isText(r.id) || !isText(r.via) || !steps || !rounds || !answered || !notes) return null
+  if (!isText(r.id) || !isText(r.about) || !isText(r.via) || !steps || !rounds || !answered || !notes) return null
   const next = r.next === null ? null : timeOf(raw(r.next))
   if (r.next !== null && !next) return null
   const t = raw(r.turn)
   const people = some(textsOf(t.people))
   return {
-    id: r.id, via: r.via, steps, rounds, next, answered, notes, looked: isText(r.looked) && LOCAL.test(r.looked) ? r.looked : null,
+    id: r.id, about: r.about, via: r.via, steps, rounds, next, answered, notes, looked: isText(r.looked) && LOCAL.test(r.looked) ? r.looked : null,
     turn: people && Number.isInteger(t.step) && steps[t.step as number] ? { step: t.step as number, people } : null,
     letters: lettersOf(r.letters, steps), ended: wordsOrNull(r.ended), again: readReminderOffer(r.again),
   }
