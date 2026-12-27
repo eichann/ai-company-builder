@@ -85,10 +85,10 @@ export function WorkStoryView({ story, base, names, heading = true, isDark }: { 
         </div>
       )}
       <div className={`mt-4 ${narrow ? 'space-y-4' : `flex min-h-0 flex-1 gap-4 ${beside ? '' : 'flex-col'}`}`}>
-        <div className={narrow ? 'h-96' : beside ? 'min-w-0 flex-1' : 'min-h-0 flex-[3]'}>
+        <div className={narrow ? 'h-96' : beside ? 'min-w-0 flex-1' : 'min-h-0 flex-1'}>
           <FlowPictures flow={story.flow} base={base?.flow} names={sides} title={story.title} {...look} closed={closed} onClosed={setClosed} picked={picked} onPick={toStep} onGroup={group => { setClosed(turned(group)); toRow(`[data-story-group="${CSS.escape(group)}"]`) }} isDark={isDark} />
         </div>
-        <div ref={list} className={narrow ? '' : beside ? 'w-5/12 overflow-y-auto' : 'min-h-0 flex-[2] overflow-y-auto'}>
+        <div ref={list} className={narrow ? '' : beside ? 'w-5/12 overflow-y-auto' : 'h-2/5 overflow-y-auto'}>
           <ol className="divide-y divide-[color:var(--color-border)] border-y border-[color:var(--color-border)]">
             {rowsOf(shown, closed).map(row => ('step' in row
               ? <Step key={`${row.step.change === 'gone' ? 'gone:' : ''}${row.step.at}`} step={row.step} picked={picked.ids.has(row.step.at)} onNumber={toBox} />
