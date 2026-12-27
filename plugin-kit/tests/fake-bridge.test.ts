@@ -190,6 +190,40 @@ test('頼んだ本人は OK を出せない決まり（other:）は、下見で�
   } finally { rmSync(root, { recursive: true, force: true }) }
 })
 
+test('頼んだ本人（other:）には、今の状態にした人も入る。あとで別の人が書いた値を元に戻しても、本体と同じで、戻した人には替わらない', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'acb-kit-other-undo-'))
+  try {
+    const at = join(root, 'sample-corporate-sales@0.1.0')
+    cpSync(SAMPLE_DIR, at, { recursive: true })
+    const type = join(at, 'types', 'deal.md')
+    writeFileSync(type, readFileSync(type, 'utf8')
+      .replace('actions:\n', 'rules:\n  a_needs_ok: { when: { confidence: a }, ok_by: other:role:sales_manager, say: 頼んだ本人のほかの責任者の OK が要ります }\nactions:\n')
+      .replace('who: [assignee, role:sales_manager], decision: true,', 'who: [assignee, role:sales_manager], decision: true, args: { confidence: choice },'))
+    const { check, data, world } = loadPlugin(at, SAMPLE_DATA)
+    const manifest = { ...check.manifest!, ui: { ...check.manifest!.ui!, bridge: 4 } } as typeof check.manifest & object
+    const w = createWorld({ manifest, data: { ...data, roles: { ...data.roles, sales_manager: ['u-tamura', 'u-ogawa'] } }, types: world.types })
+    const [mover, undoer, assignee] = ['u-tamura', 'u-ogawa', 'u-mori'].map(id => w.memberOf(id)!)
+    // u-tamura brings it back to 進めている; its assignee writes a value, which u-ogawa takes back.
+    const reopened = await w.act(mover, { kind: 'human' }, 'deal-000003', 'reopen', { expectedVersion: 1, args: {}, note: '先方の都合' })
+    assert.ok(reopened.ok, JSON.stringify(reopened))
+    const wrote = await w.runUpdate(assignee, { kind: 'human' }, manifest.id, 'deal-000003', 'update_deal', { expectedVersion: 2, fields: { next_step: '条件を聞く' } })
+    assert.ok(wrote.ok, JSON.stringify(wrote))
+    const back = await w.undoLast(undoer, manifest.id, 'op-00000001', { recordId: 'deal-000003', call: { from: 'plugin', by: 'person' }, handed: () => true })
+    assert.ok(back.ok, JSON.stringify(back))
+    const b = createFakeBridge(w)
+    b.viewAs(assignee.userId)
+    const asked = await b.onFrameMessage({ id: 1, op: 'records.request_ok', args: { recordId: 'deal-000003', action: 'win', input: { expectedVersion: 4, args: { confidence: 'a' } } } })
+    assert.ok(asked && asked.ok, JSON.stringify(asked))
+    const [line] = ((await b.onFrameMessage({ id: 2, op: 'approvals.status', args: { recordId: 'deal-000003' } })) as { data: { approvals: Array<{ id: string; waitingFor: string[] }> } }).data.approvals
+    assert.deepEqual(line.waitingFor, [data.people.find(p => p.id === undoer.userId)!.name])
+    const own = await b.approveOk(line.id, mover.userId)
+    assert.ok(!own.ok && own.body.code === 'NOT_APPROVER', JSON.stringify(own))
+    const ok = await b.approveOk(line.id, undoer.userId)
+    assert.ok(ok.ok, JSON.stringify(ok))
+    assert.equal(w.record('deal-000003')!.state, 'won')
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
 test('records.history tells each write the screen made, newest first, in the server\'s shape: a screen reading another shape sees nothing', async () => {
   // The answer is built to shared/types/plugin-bridge-answers.ts (the one copy the server answers with): before → after
   // live in `changes`, the reason in `note`, the sources in `from` — a screen reading `e.before` or `e.sourceId` gets
