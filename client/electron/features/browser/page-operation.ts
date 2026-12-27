@@ -130,9 +130,10 @@ export interface PageOperation {
   record: { trail: OperatorTrailRecorder; log: BrowserRunLogStep[] }
 }
 
-export type PageOperationEnd =
+/** `framesUnread`: the most frames it could not read on one page it saw (absent: none). */
+export type PageOperationEnd = { framesUnread?: number } & (
   | { kind: 'answer'; answer: Extract<WorkAnswer, { do: 'plan' | 'done' | 'stop' }>; screen: BrowserOperatorImage | null; signInAt?: string | null }
-  | { kind: 'end'; reason: BrowserRunEndReason; end: WorkEnd }
+  | { kind: 'end'; reason: BrowserRunEndReason; end: WorkEnd })
 
 /**
  * A page's place as a login card compares it: its origin and path (a sign-in page's query changes on each visit). The
@@ -155,6 +156,12 @@ const decodedPath = (path: string) => path.replace(/\+/g, ' ').replace(/(?:%[0-9
  * (preview), `done` (work) or `stop` answer, or with a reason.
  */
 export async function operatePage(o: PageOperation): Promise<PageOperationEnd> {
+  let framesUnread = 0
+  const end = await operate(o, page => { framesUnread = Math.max(framesUnread, page.framesUnread ?? 0) })
+  return framesUnread > 0 ? { ...end, framesUnread } : end
+}
+
+async function operate(o: PageOperation, saw: (page: BrowserPageSnapshot) => void): Promise<PageOperationEnd> {
   const history: BrowserBrowseHistoryEntry[] = []
   let notes = ''
   // What was wrong with the last answer, when it was out of its form (fixed words), or null: told with the next step.
@@ -304,6 +311,7 @@ export async function operatePage(o: PageOperation): Promise<PageOperationEnd> {
     await looked(shown)
     if (o.writes.halted()) return writesHalted()
     if (!shown) return { kind: 'end', reason: 'blocked', end: stopped('blocked') }
+    saw(shown)
     // A sign-in page (a password field): stopped before its screen is taken — the person signs in in the window.
     if (browserPageAsksSignIn(shown)) {
       o.record.trail.end('stop', null)

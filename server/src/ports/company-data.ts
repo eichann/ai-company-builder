@@ -79,6 +79,7 @@ import type { BrowserSkillApprovalRepository } from './browser-skills'
 import type { BrowserRunRepository } from './browser-runs'
 import type { BrowserFrameRepository } from './browser-frames'
 import type { OutsideWorkRepository } from './outside-works'
+import type { StepArrivalRepository } from './step-arrivals'
 // lane C ▲
 export interface CompanyData {
   /** The company this handle is limited to. */
@@ -187,6 +188,8 @@ export interface CompanyData {
   readonly browserFrames: BrowserFrameRepository
   /** Outside works: one work about one outside subject, and its writes by idempotency key (ports/outside-works.ts, outside-works.md). */
   readonly outsideWorks: OutsideWorkRepository
+  /** What arrived from outside for a business plugin's step (ports/step-arrivals.ts). */
+  readonly stepArrivals: StepArrivalRepository
   // lane C ▲
   /** Every row of the company, table by table (the per-company export, src/cli/company-archive.ts). */
   readonly archive: CompanyRowsExport

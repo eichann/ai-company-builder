@@ -58,6 +58,8 @@ document.addEventListener('input', () => { let sum = 0; for (const r of document
   // The choice is put back a moment after it is made.
   '/unpicks': `<p><label>品名<input class="f"></label></p><p><select class="f" aria-label="区分" onchange="setTimeout(() => { this.value = '新規' }, 50)"><option>新規</option><option>継続</option></select></p><p><label>備考<input class="f"></label></p>`,
   '/asks': plain(6, `oninput="confirm('消しますか')"`),
+  // Another page inside this one: the site's own, one written into it, one of a site the window refuses, one of a pixel.
+  '/inside': `<h1>注文</h1><iframe src="/clears" width="300" height="100"></iframe><iframe srcdoc="<label>金額<input></label>" width="300" height="60"></iframe><iframe src="https://elsewhere.test/box" width="300" height="60"></iframe><iframe src="/turns" width="1" height="1"></iframe>`,
 }
 // The same in a page that tells its screens apart by what follows the `#`: without it, its first screen.
 PAGES['/screens'] = PAGES['/hears'].replace('ReactDOM.createRoot', `if (location.hash !== '#/items/7') document.body.textContent = '入口の画面'\nelse ReactDOM.createRoot`)
@@ -125,6 +127,22 @@ async function scenario(at: string, value: (name: string) => string, once = true
   return { entered, plain, end: end.kind, history: told.length > 1 ? told.at(-1)!.history : null, values, totals, heard, held, saved, ms, fills, logged: log.length, trail: trail.view().steps }
 }
 
+/** A page with frames as the operator is handed it: whether it may work on it, what it is told, how a press into one is answered. */
+async function inside() {
+  const win = shell.open({ partition: browserPartition('user-1', 'company-1', 'op.test'), site: { host: 'op.test', level: 'write', assetHosts: [] }, openedBy: 'ai', onClosed: () => {} })
+  await win.whenLoaded!(new AbortController().signal)
+  await win.webContents.loadURL('https://op.test/inside')
+  const entered = await win.browse.enter(() => false, { holdWrite: async () => ({ kind: 'fail' }), neverRead: () => false })
+  const page = await win.browse.snapshot()
+  const at = await win.webContents.executeJavaScript(`[...document.querySelectorAll('iframe')].map(f => { const r = f.getBoundingClientRect(); return [r.x + 30, r.y + 20] })`) as Array<[number, number]>
+  const presses: unknown[] = []
+  for (const [x, y] of at.slice(0, 3)) presses.push(await win.browse.aim!({ do: 'click', x, y }))
+  const clean = win.browse.pageClean()
+  await win.browse.leave()
+  win.close()
+  return { entered, clean, framesUnread: page?.framesUnread, elements: page?.elements.length, text: page?.text, presses }
+}
+
 app.on('window-all-closed', () => {})
 app.whenReady().then(async () => {
   out.forty = await scenario('/forty', name => (name === '納期' ? '2027/1/20' : name === '区分' ? '継続' : '1500'))
@@ -134,6 +152,7 @@ app.whenReady().then(async () => {
   out.screens = await scenario('/screens#/items/7', name => (name === '納期' ? '2027/1/20' : '見本'), true, true)
   out.unpicks = await scenario('/unpicks', name => (name === '区分' ? '継続' : '見本'))
   for (const at of ['autosave', 'turns', 'asks', 'cuts', 'back']) out[at] = await scenario(`/${at}`, () => '見本')
+  out.inside = await inside()
   writeResult(out)
   app.exit(0)
 }).catch(error => { writeResult({ ...out, error: error instanceof Error ? error.stack : String(error) }); app.exit(1) })

@@ -63,6 +63,7 @@ import { browserSkillSchema, migrateBrowserSkillTextVersions } from './schema/br
 import { browserRunSchema, migrateBrowserRunBudget, migrateBrowserRunPreviewBudget, migrateBrowserRunWriteSiteRefused } from './schema/browser-runs'
 import { browserFrameSchema, migrateBrowserFramePresses, migrateBrowserFrameTrials, migrateBrowserFrameDraftRuns, migrateBrowserRequests, migrateBrowserFramePromise, migrateBrowserFrameQuery, migrateBrowserFrameWriteRefused } from './schema/browser-frames'
 import { migrateOutsideWorkEvents, outsideWorkSchema } from './schema/outside-works'
+import { stepArrivalSchema } from './schema/step-arrivals'
 // lane C ▲
 // The migrations tests run on their own against older databases.
 export { migrateCompanyFolderKind, migrateInvitationClaims } from './schema/company'
@@ -194,6 +195,7 @@ const SCHEMA = [
   browserBlockedHostSchema,
   // Outside works: one work about one outside subject, and its writes (outside-works.md).
   outsideWorkSchema,
+  stepArrivalSchema,
   // lane C ▲
 ]
 

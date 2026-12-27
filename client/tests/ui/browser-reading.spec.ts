@@ -55,3 +55,10 @@ test('asked without answers, the summary of every page looked at stays in sight:
   await expect(part.locator('[data-told]')).toHaveCount(0)
   await shot(page, 'reading-open')
 })
+
+test('a frame the AI could not read is said, and the summary is still said once', async ({ page }) => {
+  await openPreview(page, 'browser-inspection-card', q({ reading: 'frames' }))
+  await expect(page.getByText('中を読めない枠', { exact: false })).toBeVisible()
+  await expect(page.getByText('注文は、11月が3件、12月が5件でした。').filter({ visible: true })).toHaveCount(1)
+  await shot(page, 'reading-frames')
+})

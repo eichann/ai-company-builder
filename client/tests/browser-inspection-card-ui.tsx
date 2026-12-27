@@ -5,6 +5,7 @@
 // `gone` (main has no card: the app was restarted) | `other-window` (a consultation's own window); `?theme=dark`.
 // `?manual=1`: the user manual's story — a made-up 配信ツール and 検証A社's seminar routes (no real site or service is
 // named; shoot it later from client/tests/manual/scenes.ts). Fictional data only.
+// `?aside=1`: something said under ［くわしく］ alone.
 // `?frame=1`: a write run's card (`bf_…`, step ⑤b): the plan with the key values read and ［任せる］／［やめる］; after
 // ［任せる］ main's card moves on by itself (running, then the after-read card), read again by the card's polling.
 // `?press=1` (with `frame=1`): a running write run's card waiting for the person's ［申請する］ (`confirm: person`): the
@@ -17,6 +18,7 @@ import { AssistantMessageParts } from '../src/features/chat/components/MessagePa
 import { BROWSER_INSPECTION_CARD_WORDS, BROWSER_INSPECTION_PART_TYPE, type BrowserInspectionRef, type BrowserInspectionView } from '../shared/browser-inspection'
 import type { BrowserWriteView } from '../shared/browser-line-writes'
 import type { BrowserCard, BrowserCardValue } from '../../shared/core/browser-card'
+import { framesUnreadOnCard } from '../shared/browser-browse'
 import { installElectronAPI } from './ui/fixtures/electron-api'
 import { CardWaitContext, type CardWait } from '../src/features/chat/cardWait'
 import { ReviewActionsContext, type ReviewActions } from '../src/features/chat/review-context'
@@ -42,6 +44,7 @@ const card: BrowserCard = {
   state: state === 'ng' ? 'ng' : state === 'not_read' ? 'not_read' : 'all_ok',
   headline: state === 'ng' ? '確かめで違いが見つかりました（✗ の行を見てください）。'
     : state === 'not_read' ? '読み取れなかったものがあります。読み取れなかった行は、サイトで確かめてください。' : '点検した項目は、すべて確かめられました。',
+  ...(params.get('aside') === '1' ? { asides: [framesUnreadOnCard(2)] } : {}),
   account: { label: 'LINE アカウント', value: read(MANUAL ? '検証A社 公式' : '9001001') },
   sections: [
     { heading: '点検する流入経路', rows: [{ label: '名前', value: read(NAME) }, { label: '受付の終わりの日', value: read('2026-12-03') }, { label: '受付の終わりの時刻', value: read('17:00') }] },
@@ -62,8 +65,9 @@ const card: BrowserCard = {
   ],
   notes: ['アクションは、ほかの流入経路と共有されていることがあります。同じアクションを指す流入経路は、どれも同じ動きをします。'],
 }
-// `?reading=1` | `unsure` | `unread` | `open` (asked without answers; two pages looked at): what an AI understood of a site's page, with the page's lines and its picture.
-const READING = params.get('reading')
+// `?reading=1` | `unsure` | `unread` | `open` (asked without answers; two pages looked at) | `frames` (the same, and a page had a frame the AI could not read): what an AI understood of a site's page, with the page's lines and its picture.
+const FRAMES = params.get('reading') === 'frames'
+const READING = FRAMES ? 'open' : params.get('reading')
 function pictured(title: string, rows: string[][]): string {
   const c = document.createElement('canvas')
   c.width = 1100; c.height = 700
@@ -83,7 +87,7 @@ const SO_FAR = '注文の履歴に、会議用の机の注文が2件ありまし
 const OPEN = '注文は、11月が3件、12月が5件でした。'
 const readingView = (): BrowserInspectionView => ({
   card: browseCard({
-    host: 'orders.example.test', items: READING === 'unread' ? ['お届け先'] : [], unread: READING === 'unread' ? [1] : [], reading: true,
+    host: 'orders.example.test', items: READING === 'unread' ? ['お届け先'] : [], unread: READING === 'unread' ? [1] : [], reading: true, ...(FRAMES ? { framesUnread: 1 } : {}),
     outcome: { kind: 'done', result: READING === 'open' ? OPEN : READING === 'unsure' ? SO_FAR : '会議用の机は2台の注文。1台目は12月24日にお届け済み、2台目は破損で送り直し中。' },
   }),
   readAt: new Date().toISOString(), siteLabel: 'orders.example.test',

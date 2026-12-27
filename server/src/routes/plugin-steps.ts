@@ -28,7 +28,7 @@ import { companyMember, serviceBody } from './guards'
 import { answerNoStore } from './respond'
 
 export const pluginStepsRoute = new Hono()
-const { pluginSteps, stepJobs } = services
+const { pluginSteps, stepArrivals, stepJobs } = services
 
 pluginStepsRoute.get('/plugins/:pluginId/step-skills', companyMember, (c) =>
   answerNoStore(c, pluginSteps.stepSkills(c.var.member, c.req.param('pluginId'))))
@@ -52,8 +52,11 @@ pluginStepsRoute.put('/plugins/:pluginId/step-skills/:step', companyMember, serv
 pluginStepsRoute.put('/plugins/:pluginId/step-settings/:step', companyMember, serviceBody, (c) =>
   answerNoStore(c, pluginSteps.setStepSettings(c.var.member, c.req.param('pluginId'), c.req.param('step'), c.var.body)))
 
-pluginStepsRoute.get('/me/plugin-step-turns', companyMember, (c) =>
-  answerNoStore(c, pluginSteps.turns(c.var.member)))
+// `arrivals`: the member's steps started from outside (step-arrivals.ts), under a key an older app does not read.
+pluginStepsRoute.get('/me/plugin-step-turns', companyMember, async (c) => {
+  const waiting = pluginSteps.turns(c.var.member)
+  return answerNoStore(c, waiting.ok ? { ok: true as const, value: { ...waiting.value, arrivals: await stepArrivals.turns(c.var.member) } } : waiting)
+})
 
 pluginStepsRoute.get('/me/plugin-steps/records/:recordId', companyMember, (c) =>
   answerNoStore(c, pluginSteps.stepsOn(c.var.member, c.req.param('recordId'))))

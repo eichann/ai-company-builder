@@ -170,15 +170,17 @@ export function InspectionBody({ view, companyId, cardId, say, askRef }: { view:
   const unsure = view.reading?.asked === true && view.reading.answer === null
   // The reading is of the last page alone. The summary of all that was looked at is behind ［くわしく］ only when one of the
   // asker's answers is certain, or when the reading's own part shows it; so are the headings, with nothing left unread.
-  const behind = !!view.reading && (view.reading.answer !== null || !!view.reading.soFar) && card.state === 'all_ok' && card.notes.length === 0
+  // A note is about the headings' values, unless none was asked for (the summary is then the only section): it is no reason to say the summary twice.
+  const behind = !!view.reading && (view.reading.answer !== null || !!view.reading.soFar) && card.state === 'all_ok' && (card.notes.length === 0 || card.sections.length === 1)
   return (
     <InfoCard label={card.title} data={{ 'data-inspection-state': card.state }} state={next ? 'ask' : empty ? 'plain' : unsure ? 'attention' : STATE[card.state]} title={asks ? BROWSER_STOP_WORDS.decide : said.title} where={view.siteLabel}
       line={asks || (unsure && behind) ? undefined : said.rest || undefined} alerts={card.notes}
       primary={see ? <OpenSiteWindow size="md" label={BROWSER_WORDS.see} open={() => openBrowserSite(companyId, view.siteLabel)} /> : undefined}
-      more={view.trail || behind || unsure ? <>
+      more={view.trail || behind || unsure || card.asides ? <>
         {view.reading && unsure && <SiteReadingRest reading={view.reading} />}
         {unsure && behind && <p>{card.headline}</p>}
         {behind && <InspectionDetails view={view} />}
+        {card.asides?.map((n, i) => <p key={i} className="mt-1">{n}</p>)}
         {view.trail && <OperatorTrail trail={view.trail} asked={next && next.kind !== 'login' ? next.question : null} />}
       </> : undefined}>
       {next && <StopAsk next={next} companyId={companyId} cardId={cardId} host={view.siteLabel} say={say} screen={view.screen} blockRef={askRef} />}
