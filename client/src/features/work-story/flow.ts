@@ -34,6 +34,17 @@ export function groupsAt(read: FlowReading, group: string | null | undefined): s
   return all.slice(0, DEEPEST)
 }
 
+/** An arrow at a group itself is drawn at its first box, or from its last; a group without a box has none. */
+export function endsIn(read: FlowReading): { from: (id: string) => string | undefined; to: (id: string) => string | undefined } {
+  const first = new Map<string, string>()
+  const last = new Map<string, string>()
+  for (const id of read.boxes.keys()) if (!read.groups.has(id)) for (const g of groupsAt(read, read.groupOf.get(id))) {
+    if (!first.has(g)) first.set(g, id)
+    last.set(g, id)
+  }
+  return { from: id => (read.groups.has(id) ? last.get(id) : id), to: id => (read.groups.has(id) ? first.get(id) : id) }
+}
+
 function oneForEachPair(arrows: readonly FlowArrow[]): FlowArrow[] {
   const said = new Map<string, { from: string; to: string; words: Set<string> }>()
   for (const { from, to, words } of arrows) {
@@ -53,18 +64,10 @@ export function flowOf(text: string): Flow {
   })
   const isGroup = new Set(read.groups.keys())
   const ids = [...read.boxes.keys()].filter(id => !isGroup.has(id))
-  // An arrow at a group itself is drawn at its first box, or from its last.
-  const first = new Map<string, string>()
-  const last = new Map<string, string>()
-  const outer = new Map(groups.map(g => [g.id, g.in]))
-  for (const id of ids) for (let g = around(read.groupOf.get(id)).at(-1) ?? null; g !== null; g = outer.get(g) ?? null) {
-    if (!first.has(g)) first.set(g, id)
-    last.set(g, id)
-  }
+  const { from: fromOf, to: toOf } = endsIn(read)
   const arrows = oneForEachPair([...read.arrows].flatMap(([arrow, said]): FlowArrow[] => {
     const [a, b] = arrow.split('>')
-    const from = isGroup.has(a) ? last.get(a) : a
-    const to = isGroup.has(b) ? first.get(b) : b
+    const [from, to] = [fromOf(a), toOf(b)]
     return from === undefined || to === undefined ? [] : said.map(words => ({ from, to, words }))
   }))
   const ways = new Map<string, number>()
@@ -74,7 +77,7 @@ export function flowOf(text: string): Flow {
       const outer = around(read.groupOf.get(id))
       return { id, at: inside(outer, id), words: read.boxes.get(id) || id, fork: (ways.get(id) ?? 0) > 1, group: outer.at(-1) ?? null }
     }),
-    arrows, groups: groups.filter(g => first.has(g.id)),
+    arrows, groups: groups.filter(g => toOf(g.id) !== undefined),
   }
 }
 

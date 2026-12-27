@@ -2,8 +2,8 @@
  * What 「仕事の説明」 shows beside its picture, in the picture's order: each box with what was said at it, at the arrows that
  * leave it, and what is not settled there; what belongs to no box after them. With a base, what changed at each. Pure.
  */
-import { compareWithBase, numberCheck, readFlow, type FlowReading, type WorkStory, type WorkStoryChange, type WorkStoryNote } from '../../../../shared/core/work-story'
-import { groupsAt } from './flow'
+import { compareWithBase, readFlow, type FlowReading, type WorkStory, type WorkStoryChange } from '../../../../shared/core/work-story'
+import { endsIn, groupsAt } from './flow'
 
 export type StepChange = 'added' | 'changed' | 'gone'
 export const CHANGE_WORD: Record<StepChange, string> = { added: '増えた', changed: '変わった', gone: 'なくなった' }
@@ -35,7 +35,7 @@ export interface StoryView {
   /** 「仕事の全体」 (`all`) and 「いつでも起きること」 (`any`). */
   whole: Array<{ at: 'all' | 'any'; notes: StepText[]; open: StepText[]; changed: boolean }>
   /** Said, but at a number the picture does not have. */
-  loose: WorkStoryNote[]
+  loose: StepText[]
   counts: { boxes: number; explained: number; open: number; changed: number }
   /** What they were, when they changed. */
   titleWas?: string
@@ -94,15 +94,29 @@ function groupsTogether(order: readonly string[], groupsOf: (at: string) => stri
 }
 export function storyView(story: WorkStory, base?: WorkStory): StoryView {
   const now = readFlow(story.flow)
-  const { boxes, arrows } = now
   const before = base ? readFlow(base.flow) : now
+  const [ends, endsBefore] = [endsIn(now), endsIn(before)]
+  /** Where a place is told: an arrow at a group, at the boxes it is drawn between. */
+  const seat = (at: string): string => {
+    const [from, to] = place(at).split('>')
+    if (to === undefined) return from
+    const [a, b] = [ends.from(from) ?? endsBefore.from(from), ends.to(to) ?? endsBefore.to(to)]
+    return a === undefined || b === undefined ? place(at) : `${a}>${b}`
+  }
+  const boxes = new Map([...now.boxes].filter(([id]) => !now.groups.has(id)))
+  const arrows = new Map<string, string[]>()
+  for (const [arrow, said] of now.arrows) arrows.set(seat(arrow), [...(arrows.get(seat(arrow)) ?? []), ...said])
   const groupsOf = (read: FlowReading, at: string) => groupsAt(read, read.groupOf.get(at)).map(id => ({ id, words: read.groups.get(id)?.words || id }))
-  const changes = base ? compareWithBase(base, story) : []
+  const changes = (base ? compareWithBase(base, story) : []).map(c => ('at' in c ? { ...c, at: seat(c.at) } : c))
+    .filter(c => !(c.kind === 'box-gone' && before.groups.has(c.at)))
   type Lists = Extract<WorkStoryChange, { was: string[]; now: string[] }>
   const box = (kind: 'box-added' | 'box-gone' | 'box-words', at: string) => changes.find(c => c.kind === kind && 'at' in c && c.at === at)
-  const listed = (kind: Lists['kind'], at: string) => changes.find((c): c is Lists => c.kind === kind && c.at === at)
+  const listed = (kind: Lists['kind'], at: string): Lists | undefined => {
+    const all = changes.filter((c): c is Lists => c.kind === kind && c.at === at)
+    return all.length === 0 ? undefined : { kind, at, was: all.flatMap(c => c.was), now: all.flatMap(c => c.now) }
+  }
   const texts = (kind: 'notes' | 'open', at: string): StepText[] => {
-    const now = story[kind].filter(n => place(n.at) === at).map(n => n.text)
+    const now = story[kind].filter(n => seat(n.at) === at).map(n => n.text)
     const change = listed(kind, at)
     if (!change) return now.map(text => ({ text }))
     return [
@@ -111,10 +125,12 @@ export function storyView(story: WorkStory, base?: WorkStory): StoryView {
     ]
   }
   const told = (...lists: StepText[][]) => lists.some(list => list.some(t => t.change))
-  const { loose } = numberCheck(story)
+  /** Every place told of below; what is said at any other is `loose`. */
+  const shown = new Set(['all', 'any'])
 
   const order = groupsTogether(readingOrder([...boxes.keys()], [...arrows.keys()]), at => groupsAt(now, now.groupOf.get(at)))
   const stepOf = (at: string, i: number): StoryStep => {
+    shown.add(at)
     const words = boxes.get(at) ?? ''
     const added = box('box-added', at)
     const reworded = box('box-words', at)
@@ -126,13 +142,14 @@ export function storyView(story: WorkStory, base?: WorkStory): StoryView {
       const to = arrow.slice(at.length + 1)
       const words = (said: readonly string[] | undefined) => (said ?? []).filter(Boolean).join('・')
       // An arrow of a box that came or went is that box's change, not one more.
-      const own = !added && !box('box-added', to) && !box('box-gone', to)
+      const own = !added && !box('box-added', to)
+      shown.add(arrow)
       const change = own ? (['arrow-added', 'arrow-gone', 'arrow-words'] as const).map(kind => listed(kind, arrow)).find(Boolean) : undefined
       return {
         to, words: words(arrows.get(arrow) ?? change?.was), notes: texts('notes', arrow), open: texts('open', arrow),
         ...(change?.kind === 'arrow-words' ? { change: 'changed', wasWords: words(change.was) } : change ? { change: change.kind === 'arrow-gone' ? 'gone' : 'added' } : {}),
       }
-    }).filter(a => ways.length > 1 || a.to !== order[i + 1] || a.change || a.notes.length + a.open.length > 0)
+    }).filter(a => a.notes.length + a.open.length > 0 || (!box('box-gone', a.to) && (ways.length > 1 || a.to !== order[i + 1] || a.change)))
     const changed = !!reworded || leaving.some(a => a.change || told(a.notes, a.open)) || told(notes, open)
     return {
       at, number: numberOf(at), words, notes, open, arrows: leaving, groups: groupsOf(now, at),
@@ -146,6 +163,7 @@ export function storyView(story: WorkStory, base?: WorkStory): StoryView {
   for (const c of changes) if (c.kind === 'box-gone') {
     const lost = (kind: 'notes' | 'open') => changes.flatMap(l => (l.kind === kind && (l.at === c.at || l.at.startsWith(`${c.at}>`)) ? l.was.filter(t => !l.now.includes(t)) : []))
       .map(text => ({ text, change: 'gone' as const }))
+    for (const l of changes) if ('at' in l && (l.at === c.at || l.at.startsWith(`${c.at}>`))) shown.add(l.at)
     // Before the boxes it became, else after all.
     const next = steps.findIndex(s => c.became.includes(s.at))
     steps.splice(next < 0 ? steps.length : next, 0, { at: c.at, number: numberOf(c.at), words: c.was, notes: lost('notes'), open: lost('open'), arrows: [], groups: groupsOf(before, c.at), bare: false, related: c.became, change: 'gone' })
@@ -155,6 +173,8 @@ export function storyView(story: WorkStory, base?: WorkStory): StoryView {
     .map(at => ({ at, notes: texts('notes', at), open: texts('open', at) }))
     .filter(w => w.notes.length + w.open.length > 0)
     .map(w => ({ ...w, changed: told(w.notes, w.open) }))
+  const elsewhere = [...new Set([...story.notes, ...story.open].map(n => seat(n.at)).concat(changes.flatMap(c => (c.kind === 'notes' || c.kind === 'open' ? [c.at] : []))))].filter(at => !shown.has(at))
+  const loose = elsewhere.flatMap(at => [...texts('notes', at), ...texts('open', at)])
   const numbered = steps.filter(s => s.number !== null && s.change !== 'gone')
   return {
     steps, whole, loose,
@@ -162,7 +182,7 @@ export function storyView(story: WorkStory, base?: WorkStory): StoryView {
       boxes: numbered.length,
       explained: numbered.filter(s => s.notes.some(n => n.change !== 'gone')).length,
       open: story.open.length,
-      changed: steps.filter(s => s.change).length + whole.filter(w => w.changed).length + (base && base.title !== story.title ? 1 : 0) + (base && base.trouble !== story.trouble ? 1 : 0),
+      changed: steps.filter(s => s.change).length + whole.filter(w => w.changed).length + (told(loose) ? 1 : 0) + (base && base.title !== story.title ? 1 : 0) + (base && base.trouble !== story.trouble ? 1 : 0),
     },
     ...(base && base.title !== story.title ? { titleWas: base.title } : {}),
     ...(base && base.trouble !== story.trouble ? { troubleWas: base.trouble } : {}),

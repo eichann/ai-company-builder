@@ -58,6 +58,7 @@ export function WorkStoryView({ story, base, isDark }: { story: WorkStory; base?
 
   const shown = base && !all ? view.steps.filter(s => s.change) : view.steps
   const hidden = view.steps.length - shown.length
+  const more = !!base && !all && (hidden > 0 || view.whole.some(w => !w.changed))
   const beside = !narrow && !base
   return (
     <div ref={measure} data-work-story className={`text-body text-text ${narrow ? '' : 'flex h-full min-h-0 flex-col'}`}>
@@ -93,8 +94,8 @@ export function WorkStoryView({ story, base, isDark }: { story: WorkStory; base?
               </li>
             )}
           </ol>
-          {hidden > 0 && (
-            <button type="button" onClick={() => setAll(true)} className="mt-3 text-body text-link hover:text-link-hover">変わっていない{counted(hidden)}も見る</button>
+          {more && (
+            <button type="button" onClick={() => setAll(true)} className="mt-3 text-body text-link hover:text-link-hover">変わっていない{hidden > 0 ? counted(hidden) : '説明'}も見る</button>
           )}
         </div>
       </div>

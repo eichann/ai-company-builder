@@ -53,3 +53,22 @@ test('a group comes whole in the list, where its first box is', () => {
   const view = storyView(story('subgraph g[控え]\ns1[a]\ns3[c]\nend\ns1 --> s2[b]\ns2 --> s3'))
   assert.deepEqual(view.steps.map(s => [s.at, s.groups.map(g => g.words)]), [['s1', ['控え']], ['s3', ['控え']], ['s2', []]])
 })
+
+test('an arrow at a group is told at the box it is drawn from, and the group is no step of its own', () => {
+  const view = storyView(story('subgraph team[班]\ns1[a]\nend\nteam -->|済み| s2[b]', { notes: [{ at: 'team>s2', text: '翌日' }, { at: 'team', text: '3人' }] }))
+  assert.deepEqual(view.steps.map(s => [s.at, s.arrows.map(a => [a.to, a.words, a.notes[0]?.text])]), [['s1', [['s2', '済み', '翌日']]], ['s2', []]])
+  assert.deepEqual(view.loose, [{ text: '3人' }])
+})
+
+test('a way to a box that went is not told as one of today; what was said on it is, as gone', () => {
+  const base = story('s1[a] -->|承認| s2[b]\ns1 --> s3[c]', { notes: [{ at: 's1>s2', text: '部長' }] })
+  assert.deepEqual(storyView(story('s1[a] --> s3[c]'), { ...base, notes: [] }).steps.find(s => s.at === 's1')!.arrows, [])
+  const [arrow] = storyView(story('s1[a] --> s3[c]'), base).steps.find(s => s.at === 's1')!.arrows
+  assert.deepEqual([arrow.change, arrow.words, arrow.notes], ['gone', '承認', [{ text: '部長', change: 'gone' }]])
+})
+
+test('a change at a number the picture does not have is told, too', () => {
+  const at = (text: string) => story('s1[a]', { open: [{ at: 's9', text }] })
+  const view = storyView(at('新しい問い'), at('前の問い'))
+  assert.deepEqual([view.counts.changed, view.loose], [1, [{ text: '前の問い', change: 'gone' }, { text: '新しい問い', change: 'added' }]])
+})
