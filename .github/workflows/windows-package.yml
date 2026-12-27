@@ -47,7 +47,8 @@ jobs:
         with:
           node-version: 20
           cache: pnpm
-      - run: pnpm install --frozen-lockfile --filter "./client..."
+      # The type check of the build reads shared/ too, whose tests need its own packages.
+      - run: pnpm install --frozen-lockfile --filter "./client..." --filter "./shared"
       - name: Build
         working-directory: client
         run: pnpm build --win --x64 --publish never
