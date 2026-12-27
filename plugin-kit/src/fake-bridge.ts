@@ -338,6 +338,7 @@ const GATE: Record<PluginBridgeOp, Handler> = {
       id: l.id, operation: l.operation, state: l.state, askedAt: l.askedAt,
       input: ctx.narrowed ? null : { fields: Object.fromEntries(l.asked.map(c => [c.field, c.after])) },
       waitingFor: named(l.waitingFor),
+      ...(l.outdated ? { outdated: true as const } : {}),
       ...(l.outcome ? { byName: own(names, l.outcome.by) ?? '', at: l.outcome.at, ...(!ctx.narrowed && l.outcome.note !== null ? { note: l.outcome.note } : {}) } : {}),
     }))
     return { ok: true, value: { status: 200, value: { approvers: Object.fromEntries(Object.entries(holders).map(([role, ids]) => [role, named(ids)])), approvals } } }
@@ -445,7 +446,7 @@ const GATE: Record<PluginBridgeOp, Handler> = {
   // The kit's records come from no outside connection, so none has an outside page: refused, as the door refuses a
   // record the plugin did not bring in through its connection.
   'outside.page': () => refused(),
-  // The preview has no approvals: an OK request and its state are refused (the test company and the app answer them).
+  // The preview shows no card to press OK on: a test presses it with `approveOk`.
   // A type rule's OK asked from the screen (#1511, operations/records-ok_needed|request_ok|ok_status): the type must be
   // one the screen is handed, the caller a person; the rule is named only when every field of its `when` is handed.
   'records.ok_needed': async (ctx, a) => {
