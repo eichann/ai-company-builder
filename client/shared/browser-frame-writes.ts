@@ -26,6 +26,7 @@ import { compareAfterRead, workMayAskAgain, type AfterReadResult, type WorkEnd, 
 import type { BrowserWriteOutcome, BrowserWriteSteps } from './browser-runner'
 import type { HeldPart } from './browser-attach'
 import type { EnteredField } from './browser-entered'
+import { planTargetsOf, type PlanTarget } from './browser-plan-targets'
 import { pressValueShowable } from './shown-value'
 import { said } from './browser-point'
 import { BROWSER_WORDS } from './browser-operation'
@@ -785,7 +786,7 @@ export type WorkAnswer =
   /** A file the person sends into a file field (a write run's work only). */
   | BrowserAttachAction
   /** The preview's plan for the card: what will be done, who else is affected, the key values read, and (ad hoc) the frames. */
-  | { do: 'plan'; summary: string; affects: string; values: WorkPlanValue[]; writes: AdhocPlanWrite[] | null; unread: number[] }
+  | { do: 'plan'; summary: string; affects: string; values: WorkPlanValue[]; writes: AdhocPlanWrite[] | null; unread: number[]; targets?: PlanTarget[] }
   /** Done writing: the summary for the card, the headings not read, what the operator checked (AI が確かめた). */
   | { do: 'done'; result: string; unread: number[]; checks: WorkCheck[]; comparedName: string | null }
   /**
@@ -853,7 +854,7 @@ export function parseWorkAnswer(text: string, ctx: { snapshot: BrowserPageSnapsh
     // words are cut to their caps instead of refused, and a Skill run's `writes: null` reads as none. Unknown keys, the
     // types, the item numbers and an ad-hoc plan's writes stay strict.
     if (ctx.phase !== 'preview') return { problem: 'plan' }
-    if (!answerHasOnly(v, ['do', 'summary', 'affects', 'values', 'writes', 'unread'])) return { problem: 'plan-keys' }
+    if (!answerHasOnly(v, ['do', 'summary', 'affects', 'values', 'writes', 'unread', 'targets'])) return { problem: 'plan-keys' }
     const summary = cut(v.summary, L.summary)
     if (!summary || summary.trim() === '') return { problem: 'plan-summary' }
     const affects = cut(v.affects ?? '', L.affects)
@@ -875,7 +876,8 @@ export function parseWorkAnswer(text: string, ctx: { snapshot: BrowserPageSnapsh
       if (!parsed.ok || browserAdhocWritesProblem(parsed.declaration.writes)) return { problem: 'plan-writes' }
       writes = parsed.declaration.writes.map(w => ({ method: w.method, path: w.path, max: w.max, fields: { ...w.fields } }))
     } else if (v.writes !== undefined && v.writes !== null) return { problem: 'plan-writes' }
-    return withNotes({ do: 'plan', summary, affects, values, writes, unread })
+    const targets = planTargetsOf(v.targets)
+    return withNotes({ do: 'plan', summary, affects, values, writes, unread, ...(targets.length > 0 ? { targets } : {}) })
   }
   if (v.do === 'done') {
     if (ctx.phase !== 'work' || !answerHasOnly(v, ['do', 'result', 'unread', 'checks', 'compared_name'])) return { problem: 'done' }
@@ -1023,14 +1025,18 @@ const WORK_INTRO = (what: string) => `あなたは会社が登録したサイト
  */
 const WORK_PLAN_VALUES_LINE = `values には、このあとサイトに入れる値を全部書く（あなたが考える文章、選ぶ選択肢、付ける印、日付も。${BROWSER_WORK_LIMITS.values} 個まで）。label は画面の欄の見出しのまま、value は入れる文字・選ぶ選択肢の文字のまま（印は「付ける」か「外す」）。人はここで見た値だけを承認し、本番では同じ文字を入れる。あなたが考える文章は、そのまま1回で入れられるように ${BROWSER_BROWSE_LIMITS.typeText - 20} 字まで・改行なしで書ききる。person.values の値は、もう見せてあるので書かない。`
 
+/** What is written to is on the plan's card too, by the site's own name for it (browser-plan-targets.ts): seen there, it is not asked about again. */
+const WORK_PLAN_TARGETS_LINE = 'targets には、書く先が前からある物（番号で決まる1件）の時だけ、その物を全部書く（なければ []）。writes の path の番号の所は {n} にする。{"write":<writes の何番目か。1 から>,"path":"<その物のページのアドレス。下見で一度開く>","name":"<そのページに書いてある、その物の名前や件名。1字も変えずに写す>"}。'
+
 /** The write run's preview (read only): the operator reads what it needs and answers the plan for the member's card. */
 export const BROWSER_OPERATOR_WORK_PREVIEW_PROMPT = [
   WORK_INTRO('、頼まれた書く作業の下見をする'),
   ...OPERATOR_ACTION_LINES,
-  '{"do":"plan","summary":"<これからすること>","affects":"<ほかに影響する人・もの>","values":[{"label":"<欄の見出し>","value":"<入れる値>"}],"writes":<下>,"unread":[<読めなかった items の番号>]}',
+  '{"do":"plan","summary":"<これからすること>","affects":"<ほかに影響する人・もの>","values":[{"label":"<欄の見出し>","value":"<入れる値>"}],"writes":<下>,"targets":[<下>],"unread":[<読めなかった items の番号>]}',
   WORK_STOP_LINE,
   '下見なので読むだけ。変えるボタンは押さない。',
   WORK_PLAN_VALUES_LINE,
+  WORK_PLAN_TARGETS_LINE,
   'writes は frames が null のときだけ [{"method":"POST|PUT|PATCH|DELETE","path":"/<決まった語で始まる。数字は {n}、ほかの1区切りは {x}>","max":<1〜20>}]。書く画面を下見で開き、送るボタンの sendsTo（そのボタンの送り先）のとおりに書く。sendsTo に _method があれば "fields":{"_method":"<その値>"} も足す。',
   WORK_SOURCE_LINE(false),
   WORK_STOP_WHEN(false),
@@ -1539,7 +1545,7 @@ export const BROWSER_WORK_CARD_WORDS = {
   /** After the line of a write the person sends that carries fields their card has no heading for (names only). */
   fieldsAdded: (names: readonly string[], others: number) => `：承認した時にはなかった項目${names.map(n => `「${n}」`).join('')}${others > 0 ? `${names.length > 0 ? 'ほか' : ''}${others}個` : ''}`,
   askField: (name: string) => `約束にない項目「${name}」も送ります`,
-  askTarget: (segment: string) => `書く先「${segment}」は、この作業で作ったものでも、頼みの値でもありません`,
+  askTarget: (segment: string) => `${/^\d+$/.test(segment) ? `番号 ${segment} の物` : `「${segment}」`}に書きます。この書き込みの相手としては、まだお見せしていません`,
   askValue: (name: string, value: string) => `項目「${name}」に「${value}」を入れます（この作業で約束した値がありません）`,
   askAllow: '書いてよい',
   askDeny: '書かない',

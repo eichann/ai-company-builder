@@ -80,6 +80,7 @@ test('a write run\'s card: the plan shows the key values read and ［任せる�
   const card = page.getByRole('group', { name: 'ブラウザ操作：AI が書く作業' })
   await expect(card).toContainText('AI がサイトで読んだ値（機械では確かめていません）')
   await expect(card).toContainText('秋のクーポン（番号 3001）')
+  await expect(card.getByText('お客さまからの問い合わせ：納品書の再発行（番号 4）')).toBeVisible()
   await expect(card.getByRole('button', { name: 'やめる' })).toBeVisible()
   await card.getByRole('button', { name: '任せる' }).click()
   // Nothing else is pressed: the card reads main again until the run settled.

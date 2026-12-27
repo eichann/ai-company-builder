@@ -611,7 +611,7 @@ test('a write in doubt may be answered from its time on, to the millisecond; at 
 
 test('the card as shown, by its state alone: the buttons of its phase, the member\'s own value by its name, 催促 as they stand, the question by the time given', () => {
   const shown = (over: Partial<WorkCardShown> = {}): WorkCardShown => ({
-    host: SKILLS.coupons.host, phase: 'ready', values: [{ label: '件名', value: '<<値1>>' }] as never, mine: [{ label: '名前', value: 'みほん' }], sentences: ['書く'], planHash: 'h', card: null, readAt: null, message: null,
+    host: SKILLS.coupons.host, phase: 'ready', values: [{ label: '件名', value: '<<値1>>' }] as never, targets: [], mine: [{ label: '名前', value: 'みほん' }], sentences: ['書く'], planHash: 'h', card: null, readAt: null, message: null,
     result: null, inDoubt: null, trails: [], next: null, screen: null, ...over,
   })
   const ready = workCardView(shown(), T0, undefined)
