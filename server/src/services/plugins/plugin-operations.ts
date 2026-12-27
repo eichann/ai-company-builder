@@ -223,7 +223,7 @@ export function createPluginOperationService(deps: PluginOperationDeps) {
         const authorNow = () => {
           if (deps.roleOf(member.companyId, member.userId) !== member.role) return undefined
           const now = checks.readable(member, recordId)
-          return now ? { member, actor, place: placeOf(now) } : undefined
+          return now ? { member, actor, place: placeOf(now), askedBy: [] } : undefined
         }
         const unmet = () => checks.unmetRules(member.companyId, plugin, {
           object: op.object, recordId, asked, written: translated.properties, by: actor, gives: f => effectiveFieldPolicy(plugin, plugin.mapping, operation, f) !== 'off',
