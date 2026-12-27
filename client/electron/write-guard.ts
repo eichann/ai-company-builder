@@ -56,7 +56,7 @@
  * (sync/reserved-path.ts) stays the safety net.
  */
 import { evaluateWrite, readOnlyMessage, type WriteAccess } from '../shared/write-access'
-import { isOwnPlace, isWindowsFolder, isWindowsPath, isWrittenFromTop, windowsFullPath, writtenFrom } from '../shared/pc-path'
+import { isOwnPlace, isWindowsFolder, isWrittenFromTop, windowsFullPath, writtenFrom } from '../shared/pc-path'
 import { isUnreadFromTop, placeInCompany } from './pc-place'
 import { excludedFolderOf, notDownloadedAgentMessage } from '../shared/sparse-paths'
 import { reservedPathMessage } from '../../shared/types/private-folders'
@@ -520,9 +520,8 @@ function checkGitDir(guard: WriteGuard, target: string, cwd?: string): GuardDeci
  * step (file tools, literal Bash redirects / tee), the paths judged from `cwd`.
  */
 export function decideGitDirWrite(toolName: string, toolInput: Record<string, unknown> | undefined, cwd?: string): GuardDecision {
-  // As the disk has it: a Mac's `//a` is `/a`, where `isWindowsFolder` would read a share.
-  const asOnDisk = (folder: string) => path.sep === '/' && !isWindowsPath(folder) ? path.resolve(folder) : folder
-  const base = cwd && isWrittenFromTop(cwd) ? asOnDisk(cwd) : process.cwd()
+  // `//a` as this system's disk has it: a share on Windows, `/a` on a Mac.
+  const base = !cwd || !isWrittenFromTop(cwd) ? process.cwd() : cwd.startsWith('//') ? path.resolve(cwd) : cwd
   const guard: WriteGuard = { root: base, getAccess: () => undefined }
   for (const target of toolWriteTargets(base, toolName, toolInput)) {
     const unread = refuseUnread(base, target)
