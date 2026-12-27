@@ -17,6 +17,8 @@
  * - the after-read card shows both sides and labels who checked each item; bug 4's soft words;
  * - a `{made}` frame takes only an id this run's maker write returned and the server recorded (none read, none written).
  */
+import { BROWSER_SKILL_LIMITS } from '../../shared/core/browser-skill'
+import { createSeenPlaces, shownTargets, TARGET_WORDS } from '../shared/browser-plan-targets'
 import { BROWSER_OPERATOR_REFUSED_WORDS, type BrowserOperatorRefusal } from '../shared/browser-operator'
 import type { OwnWords } from '../shared/own-words'
 import type { ChoiceQuestion, ChoiceResult } from '../shared/choice-prompt'
@@ -26,12 +28,13 @@ import { readdirSync, readFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
 import {
   workPlanAddresses, workPlanSentences, workWordsShown, BROWSER_WORK_CARD_WORDS as CW, BROWSER_WORK_LIMITS, WORK_NOT_PRESSED_WHILE_SENDING, WORK_PERSON_SENDS, WORK_LABEL_NOT_TYPED, WORK_PREVIEW_FILES, WORK_VALUE_NOT_TYPED, BROWSER_WORK_WORDS as W, afterReadAddress, beforeReadAddress, createdIdOf, frameRequestFor, parseWorkAnswer, readBackUnchanged,
-  WORK_WRITE_SENDING, WORK_WRITE_SENDING_WORDS, WORK_WRITE_WHY_WORDS, WORK_WRITE_WORDS, workPersonPressed, pickFrame, readBackLanded, readHeldWrite, sentBodyWhole, sentFields, workMaterial, workFrameOf, workRefusedWriteLine, workResultCard, workRetrySentence, workStopNext, workWordsForAi, 
+  WORK_WRITE_SENDING, WORK_WRITE_SENDING_WORDS, WORK_WRITE_WHY_WORDS, WORK_WRITE_WORDS, workPersonPressed, pickFrame, readBackLanded, readBackStillBefore, readHeldWrite, sentBodyWhole, sentFields, workMaterial, workFrameOf, workRefusedWriteLine, workResultCard, workRetrySentence, workStopNext, workWordsForAi, 
   type HeldBody, type HeldPageWrite, type HeldPageWriteAnswer, type WorkFrame,
   BROWSER_TRIAL_WORDS as TW, SENT_EMPTY_FOR_AI, workTrialCard, workTrialSeenOf, workWindowSend,
 } from '../shared/browser-frame-writes'
 import { cardChecks } from '../src/features/browser-plans/model'
-import { workEndAfterRefusals, workBusinessOf } from '../shared/browser-work-outcome'
+import { createLookAgain, LOOK_AGAIN_AT_MS } from '../electron/features/browser/look-again'
+import { stillBefore, workEndAfterRefusals, workBusinessOf, type AfterReadResult } from '../shared/browser-work-outcome'
 import { FRAMES_UNREAD_FOR_AI, readBrowserPageSnapshot, type BrowserBrowseSurface, type BrowserPageSnapshot, type BrowserPageWords } from '../shared/browser-browse'
 import { readBrowserCard } from '../shared/browser-inspection'
 import { browserNeverReadFits, browserWriteAnswerKind, browserWriteTarget } from '../../shared/core/browser-frame-match'
@@ -603,6 +606,11 @@ interface WorkWorld {
   showsFrom?: number
   /** The server's answer to an addition to the promise (else taken). */
   promiseAdd?: BrowserLinesAnswer
+  /** When what the site does not show yet is looked for again (absent: never). */
+  lookAgainAtMs?: number[]
+  /** The site's answer to a read: over `reads`, by how often this address was read (from 1). */
+  readAnswer?: (address: string, nth: number) => { status: number; body: string } | null
+  readCounts?: Record<string, number>
   /** The account marker's digest each read gives, in order (the last one repeats); absent: the window cannot read it. */
   accounts?: Array<string | null>
   /** How often the window was asked for the account marker. */
@@ -769,11 +777,12 @@ function workWorld(over: Partial<WorkWorld> = {}) {
   const wiring = wireBrowserWork({
     aiSwitch: () => true, userId: () => w.user ?? 'u-1', context, stopped: () => false, window: () => (shown ? surface : null), registered: () => true,
     ...(w.reopens !== undefined ? { openWindow: async () => { w.calls.push('openWindow'); shown = w.reopens!; return shown ? { kind: 'opened' as const } : { kind: 'none' as const, loginRemoved: false } } } : {}),
-    reader: () => shown ? ({ async read(address) { w.calls.push(`read ${address}`); return w.reads[address] !== undefined ? { status: 200, body: w.reads[address] } : { status: 404, body: '' } }, closed: () => false }) : null,
+    reader: () => shown ? ({ async read(address) { w.calls.push(`read ${address}`); const n = (w.readCounts ??= {})[address] = (w.readCounts[address] ?? 0) + 1; const own = w.readAnswer?.(address, n); if (own === null) throw new Error('no answer'); if (own) return own; return w.reads[address] !== undefined ? { status: 200, body: w.reads[address] } : { status: 404, body: '' } }, closed: () => false }) : null,
     api: api as never, operator: () => operator, cliPath: () => '/bin/claude', parentEnv: () => ({}),
     ...(w.idleMaxMs !== undefined ? { idleMaxMs: w.idleMaxMs } : {}),
     writeStartMs: w.writeStartMs ?? 20,
     pressGapMs: w.pressGapMs ?? 50,
+    lookAgainAtMs: w.lookAgainAtMs ?? [],
     ...(w.now ? { now: w.now } : {}),
     ...(w.onWaiting ? { onWaiting: w.onWaiting } : {}),
     ...(w.carried ? { carried: w.carried } : {}), ...(w.reminders ? { reminders: w.reminders } : {}),
@@ -2016,7 +2025,7 @@ test('a draft run\'s card says which writes may delete or change what exists (th
   assert.equal(sentences.some(x => x.includes(BROWSER_SKILL_DRAFT_WORDS.marks['id-in-body'])), false)
   // Where it writes and reads, address by address, stays on the card apart from what is said first (no address there).
   assert.equal(addresses?.length, 2)
-  assert.match(addresses![0], /^書く先：\/coupons に送る（作る・保存する）：1回まで/)
+  assert.match(addresses![0], /^書く先：\/coupons に送る：1回まで/)
   assert.equal(addresses![1], CW.afterRead(['/coupons/{n}', '/coupons']))
   assert.equal(sentences.some(x => x.includes('/coupons')), false, JSON.stringify(sentences))
   t.wiring.cancel(COMPANY, FRAME_RUN)
@@ -2253,6 +2262,141 @@ test('the read-back: a write whose answer was lost is found done when its own ad
     assert.equal(not.w.calls.includes('frameReport done read-back'), false, `${before} → ${after}`)
     assert.equal(words, workWordsForAi({ kind: 'unknown' }, [], [], [], false, [], DOUBT_LATER))
   }
+})
+
+/** The Skill's one frame writes to /coupons, and names where it is read after. */
+const SLOW = { frameStart: () => ({ kind: 'ok' as const, value: started({ needsApproval: false, afterRead: ['/coupons'] }) }), lookAgainAtMs: [5, 10, 15, 300] }
+const OLD = { status: 200, body: '{"title":"秋のクーポン","seen":1}' }
+const NEW = { status: 200, body: '{"title":"冬のクーポン","seen":2}' }
+
+test('a site slow to show a write: what is not there yet is only read again, four times, and never sent again', async () => {
+  // The first two reads are before the write: as the work begins, and right before it leaves. A clock of the page's own moves with every read.
+  for (const [name, notYet] of [['as before', (n: number) => ({ status: 200, body: `{"title":"秋のクーポン","seen":${n}}` })], ['nothing there', () => ({ status: 404, body: '' })], ['no answer', () => null], ['an error of the site', () => ({ status: 503, body: '' })]] as const) {
+    for (const answered of [true, false]) {
+      const at = (shownFrom: number) => workWorld({
+        ...SLOW, answers: [CLICK_SAVE, DONE_PLAIN], ...(answered ? {} : { site: { requests: [], answer: () => null } }),
+        readAnswer: (_a, n) => (n <= 2 ? OLD : n >= shownFrom ? NEW : notYet(n)),
+      })
+      const seen = at(6)
+      await seen.tool.execute({ site: HOST, task: 'x', skill: 'coupons' })
+      const result = viewOf(seen.wiring)!
+      // One whose answer was lost is read once more, for its card.
+      assert.deepEqual([seen.w.site.requests.length, seen.w.readCounts], [1, { '/coupons': answered ? 6 : 7 }], `${name} ${answered}: stops looking once it is seen`)
+      assert.deepEqual([result.result!.unknown, result.card!.headline.includes(answered ? CW.done : CW.readBackDone)], [[], true], `${name} ${answered}`)
+      const never = at(99)
+      const said = await never.tool.execute({ site: HOST, task: 'x', skill: 'coupons' })
+      assert.deepEqual([never.w.site.requests.length, never.w.readCounts], [1, { '/coupons': 7 }], `${name} ${answered}: two before, one at once, four more`)
+      const last = viewOf(never.wiring)!
+      if (!answered) assert.ok(said.startsWith(W.unknown) && last.result!.confirm, 'the person is asked')
+      else if (name === 'as before') assert.deepEqual([said.startsWith(W.doneStillBefore), last.card!.headline, last.card!.state], [true, CW.doneStillBefore, 'ng'])
+      else assert.ok(said.startsWith(W.doneOnward(false)), said)
+    }
+  }
+})
+
+test('not waited for: a value the site wrote another way, a page that is no data, a login asked for, a write that can prove nothing', async () => {
+  for (const after of [{ status: 200, body: '{"title":"冬のクーポン（済）"}' }, { status: 200, body: '<p>一覧</p>' }, { status: 302, body: '' }, { status: 403, body: '' }]) {
+    const t = workWorld({ ...SLOW, answers: [CLICK_SAVE, DONE_PLAIN], readAnswer: (_a, n) => (n <= 2 ? OLD : after) })
+    await t.tool.execute({ site: HOST, task: 'x', skill: 'coupons' })
+    assert.deepEqual(t.w.readCounts, { '/coupons': 3 }, JSON.stringify(after))
+  }
+  const already = workWorld({ ...SLOW, answers: [CLICK_SAVE], site: { requests: [], answer: () => null }, readAnswer: () => NEW })
+  await already.tool.execute({ site: HOST, task: 'x', skill: 'coupons' })
+  assert.deepEqual(already.w.readCounts, { '/coupons': 3 }, 'it was so before')
+})
+
+test('one field shows the write: the others, given back another way, are not waited for and it is told as different', async () => {
+  for (const [sent, kept] of WRITTEN_ANOTHER_WAY) {
+    const page = (title: string) => ({ status: 200, body: JSON.stringify({ title, b: kept }) })
+    const t = workWorld({ ...SLOW, saveBody: JSON.stringify({ title: '冬のクーポン', b: sent }), answers: [CLICK_SAVE, DONE_PLAIN], readAnswer: (_a, n) => page(n <= 2 ? '秋のクーポン' : '冬のクーポン') })
+    const said = await t.tool.execute({ site: HOST, task: 'x', skill: 'coupons' })
+    assert.deepEqual([t.w.site.requests.length, t.w.readCounts, said.startsWith(W.doneDiffers)], [1, { '/coupons': 3 }, true], sent)
+  }
+})
+
+test('a list’s row the list no longer waits for is looked for once; the list is told that one was looked for in vain', async () => {
+  for (const [waits, shownFrom, reads, vain] of [[true, 99, 7, true], [false, 99, 3, true], [false, 3, 3, false], [true, 5, 5, false]] as const) {
+    const told: Array<boolean | undefined> = []
+    const t = rowRun({ waits, ended: (_o, inVain) => { told.push(inVain) } }, { lookAgainAtMs: SLOW.lookAgainAtMs, frameStart: () => ({ kind: 'ok', value: { ...BOUND({ max: 1, left: 1 }), afterRead: ['/coupons'] } }), readAnswer: (_a, n) => (n <= 2 ? OLD : n >= shownFrom ? NEW : { status: 404, body: '' }) })
+    await t.run
+    assert.deepEqual([t.w.readCounts, told], [{ '/coupons': reads }, [vain]], `${waits} ${shownFrom}`)
+  }
+})
+
+test('a login asked for after it was seen as before ends the wait', async () => {
+  const t = workWorld({ ...SLOW, answers: [CLICK_SAVE, DONE_PLAIN], readAnswer: (_a, n) => (n < 5 ? OLD : { status: 302, body: '' }) })
+  const said = await t.tool.execute({ site: HOST, task: 'x', skill: 'coupons' })
+  assert.deepEqual([t.w.readCounts, said.startsWith(W.doneStillBefore)], [{ '/coupons': 5 }, true])
+})
+
+test('no look begins once the last time has passed, however slow the ones before were', async () => {
+  const slow = async (n: number, ms: number) => {
+    let looks = 0
+    const vain = await createLookAgain(() => true, [10, 20, 60])(async () => { looks++; if (looks === n) await new Promise(r => setTimeout(r, ms)); return false })
+    return [looks, vain]
+  }
+  assert.deepEqual([await slow(1, 90), await slow(2, 90), await slow(0, 0)], [[1, true], [2, true], [4, true]])
+  assert.equal(await createLookAgain(() => true, [10])(async () => true), false, 'seen')
+  assert.equal(await createLookAgain(() => false, [10])(async () => false), false, 'stopped')
+})
+
+test('still as before is not taken back by a last look without an answer, and the turn goes on to no other site', async () => {
+  const t = workWorld({ ...SLOW, answers: [CLICK_SAVE, DONE_PLAIN], readAnswer: (_a, n) => (n < 7 ? OLD : null) })
+  const said = await t.tool.execute({ site: HOST, task: 'x', skill: 'coupons' })
+  assert.ok(said.startsWith(W.doneStillBefore), said)
+})
+
+test('a stop while waiting ends the wait: no further look', async () => {
+  const t = workWorld({ ...SLOW, lookAgainAtMs: [60_000], answers: [CLICK_SAVE, DONE_PLAIN], abortAfterMs: 700, readAnswer: () => OLD })
+  const began = performance.now()
+  await t.tool.execute({ site: HOST, task: 'x', skill: 'coupons' })
+  assert.ok(performance.now() - began < 5_000)
+  assert.deepEqual([t.w.readCounts, t.w.site.requests.length], [{ '/coupons': 3 }, 1])
+})
+
+test('all that is looked for shares the four times, from the first look: 1, 3, 10 and 30 seconds', async () => {
+  assert.deepEqual(LOOK_AGAIN_AT_MS, [1_000, 3_000, 10_000, 30_000])
+  const again = createLookAgain(() => true, [40, 80])
+  const began = performance.now()
+  const at: number[] = []
+  const look = async () => { at.push(performance.now() - began); return false }
+  await again(look)
+  await again(look)
+  assert.equal(at.length, 4)
+  assert.ok(at[1] >= 39 && at[2] >= 79 && at[3] - at[2] < 30, at.join())
+  // Seen at the first time: what is looked for next waits for the second one.
+  const shared = createLookAgain(() => true, [40, 80])
+  const start = performance.now()
+  let looks = 0
+  await shared(async () => ++looks === 2)
+  const later: number[] = []
+  await shared(async () => { later.push(performance.now() - start); return false })
+  assert.ok(later.length === 2 && later[1] >= 79, later.join())
+})
+
+/** A value as it is sent, and as a site that had it already gives it back. */
+const WRITTEN_ANOTHER_WAY = [['', null], ['2026-12-27', '2026-12-27T00:00:00Z'], ['1,000', 1000], ['on', true]] as const
+
+test('readBackStillBefore: on the whole answers, however many fields the page has', () => {
+  const many = Object.fromEntries(Array.from({ length: 60 }, (_, i) => [`f${i}`, i]))
+  const j = (title: string, more: object = {}) => JSON.stringify({ ...many, title, ...more })
+  assert.equal(readBackStillBefore({ title: '冬' }, j('秋'), j('秋', { at: '9:01' })), true)
+  assert.equal(readBackStillBefore({ title: '冬' }, j('秋'), j('冬')), false, 'it is there')
+  assert.equal(readBackStillBefore({ title: '冬' }, j('秋'), j('春')), false, 'it became something else')
+  assert.equal(readBackStillBefore({ title: '冬', price: '1' }, j('秋'), j('秋')), false, 'a field the page never shows proves nothing')
+  assert.equal(readBackStillBefore({ title: '冬', kind: 'x' }, j('秋', { kind: 'x' }), j('秋', { kind: 'x' })), true, 'one was so already')
+  for (const [sent, kept] of WRITTEN_ANOTHER_WAY) assert.equal(readBackStillBefore({ title: '冬', b: sent }, j('秋', { b: kept }), j('冬', { b: kept })), false, `${sent}: the title shows the write`)
+  for (const none of [null, '[]', '<p>']) assert.equal(readBackStillBefore({ title: '冬' }, none, j('秋')), false)
+})
+
+test('stillBefore: every field sent reads as before the write and some of it otherwise than sent; one that turned into what was sent shows the write', () => {
+  const r = (before: AfterReadResult['before'], after: Array<[string, string]>) => ({ pattern: '/x', before, after, sent: { a: '1', b: '2' } })
+  assert.equal(stillBefore(r([['a', '0'], ['b', '0'], ['at', '9:00']], [['a', '0'], ['b', '0'], ['at', '9:01']])), true)
+  assert.equal(stillBefore(r([['a', '0'], ['b', '0']], [['a', '1'], ['b', '0']])), false, 'one shows: the other is written another way, or was not taken')
+  assert.equal(stillBefore(r([['a', '1'], ['b', '0']], [['a', '1'], ['b', '0']])), true, 'one was so already')
+  assert.equal(stillBefore(r([['a', '0'], ['b', '0']], [['a', '5'], ['b', '0']])), false, 'it became something else')
+  assert.equal(stillBefore(r([['a', '0'], ['b', '0']], [['a', '1'], ['b', '2']])), false, 'it is there')
+  for (const none of [null, 'created'] as const) assert.equal(stillBefore(r(none, [['a', '0'], ['b', '0']])), false)
 })
 
 test('readBackLanded: every sent value and a change, on the whole answers, nothing less', () => {
@@ -2498,7 +2642,7 @@ test('a one-off request: what the card showed it writes to is not asked about ag
     if (asked) { t.wiring.allow(COMPANY, FRAME_RUN, false); await t.done }
     return { card, asked: asked?.ask?.items ?? null, sent: t.w.site.requests.length, told: JSON.stringify([t.w.promises, t.w.materials.at(-1)]) }
   }
-  const on = ['人数を増やした時の料金（番号 4）：送る（作る・保存する）']
+  const on = ['人数を増やした時の料金（番号 4）：送る /tickets/4/reply', '送る：/customers/（番号）/save']
   const same = await run('/tickets/4/reply')
   assert.deepEqual([same.card, same.asked, same.sent], [on, null, 1])
   assert.equal(same.told.includes('人数を増やした時の料金（'), false, 'the name stays on the card')
@@ -2508,17 +2652,20 @@ test('a one-off request: what the card showed it writes to is not asked about ag
   }
   // Each frame is let go its own item alone.
   const both = await run('/customers/4/save', { shows: { address: '/tickets/4', title: '人数を増やした時の料金', elements: [...snapshot().elements, { ref: 9, role: 'link', name: '見本商事', path: '/customers/9', logLabel: '' }] } }, { targets: [...targets, { path: '/customers/9', name: '見本商事' }] })
-  assert.deepEqual([both.card, both.asked], [[`${on[0]} /tickets/4/reply`, '見本商事（番号 9）：送る（作る・保存する） /customers/9/save'], [CW.askTarget('4')]])
+  assert.deepEqual([both.card, both.asked], [[on[0], '見本商事（番号 9）：送る /customers/9/save'], [CW.askTarget('4')]])
   // A number among the values it puts in names nothing it writes to.
   assert.deepEqual((await run('/customers/4/save', {}, { values: [{ label: '数量', value: '4' }] })).asked, [CW.askTarget('4')])
   // A given value says what is written to only while it is not what the write carries as something else.
   const count = enteredField({ key: 'count', name: 'count', heading: '数量', value: '4', words: '4' })
-  const given = (values: typeof PERSON) => run('/tickets/4/reply', { saveBody: '{"count":"4"}', heldPage: { entered: async () => [count] } }, { targets: [] }, values)
+  const given = (values: typeof PERSON) => run('/tickets/4/reply', {
+    saveBody: '{"count":"4"}', heldPage: { entered: async () => [count] }, frameStart: () => ({ kind: 'ok', value: { ...started({ needsApproval: true, adhoc: true }), frames: [frames[0]] } }),
+  }, { writes: [{ method: 'POST', path: frames[0].path, max: 1 }], targets: [] }, values)
   assert.deepEqual((await given([{ label: '数量', value: '4' }])).asked, [CW.askTarget('4')])
   assert.deepEqual((await given([{ label: '数量', value: '4' }, { label: '問い合わせの番号', value: '4' }])).asked, null)
   // Where the card says what a write is to, a given amount names no other item of it; a write it says nothing of goes by the given values.
+  const alone = (path: string, values: typeof PERSON, fields: Record<string, string> = {}) => run(path, { ...(fields._method ? { saveBody: JSON.stringify({ title: '冬のクーポン', ...fields }) } : {}), frameStart: () => ({ kind: 'ok', value: { ...started({ needsApproval: true, adhoc: true }), frames: [{ ...frames[1], fields }] } }) }, { writes: [{ method: 'POST', path: frames[1].path, max: 1, ...(fields._method ? { fields } : {}) }], targets: [] }, values)
   assert.deepEqual((await run('/tickets/7/reply', {}, {}, [{ label: '金額', value: '7' }])).asked, [CW.askTarget('7')])
-  assert.deepEqual((await run('/customers/7/save', {}, {}, [{ label: '会員番号', value: '7' }])).asked, null)
+  assert.deepEqual((await alone('/customers/7/save', [{ label: '会員番号', value: '7' }])).asked, null)
   // Answer 4, close 7: the two are never let go for each other's write.
   const pair = ['/tickets/{n}/reply', '/tickets/{n}/close'].map((path, i) => ({ frame: i + 1, method: 'POST', path, fields: {}, max: 1, used: 0, left: 1 }))
   const two = (to: string) => run(to, {
@@ -2526,6 +2673,16 @@ test('a one-off request: what the card showed it writes to is not asked about ag
     frameStart: () => ({ kind: 'ok', value: { ...started({ needsApproval: true, adhoc: true }), frames: pair } }),
   }, { writes: pair.map(({ method, path, max }) => ({ method, path, max })), targets: [{ ...targets[0], write: 1 }, { path: '/tickets/7', name: '納品書の再発行', write: 2 }] })
   for (const [to, id] of [['/tickets/7/reply', '7'], ['/tickets/4/close', '4']]) assert.deepEqual((await two(to)).asked, [CW.askTarget(id)], to)
+  // 「4番に返信、7番を閉じて」 by numbers alone: each stands on the card with its one act, and is let go for that one.
+  const NUMBERS = [{ label: '返信する番号', value: '4' }, { label: '閉じる番号', value: '7' }]
+  const byNumber = (to: string, plan: Record<string, unknown> = {}) => run(to, { shows: { address: '/tickets', title: '一覧' }, frameStart: () => ({ kind: 'ok', value: { ...started({ needsApproval: true, adhoc: true }), frames: pair } }) },
+    { writes: pair.map(({ method, path, max }) => ({ method, path, max })), targets: [{ path: '/tickets/4', name: '4', write: 1 }, { path: '/tickets/7', name: '7', write: 2 }], ...plan }, NUMBERS)
+  const right = await byNumber('/tickets/7/close')
+  assert.deepEqual([right.card, right.asked, right.sent], [['番号 4（名前は確かめられていません）：送る /tickets/4/reply', '番号 7（名前は確かめられていません）：送る /tickets/7/close'], null, 1])
+  for (const [to, id] of [['/tickets/4/close', '4'], ['/tickets/7/reply', '7']]) assert.deepEqual((await byNumber(to)).asked, [CW.askTarget(id)], to)
+  // Nothing of it on the card: the numbers alone say neither which act is for which, nor that one is to be deleted.
+  assert.deepEqual((await byNumber('/tickets/7/close', { targets: [] })).asked, [CW.askTarget('7')])
+  assert.deepEqual((await alone('/customers/7/save', [{ label: '会員番号', value: '7' }], { _method: 'DELETE' })).asked, [CW.askTarget('7')])
   // A write the person presses themselves says its address and all it carries on that card: no question comes before it.
   const own = await oneOff({
     savePath: '/tickets/7/reply', press: true,
@@ -2533,17 +2690,30 @@ test('a one-off request: what the card showed it writes to is not asked about ag
   }, [])
   let now: BrowserWriteView | undefined
   for (let i = 0; i < 400 && !now?.press && !now?.ask; i++) { now = viewOf(own.wiring); await new Promise(resolve => setTimeout(resolve, 5)) }
-  assert.deepEqual([now?.ask, now?.press !== undefined], [undefined, true])
+  // Answered before it is judged: a question left open would hold the test instead of failing it.
+  const before = now?.ask?.items ?? null
+  if (before) { own.wiring.allow(COMPANY, FRAME_RUN, false); await own.done }
+  assert.deepEqual([before, now?.press !== undefined], [null, true])
   await own.wiring.press(COMPANY, FRAME_RUN, now?.press?.seq ?? 0, true)
   await own.done
   // What is let go must be read on the card: out of shape, no card.
   const card = { ...JSON.parse(JSON.stringify(viewOf(own.wiring))), card: null }
-  for (const bad of [[4], '4', Array.from({ length: 9 }, () => 'a'), ['a'.repeat(401)]]) assert.equal(readBrowserWriteView({ ...card, targets: bad }, () => null), null)
-  assert.ok(readBrowserWriteView({ ...card, targets: ['a'] }, () => null))
+  for (const bad of [[4], '4', Array.from({ length: 33 }, () => 'a'), ['a'.repeat(1001)]]) assert.equal(readBrowserWriteView({ ...card, targets: bad }, () => null), null)
+  // As many writes and as long addresses and names as a plan may have never cost the card.
+  const long = (i: number, name: string) => ({ method: 'POST' as const, path: `/${'p'.repeat(BROWSER_SKILL_LIMITS.path - 8)}${i}/{n}`, query: 'q'.repeat(BROWSER_SKILL_LIMITS.writeQuery), fields: {}, name })
+  const sixteen = Array.from({ length: BROWSER_SKILL_LIMITS.writes }, (_, i) => long(i, '名'.repeat(80)))
+  const rows = shownTargets(sixteen.map((f, i) => ({ path: f.path.replace('{n}', '9'.repeat(64)), name: f.name, write: i + 1 })), createSeenPlaces(), sixteen, [{ value: '9'.repeat(64) }])
+  assert.ok(readBrowserWriteView({ ...card, targets: TARGET_WORDS.values(rows) }, () => null))
   for (const to of ['/tickets/4/reply', '/tickets/7/close']) assert.deepEqual((await two(to)).asked, null, to)
   // Not on the card, or not taken by the server: asked as ever.
   assert.deepEqual((await run('/tickets/4/reply', {}, { targets: [{ path: '/tickets/5', name: '別の件名' }] })).asked, [CW.askTarget('4')])
   assert.deepEqual((await run('/tickets/4/reply', { promiseAdd: { kind: 'no-answer' } })).asked, [CW.askTarget('4')])
+})
+
+test('a one-off plan calls a POST only a send, in sight and folded: it may delete; a procedure says it as ever', () => {
+  const frames = [{ frame: 1, method: 'POST', path: '/orders/update', query: 'id=13', fields: {}, max: 1 }] as unknown as Parameters<typeof workPlanSentences>[0]['frames']
+  assert.deepEqual([workPlanSentences({ summary: '直します', affects: '', frames, oneOff: true })[1], workPlanSentences({ summary: '直します', affects: '', frames })[1]], ['サイトへ書くこと：送る 1回まで', 'サイトへ書くこと：送る（作る・保存する） 1回まで'])
+  assert.deepEqual([workPlanAddresses(frames, [], true), workPlanAddresses(frames)].map(([a]) => a.includes('（作る・保存する）')), [false, true])
 })
 
 test('a plan of as many values as one may name comes on the card whole, and none of them is asked about again', async () => {
@@ -3514,7 +3684,7 @@ const accountRun = async (accounts: Array<string | null>, over: Partial<WorkWorl
   const t = workWorld({ promise: true, answers: [CLICK_SAVE, CLICK_SAVE, DONE_PLAIN], accounts, frameStart: () => ({ kind: 'ok', value: { ...BOUND({ max: 2, left: 2 }), accountMarker: 'acct-id' } }), ...over })
   const { words } = await t.wiring.work({
     companyId: COMPANY, conversationId: 'c-1', companyRoot: null, site: HOST, task: '1件', skill: 'coupons', said: [], values: PERSON, items: [], signal: new AbortController().signal, onCard: () => {},
-    row: { unfit: () => null, sameAccount: () => true, let: async () => ({ id: 'br_1', part: 'p' }), ask: async () => 'denied', ended: e => { seen.push(e) } },
+    row: { unfit: () => null, waits: true, sameAccount: () => true, let: async () => ({ id: 'br_1', part: 'p' }), ask: async () => 'denied', ended: e => { seen.push(e) } },
   })
   return { ...t, words, end: seen[0], result: viewOf(t.wiring)?.result, card: viewOf(t.wiring)?.card }
 }
@@ -4357,7 +4527,7 @@ test('a draft run meets the long-text road: "<<値N>>" types the person\'s text 
   assert.deepEqual(t.w.typed, [value])
   // The draft's write promises no field (`body: []`): the field is asked by name on ［書いてよい］, nothing sent yet.
   assert.deepEqual(asked?.ask?.items, [CW.askField('title')])
-  assert.deepEqual([asked?.ask?.does, asked?.ask?.address], ['送る（作る・保存する）', '/coupons'])
+  assert.deepEqual([asked?.ask?.does, asked?.ask?.address], ['送る', '/coupons'])
   assert.deepEqual(t.w.site.requests, [])
   t.wiring.allow(COMPANY, FRAME_RUN, true)
   await running
@@ -4373,7 +4543,7 @@ const rowRun = (row: Partial<BrowserWorkRow>, over: Partial<WorkWorld> = {}, sig
   const ends = () => t.w.calls.filter(c => c.startsWith('frameEnd')).length
   const run = t.wiring.work({
     companyId: COMPANY, conversationId: 'c-1', companyRoot: null, site: HOST, task: '一覧の1行', skill: 'coupons', said: [], values: PERSON, items: [], signal, onCard: () => {},
-    row: { unfit: () => null, sameAccount: () => true, let: async () => ({ id: 'br_1', part: 'p' }), ask: async () => 'denied', ended: e => { seen.push({ ...e, ends: ends() }) }, ...row },
+    row: { unfit: () => null, waits: true, sameAccount: () => true, let: async () => ({ id: 'br_1', part: 'p' }), ask: async () => 'denied', ended: e => { seen.push({ ...e, ends: ends() }) }, ...row },
   })
   return { ...t, run, seen, ends }
 }

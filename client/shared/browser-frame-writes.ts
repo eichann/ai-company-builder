@@ -27,7 +27,7 @@ import type { BrowserWriteOutcome, BrowserWriteSteps } from './browser-runner'
 import type { HeldPart } from './browser-attach'
 import type { EnteredField } from './browser-entered'
 import type { CarriedElsewhere } from './browser-form-sends'
-import { planTargetsOf, type PlanTarget } from './browser-plan-targets'
+import { doesOf, planTargetsOf, type PlanTarget } from './browser-plan-targets'
 import { pressValueShowable } from './shown-value'
 import { said } from './browser-point'
 import { BROWSER_WORDS } from './browser-operation'
@@ -698,13 +698,25 @@ export function readBackLanded(sent: Readonly<Record<string, string>> | null, be
   if (!sent || !was || !now) return false
   const fields = Object.entries(sent)
   if (fields.length === 0) return false
-  const plain = (o: Record<string, unknown>, k: string): string | null => {
-    if (!Object.prototype.hasOwnProperty.call(o, k)) return null
-    const x = o[k]
-    return typeof x === 'string' ? x : typeof x === 'number' || typeof x === 'boolean' ? String(x) : null
-  }
-  const same = (x: string | null, v: string) => x !== null && browserValueText(x) === browserValueText(v)
-  return fields.every(([k, v]) => same(plain(now, k), v)) && fields.some(([k, v]) => { const b = plain(was, k); return b !== null && !same(b, v) })
+  return fields.every(([k, v]) => sameText(plainField(now, k), v)) && fields.some(([k, v]) => { const b = plainField(was, k); return b !== null && !sameText(b, v) })
+}
+const plainField = (o: Record<string, unknown>, k: string): string | null => {
+  if (!Object.prototype.hasOwnProperty.call(o, k)) return null
+  const x = o[k]
+  return typeof x === 'string' ? x : typeof x === 'number' || typeof x === 'boolean' ? String(x) : null
+}
+const sameText = (x: string | null, v: string) => x !== null && browserValueText(x) === browserValueText(v)
+/**
+ * Whether such a write may only not show yet, on the same whole answers: some of what was sent reads otherwise, and every
+ * field sent reads as it did before (for the card's rows, and why: `stillBefore`).
+ */
+export function readBackStillBefore(sent: Readonly<Record<string, string>> | null, before: string | null, after: string | null): boolean {
+  const was = jsonObject(before)
+  const now = jsonObject(after)
+  if (!sent || !was || !now) return false
+  const fields = Object.entries(sent)
+  return fields.some(([k, v]) => !sameText(plainField(now, k), v))
+    && fields.every(([k]) => { const b = plainField(was, k); return b !== null && sameText(plainField(now, k), b) })
 }
 /**
  * "Sent is not done": a refused write is known **not saved** only when its own address, read right before it and again
@@ -1020,7 +1032,7 @@ const WORK_INTRO = (what: string) => `あなたは会社が登録したサイト
 const WORK_PLAN_VALUES_LINE = `values には、このあとサイトに入れる値を全部書く（あなたが考える文章、選ぶ選択肢、付ける印、日付も。${BROWSER_WORK_LIMITS.values} 個まで）。label は画面の欄の見出しのまま、value は入れる文字・選ぶ選択肢の文字のまま（印は「付ける」か「外す」）。人はここで見た値だけを承認し、本番では同じ文字を入れる。あなたが考える文章は、そのまま1回で入れられるように ${BROWSER_BROWSE_LIMITS.typeText - 20} 字まで・改行なしで書ききる。person.values の値は、もう見せてあるので書かない。`
 
 /** What is written to is on the plan's card too, by the site's own name for it (browser-plan-targets.ts): seen there, it is not asked about again. */
-const WORK_PLAN_TARGETS_LINE = 'targets には、書く先が前からある物（番号で決まる1件）の時だけ、その物を全部書く（なければ []）。writes の path の番号の所は {n} にする。{"write":<writes の何番目か。1 から>,"path":"<その物のページのアドレス。下見で一度開く>","name":"<そのページに書いてある、その物の名前や件名。1字も変えずに写す>"}。'
+const WORK_PLAN_TARGETS_LINE = 'targets には、書く先が前からある物（番号で決まる1件）の時だけ、その物を全部書く（なければ []）。writes の path は、書く物を表す番号の所だけ {n} にする（店や親の番号のように、どの物でも同じ番号はそのまま書く）。{"write":<writes の何番目か。1 から>,"path":"<その物のページのアドレス。下見で一度開く>","name":"<そのページに書いてある、その物の名前や件名。1字も変えずに写す>"}。'
 
 /** What a form sends unseen may say which item is written to: the app compares it with the preview's (browser-form-sends.ts), but for the names that say nothing of that. */
 const WORK_PLAN_VARIES_LINE = 'sendsTo の hidden は、そのフォームが送る、画面に出ていない欄の名前。varies には、書く writes の hidden のうち、どの相手・どの物に書くかと関係ない欄の名前だけを書く（開くたびに変わる合言葉、作業の中で選ぶと変わる欄）。迷う欄は書かない。無ければ []。'
@@ -1352,6 +1364,7 @@ export const BROWSER_WORK_WORDS = {
   done: '済みました。読み直して、約束した値と送った値になっていることを確かめました。したことと読み直した結果はカードとして相談に出しました。サイトの内容はカードにだけ出ていて、あなたには見えません。内容を推測して書かず、ユーザーにカードを見るよう伝えて、次の作業に進んでください。',
   doneUnconfirmed: '書き込みは送り、サイトは受け付けました。ただ、読み直して約束どおりになったかは確かめられませんでした（止まってはいません）。したことはカードとして相談に出しました。サイトの内容はカードにだけ出ていて、あなたには見えません。内容を推測して書かず、ユーザーにカードを見て、サイトの画面で確かめるよう伝えてください。',
   doneRefused: 'サイトがエラーを返した書き込みがあり、そのあと直して送れてもいません。済んでいないかもしれません。済んだ・受け付けられたと伝えないでください。カードとして相談に出しました。サイトの内容はカードにだけ出ていて、あなたには見えません。内容を推測して書かず、ユーザーにカードを見て、サイトの画面で確かめるよう伝えてください。',
+  doneStillBefore: '書き込みは送り、サイトは受け付けましたが、読み直しても、まだ送る前の値のままでした。入ったかは分かりません（反映が遅いだけかもしれません）。同じ書き込みをもう一度頼まないでください。カードとして相談に出しました。サイトの内容はカードにだけ出ていて、あなたには見えません。内容を推測して書かず、ユーザーにカードを見て、サイトの画面で確かめるよう伝えてください。',
   doneDiffers: '書き込みは送り、サイトは受け付けましたが、読み直すと、約束した値や送った値と違う項目がありました。カードとして相談に出しました。サイトの内容はカードにだけ出ていて、あなたには見えません。内容を推測して書かず、ユーザーにカードを見て、サイトの画面で確かめるよう伝えてください。',
   unknown: '分からない書き込みがあります（送ったあと、サイトが受け付けたか確かめられませんでした）。もう一度は送りません。ユーザーに、カードを見てサイトの画面で確かめてもらってください。',
   /** After `unknown`: the login ran out at the send. */
@@ -1434,7 +1447,7 @@ export function workWordsForAi(end: WorkEnd, items: readonly string[], unread: r
   const stoppedFooter = end.kind !== 'stopped' || !end.nothingWritten ? WW.stoppedFooter
     : `${WW.nothingWrittenFooter}${workMayAskAgain(end) ? (onward ? WW.askAgainNow : WW.askAgainLater) : ''}`
   const headings = [...unread.map(n => items[n - 1]).filter((h): h is string => typeof h === 'string'), ...unreadAddresses]
-  const doneWords = end.kind === 'done' ? (onward ? WW.doneOnward(end.business === 'matched') : end.business === 'matched' ? WW.done : end.business === 'differs' ? WW.doneDiffers : end.business === 'refused' ? WW.doneRefused : end.business === 'nothing-sent' ? (end.notReached?.length ? WW.doneNotReached(end.notReached) : WW.doneNothingSent) : WW.doneUnconfirmed) : ''
+  const doneWords = end.kind === 'done' ? (onward ? WW.doneOnward(end.business === 'matched') : end.business === 'matched' ? WW.done : end.business === 'differs' ? WW.doneDiffers : end.business === 'still-before' ? WW.doneStillBefore : end.business === 'refused' ? WW.doneRefused : end.business === 'nothing-sent' ? (end.notReached?.length ? WW.doneNotReached(end.notReached) : WW.doneNothingSent) : WW.doneUnconfirmed) : ''
   const lines = end.kind === 'done' ? [doneWords] : end.kind === 'unknown' ? [WW.unknown, ...(end.signedOut ? [WW.unknownSignedOut] : [])] : [`${WW.stoppedBy[end.why]}${end.refusedWrite ? WW.alsoRefused : ''}`, asked === 'login' ? WW.loginFooter : asked ? WW.askedFooter : end.why === 'need-login' ? WW.loginAgainFooter : stoppedFooter]
   if (end.kind !== 'done' || buttons.now.length + buttons.later.length > 0) lines.push(WW.buttons(buttons))
   if (headings.length > 0) lines.push(WW.unread(headings))
@@ -1530,6 +1543,8 @@ export const BROWSER_WORK_CARD_WORDS = {
   doneNothingSent: 'サイトには何も送っていません。AI は終わったと答えましたが、送るところまで行っていません。サイトの画面で確かめてください。',
   doneRefused: 'サイトがエラーを返しました。済んでいないかもしれません。サイトの画面で確かめてください。',
   doneDiffers: '送りました（サイトは受け付けました）が、読み直すと違う項目があります。サイトの画面で確かめてください。',
+  /** Looked for again and still as before the send: slow to show, or not saved; nobody can tell which. */
+  doneStillBefore: '送りました（サイトは受け付けました）が、読み直しても、まだ送る前の値のままです。入ったかは分かりません。もう一度送る前に、サイトの画面で確かめてください。',
   /** The row of a value the run promised (the person's own, or approved on a card). */
   promised: '約束した値',
   promisedDiffers: '約束した値と、読み直した値が違う項目があります。サイトの画面で確かめてください。',
@@ -1672,15 +1687,16 @@ export function workCardButtons(view: Partial<Pick<BrowserWriteView, 'next' | 'f
  * The plan card's sentences: what will be done, who else is affected, what is done at the site and how many times at most.
  * A write no card asks about again (not `confirm: person`) says here what it carries: ［任せる］ is the last look at it.
  */
-export function workPlanSentences(input: { summary: string; affects: string; frames: readonly WorkFrame[] }): string[] {
+export function workPlanSentences(input: { summary: string; affects: string; frames: readonly WorkFrame[]; oneOff?: boolean }): string[] {
   const times = new Map<string, number>()
-  for (const f of input.frames) times.set(browserSkillWriteDoes(f), (times.get(browserSkillWriteDoes(f)) ?? 0) + f.max)
+  const does = input.oneOff ? doesOf : browserSkillWriteDoes
+  for (const f of input.frames) times.set(does(f), (times.get(does(f)) ?? 0) + f.max)
   return [input.summary, ...(input.affects.trim() ? [CW.affects(input.affects)] : []), ...(times.size > 0 ? [CW.does([...times])] : []),
     ...input.frames.flatMap((f, i) => (f.confirm === 'person' || CW.carries(f) === '' ? [] : [`${CW.frameAt(i, input.frames.length)}の${CW.carries(f)}`]))]
 }
 /** Each frame whole — its address, its fixed fields, its count — and where the run reads after it: what the plan's check needs, folded. */
-export const workPlanAddresses = (frames: readonly WorkFrame[], afterRead: readonly string[] = []): string[] =>
-  [...frames.map((f, i) => `${CW.frameAt(i, frames.length)}：${browserSkillWriteLine(frameWrite(f))}`), ...(afterRead.length > 0 ? [CW.afterRead(afterRead)] : [])]
+export const workPlanAddresses = (frames: readonly WorkFrame[], afterRead: readonly string[] = [], oneOff = false): string[] =>
+  [...frames.map((f, i) => `${CW.frameAt(i, frames.length)}：${oneOff ? browserSkillWriteLine(frameWrite(f)).replace(`に${browserSkillWriteDoes(f)}：`, `に${doesOf(f)}：`) : browserSkillWriteLine(frameWrite(f))}`), ...(afterRead.length > 0 ? [CW.afterRead(afterRead)] : [])]
 
 const read = (text: string): BrowserCardValue => ({ status: 'read', text })
 /** A read value as the card shows it: at most `afterValue` characters (compared whole before this). */
@@ -1776,7 +1792,7 @@ export function workResultCard(input: WorkCardInput): BrowserCard {
   // "The site answered success" is not "done" (agent-browser.md "Sent is not done"): the card is all ✓ only when reading back
   // matched what the run promised and sent; a run nothing could be compared for is not ✓ (Codex review point 8).
   const business = input.end.kind === 'done' ? input.end.business ?? 'unconfirmed' : null
-  const state: BrowserCard['state'] = input.end.kind !== 'done' ? 'not_read' : checks.length > 0 || business === 'differs' || business === 'refused' ? 'ng' : business === 'matched' ? 'all_ok' : 'not_read'
+  const state: BrowserCard['state'] = input.end.kind !== 'done' ? 'not_read' : checks.length > 0 || business === 'differs' || business === 'still-before' || business === 'refused' ? 'ng' : business === 'matched' ? 'all_ok' : 'not_read'
   // Frames it could not read: in sight when it stopped or missed something they may hold; else a closer look (`notes`).
   const frames = input.framesUnread ? framesUnreadOnCard(input.framesUnread) : null
   const framesInSight = frames !== null && (input.end.kind !== 'done' || input.missed === true)
@@ -1784,7 +1800,7 @@ export function workResultCard(input: WorkCardInput): BrowserCard {
     title: CW.resultTitle,
     state,
     // A stop: its fixed reason once, then whether anything was sent at all (`nothingWritten`, as the AI is told it).
-    headline: input.end.kind === 'done' ? (business === 'refused' ? CW.doneRefused : business === 'matched' ? `${CW.done}${receiptsLine(input.receipts)}` : business === 'differs' ? `${CW.doneDiffers}${receiptsLine(input.receipts)}` : business === 'nothing-sent' ? (input.end.notReached?.length ? CW.doneNotReached(input.end.notReached) : CW.doneNothingSent)
+    headline: input.end.kind === 'done' ? (business === 'refused' ? CW.doneRefused : business === 'matched' ? `${CW.done}${receiptsLine(input.receipts)}` : business === 'differs' ? `${CW.doneDiffers}${receiptsLine(input.receipts)}` : business === 'still-before' ? `${CW.doneStillBefore}${receiptsLine(input.receipts)}` : business === 'nothing-sent' ? (input.end.notReached?.length ? CW.doneNotReached(input.end.notReached) : CW.doneNothingSent)
       : input.receipts?.length ? CW.doneReceipt(input.receipts) : CW.doneUnconfirmed) : input.end.kind === 'unknown' ? CW.unknown
       : `${WW.stoppedBy[input.end.why]}${input.end.refusedWrite ? WW.alsoRefused : ''}${input.end.nothingWritten ? CW.stoppedNothingSent : CW.stoppedSplit}`,
     sections,
@@ -1808,8 +1824,8 @@ export const writeLineSaid = (line: string): string =>
  * Where a write that waits for the person goes and what it does there: the kind, for the card's top line, in the words the
  * plan's line uses (`browserSkillWriteDoes`, never the method's name), and the frame's whole address, one press away.
  */
-export const workWaitingLine = (f: Pick<WorkFrame, 'method' | 'path' | 'query' | 'fields'>): { does: string; address: string } =>
-  ({ does: browserSkillWriteDoes(f), address: `${f.path}${f.query === null ? '' : `?${browserSkillQueryWords(f.query)}`}` })
+export const workWaitingLine = (f: Pick<WorkFrame, 'method' | 'path' | 'query' | 'fields'>, oneOff = false): { does: string; address: string } =>
+  ({ does: oneOff ? doesOf(f) : browserSkillWriteDoes(f), address: `${f.path}${f.query === null ? '' : `?${browserSkillQueryWords(f.query)}`}` })
 
 /**
  * The card's line of a held write refused as outside every frame (incident 2026-11-27: 「POST（枠の外）」 told nobody what

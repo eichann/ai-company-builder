@@ -1094,6 +1094,9 @@ export function pageMaterial(p: BrowserPageSnapshot): unknown {
   }
 }
 
+/** Said beside the company's steps, in the material itself (no prompt line for a run without them). */
+export const COMPANY_STEPS_HOW = '会社が決めた、このサイトの進み方。これに沿い、画面が違う時は自分で道を探す。'
+
 /** The material of one step: the request (outside text), the page now (outside text), the operator's own steps so far. */
 export function browseMaterial(input: {
   task: string
@@ -1105,10 +1108,13 @@ export function browseMaterial(input: {
   round: number
   /** What was wrong with its last answer (the app's fixed sentence), or null: none. */
   retry?: string | null
+  /** The company's own steps of this site (its shared Skill), or absent: the operator finds the way. */
+  steps?: string | null
 }): unknown {
   const o = (s: string): OutsideValue => outsideValue(s)
   return {
     task: o(input.task),
+    ...(input.steps ? { companySteps: { how: COMPANY_STEPS_HOW, text: input.steps } } : {}),
     items: input.items.map((heading, i) => ({ number: i + 1, heading: o(heading) })),
     page: pageMaterial(input.page),
     history: input.history.map(h => ({ ...h })),
@@ -1155,6 +1161,7 @@ export function browseHeading(v: unknown): string | null {
 
 export const BROWSER_BROWSE_WORDS = {
   off: 'ブラウザ操作は、このアプリではまだ使えません。ユーザーにそう伝えてください。',
+  badPart: 'part（会社の Skill の名前）と record（記録の id）を書き、site・task・items・answers は書かずに、もう一度呼んでください。with は、名前が違う欄だけを { 部品の項目: 記録の欄 } で書きます。サイトは見ていません。',
   badInput: '頼み方の形が正しくありません。site（下の一覧のサイト）、task（してほしいことを文で）、items（読んでほしいものの見出し。10個まで、各40字まで）を入れて、もう一度呼んでください。',
   badAnswers: 'answers の形が正しくありません。答えの候補を2〜6個、同じものを入れずに、各60字まで（「」は使わない）で入れて、もう一度呼んでください。',
   notAllowed: 'このサイトは、会社の設定でいまは使えません。ユーザーにそう伝えてください。',
@@ -1210,6 +1217,7 @@ export const BROWSER_BROWSE_CARD_WORDS = {
   /** A value the app read off the page itself, where the AI pointed. */
   readFrom: (text: string, line: string) => `${text}（画面の行：「${line}」）`,
   toldAi: '「頼んだもの」のうち、数字と日付は相談の AI にも渡しました。番号と画面の行は渡していません。',
+  toldAiChoice: '「頼んだもの」のうち、数字と日付と、会社が決めた選択肢のどれかは、相談の AI にも渡しました。番号と画面の行は渡していません。',
   note: 'AI がサイトの画面を読んでまとめたものです。機械で確かめた値ではありません。大事な値は、サイトの画面で確かめてください。',
 } as const
 
@@ -1223,7 +1231,7 @@ export function browseCard(input: {
   outcome: { kind: 'done'; result: string } | { kind: 'stopped'; why: BrowserBrowseStop }
   unread: readonly number[]
   /** The headings whose value the app read off the page itself (browser-carried.ts), each shown with the page's line. */
-  carried?: ReadonlyArray<{ label: string; text: string; from: { line: string } }>
+  carried?: ReadonlyArray<{ label: string; text: string; shown?: string; from: { line: string } }>
   /** The card shows a reading with its grounds and its picture, itself told as an AI's: no second note about it. */
   reading?: boolean
   /** The most frames it could not read on one page it saw. */
@@ -1247,12 +1255,12 @@ export function browseCard(input: {
         heading: C.asked,
         rows: input.items.map((h, i) => ({
           label: h,
-          value: done && !input.unread.includes(i + 1) ? { status: 'read' as const, text: carriedOf(h) ? C.readFrom(carriedOf(h)!.text, carriedOf(h)!.from.line) : C.readOk } : { status: 'unreadable' as const },
+          value: done && !input.unread.includes(i + 1) ? { status: 'read' as const, text: carriedOf(h) ? C.readFrom(carriedOf(h)!.shown ?? carriedOf(h)!.text, carriedOf(h)!.from.line) : C.readOk } : { status: 'unreadable' as const },
         })),
       }] : []),
     ],
     checks: [],
-    notes: [...(input.reading ? [] : [C.note]), ...(input.carried?.length ? [C.toldAi] : []), ...(aside ? [] : frames)],
+    notes: [...(input.reading ? [] : [C.note]), ...(input.carried?.length ? [input.carried.some(v => v.shown !== undefined) ? C.toldAiChoice : C.toldAi] : []), ...(aside ? [] : frames)],
     ...(aside && frames.length > 0 ? { asides: frames } : {}),
   }
 }

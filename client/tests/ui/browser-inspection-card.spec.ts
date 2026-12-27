@@ -80,7 +80,7 @@ test('a write run\'s card: the plan shows the key values read and ［任せる�
   const card = page.getByRole('group', { name: 'ブラウザ操作：AI が書く作業' })
   await expect(card).toContainText('AI がサイトで読んだ値（機械では確かめていません）')
   await expect(card).toContainText('秋のクーポン（番号 3001）')
-  await expect(card.getByText('お客さまからの問い合わせ：納品書の再発行（番号 4）')).toBeVisible()
+  await expect(card.getByText('送る：/coupons', { exact: true })).toBeVisible()
   await expect(card.getByRole('button', { name: 'やめる' })).toBeVisible()
   await card.getByRole('button', { name: '任せる' }).click()
   // Nothing else is pressed: the card reads main again until the run settled.
@@ -275,6 +275,18 @@ test('the plan before ［任せる］: what the write carries is in sight, its a
   await expect(address).toBeHidden()
   await page.getByText('くわしく', { exact: true }).click()
   await expect(address).toBeVisible()
+})
+
+test('the plan before ［任せる］: which record, by its name or its number alone, and what is done to each stand in sight', async ({ page }) => {
+  const state = await openPreview(page, 'browser-inspection-card', { frame: '1', plan: 'query' })
+  const card = page.getByRole('group', { name: 'ブラウザ操作：AI が書く作業' })
+  await expect(card.getByText('送る：/shops/update?id=13（開いたページの題：取引先を直す — 株式会社みほん食品。AI の読み：株式会社みほん食品）')).toBeVisible()
+  await card.screenshot({ path: test.info().outputPath('plan-query.png') })
+  await openPreview(page, 'browser-inspection-card', { frame: '1', plan: 'mix' })
+  await expect(card.getByText('人数を増やした時の料金（番号 4）：送る /tickets/4/reply')).toBeVisible()
+  await expect(card.getByText('番号 7（名前は確かめられていません）：送る /tickets/7/delete')).toBeVisible()
+  await card.screenshot({ path: test.info().outputPath('plan-mix.png') })
+  expectNoPageErrors(state)
 })
 
 // How a write run ended (`?frame=1&result=…`): what the member must know stands in sight, what they may look up is folded.

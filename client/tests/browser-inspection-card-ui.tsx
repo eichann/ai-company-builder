@@ -22,8 +22,9 @@ import { framesUnreadOnCard } from '../shared/browser-browse'
 import { installElectronAPI } from './ui/fixtures/electron-api'
 import { CardWaitContext, type CardWait } from '../src/features/chat/cardWait'
 import { ReviewActionsContext, type ReviewActions } from '../src/features/chat/review-context'
-import { BROWSER_WORK_CARD_WORDS, workCardButtons, workPreviewStoppedCard, workResultCard } from '../shared/browser-frame-writes'
+import { BROWSER_WORK_CARD_WORDS, workCardButtons, workPlanAddresses, workPlanSentences, workPreviewStoppedCard, workResultCard } from '../shared/browser-frame-writes'
 import { browseCard } from '../shared/browser-browse'
+import { createSeenPlaces, shownTargets, TARGET_WORDS } from '../shared/browser-plan-targets'
 import { BROWSER_STOP_WORDS, type BrowserOperatorTrail, type BrowserStopNext } from '../shared/browser-operator-trail'
 
 const params = new URLSearchParams(location.search)
@@ -164,14 +165,31 @@ function endedView(kind: string): BrowserWriteView {
     mine: params.get('carried') === 'calc' ? CALC_MINE : [{ label: '稟議の番号', value: 'RG-2043', from: { site: 'ringi.example.test', at: '2026-12-25T01:13:00.000Z', line: '番号 | RG-2043' } }, ...(params.get('carried') === 'money' ? [{ label: '見積の金額', value: '88000', money: true as const, from: { site: 'ringi.example.test', at: '2026-12-25T01:13:00.000Z', line: '金額 | 88,000' } }] : []), { label: '支払い先', value: '株式会社みほん電器' }, { label: '金額', value: '23100', money: true }],
   }
 }
+// `?plan=query`: one record whose number stands after a `?`; `?plan=mix`: a reply to one and the deletion of another, whose name is not
+// found. The card's words are the app's own, of what a preview would have read.
+const planned = (kind: string | null): Pick<BrowserWriteView, 'values' | 'targets' | 'sentences' | 'addresses'> | null => {
+  if (kind !== 'query' && kind !== 'mix') return null
+  const seen = createSeenPlaces(), write = { method: 'POST' as const, fields: {}, max: 1, used: 0, left: 1, query: null }
+  const page = (address: string, title: string, sends?: string) => seen.saw({ address, title, text: title, elements: sends ? [{ ref: 0, role: 'button', name: '保存', path: null, logLabel: '', sends: { method: 'POST', path: '/shops/update', query: sends } }] : [] } as unknown as Parameters<typeof seen.saw>[0])
+  const query = kind === 'query'
+  const frames = (query ? [{ ...write, frame: 1, path: '/shops/update', query: 'id=13' }] : [{ ...write, frame: 1, path: '/tickets/{n}/reply' }, { ...write, frame: 2, path: '/tickets/{n}/delete' }]) as unknown as Parameters<typeof workPlanSentences>[0]['frames']
+  if (query) page('/shops/edit?id=13', '取引先を直す — 株式会社みほん食品', 'id=13')
+  else page('/tickets/4', '人数を増やした時の料金')
+  const rows = shownTargets(query ? [{ path: '/shops/edit?id=13', name: '株式会社みほん食品' }] : [{ path: '/tickets/4', name: '人数を増やした時の料金', write: 1 }, { path: '/tickets/7', name: '7', write: 2 }], seen, frames, query ? [] : [{ value: '7' }])
+  return {
+    values: [{ name: 'v1', label: query ? '電話番号' : '本文', value: query ? '000-1111-2222' : '担当から今日中に連絡します。', needsConfirm: false, confirmed: false }],
+    targets: TARGET_WORDS.values(rows), sentences: workPlanSentences({ summary: query ? '取引先の電話番号を直します' : '4番の問い合わせに返信し、7番を削除します', affects: '', frames, oneOff: true }), addresses: workPlanAddresses(frames, [], true),
+  }
+}
 const frameView = (): BrowserWriteView => ({
   title: 'ブラウザ操作：AI が書く作業', siteLabel: 'shop.example.test',
   phase: frameStep === 'ready' ? 'ready' : frameStep === 'running' ? 'running' : frameStep === 'cancelled' ? 'failed' : 'finished',
   values: [{ name: 'v1', label: '複製元', value: '秋のクーポン（番号 3001）', needsConfirm: false, confirmed: false }],
-  targets: ['お客さまからの問い合わせ：納品書の再発行（番号 4）'],
+  targets: ['送る：/coupons'],
   // `?summary=long`: what the AI wrote of the work, as main hands it to the card (its value numbers already put as the values).
   sentences: [params.get('summary') === 'long' ? '新しい申請の画面で、『件名』に「社内報の印刷 500部」、『取引先』に「株式会社みほん食品」、『金額』に「88000」を入れて、［確認へ］、［申請する］の順に押します' : '秋のクーポンを複製して、冬のクーポンを作ります', 'サイトへ書くこと：送る（作る・保存する） 1回まで', '書く先の決まった項目：status=公開'],
   addresses: ['書く先：/coupons に送る（作る・保存する）：1回まで'],
+  ...planned(params.get('plan')),
   card: frameStep === 'finished' ? afterCard : null, readAt: frameStep === 'finished' ? new Date().toISOString() : null,
   contentHash: frameStep === 'ready' ? HASH : null, message: null,
   result: frameStep === 'finished' ? { outcome: 'succeeded', headline: afterCard.headline, done: ['POST /coupons'], notDone: [], unknown: [], byHand: [], confirm: null } : null,
