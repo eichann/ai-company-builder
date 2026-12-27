@@ -25,10 +25,12 @@ import { CopySkillModal } from '../src/features/skills/components/CopySkillModal
 import { DiffModal } from '../src/shared/ui/DiffViewer'
 import { installElectronAPI } from './ui/fixtures/electron-api'
 import { screenPath } from '../shared/pc-path'
+import { NOT_TEXT } from '../shared/file-text'
 
 if (new URLSearchParams(location.search).get('theme') === 'dark') document.documentElement.classList.add('dark')
 
 const ROOT = '/Users/demo/会社'
+const skillMd = new URLSearchParams(location.search).get('skill-md')
 const calls: unknown[][] = []
 const fail = new Set<string>()
 Object.assign(window, { __acbCalls: calls, __acbFail: fail })
@@ -86,8 +88,9 @@ installElectronAPI({
   copyItem: async (from, to) => { calls.push(['copyItem', from, to]); return { success: true } },
   // ?refuse-skills=1: a member who may not share skills.
   reservedPathRefusal: async () => (new URLSearchParams(location.search).has('refuse-skills') ? 'スキルは変更できません' : null),
-  readFile: async () => '---\nname: 提案書\ndescription: 提案書を作る\n---\n',
-  writeFile: async p => { calls.push(['writeFile', p]); return true },
+  // ?skill-md=not-text: the Skill's SKILL.md is not text; ?skill-md=not-written: the copy's cannot be written.
+  readFile: async () => (skillMd === 'not-text' ? NOT_TEXT : '---\nname: 提案書\ndescription: 提案書を作る\n---\n'),
+  writeFile: async p => { calls.push(['writeFile', p]); return skillMd !== 'not-written' },
   listSkills: async (_root, folder) => ({
     success: true,
     skills: folder !== '営業部' ? [{
