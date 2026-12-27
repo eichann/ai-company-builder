@@ -19,7 +19,7 @@ export function partItem(g: OperationGives): PointItem {
   const { kind } = g
   if (kind === 'choice') return seenItem(g, { words: Object.fromEntries(Object.entries(g.options!).map(([id, w]) => [id, [...w]])), stateHeading: [...headingOf(g)] })
   const label = `${g.label}（見出し「${headingOf(g).join('」「')}」の値）`
-  return kind === 'code' ? { label, kind: 'any' } : { label, kind }
+  return { label, kind: kind === 'code' ? 'any' : kind }
 }
 
 /** What one cell comes to as the declared kind (never a choice), as its JSON (`readOwn` compares texts), or null. */
@@ -29,6 +29,7 @@ function cellValue(g: OperationGives, text: string): string | null {
     const digits = /^[‹『「〔]?(\d+)[›』」〕]?$/.exec(said(text))?.[1]
     return v.kind === 'code' ? JSON.stringify(v) : v.kind === 'number' && digits !== undefined ? JSON.stringify({ kind: 'code', value: digits }) : null
   }
+  if (g.kind === 'choice') return null
   const v = readCell({ label: '', kind: g.kind }, text)
   return v.kind === g.kind ? JSON.stringify(v) : null
 }
@@ -45,7 +46,7 @@ export function readGive(at: PointedPlace | null, g: OperationGives, keyHeading:
   const seen = readOwn(at, { heading, keyHeading, state: choice, value: s => (choice ? choiceSaid(choices, s) : cellValue(g, s)) }, page, key)
   if (seen.kind !== 'seen') return no(seen.why)
   // A scale over the column or beside the number, and the AI's own word that something changes it: they can only say no.
-  if (g.kind === 'number' && (!at!.plain || saysScale(at!.line.text) || heading.some(saysScale))) return no('altered')
+  if (g.kind === 'number' && (!at!.plain || saysScale(at!.line.text) || saysScale(seen.read.headings.state))) return no('altered')
   return { value: choice ? { kind: 'choice', value: seen.value } : JSON.parse(seen.value) as PointValue, line: seen.line, why: null }
 }
 

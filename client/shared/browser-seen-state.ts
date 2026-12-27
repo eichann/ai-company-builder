@@ -174,7 +174,7 @@ export function readOwn(at: { line: PointLine; words: string } | null, ask: OwnA
   let numberInText = false
   let numbered: string[] = []
   if (keyHeads) {
-    const numbers = read.flatMap(r => (r.pairs ?? []).filter(p => keyHeads.has(p.heading) && /\p{N}/u.test(p.value)))
+    const numbers = read.flatMap(r => (r.pairs ?? []).filter(p => keyHeads.has(p.heading) && (/\p{N}/u.test(p.value) || !/\p{N}/u.test(k))))
     numberInText = numbers.every(p => p.inText)
     numbered = numbers.map(p => p.heading)
     if (numbers.length === 0 || numbers.some(p => bare(p.value) !== k)) return unsure('not-its-own')

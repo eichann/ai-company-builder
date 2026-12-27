@@ -247,17 +247,19 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
       if (deps.userId() !== userId) { outcome = 'stopped'; reason = 'context-changed'; return refused(W.interrupted) }
       const carried = deps.carried?.keep({ userId, companyId, conversationId: input.conversationId }, host, labels, read, part ? asked.map(i => part.gives[i]) : []) ?? []
       // Asked for and not held (not read for certain, or a secret): said, so the AI does not look for its number.
-      const missing = read.length > 0 ? labels.filter(l => !carried.some(c => c.label === l)) : []
+      const missing = !part && read.length > 0 ? labels.filter(l => !carried.some(c => c.label === l)) : []
+      // A Skill's answer the app could not make sure of is unread, whatever the operator said of it.
+      const unread = part ? items.flatMap((label, i) => (carried.some(c => c.label === label) ? [] : [i + 1])) : answer.unread
       const k = key(userId, companyId, runId)
       const readAt = new Date(now()).toISOString()
       const view = (values: typeof carried, seen: typeof reading): BrowserInspectionView => ({
-        card: browseCard({ host, items, outcome: end, unread: answer.unread, carried: values, reading: !!seen, ...(got.framesUnread ? { framesUnread: got.framesUnread } : {}) }),
+        card: browseCard({ host, items, outcome: end, unread, carried: values, reading: !!seen, ...(got.framesUnread ? { framesUnread: got.framesUnread } : {}) }),
         readAt, siteLabel: host, trail: [trail.view()], ...(seen ? { reading: { ...seen, ...(seen.answer === null && end.kind === 'done' && end.result.trim() !== '' ? { soFar: end.result } : {}) } } : {}),
       })
       keep(k, view(carried, reading))
       // The card's copy of the values goes when they do, and the reading with them; the rest of the card stays.
       if (carried.length > 0 || reading) deps.carried?.whenGone(() => { if (cards.has(k)) cards.set(k, view([], null)) })
-      return { kind: 'card', runId, words: [browseWordsForAi(end.kind === 'done' ? { kind: 'done' } : end, items, answer.unread), !got.framesUnread ? '' : readAllAsked(end.kind === 'done', items, answer.unread) ? FRAMES_UNREAD_ALL_READ_FOR_AI : FRAMES_UNREAD_FOR_AI, carriedWordsForAi(carried, missing), readingWordsForAi(reading, answers.length > 0)].filter(w => w !== '').join('\n') }
+      return { kind: 'card', runId, words: [browseWordsForAi(end.kind === 'done' ? { kind: 'done' } : end, items, unread), !got.framesUnread ? '' : readAllAsked(end.kind === 'done', items, unread) ? FRAMES_UNREAD_ALL_READ_FOR_AI : FRAMES_UNREAD_FOR_AI, carriedWordsForAi(carried, missing), readingWordsForAi(reading, answers.length > 0)].filter(w => w !== '').join('\n') }
     } finally {
       clearTimeout(timer)
       clearInterval(watchStop)

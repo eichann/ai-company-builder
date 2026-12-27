@@ -190,7 +190,9 @@ test('a value read without a record goes into a text field as before, never into
 test('what is not read is said by its name and never emptied: an unknown word gives no choice, the rest still goes in', async () => {
   const w = await world({ fields: { order_no: '5009' } }, [go('/orders?page=1'), DONE, points(['5009', '保留中'], null, ['5009', '5'])])
   const words = await w.ask()
-  assert.ok(words.includes(CARRIED_WORDS.missing(['出荷の状態', '出荷日'])), words)
+  assert.ok(words.includes(BROWSER_BROWSE_WORDS.unread(['出荷の状態', '出荷日'])), words)
+  // Nor does the card say of them that they were read, though the operator did.
+  assert.deepEqual(w.card()?.card.sections[1].rows.map(r => r.value.status), ['unreadable', 'unreadable', 'read'])
   assert.doesNotMatch(words, /保留中/)
   await w.put({ pieces: '<<読んだ値1>>' })
   assert.deepEqual(w.writes[0].body.args, { pieces: 5 })
@@ -254,7 +256,16 @@ test('a page cut short, a scale and the AI\'s own doubt give no number; the othe
   assert.deepEqual(read({ ...page(...lines), truncated: true }), [['unsure', 'cut-short'], ['unsure', 'cut-short']])
   // 88 in thousands is not 88.
   const scaled = { ...op, gives: { ...op.gives, points: { ...op.gives.points, heading: ['得点（千）'] } } }
+  // Said by the heading that stands there, not by another the site uses elsewhere.
+  const either = { ...op, gives: { ...op.gives, points: { ...op.gives.points, heading: ['得点', '得点（千）'] } } }
+  assert.deepEqual(readPart(answer(false), either, ['points', 'points'], page(...lines), 'T-1')!.map(r => r.value), [{ kind: 'unsure' }, { kind: 'number', value: 88 }])
   const list = page(['受講番号', '判定', '得点（千）'], ['T-1', '合格', '88'])
   const both = JSON.stringify({ answers: [{ item: 1, line: 2, words: '合格', altered: false }, { item: 2, line: 2, words: '88', altered: false }] })
   assert.deepEqual(readPart(both, scaled, ['verdict', 'points'], list, 'T-1')!.map(r => r.why), [null, 'altered'])
+})
+
+test('a number of letters alone names its thing by the declared heading, letter for letter, on a page of its own', () => {
+  const op = operationOf(MADE_SITES.papers)
+  const read = (name: string) => readPart(JSON.stringify({ answers: [{ item: 1, line: 2, words: '合格', altered: false }] }), op, ['verdict'], page(['受講番号', name], ['判定', '合格'], ['メモ', 'ABC']), 'ABC')![0].why
+  assert.deepEqual([read('ABC'), read('ABD'), read('')], [null, 'not-its-own', 'not-its-own'])
 })
