@@ -241,8 +241,9 @@ export function withCarriedValues(
   const values: WorkValue[] = []
   for (const v of given) {
     if (!looksLikeRef(v.value)) {
-      const from = same(v.value)?.from
-      values.push(from ? { ...v, from: { ...from } } : v)
+      const read = same(v.value)
+      // The AI is shown a text's brackets and widths in one form: the site gets the letters that were read.
+      values.push(read ? { ...v, ...(read.kind === 'text' ? { value: read.text } : {}), from: { ...read.from } } : v)
       continue
     }
     const m = REF_RE.exec(v.value.trim())

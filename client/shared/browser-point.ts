@@ -512,11 +512,13 @@ export function readCell({ kind }: { label?: string; kind: 'number' | 'date' | '
 /** A scale is written in these words (千円, 単位：百万円, %): the numbers beside them are not what they seem. */
 export const saysScale = (text: string): boolean => SCALE.test(said(text))
 
-/** Not the middle of something longer: 1042 of R-1042 and of 営業-1042, 200 of 1,200, 300 of -300. */
+/** Not the middle of something longer: 1042 of R-1042 and of 営業-1042, 200 of 1,200, 300 of -300, ¥300 of -¥300, 300 of ▲300, nor 300 of a (300) that is all its place says. */
 function standsWhole(line: string, at: Span): boolean {
   const within = [...line.matchAll(RUN_RE)].some(m => [at.from, at.to].some(edge => m.index < edge && edge < m.index + m[0].length))
   const alnum = /[\p{Script=Latin}\p{N}]/u
-  return !within && !(line[at.from - 1] === '-' && alnum.test(line[at.from])) && !(line[at.to] === '-' && alnum.test(line[at.to - 1]))
+  const signed = /(?:-|[▲△] ?)(?:\p{Sc} ?)?$/u.test(line.slice(0, at.from)) && /^\p{Sc}? ?\d/u.test(line.slice(at.from, at.to))
+  const enclosed = /(?:^|[|:]) ?\((?:\p{Sc} ?)?$/u.test(line.slice(0, at.from)) && /^ ?円?\) ?(?:\||$)/.test(line.slice(at.to)) && plainNumber(line.slice(at.from, at.to)) !== null
+  return !within && !signed && !enclosed && !(line[at.from - 1] === '-' && alnum.test(line[at.from])) && !(line[at.to] === '-' && alnum.test(line[at.to - 1]))
 }
 
 /** The part of `raw` that reads as `words` and stands there whole, letter for letter as it is there; null: not found again. */
@@ -583,8 +585,34 @@ export function pointMaterial(target: string, items: readonly PointItem[], page:
   }
 }
 
-/** One item's value and the line it was read from (outside text, for the person's screen alone; null when unsure). */
-export interface Pointed { value: PointValue; line: string | null }
+/**
+ * One item's value and the line it was read from (outside text, for the person's screen alone; null when unsure). `around`:
+ * the whole line, and the words above the value that may be its heading (outside text too): only to judge what the value is,
+ * never shown or handed on.
+ */
+export interface Pointed { value: PointValue; line: string | null; around?: { line: string; over: string[] } }
+
+/**
+ * What stands above the pointed words and may head them: the top of their column, in rows of the same width and, for a table
+ * whose headings span columns, in rows of another width counted from either side; for a line by itself, the line above.
+ */
+function headsOver(page: PointPage, line: PointLine, words: string): string[] {
+  const placesOf = (l: PointLine) => l.raw.replace(LINK_MARKS, '').split(CELLS).map(said)
+  const own = placesOf(line), key = said(words).replace(LINK_MARKS, '').trim()
+  const above = page.lines.slice(0, page.lines.indexOf(line)).reverse()
+  if (own.length === 1) return above.length > 0 && placesOf(above[0]).length === 1 && !above[0].raw.includes('‹') ? [above[0].text] : []
+  const columns = own.flatMap((c, i) => (c.includes(key) ? [i] : []))
+  const heads: string[][] = []
+  above.every(l => {
+    const places = placesOf(l)
+    if (places.length === 1 || (l.cells === null) !== (line.cells === null) || (line.cells === null && places.length !== own.length)) return false
+    // Of rows as wide as the value's own, all but the top one are other things'.
+    if (places.length === own.length && heads[0]?.length === own.length) heads.shift()
+    heads.unshift(places)
+    return true
+  })
+  return [...new Set(heads.flatMap(t => columns.flatMap(i => [t[i], t[t.length - own.length + i]])).filter(c => c))]
+}
 
 /** The line as evidence: whole, or the part around the pointed words. */
 export function evidence(line: string, words: string): string {
@@ -616,6 +644,8 @@ export function pointedPlaces(text: string, items: number, page: PointPage): Arr
 export function readPointed(text: string, items: number, page: PointPage): Pointed[] | null {
   return pointedPlaces(text, items, page)?.map((a): Pointed => {
     const value: PointValue = a && a.plain && !(a.line.cells && page.truncated) ? pointedValue(a.line, a.words) : { kind: 'unsure' }
-    return { value, line: value.kind === 'unsure' ? null : evidence(a!.line.text, a!.words) }
+    if (value.kind === 'unsure') return { value, line: null }
+    const { line, words } = a!
+    return { value, line: evidence(line.text, words), around: { line: line.text.replace(LINK_MARKS, ''), over: headsOver(page, line, words) } }
   }) ?? null
 }
