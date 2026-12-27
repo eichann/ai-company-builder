@@ -403,7 +403,7 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
     if (!oks.some(o => readOkBy(o.by).notAsker)) return NOBODY
     const kept = ledger.get(row.rec.id) ?? []
     const named = Object.entries(row.rec.fields ?? {}).map(([field, v]) => ({ field, before: null, after: v as LedgerValue }))
-    const history = kept[0]?.version === 1 ? kept : [{ version: 1, fromState: null, toState: null, actorId: '', changes: named }, ...kept.map((e, i) => ({ ...e, version: i + 2 }))]
+    const history = kept[0]?.version === 1 ? kept : [{ version: 1, fromState: null, toState: null, actorId: '', changes: named, reversesVersion: null }, ...kept.map((e, i) => ({ ...e, version: i + 2 }))]
     return askersOf(() => history, { after, moves, askedBy }) ?? NOBODY
   }
   /** Whether this person may give an OK that `requestedBy` asked for (shared/core/approvals.ts, the server's own question). */
