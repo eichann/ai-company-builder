@@ -1,7 +1,9 @@
 /* The guide: one line above ACB, so the app keeps the whole width a member's window gives it (Tailwind reads only src/,
    so the layout is written here). */
 .demo-page { display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
+.demo-body { flex: 1; min-height: 0; display: flex; }
 .demo-acb { position: relative; flex: 1; min-width: 0; min-height: 0; }
+.demo-side { flex: none; min-height: 0; }
 /* The app draws itself as high as the window: here it has what the guide leaves. */
 .demo-acb > :first-child { height: 100%; }
 .demo-bar { position: relative; z-index: 2147483000; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 4px 20px; padding: 10px 16px; background: #1b2430; color: #fff; }
@@ -33,9 +35,10 @@
 .demo-bar-ai { max-width: 900px; margin: 4px 0; padding: 4px 10px; border-left: 3px solid #a78bfa; font-size: 12px; color: #e3e8ee; }
 .demo-bar-ai .badge { margin-right: 8px; }
 .demo-bar-link { margin-left: 8px; padding: 0; border: 0; background: transparent; color: #93c5fd; font-size: 12px; text-decoration: underline; cursor: pointer; white-space: nowrap; }
-/* 「外のサービスでの見え方」: a small window beside the app, plain on purpose (no service's look is copied). */
-html[data-outside="shown"] .demo-acb { margin-right: 336px; }
-.demo-outside { position: fixed; right: 8px; bottom: 8px; width: 320px; max-height: calc(100vh - 120px); overflow-y: auto; border-radius: 12px; border: 1px dashed #64748b; box-shadow: 0 12px 40px rgb(0 0 0 / .22); background: #f8fafc; color: #1b2430; padding: 10px 12px; font-size: 12px; }
+/* 「外のサービスでの見え方」: a column beside the app from the guide down, plain on purpose (no service's look is copied). */
+.demo-outside { width: 336px; height: 100%; overflow-y: auto; border-left: 1px dashed #64748b; background: #f8fafc; color: #1b2430; padding: 14px 16px; font-size: 13px; }
+/* No room for two columns: under the app, as low as its first rows. */
+@media (max-width: 860px) { .demo-body { flex-direction: column; } .demo-outside { width: 100%; height: auto; max-height: 26vh; border-left: 0; border-top: 1px dashed #64748b; padding: 8px 12px; } }
 .demo-outside-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 12px; }
 .demo-outside-fold { padding: 0; border: 0; background: transparent; color: #2563eb; font-size: 12px; text-decoration: underline; cursor: pointer; }
 .demo-outside-title { margin: 6px 0 4px; font-size: 13px; font-weight: 700; }

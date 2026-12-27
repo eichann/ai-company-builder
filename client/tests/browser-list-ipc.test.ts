@@ -45,12 +45,12 @@ it('the AI names a CSV and headings, with nothing beside them; the table goes fr
   let why: 'letters' | null = null
   const asked: unknown[] = []
   const list = startListFromFile({
-    lists: { start: (i) => { started.push(i); return { words: T.started(i.table.rows.length) } } },
+    lists: { asker: () => () => true, start: (i) => { started.push(i); return { words: T.started(i.table.rows.length) } } },
     files: () => ({ prepare: async (p) => (p === '表/机.csv' ? { ok: true, prepared: { file: { folder: '表', name: '机.csv', bytes: new TextEncoder().encode('品名\n窓の机') } } as never } : { ok: false, why: 'place' }), dispose: async () => { disposed++ } }),
     makerOf: (...where) => { asked.push(where); return 'c-1' },
     readTable: (b) => { const [h, ...r] = new TextDecoder().decode(b).split('\n'); return why ? { ok: false, why } : { ok: true, table: { columns: [h], rows: r.map(x => [x]) } } },
   })
-  const tool = createBrowserWorkTool(async () => ({ words: 'one' }), ['daicho.example.test'], i => list({ ...i, companyId: 'co-1', conversationId: 'c-1', companyRoot: '/x', onCard: () => {} }))
+  const tool = createBrowserWorkTool(async () => ({ words: 'one' }), ['daicho.example.test'], i => list({ ...i, signal: new AbortController().signal, companyId: 'co-1', conversationId: 'c-1', companyRoot: '/x', onCard: () => {} }))
   const ask = { site: 'daicho.example.test', task: '机を登録する', skill: 'shelf', list: { file: '表/机.csv', columns: [{ column: '品名', label: '名前' }] } }
   const words = await tool.execute(ask)
   assert.equal(words, T.started(1))
@@ -63,7 +63,7 @@ it('the AI names a CSV and headings, with nothing beside them; the table goes fr
   for (const more of [{ values: [{ label: 'a', value: 'b' }] }, { trial: true }, { items: ['x'] }, { files: ['a.pdf'] }, { remind: { record: 'r1', title: '貸出', steps: [{ name: '承認', people: [{ name: '柏木 透' }] }] } }]) assert.equal(await other.execute({ ...ask, ...more }), T.alone, JSON.stringify(more))
   assert.equal(await createBrowserWorkTool(async () => ({ words: 'one' })).execute(ask), W.badInput)
   why = 'letters'
-  const again = createBrowserWorkTool(async () => ({ words: 'one' }), [], i => list({ ...i, companyId: 'co-1', conversationId: 'c-1', companyRoot: '/x', onCard: () => {} }))
+  const again = createBrowserWorkTool(async () => ({ words: 'one' }), [], i => list({ ...i, signal: new AbortController().signal, companyId: 'co-1', conversationId: 'c-1', companyRoot: '/x', onCard: () => {} }))
   assert.equal(await again.execute(ask), T.fileLetters)
   assert.equal(await again.execute({ ...ask, list: { ...ask.list, file: '../机.csv' } }), T.badFile)
   assert.equal(started.length, 1)

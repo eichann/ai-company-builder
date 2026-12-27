@@ -24,7 +24,9 @@ import path from 'node:path'
 import net from 'node:net'
 import { fileURLToPath } from 'node:url'
 import { BrowserWindow, app, detachedSender, fake, type FakeIpcEvent, type FakeWebContents } from './fake-electron.ts'
+import { KEEP_LINE_ENDINGS_CLONE } from '../../electron/sync/line-endings'
 import { makeTempDir } from '../../../shared/testing/temp-dirs'
+import { screenPath } from '../../shared/pc-path'
 
 export const SERVER_URL = 'http://acb-server.test'
 
@@ -201,7 +203,7 @@ export async function loadMain(options: { config?: Record<string, unknown> } = {
     async allowRoot(dir: string) {
       fake.openDialogResults.push({ canceled: false, filePaths: [dir] })
       const picked = await this.invoke('dialog:selectDirectory')
-      if (picked !== dir) throw new Error(`the folder dialog answered ${String(picked)}`)
+      if (picked !== screenPath(dir)) throw new Error(`the folder dialog answered ${String(picked)}`)
     },
     companyDir(name: string) {
       const dir = path.join(base, 'companies', name)
@@ -247,7 +249,11 @@ export function writeFiles(dir: string, files: Record<string, string | Buffer>):
 /** A git repository at `dir` with `files` committed on main. */
 export function commitRepo(base: string, dir: string, files: Record<string, string | Buffer>, message = 'initial'): void {
   fs.mkdirSync(dir, { recursive: true })
-  if (!fs.existsSync(path.join(dir, '.git'))) git(base, dir, ['init', '-q', '-b', 'main'])
+  if (!fs.existsSync(path.join(dir, '.git'))) {
+    git(base, dir, ['init', '-q', '-b', 'main'])
+    // As the app sets a folder up: Windows' git would otherwise change the line endings.
+    for (const setting of KEEP_LINE_ENDINGS_CLONE.filter(s => s !== '-c')) git(base, dir, ['config', ...setting.split('=')])
+  }
   writeFiles(dir, files)
   git(base, dir, ['add', '-A'])
   git(base, dir, ['commit', '-q', '-m', message])

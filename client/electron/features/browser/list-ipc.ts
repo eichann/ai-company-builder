@@ -47,7 +47,7 @@ const WHY = { 'too-large': T.fileTooLarge, letters: T.fileLetters, 'not-a-table'
 
 /** The AI's `list` (browser_work): its file read as an attachment's is — the same places, links and limits refused. */
 export function startListFromFile(deps: {
-  lists: Pick<BrowserLists, 'start'>
+  lists: Pick<BrowserLists, 'start' | 'asker'>
   files: (companyId: string, companyRoot: string | null) => Pick<RunAttachments, 'prepare' | 'dispose'>
   readTable: ReadTable
   /** The consultation whose AI made this file (a company path), as far as this app run knows. */
@@ -55,7 +55,8 @@ export function startListFromFile(deps: {
   /** What the member gave in the consultation by their own hand. */
   given?: Pick<MemberGiven, 'of'>
 }) {
-  return async ({ file, ...input }: Omit<BrowserListStart, 'table' | 'file' | 'given'> & { file: string }): Promise<WorkAnswered> => {
+  return async ({ file, signal, ...input }: Omit<BrowserListStart, 'table' | 'file' | 'given' | 'still'> & { file: string; signal: AbortSignal }): Promise<WorkAnswered> => {
+    const still = deps.lists.asker(signal)
     const files = deps.files(input.companyId, input.companyRoot)
     try {
       const got = await files.prepare(file)
@@ -66,7 +67,7 @@ export function startListFromFile(deps: {
       const at = folder === '' ? name : `${folder}/${name}`
       const maker = deps.makerOf(input.companyId, at)
       return deps.lists.start({
-        ...input, table: read.table, file: { path: at, byAi: maker !== null && maker === input.conversationId },
+        ...input, still, table: read.table, file: { path: at, byAi: maker !== null && maker === input.conversationId },
         ...(deps.given ? { given: await deps.given.of(input.companyId, input.conversationId, { path: at, modified: got.prepared.file.modified, changed: got.prepared.file.changed, table: read.table }) } : {}),
       })
     } finally {

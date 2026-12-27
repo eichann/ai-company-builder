@@ -19,6 +19,7 @@ import { EDITOR_REVIEW_FRAME } from '../src/app/editorReviewFrame'
 import { useAppStore } from '../src/stores/appStore'
 import { useAuthStore } from '../src/stores/authStore'
 import { installElectronAPI } from './ui/fixtures/electron-api'
+import { screenPath } from '../shared/pc-path'
 
 const params = new URLSearchParams(location.search)
 if (params.get('theme') === 'dark') document.documentElement.classList.add('dark')
@@ -141,7 +142,7 @@ installElectronAPI({
     if (!(from in files)) return { success: false, error: 'ENOENT' }
     files[to] = files[from]
     delete files[from]
-    return { success: true, newPath: to }
+    return { success: true, newPath: screenPath(to) }
   },
   deleteItem: async p => {
     if (!(p in files)) return { success: false, error: 'ENOENT' }
@@ -152,7 +153,7 @@ installElectronAPI({
     if (dir === slowDir) await sleep(800)
     return Object.keys(files)
       .filter(p => p.startsWith(`${dir}/`) && !p.slice(dir.length + 1).includes('/'))
-      .map(p => ({ name: p.slice(dir.length + 1), path: p, isDirectory: false }))
+      .map(p => ({ name: p.slice(dir.length + 1), path: screenPath(p), isDirectory: false }))
   },
 })
 Object.assign(window, { __acbFailWrites: (n: number) => { failWrites = n } })

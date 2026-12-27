@@ -125,6 +125,7 @@ import type { SkillAskResult, SkillAskState, SkillPlaceResult } from './skill-as
 import type { PluginStepButton, PluginStepContinuation, PluginStepContinueResult, PluginStepStartResult, QueuedPluginStep } from './ai-turn-steps/plugin'
 import type { StepDeliverablesView } from './step-deliverables'
 import type { ParagraphRewriteOutcome } from './paragraph-proposals'
+import type { FullPath } from './pc-path'
 // lane C ▲
 
 // ---------------------------------------------------------------------------
@@ -237,14 +238,14 @@ export interface ApiKeyStatus {
   unreadable?: boolean
 }
 
-export interface DirectoryEntry { name: string; isDirectory: boolean; path: string }
+export interface DirectoryEntry { name: string; isDirectory: boolean; path: FullPath }
 /** `children` down to the requested depth (absent below it, and for files). */
 export interface DirectoryTreeNode extends DirectoryEntry { children?: DirectoryTreeNode[] }
 
 export interface FileStats { isDirectory: boolean; isFile: boolean; size: number; mtime: string; ctime: string }
 
 /** A watcher event (electron/company-watcher.ts FileChange). */
-export interface FileChangeEvent { type: string; path: string }
+export interface FileChangeEvent { type: string; path: FullPath }
 
 export interface EditorBackupResult {
   success: boolean
@@ -464,7 +465,7 @@ export interface SkillInfo {
   name: string
   description: string
   departmentId: string
-  skillPath: string
+  skillPath: FullPath
   group?: string
   isPrivate?: boolean
   isNurturing?: boolean
@@ -477,10 +478,10 @@ export interface SkillInfo {
   /** A company without the shared folder: a copy 「会社の版に戻す」 kept of this Skill is there (「控えを開く」). */
   shelfBackup?: boolean
   files: {
-    skillMd: string
-    rules?: string[]
-    references?: string[]
-    scripts?: string[]
+    skillMd: FullPath
+    rules?: FullPath[]
+    references?: FullPath[]
+    scripts?: FullPath[]
     tools?: ToolInfo[]
   }
 }
@@ -505,6 +506,8 @@ export interface ClaudeCodeStatus {
   signIn?: ClaudeSignIn
   /** The CLI is new enough for the app to start its sign-in. */
   signInSupported?: boolean
+  /** Windows, and no sign of Git for Windows, which Claude Code runs its commands with (claude-cli.ts). Absent: there, or not needed. */
+  gitMissing?: true
 }
 
 export interface ServerUrlValidation { valid: boolean; error?: string; serverName?: string; version?: string }
@@ -552,7 +555,7 @@ export interface IpcInvokeChannels {
   'api:getDepartments': { args: [companyId: string]; result: DepartmentsResult }
 
   // File system (every path is checked against the allowed roots)
-  'dialog:selectDirectory': { args: []; result: string | null }
+  'dialog:selectDirectory': { args: []; result: FullPath | null }
   'fs:registerAllowedRoot': { args: [path: string]; result: { success: boolean } }
   /** A remembered company folder opened again: the signed-in account's company, and that company's folder only. */
   /** `notKnown`: git could not say whose folder it is (busy, not started): it is not known to be gone or another's. */
@@ -623,7 +626,7 @@ export interface IpcInvokeChannels {
   'fs:createDirectory': { args: [path: string]; result: boolean }
   'fs:exists': { args: [path: string]; result: boolean }
   'fs:delete': { args: [path: string]; result: FileOpResult }
-  'fs:rename': { args: [oldPath: string, newPath: string]; result: FileOpResult & { newPath?: string } }
+  'fs:rename': { args: [oldPath: string, newPath: string]; result: FileOpResult & { newPath?: FullPath } }
   'fs:move': { args: [sourcePath: string, destPath: string]; result: FileOpResult }
   /**
    * A Finder drop, copied in (the original is never touched): main checks the destination like any
@@ -913,7 +916,7 @@ export interface IpcInvokeChannels {
   'companySetup:myDepartments': { args: [companyId: string]; result: { success: boolean; departmentIds?: string[] } }
   /** 所属 and what it decides in place of the department tab (tasks.md "Each member's affiliation"); `unreadable` is never 全社. */
   'companySetup:myAffiliation': { args: [companyId: string]; result: MyAffiliationAnswer }
-  'companySetup:defaultParentFolder': { args: []; result: { success: boolean; folder?: string } }
+  'companySetup:defaultParentFolder': { args: []; result: { success: boolean; folder?: FullPath } }
   /** A company without the shared folder: its working folder on this PC (created with the department folders; no git). */
   'companySetup:openWorkingFolder': { args: [folder: string, companyId: string]; result: { success: boolean; error?: string } }
   'git:sparseGetExclusions': { args: [repoPath: string]; result: SparseExclusionsResult }

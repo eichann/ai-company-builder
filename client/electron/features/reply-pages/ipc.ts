@@ -13,6 +13,7 @@ import { logError } from '../../app-log'
 import type { IpcRegistrar } from '../../ipc/registrar'
 import { linkOnTheWay, notDownloadedRefusal } from '../../file-guards'
 import { REPLY_PAGE_FOLDER, replyPageFolderOf } from '../../../shared/reply-style'
+import { screenPath } from '../../../shared/pc-path'
 import {
   REPLY_PAGE_MAX_CHARS, REPLY_PAGE_MAX_TRIES, replyPageBaseName, replyPageFileName,
   type ReplyPageConsultation, type ReplyPageSaveResult,
@@ -70,7 +71,7 @@ export function createPageSaver(deps: Pick<ReplyPagesDeps, 'paths' | 'writeRefus
         if (nameRefused) return { success: false, error: nameRefused }
         try {
           await fs.promises.writeFile(file, html, { encoding: 'utf-8', flag: 'wx' })
-          return { success: true, path: file, name }
+          return { success: true, path: screenPath(file), name }
         } catch (error) {
           if (!(error && typeof error === 'object' && 'code' in error && error.code === 'EEXIST')) throw error
         }

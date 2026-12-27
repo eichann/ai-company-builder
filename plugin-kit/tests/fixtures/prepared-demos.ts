@@ -1,9 +1,10 @@
 /**
- * Two unlike works with 「確かめて送る」 in their demo, made from copies of the kit's samples by their declarations alone
+ * Unlike works with 「確かめて送る」 in their demo, made from copies of the kit's samples by their declarations alone
  * (the samples as shipped declare no `sends:`): a sales deal — a change to the outside service, then a mail — and a
- * recording — one mail, no outside service.
+ * recording — one mail, no outside service. And with an approver's own card (`approval:`): that deal's amount, and a class
+ * whose seats are asked for from the plugin's screen.
  */
-import { cpSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -83,6 +84,63 @@ steps:
     press: { app: 確かめて送る }
     then: [1件を送りました]
   - { title: おわりに, say: 収録の一覧です。 }
+`)
+  return d
+}
+
+/** 案件: the amount of `salesDemo` waits, the manager gives the OK on their own card, and the mail that rested on it can go. */
+export function salesApprovalDemo(into: string): PreparedDemo {
+  const d = salesDemo(into, { amount: true })
+  d.change('demo/prepared.yaml', t => t.replace('  - title: 一覧に戻る', `  - title: 責任者が承認する
+    say: 小川さんに、金額の承認のお願いが届いています。中身を見て、［承認する］を押します。
+    after: 金額が決まりました。担当のお礼のメールも、これで送れます。
+    as: u-ogawa
+    screen: さんぷる工業 追加の席
+    outside: deal-000002
+    approval: { record: deal-000002, reason: 席の数と合っています }
+    shows: ["350,000円"]
+    press: { app: 承認する }
+    then: ["350,000円"]
+  - title: 一覧に戻る`))
+  return d
+}
+
+/** 教室: an unlike work, asked for from its own screen — the seats of a class (no money), the department manager's OK by the core's rule. */
+export function classDemo(into: string): PreparedDemo {
+  const d = copy(into, 'sample', 'sample-corporate-sales')
+  const pkg = 'sample-corporate-sales@0.1.0'
+  renameSync(join(into, pkg, 'types', 'deal.md'), join(into, pkg, 'types', 'class_run.md'))
+  d.change(`${pkg}/types/class_run.md`, t => t.replace('label: 案件', 'label: 教室').replace(/ {2}amount: .*\n/, '  seats:      { label: 定員, kind: number, source: server }\n').replace(/案件/g, '教室'))
+  d.change(`${pkg}/plugin.yaml`, t => t.replace('types: [deal,', 'types: [class_run,').replace('record_type: deal', 'record_type: class_run').replace(/type: deal\b/g, 'type: class_run').replace(/案件/g, '教室'))
+  d.change(`${pkg}/mapping.yaml`, t => t.replace('    amount:     {', '    seats:      {').replace('amount: role:sales_manager', 'seats: dept_manager'))
+  for (const f of ['deal.js', 'index.js']) d.change(`${pkg}/ui/${f}`, t => t.replace(/'deal'/g, "'class_run'").replace(/\bamount\b/g, 'seats').replace(/yen\((record\.fields\.seats)\)/, "($1 ?? '') + '人'").replace(/案件/g, '教室').replace(/金額/g, '定員'))
+  d.change('sample-corporate-sales.sample.json', t => t.replace(/"type": "deal"/g, '"type": "class_run"').replace(/deal-0/g, 'class_run-0').replace(/"amount": (\d+)0000/g, '"seats": $1').replace('みほん商事 新規導入', 'はじめての陶芸'))
+  writeFileSync(d.script, `title: 定員を増やす
+plugin: sample-corporate-sales
+outside:
+  deal: { layout: side, fields: [seats, next_step] }
+steps:
+  - title: 定員を増やしたい
+    say: 田村さんが、新しい定員を書いて承認を頼みます。
+    as: u-tamura
+    screen: はじめての陶芸
+    outside: class_run-000001
+    press: { fill: { 定員を変える（承認のお願いになります）: 140 }, button: 承認を頼む }
+    then: [定員の変更を承認に出しました]
+  - title: 管理する人が承認する
+    say: 小川さんが、中身を見て承認します。
+    after: 定員が 140 になりました。
+    as: u-ogawa
+    outside: class_run-000001
+    approval: { record: class_run-000001, reason: 部屋に入る人数です }
+    shows: ["140"]
+    press: { app: 承認する }
+    then: [140人]
+  - title: 教室の画面にも出ている
+    say: 田村さんの画面です。
+    as: u-tamura
+    screen: はじめての陶芸
+    shows: [140人]
 `)
   return d
 }

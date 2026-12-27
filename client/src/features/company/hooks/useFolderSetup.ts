@@ -2,7 +2,7 @@ import { useState } from 'react'
 import type { CompanyInfo } from '../../../../shared/ipc-contract'
 import type { CompanyView } from '../../../types'
 import { createCompanyFolder, onSetupProgress, setUpCompanyFolder } from '../api'
-import { readFolderDepartments } from '../folderSetup'
+import { openedCompany, readFolderDepartments } from '../folderSetup'
 import type { SetupKind, SetupStep } from '../model'
 
 /**
@@ -54,13 +54,7 @@ export function useFolderSetup(onOpened: (company: CompanyView) => void) {
       // Long enough to see the completion.
       await new Promise(resolve => setTimeout(resolve, 500))
 
-      onOpened({
-        id: company.id,
-        name: company.name,
-        rootPath: companyPath,
-        departments,
-        createdAt: new Date(company.createdAt),
-      })
+      onOpened(openedCompany(company, companyPath, departments))
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Unknown error')
     }

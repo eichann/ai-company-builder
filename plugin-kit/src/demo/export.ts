@@ -19,7 +19,7 @@ import { createHash } from 'node:crypto'
 import { dirname, join, resolve } from 'node:path'
 import { readFileSync } from 'node:fs'
 import { functionExpression } from '../contract'
-import { loadPlugin } from '../load'
+import { loadPlugin, type Loaded } from '../load'
 import { clockScript } from '../sample-clock'
 import { slotsOf } from '../slots'
 import { dataSourceProblem, strayContacts } from './guard'
@@ -27,6 +27,7 @@ import type { DemoData } from './data'
 import { demoPieces } from './pieces-built'
 import { DemoRefused } from './refused'
 import { recordedWords, sitePlayFiles } from './site/play'
+import { withMapping } from './prepared-script'
 import { readDemoScript } from './script'
 
 export { DemoRefused }
@@ -121,7 +122,9 @@ export const FRAME_HELPER = `(() => {
     if (e.isTrusted && e.target instanceof Element && e.target.closest('button, [role=button]') && !e.target.closest('[data-acb-demo-target]')) say({ kind: 'strayed' })
     if (target && target.button && !pressed && final(target) && e.target instanceof Element && e.target.closest('[data-acb-demo-target]')) { pressed = true; mark(); say({ kind: 'pressed' }) }
   }, true)
-  document.addEventListener('input', () => { if (target && !target.button && !pressed && typedAll(target)) { pressed = true; mark(); say({ kind: 'pressed' }) } }, true)
+  const entered = e => e.key === 'Enter' && !e.isComposing && (e.target.tagName !== 'TEXTAREA' || e.metaKey || e.ctrlKey)
+  document.addEventListener('keydown', e => { if (target && target.enter && !pressed && entered(e) && typedAll(target) && e.target === field(Object.keys(target.fill).at(-1))) { pressed = true; mark(); say({ kind: 'pressed' }) } }, true)
+  document.addEventListener('input', () => { if (target && !target.button && !target.enter && !pressed && typedAll(target)) { pressed = true; mark(); say({ kind: 'pressed' }) } }, true)
   window.addEventListener('load', () => say({ kind: 'ready' }))
   window.addEventListener('message', e => {
     const m = e.data
@@ -133,7 +136,12 @@ export const FRAME_HELPER = `(() => {
       const tryPress = async () => {
         const b = target && buttons(target)
         if (b && b.length >= 1 && !final(target) && !first) { first = true; b[0].click(); setTimeout(tryPress, 400); return }
-        if (target && target.fill && final(target)) { await typeIn(target); if (!target.button) return }
+        if (target && target.fill && final(target)) {
+          await typeIn(target)
+          // The field saved as a person saves it (a long one takes ⌘/Ctrl with it: ui/acb/edit.js).
+          if (target.enter) { const f = field(Object.keys(target.fill).at(-1)); if (f) f.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', metaKey: f.tagName === 'TEXTAREA', ctrlKey: f.tagName === 'TEXTAREA', bubbles: true, cancelable: true })) }
+          if (!target.button) return
+        }
         const last = target && buttons(target)
         if (last && last.length === 1 && final(target)) { last[0].setAttribute('data-acb-demo-target', ''); last[0].click() } else if (Date.now() - start < 5000) setTimeout(tryPress, 100); else say({ kind: 'press-failed' })
       }
@@ -151,7 +159,7 @@ export const FRAME_HELPER = `(() => {
     if (m.kind === 'done') void (async () => {
       const t = m.press
       for (let i = 0; i < 12 && !(t && buttons(t).length); i++) await sleep(100)
-      const done = t && t.fill && !t.button ? typedAll(t) : !(t && buttons(t).length)
+      const done = t && t.fill && !t.button && !t.enter ? typedAll(t) : !(t && buttons(t).length)
       say({ kind: 'checked', id: m.id, missing: done && m.checks.length && m.checks.every(seen) ? [] : ['not yet'] })
     })()
     if (m.kind === 'check') {
@@ -166,6 +174,12 @@ export const FRAME_HELPER = `(() => {
   })
 })()`
 /** Where the frame's policy goes once every script's hash is known. */
+/** The mapping's rules for the page, without its table of people (data.ts). */
+function mappingOf(loaded: Loaded): Pick<DemoData, 'mapping'> {
+  const plugin = withMapping(loaded)
+  return typeof plugin === 'string' ? {} : { mapping: { ...plugin.mapping, people: {} } }
+}
+
 const CSP_SLOT = '__ACB_DEMO_CSP__'
 const FRAME_HELPER_STYLE = '[data-acb-demo-target]{outline:3px solid #f5a524;outline-offset:3px;border-radius:6px;animation:acb-demo-glow 1.4s ease-in-out infinite}@keyframes acb-demo-glow{50%{outline-color:#fde2b0}}'
 
@@ -263,12 +277,13 @@ export async function buildDemo(opts: { dir: string; data: string; script: strin
     .map(([file, source]) => inlineSafe(`(globalThis.__acbFunctions ||= {})[${JSON.stringify(file)}] = () => ${functionExpression(source)};`.replace(/\r\n?/g, '\n'), 'script'))
   const frames: Record<string, string> = {}
   const scripts: string[] = []
-  // A record's own page (`prepared`) shows the plugin's part of it too, whether or not a step names that screen.
-  const besidePrepared = script.steps.flatMap(s => {
-    const type = s.prepared && loaded.data.records.find(r => r.id === s.prepared!.record)?.type
+  // A record's own page (`prepared`, and after an `approval`) shows the plugin's part of it too, whether or not a step names that screen.
+  const besideCard = script.steps.flatMap(s => {
+    const on = s.prepared?.record ?? s.approval?.record
+    const type = on && loaded.data.records.find(r => r.id === on)?.type
     return (loaded.world.manifest.ui?.recordSections ?? []).filter(x => x.type === type).map(x => x.entry)
   })
-  for (const entry of new Set([...script.steps.map(s => s.screen.entry), ...besidePrepared])) {
+  for (const entry of new Set([...script.steps.map(s => s.screen.entry), ...besideCard])) {
     const screen = inlineScreen(entry, files, problems, loaded.data.today)
     frames[entry] = screen.html
     scripts.push(...screen.scripts)
@@ -292,7 +307,7 @@ export async function buildDemo(opts: { dir: string; data: string; script: strin
     plugin: { id: manifest.id, version: manifest.version, label: manifest.label },
     manifest, manifestText: Buffer.from(loaded.check.pkg.files.find(f => f.path === 'plugin.yaml')!.bytes).toString('utf8'),
     packageFiles: loaded.check.pkg.files.map(f => f.path),
-    types: [...loaded.world.types], sample: loaded.data, frames, // Why a step carries no mark is the FDE's note, not the client's: the page only learns that it has none.
+    types: [...loaded.world.types], sample: loaded.data, ...mappingOf(loaded), service: loaded.outsideLabel ?? manifest.label, frames, // Why a step carries no mark is the FDE's note, not the client's: the page only learns that it has none.
     steps: script.steps.map(({ browser: _browser, ...step }) => (step.already ? { ...step, already: '-' } : step)),
     ...(opts.notYet ? { notYet: opts.notYet } : {}),
     runs: script.runs, consult: script.consult, outside: script.outside,

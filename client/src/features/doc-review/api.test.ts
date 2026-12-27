@@ -5,6 +5,7 @@ import { test, beforeEach } from 'node:test'
 import assert from 'node:assert/strict'
 import { ReviewSaveError, deleteReviewFile, saveReview, updateMyReplies, type ReviewFiles } from './api'
 import type { Review, ReviewComment } from './model'
+import { screenPath } from '../../../shared/pc-path'
 
 const DOC = '/c/営業部/提案書.md'
 const REVIEW_PATH = `${DOC}.review.r1.json`
@@ -40,7 +41,7 @@ beforeEach(() => {
       if (failRenames > 0) { failRenames--; return { success: false, error: 'EBUSY' } }
       disk.set(to, disk.get(from)!)
       disk.delete(from)
-      return { success: true, newPath: to }
+      return { success: true, newPath: screenPath(to) }
     },
     deleteItem: async (p: string) => {
       log.push(`delete ${p}`)
@@ -48,7 +49,7 @@ beforeEach(() => {
       if (!disk.delete(p)) return { success: false, error: 'ENOENT: no such file' }
       return { success: true }
     },
-    readDirectory: async () => [] as Array<{ name: string; isDirectory: boolean; path: string }>,
+    readDirectory: async () => [],
   }
   files = api
 })

@@ -2,6 +2,7 @@
 // 「片づけたタブ」 and their cap, the daily automatic tidy's day check, and the per company store on
 // this Mac (localStorage, never the server). Pure except the store, whose Storage is injected.
 import { dayWindow, DEFAULT_COMPANY_TIME_ZONE } from '../../../../shared/core/calendar'
+import { isWindowsFolder, screenPath } from '../../../shared/pc-path'
 import { thingName } from '../../../shared/thing-words'
 import { recordIdOfTab, recordTabKey, type RecordTabLook } from './editorTabs'
 import { GROUP_COLORS, type TidiedTabGroup } from './tabArrangement'
@@ -74,7 +75,7 @@ export function tidiedItemOf(key: string, rootPath: string, looks: Readonly<Reco
 /** The tab key to open an item again (files under today's company folder). */
 export function tabKeyOf(item: TidiedItem, rootPath: string): string {
   if (item.kind === 'record') return recordTabKey(item.recordId)
-  return item.path.startsWith('/') ? item.path : `${rootPath.replace(/\/+$/, '')}/${item.path}`
+  return item.path.startsWith('/') || isWindowsFolder(item.path) ? item.path : `${rootPath.replace(/\/+$/, '')}/${item.path}`
 }
 
 /** What the member reads as the item's kind (ファイル, やること, 案件…). */
@@ -135,7 +136,7 @@ function parseItem(raw: unknown): TidiedItem | null {
   if (!i || typeof i.id !== 'string' || typeof i.title !== 'string') return null
   const tg = i.tabGroup
   const group = tg && typeof tg.name === 'string' && tg.name.trim() && GROUP_COLORS.includes(tg.color) ? { tabGroup: { name: tg.name.slice(0, 40), color: tg.color } } : {}
-  if (i.kind === 'file' && typeof i.path === 'string') return { id: i.id, kind: 'file', path: i.path, title: i.title.slice(0, 300), ...group }
+  if (i.kind === 'file' && typeof i.path === 'string') return { id: i.id, kind: 'file', path: screenPath(i.path), title: i.title.slice(0, 300), ...group }
   if (i.kind === 'record' && typeof i.recordId === 'string') {
     const look = i.look && typeof i.look.title === 'string' && typeof i.look.type === 'string' ? i.look : undefined
     return { id: i.id, kind: 'record', recordId: i.recordId, title: i.title.slice(0, 300), ...(look ? { look } : {}), ...group }

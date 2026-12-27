@@ -8,7 +8,9 @@ import { BROWSER_RUN_WRITE_OUTCOMES, type BrowserRunWriteOutcome } from '../../s
 import { doubtNow, workOutcomeOf, type WorkOutcomeInput, type WorkWrite } from '../shared/browser-work-outcome'
 
 const write = (outcome: BrowserRunWriteOutcome, over: Partial<WorkWrite> = {}): WorkWrite =>
-  ({ outcome, line: 'POST /a', path: '/a', ...(outcome === 'refused' || outcome === 'not-sent' ? {} : { write: 1 }), ...over })
+  ({ outcome, line: 'POST /a', path: over.target?.path ?? '/a', ...(outcome === 'refused' || outcome === 'not-sent' ? {} : { write: 1, target: at() }), ...over })
+/** What a write changed, as the server keys it (`browserWriteTarget`). */
+const at = (path = '/a', override: string | null = null, method = 'POST') => ({ method, override, path })
 const done = { kind: 'answer', answer: { do: 'done' } } as const
 const stop = { kind: 'answer', answer: { do: 'stop', why: 'blocked' } } as const
 const of = (writes: WorkWrite[], over: Partial<WorkOutcomeInput<WorkWrite>> = {}) =>
@@ -20,7 +22,7 @@ test('however the run ended, a write that may have been saved is in doubt: the r
   const ends: Array<WorkOutcomeInput<WorkWrite>['ran']> = [done, stop, { kind: 'refused', why: 'network' }, { kind: 'end', end: { kind: 'unknown' } }, { kind: 'end', end: { kind: 'stopped', why: 'stop-button' } }]
   for (const ran of ends) {
     for (const outcome of BROWSER_RUN_WRITE_OUTCOMES) {
-      for (const beside of [[], [write('done', { path: '/b', line: 'POST /b', write: 2 })]]) {
+      for (const beside of [[], [write('done', { target: at('/b'), line: 'POST /b', write: 2 })]]) {
         const w = write(outcome)
         const o = of([w, ...beside], { ran })
         const where = `${outcome}, ${JSON.stringify(ran)}, ${beside.length} beside`
@@ -54,7 +56,7 @@ test('no write is known, and one may have left unseen (the window lost, whatever
   }
   assert.deepEqual(of([]).request, { is: 'not-taken' })
   // A write nobody heard of is enough by itself, whatever else is told of the writer.
-  for (const writes of [[write('unknown')], [write('unknown'), write('site-refused', { path: '/b', write: 2 })], [write('done', { write: 2 }), write('unknown')]]) {
+  for (const writes of [[write('unknown')], [write('unknown'), write('site-refused', { target: at('/b'), write: 2 })], [write('done', { write: 2 }), write('unknown')]]) {
     for (const ran of [done, stop]) assert.equal(of(writes, { ran, inDoubt: false }).end.kind, 'unknown')
   }
   assert.deepEqual(of([], { ran: stop }).end, { kind: 'stopped', why: 'blocked', nothingWritten: true })
@@ -75,14 +77,18 @@ test('stopped for the site\'s account: "not sent" only when there is a record, e
   }
 })
 
-test('the site\'s error is settled only by reading it again unchanged, or by a later done write of the same line to the very same address', () => {
+test('the site\'s error is settled only by reading it again unchanged, or by a later done write to the very same target, as the server says of it', () => {
   const refused = write('site-refused', { refusal: 'unconfirmed' })
   const standing = (writes: WorkWrite[]) => (of(writes, { ran: stop }).inDoubt.includes(refused) ? 'in doubt' : 'not done')
   assert.equal(standing([refused]), 'in doubt')
   assert.equal(standing([refused, write('done', { write: 2 })]), 'not done')
   assert.equal(standing([write('done', { write: 2 }), refused]), 'in doubt', 'done before it')
-  assert.equal(standing([refused, write('done', { path: '/b', write: 2 })]), 'in doubt', 'another address')
-  assert.equal(standing([refused, write('done', { line: 'PUT /a', write: 2 })]), 'in doubt', 'another line at the address')
+  assert.equal(standing([refused, write('done', { target: at('/b'), write: 2 })]), 'in doubt', 'another address')
+  assert.equal(standing([refused, write('done', { target: at('/a', null, 'PUT'), write: 2 })]), 'in doubt', 'another method at the address')
+  assert.equal(standing([refused, write('done', { target: at('/a', 'DELETE'), write: 2 })]), 'in doubt', 'another kind of change at the address, though the card shows the same line')
+  assert.equal(standing([refused, write('done', { line: 'POST /{n}', write: 2 })]), 'not done', 'what the card shows plays no part')
+  const nobodyKnows = write('site-refused', { refusal: 'unconfirmed', target: undefined })
+  assert.ok(of([nobodyKnows, write('done', { target: undefined, write: 2 })], { ran: stop }).inDoubt.includes(nobodyKnows), 'two targets nobody knows are not the same one')
   assert.equal(standing([refused, write('site-refused', { refusal: 'unchanged', write: 2 })]), 'in doubt')
   const settled = of([write('site-refused', { refusal: 'unchanged' })], { ran: stop })
   assert.deepEqual([settled.request, settled.standing], [{ is: 'not-taken' }, 'not-done'])

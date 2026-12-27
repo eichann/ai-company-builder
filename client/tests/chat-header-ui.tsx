@@ -23,6 +23,7 @@ import type { ChatWindowsChange, HiddenStartRequest } from '../shared/chat-windo
 import type { RelayOffer } from '../shared/relay'
 import type { RelayCardStatus } from '../shared/relay-card'
 import { emitter, installElectronAPI } from './ui/fixtures/electron-api'
+import { screenPath } from '../shared/pc-path'
 import { inboxTriageFirstMessage } from '../shared/ai-turn-steps/inbox-triage'
 import { commands, runCommand } from '../src/shared/commands/commands'
 import { TaskListPanel } from '../src/features/tasks/components/TaskListPanel'
@@ -333,7 +334,7 @@ installElectronAPI({
     if ((window as unknown as { __acbPageRefusal?: string }).__acbPageRefusal) return { success: false, error: (window as unknown as { __acbPageRefusal: string }).__acbPageRefusal }
     const name = pagesSaved.length === 1 ? 'AI の返事.html' : `AI の返事 (${pagesSaved.length}).html`
     pagesOnDisk.add(`${rootPath}/${todayFolder}/ページ/${name}`)
-    return { success: true, path: `${rootPath}/${todayFolder}/ページ/${name}`, name }
+    return { success: true, path: screenPath(`${rootPath}/${todayFolder}/ページ/${name}`), name }
   },
   getAutoTurnSettings: async () => ({ enabled: true, dailyLimit: 20, stopAfterFailures: 3 }),
   onHiddenStart: hiddenStarts.subscribe,

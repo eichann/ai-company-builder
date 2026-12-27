@@ -15,7 +15,7 @@ import { browserRecordingProblem } from '../../shared/core/browser-recording'
 const CO = 'co-1'
 const HOST = 'shop.example.test'
 
-function world(opts: { startOk?: boolean; mayRecord?: boolean; sites?: string[]; signingIn?: boolean } = {}) {
+function world(opts: { startOk?: boolean; mayRecord?: (companyId: string) => boolean; sites?: string[]; signingIn?: boolean } = {}) {
   let observer: BrowserRecordingObserver | null = null
   let stopped = 0
   const surface: BrowserRecordSurface = {
@@ -36,7 +36,7 @@ function world(opts: { startOk?: boolean; mayRecord?: boolean; sites?: string[];
       recordWindow: (_c, host) => (sites.includes(host) ? surface : null),
     },
     userId: () => user,
-    mayRecord: () => opts.mayRecord !== false,
+    mayRecord: opts.mayRecord ?? (() => true),
     api: {
       async send(companyId, body) {
         sent.push({ companyId, body: JSON.parse(JSON.stringify(body)) })
@@ -81,7 +81,11 @@ test('closing the window (or losing its connection) while recording discards the
 })
 
 test('no recording without this PC allowed, for a site the policy does not list, or while another one runs', async () => {
-  assert.deepEqual(await world({ mayRecord: false }).recordings.start(CO, HOST), { ok: false, message: W.noPc })
+  // Allowed in another company only: neither kind of recording starts in this one.
+  const elsewhere = world({ mayRecord: c => c === 'co-2' })
+  assert.deepEqual(await elsewhere.recordings.start(CO, HOST), { ok: false, message: W.noPc })
+  assert.deepEqual(await elsewhere.recordings.startHeld(CO, HOST, null), { ok: false, message: W.noPc })
+  assert.equal((await elsewhere.recordings.start('co-2', HOST)).ok, true)
   assert.equal((await world().recordings.start(CO, 'other.example.test')).ok, false)
   const w = world()
   await w.recordings.start(CO, HOST)

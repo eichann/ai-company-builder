@@ -56,7 +56,8 @@
  * (sync/reserved-path.ts) stays the safety net.
  */
 import { evaluateWrite, readOnlyMessage, type WriteAccess } from '../shared/write-access'
-import { isOwnPlace, isUnreadFromTop, isWindowsFolder, isWrittenFromTop, placeInCompany, windowsFullPath, writtenFrom } from '../shared/pc-path'
+import { isOwnPlace, isWindowsFolder, isWrittenFromTop, windowsFullPath, writtenFrom } from '../shared/pc-path'
+import { isUnreadFromTop, placeInCompany } from './pc-place'
 import { excludedFolderOf, notDownloadedAgentMessage } from '../shared/sparse-paths'
 import { reservedPathMessage } from '../../shared/types/private-folders'
 import { isInstructionFile, mayChangeInstructionFile } from '../../shared/core/instruction-files'

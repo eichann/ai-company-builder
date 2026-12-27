@@ -71,7 +71,7 @@ function world() {
   const running = new Set<string>()
   /** A turn of とまり is prepared or runs (its group may still grow). */
   const tomariTurn = { busy: false }
-  /** Where the words come from, kept with the consultation (main.ts `handedTo`); `keep.fail` makes keeping it throw. */
+  /** Where the words come from, kept with the consultation (wire.ts `handedTo`); `keep.fail` makes keeping it throw. */
   const keep = { kept: [] as Array<{ companyId: string; conversationId: string; request: string | undefined }>, fail: false }
   const make = () => createTomariHandoffs({ store, starts, now: () => clock, handedTo: (companyId, conversationId) => {
     if (keep.fail) throw new Error('disk full')

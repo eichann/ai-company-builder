@@ -1,5 +1,5 @@
-// Signing out clears everything the app kept of the person: each part made in main.ts says so where it is made
-// (electron/services/sign-out.ts). A part that could be cleared and is not registered fails here, by its type and not by a
+// Signing out clears everything the app kept of the person: each part made in main.ts, or in a wiring file main.ts
+// hands `onSignOut` to, says so where it is made (electron/services/sign-out.ts). A part that could be cleared and is not registered fails here, by its type and not by a
 // list to keep: whatever offers `clear()`, `signedOut()`, `forget()`… without arguments is one, unless it is named below
 // with the reason it holds nothing for the next person. A part that keeps something and offers no such function is not seen.
 import { test } from 'node:test'
@@ -33,7 +33,7 @@ const FIRST = {
   closeFolders: ['allowedRoots.clear()', '{ rootsOwner = null }', '{ signedInEmail = null }'],
 }
 
-interface Main { registered: Record<string, ts.ArrowFunction[]>; parts: Map<string, string[]>; source: ts.SourceFile }
+interface Main { registered: Record<string, ts.ArrowFunction[]>; parts: Map<string, string[]> }
 
 function readMain(): Main {
   const config = ts.getParsedCommandLineOfConfigFile(path.join(CLIENT, 'tsconfig.json'), {}, { ...ts.sys, onUnRecoverableConfigFileDiagnostic: d => assert.fail(ts.flattenDiagnosticMessageText(d.messageText, '\n')) })!
@@ -52,34 +52,48 @@ function readMain(): Main {
     return inside && own.flags & ts.TypeFlags.Object ? letsGo(own, at, false).map(name => `${p.name}.${name}`) : []
   })
 
-  for (const statement of source.statements) {
-    if (ts.isVariableStatement(statement)) {
-      for (const { name } of statement.declarationList.declarations) {
-        const names = ts.isIdentifier(name) ? [name] : name.elements.flatMap(e => (ts.isBindingElement(e) && ts.isIdentifier(e.name) ? [e.name] : []))
-        for (const n of names) {
-          const found = letsGo(checker.getNonNullableType(checker.getTypeAtLocation(n)), n, true)
-          if (found.length > 0) parts.set(n.text, found)
+  const scan = (statements: readonly ts.Statement[]) => {
+    for (const statement of statements) {
+      if (ts.isVariableStatement(statement)) {
+        for (const { name } of statement.declarationList.declarations) {
+          const names = ts.isIdentifier(name) ? [name] : name.elements.flatMap(e => (ts.isBindingElement(e) && ts.isIdentifier(e.name) ? [e.name] : []))
+          for (const n of names) {
+            const found = letsGo(checker.getNonNullableType(checker.getTypeAtLocation(n)), n, true)
+            if (found.length > 0) parts.set(n.text, found)
+          }
         }
       }
+      // Not inside a condition or a function: one there may never be registered.
+      if (!ts.isExpressionStatement(statement) || !ts.isCallExpression(statement.expression)) continue
+      const { expression: callee, arguments: args } = statement.expression
+      if (!ts.isPropertyAccessExpression(callee) || callee.expression.getText() !== 'onSignOut') continue
+      assert.ok(args.length === 1 && ts.isArrowFunction(args[0]), `written as onSignOut.${callee.name.text}(() => …): ${statement.getText()}`)
+      ;(registered[callee.name.text] ??= []).push(args[0] as ts.ArrowFunction)
     }
-    // At the top level only: one inside a condition or a function may never be registered.
-    if (!ts.isExpressionStatement(statement) || !ts.isCallExpression(statement.expression)) continue
-    const { expression: callee, arguments: args } = statement.expression
-    if (!ts.isPropertyAccessExpression(callee) || callee.expression.getText(source) !== 'onSignOut') continue
-    assert.ok(args.length === 1 && ts.isArrowFunction(args[0]), `written as onSignOut.${callee.name.text}(() => …): ${statement.getText(source)}`)
-    ;(registered[callee.name.text] ??= []).push(args[0] as ts.ArrowFunction)
   }
-  return { registered, parts, source }
+  scan(source.statements)
+
+  // The features put together in a file of their own (`wireTomari(ipc, { …, onSignOut })`): the parts made there.
+  const wiring = (node: ts.Node): void => {
+    if (ts.isCallExpression(node) && node.arguments.some(a => ts.isObjectLiteralExpression(a) && a.properties.some(p => p.name?.getText() === 'onSignOut'))) {
+      const made = checker.getResolvedSignature(node)?.declaration
+      assert.ok(made && ts.isFunctionDeclaration(made) && made.body, `a plain function: ${node.expression.getText()}`)
+      scan(made.body.statements)
+    }
+    ts.forEachChild(node, wiring)
+  }
+  wiring(source)
+  return { registered, parts }
 }
 
 const main = readMain()
 /** `part.clear()` or `part.context.advance()`: the part, and what of it is called. */
 const cleaned = (fn: ts.ArrowFunction): string | null => {
   const body = fn.body
-  return ts.isCallExpression(body) && body.arguments.length === 0 ? body.expression.getText(main.source) : null
+  return ts.isCallExpression(body) && body.arguments.length === 0 ? body.expression.getText() : null
 }
 
-test('a part made in main.ts that can be cleared is cleared at a sign-out, or says why not', () => {
+test('a part made in main.ts or in a wiring file that can be cleared is cleared at a sign-out, or says why not', () => {
   assert.ok(main.parts.size > 30, `only ${main.parts.size} parts seen: the types were not read`)
   const calls = new Set(Object.values(main.registered).flat().map(cleaned))
   const forgotten = [...main.parts].filter(([part, ways]) => !ways.some(way => calls.has(`${part}.${way}`))).map(([part]) => part)
@@ -87,7 +101,7 @@ test('a part made in main.ts that can be cleared is cleared at a sign-out, or sa
 })
 
 test('the AI stops first, then the company folders close and nobody is signed in; only then is the rest forgotten', () => {
-  const written = (stage: string) => (main.registered[stage] ?? []).map(fn => fn.body.getText(main.source))
+  const written = (stage: string) => (main.registered[stage] ?? []).map(fn => fn.body.getText())
   assert.deepEqual(written('stopWork'), FIRST.stopWork)
   assert.deepEqual(written('closeFolders'), FIRST.closeFolders)
   const ran: string[] = []

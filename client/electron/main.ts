@@ -50,7 +50,6 @@ import { registerAuthIpc } from './features/auth/ipc'
 import { createSignInEnded } from './features/auth/sign-in-ended'
 import { wireChatHistory } from './features/chat-history/wire'
 import type { ConsultationUse } from './features/chat-history/auto-archive'
-import { tomariConsultationUse } from './features/tomari/archive-use'
 import { createToolApprovals, registerAgentInteractionsIpc } from './features/agent-interactions/ipc'
 import { requestFromOwner } from './features/agent-interactions/owner'
 import { wireAgentControl } from './features/agent-control/wire'
@@ -69,7 +68,7 @@ import { wireSync, PRIVATE_HELD_DIR } from './features/sync/wire'
 import { isolateCheckoutFor } from './sync/private-sync'
 import { createAccountFolders } from './services/account-folders'
 import { createBrowserPcFirst } from './browser-request/pc-first'
-import { createChatServerConfig } from './features/chat/server-config'
+import { appChatServerConfig } from './features/chat/server-config'
 import { companyCloneAmong, companyRootRefusal, type CompanyRootCheckDeps } from './features/fs/company-roots'
 import { createOwnWordsMarks } from './features/chat/own-words'
 import { registerOwnWordsIpc } from './features/chat/own-words-ipc'
@@ -163,8 +162,6 @@ import { createWritingSummarizer } from './features/writing-style/summarize'
 import { registerWritingStyleIpc } from './features/writing-style/ipc'
 // lane A ▲
 // lane B ▼
-import { createTomariSettings } from './features/tomari/settings'
-import { registerTomariIpc } from './features/tomari/ipc'
 import { registerContactIpc } from './features/inbox/contact-ipc'
 import { registerDecideIpc } from './features/inbox/decide-ipc'
 import { registerInsightsIpc } from './features/insights/ipc'
@@ -172,34 +169,9 @@ import { createInsightsWatch } from './features/insights/watch'
 import { createInsightTuning } from './features/insights/tuning'
 import { createInsightsDesktop, fileInsightsNotifiedStore } from './features/insights/desktop'
 import { createPrivateMarksStore } from './private-marks-store'
-import { createTomariStore, type TomariMemberStore } from './features/tomari/store'
-import { createTomariSession, tomariConversationId } from './features/tomari/session'
+import { wireTomari } from './features/tomari/wire'
 import { fileChatAttentionStore, registerChatAttentionIpc } from './features/chat-attention/ipc'
-import { registerTomariConversationIpc } from './features/tomari/conversation-ipc'
-import { tomariTurnNarrowing } from './features/tomari/turn'
-import { companyRoleFromServer, createTomariGate } from './features/tomari/gate'
-import { tomariRequestsProvider } from './features/tomari/tools'
-import { tomariConsultationsProvider } from './features/tomari/consultations-tool'
-import { readValidMemo } from './consultations/service'
-import { createTomariAsked } from './features/tomari/asked'
-import { registerTomariAskedIpc } from './features/tomari/asked-ipc'
-import { createTomariMemos } from './features/tomari/memo'
-import { topicRecordTitle } from '../shared/consultation-topics'
-import { createTomariRelay } from './features/tomari/relay'
-import { createTomariHandoffs, type TomariHandoffs } from './features/tomari/handoff'
-import { createTomariMade } from './features/tomari/made'
-import { notDownloadedFolders } from './sync/not-downloaded'
-import { readPrivateScopesCache } from './sync/private-folders'
-import { createTomariHandedCards } from './features/tomari/handed-cards'
-import { createTomariDesktop, createTomariOnScreen, fileTomariNotifiedStore } from './features/tomari/desktop'
-import { createTomariReview } from './features/tomari/review'
-import { registerTomariReviewIpc } from './features/tomari/review-ipc'
-import { registerTomariHandoffIpc } from './features/tomari/handoff-ipc'
 import { insightsListProvider } from './features/insights/tool'
-import { tomariAgentRefusal } from '../shared/tomari-tools'
-import { AGENTS } from '../shared/agents/registry'
-import { createPrivateMarkBook } from './private-mark'
-import { lastAnswerOf } from './features/tomari/handed-results-tool'
 // lane B ▲
 // lane C ▼
 import { createBrowserWindowShell } from './browser-window'
@@ -864,7 +836,7 @@ const aiTurnClaims = createAiTurnClaims({
 
 // 「伝える」 (features/relay, chat-and-agents.md "Passing words to another consultation"): the one mouth. Targets are this
 // company's consultations in the history on this PC, never one a run of this app is in; offers go to the window that
-// shows the target (else the main window, which opens it). とまり's 「伝える」 (features/tomari/relay.ts) takes `relayMouth`.
+// shows the target (else the main window, which opens it). とまり's 「伝える」 (features/tomari/wire.ts) takes `relayMouth`.
 const relayTargets: RelayTargets = {
   consultations: companyId => {
     // Live consultations only: words are never passed into one put away (archive memo, decision 3).
@@ -935,108 +907,50 @@ onSignOut.forget(() => writingStyles.signedOut())
 registerWritingStyleIpc(ipc, writingStyles)
 // lane A ▲
 // lane B ▼
-// とまり's settings on this PC, per account (T14); T10's session reads `tomariSettings` for its turns.
-const tomariSettings = createTomariSettings({ config, userId: session.userId })
 registerContactIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cookies, changed: companyId => inFlightReads.changed(companyId) })
 // The new 受け箱's 「決めること」 (features/inbox/decide-watch.ts): read on the title bar's watcher's moments, only while the switch is on.
 registerDecideIpc(ipc, decideWatch, decideReads, { isMainWindow: senderId => mainWindowHost.isWindow(senderId) })
 registerInsightsIpc(ipc, insights, insightTuning)
-// とまり (features/tomari): its own file per account × company on this PC (T2), and its one conversation in the chat (T10).
-// Who sees とまり (owner decision 2026-11-30: every member of the company, with their own 「とまりを使う」 on — 「気づき」
-// is not asked): the one gate every とまり part asks (tomari:shown).
-const tomariGate = createTomariGate({
-  role: companyId => companyRoleFromServer(getServerApiUrl(), session.cookies(), companyId),
-  tomariOn: () => tomariSettings.enabled(),
-  // The role is kept a minute per member × company; sign-in and sign-out forget it (below, registerAuthIpc).
-  userId: session.userId,
+// とまり (features/tomari/wire.ts), with the other features' parts it uses.
+let privateReadsNow: Pick<PrivateFolderGuards, 'readableFresh'> | null = null
+// The private-read mark kept with each consultation (restart, closed tab; とまり's hand-offs named after 「全部忘れる」).
+const privateMarks = createPrivateMarksStore({ dir: () => path.join(userDataDir(), 'private-marks'), userId: session.userId })
+const tomari = wireTomari(ipc, {
+  serverUrl: getServerApiUrl, session, userDataDir, config, apiKey, claudeCli, shellEnv, lifecycle, onSignOut, privateMarks, chatHistory,
+  aiAllowed: () => agentControl.stop.oneShotAiAllowed(),
+  window: appWindow,
+  mainWindow: { isWindow: id => mainWindowHost.isWindow(id), isFocused: () => mainWindowHost.isFocused() },
+  showsConsultation: (event, companyId, sessionId) => chatWindows.showsConsultation(event, companyId, sessionId),
+  notify: (title, body, companyId) => desktopShell.notify(title, body, () => {
+    mainWindowHost.focus()
+    appWindow.send('notifications:openTasks', { companyId })
+  }),
+  openPath: abs => desktopShell.openPath(abs),
+  openCloud: async fileId => { const url = driveFileViewUrl(fileId); if (!url) return false; await desktopShell.openExternal(url); return true },
+  paths: allowedRoots,
+  turns: () => chatTurns,
+  mouth: relayMouth, targets: relayTargets, starts: hiddenStarts,
+  redeem: (markIds, target) => ownWordsMarks.redeem(markIds, target),
+  privateReads: () => privateReadsNow,
+  makerOf: (companyId, document) => madeFiles.makerOf(companyId, document),
+  recordTopics: createRecordViewsApi({ baseUrl: getServerApiUrl, cookies: session.cookies }).topics,
+  insightsTool: insightsListProvider({ insights: c => insights.refreshNow(c) }),
+  calendarTool: calendarUpcomingProvider({ upcoming: calendarApi.upcoming, account: session.userId }),
 })
-onSignOut.forget(() => tomariGate.forget())
-// Set once とまり's Mac notification exists (below): a state change may be one (T15).
-let tomariTurnMayNotify: (companyId: string) => void = () => {}
-const tomariStore = createTomariStore({
-  dir: () => path.join(userDataDir(), 'tomari'), userId: session.userId, session: session.cookies,
-  // A request, a relay or the memo changed: the screen reads 「頼んだこと」 again (T12), and a request that became
-  // 「あなたの番です」 may be one Mac notification (T15).
-  stateChanged: companyId => {
-    appWindow.send('tomari:changed', { companyId })
-    tomariTurnMayNotify(companyId)
-  },
-})
+handedInWindows = tomari.windowStatus
 // What keeps a consultation from being put away (chat history, above): each fact from the part that owns it.
 archiveUse = {
   shownInWindow: sessionId => chatWindows.windowForSession(sessionId) !== undefined,
   aiTurnRuns: sessionId => aiTurnClaims.runsConversation(sessionId),
   // Before the chat server started nothing runs in a consultation; unknown then counts as busy.
   turnBusy: sessionId => chatTurns ? chatTurns.isBusy(sessionId) : true,
-  ...tomariConsultationUse(companyId => tomariStore.read(companyId)),
+  ...tomari.consultationUse,
   relayWaiting: (companyId, sessionId) => relayMouth.waitsFor(companyId, sessionId),
 }
-// The company whose とまり conversation the main window's chat shows (tomari:onScreen), for the member who said so; a page
-// that went or a closed window forgets it.
-const tomariOnScreen = createTomariOnScreen({ userId: session.userId, focused: () => mainWindowHost.isFocused() })
 const pageGoneBeforeTomari = onMainPageGone
-onMainPageGone = () => { pageGoneBeforeTomari(); tomariOnScreen.clear() }
+onMainPageGone = () => { pageGoneBeforeTomari(); tomari.offScreen() }
 const closedBeforeTomari = closeChatWindowsWithMain
-closeChatWindowsWithMain = () => { closedBeforeTomari(); tomariOnScreen.clear() }
-// とまり's Mac notification (T15, features/tomari/desktop.ts): when a 「頼んだこと」 became 「あなたの番です」, no title, ≤ 3 a
-// company day, 9:00–18:00 of a business day, never while とまり is in front of the member; a click opens 受け箱.
-const tomariDesktop = createTomariDesktop({
-  userId: session.userId,
-  shown: companyId => tomariGate.shown(companyId),
-  requests: companyId => tomariStore.read(companyId)?.state.requests ?? null,
-  onScreen: companyId => tomariOnScreen.is(companyId),
-  notify: (title, body, companyId) => desktopShell.notify(title, body, () => {
-    mainWindowHost.focus()
-    appWindow.send('notifications:openTasks', { companyId })
-  }),
-  store: fileTomariNotifiedStore(path.join(userDataDir(), 'tomari-notified.json')),
-})
-tomariTurnMayNotify = companyId => { void tomariDesktop.changed(companyId) }
-// Live or put away, without reading an archived body when the archive's index is read (many requests list titles).
-const consultationTitle = (companyId: string, sessionId: string) => chatHistory.history.titleOf(companyId, sessionId)
-/** The hand-offs' 「全部終わった」 lines (set once the queue below is made; 「頼んだこと」 is read only after start-up). */
-let tomariGroupsDue: ((handle: TomariMemberStore) => void) | null = null
-/** A press on a group's finishing (stage 2a; set once the queue below is made). */
-let tomariPressFinish: TomariHandoffs['pressFinish'] | null = null
-const tomariConversationOf = (companyId: string) => { const userId = session.userId(); return userId ? tomariConversationId(userId, companyId) : null }
-// 「とまりのメモ」 at fixed times: the member's agent as a tool-less one-shot; record titles read with the session never stay.
-const tomariRecordReads = createRecordViewsApi({ baseUrl: getServerApiUrl, cookies: session.cookies })
-const tomariMemos = createTomariMemos({
-  settings: () => ({ authMode: config.authMode(), apiKey: apiKey.read() }),
-  claudeInstalled: claudeCli.isInstalled, getCli: claudeCli.path, getEnv: shellEnv.env,
-  cwd: () => path.join(userDataDir(), 'tomari-memo-work'),
-  aiAllowed: () => agentControl.stop.oneShotAiAllowed(),
-  titles: async (companyId, ids) => {
-    const answer = await tomariRecordReads.topics(companyId, ids)
-    return answer.success ? Object.fromEntries(Object.entries(answer.topics).map(([id, topic]) => [id, topicRecordTitle(topic)])) : null
-  },
-  changed: companyId => appWindow.send('tomari:changed', { companyId }),
-})
-// 「頼んだこと」 above the inbox (T12): from とまり's file where the gate shows とまり; its settle cards' count; 「閉じた時刻」 (④).
-const tomariAsked = createTomariAsked({
-  store: tomariStore, shown: companyId => tomariGate.shown(companyId), conversationIdOf: tomariConversationOf, consultationTitle,
-  makeMemo: (handle, reason) => { void tomariMemos.make(handle, reason) },
-  // A group's 「全部終わった」 line the app could not put in before it stopped goes in when とまり is read again.
-  groupsDue: handle => { tomariGroupsDue?.(handle) },
-  pressFinish: (handle, groupId, action, seen) => tomariPressFinish?.(handle, groupId, action, seen) ?? { ok: false, reason: 'refused' },
-})
-lifecycle.beforeQuit(() => tomariAsked.closing())
-const tomariSession = createTomariSession({
-  store: tomariStore,
-  userId: session.userId,
-  // The one gate (a member of the company with 「とまりを使う」 on), and only on an agent that can run it with とまり's tools alone (T5).
-  // Its `answer` tells a role not read now (the screen asks again) from a definite no.
-  shown: companyId => tomariGate.answer(companyId),
-  agentRefusal: () => tomariAgentRefusal(AGENTS[config.authMode()].capabilities),
-  // 「とまりが覚え直すまでの長さ」 (T14) goes to T3 for とまり's turns only.
-  compaction: agent => tomariSettings.forTurn(agent),
-  changed: companyId => appWindow.send('tomari:changed', { companyId }),
-  saved: (handle, messages) => tomariAsked.conversationSaved(handle, messages),
-  // 「渡した仕事の今」 (stage 1): a handed consultation's title and what it asks, from this PC's history.
-  consultation: (companyId, sessionId) => chatHistory.history.get(companyId, sessionId),
-})
-// 「とまりを使う」 off closes とまり's conversation in main too (no turn, read or save from a screen still holding its id).
-registerTomariIpc(ipc, tomariSettings, { switchedOff: () => tomariSession.closeAll() })
+closeChatWindowsWithMain = () => { closedBeforeTomari(); tomari.offScreen() }
 // The chat's Mac notification and badge (chat UI memo 2026-12-16 item 3): a click brings the main window forward.
 registerChatAttentionIpc(ipc, {
   isMainWindow: senderId => mainWindowHost.isWindow(senderId),
@@ -1044,130 +958,10 @@ registerChatAttentionIpc(ipc, {
   notify: notice => desktopShell.notify(notice.title, notice.body, () => mainWindowHost.focus()),
   setBadge: count => desktopShell.setBadgeCount(count),
 })
-registerTomariConversationIpc(ipc, {
-  session: tomariSession, gate: tomariGate, isMainWindow: senderId => mainWindowHost.isWindow(senderId),
-  onScreen: companyId => tomariOnScreen.set(companyId),
-})
-// とまり's 「伝える」 (T6): the mouth with とまり's file; its card's presses only from とまり's conversation while the gate shows it.
-const tomariRelay = createTomariRelay({
-  mouth: relayMouth, store: tomariStore, shown: companyId => tomariGate.shown(companyId), consultationTitle,
-  isTomari: (conversationId, companyId) => {
-    const userId = session.userId()
-    return !!userId && tomariSession.isTomari(conversationId) && tomariConversationId(userId, companyId) === conversationId
-  },
-  changed: (companyId, relayId) => appWindow.send('relay:changed', { companyId, relayId }),
-  tomariConversation: tomariConversationOf,
-})
-// What handed consultations made (stage 2b): recorded by the app when it happens (the chat's new files, the Drive tool's
-// puts), checked again (company folder, links, left out, private folders read now) whenever shown or opened.
-let tomariPrivateReads: Pick<PrivateFolderGuards, 'readableFresh'> | null = null
-const tomariMade = createTomariMade({
-  store: tomariStore, shown: companyId => tomariGate.shown(companyId),
-  // The private folders the member reads now: the server's answer got now, never an earlier one (set once those guards
-  // are made below; until then: not known).
-  readableNow: async companyId => tomariPrivateReads?.readableFresh(companyId, 3_000),
-  notDownloaded: root => notDownloadedFolders(root),
-  // A registered company folder, and this company's own checkout (its private scopes' record names the company; a
-  // working folder without one has no private folders): never another company's folder with this company's records.
-  companyRoot: (companyId, root) => {
-    const r = allowedRoots.rootOf(root)
-    if (r === null || r !== path.resolve(root)) return null
-    const scopes = readPrivateScopesCache(r)
-    return !scopes || scopes.companyId === companyId ? r : null
-  },
-  openPath: abs => desktopShell.openPath(abs),
-  openCloud: async fileId => { const url = driveFileViewUrl(fileId); if (!url) return false; await desktopShell.openExternal(url); return true },
-})
-registerTomariAskedIpc(ipc, {
-  asked: tomariAsked, relay: tomariRelay, redeem: (markIds, target) => ownWordsMarks.redeem(markIds, target), isMainWindow: senderId => mainWindowHost.isWindow(senderId),
-  made: tomariMade, conversationIdOf: tomariConversationOf, shown: companyId => tomariGate.shown(companyId),
-  // The cards handed consultations show (stage 2c): read from their history each time; mirrorable kinds drawn in とまり's list.
-  handedCards: createTomariHandedCards({ store: tomariStore, shown: companyId => tomariGate.shown(companyId), consultation: (c, id) => chatHistory.history.get(c, id) }),
-})
 registerRelayCardIpc(ipc, {
-  cards: tomariRelay,
+  cards: tomari.relayCards,
   redeem: (markIds, target) => ownWordsMarks.redeem(markIds, target),
   showsConsultation: (event, companyId, sessionId) => chatWindows.showsConsultation(event, companyId, sessionId),
-})
-// とまり's hand-offs to consultations started behind the shown one (T7), only where とまり is shown (the gate).
-// The private-read mark kept with each consultation (restart, closed tab; とまり's hand-offs named after 「全部忘れる」).
-const privateMarks = createPrivateMarksStore({ dir: () => path.join(userDataDir(), 'private-marks'), userId: session.userId })
-// とまり's group of a finishing keeps whether a member consultation read a private folder: this run's memory, the mark
-// kept on this PC (an earlier run's too) and とまり's own finishing, asked in one place (private-mark.ts).
-const tomariPrivateMarks = createPrivateMarkBook({
-  kept: privateMarks,
-  finishing: (_companyId, conversationId) => tomariStore.finishingAnywhere(conversationId)?.readPrivate ?? false,
-})
-const tomariHandoffs = createTomariHandoffs({
-  store: tomariStore,
-  starts: hiddenStarts,
-  handedTo: (companyId, conversationId) => {
-    const userId = session.userId()
-    if (!userId) throw new Error('nobody signed in')
-    privateMarks.addSource(companyId, conversationId, tomariConversationId(userId, companyId))
-  },
-  changed: companyId => appWindow.send('tomari:changed', { companyId }),
-  finished: handle => { void tomariMemos.make(handle, 'handoffFinished') },
-  every: (ms, fn) => { const timer = setInterval(fn, ms); timer.unref?.(); return () => clearInterval(timer) },
-  // A start given up on whose AI began late is stopped the way the chat's stop does (never an ad-hoc kill).
-  stopWork: (_companyId, conversationId) => chatTurns?.abort(info => info.appSessionId === conversationId, 'handoff-given-up') ?? 0,
-  // A turn of とまり may still add to its group: no 「全部終わった」 line while one is prepared or runs.
-  busy: handle => chatTurns?.isBusy(tomariConversationId(handle.userId, handle.companyId)) ?? false,
-  // A group's finishing (stage 2a): its materials read now from this PC's history (title, last answer), whether one read a
-  // private folder in this run (I16c), and whether the member's agent can be held to a folder without a shell (D-N5).
-  material: (companyId, sessionId) => {
-    const consultation = chatHistory.history.get(companyId, sessionId)
-    return consultation ? { title: consultation.title ?? null, answer: lastAnswerOf(consultation)?.text ?? null } : null
-  },
-  readPrivate: (companyId, conversationId) => tomariPrivateMarks.saysRead(companyId, conversationId),
-  enforceable: () => AGENTS[config.authMode()].capabilities.dropsOwnTools,
-})
-tomariGroupsDue = handle => { tomariHandoffs.groupsDue(handle) }
-tomariPressFinish = (handle, groupId, action, seen) => tomariHandoffs.pressFinish(handle, groupId, action, seen)
-handedInWindows = (companyId, sessionId, status) => {
-  const handle = tomariStore.forSignedIn(companyId)
-  if (!handle) return
-  void tomariGate.shown(companyId).then(shown => {
-    if (shown) tomariHandoffs.observe(handle, sessionId, { state: status.state, ...(status.kind ? { kind: status.kind } : {}) })
-  }, () => {})
-}
-registerTomariHandoffIpc(ipc, { handoffs: tomariHandoffs, store: tomariStore, shown: companyId => tomariGate.shown(companyId), fromMainWindow: (event, companyId) => chatWindows.showsConsultation(event, companyId, null) })
-// ③ After ［レビュー完了］ (T13): 「AI に直してもらう」 to the consultation that made the document (this run's `madeFiles`)
-// through the relay mouth, else to a new one (T7); only where とまり is shown, only with the press's mark.
-const tomariReview = createTomariReview({
-  store: tomariStore, mouth: relayMouth, targets: relayTargets, handoffs: tomariHandoffs,
-  shown: companyId => tomariGate.shown(companyId), tomariConversation: tomariConversationOf,
-  makerOf: (companyId, document) => madeFiles.makerOf(companyId, document), consultationTitle,
-  changed: companyId => appWindow.send('tomari:changed', { companyId }),
-})
-registerTomariReviewIpc(ipc, { review: tomariReview, redeem: (markIds, target) => ownWordsMarks.redeem(markIds, target), isMainWindow: senderId => mainWindowHost.isWindow(senderId) })
-// とまり's turn in the chat (T5's narrowing): its tools, its reads (気づき, 「頼んだこと」), 「伝える」 and its session (T10);
-// and the consultations it handed work to (T8).
-const tomariNarrowing = tomariTurnNarrowing({
-  isTomari: tomariSession.isTomari,
-  // T8 (D7): a consultation とまり handed work to asks another person only through the 「頼む案」 card.
-  isHanded: conversationId => tomariStore.startedByTomariAnywhere(conversationId),
-  // Stage 2a (D-N5): a finishing started without a press is held to its folder, with no shell.
-  isHeldFinishing: conversationId => tomariStore.finishingAnywhere(conversationId)?.enforced ?? false,
-  reads: companyId => [
-    insightsListProvider({ insights: c => insights.refreshNow(c) })(companyId),
-    tomariRequestsProvider({ store: tomariStore, consultationTitle })(companyId),
-    // 「あの件どうなった？」 (memo 62): the 件's consultation, found on demand (とまり follows only what it handed on).
-    // Consultations put away count (archive memo P2): live and archived together, then today's order.
-    tomariConsultationsProvider({ summaries: c => chatHistory.history.summariesWithArchived(c), summariesReady: c => chatHistory.history.archiveReady(c) })(companyId),
-    // U3 (N10): the member's own calendar, ≤ 14 days, with the session; never `/me/calendar/today`.
-    calendarUpcomingProvider({ upcoming: calendarApi.upcoming, account: session.userId })(companyId),
-  ],
-  relay: { relay: tomariRelay, store: tomariStore, consultationTitle },
-  handoff: { store: tomariStore, handoffs: tomariHandoffs, shown: c => tomariGate.shown(c), summaries: c => chatHistory.history.summariesWithArchived(c), summariesReady: c => chatHistory.history.archiveReady(c) },
-  // Stage 0-C (D-O7): the results of the consultations とまり handed on, by id, in a budget apart from search_consultations'.
-  handedResults: {
-    store: tomariStore, consultation: (c, id) => chatHistory.history.get(c, id),
-    memo: async (c, s) => (await readValidMemo(chatHistory.handoffStore, c, s))?.markdown,
-  },
-  prepare: (request, agent) => tomariSession.prepare(request, agent),
-  inputMessages: (conversationId, messages) => tomariSession.inputMessages(conversationId, messages),
-  safetyRefused: conversationId => tomariSession.safetyRefused(conversationId),
 })
 // lane B ▲
 // lane C ▼
@@ -1295,7 +1089,7 @@ agentControl.policy.onPolicy(companyId => browserDevice.refresh(companyId))
 // On only while this PC is registered and enabled for the signed-in member (D5: nothing on this PC turns it on by itself).
 const browserAiSwitch = createRegisteredPcSwitch({ registered: () => browserDevice.enabledHere() })
 // 「記録する」 (agent-browser.md "Recording"): the member records the work once in the site's window and sends it to the
-// company. In main's memory only; it needs this PC allowed (the switch above) and the site in the policy; this PC's key
+// company. In main's memory only; it needs this PC allowed in that company and the site in the policy; this PC's key
 // goes only on the send.
 // Where a recording's end goes: the consultation's waiting 「やって見せてください」, bound once it is built (just below).
 let recordingSettled: (companyId: string, outcome: BrowserRecordingSettled, startedBy: string | null) => void = () => {}
@@ -1303,7 +1097,7 @@ let cardsChanged: (companyId: string) => void = () => {}
 const browserRecordings = createBrowserRecordings({
   windows: browser,
   userId: session.userId,
-  mayRecord: browserAiSwitch,
+  mayRecord: browserDevice.enabledFor,
   api: createBrowserRecordingsHttp({ baseUrl: getServerApiUrl, cookies: session.cookies, deviceKey: browserDeviceKey.header }),
   changed: companyId => { appWindow.send('browser:changed', { companyId }); cardsChanged(companyId) },
   settled: (companyId, outcome, startedBy) => recordingSettled(companyId, outcome, startedBy),
@@ -1656,7 +1450,7 @@ const auth = registerAuthIpc(ipc, {
     // Nor does an AI of the person before go on; the same person signing in again keeps theirs.
     if (rootsOwner !== owner) { chatTurns?.abortAll('signed-out'); allowedRoots.clear(); rootsOwner = owner }
     myAffiliation.forget()
-    tomariGate.forget()
+    tomari.forgetRole()
     writingStyles.signedOut()
     agentControl.eventSender.sessionStarted()
     browser.signedIn(userId)
@@ -1700,7 +1494,7 @@ syncBeforeClose = gitSync
 // Private folders: the 「新しいフォルダ…」 dialog, the lock icons and the guards
 // the chat and the file operations ask (features/private-folders).
 const privateFolderGuards = wirePrivateFolders(ipc, { serverUrl: getServerApiUrl, session, paths: allowedRoots, pathChecker: gitSync.pathChecker, activity: syncActivity })
-tomariPrivateReads = privateFolderGuards
+privateReadsNow = privateFolderGuards
 
 // Skills (features/skills).
 const skills = registerSkillsIpc(ipc, {
@@ -1878,16 +1672,16 @@ app.whenReady().then(async () => {
   serveLocalFiles(allowedRoots)
   // Start embedded Hono chat server
   try {
-    const serverConfig = createChatServerConfig({
+    const result = await startChatServer(appChatServerConfig({
       config,
       // 所属 decides whose department instruction texts a working folder's turn gets (owner decision 2026-12-12).
       myAffiliation: myAffiliation.read,
-      narrowing: tomariNarrowing,
+      narrowing: tomari.narrowing,
       // Which consultation made a file (③), and — for a consultation とまり handed on — its 「作ったもの」 (stage 2b).
-      madeFiles: { note: (companyId, conversationId, companyPath) => { madeFiles.note(companyId, conversationId, companyPath); tomariMade.fileMade(companyId, conversationId, companyPath) } },
-      driveMade: (companyId, conversationId, put) => tomariMade.cloudMade(companyId, conversationId, put),
+      madeFiles: { note: (companyId, conversationId, companyPath) => { madeFiles.note(companyId, conversationId, companyPath); tomari.made.fileMade(companyId, conversationId, companyPath) } },
+      driveMade: (companyId, conversationId, put) => tomari.made.cloudMade(companyId, conversationId, put),
       paragraphRewrites,
-      recordMade: (companyId, conversationId, recordId) => tomariMade.recordMade(companyId, conversationId, recordId),
+      recordMade: (companyId, conversationId, recordId) => tomari.made.recordMade(companyId, conversationId, recordId),
       cardShown: (conversationId, part) => pluginRuns.cardShown(conversationId, part),
       aiWriteKeeper: createAiWriteKeeper({ paths: allowedRoots }),
       apiKey: apiKey.read,
@@ -1941,7 +1735,7 @@ app.whenReady().then(async () => {
       browserWrites,
       agentStop: agentControl.stop,
       // This PC made usable while the app was open: the next turn has the browser tools (gap 22 of 12/23).
-      browserFreshBeforeTurn: createFreshBeforeTurn({ on: browserAiSwitch, hasKey: () => browserDeviceKey.header() !== null, ask: companyId => browserDevice.view(companyId) }),
+      browserFreshBeforeTurn: createFreshBeforeTurn({ on: browserDevice.enabledFor, hasKey: () => browserDeviceKey.header() !== null, ask: companyId => browserDevice.view(companyId) }),
       // Not usable yet: the tools are offered all the same, and a call stops with the one next thing for the person.
       browserPc: createBrowserPcFirst({
         sites: browser.usableHosts, enabledFor: browserDevice.enabledFor,
@@ -1977,10 +1771,7 @@ app.whenReady().then(async () => {
       skillShelf,
       // Every AI turn: a site login kept on this PC goes first unless the turn is enclosed (agent-browser.md).
       beforeAiTurn: turn => browser.beforeAiTurn(turn),
-    })
-    // A business plugin's step run: only its step's tools (plugin-steps.md), from the claim main holds.
-    const result = await startChatServer({
-      ...serverConfig,
+    }, {
       // The screen's marks (screen-events.ts): what the screen's plugin reads of a record, asked of the server as that plugin.
       pluginRecordRead: async (companyId, plugin, recordId) => {
         const answer = await screenPluginBridge.call(companyId, { id: plugin.pluginId, version: plugin.version }, 'records.get', { recordId })
@@ -1988,6 +1779,7 @@ app.whenReady().then(async () => {
       },
       // 「本人の頼み」: a turn's own words only through a mark main issued at the person's press, used once.
       redeemOwnWords: (markIds, target) => ownWordsMarks.redeem(markIds, target),
+      // A business plugin's step run: only its step's tools (plugin-steps.md), from the claim main holds.
       pluginStepTools: (conversationId, step) => aiTurnClaims.pluginStepTools(conversationId, step) ?? aiTurnClaims.jobTools(conversationId, step)
         ?? aiTurnClaims.outsideWorkTools(conversationId, step),
       // A person step's consultation: its AI's plugin power is that step's (plugin-steps.md).
@@ -1999,34 +1791,28 @@ app.whenReady().then(async () => {
       // The member wrote in a finishing とまり started without a press: from this turn on it is an ordinary handed
       // consultation (owner 2026-12-04 夜). Only a turn with their own words (relayed or app-sent never).
       ownWordsTurn: (companyId, conversationId) => {
-        const handle = tomariStore.forSignedIn(companyId)
-        if (handle) tomariHandoffs.memberSpoke(handle, conversationId)
+        tomari.memberSpoke(companyId, conversationId)
       },
       keepAwake,
       // A turn of とまり ended: its groups' 「全部終わった」 lines that are due now go in (stage 1).
       turnEnded: (conversationId, said) => {
         pluginRuns.turnEnded(conversationId)
         aiTurnClaims.turnEnded(conversationId, said)
-        const companyId = tomariSession.companyOf(conversationId)
-        const handle = companyId ? tomariStore.forSignedIn(companyId) : null
-        if (handle) tomariHandoffs.groupsDue(handle)
+        tomari.turnEnded(conversationId)
       },
       // A step's run or consultation writes only inside its deliverable folder (plugin-steps.md).
       // A scheduled job's run writes only where its grant says, or nowhere (jobs.md).
       // とまり's finishing (stage 2a, I16c): made from consultations that read a private folder, it carries that mark.
       // Not knowable (とまり's file did not read): not carried — that file being broken must not touch every consultation.
-      carriesPrivateReads: (_companyId, conversationId) => {
-        try { return tomariStore.finishingAnywhere(conversationId)?.readPrivate ?? false } catch { return false }
-      },
+      carriesPrivateReads: (_companyId, conversationId) => tomari.finishing(conversationId)?.readPrivate ?? false,
       // Words とまり put into a consultation (hand-off, 「伝える」) and the handed ones' words in とまり's 「渡した仕事の今」:
       // their private-read mark comes along (chat-server.ts `wordsFrom`; a throw counts as words from one not known).
-      wordsFrom: (companyId, conversationId, messages) => tomariSession.wordsFrom(companyId, conversationId, messages),
+      wordsFrom: (companyId, conversationId, messages) => tomari.wordsFrom(companyId, conversationId, messages),
       privateMarks,
       stepWriteArea: (companyId, conversationId) => {
         // とまり's finishing started without a press (stage 2a, D-N5): only inside its folder, or nowhere when it writes
         // no files. Not knowable: no area (its turn still has no shell: turn.ts counts that as held).
-        let finishing: { folder: string | null; enforced: boolean } | null = null
-        try { finishing = tomariStore.finishingAnywhere(conversationId) } catch { finishing = null }
+        const finishing = tomari.finishing(conversationId)
         // Its file reads stay in the company folder too (`reads: ['']`): outside text it was made from cannot send it to ~/.ssh.
         if (finishing?.enforced) return Promise.resolve(finishing.folder ? { within: finishing.folder, reads: [''] } : { nowhere: true as const, reads: [''] })
         const job = aiTurnClaims.jobWriteArea(conversationId)
@@ -2034,7 +1820,7 @@ app.whenReady().then(async () => {
         if (!job && aiTurnClaims.outsideWorkOf(conversationId)) return Promise.resolve({ nowhere: true as const, reads: [] })
         return job ? Promise.resolve(job) : stepWriteAreas.areaOf(companyId, conversationId)
       },
-    })
+    }))
     chatServerInfo = { port: result.port, authToken: result.authToken }
     chatTurns = result.turns
     startup.mark('chatServer.started')

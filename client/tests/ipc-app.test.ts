@@ -15,6 +15,7 @@ import path from 'node:path'
 import { commitRepo, git, loadMain, writeFiles, SERVER_URL, type MainHarness } from './ipc-harness/main-harness.ts'
 import { app } from './ipc-harness/fake-electron.ts'
 import type { ChatSession } from '../shared/chat-history'
+import { screenPath } from '../shared/pc-path.ts'
 import { AUTH_SERVER_CHANGED } from '../electron/features/auth/ipc.ts'
 import { SIGN_IN_WORDS } from '../shared/sign-in-words.ts'
 
@@ -687,7 +688,7 @@ test('the default company folder goes under the home folder\'s 「AI Company Bui
   fs.mkdirSync(home, { recursive: true })
   h.fake.paths.home = home
   const parent = path.join(home, 'AI Company Builder')
-  assert.deepEqual(await h.invoke('companySetup:defaultParentFolder'), { success: true, folder: parent })
+  assert.deepEqual(await h.invoke('companySetup:defaultParentFolder'), { success: true, folder: screenPath(parent) })
   assert.ok(fs.statSync(parent).isDirectory())
   // reachable like a folder picked in the dialog: a company folder inside it can be inspected
   const inspected = await h.invoke<{ success: boolean; error?: string }>('git:inspectCompanyFolder', path.join(parent, 'サンプル商事'), 'co-x')

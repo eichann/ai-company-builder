@@ -207,3 +207,16 @@ test('別の人でログインする: the tabs are saved, then the screen closes
   await expect(banner(page)).toHaveCount(0)
   await expect(page.getByLabel('メールアドレス')).toHaveValue('')
 })
+
+test('the AI settings say that Git for Windows is missing, only with Claude Code there to use it', async ({ page }) => {
+  const line = page.getByText('この PC に Git for Windows が入っていないため')
+  await openPreview(page, 'sign-in', { screen: 'chat-settings', git: 'missing' })
+  await expect(line).toBeVisible()
+  if (process.env.ACB_SHOT) await page.screenshot({ path: process.env.ACB_SHOT })
+  const others: Record<string, string>[] = [{}, { git: 'missing', claude: 'missing' }, { git: 'missing', mode: 'codex' }]
+  for (const other of others) {
+    await openPreview(page, 'sign-in', { screen: 'chat-settings', ...other })
+    await expect(page.getByRole('button', { name: '保存' })).toBeVisible()
+    await expect(line).toHaveCount(0)
+  }
+})

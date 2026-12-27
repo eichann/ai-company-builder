@@ -7,9 +7,11 @@ import { isVideoFileName, localVideoPathFromUrl, localVideoUrl } from '../shared
 import { FileVersionStore } from '../src/shared/lib/fileVersions'
 
 const ROOT = path.resolve('/Users/me/Documents/AI Company Builder/abe-shoten')
+/** A Mac's path, on any computer: its address is the path itself (a Windows path's: local-file-url-windows.test.ts). */
+const MAC_ROOT = '/Users/me/Documents/AI Company Builder/abe-shoten'
 
 test('versioned URLs: ?v=<n> only when there is a version; the path round-trips', () => {
-  const p = `${ROOT}/コンテンツ/画像 1.png`
+  const p = `${MAC_ROOT}/コンテンツ/画像 1.png`
   assert.equal(localFileUrl(p), `local-file://${p}`)
   assert.equal(localFileUrl(p, 0), `local-file://${p}`)
   assert.equal(localFileUrl(p, 3), `local-file://${p}?v=3`)
@@ -19,7 +21,7 @@ test('versioned URLs: ?v=<n> only when there is a version; the path round-trips'
 
 test('a name with %, ? or # survives (escaped when building, decoded when serving)', () => {
   for (const name of ['50%off.png', 'what?.png', 'no#1.png', '100%25.png']) {
-    const p = `${ROOT}/${name}`
+    const p = `${MAC_ROOT}/${name}`
     assert.equal(localFilePathFromUrl(localFileUrl(p, 2)), p, name)
   }
 })

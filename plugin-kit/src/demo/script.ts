@@ -26,6 +26,11 @@
  * A step may show 「確かめて送る」, the app's own card for what an AI run prepared, and its one press (`prepared:`, with
  * `press: { app: 確かめて送る }`): prepared-script.ts.
  *
+ * The one who gives their OK has their own step: `approval: { record: deal-000001, reason: 見積もりどおりです }` opens
+ * the app's own card of what waits on that record, for the step's `as:`, with `press: { app: 承認する }` (approvals.ts).
+ *
+ * `after:` is what the guide says once the step was pressed, in the place of `say` (which speaks of what is to be pressed).
+ *
  * A step in which the AI works in a site (`sites:` at the top, `browser:` on the step) plays the site's sample page beside
  * ACB: site/play.ts.
  *
@@ -38,7 +43,7 @@
  *
  * A step may have `at: 2026-12-21T15:20` (the story's time), `go: [案件の一覧, みなと商事]` (buttons that lead to the
  * step's place, pressed by the guide unless it is there), `press: { first: 180万円, fill: { 金額: 150 }, button: 直す }`
- * (typed as the viewer would), `press: { app: やること }` (a button of ACB itself) and `app: tasks | inbox` (ACB's own
+ * (typed as the viewer would; `enter: true` in the place of the button where Enter saves it), `press: { app: やること }` (a button of ACB itself) and `app: tasks | inbox` (ACB's own
  * place on view). A demo plays only what ACB has (design 「FDE の流れ全体」 2-2): there is no `world:` of operations
  * ACB does not have. `script: 1` at the top is the form of this file (DEMO_SCRIPT_FORM).
  *
@@ -53,8 +58,9 @@
  *     "record": "deal-000001", "action": "finish_after_meeting", "args": { "next_step": "…" }, "says": "…" }
  */
 import { readSitePlay, readSites, type DemoSites, type SitePlay } from './site/play'
-import { readPrepared } from './prepared-script'
+import { readPrepared, withMapping } from './prepared-script'
 import type { PreparedScript } from './prepared'
+import { APPROVE_BUTTON, type ApprovalScript } from './approvals'
 import { readOutsideLooks, type OutsideLookSpec } from './outside-look'
 import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
@@ -66,8 +72,8 @@ import { readRunScripts, type ConsultItem } from './run-script'
 import type { DemoClock } from './clock-band'
 
 export interface DemoCheck { text: string; in?: string }
-/** `first`: a button that must be pressed for `button` to appear; `fill`: what is typed (by the field's name) before it. */
-export interface DemoPress { button?: string; in?: string; first?: string; fill?: Record<string, string> }
+/** `first`: a button that must be pressed for `button` to appear; `fill`: what is typed (by the field's name) before it; `enter`: saved with Enter instead of a button. */
+export interface DemoPress { button?: string; in?: string; first?: string; fill?: Record<string, string>; enter?: true }
 /** A button of the core's (fake) sheet, outside the plugin's screen. */
 export interface DemoSheetPress { sheet: string }
 /** A button of ACB itself around the screen, by the words on it (a row of お知らせ, a place on the left). */
@@ -97,6 +103,8 @@ export const DEMO_SCRIPT_FORM = 1
 export interface DemoStep {
   title: string
   say: string
+  /** What the guide says in the place of `say` once the step was pressed (or its question answered). */
+  after?: string
   as: string
   asName: string
   screen: Pick<Slot, 'id' | 'label' | 'entry' | 'hello'>
@@ -121,6 +129,8 @@ export interface DemoStep {
   already?: string
   /** What the AI prepared for the record on view, sent by one press on the app's own card (prepared.ts). */
   prepared?: PreparedScript
+  /** What waits for the OK of the one looking, on the app's own card (approvals.ts). */
+  approval?: ApprovalScript
   /** The AI's work in a site, played on the site's sample page (site/play.ts; never in the app host's data). */
   browser?: SitePlay
 }
@@ -164,11 +174,13 @@ function slotFor(slots: Slot[], name: string): Slot | string {
 
 /** A press on the screen: one button, or something typed (and then a button). */
 function pressOf(v: unknown): DemoPress | null {
-  if (!isObj(v) || Object.keys(v).some(k => !['button', 'in', 'first', 'fill'].includes(k))) return null
+  if (!isObj(v) || Object.keys(v).some(k => !['button', 'in', 'first', 'fill', 'enter'].includes(k))) return null
   if (['button', 'in', 'first'].some(k => v[k] !== undefined && !str(v[k]))) return null
   const fill = v.fill === undefined ? undefined : isObj(v.fill) && Object.keys(v.fill).length > 0 ? Object.fromEntries(Object.entries(v.fill).map(([k, x]) => [k, String(x)])) : null
   if (fill === null || (!v.button && !fill)) return null
-  return { ...(str(v.button) ? { button: str(v.button)! } : {}), ...(str(v.in) ? { in: str(v.in)! } : {}), ...(str(v.first) ? { first: str(v.first)! } : {}), ...(fill ? { fill } : {}) }
+  // Enter saves what was typed: with a button, the button does.
+  if (v.enter !== undefined && (v.enter !== true || !fill || v.button)) return null
+  return { ...(str(v.button) ? { button: str(v.button)! } : {}), ...(str(v.in) ? { in: str(v.in)! } : {}), ...(str(v.first) ? { first: str(v.first)! } : {}), ...(fill ? { fill } : {}), ...(v.enter ? { enter: true as const } : {}) }
 }
 
 
@@ -240,6 +252,20 @@ function clockOf(s: Record<string, unknown>, loaded: Loaded, where: string, out:
   return { at, step: due[0].name, label: due[0].step.label || due[0].name }
 }
 
+/** A step's `approval:`; what waits there, and for whom, is known only once the steps before it have played (the export plays them). */
+function approvalOf(v: unknown, pressed: boolean, where: string, loaded: Loaded, out: string[]): ApprovalScript | undefined {
+  const before = out.length
+  if (!isObj(v) || Object.keys(v).some(k => !['record', 'reason'].includes(k)) || !str(v.record) || (v.reason !== undefined && !str(v.reason))) {
+    out.push(`${where}: approval は { record: 見本の記録, reason: 承認する人が書く理由 } で書いてください`)
+    return undefined
+  }
+  if (!loaded.data.records.some(r => r.id === v.record)) out.push(`${where}: approval の記録「${str(v.record)}」は見本データにありません`)
+  if (pressed && !str(v.reason)) out.push(`${where}: approval に reason（承認する人が書く理由）を書いてください。ACB では、理由を書かないと承認できません`)
+  const plugin = withMapping(loaded)
+  if (typeof plugin === 'string') out.push(`${where}: だれが承認するかは読み替え表で決まります。${plugin}`)
+  return out.length > before ? undefined : { record: str(v.record)!, reason: str(v.reason) ?? '' }
+}
+
 /** The script at `path` against the loaded plugin and its sample: the steps, or every problem found (sentences for the FDE). */
 export function readDemoScript(path: string, loaded: Loaded, slots: Slot[]): { ok: true; script: DemoScript } | { ok: false; problems: string[] } {
   const out: string[] = []
@@ -269,7 +295,7 @@ export function readDemoScript(path: string, loaded: Loaded, slots: Slot[]): { o
   y.steps.forEach((s, i) => {
     const where = `手順 ${i + 1}`
     if (!isObj(s)) { out.push(`${where}: title・say・screen などを持つ形で書いてください`); return }
-    for (const k of Object.keys(s)) if (!['title', 'say', 'as', 'screen', 'ai', 'ai_shows', 'shows', 'press', 'then', 'consult', 'at', 'go', 'app', 'open', 'clock', 'run', 'outside', 'already', 'browser', 'prepared'].includes(k)) out.push(`${where}: 「${k}」は台本の項目にありません（title・say・as・at・app・screen・go・ai・ai_shows・shows・press・then・consult・clock・run・outside・already・browser・prepared）`)
+    for (const k of Object.keys(s)) if (!['title', 'say', 'as', 'screen', 'ai', 'ai_shows', 'shows', 'press', 'then', 'consult', 'at', 'go', 'app', 'open', 'clock', 'run', 'outside', 'already', 'browser', 'prepared', 'approval', 'after'].includes(k)) out.push(`${where}: 「${k}」は台本の項目にありません（title・say・as・at・app・screen・go・ai・ai_shows・shows・press・then・consult・clock・run・outside・already・browser・prepared・approval・after）`)
     const stepTitle = str(s.title)
     if (!stepTitle) out.push(`${where}: title（「会議が終わる」のような一言）を書いてください`)
     if (s.as !== undefined) {
@@ -290,7 +316,7 @@ export function readDemoScript(path: string, loaded: Loaded, slots: Slot[]): { o
         if (!hasRuns) out.push(`${where}: 確かめの窓は、AI の実行（runs）が送る前に開きます。台本に runs を書いてください`)
       } else if (isObj(s.press) && str(s.press.app) && Object.keys(s.press).length === 1) press = { app: str(s.press.app)! }
       else press = pressOf(s.press) ?? undefined
-      if (!press && !(isObj(s.press) && s.press.sheet !== undefined)) out.push(`${where}: press は { button: ボタンの文字, in: カードの文字 } で書いてください（前に押す物は first、書く物は fill: { 欄: 値 }）`)
+      if (!press && !(isObj(s.press) && s.press.sheet !== undefined)) out.push(`${where}: press は { button: ボタンの文字, in: カードの文字 } で書いてください（前に押す物は first、書く物は fill: { 欄: 値 }、ボタンでなく Enter で決める欄は enter: true）`)
     }
     const then = checksOf(s.then, where, out)
     let consulted: string | undefined
@@ -351,6 +377,14 @@ export function readDemoScript(path: string, loaded: Loaded, slots: Slot[]): { o
       if (beside.length > 0) out.push(`${where}: prepared の手順には ${beside.join('・')} を書けません（前か後の手順に分けてください）`)
       if (press && !('app' in press)) out.push(`${where}: prepared の手順で押すのは、本体のカードのボタンです（press: { app: 確かめて送る }）`)
     }
+    const approval = s.approval === undefined ? undefined : approvalOf(s.approval, !!press, where, loaded, out)
+    if (s.approval !== undefined) {
+      const beside = ['ai', 'clock', 'consult', 'browser', 'app', 'open', 'go', 'prepared'].filter(k => s[k] !== undefined)
+      if (beside.length > 0) out.push(`${where}: approval の手順には ${beside.join('・')} を書けません（前か後の手順に分けてください）`)
+      if (press && !('app' in press && press.app === APPROVE_BUTTON)) out.push(`${where}: approval の手順で押せるのは、本体のカードの［${APPROVE_BUTTON}］です（press: { app: ${APPROVE_BUTTON} }）`)
+    }
+    if (s.after !== undefined && !str(s.after)) out.push(`${where}: after には、押したあとに案内に出す文を書きます`)
+    else if (s.after !== undefined && !press && s.consult === undefined) out.push(`${where}: after は、押したあとの文です（press か consult のある手順に書きます）`)
     if (s.already !== undefined && !str(s.already)) out.push(`${where}: already には、「これから使えるようになります」の印を外す理由を文で書きます`)
     const person = loaded.data.people.find(p => p.id === as)!
     steps.push({
@@ -359,7 +393,7 @@ export function readDemoScript(path: string, loaded: Loaded, slots: Slot[]): { o
       ...(s.app === 'tasks' || s.app === 'inbox' ? { app: s.app } : {}), ...(typeof s.open === 'string' ? { open: s.open } : {}),
       ...(typeof s.at === 'string' ? { at: s.at } : {}), ...(Array.isArray(s.go) ? { go: s.go as string[] } : {}),
       ...(ai ? { ai } : {}), shows: checksOf(s.shows, where, out), ...(press ? { press } : {}), then,
-      ...(consulted ? { consult: consulted } : {}), ...(clock ? { clock } : {}), ...(outside ? { outside } : {}), ...(str(s.already) ? { already: str(s.already)! } : {}), ...(browser ? { browser } : {}), ...(prepared ? { prepared } : {}),
+      ...(consulted ? { consult: consulted } : {}), ...(clock ? { clock } : {}), ...(outside ? { outside } : {}), ...(str(s.already) ? { already: str(s.already)! } : {}), ...(browser ? { browser } : {}), ...(prepared ? { prepared } : {}), ...(approval ? { approval } : {}), ...(str(s.after) ? { after: str(s.after)! } : {}),
     })
   })
   return out.length > 0 ? { ok: false, problems: out } : { ok: true, script: { title: title!, plugin: manifest.id, steps, sources, runs: runParts.runs, consult: runParts.consult, outside: looks, sites } }

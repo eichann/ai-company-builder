@@ -97,6 +97,8 @@ export interface PluginServicesWiringDeps {
   readAgain: (companyId: string) => void
   /** What every record writer tells after a change (createServices' own, the same for each). */
   notify: ExternalWriterDeps['notify']
+  /** One run's notices told outside ACB together (services/notifications.ts). */
+  tellTogether: Parameters<typeof createPluginImportService>[0]['tellTogether']
   recordChanged: ExternalWriterDeps['recordChanged']
   recordWritten: ExternalWriterDeps['recordWritten']
   /** Tells these members' apps to read their notices again. */
@@ -117,7 +119,7 @@ const connectorWire = hubspotWire
 export function wirePluginServices(deps: PluginServicesWiringDeps) {
   const {
     shared, upstream, brokerVault, keyBroker, agentStops, agentEvents, features, taskSettings, workSwitches, concerned, memberOf, managedFolders,
-    typeRetirement, notify, recordChanged, recordWritten,
+    typeRetirement, notify, tellTogether, recordChanged, recordWritten,
   } = deps
   const { brokerKeys, companies, memberships } = deps.repos
   const roleOf = (companyId: string, userId: string) => memberOf(companyId, userId)?.role ?? null
@@ -188,7 +190,7 @@ export function wirePluginServices(deps: PluginServicesWiringDeps) {
   const pluginUsers = createPluginUsersService({ ...shared, memberships, plugins, changed: deps.readAgain })
   const pluginImport = createPluginImportService({
     ...shared, plugins, connector: pluginConnector, writer: externalRecords, wire: connectorWire, retiredType: typeRetired,
-    roleOf, keyStamp,
+    roleOf, tellTogether, keyStamp,
     readsSome: (member, type) => {
       const some = deps.records().query(member, { type, countOnly: true })
       return some.ok && some.value.total > 0

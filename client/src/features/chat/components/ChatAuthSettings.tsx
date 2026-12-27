@@ -235,6 +235,11 @@ export function AuthSettings({ authMode: initialAuthMode, claudeCodeAvailable, c
 
         {/* Claude Code: install guidance, the browser sign-in, or a notice about the account */}
         {authMode === 'claude-code' && <ClaudeSignInCard status={claudeStatus} root={claudeRoot} onRecheck={onRecheck} />}
+        {authMode === 'claude-code' && claudeCodeAvailable && claudeStatus?.gitMissing && (
+          <p className="text-small text-warning-text">
+            この PC に Git for Windows が入っていないため、AI はコマンドを使う作業ができません（ファイルの読み書きはできます）。必要なときは、管理者に相談して入れてもらい、アプリを開き直してください。
+          </p>
+        )}
 
         {/* Permission Mode Toggle (Claude Code mode only) */}
         {authMode === 'claude-code' && claudeCodeAvailable && (

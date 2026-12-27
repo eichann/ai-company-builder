@@ -2,6 +2,7 @@
 import type { CompanyView, DepartmentFolder } from '../../types'
 import type { CompanyInfo } from '../../../shared/ipc-contract'
 import { answeredCompanyFolderKind } from '../../../shared/company-folder'
+import { screenPath } from '../../../shared/pc-path'
 import { getDepartments } from '../../shared/ipc/departments'
 import { companyPathExists, getMyDepartments, inspectCompanyFolder, openWorkingFolder, readCompanyFolder } from './api'
 import { planFolderSetup } from './folderPlan'
@@ -47,6 +48,11 @@ export async function readFolderDepartments(companyPath: string): Promise<Depart
   return departments
 }
 
+/** The company just set up in `companyPath`, as the screens hold it. */
+export function openedCompany(company: CompanyInfo, companyPath: string, departments: DepartmentFolder[]): CompanyView {
+  return { id: company.id, name: company.name, rootPath: screenPath(companyPath), departments, createdAt: new Date(company.createdAt) }
+}
+
 export interface WorkingFolderOpening {
   openWorkingFolder: (folder: string, companyId: string) => Promise<{ success: boolean; error?: string }>
   readDepartments: (folder: string) => Promise<DepartmentFolder[]>
@@ -72,14 +78,5 @@ export async function openCompanyWithoutFolder(
 ): Promise<{ company: CompanyView } | { error: string }> {
   const opened = await ports.openWorkingFolder(companyPath, company.id).catch(() => null)
   if (!opened?.success) return { error: opened?.error || 'フォルダを準備できませんでした。もう一度お試しください。' }
-  return {
-    company: {
-      id: company.id,
-      name: company.name,
-      rootPath: companyPath,
-      departments: await ports.readDepartments(companyPath),
-      createdAt: new Date(company.createdAt),
-      folderKind: 'none',
-    },
-  }
+  return { company: { ...openedCompany(company, companyPath, await ports.readDepartments(companyPath)), folderKind: 'none' } }
 }
