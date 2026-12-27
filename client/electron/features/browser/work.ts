@@ -727,7 +727,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       /** The site's confirm windows answered OK in the work, for the member's card (memory only, never logged). */
       const confirmed: string[] = []
       const worked = await runOperator({
-        trial, ...(deps.carried && input.conversationId && !trial ? { pageValues, sentPages } : {}),
+        trial, onPage: page => forms.passed(page), ...(deps.carried && input.conversationId && !trial ? { pageValues, sentPages } : {}),
         phase: 'work', userId, companyId, host, win, operator, cli: resolved.cli, task: operatorTask, person, skill: skillRun, plan: approvedPlan, items: operatorItems, steps,
         adhoc: run.source === 'adhoc', frames: () => writer.frames(), frameRunId: run.runId, cut, current, whyNot, conversation,
         // A write to a `confirm: person` frame is held for the card only with these (frame-writes.ts); else it is refused.

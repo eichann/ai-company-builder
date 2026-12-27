@@ -659,7 +659,7 @@ function workWorld(over: Partial<WorkWorld> = {}) {
       if (++snapshots === w.saveOnSnapshot && hooks) {
         void hooks.holdWrite(held(w.site, 'POST', '/coupons', JSON_TYPE, '{"title":"自動"}', () => new Promise<void>(r => setTimeout(r, w.siteDelayMs ?? 0))))
       }
-      const buttons = w.sends ? { elements: [...snapshot().elements, { ref: 90, role: 'button' as const, name: '保存', logLabel: '保存', sends: w.sends }] } : {}
+      const buttons = w.sends ? { elements: [...(w.shows?.elements ?? snapshot().elements), { ref: 90, role: 'button' as const, name: '保存', logLabel: '保存', sends: w.sends }] } : {}
       return { ...snapshot('', w.signInFrom !== undefined && snapshots >= w.signInFrom, w.files !== undefined), ...(w.framesUnread ? { framesUnread: w.framesUnread } : {}), ...w.shows, ...buttons }
     },
     // The screen of this moment (memory only, for the operator): a marker no other channel could carry by chance.
@@ -2439,8 +2439,8 @@ test('a one-off request: a value the AI entered as given goes without a question
 })
 
 test('a one-off request: a hidden field that is not as in the preview is asked about once before the write leaves, by name and value on the card alone', async () => {
-  const run = async (id: string, yes: boolean, sends: WorkWorld['sends'], plan: Record<string, unknown> = {}) => {
-    const t = await oneOff({ saveBody: JSON.stringify({ title: '冬のクーポン', ticket_id: id }), sends, answers: [JSON.stringify({ ...JSON.parse(PLAN), ...plan }), CLICK_SAVE, DONE_PLAIN] }, [])
+  const run = async (id: string, yes: boolean, sends: WorkWorld['sends'], plan: Record<string, unknown> = {}, shows?: WorkWorld['shows']) => {
+    const t = await oneOff({ saveBody: JSON.stringify({ title: '冬のクーポン', ticket_id: id }), sends, ...(shows ? { shows } : {}), answers: [JSON.stringify({ ...JSON.parse(PLAN), ...plan }), CLICK_SAVE, DONE_PLAIN] }, [])
     const unsure = JSON.stringify(viewOf(t.wiring)).includes(CW.carriedUnknown)
     const asked = await Promise.race([t.done.then(() => null), untilPromiseAsk(t.wiring)])
     if (asked) { t.wiring.allow(COMPANY, FRAME_RUN, yes); await t.done }
@@ -2469,8 +2469,14 @@ test('a one-off request: a hidden field that is not as in the preview is asked a
   assert.equal((await run('T-7', true, undefined)).unsure, true)
   // One the page put in at the send: not asked about, said on the card behind ［くわしく］ once it left.
   const late = await run('T-7', true, { path: '/coupons', carries: [['kind', ['1']]], shows: ['title'] }, { varies: ['kind'] })
-  // One it had hidden and empty is asked about.
-  assert.notEqual((await run('T-7', true, { path: '/coupons', carries: [['ticket_id', ['']]], shows: ['title'] })).asked, null)
+  // One it had hidden and empty: asked about where what fills it is another item the site showed, else said like it.
+  const empty = { path: '/coupons', carries: [['ticket_id', ['']]] as Array<[string, string[]]>, shows: ['title'] }
+  const link = { address: '/tickets/T-4', elements: [...snapshot().elements, { ref: 9, role: 'link' as const, name: '別の件', path: '/tickets/T-7', logLabel: '' }] }
+  assert.deepEqual((await run('T-7', true, empty, {}, link)).asked, [CW.askCarried({ name: 'ticket_id', was: '', now: 'T-7', brief: true })])
+  for (const id of ['T-4', '-540']) {
+    const own = await run(id, true, empty, {}, link)
+    assert.deepEqual([own.asked, own.details], [null, [CW.sentUnseen('ticket_id', id)]], id)
+  }
   assert.deepEqual([late.asked, late.sent, late.details], [null, 1, [CW.sentUnseen('ticket_id', 'T-7')]])
   assert.equal(late.told.includes('T-7'), false)
 })

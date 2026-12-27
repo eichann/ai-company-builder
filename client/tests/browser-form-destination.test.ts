@@ -153,6 +153,13 @@ test('a write whose hidden field is not as the preview held it is found; one tha
   for (const [shop, id] of [['A', '1'], ['B', '2']]) two.saw(shown(pair(shop, id)).page)
   const crlf = (shop: string, id: string) => { const s = shapeSent(pair(shop, id)); return { ...s, fields: new Map([...s.fields, ['memo', ['1\r\n2']]]) } }
   assert.deepEqual([two.elsewhere(crlf('A', '1'), ['visit']), two.elsewhere(crlf('A', '2'), ['visit']).length], [[], 1])
+  // One it held empty: asked about only where another item the site showed fills it — on a page of the work itself too.
+  const none = createFormSends()
+  none.saw(shown(answers('')).page)
+  const filled = (id: string) => none.elsewhere(shapeSent(answers(id)), ['visit']).map(c => c.name)
+  assert.deepEqual([filled('7'), filled('4'), filled('-540')], [[], [], []])
+  none.passed({ address: '/rooms/7/edit', elements: [] })
+  assert.deepEqual([filled('7'), filled('4'), filled('-540')], [['ticket_id'], [], []])
   // Another address of the same page is another form.
   assert.deepEqual(forms.elsewhere(shapeSent(answers('7').replace('/tickets/reply', '/tickets/close')), ['visit']), [])
 })
@@ -165,7 +172,7 @@ test('what a page\'s program puts in at the send is told with its value; what th
   const late = (more: Array<[string, string]>, path = shape.path) => forms.late({ ...shape, path, fields: new Map([...shape.fields, ...more.map(([k, v]) => [k, [v]] as [string, string[]])]) })
   assert.deepEqual(late([]), [])
   assert.deepEqual(late([['ticket_id', '7'], ['target', 'x'.repeat(90)], ['body', '書いた文'], ['visit', 'k-9'], ['csrf_token', 's-9'], ['api_key', 's-9'], ['blank', '']]),
-    [`画面に出ていない項目も送りました：target＝${'x'.repeat(80)}…`])
+    ['画面に出ていない項目も送りました：ticket_id＝7', `画面に出ていない項目も送りました：target＝${'x'.repeat(80)}…`])
   // No form of it was seen: the card has said already that it is not known.
   assert.deepEqual(late([['ticket_id', '7']], '/tickets/other'), [])
 })

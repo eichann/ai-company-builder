@@ -26,6 +26,11 @@ const OPEN_PART_RE = /\{[^}]*\}/
 
 export function createFormSends() {
   const seen = new Map<string, FormSend>()
+  /** What the addresses seen say may be an item (a segment or a query's value), and those of the pages each form was on. */
+  const items = new Set<string>(), own = new Map<string, Set<string>>()
+  const partsOf = (address: string) => address.split(/[/?&#=]/).filter(p => p !== '')
+  /** One held empty and filled since says another item only as one of those: not the time, a browser's answer, or the page's own item. */
+  const anotherItem = (form: FormSend, now: string) => items.has(now) && !own.get(JSON.stringify(form))?.has(now)
   const meets = (w: PlannedWrite, s: FormSend, whole: boolean) => browserFrameMismatch(
     { method: w.method, path: w.path, query: whole ? w.query ?? null : null, max: w.max, fields: whole && w.fields._method !== undefined ? { _method: w.fields._method } : {} },
     { method: 'POST', path: `${s.path}${whole && s.query !== undefined ? `?${s.query}` : ''}`, fields: whole && s.as !== undefined ? { _method: s.as } : {} }) === null
@@ -38,8 +43,18 @@ export function createFormSends() {
     return [...seen.values()].filter(s => meets(to, s, true))
   }
   return {
-    saw(page: Pick<BrowserPageSnapshot, 'elements'>): void {
-      for (const { sends } of page.elements) if (sends) seen.set(JSON.stringify(sends), sends)
+    saw(page: Pick<BrowserPageSnapshot, 'address' | 'elements'>): void {
+      for (const { sends } of page.elements) {
+        if (!sends) continue
+        const key = JSON.stringify(sends)
+        seen.set(key, sends)
+        own.set(key, new Set([...(own.get(key) ?? []), ...partsOf(page.address)]))
+      }
+      this.passed(page)
+    },
+    /** A page shown while it works: what it writes to is compared with the preview's forms alone, but its addresses say items too. */
+    passed(page: Pick<BrowserPageSnapshot, 'address' | 'elements'>): void {
+      for (const address of [page.address, ...page.elements.map(e => e.path ?? '')]) for (const p of partsOf(address)) items.add(p)
     },
     /** A form at a planned write's path cannot be planned, and no other form seen makes that write. */
     cannotSend(writes: readonly AdhocPlanWrite[]): boolean {
@@ -61,13 +76,13 @@ export function createFormSends() {
     elsewhere(shape: HeldWriteShape, varies: readonly string[]): CarriedElsewhere[] {
       const differs = formsOf(shape).map(form => compared(form, varies).flatMap(([name, was]) => {
         const sent = shape.fields.get(name), now = said(sent ?? [])
-        return sent && now !== was ? [{ name, was, now, brief: was.length <= BRIEF_MAX && now.length <= BRIEF_MAX }] : []
+        return sent && now !== was && (was !== '' || anotherItem(form, now)) ? [{ name, was, now, brief: was.length <= BRIEF_MAX && now.length <= BRIEF_MAX }] : []
       }))
       return differs.sort((a, b) => a.length - b.length)[0] ?? []
     },
     /**
-     * What a write sent that the preview could not see: a field its form there did not have, put in at the send by the page's
-     * program (one it had hidden, empty or not, is asked about: `elsewhere`). For the card's closer look alone, and nothing is
+     * What a write sent that the preview could not see: a field its form there did not have, or had hidden and empty,
+     * put in by the page's program (asked about first only where it says another item: `elsewhere`). For the card's closer look alone, and nothing is
      * asked: a token's value is not told.
      */
     late(shape: HeldWriteShape): string[] {
@@ -75,7 +90,7 @@ export function createFormSends() {
       if (forms.length === 0) return []
       return [...shape.fields].flatMap(([name, sent]) => {
         const value = sent.filter(v => v !== '').join('、')
-        const known = forms.some(f => f.shows?.includes(name) || f.carries?.some(([n]) => n === name))
+        const known = forms.some(f => f.shows?.includes(name) || f.carries?.some(([n, values]) => n === name && values.some(v => v !== '')))
         if (value === '' || known || browserPromiseImplicitField(name) || isSecretFieldName(name) || !pressValueShowable(name + value)) return []
         return [BROWSER_WORK_CARD_WORDS.sentUnseen(cut(name, 80), cut(value, 80))]
       }).slice(0, LATE_MAX)
