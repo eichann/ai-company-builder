@@ -545,7 +545,9 @@ export function createBrowserWindowShell(options: {
       let openedByAsking: string | null = null
       /** The navigation under way (or the last one) is not a plain asking: the site led on, or it is an approved write's answer. */
       let ledOn = false
-      contents.on('did-start-navigation', event => { if (event.isMainFrame && !event.isSameDocument) ledOn = false })
+      /** An approved write went since the operator last did something: where the page goes after it is the site's own showing of it. */
+      let sentSinceActed = false
+      contents.on('did-start-navigation', event => { if (event.isMainFrame && !event.isSameDocument) ledOn = sentSinceActed })
       contents.on('did-redirect-navigation', event => { if (event.isMainFrame) ledOn = true })
       contents.on('did-navigate', (_event, url) => { openedByAsking = ledOn ? null : withoutFragment(url) })
       // While the operator has the window (and while it is given back), a page's beforeunload never keeps its document.
@@ -572,7 +574,7 @@ export function createBrowserWindowShell(options: {
         const asks = (r: BrowserSessionRequest) => state.contentsId === contentsId && state.mode === 'ai' && state.aiGateReady && r.url === request.url && r.method === request.method
         const outcome = await site.write(request, asks, steps, () => !closed())
         // The page the work was done on, or the write's own answer about to be shown.
-        if (outcome.sent) { openedByAsking = null; ledOn = true }
+        if (outcome.sent) { openedByAsking = null; ledOn = sentSinceActed = true }
         // What the OK was for went out: the page goes on with the site's answer (its reads pass again).
         if (outcome.sent && okUnsent) { okUnsent.answered = 'ok'; okUnsent = null }
         return outcome
@@ -596,7 +598,7 @@ export function createBrowserWindowShell(options: {
       }
       /** Whatever the operator does in the page may have it send: what is asked of it then is made ready first (`during`). */
       const readyFor = (does: BrowserBrowseSurface & Required<Pick<BrowserBrowseSurface, 'attach'>>): BrowserBrowseSurface =>
-        ({ ...does, act: (...a) => pages.during(() => does.act(...a), a[0]), attach: (...a) => pages.during(() => does.attach(...a)) })
+        ({ ...does, act: (...a) => { sentSinceActed = false; return pages.during(() => does.act(...a), a[0]) }, attach: (...a) => { sentSinceActed = false; return pages.during(() => does.attach(...a)) } })
       const browse: BrowserBrowseSurface = readyFor({
         async enter(stopped, work, files) {
           finished = false
@@ -670,7 +672,7 @@ export function createBrowserWindowShell(options: {
               const shown = contents.getURL()
               // The approved work ended at an address opened by asking for it: the site is not asked for it a second time by
               // the app. The person gets the page the work began at, and 「戻る」 does not ask for it either.
-              const back = began !== null && withoutFragment(shown) === openedByAsking
+              const back = began !== null && withoutFragment(shown) === openedByAsking && withoutFragment(shown) !== withoutFragment(began)
               const at = contents.navigationHistory.getActiveIndex()
               opened = await openAfresh(back ? began : shownOrStart(state.site, shown))
               if (back && opened === 'fresh') tidyBack(shown, at)
