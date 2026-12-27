@@ -541,3 +541,51 @@ test('the page\'s line is not kept with the AI\'s reading when something else on
   const card = readCarriedRecordedCard({ id: 'c', companyId: 'c', items: [{ label: '点数', value: '88', site: 'x.test', at: '2026-12-27T00:00:00Z', aiRead: 'whole' }] })!
   assert.equal(card.items[0].aiRead, 'whole')
 })
+
+test('two rows of the number stop it though only a search field has its declared heading', () => {
+  const op = operationOf(MADE_SITES.orders)
+  for (const search of [['注文番号', '1042'], ['注文番号：1042'], ['注文番号', '']]) for (const head of ['注文No', '注文番号(No.)']) for (const state of ['配送', '出荷状況']) {
+    const read = (...rows: string[][]) => readPart(JSON.stringify({ answers: [{ item: 1, line: 3, words: '出荷済み', altered: false, means: 'shipped' }] }), op, ['ship_state'], page(search, [head, '会社', state], ...rows), '1042')![0]
+    const two = read(['1042', 'あ', '出荷済み'], ['1042', 'い', '未出荷'])
+    assert.deepEqual([two.value.kind, two.why, two.twice], ['unsure', 'several', true], `${search} ${head} ${state}`)
+    assert.equal(read(['1042', 'あ', '出荷済み'], ['1043', 'い', '未出荷']).value.kind, 'choice')
+  }
+})
+
+test('whether the thing\'s number was found with the value is told apart from who read it, and never where another thing\'s may stand between', () => {
+  const read = (site: MadeSite, item: string, key: string, words: string, means: string | undefined, ...lines: Array<string | string[]>) => {
+    const p = page(...lines), line = p.lines.findIndex(l => l.text.includes(words)) + 1
+    return readPart(JSON.stringify({ answers: [{ item: 1, line, words, altered: false, ...(means ? { means } : {}) }] }), operationOf(site), [item], p, key)![0]
+  }
+  const { orders, papers } = MADE_SITES
+  const points = (...lines: Array<string | string[]>) => read(papers, 'points', 'T-1', '88', undefined, ...lines)
+  const shipped = (...lines: Array<string | string[]>) => read(orders, 'ship_state', '1042', '出荷済み', 'shipped', ...lines)
+  const sure = (r: ReturnType<typeof points>) => [r.value.kind !== 'unsure', r.byAi, r.numberSure]
+  assert.deepEqual(sure(points(['受講番号', '得点'], ['T-1', '88'], ['T-2', '72'])), [true, undefined, true])
+  assert.deepEqual(sure(points(['受講番号', '点'], ['T-1', '88'], ['T-2', '72'])), [true, 'whole', true])
+  assert.deepEqual(sure(points(['受講番号', 'T-1'], ['修了日', '2026/12/20'], ['点', '88'])), [true, 'whole', true])
+  assert.deepEqual(sure(shipped(['注文No', '会社', '配送'], ['1042', 'あ', '出荷済み'])), [true, 'whole', true])
+  assert.deepEqual(sure(shipped(['注文番号', '1042'], ['数', '1,200'], ['配送', '出荷済み'])), [true, 'whole', true])
+  // Below what was searched for, a list that writes no such number.
+  for (const list of [[['あ', '初', '88']], [['名前', '級', '点'], ['あ', '初', '88']], [['名前', '級', 'メモ'], ['あ', '初', ''], ['点', '88']]]) assert.deepEqual(sure(points(['受講番号', 'T-1'], ...list)), [true, 'whole', undefined])
+  // The number is on the page and the value is read, but nothing says that they are one thing's.
+  assert.deepEqual(sure(points(['修了者', 'T-1'], ['点', '88'])), [true, 'whole', undefined])
+  for (const between of [[['注文No', '会社', '配送'], ['11042', 'あ', '出荷済み']], [['注文No', '配送'], ['11042', '出荷済み']], [['注文No', '2077'], ['配送', '出荷済み']], ['注文No：11042', '配送：出荷済み'], ['11042', '出荷済み']]) {
+    assert.equal(shipped(['注文番号', '1042'], ...between).numberSure, undefined, JSON.stringify(between))
+  }
+})
+
+test('the person sees the nearest numbers with a value whose own line says none, unless one of those lines holds a secret', () => {
+  const op = operationOf(MADE_SITES.papers)
+  const kept = (words: string, ...lines: Array<string | string[]>) => {
+    const p = page(...lines), line = p.lines.findIndex(l => l.text.includes(words)) + 1
+    const read = readPart(JSON.stringify({ answers: [{ item: 1, line, words, altered: false }] }), op, ['points'], p, 'T-1')!
+    return createCarriedValues({ first: 1 }).keep({ userId: 'u', companyId: 'c', conversationId: 'v' }, 'x.test', ['点数'], read).map(v => v.from.line)
+  }
+  // Numbers that come after their values: the app cannot tell, the person can.
+  assert.deepEqual(kept('72', ['点', '88'], ['受講番号', 'T-1'], ['点', '72'], ['受講番号', 'T-2']), ['受講番号 | T-1 … 点 | 72 … 受講番号 | T-2'])
+  assert.deepEqual(kept('88', '受講番号', 'T-1', ['点', '88']), ['T-1 … 点 | 88'])
+  assert.deepEqual(kept('88', ['受講番号', '点'], ['T-1', '88'], ['T-2', '72']), ['T-1 | 88'])
+  assert.deepEqual(kept('88', ['受講番号', 'T-1', '仮パスワード', 'abcd'], ['点', '88']), [''])
+  assert.deepEqual(kept('88', ['受講番号', 'T-1'], ['点', '88'], ['受講番号', 'T-2', '仮パスワード', 'abcd']), [''])
+})
