@@ -40,7 +40,7 @@ const FORM = html(`<title>架空の注文</title><h1>注文</h1>
 <p><button onclick="window.open('','into');into('post','/posted-into')">開けた窓へ送る</button> <button onclick="window.open('','read');into('get','/pick')">開けた窓で読む</button>
 <button onclick="const w=window.open('','box');w.alert('お知らせ');document.getElementById('said').textContent='答え '+w.confirm('よいですか')">空の窓で聞く</button> <span id="said"></span>
 <button onclick="window.open('/pick');setTimeout(()=>fetch('/from-first',{method:'POST',body:'1'}).catch(()=>{}),3000)">開いてから元で送る</button></p>
-<p><button onclick="window.addEventListener('afterprint',()=>{document.title='印刷の後'});print()">印刷する</button> <button onclick="document.execCommand('print')">命令で印刷する</button>
+<p><button onclick="window.addEventListener('afterprint',()=>{document.title='印刷の後'});print()">印刷する</button> <button onclick="document.title='つなぎ方 '+[window,window.open('','way')].map(w=>typeof w.WebTransport)">つなぎ方を見る</button> <button onclick="document.execCommand('print')">命令で印刷する</button>
 <button onclick="const w=window.open('','slip');w.document.write('<h1>控え</h1>');w.print();w.close()">控えを印刷する</button></p>
 <p><button onclick="const x=new XMLHttpRequest();x.open('POST','/while-stuck',false);try{x.send('a=1')}catch{}">止まって送る</button> <button onclick="fetch('/moved-on',{method:'POST',body:'a=1',keepalive:true}).catch(()=>{});location='/detail/8'">送って移る</button> <span id="asked"></span></p>
 <script>function into(method,to){const f=document.createElement('form');f.method=method;f.action=to;f.target=method==='post'?'into':'read';f.innerHTML='<input name="a" value="1">';document.body.append(f);f.submit()}</script>`)
@@ -111,6 +111,12 @@ async function front(work: BrowserWorkHooks) {
     if (openedBy === 'ai') {
       acb.focus()
       await win.browse.act({ do: 'back' }, signal)
+      await wait(500)
+      left = 0
+      await press('つなぎ方を見る')
+      await wait(500)
+      answer.kinds = [win.webContents.getTitle(), await second()?.webContents.executeJavaScript('typeof WebTransport')]
+      second()?.close()
       await wait(500)
       left = 0
       for (const name of ['印刷する', '命令で印刷する', '控えを印刷する', '取引先を探す', '一覧を印刷する']) {
