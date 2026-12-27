@@ -1304,9 +1304,13 @@ describe('frames: a write with an exact query (agent-browser.md "A write with an
     expect(code(await frames.start(alice, { skill: SKILL }, PC))).toBe('BROWSER_SKILL_NOT_APPROVED')
   })
 
-  it('an ad-hoc plan (the AI wrote it) may carry no query', async () => {
-    const plan = { domain: DOMAIN, writes: [{ method: 'POST', path: '/api/labels', query: 'return', max: 1 }] }
-    expect(code(await frames.start(alice, { plan }, PC))).toBe('BROWSER_FRAME_BAD_PLAN')
+  it('an ad-hoc plan (the AI wrote it) may carry one exact query, shown with the plan and compared as it is; never an open one', async () => {
+    const plan = (query: string) => ({ domain: DOMAIN, writes: [{ method: 'POST', path: '/api/labels', query, max: 1 }] })
+    expect(code(await frames.start(alice, { plan: plan('return={x}') }, PC))).toBe('BROWSER_FRAME_BAD_PLAN')
+    const run = value(await approve(alice, value(await frames.start(alice, { plan: plan('id=4') }, PC))))
+    expect(run.frames.map(f => [f.path, f.query])).toEqual([['/api/labels', 'id=4']])
+    for (const path of ['/api/labels', '/api/labels?id=5', '/api/labels?id=4&x']) expect([path, ...reason(await permit(run.runId, 1, alice, at(path)))]).toEqual([path, 'BROWSER_FRAME_MISMATCH', 'query'])
+    expect(value(await permit(run.runId, 1, alice, at('/api/labels?id=4'))).frame).toBe(1)
   })
 
   it('the stored query is fixed and plain (trigger, CHECK); a frame row from before the column reads as no query', async () => {

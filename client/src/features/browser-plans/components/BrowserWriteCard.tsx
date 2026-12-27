@@ -6,6 +6,7 @@ import { BROWSER_WRITE_CARD_WORDS as W, type BrowserWriteGetResult, type Browser
 import type { BrowserInspectionView } from '../../../../shared/browser-inspection'
 import { useInterval } from '../../../shared/hooks/useInterval'
 import { useEventListener } from '../../../shared/hooks/useEventListener'
+import { TARGET_WORDS as TW } from '../../../../shared/browser-plan-targets'
 import { UNSEEN_WORDS as UW } from '../../../../shared/browser-entered'
 import { BROWSER_WORK_CARD_WORDS as WW, pressMoneyText, writeLineSaid } from '../../../../shared/browser-frame-writes'
 import { CARRIED_WORDS, computedTimes } from '../../../../shared/browser-carried'
@@ -129,6 +130,7 @@ export const BrowserWriteCard = memo(function BrowserWriteCard({ companyId, card
   const mine = view.mine ?? []
   const given = mine.flatMap((v): InfoValue[] => (v.from ? [] : [{ label: v.label, value: <TextValue text={v.money ? pressMoneyText(v.value) : v.value} /> }]))
   const preview = cardId.startsWith('bf_') ? view.values.map((v): InfoValue => ({ label: v.label, value: inPieces(v.value) })) : []
+  const targets = (view.targets ?? []).map((t): InfoValue => ({ label: TW.heading, value: inPieces(t) }))
   const ready = view.phase === 'ready' && !!view.contentHash
   // A write task's card names its site by the domain; an opened line's card by a label, with the domain beside it.
   const seeHost = view.siteHost ?? (cardId.startsWith('bf_') ? view.siteLabel : null)
@@ -269,6 +271,7 @@ export const BrowserWriteCard = memo(function BrowserWriteCard({ companyId, card
       </>}
       {/* What ［任せる］ lets go: like ［申請する］, the press counts once all of it has been on screen. */}
       <div key={view.contentHash} ref={entrusted}>
+        {targets.length > 0 && <Facts label={TW.heading} values={targets} />}
         {preview.length > 0 && <Headed heading={W.previewValues} values={preview} />}
         {values}
       </div>

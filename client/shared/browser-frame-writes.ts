@@ -16,7 +16,7 @@
  */
 import { outsideValue, type OutsideValue } from '../../shared/core/outside-text'
 import { browserFrameMismatch, browserFramePathFits, browserAdhocWritesProblem, type BrowserFrameMismatch, type BrowserFrameRequest, type BrowserMadeIds } from '../../shared/core/browser-frame-match'
-import { BROWSER_CONFIRM_BUTTON_DEFAULT, browserConfirmUnexplained, BROWSER_SKILL_LIMITS, browserReceiptIn, browserSkillDeclarationFrom, browserSkillQueryWords, browserSkillWriteDoes, browserSkillWriteLine, isBrowserSkillReceipt, type BrowserSkillWrite } from '../../shared/core/browser-skill'
+import { BROWSER_CONFIRM_BUTTON_DEFAULT, browserConfirmUnexplained, BROWSER_SKILL_LIMITS, browserReceiptIn, browserOverrideMethod, browserSkillDeclarationFrom, browserSkillQueryWords, browserSkillWriteDoes, browserSkillWriteLine, isBrowserSkillReceipt, type BrowserSkillWrite } from '../../shared/core/browser-skill'
 import { isSecretFieldName, isSensitiveFieldName } from '../../shared/core/browser-recording'
 import { BROWSER_PROMISE_LIMITS, browserOpenSegments, browserPathSegments, browserPromiseImplicitField, browserPromiseLabelKey, browserPromiseValueKey, browserValueText, type BrowserPermitCheck, type BrowserPromiseBroken, type BrowserPromiseFrame } from '../../shared/core/browser-run-promise'
 import { browserRunAddressPattern, browserRunWriteMethod, type BrowserRunWriteOutcome, type BrowserRunWriteStep } from '../../shared/core/browser-run-log'
@@ -26,6 +26,8 @@ import { compareAfterRead, workMayAskAgain, type AfterReadResult, type WorkEnd, 
 import type { BrowserWriteOutcome, BrowserWriteSteps } from './browser-runner'
 import type { HeldPart } from './browser-attach'
 import type { EnteredField } from './browser-entered'
+import type { CarriedElsewhere } from './browser-form-sends'
+import { doesOf, planTargetsOf, type PlanTarget } from './browser-plan-targets'
 import { pressValueShowable } from './shown-value'
 import { said } from './browser-point'
 import { BROWSER_WORDS } from './browser-operation'
@@ -558,7 +560,8 @@ export function frameRequestFor(frame: Pick<WorkFrame, 'fields'>, shape: HeldWri
     const values = shape.fields.get(name)
     if (!values) continue
     if (values.length !== 1) return null
-    fields[name] = values[0]
+    // Told by the method's one name: a server of before compares it as the frame spells it.
+    fields[name] = name === '_method' ? browserOverrideMethod(values[0]) : values[0]
   }
   return { method: shape.method, path: shape.query === null ? shape.path : `${shape.path}?${shape.query}`, fields }
 }
@@ -785,7 +788,7 @@ export type WorkAnswer =
   /** A file the person sends into a file field (a write run's work only). */
   | BrowserAttachAction
   /** The preview's plan for the card: what will be done, who else is affected, the key values read, and (ad hoc) the frames. */
-  | { do: 'plan'; summary: string; affects: string; values: WorkPlanValue[]; writes: AdhocPlanWrite[] | null; unread: number[] }
+  | { do: 'plan'; summary: string; affects: string; values: WorkPlanValue[]; writes: AdhocPlanWrite[] | null; unread: number[]; targets?: PlanTarget[]; varies?: string[] }
   /** Done writing: the summary for the card, the headings not read, what the operator checked (AI が確かめた). */
   | { do: 'done'; result: string; unread: number[]; checks: WorkCheck[]; comparedName: string | null }
   /**
@@ -826,10 +829,9 @@ function unreadOf(v: unknown, items: number): number[] | null {
 
 /**
  * An ad-hoc plan's write as the start sends it (`POST /browser-frame-runs { plan }`): written as `browser.yaml` writes are,
- * so **no `query` key** — an AI-written plan never carries one (`browserAdhocWritesProblem`), and the server's strict
- * parser refuses even `query: null`.
+ * so **no `query` key when the address has none**: the server's strict parser refuses even `query: null`.
  */
-export type AdhocPlanWrite = Omit<BrowserSkillWrite, 'query'>
+export type AdhocPlanWrite = Omit<BrowserSkillWrite, 'query'> & { query?: string }
 
 /**
  * The operator's answer in a write run: one of the window tools' actions (`parseBrowseAnswer`, the same rules), or — in
@@ -853,7 +855,7 @@ export function parseWorkAnswer(text: string, ctx: { snapshot: BrowserPageSnapsh
     // words are cut to their caps instead of refused, and a Skill run's `writes: null` reads as none. Unknown keys, the
     // types, the item numbers and an ad-hoc plan's writes stay strict.
     if (ctx.phase !== 'preview') return { problem: 'plan' }
-    if (!answerHasOnly(v, ['do', 'summary', 'affects', 'values', 'writes', 'unread'])) return { problem: 'plan-keys' }
+    if (!answerHasOnly(v, ['do', 'summary', 'affects', 'values', 'writes', 'unread', 'targets', 'varies'])) return { problem: 'plan-keys' }
     const summary = cut(v.summary, L.summary)
     if (!summary || summary.trim() === '') return { problem: 'plan-summary' }
     const affects = cut(v.affects ?? '', L.affects)
@@ -870,12 +872,18 @@ export function parseWorkAnswer(text: string, ctx: { snapshot: BrowserPageSnapsh
       values.push({ label, value, ...(value !== x.value ? { shortened: true as const } : {}) })
     }
     let writes: AdhocPlanWrite[] | null = null
+    // Said with the write it is of as often as beside the writes: read from both, and never part of a write itself.
+    const variesIn: unknown[] = [v.varies]
     if (ctx.adhoc) {
-      const parsed = browserSkillDeclarationFrom({ domain: ctx.domain, writes: v.writes })
+      const bare = Array.isArray(v.writes) ? v.writes.map((w) => { if (!isMap(w)) return w; const { varies, ...rest } = w; variesIn.push(varies); return rest }) : v.writes
+      const parsed = browserSkillDeclarationFrom({ domain: ctx.domain, writes: bare })
       if (!parsed.ok || browserAdhocWritesProblem(parsed.declaration.writes)) return { problem: 'plan-writes' }
-      writes = parsed.declaration.writes.map(w => ({ method: w.method, path: w.path, max: w.max, fields: { ...w.fields } }))
+      writes = parsed.declaration.writes.map(w => ({ method: w.method, path: w.path, ...(w.query !== null ? { query: w.query } : {}), max: w.max, fields: { ...w.fields } }))
     } else if (v.writes !== undefined && v.writes !== null) return { problem: 'plan-writes' }
-    return withNotes({ do: 'plan', summary, affects, values, writes, unread })
+    const targets = planTargetsOf(v.targets)
+    // Lenient on the safe side: a field that is not taken as varying is compared (browser-form-sends.ts).
+    const varies = variesIn.flatMap(l => (Array.isArray(l) ? l : [])).filter((n): n is string => typeof n === 'string')
+    return withNotes({ do: 'plan', summary, affects, values, writes, unread, ...(targets.length > 0 ? { targets } : {}), ...(varies.length > 0 ? { varies } : {}) })
   }
   if (v.do === 'done') {
     if (ctx.phase !== 'work' || !answerHasOnly(v, ['do', 'result', 'unread', 'checks', 'compared_name'])) return { problem: 'done' }
@@ -1023,15 +1031,23 @@ const WORK_INTRO = (what: string) => `あなたは会社が登録したサイト
  */
 const WORK_PLAN_VALUES_LINE = `values には、このあとサイトに入れる値を全部書く（あなたが考える文章、選ぶ選択肢、付ける印、日付も。${BROWSER_WORK_LIMITS.values} 個まで）。label は画面の欄の見出しのまま、value は入れる文字・選ぶ選択肢の文字のまま（印は「付ける」か「外す」）。人はここで見た値だけを承認し、本番では同じ文字を入れる。あなたが考える文章は、そのまま1回で入れられるように ${BROWSER_BROWSE_LIMITS.typeText - 20} 字まで・改行なしで書ききる。person.values の値は、もう見せてあるので書かない。`
 
+/** What is written to is on the plan's card too, by the site's own name for it (browser-plan-targets.ts): seen there, it is not asked about again. */
+const WORK_PLAN_TARGETS_LINE = 'targets には、書く先が前からある物（番号で決まる1件）の時だけ、その物を全部書く（なければ []）。writes の path は、書く物を表す番号の所だけ {n} にする（店や親の番号のように、どの物でも同じ番号はそのまま書く）。{"write":<writes の何番目か。1 から>,"path":"<その物のページのアドレス。下見で一度開く>","name":"<そのページに書いてある、その物の名前や件名。1字も変えずに写す>"}。'
+
+/** What a form sends unseen may say which item is written to: the app compares it with the preview's (browser-form-sends.ts), but for the names that say nothing of that. */
+const WORK_PLAN_VARIES_LINE = 'sendsTo の hidden は、そのフォームが送る、画面に出ていない欄の名前。varies には、書く writes の hidden のうち、どの相手・どの物に書くかと関係ない欄の名前だけを書く（開くたびに変わる合言葉、作業の中で選ぶと変わる欄）。迷う欄は書かない。無ければ []。'
+
 /** The write run's preview (read only): the operator reads what it needs and answers the plan for the member's card. */
 export const BROWSER_OPERATOR_WORK_PREVIEW_PROMPT = [
   WORK_INTRO('、頼まれた書く作業の下見をする'),
   ...OPERATOR_ACTION_LINES,
-  '{"do":"plan","summary":"<これからすること>","affects":"<ほかに影響する人・もの>","values":[{"label":"<欄の見出し>","value":"<入れる値>"}],"writes":<下>,"unread":[<読めなかった items の番号>]}',
+  '{"do":"plan","summary":"<これからすること>","affects":"<ほかに影響する人・もの>","values":[{"label":"<欄の見出し>","value":"<入れる値>"}],"writes":<下>,"targets":[<下>],"unread":[<読めなかった items の番号>]}',
   WORK_STOP_LINE,
   '下見なので読むだけ。変えるボタンは押さない。',
   WORK_PLAN_VALUES_LINE,
-  'writes は frames が null のときだけ [{"method":"POST|PUT|PATCH|DELETE","path":"/<決まった語で始まる。数字は {n}、ほかの1区切りは {x}>","max":<1〜20>}]。書く画面を下見で開き、送るボタンの sendsTo（そのボタンの送り先）のとおりに書く。sendsTo に _method があれば "fields":{"_method":"<その値>"} も足す。',
+  WORK_PLAN_TARGETS_LINE,
+  WORK_PLAN_VARIES_LINE,
+  'writes は frames が null のときだけ [{"method":"POST|PUT|PATCH|DELETE","path":"/<決まった語で始まる。数字は {n}、ほかの1区切りは {x}>","max":<1〜20>}]。書く画面を下見で開き、送るボタンの sendsTo（そのボタンの送り先）のとおりに書く。sendsTo に query があれば "query":"<その値>" を、_method があれば "fields":{"_method":"<その値>"} を足す。',
   WORK_SOURCE_LINE(false),
   WORK_STOP_WHEN(false),
   ...COMMON_LINES,
@@ -1385,6 +1401,7 @@ export const BROWSER_WORK_WORDS = {
     'site-window-login': '止まりました：サイトが開いた小窓での確認（ログインなど）が要るため、AI はここから先へ進めません。サイトにログインし直してから、もう一度頼んでください。それでも同じなら、いつものブラウザで続きを進めてください。',
     'other-account': '止まりました：サイトに入っている人が、作業を始めたときと違っていたので、送る前に止めました。元の人でサイトにログインし直してから、もう一度頼んでください。',
     'account-unread': '止まりました：サイトにだれが入っているかを読み取れなかったので、送る前に止めました（違う人とは限りません）。サイトを開いて、ログインした後の画面が出るか確かめてから、もう一度頼んでください。',
+    'form-address': '始めませんでした：このサイトの送るボタンは、送り先の書き方が今のアプリでは扱えない形です。サイトには何も書いていません。同じ頼みをもう一度しても同じです。いつものブラウザで、ユーザーに送ってもらってください。',
   } satisfies Record<WorkStopReason, string>,
   /** Beside the operator's own reason (`refusedWrite`), on the card and to the AI. */
   alsoRefused: 'その前に、承認した範囲に合わない書き込みがあり、送らずに止めています。',
@@ -1539,7 +1556,13 @@ export const BROWSER_WORK_CARD_WORDS = {
   /** After the line of a write the person sends that carries fields their card has no heading for (names only). */
   fieldsAdded: (names: readonly string[], others: number) => `：承認した時にはなかった項目${names.map(n => `「${n}」`).join('')}${others > 0 ? `${names.length > 0 ? 'ほか' : ''}${others}個` : ''}`,
   askField: (name: string) => `約束にない項目「${name}」も送ります`,
-  askTarget: (segment: string) => `書く先「${segment}」は、この作業で作ったものでも、頼みの値でもありません`,
+  askTarget: (segment: string) => `${/^\d+$/.test(segment) ? `番号 ${segment} の物` : `「${segment}」`}に書きます。この書き込みの相手としては、まだお見せしていません`,
+  /** What the form sends unseen is not what it was in the preview: the names are the page's own (browser-form-sends.ts). */
+  askCarried: (c: CarriedElsewhere) => `画面に出ていない項目「${c.name}」が、下見の時と違います${c.brief ? `（下見「${c.was}」、今「${c.now}」）` : ''}。下見とは別の物に書くかもしれません`,
+  /** A field a write sent that no form of the preview showed or held (browser-form-sends.ts `late`): behind ［くわしく］. */
+  sentUnseen: (name: string, value: string) => `画面に出ていない項目も送りました：${name}＝${value}`,
+  /** The plan's card: the app has nothing to compare what is written to with. */
+  carriedUnknown: 'どの件に書くかは、アプリでは確かめられていません',
   askValue: (name: string, value: string) => `項目「${name}」に「${value}」を入れます（この作業で約束した値がありません）`,
   askAllow: '書いてよい',
   askDeny: '書かない',
@@ -1666,15 +1689,16 @@ export function workCardButtons(view: Partial<Pick<BrowserWriteView, 'next' | 'f
  * The plan card's sentences: what will be done, who else is affected, what is done at the site and how many times at most.
  * A write no card asks about again (not `confirm: person`) says here what it carries: ［任せる］ is the last look at it.
  */
-export function workPlanSentences(input: { summary: string; affects: string; frames: readonly WorkFrame[] }): string[] {
+export function workPlanSentences(input: { summary: string; affects: string; frames: readonly WorkFrame[]; oneOff?: boolean }): string[] {
   const times = new Map<string, number>()
-  for (const f of input.frames) times.set(browserSkillWriteDoes(f), (times.get(browserSkillWriteDoes(f)) ?? 0) + f.max)
+  const does = input.oneOff ? doesOf : browserSkillWriteDoes
+  for (const f of input.frames) times.set(does(f), (times.get(does(f)) ?? 0) + f.max)
   return [input.summary, ...(input.affects.trim() ? [CW.affects(input.affects)] : []), ...(times.size > 0 ? [CW.does([...times])] : []),
     ...input.frames.flatMap((f, i) => (f.confirm === 'person' || CW.carries(f) === '' ? [] : [`${CW.frameAt(i, input.frames.length)}の${CW.carries(f)}`]))]
 }
 /** Each frame whole — its address, its fixed fields, its count — and where the run reads after it: what the plan's check needs, folded. */
-export const workPlanAddresses = (frames: readonly WorkFrame[], afterRead: readonly string[] = []): string[] =>
-  [...frames.map((f, i) => `${CW.frameAt(i, frames.length)}：${browserSkillWriteLine(frameWrite(f))}`), ...(afterRead.length > 0 ? [CW.afterRead(afterRead)] : [])]
+export const workPlanAddresses = (frames: readonly WorkFrame[], afterRead: readonly string[] = [], oneOff = false): string[] =>
+  [...frames.map((f, i) => `${CW.frameAt(i, frames.length)}：${oneOff ? browserSkillWriteLine(frameWrite(f)).replace(`に${browserSkillWriteDoes(f)}：`, `に${doesOf(f)}：`) : browserSkillWriteLine(frameWrite(f))}`), ...(afterRead.length > 0 ? [CW.afterRead(afterRead)] : [])]
 
 const read = (text: string): BrowserCardValue => ({ status: 'read', text })
 /** A read value as the card shows it: at most `afterValue` characters (compared whole before this). */
@@ -1803,8 +1827,8 @@ export const writeLineSaid = (line: string): string =>
  * Where a write that waits for the person goes and what it does there: the kind, for the card's top line, in the words the
  * plan's line uses (`browserSkillWriteDoes`, never the method's name), and the frame's whole address, one press away.
  */
-export const workWaitingLine = (f: Pick<WorkFrame, 'method' | 'path' | 'query' | 'fields'>): { does: string; address: string } =>
-  ({ does: browserSkillWriteDoes(f), address: `${f.path}${f.query === null ? '' : `?${browserSkillQueryWords(f.query)}`}` })
+export const workWaitingLine = (f: Pick<WorkFrame, 'method' | 'path' | 'query' | 'fields'>, oneOff = false): { does: string; address: string } =>
+  ({ does: oneOff ? doesOf(f) : browserSkillWriteDoes(f), address: `${f.path}${f.query === null ? '' : `?${browserSkillQueryWords(f.query)}`}` })
 
 /**
  * The card's line of a held write refused as outside every frame (incident 2026-11-27: 「POST（枠の外）」 told nobody what

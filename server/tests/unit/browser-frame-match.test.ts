@@ -60,6 +60,15 @@ describe('a request fits a frame', () => {
     expect(browserFrameMismatch(f, { method: 'POST', path: '/a', fields: { _method: 'PATCH' } })).toBeNull()
   })
 
+  it('the method a `_method` names is one method however it is cased, and only that', () => {
+    const f = frame('/a', { _method: 'DELETE' })
+    for (const m of ['DELETE', 'delete', 'Delete']) expect([m, browserFrameMismatch(f, { method: 'POST', path: '/a', fields: { _method: m } })]).toEqual([m, null])
+    for (const m of ['put', 'delete ', 'del', '']) expect([m, browserFrameMismatch(f, { method: 'POST', path: '/a', fields: { _method: m } })]).toEqual([m, 'method-override'])
+    expect(browserFrameMismatch(frame('/a'), { method: 'POST', path: '/a', fields: { _method: 'delete' } })).toBe('method-override')
+    // One target in the ledger: a delete in doubt is asked about whichever way the next one is written.
+    expect(browserWriteTarget({ method: 'POST', path: '/a', fields: { _method: 'delete' } })).toEqual(browserWriteTarget({ method: 'POST', path: '/a', fields: { _method: 'DELETE' } }))
+  })
+
   it('the frame\'s fixed fields exactly, and nothing else named', () => {
     const f = frame('/a', { kind: 'copy' })
     expect(browserFrameMismatch(f, { method: 'POST', path: '/a', fields: { kind: 'copy' } })).toBeNull()
@@ -171,9 +180,9 @@ describe('a request with a query (agent-browser.md "A write with an exact query"
     expect(browserFrameMismatch(frame('/api/tags', {}, 'POST', '{x}=1'), at('/api/tags?a=1'))).toBe('query')
   })
 
-  it('an AI-written plan carries no query', () => {
-    expect(browserAdhocWritesProblem([frame('/api/a', {}, 'POST', 'return')])).toBe('query')
-    expect(browserAdhocWritesProblem([frame('/api/a')])).toBeNull()
+  it('an AI-written plan may name one exact query, never one with an open value', () => {
+    expect(browserAdhocWritesProblem([frame('/api/a', {}, 'POST', 'id=4&tab=x')])).toBeNull()
+    for (const q of ['return={x}', 'id=4&page={n}']) expect(browserAdhocWritesProblem([frame('/api/a'), frame('/api/a', {}, 'POST', q)])).toBe('query')
   })
 })
 
