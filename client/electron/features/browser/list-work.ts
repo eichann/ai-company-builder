@@ -635,7 +635,7 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
       if (lost) return no(T.noColumn(lost.column))
       // In the file's order; only the columns that go somewhere, so that the table shows what is entered.
       const columns = input.columns.map(c => ({ at: headings.indexOf(flat(c.column)), label: c.label.trim() })).sort((a, b) => a.at - b.at)
-      if (columns.length === 0 || columns.length > L.personValues || new Set(columns.map(c => c.label)).size !== columns.length || new Set(columns.map(c => c.at)).size !== columns.length
+      if (columns.length === 0 || columns.length > L.listColumns || new Set(columns.map(c => c.label)).size !== columns.length || new Set(columns.map(c => c.at)).size !== columns.length
         || columns.some(c => c.label === '' || c.label.length > L.personLabel || !valueOk(c.label))) return no(T.badColumns)
       const table: ListTable = { columns: columns.map(c => input.table.columns[c.at]), rows: input.table.rows.map(r => columns.map(c => r[c.at])) }
       const placed = columns.map(c => ({ column: input.table.columns[c.at], label: c.label }))

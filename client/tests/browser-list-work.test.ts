@@ -1184,6 +1184,10 @@ describe('what the AI may ask', () => {
     const rows = (n: number) => ({ columns: FURNITURE.table.columns, rows: Array.from({ length: n }, (_, i) => [`机${i}`, 'x', '1', '']) })
     assert.equal(w.start({ columns: [{ column: '型番', label: 'a' }] }).words, T.noColumn('型番'))
     assert.equal(w.start({ columns: [{ column: '品名', label: 'a' }, { column: '取得額', label: 'a' }] }).words, T.badColumns)
+    // More columns than the card's table shows side by side, though one task alone takes more values than that.
+    const wide = Array.from({ length: 17 }, (_, i) => `列${i}`)
+    const asked = wide.map(c => ({ column: c, label: c }))
+    assert.equal(w.start({ table: { columns: wide, rows: [wide.map(() => 'x')] }, columns: asked }).words, T.badColumns)
     assert.equal(w.start({ table: rows(LIST_ROWS_MAX + 1) }).words, T.tooManyRows(LIST_ROWS_MAX + 1, LIST_ROWS_MAX))
     assert.equal(w.card(), '')
   })
