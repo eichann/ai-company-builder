@@ -94,21 +94,18 @@ function placeLevel(sizes: ReadonlyMap<string, Sized>, arrows: readonly LevelArr
   graph.setGraph({ rankdir: 'TB', nodesep: 36, ranksep: 36, marginx: edge, marginy: edge })
   for (const [id, { width, height }] of sizes) graph.setNode(id, { width, height })
   const between = arrows.filter((a): a is LevelArrow & { from: string; to: string } => a.from !== null && a.to !== null)
-  const ordered = placedArrows([...sizes.keys()], between)
-  for (const { key, from, to, width } of between) if (ordered.has(key)) graph.setEdge(from, to, width > 0 ? { width, height: 24, labelpos: 'c' } : { width: 0, height: 0 }, key)
   // One gate above and one below for what comes from outside or leaves, past the level's first and last boxes.
-  const toGate = { width: 0, height: 0, weight: 0 }
   const coming = new Set(arrows.flatMap(a => (a.from === null ? [a.to!] : [])))
   const leaving = new Set(arrows.flatMap(a => (a.to === null ? [a.from!] : [])))
-  const onwards = between.filter(a => ordered.has(a.key) && a.from !== a.to)
-  const [leads, reached] = [new Set(onwards.map(a => a.from)), new Set(onwards.map(a => a.to))]
+  const { ordered, fromGate, toGate } = placedArrows([...sizes.keys()], between, coming, leaving)
+  for (const { key, from, to, width } of between) if (ordered.has(key)) graph.setEdge(from, to, width > 0 ? { width, height: 24, labelpos: 'c' } : { width: 0, height: 0 }, key)
   if (coming.size > 0) {
     graph.setNode(GATE_IN, { width: 1, height: 1 })
-    for (const id of sizes.keys()) if (coming.has(id) || !reached.has(id)) graph.setEdge(GATE_IN, id, coming.has(id) ? { width: 0, height: 0 } : { ...toGate }, 'gate')
+    for (const id of fromGate) graph.setEdge(GATE_IN, id, { width: 0, height: 0, ...(coming.has(id) ? {} : { weight: 0 }) }, 'gate')
   }
   if (leaving.size > 0) {
     graph.setNode(GATE_OUT, { width: 1, height: 1 })
-    for (const id of sizes.keys()) if (leaving.has(id) || !leads.has(id)) graph.setEdge(id, GATE_OUT, leaving.has(id) ? { width: 0, height: 0 } : { ...toGate }, 'gate')
+    for (const id of toGate) graph.setEdge(id, GATE_OUT, { width: 0, height: 0, ...(leaving.has(id) ? {} : { weight: 0 }) }, 'gate')
   }
   dagre.layout(graph)
   const { width = 0, height = 0 } = graph.graph() as Partial<Sized>
@@ -120,7 +117,7 @@ function placeLevel(sizes: ReadonlyMap<string, Sized>, arrows: readonly LevelArr
   const nodesAt = (id: string): Rect => nodes.get(id) ?? { ...down(graph.node(id) as Point), width: 0, height: 0 }
   const wayOf = (from: string, to: string, name: string, part: Way['part']): Way => {
     const line = graph.edge(from, to, name) as { points: Point[]; x?: number; y?: number } | undefined
-    if (!line) return straight(nodesAt(from), nodesAt(to))
+    if (!line) return { ...straight(nodesAt(from), nodesAt(to)), part }
     const middle = line.points[Math.floor(line.points.length / 2)]
     return { part, points: line.points.map(down), at: down({ x: line.x ?? middle.x, y: line.y ?? middle.y }) }
   }
@@ -192,8 +189,11 @@ function folded(level: Level, ends: ReadonlyMap<string, readonly [string, string
   }
 }
 
-/** The arrows the level is ordered by: all of them, or the ones that cross the fewest rows up to `MOST_CROSSED`. */
-function placedArrows(boxes: readonly string[], arrows: ReadonlyArray<{ key: string; from: string; to: string }>): Set<string> {
+/**
+ * What the level is ordered by: its arrows and the lines from and to its gates — all of them, or the ones that cross the
+ * fewest rows up to `MOST_CROSSED`. A box nothing leads to hangs on the gate too, so that the gates stay outermost.
+ */
+function placedArrows(boxes: readonly string[], arrows: ReadonlyArray<{ key: string; from: string; to: string }>, coming: ReadonlySet<string>, leaving: ReadonlySet<string>): { ordered: Set<string>; fromGate: string[]; toGate: string[] } {
   const next = new Map<string, string[]>()
   for (const { from, to } of arrows) if (from !== to) next.set(from, [...(next.get(from) ?? []), to])
   // Start to end without the ways back, then each box one row below the lowest that leads to it.
@@ -211,9 +211,18 @@ function placedArrows(boxes: readonly string[], arrows: ReadonlyArray<{ key: str
   const turn = new Map(order.reverse().map((at, i) => [at, i]))
   const row = new Map<string, number>()
   for (const at of order) for (const to of next.get(at) ?? []) if (turn.get(to)! > turn.get(at)!) row.set(to, Math.max(row.get(to) ?? 0, (row.get(at) ?? 0) + 1))
-  const crossed = arrows.map(({ key, from, to }) => ({ key, rows: Math.abs((row.get(to) ?? 0) - (row.get(from) ?? 0)) })).sort((a, b) => a.rows - b.rows)
+  const rowOf = (at: string) => row.get(at) ?? 0
+  const last = Math.max(0, ...row.values())
+  const [ordered, fromGate, toGate] = [new Set<string>(), [] as string[], [] as string[]]
+  const reached = new Set(arrows.flatMap(a => (a.from === a.to ? [] : [a.to])))
+  const crossed = [
+    ...arrows.map(({ key, from, to }) => ({ rows: Math.abs(rowOf(to) - rowOf(from)), take: () => { ordered.add(key) } })),
+    ...(coming.size > 0 ? boxes.filter(at => coming.has(at) || !reached.has(at)).map(at => ({ rows: rowOf(at), take: () => { fromGate.push(at) } })) : []),
+    ...(leaving.size > 0 ? boxes.filter(at => leaving.has(at) || !next.has(at)).map(at => ({ rows: last - rowOf(at), take: () => { toGate.push(at) } })) : []),
+  ].sort((a, b) => a.rows - b.rows)
   let sum = 0
-  return new Set(crossed.filter(a => (sum += a.rows) <= MOST_CROSSED).map(a => a.key))
+  for (const { rows, take } of crossed) if ((sum += rows) <= MOST_CROSSED) take()
+  return { ordered, fromGate, toGate }
 }
 
 /** Straight between its corners once the line is smoothed (flowPaint). */

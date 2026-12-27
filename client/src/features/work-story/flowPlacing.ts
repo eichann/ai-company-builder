@@ -41,7 +41,8 @@ export function watchPlacing(key: string, onChange: () => void): () => void {
   const set = watchers.get(key) ?? new Set()
   set.add(onChange)
   watchers.set(key, set)
-  if (!kept.has(key)) {
+  // One that failed is tried once more each time it is opened.
+  if (!kept.has(key) || (kept.get(key) === 'failed' && set.size === 1)) {
     kept.set(key, 'placing')
     void ask(JSON.parse(key) as FlowSizes).then(places => {
       kept.set(key, places ?? 'failed')

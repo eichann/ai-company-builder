@@ -18,6 +18,8 @@ import { placingOf, watchPlacing } from './flowPlacing'
 export interface FlowPicturesProps {
   flow: string
   base?: string
+  /** What stands over each of the two. */
+  names: { before: string; now: string }
   title: string
   /** What changed at a box, in each picture. */
   marked: { now: ReadonlyMap<string, StepChange>; before: ReadonlyMap<string, StepChange> }
@@ -32,7 +34,7 @@ export interface FlowPicturesProps {
   isDark: boolean
 }
 
-export function FlowPictures({ flow, base, title, marked, bare, closed, onClosed, picked, onPick, onGroup, isDark }: FlowPicturesProps) {
+export function FlowPictures({ flow, base, names, title, marked, bare, closed, onClosed, picked, onPick, onGroup, isDark }: FlowPicturesProps) {
   const now = useMemo(() => flowOf(flow), [flow])
   const before = useMemo(() => (base === undefined ? undefined : flowOf(base)), [base])
   const groups = useMemo(() => new Set([...now.groups, ...(before?.groups ?? [])].map(g => g.id)), [now, before])
@@ -79,8 +81,8 @@ export function FlowPictures({ flow, base, title, marked, bare, closed, onClosed
   return (
     <div className="relative flex h-full min-h-0 flex-col" data-story-flow>
       <div className="flex min-h-0 flex-1 gap-3">
-        {before && drawnBefore && <figure className="m-0 flex min-w-0 flex-1 flex-col"><figcaption className="mb-1 text-small text-text-muted">前</figcaption>{pane(drawnBefore, before, marked.before, `${title}の、前の流れの図`, false)}</figure>}
-        <figure className="m-0 flex min-w-0 flex-1 flex-col">{before && <figcaption className="mb-1 text-small text-text-muted">今</figcaption>}{pane(drawn, now, marked.now, `${title}の流れの図`, true)}</figure>
+        {before && drawnBefore && <figure className="m-0 flex min-w-0 flex-1 flex-col"><figcaption className="mb-1 text-small text-text-muted">{names.before}</figcaption>{pane(drawnBefore, before, marked.before, `${title}の流れの図（${names.before}）`, false)}</figure>}
+        <figure className="m-0 flex min-w-0 flex-1 flex-col">{before && <figcaption className="mb-1 text-small text-text-muted">{names.now}</figcaption>}{pane(drawn, now, marked.now, before ? `${title}の流れの図（${names.now}）` : `${title}の流れの図`, true)}</figure>
       </div>
       <div className="mt-2 flex justify-end gap-1">
         {groups.size > 0 && <Button size="sm" onClick={() => toEvery(closed.size > 0 ? new Set() : groups)}>{closed.size > 0 ? '全部開く' : '全部たたむ'}</Button>}

@@ -2,7 +2,7 @@
  * The flow of a 「仕事の説明」 as the app draws it: read from its text (shared/core), with groups the member closed drawn as one
  * box, and two versions put over each other so that what stayed stands at the same place in both. Pure.
  */
-import { readFlow, type FlowReading } from '../../../../shared/core/work-story'
+import { groupsOutwards, readFlow, type FlowReading } from '../../../../shared/core/work-story'
 
 export interface FlowBox {
   id: string
@@ -29,10 +29,11 @@ export const arrowAt = (from: string, to: string): string => `${from}\t${to}`
 
 /** The groups a box (or a group) stands in, outermost first. */
 export function groupsAt(read: FlowReading, group: string | null | undefined): string[] {
-  const all: string[] = []
-  for (let g = group ?? null; g !== null; g = read.groups.get(g)?.in ?? null) all.unshift(g)
-  return all.slice(0, DEEPEST)
+  return groupsOutwards(group, g => read.groups.get(g)?.in).reverse().slice(0, DEEPEST)
 }
+
+/** A group's name for the member. */
+export const groupWords = (read: FlowReading, group: string): string => read.groups.get(group)?.words || '名前のないまとまり'
 
 /** An arrow at a group itself is drawn at its first box, or from its last; a group without a box has none. */
 export function endsIn(read: FlowReading): { from: (id: string) => string | undefined; to: (id: string) => string | undefined } {
@@ -60,7 +61,7 @@ export function flowOf(text: string): Flow {
   const around = (group: string | null | undefined) => groupsAt(read, group)
   const groups = [...read.groups].flatMap(([id, g]): FlowGroup[] => {
     const outer = around(g.in)
-    return outer.length === DEEPEST ? [] : [{ id, at: inside(outer, id), words: g.words || id, in: g.in }]
+    return outer.length === DEEPEST ? [] : [{ id, at: inside(outer, id), words: groupWords(read, id), in: g.in }]
   })
   const isGroup = new Set(read.groups.keys())
   const ids = [...read.boxes.keys()].filter(id => !isGroup.has(id))
@@ -83,9 +84,7 @@ export function flowOf(text: string): Flow {
 
 /** The outermost closed group `group` stands in, itself included. */
 function closedAt(group: string | null, outer: ReadonlyMap<string, string | null>, closed: ReadonlySet<string>): string | null {
-  let found: string | null = null
-  for (let g = group; g !== null; g = outer.get(g) ?? null) if (closed.has(g)) found = g
-  return found
+  return groupsOutwards(group, g => outer.get(g)).filter(g => closed.has(g)).at(-1) ?? null
 }
 
 /** Each closed group as one box; an arrow from or to a box in it is the group's. */
@@ -117,9 +116,7 @@ export function withClosed(flow: Flow, closed: ReadonlySet<string>): Flow {
 /** The groups a box stands in. */
 export function groupsAround(flow: Flow, box: string): string[] {
   const outer = new Map(flow.groups.map(g => [g.id, g.in]))
-  const around: string[] = []
-  for (let g = flow.boxes.find(b => b.id === box)?.group ?? null; g !== null; g = outer.get(g) ?? null) around.push(g)
-  return around
+  return groupsOutwards(flow.boxes.find(b => b.id === box)?.group, g => outer.get(g))
 }
 
 /** Text on one or more lines of a box: a full-width letter counts one, others about a half. */

@@ -31,8 +31,9 @@ test('against its base: what came, went and changed is told at its box, what was
   const view = storyView(now, base)
   assert.deepEqual(view.steps.map(s => [s.at, s.change]), [['s1', 'changed'], ['s2', 'gone'], ['s5', 'added'], ['s3', undefined], ['s4', undefined]])
   assert.deepEqual(view.steps[0].notes, [{ text: '紙', change: 'gone' }, { text: '画面', change: 'added' }])
-  assert.deepEqual([view.steps[1].notes.map(n => n.text), view.steps[1].related, view.steps[2].related], [['部長', '急ぎ'], ['s5'], ['s2']])
-  assert.deepEqual([view.counts.changed, view.troubleWas, view.pictureChanged], [4, '遅い', true])
+  assert.deepEqual([view.steps[1].notes.map(n => n.text), view.steps[1].related, view.steps[2].related], [['部長'], ['s5'], ['s2']])
+  assert.deepEqual(view.steps[1].arrows.map(a => [a.words, a.to, a.change, a.notes]), [['はい', 's3', 'gone', [{ text: '急ぎ', change: 'gone' }]], ['いいえ', 's4', 'gone', []]], 'its conditions with it')
+  assert.deepEqual([view.counts.changed, view.troubleWas, view.pictureChanged], [4, '遅い', false])
 })
 
 test('an arrow between boxes that stayed is a change of the box it leaves', () => {
@@ -62,7 +63,7 @@ test('an arrow at a group is told at the box it is drawn from, and the group is 
 
 test('a way to a box that went is not told as one of today; what was said on it is, as gone', () => {
   const base = story('s1[a] -->|承認| s2[b]\ns1 --> s3[c]', { notes: [{ at: 's1>s2', text: '部長' }] })
-  assert.deepEqual(storyView(story('s1[a] --> s3[c]'), { ...base, notes: [] }).steps.find(s => s.at === 's1')!.arrows, [])
+  assert.deepEqual(storyView(story('s1[a] --> s3[c]'), story('s1[a] --> s2[b]\ns1 --> s3[c]')).steps.find(s => s.at === 's1')!.arrows, [])
   const [arrow] = storyView(story('s1[a] --> s3[c]'), base).steps.find(s => s.at === 's1')!.arrows
   assert.deepEqual([arrow.change, arrow.words, arrow.notes], ['gone', '承認', [{ text: '部長', change: 'gone' }]])
 })
@@ -71,4 +72,41 @@ test('a change at a number the picture does not have is told, too', () => {
   const at = (text: string) => story('s1[a]', { open: [{ at: 's9', text }] })
   const view = storyView(at('新しい問い'), at('前の問い'))
   assert.deepEqual([view.counts.changed, view.loose], [1, [{ text: '前の問い', change: 'gone' }, { text: '新しい問い', change: 'added' }]])
+})
+
+test('a condition that leads to a new box, or led to one that went, is told where it is decided; one said there before is no change', () => {
+  const told = (now: string, base: string) => storyView(story(now), story(base)).steps.map(s => [s.at, s.change, s.arrows.map(a => `${a.words}>${a.to} ${a.change ?? ''}`)])
+  assert.deepEqual(told('s1[a] -->|10万円以上| s3[c]\ns1 --> s2[b]', 's1[a] --> s2[b]'), [['s1', 'changed', ['10万円以上>s3 added', '>s2 ']], ['s3', 'added', []], ['s2', undefined, []]])
+  assert.deepEqual(told('s1[a] --> s2[b]', 's1[a] -->|10万円以上| s3[c]\ns1 --> s2[b]'), [['s1', 'changed', ['10万円以上>s3 gone']], ['s2', undefined, []], ['s3', 'gone', []]])
+  assert.deepEqual(told('s1[a] -->|はい| s3[c]', 's1[a] -->|はい| s2[b]'), [['s1', undefined, ['はい>s3 ']], ['s3', 'added', []], ['s2', 'gone', []]])
+})
+
+test('a way on to a box without a number has that box\'s words', () => {
+  const view = storyView(story('s1[a] -->|はい| fin[終わり]\ns1 -->|いいえ| s2[b]'))
+  assert.deepEqual(view.steps[0].arrows.map(a => [a.words, a.toWords]), [['はい', '終わり'], ['いいえ', 'b']])
+})
+
+test('boxes in another group say where they were, and moving together is one change', () => {
+  const view = storyView(story('subgraph g[窓口]\ns1[a]\ns2[b]\nend'), story('subgraph g[受付]\ns1[a]\ns2[b]\nend'))
+  assert.deepEqual(view.steps.map(s => [s.change, s.wasIn]), [['changed', ['受付']], ['changed', ['受付']]])
+  assert.equal(view.counts.changed, 1)
+  assert.equal(storyView(story('s1{a}'), story('s1[a]')).pictureChanged, true)
+})
+
+test('what is said now at a box that went is still on the page', () => {
+  const at = (flow: string, text: string) => story(flow, { notes: [{ at: 's2', text }, { at: 's2', text: '変わらない' }] })
+  const view = storyView(at('s1[a]', '今の説明'), at('s1[a] --> s2[b]', '前の説明'))
+  assert.deepEqual([view.steps.find(s => s.at === 's2')!.notes, view.loose], [[{ text: '前の説明', change: 'gone' }], [{ text: '今の説明', change: 'added' }, { text: '変わらない' }]])
+})
+
+test('a long story with much said of it is read at once', () => {
+  const flow = Array.from({ length: 480 }, (_, i) => `s${i + 1}[箱] --> s${i + 2}`).slice(0, 479).join('\n')
+  const notes = Array.from({ length: 9_000 }, (_, i) => ({ at: `s${i % 480 + 1}`, text: `話${i}` }))
+  const start = performance.now()
+  storyView(story(flow, { notes: notes.map(n => ({ ...n, text: `${n.text}。` })) }), story(flow, { notes }))
+  assert.ok(performance.now() - start < 2_000, `${performance.now() - start} ms`)
+})
+
+test('a picture that is not there yet and one that cannot be read are not the same', () => {
+  assert.deepEqual(['', 'sequenceDiagram\n  a->>b: c', 'flowchart TD\ns1[a]'].map(flow => storyView({ ...story(''), flow }).picture), ['none', 'unread', 'drawn'])
 })

@@ -68,6 +68,15 @@ test('a proposal shows what changed first; the rest is one press away', async ({
   await expect(page.locator('[data-story-step="s5"]')).toBeVisible()
 })
 
+test('a proposal nobody agreed to is not told as if it were so already, and a reader that hears the page is told what was before', async ({ page }) => {
+  await openPreview(page, 'work-story', { at: 'proposed' })
+  await expect(page.getByRole('status')).toHaveText('今の仕事と、4か所が違います')
+  await expect(page.locator('figcaption')).toHaveText(['今の仕事', '提案'])
+  await expect(page.getByRole('heading')).toHaveCount(0)
+  await expect(page.locator('[data-story-step="s2"]')).toContainText('今の仕事では：メールを見ながら')
+  await expect(page.locator('[data-story-step="s2"]')).toContainText('増えた：メールが届いたら')
+})
+
 test('a large work starts with its groups closed; one opens in the picture and in the list together', async ({ page }) => {
   const errors = await openPreview(page, 'work-story', { at: 'big' })
   await drawn(page)

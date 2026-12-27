@@ -175,6 +175,21 @@ describe('what changed since the base', () => {
     expect(kinds({ ...LUNCH, flow: '' }, LUNCH)).toContain('box-added s1')
   })
 
+  it.each<[string, string, string, string[]]>([
+    ['a box moved to another group', 'subgraph A\ns1[a]\nend\nsubgraph B\ns2[b]\nend', 'subgraph A\nend\nsubgraph B\ns2[b]\ns1[a]\nend', ['picture', 'group A>B s1']],
+    ['a group with another name: once, for all its boxes', 'subgraph g[受付]\ns1[a]\ns2[b]\nend', 'subgraph g[窓口]\ns1[a]\ns2[b]\nend', ['picture', 'group 受付>窓口 s1,s2']],
+    ['a group put around', 's1[a]\ns2[b]', 'subgraph g[受付]\ns1[a]\nend\ns2[b]', ['picture', 'group >受付 s1']],
+    ['a group without a name before the others: theirs are the same', 'subgraph \ns1[a]\nend', 'subgraph \ns3[c]\nend\nsubgraph \ns1[a]\nend', ['picture', 'box-added s3']],
+    ['a box moved between two groups of one name', 'subgraph \ns1[a]\ns2[b]\nend\nsubgraph \ns3[c]\nend', 'subgraph \ns1[a]\nend\nsubgraph \ns3[c]\ns2[b]\nend', ['picture+']],
+    ['the shape of a box alone', 's1[a] --> s2[b]', 's1[a] --> s2{b}', ['picture+']],
+    ['a shape next to a change with a name', 's1[a] --> s2[b]', 's1[c] --> s2{b}', ['picture+', 'box-words s1']],
+    ['the lines in another order next to it', 's1[a] --> s2[b]\ns2 --> s3[d]', 's1[c]\ns2[b] --> s3[d]\ns1 --> s2', ['picture', 'box-words s1']],
+  ])('%s', (_, was, now, told) => {
+    const at = (flow: string) => ({ ...LUNCH, notes: [], open: [], flow: `flowchart TD\n${flow}` })
+    expect(compareWithBase(at(was), at(now)).map(c => (
+      c.kind === 'group' ? `group ${c.was}>${c.now} ${c.boxes}` : c.kind === 'picture' ? `picture${c.rest ? '+' : ''}` : 'at' in c ? `${c.kind} ${c.at}` : c.kind))).toEqual(told)
+  })
+
   it('title and trouble are told, and explanations written in another order are not a change', () => {
     expect(kinds(LUNCH, { ...LUNCH, title: 'お弁当', trouble: '', notes: [...LUNCH.notes].reverse() })).toEqual(['title', 'trouble'])
     const two = [{ at: 's1', text: '甲' }, { at: 's 1', text: '乙' }]
