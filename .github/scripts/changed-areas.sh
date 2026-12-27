@@ -51,7 +51,7 @@ SYNC=(
   client/shared/auto-sync.ts client/shared/sparse-paths.ts client/shared/temp-save-file.ts client/shared/office-lock-files.ts
   client/shared/skill-leftovers.ts client/shared/skill-shelf.ts client/shared/write-access.ts client/shared/sync-notice-text.ts
   client/shared/large-file-limit.ts client/shared/git-pathspec.ts client/shared/pc-path.ts
-  client/tests/sync/ client/tests/sync-harness/
+  client/tests/sync/ client/tests/sync-harness/ client/tests/fake-git.ts client/tests/fake-program.ts
   client/package.json ':(glob)client/tsconfig*.json'
   server/src/lib/push-check/ server/src/lib/git-exec.ts server/src/lib/git-server/
   server/src/lib/error-log.ts server/src/lib/request-context.ts server/src/lib/request-log.ts

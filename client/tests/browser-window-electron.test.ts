@@ -19,6 +19,7 @@ import { fileURLToPath } from 'node:url'
 import { makeTempDir, stopWithTempDirs } from '../../shared/testing/temp-dirs'
 import { electronEnv } from './electron-env'
 import { electronPath, skip } from './real-electron'
+import { browseHistoryEntry, type BrowserTypedNow } from '../shared/browser-browse'
 import { BROWSER_OPERATOR_TOOLSETS } from '../shared/browser-operator-toolset-choice'
 
 const clientDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -752,7 +753,10 @@ test('what a press did (the real-window probe of 2026-11-27): a ref whose row wa
   // 5. Typing: a maxlength cut, a filter that reformatted, a date field that now takes the date (its own form), a refused
   // input left empty, a contenteditable memo.
   assert.deepEqual(r.code, { outcome: 'ok', typed: { result: 'value-cut', value: 'ABCDE' } })
-  assert.deepEqual(r.tel, { outcome: 'ok', typed: { result: 'value-changed', value: '0312345678' } })
+  assert.deepEqual(r.tel, { outcome: 'ok', typed: { result: 'value-changed', value: '0312345678', formOnly: true } })
+  // `formOnly` is for the app's own count: what the operator is told of a typing is the same with and without it.
+  const told = (typed: BrowserTypedNow) => browseHistoryEntry({ do: 'type', ref: 1, text: '03-1234-5678' }, { outcome: 'ok', typed })
+  assert.deepEqual(told({ result: 'value-changed', value: '0312345678', formOnly: true }), told({ result: 'value-changed', value: '0312345678' }))
   assert.deepEqual(r.day, { outcome: 'ok', typed: { result: 'value-same' } })
   assert.deepEqual(r.amount, { outcome: 'ok', typed: { result: 'value-empty' } })
   assert.equal(r.memoListed, 'textbox')

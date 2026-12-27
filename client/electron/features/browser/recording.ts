@@ -131,8 +131,8 @@ export interface BrowserRecordingsDeps {
     openHeld?(companyId: string, host: string, onClosed: () => void): { ok: true; surface: BrowserRecordSurface } | { ok: false; message: string }
   }
   userId: () => string | null
-  /** This PC may use 「ブラウザ操作」 (this PC's enabled registration): main composes the switch. */
-  mayRecord: () => boolean
+  /** This PC may use 「ブラウザ操作」 in that company (its enabled registration there; one in another company says nothing). */
+  mayRecord: (companyId: string) => boolean
   api: Pick<BrowserRecordingsHttp, 'send'>
   /** A keyed hash with a fresh random key (one per recording). */
   newDigest?: () => (value: string) => string
@@ -274,7 +274,7 @@ export function createBrowserRecordings(deps: BrowserRecordingsDeps) {
       const user = deps.userId()
       if (!user) return { ok: false, message: W.notAllowed }
       if (current(companyId)) return { ok: false, message: W.busy }
-      if (!deps.mayRecord()) return { ok: false, message: W.noPc }
+      if (!deps.mayRecord(companyId)) return { ok: false, message: W.noPc }
       const opened = deps.windows.open(companyId, host)
       if (!opened.ok) return { ok: false, message: opened.message }
       const surface = deps.windows.recordWindow(companyId, host)
@@ -297,7 +297,7 @@ export function createBrowserRecordings(deps: BrowserRecordingsDeps) {
       const user = deps.userId()
       if (!user) return { ok: false, message: W.notAllowed }
       if (current(companyId)) return { ok: false, message: W.busy }
-      if (!deps.mayRecord()) return { ok: false, message: W.noPc }
+      if (!deps.mayRecord(companyId)) return { ok: false, message: W.noPc }
       const s: Session = {
         userId: user, companyId, host, startedBy, phase: 'opening', held: true, surface: null, content: null, message: null, sending: false,
         recorder: createBrowserRecorder({ domain: host, digest: newDigest(), now, holds: true }),

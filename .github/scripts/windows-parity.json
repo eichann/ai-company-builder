@@ -62,17 +62,10 @@
   ],
   "tests/app-git-askpass.test.ts": [
     {
-      "kind": "test",
-      "why": "made with a Mac's permissions and links",
-      "count": 2
-    }
-  ],
-  "tests/browser-frame-writes.test.ts": [
-    {
-      "kind": "test",
-      "why": "reads the sources by a URL's path",
+      "kind": "not-needed",
+      "why": "a Windows disk has no such permissions",
       "tests": [
-        "only the card reaches the person's answer: no AI tool, agent or chat server names it"
+        "loosened permissions are tightened again (nobody else may write it)"
       ]
     }
   ],
@@ -86,16 +79,16 @@
   "tests/browser-look-electron.test.ts": [
     {
       "kind": "app",
-      "why": "the picture of a site's window nobody sees does not come out",
+      "why": "only a Mac says when others cover a window, so a site's window left behind others is not closed by itself",
       "tests": [
-        "the one page is read with the member's login in a window never on the screen, and nothing it tries reaches the site"
+        "only a covered, untouched window of a work that ended for certain is left over"
       ]
     },
     {
       "kind": "app",
-      "why": "only a Mac says when others cover a window, so a site's window left behind others is not closed by itself",
+      "why": "the picture of a site's window nobody sees does not come out",
       "tests": [
-        "only a covered, untouched window of a work that ended for certain is left over"
+        "the one page is read with the member's login in a window never on the screen, and nothing it tries reaches the site"
       ]
     }
   ],
@@ -133,13 +126,6 @@
       "tests": [
         "a kept login lives in Partitions/<its name> (its page-less sessions in memory) and removing it leaves nothing"
       ]
-    }
-  ],
-  "tests/chat-tools-read.test.ts": [
-    {
-      "kind": "test",
-      "why": "made with a Mac's permissions and links",
-      "count": 5
     }
   ],
   "tests/choice-prompt.test.ts": [
@@ -207,41 +193,16 @@
   "tests/doc-frame-electron.test.ts": [
     {
       "kind": "app",
-      "why": "a document that loads takes the keyboard from the app",
-      "tests": [
-        "a document never takes the keyboard by itself (its load, focus(), autofocus), hidden or shown; a click gives it the keyboard"
-      ]
-    },
-    {
-      "kind": "app",
       "why": "Escape in a full-screen document takes the window out of full screen, but not the page",
       "tests": [
         "Escape in a document shown full screen leaves full screen and gives the keyboard back to the app"
       ]
-    }
-  ],
-  "tests/git-answer.test.ts": [
+    },
     {
-      "kind": "test",
-      "why": "its stand-in for git is a shell script",
+      "kind": "app",
+      "why": "a document that loads takes the keyboard from the app",
       "tests": [
-        "a git ended by a signal has given no answer, whatever it printed",
-        "an output left open with nothing said fails after the silence: no wait without an end, no cut list",
-        "git's own answers stay as they were: a quiet \"no\" is empty, an error keeps git's words",
-        "the scan for large files: gone is left out, a size that cannot be read is named, a link never is",
-        "what git printed is used whole, also when it arrives long after git ended"
-      ]
-    }
-  ],
-  "tests/git-start.test.ts": [
-    {
-      "kind": "test",
-      "why": "its stand-in for git is a shell script",
-      "tests": [
-        "a first start that takes long is waited out with the app's own git",
-        "a folder that git says is another server's is still refused as that",
-        "an answer that did not come, or came in part, is not another server, and gets no token",
-        "the computer's git is used only when the app's is known not to run, and when it runs itself"
+        "a document never takes the keyboard by itself (its load, focus(), autofocus), hidden or shown; a click gives it the keyboard"
       ]
     }
   ],
@@ -273,21 +234,14 @@
       "kind": "not-needed",
       "why": "how a Mac starts a program; Windows' way: host-process-windows.test.ts",
       "tests": [
+        "a Mac's program told to stop is left to whoever runs it (the Agent SDK ends it after the same 2 s)",
         "a descriptor left open in the app is closed in the child, the standard three stay",
         "a start names the user it already is: that makes Node fork instead of posix_spawn, which fails under Electron (EBADF)",
         "arguments and the program's path reach the child exactly: none is read by the shell",
         "the child gets exactly the environment it is handed, never the app's",
         "with a group of its own, a stop takes what the program started too",
-        "without one, a stop ends the program alone (what it started is its own to end)",
-        "a Mac's program told to stop is left to whoever runs it (the Agent SDK ends it after the same 2 s)"
+        "without one, a stop ends the program alone (what it started is its own to end)"
       ]
-    }
-  ],
-  "tests/ipc-skill-asks.test.ts": [
-    {
-      "kind": "test",
-      "why": "made with a Mac's permissions and links",
-      "count": 3
     }
   ],
   "tests/nested-repos.test.ts": [
@@ -329,20 +283,23 @@
       "kind": "test",
       "why": "starts programs as on a Mac",
       "tests": [
-        "a program that takes no more input and goes on is a failure after a short wait, told once",
-        "a write that fails before the program has ended decides nothing: its end does",
+        "a write that fails before the program has ended decides nothing: its end does"
+      ]
+    },
+    {
+      "kind": "not-needed",
+      "why": "how a Mac starts a program; Windows' way: host-process-windows.test.ts",
+      "tests": [
         "found and did not run: each use says so, never as an answer that failed"
       ]
     }
   ],
   "tests/program-start.test.ts": [
     {
-      "kind": "test",
-      "why": "files a Mac would start",
+      "kind": "not-needed",
+      "why": "how a Mac starts a program; Windows' way: host-process-windows.test.ts",
       "tests": [
-        "Claude Code and Codex are looked for past what cannot be started",
-        "a program that may be started is a full path to a file that can be executed",
-        "an exit says \"never ran\" only as the shell says it, an error only when it is the start's"
+        "a program that may be started is a full path to a file that can be executed"
       ]
     }
   ],
@@ -421,21 +378,6 @@
       ]
     }
   ],
-  "tests/sync/git-answers.test.ts": [
-    {
-      "kind": "test",
-      "why": "its stand-in for git is a shell script",
-      "tests": [
-        "git:sync acts only on whole answers of git > a file too large to share is found when the lists come late; when they are cut off, nothing is sent and the next sync does it",
-        "git:sync acts only on whole answers of git > a private folder made public: nothing is replaced when git's answers are cut off; the next sync keeps the edit",
-        "git:sync acts only on whole answers of git > a private folder made public: the unsent edit is kept when git's answers come late",
-        "git:sync acts only on whole answers of git > a private folder the member may only read: nothing is replaced when git's answers are cut off; the next sync keeps the edit",
-        "git:sync acts only on whole answers of git > a private folder the member may only read: the unsent edit is kept when git's answers come late",
-        "git:sync acts only on whole answers of git > a sync that stopped half-way: nothing is replaced when git's answers are cut off; the next sync keeps the edit",
-        "git:sync acts only on whole answers of git > a sync that stopped half-way: the unsent edit is kept when git's answers come late"
-      ]
-    }
-  ],
   "tests/sync/interrupted.test.ts": [
     {
       "kind": "not-needed",
@@ -461,17 +403,6 @@
       "why": "a Windows disk holds no such name",
       "tests": [
         "git:sync skill files > a name the server refuses: the member is told which file, nothing is retried, and renaming it ends it"
-      ]
-    }
-  ],
-  "tests/test-temp-dirs.test.ts": [
-    {
-      "kind": "test",
-      "why": "ends programs by signals, which Windows does not have",
-      "tests": [
-        "a child still writing in the folder is stopped before the folder goes",
-        "a folder goes when its process ends: normally, by an uncaught exception, by SIGTERM or SIGINT",
-        "the test files that left the most behind (kept logins, the document player) leave no temp folder"
       ]
     }
   ],

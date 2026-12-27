@@ -288,11 +288,11 @@ test('skillAsk:ask refuses a Skill holding a file the approver could not read, a
 // Codex audit #12 (2026-12-13): the place and name were taken from the path as named while the files were read where a
 // link led — another department's Skill (or anything in the company folder) went up as this place's, to an approver who
 // may not read it there. Every step from the company folder to the Skill's folder must be a real folder.
-test('skillAsk never reads a Skill through a link: the Skill\'s folder, skills or .claude a link → refused, nothing sent', { skip: process.platform === 'win32' }, async () => {
+test('skillAsk never reads a Skill through a link: the Skill\'s folder, skills or .claude a link → refused, nothing sent', async () => {
   const cases: Array<[string, (root: string) => void]> = [
-    ['the Skill\'s folder a link', root => { fs.mkdirSync(path.join(root, '営業部/.claude/skills'), { recursive: true }); fs.symlinkSync(path.join(root, '経理部/.claude/skills/visit'), path.join(root, '営業部/.claude/skills/visit')) }],
-    ['skills a link', root => { fs.mkdirSync(path.join(root, '営業部/.claude'), { recursive: true }); fs.symlinkSync(path.join(root, '経理部/.claude/skills'), path.join(root, '営業部/.claude/skills')) }],
-    ['the department\'s .claude a link', root => fs.symlinkSync(path.join(root, '経理部/.claude'), path.join(root, '営業部/.claude'))],
+    ['the Skill\'s folder a link', root => { fs.mkdirSync(path.join(root, '営業部/.claude/skills'), { recursive: true }); fs.symlinkSync(path.join(root, '経理部/.claude/skills/visit'), path.join(root, '営業部/.claude/skills/visit'), 'junction') }],
+    ['skills a link', root => { fs.mkdirSync(path.join(root, '営業部/.claude'), { recursive: true }); fs.symlinkSync(path.join(root, '経理部/.claude/skills'), path.join(root, '営業部/.claude/skills'), 'junction') }],
+    ['the department\'s .claude a link', root => fs.symlinkSync(path.join(root, '経理部/.claude'), path.join(root, '営業部/.claude'), 'junction')],
   ]
   let n = 0
   for (const [what, link] of cases) {
@@ -313,7 +313,7 @@ test('skillAsk never reads a Skill through a link: the Skill\'s folder, skills o
 // Codex round 1 on the fix above: the steps were checked around the read, but each file was opened by name — one
 // swapped for a link (or a folder above it swapped and put back) between listing and reading sent another file's
 // bytes; and a hard link has no link to see. Every file is opened bound to what was checked (verified-files.ts).
-test('skillAsk:ask refuses a file swapped for a link while it is read, and a hard-linked file, sending nothing', { skip: process.platform === 'win32' }, async () => {
+test('skillAsk:ask refuses a file swapped for a link while it is read, and a hard-linked file, sending nothing', async () => {
   const { verifiedFileHooks, HARD_LINK_MESSAGE } = await import('../electron/verified-files.ts')
   const root = await company('ask-race')
   writeFiles(root, { '営業部/.claude/skills/visit/SKILL.md': 'visit', '経理部/秘密.md': '経理部だけの本文' })
@@ -345,7 +345,7 @@ test('skillAsk:ask refuses a file swapped for a link while it is read, and a har
 
 // Codex round 2: the files listed and the bytes sent come from the same bound reads — a file gone or turned into a
 // folder between the listing and its read fails the ask; what is sent is what was read through the opened file.
-test('skillAsk:ask fails when a listed file vanishes or becomes a folder before it is read, and sends the bytes it read', { skip: process.platform === 'win32' }, async () => {
+test('skillAsk:ask fails when a listed file vanishes or becomes a folder before it is read, and sends the bytes it read', async () => {
   const { verifiedFileHooks } = await import('../electron/verified-files.ts')
   const root = await company('ask-vanish')
   writeFiles(root, { '営業部/.claude/skills/visit/SKILL.md': 'visit', '営業部/.claude/skills/visit/notes.md': 'n' })

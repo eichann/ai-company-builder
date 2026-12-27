@@ -3,7 +3,9 @@
 // already handed on, as main does), and every press is listed in window.__acbAfterMeeting.
 // /tests/after-meeting-ui.html (&off=1: the company's switch off; &weekly=1: the Friday report's やること; &result=approval:
 // a result waiting for 田中さん's approval; &closedate=1: a 受注予定日 item too; &deals=1: the AI named 「新規:株式会社サンプル」
-// and two 案件 of that company exist; &theme=dark)
+// and two 案件 of that company exist; &result=written: 確度 and 金額 written by ONE operation, 受注予定日 by another (with
+// &closedate=1), taken back by the person;
+// &result=made (with &deals=1): the 取引 made by one operation, 確度 written to it later by another; &undo=unknown: the server cannot say the write back arrived; &theme=dark)
 import { createRoot } from 'react-dom/client'
 import '../src/i18n'
 import '../src/index.css'
@@ -21,8 +23,12 @@ const asked: unknown[] = []
 let mark: AfterMeetingMark = { ...EMPTY_MARK, applies: [], undone: [] }
 const results: ResultItem[] = params.get('result') === 'approval'
   ? [{ 回: 'a-0000000000000001', 書き先: 'hubspot', 取引: '1001', 項目: '金額', 状態: '承認待ち', 承認: 'approval-abc123', 承認する人: '田中' }]
-  : []
-if (results.length > 0) mark = { ...mark, applies: [{ id: 'a-0000000000000001', at: new Date().toISOString(), kind: 'apply', keys: [itemKey(results[0])] }] }
+  : params.get('result') === 'written'
+    ? (['確度', '金額', '受注予定日'] as const).map(i => ({ 回: 'a-0000000000000001', 書き先: 'hubspot' as const, 取引: '1001', 項目: i, 状態: '済み' as const, プラグイン: 'sample', 操作: i === '受注予定日' ? 'op-2' : 'op-1' }))
+    : params.get('result') === 'made'
+      ? (['取引を作る', '確度'] as const).map((i, n) => ({ 回: 'a-0000000000000001', 書き先: 'hubspot' as const, 取引: '新規:株式会社サンプル', 項目: i, 状態: '済み' as const, プラグイン: 'sample', 操作: `op-${n + 1}`, 案件: 'deal-sample01' }))
+      : []
+if (results.length > 0) mark = { ...mark, applies: [{ id: 'a-0000000000000001', at: new Date().toISOString(), kind: 'apply', keys: results.map(itemKey) }] }
 
 const deals = params.get('deals') === '1'
 const DEAL = deals ? '新規:株式会社サンプル' : '1001'
@@ -53,8 +59,17 @@ installElectronAPI({
       if (refusedKeys(change, mark, results, Date.now()).length > 0) return { success: false, code: 'ALREADY', error: 'この項目は、もう反映しているか、反映の途中です。画面を読み直しました。' }
       mark = { ...mark, applies: [...mark.applies, { id: change.id, at: new Date().toISOString(), kind: change.kind, keys: change.keys, ...(change.kind === 'apply' ? { items: change.items, ...(change.deals ? { deals: change.deals } : {}) } : {}) }] }
     } else if (change.kind === 'draft-dismissed') mark = { ...mark, draftDismissed: true }
+    else if (change.kind === 'undone') mark = { ...mark, undone: [...mark.undone, change.key] }
     else if (change.kind === 'cancel') mark = { ...mark, applies: mark.applies.filter(a => a.id !== change.id) }
     return { success: true, mark }
+  },
+  undoPluginOperation: async (_c, pluginId, operationId) => {
+    asked.push({ undo: `${pluginId}|${operationId}` })
+    const state = params.get('undo') === 'unknown' ? 'sent-unknown' as const : 'applied' as const
+    return { success: true, operation: {
+      id: 'op-9', operation: 'undo', recordId: 'deal-sample01', kind: 'undo', recordTitle: 'サンプル/研修導入', state, fields: {}, changes: null, valueLabels: {}, actorKind: 'human', reason: null,
+      undoable: false, undoLabel: '', undoNotice: '', undoOf: operationId, approvedBy: null, recordVersion: null, undoneBy: null, replacedBy: null, recreatable: false, createdAt: '2026-11-27T00:05:00.000Z',
+    } }
   },
 })
 // `&nostart=1`: the chat pane does not take it (no consultation starts): the card takes its press back.

@@ -262,6 +262,9 @@ export function readMark(text: string | null): AfterMeetingMark {
   return { v: 1, applies, undone, draftDismissed: o.draftDismissed === true }
 }
 
+/** Not taken back, its value before written again, or gone to the outside system's trash (what the write made). */
+export type Undone = false | 'values' | 'trash'
+
 /**
  * Where one item stands: never pressed, handed on and waiting, stopped half-way, or what the consultation said. `entry` is the
  * newest press holding it (an apply or an undo); `written` the result of the newest apply press when it wrote the item (済み), so
@@ -271,12 +274,48 @@ export type ItemStatus =
   | { kind: 'new' }
   | { kind: 'pending'; entry: ApplyEntry; written: ResultItem | null }
   | { kind: 'stopped'; entry: ApplyEntry; written: ResultItem | null }
-  | { kind: 'result'; result: ResultItem; undone: boolean; via: 'apply' | 'undo' | null; written: ResultItem | null }
+  | { kind: 'result'; result: ResultItem; undone: Undone; via: 'apply' | 'undo' | null; written: ResultItem | null }
 
 /** The result answering one press for a key (the last one the file holds for it). */
 function answerOf(key: string, entry: ApplyEntry, results: readonly ResultItem[]): ResultItem | null {
   const answered = results.filter(r => itemKey(r) === key && r.回 === entry.id)
   return answered.length > 0 ? answered[answered.length - 1] : null
+}
+
+/** Did both results write through one outside operation: the server takes an operation back whole, never one of its items. */
+export function sameOutsideWrite(a: ResultItem, b: ResultItem): boolean {
+  return a.状態 === '済み' && b.状態 === '済み' && !!a.操作 && !!a.プラグイン && a.操作 === b.操作 && a.プラグイン === b.プラグイン
+}
+
+/** The outside item that makes a new 案件 (used only when 「新しく作る」 is chosen). */
+export const CREATE_DEAL_ITEM = '取引を作る' satisfies typeof SET_WATCH_OUTSIDE_ITEMS[number]
+/** The outside item that makes a record of its own beside the 取引. */
+export const CREATE_LOG_ITEM = '商談の記録' satisfies typeof SET_WATCH_OUTSIDE_ITEMS[number]
+
+/**
+ * What the server does when a write is taken back: the values before written again, or — for what the write MADE — the 取引
+ * (`deal`) or the record beside it (`log`) moved to the outside system's trash, whatever its values are now.
+ */
+export function undoKind(r: ResultItem, results: readonly ResultItem[]): 'values' | 'deal' | 'log' {
+  const wrote = (item: string) => r.項目 === item || results.some(x => x.項目 === item && sameOutsideWrite(x, r))
+  return wrote(CREATE_DEAL_ITEM) ? 'deal' : wrote(CREATE_LOG_ITEM) ? 'log' : 'values'
+}
+
+/**
+ * Does `other` go when `back`'s write is taken back: every item of the same write and, when that write made the 取引, every item
+ * written to it since by any operation (the 案件 says which 取引 when both have one). A record beside the 取引 stays.
+ */
+export function goesBackWith(back: ResultItem, other: ResultItem, results: readonly ResultItem[]): boolean {
+  if (sameOutsideWrite(back, other)) return true
+  if (undoKind(back, results) !== 'deal' || other.状態 !== '済み' || other.書き先 !== SET_WATCH_OUTSIDE_TARGET || other.項目 === CREATE_LOG_ITEM) return false
+  return back.案件 && other.案件 ? back.案件 === other.案件 : back.取引.normalize('NFC') === other.取引.normalize('NFC')
+}
+
+/** How this item was taken back: by its own mark, or by the mark of an item it goes with (one mark is enough for all of them). */
+function takenBack(key: string, result: ResultItem, mark: AfterMeetingMark, results: readonly ResultItem[]): Undone {
+  const by = results.filter(r => mark.undone.includes(itemKey(r)) && (itemKey(r) === key || goesBackWith(r, result, results)))
+  if (by.some(r => undoKind(r, results) !== 'values')) return 'trash'
+  return by.length > 0 || mark.undone.includes(key) ? 'values' : false
 }
 
 export function itemStatus(key: string, mark: AfterMeetingMark, results: readonly ResultItem[], now: number): ItemStatus {
@@ -288,11 +327,14 @@ export function itemStatus(key: string, mark: AfterMeetingMark, results: readonl
   if (entry) {
     const result = answerOf(key, entry, results)
     if (!result) return now - Date.parse(entry.at) < APPLY_PENDING_MS ? { kind: 'pending', entry, written } : { kind: 'stopped', entry, written }
-    return { kind: 'result', result, undone: mark.undone.includes(key), via: entry.kind, written }
+    return { kind: 'result', result, undone: takenBack(key, result, mark, results), via: entry.kind, written }
   }
   // No press of this PC (a lost or trimmed mark): the file's last result for the item, if any.
   const mine = results.filter(r => itemKey(r) === key)
-  if (mine.length > 0) return { kind: 'result', result: mine[mine.length - 1], undone: mark.undone.includes(key), via: null, written: null }
+  if (mine.length > 0) {
+    const result = mine[mine.length - 1]
+    return { kind: 'result', result, undone: takenBack(key, result, mark, results), via: null, written: null }
+  }
   return { kind: 'new' }
 }
 
@@ -323,7 +365,7 @@ export function mayUndoSheet(s: ItemStatus): boolean {
 }
 
 /** An outside item a person may take back through the server's undo (the server decides whether the written value is still there). */
-export function mayUndoOutside(s: ItemStatus): s is { kind: 'result'; result: ResultItem & { 操作: string; プラグイン: string }; undone: boolean; via: 'apply'; written: ResultItem } {
+export function mayUndoOutside(s: ItemStatus): s is { kind: 'result'; result: ResultItem & { 操作: string; プラグイン: string }; undone: Undone; via: 'apply'; written: ResultItem } {
   return s.kind === 'result' && s.via === 'apply' && !s.undone && s.result.書き先 === SET_WATCH_OUTSIDE_TARGET && s.result.状態 === '済み' && !!s.result.操作 && !!s.result.プラグイン
 }
 
@@ -380,12 +422,12 @@ export function pickedBefore(deal: string, mark: AfterMeetingMark): string | nul
 export function dealLocked(deal: string, mark: AfterMeetingMark, results: readonly ResultItem[], now: number): string | null | undefined {
   const same = (r: ResultItem) => r.書き先 === SET_WATCH_OUTSIDE_TARGET && r.取引.normalize('NFC') === deal.normalize('NFC')
   // What a consultation wrote (or asked to write) to decides first, also after a press that chose nothing (offline, an older card).
-  const wrote = results.filter(r => same(r) && (r.状態 === '済み' || r.状態 === '承認待ち') && r.案件 && r.項目 !== '取引を作る')
+  const wrote = results.filter(r => same(r) && (r.状態 === '済み' || r.状態 === '承認待ち') && r.案件 && r.項目 !== CREATE_DEAL_ITEM)
   if (wrote.length > 0) return wrote[wrote.length - 1].案件
   const picked = pickedBefore(deal, mark)
   if (picked === undefined) return undefined
   // 「新しく作る」 done: the 案件 made is where the rest goes (never a second one).
-  const made = picked === null ? results.find(r => same(r) && r.項目 === '取引を作る' && r.状態 === '済み' && r.案件) : undefined
+  const made = picked === null ? results.find(r => same(r) && r.項目 === CREATE_DEAL_ITEM && r.状態 === '済み' && r.案件) : undefined
   const before = made?.案件 ?? picked
   const prefix = `${SET_WATCH_OUTSIDE_TARGET}\n${deal.normalize('NFC')}\n`
   const keys = new Set(mark.applies.flatMap(a => a.keys).filter(k => k.startsWith(prefix)))

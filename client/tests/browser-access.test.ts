@@ -24,7 +24,7 @@ type Answer = { status: number; body: unknown } | 'none'
 const ok = (data: unknown): Answer => ({ status: 200, body: { data } })
 const no = (status: number, code: string, error: string): Answer => ({ status, body: { code, error } })
 
-function world(over: { preview?: () => Answer; ask?: () => Answer; get?: () => Answer; list?: () => Answer; decide?: () => Answer; pc?: 'none' | 'enabled'; kept?: AskedCard[] } = {}) {
+function world(over: { preview?: () => Answer; ask?: () => Answer; get?: () => Answer; list?: () => Answer; decide?: () => Answer; pc?: 'none' | 'enabled'; kept?: AskedCard[]; user?: () => string | null; onCall?: (path: string) => void } = {}) {
   const calls: string[] = []
   const bodies: unknown[] = []
   const kept: AskedCard[] = [...(over.kept ?? [])]
@@ -34,6 +34,7 @@ function world(over: { preview?: () => Answer; ask?: () => Answer; get?: () => A
   const server = (async (url: string, init: RequestInit) => {
     const path = `${init.method} ${new URL(url).pathname.replace(`/api/companies/${CO}`, '')}`
     calls.push(path)
+    over.onCall?.(path)
     if (new Headers(init.headers).has(BROWSER_DEVICE_HEADER)) keyed.push(path)
     if (init.body) bodies.push(JSON.parse(init.body as string))
     const a = path.endsWith('-preview') ? (over.preview ?? (() => ok(accessPreview([0, 1], pc === 'enabled' ? { stops: [], pc: { label: '山田さんの MacBook', state: 'pending', stoppedBefore: null }, seen: 'seen-2' } : {}))))()
@@ -50,11 +51,11 @@ function world(over: { preview?: () => Answer; ask?: () => Answer; get?: () => A
     baseUrl: () => 'https://acb.example.test', cookies: () => ['s=1'], userId: () => 'u-hana', computerName: () => 'pc', fetch: server,
   })
   const access = createBrowserAccess({
-    baseUrl: () => 'https://acb.example.test', cookies: () => ['s=1'], userId: () => 'u-hana', fetch: server,
+    baseUrl: () => 'https://acb.example.test', cookies: () => ['s=1'], userId: over.user ?? (() => 'u-hana'), fetch: server,
     pc: {
       siteAccess: device.siteAccess,
       view: async () => ({ state: pc, label: null, suggestedLabel: '山田さんの MacBook' }) as never,
-      register: async (_c, label, asking) => { assert.equal(asking, true); calls.push(`register ${label}`); pc = 'enabled'; return { ok: true } as never },
+      register: async (_c, label, asking) => { assert.equal(asking, true); calls.push(`register ${label}`); over.onCall?.('register'); pc = 'enabled'; return { ok: true } as never },
     },
     usable: async () => { usable++ },
     kept: { all: () => kept, put: c => { const at = kept.findIndex(k => k.cardId === c.cardId); if (at >= 0) kept[at] = c; else kept.push(c) } },
@@ -209,6 +210,23 @@ test('another member signed in on this PC sees nothing of the card\'s request', 
   const r = await w.read()
   assert.ok(r.ok && r.state.kind === 'ask')
   assert.equal(w.access.consultationOf(CO, ACCESS_ID), null)
+})
+
+test('a press registers this PC and asks only under the name of the member who made it', async () => {
+  for (const next of ['u-other', null]) {
+    // During the first read again (nothing registered yet), then right after the registration.
+    for (const [when, did] of [['POST /browser-access-preview', ['POST /browser-access-preview']], ['register', ['POST /browser-access-preview', 'register 山田さんの MacBook', 'POST /browser-access-preview']]] as const) {
+      let user: string | null = 'u-hana'
+      let pressed = false
+      const w = world({ user: () => user, onCall: path => { if (pressed && path === when) user = next } })
+      const seen = seenOf(await w.read())
+      w.calls.length = 0
+      pressed = true
+      assert.deepEqual(await w.press(seen), { ok: false, said: W.signedOut }, when)
+      assert.deepEqual(w.calls, did)
+      assert.deepEqual(w.kept, [], 'nothing is kept as asked')
+    }
+  }
 })
 
 test('an owner / admin\'s press names what was read; refused or unanswered, the request is read as it is now', async () => {

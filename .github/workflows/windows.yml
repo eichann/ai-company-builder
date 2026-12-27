@@ -13,6 +13,7 @@ on:
       - client/tests/ipc-sign-out-stops-ai.test.ts
       - client/electron/services/app-git.ts
       - client/electron/sync/git-factory.ts
+      - client/tests/git-answer.test.ts
       - client/electron/agents/claude-browser-operator.ts
       - client/electron/agents/process.ts
       - client/electron/services/claude-cli.ts
@@ -91,6 +92,13 @@ jobs:
         run: |
           npx tsx --test --test-reporter=tap tests/browser-operator-windows.test.ts tests/host-process-windows.test.ts | tee "$RUNNER_TEMP/out.tap"
           grep -q '^# skipped 0' "$RUNNER_TEMP/out.tap"
+      # Only here: a Mac and Linux never see the code a crashed program ends with.
+      - name: A git that crashed has given no answer
+        working-directory: client
+        shell: bash
+        run: |
+          npx tsx --test --test-reporter=tap tests/git-answer.test.ts | tee "$RUNNER_TEMP/git-answer.tap"
+          grep -q '^# skipped 0' "$RUNNER_TEMP/git-answer.tap"
       - name: The AI stops when its person signs out, another signs in, or the page is gone
         working-directory: client
         shell: bash

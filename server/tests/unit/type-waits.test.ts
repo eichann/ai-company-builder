@@ -21,7 +21,7 @@ import { initDatabase } from '../../src/db'
 import { sqliteCompanyData } from '../../src/adapters/sqlite/company-data'
 import { sqliteTransactions } from '../../src/adapters/sqlite/transactions'
 import type { CompanyDataSource } from '../../src/ports/company-data'
-import type { NotificationRow } from '../../src/ports/notifications'
+import type { NotificationRow, ToldOutside } from '../../src/ports/notifications'
 import type { Member } from '../../src/services/access'
 import { createNotificationService, NOTIFICATION_KEEP_DAYS, type NotificationService } from '../../src/services/notifications'
 import { createSlackNotices } from '../../src/services/slack-notices'
@@ -93,6 +93,7 @@ let engine: RecordEngine
 let notices: NotificationService
 let nowMs: number
 let outside: NotificationRow[]
+let how: ToldOutside | undefined
 let off: Set<string>
 const run = (sql: string, ...args: unknown[]) => conn.prepare(sql).run(...args)
 /** Japan time. 2026-12-25 is a Friday. */
@@ -135,7 +136,7 @@ beforeEach(() => {
   engine = createRecordEngine({ ...shared, files: { appendHistoryLine: async () => true, fileAtCommit: async () => true }, managedFolders: () => [], isMember: (_c, u) => USERS.includes(u), notify: () => {} })
   notices = createNotificationService({
     ...shared, push: () => {}, accounts: { byIds: ids => new Map(ids.map(id => [id, { email: `${id}@example.com`, name: id }])) },
-    outside: (_co, rows) => { outside.push(...rows) }, noticeOff: (_co, _kind, type) => type !== null && off.has(type), holidaysOf: () => ['2026-12-29'],
+    outside: (_co, rows, told) => { outside.push(...rows); how = told }, noticeOff: (_co, _kind, type) => type !== null && off.has(type), holidaysOf: () => ['2026-12-29'],
   })
   run('INSERT INTO companies (id, name, slug, owner_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)', CO, CO, CO, 'u-owner', TS, TS)
   run("INSERT INTO scopes (id, company_id, path, kind, created_at) VALUES ('root', ?, '', 'company', ?)", CO, TS)
@@ -314,6 +315,26 @@ it('25 people whose waits pass at the same time: a Slack message to each, one by
     expect(pauses).toHaveLength(24)
     expect(Math.min(...pauses)).toBeGreaterThanOrEqual(1_000)
   } finally { USERS.splice(-people.length) }
+})
+
+it('told one after another: each message is made right before it goes, of what still waits and is still read then', async () => {
+  const ids: Record<string, string> = {}
+  for (const p of ['u-sakura', 'u-morita', 'u-kashiwa']) ids[p] = await applied(`${p} の申請`, p)
+  at('2026-12-28T12:00'); expect(sweep()).toBe(3)
+  const order = outside.map(r => r.userId)
+  const sent: string[] = []
+  let pauses = 0
+  const slack = createSlackNotices({
+    companyData: source, sendNoticeDm: async (_co, userId) => { sent.push(userId); return { ok: true, json: {} } as never },
+    pause: async () => {
+      if (pauses++ > 0) return
+      // After the first one's: the second one's is approved, the third one's is no longer theirs to read.
+      await act(ids[order[1]], 'approve')
+      run('UPDATE records SET personal_owner = ? WHERE id = ?', order[0], ids[order[2]])
+    },
+  })
+  expect(await slack.deliver(CO, outside, how)).toBe(1)
+  expect(sent).toEqual([order[0]])
 })
 
 describe('who is told', () => {

@@ -33,7 +33,7 @@ import {
 import { workEndAfterRefusals, workBusinessOf } from '../shared/browser-work-outcome'
 import { readBrowserPageSnapshot, type BrowserBrowseSurface, type BrowserPageSnapshot, type BrowserPageWords } from '../shared/browser-browse'
 import { readBrowserCard } from '../shared/browser-inspection'
-import { browserNeverReadFits, browserWriteAnswerKind } from '../../shared/core/browser-frame-match'
+import { browserNeverReadFits, browserWriteAnswerKind, browserWriteTarget } from '../../shared/core/browser-frame-match'
 import { browserRunWritesProblem } from '../../shared/core/browser-run-log'
 import { browserSkillDeclarationFrom } from '../../shared/core/browser-skill'
 import { browserSkillStepsText } from '../../shared/core/browser-skill-steps'
@@ -341,6 +341,16 @@ test('a write the site refused (a 4xx) is `site-refused`: told refused, the page
   assert.deepEqual(writer.records().map(r => [r.outcome, r.status]), [['site-refused', 422], ['done', null], ['refused', null]])
   assert.deepEqual(writer.log().map(l => l.outcome), ['site-refused', 'done', 'refused'])
   assert.equal(browserRunWritesProblem(writer.log(), 0), null)
+})
+
+test('a write the site answered is kept with its target as the server keys it, the method the site acts on with it; one without an answer has none', async () => {
+  const site: Site = { requests: [], answer: n => (n === 1 ? { status: 422, body: '{}' } : n === 2 ? ok201() : null) }
+  const { writer, calls } = writerWorld([frame({ max: 3, left: 3, fields: { _method: 'PATCH' } })])
+  for (const name of ['a', 'b', 'c', 'd']) await writer.hold(held(site, 'POST', '/coupons', FORM, `_method=PATCH&name=${name}`))
+  const target = { method: 'POST', override: 'PATCH', path: '/coupons' }
+  assert.deepEqual(writer.records().map(r => [r.outcome, r.target]), [['site-refused', target], ['done', target], ['unknown', undefined], ['not-sent', undefined]])
+  const asked = calls.filter(c => c.startsWith('permit')).map(c => browserWriteTarget(JSON.parse(c.slice(c.indexOf('{'), c.lastIndexOf('}') + 1)) as never))
+  assert.deepEqual(asked, [target, target, target], 'the very request the permit was asked for')
 })
 
 test('only the listed 4xx are refused; every other status stays unknown and locks the run (408, 409, 424, 425, 429, proxy codes, 5xx, outside 200–499)', async () => {
@@ -1553,8 +1563,8 @@ test('the card offers ［済んでいた］［されていなかった］ for a 
 
 test('only the card reaches the person\'s answer: no AI tool, agent or chat server names it', () => {
   const root = new URL('../electron/', import.meta.url)
-  const files = (dir: URL): string[] => readdirSync(dir, { withFileTypes: true }).flatMap(d => (d.isDirectory() ? files(new URL(`${d.name}/`, dir)) : d.name.endsWith('.ts') ? [new URL(d.name, dir).pathname] : []))
-  const naming = (word: RegExp) => files(root).filter(f => word.test(readFileSync(f, 'utf8'))).map(f => f.slice(root.pathname.length)).sort()
+  const files = readdirSync(root, { recursive: true, encoding: 'utf8' }).map(f => f.replace(/\\/g, '/')).filter(f => f.endsWith('.ts'))
+  const naming = (word: RegExp) => files.filter(f => word.test(readFileSync(new URL(f, root), 'utf8'))).sort()
   // A list's card too (list-work.ts `act`): its press, and its answer about a row in doubt.
   assert.deepEqual(naming(/frameConfirm/), ['features/browser/lines-api.ts', 'features/browser/list-work.ts', 'features/browser/work-cards.ts'])
   assert.deepEqual(naming(/\brequestPress\b/), ['features/browser/lines-api.ts', 'features/browser/list-work.ts'])

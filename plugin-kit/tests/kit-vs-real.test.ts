@@ -296,11 +296,11 @@ function salesPlugin(): { dir: string; data: string } {
     writeFileSync(join(dir, file), text.replace(from, to))
   }
   edit('sample-corporate-sales@0.1.0/plugin.yaml', '  bridge: 3\n', '  bridge: 4\n')
-  edit('sample-corporate-sales@0.1.0/types/deal.md', 'actions:\n', 'rules:\n  sure_has_day: { when: { confidence: a }, need: { close_date: { filled: true } }, say: 確度が高い案件は、受注予定日を入れてください }\nactions:\n')
+  edit('sample-corporate-sales@0.1.0/types/deal.md', 'actions:\n', 'rules:\n  sure_has_day: { when: { confidence: a }, need: { close_date: { filled: true } }, say: 確度が高い案件は、受注予定日を入れてください }\n  big_ok: { when: { amount: { gte: 2000000 } }, ok_by: role:sales_manager, say: 200万円以上は、営業の責任者の OK が要ります }\nactions:\n')
   return { dir: join(dir, 'sample-corporate-sales@0.1.0'), data: join(dir, 'sample-corporate-sales.sample.json') }
 }
 
-test('つなぎ先に書く画面：その場で直すと決まりで断られること、2人が同じ変更をお願いすると別のお願いになることが、下見と本物で同じ', { timeout: 180_000 }, async () => {
+test('つなぎ先に書く画面：その場で直すと決まりで断られること、2人が同じ変更をお願いすると別のお願いになること、OK の要る変更もお願いは受け付けることが、下見と本物で同じ', { timeout: 180_000 }, async () => {
   const acbOnly = { kit, real }
   const p = salesPlugin()
   const D1 = 'deal-000001'
@@ -324,12 +324,13 @@ test('つなぎ先に書く画面：その場で直すと決まりで断られ�
 
     // Asked again by the same person: their request; the same change asked by another person: a request of their own.
     const asked: unknown[] = []
-    for (const as of ['u-tamura', 'u-tamura', 'u-ogawa']) {
-      const input = { fields: { amount: 1_300_000 } }
+    // The last one needs an OK by a rule (`ok_by`): asked for all the same, the OK is looked at when it is approved.
+    for (const [as, amount] of [['u-tamura', 1_300_000], ['u-tamura', 1_300_000], ['u-ogawa', 1_300_000], ['u-tamura', 2_500_000]] as const) {
+      const input = { fields: { amount } }
       const answers = [await kitCall(as, 'approvals.request', { recordId: D1, operation: 'update_deal', input: { ...input, expectedVersion: start.kit.get(D1)! + 1 } }), await realCall(as, 'approvals.request', { recordId: D1, operation: 'update_deal', input: { ...input, expectedVersion: start.real.get(D1)! + 1 } })]
       asked.push(answers.map(a => [a.status, (a.value as { existing?: boolean } | null)?.existing ?? a.error]))
     }
-    assert.deepEqual(asked, [[[202, false], [202, false]], [[202, true], [202, true]], [[202, false], [202, false]]])
+    assert.deepEqual(asked, [[[202, false], [202, false]], [[202, true], [202, true]], [[202, false], [202, false]], [[202, false], [202, false]]])
   } finally {
     await real.close()
     ;({ kit, real } = acbOnly)

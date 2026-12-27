@@ -38,10 +38,12 @@ export interface NotificationRow {
  */
 export interface NoticesTogether { rows: NotificationRow[] }
 
-/** How a run's notices are told outside: together, each asked again right before it is sent. */
-export interface ToldTogether {
-  /** Whether the notice's member reads its record now. */
-  readsNow(row: NotificationRow): boolean
+/** How notices are told outside: member by member, each member's made right before it is sent. */
+export interface ToldOutside {
+  /** Who reads what as things stand when this is asked (once for each member): whether the notice's member reads its record. */
+  readsNow(): (row: NotificationRow) => boolean
+  /** One run's (`tellTogether`): from a few records on, a member is told of them in one message. */
+  oneRun: boolean
 }
 
 export interface NotificationRepository {
