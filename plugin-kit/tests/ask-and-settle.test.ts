@@ -1,7 +1,7 @@
 /**
  * The sample for a date asked of someone outside (sample-delivery-check/), as a copy for two unlike works: 納期の確認 and
- * 面談の日程確認, the second made by changing only the words and the contents. On the core's real server: only a clear
- * answer settles as it is, only the assignee settles, and nobody telephones past an answer that has come.
+ * 面談の日程確認, the second made by changing only the words and the contents. On the core's real server: what the
+ * counterpart said settles nothing, and only the assignee settles.
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
@@ -21,7 +21,7 @@ const WORKS = [['納期の確認', DELIVERY], ['面談の日程確認', intervie
 test('どの仕事でも同じ所（欄・状態・操作・待ち）に、1つ目の仕事の言葉が無い', () => {
   const text = readFileSync(join(DELIVERY.dir, 'types/order_line.md'), 'utf8')
   const common = text.split(COMMON_FROM)[1].split(/^unique:$/m)[0]
-  assert.ok(common.includes('confirm:') && common.includes('no_answer:'))
+  assert.ok(common.includes('settle:') && common.includes('no_answer:'))
   assert.doesNotMatch(common, FIRST_WORK)
 })
 
@@ -34,33 +34,18 @@ for (const [name, work] of WORKS) {
     assert.deepEqual(checkFolder(work.dir, work.data).findings.filter(f => f.severity !== 'info'), [])
   })
 
-  test(`${name}: 決めるのは担当だけ。AI が自分から進められるのは、聞く文と、答えを欄に入れる事だけ`, () => {
+  test(`${name}: 決めるのは担当だけで、AI は頼まれても押せない。AI が自分から進められるのは、聞く文と、答えを書く事だけ`, () => {
     const t = checkFolder(work.dir, work.data).types[work.type]
     const actions = Object.entries(t.actions)
-    const settling = actions.filter(([, a]) => a.to === 'confirmed' || a.to === 'decided')
-    assert.deepEqual(settling.map(([n, a]) => [n, a.who, a.aiOnRequest]), [['confirm', ['assignee'], undefined], ['decide', ['assignee'], undefined]])
-    assert.deepEqual(actions.filter(([, a]) => a.who.includes('ai')).map(([n, a]) => [n, a.to]), [
-      ['drafted', 'to_send'], ['cannot_draft', 'to_send'], ['reply_read', null], ['reply_no_date', null],
-    ])
-  })
-
-  test(`${name}: 「返事待ち」に入る道では、「このまま決められる答えか」が空にならない`, () => {
-    // Empty, it would hold back no press of 「この日で決める」 (`who_unless` matches a value, never an empty field).
-    const t = checkFolder(work.dir, work.data).types[work.type]
-    const asks = (a: { args: object; optional?: string[] }) => 'clear' in a.args && !(a.optional ?? []).includes('clear')
-    const into = Object.entries(t.actions).filter(([, a]) => a.to === 'waiting' && !asks(a))
-    // Only from 「電話中」, which is reached from 「返事待ち」 alone.
-    assert.deepEqual(into.map(([n, a]) => [n, a.from]), [['call_missed', ['calling']]])
-    assert.deepEqual(Object.values(t.actions).filter(a => a.to === 'calling').map(a => a.from), [['waiting'], ['waiting']])
-    assert.deepEqual(t.createStates ?? [t.initial], ['preparing'])
-    assert.equal(t.fields.clear.onCreate, 'refuse')
+    assert.deepEqual(actions.filter(([, a]) => a.to === 'settled').map(([n, a]) => [n, a.who, a.from, a.aiOnRequest]), [['settle', ['assignee'], ['waiting'], undefined]])
+    assert.deepEqual(actions.filter(([, a]) => a.who.includes('ai')).map(([n, a]) => [n, a.to]), [['drafted', 'to_send'], ['cannot_draft', 'to_send'], ['answered', null]])
   })
 
   test(`${name}: 受け入れのケースが、本物のサーバーで通る。同じ物は2つ作れない`, { timeout: 300_000 }, async () => {
     const w = await startRealWorld({ pluginDir: work.dir, fixturePath: work.data })
     try {
       const cases: AcceptanceCase[] = readCases(join(work.dir, '..', 'acceptance')).map(r => { if (!r.parsed.ok) assert.fail(r.parsed.problems.join()); return r.parsed.value })
-      assert.equal(cases.length, 4)
+      assert.equal(cases.length, 1)
       assert.deepEqual((await runCases(w, cases, '0.1.0')).filter(r => !r.pass).map(r => [r.case.file, r.failure]), [])
 
       const { fields, title } = JSON.parse(readFileSync(work.data, 'utf8')).records[0]
@@ -68,8 +53,8 @@ for (const [name, work] of WORKS) {
       const make = (more: object) => w.as('u-mori')('POST', `/api/companies/${w.companyId}/records/item`, { type: work.type, title, fields: { ...again, ...more } })
       assert.equal((await make({})).status, 409)
       assert.equal((await make({ [work.of]: 'もう1つ' })).status, 201)
-      // What the counterpart said, and that it is clear, is never put in as the record is made.
-      assert.equal((await make({ [work.of]: '別の物', clear: 'yes' })).body.code, 'FIELD_NOT_ON_CREATE')
+      // What the counterpart said is never put in as the record is made.
+      assert.equal((await make({ [work.of]: '別の物', answer: '19日に届く' })).body.code, 'FIELD_NOT_ON_CREATE')
     } finally { await w.close() }
   })
 }

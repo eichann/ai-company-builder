@@ -1,0 +1,14 @@
+name: 相手の答えを書いただけでは決まらず、担当が決めた日で決まる。後で変わったら、もう一度聞ける
+kind: example
+why: 決めるのは担当だけで、相手の言った日がひとりでに決まらないこと
+steps:
+  - { as: u-mori, act: write_myself, record: order_line-000001, args: { inquiry: 棚板 10枚は、いつ届きますか。 }, expect: { status: 200, state: to_send } }
+  - { as: u-mori, act: settle, record: order_line-000001, args: { settled_on: "2027-01-19" }, expect: { status: 409 } }
+  - { as: u-mori, act: sent, record: order_line-000001, expect: { status: 200, state: waiting } }
+  - { as: u-mori, act: settle, record: order_line-000001, args: { settled_on: "2027-01-19" }, expect: { status: 409 } }
+  - { as: u-mori, act: answered, record: order_line-000001, args: { answer: "1月19日は発送する日。届く日を聞く\n「19日に発送します」" }, expect: { status: 200, state: waiting } }
+  - { as: u-mori, act: answered, record: order_line-000001, args: { answer: "1月21日に全部届く。確かめる事は無い\n電話で「21日に全部届きます」" }, expect: { status: 200, state: waiting } }
+  - { as: u-ueda, act: settle, record: order_line-000001, args: { settled_on: "2027-01-21" }, expect: { status: 403 } }
+  - { as: u-mori, act: settle, record: order_line-000001, expect: { status: 400 } }
+  - { as: u-mori, act: settle, record: order_line-000001, args: { settled_on: "2027-01-21" }, expect: { status: 200, state: settled } }
+  - { as: u-mori, act: ask_again, record: order_line-000001, note: 遅れると電話があったため, expect: { status: 200, state: preparing } }
