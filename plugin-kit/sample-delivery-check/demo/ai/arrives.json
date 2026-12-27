@@ -1,0 +1,4 @@
+{ "kind": "acb-kit/ai-output", "recorded": { "from": "手書き", "on": "2026-12-22" },
+  "record": "order_line-000003", "action": "answered",
+  "args": { "answer": "1月18日に全部届く。確かめる事は無い\n塗料6缶、1月18日着で全数手配いたしました。" },
+  "says": "返事を読んで、相手の答えに書きました。1月18日に6缶すべて届きます。" }
