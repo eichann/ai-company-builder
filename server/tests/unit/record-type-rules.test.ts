@@ -239,7 +239,7 @@ describe('who gives their OK by writing it themselves (writerOk)', () => {
     roles: () => ({ holdsOnRecord: () => holds, labelOnType: () => null }),
   })
   const bob = { companyId: CO, userId: 'u-bob', role: 'member' }
-  const row = { type: 'deal', id: 'deal-0000000000000001', place: '営業部/案件' }
+  const row = { type: 'deal', id: 'deal-0000000000000001', place: '営業部/案件', askers: () => new Set(['u-bob']) }
   it('a manager of the record\'s department for dept_manager, a holder for the role, an owner or admin for any; a person as themselves only', () => {
     expect(writerOk(ctx(['営業部'], false), bob, PERSON, null, row)('dept_manager')).toBe(true)
     expect(writerOk(ctx(['総務部'], false), bob, PERSON, null, row)('dept_manager')).toBe(false)

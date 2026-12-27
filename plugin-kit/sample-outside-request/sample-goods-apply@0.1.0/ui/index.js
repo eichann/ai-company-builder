@@ -1,6 +1,6 @@
-// acb-kit ops: me.person, me.roles, people.names, records.query, records.create, records.act
+// acb-kit ops: me.person, me.roles, people.names, records.query, records.create, records.act, records.ok_needed, records.request_ok, approvals.status
 // 外のサイトに出す申請のタブ。一覧は「次にすること」だけを、自分の番の物から並べる。1件を開くと、次にすることと段の並びが出る。
-// 言葉と申請の中身は words.js、次にすることと段は where.js、サイトで見た状況を入れる所は found.js。
+// 言葉と申請の中身は words.js、次にすることと段は where.js、サイトで見た状況を入れる所は found.js、社内の OK は ok.js。
 const { el, draw, ask, edit } = window.acbUi
 const { errorText } = window.acbParts
 const { type, step, heading, title, sentTo, contents } = window.request
@@ -12,6 +12,8 @@ const APPLIED_ON = { key: 'applied_on', label: '出した日', kind: 'date' }
 const now = { me: null, desk: false, names: {}, open: [], done: [], total: 0, problem: '', newKey: 0, shown: null }
 /** この画面から始めた AI の回: 記録の id → 回の id。 */
 const sending = new Map()
+/** 準備中の申請で頼んだ社内の OK: 記録の id → ok.js の答え。 */
+const oks = new Map()
 
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` }
 const seenNow = () => ({ seen_at: new Date().toISOString() })
@@ -39,8 +41,14 @@ async function askFor(question, yes, fields, before = {}) {
   return ok ? Object.fromEntries(read().map((v, i) => [fields[i].key, v.value])) : null
 }
 
+/** 出す直前に聞き直す: OK を待っている間は、前の値のまま出さない。 */
+async function notWaiting(r) {
+  oks.set(r.id, await window.ok.read(call, r.id))
+  if (oks.get(r.id).waiting) throw new Error('OK を待っています。出るまで、サイトには出せません')
+}
 /** AI の手順を始め、すぐに「届いたか確かめ中」へ移す（途中で止まっても、もう一度は出せないように）。 */
 async function sendByAi(r) {
+  await notWaiting(r)
   const { runId } = await window.acb.runs.start(r.id, step)
   sending.set(r.id, runId)
   window.acb.runs.watch(runId, () => {}, { onState: state => {
@@ -65,15 +73,16 @@ async function openTalk(r) {
 
 /** 次に押す物。最初の1つが、ふつうの続き。 */
 const NEXT = {
-  preparing: r => [
+  preparing: r => (oks.get(r.id)?.waiting ? [more(r, withdraw(r, '出すのをやめる'))] : [
     // 中身がそろうまで、AI には渡さない。
     window.where.missing(r).length ? null : button(window.where.cameBack(r) ? 'AI に入れてもらって出し直す' : 'AI に入れてもらう', () => sendByAi(r), true),
     button('自分でサイトで出した', async () => {
+      await notWaiting(r)
       const said = await askFor(`${r.title}を、自分でサイトに出しましたか？`, '出した', [NUMBER, APPLIED_ON], { applied_on: today() })
       if (said) await act(r, 'sent_myself', { ...said, ...seenNow(), applicant: now.me })
     }),
     more(r, withdraw(r, '出すのをやめる')),
-  ],
+  ]),
   confirming: r => (sending.has(r.id) ? [button('AIへの相談を開く', () => openTalk(r), true)] : [
     button('届いていた', async () => {
       const said = await askFor(`${r.title}は、サイトに届いていましたか？`, '届いていた', [NUMBER])
@@ -107,10 +116,24 @@ const fixNumber = r => button('番号を直す', async () => {
 const words = (f, v) => (v == null || v === '' ? '未記入' : f.kind === 'money' ? window.acbUi.money(v) : f.kind === 'date' ? window.acbUi.date(v) : String(v))
 const content = (r, f, editable) => el('div', { key: f.key, class: 'content' }, el('span', { class: 'acb-muted' }, `${f.label}: `), editable ? edit({
   id: `${r.id} ${f.key}`, label: `${r.title}の${f.label}`, kind: f.kind, value: r.fields[f.key], empty: '未記入', required: true,
-  save: async next => { try { await act(r, 'set_contents', { [f.key]: next }); show() } catch (error) { return error.message } },
+  save: next => setContent(r, f, next).catch(error => error.message),
 }) : el('span', { class: 'content-words' }, words(f, r.fields[f.key])))
 
-const ctx = r => ({ me: now.me, nameOf: id => now.names[id], sending: sending.has(r.id) })
+/** 1つの欄を直す。社内の OK が要る値なら、書かずに OK を頼む。 */
+async function setContent(r, f, next) {
+  const input = { expectedVersion: r.version, args: { [f.key]: next } }
+  const why = await window.ok.needed(call, r.id, 'set_contents', input)
+  if (!why) { await act(r, 'set_contents', input.args); show(); return }
+  const rest = window.where.missing(r).filter(label => label !== f.label)
+  if (rest.length) return `先に、${rest.join('と')}を書いてください。OK を出す人が見ます`
+  if (!await ask({ title: `${r.title}の${f.label}を ${words(f, next)} にする OK を頼みますか？`, yes: 'OK を頼む' }, why)) return 'まだ変えていません'
+  await call('records.request_ok', { recordId: r.id, action: 'set_contents', input })
+  await load()
+  show()
+  return { note: 'OK を頼みました' }
+}
+
+const ctx = r => ({ ok: oks.get(r.id), me: now.me, nameOf: id => now.names[id], sending: sending.has(r.id) })
 const go = id => { now.shown = id; now.problem = ''; show() }
 
 /** 1件の画面: 次にすることを1つだけ大きく、その下に段の並び。 */
@@ -129,7 +152,7 @@ function one(r) {
       el('b', {}, s.at === 'done' ? '✓' : String(i + 1)),
       el('span', { class: 'step-label' }, s.label, s.date ? el('span', { class: 'acb-muted' }, `　${s.date}`) : null, s.at === 'now' ? el('span', { class: 'acb-muted' }, '　今ここ') : null),
       s.notes.map(n => el('p', {}, n))))),
-    el('section', { class: 'acb-card contents' }, el('strong', {}, '申請の中身'), contents.map(f => content(r, f, mine && r.state === 'preparing'))),
+    el('section', { class: 'acb-card contents' }, el('strong', {}, '申請の中身'), contents.map(f => content(r, f, mine && r.state === 'preparing' && !oks.get(r.id)?.waiting))),
   ]
 }
 
@@ -172,6 +195,9 @@ async function load() {
   if (ids.length) now.names = (await call('people.names', { ids })).people
   now.open = open.records.sort((a, b) => OPEN.indexOf(a.state) - OPEN.indexOf(b.state))
   now.done = done.records
+  const asked = now.open.filter(r => r.state === 'preparing')
+  oks.clear()
+  for (let i = 0; i < asked.length; i += 4) await Promise.all(asked.slice(i, i + 4).map(async r => oks.set(r.id, await window.ok.read(call, r.id))))
   now.total = open.total
 }
 function show() {

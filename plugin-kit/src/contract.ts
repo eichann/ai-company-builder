@@ -38,7 +38,7 @@ export type { ComputeEngine, ComputeEngineResult, ComputeRun } from '../../share
 export { sheetCell } from '../../shared/core/plugin-sheets-declaration'
 export { compareTypeDefinitions } from '../../shared/core/record-types'
 export type { TypeDefinition, ActionDef, ActionVia, FieldDef, FieldKind } from '../../shared/core/record-types'
-export { loosenedRules, offeringOnly, okByLabel, okNeededBy, ruleRefusal, rulesBrokenBy, rulesUnmetBy, shownRulesOnly, unmetRules } from '../../shared/core/type-rules'
+export { loosenedRules, offeringOnly, okByLabel, okNeededBy, readOkBy, ruleRefusal, rulesBrokenBy, rulesUnmetBy, shownRulesOnly, unmetRules } from '../../shared/core/type-rules'
 export type { BrokenRule, RuleGap, TypeRule } from '../../shared/core/type-rules'
 export { CREATE_NOT_ALLOWED, DUPLICATE_RECORD, shownUniqueOnly, UNIQUE_DEFAULT_SAY, uniqueKeysOf } from '../../shared/core/type-create'
 export type { UniqueKey } from '../../shared/core/type-create'
@@ -82,10 +82,10 @@ export { jobStepCeiling } from '../../shared/core/plugin-step-jobs'
 export { CONNECTOR_ROLES } from '../../shared/core/connector-roles'
 export type { JobStepEvent } from '../../shared/core/triggers'
 
-import { BRIDGE_LOCAL_OPS as LOCAL } from '../../client/shared/plugin-bridge-ops'
+import { APP_OP_NEEDS_PRESS } from '../../client/shared/plugin-bridge-ops'
 import { PLUGIN_BRIDGE_OPS as SERVER } from '../../shared/types/plugin-bridge'
-/** Every op a screen may call: the server's, and the app's own. */
-export const BRIDGE_OPS: readonly string[] = [...SERVER, ...LOCAL]
+/** Every op a screen may call: the server's, and every one the app answers itself (its own, and a run's it holds, `runs.open` among them). */
+export const BRIDGE_OPS: readonly string[] = [...new Set<string>([...SERVER, ...Object.keys(APP_OP_NEEDS_PRESS)])]
 export {
   RUN_EVENTS_VERSION, RUN_EVENT_KINDS, RUN_EVENT_ENVELOPE, RUN_OPS, CONFIRM_ACTIONS, mayWrite, parseRunEvent, parseRunOpArgs, runEventForScreen, runEventKindSpec, runEventKindsFor, runEventsContract, runEventsProblems,
 } from '../../shared/core/run-events'

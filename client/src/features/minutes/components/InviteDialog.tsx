@@ -14,6 +14,8 @@ import { Button } from '../../../shared/ui/primitives'
 export const INVITE_NOTE = '招待した人は会議の記録と要約・決めたこと・やることを見られます。Google の議事録そのものは、Google で共有されていないと読めません。一度招待すると、取り消すことはできません。'
 
 interface Props {
+  /** Another record of the same kind of list than a meeting: what the window is called, and what who is invited will see. */
+  of?: { title: string; note: string }
   companyId: string
   meetingId: string
   version: number
@@ -24,7 +26,7 @@ interface Props {
 
 const setKey = (s: InviteSet) => `${s.type}:${s.id}`
 
-export function InviteDialog({ companyId, meetingId, version, members, onDone }: Props) {
+export function InviteDialog({ of = { title: '会議に人を招待する', note: INVITE_NOTE }, companyId, meetingId, version, members, onDone }: Props) {
   const [chosen, setChosen] = useState<ReadonlySet<string>>(new Set())
   const [chosenSets, setChosenSets] = useState<ReadonlySet<string>>(new Set())
   const choices = useInviteChoices(companyId, meetingId)
@@ -47,10 +49,10 @@ export function InviteDialog({ companyId, meetingId, version, members, onDone }:
   return (
     <Dialog onClose={() => onDone(null)} labelledBy={titleId} dismissible={!busy}>
         <div className="mb-2 flex items-center">
-          <DialogTitle id={titleId} className="flex-1">会議に人を招待する</DialogTitle>
+          <DialogTitle id={titleId} className="flex-1">{of.title}</DialogTitle>
           <DialogCloseButton onClick={() => onDone(null)} />
         </div>
-        <p className="mb-3 text-small leading-relaxed text-text-muted">{INVITE_NOTE}</p>
+        <p className="mb-3 text-small leading-relaxed text-text-muted">{of.note}</p>
         {listedText !== '' && <p className="mb-2 text-small text-gray-600 dark:text-zinc-300">いま見られる人には、{listedText}も入っています。</p>}
         <ul className="max-h-[240px] space-y-1 overflow-auto">
           {members.map(p => (

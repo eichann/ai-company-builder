@@ -197,6 +197,7 @@ import { createCompanySkill, registerCompanySkillIpc } from './features/browser/
 import { createShowExample, registerShowExampleIpc } from './features/browser/show/example'
 import { createBrowserAccess, fileAskedCards, registerBrowserAccessIpc } from './features/browser/access'
 import { createRunQuestionsHttp, registerRunQuestionsIpc } from './features/run-questions/ipc'
+import { createWorkStoryHttp, registerWorkStoryIpc } from './features/work-stories/ipc'
 import { HELD_SEND_WORDS } from '../shared/browser-show/example-card'
 import { lstepConnector } from '../connectors/lstep'
 import { lstepReadLines } from '../connector-maps/lstep'
@@ -204,6 +205,7 @@ import { LINES as LSTEP_LINES } from '../browser-lines/lstep'
 import { wireBrowserInspections } from './features/browser/inspect'
 import { wireBrowserWriteLines } from './features/browser/write-lines'
 import { wireBrowserBrowse } from './features/browser/browse'
+import { wireAlreadyThere } from './features/browser/already-there'
 import { readCsvTable } from '../shared/browser-csv'
 import { wireBrowserWork } from './features/browser/work'
 import { createReceiveStore } from './features/browser/receive-file'
@@ -1145,12 +1147,17 @@ registerBrowserAccessIpc(ipc, {
   access: browserAccess, fromMainWindow: event => isMainFrameSender(event, id => mainWindowHost.isWindow(id)),
   showsConsultation: (event, companyId, conversationId) => chatWindows.showsConsultation(event, companyId, conversationId),
 })
+// Whichever 受け箱 the member has, what they pressed is gone from it, the やること list and the notices at once.
+const recordPressed = (companyId: string) => {
+  notices.signal(companyId, true)
+  appWindow.send('records:changed', { companyId })
+}
+registerWorkStoryIpc(ipc, {
+  ...createWorkStoryHttp({ baseUrl: getServerApiUrl, cookies: session.cookies, userId: session.userId, pressed: recordPressed }),
+  fromMainWindow: event => isMainFrameSender(event, id => mainWindowHost.isWindow(id)),
+})
 registerRunQuestionsIpc(ipc, {
-  // Whichever 受け箱 the member has, what they pressed is gone from it, the やること list and the notices at once.
-  ...createRunQuestionsHttp({ baseUrl: getServerApiUrl, cookies: session.cookies, pressed: companyId => {
-    notices.signal(companyId, true)
-    appWindow.send('records:changed', { companyId })
-  } }),
+  ...createRunQuestionsHttp({ baseUrl: getServerApiUrl, cookies: session.cookies, pressed: recordPressed }),
   fromMainWindow: event => isMainFrameSender(event, id => mainWindowHost.isWindow(id)),
 })
 const browserPlans = wireBrowserPlans(ipc, {
@@ -1324,6 +1331,7 @@ const browserLists = wireBrowserLists({
   server: getServerApiUrl,
   userId: session.userId,
   work: input => browserWorks.work(input),
+  look: wireAlreadyThere(browserBrowses.browse),
   api: browserRunsHttp,
   store: browserListStore,
   changed: companyId => appWindow.send('browserLines:waitingChanged', { companyId }),

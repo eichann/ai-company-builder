@@ -30,7 +30,7 @@ type Place = { at: string; notes: unknown[]; open: unknown[]; picture_lines?: st
 type Answer = { [field: string]: unknown; code?: string; error: string; rev: number; next_number: string; bare: Array<{ at: string }>; places: Place[]; cut: string }
 type Draft = { rev: number; base: number | null; story: WorkStory } | null
 /** The server as the tools see it: a draft with its rev, versions, and what was asked of it. */
-function world(draft: Draft, opts: { versions?: Record<number, WorkStory>; beforePut?: (w: { draft: Draft }) => void; fail?: string; scope?: 'read' | 'act'; bound?: boolean } = {}) {
+function world(draft: Draft, opts: { versions?: Record<number, WorkStory>; proposals?: number[]; beforePut?: (w: { draft: Draft }) => void; fail?: string; scope?: 'read' | 'act'; bound?: boolean } = {}) {
   const state = { draft, writes: [] as Array<{ method: string; body: Record<string, unknown> }> }
   const access: RecordTurnAccess = {
     scope: opts.scope ?? 'act', ...(opts.bound ? { boundToRun: true } : {}), close: async () => {},
@@ -38,7 +38,7 @@ function world(draft: Draft, opts: { versions?: Record<number, WorkStory>; befor
       if (method === 'GET') {
         const version = /\/versions\/(\d+)$/.exec(path)
         if (version) return { story: opts.versions?.[Number(version[1])] ?? null }
-        return structuredClone({ title: 'x', versions: Object.keys(opts.versions ?? {}).map(v => ({ version: Number(v), kind: 'now' })), draft: state.draft })
+        return structuredClone({ title: 'x', versions: Object.keys(opts.versions ?? {}).map(v => ({ version: Number(v), kind: opts.proposals?.includes(Number(v)) ? 'proposal' : 'now', hash: JSON.stringify(opts.versions![Number(v)]) })), draft: state.draft && { ...state.draft, hash: JSON.stringify(state.draft.story) } })
       }
       if (opts.fail) throw new RecordsApiError(opts.fail, opts.fail)
       const b = body as { story: WorkStory; rev: number; base: number | null }
@@ -124,6 +124,19 @@ test('after handing over: the first change starts from the newest version, and a
   assert.equal((await w.write({ id: ID, changes: { title: '備品' } })).next_number, 's5')
   // The same box put back is the same box.
   assert.equal((await again('s4["注文する"]')).rev, 3)
+})
+
+test('the work said another way since: a draft that only says what was handed over before is not written on from; one with more in it, or a proposal still waiting, is', async () => {
+  const later = story({ trouble: 'もう聞かれない' })
+  const change = { id: ID, changes: { notes: [{ at: 's3', add: '控えは紙' }] } }
+  const from = async (draft: Draft, versions: Record<number, WorkStory>, proposals?: number[]) => {
+    const w = world(draft, { versions, proposals })
+    await w.write(change)
+    return [w.state.draft?.base, w.state.draft?.story.trouble]
+  }
+  assert.deepEqual(await from({ rev: 2, base: 1, story: story() }, { 1: story(), 2: later }), [2, 'もう聞かれない'])
+  assert.deepEqual(await from({ rev: 2, base: 1, story: story({ trouble: '書きかけ' }) }, { 1: story(), 2: later }), [1, '書きかけ'])
+  assert.deepEqual(await from({ rev: 2, base: 2, story: later }, { 1: story(), 2: later }, [2]), [2, 'もう聞かれない'])
 })
 
 test('two consultations that each add a box under the same number: the second is refused, so their explanations never mix', async () => {

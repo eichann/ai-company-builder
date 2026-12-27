@@ -5,9 +5,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { runInNewContext } from 'node:vm'
-import { checkFolder } from '../src/checker'
+import { checkFolder, uiFindings } from '../src/checker'
 import { ACB_ONLY_DATA, ACB_ONLY_DIR } from '../src/create'
-import { lookNotes, onlyAnError, redPresses } from '../src/screen-look'
+import { carriedByHand, lookNotes, onlyAnError, redPresses } from '../src/screen-look'
 import { day, yen } from '../ui-kit/blocks/index'
 
 const press = (words: string, colour?: 'blue' | 'red') => ({ words, blue: colour === 'blue', red: colour === 'red' })
@@ -67,4 +67,18 @@ test('金額と日付の書き方は、素の画面（acbUi）と React の画�
     assert.equal(day(v), said)
     assert.equal(window.acbUi.day(v), said)
   }
+})
+
+test('check は、人が写すだけの手が画面に残っていると、止めずに1つだけ知らせる', () => {
+  const words = (code: string) => carriedByHand(code, true).map(h => h.words)
+  assert.deepEqual(words("el('textarea', { placeholder: '顧客管理を開いてコピーし、ここに貼る' }); el('p', {}, `表を転記する`)"), ['顧客管理を開いてコピーし、ここに貼る', '表を転記する'])
+  assert.deepEqual(words("el('p', {}, 'コピー機の点検'); say('コピーしました'); el('p', {}, '24人を登録する'); const copy = 1"), [])
+  assert.deepEqual(carriedByHand('<p>名簿を貼る</p><textarea placeholder="ここに貼ってください"></textarea>', false).map(h => h.words), ['名簿を貼る', 'ここに貼ってください'])
+  const { manifest, types, pkg } = checkFolder(ACB_ONLY_DIR, ACB_ONLY_DATA)
+  assert.ok(manifest)
+  const notes = (files: Record<string, string>) => uiFindings(manifest, types, { ...pkg, files: Object.entries(files).map(([path, text]) => ({ path, bytes: new TextEncoder().encode(text) })) }).filter(f => f.rule === 'by-hand')
+  const two = notes({ 'ui/a.js': "// 貼る所\nel('p', {}, '表を貼る')", 'ui/b.js': "el('p', {}, '文をコピー')", 'ui/acb/copy.js': "el('p', {}, 'コピー')" })
+  assert.deepEqual(two.map(f => [f.severity, f.where]), [['info', 'ui/a.js:2']])
+  assert.match(two[0].message, /「表を貼る」 ほか1か所/)
+  assert.deepEqual(notes({ 'ui/a.js': "// 貼る所\nel('p', {}, '登録する')" }), [])
 })

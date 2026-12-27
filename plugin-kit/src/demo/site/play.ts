@@ -20,7 +20,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { parseBrowserSkillDeclaration, type BrowserSkillWrite } from '../../../../shared/core/browser-skill'
-import { buildReplica, frameOfPage, heldCard, pageFills, replicaPageProblem, tableOf, valueFinder, type HeldCard, type PageFill } from '../../browser/replica'
+import { buildReplica, frameOfPage, heldCard, NO_CARD, pageFills, replicaPageProblem, tableOf, valueFinder, type HeldCard, type PageFill } from '../../browser/replica'
 import { readSiteShape, siteExpired, siteWords, SITE_FILE, type SiteSendPage, type SiteShape, type SiteShow, type SiteValues } from '../../browser/site'
 import type { DemoPieces } from '../pieces'
 
@@ -137,9 +137,11 @@ export function readSitePlay(raw: unknown, where: string, sites: DemoSites, out:
       if (fits && !fits[0].test(f.value)) bad(`「${page.title}」の「${f.label}」は、${fits[1]}で書いてください`)
     }
     const sent = { ...sentBy(page, fills), ...frame.fields }
+    const card = frame.confirm === 'person' ? heldCard(frame, new Map(Object.entries(sent)), page) : null
+    if (frame.confirm === 'person' && card === null) bad(`「${page.title}」：${NO_CARD}`)
     pages.push({
       kind: 'send', title: page.title, html, fills, submit: page.submit, sent,
-      card: frame.confirm === 'person' ? heldCard(frame, new Map(Object.entries(sent))) : null,
+      card,
       number: page.done.number ? page.done.number.replace('{n}', String(++folder.made).padStart(4, '0')) : '',
     })
   }

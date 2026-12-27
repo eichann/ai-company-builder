@@ -3,8 +3,9 @@
 // stop the rest; a row in doubt stands everything still.
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { LIST_WORDS, type ListRowState, type ListTable } from '../shared/browser-list'
-import { again, answered, goOn, itemOf, nextRow, pressRest, reopened, rowEnded, sending, startList, stopped, type ListRun } from '../shared/browser-list-run'
+import { LIST_WORDS, listEdited, type ListEdits, type ListRowState, type ListTable } from '../shared/browser-list'
+import { again, answered, editedBy, goOn, itemOf, leftOutBefore, markThere, nextRow, pressRest, putRight, reopened, rowEnded, sending, startList, stopped, takeBefore, waits, type ListRun } from '../shared/browser-list-run'
+import type { PutRight } from '../shared/browser-already-there'
 
 const table: ListTable = { columns: ['品名', '置き場所', '金額'], rows: Array.from({ length: 20 }, (_, i) => [`机 ${i + 1}`, i % 4 === 0 ? '会議室' : '事務室', `${20_000 + i * 100}円`]) }
 let ids = 0
@@ -125,5 +126,51 @@ describe('the app closed on the way', () => {
   it('closed while signed out with rows in: which account is asked about where nothing tells it', () => {
     const out = stopped(send(pressed(), 'done'), { kind: 'login', row: 3 })
     assert.deepEqual([reopened(out).stop, reopened(out, 'mark').stop].map(s => s?.kind === 'could-not' && s.why), [LIST_WORDS.reopenedLogin, LIST_WORDS.reopened])
+  })
+})
+
+describe('a row seen at the site', () => {
+  const seen = () => markThere(start(), { 0: 'line' }, () => false)
+  const edited = (r: ListRun, edits: ListEdits, before: PutRight = {}) => editedBy(r, edits, putRight(before, listEdited(table, r.edits), listEdited(table, edits)))
+  const go = (r: ListRun, row: number): ListRun => edited(r, { ...r.edits, go: { ...r.edits.go, [row]: true } })
+  it('stays out until the member chose that very row or put it right; other edits, and the rows of an earlier list taken back, do not take it in', () => {
+    assert.equal(waits(seen(), 0), false)
+    assert.equal(waits(edited(seen(), { cells: { 1: { 1: '倉庫' } }, go: { 1: true } }), 0), false)
+    assert.equal(waits(go(seen(), 0), 0), true)
+    assert.equal(waits(edited(seen(), { cells: { 0: { 1: '倉庫' } }, go: {} }), 0), true)
+    // Put back to what was looked for, it is there again.
+    const other = { cells: { 0: { 1: '倉庫' } }, go: {} }
+    const put = putRight({}, table, listEdited(table, other))
+    assert.deepEqual(put, { 0: table.rows[0] })
+    assert.equal(waits(edited(edited(seen(), other), { cells: { 0: { 1: table.rows[0][1] } }, go: {} }, put), 0), false)
+    const both = markThere(leftOutBefore(start(), [0, 1]), { 0: 'line' }, () => false)
+    const taken = takeBefore({ ...both, phase: 'rest' })
+    assert.deepEqual([waits(taken, 0), waits(taken, 1)], [false, true])
+  })
+  it('looked at anew, a row this list sent is there because of it: it stays done', () => {
+    const run = send(start(), 'done')
+    assert.deepEqual(markThere(run, { 0: 'line', 1: 'line' }, () => false).states, { 0: { state: 'done' }, 1: { state: 'todo', there: { line: 'line' } } })
+  })
+  it('the site\'s way of writing its column takes no row in', () => {
+    const run = seen()
+    assert.equal(waits({ ...run, edits: { ...run.edits, cells: { 0: { 2: '20000' } } } }, 0), false)
+  })
+  it('chosen, it is never one of the press; not sent or refused after all, it is still one seen at the site', () => {
+    const rest = send(start(), 'done', 'done')
+    const row = nextRow(pressRest(rest))!
+    const run = pressRest(go(markThere(rest, { [row]: 'line' }, () => false), row))
+    assert.deepEqual([run.pressed.includes(row), run.each], [false, [row]])
+    for (const state of ['not-sent', 'refused'] as const) {
+      const at: ListRun = { ...run, phase: 'each', pressed: [] }
+      const back = again(rowEnded(sending(at, row), row, { state }))
+      assert.deepEqual(back.states[row].there, { line: 'line' }, state)
+    }
+    // In doubt after it went, the app closed meanwhile or not, whatever the member answers: it never joins the one press.
+    const doubt = rowEnded(sending({ ...run, phase: 'each', pressed: [] }, row), row, { state: 'unknown' })
+    for (const at of [doubt, reopened(sending({ ...run, phase: 'each', pressed: [] }, row))]) {
+      for (const was of [true, false, 'taken'] as const) assert.deepEqual(answered(at, row, was).states[row].there, { line: 'line' }, String(was))
+      const back = again(stopped(answered(at, row, false), { kind: 'person' }))
+      assert.deepEqual([waits(back, row), pressRest({ ...back, phase: 'rest' }).pressed.includes(row)], [true, false])
+    }
   })
 })

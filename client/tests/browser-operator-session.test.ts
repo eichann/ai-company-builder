@@ -15,7 +15,8 @@ import { openClaudeBrowserOperator, type BrowserOperatorStepJob } from '../elect
 import { browserOperatorOf } from '../electron/agents/registry'
 import { AGENTS } from '../shared/agents/registry'
 import { BROWSER_OPERATOR_LIMITS, browserOperatorArgs } from '../shared/browser-operator'
-import { operatorSessionMaterial } from '../shared/browser-operator-session'
+import { BROWSER_OPERATOR_WORK_PREVIEW_PROMPT, BROWSER_OPERATOR_WORK_PROMPT } from '../shared/browser-frame-writes'
+import { BROWSER_OPERATOR_SESSION_PROMPT, operatorSessionMaterial } from '../shared/browser-operator-session'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
 import { writeFakeProgram } from './fake-program'
 
@@ -189,6 +190,13 @@ test('pointing at a value and reading are asked of a start of their own: what th
   assert.notEqual(a.pid, b.pid)
   assert.deepEqual(starts()[1].argv, browserOperatorArgs(MODEL, 'reading'))
   await operator.close()
+})
+
+test('it is told every line the operators of one step are told: what must not be pressed or followed is written once, for all of them', () => {
+  const [, preview, work] = BROWSER_OPERATOR_SESSION_PROMPT.split(/^# phase が .*$/m).map((part) => part.split('\n'))
+  for (const [part, prompt] of [[preview, BROWSER_OPERATOR_WORK_PREVIEW_PROMPT], [work, BROWSER_OPERATOR_WORK_PROMPT]] as const) {
+    assert.deepEqual(prompt.split('\n').filter((line) => !part.includes(line)), [])
+  }
 })
 
 test('after the first time it is told the page and what changed; what is gone is null; another part of the work is told whole', () => {
