@@ -191,7 +191,8 @@ function unattendedRows(w: World, name: string, declared: PluginStep, start: Exc
     id: 'records.actions', start, about: '書く', mark: 'refused', items: actions.map(a => a.name), proof: !records ? none : step.actions ? said : own,
     text: actions.length ? `記録を動かす操作は${quoted(actions.map(a => a.label))}だけ` : '記録を動かす操作はできません',
   })
-  if (records && step.creates === undefined) rows.push({ id: 'records.creates', start, about: '作る', mark: 'asked', text: '新しい記録の種類は絞られません（creates で絞れます）' })
+  // Asked with a type nobody declares: allowed means any is.
+  if (stepRunMayWrite(step, { kind: 'create', type: '' })) rows.push({ id: 'records.creates', start, about: '作る', mark: 'asked', text: '新しい記録の種類は絞られません（creates で絞れます）' })
   else {
     const creates = (step.creates ?? []).filter(type => stepRunMayWrite(step, { kind: 'create', type }) && !(has(w.types, type) && w.types[type].createWho?.includes('ai') === false))
     rows.push({

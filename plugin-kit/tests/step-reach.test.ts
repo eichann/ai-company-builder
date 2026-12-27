@@ -88,7 +88,8 @@ test('外のサイトへの申請: サイトは会社の Skill しだいと言�
 test('ACB が断ると書く行は、断ることを確かめる試験がある物だけ', () => {
   for (const { file, title } of Object.values(PROOFS)) {
     const text = readFileSync(join(KIT, '..', file), 'utf8').replace(/\\(['"`])/g, '$1')
-    assert.ok(['\'', '"', '`'].some(q => text.includes(`${q}${title}${q}`)), `${file} に「${title}」がありません`)
+    // As a test's own title, or as a row of the permission table.
+    assert.ok(['it(', 'test(', '['].some(at => ['\'', '"', '`'].some(q => text.includes(`${at}${q}${title}${q},`))), `${file} に「${title}」がありません`)
   }
 })
 
