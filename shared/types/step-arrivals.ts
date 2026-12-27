@@ -1,11 +1,11 @@
 /**
- * API contract of a business plugin's step started by what arrives from outside (`when: { outside }`,
- * services/plugins/step-arrivals.ts). A key and a claim of its own: an app that does not know them never takes such a turn.
+ * API contract of a business plugin's step started by what happened for a record: something arrived from outside (`when: { outside }`),
+ * or all that belongs to it is over (`when: { all_settled }`) (services/plugins/step-arrivals.ts). A key and a claim of its own: an app that does not know them never takes such a turn.
  */
 import type { AiRunView } from './ai-runs'
 import type { PluginStepOnRecord } from './plugins'
 
-/** GET …/me/plugin-step-turns `arrivals`: one arrival whose record is the member's now, for their PC to take. */
+/** GET …/me/plugin-step-turns `arrivals` / `settled` (each kind its own key): one whose record is the member's now, for their PC to take. */
 export interface StepArrivalTurn {
   arrivalId: string
   pluginId: string

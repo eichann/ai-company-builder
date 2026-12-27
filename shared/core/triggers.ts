@@ -127,14 +127,17 @@ export type PluginStepJobWhen =
   | { kind: 'time'; time: JobTimeTrigger }
   /** 2c: a meeting's minutes first read, about the one open record of the plugin's type `about` it is linked to. */
   | { kind: 'event'; event: JobStepEvent; about: string }
+/** The connector's event `event`, about the one open record of `about` whose field `match` holds the event's value of the same name. */
+export interface PluginStepOutsideWhen { kind: 'outside'; event: string; about: string; match: string }
 /**
- * What arrives from outside for one record, run for that record's `assignee` (never one chosen person: no job is made of it).
- * `outside`: the connector's event `event`, about the one open record of `about` whose field `match` holds the event's value
- * of the same name.
+ * Every record of `of` whose field `by` points at a record of `about` is over (one of its type's `final` states), and there
+ * is at least one, while that record is in `state`: once each time an action brought it into `state`.
  */
-export interface PluginStepArrivalWhen { kind: 'outside'; event: string; about: string; match: string }
+export interface PluginStepSettledWhen { kind: 'all_settled'; of: string; by: string; about: string; state: string }
+/** What happens for one record (`about`), run for that record's `assignee` (never one chosen person: no job is made of it). */
+export type PluginStepArrivalWhen = PluginStepOutsideWhen | PluginStepSettledWhen
 export type PluginStepWhen = PluginStepJobWhen | PluginStepArrivalWhen
-/** How long an arrival may wait for its person's PC, counted from when it happened. After that it is never started. */
+/** How long what arrived from outside may wait for its person's PC, counted from when it happened. After that it is never started. */
 export const STEP_ARRIVAL_WAIT_MS = 24 * 3_600_000
 
 /**

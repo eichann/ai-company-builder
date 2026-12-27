@@ -898,6 +898,22 @@ export function sqliteRecordRepository(conn: Database.Database, companyId: strin
         ORDER BY ${order} LIMIT ?
       `).all(...params) as Parameters<typeof accessRow>[0][]).map(accessRow)
     },
+    belonging({ of, by, final, to }) {
+      const field = `$.${by}`
+      const [parents, given] = 'ids' in to ? ['SELECT value FROM json_each(?)', [JSON.stringify(to.ids)]]
+        : [`SELECT p.id FROM records p JOIN record_state ps ON ps.company_id = p.company_id AND ps.record_id = p.id
+            WHERE p.company_id = ? AND p.type = ? AND p.removed_at IS NULL AND ps.state = ?`, [companyId, to.about, to.state]]
+      // A state that is none (`IS NULL`) is not over: COUNT(*) counts it, the sum does not.
+      return new Map((conn.prepare(`SELECT json_extract(cs.fields, ?) AS parent, json_group_array(c.id) AS ids,
+            COUNT(*) = SUM(coalesce(cs.state IN (SELECT value FROM json_each(?)), 0)) AS settled
+          FROM records c JOIN record_state cs ON cs.company_id = c.company_id AND cs.record_id = c.id
+          WHERE c.company_id = ? AND c.type = ? AND c.removed_at IS NULL AND json_extract(cs.fields, ?) IN (${parents})
+          GROUP BY 1 ORDER BY MAX(cs.updated_at), 1`)
+        .all(field, JSON.stringify(final), companyId, of, field, ...given) as Array<{ parent: string; ids: string; settled: number }>)
+        .map(r => [r.parent, { ids: JSON.parse(r.ids) as string[], settled: r.settled === 1 }]))
+    },
+    removedFrom: ({ of, by, id, since }) => conn.prepare(`SELECT 1 FROM records c JOIN record_state cs ON cs.company_id = c.company_id AND cs.record_id = c.id
+        WHERE c.company_id = ? AND c.type = ? AND c.removed_at >= ? AND json_extract(cs.fields, ?) = ? LIMIT 1`).get(companyId, of, since, `$.${by}`, id) !== undefined,
     candidatePage(filter, afterId, limit) {
       // Keyset by id (no OFFSET): the caller reads every page, so the read check comes before any cap.
       const { where, params } = candidateWhere(filter)

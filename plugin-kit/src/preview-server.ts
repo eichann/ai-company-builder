@@ -45,7 +45,7 @@ h2{font-size:13px;margin:12px 0 4px;color:#555}
 <nav><h2>画面</h2><div id="slots"></div><h2>見ている人</h2><select id="viewer"></select></nav>
 <main><iframe id="frame" sandbox="allow-scripts" allow="" referrerpolicy="no-referrer" title="プラグインの画面"></iframe></main>
 <aside><h2>時間を進める</h2><div id="now"></div><button id="morning">次の営業日の朝へ</button><form id="until"><input type="date" id="day" required aria-label="進める先の日"><button>この日の朝へ</button></form><p class="ng" id="clock-said" role="status"></p>
-<h2>時間がたって出た知らせ</h2><div class="log" id="told"></div><h2>橋への呼び出し</h2><div class="log" id="log"></div></aside>
+<h2>時間がたって出た知らせ</h2><div class="log" id="told"></div><div id="begun-box" hidden><h2>全部済んで始まる手順</h2><div class="log" id="begun"></div></div><h2>橋への呼び出し</h2><div class="log" id="log"></div></aside>
 <script src="/__kit/turns.js"></script><script src="/__kit/host.js"></script>
 </body></html>`
 
@@ -93,16 +93,22 @@ const HOST_JS = `(() => {
         const reply = await post('/__kit/bridge', { data, pressed }).catch(() => ({ id: data?.id, ok: false, error: { code: 'BAD_REQUEST', message: 'args must be JSON' } }))
         if (reply) ch.port1.postMessage(reply)
         refreshLog()
+        fetch('/__kit/time').then(r => r.json()).then(t => { time = t; showBegun(t.begun) })
       }, () => { ch.port1.postMessage({ id: data?.id, ...acbTurns.BRIDGE_BUSY }); post('/__kit/busy', { op: String(data?.op) }).then(refreshLog) })
     }
     frame.contentWindow.postMessage(current.hello, '*', [ch.port2])
   })
   // The practice company's time: what is told on the way, then the screen again, at that time.
   let time = null
+  function showBegun(list) {
+    document.getElementById('begun-box').hidden = list.length === 0
+    document.getElementById('begun').replaceChildren(...list.slice().reverse().map(b => { const d = document.createElement('div'); d.textContent = b.name + 'の AI が「' + b.label + '」を始めます：「' + b.title + '」の' + b.count + '件が全部済みました'; return d }))
+  }
   function showTime(t) {
     time = t
     document.getElementById('now').textContent = t.now.replace('T', ' ')
     document.getElementById('clock-said').textContent = t.refused || ''
+    showBegun(t.begun)
     document.getElementById('told').replaceChildren(...(t.told.length ? t.told.slice().reverse() : [null]).map(n => { const d = document.createElement('div'); d.textContent = n ? n.at.replace('T', ' ') + ' ' + n.name + 'へ：' + n.text : 'まだありません'; return d }))
   }
   async function advance(to) { const t = await post('/__kit/time', { to }); showTime(t); if (!t.refused && current) show(current) }
@@ -206,7 +212,7 @@ export async function startPreviewServer(loaded: Loaded, opts: { port?: number; 
           today = world.time().now
           files.set(CLOCK, Buffer.from(clockScript(today, opts.stillAt !== undefined)))
         }
-        return json(res, { ...world.time(), told: world.told(), refused })
+        return json(res, { ...world.time(), told: world.told(), begun: world.begun(), refused })
       }
       if (req.method === 'GET' && url.pathname === '/__kit/log') return json(res, bridge.log)
       if (req.method === 'POST' && url.pathname === '/__kit/bridge') {

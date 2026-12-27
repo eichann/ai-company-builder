@@ -36,7 +36,7 @@ import {
   isPluginRunStep, parsePluginStepTurns, parsePluginStepsOn, parseProcedurePin, pluginStepFirstMessage, pluginStepToolAccess,
   type PluginStepProcedurePin, type PluginStepToolAccess, type QueuedPluginStep,
 } from '../../../shared/ai-turn-steps/plugin'
-import { ARRIVAL_READ_TOOL, ARRIVAL_WORDS, parseStepArrivals, withArrivals } from '../../../shared/ai-turn-steps/step-arrival'
+import { ARRIVAL_READ_TOOL, parseStepArrivals, startedByWords, withArrivals } from '../../../shared/ai-turn-steps/step-arrival'
 import { parseGoesOn } from '../../../shared/ai-turn-steps/goes-on'
 import { AI_RUN_CLAIM_TTL_MS } from '../../../../shared/core/ai-runs'
 import { WAITING_ANSWER_CODE } from '../../../../shared/core/run-questions'
@@ -399,12 +399,12 @@ export function createAiTurnClaims(deps: AiTurnClaimsDeps) {
     pluginStarts.set(heldKey(companyId, recordId), { runId: run.id, conversationId, state: now.state, at, auto, arrival: arrivalId !== undefined, goesOn: goesOn && { before: goesOn.soFar }, said: null })
     const ofStep = pluginStepToolAccess(step, now.type, { automatic: auto })
     // The server keeps such a run's reads near its record, a search too.
-    const access = arrivalId ? { ...ofStep, allowsRecordTool: (name: string) => name === ARRIVAL_READ_TOOL || ofStep.allowsRecordTool(name) } : ofStep
+    const access = turn.startedBy === 'arrivals' ? { ...ofStep, allowsRecordTool: (name: string) => name === ARRIVAL_READ_TOOL || ofStep.allowsRecordTool(name) } : ofStep
     const mayAsk = !!asking && typeof given.questionsLeft === 'number' && given.questionsLeft > 0
     pluginTools.set(conversationId, { step: turn.runStep, access: mayAsk ? asking.starts(conversationId, { companyId, runId: run.id, generation: run.generation }, access) : access, deliverableFolder })
     return {
       claimed: true, version: now.version,
-      message: pluginStepFirstMessage({ label: step.label, recordId, version: now.version, procedure: text, source: pin.source, deliverableFolder, auto, mayAsk, ...(goesOn ? { goesOn } : {}), ...(arrivalId ? { startedBy: ARRIVAL_WORDS } : {}) }),
+      message: pluginStepFirstMessage({ label: step.label, recordId, version: now.version, procedure: text, source: pin.source, deliverableFolder, auto, mayAsk, ...(goesOn ? { goesOn } : {}), ...(arrivalId ? { startedBy: startedByWords(turn) } : {}) }),
     }
   }
   // lane C ▲
