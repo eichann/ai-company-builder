@@ -524,7 +524,7 @@ const api: Partial<ElectronAPI> = {
   // ?features=listoff: the task list turned off (「使う機能」): the small list 「確かめること」.
   // ?tasks=slow: the first answer waits for window.__acbLayout.answerTasks().
   getTaskList: async () => (params.get('tasks') === 'slow' && !tasksAnswered ? await new Promise<void>(resolve => { taskWaiters.push(resolve) }) : undefined, featuresParam.includes('listoff'))
-    ? { success: true, data: { available: true, listDepartmentIds: null, features: { taskList: false, meetings: !featuresParam.includes('meetingsoff'), inbox: true, decisions: true, projects: true, afterMeeting: false },
+    ? { success: true, data: { available: true, listDepartmentIds: null, features: { taskList: false, meetings: !featuresParam.includes('meetingsoff'), inbox: true, decisions: true, projects: true, afterMeeting: false, workStories: false },
       decisionsToConfirm: [{ id: 'decision-0000aa', title: '値引きは10%まで' }],
       items: [
         { id: 'approval-0000aa', type: 'approval', typeLabel: '承認のお願い', title: '金額の変更', turn: 'mine' as const, state: 'pending', version: 1, due: null, tags: [], waitingFor: null, personal: false, own: false, actingFor: null, bundle: null, finishedAt: null, stateLabel: null },
@@ -545,7 +545,7 @@ const api: Partial<ElectronAPI> = {
     })) } }
     // ?meetings=…: records on (no tasks), so 「会議の記録」 may show; ?records=off turns them off once read.
     : { success: true, data: { available: params.has('meetings') && !(params.get('records') === 'off' && recordsOffNow), listDepartmentIds: null, items: [],
-      ...(featuresParam.includes('meetingsoff') ? { features: { taskList: true, meetings: false, inbox: true, decisions: true, projects: true, afterMeeting: false } } : {}) } },
+      ...(featuresParam.includes('meetingsoff') ? { features: { taskList: true, meetings: false, inbox: true, decisions: true, projects: true, afterMeeting: false, workStories: false } } : {}) } },
   // ?plugin=1: one plugin's left tab (its screen is not loaded here; only the tab strip is looked at).
   // ?plugin=deal (with manual=1): the manual's 法人営業 plugin and its 「案件」 (chapter 31), as plugin-slots-ui.html declares it.
   getPluginScreens: async () => ({ success: true, screens: params.get('plugin') === '1' ? [{

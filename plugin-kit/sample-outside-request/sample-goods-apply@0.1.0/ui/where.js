@@ -33,8 +33,8 @@ window.where = (() => {
       detail: `${f.seen_at ? `最後に見たのは ${time(f.seen_at)} です。` : ''}${who}${site}で状況を見て、変わっていたら下のボタンで残します。`,
     }
     if (r.state === 'approved') return { what: '承認されました', detail: '', wait: false }
-    // 出し直しの途中でやめた時、番号と出した日は前の物かもしれないので、取り下げたとは言わない。
-    return { what: f.numbers_before ? `終わりにしました（最後の番号は ${f.number}）` : f.number ? '取り下げました' : '出さずにやめました', detail: '', wait: false }
+    // 番号があるのは、いま出している物だけ。出し直す前にやめた時は、取り下げたとは言わない。
+    return { what: f.number ? '取り下げました' : f.numbers_before ? '出し直さずに、終わりにしました' : '出さずにやめました', detail: '', wait: false }
   }
 
   /** 段の並び。at: done（済んだ）/ now（今ここ）/ later（これから）。済んだ段には日付と結果。 */

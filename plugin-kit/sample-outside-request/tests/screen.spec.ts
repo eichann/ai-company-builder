@@ -126,7 +126,7 @@ for (const { name, work, titles: [fresh, unsure, waiting, returned], site, conte
     await next.getByText('ほか').click()
     await button('出すのをやめる').click()
     await press('出すのをやめる')
-    await expect(next.locator('.next-what')).toHaveText('終わりにしました（最後の番号は R-0009）')
+    await expect(next.locator('.next-what')).toHaveText('出し直さずに、終わりにしました')
     await fine(kit, f)
   })
 

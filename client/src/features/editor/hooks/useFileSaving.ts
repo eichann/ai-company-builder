@@ -64,6 +64,12 @@ export function useFileSaving({ activeFilePath, fileContents, fileContentsRef, u
         return true
       }
 
+      if (decision.action === 'refuse') {
+        // Not text (any more): the edits stay in the tab and the banner says so.
+        updateFile(filePath, f => withExternal(f, { kind: 'not-text' }))
+        return false
+      }
+
       if (decision.action === 'ask') {
         // Show the banner whatever happens next, so the change is never unnoticed.
         updateFile(filePath, f => ({

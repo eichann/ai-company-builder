@@ -22,6 +22,19 @@ export function MissingFileNotice() {
   )
 }
 
+/**
+ * In place of a file that is not text (an Excel or Word file, a zip, a CSV in another character code): its letters would
+ * be broken ones, and saving them would break the file. `where`: its place in the company folder.
+ */
+export function NotTextPane({ where, missing }: { where: string; missing: boolean }) {
+  return (
+    <div data-testid="not-text" className="h-full flex flex-col items-center justify-center gap-2 p-6 text-center text-body text-text-muted">
+      <p>{missing ? 'このファイルは削除されたか、移動されました。' : 'このファイルの中身は、ここでは表示できません。ふだん使っているアプリで開いてください。'}</p>
+      <p className="text-small break-all">{where}</p>
+    </div>
+  )
+}
+
 interface ExternalChangeBannerProps {
   file: OpenFile & { external: NonNullable<OpenFile['external']> }
   onSave: () => void
@@ -40,7 +53,9 @@ export function ExternalChangeBanner({ file, onSave, onToggleCompare }: External
       <span className="min-w-0 flex-1">
         {file.external.kind === 'deleted'
           ? 'ファイルは削除されました。保存すると作り直します'
-          : 'このファイルは外部で変更されました。あなたの編集はまだ保存していません（自動保存は止めています）'}
+          : file.external.kind === 'not-text'
+            ? 'このファイルの中身が、文字ではない物に変わりました。壊さないように、保存を止めています。残したい文は、コピーして別のファイルに貼ってください'
+            : 'このファイルは外部で変更されました。あなたの編集はまだ保存していません（自動保存は止めています）'}
       </span>
       <div className="flex items-center gap-1.5">
         {file.external.kind === 'deleted' ? (
@@ -50,7 +65,7 @@ export function ExternalChangeBanner({ file, onSave, onToggleCompare }: External
           >
             保存して作り直す
           </button>
-        ) : (
+        ) : file.external.kind === 'changed' && (
           <button
             onClick={onToggleCompare}
             aria-pressed={!!file.comparing}

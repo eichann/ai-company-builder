@@ -266,7 +266,8 @@ export const browserPromiseLabelKey = (label: string): string => label.normalize
  * The first promise the app sends, from what the person approved: their own values first, then the preview's values the
  * person approved on the plan card (`preview`: null when there was no card), and a stopped card's answer it continues.
  * Each frame's bound field gets the value whose label matches its `bind` label (the person's before the preview's); a
- * bound field with no such value is left out (asked at its write). `digest` is the app's keyed hash.
+ * bound field with no such value is left out (asked at its write). Of more values than a promise holds, the bound ones
+ * go in first; one left out is only asked about at a write that carries it as its target. `digest` is the app's keyed hash.
  */
 export function buildBrowserRunPromise(input: {
   frames: readonly BrowserPromiseFrame[]
@@ -276,17 +277,19 @@ export function buildBrowserRunPromise(input: {
   digest: (value: string) => string
 }): { promise: BrowserRunPromiseInput; plain: Map<string, string> } {
   const plain = new Map<string, string>()
-  const values: BrowserRunPromiseInput['values'] = []
+  const all: BrowserRunPromiseInput['values'] = []
   const byLabel = new Map<string, string>()
   const add = (v: { label: string; value: string }, source: 'person' | 'preview') => {
     const d = input.digest(v.value)
     plain.set(d, v.value)
-    if (!values.some(x => x.digest === d) && values.length < L.values) values.push({ digest: d, source })
+    if (!all.some(x => x.digest === d)) all.push({ digest: d, source })
     const key = browserPromiseLabelKey(v.label)
     if (!byLabel.has(key)) byLabel.set(key, d)
   }
   for (const v of input.person) add(v, 'person')
   for (const v of input.preview ?? []) add(v, 'preview')
+  const bound = new Set(input.frames.flatMap(f => Object.values(f.bind ?? {}).map(label => byLabel.get(browserPromiseLabelKey(label)))))
+  const values = all.length <= L.values ? all : [...all.filter(x => bound.has(x.digest)), ...all.filter(x => !bound.has(x.digest))].slice(0, L.values)
   const binds: BrowserRunPromiseInput['binds'] = []
   input.frames.forEach((f, i) => {
     for (const [field, label] of Object.entries(f.bind ?? {})) {
