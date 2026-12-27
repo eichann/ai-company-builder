@@ -6,9 +6,10 @@
 // The connection is the one place every model request of a conversation passes — a first turn, a resumed one, a
 // recovery's new session — so none of them can carry the tools a narrowed turn must not have: the agent's own tools are
 // cut to its read tools (`ownTools: 'read'`), and 「Web で調べる」, 「ブラウザ操作」 and 「もう一方の AI に聞く」 are dropped even
-// if a caller built them. An agent that cannot honour it (registry `dropsOwnTools`) refuses the turn instead of running wider.
+// if a caller built them (agents/turn-given.ts lists what it is given). An agent that cannot honour it (registry `dropsOwnTools`) refuses the turn instead of running wider.
 import type { UIMessage } from 'ai'
 import type { AgentConnection } from '../../agents/connection'
+import { givenToNarrowedTurn, type TurnRequest } from '../../agents/turn-given'
 import type { RecordToolProvider } from '../../records/tools'
 import { AGENTS, type AgentCapabilities, type AgentId } from '../../../shared/agents/registry'
 import { agentCanNarrowTo, CONSULTATION_TOOLS, type TurnTools } from '../../../shared/turn-tools'
@@ -54,7 +55,7 @@ export interface NarrowedTurn {
    * resume when a new session is due). Only these two fields are taken from the answer, so it can neither widen nor drop
    * anything else of the request. It may refuse by throwing.
    */
-  prepare?: (request: ChatModelRequest, agent: AgentId) => NarrowedTurnSettings
+  prepare?: (request: TurnRequest, agent: AgentId) => NarrowedTurnSettings
   /**
    * What the agent reads of the visible conversation this turn (asked after `prepare`); undefined = the chat's usual
    * choice. It may refuse by throwing.
@@ -68,13 +69,11 @@ export interface NarrowedTurn {
   safetyRefused?: (conversationId: string) => string | undefined
 }
 
-type ChatModelRequest = Parameters<AgentConnection['createChatModel']>[0]
-
 /** What a narrowed conversation sets on a model request of its own (`NarrowedTurn.prepare`). */
 export interface NarrowedTurnSettings {
   /** The session to resume; undefined = a new one. */
   resumeId: string | undefined
-  contextCompaction?: ChatModelRequest['contextCompaction']
+  contextCompaction?: TurnRequest['contextCompaction']
 }
 
 /** Which conversations are narrowed: null = an ordinary consultation. Must not throw. */
@@ -100,20 +99,7 @@ export function narrowedConnection(connection: AgentConnection, agent: AgentId, 
       const can = AGENTS[agent].capabilities
       const refused = agentCanNarrowTo(turn.tools, can) ? turn.refusedFor(can) : (turn.refusedFor(can) ?? NARROWED_TURN_REFUSAL)
       if (refused) throw new Error(refused)
-      const { tools } = turn
-      // A narrowed conversation (とまり) never lists department Skills: it does not run them (plugins.md "Department Skills in a consultation").
-      const { webResearch, browserRequest, browserInspect, browserSiteAsk, browserStandIn, secondOpinion, skillFolders: _skillFolders, ...rest } = request
-      void _skillFolders
-      const narrowed = {
-        ...rest,
-        ...(tools.secondOpinion && secondOpinion ? { secondOpinion } : {}),
-        ...(tools.webResearch && webResearch ? { webResearch } : {}),
-        ...(tools.browser && browserRequest ? { browserRequest } : {}),
-        ...(tools.browser && browserInspect ? { browserInspect } : {}),
-        ...(tools.browser && browserSiteAsk ? { browserSiteAsk } : {}),
-        ...(tools.browser && browserStandIn ? { browserStandIn } : {}),
-        ...(tools.ownTools !== 'all' ? { ownTools: tools.ownTools } : {}),
-      }
+      const narrowed = givenToNarrowedTurn(request, turn.tools)
       if (!turn.prepare) return connection.createChatModel(narrowed)
       // The conversation's own settings: only the session to resume and the compaction step, nothing else.
       const { resumeId: _resume, contextCompaction: _compaction, ...kept } = narrowed
