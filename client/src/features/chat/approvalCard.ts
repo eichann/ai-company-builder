@@ -50,6 +50,11 @@ export function hiddenText(view: Pick<ApprovalView, 'contentHidden' | 'recordGon
   return pending && view.viewerMayApprove ? `${why}差し戻しはできます。` : why
 }
 
+/** Whose words are left out (`reasonHidden`), and whom to ask; null when nothing is. */
+export function askForReasonText(view: Pick<ApprovalView, 'reasonHidden' | 'proposedReason'>): string | null {
+  return view.reasonHidden ? `${view.proposedReason ? '根拠' : '理由'}は、頼んだ人に聞いてください（元の会議を、今は見られないためです）。` : null
+}
+
 /** What becomes of the meeting a new record was prepared from: before the press what it will do, after it how it stands. */
 export function joinText(join: Pick<ApprovalJoin, 'meeting' | 'typeLabel' | 'viewers'>, pending: boolean): string {
   if (join.meeting === 'linked') return `会議も、作った${join.typeLabel}につながっています。`

@@ -466,10 +466,13 @@ export interface RecordRepository {
   /** Full rows of live records, any order. */
   byIds(ids: string[]): RecordRow[]
   /**
-   * The record each approval request is about, by its fixed content (its newest version): null = about none (it makes a
-   * new record, or shares a Skill). A request whose content is cleared or unreadable is left out: not known.
+   * What each approval request's words come from, by its fixed content (its newest version): `record` it is about (null =
+   * none: it makes a new record, or shares a Skill) and `meeting` it names as its basis (null = none named). A request
+   * whose content is cleared or unreadable is left out: not known.
    */
-  requestTargets(approvalIds: string[]): Map<string, string | null>
+  requestSources(approvalIds: string[]): Map<string, { record: string | null; meeting: string | null }>
+  /** The approval request a plugin's write was made for (a ledger entry's receipt names the write), or null. */
+  requestOfOperation(operationId: string): string | null
 
   head(repo: RecordRepoKey): string | null
   setHead(repo: RecordRepoKey, commitSha: string, at: string): void

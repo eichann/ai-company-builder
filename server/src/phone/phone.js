@@ -158,6 +158,8 @@ function approvalDetail(a) {
   if (a.contentHidden) {
     box.append(el('div', 'line', (a.recordGone ? '対象の記録が消されたため、中身を出していません。' : '対象の記録を今は読めないため、中身を出していません。') + (a.viewerIsRequester ? '' : '差し戻しはできます。')))
   }
+  // The meeting it rests on is not theirs to read now (client approvalCard.ts `askForReasonText`).
+  if (a.reasonHidden) box.append(el('div', 'line', (a.proposedReason ? '根拠' : '理由') + 'は、頼んだ人に聞いてください（元の会議を、今は見られないためです）。'))
   for (const c of a.changes || []) box.append(row(c.label, c.beforeShown + ' → ' + c.afterShown))
   const glance = a.glance || null
   for (const x of (glance && glance.steady) || []) box.append(row(x.label, x.shown + '（変わりません）'))

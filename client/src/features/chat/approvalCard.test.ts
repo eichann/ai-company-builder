@@ -2,7 +2,7 @@
 // first words, the line beside the buttons says what is missing, and only a press that finished the request moves a list on.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { answerHint, basisSummary, changeAlerts, foldsRest, hiddenText, mainChange, pressFinished, quotePeek, QUOTE_PEEK_MAX } from './approvalCard'
+import { answerHint, askForReasonText, basisSummary, changeAlerts, foldsRest, hiddenText, mainChange, pressFinished, quotePeek, QUOTE_PEEK_MAX } from './approvalCard'
 
 test('the folded basis row shows the quote\'s first line, cut where it is long and marked when more follows', () => {
   assert.equal(quotePeek('受講者を 40 名から 60 名に増やしたい'), '受講者を 40 名から 60 名に増やしたい')
@@ -84,6 +84,12 @@ test('a card without its content says why, and names only what its viewer can do
   // Asked by and of the same person: the card offers no 取り下げ then; decided: nothing to press.
   assert.equal(hiddenText({ ...v, viewerIsRequester: true }), why)
   assert.equal(hiddenText({ ...v, state: 'approved', viewerMayApprove: false }), why)
+})
+
+test('words left out because their meeting is not read: the card says whom to ask, and never that a reason it shows is missing', () => {
+  assert.equal(askForReasonText({ proposedReason: null }), null)
+  assert.match(askForReasonText({ reasonHidden: true, proposedReason: null }) ?? '', /^理由は、頼んだ人に聞いてください/)
+  assert.match(askForReasonText({ reasonHidden: true, proposedReason: '私の理由' }) ?? '', /^根拠は、頼んだ人に聞いてください/)
 })
 
 test('an OK asked for an ACB action folds the unmarked changes; a write outside that also gives a rule\'s OK keeps them all in sight', () => {

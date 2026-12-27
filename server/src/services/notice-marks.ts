@@ -48,11 +48,11 @@ export function createNoticeMarks(deps: NoticeMarkDeps) {
   /** What each request holds up: the record it is about, and the one its AI was at work on when it asked. */
   function heldUpBy(companyId: string, approvalIds: string[]): Map<string, string[]> {
     const handle = deps.companyData.forCompany(companyId)
-    const about = handle.records.requestTargets(approvalIds)
+    const about = handle.records.requestSources(approvalIds)
     return new Map(approvalIds.map(id => {
       const runId = handle.records.ledger(id)[0]?.runId
       const subject = runId ? handle.aiRuns.byId(runId)?.subject : undefined
-      return [id, [about.get(id) ?? null, subject?.kind === 'record' ? subject.id : null].filter((r): r is string => r !== null)]
+      return [id, [about.get(id)?.record ?? null, subject?.kind === 'record' ? subject.id : null].filter((r): r is string => r !== null)]
     }))
   }
 
