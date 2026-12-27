@@ -193,8 +193,8 @@ export interface ChatServerConfigDeps {
   driveMade?: RecordToolProviderDeps['driveMade']
   paragraphRewrites?: RecordToolProviderDeps['paragraphRewrites']
   reminders?: RecordToolProviderDeps['reminders']
-  /** 決めること in front of `records_my_turn` (features/inbox/decide-for-ai.ts), for the member signed in as the turn begins. */
-  myTurnBeside?: (companyId: string) => MyTurnBeside
+  /** 決めること in front of `records_my_turn` (features/inbox/decide-for-ai.ts), for the member signed in as the turn begins. Asked of whoever wires the app (the types); a test of something else leaves it out. */
+  myTurnBeside: (companyId: string) => MyTurnBeside
   /** The records tool created a record in a consultation (its success, by id): とまり's 「作ったもの」 (owner 2026-12-17 B). */
   recordMade?: (companyId: string, conversationId: string, recordId: unknown) => void
   /** A card the record tools put into a consultation's reply (a business plugin's run opens a confirm for a mail draft: plugin-steps/runs.ts). */

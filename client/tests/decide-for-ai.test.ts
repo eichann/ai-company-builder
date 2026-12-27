@@ -7,6 +7,7 @@ import { createRecordTools } from '../electron/records/tools'
 import type { RecordTurnAccess } from '../electron/records/api'
 import { decideForAi, type DecideForAiDeps } from '../electron/features/inbox/decide-for-ai'
 import { decideLine, decideShown, nextDecideState, DECIDE_NONE } from '../shared/decide-inbox'
+import { createChatServerConfig, type ChatServerConfigDeps } from '../electron/features/chat/server-config'
 import type { NoticesState } from '../shared/notifications-app'
 import type { NotificationItem } from '../../shared/types/notifications'
 import { coreTypeDefinitions } from '../../shared/core/core-types'
@@ -73,15 +74,16 @@ test('a run, a step and a turn nobody started: the records\' answer to the lette
   assert.ok((await world()).tools.instructions.includes('decide'))
 })
 
-test('the token renewed, or another member signed in, before or while it is read: nothing of it is told', async () => {
+test('the token renewed, or another member signed in, before or while it is read: said not to be known, and nothing of it is told', async () => {
+  const unknown = async (ask: () => Promise<string>) => { const got = JSON.parse(await ask()); assert.deepEqual([got.decide.checked, Object.keys(got.decide), got.total], [false, ['checked', 'why'], 1]) }
   const before = await world()
   before.w.me = 'other'
-  assert.equal(await before.ask(), await plain())
+  await unknown(before.ask)
   assert.equal(before.w.asked, 0)
   const during = await world({ decide: async () => { during.w.me = 'other'; return { discarded: false, value: answer() as never } } })
-  assert.equal(await during.ask(), await plain())
+  await unknown(during.ask)
   const renewed = await world({ notices: async () => { (renewed.turn as { memberTurn?: boolean }).memberTurn = false; return NOTICES } })
-  assert.equal(await renewed.ask(), await plain())
+  await unknown(renewed.ask)
 })
 
 test('not read, only one of the two read, or refused: said not to be known, never that there is nothing; the records stay', async () => {
@@ -119,4 +121,29 @@ test('a long list: 30 whole rows and how many more, in front of whatever records
   const decide = JSON.parse(`{${/^\{("decide":.*?"notHere":"[^"]*"\})/.exec(text)![1]}}`).decide
   assert.deepEqual([decide.rows.length, decide.total, decide.more], [30, 57, 27])
   assert.ok(decide.rows.some((r: { question?: { outside: string } }) => r.question?.outside.length === 300), 'none cut inside')
+})
+
+test('many 頼まれごと with a 期限 before everything else: they are left out first, what is to be decided stays, in the list\'s order', async () => {
+  const handed = Array.from({ length: 35 }, (_, i) => item(`task-${String(i).padStart(6, '0')}`, { kind: 'asked', back: undefined, detail: 'handed', due: '2026-12-28' }))
+  const approval = item('approval-aaa111', { kind: 'approval', back: undefined, recordType: 'approval', due: null })
+  const { ask, tools } = await world({ decide: read(answer([...handed, approval], { handed: { total: 35 }, questions: { asked: [askedQuestion()], waiting: [] } })) })
+  const { decide } = JSON.parse(await ask())
+  const lines = decide.rows.map((r: { line: { outside: string } }) => r.line.outside) as string[]
+  assert.deepEqual([decide.total, decide.handed, decide.more, lines.length], [38, 35, 8, 30])
+  assert.deepEqual([lines.filter(l => l === '頼まれています').length, lines.slice(27).sort()], [27, ['承認のお願いです', '答える', '確かめて決める'].sort()], 'the question, the approval and the site to decide on, behind the others as on the screen')
+  assert.equal(decide.rows[0].due, '12/28まで')
+  assert.match(tools.instructions, /more が1以上なら/)
+})
+
+test('the chat hands it to the tools of the company the turn is in', async () => {
+  const asked: string[] = []
+  const { turn } = await world()
+  const deps = {
+    records: { openTurnFor: async () => ({ access: turn }) }, history: { get: () => undefined }, privateFolders: { readable: () => [] }, claudeCli: {}, shellEnv: {},
+    myTurnBeside: (companyId: string) => decideForAi(companyId, { decide: async (id: string) => { asked.push(id); return { discarded: false, value: answer() as never } }, notices: async () => NOTICES, userId: () => 'me' }),
+  } as unknown as ChatServerConfigDeps
+  const made = await createChatServerConfig(deps).createRecordTools!({ companyId: 'co-2', conversationId: 'c', agent: 'claude-code', actions: true, memberTurn: true })
+  assert.ok(made && 'execute' in made)
+  assert.equal(JSON.parse(await made.execute('records_my_turn', {}) as string).decide.checked, true)
+  assert.deepEqual(asked, ['co-2'])
 })
