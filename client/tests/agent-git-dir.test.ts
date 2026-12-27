@@ -80,6 +80,16 @@ test('a link into .git is judged where it leads', () => {
   }
 })
 
+test('with no guard, the folder a call works in is judged as the disk has it, however its first slashes are written', () => {
+  const at = fs.realpathSync(makeTempDir('acb-git-dir-'))
+  fs.mkdirSync(path.join(at, 'repo/.git'), { recursive: true })
+  fs.symlinkSync(path.join(at, 'repo/.git'), path.join(at, 'link'), 'junction')
+  for (const cwd of [at, ...(path.sep === '/' ? [`/${at}`] : [])]) {
+    const write = (file: string) => decideToolWrite(undefined, 'Write', { file_path: file }, cwd).deny
+    assert.deepEqual(['link/config', 'repo/.git/config', 'a.md', '~/a.md'].map(write), [true, true, false, path.sep === '\\'], cwd)
+  }
+})
+
 test("the API-key chat's writeFile refuses .git too, with or without a guard, and writes nothing", async () => {
   const { createFileSystemTools } = await import('../electron/chat-tools')
   const tmp = makeTempDir('acb-agent-git-dir-tools-')

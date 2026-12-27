@@ -132,6 +132,7 @@ test('a network folder is another PC\'s only when its name says so plainly', () 
   // A company folder that is itself on a share, and a Mac: as they were.
   const share = `\\\\${os.hostname()}\\work`
   assert.deepEqual(placeOnThisPc(share, own), { kind: 'inside', rel: 'a.md' })
+  assert.deepEqual(placeOnThisPc(share.replace(/\\/g, '/'), own), { kind: 'inside', rel: 'a.md' })
   assert.deepEqual(placeOnThisPc('/co', `//${os.hostname()}/a.md`), placeInCompany('/co', `//${os.hostname()}/a.md`))
 })
 
