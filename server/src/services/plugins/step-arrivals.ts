@@ -201,7 +201,8 @@ export function createStepArrivals(deps: StepArrivalDeps) {
   /** Who looks at what did not start: never someone who does not read every record it could be about. */
   function toTell(companyId: string, row: StepArrivalRow, reason: string, matches: readonly string[]): ArrivalNotStarted[] {
     const why = reason === 'SEVERAL_RECORDS' ? 'several' as const : LEFT_TO_A_PERSON.includes(reason) ? 'left' as const : null
-    if (!why || matches.length === 0) return []
+    // As many as are looked up at once: there may be more, so nobody is known to read them all.
+    if (!why || matches.length === 0 || matches.length >= MATCHED_AT_ONCE) return []
     const assignees = companyData.forCompany(companyId).records.states([...matches]).map(s => fieldsOf(s.fields).assignee).filter((u): u is string => typeof u === 'string' && u !== '')
     return [...new Set(assignees)].filter(u => { const m = deps.memberOf(companyId, u); return m !== null && reads(m, matches) })
       .map(userId => ({ userId, pluginId: row.pluginId, step: row.step, why }))

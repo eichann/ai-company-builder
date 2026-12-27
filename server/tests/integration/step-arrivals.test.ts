@@ -257,6 +257,25 @@ describe('which record, and whose', () => {
     expect(JSON.stringify(shown)).not.toContain('hidden')
   })
 
+  it('more holding the number than are looked up at once: nobody is told, as one of the rest may be hidden from them', async () => {
+    const id = await record(ORDER, 'crowd', mika.userId)
+    const copies = (table: string, key: string) => {
+      const columns = (db.prepare(`PRAGMA table_info(${table})`).all() as Json[]).map(c => c.name as string)
+      const same = columns.map(c => (c === key ? `${key} || printf('%05d', i)` : `"${c}"`)).join(', ')
+      db.prepare(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2000) INSERT INTO ${table} (${columns.map(c => `"${c}"`).join(', ')}) SELECT ${same} FROM ${table}, n WHERE company_id = ? AND ${key} = ?`).run(CO, id)
+    }
+    copies('records', 'id')
+    copies('record_state', 'record_id')
+    try {
+      await deliver(ORDER, 'crowd')
+      sweep()
+      expect([last().state, last().reason, noticesOf(mika.userId)]).toEqual(['stopped', 'SEVERAL_RECORDS', []])
+    } finally {
+      db.prepare('DELETE FROM record_state WHERE company_id = ? AND record_id LIKE ? AND record_id <> ?').run(CO, `${id}%`, id)
+      db.prepare('DELETE FROM records WHERE company_id = ? AND id LIKE ? AND id <> ?').run(CO, `${id}%`, id)
+    }
+  })
+
   it('nobody in charge: it waits until somebody is; only they see and take it', async () => {
     const id = await record(ORDER, 'nobody', null)
     await deliver(ORDER, 'nobody')
