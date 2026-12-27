@@ -114,6 +114,11 @@ export interface PluginApprovalPayload {
    * Absent on a request made before it was recorded (and where the record has no ACB type): nothing is compared.
    */
   rules?: Array<{ rule: string; by: string; hash: string }>
+  /**
+   * Where one of `rules` takes no asker's own OK (`other:`): its askers that neither the request's history nor the
+   * record's says — whom a new record is for, and a second absent member its requester stood in for.
+   */
+  askers?: string[]
 }
 
 /**

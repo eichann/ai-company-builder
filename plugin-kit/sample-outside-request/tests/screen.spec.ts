@@ -11,11 +11,11 @@ import { GOODS, facilityApply } from '../../tests/fixtures/facility-apply'
 const root = mkdtempSync(join(tmpdir(), 'acb-outside-request-ui-'))
 base.afterAll(() => rmSync(root, { recursive: true, force: true }))
 const WORKS = [
-  { name: '備品の購入申請', work: GOODS, titles: ['会議室の椅子 2脚', 'プロジェクター', 'ホワイトボード', '延長コード 10本'], site: '備品の申請サイト', content: '金額（円）: 58,000' },
-  { name: '施設の利用申込み', work: facilityApply(root), titles: ['市民ホール 小会議室', '体育館', '調理室', '展示室'], site: '施設の予約サイト', content: '2027/02/10' },
+  { name: '備品の購入申請', work: GOODS, titles: ['会議室の椅子 2脚', 'プロジェクター', 'ホワイトボード', '延長コード 10本'], site: '備品の申請サイト', content: '金額（円）: 58,000', ok: { label: '金額（円）', small: '99,999', big: '150000', shown: '150,000', first: ['受け取る場所', '使う理由'], say: '10万円以上は、購入の承認者の OK が要ります' } },
+  { name: '施設の利用申込み', work: facilityApply(root), titles: ['市民ホール 小会議室', '体育館', '調理室', '展示室'], site: '施設の予約サイト', content: '2027/02/10', ok: { label: '人数', small: '49', big: '80', shown: '80', first: ['使う日', '使う目的'], say: '50人以上は、施設の責任者の OK が要ります' } },
 ]
 
-for (const { name, work, titles: [fresh, unsure, waiting, returned], site, content } of WORKS) {
+for (const { name, work, titles: [fresh, unsure, waiting, returned], site, content, ok } of WORKS) {
   const test = base.extend<{ kit: Kit }>({
     kit: async ({ page }, use) => {
       const loaded = loadPlugin(work.dir, work.data)
@@ -169,6 +169,77 @@ for (const { name, work, titles: [fresh, unsure, waiting, returned], site, conte
     await fine(kit, f)
   })
 
+  /** Press the words of a field and write there. */
+  const write = async (f: Awaited<ReturnType<typeof open>>['f'], title: string, label: string, value: string) => {
+    await f.locator('.content', { hasText: label }).locator('.acb-ui-edit-words').click()
+    const field = f.getByLabel(`${title}の${label}`, { exact: true })
+    await field.fill(value)
+    await field.blur()
+  }
+
+  test(`${name}: OK が要る値は、書かずに OK を頼む。開き直しても待っていると分かり、待つ間は出すことも直すこともできない`, async ({ kit }) => {
+    const { f, show, next, button, press } = await open(kit)
+    await show(fresh)
+    await write(f, fresh, ok.label, ok.small)
+    await expect(f.locator('.content', { hasText: ok.label })).toContainText(ok.small)
+    await write(f, fresh, ok.label, ok.big)
+    await expect(f.locator('dialog')).toContainText(ok.say)
+    await press('OK を頼む')
+    await expect(next.locator('.next-what')).toHaveText('原（見本）さんの OK を待っています')
+    for (const again of [false, true]) {
+      if (again) { await kit.open(name); await show(fresh) }
+      await expect(next.locator('.next-what')).toHaveText('原（見本）さんの OK を待っています')
+      await expect(button('AI に入れてもらう')).toHaveCount(0)
+      await expect(button('自分でサイトで出した')).toHaveCount(0)
+      await expect(f.locator('.acb-ui-edit-words')).toHaveCount(0)
+      await expect(f.locator('.content', { hasText: ok.label })).toContainText(ok.small)
+    }
+    expect((await kit.server.bridge.approveOk()).ok).toBe(true)
+    await button('一覧へ').click()
+    await kit.open(name)
+    await show(fresh)
+    await expect(f.locator('.content', { hasText: ok.label })).toContainText(ok.shown)
+    await expect(button('AI に入れてもらう')).toBeVisible()
+    await fine(kit, f)
+  })
+
+  test(`${name}: OK を出す人が自分の分を頼むと、ほかの人の OK を待つ`, async ({ kit }) => {
+    kit.server.bridge.viewAs('u-hara')
+    const { f, next, button, press } = await open(kit)
+    await f.locator('#new-title').fill('承認者の分')
+    await button('用意する').click()
+    for (const label of ok.first) await write(f, '承認者の分', label, label === '使う日' ? '2027-02-20' : '見本')
+    await write(f, '承認者の分', ok.label, ok.big)
+    await press('OK を頼む')
+    await expect(next.locator('.next-what')).toHaveText('管理者（見本）さんの OK を待っています')
+    expect((await kit.server.bridge.approveOk(undefined, 'u-hara')).ok).toBe(false)
+    expect((await kit.server.bridge.approveOk()).ok).toBe(true)
+    await fine(kit, f)
+  })
+
+  test(`${name}: 開いたままの画面で、ほかの窓から頼んだ OK を待っていたら、押しても出ない`, async ({ kit }) => {
+    const { f, show, next, button } = await open(kit)
+    await show(fresh)
+    const id = `${work.type}-000001`
+    const { version } = (await kit.server.bridge.onFrameMessage({ id: 9, op: 'records.get', args: { recordId: id } }) as { data: { record: { version: number } } }).data.record
+    const field = work.type === 'supply_request' ? 'amount' : 'headcount'
+    await kit.server.bridge.onFrameMessage({ id: 10, op: 'records.request_ok', args: { recordId: id, action: 'set_contents', input: { expectedVersion: version, args: { [field]: Number(ok.big) } } } })
+    await button('AI に入れてもらう').click()
+    await expect(f.getByRole('alert')).toHaveText('OK を待っています。出るまで、サイトには出せません')
+    await expect(next.locator('.next-what')).toHaveText('原（見本）さんの OK を待っています')
+    expect(kit.calls().filter(c => c.op === 'runs.start' || c.op === 'records.act')).toEqual([])
+    await fine(kit, f)
+  })
+
+  test(`${name}: OK を出す人が見る欄が空のうちは、OK を頼めない`, async ({ kit }) => {
+    const { f, button } = await open(kit)
+    await f.locator('#new-title').fill('新しい1件')
+    await button('用意する').click()
+    await write(f, '新しい1件', ok.label, ok.big)
+    await expect(f.locator('body')).toContainText(`先に、${ok.first.join('と')}を書いてください`)
+    expect(kit.calls().filter(c => c.op === 'records.request_ok')).toEqual([])
+  })
+
   // The pictures a person judges by: under way, waiting, sent back.
   test(`${name}: 場面の絵`, async ({ kit, page }) => {
     test.skip(!process.env.ACB_KIT_SCENES, 'ACB_KIT_SCENES に置き場所を書いた時だけ')
@@ -186,5 +257,13 @@ for (const { name, work, titles: [fresh, unsure, waiting, returned], site, conte
     await f.getByText('ほか').click()
     await expect(button('押し間違いを戻す')).toBeVisible()
     await shot('ended')
+    await button('一覧へ').click()
+    await show(fresh)
+    await write(f, fresh, ok.label, ok.big)
+    await expect(f.locator('dialog')).toContainText(ok.say)
+    await shot('ask-ok')
+    await f.locator('dialog').getByRole('button', { name: 'OK を頼む' }).click()
+    await expect(f.locator('.next-what')).toContainText('OK を待っています')
+    await shot('waiting-ok')
   })
 }
