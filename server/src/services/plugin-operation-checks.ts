@@ -46,7 +46,7 @@ export interface OperationWrite {
    * A person's own write, as the engine's (record-engine/type-rules.ts `writerOk`): one `ok_by` names gives their OK by
    * writing it themselves. Absent: no write here is anyone's OK.
    */
-  author?: { member: Member; actor: Pick<OperationActor, 'kind' | 'via'>; place: string }
+  author?: { member: Member; actor: Pick<OperationActor, 'kind' | 'via'>; place: string; askedBy: readonly string[] }
   /**
    * A request that goes to an approval: an `ok_by` rule is the approver's to give by approving (owner decision
    * 2026-12-22), asked when it is approved (`author`: the approver) — not refused when the request is made.

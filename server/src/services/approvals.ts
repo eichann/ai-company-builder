@@ -32,7 +32,7 @@
  * Anyone else gets the same 404 as a request that does not exist.
  */
 import {
-  APPROVER_LABELS, SKILL_PLACED_ACTION, SKILL_SHARE_OPERATION, approvalPayloadCanonical, isPluginOperationPayload, isRecordActionPayload, okApprover, skillShareDestination, skillSharePayload, skillShareText, approvalReasonProblem, isSkillSharePayload, skillShareApproverRule,
+  APPROVER_LABELS, SKILL_PLACED_ACTION, SKILL_SHARE_OPERATION, approvalPayloadCanonical, isPluginOperationPayload, isRecordActionPayload, notAskersOk, okApprover, skillShareDestination, skillSharePayload, skillShareText, approvalReasonProblem, isSkillSharePayload, skillShareApproverRule,
   type ApprovalPayload, type ApproverSpec, type FixedFile, type PluginApprovalPayload, type RecordActionApprovalPayload, type SkillShareApprovalPayload,
   isDraftReason,
 } from '../../shared/core/approvals'
@@ -65,7 +65,8 @@ import { ok, refuse, type Outcome, type Refusal } from './outcome'
 import type { ActivePlugin } from './plugins'
 import { BY_PLACE, readsRecordNow, recordReader } from './record-access'
 import type { ConcernedReading } from './record-access'
-import { concernedReadingOf, createApprovalAccess, createSourceOf, roleOfSpec, type ApprovalAccess, type ApprovalFacts, type ApprovalRoleHolders } from './approval-access'
+import { nobodyElseText, ownOkText } from '../../shared/core/ok-askers'
+import { askersOfPayload, concernedReadingOf, createApprovalAccess, createSourceOf, roleOfSpec, storedApprover, type Standing, type ApprovalAccess, type ApprovalFacts, type ApprovalRoleHolders } from './approval-access'
 import { actorGone, audienceOfSources, credentialGone, type ActorInput, type ServiceRecordWriter, type ServiceWriteFailed } from './record-engine'
 import { currentTypes, ensureCoreTypes } from './record-index'
 import { RECORD_NOT_FOUND, RECORDS_DISABLED } from './records'
@@ -179,6 +180,8 @@ export interface PlannedAction {
   type: string
   version: number
   typeVersion: number | null
+  /** The absent member the one asking stands in for, if any. */
+  onBehalfOf: string | null
   before: Record<string, LedgerValue>
   after: Record<string, LedgerValue>
   changes: Array<{ field: string; before: LedgerValue; after: LedgerValue }>
@@ -371,7 +374,7 @@ export function createApprovalService(deps: ApprovalDeps) {
   }
 
   /** Whether `member` qualifies to approve this request (themselves or as an absentee's delegate: approval-access.ts). */
-  const standing = (member: Member, a: Loaded): { ok: boolean; onBehalfOf: string | null } => access.standing(member, a)
+  const standing = (member: Member, a: Loaded): Standing => access.standing(member, a)
   const qualifies = (member: Member, a: Loaded): boolean => standing(member, a).ok
 
   /** Whether the caller's app can show this request's card (a Skill asked to be shared: only an app that says so). */
@@ -930,26 +933,41 @@ export function createApprovalService(deps: ApprovalDeps) {
   /**
    * Whom to ask (a member id), by the server's data; null when nobody fits. A
    * role (plan C3): its first holder for this まとまり who can read the place,
-   * else an owner / admin (who always qualifies).
+   * else an owner / admin (who always qualifies). `askers`: those whose OK this request does not take (`other:`), passed
+   * over at every step; null (nobody can tell who they are): nobody fits.
    */
   function resolveApprover(member: Member, rule: ApproverSpec, place: RecordAccessRow,
-    work: { pluginId: string; bundle: string | null }): string | null {
+    work: { pluginId: string; bundle: string | null }, askers: ReadonlySet<string> | null = new Set()): string | null {
+    if (askers === null) return null
     const handle = companyData.forCompany(member.companyId)
-    if (rule === 'self') return member.userId
-    const reads = (userId: string) => canReadPlace(member.companyId, handle, userId, place)
+    if (rule === 'self' && !askers.has(member.userId)) return member.userId
+    const reads = (userId: string) => !askers.has(userId) && canReadPlace(member.companyId, handle, userId, place)
     const role = roleOfSpec(rule)
     const roles = access.roles()
     if (role !== null && roles !== null) {
       const first = [...roles.holders(member.companyId, work.pluginId, role, work.bundle)].sort().find(reads)
       if (first) return first
     }
-    if (rule === 'dept_manager') {
+    // A `self` request the asker may not say OK to themselves goes to who else `self` lets approve (`mayApprove`).
+    if (rule === 'dept_manager' || rule === 'self') {
       const dept = departmentOf(handle, place.folder)
       const managers = dept ? [...handle.scopes.departmentManagerIds(dept.id)].sort() : []
       const first = managers.find(reads)
       if (first) return first
     }
     return [...deps.admins(member.companyId)].sort().find(reads) ?? null
+  }
+
+  /** Nobody but its askers could say this OK (`other:`): what to do, by the name the company knows the approver by. */
+  function nobodyElse(member: Member, rule: ApproverSpec, pluginId: string): string {
+    const role = roleOfSpec(rule)
+    const label = role !== null ? access.roles()?.label(member.companyId, pluginId, role) ?? '承認する人' : APPROVER_LABELS[rule === 'self' ? 'admin' : rule as Exclude<ApproverSpec, `role:${string}`>]
+    return nobodyElseText(label)
+  }
+
+  /** The refusal of an OK on one's own (`other:`), naming who may give it instead. */
+  function ownOk(companyId: string, a: Loaded): Refusal {
+    return refuse('forbidden', ownOkText(waitingFor(companyId, a).flatMap(id => deps.memberName?.(companyId, id) ?? [])), { code: 'NOT_APPROVER' })
   }
 
   /**
@@ -997,12 +1015,16 @@ export function createApprovalService(deps: ApprovalDeps) {
   async function fileRequest(member: Member, actor: ActorInput, r: {
     canonical: string; rule: ApproverSpec; place: RecordAccessRow; audienceNow: () => RecordAudience | null
     work: { pluginId: string; bundle: string | null }; opName: string; title: string; proposed: string | null
+    /** Some rule's OK is never the asker's own (`other:`): what is asked, and the absent member the asker stands in for. */
+    notAskers: { payload: ApprovalPayload; onBehalfOf: string | null } | null
     links: Record<string, string[]>; gone: () => boolean; shared: ((except: readonly string[]) => { recordId: string; by: string } | null) | null; unasked?: (approver: string) => Refusal | null
   }, held?: HeldInWrite<Refusal>): Promise<Outcome<ApprovalRequested>> {
     const handle = companyData.forCompany(member.companyId)
     const hashNow = fixedHash(r.canonical)
-    const approver = resolveApprover(member, r.rule, r.place, r.work)
-    if (!approver) return refuse('conflict', '承認できる人が見つかりません。管理者に相談してください。', { code: 'NO_APPROVER' })
+    // Whose OK it does not take (`other:` on one of its rules), as the people and the record's history are now.
+    const askersNow = () => (r.notAskers ? askersOfPayload(handle.records, r.notAskers.payload, [member.userId, r.notAskers.onBehalfOf]) : undefined)
+    const approver = resolveApprover(member, r.rule, r.place, r.work, askersNow())
+    if (!approver) return refuse('conflict', r.notAskers ? nobodyElse(member, r.rule, r.work.pluginId) : '承認できる人が見つかりません。管理者に相談してください。', { code: 'NO_APPROVER' })
     const id = newRecordId(TYPE, deps.ids.newToken().slice(0, 16))
     let failure: Refusal | null = null
     // What answers instead of a new request: decided in the same transaction as the insert, so two
@@ -1014,7 +1036,7 @@ export function createApprovalService(deps: ApprovalDeps) {
         // the caller's own precheck (`gone`) — and the approver chosen again for the people as they are now.
         if (actorGone(actor)) { failure = credentialGone(); throw new Error('requester-gone') }
         if (r.gone()) { failure = refuse('not-found', RECORD_NOT_FOUND.error, { code: RECORD_NOT_FOUND.code }); throw new Error('requester-gone') }
-        if (resolveApprover(member, r.rule, r.place, r.work) !== approver) {
+        if (resolveApprover(member, r.rule, r.place, r.work, askersNow()) !== approver) {
           failure = refuse('conflict', '承認できる人が見つかりません。管理者に相談してください。', { code: 'NO_APPROVER' })
           throw new Error('approver-changed')
         }
@@ -1047,11 +1069,11 @@ export function createApprovalService(deps: ApprovalDeps) {
           audience: r.audienceNow(),
           fields: {
             requested_by: member.userId, assignee: approver, next_actor: approver, operation: r.opName,
-            approver_rule: roleOfSpec(r.rule) !== null ? 'role' : r.rule, approver_role: roleOfSpec(r.rule),
+            ...storedApprover(r.rule, !!r.notAskers),
             payload_hash: fixedNow.hash, payload_version: fixedNow.version, reason: r.proposed,
           },
           links: r.links,
-          actor: { id: member.userId, kind: actor.kind, source: actor.source ?? null, conversationId: actor.conversationId ?? null, proposedBy: actor.proposedBy ?? null, runId: actor.runId ?? null, via: actor.via ?? null },
+          actor: { id: member.userId, kind: actor.kind, source: actor.source ?? null, conversationId: actor.conversationId ?? null, proposedBy: actor.proposedBy ?? null, runId: actor.runId ?? null, via: actor.via ?? null, onBehalfOf: r.notAskers?.onBehalfOf ?? null },
           note: '承認をお願いしました',
         })
         if (!made.ok) { failure = writeFailure(made); throw new Error('not-created') }
@@ -1164,6 +1186,7 @@ export function createApprovalService(deps: ApprovalDeps) {
       const def = typeDef
       return fileRequest(member, actor, {
         canonical, rule, place, audienceNow, work: { pluginId, bundle: workBundle }, opName, proposed,
+        notAskers: notAskersOk(payload) ? { payload, onBehalfOf: null } : null,
         title: titleOf(payload, def, plugin?.manifest.operations[operation]?.label ?? operation),
         links: { ...(payload.record && isBundle ? { bundle: [payload.record.id] } : {}), ...(meetingId && linkMeeting ? { meeting: [meetingId] } : {}) },
         // The operation's own precheck (`still`: the role and the operation's `who`, the record, the installs).
@@ -1231,6 +1254,7 @@ export function createApprovalService(deps: ApprovalDeps) {
         canonical: approvalPayloadCanonical(payload), rule: okApprover(needed.map(n => n.by)), place, audienceNow,
         work: { pluginId, bundle: isBundle ? row.id : handle.records.linksFrom([row.id]).find(l => l.name === 'bundle')?.targetId ?? null },
         opName: `${pluginId}.${action}`, proposed: null,
+        notAskers: notAskersOk(payload) ? { payload, onBehalfOf: p.onBehalfOf } : null,
         title: `${def.actions[action]?.label ?? action}の OK`.slice(0, 200),
         links: isBundle ? { bundle: [row.id] } : {},
         // Read again in the transaction: the requester still reads the record, and it is still the version asked about.
@@ -1545,7 +1569,7 @@ export function createApprovalService(deps: ApprovalDeps) {
         if (!a) return notFound()
         const b = isObj(body) ? body : {}
         const stand = standing(member, a)
-        if (!stand.ok) return refuse('forbidden', 'この承認のお願いを承認できるのは、決められた人だけです', { code: 'NOT_APPROVER' })
+        if (!stand.ok) return stand.asker ? ownOk(member.companyId, a) : refuse('forbidden', 'この承認のお願いを承認できるのは、決められた人だけです', { code: 'NOT_APPROVER' })
         const correcting = () => corrections.sendRefusal(member.companyId, 'approval', a.row.id)
         const held = correcting()
         if (held) return held

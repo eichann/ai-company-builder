@@ -293,7 +293,7 @@ export function createOperationApprovals(
       // pressed with, and only while they still have it at each ask (also right before the request leaves); never a
       // delegate's, who approves for an absent approver.
       const approverWrites = (place: string) => (approvedOnBehalfOf === null && deps.roleOf(companyId, approver.userId) === approver.role
-        ? { member: approver, actor: { kind: 'human' as const }, place } : undefined)
+        ? { member: approver, actor: { kind: 'human' as const }, place, askedBy: [requestedFor.userId] } : undefined)
       const actor: OperationActor = {
         kind: requestedFor.actorKind === 'ai' ? 'ai' : 'human', conversationId: requestedFor.conversationId,
         ...(requestedFor.actorKind === 'ai' ? { source: requestedFor.source ?? undefined } : {}),

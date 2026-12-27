@@ -826,9 +826,9 @@ export function createFakeBridge(world: World, opts: { viewer?: string; runs?: R
     /** Look through another person's eyes (the preview's 「この人で見る」). */
     viewAs(userId: string) { if (world.memberOf(userId)) viewer = userId },
     /** The OK the type rule names, pressed (ACB's approval card; the kit has none): the latest waiting one, or this one. */
-    approveOk(approvalId?: string) {
+    approveOk(approvalId?: string, by?: string) {
       const id = approvalId ?? world.okRequests().filter(r => r.state === 'pending').at(-1)?.id
-      return id ? world.approveOk(id) : Promise.resolve({ ok: false, kind: 'conflict', body: { error: 'OK を待っているお願いはありません', code: 'NOT_PENDING' } } as Refusal)
+      return id ? world.approveOk(id, by) : Promise.resolve({ ok: false, kind: 'conflict', body: { error: 'OK を待っているお願いはありません', code: 'NOT_PENDING' } } as Refusal)
     },
     get viewer() { return viewer },
     /** The page the last `documents.make` made, or null. */
