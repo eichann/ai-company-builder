@@ -8,6 +8,7 @@ import { RECORD_ID_RE } from '../../../../shared/core/records'
 import { numberCheck, place, readFlow, workStoryProblems, WORK_STORY_FORMAT, type WorkStory } from '../../../../shared/core/work-story'
 import { recordToolDisplay } from '../../../shared/acb-tool-displays'
 import { recordMentionHref } from '../../../shared/record-mentions'
+import { OUTSIDE_VALUE_NOTE, outsideBracketsNote, outsideValue } from '../../../../shared/core/outside-text'
 import type { RecordTurnAccess } from '../../records/api'
 import type { ExtraRecordTools, RecordToolDescriptor } from '../../records/tools'
 import { applyStoryChanges, nextNumber, twoBoxes, type Replaced, type StoryChanges } from './changes'
@@ -44,6 +45,7 @@ const WRITE: RecordToolDescriptor = {
       title: text.max(200), trouble: z.string().describe('困っている事。本人の言葉で'), flow: text.describe('図（flowchart TD）'),
       notes: z.array(note).default([]), open: z.array(note).default([]),
     }).strict().optional().describe('新しく作る時だけ'),
+    start_from: z.number().int().min(1).optional().describe('この版（届いている提案など）から書き始める。本人の書きかけに、まだ渡していない所がない時だけ。changes と一緒に渡す'),
     changes: z.object({
       title: text.max(200).optional(), trouble: z.string().optional(),
       picture: z.array(z.object({ find: text, replace: z.string() }).strict()).optional().describe('図の文の、直す所だけ。find は図の中に1か所だけある文'),
@@ -67,7 +69,7 @@ const INSTRUCTIONS =
   '次に聞く所は、答えの bare（説明がまだの箱）と open から、仕組みを作る時に止まる所を選ぶ。' +
   '裏で次を思い浮かべ、その仕事で効く抜けだけを聞く（一覧を見せない・順に埋めない）：目的と終わりの印、始まるきっかけ、見る資料、数字や日付が食い違った時の正しい方、関わる人、だれがしてよいか、判断の決め手、次へ移る条件と差し戻し、何日待ちいつ催促するか、例外、使う道具や場所、二度やったらどうなるか、前回からの学び、かかる時間。' +
   '箱ごとに、何を見て決めたかも聞く。分からない・決まっていない事は、仮の答えで埋めず、そのまま「決まっていない」とその箱の open に残す。本人が「もういい」と言ったらそこで終え、残りは open に置く。' +
-  '答えを受け取るたびに書き、会話には「①〜③に書きました」のような1行と、作った時の link だけを出す。図や説明の全文を会話に書かない。答えに replaced がある時は、消えた物・替わった物を「③の『控えは紙』を消しました」のように1行で伝える（間に段を足して、つなぎ直しただけの矢印は言わなくてよい）。違うと言われたら、その番号から外して正しい番号へ移す。人に渡すのは、メンバーが画面で押す。あなたは渡せない。その仕事を話した人（記録の担当）がほかの人なら、直した物は、話した人への提案になると伝える。'
+  '答えを受け取るたびに書き、会話には「①〜③に書きました」のような1行と、作った時の link だけを出す。図や説明の全文を会話に書かない。答えに replaced がある時は、消えた物・替わった物を「③の『控えは紙』を消しました」のように1行で伝える（間に段を足して、つなぎ直しただけの矢印は言わなくてよい）。違うと言われたら、その番号から外して正しい番号へ移す。答えの proposals は、届いている提案の版。本人が提案の話をしたら、その版を version で読み、本人の言葉で違いを言う。提案の一部だけ変えたい時は、start_from にその版を入れて直す。人に渡すのは、メンバーが画面で押す。あなたは渡せない。その仕事を話した人（記録の担当）がほかの人なら、直した物は、話した人への提案になると伝える。'
 
 interface StoryView {
   title: string
@@ -78,12 +80,39 @@ interface StoryView {
  * What the caller writes on from: their draft, or the newest 「今の姿」 handed over. Once the work was said another
  * way, a draft that only says what was handed over before is not written on from: it would undo what the work became since.
  */
-interface Standing { story: WorkStory; rev: number; base: number | null; baseStory: WorkStory | null; newest: number | null }
+interface Standing { story: WorkStory; rev: number; base: number | null; handed: WorkStory[]; newest: number | null; proposals: number[] }
+
+/** Proposals that came after how the work is now: what the caller is asked about, which their own draft does not say. */
+const waiting = ({ proposals, base }: Standing) => { const others = proposals.filter(v => v !== base); return others.length > 0 ? { proposals: others } : {} }
 
 /** The code of a `RecordsApiError` (records/api.ts), told by its shape: a feature does not load the records' code. */
 const codeOf = (error: unknown): string | null => { const code = (error as { code?: unknown } | null)?.code; return typeof code === 'string' ? code : null }
 
-const err = (error: string, code: string, more: object = {}) => JSON.stringify({ error, code, ...more })
+/** What of an answer is the app's own words. Everything else is what someone said, and their colleague's AI may be reading it. */
+const OWN_WORDS: ReadonlySet<string> = new Set(['id', 'error', 'code', 'link', 'kind', 'next_number', 'too_long', 'cut_note'])
+const A_PLACE = /^(?:all|any|[a-z]{1,3}\d{1,9}(?:>[a-z]{1,3}\d{1,9})?)$/i
+
+/** An answer as the AI gets it: every text said by a person is outside text (shared/core/outside-text.ts), whoever's version or draft it stands in. */
+function told(answer: object): string {
+  const texts: string[] = []
+  const mark = (value: unknown, key: string): unknown => {
+    if (typeof value === 'string') {
+      if (value === '' || OWN_WORDS.has(key) || A_PLACE.test(value)) return value
+      texts.push(value)
+      return outsideValue(value)
+    }
+    if (Array.isArray(value)) return value.map(v => mark(v, key))
+    if (typeof value !== 'object' || value === null) return value
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, mark(v, k)]))
+  }
+  const marked = mark(answer, '') as object
+  if (texts.length === 0) return JSON.stringify(marked)
+  const outsideNote = `${OUTSIDE_VALUE_NOTE}${outsideBracketsNote(texts.join(''))}`
+  // A refusal is told as one by its first word (shared/tool-display.ts).
+  return JSON.stringify('error' in marked ? { ...marked, outsideNote } : { outsideNote, ...marked })
+}
+
+const err = (error: string, code: string, more: object = {}) => told({ error, code, ...more })
 
 export function createWorkStoryTools(access: RecordTurnAccess, signal?: AbortSignal, newId: () => string = randomUUID): ExtraRecordTools | null {
   // A run has nobody who speaks (the server refuses it too).
@@ -93,17 +122,29 @@ export function createWorkStoryTools(access: RecordTurnAccess, signal?: AbortSig
   const versionOf = async (id: string, version: number) =>
     (await access.call('GET', `/work-stories/${encodeURIComponent(id)}/versions/${version}`, undefined, signal) as { story: WorkStory | null }).story
 
-  async function standing(id: string): Promise<Standing | null> {
+  async function standing(id: string, startFrom?: number): Promise<Standing | 'draft-there' | null> {
     const view = await access.call('GET', `/work-stories/${encodeURIComponent(id)}`, undefined, signal) as StoryView
     const now = view.versions.filter(v => v.kind === 'now' && !v.erased).map(v => v.version)
     const newest = now.length > 0 ? Math.max(...now) : null
     const from = view.draft && view.versions.find(v => v.version === view.draft!.base)
-    const over = from != null && newest !== null && from.version < newest && from.hash === view.draft?.hash
+    const asHanded = from != null && from.hash === view.draft?.hash
+    const proposals = view.versions.filter(v => v.kind === 'proposal' && !v.erased && v.version > (newest ?? 0)).map(v => v.version)
+    // How the work is now stands beside what the draft goes on from: the card tells a draft from a proposal against it.
+    const handedOf = async (baseStory: WorkStory | null, base: number | null) =>
+      [baseStory, newest !== null && newest !== base ? await versionOf(id, newest) : null].filter(s => s !== null)
+    if (startFrom !== undefined) {
+      // What they wrote and gave to nobody is never written over.
+      if (view.draft && !asHanded) return 'draft-there'
+      const story = await versionOf(id, startFrom)
+      return story && { story, rev: view.draft?.rev ?? 0, base: startFrom, handed: await handedOf(story, startFrom), newest, proposals }
+    }
+    const over = asHanded && newest !== null && from.version < newest
     const open = over ? null : view.draft
     const base = open ? open.base : newest
     const baseStory = base === null ? null : await versionOf(id, base)
-    if (open) return { story: open.story, rev: open.rev, base, baseStory, newest }
-    return baseStory && { story: baseStory, rev: view.draft?.rev ?? 0, base, baseStory, newest }
+    const toldAgainst = await handedOf(baseStory, base)
+    if (open) return { story: open.story, rev: open.rev, base, handed: toldAgainst, newest, proposals }
+    return baseStory && { story: baseStory, rev: view.draft?.rev ?? 0, base, handed: toldAgainst, newest, proposals }
   }
 
   async function create(given: Pick<WorkStory, 'title' | 'trouble' | 'flow' | 'notes' | 'open'>): Promise<string> {
@@ -114,25 +155,27 @@ export function createWorkStoryTools(access: RecordTurnAccess, signal?: AbortSig
     const problems = workStoryProblems(story)
     if (problems.length > 0) return err('仕事の説明の形にならず、まだ何も作っていません', 'BAD_STORY', { problems: problems.slice(0, 20) })
     const made = await access.call('POST', '/work-stories', { story, requestId: newId() }, signal) as { id: string; rev: number }
-    return JSON.stringify({ id: made.id, rev: made.rev, link: `[${story.title}](${recordMentionHref(made.id)})`, ...toAskNext(story) })
+    // The app shows the record's title in place of these words (record-mentions.ts), so no one's words stand unmarked here.
+    return told({ id: made.id, rev: made.rev, link: `[仕事の説明](${recordMentionHref(made.id)})`, ...toAskNext(story) })
   }
 
-  async function change(id: string, changes: StoryChanges): Promise<string> {
+  async function change(id: string, changes: StoryChanges, startFrom?: number): Promise<string> {
     // Moved between the read and the save (another consultation of the same person): the same places once more, on what is there now —
     // unless that would take away something else than what the AI meant to.
     let meant: string | null = null
     for (;;) {
-      const from = await standing(id)
+      const from = await standing(id, startFrom)
+      if (from === 'draft-there') return err('まだだれにも渡していない書きかけがあるので、何も変えていません\n消してよいかは本人が決めます。先に渡すか、記録の画面の［書きかけを消す］を押してもらってください。', 'DRAFT_THERE')
       if (!from) return err('この仕事の説明には、続きを書ける文がありません。', 'NOTHING_TO_CHANGE')
-      const done = applyStoryChanges(from.story, changes, { rev: from.rev, base: from.baseStory })
+      const done = applyStoryChanges(from.story, changes, { rev: from.rev, handed: from.handed })
       if (!done.ok) return err(done.error, done.code, done)
       const takes = JSON.stringify(done.replaced)
       if (meant !== null && takes !== meant) return err('同じ所がほかの相談で書き変わっていたので、まだ何も変えていません\nもう一度読んでから直してください。', 'DRAFT_MOVED')
       try {
         const saved = await access.call('PUT', `/work-stories/${encodeURIComponent(id)}/draft`, { story: done.story, rev: from.rev, base: from.base }, signal) as { rev: number }
-        return JSON.stringify({
-          id, rev: saved.rev, ...takenAway(done.replaced), ...toAskNext(done.story, from.baseStory),
-          ...(from.newest !== null && from.newest !== from.base ? { newer_version: from.newest } : {}),
+        return told({
+          id, rev: saved.rev, ...takenAway(done.replaced), ...toAskNext(done.story, from.handed),
+          ...(from.newest !== null && from.newest !== from.base ? { newer_version: from.newest } : {}), ...waiting(from),
         })
       } catch (error) {
         if (meant !== null || codeOf(error) !== 'DRAFT_MOVED') throw error
@@ -154,14 +197,14 @@ export function createWorkStoryTools(access: RecordTurnAccess, signal?: AbortSig
           const input = parsed.data as { id: string; version?: number; at?: string[] }
           if (input.version === undefined) {
             const here = await standing(input.id)
-            return here ? readingOf(here.story, input.at, { id: input.id, rev: here.rev, base: here.base }, here.baseStory) : err('読める文がありません。', 'NOTHING_TO_READ')
+            return here && here !== 'draft-there' ? readingOf(here.story, input.at, { id: input.id, rev: here.rev, base: here.base, ...waiting(here) }, here.handed) : err('読める文がありません。', 'NOTHING_TO_READ')
           }
           const story = await versionOf(input.id, input.version)
           return story ? readingOf(story, input.at, { id: input.id, version: input.version }) : err('この版の中身は消されています。', 'ERASED')
         }
-        const input = parsed.data as { id?: string; create?: Parameters<typeof create>[0]; changes?: StoryChanges }
-        if (input.create && !input.id && !input.changes) return await create(input.create)
-        if (input.id && input.changes && !input.create) return await change(input.id, input.changes)
+        const input = parsed.data as { id?: string; create?: Parameters<typeof create>[0]; start_from?: number; changes?: StoryChanges }
+        if (input.create && !input.id && !input.changes && input.start_from === undefined) return await create(input.create)
+        if (input.id && input.changes && !input.create) return await change(input.id, input.changes, input.start_from)
         return err('渡し方が正しくなく、まだ何も変えていません\n新しく作る時は create だけ、直す時は id と changes を渡してください。', 'BAD_INPUT')
       } catch (error) {
         const code = codeOf(error)
@@ -181,11 +224,11 @@ function takenAway(replaced: Replaced[]) {
 }
 
 /** What the numbers tell of the story as it is now. */
-function toAskNext(story: WorkStory, base: WorkStory | null = null) {
+function toAskNext(story: WorkStory, handed: readonly WorkStory[] = []) {
   const { boxes } = readFlow(story.flow)
   const { bare, loose } = numberCheck(story)
   return {
-    next_number: nextNumber([story, base]),
+    next_number: nextNumber([story, ...handed]),
     bare: bare.slice(0, BARE_NAMED).map(b => ({ at: b, words: boxes.get(b) })), bare_count: bare.length, open_count: story.open.length,
     ...(loose.length > 0 ? { not_in_picture: [...new Set(loose.map(n => place(n.at)))] } : {}),
     ...(boxes.size === 0 ? { picture_cannot_be_read: true } : {}),
@@ -193,13 +236,13 @@ function toAskNext(story: WorkStory, base: WorkStory | null = null) {
 }
 
 /** The story as the AI reads it: whole, by its numbers, or — too long to answer at once — its picture and where the texts are. */
-export function readingOf(story: WorkStory, wanted: string[] | undefined, head: object, base: WorkStory | null = null): string {
+export function readingOf(story: WorkStory, wanted: string[] | undefined, head: object, handed: readonly WorkStory[] = []): string {
   if (!wanted) {
-    const whole = JSON.stringify({ ...head, story, ...toAskNext(story, base) })
+    const whole = told({ ...head, story, ...toAskNext(story, handed) })
     if (whole.length <= READ_MAX) return whole
     const places = (notes: WorkStory['notes']) => [...new Set(notes.map(n => place(n.at)))]
     const trouble = story.trouble.length > TROUBLE_MAX ? { trouble_cut: `${story.trouble.slice(0, TROUBLE_MAX)}…（長いので途中まで。書き戻さないでください）` } : { trouble: story.trouble }
-    return JSON.stringify({ ...head, title: story.title, ...trouble, flow: story.flow, from: story.from, explained_at: places(story.notes), open_at: places(story.open), ...toAskNext(story, base), too_long: '長いので、説明の文は入れていません。at で番号を指定して読んでください。' })
+    return told({ ...head, title: story.title, ...trouble, flow: story.flow, from: story.from, explained_at: places(story.notes), open_at: places(story.open), ...toAskNext(story, handed), too_long: '長いので、説明の文は入れていません。at で番号を指定して読んでください。' })
   }
   const { boxes } = readFlow(story.flow)
   const lines = story.flow.split('\n')
@@ -211,11 +254,11 @@ export function readingOf(story: WorkStory, wanted: string[] | undefined, head: 
     const here = (n: { at: string }) => place(n.at) === at || (boxes.has(at) && place(n.at).split('>').includes(at))
     const named = boxes.has(at) ? new RegExp(`(?<![\\p{L}\\p{N}_])${at}(?![\\p{L}\\p{N}_])`, 'u') : null
     const found = { at, notes: story.notes.filter(here), open: story.open.filter(here), ...(named ? { picture_lines: lines.filter(l => named.test(l)) } : {}) }
-    size += JSON.stringify(found).length
+    size += told(found).length
     // One place alone over the limit is still answered, cut: said so, for a cut text must not be written back.
-    if (size > READ_MAX && i > 0) return JSON.stringify({ ...head, places, not_read: wanted.slice(i) })
-    if (size > READ_MAX) return JSON.stringify({ ...head, places: [], cut: `この番号の説明は長いので、途中までです。set で書き戻さないでください。\n${JSON.stringify(found).slice(0, READ_MAX)}`, not_read: wanted.slice(1) })
+    if (size > READ_MAX && i > 0) return told({ ...head, places, not_read: wanted.slice(i) })
+    if (size > READ_MAX) return told({ ...head, places: [], cut_note: 'この番号の説明は長いので、途中までです。set で書き戻さないでください。', cut: JSON.stringify(found).slice(0, READ_MAX), not_read: wanted.slice(1) })
     places.push(found)
   }
-  return JSON.stringify({ ...head, places })
+  return told({ ...head, places })
 }
