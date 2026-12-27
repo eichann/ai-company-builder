@@ -107,6 +107,7 @@ import { createRecordSignal } from './services/record-signal'
 import { companyNow, createNotificationService } from './services/notifications'
 import { createAiRunService } from './services/ai-runs'
 import { createRunQuestions } from './services/run-questions'
+import { createWorkStories } from './services/work-stories'
 import { createRecordRunSubjects, runSubjectsByKind } from './services/run-subjects'
 import { createJobRuns } from './services/job-runs'
 import { createRecordSwitchWork } from './services/record-switch-work'
@@ -677,6 +678,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     roleOf: (companyId, userId) => access.memberOf(companyId, userId)?.role ?? null,
   })
 
+  const workStories = createWorkStories({ ...shared, concerned, writer: serviceRecords, typeOff })
+
   // Connector and business plugins (composition/plugins.ts): the shelf, the installs, the connector and what goes through it.
   const { pluginConnector, ...pluginServices } = wirePluginServices({
     shared, repos, pluginsDir: options.pluginsDir !== undefined ? options.pluginsDir : PLUGINS_DIR, upstream, brokerVault, keyBroker, agentStops, agentEvents, features, taskSettings, workSwitches, concerned,
@@ -1140,6 +1143,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     preparedPress,
     okWaivers,
     runQuestions,
+    workStories,
     // Where a plugin's sheet is copied: the admin's choice, and emptying rows left behind (services/sheet-copies.ts).
     sheetCopies,
     stepJobs,

@@ -85,8 +85,9 @@ export function FeaturesPage() {
   const f = features.data ?? null
   const d = defaults.data ?? null
   const canEdit = !!f?.canEdit && !!d?.canEdit
-  // Features with no kind of record of their own keep their switch (today: 会議のあとの更新案).
-  const ownSwitch = (Object.keys(FEATURE_WORDS) as FeatureId[]).filter((id) => !Object.values(RECORD_SWITCH_FEATURE).includes(id))
+  // Features with no kind of record of their own keep their switch (today: 会議のあとの更新案). Not 仕事の説明 yet: no app
+  // screen has it, so its switch would turn on nothing anyone can use.
+  const ownSwitch = (Object.keys(FEATURE_WORDS) as FeatureId[]).filter((id) => id !== 'workStories' && !Object.values(RECORD_SWITCH_FEATURE).includes(id))
 
   const apply = async ({ which, to }: Asking) => {
     setBusy(which)

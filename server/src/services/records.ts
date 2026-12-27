@@ -17,7 +17,7 @@ import { isOrderedField, parseRecordQuery, queryProblem } from '../../shared/cor
 import { pathKey } from '../../shared/core/paths'
 import { turnsOf } from '../../shared/core/record-turns'
 import { enteredByWaitOver, SERVICE_STATE_TYPES, TASK_WAIT_OVER_STEP, WAIT_OVER, waitCameBack } from '../../shared/core/core-types'
-import { featuresFrom, type CompanyFeatures } from '../../shared/core/features'
+import { featuresFrom, typeGiven, type CompanyFeatures } from '../../shared/core/features'
 import { recordTypeViewOnly, type TypeRetirements } from '../../shared/core/type-retirement'
 import type {
   RecordDetail, RecordFieldValue, RecordIndexProblem, RecordLinkView, RecordQueryResult, RecordSettings, RecordSummary, RecordTopic, RecordTopicsResult, RecordTypeView,
@@ -696,7 +696,8 @@ export function createRecordService(deps: RecordServiceDeps) {
       if (!records.settings().enabled) return refuse('not-found', RECORDS_DISABLED.error, { code: RECORDS_DISABLED.code })
       const versions = new Map<string, number[]>()
       for (const row of records.typeVersions()) versions.set(row.name, [...(versions.get(row.name) ?? []), row.version])
-      const types = [...currentTypes(records)].sort(([a], [b]) => (a < b ? -1 : 1)).map(([name, t]): RecordTypeView => ({
+      const features = featuresOf(member)
+      const types = [...currentTypes(records)].filter(([name]) => typeGiven(name, features)).sort(([a], [b]) => (a < b ? -1 : 1)).map(([name, t]): RecordTypeView => ({
         definition: t.definition, source: t.source, versions: versions.get(name) ?? [t.version],
       }))
       // 「使う機能」 rides along (an older app ignores it): the app's tools and screens follow it.
@@ -705,7 +706,7 @@ export function createRecordService(deps: RecordServiceDeps) {
       // The types a migration keeps 「見るだけ」, and why, ride along too (an older app ignores them; the server refuses any change anyway).
       const retiredTypes = retiredOf(member)
       return ok({
-        types, features: featuresOf(member),
+        types, features,
         // This server takes 「会議で分かったこと」 with the end of a reading: a newer app asks its AI for them only then.
         meetingFindings: true,
         ...(onlyWhenAsked.length > 0 ? { onlyWhenAsked } : {}),

@@ -15,7 +15,8 @@ import { brokerSchema, migrateBrokerSettings } from './schema/broker'
 import { companySchema, migrateCompanyFolderKind, migrateInvitationClaims } from './schema/company'
 import { connectorSchema, migrateConnectorProviders, migrateGooglePicker } from './schema/connectors'
 import { contentStoreSchema } from './schema/content-store'
-import { fixedPayloadSchema, migrateFixedPayloads } from './schema/fixed-payloads'
+import { fixedPayloadSchema, migrateFixedPayloads, migrateFixedPayloadStories } from './schema/fixed-payloads'
+import { workStorySchema } from './schema/work-stories'
 import { migrateNotificationsForUser, notificationSchema } from './schema/notifications'
 import { migrateMailVisibility, migrateOutboundAttachments, migrateOutboundBasis, migrateOutboundSendSources, migrateOutboundToMember, outboundMailSchema } from './schema/outbound-mail'
 import { migrateDepartmentRuleSubject, migrateGroupRuleSubject, migrateRuleAndManagerCompanies, permissionSchema } from './schema/permissions'
@@ -113,6 +114,7 @@ const SCHEMA = [
   pluginSchema,
   connectorSchema,
   fixedPayloadSchema,
+  workStorySchema,
   taskSchema,
   contentStoreSchema,
   outboundMailSchema,
@@ -249,6 +251,7 @@ export function initDatabase(conn: Database.Database = sqlite) {
   migrateConnectorProviders(conn)
   migrateGooglePicker(conn)
   migrateFixedPayloads(conn)
+  migrateFixedPayloadStories(conn)
   // PDFs attached to outbound mail, per version (outbound-mail.md "Attachments").
   migrateOutboundAttachments(conn)
   migrateOutboundSendSources(conn)

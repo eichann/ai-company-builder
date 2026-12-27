@@ -126,6 +126,8 @@ interface World {
     aiRun: string
     /** A question of the other company's member (run-questions.ts), open with this very caller: only the company keeps it from them. */
     runQuestion: string
+    /** A 「仕事の説明」 of the other company with this very caller on its list, handed over once: only the company keeps it from them. */
+    workStory: string
     /** A Skill on the other company's shelf (plugins.md "The Skill shelf"). */
     shelfItem: string
     shelfRequest: string
@@ -501,6 +503,13 @@ const MATRIX: Row[] = [
   r('POST /api/companies/:companyId/ai-runs/:runId/correct', w => ({ path: `${C(w)}/ai-runs/no-such-run/correct`, body: { deviceId: 'device-aaaa' } }), [404, 404, 404, 404, 404, 401]),
   r('POST /api/companies/:companyId/ai-runs/:runId/stop-correcting', w => ({ path: `${C(w)}/ai-runs/no-such-run/stop-correcting`, body: {} }), [404, 404, 404, 404, 404, 401]),
   // The body is a good one, so the answer is about the question: nobody but its two people learns of it (run-questions.test.ts has them).
+  // 「仕事の説明」: nobody reads one they are not on the list of, an owner and an administrator included (work-stories.test.ts).
+  r('GET /api/companies/:companyId/work-stories/:storyId', w => ({ path: `${C(w)}/work-stories/work_story-nosuch0001` }), [404, 404, 404, 404, 404, 401]),
+  r('GET /api/companies/:companyId/work-stories/:storyId/versions/:version', w => ({ path: `${C(w)}/work-stories/work_story-nosuch0001/versions/1` }), [404, 404, 404, 404, 404, 401]),
+  r('POST /api/records-ai/work-stories', () => ({ path: '/api/records-ai/work-stories', body: {} }), [401, 401, 401, 401, 401, 401], 'a session is not a record token'),
+  r('GET /api/records-ai/work-stories/:storyId', () => ({ path: '/api/records-ai/work-stories/x' }), [401, 401, 401, 401, 401, 401], 'a session is not a record token'),
+  r('GET /api/records-ai/work-stories/:storyId/versions/:version', () => ({ path: '/api/records-ai/work-stories/x/versions/1' }), [401, 401, 401, 401, 401, 401], 'a session is not a record token'),
+  r('PUT /api/records-ai/work-stories/:storyId/draft', () => ({ path: '/api/records-ai/work-stories/x/draft', body: {} }), [401, 401, 401, 401, 401, 401], 'a session is not a record token'),
   r('GET /api/companies/:companyId/run-questions', w => ({ path: `${C(w)}/run-questions` }), MEMBERS),
   r('POST /api/companies/:companyId/run-questions/:questionId/press', w => ({ path: `${C(w)}/run-questions/no-such-question/press`, body: { to: { member: 'pm-owner' }, question: 'どちらですか？' } }), [404, 404, 404, 404, 404, 401]),
   r('POST /api/companies/:companyId/run-questions/:questionId/ask-another', w => ({ path: `${C(w)}/run-questions/no-such-question/ask-another`, body: { to: { member: 'pm-owner' }, question: 'どちらですか？' } }), [404, 404, 404, 404, 404, 401]),
@@ -1159,6 +1168,8 @@ const CROSS: CrossRow[] = [
   x('POST /api/companies/:companyId/ai-runs/:runId/correct', (w, id) => ({ path: `${C(w)}/ai-runs/${id}/correct`, body: { deviceId: 'device-aaaa', conversationId: 'conv-1' } }), w => w.other.aiRun),
   x('POST /api/companies/:companyId/ai-runs/:runId/stop-correcting', (w, id) => ({ path: `${C(w)}/ai-runs/${id}/stop-correcting`, body: {} }), w => w.other.aiRun),
   x('POST /api/companies/:companyId/ai-runs/:runId/prepared/press', (w, id) => ({ path: `${C(w)}/ai-runs/${id}/prepared/press`, body: { hash: 'sha256:x', slots: [] } }), w => w.other.aiRun),
+  x('GET /api/companies/:companyId/work-stories/:storyId', (w, id) => ({ path: `${C(w)}/work-stories/${id}` }), w => w.other.workStory),
+  x('GET /api/companies/:companyId/work-stories/:storyId/versions/:version', (w, id) => ({ path: `${C(w)}/work-stories/${id}/versions/1` }), w => w.other.workStory),
   x('POST /api/companies/:companyId/run-questions/:questionId/press', (w, id) => ({ path: `${C(w)}/run-questions/${id}/press`, body: { to: { member: 'pm-owner' }, question: 'どちらですか？' } }), w => w.other.runQuestion),
   x('POST /api/companies/:companyId/run-questions/:questionId/ask-another', (w, id) => ({ path: `${C(w)}/run-questions/${id}/ask-another`, body: { to: { member: 'pm-owner' }, question: 'どちらですか？' } }), w => w.other.runQuestion),
   x('POST /api/companies/:companyId/run-questions/:questionId/answer-self', (w, id) => ({ path: `${C(w)}/run-questions/${id}/answer-self`, body: { text: '左です' } }), w => w.other.runQuestion),
@@ -1455,6 +1466,9 @@ const NOT_OBJECT_IDS: Record<string, string> = {
   'GET /api/records-ai/threads/:recordId': 'the AI\'s routes: the company comes from the record token, never from the URL (tests/integration/threads.test.ts)',
   // lane A ▲
   // lane B ▼
+  'GET /api/records-ai/work-stories/:storyId': 'the AI\'s routes: the company comes from the record token, never from the URL (work-stories.test.ts)',
+  'GET /api/records-ai/work-stories/:storyId/versions/:version': 'the AI\'s routes: the company comes from the record token, never from the URL (work-stories.test.ts)',
+  'PUT /api/records-ai/work-stories/:storyId/draft': 'the AI\'s routes: the company comes from the record token, never from the URL (work-stories.test.ts)',
   'GET /api/records-ai/identities/records/:recordId': 'the AI\'s routes: the company comes from the record token, never from the URL (tests/unit/identities.test.ts)',
   'GET /api/records-ai/inbox/items/:recordId': 'the AI\'s routes: the company comes from the record token, never from the URL (tests/unit/inbox.test.ts)',
   'GET /api/records-ai/inbox/reply-context/:recordId': 'the AI\'s routes: the company comes from the record token, never from the URL (tests/unit/reply-context.test.ts)',
@@ -1702,6 +1716,9 @@ async function seed(): Promise<World> {
     VALUES (?, 'wait-other-1', 'deal-other001', 'run-other-1', 1, ?, 'waiting', ?)`).run(other, otherMember, expires)
   db.prepare(`INSERT INTO run_questions (company_id, id, wait_id, asked_by, asked_to, state, question, pressed_by, created_at, sent_at)
     VALUES (?, 'question-other-1', 'wait-other-1', ?, ?, 'open', 'どちらですか？', ?, ?, ?)`).run(other, otherMember, USER.owner, otherMember, expires, expires)
+  db.prepare("INSERT INTO records (company_id, id, type, title, personal_owner, created_at, updated_at) VALUES (?, 'work_story-other0001', 'work_story', '他社の仕事', '@members', ?, ?)").run(other, expires, expires)
+  db.prepare("INSERT INTO record_viewers (company_id, record_id, user_id, added_by, added_at) VALUES (?, 'work_story-other0001', ?, ?, ?)").run(other, USER.owner, otherMember, expires)
+  db.prepare("INSERT INTO fixed_payloads (company_id, owner_kind, owner_id, version, canonical, hash, created_at) VALUES (?, 'work_story', 'work_story-other0001', 1, '{}', ?, ?)").run(other, `sha256:${'e'.repeat(64)}`, expires)
   // A 「ブラウザ操作」 plan of the other company's member, claimed, and its permitted execution holding its target
   // (rows as adapters/sqlite/browser-plans.ts writes them).
   db.prepare(`INSERT INTO browser_plans (company_id, id, user_id, connector_id, connector_version, operation, declaration_hash, checker_hash, facts_version,
@@ -1833,6 +1850,7 @@ async function seed(): Promise<World> {
       group: 'group-other-1',
       aiRun: 'run-other-1',
       runQuestion: 'question-other-1',
+      workStory: 'work_story-other0001',
       shelfItem: 'shelf-other-1',
       shelfRequest: 'shelf-request-other-1',
       job: OTHER_JOB,
