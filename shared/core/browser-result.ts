@@ -80,6 +80,8 @@ export function readBrowserResult(v: unknown): BrowserResult | null {
   if (counts === null) return null
   const more = counts ? { counts } : {}
   if (result === 'person') return wait ? { result, wait, ...more } : null
-  if (result === 'unknown' || result === 'partial') return { result, ...(wait ? { wait } : {}), ...more }
+  // The two that may say why they wait, or not.
+  const either = (['unknown', 'partial'] as const).find(r => r === result)
+  if (either) return { result: either, ...(wait ? { wait } : {}), ...more }
   return wait ? null : { result, ...more }
 }

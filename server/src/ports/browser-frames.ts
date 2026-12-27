@@ -3,6 +3,7 @@
  * company handle (`CompanyData`) — every method limited to that company. The rules (which move is allowed when) are
  * services/browser-frames.ts alone; the table's CHECKs and triggers (db/schema/browser-frames.ts) are the second layer.
  */
+import type { BrowserResultWord } from '../../shared/core/browser-result'
 import type { BrowserDraftTrialResult, BrowserTrialResult } from '../../shared/core/browser-trial'
 import type { BrowserRequestPageState, BrowserRequestState } from '../../shared/core/browser-request'
 
@@ -161,7 +162,26 @@ export interface BrowserRequestRow {
 export type BrowserRequestChange = Partial<Pick<BrowserRequestRow, 'state' | 'version' | 'payloadDigest' | 'parts' | 'pressTokenHash' | 'pressedVersion'
   | 'pressedBy' | 'pressedAt' | 'pressedMonoMs' | 'pressedBoot' | 'pressBatch' | 'sendingRunId' | 'admittedAt' | 'pageStates' | 'readBack' | 'endReason' | 'endedAt'>>
 
+/** Which wait of a business record a run works for (`browser_frame_run_steps`); `arrival`: the ledger version that brought it there. */
+export interface FrameRunStep { recordId: string; pluginId: string; step: string; arrival: number; list: { id: string; row: number } | null }
+/** A marked run as `on_result` asks about it: how it stands, the result its app said, and its writes in the order they were let go. */
+export interface FrameRunStepWork extends FrameRunStep {
+  runId: string
+  ended: boolean
+  /** `other`: a word this server does not know. */
+  result: BrowserResultWord | 'other' | null
+  writes: Array<{ state: FrameWriteState; target: string | null; account: string | null; confirmed: 'done' | 'not_done' | null }>
+}
+
 export interface BrowserFrameRepository {
+  /** Mark a run for a step (only at its start: the trigger). */
+  insertRunStep(runId: string, mark: FrameRunStep, createdAt: string): void
+  /** The step a run is marked for, or null. */
+  runStep(runId: string): FrameRunStep | null
+  /** How the app said a marked run ended (its latest word). */
+  setRunStepResult(runId: string, result: BrowserResultWord): void
+  /** Every run marked for a record's step, whoever's, in the order they began. */
+  worksOfStep(recordId: string, pluginId: string, step: string): FrameRunStepWork[]
   /** Put a run under test (only in its start's transaction: the trigger). */
   insertTrial(runId: string, createdAt: string): void
   /** Whether the run is under test. */

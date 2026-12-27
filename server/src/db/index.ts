@@ -61,7 +61,7 @@ import { browserAccessRequestSchema } from './schema/browser-access-requests'
 import { browserSkillRequestSchema, migrateBrowserSkillRequestStopped } from './schema/browser-skill-requests'
 import { browserSkillSchema, migrateBrowserSkillTextVersions } from './schema/browser-skills'
 import { browserRunSchema, migrateBrowserRunBudget, migrateBrowserRunPreviewBudget, migrateBrowserRunWriteSiteRefused } from './schema/browser-runs'
-import { browserFrameSchema, migrateBrowserFramePresses, migrateBrowserFrameTrials, migrateBrowserFrameDraftRuns, migrateBrowserRequests, migrateBrowserFramePromise, migrateBrowserFrameQuery, migrateBrowserFrameWriteRefused } from './schema/browser-frames'
+import { browserFrameSchema, migrateBrowserFramePresses, migrateBrowserFrameTrials, migrateBrowserFrameDraftRuns, migrateBrowserFrameRunSteps, migrateBrowserRequests, migrateBrowserFramePromise, migrateBrowserFrameQuery, migrateBrowserFrameWriteRefused } from './schema/browser-frames'
 import { migrateOutsideWorkEvents, outsideWorkSchema } from './schema/outside-works'
 import { stepArrivalSchema } from './schema/step-arrivals'
 // lane C ▲
@@ -82,7 +82,7 @@ export { migrateSecondOpinionSetting } from './schema/agents'
 export { migrateShelfHistoryRequester } from './schema/skill-shelf'
 export { migrateBrowserExecutionMonotonic, migrateBrowserPlanSummary } from './schema/browser-plans'
 export { migrateBrowserRunBudget, migrateBrowserRunPreviewBudget, migrateBrowserRunWriteSiteRefused } from './schema/browser-runs'
-export { migrateBrowserFramePresses, migrateBrowserFrameTrials, migrateBrowserFrameDraftRuns, migrateBrowserRequests, migrateBrowserFramePromise, migrateBrowserFrameQuery, migrateBrowserFrameWriteRefused } from './schema/browser-frames'
+export { migrateBrowserFramePresses, migrateBrowserFrameTrials, migrateBrowserFrameDraftRuns, migrateBrowserFrameRunSteps, migrateBrowserRequests, migrateBrowserFramePromise, migrateBrowserFrameQuery, migrateBrowserFrameWriteRefused } from './schema/browser-frames'
 export { migrateInsightCheckedEvent } from './schema/insights'
 import { logId, logInfo } from '../lib/error-log'
 
@@ -310,6 +310,8 @@ export function initDatabase(conn: Database.Database = sqlite) {
   migrateBrowserFrameTrials(conn)
   // A real run of the member's own draft (after the trial's tables: its triggers name them).
   migrateBrowserFrameDraftRuns(conn)
+  // Which wait of a business record a run works for (after the trial's table: its trigger names it).
+  migrateBrowserFrameRunSteps(conn)
   // Drafts made before the recordings table: their recordings (after SCHEMA made the table).
   migrateBrowserSkillDraftRecordings(conn)
   // Who changed a Skill's steps and what each member saw (services/browser-skills.ts): additive columns and tables.

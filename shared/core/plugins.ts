@@ -78,7 +78,7 @@ export {
   comparePluginVersions, isArrivalStep, isStateStep, isTriggeredStep, pluginAvailableTo,
   type ConnectorUse, type CreateContentSlot, type DeclaredFieldPolicy, type FieldPolicy, type OperationKind, type OperationReach, type OperationUse, type PluginEndpoint,
   type PluginEndpointName, type PluginKind, type PluginManifest, type PluginObject, type PluginOperation, type PluginPackage, type PluginParsed,
-  PLUGIN_SETTING_KINDS, PLUGIN_STEP_STARTS, SIMILAR_BY, noFlow,
+  PLUGIN_SETTING_KINDS, PLUGIN_STEP_STARTS, SIMILAR_BY, STEP_MOVING_RESULTS, noFlow,
   type PluginSearch, type SimilarBy, type SimilarRule,
   type FlowPart, type PluginSetting,
   ACTOR_SYSTEM, CALL_ACTORS, CALL_TEXT_INPUT_MAX, EXTERNAL_ID_RE, CALL_FAILURE_KINDS, CALL_NATURES, CALL_RESULT_STATES, DATA_CLASSES, KEEP_RULES,
@@ -86,7 +86,7 @@ export {
   type PluginActCall, type PluginCall, type PluginCallInput, type PluginCallListing, type PluginCallRequest, type PluginCalling, type PluginCursor, type PluginDataField,
   type PluginDocumentCall, type PluginEvent, type PluginPoll, type PluginReadCall, type PluginReturn, type PluginReturnList, type PluginSearchCall, type PluginWork, type WorkUse,
   WORK_CONTEXT_LIMITS_MAX, WORK_CONTEXT_MAX, WORK_CONTEXT_PARTS, WORK_CONTEXT_SOURCES_MAX, WORK_READ_SOURCE, type WorkContextPart, type WorkContextSource, type WorkContextUse,
-  type PluginRole, type PluginRoleDeclaration, type ArrivalStep, type PluginStatePoint, type PluginStep, type PluginStepProcedure, type PluginStepProcedurePin, type PluginStepStart, type StateStep, type PluginUi, type PluginUpgrade, type UndoKind,
+  type PluginRole, type PluginRoleDeclaration, type ArrivalStep, type PluginStatePoint, type PluginStep, type PluginStepProcedure, type PluginStepProcedurePin, type PluginStepStart, type StateStep, type StepMovingResult, type PluginUi, type PluginUpgrade, type UndoKind,
 } from './plugin-declaration'
 export {
   CONNECTOR_ROLE_NAME_RE, FLOW_KEYS, PLUGIN_BRIDGE_VERSIONS, PLUGIN_PEEK_STATE_GROUPS, PLUGIN_STEP_TOOLS, STEP_FILE_RE, UI_ENTRY_RE,
