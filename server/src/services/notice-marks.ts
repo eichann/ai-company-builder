@@ -16,7 +16,6 @@ import type { DecideListAnswer } from '../../shared/types/decide-list'
 import type { MyTurnResult, RecordQueryResult } from '../../shared/types/records'
 import type { Clock } from '../ports/clock'
 import type { CompanyData, CompanyDataSource } from '../ports/company-data'
-import { recordOfRun } from './run-record'
 
 const APPROVAL_TYPE = 'approval'
 
@@ -53,7 +52,7 @@ export function createNoticeMarks(deps: NoticeMarkDeps) {
     return new Map(approvalIds.map(id => {
       const runId = handle.records.ledger(id)[0]?.runId
       const run = runId ? handle.aiRuns.byId(runId) : null
-      return [id, [about.get(id) ?? null, run ? recordOfRun(handle, run) : null].filter((r): r is string => r !== null)]
+      return [id, [about.get(id) ?? null, run ? handle.aiRuns.recordOf(run) : null].filter((r): r is string => r !== null)]
     }))
   }
 

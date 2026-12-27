@@ -53,7 +53,6 @@ import type { Member } from './access'
 import { ok, refuse, type Outcome, type Refusal } from './outcome'
 import { type ConcernedReading } from './record-access'
 import { RECORD_NOT_FOUND } from './records'
-import { recordOfRun } from './run-record'
 import { runRefReader } from './run-refs'
 import type { Role } from '../../shared/core/roles'
 import type { RunContinuation } from '../../shared/types/run-questions'
@@ -240,7 +239,7 @@ export function createAiRunService(deps: AiRunDeps) {
    * is as if it did not exist in the list and the detail (its record, its consultation, its operations' targets).
    */
   function shownTo(member: Member, run: AiRunRow, reads = readsNow(member)): boolean {
-    const recordId = recordOfRun(companyData.forCompany(member.companyId), run)
+    const recordId = repo(member.companyId).recordOf(run)
     return recordId === null || reads(recordId)
   }
 

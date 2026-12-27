@@ -44,7 +44,7 @@ const ALLOWANCES_REL = 'server/tests/unit/service-areas-allowances.txt'
 export const AREAS = {
   foundation: {
     label: '共通の土台',
-    files: ['access', 'outcome', 'record-access', 'readable-row', 'not-in-step', 'run-record'],
+    files: ['access', 'outcome', 'record-access', 'readable-row', 'not-in-step'],
   },
   company: {
     label: '会社と人',

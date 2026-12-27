@@ -13,7 +13,6 @@
 import { coreStepCreateTypes } from '../../shared/core/ai-runs'
 import { isAiMadeRecordSwitch, recordSwitchOfType, type AutomaticWork, type RecordSwitch } from '../../shared/core/record-switches'
 import type { CompanyDataSource } from '../ports/company-data'
-import { recordOfRun } from './run-record'
 import type { Member } from './access'
 import { refuse, type Refusal } from './outcome'
 
@@ -39,7 +38,7 @@ export function workOfRun(companyData: CompanyDataSource, companyId: string, run
   const run = handle.aiRuns.byId(runId)
   if (!run) return null
   return coreStepCreateTypes(run.step) !== undefined ? { kind: 'built-in' }
-    : recordOfRun(handle, run) !== null && run.step.includes('__') ? { kind: 'plugin-step', id: run.step } : null
+    : handle.aiRuns.recordOf(run) !== null && run.step.includes('__') ? { kind: 'plugin-step', id: run.step } : null
 }
 
 export function createOwnAiMakes(deps: OwnAiMakesDeps): OwnAiMakes {

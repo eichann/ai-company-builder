@@ -56,7 +56,7 @@
 import { Hono } from 'hono'
 import type { Context } from 'hono'
 import { services } from '../composition'
-import { refuse, type Outcome, type Refusal } from '../services/outcome'
+import type { Outcome, Refusal } from '../services/outcome'
 import { RECORD_NOT_FOUND } from '../services/records'
 import type { Member } from '../services/access'
 import { aiActor, holderAgain, keyedWrite, noteEffect, stepRunCreateRefusal } from './record-ai-auth'
@@ -100,7 +100,7 @@ recordsAiRoute.post('/decisions', aiActs, serviceBody, async (c) => {
   return keyedWrite(c, h, 'decision', body, async (now) => {
     const actor = aiActor(c, now)
     // A decision is read by its folder's people: none of a record that is still its person's alone.
-    if (pluginSteps.callOf(now.member, actor).unpressed) return answer(c, refuse('forbidden', DECISION_NOT_YET.error, { code: DECISION_NOT_YET.code }))
+    if (pluginSteps.callOf(now.member, actor).unpressed) return c.json(DECISION_NOT_YET, 403)
     const result = await decisions.record(now.member, actor, body)
     return answer(c, result, result.ok && result.value.created ? 201 : 200)
   })

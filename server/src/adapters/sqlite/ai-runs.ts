@@ -55,6 +55,16 @@ const OP_CHANGE_COLUMNS: Record<string, string> = {
   state: 'state', refKind: 'ref_kind', refId: 'ref_id', status: 'status', reconciledBy: 'reconciled_by', generation: 'generation', fingerprint: 'fingerprint',
 }
 
+/** Every kind of run says which record it works on: a new one does not compile until it does. */
+const RECORD_OF: { readonly [K in RunSubjectKind]: (conn: Database.Database, companyId: string, id: string) => string | null } = {
+  record: (_conn, _companyId, id) => id,
+  'step-arrival': (conn, companyId, id) =>
+    (conn.prepare('SELECT record_id AS recordId FROM step_arrivals WHERE company_id = ? AND id = ?').get(companyId, id) as { recordId: string | null } | undefined)?.recordId ?? null,
+  occurrence: () => null,
+  'outside-work': () => null,
+  work: () => null,
+}
+
 export function sqliteAiRunRepository(conn: Database.Database, companyId: string): AiRunRepository {
   return {
     byId(runId) {
@@ -92,6 +102,8 @@ export function sqliteAiRunRepository(conn: Database.Database, companyId: string
       return (conn.prepare('SELECT COUNT(*) AS n FROM ai_runs WHERE company_id = ? AND user_id = ? AND subject_kind = ? AND step = ? AND created_at >= ?')
         .get(companyId, userId, kind, step, atIso) as { n: number }).n
     },
+    // A kind only a newer build knows (this one put back over its rows): no record here.
+    recordOf: run => RECORD_OF[run.subject.kind]?.(conn, companyId, run.subject.id) ?? null,
     openOf(userId) {
       return toRuns(conn.prepare(`SELECT ${RUN_COLUMNS} FROM ai_runs WHERE company_id = ? AND user_id = ? AND closed_at IS NULL ORDER BY created_at DESC, id LIMIT 500`)
         .all(companyId, userId) as RunDbRow[])

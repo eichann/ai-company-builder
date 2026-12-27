@@ -62,7 +62,6 @@ import { PLUGIN_NOT_FOUND, PLUGINS_FORBIDDEN } from './plugin-service-common'
 import type { PluginShelf } from './plugin-shelf'
 import { createStepArrivals, type InstalledArrivalStep, type StepArrivalDeps } from './step-arrivals'
 import { recordReader } from '../record-access'
-import { recordOfRun } from '../run-record'
 import { currentTypes } from '../record-index'
 import { logCode, logError, logId } from '../../lib/error-log'
 
@@ -675,7 +674,7 @@ export function createPluginStepService(deps: PluginStepDeps) {
         // The member's own run only: a colleague's newer preparation does not hide the member's (review).
         const first = handle.records.ledger(taskId)[0]
         const run = first?.runId && first.actorId === member.userId ? handle.aiRuns.byId(first.runId) : null
-        const onRecord = run ? recordOfRun(handle, run) : null
+        const onRecord = run ? handle.aiRuns.recordOf(run) : null
         const ofRun = run && onRecord ? { recordId: onRecord, pluginId: parsePluginRunStep(run.step)?.pluginId } : null
         const ofConsultation = first && !first.runId && first.conversationId && first.actorId === member.userId
           ? handle.pluginSteps.consultationStep(member.userId, first.conversationId) : null
@@ -836,7 +835,7 @@ export function createPluginStepService(deps: PluginStepDeps) {
       if (runId === null) return asked
       const run = handle.aiRuns.byId(runId)
       if (!run) return { asked: false, inRun: true, unpressed: false }
-      const recordId = recordOfRun(handle, run)
+      const recordId = handle.aiRuns.recordOf(run)
       const bound = recordId === null ? null : parsePluginRunStep(run.step)
       // A run something from outside began was brought by nobody's press, whoever brought its record there.
       const turn = !!bound && run.subject.kind === 'record' && installedStep(member.companyId, bound.pluginId, bound.step)?.step.start === 'ai_turn'
@@ -859,7 +858,7 @@ export function createPluginStepService(deps: PluginStepDeps) {
       const handle = companyData.forCompany(member.companyId)
       const { aiRuns, records } = handle
       const run = by.runId ? aiRuns.byId(by.runId) : null
-      const onRecord = run ? recordOfRun(handle, run) : null
+      const onRecord = run ? handle.aiRuns.recordOf(run) : null
       const bound = run && onRecord ? parsePluginRunStep(run.step) : null
       const [id, pluginId] = onRecord && bound ? [onRecord, bound.pluginId] : [by.recordId, by.pluginId]
       const row = id && pluginId ? records.byIds([id])[0] : undefined
@@ -896,7 +895,7 @@ export function createPluginStepService(deps: PluginStepDeps) {
       // The meeting an `opens_on` run is for has its まとまり now (chosen while it ran): it may still close its own record, and nothing else.
       const handle = companyData.forCompany(companyId)
       const { records } = handle
-      const onRecord = run.subject ? recordOfRun(handle, { subject: run.subject }) : null
+      const onRecord = run.subject ? handle.aiRuns.recordOf({ subject: run.subject }) : null
       const stands = onRecord === null
         || openingStands(companyId, bound.pluginId, inst.step, records.byIds([onRecord])[0], parseFields(records.states([onRecord])[0]?.fields))
       const ceiling = (s: PluginStep): PluginStep => !stands ? { ...s, tools: s.tools.filter(t => t === 'records'), connectorRoles: [], creates: [], computes: [], ...(s.actions ? { actions: s.actions.filter(x => x.startsWith(`${s.for?.type ?? (isArrivalStep(s) ? s.when.about : '')}.`)) } : {}) }
