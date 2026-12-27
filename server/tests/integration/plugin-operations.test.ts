@@ -450,28 +450,76 @@ describe('one write per outside object at a time', () => {
   })
 })
 
-describe('a value outside that ACB has no word for', () => {
+describe('a value outside that the record does not hold', () => {
   const member = { companyId: CO, userId: 'op-member', role: 'member' }
+  const EXT = '1000000007'
+  const direct = (fields: Json) => person('op-member', 'POST', `/records/${recordOf(EXT)}/operations/update_deal`, update(recordOf(EXT), fields))
+  const prepare = (fields: Json) => services.pluginOperations.prepareApproval(member, { kind: 'human' }, 'sample-sales', recordOf(EXT), 'update_deal', { expectedVersion: versionOf(recordOf(EXT)), fields }) as Promise<Json>
+  const approve = (payload: Json) => services.pluginOperations.executeApproved(owner, { userId: 'op-member', actorKind: 'human', conversationId: null }, payload, '確認した') as Promise<Json>
   const mapping = async (text: string) => expect((await services.plugins.saveMapping(owner, 'sample-sales', { text, acknowledgeAuto: ACK })).ok).toBe(true)
 
   it('is not written over, directly or by an approval; another field of the record still is', async () => {
-    const id = recordOf('1000000007')
     // The mapping lists neither what the confidence nor the stage becomes there.
     await mapping(MAPPING.replace('medium: b, ', '').replace('appointmentscheduled: first_meeting, ', ''))
     try {
       fake.changeDealOutside('1000000007', { juchu_kakudo: 'medium', dealstage: 'appointmentscheduled' })
       const n = patches()
-      const direct = await person('op-member', 'POST', `/records/${id}/operations/update_deal`, update(id, { confidence: 'a' }))
-      expect(direct).toMatchObject({ status: 409, body: { code: 'OUTSIDE_VALUE_UNKNOWN', fields: ['confidence'] } })
-      expect(direct.body.error).toContain('管理者に相談')
-      expect(await services.pluginOperations.prepareApproval(member, { kind: 'human' }, 'sample-sales', id, 'update_deal', { expectedVersion: versionOf(id), fields: { stage: 'final' } }))
-        .toMatchObject({ ok: false, body: { code: 'OUTSIDE_VALUE_UNKNOWN', fields: ['stage'] } })
+      expect(await direct({ confidence: 'a' })).toMatchObject({ status: 409, body: { code: 'OUTSIDE_VALUE_UNKNOWN', fields: ['confidence'] } })
+      // What lets it go on: the administrator adds the value to the mapping.
+      const stage = await prepare({ stage: 'final' })
+      expect(stage).toMatchObject({ ok: false, body: { code: 'OUTSIDE_VALUE_UNKNOWN', fields: ['stage'] } })
+      expect(stage.body.error).toBe('HubSpot の「段階」の新しい値を、まだ記録に取り込めていません。上書きしないよう、何も変えていません。管理者に、この値を「読み替え表」に足してもらうと進められます')
       expect(patches()).toBe(n)
-      expect((await person('op-member', 'POST', `/records/${id}/operations/update_deal`, update(id, { next_step: '別の欄は書ける' }))).status).toBe(200)
+      expect((await direct({ next_step: '別の欄は書ける' })).status).toBe(200)
     } finally {
       fake.changeDealOutside('1000000007', { juchu_kakudo: 'high', dealstage: 'qualifiedtobuy' })
       await mapping(MAPPING)
     }
+  })
+
+  it('a text too long for the record: not written over, directly, by a request or by one approved already; shortened there, it goes on', async () => {
+    await person('op-member', 'POST', `/records/${recordOf(EXT)}/operations/refresh_deal`, {})
+    const asked = await prepare({ stage: 'final', next_step: '頼んだ値' })
+    expect(asked.ok).toBe(true)
+    const long = '長'.repeat(501)
+    fake.changeDealOutside(EXT, { hs_next_step: long })
+    const n = patches()
+    const refused = { code: 'OUTSIDE_VALUE_UNKNOWN', fields: ['next_step'], error: expect.stringContaining('HubSpot で短くするなどしてから') }
+    expect(await direct({ next_step: '上書き' })).toMatchObject({ status: 409, body: refused })
+    expect(await prepare({ stage: 'final', next_step: '上書き' })).toMatchObject({ ok: false, body: refused })
+    // One made on the long text itself, before this was asked.
+    const payload = asked.value.payload
+    expect(await approve({ ...payload, changes: payload.changes.map((c: Json) => (c.field === 'next_step' ? { ...c, rawBefore: long } : c)) })).toMatchObject({ ok: false, body: refused })
+    expect([patches(), fake.deal(EXT)!.properties.hs_next_step]).toEqual([n, long])
+    fake.changeDealOutside(EXT, { hs_next_step: '短くした' })
+    await person('op-member', 'POST', `/records/${recordOf(EXT)}/operations/refresh_deal`, {})
+    expect((await direct({ next_step: '上書きできる' })).status).toBe(200)
+  })
+
+  it('a record not written for a number of another one: what changed there with it is not written over', async () => {
+    const was = db.prepare("SELECT rowid, definition FROM record_types WHERE company_id = ? AND name = 'deal' ORDER BY version DESC LIMIT 1").get(CO) as Json
+    db.prepare('UPDATE record_types SET definition = ? WHERE rowid = ?').run(JSON.stringify({ ...JSON.parse(was.definition), unique: { one_step: { label: '次のアクション', fields: ['next_step'] } } }), was.rowid)
+    try {
+      fake.changeDealOutside('1000000006', { hs_next_step: '同じ番号' })
+      await person('op-owner', 'POST', `/records/${recordOf('1000000006')}/operations/refresh_deal`, {})
+      const n = patches()
+      fake.changeDealOutside(EXT, { hs_next_step: '同じ番号', juchu_kakudo: 'low' })
+      expect(await direct({ confidence: 'b' })).toMatchObject({ status: 409, body: { code: 'OUTSIDE_VALUE_UNKNOWN', fields: ['confidence'], error: expect.stringContaining('番号などが重なっていないか') } })
+      expect(await prepare({ stage: 'final', confidence: 'b' })).toMatchObject({ ok: false, body: { code: 'OUTSIDE_VALUE_UNKNOWN', fields: ['confidence'] } })
+      expect([patches(), fake.deal(EXT)!.properties.juchu_kakudo]).toEqual([n, 'low'])
+      fake.changeDealOutside(EXT, { hs_next_step: '別の番号' })
+      await person('op-member', 'POST', `/records/${recordOf(EXT)}/operations/refresh_deal`, {})
+      expect((await direct({ confidence: 'b' })).status).toBe(200)
+    } finally { db.prepare('UPDATE record_types SET definition = ? WHERE rowid = ?').run(was.definition, was.rowid) }
+  })
+
+  it('a text there in another spelling of the same letters, and one emptied there, stop nothing', async () => {
+    fake.changeDealOutside(EXT, { hs_next_step: 'ガイドを送る'.normalize('NFD') })
+    await person('op-member', 'POST', `/records/${recordOf(EXT)}/operations/refresh_deal`, {})
+    expect((await direct({ next_step: '一つ目' })).status).toBe(200)
+    fake.changeDealOutside(EXT, { hs_next_step: '' })
+    await person('op-member', 'POST', `/records/${recordOf(EXT)}/operations/refresh_deal`, {})
+    expect((await direct({ next_step: '二つ目' })).status).toBe(200)
   })
 })
 

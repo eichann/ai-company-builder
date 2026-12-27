@@ -201,8 +201,8 @@ export function createPluginOperationService(deps: PluginOperationDeps) {
         const seen = importer.applyOne(member.companyId, plugin, link.accountId, link.object, outside, {}, null, null)
         const held = outside.settle()
         if (held) return held
-        const unreadable = importer.overUnreadable(plugin, link.object, outside.properties, names)
-        if (unreadable) return unreadable
+        const notHeld = importer.overNotHeld(member.companyId, plugin, link.object, recordId, outside.properties, names)
+        if (notHeld) return notHeld
         if (seen?.changed) {
           const now = externalToAcb(pkg, plugin.mapping, link.object, outside.properties).values
           return conflict(words(member.companyId, pluginId).changedFirst, 'VERSION_CONFLICT', {

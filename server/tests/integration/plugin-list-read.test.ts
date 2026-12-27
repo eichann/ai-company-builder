@@ -554,6 +554,8 @@ describe('someone opens the list (the practice CRM)', () => {
 describe('a help desk of another shape', () => {
   interface Ticket { no: string; subject: string; prio: string; changed: string; agent?: string; slot?: string; queue?: string; /** Merged there: asked for, this one answers. */ into?: string }
   let inUse = true
+  /** Asked for by its id, this one answers 503. */
+  let down: string | null = null
   let tickets: Ticket[]
   let sent: ConnectorCall[]
   let imports: Json
@@ -579,6 +581,7 @@ describe('a help desk of another shape', () => {
     async call(_c: string, _p: unknown, call: ConnectorCall) {
       sent.push(call)
       if (call.endpoint === 'get') {
+        if (call.id === down) return { ok: false, kind: 'unavailable', reason: 'unavailable', status: 503 }
         const asked = tickets.find(t => t.no === call.id)
         const one = asked?.into ? tickets.find(t => t.no === asked.into) : asked
         return one ? { ok: true, status: 200, body: one } : { ok: false, kind: 'refused', reason: 'refused', status: 404 }
@@ -736,6 +739,28 @@ describe('a help desk of another shape', () => {
       expect((await imports.run(member, 'desk-support')).value.status).toBe('complete')
       expect(slots()).toEqual({ 21: 'B', 22: 'A', 23: 'C' })
       expect(leftOut()).toEqual(['24'])
+    })
+
+    it('more than fifty of them: the fifty newest are kept', async () => {
+      later(MINUTE)
+      tickets.push(...Array.from({ length: 60 }, (_, i) => ({ no: `${100 + i}`, subject: '重なった人', prio: 'P2', slot: 'A', changed: at((60 - i) * 1000) })))
+      await open()
+      later(6 * MINUTE)
+      tickets.push({ no: '200', subject: '重なった人', prio: 'P2', slot: 'A', changed: at(0) })
+      await open()
+      expect(leftOut()).toEqual([...Array.from({ length: 49 }, (_, i) => `${111 + i}`), '200'])
+    })
+
+    it('one that cannot be read for now does not keep those behind it waiting', async () => {
+      tickets.push({ no: '24', subject: 'もう一人', prio: 'P2', slot: 'C', changed: at(0) })
+      later(6 * MINUTE)
+      await open()
+      expect(leftOut()).toEqual(['22', '24'])
+      down = '22'
+      try {
+        for (let i = 0; i < 3; i++) { later(61 * MINUTE); if (i === 1) change('23', { slot: 'D' }); await open() }
+        expect([slots()[24], leftOut()]).toEqual(['C', ['22']])
+      } finally { down = null }
     })
 
     it('while the business is off nothing is asked for and it stays remembered; on again, it comes in', async () => {

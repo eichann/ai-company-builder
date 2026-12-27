@@ -128,8 +128,8 @@ export function createListReads(deps: ListReadDeps) {
     taken.set(key, of)
     return of
   }
-  /** When what was left out was last asked for, by the same key. */
-  const leftOutAsked = new Map<string, number>()
+  /** When what was left out was last asked for, and how often, by the same key. */
+  const leftOutAsked = new Map<string, { atMs: number; times: number }>()
 
   const within = (now: number, from: number, until: number) => now >= from && now < until
 
@@ -158,7 +158,9 @@ export function createListReads(deps: ListReadDeps) {
 
   function leftOutNow(before: readonly string[], took: ReadonlyMap<string, Taken>, settled: ReadonlySet<string>): string[] {
     const left = new Set(before.filter(id => !settled.has(id)))
-    for (const [id, t] of took) { if (t.leftOut && !settled.has(id)) left.add(id); else left.delete(id) }
+    // The newest last: a pass goes from the newest on, and may read an older one again.
+    const at = (t: Taken) => (t.modified === null ? 0 : Date.parse(t.modified))
+    for (const [id, t] of [...took].sort(([, a], [, b]) => at(a) - at(b))) { left.delete(id); if (t.leftOut && !settled.has(id)) left.add(id) }
     return [...left].slice(-LEFT_OUT_MAX)
   }
 
@@ -166,9 +168,13 @@ export function createListReads(deps: ListReadDeps) {
   async function again(companyId: string, plugin: ActivePlugin, accountId: string, object: string, leftOut: readonly string[], precheck: Precheck, deadline: number, cache: ReadCache, together: NoticesTogether): Promise<Set<string>> {
     const key = takenKey(companyId, plugin, object)
     const now = clock.nowMs()
-    if (leftOut.length === 0 || within(now, leftOutAsked.get(key) ?? -Infinity, (leftOutAsked.get(key) ?? -Infinity) + LEFT_OUT_AGAIN_MS)) return new Set()
-    leftOutAsked.set(key, now)
-    const settled = await steps.readLeftOut(companyId, plugin, accountId, object, leftOut, precheck, deadline, cache, together)
+    const last = leftOutAsked.get(key)
+    if (leftOut.length === 0 || (last && within(now, last.atMs, last.atMs + LEFT_OUT_AGAIN_MS))) return new Set()
+    const times = (last?.times ?? 0) + 1
+    leftOutAsked.set(key, { atMs: now, times })
+    // From one further on each time: one that cannot be read ends the round, and must not keep those behind it waiting for good.
+    const from = (times - 1) % leftOut.length
+    const settled = await steps.readLeftOut(companyId, plugin, accountId, object, [...leftOut.slice(from), ...leftOut.slice(0, from)], precheck, deadline, cache, together)
     for (const id of settled) { const t = takenOf(companyId, plugin, object).get(id); if (t) t.leftOut = false }
     return settled
   }

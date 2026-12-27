@@ -63,9 +63,18 @@ export const outsideWords = (s: string) => ({
   autoAcknowledgement: `この欄の変更をきっかけに動く ${s} のワークフローがないか確かめました`,
 })
 
-/** A change refused because ACB has no word for what these fields (their labels) hold outside now. */
-export const outsideValueUnknown = (s: string, fields: readonly string[]) =>
-  `いま ${s} の「${fields.join('」「')}」に、ACB では読めない値が入っています。上書きしないよう、何も変えていません。管理者に相談してください`
+/** Why a record does not hold what a field is outside now: no word for it in the mapping, a value it cannot keep, or the record was not written. */
+export type WhyNotHeld = 'no-word' | 'not-kept' | 'behind'
+
+/** A change refused because the record does not hold what these fields (their labels) are outside now, and what lets it go on. */
+export function outsideValueNotHeld(s: string, fields: readonly string[], why: WhyNotHeld): string {
+  const next: Record<WhyNotHeld, string> = {
+    'no-word': '管理者に、この値を「読み替え表」に足してもらうと進められます',
+    'not-kept': `長すぎるなど、記録に入らない値です。${s} で短くするなどしてから、もう一度お試しください。直せない時は、管理者に相談してください`,
+    behind: `ほかの記録と番号などが重なっていないか、${s} で確かめてください。分からない時は、管理者に相談してください`,
+  }
+  return `${s} の「${fields.join('」「')}」の新しい値を、まだ記録に取り込めていません。上書きしないよう、何も変えていません。${next[why]}`
+}
 
 export type OutsideWords = ReturnType<typeof outsideWords>
 

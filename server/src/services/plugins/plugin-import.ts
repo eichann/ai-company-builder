@@ -41,7 +41,7 @@ import { RECORD_NOT_FOUND } from '../records'
 import { CONTACT_OBJECT, PLUGIN_NOT_FOUND, PLUGINS_FORBIDDEN, storeBusinessTypes } from './plugins'
 import { refusingUniqueOverlap } from './plugin-service-common'
 import { outsideName, outsideWords } from '../outside-words'
-import { outsideValueUnknown } from '../../../shared/core/outside-words'
+import { outsideValueNotHeld, type WhyNotHeld } from '../../../shared/core/outside-words'
 import { logCode, logId, logWarn } from '../../lib/error-log'
 
 export const IMPORT_TIME_LIMIT_MS = 5 * 60_000
@@ -264,13 +264,29 @@ export function createPluginImportService(deps: PluginImportDeps) {
     return { recordId: result.recordId, created: result.created, changed: result.changed }
   }
 
-  /** `fields` may not be changed over what `properties`, just read outside, holds: ACB shows an older value of one of them. */
-  function overUnreadable(plugin: ActivePlugin, object: string, properties: ExternalProperties, fields: readonly string[]): Refusal | null {
-    const unreadable = unreadableFields({ manifest: plugin.manifest, types: plugin.types }, plugin.mapping, object, properties, fields)
-    if (unreadable.length === 0) return null
+  /**
+   * Of `fields`, those whose value outside (`properties`, just read and handed to `applyOne`) the record does not hold, and
+   * why: whoever changes one sees an older value, not the one they would replace. Not one the answer does not name.
+   */
+  function notHeld(companyId: string, plugin: ActivePlugin, object: string, recordId: string, properties: ExternalProperties, fields: readonly string[]): Map<string, WhyNotHeld> {
+    const pkg = { manifest: plugin.manifest, types: plugin.types }
+    const rules = plugin.mapping.objects[object]?.fields
+    const out = new Map<string, WhyNotHeld>(unreadableFields(pkg, plugin.mapping, object, properties, fields)
+      .map(f => [f, rules?.[f].values || rules?.[f].people ? 'no-word' : 'not-kept']))
+    // A summary is not taken in (`applyOne`).
+    const values = Object.entries(externalToAcb(pkg, plugin.mapping, object, properties).values).filter(([f]) => f !== 'summary' && fields.includes(f))
+    for (const [f, why] of writer.notHeld(companyId, recordId, Object.fromEntries(values))) out.set(f, why)
+    return out
+  }
+
+  /** The refusal to change `fields` over a value outside that the record does not hold (`notHeld`). */
+  function overNotHeld(companyId: string, plugin: ActivePlugin, object: string, recordId: string, properties: ExternalProperties, fields: readonly string[]): Refusal | null {
+    const not = notHeld(companyId, plugin, object, recordId, properties, fields)
+    const why = [...not.values()][0]
+    if (why === undefined) return null
     const type = plugin.types[plugin.manifest.objects[object]?.recordType ?? '']
-    const said = outsideValueUnknown(outsideName(plugin.manifest), unreadable.map(f => type?.fields[f]?.label ?? f))
-    return refuse('conflict', said, { code: 'OUTSIDE_VALUE_UNKNOWN', fields: unreadable })
+    const labels = [...not].filter(([, w]) => w === why).map(([f]) => type?.fields[f]?.label ?? f)
+    return refuse('conflict', outsideValueNotHeld(outsideName(plugin.manifest), labels, why), { code: 'OUTSIDE_VALUE_UNKNOWN', fields: [...not.keys()] })
   }
 
   /**
@@ -728,7 +744,8 @@ export function createPluginImportService(deps: PluginImportDeps) {
     verifyAccount,
     precheckFor,
     applyOne,
-    overUnreadable,
+    notHeld,
+    overNotHeld,
     isOlder,
     propertiesOf,
     bringIn,
