@@ -23,7 +23,8 @@ export type Applied =
   | { ok: true; story: WorkStory; replaced: Replaced[] }
   | { ok: false; code: 'NOT_ONE_PLACE' | 'DRAWN_FROM_ANOTHER' | 'NUMBER_USED' | 'BAD_STORY'; error: string; [detail: string]: unknown }
 
-const spot = (at: string) => at.normalize('NFC').replace(/\s+/g, '')
+/** A number however it was written: `s2 > s4` is `s2>s4`. */
+export const spot = (at: string) => at.normalize('NFC').replace(/\s+/g, '')
 
 export function applyStoryChanges(before: WorkStory, changes: StoryChanges, now: { rev: number; base: WorkStory | null }): Applied {
   const replaced: Replaced[] = []

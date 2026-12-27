@@ -2,7 +2,7 @@
  * The AI's tools of 「仕事の説明」 (electron/features/work-stories). What a person said must not fall out on the way through
  * the AI, and what the AI was told is what is saved:
  * - only the places handed over change; all of a call's changes stand or none does; what a change took away is answered;
- * - a draft that moved is changed where it stands now, once; a picture drawn from an older draft is not put over a newer one;
+ * - a draft that moved is changed where it stands now, once, and never when that takes away what another consultation wrote; a picture drawn from an older draft is not put over a newer one;
  * - a number the earlier version gives to another box is not given to a new one;
  * - no answer to a write is never said to be a failure;
  * - a long story is answered by its numbers, with what was not read named;
@@ -80,6 +80,12 @@ test('a draft another consultation changed meanwhile: the same places are change
   assert.equal((await once.write({ id: ID, changes: { notes: [{ at: 's3', add: '控えは紙' }] } })).rev, 3)
   assert.deepEqual(once.state.draft!.story.notes, [...other.notes, { at: 's3', text: '控えは紙' }])
 
+  // Another consultation wrote at the same number: the list the AI meant to put in its place is another one now.
+  const there = story({ notes: [...story().notes, { at: 's1', text: 'ほかの相談で書いた' }] })
+  const same = world({ rev: 1, base: null, story: story() }, { beforePut: s => { if (s.draft!.rev === 1) s.draft = { rev: 2, base: null, story: there } } })
+  assert.equal((await same.write({ id: ID, changes: { notes: [{ at: 's1', set: ['月に4回'] }] } })).code, 'DRAFT_MOVED')
+  assert.deepEqual(same.state.draft!.story, there)
+
   const twice = world({ rev: 1, base: null, story: story() }, { beforePut: moved(2) })
   assert.equal((await twice.write({ id: ID, changes: { notes: [{ at: 's3', add: '控えは紙' }] } })).code, 'DRAFT_MOVED')
 
@@ -99,8 +105,11 @@ test('after handing over: the first change starts from the newest version, and a
   const again = (box: string) => w.write({ id: ID, changes: { picture: [{ find: 's3["渡す"]', replace: `s3["渡す"] --> ${box}` }] } })
   const said = await again('s4["部長に聞く"]')
   assert.deepEqual([said.code, said.numbers, said.next_number], ['NUMBER_USED', ['s4'], 's5'])
+  // Told the same by a read and by a change that draws nothing.
+  assert.equal((await w.read({ id: ID })).next_number, 's5')
+  assert.equal((await w.write({ id: ID, changes: { title: '備品' } })).next_number, 's5')
   // The same box put back is the same box.
-  assert.equal((await again('s4["注文する"]')).rev, 2)
+  assert.equal((await again('s4["注文する"]')).rev, 3)
 })
 
 test('making one: the record is linked by its id; no answer from the server is never said to be a failure', async () => {
@@ -121,10 +130,13 @@ test('reading: a box comes with its arrows and the lines of the picture it is in
   const { places } = await w.read({ id: ID, at: ['s4'] })
   assert.deepEqual(places, [{ at: 's4', notes: [{ at: 's2>s4', text: '残り2個から' }], open: story().open, picture_lines: ['  s2 -->|いいえ| s4["注文する"]'] }])
 
-  const long = world({ rev: 5, base: null, story: story({ notes: ['s1', 's2', 's3'].map(at => ({ at, text: at + 'あ'.repeat(30_000) })) }) })
+  const spaced = world({ rev: 5, base: null, story: story({ notes: [{ at: 's2 > s4', text: '残り2個から' }] }) })
+  assert.equal((await spaced.read({ id: ID, at: ['s4'] })).places[0].notes.length, 1)
+
+  const long = world({ rev: 5, base: null, story: story({ from: [{ at: 's4', was: ['s9'] }], notes: ['s1', 's2', 's3'].map(at => ({ at, text: at + 'あ'.repeat(30_000) })) }) })
   const whole = await long.read({ id: ID })
   assert.ok(whole.too_long && !('story' in whole))
-  assert.deepEqual([whole.flow, whole.explained_at], [story().flow, ['s1', 's2', 's3']])
+  assert.deepEqual([whole.flow, whole.trouble, whole.from, whole.explained_at], [story().flow, '毎回聞かれる', [{ at: 's4', was: ['s9'] }], ['s1', 's2', 's3']])
   const some = await long.read({ id: ID, at: ['s1', 's2', 's3'] })
   assert.deepEqual([some.places.map((p: { at: string }) => p.at), some.not_read], [['s1'], ['s2', 's3']])
   assert.match((await world({ rev: 1, base: null, story: story({ notes: [{ at: 's1', text: 'あ'.repeat(90_000) }] }) }).read({ id: ID, at: ['s1'] })).cut, /途中まで/)

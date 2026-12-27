@@ -10,10 +10,12 @@ import { recordToolDisplay } from '../../../shared/acb-tool-displays'
 import { recordMentionHref } from '../../../shared/record-mentions'
 import { RecordsApiError, type RecordTurnAccess } from '../../records/api'
 import type { ExtraRecordTools, RecordToolDescriptor } from '../../records/tools'
-import { applyStoryChanges, nextNumber, type Replaced, type StoryChanges } from './changes'
+import { applyStoryChanges, nextNumber, spot, type Replaced, type StoryChanges } from './changes'
 
 /** The longest answer of a read; a longer story is read by its numbers. */
 const READ_MAX = 50_000
+/** 「困っている事」 of a story too long to answer whole. */
+const TROUBLE_MAX = 5_000
 /** Boxes still without an explanation, named in an answer. */
 const BARE_NAMED = 20
 
@@ -72,7 +74,7 @@ interface StoryView {
   draft: { rev: number; base: number | null; story: WorkStory } | null
 }
 /** What the caller writes on from: their draft, or the newest 「今の姿」 handed over. */
-interface Standing { story: WorkStory; rev: number; base: number | null; newest: number | null }
+interface Standing { story: WorkStory; rev: number; base: number | null; baseStory: WorkStory | null; newest: number | null }
 
 const err = (error: string, code: string, more: object = {}) => JSON.stringify({ error, code, ...more })
 
@@ -88,13 +90,15 @@ export function createWorkStoryTools(access: RecordTurnAccess, signal?: AbortSig
     const view = await access.call('GET', `/work-stories/${encodeURIComponent(id)}`, undefined, signal) as StoryView
     const now = view.versions.filter(v => v.kind === 'now' && !v.erased).map(v => v.version)
     const newest = now.length > 0 ? Math.max(...now) : null
-    if (view.draft) return { story: view.draft.story, rev: view.draft.rev, base: view.draft.base, newest }
-    const story = newest === null ? null : await versionOf(id, newest)
-    return story && { story, rev: 0, base: newest, newest }
+    const base = view.draft ? view.draft.base : newest
+    const baseStory = base === null ? null : await versionOf(id, base)
+    if (view.draft) return { story: view.draft.story, rev: view.draft.rev, base, baseStory, newest }
+    return baseStory && { story: baseStory, rev: 0, base, baseStory, newest }
   }
 
   async function create(given: Pick<WorkStory, 'title' | 'trouble' | 'flow' | 'notes' | 'open'>): Promise<string> {
-    const story: WorkStory = { format: WORK_STORY_FORMAT, ...given, from: [] }
+    const numbered = (notes: WorkStory['notes']) => notes.map(n => ({ ...n, at: spot(n.at) }))
+    const story: WorkStory = { format: WORK_STORY_FORMAT, ...given, notes: numbered(given.notes), open: numbered(given.open), from: [] }
     const problems = workStoryProblems(story)
     if (problems.length > 0) return err('仕事の説明の形になりませんでした。何も作っていません。', 'BAD_STORY', { problems: problems.slice(0, 20) })
     const made = await access.call('POST', '/work-stories', { story, requestId: newId() }, signal) as { id: string; rev: number }
@@ -102,22 +106,25 @@ export function createWorkStoryTools(access: RecordTurnAccess, signal?: AbortSig
   }
 
   async function change(id: string, changes: StoryChanges): Promise<string> {
-    // Moved between the read and the save (another consultation of the same person): the same places once more, on what is there now.
-    for (let again = false; ; again = true) {
+    // Moved between the read and the save (another consultation of the same person): the same places once more, on what is there now —
+    // unless that would take away something else than what the AI meant to.
+    let meant: string | null = null
+    for (;;) {
       const from = await standing(id)
       if (!from) return err('この仕事の説明には、続きを書ける文がありません。', 'NOTHING_TO_CHANGE')
-      const drawn = changes.picture !== undefined || changes.redraw !== undefined
-      const base = drawn && from.base !== null ? await versionOf(id, from.base) : null
-      const done = applyStoryChanges(from.story, changes, { rev: from.rev, base })
+      const done = applyStoryChanges(from.story, changes, { rev: from.rev, base: from.baseStory })
       if (!done.ok) { const { ok: _, ...said } = done; return JSON.stringify(said) }
+      const takes = JSON.stringify(done.replaced)
+      if (meant !== null && takes !== meant) return err('同じ所が、ほかの相談で書き変わりました。もう一度読んでから直してください。何も変えていません。', 'DRAFT_MOVED')
       try {
         const saved = await access.call('PUT', `/work-stories/${encodeURIComponent(id)}/draft`, { story: done.story, rev: from.rev, base: from.base }, signal) as { rev: number }
         return JSON.stringify({
-          id, rev: saved.rev, ...takenAway(done.replaced), ...toAskNext(done.story, base),
+          id, rev: saved.rev, ...takenAway(done.replaced), ...toAskNext(done.story, from.baseStory),
           ...(from.newest !== null && from.newest !== from.base ? { newer_version: from.newest } : {}),
         })
       } catch (error) {
-        if (again || !(error instanceof RecordsApiError) || error.code !== 'DRAFT_MOVED') throw error
+        if (meant !== null || !(error instanceof RecordsApiError) || error.code !== 'DRAFT_MOVED') throw error
+        meant = takes
       }
     }
   }
@@ -135,7 +142,7 @@ export function createWorkStoryTools(access: RecordTurnAccess, signal?: AbortSig
           const input = parsed.data as { id: string; version?: number; at?: string[] }
           if (input.version === undefined) {
             const here = await standing(input.id)
-            return here ? readingOf(here.story, input.at, { id: input.id, rev: here.rev, base: here.base }) : err('読める文がありません。', 'NOTHING_TO_READ')
+            return here ? readingOf(here.story, input.at, { id: input.id, rev: here.rev, base: here.base }, here.baseStory) : err('読める文がありません。', 'NOTHING_TO_READ')
           }
           const story = await versionOf(input.id, input.version)
           return story ? readingOf(story, input.at, { id: input.id, version: input.version }) : err('この版の中身は消されています。', 'ERASED')
@@ -167,28 +174,28 @@ function toAskNext(story: WorkStory, base: WorkStory | null = null) {
   return {
     next_number: nextNumber([story, base]),
     bare: bare.slice(0, BARE_NAMED).map(b => ({ at: b, words: boxes.get(b) })), bare_count: bare.length, open_count: story.open.length,
-    ...(loose.length > 0 ? { not_in_picture: [...new Set(loose.map(n => n.at))] } : {}),
+    ...(loose.length > 0 ? { not_in_picture: [...new Set(loose.map(n => spot(n.at)))] } : {}),
     ...(boxes.size === 0 ? { picture_cannot_be_read: true } : {}),
   }
 }
 
 /** The story as the AI reads it: whole, by its numbers, or — too long to answer at once — its picture and where the texts are. */
-export function readingOf(story: WorkStory, wanted: string[] | undefined, head: object): string {
+export function readingOf(story: WorkStory, wanted: string[] | undefined, head: object, base: WorkStory | null = null): string {
   if (!wanted) {
-    const whole = JSON.stringify({ ...head, story, ...toAskNext(story) })
+    const whole = JSON.stringify({ ...head, story, ...toAskNext(story, base) })
     if (whole.length <= READ_MAX) return whole
-    const written = new Map<string, number>()
-    for (const n of story.notes) written.set(n.at, (written.get(n.at) ?? 0) + 1)
-    return JSON.stringify({ ...head, title: story.title, flow: story.flow, explained_at: [...written.keys()], open_at: [...new Set(story.open.map(n => n.at))], ...toAskNext(story), too_long: '長いので、説明の文は入れていません。at で番号を指定して読んでください。' })
+    const places = (notes: WorkStory['notes']) => [...new Set(notes.map(n => spot(n.at)))]
+    const trouble = story.trouble.length > TROUBLE_MAX ? { trouble_cut: `${story.trouble.slice(0, TROUBLE_MAX)}…（長いので途中まで。書き戻さないでください）` } : { trouble: story.trouble }
+    return JSON.stringify({ ...head, title: story.title, ...trouble, flow: story.flow, from: story.from, explained_at: places(story.notes), open_at: places(story.open), ...toAskNext(story, base), too_long: '長いので、説明の文は入れていません。at で番号を指定して読んでください。' })
   }
   const { boxes } = readFlow(story.flow)
   const lines = story.flow.split('\n')
   const places: object[] = []
   let size = 0
   for (const [i, asked] of wanted.entries()) {
-    const at = asked.replace(/\s+/g, '')
+    const at = spot(asked)
     // A box with the arrows that start or end there; anything else is that place alone.
-    const here = (n: { at: string }) => n.at === at || (boxes.has(at) && n.at.split('>').includes(at))
+    const here = (n: { at: string }) => spot(n.at) === at || (boxes.has(at) && spot(n.at).split('>').includes(at))
     const named = boxes.has(at) ? new RegExp(`(?<![\\p{L}\\p{N}_])${at}(?![\\p{L}\\p{N}_])`, 'u') : null
     const place = { at, notes: story.notes.filter(here), open: story.open.filter(here), ...(named ? { picture_lines: lines.filter(l => named.test(l)) } : {}) }
     size += JSON.stringify(place).length
