@@ -64,6 +64,8 @@ interface World {
   pressGapMs?: number
   /** The agent's operator stays for the whole piece of work. */
   stays?: true
+  /** The operator is not sent the picture. */
+  unseen?: true
 }
 
 /** A pre-approved Skill's run (no card, no preview): only the work's loop. */
@@ -143,7 +145,7 @@ function world(o: World) {
     async resolve() { return { ok: true, cli: { path: '/bin/operator', pathDirs: ['/bin'] } } },
     async step(job) {
       call('ask'); jobs.push(job)
-      return o.operatorFails === true || o.operatorFails?.includes(jobs.length) ? { ok: false, code: 'cancelled' } : { ok: true, text: o.answers[n++] ?? '{"do":"stop","why":"blocked","unread":[]}' }
+      return o.operatorFails === true || o.operatorFails?.includes(jobs.length) ? { ok: false, code: 'cancelled' } : { ok: true, text: o.answers[n++] ?? '{"do":"stop","why":"blocked","unread":[]}', ...(o.unseen ? { unseen: true as const } : {}) }
     },
   }
   /** The staying operator, as it was opened, asked and closed. */
@@ -235,6 +237,16 @@ test('an operator that stays is opened once for the preview and the work and clo
   await both.approve()
   await words
   assert.deepEqual(both.staying, ['open', 'work-preview', 'work', 'close'])
+})
+
+test('a picture the operator was not sent: a press by position is refused, nothing is pressed, and it is told why; by number it presses as ever', async () => {
+  const aim = (): BrowserAim => ({ ok: true, role: 'button', logLabel: '登録' })
+  const POINT = '{"do":"click","x":10,"y":20}'
+  const presses = (w: ReturnType<typeof world>) => w.calls.filter(c => c.startsWith('act click')).length
+  const [sent, unsent, byRef] = [world({ answers: [POINT, DONE], aim }), world({ answers: [POINT, DONE], aim, unseen: true }), world({ answers: [CLICK, DONE], unseen: true })]
+  for (const w of [sent, unsent, byRef]) await w.run()
+  assert.deepEqual([sent, unsent, byRef].map(presses), [1, 0, 1], JSON.stringify([sent.calls, unsent.calls]))
+  assert.match(String((unsent.jobs[1].material as { retry?: string }).retry), /画像/)
 })
 
 test('a stop between two calls does nothing further: no more reading, no answer asked for, no action done', async () => {
