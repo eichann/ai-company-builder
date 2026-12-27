@@ -13,6 +13,7 @@
 import { test, after, before, mock } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
+import { deflateRawSync } from 'node:zlib'
 import path from 'node:path'
 import { git, loadMain, writeFiles, SERVER_URL, type MainHarness } from './ipc-harness/main-harness.ts'
 import { writePrivateScopesCache } from '../electron/sync/private-folders'
@@ -76,9 +77,11 @@ test('every path-taking fs handler refuses paths outside the allowed roots, with
     ['editor:backupBeforeOverwrite', t => [root, t], err],
     ['privateFolders:reservedPathRefusal', t => [t], null],
     ['fs:openVideo', t => [t.replace(/\.txt$/, '.mp4')], err],
+    ['fs:openDocument', t => [t.replace(/\.txt$/, '.docx')], err],
   ]
   for (const t of targets) {
     fs.writeFileSync(t.replace(/\.txt$/, '.mp4'), 'video')
+    fs.writeFileSync(t.replace(/\.txt$/, '.docx'), office(WORD))
     for (const [channel, args, expected] of table) {
       assert.deepEqual(await h.invoke(channel, ...args(t)), expected, `${channel} ${path.relative(h.base, t)}`)
     }
@@ -87,9 +90,9 @@ test('every path-taking fs handler refuses paths outside the allowed roots, with
   // Nothing outside was touched, nothing was pulled in.
   assert.equal(fs.readFileSync(secret, 'utf-8'), 'outside')
   assert.equal(fs.readFileSync(path.join(`${root}-other`, 'x.txt'), 'utf-8'), 'sibling')
-  assert.deepEqual(fs.readdirSync(outside).filter(n => !n.endsWith('.mp4')), ['secret.txt'])
-  assert.deepEqual(h.fake.openedPaths, [], 'no video outside was handed to another app')
-  for (const t of targets) fs.rmSync(t.replace(/\.txt$/, '.mp4'), { force: true })
+  assert.deepEqual(fs.readdirSync(outside).filter(n => !/\.(mp4|docx)$/.test(n)), ['secret.txt'])
+  assert.deepEqual(h.fake.openedPaths, [], 'no video or document outside was handed to another app')
+  for (const t of targets) for (const kind of ['.mp4', '.docx']) fs.rmSync(t.replace(/\.txt$/, kind), { force: true })
   assert.equal(fs.existsSync(path.join(root, 'stolen.txt')), false)
   assert.equal(fs.readFileSync(inside, 'utf-8'), 'inside')
 })
@@ -819,6 +822,57 @@ test('fs:openVideo hands only a video file inside the company folder to another 
     assert.equal((await h.invoke('fs:openVideo', path.join(root, 'open', name))).success, false, name)
   }
   assert.deepEqual(h.fake.openedPaths, [path.join(root, 'open', 'clip.MP4')])
+})
+
+/** A zip of these files. */
+function zipOf(files: Record<string, string>): Buffer {
+  let at = 0
+  const parts: Buffer[] = []
+  const list = Object.entries(files).map(([name, content]) => {
+    const [label, data] = [Buffer.from(name), deflateRawSync(content)]
+    const head = Buffer.alloc(30); head.writeUInt32LE(0x04034b50); head.writeUInt16LE(8, 8); head.writeUInt16LE(label.length, 26)
+    const entry = Buffer.alloc(46); entry.writeUInt32LE(0x02014b50); entry.writeUInt16LE(8, 10); entry.writeUInt32LE(data.length, 20); entry.writeUInt16LE(label.length, 28); entry.writeUInt32LE(at, 42)
+    parts.push(head, label, data)
+    at += 30 + label.length + data.length
+    return Buffer.concat([entry, label])
+  })
+  const end = Buffer.alloc(22); end.writeUInt32LE(0x06054b50); end.writeUInt32LE(list.reduce((n, b) => n + b.length, 0), 12); end.writeUInt32LE(at, 16)
+  return Buffer.concat([...parts, ...list, end])
+}
+const OFFICE = 'application/vnd.openxmlformats-officedocument.'
+/** An Office document that states these kinds of parts. */
+const office = (...kinds: string[]) => zipOf({ '[Content_Types].xml': `<Types>${kinds.map(kind => `<Override PartName="/x" ContentType="${kind}"/>`).join('')}</Types>` })
+const WORD = `${OFFICE}wordprocessingml.document.main+xml`
+const SHEETS = `${OFFICE}spreadsheetml.sheet.main+xml`
+
+test('fs:openDocument hands another app only a document that is inside what its name says: no macros, no other kind, no link, no folder', async () => {
+  const at = (name: string) => path.join(root, 'open', name)
+  const put = (name: string, content: Buffer | string) => { fs.mkdirSync(at('.'), { recursive: true }); fs.writeFileSync(at(name), content) }
+  const word = office(WORD)
+  put('文.DOCX', word)
+  put('表.xlsx', office(SHEETS))
+  put('稿.pages', zipOf({ 'Index/Document.iwa': '' }))
+  put('macro.docx', office('application/vnd.ms-word.document.macroEnabled.main+xml', 'application/vnd.ms-office.vbaProject'))
+  put('vba.docx', office(WORD, 'application/vnd.ms-office.vbaProject'))
+  // An Excel 4.0 macro sheet: macros with no VBA project.
+  put('sheet.xlsx', office(SHEETS, 'application/vnd.ms-excel.macrosheet+xml'))
+  // Two statements: which one the other app believes is not known.
+  put('two.docx', zipOf({ '[Content_Types].xml': `<Override ContentType="${WORD}"/>`, '[content_types].XML': '<Default ContentType="application/vnd.ms-office.vbaProject"/>' }))
+  put('macro.docm', word)
+  put('old.doc', word)
+  put('word.xlsx', word)
+  put('script.docx', '#!/bin/sh\n')
+  put('empty.docx', '')
+  put('cut.docx', word.subarray(10))
+  put('other.pages', word)
+  fs.mkdirSync(at('folder.pages/Index'), { recursive: true })
+  fs.symlinkSync(at('文.DOCX'), at('linked.docx'))
+  h.fake.openedPaths.length = 0
+  for (const name of ['文.DOCX', '表.xlsx', '稿.pages']) assert.deepEqual(await h.invoke('fs:openDocument', at(name)), { success: true }, name)
+  for (const name of ['macro.docx', 'vba.docx', 'sheet.xlsx', 'two.docx', 'macro.docm', 'old.doc', 'word.xlsx', 'script.docx', 'empty.docx', 'cut.docx', 'other.pages', 'folder.pages', 'linked.docx', 'none.docx']) {
+    assert.equal((await h.invoke('fs:openDocument', at(name))).success, false, name)
+  }
+  assert.deepEqual(h.fake.openedPaths, ['文.DOCX', '表.xlsx', '稿.pages'].map(at))
 })
 
 test('fs:watch sends the watcher batches to the window as fs:changes; fs:unwatch stops them', async () => {

@@ -51,6 +51,13 @@ export function openVideoInOtherApp(filePath: string, outbound: VideoOutbound = 
   return outbound.openVideo(filePath)
 }
 
+/** Hands a document to the app the member always uses for it. */
+export type OwnAppOutbound = ElectronPort<'openDocument'>
+
+export function openInOwnApp(filePath: string, outbound: OwnAppOutbound = window.electronAPI) {
+  return outbound.openDocument(filePath)
+}
+
 /** Opening a link of a document in the member's browser, after they said yes. */
 export type DocLinkOutbound = ElectronPort<'openExternal'>
 
