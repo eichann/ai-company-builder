@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState, type ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { Button } from '../../../shared/ui/primitives'
 import { Facts, InfoCard, KeyValues, MoreSection, type InfoValue } from '../../../shared/ui/InfoCard'
 import { useSettledPress } from '../../../shared/hooks/useSettledPress'
@@ -12,26 +12,24 @@ import { writtenByMember } from '../../../../shared/written-values'
 import { useReminderChoice } from '../hooks/useReminderChoice'
 import { CarriedSource, CarriedValues } from './CarriedValues'
 import { ReminderAsk } from './ReminderAsk'
+import { inPieces, useAllSeen } from './SeenPieces'
 
-/** A press that lets the AI go on: it counts only once the button has been in plain sight a moment (the chat moves by itself). */
-export function SettledButton({ onPress, disabled, children }: { onPress: () => void; disabled: boolean; children: ReactNode }) {
-  const [early, setEarly] = useState(false)
-  const press = useSettledPress({ onPress, onEarly: () => setEarly(true) })
+/**
+ * A press that lets the AI go on: it counts only once the button has been in plain sight a moment (the chat moves by itself),
+ * and once what it lets go has been on screen (`goToUnseen`, where the card has such values).
+ */
+export function SettledButton({ onPress, goToUnseen, disabled, children }: { onPress: () => void; goToUnseen?: () => boolean; disabled: boolean; children: ReactNode }) {
+  const [early, setEarly] = useState<string | null>(null)
+  const press = useSettledPress({ onPress: () => (goToUnseen?.() ? setEarly(W.pressUnseen) : onPress()), onEarly: () => setEarly(W.tooEarly) })
   return <>
     <Button {...press} variant="primary" disabled={disabled}>{children}</Button>
-    {early && <span role="status" className="self-center text-small text-text-muted">{W.tooEarly}</span>}
+    {early && <span role="status" className="self-center text-small text-text-muted">{early}</span>}
   </>
 }
 
 function SendButton({ disabled, onPress, onEarly, children }: { disabled: boolean; onPress: () => void; onEarly: () => void; children: ReactNode }) {
   return <Button {...useSettledPress({ onPress, onEarly })} variant="primary" disabled={disabled}>{children}</Button>
 }
-
-/** A piece counts as seen when all of it was on screen at once (a hair less: the browser rounds). */
-const WHOLE = 0.95
-
-/** A value in pieces of a few lines at most, so that the middle of a long text cannot be jumped over. */
-const pieces = (value: string): string[] => value.match(/[^\n]{1,60}\n?|\n/gu) ?? [value]
 
 /** A longer value stands under its name, over the card's whole width. */
 const LONG = 60
@@ -72,23 +70,9 @@ export function PressAsk({ label, press, site, mine, readAt, written, until, pro
 }) {
   const choice = useReminderChoice(reminders?.card)
   const [early, setEarly] = useState<string | null>(null)
-  // The pieces of the values not on screen yet, in the rows' order.
-  const unseen = useRef(new Set<Element>())
-  const rows = useCallback((list: HTMLElement | null) => {
-    if (!list || typeof IntersectionObserver === 'undefined') return
-    const observer = new IntersectionObserver(entries => {
-      for (const e of entries) if (e.isIntersecting && e.intersectionRatio >= WHOLE) { unseen.current.delete(e.target); observer.unobserve(e.target) }
-    }, { threshold: WHOLE })
-    unseen.current = new Set(list.querySelectorAll('[data-row-piece]'))
-    for (const piece of unseen.current) observer.observe(piece)
-  }, [])
+  const { ref: rows, goToUnseen } = useAllSeen()
   const send = () => {
-    const first = unseen.current.values().next().value
-    if (first) {
-      first.scrollIntoView({ block: 'center' })
-      setEarly(W.pressUnseen)
-      return
-    }
+    if (goToUnseen()) { setEarly(W.pressUnseen); return }
     const wait = choice.hold()
     if (wait) { setEarly(wait); return }
     onAnswer(true, choice.answer())
@@ -103,7 +87,6 @@ export function PressAsk({ label, press, site, mine, readAt, written, until, pro
   // A date in its easier form; what is typed stands in ［くわしく］ where the card shows it otherwise.
   const shown = items.map(item => readableDay(item.value) ?? item.value)
   const typed = items.flatMap((item, i) => (item.sent !== undefined || shown[i] !== item.value ? [`${item.label}：${item.sent ?? item.value}`] : []))
-  const inPieces = (text: string) => pieces(text).map((piece, n) => <span key={n} data-row-piece>{piece}</span>)
   const row = (i: number): InfoValue => {
     const from = carriedFrom(items[i], mine)
     return {
