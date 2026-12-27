@@ -20,7 +20,8 @@ import type { BrowserRunEndReason, BrowserRunLogStep } from '../../../../shared/
 export interface PageOperator {
   /** What it is asked for: a write run's preview has no `fill`. */
   prompt: 'browse' | 'work-preview' | 'work'
-  ask(turn: { material: unknown; image: BrowserOperatorImage | null; timeoutMs: number; signal: AbortSignal }): Promise<{ ok: true; text: string } | { ok: false }>
+  /** `unseen`: the picture did not go along, so nothing is pointed at in it. */
+  ask(turn: { material: unknown; image: BrowserOperatorImage | null; timeoutMs: number; signal: AbortSignal }): Promise<{ ok: true; text: string; unseen?: true } | { ok: false }>
 }
 
 /** What the loop knows at one step, for the task's material. */
@@ -320,7 +321,7 @@ async function operate(o: PageOperation, saw: (page: BrowserPageSnapshot) => voi
     // The screen beside the text, its elements marked by number: for this step's operator only, then dropped. Its size
     // goes with the page (a press by position is measured in its pixels).
     const image = (await o.win.screenshot?.(shown)) ?? null
-    const page = pageWithScreen(shown, image)
+    let page = pageWithScreen(shown, image)
     if (!o.going.current()) return { kind: 'end', reason: 'context-changed', end: stopped(o.going.whyNot()) }
     const left = o.going.timeLeft()
     if (left <= 0) return outOfTime()
@@ -339,6 +340,7 @@ async function operate(o: PageOperation, saw: (page: BrowserPageSnapshot) => voi
       continue
     }
     unanswered = 0
+    if (step.unseen) page = pageWithScreen(shown, null)
     const text = operatorAnswerText(step.text, { page, history })
     const parsed = readFillAnswer(text, one => o.task.read(one, page), o.operator.prompt === 'work-preview') ?? o.task.read(text, page)
     if ('problem' in parsed) {

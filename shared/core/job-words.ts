@@ -184,12 +184,35 @@ const STEP_TOOL_WORDS: Record<string, string> = {
  * (its grant is empty: what it may do is the step's, `run`): its tools, how many kinds of records it may make and of steps it
  * may take (kinds by count: their names are the plugin's), what leaves, and its limit — one run a day, never sent back.
  */
-export function jobStepLines(run: Pick<JobStepRun, 'tools' | 'creates' | 'actions' | 'computes'>, limits: JobGrant['limits']): string[] {
+/** The names of a type's fields as its people read them: `<type>.<field>` → name (the server's, with the definition). */
+export type JobFieldNames = Readonly<Record<string, string>>
+/** The fields by name; one whose name is not known: how many, never a machine name. */
+function fieldsText(fields: ReadonlyArray<readonly [type: string, field: string]>, names: JobFieldNames | undefined): string {
+  const known = [...new Set(fields.map(([type, field]) => names?.[`${type}.${field}`]))]
+  return known.every(n => n !== undefined) ? known.map(n => `「${n}」`).join('') : `${fields.length}つの欄`
+}
+
+/** What a step's run does on sites, in one line (受け取る says it first): which sites, with what of the record, and that nothing is written there. */
+export function jobSiteReadsText(reads: NonNullable<JobStepRun['siteReads']>, names?: JobFieldNames): string {
+  const used = reads.flatMap(r => Object.values(r.takes).map(f => [r.record, f] as const))
+  return `${[...new Set(reads.map(r => r.site))].join('・')} を見て調べます。記録の${fieldsText(used, names)}を使います。サイトで登録や送信はしません。`
+}
+
+export function jobStepLines(run: Pick<JobStepRun, 'tools' | 'creates' | 'actions' | 'computes' | 'siteReads'>, limits: JobGrant['limits'], names?: JobFieldNames): string[] {
   const lines = run.tools.filter(t => STEP_TOOL_WORDS[t]).map(t => `道具：${STEP_TOOL_WORDS[t]}`)
   lines.push(run.creates.length > 0 ? `作れる記録：${run.creates.length}種類（手順が決めたものだけ）` : '作れる記録：なし')
   if (run.actions.length > 0) lines.push(`進められる操作：${run.actions.length}種類（手順が決めたものだけ）`)
   if (run.computes?.length) lines.push(`使える計算：${run.computes.length}種類（手順が決めたものだけ）`)
-  lines.push(run.tools.includes('outbound_draft') ? '外に送るもの：下書きまで（送るのは人）' : '外に送るもの：なし')
+  for (const r of run.siteReads ?? []) {
+    lines.push(
+      `サイトを見る（読むだけ）：${r.site}（会社の Skill「${r.skill}」の調べ方で、あなたのログインを使います）`,
+      `${r.site} に渡す値：記録の${fieldsText(Object.values(r.takes).map(f => [r.record, f]), names)}だけ`,
+      // Only the ones of another name are written in the declaration; the rest are the Skill's own items.
+      `${r.site} で読んだ値を入れる欄：${r.gives ? `${fieldsText(Object.values(r.gives).map(f => [r.record, f]), names)}と、` : ''}Skill の項目と同じ名前の欄`,
+    )
+  }
+  const mail = run.tools.includes('outbound_draft') ? '下書きまで（送るのは人）' : null
+  lines.push(`外に送るもの：${run.siteReads ? `上のサイトで調べるための値だけ${mail ? `。メールは${mail}` : ''}` : mail ?? 'なし'}`)
   lines.push(`上限：1つの仕事は ${jobMinutesText(limits.minutes)}まで（途中で止まった仕事はやり直せません。次の時刻の仕事で動きます）`)
   return lines
 }
@@ -579,5 +602,7 @@ export function jobStopCauseText(cause: JobStopCause, whose: string): string {
     case 'NOT_SYNCED': return `${whose} PC で、同期がまだ終わっていませんでした。`
     case 'OFFLINE': return `${whose} ACB が、サーバーにつながっていませんでした。`
     case 'CLOCK_NOT_TRUSTED': return `${whose} PC の時計がずれていたため、始めませんでした。`
+    case 'SITE_NOT_READ': return `サイトから確かに読めなかった記録があります。${whose}「AIへの相談」にあるこの回の相談から、続きを進められます。`
+    case 'SITE_NOT_FOUND': return `読みに行った記録は、どれもまだサイトに載っていませんでした。${whose}「AIへの相談」にあるこの回の相談から、続きを進められます。`
   }
 }

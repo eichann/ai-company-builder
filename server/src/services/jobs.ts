@@ -41,7 +41,7 @@ import { nextJobSlot } from '../../shared/core/job-schedule'
 import { jobChainStopText } from '../../shared/core/job-words'
 import { RECORD_ID_RE } from '../../shared/core/records'
 import { companyNow } from './notifications'
-import { createJobEvents, eventShown, recordTriggerProblems, shownSlot, type AiStepStates } from './job-events'
+import { createJobEvents, eventShown, recordTriggerProblems, shownSlot, siteFieldNames, type AiStepStates } from './job-events'
 import { awaitsReviewDone, fieldsNow, setWatchSkillNames } from './job-set-watch'
 import { isMeetingPerson } from './meeting-people'
 import { DEFAULT_COMPANY_TIME_ZONE } from '../../shared/core/calendar'
@@ -529,6 +529,7 @@ export function createJobService(deps: JobServiceDeps) {
           version: v.version, fingerprint: shown ? v.fingerprint : null, consentFingerprint: shown ? v.consentFingerprint : null,
           definition: shown && readable ? definition : null,
           ...(readable ? {} : { needsUpdate: true as const }),
+          ...(shown && readable ? siteFieldNames(handle.records, definition) : {}),
           createdBy: v.createdBy, createdAt: v.createdAt, approvedBy: v.approvedBy, approvedAt: v.approvedAt, acceptedBy: v.acceptedBy, acceptedAt: v.acceptedAt,
         }
       })

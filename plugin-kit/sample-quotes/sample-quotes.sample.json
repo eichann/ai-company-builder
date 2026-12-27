@@ -1,0 +1,17 @@
+{
+  "today": "2026-12-22",
+  "viewer": "u-mori",
+  "people": [
+    { "id": "u-mori", "name": "森（見本）", "role": "member" },
+    { "id": "u-ueda", "name": "上田（見本）", "role": "member" },
+    { "id": "u-kanri", "name": "管理者（見本）", "role": "admin" }
+  ],
+  "records": [
+    { "id": "request-000001", "type": "request", "title": "会議室のいす 20脚", "state": "collecting", "fields": { "assignee": "u-mori", "needed": "20脚。1月末までに届くこと。組み立ても頼みたい" } },
+    { "id": "quote-000001", "type": "quote", "title": "見本家具", "state": "received", "fields": { "request": "request-000001", "assignee": "u-mori", "amount": 296000, "terms": "1月25日に届く。組み立て込み" } },
+    { "id": "quote-000002", "type": "quote", "title": "見本オフィス用品", "state": "received", "fields": { "request": "request-000001", "assignee": "u-mori", "amount": 268000, "terms": "1月28日に届く。組み立ては別料金" } },
+    { "id": "quote-000003", "type": "quote", "title": "見本木工", "state": "asked", "fields": { "request": "request-000001", "assignee": "u-mori" } },
+    { "id": "quote-000004", "type": "quote", "title": "見本商店", "state": "asked", "fields": { "request": "request-000001", "assignee": "u-mori" } }
+  ],
+  "real": { "audience": ["u-mori", "u-ueda"] }
+}
