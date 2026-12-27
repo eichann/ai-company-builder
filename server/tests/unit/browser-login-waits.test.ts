@@ -36,11 +36,11 @@ let policy: BrowserOperationSettings
 let sent: Array<{ companyId: string; rows: NotificationRow[] }>
 let waits: LoginWaits
 
-function run(n: number, opts: { userId?: string; host?: string; at?: number; reason?: string | null; state?: 'stopped' | 'failed' } = {}): string {
-  const { userId = alice.userId, host = HOST, at = T0 - 60_000, reason = 'need-login', state = 'stopped' } = opts
+function run(n: number, opts: { userId?: string; host?: string; at?: number; reason?: string | null; state?: 'stopped' | 'failed'; conversationId?: string | null } = {}): string {
+  const { userId = alice.userId, host = HOST, at = T0 - 60_000, reason = 'need-login', state = 'stopped', conversationId = 'conv-SECRET' } = opts
   const runs = data.forCompany('c1').browserRuns
   expect(runs.insert({
-    id: runId(n), userId, host, deviceId: null, conversationId: 'conv-SECRET', state: 'running', reason: null, startedAt: iso(at), leaseUntil: iso(at + 120_000),
+    id: runId(n), userId, host, deviceId: null, conversationId, state: 'running', reason: null, startedAt: iso(at), leaseUntil: iso(at + 120_000),
     endedAt: null, budget: 'standard', steps: 0, frameRunId: null, endsAt: iso(at + 600_000),
   })).toBe(true)
   runs.end(runId(n), state, reason, iso(at + 60_000))
@@ -69,6 +69,15 @@ describe('telling a member their browser work waits for their sign-in', () => {
     expect(sent.map(s => [s.companyId, s.rows.map(r => r.userId)])).toEqual([['c1', ['u-alice']]])
     expect(waits.outsideText('c1', sent[0].rows[0])).toBe(`ACB：ブラウザの仕事が、ログインのところで止まりました（サイト：${HOST}）。\nACB を開いてログインすると、続けられます。時間がたっていたら、もう一度頼んでください。`)
     expect(waits.noticeText(alice, `browser_login_waiting:${id}`)).toContain(HOST)
+  })
+
+  it('of a run no consultation asked for: nothing to open there and nothing to ask for again', () => {
+    const id = run(1, { conversationId: null })
+    waits.tell(alice, id)
+    for (const words of [waits.outsideText('c1', sent[0].rows[0]), waits.noticeText(alice, `browser_login_waiting:${id}`)]) {
+      expect(words).toContain(`自動の仕事が、ログインを待っています（サイト：${HOST}）`)
+      expect(words).not.toMatch(/相談|もう一度頼んで/)
+    }
   })
 
   it('once per stop: asked again (a retry, another PC, after a restart) nothing more is sent', () => {

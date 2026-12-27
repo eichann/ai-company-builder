@@ -163,10 +163,14 @@ function readByAi(at: PointedPlace, g: OperationGives): { value: PointValue; wor
   return took(g.kind === 'date' ? dayMeant(at) : g.kind === 'code' && value.kind === 'text' && /\p{N}/u.test(value.value) ? value : null, words)
 }
 
-/** Something else stands with the words in their place (取消 1,200円, 1,200円（税込）): they are not all that is said there. */
-const besides = ({ line, words }: PointedPlace, g: OperationGives, value: PointValue) => {
+/** Whether something stands with the words in their place (`part`), and whether it reads as the same value without the AI (`asKind`). */
+const placeOf = ({ line, words }: PointedPlace, g: OperationGives, value: PointValue): { part: boolean; asKind: boolean } => {
   const own = said(words).replace(LINK_MARKS, '').trim()
-  return !cellsOf(line).some(c => c.includes(own) && (c.replace(LINK_MARKS, '').trim() === own || cellValue(g, c) === JSON.stringify(value)))
+  const cells = cellsOf(line).filter(c => c.includes(own))
+  const exact = cells.some(c => c.replace(LINK_MARKS, '').trim() === own)
+  const machine = cells.some(c => cellValue(g, c) === JSON.stringify(value))
+  // For a text, exact words alone count as whole; the typed machine readers decide `asKind`.
+  return { part: !exact && !machine, asKind: machine }
 }
 
 /** Why the page was not one the AI's own reading may be taken from. */
@@ -194,7 +198,11 @@ export function readGive(at: PointedPlace | null, g: OperationGives, keyHeading:
   const read = readByAi(at, g)
   if (!read) return no(seen.kind === 'unsure' ? seen.why : 'other-words')
   const numbers = numbersAround(page, at, heads, k)
-  return { value: read.value, line: evidence(at.line.text, at.words), around, why: null, byAi: besides({ ...at, words: read.words }, g, read.value) ? 'part' : 'whole', ...(numbers.length > 0 ? { numbers } : {}) }
+  const place = placeOf({ ...at, words: read.words }, g, read.value)
+  // A choice the page writes another way can be added to the procedure; a value the machine would read once at its
+  // heading can too. Another way of writing the value itself cannot.
+  const byAiCause = place.part ? 'value' : g.kind === 'choice' || g.kind === 'text' || place.asKind ? 'words' : 'value'
+  return { value: read.value, line: evidence(at.line.text, at.words), around, why: null, byAi: place.part ? 'part' : 'whole', byAiCause, ...(numbers.length > 0 ? { numbers } : {}) }
 }
 
 /** The values of `asked` (names of `gives`) of the thing numbered `key`, in their order; null when the AI's answer is not in its form. */
