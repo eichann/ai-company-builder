@@ -36,13 +36,8 @@ export function sqliteStepArrivalRepository(conn: Database.Database, companyId: 
           AND (MIN(occurred_at, received_at), received_at, source_id) > (MIN(?, ?), ?, ?) LIMIT 1`)
         .get(companyId, recordId, row.pluginId, row.step, row.kind, row.occurredAt, row.receivedAt, row.receivedAt, row.sourceId) !== undefined
     },
-    madeFor(at, recordId, limit) {
-      return (conn.prepare(`SELECT l.record_id AS id FROM step_arrivals a
-          JOIN ai_runs r ON r.company_id = a.company_id AND r.subject_kind = 'step-arrival' AND r.record_id = a.id
-          JOIN record_ledger l ON l.company_id = r.company_id AND l.run_id = r.id AND l.version = 1
-          WHERE a.company_id = ? AND a.record_id = ? AND a.plugin_id = ? AND a.step = ? ORDER BY l.at DESC, l.record_id LIMIT ?`)
-        .all(companyId, recordId, at.pluginId, at.step, limit) as Array<{ id: string }>).map(m => m.id)
-    },
+    ofRecord: (at, recordId, limit) => (conn.prepare(`SELECT id FROM step_arrivals WHERE company_id = ? AND record_id = ? AND plugin_id = ? AND step = ?
+        ORDER BY received_at DESC, id DESC LIMIT ?`).all(companyId, recordId, at.pluginId, at.step, limit) as Array<{ id: string }>).map(a => a.id),
     about(id, recordId) {
       conn.prepare("UPDATE step_arrivals SET record_id = ? WHERE company_id = ? AND id = ? AND state = 'waiting' AND record_id IS NOT ?").run(recordId, companyId, id, recordId)
     },

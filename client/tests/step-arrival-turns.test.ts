@@ -50,7 +50,7 @@ test('listed after the steps records wait at, one turn of a record at a time; a 
   assert.deepEqual(parseStepArrivals({ turns: [] }), [])
 })
 
-test('claimed through its own door; its AI reads what arrived and the company's records as the server lets it, with what the step declares', async () => {
+test('claimed through its own door; its AI reads what arrived and the records the server lets it, with what the step declares', async () => {
   const w = world({ turns: [], arrivals: [arrival('a-1')] })
   await w.claims.pluginTurns('acme')
   const claimed = await w.claims.claim('acme', PARCEL, 1, CONV)

@@ -38,8 +38,8 @@ export interface StepArrivalRepository {
    * happen later than it came — and of two at the same time, the one that came later. Of any two, exactly one is the later.
    */
   newerExists(row: Pick<StepArrivalRow, 'pluginId' | 'step' | 'kind' | 'occurredAt' | 'receivedAt' | 'sourceId'>, recordId: string): boolean
-  /** The records the step's runs made for this record before, whichever arrival began them, newest first. */
-  madeFor(at: { pluginId: string; step: string }, recordId: string, limit: number): string[]
+  /** The step's arrivals about this record, over or not, newest first. */
+  ofRecord(at: { pluginId: string; step: string }, recordId: string, limit: number): string[]
   /** Which record a waiting row is about. */
   about(id: string, recordId: string | null): void
   /** Ends a waiting row; false when it was over already. */

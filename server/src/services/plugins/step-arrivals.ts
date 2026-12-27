@@ -31,8 +31,6 @@ import { requireFullAccess, type Member } from '../access'
 import { notInStep } from '../not-in-step'
 import { ok, refuse, type Outcome, type Refusal } from '../outcome'
 import { parsePluginRunStep } from '../plugin-operation-checks'
-import { recordReader, recordsOneStepFrom, type ConcernedReading } from '../record-access'
-import { currentTypes } from '../record-index'
 import { PLUGINS_FORBIDDEN } from './plugin-service-common'
 import type { PluginShelf } from './plugin-shelf'
 
@@ -48,6 +46,7 @@ const COUNTED_DAYS = 7
 const NOTICE_KIND = 'step_not_started'
 /** How much of what the step made for a record before its next run is told of. */
 const MADE_SHOWN = 20
+const ARRIVALS_LOOKED_BACK = 200
 
 const NOT_FOUND = { error: 'この知らせから始まる仕事はありません', code: 'ARRIVAL_NOT_FOUND' }
 /** What such a run's AI is told when it reaches for another record: never whether there is one. */
@@ -128,8 +127,8 @@ export interface StepArrivalDeps {
   memberOf: (companyId: string, userId: string) => Member | null
   /** The company and the member let the AI go on by itself, this step included. */
   runsByItself: (companyId: string, userId: string, runStep: string) => boolean
-  /** Who reads the records of the people they concern (services/approval-access.ts). */
-  concerned: ConcernedReading
+  /** The record and those one step from it, as the member is shown them, the record fields of `types` counted (services/records.ts `oneStepFrom`). */
+  oneStepFrom: (member: Member, recordId: string, types: readonly string[]) => ReadonlySet<string>
   /** services/ai-runs.ts `claimArrival`. */
   claimRun: (member: Member, asked: { arrivalId: string; step: string; deviceId: unknown; conversationId: unknown }, appBuild: string | null) => Promise<Outcome<{ run: AiRunView; created: boolean }>>
   /** The notices (services/notifications.ts), each under its key: `noticeText` says what one says. */
@@ -282,7 +281,9 @@ export function createStepArrivals(deps: StepArrivalDeps) {
 
   /** What this step made for the record before, as the member reads it now. */
   function madeFor(member: Member, row: StepArrivalRow, recordId: string): StepArrivalSignal['made'] {
-    return companyData.forCompany(member.companyId).stepArrivals.madeFor(row, recordId, MADE_SHOWN).flatMap(id => {
+    const handle = companyData.forCompany(member.companyId)
+    const runs = handle.aiRuns.idsOn('step-arrival', handle.stepArrivals.ofRecord(row, recordId, ARRIVALS_LOOKED_BACK))
+    return handle.records.madeByRuns(runs, MADE_SHOWN).flatMap(id => {
       const seen = deps.readable(member, id)
       return seen ? [{ id, type: seen.row.type, title: seen.row.title, state: seen.state }] : []
     })
@@ -293,13 +294,10 @@ export function createStepArrivals(deps: StepArrivalDeps) {
    * step made for the record before, so that a second arrival does not make it again.
    */
   function near(member: Member, row: StepArrivalRow, recordId: string): ReadonlySet<string> {
-    const handle = companyData.forCompany(member.companyId)
     const at = deps.arrivalSteps(member.companyId).find(s => s.pluginId === row.pluginId && s.name === row.step)
     if (!at) return new Set()
     if (recordReachOf(at.step) !== 'one-step') return new Set([recordId])
-    const own = new Set(at.manifest.types)
-    const around = recordsOneStepFrom(handle.records, recordReader(member, handle.scopes.listWithRules(), deps.concerned), recordId, [...currentTypes(handle.records)].flatMap(([name, t]) => (own.has(name) ? [t.definition] : [])))
-    return new Set([...around, ...madeFor(member, row, recordId).map(m => m.id)])
+    return new Set([...deps.oneStepFrom(member, recordId, at.manifest.types), ...madeFor(member, row, recordId).map(m => m.id)])
   }
 
   const runSubjects: RunSubjects<Refusal> = {

@@ -346,6 +346,9 @@ export function typedLinkView(viewerId: string, source: { personalOwner: string 
 const CHANGES_BATCH = 200
 const CHANGES_SCAN = 2000
 
+/** Records whose field names one record, looked at once: far above what one piece of work gathers. */
+const POINTED_AT_MOST = 2000
+
 export function createRecordService(deps: RecordServiceDeps) {
   const { companyData, clock, indexer } = deps
   /** Whom the member covers today (services/absences.ts, the one resolution point); none without it. */
@@ -637,6 +640,24 @@ export function createRecordService(deps: RecordServiceDeps) {
   }
 
   return {
+    /**
+     * The record `id` and those one step from it that the member is shown: linked either way, or pointed at by a field — its
+     * own, or one of `types`' (a quote that names its deal holds no link). Read anew at each call: a link taken off, or a
+     * record no longer readable, is out at the next one. Two steps away is never in.
+     */
+    oneStepFrom(member: Member, id: string, types: readonly string[]): ReadonlySet<string> {
+      const { records, reader, types: known } = readView(member)
+      const own = records.byIds([id])[0]
+      if (!own || own.removedAt !== null || !reader.record(own)) return new Set()
+      const pointing = (type: string) => Object.entries(types.includes(type) ? known.get(type)?.definition.fields ?? {} : {}).filter(([, f]) => f.kind === 'record').map(([name]) => name)
+      const fields = parseFields(records.states([id])[0]?.fields)
+      const named = pointing(own.type).map(name => fields[name]).filter((v): v is string => typeof v === 'string' && v !== '')
+      const back = types.flatMap(t => pointing(t).flatMap(name => records.candidates({ types: [t], fields: [{ name, values: [id] }] }, POINTED_AT_MOST).map(r => r.id)))
+      const linked = [...records.linksFrom([id]).flatMap(l => (l.targetId === null ? [] : [l.targetId])), ...records.linksTo([id]).map(l => l.sourceId)]
+      const near = records.byIds([...new Set([...linked, ...named, ...back])])
+      return new Set([id, ...near.filter(r => r.removedAt === null && (linkAllowed(own, r) || linkAllowed(r, own)) && (reader.record(r) || reader.stub(r))).map(r => r.id)])
+    },
+
     settings(member: Member): Outcome<RecordSettings> {
       const allowed = requireFullAccess(member, ADMIN_ONLY)
       if (!allowed.ok) return allowed

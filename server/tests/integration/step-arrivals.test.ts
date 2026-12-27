@@ -502,6 +502,8 @@ describe('what its run reads', () => {
     }
     const first = await begun(ORDER)
     const [kept, gone] = [await make(first, '箱を用意する'), await make(first, '本人だけになった事')]
+    // Written on, not made: the record itself is none of what was made for it.
+    expect((await first.ai('POST', `/item/${first.recordId}/actions/note_contents`, { expectedVersion: versionOf(first.recordId), args: { contents: '本' } })).status).toBe(200)
     expect((await finish(first)).status).toBe(200)
     const other = await begun(ORDER)
     const others = await make(other, 'ほかの荷物の箱を用意する')
