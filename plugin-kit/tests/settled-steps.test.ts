@@ -72,3 +72,15 @@ test('check: 待つ状態に人が戻せない型と、結果を担当が自分�
   assert.deepEqual(said(['from: [opened], to: checking', 'from: [checking], to: checking']), [['dead-end', 'warning', true, false]])
   assert.deepEqual(said(['to: null, who: [assignee, ai]', 'to: null, who: [ai]']), [['dead-end', 'warning', false, true]])
 })
+
+test('待つ間に担当が自分でまとめた時は、AI は始めない', async () => {
+  const w = loadPlugin(WORKS[1].dir, WORKS[1].data).world
+  const act = async (by: string, id: string, action: string, args = {}) => {
+    const done = await w.act(w.memberOf(by)!, { kind: 'human' }, id, action, { expectedVersion: 1, args })
+    assert.ok(done.ok, JSON.stringify(done))
+  }
+  await act('u-mori', 'opening-000001', 'note_repairs', { repairs: '入口の電球' })
+  await act('u-ueda', 'corner_check-000002', 'pass')
+  await act('u-mori', 'corner_check-000003', 'pass')
+  assert.deepEqual(w.begun(), [])
+})

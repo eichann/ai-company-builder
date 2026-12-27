@@ -10,7 +10,7 @@ import { join } from 'path'
 import { describe, expect, it } from 'vitest'
 import { isArrivalStep, isSettledStep, isStateStep, isTriggeredStep, validatePluginPackage } from '../../../shared/core/plugins'
 import { MIGRATION_ACTOR } from '../../../shared/core/core-types'
-import type { LedgerEntry } from '../../../shared/core/record-ledger'
+import { doneByHand, type LedgerEntry } from '../../../shared/core/record-ledger'
 import { enteredAt } from '../../src/services/plugins/step-settled'
 
 const DIR = join(__dirname, '../fixtures/plugins-settled/settled-quotes')
@@ -74,4 +74,17 @@ describe('the entry to a state', () => {
     expect(enteredAt([entry(1, null, 'collecting', { actorId: MIGRATION_ACTOR.id })], 'collecting')).toBeNull()
     expect(enteredAt([entry(1, null, 'collecting')], 'collecting')?.version).toBe(1)
   })
+})
+
+describe('done by a person since it came to wait', () => {
+  const by = (version: number, more: Partial<LedgerEntry> = {}) => ({ version, action: 'write_comparison', actorKind: 'human', reversesVersion: null, ...more }) as LedgerEntry
+  for (const [what, ledger, is] of [
+    ['one of the step\'s actions, after it', [by(3)], true],
+    ['before it came to wait', [by(2)], false],
+    ['another action', [by(3, { action: 'rename' })], false],
+    ['taken back', [by(3), by(4, { action: 'undo', reversesVersion: 3 })], false],
+    ['taken back, and done again', [by(3), by(4, { action: 'undo', reversesVersion: 3 }), by(5)], true],
+    ['by the step\'s own run', [by(3, { actorKind: 'ai', runId: 'run-1' })], false],
+    ['by their AI, asked in a consultation', [by(3, { actorKind: 'ai', askedBy: 'u' })], true],
+  ] as Array<[string, LedgerEntry[], boolean]>) it(`${what}: ${is}`, () => expect(doneByHand(ledger, 2, ['request.write_comparison'])).toBe(is))
 })

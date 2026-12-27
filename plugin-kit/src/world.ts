@@ -16,7 +16,7 @@ import { addBusinessDays, addDays, inWorkingHours } from '../../shared/core/busi
 import { waitOfNotice, waitsOfDayText, waitStands, waitTellings, waitText } from '../../shared/core/type-waits'
 import { sampleLocal, sampleNow } from './sample-clock'
 import {
-  RECORD_TITLE_ARG, RECORD_TITLE_CHANGE, actionWho, callOf, checkValue, implementsInterface, isCorrection, isSettledStep, asGiven, mayLeaveOut, givesNothing, NOTHING_GIVEN, notOnCreate, normalizeRecordTitle, NOTE_MAX, parseRecordQuery, parseTagsValue, queryProblem, reaches, roleOfWho, ruleRefusal, SLOT_FIELDS, okByLabel, okNeededBy, rulesUnmetBy, setsRecordTitle, CREATE_NOT_ALLOWED, DUPLICATE_RECORD, UNIQUE_DEFAULT_SAY, uniqueKeysOf,
+  RECORD_TITLE_ARG, RECORD_TITLE_CHANGE, actionWho, callOf, checkValue, implementsInterface, isCorrection, isSettledStep, doneByHand, asGiven, mayLeaveOut, givesNothing, NOTHING_GIVEN, notOnCreate, normalizeRecordTitle, NOTE_MAX, parseRecordQuery, parseTagsValue, queryProblem, reaches, roleOfWho, ruleRefusal, SLOT_FIELDS, okByLabel, okNeededBy, rulesUnmetBy, setsRecordTitle, CREATE_NOT_ALLOWED, DUPLICATE_RECORD, UNIQUE_DEFAULT_SAY, uniqueKeysOf,
   type ActionDef, type LedgerEntry, type LedgerValue, type PluginManifest, type RecordDetail, type RecordLinkView, type RecordQueryResult, type RecordSummary, type TypeDefinition,
 } from './contract'
 import { settingValue, type SampleData, withHeld, type SampleRecord } from './sample-data'
@@ -614,6 +614,8 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
         const own = [...rows.values()].filter(c => c.rec.type === of && c.rec.fields?.[by] === row.rec.id)
         const key = `${step}\n${row.rec.id}\n${row.entered.version}`
         if (begun.has(key) || own.length === 0 || own.some(c => !types.get(of)?.final.includes(c.rec.state))) continue
+        // Done by a person already: the AI writes nothing over it.
+        if (doneByHand(ledger.get(row.rec.id) ?? [], row.entered.version, s.actions ?? [])) continue
         begun.set(key, { at: sampleLocal(now()), step, label: s.label || step, recordId: row.rec.id, title: row.rec.title, userId, name: nameOf(data, userId), count: own.length })
       }
     }

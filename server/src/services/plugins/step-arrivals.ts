@@ -18,11 +18,12 @@ import { AI_TURN_BASE_ROUTES, pluginStepWrite } from '../../../shared/core/ai-tu
 import { DEFAULT_COMPANY_TIME_ZONE, companyNow, companyTimeMs } from '../../../shared/core/calendar'
 import { jobStepRouteAllowed } from '../../../shared/core/jobs'
 import { isOutsideStep, isSettledStep, type ArrivalStep, type OutsideStep, type PluginManifest, type PluginStep, type PluginStepProcedurePin, type SettledStep } from '../../../shared/core/plugins'
+import { doneByHand } from '../../../shared/core/record-ledger'
 import type { TypeDefinition } from '../../../shared/core/record-types'
 import { STEP_ARRIVAL_WAIT_MS } from '../../../shared/core/triggers'
 import type { AiRunView } from '../../../shared/types/ai-runs'
 import type { PluginStepOnRecord } from '../../../shared/types/plugins'
-import type { StepArrivalClaimed, StepArrivalCount, StepArrivalCounts, StepArrivalSignal, StepArrivalTurn } from '../../../shared/types/step-arrivals'
+import type { StepArrivalClaimed, StepArrivalCount, StepArrivalSignal, StepArrivalTurn } from '../../../shared/types/step-arrivals'
 import type { AiRunRow } from '../../ports/ai-runs'
 import type { Clock, IdGenerator } from '../../ports/clock'
 import type { CompanyData, CompanyDataSource } from '../../ports/company-data'
@@ -246,17 +247,19 @@ export function createStepArrivals(deps: StepArrivalDeps) {
     const recordId = row.recordId
     const run = newestRun(handle, row)
     const started = (movedOn: boolean, removed: boolean) => run && { userId: run.userId, movedOn, removed }
-    if (!s || !onSettled(s) || !recordId) return { verdict: withRecord(judgeSettled({ listens: false, inEntry: false, settled: false, allRead: false, assignee: null, started: started(false, false) }), recordId), matches: [] }
+    if (!s || !onSettled(s) || !recordId) return { verdict: withRecord(judgeSettled({ listens: false, inEntry: false, settled: false, byHand: false, allRead: false, assignee: null, started: started(false, false) }), recordId), matches: [] }
     const when = s.step.when
     const state = handle.records.byIds([recordId]).length > 0 ? handle.records.states([recordId])[0] : undefined
-    const entry = state?.state === when.state ? enteredAt(handle.records.ledger(recordId), when.state) : null
+    const ledger = state ? handle.records.ledger(recordId) : []
+    const entry = state?.state === when.state ? enteredAt(ledger, when.state) : null
+    const byHand = doneByHand(ledger, Number(row.sourceId.slice(recordId.length + 1)), s.step.actions ?? [])
     const inEntry = entry !== null && settledSource(recordId, entry) === row.sourceId
     // Begun: more may come. Not begun: what is not over is not asked who reads them all.
     const settled = run !== null || (inEntry && own?.settled === true)
     const children = settled ? (own ? own.ids : []) : []
     const assignee = fieldsOf(state?.fields).assignee
     const verdict = judgeSettled({
-      listens: true, inEntry, settled, allRead: settled && children !== null && readByAll(recordId, children).length === children.length,
+      listens: true, inEntry, settled, byHand, allRead: settled && children !== null && readByAll(recordId, children).length === children.length,
       assignee: typeof assignee === 'string' && assignee !== '' ? assignee : null,
       started: run && started(!inEntry && state !== undefined && closedByIt(handle, recordId, run.id), handle.records.removedFrom({ of: when.of, by: when.by, id: recordId, since: run.createdAt })),
     })
@@ -345,8 +348,9 @@ export function createStepArrivals(deps: StepArrivalDeps) {
     return states.flatMap(x => {
       const { assignee } = fieldsOf(x.fields)
       if (typeof assignee !== 'string' || assignee === '') return []
-      const entry = enteredAt(records.ledger(x.recordId), s.step.when.state)
-      return !entry || entry.at < from ? [{ recordId: x.recordId, assignee }] : []
+      const ledger = records.ledger(x.recordId)
+      const entry = enteredAt(ledger, s.step.when.state)
+      return (!entry || entry.at < from) && !doneByHand(ledger, entry?.version ?? 0, s.step.actions ?? []) ? [{ recordId: x.recordId, assignee }] : []
     })
   }
   /** Takes the step's records all of whose own are over, once for each entry, when they may begin; answers how many. */
@@ -405,12 +409,14 @@ export function createStepArrivals(deps: StepArrivalDeps) {
     const { when } = s.step
     const recordId = sourceId.split(':')[0]
     const at = deps.readable(member, recordId)
-    if (!at || at.row.type !== when.about || s.about.final.includes(at.state)) return null
+    if (!at || at.row.type !== when.about) return null
     const { assignee } = fieldsOf(handle.records.states([recordId])[0]?.fields)
     const [mine, name] = [assignee === member.userId, `「${s.about.label}：${at.row.title}」`]
+    const ledger = handle.records.ledger(recordId)
+    const entry = at.state === when.state ? enteredAt(ledger, when.state) : null
+    if (!entry || settledSource(recordId, entry) !== sourceId || doneByHand(ledger, entry.version, s.step.actions ?? [])) return null
     if (why === 'left') return mine ? `${name}の「${s.step.label}」を、AI が終えられませんでした。記録を開いて、続きを進めてください` : null
-    const entry = at.state === when.state ? enteredAt(handle.records.ledger(recordId), when.state) : null
-    const own = entry && settledSource(recordId, entry) === sourceId ? noticed(handle, s).get(recordId) : undefined
+    const own = noticed(handle, s).get(recordId)
     if (!own?.settled || !own.ids || !reads(member, own.ids)) return null
     if (why === 'unread') {
       return !mine || deps.readByAllReaders(handle.companyId)(recordId, own.ids).length === own.ids.length ? null
@@ -648,8 +654,8 @@ export function createStepArrivals(deps: StepArrivalDeps) {
       return row?.recordId && said ? ok({ event: said.event, occurredAt: row.occurredAt, recordId: row.recordId, fields: said.fields, made: madeFor(member, row, row.recordId) }) : missing()
     },
 
-    /** GET /plugins/:pluginId/step-arrivals (owner / admin): how many of the last days' never started, and why, and how many wait still a day after they could have begun. Numbers only. */
-    counts(member: Member, pluginId: string): Outcome<StepArrivalCounts> {
+    /** GET /plugins/:pluginId/step-arrivals (owner / admin): how many of the last days' never started, and why. Numbers only. */
+    counts(member: Member, pluginId: string): Outcome<{ days: number; stopped: StepArrivalCount[] }> {
       const allowed = requireFullAccess(member, PLUGINS_FORBIDDEN)
       if (!allowed.ok) return allowed
       const store = companyData.forCompany(member.companyId).stepArrivals
@@ -660,7 +666,7 @@ export function createStepArrivals(deps: StepArrivalDeps) {
         const key = `${c.step}:${reason}`
         stopped.set(key, { step: c.step, reason, count: (stopped.get(key)?.count ?? 0) + c.count })
       }
-      return ok({ days: COUNTED_DAYS, stopped: [...stopped.values()], waiting: store.unbegunCounts(pluginId, SETTLED, iso(clock.nowMs() - STEP_ARRIVAL_WAIT_MS)) })
+      return ok({ days: COUNTED_DAYS, stopped: [...stopped.values()] })
     },
   }
 }

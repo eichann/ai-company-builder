@@ -55,6 +55,4 @@ export interface StepArrivalRepository {
   end(id: string, as: { state: 'done'; reason: null } | { state: 'stopped'; reason: string }, at: string): boolean
   /** Rows stopped at or after `since`, by step and reason. */
   stoppedCounts(pluginId: string, since: string): Array<{ step: string; reason: string; count: number }>
-  /** Rows of this kind that came at or before `until`, wait and have had no run, by step. */
-  unbegunCounts(pluginId: string, kind: string, until: string): Array<{ step: string; count: number }>
 }

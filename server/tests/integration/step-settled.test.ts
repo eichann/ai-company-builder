@@ -15,6 +15,7 @@
  * - an app that does not know this kind is never given one;
  * - one that does not begin is not left in silence: a day later its assignee, or with none those who may give it one, is told
  *   once, and only who reads all of it; nobody hears of it for being the assignee of what belongs to it;
+ * - a person who does the step's work on the record themselves is not written over: not begun, or stopped, unless they take it back;
  * - what an older server ended because it did not know the kind is taken up again; a new version of the business that starts
  *   the step alike goes on with what waited, one that starts it otherwise does not;
  * - what belongs to the records is looked up once for all of a step's, however many wait.
@@ -399,6 +400,48 @@ describe('who reads what it is made of', () => {
   })
 })
 
+describe('done by a person meanwhile', () => {
+  const byHand = async (parent: string, text = '自分でまとめた') => act(parent, OPENING.write, { [OPENING.field]: text })
+  const written = (parent: string) => JSON.parse((db.prepare('SELECT fields FROM record_state WHERE record_id = ?').get(parent) as Json).fields).repairs
+
+  it('told that it has not begun, its assignee writes it: it does not begin over that, whatever is turned on later; taken back, it may', async () => {
+    const { parent, own } = await waiting(OPENING, 1)
+    await act(own[0], 'pass')
+    sweep(); later(25 * HOUR); sweep()
+    expect([noticesOf(mika.userId), (await textsOf()).length]).toEqual([['unbegun'], 1])
+    const id = rows()[0].id
+    await byHand(parent)
+    // At once, before any look.
+    expect([await textsOf(), await settledOf(), (await claim(mika.userId, id)).status]).toEqual([[], [], 404])
+    expect([sweep(), waits(), written(parent)]).toEqual([0, [], '自分でまとめた'])
+    await undo(parent, versionOf(parent))
+    expect([sweep(), waits()]).toEqual([1, [[parent, 'waiting']]])
+    await byHand(parent)
+    expect([sweep(), waits()]).toEqual([0, []])
+    // A new time it waits is a new one.
+    await act(parent, 'open'); await act(parent, 'check_again')
+    expect([sweep(), waits()]).toEqual([1, [[parent, 'waiting']]])
+  })
+
+  it('while its run is at work: the run stops, and does not write over it', async () => {
+    const { parent, own } = await waiting(OPENING, 1)
+    await act(own[0], 'pass')
+    const b = await begin(parent)
+    await byHand(parent)
+    expect((await b.write(OPENING, 'AI がまとめた')).status).toBeGreaterThanOrEqual(400)
+    expect([written(parent), rows().map(x => [x.state, x.reason]), noticesOf(mika.userId)]).toEqual(['自分でまとめた', [['stopped', 'RECORD_CHANGED']], []])
+  })
+
+  it('its AI could not finish and its assignee did: nothing is left to say', async () => {
+    const { parent, own } = await waiting(OPENING, 1)
+    await act(own[0], 'pass')
+    expect((await finish(await begin(parent), { outcome: 'failed', failure: { class: 'bad-input' } })).status).toBe(200)
+    expect((await textsOf()).length).toBe(1)
+    await byHand(parent)
+    expect(await textsOf()).toEqual([])
+  })
+})
+
 describe('one that does not begin, or stops', () => {
   it('a day after it could have begun its assignee is told, once, by name; not any more once it is begun', async () => {
     const { parent, own } = await waiting(OPENING, 2)
@@ -406,18 +449,17 @@ describe('one that does not begin, or stops', () => {
     assign(own[1], ren.userId)
     sweep()
     later(23 * HOUR)
-    expect([sweep(), noticesOf(mika.userId), (await countsOf(OPENING)).waiting]).toEqual([0, [], []])
+    expect([sweep(), noticesOf(mika.userId)]).toEqual([0, []])
     later(2 * HOUR); sweep()
     later(48 * HOUR); sweep()
     // Never whoever has only one of its own.
     expect([noticesOf(mika.userId), noticesOf(ren.userId), noticesOf(owner.userId)]).toEqual([['unbegun'], [], []])
     const [text] = await textsOf()
     for (const said of [`「開店の準備：見本 ${n - 2}」`, 'まだ始まっていません', 'ご自分で進められます']) expect(text).toContain(said)
-    expect((await countsOf(OPENING)).waiting).toEqual([{ step: OPENING.step, count: 1 }])
     await begin(parent)
     later(48 * HOUR); sweep()
     expect(noticesOf(mika.userId).length).toBe(1)
-    expect([(await textsOf()).join(''), (await countsOf(OPENING)).waiting]).toEqual(['', []])
+    expect((await textsOf()).join('')).toBe('')
   })
 
   for (const [what, assignee] of [['no assignee', null], ['an assignee who left', 'ss-gone']] as const) {
@@ -432,7 +474,8 @@ describe('one that does not begin, or stops', () => {
       later(25 * HOUR); sweep()
       later(48 * HOUR); sweep()
       expect([noticesOf(owner.userId), noticesOf(mika.userId), noticesOf(ren.userId)]).toEqual([['unassigned'], [], []])
-      expect((await countsOf(OPENING)).waiting).toEqual([{ step: OPENING.step, count: 2 }])
+      // One she does not read is not counted for her either.
+      expect(await countsOf(OPENING)).toEqual({ days: 7, stopped: [] })
       expect((await textsOf(owner.userId))[0]).toContain('担当を決めてください')
       assign(parent, mika.userId)
       expect((await textsOf(owner.userId)).join('')).toBe('')
