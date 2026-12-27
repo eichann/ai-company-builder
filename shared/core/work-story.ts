@@ -90,6 +90,12 @@ export interface FlowReading {
   boxes: Map<string, string>
   /** Every arrow as `s3>s5`, with its words (one entry per arrow drawn). */
   arrows: Map<string, string[]>
+  /** Every group (`subgraph`) by its id, with its words and the group it stands in. */
+  groups: Map<string, { words: string; in: string | null }>
+  /** The group each grouped box stands in: the first one it is written in. */
+  groupOf: Map<string, string>
+  /** How it is drawn, as written: a box's shape by its id, an arrow's line by `s3>s5`, and every line that is none of these at ''. */
+  look: Map<string, string>
 }
 
 const LINK = /(<?(?:-\.+-?|\.{1,9}-|-{2,}|={2,}|~{3,})[>ox]?)/
@@ -99,11 +105,15 @@ const plain = (s: string) => s.normalize('NFC').replace(/<br\s*\/?>/gi, ' ').rep
 
 const EDGE = new Set('|()[]{}/\\ \t\n')
 function inside(s: string): string {
+  const [from, to] = within(s)
+  return s.slice(from, to)
+}
+function within(s: string): [number, number] {
   let from = 0
   let to = s.length
   while (from < to && EDGE.has(s[from])) from++
   while (to > from && EDGE.has(s[to - 1])) to--
-  return s.slice(from, to)
+  return [from, to]
 }
 
 /**
@@ -113,8 +123,13 @@ function inside(s: string): string {
 export function readFlow(flow: string): FlowReading {
   const boxes = new Map<string, string>()
   const arrows = new Map<string, string[]>()
+  const groups: FlowReading['groups'] = new Map()
+  const groupOf = new Map<string, string>()
+  const looks = new Map<string, string[]>()
+  const looksAt = (at: string, how: string) => { const all = looks.get(at); if (all) all.push(how); else looks.set(at, [how]) }
+  const nothing = (): FlowReading => ({ boxes: new Map(), arrows: new Map(), groups: new Map(), groupOf: new Map(), look: new Map() })
   const head = /^[ \t]*(?:flowchart|graph)\b(?:[ \t]+(?:TB|TD|BT|LR|RL)\b)?/m.exec(flow)
-  if (!head) return { boxes, arrows }
+  if (!head) return nothing()
   // Words are put aside first (quoted, on an arrow, in a box), so that nothing written in them reads as an arrow.
   const kept: string[] = []
   const aside = (m: string) => `\uE000${kept.push(m) - 1}\uE001`
@@ -130,35 +145,66 @@ export function readFlow(flow: string): FlowReading {
   // `alone`: a line that is only a box. A bare word there is not one (`end`, `subgraph …`, `style …`).
   const boxOf = (s: string, alone: boolean): string | null => {
     const m = /^([\p{L}\p{N}_]+)@?(?:(\uE000\d+\uE001)|:::|$)/u.exec(s.trim())
-    if (!m || (alone && !m[2])) return null
+    if (!m) return null
+    // In a group, a name alone on a line lists a box of the picture as one of its own.
+    if (open.length > 0 && !groupOf.has(m[1])) groupOf.set(m[1], open[open.length - 1])
+    const raw = m[2] ? kept[Number(m[2].slice(1, -1))] : ''
+    const [from, to] = within(raw)
+    const how = (raw.slice(0, from) + raw.slice(to) + s.trim().slice(m[0].length - (m[0].endsWith(':::') ? 3 : 0))).replace(/\s+/g, '')
+    if (how) looksAt(m[1], how)
+    if (alone && !m[2]) return null
     if (m[2] || !boxes.has(m[1])) boxes.set(m[1], m[2] ? words(m[2]) : '')
     return m[1]
   }
   let drawn = 0
+  /** The groups the line stands in, outermost first. */
+  const open: string[] = []
+  looksAt('', plain(head[0]))
   for (const raw of text.split(/[\n;]/)) {
     const line = raw.trim()
     if (line === '') continue
+    const group = /^subgraph\b\s*([^\s\uE000]*)\s*(?:(\uE000\d+\uE001)|$)?/.exec(line)
+    if (group) {
+      const id = group[1] || `group ${groups.size + 1}`
+      if (!groups.has(id)) groups.set(id, { words: group[2] ? words(group[2]) : words(line.slice('subgraph'.length)), in: open[open.length - 1] ?? null })
+      open.push(id)
+      continue
+    }
+    if (line === 'end') { open.pop(); continue }
     const parts = line.split(LINK)
     let before = parts[0].split('&').map(s => boxOf(s, parts.length === 1))
+    if (parts.length === 1 && before[0] === null && !groupOf.has(line)) looksAt('', plain(back(line)))
     for (let i = 1; i < parts.length; i += 2) {
       let said = ''
+      const link = parts[i]
       if (OPENS_WORDS.test(parts[i]) && i + 2 < parts.length) { said = words(parts[i + 1]); i += 2 }
       let next = parts[i + 1].trim()
       const onArrow = /^\uE000(\d+)\uE001/.exec(next)
       if (onArrow && kept[Number(onArrow[1])].startsWith('|')) { said = words(onArrow[0]); next = next.slice(onArrow[0].length) }
       const after = next.split('&').map(s => boxOf(s, false))
       for (const a of before) for (const b of after) {
-        if (++drawn > ARROWS_MAX) return { boxes: new Map(), arrows: new Map() }
-        if (a !== null && b !== null) arrows.set(`${a}>${b}`, [...(arrows.get(`${a}>${b}`) ?? []), said])
+        if (++drawn > ARROWS_MAX) return nothing()
+        if (a === null || b === null) continue
+        arrows.set(`${a}>${b}`, [...(arrows.get(`${a}>${b}`) ?? []), said])
+        looksAt(`${a}>${b}`, link + parts[i])
       }
       before = after
     }
-    if (boxes.size > BOXES_MAX) return { boxes: new Map(), arrows: new Map() }
+    if (boxes.size > BOXES_MAX) return nothing()
   }
-  return { boxes, arrows }
+  for (const id of groupOf.keys()) if (!boxes.has(id)) groupOf.delete(id)
+  return { boxes, arrows, groups, groupOf, look: new Map([...looks].map(([at, all]) => [at, all.sort().join('\n')])) }
 }
 
-const place = (at: string) => at.normalize('NFC').replace(/\s+/g, '')
+/** The groups around, from `group` itself outwards; `outer`: the group one stands in. */
+export function groupsOutwards(group: string | null | undefined, outer: (group: string) => string | null | undefined): string[] {
+  const all: string[] = []
+  for (let g = group ?? null; g !== null; g = outer(g) ?? null) all.push(g)
+  return all
+}
+
+/** A number as it is compared, however it was written. */
+export const place = (at: string) => at.normalize('NFC').replace(/\s+/g, '')
 
 export interface NumberCheck {
   /** Explanations and open questions whose number is not in the picture. They are still in the story: have the AI fix the number. */
@@ -183,8 +229,10 @@ export type WorkStoryChange =
   | { kind: 'box-added'; at: string; now: string; from: string[] }
   | { kind: 'box-words'; at: string; was: string; now: string }
   | { kind: 'arrow-gone' | 'arrow-added' | 'arrow-words' | 'notes' | 'open'; at: string; was: string[]; now: string[] }
-  /** The picture's text is not the same. Always told, next to what could be named: the rest is seen only in the two pictures. */
-  | { kind: 'picture' }
+  /** Boxes that stood in one group (names, outermost first; none: in no group) and stand in another now, or whose group has another name. */
+  | { kind: 'group'; was: string[]; now: string[]; boxes: string[] }
+  /** The picture's text is not the same. Always told; `rest`: with something in it that no other change here names, seen only in the two pictures. */
+  | { kind: 'picture'; rest?: true }
 
 /** What changed from the version `now` is based on. Empty only when both say the same (`from` is where numbers come from, not something said). */
 export function compareWithBase(base: WorkStory, now: WorkStory): WorkStoryChange[] {
@@ -194,10 +242,12 @@ export function compareWithBase(base: WorkStory, now: WorkStory): WorkStoryChang
   const a = readFlow(base.flow)
   const b = readFlow(now.flow)
   const origins = now.from.map(o => ({ at: place(o.at), was: o.was.map(place) })).filter(o => b.boxes.has(o.at))
-  if (base.flow.trim() !== now.flow.trim()) changes.push({ kind: 'picture' })
   // A picture that cannot be read has no boxes to say 「なくなった」 or 「増えた」 of; an empty one really has none.
   const read = [[base, a], [now, b]] as const
-  if (read.every(([story, flow]) => flow.boxes.size > 0 || story.flow.trim() === '')) changes.push(...namedChanges(a, b, origins))
+  const both = read.every(([story, flow]) => flow.boxes.size > 0 || story.flow.trim() === '')
+  const named = both ? namedChanges(a, b, origins) : []
+  if (base.flow.trim() !== now.flow.trim()) changes.push({ kind: 'picture', ...(!both || drawnOtherwise(a, b) || (!named.some(c => c.kind === 'group') && groupedOtherwise(a, b)) ? { rest: true as const } : {}) })
+  changes.push(...named)
 
   for (const kind of ['notes', 'open'] as const) {
     eachPlace(byPlace(base[kind]), byPlace(now[kind]), (at, was, is) => changes.push({ kind, at, was, now: is }))
@@ -218,12 +268,42 @@ function namedChanges(a: FlowReading, b: FlowReading, origins: readonly WorkStor
   }
   eachPlace(a.arrows, b.arrows, (at, was, is) =>
     changes.push({ kind: was.length === 0 ? 'arrow-added' : is.length === 0 ? 'arrow-gone' : 'arrow-words', at, was, now: is }))
-  return changes
+  // By the groups' names: one without a name has only its turn in the text for an id.
+  const around = (read: FlowReading, at: string) => groupsOutwards(read.groupOf.get(at), g => read.groups.get(g)?.in).map(g => read.groups.get(g)!.words).reverse()
+  const moved = new Map<string, Extract<WorkStoryChange, { kind: 'group' }>>()
+  for (const at of a.boxes.keys()) {
+    if (!b.boxes.has(at) || a.groups.has(at) || b.groups.has(at)) continue
+    const [was, is] = [around(a, at), around(b, at)]
+    const key = JSON.stringify([was, is])
+    if (JSON.stringify(was) === JSON.stringify(is)) continue
+    const one = moved.get(key) ?? { kind: 'group', was, now: is, boxes: [] }
+    one.boxes.push(at)
+    moved.set(key, one)
+  }
+  return [...changes, ...moved.values()]
+}
+
+/** A box or an arrow of both drawn another way, or another line that is neither. */
+function drawnOtherwise(a: FlowReading, b: FlowReading): boolean {
+  if (a.look.get('') !== b.look.get('')) return true
+  for (const at of a.boxes.keys()) if (b.boxes.has(at) && a.look.get(at) !== b.look.get(at)) return true
+  for (const [at, said] of a.arrows) if (b.arrows.get(at)?.length === said.length && a.look.get(at) !== b.look.get(at)) return true
+  return false
+}
+
+/** The same names around every box, yet not the same boxes together: two groups of one name. */
+function groupedOtherwise(a: FlowReading, b: FlowReading): boolean {
+  const together = (read: FlowReading, other: FlowReading) => {
+    const all = new Map<string, string[]>()
+    for (const [at, group] of read.groupOf) if (other.boxes.has(at)) { const g = all.get(group); if (g) g.push(at); else all.set(group, [at]) }
+    return JSON.stringify([...all.values()].map(g => g.sort().join('\n')).sort())
+  }
+  return together(a, b) !== together(b, a)
 }
 
 function byPlace(notes: readonly WorkStoryNote[]): Map<string, string[]> {
   const map = new Map<string, string[]>()
-  for (const n of notes) map.set(place(n.at), [...(map.get(place(n.at)) ?? []), n.text])
+  for (const n of notes) { const here = map.get(place(n.at)); if (here) here.push(n.text); else map.set(place(n.at), [n.text]) }
   return map
 }
 
