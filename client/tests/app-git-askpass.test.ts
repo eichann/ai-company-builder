@@ -45,7 +45,7 @@ test('a rewritten helper is put back before the next use', () => withDir(appGitD
   assert.equal(readFileSync(p, 'utf8'), EXPECTED)
 }))
 
-test('a symlink in its place is replaced by the app\'s own file; its target is left alone', { skip: !posix }, () => withDir(appGitDir => {
+test('a symlink in its place is replaced by the app\'s own file; its target is left alone', () => withDir(appGitDir => {
   const p = ensureAskPass(appGitDir)
   const elsewhere = path.join(path.dirname(path.dirname(appGitDir)), 'evil.sh')
   writeFileSync(elsewhere, EXPECTED) // even with the right content

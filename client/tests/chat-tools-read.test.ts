@@ -34,10 +34,13 @@ test('a small file comes back whole, without a truncation mark', async () => {
   assert.equal(await run(createFileSystemTools(dir).readFile, 'memo.md'), '# メモ\n本文')
 })
 
-test('something that is not a regular file is refused instead of read (a pipe would never end)', { skip: process.platform === 'win32' }, async () => {
-  const fifo = path.join(dir, 'pipe')
-  execFileSync('mkfifo', [fifo])
-  await assert.rejects(run(createFileSystemTools(dir).readFile, 'pipe'), /Not a file/)
+test('something that is not a regular file is refused instead of read (a pipe would never end)', async () => {
+  // Windows has no pipe inside a folder; its devices answer to a name in every folder.
+  if (process.platform === 'win32') await assert.rejects(run(createFileSystemTools(dir).readFile, 'NUL'))
+  else {
+    execFileSync('mkfifo', [path.join(dir, 'pipe')])
+    await assert.rejects(run(createFileSystemTools(dir).readFile, 'pipe'), /Not a file/)
+  }
   fs.mkdirSync(path.join(dir, 'folder'))
   await assert.rejects(run(createFileSystemTools(dir).readFile, 'folder'), /Not a file/)
 })
@@ -45,7 +48,7 @@ test('something that is not a regular file is refused instead of read (a pipe wo
 // Codex audit #6 (2026-12-13): the path was kept inside the working folder by name only, and the file was opened
 // following links — a link in the company folder to another company's copy, a former member's, or ~ was read for the AI.
 // Where a path is opened (links resolved, an ancestor's too) must stay inside this turn's company folder.
-test('the file tools open nothing whose real location is outside the company folder, a link on the way or at the end', { skip: process.platform === 'win32' }, async () => {
+test('the file tools open nothing whose real location is outside the company folder, a link on the way or at the end', async () => {
   const base = makeTempDir('acb-chat-tools-links-')
   try {
     const company = path.join(base, 'acme')
@@ -57,7 +60,7 @@ test('the file tools open nothing whose real location is outside the company fol
     fs.writeFileSync(path.join(company, '経理部/memo.md'), '同じ会社')
     fs.writeFileSync(path.join(company, '営業部/資料/a.md'), 'a')
     fs.symlinkSync(path.join(other, 'secret.md'), path.join(company, '営業部/link.md'))
-    fs.symlinkSync(other, path.join(company, '営業部/folder-link'))
+    fs.symlinkSync(other, path.join(company, '営業部/folder-link'), 'junction') // the folder link anyone may make on Windows
     fs.symlinkSync(path.join(company, '経理部/memo.md'), path.join(company, '営業部/same-company.md'))
     const working = path.join(company, '営業部')
     const tools = createFileSystemTools(working, undefined, undefined, undefined, undefined, undefined, { companyRoot: company })
@@ -72,7 +75,7 @@ test('the file tools open nothing whose real location is outside the company fol
     assert.equal(await run(tools.readFile, 'same-company.md'), '同じ会社')
     assert.equal(await run(tools.readFile, '資料/a.md'), 'a')
     // The working folder itself a link out of the company folder opens nothing there either.
-    fs.symlinkSync(other, path.join(company, '外'))
+    fs.symlinkSync(other, path.join(company, '外'), 'junction')
     const linkedWorking = createFileSystemTools(path.join(company, '外'), undefined, undefined, undefined, undefined, undefined, { companyRoot: company })
     await assert.rejects(run(linkedWorking.readFile, 'secret.md'), /リンク/)
     // Without the company folder named, the working folder is the bound (a caller that names none).
@@ -88,7 +91,7 @@ test('the file tools open nothing whose real location is outside the company fol
 // Codex round 1 on the fix above: a check followed by an open left a window — the file, or a folder above it, swapped
 // for a link right between them was followed; and a hard link to an outside file has no link to resolve at all.
 // The open is bound to what was checked (electron/verified-files.ts); `beforeOpen` swaps in that window.
-test('the file tools refuse a file or folder swapped for a link between the check and the open, and hard links', { skip: process.platform === 'win32' }, async () => {
+test('the file tools refuse a file or folder swapped for a link between the check and the open, and hard links', async () => {
   const { verifiedFileHooks } = await import('../electron/verified-files')
   const base = makeTempDir('acb-chat-tools-race-')
   try {
@@ -108,7 +111,7 @@ test('the file tools refuse a file or folder swapped for a link between the chec
       fs.writeFileSync(path.join(company, '資料/a.md'), 'a')
     }
     const swapFile = () => { fs.rmSync(path.join(company, '資料/a.md')); fs.symlinkSync(path.join(other, 'a.md'), path.join(company, '資料/a.md')) }
-    const swapFolder = () => { fs.renameSync(path.join(company, '資料'), path.join(company, '資料-old')); fs.symlinkSync(other, path.join(company, '資料')) }
+    const swapFolder = () => { fs.renameSync(path.join(company, '資料'), path.join(company, '資料-old')); fs.symlinkSync(other, path.join(company, '資料'), 'junction') }
     for (const [what, swap] of [['the file', swapFile], ['a folder above it', swapFolder]] as const) {
       once(swap)
       await assert.rejects(run(tools.readFile, '資料/a.md'), what)
@@ -137,7 +140,7 @@ test('the file tools refuse a file or folder swapped for a link between the chec
   }
 })
 
-test('writing through a link to another place of the same company folder still writes that file', { skip: process.platform === 'win32' }, async () => {
+test('writing through a link to another place of the same company folder still writes that file', async () => {
   const company = makeTempDir('acb-chat-tools-inlink-')
   try {
     fs.mkdirSync(path.join(company, '経理部'))
@@ -154,15 +157,16 @@ test('writing through a link to another place of the same company folder still w
 
 // Codex round 2: a write replaces the file by a new one renamed over it — the file's permissions (Git keeps the
 // executable bit) must stay what they were, whatever the umask.
-test('writeFile keeps an existing file\'s permissions (the executable bit), and a new file gets the usual ones', { skip: process.platform === 'win32' }, async () => {
+test('writeFile keeps an existing file\'s permissions (the executable bit), and a new file gets the usual ones', async () => {
   const company = makeTempDir('acb-chat-tools-mode-')
   try {
     fs.writeFileSync(path.join(company, 'run.sh'), 'echo a')
     fs.chmodSync(path.join(company, 'run.sh'), 0o775)
+    const { mode } = fs.statSync(path.join(company, 'run.sh')) // Windows keeps no executable bit
     const tools = createFileSystemTools(company, undefined, undefined, undefined, undefined, undefined, { companyRoot: company })
     const write = (p: string) => (tools.writeFile.execute as (i: { path: string; content: string }, o: { toolCallId: string; messages: [] }) => Promise<string>)({ path: p, content: 'echo b' }, { toolCallId: 't', messages: [] })
     await write('run.sh')
-    assert.equal(fs.statSync(path.join(company, 'run.sh')).mode & 0o777, 0o775)
+    assert.equal(fs.statSync(path.join(company, 'run.sh')).mode, mode)
     assert.equal(fs.readFileSync(path.join(company, 'run.sh'), 'utf-8'), 'echo b')
     await write('new.md')
     assert.equal(fs.statSync(path.join(company, 'new.md')).mode & 0o777, 0o666 & ~process.umask())
