@@ -1142,7 +1142,7 @@ export function workMaterial(input: {
   /** In the plan, but the person's: their value by its number, or letters they gave or said themselves. */
   const theirs = (value: string): boolean => {
     const named = workValueNamed(value, input.person.values)
-    return !('text' in named) || named.text !== value || input.person.values.some(v => !v.outside && v.value === value) || input.person.said.some(s => value !== '' && s.includes(value))
+    return ('text' in named && named.text !== value) || input.person.values.some(v => !v.outside && v.value === value) || input.person.said.some(s => value !== '' && s.includes(value))
   }
   return {
     phase: input.phase,
