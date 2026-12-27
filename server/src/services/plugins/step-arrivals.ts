@@ -75,6 +75,8 @@ export interface ArrivalFacts {
   started: { recordId: string | null; userId: string } | null
   /** A later occurrence for the same record has arrived. */
   newer: boolean
+  /** A person did the step's work on the record since it happened. */
+  byHand: boolean
   late: boolean
 }
 export type ArrivalVerdict =
@@ -93,6 +95,7 @@ export function judgeArrival(f: ArrivalFacts): ArrivalVerdict {
   if (f.started && f.started.recordId !== recordId) return end('RECORD_CHANGED')
   if (recordId === null) return f.late ? end('NO_RECORD') : { kind: 'wait', recordId }
   if (f.newer) return end('NEWER')
+  if (f.byHand) return end('RECORD_CHANGED')
   if (f.started && f.started.userId !== f.assignee) return end('ASSIGNEE_CHANGED')
   if (f.late) return end(f.assignee ? 'TOO_LATE' : 'NO_ASSIGNEE')
   return f.assignee ? { kind: 'turn', recordId, assignee: f.assignee } : { kind: 'wait', recordId }
@@ -222,13 +225,20 @@ export function createStepArrivals(deps: StepArrivalDeps) {
   /** Its own run brought the record to an end: that is the work done, not a record taken away from under it. */
   const closedByIt = (handle: CompanyData, recordId: string, runId: string): boolean =>
     handle.records.ledger(recordId).filter(e => e.fromState !== e.toState).at(-1)?.runId === runId
-  function outsideVerdict(handle: CompanyData, row: StepArrivalRow, listens: boolean, open: readonly string[]): ArrivalVerdict {
+  /** Whether a person did one of the step's actions on the record since this happened — it may come in later than it happened, and they may have known. */
+  function doneSince(handle: CompanyData, row: StepArrivalRow, recordId: string, s: InstalledArrivalStep | undefined): boolean {
+    const from = row.occurredAt < row.receivedAt ? row.occurredAt : row.receivedAt
+    const ledger = handle.records.ledger(recordId)
+    return doneByHand(ledger, Math.max(0, ...ledger.filter(e => e.at < from).map(e => e.version)), s?.step.actions ?? [])
+  }
+  function outsideVerdict(handle: CompanyData, row: StepArrivalRow, s: InstalledArrivalStep | undefined, listens: boolean, open: readonly string[]): ArrivalVerdict {
     const run = newestRun(handle, row)
     const matches = open.length === 0 && run && row.recordId && closedByIt(handle, row.recordId, run.id) ? [row.recordId] : open
     const recordId = matches.length === 1 ? matches[0] : null
     const assignee = recordId ? fieldsOf(handle.records.states([recordId])[0]?.fields).assignee : null
     return judgeArrival({
       listens, matches, late: isLate(row), newer: recordId !== null && handle.stepArrivals.newerExists(row, recordId),
+      byHand: recordId !== null && doneSince(handle, row, recordId, s),
       assignee: typeof assignee === 'string' && assignee !== '' ? assignee : null, started: run ? { recordId: row.recordId, userId: run.userId } : null,
     })
   }
@@ -277,7 +287,7 @@ export function createStepArrivals(deps: StepArrivalDeps) {
     return row => {
       if (row.kind === SETTLED) return settledNow(handle, stepOf(installed, row), row, own.get(row.recordId ?? ''), readByAll)
       const { listens, matches } = seen(row)
-      return { verdict: outsideVerdict(handle, row, listens, matches), matches }
+      return { verdict: outsideVerdict(handle, row, stepOf(installed, row), listens, matches), matches }
     }
   }
   /** One row as everything stands now (reads only). */

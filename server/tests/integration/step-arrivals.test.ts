@@ -109,6 +109,11 @@ async function begun(x: Case, number = `N-${++n}`, on?: string) {
 }
 const finish = (b: Json) => call(mika.userId, 'POST', co(`/ai-runs/${b.run.id}/finish`), { generation: b.run.generation, outcome: 'done' })
 const versionOf = (id: string) => (db.prepare('SELECT version FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, id) as Json).version
+const contentsOf = (id: string) => (JSON.parse((db.prepare('SELECT fields FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, id) as Json).fields) as Json).contents
+async function byHand(id: string, action: string, args: Json) {
+  const by = await services.recordEngine.act(mika, { kind: 'human' }, id, action, { expectedVersion: versionOf(id), args })
+  expect(by.ok, JSON.stringify(by)).toBe(true)
+}
 const noticesOf = (user: string) => (db.prepare("SELECT dedupe_key FROM notifications WHERE company_id = ? AND user_id = ? AND kind = 'step_not_started'").all(CO, user) as Json[]).map(r => r.dedupe_key as string)
 
 beforeAll(async () => {
@@ -640,16 +645,50 @@ describe('while its run is going', () => {
     expect((await b.ai('GET', '/approvals')).status).toBe(403)
   })
 
-  it('a write read before another hand changed the record is refused and writes nothing', async () => {
+  it('a write read before another hand changed the record is refused and writes nothing; read again, it may write', async () => {
     const b = await begun(ORDER)
     const read = versionOf(b.recordId)
     const note = (contents: string, expectedVersion: number) => b.ai('POST', `/item/${b.recordId}/actions/note_contents`, { expectedVersion, args: { contents } })
-    const by = await services.recordEngine.act(mika, { kind: 'human' }, b.recordId, 'note_contents', { expectedVersion: read, args: { contents: '先に書いた' } })
-    expect(by.ok, JSON.stringify(by)).toBe(true)
+    // Not the step's own work: a value of another field.
+    setField(b.recordId, 'packed_with', '')
     const late = await note('後から', read)
     expect([late.status, late.body.code]).toEqual([409, 'VERSION_CONFLICT'])
-    expect((db.prepare('SELECT fields FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, b.recordId) as Json).fields).toContain('先に書いた')
+    expect(contentsOf(b.recordId)).toBeUndefined()
     expect((await note('読み直して', versionOf(b.recordId))).status).toBe(200)
+  })
+
+  it('what its person did themselves since it arrived is not written over: begun it ends, not begun it does not start; what they did before counts for nothing', async () => {
+    const b = await begun(ORDER)
+    at(Date.now() + 60_000)
+    // Any of the step's actions: the one it was about to do, or another.
+    await byHand(b.recordId, 'pack_with', { packed_with: await record(ORDER, null, mika.userId) })
+    const after = versionOf(b.recordId)
+    expect((await b.ai('POST', `/item/${b.recordId}/actions/note_contents`, { expectedVersion: after, args: { contents: 'AI が書いた' } })).status).toBe(403)
+    expect([versionOf(b.recordId), last().state, last().reason]).toEqual([after, 'stopped', 'RECORD_CHANGED'])
+
+    const id = await record(ORDER, 'hand-first', mika.userId)
+    await byHand(id, 'note_contents', { contents: '前に書いた' })
+    at(Date.now() + 60_000)
+    await deliver(ORDER, 'hand-first')
+    sweep()
+    expect((await turns()).map(t => t.recordId)).toEqual([id])
+    at(Date.now() + 60_000)
+    await byHand(id, 'note_contents', { contents: '人が書いた' })
+    expect(await turns()).toEqual([])
+    expect((await claim(mika.userId, last().id)).status).toBe(404)
+    sweep()
+    expect([last().state, last().reason, noticesOf(mika.userId)]).toEqual(['stopped', 'RECORD_CHANGED', []])
+  })
+
+  it('done by hand after it happened, though it came late (its list is read now and then): not started', async () => {
+    const id = await record(ORDER, 'late-list', mika.userId)
+    const occurredAt = new Date(Date.now() + 60_000).toISOString()
+    at(Date.now() + 120_000)
+    await byHand(id, 'note_contents', { contents: '人が書いた' })
+    at(Date.now() + 60_000)
+    await deliver(ORDER, 'late-list', { occurredAt })
+    sweep()
+    expect(await turns()).toEqual([])
   })
 
   it('stops at once when somebody else is in charge, and is left for them', async () => {
