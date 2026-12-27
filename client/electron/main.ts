@@ -27,7 +27,7 @@ import { spawnAgentProcess } from './agents/process'
 import { stopHostProcess } from './host-process'
 import { createClaudeCli } from './services/claude-cli'
 import { createClaudeSignIn } from './services/claude-sign-in'
-import { applyBlinkSettings, closeAppSessionExits, createAppPages, createBroadcastPort, createChatWindowHost, createMainWindowHost, createMessageBoxHost, desktopShell, guardEverySession, keepAwake, personAtApp, receiveAppLinks, secretBox, registerLocalFileScheme, serveLocalFiles } from './electron-adapter'
+import { applyBlinkSettings, closeAppSessionExits, createAppPages, createBroadcastPort, createChatWindowHost, createMainWindowHost, createMessageBoxHost, desktopShell, guardEverySession, keepAwake, personAtApp, receiveAppLinks, secretBox, registerLocalFileScheme, serveLocalFiles, startDownloadsIn } from './electron-adapter'
 import { createDocViewShell, createDrivePlayerShell, createPdfPagesShell } from './doc-view'
 import { createDocFrames } from './features/doc-frames/protocol'
 import { createDocViews } from './features/doc-frames/views'
@@ -203,6 +203,7 @@ import { wireBrowserBrowse } from './features/browser/browse'
 import { browserOperatorToolset } from '../shared/browser-operator-toolsets'
 import { readCsvTable } from '../shared/browser-csv'
 import { wireBrowserWork } from './features/browser/work'
+import { createReceiveStore } from './features/browser/receive-file'
 import { createCarriedValues, workWithCarried } from './features/browser/carried-values'
 import { createRunAttachments } from './features/browser/attach-files'
 import { createPrivateFoldersApi } from './private-folders-api'
@@ -1033,6 +1034,12 @@ const lstep = lstepConnector()
 // leaves none behind); the window puts nothing but a stand-in from here into a page.
 const browserStandInRoot = () => path.join(userDataDir(), 'browser-attach')
 try { fs.rmSync(browserStandInRoot(), { recursive: true, force: true }) } catch { /* emptied at the next start */ }
+// The one file at a time a site hands out to a run lies here while it arrives and is read (receive-file.ts): emptied as the app starts.
+const personsDownloads = app.getPath('downloads')
+const receiveStore = createReceiveStore({ root: path.join(userDataDir(), 'browser-received'), mine: hasInstanceLock })
+if (receiveStore.first) startDownloadsIn(receiveStore.first)
+lifecycle.willQuit(() => receiveStore.clear())
+onSignOut.forget(() => receiveStore.clear())
 const browserShell = createBrowserWindowShell({
   standInRoot: browserStandInRoot, appWindow: mainWindowHost.window,
   notify: (title, words) => desktopShell.notify(title, words, () => mainWindowHost.focus()),
@@ -1659,7 +1666,7 @@ registerManualIpc(ipc, {
   views: docViews,
   fromMainWindow: event => isMainFrameSender(event, id => mainWindowHost.isWindow(id)),
   chooseFolder: options => desktopShell.selectSavePath(options),
-  defaultFolder: () => app.getPath('downloads'),
+  defaultFolder: () => personsDownloads,
   insideCompanyFolder: target => allowedRoots.touches(target),
 })
 

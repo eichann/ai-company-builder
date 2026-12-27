@@ -37,6 +37,10 @@ test('quitting: the features\' quit hooks share one app listener per event, far 
   assert.ok(app.listenerCount('will-quit') <= 1, `will-quit: ${app.listenerCount('will-quit')} listeners`)
 })
 
+test('the browser engine begins every download in the app\'s own folder, once the app is ready', () => {
+  assert.equal(app.getPath('downloads'), path.join(h.userData, 'browser-received', 'first'))
+})
+
 test('settings: defaults, validation, persisted in userData/config.json', async () => {
   const configFile = path.join(h.userData, 'config.json')
   assert.equal(await h.invoke('config:getAuthMode'), 'claude-code')
