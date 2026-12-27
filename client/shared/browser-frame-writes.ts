@@ -1641,6 +1641,8 @@ export interface WorkCardInput {
   confirmed?: readonly string[]
   /** The most frames the operator could not read on one page it saw. */
   framesUnread?: number
+  /** It finished, and could not read every heading asked for. */
+  missed?: boolean
 }
 
 /** The card's rows for the site's confirm windows answered OK (none: no section). */
@@ -1698,6 +1700,9 @@ export function workResultCard(input: WorkCardInput): BrowserCard {
   // matched what the run promised and sent; a run nothing could be compared for is not ✓ (Codex review point 8).
   const business = input.end.kind === 'done' ? input.end.business ?? 'unconfirmed' : null
   const state: BrowserCard['state'] = input.end.kind !== 'done' ? 'not_read' : checks.length > 0 || business === 'differs' || business === 'refused' ? 'ng' : business === 'matched' ? 'all_ok' : 'not_read'
+  // Frames it could not read: in sight when it stopped or missed something they may hold; else a closer look (`notes`).
+  const frames = input.framesUnread ? framesUnreadOnCard(input.framesUnread) : null
+  const framesInSight = frames !== null && (input.end.kind !== 'done' || input.missed === true)
   return {
     title: CW.resultTitle,
     state,
@@ -1706,8 +1711,8 @@ export function workResultCard(input: WorkCardInput): BrowserCard {
       : input.receipts?.length ? CW.doneReceipt(input.receipts) : CW.doneUnconfirmed) : input.end.kind === 'unknown' ? CW.unknown
       : `${WW.stoppedBy[input.end.why]}${input.end.refusedWrite ? WW.alsoRefused : ''}${input.end.nothingWritten ? CW.stoppedNothingSent : CW.stoppedSplit}`,
     sections,
-    checks,
-    notes: [...input.inDoubt.map(CW.byHand), ...(input.framesUnread ? [framesUnreadOnCard(input.framesUnread)] : [])],
+    checks: framesInSight ? [...checks, { label: frames, mark: 'unreadable', fields: [] }] : checks,
+    notes: [...input.inDoubt.map(CW.byHand), ...(frames !== null && !framesInSight ? [frames] : [])],
   }
 }
 

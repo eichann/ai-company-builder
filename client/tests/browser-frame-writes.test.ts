@@ -30,6 +30,7 @@ import {
   type HeldBody, type HeldPageWrite, type HeldPageWriteAnswer, type WorkFrame,
   BROWSER_TRIAL_WORDS as TW, workTrialCard, workTrialSeenOf, workWindowSend,
 } from '../shared/browser-frame-writes'
+import { cardChecks } from '../src/features/browser-plans/model'
 import { workEndAfterRefusals, workBusinessOf } from '../shared/browser-work-outcome'
 import { FRAMES_UNREAD_FOR_AI, readBrowserPageSnapshot, type BrowserBrowseSurface, type BrowserPageSnapshot, type BrowserPageWords } from '../shared/browser-browse'
 import { readBrowserCard } from '../shared/browser-inspection'
@@ -1224,7 +1225,14 @@ test('frames the operator could not read: a preview that did not find it and a w
   const wrote = workWorld({ answers: [CLICK_SAVE, DONE_PLAIN], framesUnread: 7, frameStart: () => ({ kind: 'ok', value: started({ needsApproval: false }) }) })
   const done = await wrote.tool.execute({ site: HOST, task: 'x', skill: 'coupons' })
   assert.ok(done.includes(FRAMES_UNREAD_FOR_AI), done)
-  assert.match(JSON.stringify(wrote.wiring.card(COMPANY, FRAME_RUN)), /が7個ありました/)
+  // Finished with all it was asked for: a closer look. Stopped, or a heading it could not read: in sight.
+  const framesAt = (world: ReturnType<typeof workWorld>) => { const c = viewOf(world.wiring)!.card!; return [c.notes, cardChecks(c).alerts].map(x => /が7個ありました/.test(x.join())) }
+  assert.deepEqual(framesAt(wrote), [true, false])
+  for (const last of ['{"do":"stop","why":"not-found","unread":[]}', JSON.stringify({ do: 'done', result: '作りました', unread: [1] })]) {
+    const gap = workWorld({ answers: [CLICK_SAVE, last], framesUnread: 7, frameStart: () => ({ kind: 'ok', value: started({ needsApproval: false }) }) })
+    assert.ok((await gap.tool.execute({ site: HOST, task: 'x', skill: 'coupons', items: ['受付番号'] })).includes(FRAMES_UNREAD_FOR_AI))
+    assert.deepEqual(framesAt(gap), [false, true], last)
+  }
   // Read back as it was promised and sent: nothing was missed that the AI would have to speak of.
   const matched = workWorld({ promise: true, answers: [CLICK_SAVE, DONE_PLAIN], reads: { '/coupons/4242': '{"title":"冬のクーポン"}' }, framesUnread: 7, frameStart: () => ({ kind: 'ok', value: { ...BOUND(), afterRead: ['/coupons/{created}'] } }) })
   const sure = await matched.tool.execute({ site: HOST, task: 'x', skill: 'coupons', values: PERSON })

@@ -1177,6 +1177,8 @@ const BW = BROWSER_BROWSE_WORDS
  * (how many is the page's own number, so it stands on the member's card alone).
  */
 export const FRAMES_UNREAD_FOR_AI = '見た画面に、AI が中を読めない枠（別の画面を埋め込んだ所）がありました。その中に何があるかは分かりません。見つからなかった物を「無い」と言い切らず、必要なら、ユーザーにサイトの画面で確かめてもらってください。'
+/** The same when every heading asked for was read: whether something can be missing without anyone seeing it is in the request, which the consultation AI has and the app does not judge. */
+export const FRAMES_UNREAD_ALL_READ_FOR_AI = '頼んだ見出しは全部読めましたが、見た画面に、AI が中を読めない枠（別の画面を埋め込んだ所）がありました。「全部」「一覧」のように、抜けがあっても気づけない頼みだった時だけ、枠の中は見ていないとユーザーに短く伝えてください。ほかの時は言わなくてかまいません。'
 export const framesUnreadOnCard = (count: number): string =>
   `見た画面に、AI が中を読めない枠（別の画面を埋め込んだ所）が${count}個ありました。その中にある物は、ここに入っていないかもしれません。`
 
@@ -1202,6 +1204,9 @@ export const BROWSER_BROWSE_CARD_WORDS = {
 } as const
 
 /** The member's card of one run (main's memory only): the operator's summary, each heading read or not, the note. */
+/** Every heading asked for was read (none asked for: nobody can say so). */
+export const readAllAsked = (done: boolean, items: readonly string[], unread: readonly number[]): boolean => done && items.length > 0 && unread.length === 0
+
 export function browseCard(input: {
   host: string
   items: readonly string[]
@@ -1215,6 +1220,9 @@ export function browseCard(input: {
   const C = BROWSER_BROWSE_CARD_WORDS
   const done = input.outcome.kind === 'done'
   const all = done && input.unread.length === 0
+  const frames = input.framesUnread ? [framesUnreadOnCard(input.framesUnread)] : []
+  // A map or an advertisement is a frame too: with all that was asked for read, it is no warning.
+  const aside = readAllAsked(done, input.items, input.unread)
   const carriedOf = (h: string) => input.carried?.find(v => v.label === h)
   const result = input.outcome.kind === 'done' && input.outcome.result.trim() !== '' ? input.outcome.result : null
   return {
@@ -1232,7 +1240,8 @@ export function browseCard(input: {
       }] : []),
     ],
     checks: [],
-    notes: [C.note, ...(input.carried?.length ? [C.toldAi] : []), ...(input.framesUnread ? [framesUnreadOnCard(input.framesUnread)] : [])],
+    notes: [C.note, ...(input.carried?.length ? [C.toldAi] : []), ...(aside ? [] : frames)],
+    ...(aside && frames.length > 0 ? { asides: frames } : {}),
   }
 }
 

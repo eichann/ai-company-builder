@@ -780,11 +780,12 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       // The numbers the site answered for what the run made, of the approved Skill's shape only (gap 20, 12/23).
       const { receipts, seen } = oneValuePerLabel(workReceipts(records, workFrames(run.frames)), end.kind === 'done' ? [...pageValues].map(([i, read]) => ({ label: input.items[i], read })) : [])
       const framesUnread = worked.kind === 'refused' ? undefined : worked.framesUnread
+      const missed = answer?.do === 'done' && answer.unread.length > 0
       const told = workResultCard({
         end, summary: answer?.do === 'done' ? shown(answer.result) : null,
         writes: records.map(r => ({ line: r.line, outcome: r.outcome, status: r.status, ...(r.refusal ? { refusal: r.refusal } : {}), ...(r.signedOut ? { signedOut: true as const } : {}) })),
         inDoubt: outcome.inDoubt.map(r => r.line), afterReads: reads, checks, comparedName: answer?.do === 'done' ? answer.comparedName : null, receipts, confirmed,
-        ...(framesUnread ? { framesUnread } : {}),
+        ...(framesUnread ? { framesUnread, missed } : {}),
       })
       // The operator's question (need-person) or the window (need-login) first on the card; the AI hears only that it asks.
       // After any held write the answers are not offered (a new run would start the work over: Codex review).
@@ -804,8 +805,8 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       // A list's row: its number is that row's alone, and the AI is told of none of them.
       const onward = !input.row && toCarry.length > 0 && deps.userId() === userId ? deps.carried?.keep({ userId, companyId, conversationId: input.conversationId }, host, toCarry.map(c => c.label), toCarry.map(c => c.read)) ?? [] : null
       const carried = onward ? carriedWordsForAi(onward, seen.map(s => s.label).filter(l => !onward.some(c => c.label === l))) : ''
-      // Read back as promised: nothing was missed that the AI would have to speak of.
-      const frames = framesUnread && !(end.kind === 'done' && end.business === 'matched') ? FRAMES_UNREAD_FOR_AI : ''
+      // Read back as promised and nothing unread: nothing was missed that the AI would have to speak of.
+      const frames = framesUnread && !(end.kind === 'done' && end.business === 'matched' && !missed) ? FRAMES_UNREAD_FOR_AI : ''
       const answered = (onward: boolean) => [wordsFor(onward), frames, carried].filter(Boolean).join('\n')
       if (!input.signal.aborted && workMayAskAgain(end)) return { ...said(answered(false)), again: answered(true) }
       const settled = !input.signal.aborted && outcome.settled
