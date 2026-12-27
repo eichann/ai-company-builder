@@ -316,6 +316,10 @@ const JOB_STEP_RECORD_TOOLS: ReadonlyArray<{ name: string; route: string }> = [
   { name: 'mail_draft_show', route: 'GET /outbound/:messageId' },
 ]
 
+/** Whether a timed step's tool may leave something written: every one that is not known to only read. */
+export const jobStepToolMayWrite = (name: string): boolean => name !== SITE_READ_TOOL && name !== JOB_REPORT_TOOL && name !== 'minutes_read'
+  && !JOB_STEP_RECORD_TOOLS.some(t => t.name === name && (t.route.startsWith('GET ') || t.route === 'POST /query' || t.route === 'POST /outbound-recipients'))
+
 /**
  * A timed plugin step's ceiling (schema 7): the routes the server lets its run reach (`jobStepRouteAllowed`, at every call),
  * and of the writes only what the step declares (`stepRunMayWrite`, the server's gate): creates of its `creates`, its

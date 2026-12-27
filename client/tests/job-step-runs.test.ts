@@ -246,7 +246,7 @@ const READING = { step: { ...STEP, siteReads: SITE_READS } }
 test('a step that reads a site: named and claimed only where a site can be read, and its one tool is that run\'s alone', async () => {
   const asked: unknown[] = []
   const tool = async () => null
-  const port = { able: async () => true, wait: async (_c: string, reads: unknown) => { asked.push(reads); return null }, toolOf: (run: unknown) => { asked.push(run); return tool } }
+  const port = { able: async () => true, wait: async (_c: string, reads: unknown) => { asked.push(reads); return null }, toolOf: (run: unknown) => { asked.push(run); return { tool, left: () => null } } }
   const server = fakeServer(READING)
   const { claims } = claimsFor(server, TEXT, true, undefined, port)
   await claims.jobTurns(COMPANY)
@@ -255,7 +255,7 @@ test('a step that reads a site: named and claimed only where a site can be read,
   assert.ok(r.claimed, JSON.stringify(r))
   assert.ok((server.calls.find(c => c.path === '/job-run-claims')?.body.checks as string[]).includes('plugin_step_site'))
   assert.match(r.message ?? '', /site_read[^\n]*「delivery-check」で種類「order」/)
-  assert.deepEqual(asked, [SITE_READS, { companyId: COMPANY, conversationId: 'conv-step-0009', reads: SITE_READS }])
+  assert.deepEqual(asked, [SITE_READS, { companyId: COMPANY, conversationId: 'conv-step-0009', reads: SITE_READS, lent: new Set() }])
   assert.equal(claims.runTools('conv-step-0009'), tool)
   assert.equal(claims.runTools('conv-other-0001'), null)
   assert.ok(claims.jobTools('conv-step-0009', 'job-procedure')?.allowsRecordTool('site_read'))
@@ -266,7 +266,8 @@ test('a step that reads a site: named and claimed only where a site can be read,
 
 test('a step that reads a site is not taken while a site is in use or its login is gone, nor where none can be read: no try is spent', async () => {
   const cases: Array<[Record<string, unknown> | undefined, unknown, boolean]> = [
-    [{ able: async () => true, wait: async () => 600_000, toolOf: () => null }, { claimed: false, reason: 'unavailable', retryAfterMs: 600_000 }, true],
+    [{ able: async () => true, wait: async () => ({ retryAfterMs: 600_000, waits: { host: 'supplier.example.com', for: 'window' } }), toolOf: () => null },
+      { claimed: false, reason: 'unavailable', retryAfterMs: 600_000, waits: { host: 'supplier.example.com', for: 'window' } }, true],
     [{ able: async () => false, wait: async () => null, toolOf: () => null }, { claimed: false, reason: 'not-allowed' }, false],
     [undefined, { claimed: false, reason: 'not-allowed' }, false],
   ]
@@ -277,5 +278,30 @@ test('a step that reads a site is not taken while a site is in use or its login 
     assert.equal(/plugin_step_site/.test(server.calls[0].query), named)
     assert.deepEqual(await claims.claim(COMPANY, OCC, 1, 'conv-step-0010'), answer)
     assert.equal(server.calls.some(c => c.path === '/job-run-claims'), false)
+  }
+})
+
+test('a run that did not read all it set out to is not done: given back when a login is all it takes and nothing may have been written, else a person looks', async () => {
+  for (const [left, wrote, failure, settled] of [
+    [null, true, undefined, 'done'],
+    ['signed-out', false, 'temporary', 'put-back'], ['signed-out', true, 'bad-input', 'failed'], ['unread', false, 'bad-input', 'failed'],
+  ] as const) {
+    const lent: unknown[] = []
+    const port = { able: async () => true, wait: async (_c: string, _r: unknown, l: unknown) => { lent.push(l); return null }, toolOf: (run: { lent: unknown }) => { lent.push(run.lent); return { tool: async () => null, left: () => left } } }
+    const server = fakeServer(READING)
+    const { claims } = claimsFor(server, TEXT, true, undefined, port)
+    await claims.jobTurns(COMPANY)
+    assert.ok((await claims.claim(COMPANY, OCC, 1, 'conv-step-0011', null, null, ['supplier.example.com'])).claimed)
+    assert.deepEqual(lent, [new Set(['supplier.example.com']), new Set(['supplier.example.com'])], 'the window they pressed for, in the wait and in the run')
+    const tools = claims.jobTools('conv-step-0011', 'job-procedure')!
+    // Reading, and a call that is refused, write nothing.
+    for (const [name, allowed] of [['records_get', true], ['records_query', true], ['site_read', true], ['task__close', false]] as const) assert.equal(tools.allowsRecordCall!(name, {}), allowed, name)
+    if (wrote) assert.ok(tools.allowsRecordCall!('task__set_due', {}))
+    const said = await claims.jobReporter('conv-step-0011')!({ title: '確かめました', summary: '2件' })
+    assert.equal(said === null, left === null, String(said))
+    const finish = server.calls.filter(c => /finish/.test(c.path))
+    assert.equal(finish.length, 1)
+    assert.equal((finish[0].body.failure as { class?: string } | undefined)?.class, failure)
+    assert.equal((await claims.settle(COMPANY, OCC)).outcome, settled)
   }
 })

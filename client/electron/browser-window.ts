@@ -176,8 +176,9 @@ export function createBrowserWindowShell(options: {
       // What `leftOver` asks: false until each is known.
       let finished = false
       let touched = false
+      let touchedAt = 0
       let onScreen = true
-      const touch = () => { touched = true }
+      const touch = () => { touched = true; touchedAt = Date.now() }
       // On a Mac both are told when others' windows cover it wholly, or it comes out again; elsewhere only by hiding or minimizing it.
       win.on('hide', () => { onScreen = false })
       win.on('show', () => { onScreen = true })
@@ -1060,7 +1061,7 @@ export function createBrowserWindowShell(options: {
         ...(spec.look ? { look } : {}),
         leftOver: () => spec.openedBy === 'ai' && finished && !touched && !onScreen && !closed() && state.mode === 'human' && !contents.isLoading()
           && state.sending.size === 0 && !pageDebugger.record.active(),
-        person: () => spec.openedBy === 'person' || touched,
+        person: since => (since === undefined ? spec.openedBy === 'person' || touched : touchedAt >= since),
         // A run that opened the window again waits for its page before entering it (agent-browser.md "The window a run needs").
         whenLoaded: signal => pageDebugger.firstLoaded(signal, RUN_WINDOW_LOAD_MS),
       }

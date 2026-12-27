@@ -89,8 +89,8 @@ export interface BrowserWindowHandle {
    * anything with it, nothing of it is on its way to the site, and it is not seen on the screen. Anything not known: false.
    */
   leftOver?(): boolean
-  /** The person opened it, or did anything with the one the AI opened. */
-  person?(): boolean
+  /** The person opened it, or did anything with the one the AI opened; `since` (ms): did anything with it from then on, whoever opened it. */
+  person?(since?: number): boolean
 }
 
 /** What the shell provides (electron/browser-window.ts). */
@@ -185,6 +185,8 @@ export function createBrowserController(deps: BrowserControllerDeps) {
    * AI turn without the sandbox ran): a run that then finds no window says why. Gone when the member opens or clears it.
    */
   const loginRemoved = new Set<string>()
+  /** The same key → when a run with nobody there met the site's sign-in: its login is over there, though held here. Until the person comes to its window. */
+  const signedOutAt = new Map<string, number>()
   const siteKey = (userId: string, companyId: string, host: string) => `${userId}\0${companyId}\0${host}`
 
   const clear = async (partition: string): Promise<boolean> => {
@@ -249,6 +251,11 @@ export function createBrowserController(deps: BrowserControllerDeps) {
     return ok
   }
   const leftOver = (win: OpenWindow): boolean => { try { return win.handle.leftOver?.() === true } catch { return false } }
+  const cameBack = (win: OpenWindow) => {
+    const key = siteKey(win.userId, win.companyId, win.host)
+    const at = signedOutAt.get(key)
+    if (at !== undefined && win.handle.person?.(at) === true) signedOutAt.delete(key)
+  }
   const openOf = (userId: string, companyId: string, host: string) => [...windows.values()].find(w => w.userId === userId && w.companyId === companyId && w.host === host)
   /** The site's session: kept on this PC when the current answer and this run allow it (`keepsNow`), else in memory. */
   const memoryOf = (userId: string, companyId: string, host: string): string =>
@@ -269,6 +276,7 @@ export function createBrowserController(deps: BrowserControllerDeps) {
     const site = sitesOf(companyId)?.find(s => s.host === host)
     if (!user || !site) return false
     loginRemoved.delete(siteKey(user, companyId, host))
+    if (openedBy === 'person') signedOutAt.delete(siteKey(user, companyId, host))
     const existing = openOf(user, companyId, host)
     if (existing) { if (openedBy === 'person') existing.handle.focus(); return true }
     // The two never share the session: a look refuses the writes of all of it, and could be written through by the other's page.
@@ -280,7 +288,7 @@ export function createBrowserController(deps: BrowserControllerDeps) {
       handle: deps.shell.open({
         partition, site, openedBy,
         onBlocked: found => reportBlocked(user, companyId, host, found),
-        onClosed: () => { if (windows.get(partition) === entry) windows.delete(partition) },
+        onClosed: () => { cameBack(entry); if (windows.get(partition) === entry) windows.delete(partition) },
       }),
     }
     windows.set(partition, entry)
@@ -513,24 +521,31 @@ export function createBrowserController(deps: BrowserControllerDeps) {
 
     /**
      * What stands in the way of a run with nobody there (step-site-reads.ts), before anything opens: the site's window is there
-     * (`windowOpen`), this app run holds no login for it, or the company's current valid policy does not list it.
+     * (`windowOpen`), this app run holds no login for it or the site no longer takes it (`loginMet`), or the company's current valid policy does not list it.
      */
     siteForRun(companyId: string, host: string): 'free' | 'window-open' | 'need-login' | 'not-listed' {
       const user = deps.userId()
       if (!user || !sitesOf(companyId)?.some(s => s.host === host)) return 'not-listed'
       const win = openOf(user, companyId, host)
+      if (win) cameBack(win)
       if (win && !leftOver(win)) return 'window-open'
-      return loginHeld(user, companyId, host) ? 'free' : 'need-login'
+      return loginHeld(user, companyId, host) && !signedOutAt.has(siteKey(user, companyId, host)) ? 'free' : 'need-login'
     },
 
-    /** The site's window is there and it is the person's, or is not known not to be. */
-    personAt(companyId: string, host: string): boolean {
+    /** A run with nobody there met the site's sign-in: no such run goes there again until the person came to its window. */
+    loginMet(companyId: string, host: string): void {
+      const user = deps.userId()
+      if (user) signedOutAt.set(siteKey(user, companyId, host), Date.now())
+    },
+
+    /** The site's window is there and it is the person's, or is not known not to be. `since`: one they let the run use — they came to it from then on. */
+    personAt(companyId: string, host: string, since?: number): boolean {
       const user = deps.userId()
       const win = user ? openOf(user, companyId, host) : undefined
-      return !!win && win.handle.person?.() !== false
+      return !!win && win.handle.person?.(since) !== false
     },
 
-    /** Closes the window a run with nobody there used, its login kept: never one that is the person's (`personAt`). */
+    /** Closes the window a run with nobody there opened, its login kept: never one that is the person's (`personAt`). */
     letGo(companyId: string, host: string): void {
       const user = deps.userId()
       const win = user ? openOf(user, companyId, host) : undefined

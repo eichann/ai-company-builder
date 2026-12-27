@@ -22,7 +22,7 @@ import { jobPathProblem } from '../../../../shared/core/jobs'
 import { diskKey } from '../../../../shared/core/paths'
 import { literalPathspec } from '../../../shared/git-pathspec'
 import {
-  JOB_PC_STEP, JOB_STEP_APP_CHECKS, jobFirstMessage, jobStepFirstMessage, jobStepToolAccess, jobToolAccess, jobWriteArea, parseJobTurn, parseJobTurns,
+  JOB_PC_STEP, JOB_STEP_APP_CHECKS, jobFirstMessage, jobStepFirstMessage, jobStepToolAccess, jobStepToolMayWrite, jobToolAccess, jobWriteArea, parseJobTurn, parseJobTurns,
   type JobFound, type JobToolAccess, type JobWriteArea, type QueuedJobTurn,
 } from '../../../shared/ai-turn-steps/job'
 import type { AiTurnClaimResult, AiTurnSettleResult } from '../../../shared/ai-turns'
@@ -31,7 +31,7 @@ import {
   runFolderName, setJobResult, setWatchFirstMessage, type DecisionGate,
 } from '../../../shared/ai-turn-steps/set-watch'
 import type { RecordToolProvider } from '../../records/tools'
-import type { StepSiteReads } from '../browser/step-site-reads'
+import type { StepSiteReads, StepSiteTool } from '../browser/step-site-reads'
 import type { PinnedCopy, RunFolder, SetRunRecord, SetWatchFs } from './set-watch-run'
 import { safeLog, type SafeLog } from '../../app-log'
 
@@ -135,6 +135,10 @@ export const SET_RECORD_NOT_KEPT = 'この PC に結果を書き残せなかっ�
 /** What the AI is told when its report could not make the やること (the run was taken away or finished meanwhile). */
 export const JOB_REPORT_REFUSED = '仕事が止められていたか、時間が来ていたため、やることは作られませんでした。作ったとは言わず、そのとおり伝えてください。'
 
+/** The same of a run that did not read a site it set out to read: not done, whatever its words. */
+export const JOB_REPORT_SIGNED_OUT = 'サイトのログインが切れていて読めなかったため、この回は終わりにせず、戻しました。担当者がログインし直すと、もう一度動きます。できたとは言わず、そのとおり伝えて終えてください。'
+export const JOB_REPORT_UNREAD = 'サイトから読めなかった記録があるため、この回は「できました」にせず、人に確かめてもらいます。できたとは言わず、読めなかった記録と理由を伝えて終えてください。'
+
 /** How long before the approved minutes run out the app stops its AI (the server refuses every call after them). */
 export const JOB_STOP_BEFORE_MS = 60_000
 
@@ -191,7 +195,8 @@ interface Held {
   access: JobToolAccess
   area: JobWriteArea
   /** The report's finish: `done` (the server made the やること), `refused` (it did not), null (no report yet). */
-  reported: 'done' | 'refused' | null
+  /** `again` = given back to be done over; `person` = a person looks at it. */
+  reported: 'done' | 'refused' | 'again' | 'person' | null
   timedOut: boolean
   lost: boolean
   timer: ReturnType<typeof setTimeout> | null
@@ -199,8 +204,10 @@ interface Held {
   hold: HoldHandle | null
   /** A set watch's run (4b-4 PR5); absent for every other job. */
   /** A timed plugin step's run (schema 7): its `job_report` ends the occurrence and makes no やること. */
-  /** A timed step that reads a site: its one tool, for this run alone. */
-  siteTool?: RecordToolProvider
+  /** A timed step that reads a site: its one tool and what it left unread, for this run alone. */
+  site?: StepSiteTool
+  /** A tool that may write was let through: the run is not given back to be done over. */
+  mayHaveWritten?: boolean
   /** Releases this run's keep-awake (set while the run is registered). */
   awake?: () => void
   step?: true
@@ -405,7 +412,7 @@ export function createJobRuns(deps: JobRunDeps) {
      * Claim the occurrence's run for this consultation, run the check, read the pinned procedure. The common
      * refusals (window, agent, emergency stop, stop policy) are claims.ts's, made before this is asked.
      */
-    async claim(companyId: string, occurrenceId: string, conversationId: string, companyRoot: string | null): Promise<AiTurnClaimResult> {
+    async claim(companyId: string, occurrenceId: string, conversationId: string, companyRoot: string | null, lent: readonly string[] = []): Promise<AiTurnClaimResult> {
       const listedTurn = listed.get(companyId)?.get(occurrenceId)
       if (!listedTurn) return { claimed: false, reason: 'not-allowed' }
       // New files: this PC must have what the server has before anything is claimed (else tried later), and the
@@ -427,8 +434,8 @@ export function createJobRuns(deps: JobRunDeps) {
       const siteReads = listedTurn.step?.siteReads ? deps.siteReads?.() ?? null : null
       if (listedTurn.step?.siteReads) {
         if (!siteReads || !(await siteReads.able(companyId))) return { claimed: false, reason: 'not-allowed' }
-        const retryAfterMs = await siteReads.wait(companyId, listedTurn.step.siteReads)
-        if (retryAfterMs !== null) return { claimed: false, reason: 'unavailable', retryAfterMs }
+        const wait = await siteReads.wait(companyId, listedTurn.step.siteReads, new Set(lent))
+        if (wait !== null) return { claimed: false, reason: 'unavailable', ...wait }
       }
       const sentAt = now()
       const sentAtStamp = deps.clockStamp()
@@ -540,7 +547,16 @@ export function createJobRuns(deps: JobRunDeps) {
       // A timed plugin step's grant is empty (the one parser's schema 7): no place to write, none to read.
       held.area = set ? setWriteArea(set, turn.grant) : jobWriteArea(turn.grant)
       if (turn.step) held.step = true
-      if (turn.step?.siteReads && siteReads) held.siteTool = siteReads.toolOf({ companyId, conversationId, reads: turn.step.siteReads })
+      if (turn.step?.siteReads && siteReads) {
+        held.site = siteReads.toolOf({ companyId, conversationId, reads: turn.step.siteReads, lent: new Set(lent) })
+        const { allowsRecordCall, ...ceiling } = held.access
+        // Asked at every call, before it is made: from then on it may have written.
+        held.access = { ...ceiling, allowsRecordCall: (name, input) => {
+          const allowed = allowsRecordCall ? allowsRecordCall(name, input) : ceiling.allowsRecordTool(name)
+          if (allowed && jobStepToolMayWrite(name)) held.mayHaveWritten = true
+          return allowed
+        } }
+      }
       if (set) held.set = set
       held.timer = setTimeout(() => {
         held.timedOut = true
@@ -666,7 +682,7 @@ export function createJobRuns(deps: JobRunDeps) {
 
     /** The tool that reads a site, of a timed step's run this app holds; null for any other consultation. */
     siteTool(conversationId: string): RecordToolProvider | null {
-      return byConversation.get(conversationId)?.siteTool ?? null
+      return byConversation.get(conversationId)?.site?.tool ?? null
     },
 
     reporter(conversationId: string): ((result: unknown) => Promise<string | null>) | null {
@@ -678,10 +694,15 @@ export function createJobRuns(deps: JobRunDeps) {
         const parsed = parseJobRunResult(result)
         if (parsed === null || parsed === 'nothing') return `title は1行・${JOB_TASK_TITLE_MAX}文字まで、summary は${JOB_TASK_SUMMARY_MAX}文字までにしてください。`
         if (h.reported !== null) return h.reported === 'done' ? null : JOB_REPORT_REFUSED
-        const r = h.lost ? null : await deps.finishRun(h.companyId, h.occurrenceId, null, { jobResult: parsed })
-        h.reported = r && r.status < 300 ? 'done' : 'refused'
+        // A run that did not read all it set out to is not done: given back when a login is all it takes and nothing was
+        // written (done over once the person logged in), else a person looks. Its words stay in the consultation.
+        const left = h.site?.left() ?? null
+        const again = left === 'signed-out' && !h.mayHaveWritten
+        const r = h.lost ? null : left === null ? await deps.finishRun(h.companyId, h.occurrenceId, null, { jobResult: parsed })
+          : await deps.finishRun(h.companyId, h.occurrenceId, again ? { class: 'temporary', code: 'SITE_SIGNED_OUT' } : { class: 'bad-input', code: 'SITE_NOT_READ' })
+        h.reported = !r || r.status >= 300 ? 'refused' : left === null ? 'done' : again ? 'again' : 'person'
         if (h.timer) clearTimeout(h.timer)
-        return h.reported === 'done' ? null : JOB_REPORT_REFUSED
+        return h.reported === 'done' ? null : h.reported === 'again' ? JOB_REPORT_SIGNED_OUT : h.reported === 'person' ? JOB_REPORT_UNREAD : JOB_REPORT_REFUSED
       }, { makesTask: !h.step })
     },
 
@@ -816,7 +837,7 @@ export function createJobRuns(deps: JobRunDeps) {
       }
       // Finished at its report: done when the server made the やること; refused (paused, stopped, the time) → the
       // person looks and the consultation stays open.
-      if (h.reported !== null) return { outcome: h.reported === 'done' ? 'done' : 'failed' }
+      if (h.reported !== null) return { outcome: h.reported === 'done' ? 'done' : h.reported === 'again' ? 'put-back' : 'failed' }
       if (h.lost) {
         await deps.finishRun(companyId, occurrenceId, { class: 'temporary', code: 'RUN_LOST' })
         return { outcome: 'failed' }

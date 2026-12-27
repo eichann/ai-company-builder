@@ -19,7 +19,7 @@ export function JobAcceptance({ job, busy, onAccept }: { job: MyJob; busy: boole
       {placeLine(job) && <p className="text-body text-text">{placeLine(job)}</p>}
       {toAccept.definition ? (
         <>
-          <JobWordsList definition={toAccept.definition} label={`「${job.name}」の内容`} />
+          <JobWordsList definition={toAccept.definition} fieldNames={toAccept.fieldNames} label={`「${job.name}」の内容`} />
           <div className="flex flex-wrap items-center gap-2">
             <Button size="sm" variant="primary" disabled={busy || !toAccept.fingerprint} onClick={() => onAccept(job)}>
               {toAccept.why === 'place' ? '置き先を選び直す' : job.deliverTo ? '置き先を選んで引き受ける' : '引き受ける'}

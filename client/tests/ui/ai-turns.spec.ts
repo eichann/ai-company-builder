@@ -10,7 +10,7 @@ type Control = {
   requests: Array<{ path: string; body: Record<string, unknown> | null }>
   open(): boolean
   finish(): void
-  aiTurns: { claims: Array<[string, string, number, string]>; settled: string[]; retried: string[]; order: string[]; deleted: string[]; answered(): void }
+  aiTurns: { claims: Array<[string, string, number, string]>; settled: string[]; retried: string[]; order: string[]; deleted: string[]; windows: string[][]; opened: string[]; answered(): void }
 }
 const chat = async <T>(page: Page, fn: (control: Control) => T) =>
   (await page.evaluateHandle(() => (window as unknown as { __acbChat: Control }).__acbChat)).evaluate(fn)
@@ -82,6 +82,20 @@ test('a claim answered 「not yet」 waits before it is asked again, and its emp
   const conversation = (await chat(page, c => c.aiTurns.claims))[0][3]
   expect(await chat(page, c => c.aiTurns.deleted)).toContain(conversation)
   expect(await chat(page, c => c.requests.filter(r => r.path === '/api/chat').length)).toBe(0)
+})
+
+test('a timed step held up at a site says which one; the member\'s one press opens it to log in, then lets this run use the window', async ({ page }) => {
+  await openPreview(page, 'chat-header', { list: 'open', turn: 'manual', autoturn: 'site-login' })
+  const notice = page.getByRole('status', { name: 'AI の番の自動実行' })
+  await expect(notice).toContainText('orders.example.test へのログインを待っています', { timeout: 15_000 })
+  await notice.getByRole('button', { name: '開いてログインする' }).click()
+  expect(await chat(page, c => c.aiTurns.opened)).toEqual(['orders.example.test'])
+  // Asked for again at once, not after the ten minutes; the window they logged in at is theirs until they say so.
+  await expect(notice).toContainText('orders.example.test の窓が開いているので待っています', { timeout: 15_000 })
+  await notice.getByRole('button', { name: 'この窓で始める' }).click()
+  await expect.poll(() => chat(page, c => c.requests.filter(r => r.path === '/api/chat').length), { timeout: 15_000 }).toBe(1)
+  await expect(notice).toHaveCount(0)
+  expect(await chat(page, c => c.aiTurns.windows)).toEqual([[], [], ['orders.example.test']])
 })
 
 test('a meeting that failed on an older build and was asked for again is given back and claimed, without pressing 「もう一度」', async ({ page }) => {
