@@ -439,7 +439,9 @@ test('a scale right after the number, and the year right before a day, are not l
   const op = operationOf(MADE_SITES.papers)
   const read = (item: string, text: string, words: string, means?: string) => readPart(JSON.stringify({ answers: [{ item: 1, line: 2, words, altered: false, ...(means ? { means } : {}) }] }), op, [item], page('T-1', text), 'T-1')![0]
   assert.deepEqual(['3万点', '88%', '88点'].map((t, i) => read('points', t, i === 0 ? '3' : '88').value.kind), ['unsure', 'unsure', 'number'])
-  assert.deepEqual(['2025年12月20日', '2026年12月20日'].map(t => read('passed_on', t, '12月20日', '2026-12-20').value.kind), ['unsure', 'date'])
+  assert.deepEqual(['認定は2025年12月20日です', '認定は2026年12月20日です'].map(t => read('passed_on', t, '12月20日', '2026-12-20').value.kind), ['unsure', 'date'])
+  // What the place says as a whole goes before what the AI takes it for.
+  assert.deepEqual(read('passed_on', '2025年12月20日', '12月20日', '2026-12-20').value, { kind: 'date', value: '2025-12-20' })
 })
 
 test('what is told of a value is what stands there as a whole: the company\'s word around the pointed part, a longer word, another column\'s number, a number where words were asked for', () => {
@@ -477,4 +479,20 @@ test('what the AI points at is taken as it is written there; where something els
   assert.ok(carriedWordsForAi([value]).includes(CARRIED_WORDS.byAi.part))
   assert.deepEqual(splitCarriedNote(carriedNote([{ label: '得点', value }])).carried.map(c => c.byAi), ['part'])
   assert.match(carriedToRecord([{ label: '得点', value }]), /前後に別の字/)
+})
+
+test('a day is the day with its weekday, a holiday or a time of here beside it, under a known heading or another: never by the clock of elsewhere', () => {
+  const op = operationOf(MADE_SITES.papers), was = process.env.TZ
+  process.env.TZ = 'Asia/Tokyo'
+  try {
+    const read = (heading: string, cell: string, words = cell) => {
+      const { value } = readPart(JSON.stringify({ answers: [{ item: 1, line: 2, words, altered: false }] }), op, ['passed_on'], page(['受講番号', 'T-1'], [heading, cell]), 'T-1')![0]
+      return value.kind === 'unsure' ? null : value.value
+    }
+    for (const heading of ['修了日', '認定']) {
+      for (const cell of ['2026-12-24T10:12:00+09:00', '2026/12/24 10時12分', '2026/12/24(祝)', '2026/12/24（木・祝） 10:12', '2026年12月24日(木)']) assert.equal(read(heading, cell), '2026-12-24', cell)
+      for (const cell of ['2026-12-24T23:12:00Z', '2026-12-24T23:12:00-05:00', '2026-12-24T23:12:00+00:00', '2026/12/24(仮)', '2026/12/24〜2026/12/26']) assert.equal(read(heading, cell), null, cell)
+      assert.equal(read(heading, '2026-12-24T10:12:00+09:00', '2026-12-24'), '2026-12-24')
+    }
+  } finally { if (was === undefined) delete process.env.TZ; else process.env.TZ = was }
 })

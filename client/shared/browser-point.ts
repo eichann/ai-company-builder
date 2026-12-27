@@ -470,12 +470,21 @@ export function wholeCode(cell: string): string | null {
   const text = said(cell).replace(/^[‹『「〔]/, '').replace(/[›』」〕]$/, '')
   return CODE.test(text) ? text : null
 }
-/** The day (YYYY-MM-DD) `cell` is the whole of, its weekday and time aside; null for one without a year, or told by the clock of elsewhere (…Z). */
-export function wholeDay(cell: string): string | null {
+/** What may stand after a day without making it another one: its weekday (or a holiday), and a time by the clock of here. */
+const DAY_REST = /^ ?日?(?: ?\((?:[日月火水木金土](?:[・/]?祝)?|祝日?)\))?(?:[T ]?(?:\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?<offset>[+-]\d{2}:?\d{2})?|\d{1,2}時(?:\d{1,2}分)?))?$/
+/** The day `cell` is the whole of, and what stands after it (`rest`: its weekday, a time); null for one without a year, or told by the clock of elsewhere (…Z, or an offset that is not this PC's). */
+function dayIn(cell: string): { day: string; rest: string } | null {
   const text = said(cell)
-  const [day] = text.matchAll(DATE_RE)
-  return day?.index === 0 && /^ ?日?(?: ?\([日月火水木金土]\))?(?:[T ]?\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?)?$/.test(text.slice(day[0].length)) ? dateFieldValue('date', day[0]) : null
+  const [found] = text.matchAll(DATE_RE)
+  const rest = found?.index === 0 ? DAY_REST.exec(text.slice(found[0].length)) : null
+  const day = rest && dateFieldValue('date', found[0])
+  if (!day) return null
+  const [, sign, h, m] = /^([+-])(\d{2}):?(\d{2})$/.exec(rest.groups?.offset ?? '') ?? []
+  const here = !sign || new Date(`${day}T12:00:00`).getTimezoneOffset() === (sign === '-' ? 1 : -1) * (+h * 60 + +m)
+  return here ? { day, rest: rest[0].replace(/^ ?日/, '').trim() } : null
 }
+/** The day (YYYY-MM-DD) `cell` is the whole of, its weekday and time aside. */
+export const wholeDay = (cell: string): string | null => dayIn(cell)?.day ?? null
 
 /** What the AI pointed at, as the line has it; unsure when it does not stand there whole, or reaches over two places. */
 export function pointedValue(line: PointLine, pointed: string): PointValue {
@@ -483,9 +492,11 @@ export function pointedValue(line: PointLine, pointed: string): PointValue {
   if (words === '' || words.length > L.evidence || words.includes(CELLS.trim()) || !spansOf(text, words).some(at => standsWhole(text, at))) return { kind: 'unsure' }
   const number = plainNumber(words)
   if (number !== null) return { kind: 'number', value: number }
-  const date = [...words.matchAll(DATE_RE)][0]?.[0] === words.replace(/日$/, '') ? dateFieldValue('date', words) : null
-  if (date) return { kind: 'date', value: date }
-  if (CODE.test(words)) return { kind: 'code', value: words }
+  // With a time or a weekday it is kept as it stands: nobody said that the day alone was asked for.
+  const date = dayIn(words)
+  if (date?.rest === '') return { kind: 'date', value: date.day }
+  const code = wholeCode(words)
+  if (code !== null) return { kind: 'code', value: code }
   const raw = rawWords(line.raw.replace(LINK_MARKS, ''), words)
   return raw === null ? { kind: 'unsure' } : { kind: 'text', value: raw }
 }

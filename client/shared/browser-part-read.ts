@@ -76,6 +76,9 @@ function textAt(line: PointedPlace['line'], words: string): PointValue {
 
 /** What the AI's words come to as the declared kind; null: nothing of it. */
 function readByAi(at: PointedPlace, g: OperationGives): PointValue | null {
+  // A day pointed at without its time (2026-12-24T10:12) is in the middle of what is written there: the place as a whole says it.
+  const place = g.kind === 'date' ? cellsOf(at.line).filter(c => c.includes(said(at.words))).map(wholeDay) : []
+  if (place.length === 1 && place[0] !== null) return { kind: 'date', value: place[0] }
   const value = pointedValue(at.line, at.words)
   if (value.kind === 'unsure') return null
   if (g.kind === 'text') return textAt(at.line, at.words)
