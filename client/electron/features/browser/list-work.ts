@@ -34,7 +34,7 @@ import { sameSpelling } from '../../../shared/written-values'
 import { STOP_RESULTS } from '../../../shared/browser-result-of'
 import type { BrowserResult, BrowserWait } from '../../../../shared/core/browser-result'
 import { ALREADY_THERE_WORDS, type ListLook, type LookedThere } from '../../../shared/browser-already-there'
-import { rowsSeenAfter } from '../../../shared/browser-list-seen'
+import { rowsSeenAfter } from '../../../shared/browser-seen-after'
 import type { AlreadyThereAsk } from './already-there'
 import type { BrowserListStore, ListKept, ListOwner } from './list-store'
 import type { BrowserFramesApi, BrowserLinesAnswer, BrowserRequestsApi } from './lines-api'
@@ -605,7 +605,7 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
     }).catch(() => null)
     l.checking = null
     if (cut.signal.aborted || lists.get(l.owner.cardId) !== l) return
-    if (after) set(l, seenIn(l.kept.run, rowsSeenAfter({ columns: table.columns, rows: table.rows.map((cells, row) => sentCells(l, row, cells)), targets, before, after })))
+    if (after) set(l, seenIn(l.kept.run, rowsSeenAfter({ columns: table.columns, labels: task.columns.map(c => c.label), rows: table.rows.map((cells, row) => sentCells(l, row, cells)), targets, before, after })))
   }
 
   /** Row after row until it is through, stands still, or waits for the member. */

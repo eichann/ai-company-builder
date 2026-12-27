@@ -8,7 +8,7 @@
  * file, the list card and what runs it.
  */
 import { sameSpelling } from './written-values'
-import type { OnPage } from './browser-list-seen'
+import type { OnPage } from './browser-seen-after'
 import { BROWSER_WAIT_LABELS, countBrowserRows, type BrowserResultCounts, type BrowserRowCounted, type BrowserWait } from '../../shared/core/browser-result'
 import { BROWSER_REQUEST_PRESSES } from '../../shared/core/browser-request'
 

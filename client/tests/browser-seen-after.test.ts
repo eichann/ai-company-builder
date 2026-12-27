@@ -1,5 +1,5 @@
 /**
- * Which rows are said to be seen on the site's own list after they went (client/shared/browser-list-seen.ts): judged by
+ * Which rows are said to be seen on the site's own list after they went (client/shared/browser-seen-after.ts): judged by
  * machine on the app's own copies, whatever the AI pointed at. Every wrong "seen" that can be thought of is here and must
  * stay unseen. Two fictional subjects with nothing in common.
  */
@@ -8,7 +8,7 @@ import assert from 'node:assert/strict'
 import { readAlreadyThere, seenPages, type LookedThere } from '../shared/browser-already-there'
 import type { ListRowNow } from '../shared/browser-list'
 import { seenIn, startList } from '../shared/browser-list-run'
-import { rowsSeenAfter, type OnPage } from '../shared/browser-list-seen'
+import { rowsSeenAfter, type OnPage } from '../shared/browser-seen-after'
 
 /** A look: its pages as the operator went to them, `there` the row pointed at by the text its line begins with. */
 function look(pages: ReadonlyArray<string | { stood: string }>, there: Record<number, string> = {}, rows = 9, whole = true): LookedThere {
@@ -99,10 +99,55 @@ for (const { name, columns, rows } of SUBJECTS) {
       assert.equal(Object.keys(ask({ after: look([{ stood: `写し\n${page(rows)}` }, page(rows)], starts(rows)) })).length, 3)
     })
 
-    it('one row alone: nothing tells what the list shows, so all of it has to be there', () => {
-      const alone = (cells: readonly string[]) => rowsSeenAfter({ columns, rows: [rows[0]], targets: [0], before: empty, after: look([page([cells])], { 0: cells[0] }) })
-      assert.equal(Object.keys(alone(rows[0])).length, 1)
-      assert.deepEqual(alone(rows[0].slice(0, 2)), {})
+    it('one thing sent, a table of one row: two of its values on one new line are enough, and the rest is named', () => {
+      const alone = (cells: readonly string[], over: Partial<Parameters<typeof rowsSeenAfter>[0]> = {}) => said(rowsSeenAfter({ columns, rows: [rows[0]], targets: [0], before: empty, after: look([page([cells])], { 0: cells[0] }), ...over }))
+      assert.deepEqual([alone(rows[0]), alone(rows[0].slice(0, 2)), alone([rows[0][0], 'x'])], [{ 0: [columns, []] }, { 0: [columns.slice(0, 2), [columns[2]]] }, {}])
+      assert.deepEqual(alone(rows[0], { before: look([page([rows[0]])]) }), {})
+    })
+
+    it('the number the site gave is one more thing to find: with one value it makes two, alone or under another number it says nothing', () => {
+      const alone = (cells: readonly string[], before = empty) => Object.keys(rowsSeenAfter({ columns, rows: [rows[0]], targets: [0], given: { 0: 'R-0042' }, before, after: look([page([cells])], { 0: cells[0] }) })).length
+      assert.deepEqual([alone([rows[0][0], 'R-0042']), alone(['x', 'R-0042']), alone([rows[0][0], 'R-0041']), alone(rows[0])], [1, 0, 0, 1])
+      // Another of the very same things was there already: by its number this one is new, by its values alone nothing says so.
+      const twin = look([page([[...rows[0], 'R-0007']])])
+      assert.deepEqual([alone([...rows[0], 'R-0042'], twin), alone([...rows[0], 'R-0007'], twin), alone(rows[0], twin)], [1, 0, 0])
+      // It tells two rows of the table apart that are alike.
+      const twice = [rows[0], rows[0]]
+      const cells = [[...rows[0], 'R-0042'], [...rows[0], 'R-0043']]
+      const both = (given: Record<number, string>) => Object.keys(rowsSeenAfter({ columns, rows: twice, targets: [0, 1], given, before: empty, after: look([page(cells)], { 0: cells[0].join(' | '), 1: cells[1].join(' | ') }) }))
+      assert.deepEqual([both({ 0: 'R-0042', 1: 'R-0043' }), both({})], [['0', '1'], []])
+    })
+
+    it('under its own heading stands something else: rounded, cut short or another value, that row is not said to be in', () => {
+      const sent = [rows[0][0], rows[0][1], '12000']
+      const at = (head: readonly string[], cells: readonly string[], over: Partial<Parameters<typeof rowsSeenAfter>[0]> = {}) =>
+        said(rowsSeenAfter({ columns, rows: [sent], targets: [0], before: empty, after: look([page([head, cells])], { 0: cells[0] }), ...over }))
+      for (const other of ['1.2万', '12,00…', '11000', '—']) assert.deepEqual(at(columns, [sent[0], sent[1], other]), {}, other)
+      // Written another way it is the same, though not letter by letter.
+      for (const way of ['12,000', '12,000円', '¥12,000', '12000件']) assert.deepEqual(at(columns, [sent[0], sent[1], way]), { 0: [columns.slice(0, 2), [columns[2]]] }, way)
+      // By the site's own word for it; by 「見出し：」 in the cell itself, which also shows what is the same.
+      const own = ['番号', '所', '額']
+      assert.deepEqual([at(own, [sent[0], sent[1], '11000']), at(own, [sent[0], sent[1], '11000'], { labels: own })], [{ 0: [columns.slice(0, 2), [columns[2]]] }, {}])
+      const item = (v: string) => rowsSeenAfter({ columns, rows: [sent], targets: [0], before: empty, after: look([page([[`${columns[0]}：${sent[0]}`, `${columns[1]}: ${sent[1]}`, `${columns[2]}：${v}`]])], { 0: columns[0] }) })
+      assert.deepEqual([said(item('12000')), said(item('12,000')), said(item('11000'))], [{ 0: [columns, []] }, { 0: [columns.slice(0, 2), [columns[2]]] }, {}])
+      // No heading, another word, the heading twice, or not as many cells: nothing says what it is of, and it is told as not seen.
+      for (const head of [['a', 'b', 'c'], ['a', columns[2], columns[2]], [...columns, '操作'], columns.slice(1)]) assert.deepEqual(at(head, [sent[0], sent[1], '11000']), { 0: [columns.slice(0, 2), [columns[2]]] }, head.join())
+      // Of another table on the page, text between them.
+      assert.deepEqual(said(rowsSeenAfter({ columns, rows: [sent], targets: [0], before: empty, after: look([`${columns.join('\t')}\n別の表\n${[sent[0], sent[1], '11000'].join('\t')}`], { 0: sent[0] }) })), { 0: [columns.slice(0, 2), [columns[2]]] })
+      // A value under another column's heading is not this column's.
+      assert.deepEqual(at([columns[1], columns[0], 'x'], [sent[0], sent[1], 'y']), {})
+    })
+
+    it('a day written another way under its heading is the same day; another day is not', () => {
+      const [a, , c] = columns
+      const at = (day: string) => said(rowsSeenAfter({ columns: [a, '期限', c], rows: [[rows[0][0], '2027-02-01', '5']], targets: [0], before: empty, after: look([page([[a, '期限', c], [rows[0][0], day, '5']])], { 0: rows[0][0] }) }))
+      assert.deepEqual([at('2027/2/1'), at('2027年2月1日（月）'), at('2027/2/2')], [{ 0: [[a, c], ['期限']] }, { 0: [[a, c], ['期限']] }, {}])
+    })
+
+    it('of many rows, one written another way under its heading is no reason to leave it out', () => {
+      const many = [[rows[0][0], rows[0][1], '900'], [rows[1][0], rows[1][1], '1200']]
+      const after = (amount: string) => Object.keys(rowsSeenAfter({ columns, rows: many, targets: [0, 1], before: empty, after: look([page([columns, many[0], [many[1][0], many[1][1], amount]])], starts(many)) }))
+      assert.deepEqual([after('1,200'), after('1,300')], [['0', '1'], ['0']])
     })
 
     it('an empty value was not sent to be seen: it is asked of nobody, and never named', () => {

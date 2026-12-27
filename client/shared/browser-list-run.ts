@@ -12,7 +12,7 @@
  */
 import { BROWSER_REQUEST_LIST } from '../../shared/core/browser-request'
 import type { PutRight } from './browser-already-there'
-import type { OnPage } from './browser-list-seen'
+import type { OnPage } from './browser-seen-after'
 import { sameSpelling } from './written-values'
 import { LIST_WORDS, NO_LIST_EDITS, listAlone, listEdited, listOdds, listTableView, rowOpen, type ListEdits, type ListPerson, type ListRowNow, type ListRowStates, type ListStop, type ListTable } from './browser-list'
 
@@ -202,8 +202,9 @@ export const seenIn = (run: ListRun, rows: Readonly<Record<number, OnPage>>): Li
   ...run, states: Object.fromEntries(Object.entries(run.states).map(([row, now]) => {
     const page = rows[Number(row)]
     if (!page || !toSee(now)) return [row, now]
-    const { unseen: _, ...rest } = now
-    return [row, { ...rest, page }]
+    const seen: ListRowNow = { ...now, page }
+    delete seen.unseen
+    return [row, seen]
   })),
 })
 /** Taken by the site, and nobody saw it there yet. */

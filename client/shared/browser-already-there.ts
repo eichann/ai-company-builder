@@ -70,7 +70,7 @@ export interface AlreadyThere { there: Readonly<Record<number, string>>; pages: 
 
 /**
  * What a look brings back: what was seen, and the app's own copy it was seen on, `at` the line of each row. The copy holds
- * other people's things too: it is for the comparing alone (browser-list-seen.ts), in memory, and never kept with the list.
+ * other people's things too: it is for the comparing alone (browser-seen-after.ts), in memory, and never kept with the list.
  */
 export interface LookedThere { seen: AlreadyThere; copy: Pick<SeenPages, 'lines' | 'opened'> & { at: Readonly<Record<number, number>> } }
 

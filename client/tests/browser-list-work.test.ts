@@ -1669,7 +1669,8 @@ describe('looked for on the site once the rows went', () => {
   it('it never holds the member up: anything they ask for ends it, and their rows go', async () => {
     let ended = 0
     const never = (ask: Ask) => new Promise<null>((answer) => { ask.signal.addEventListener('abort', () => { ended++; answer(null) }) })
-    const { w } = shown(FURNITURE, never, { site: n => (n === 3 ? 422 : 200), unchanged: true })
+    // One that comes with an answer all the same is not listened to: it is of a list that has moved on.
+    const { w } = shown(FURNITURE, (ask, at) => new Promise((answer) => { ask.signal.addEventListener('abort', () => { ended++; answer(list(held(at, FURNITURE), ask.table)) }) }), { site: n => (n === 3 ? 422 : 200), unchanged: true })
     await w.toRest()
     await w.pressRest()
     await w.until(v => v.checking === true)
@@ -1677,6 +1678,8 @@ describe('looked for on the site once the rows went', () => {
     await w.act({ do: 'go-on' })
     assert.equal(ended, 1)
     assert.notEqual(w.view().phase, 'finished')
+    await new Promise(r => setTimeout(r, 20))
+    assert.equal(Object.values(w.view().states).some(s => s.page), false)
     // Another list at the same site is begun too.
     const other = shown(LECTURES, never)
     await other.w.toRest()
