@@ -398,3 +398,21 @@ test('looked at anew at a press on another day: the same line, the table in sigh
   await expect(page.getByRole('button', { name: /件を登録する$/ })).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'ここで止める' })).toBeEnabled()
 })
+
+test('rows left aside before the list: each with its reason, where the table came from, and one is chosen alone', async ({ page }, info) => {
+  await openPreview(page, 'browser-list-card', q({ aside: '1' }))
+  const aside = page.locator('[data-aside="3"]')
+  await expect(aside).toContainText('残した行が 3 件あります')
+  await expect(aside.locator('[data-aside-row="4"]')).toContainText('備考に「取消」とあります')
+  await expect(page.locator('[data-list-received]')).toContainText('kensyu.example.test から')
+  await expect(page.locator('[data-list-received]')).toContainText('期間：分かりません')
+  await expect(page.locator('[data-list-received]')).toContainText('2 行は、日付の書き方がアプリでは読めず')
+  await expect(page.locator('[data-odd-row="4"]')).toHaveCount(0)
+  await page.screenshot({ path: info.outputPath('aside.png'), fullPage: true })
+  const press = await page.getByRole('button', { name: /件を登録する$/ }).textContent()
+  await aside.locator('[data-aside-row="4"]').getByRole('button', { name: 'この行は入れてよい' }).click()
+  await expect(page.locator('[data-aside="2"]')).toBeVisible()
+  await expect(page.locator('[data-odd-row="4"]')).toContainText('残した行ですが、あなたが入れると選びました')
+  // It goes on its own card: the one press stands for as many as before.
+  await expect(page.getByRole('button', { name: press! })).toBeVisible()
+})

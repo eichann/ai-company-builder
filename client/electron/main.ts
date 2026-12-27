@@ -215,6 +215,9 @@ import { createPrivateFoldersApi } from './private-folders-api'
 import { createPendingEnds } from './features/browser/pending-ends'
 import { createLoginWaits } from './features/browser/login-wait'
 import { registerBrowserListIpc, startListFromFile } from './features/browser/list-ipc'
+import { localMinute } from '../shared/browser-carried'
+import { createHeldRows } from './features/browser/held-rows'
+import { askClosedBy, startList, startListFromRows } from './features/browser/rows-to-list'
 import { createMemberGiven } from './features/browser/member-given'
 import { createBrowserListStore } from './features/browser/list-store'
 import { wireBrowserLists, type KeptList } from './features/browser/list-work'
@@ -1193,8 +1196,12 @@ const browserRunsHttp = createBrowserLinesHttp({ baseUrl: getServerApiUrl, cooki
 // A run stopped at a sign-in while the member is away from ACB: the server tells them outside ACB, once (login-wait.ts).
 const browserLoginWaits = createLoginWaits({ userId: session.userId, person: personAtApp, tell: browserRunsHttp.runLoginWait })
 onSignOut.forget(() => browserLoginWaits.clear())
+// The rows of a file a site handed out, between that site and the next (held-rows.ts).
+const heldRows = createHeldRows({ serverUrl: getServerApiUrl, cookies: session.cookies, userId: session.userId, generation: session.generation })
+onSignOut.forget(() => heldRows.clear())
 const browserBrowses = wireBrowserBrowse({
   receive: () => receiveStore,
+  held: heldRows,
   carried: browserCarried,
   part: createOpenPart({ records: recordsApi, agent: () => config.authMode(), skill: (companyId, skill) => sharedSkillPart(companyFilesApi, companyId, skill) }),
   aiSwitch: browserAiSwitch,
@@ -1754,7 +1761,13 @@ app.whenReady().then(async () => {
         available: browserWorks.available, work: workWithCarried(browserWorks.work, browserCarried, session.userId),
         carriedValue: (companyId, conversationId, n) => browserCarried.find({ userId: session.userId() ?? '', companyId, conversationId }, n),
         said: memberGiven.said,
-        list: startListFromFile({ lists: browserLists, files: browserAttachments, readTable: readCsvTable, makerOf: madeFiles.makerOf, given: memberGiven }),
+        list: startList({
+          file: startListFromFile({ lists: browserLists, files: browserAttachments, readTable: readCsvTable, makerOf: madeFiles.makerOf, given: memberGiven }),
+          rows: startListFromRows({
+            lists: browserLists, held: heldRows, today: () => localMinute(new Date().toISOString()).slice(0, 10),
+            ask: askClosedBy({ aiSwitch: browserAiSwitch, stopped: companyId => browserAiStopped(agentControl.policy.stop(companyId)), operator: () => browserOperatorOf(config.authMode()), cliPath: () => claudeCli.path(), parentEnv: () => shellEnv.env() }),
+          }),
+        }),
         keepAnswers: (companyId, conversationId, answers) => browserCarried.keepAnswers({ userId: session.userId() ?? '', companyId, conversationId }, answers),
       },
       // The member's own Skill drafts from their own recordings (agent-browser.md "A Skill's draft from a recording"):

@@ -38,7 +38,7 @@ const PLAIN = ['2026/12/1,青木,1000', '2026/12/2,井上,2500', '2026/12/3,上�
 
 test('a plain list: every row under the headings is counted and added, with where it came from', async () => {
   const { answer } = await count(table(...PLAIN), {})
-  assert.deepEqual(answer, { ok: true, values: [4, 7800], kinds: ['count', 'sum'], forms: [], unit: null, of: 'asked', proof: { headings: 1, column: 3, first: 2, last: 5, leftOut: [], emptyCells: 0, emptyLines: 0, notAdded: [], days: null, sameNamed: [] } })
+  assert.deepEqual(answer, { ok: true, values: [4, 7800], kinds: ['count', 'sum'], forms: [], unit: null, of: 'asked', period: null, proof: { headings: 1, column: 3, first: 2, last: 5, leftOut: [], emptyCells: 0, emptyLines: 0, notAdded: [], days: null, sameNamed: [] } })
   assert.deepEqual(values((await count(table(...PLAIN), { items: ['count', null], column: null })).answer), [4, null])
 })
 
@@ -275,11 +275,15 @@ test('the rows handed on are the ones counted, and what was not counted goes bes
   assert.equal(rowsOf((await count(text, { headings: 4, notRows: [1, 7, 9], items: ['count', null], column: null })).answer), undefined)
 })
 
-test('no rows of a pointing that was given up, nor of a whole file asked for a part of', async () => {
+test('no rows of a pointing that was given up; of a file asked for a part of, all its rows, with the dates and that they are not only of them', async () => {
   const { answer, given } = await count(table('a,x,100', 'a,y,200', 'a,z,300', 'b,q,7'), [{}, { notRows: [4] }], { take })
   assert.deepEqual([given.length, rowsOf(answer)], [2, { columns: ['日付', '名前', '金額'], rows: [['a', 'x', '100'], ['a', 'y', '200'], ['b', 'q', '7']], above: [], leftOut: [['a', 'z', '300']] }])
-  assert.equal(rowsOf((await count(table(...PLAIN, '2026/11/30,大野,1'), { condition: december }, { ...ofMonth, take })).answer), undefined)
-  assert.equal(rowsOf((await count(table(...PLAIN), { condition: { kind: 'other' } }, { take })).answer), undefined)
+  const part = (await count(table(...PLAIN, '2026/11/30,大野,1'), { condition: december }, { ...ofMonth, take })).answer
+  assert.ok(part.ok)
+  assert.deepEqual([(part.taken as { rows: unknown[] }).rows.length, part.of, part.period], [PLAIN.length + 1, 'whole-file-not-the-period', { column: december.column - 1, from: december.from, to: december.to }])
+  const other = (await count(table(...PLAIN), { condition: { kind: 'other' } }, { take })).answer
+  assert.ok(other.ok)
+  assert.deepEqual([(other.taken as { rows: unknown[] }).rows.length, other.of, other.period], [PLAIN.length, 'whole-file-not-checked', null])
 })
 
 test('more than can be handed on is said so, never cut short; the count stays', async () => {

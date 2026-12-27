@@ -2,9 +2,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createHeldRows } from '../electron/features/browser/held-rows'
-import type { TakenRows } from '../shared/browser-table-count'
+import type { ReceivedRows } from '../shared/browser-rows-to-list'
 
-const taken = (n = 2): TakenRows => ({ columns: ['番号', '名前'], rows: Array.from({ length: n }, (_, i) => [`A-${i}`, `見本${i}`]), above: [], leftOut: [] })
+const taken = (n = 2): ReceivedRows => ({ columns: ['番号', '名前'], rows: Array.from({ length: n }, (_, i) => [`A-${i}`, `見本${i}`]), above: [], leftOut: [], from: { site: 'a.test', at: '', asked: '', period: null } })
 function world() {
   const at = { server: 's1', user: 'u1' as string | null, signIn: 1, now: 0 }
   return { at, store: createHeldRows({ serverUrl: () => at.server, cookies: () => ['same'], userId: () => at.user, generation: () => at.signIn }, () => at.now) }
@@ -14,7 +14,7 @@ test('an AI is told a name and how many: never a heading or a cell', () => {
   const { store } = world()
   const told = store.begin('c1', 'talk')!.hold(taken())!
   assert.deepEqual({ ...told, rows: '' }, { rows: '', count: 2 })
-  assert.match(told.rows, /^rows_[0-9a-f]{16}$/)
+  assert.match(told.rows, /^rows_[0-9a-f]{16}_2$/)
   assert.deepEqual(store.of('c1', 'talk', told.rows), taken())
 })
 

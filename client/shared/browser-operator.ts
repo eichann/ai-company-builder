@@ -18,6 +18,7 @@ import { BROWSER_BROWSE_LIMITS, BROWSER_OPERATOR_BROWSE_PROMPT } from './browser
 export type { BrowserOperatorImage } from './browser-browse'
 import { BROWSER_POINT_PROMPT } from './browser-point'
 import { BROWSER_ALREADY_THERE_PROMPT } from './browser-already-there'
+import { BROWSER_ROW_CHOICE_PROMPT, BROWSER_ROW_COLUMNS_PROMPT } from './browser-rows-to-list'
 import { BROWSER_READING_PROMPT } from './browser-reading'
 import { CLAUDE_SETUP_GUIDE_URL } from './claude-sign-in'
 import { BROWSER_OPERATOR_WORK_PREVIEW_PROMPT, BROWSER_OPERATOR_WORK_PROMPT } from './browser-frame-writes'
@@ -77,11 +78,11 @@ export const BROWSER_OPERATOR_SYSTEM_PROMPT = [
  * person (browser-reading.ts), or the one that says which rows of a table are at the site already (browser-already-there.ts).
  * A closed choice: nothing else can be passed.
  */
-export type BrowserOperatorPrompt = 'preview' | 'point' | 'reading' | 'already-there' | 'table' | 'rows' | 'browse' | 'work-preview' | 'work'
+export type BrowserOperatorPrompt = 'preview' | 'point' | 'reading' | 'already-there' | 'table' | 'rows' | 'row-columns' | 'row-choice' | 'browse' | 'work-preview' | 'work'
 
 const SYSTEM_PROMPTS: Readonly<Record<BrowserOperatorPrompt, string>> = {
   preview: BROWSER_OPERATOR_SYSTEM_PROMPT, point: BROWSER_POINT_PROMPT, reading: BROWSER_READING_PROMPT, 'already-there': BROWSER_ALREADY_THERE_PROMPT,
-  table: TABLE_COUNT_PROMPT, rows: TABLE_READING_PROMPT, browse: BROWSER_OPERATOR_BROWSE_PROMPT, 'work-preview': BROWSER_OPERATOR_WORK_PREVIEW_PROMPT, work: BROWSER_OPERATOR_WORK_PROMPT,
+  table: TABLE_COUNT_PROMPT, rows: TABLE_READING_PROMPT, 'row-columns': BROWSER_ROW_COLUMNS_PROMPT, 'row-choice': BROWSER_ROW_CHOICE_PROMPT, browse: BROWSER_OPERATOR_BROWSE_PROMPT, 'work-preview': BROWSER_OPERATOR_WORK_PREVIEW_PROMPT, work: BROWSER_OPERATOR_WORK_PROMPT,
 }
 
 /**

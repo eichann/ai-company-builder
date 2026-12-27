@@ -77,6 +77,10 @@ if (at === 'before') for (let i = 0; i < table.rows.length; i++) if (!states[i])
 // Two rows (`there=many`: all but the odd ones) the site has already, seen before the first went in; `look=not-seen` | `looking` | `part` | `anew` (looked at again, at the press); `changed=1`: two rows put right since, one of them there; `there=in`: both of them sent since.
 const THERE = params.get('there')
 if (THERE) for (const i of THERE === 'many' ? table.rows.keys() : [3, 5]) if (!states[i]) states[i] = { state: THERE === 'in' ? 'done' : 'todo', there: { line: `${i + 101} | ${table.rows[i].join(' | ')}` } }
+// `aside=1`: a table a site's file gave, three of its rows left aside before the list began.
+const ASIDE = params.get('aside') ? { 4: '備考に「取消」とあります', 6: '日付が、頼まれた期間（2027-01-01〜2027-01-31）の外です', 9: '人数が「未定」です' } : {}
+for (const [i, aside] of Object.entries(ASIDE)) states[Number(i)] = { state: 'todo', aside }
+const RECEIVED = params.get('aside') ? { received: { site: 'kensyu.example.test', at: '2026-12-27T09:40:00.000Z', rows: table.rows.length, period: null, checked: true, unread: 2, beside: ['単位：円'] } } : {}
 const LOOK = params.get('look') ?? (THERE ? 'seen' : null)
 const look: BrowserListView['look'] = LOOK === null ? undefined : LOOK === 'anew' ? { state: 'looking' } : LOOK === 'looking' || LOOK === 'not-seen' ? { state: LOOK } : { state: 'seen', at: '2026-12-27T01:05:00.000Z', pages: 2, all: LOOK !== 'part', upTo: LOOK === 'part' ? '60件中40件まで' : '60件中60件まで', changed: params.has('changed') ? { 1: ['x'], 3: ['x'] } : {} }
 if (LOOK === 'looking') for (const k of Object.keys(states)) delete states[Number(k)]
@@ -110,12 +114,12 @@ function Preview() {
   return <Rest />
 }
 function Rest() {
-  const [edits, setEdits] = useState(NO_LIST_EDITS)
+  const [edits, setEdits] = useState({ ...NO_LIST_EDITS, go: Object.fromEntries(Object.keys(ASIDE).map(i => [i, false])) })
   return (
     <main className="min-h-screen bg-bg p-6">
       <div className="mx-auto max-w-3xl">
         <BrowserListCard title={demo?.title ?? (TRAINING ? '研修の席を予約する' : '取引先を登録する')} siteLabel={demo?.site ?? (TRAINING ? '研修の予約サイト' : '取引先の登録サイト')} verb={demo?.verb ?? (TRAINING ? '予約する' : '登録する')}
-          table={table} edits={edits} states={states} phase={phase} stop={stop} look={look} {...DEMO} onEdits={setEdits} onFirst={() => calls.push('first')} onSkip={() => calls.push('skip')} onTakeBefore={() => calls.push('take before')}
+          table={table} edits={edits} states={states} phase={phase} stop={stop} look={look} {...DEMO} {...RECEIVED} onEdits={setEdits} onFirst={() => calls.push('first')} onSkip={() => calls.push('skip')} onTakeBefore={() => calls.push('take before')}
           onPress={() => calls.push(`press ${JSON.stringify(edits)}`)} onCancel={() => calls.push('cancel')} onPause={() => calls.push('pause')}
           onAnswer={(row, was) => calls.push(`answer ${row} ${was}`)} onOpenSite={() => calls.push('open')} onGoOn={() => calls.push('go on')} />
       </div>

@@ -12,6 +12,8 @@ import { countTable, type TableCount } from '../../../shared/browser-table-count
 import { readTable, type TableReading } from '../../../shared/browser-table-reading'
 import { countedFile, fileHeading, fileWordOf, LAST_FILE_ONLY, proofLine, readFile, readLine, sumHeading, type BrowserFileWord, type CountedFile } from '../../../shared/browser-file-words'
 import type { Pointed } from '../../../shared/browser-point'
+import type { ReceivedRows } from '../../../shared/browser-rows-to-list'
+import { HELD_LIMITS, type HeldForAi } from './held-rows'
 import type { FileNews } from './page-operation'
 import { createFileReceiver, type ReceiveStore } from './receive-file'
 
@@ -23,6 +25,8 @@ export interface FileReading extends FileNews {
   door: BrowserFileDoor
   /** What the files gave in the end (null: none was handed out). `read`: once one was received, the app's numbers, one for each heading or none for certain; no other source fills them. */
   result(): { last: BrowserFileWord; read: { labels: string[]; values: Pointed[]; counted: CountedFile | null; /** An earlier file was received too: these are the last one's alone. */ several: boolean } | null } | null
+  /** The rows of the last file, held under a name; `too-many`: more than is held. Null: none was read, or nobody is there to hold them for. */
+  held(): HeldForAi | 'too-many' | null
 }
 
 /** The count did not answer what was asked, and a reading of the rows may: not of another table, nor of a file with no rows to read. */
@@ -33,6 +37,7 @@ export function createFileReading(o: {
   store: ReceiveStore
   /** Whose run it is. */
   companyId: string
+  site: string
   target: string
   items: readonly string[]
   /** YYYY-MM-DD, on this PC's clock. */
@@ -41,6 +46,8 @@ export function createFileReading(o: {
   ask(prompt: 'table' | 'rows', material: unknown, signal: AbortSignal, timeoutMs: number): Promise<string | null>
   /** The lease only, no step of the run's; false: the run may not go on. */
   renew(): Promise<boolean>
+  /** Holds the rows the last file gave (held-rows.ts), for a list into another site; absent: they are not wanted. */
+  hold?(rows: ReceivedRows): HeldForAi | null
   signal: AbortSignal
   current: () => boolean
   timeLeft: () => number
@@ -52,6 +59,8 @@ export function createFileReading(o: {
   let reading: TableReading | null = null
   let last: BrowserFileWord | null = null
   let received = 0
+  /** When the last one was received. */
+  let at = ''
   let pressed: string | null = null
   /** Told of each once: a page that always has a question open is not kept from a press for good. */
   const slow = new Set<string>()
@@ -64,7 +73,8 @@ export function createFileReading(o: {
       const left = () => o.timeLeft() - RECEIVE_LIMITS.spareMs
       const until = AbortSignal.any([fileSignal, AbortSignal.timeout(Math.max(1, left()))])
       const asked = { target: o.target, items: o.items, today: o.today }
-      const counted = await countTable(() => file.read(), asked, (_prompt, material, s) => o.ask('table', material, s, Math.max(1, left())), until)
+      const counted = await countTable(() => file.read(), asked, (_prompt, material, s) => o.ask('table', material, s, Math.max(1, left())), until, o.hold ? HELD_LIMITS : null)
+      at = new Date((o.now ?? Date.now)()).toISOString()
       if (mayBeRead(counted)) reading = await readTable(() => file.read(), asked, counted, (material, s) => o.ask('rows', material, s, Math.max(1, left())), until)
       count = counted
       return true
@@ -99,6 +109,11 @@ export function createFileReading(o: {
       return null
     },
     after: () => came(false),
+    held() {
+      const taken = count?.ok ? count.taken : undefined
+      if (!count?.ok || !taken || !o.hold) return null
+      return taken === 'too-many' ? taken : o.hold({ ...taken, from: { site: o.site, at, asked: o.target, period: count.period } })
+    },
     result() {
       const several = received > 1
       const lastOnly = (counted: CountedFile) => (several ? { ...counted, how: [LAST_FILE_ONLY, ...counted.how] } : counted)

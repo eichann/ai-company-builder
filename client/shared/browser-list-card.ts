@@ -4,6 +4,7 @@
  */
 import type { ListLook } from './browser-already-there'
 import type { ListEdits, ListPerson, ListRowStates, ListStop, ListTable } from './browser-list'
+import type { ListReceived } from './browser-rows-to-list'
 
 /** A list's card in a reply and in 受け箱 (main's own id). */
 export const BROWSER_LIST_REF_RE = /^bq_[0-9a-f]{32}$/
@@ -38,6 +39,8 @@ export interface BrowserListView {
   beside?: Array<{ name: string; column: string } | { name: string; value: string }>
   /** The file the table came from, by its company path; `byAi`: the AI made it in this consultation. Absent: a list kept before this. */
   file?: { path: string; byAi: boolean }
+  /** …or the site it was received from, and when; the rows left aside before the list began are among its rows. */
+  received?: ListReceived
   /** Columns of the file that go nowhere. */
   leftOut: string[]
   /** A row on its own card being entered (`of`: how many go so after the press, `nth` among them); `places`: its write as it is held, waiting for the member's press (null: not yet). */

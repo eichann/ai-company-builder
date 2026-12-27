@@ -29,14 +29,19 @@ export const BROWSER_BROWSE_TOOL_ID = `mcp__${BROWSER_REQUEST_SERVER}__${BROWSER
 export const BROWSER_WORK_TOOL = 'browser_work'
 export const BROWSER_WORK_TOOL_ID = `mcp__${BROWSER_REQUEST_SERVER}__${BROWSER_WORK_TOOL}`
 
+/** Rows the app holds from a site's file, by the name an AI is told, with how many there are (features/browser/held-rows.ts). */
+export const HELD_ROWS_RE = /^rows_[0-9a-f]{16}_(\d{1,3})$/
+
 /**
  * The site a call of these two tools works in while it runs, and what it was asked, for the chat's live row; null for any
  * other tool. The AI wrote both: shown as text, and whether the site may be opened is main's answer.
  */
 export function siteAtWork(toolName: string, input: unknown): { host: string; task: string } | null {
   if (toolName !== BROWSER_BROWSE_TOOL_ID && toolName !== BROWSER_WORK_TOOL_ID) return null
-  const { site, task } = (input ?? {}) as { site?: unknown; task?: unknown }
-  return typeof site === 'string' && site ? { host: site, task: typeof task === 'string' ? task : '' } : null
+  const { site, task, list } = (input ?? {}) as { site?: unknown; task?: unknown; list?: { rows?: unknown } | null }
+  // A list from received rows: this call is over once they were gone over and the card is up.
+  const rows = typeof list?.rows === 'string' ? HELD_ROWS_RE.exec(list.rows) : null
+  return typeof site === 'string' && site ? { host: site, task: rows ? `表を確かめています（${rows[1]}行）` : typeof task === 'string' ? task : '' } : null
 }
 
 export const BROWSER_BROWSE_LIMITS = Object.freeze({

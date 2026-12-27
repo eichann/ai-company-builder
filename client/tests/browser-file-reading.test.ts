@@ -12,6 +12,7 @@ import { wireBrowserBrowse } from '../electron/features/browser/browse'
 import { createBrowserContext } from '../electron/features/browser/context'
 import { createCarriedValues } from '../electron/features/browser/carried-values'
 import { readBrowserInspectionView } from '../shared/browser-inspection'
+import { createHeldRows } from '../electron/features/browser/held-rows'
 import { createFileReading } from '../electron/features/browser/file-reading'
 import { createReceiveStore, type EnclosedOnly } from '../electron/features/browser/receive-file'
 import { BROWSER_BROWSE_LIMITS, readBrowserPageSnapshot, type BrowserBrowseSurface } from '../shared/browser-browse'
@@ -49,7 +50,7 @@ const hands = (body: string | Buffer, afterMs = 0): Press => (door, n) => {
 const pointing = (more: object = {}) => JSON.stringify({ fits: true, items: ['count', 'sum'], headings: 1, column: 3, asked: [{ line: 4, row: false }], key: null, condition: { kind: 'none' }, ...more })
 const click = '{"do":"click","ref":1}', done = '{"do":"done","result":"見ました","unread":[1,2]}'
 
-async function run(more: { press: Press; answers?: string[]; table?: string; again?: string; items?: string[]; rows?: string; receive?: boolean; enclosed?: boolean; onTable?: (signal: AbortSignal) => Promise<void> }) {
+async function run(more: { press: Press; answers?: string[]; table?: string; again?: string; items?: string[]; rows?: string; receive?: boolean; held?: ReturnType<typeof createHeldRows>; enclosed?: boolean; onTable?: (signal: AbortSignal) => Promise<void> }) {
   const root = path.join(makeTempDir('acb-file-reading-'), 'received')
   const store = createReceiveStore({ root, enclosed: { ...enclosed, mayHold: () => more.enclosed !== false }, mine: true, free: () => 10 ** 12 })
   const answers = more.answers ?? [click, done]
@@ -67,7 +68,7 @@ async function run(more: { press: Press; answers?: string[]; table?: string; aga
   const wiring = wireBrowserBrowse({
     aiSwitch: () => true, userId: () => 'u-1', context: createBrowserContext({ userId: () => 'u-1', aiSwitch: () => true }), stopped: () => false,
     window: () => surface, registered: () => true, cliPath: () => '/bin/claude', parentEnv: () => ({}), carried: createCarriedValues({ first: 1 }), log: { info: log, warn: log },
-    ...(more.receive === false ? {} : { receive: () => store }),
+    ...(more.receive === false ? {} : { receive: () => store }), ...(more.held ? { held: more.held } : {}),
     api: {
       runStart: async () => ({ kind: 'ok', value: { runId: `bo_${'a'.repeat(32)}`, leaseMs: 120_000 } }), runContinue: async () => ({ kind: 'ok', value: {} }),
       runFinish: async (_c: string, _r: string, body: unknown) => { finished.push(body); return { kind: 'ok', value: {} } },
@@ -107,6 +108,22 @@ test('a whole file asked for a part of is said to be the whole, in the heading t
   const said = await words(await run({ press: hands(CSV), table: pointing({ condition: { kind: 'date', column: 1, from: '2026-12-02', to: '2026-12-31' } }) }))
   assert.match(said, /件数（ファイル全体）/); assert.match(said, /頼まれた期間だけには絞れていません/)
   assert.match(await words(await run({ press: hands(CSV), table: pointing({ condition: { kind: 'other' } }) })), /確かめられていません/)
+})
+
+test('its rows are held for a list into another site, all of them: the AI hears a name and how many', async () => {
+  const held = createHeldRows({ serverUrl: () => 's', cookies: () => [], userId: () => 'u-1', generation: () => 1 })
+  const condition = { kind: 'date', column: 1, from: '2026-12-02', to: '2026-12-31' }
+  const said = await words(await run({ press: hands(CSV), held, table: pointing({ condition }) }))
+  const name = /rows_[0-9a-f]{16}_2/.exec(said)?.[0]
+  assert.ok(name, said)
+  assert.doesNotMatch(said, new RegExp(SECRET))
+  const rows = held.of('company-1', 'talk', name)!
+  assert.deepEqual(rows.rows.map(r => r[1]), [SECRET, '井上'])
+  assert.deepEqual([rows.from.site, rows.from.asked, rows.from.period], [HOST, '申込みの一覧', { column: 0, from: '2026-12-02', to: '2026-12-31' }])
+  assert.match(rows.from.at, /^\d{4}-/)
+  // No count, no rows; nobody to hold them, none either.
+  assert.doesNotMatch(await words(await run({ press: hands(CSV), held, table: pointing({ fits: false }) })), /rows_/)
+  assert.doesNotMatch(await words(await run({ press: hands(CSV) })), /rows_/)
 })
 
 const taken = JSON.stringify({ items: ['count', 'sum'], unit: '円', readings: [{ column: 3, skip: [1, 3, 4], countOnly: [], minus: [], times: [], triangles: null, brackets: null, how: 'キャンセルの行は外しました。' }] })

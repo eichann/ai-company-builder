@@ -14,8 +14,8 @@
  *   in the answer (`forms`), for the person's card; one form left undecided: no number.
  * - A cell whose number is not certain, a line of another width, a scale written beside the table (千円): no number.
  * - What was asked for a period is said to be of it only when the app read every row's date and found it within.
- * - Rows are handed on (`take`) only as what was counted, in the pass that counted them, and only when they are what was
- *   asked for: never those of a pointing that was given up, nor of a whole file that was asked for a part of.
+ * - Rows are handed on (`take`) only as what was counted, in the pass that counted them: never those of a pointing that was
+ *   given up. They are all the file's rows; which of them were asked for is for who takes them (`of`, `period`).
  *
  * Several passes over the file, each piece by piece: nothing of it is kept but the lines shown. No site word and no
  * business word. Pure. Removing the feature: this file, and `readCsvLines` of browser-csv.ts.
@@ -277,7 +277,7 @@ export interface SumUnit { text: string; of: 'column' | 'table' }
 
 /** `of`: the asked condition holds for every row (`asked`), or the numbers are of the whole file: a row was not seen to be of the period, or there is a condition the app cannot check. */
 export type TableCount =
-  | { ok: true; values: Array<number | null>; /** What each value is. */ kinds: ReadonlyArray<'count' | 'sum' | null>; unit: SumUnit | null; /** Of the sum: every form of amount that is no plain number. */ forms: readonly AmountForm[]; /** Asked for and what was asked holds: the rows, or `too-many`. */ taken?: TakenRows | 'too-many'; of: 'asked' | 'whole-file-not-the-period' | 'whole-file-not-checked'; proof: TableProof }
+  | { ok: true; values: Array<number | null>; /** What each value is. */ kinds: ReadonlyArray<'count' | 'sum' | null>; unit: SumUnit | null; /** Of the sum: every form of amount that is no plain number. */ forms: readonly AmountForm[]; /** Asked for: the rows counted, or `too-many`. Whether they are what was asked for is `of`, and `period` the dates asked for. */ taken?: TakenRows | 'too-many'; period: { column: number; from: string; to: string } | null; of: 'asked' | 'whole-file-not-the-period' | 'whole-file-not-checked'; proof: TableProof }
   | { ok: false; why: TableCountProblem; /** `columns-of-one-name`: where they stand (from 1). */ sameNamed?: number[] }
 
 const no = (why: TableCountProblem, sameNamed: number[] = []) => ({ ok: false as const, why, ...(sameNamed.length > 0 ? { sameNamed } : {}) })
@@ -424,12 +424,13 @@ async function countBy(source: CsvSource, survey: TableSurvey, p: TablePointing,
   const of = p.condition.kind === 'other' ? 'whole-file-not-checked' : inPeriod ? 'asked' : 'whole-file-not-the-period'
   return {
     ok: true,
-    ...(take && of === 'asked' ? { taken: taken ?? 'too-many' as const } : {}),
+    ...(take ? { taken: taken ?? 'too-many' as const } : {}),
     kinds: p.items,
     values: p.items.map(t => (t === 'count' ? rows : t === 'sum' ? sum : null)),
     forms: found.map(f => ({ shape: f.shape, count: f.count, did: p.forms!.get(f.shape)! })),
     unit: sum === null || units.size === 0 ? null : { text: [...units][0], of: unitOf },
     of,
+    period: onDay && { column: onDay.column - 1, from: onDay.from, to: onDay.to },
     proof: {
       headings: p.headings, column: at === null ? null : at + 1, first, last, leftOut, emptyCells, emptyLines, notAdded,
       days: onDay && firstDay !== '' ? { column: onDay.column, from: firstDay, to: lastDay } : null,

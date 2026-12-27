@@ -18,7 +18,7 @@ import { BROWSER_REQUEST_LIST, BROWSER_REQUEST_PRESSES, browserRequestPartText }
 import type { BrowserFrameRunStart, BrowserFrameWriteView } from '../../../../shared/types/browser-frames'
 import type { BrowserRequestView } from '../../../../shared/types/browser-requests'
 import { LIST_WORDS as W, listAlone, listEdited, listRowCounted, listTableProblem, type ListEdits, type ListPerson, type ListRowNow, type ListStop, type ListTable } from '../../../shared/browser-list'
-import { accountUnchecked, again, answered, editedBy, goOn, itemOf, leftOutBefore, markThere, moved, nextRow, pressRest, putBack, putRight, rowEnded, sending, skipped, startList, stopped, takeBefore, waits, type ListRun } from '../../../shared/browser-list-run'
+import { accountUnchecked, again, answered, editedBy, goOn, itemOf, leftAside, leftOutBefore, markThere, moved, nextRow, pressRest, putBack, putRight, rowEnded, sending, skipped, startList, stopped, takeBefore, waits, type ListRun } from '../../../shared/browser-list-run'
 import { listBeside, listDiffers, listExpected, listPart, listUnplaced, listSame, listSent, listShown, type ListSeen, type ListSent } from '../../../shared/browser-list-places'
 import { listRespelled } from '../../../shared/browser-list-spelling'
 import { BROWSER_LIST_TOOL_WORDS as T, LIST_VERB, type BrowserListAction, type BrowserListResult, type BrowserListView, type ListColumn } from '../../../shared/browser-list-card'
@@ -34,6 +34,7 @@ import { sameSpelling } from '../../../shared/written-values'
 import { STOP_RESULTS } from '../../../shared/browser-result-of'
 import type { BrowserResult, BrowserWait } from '../../../../shared/core/browser-result'
 import { ALREADY_THERE_WORDS, type AlreadyThere, type ListLook } from '../../../shared/browser-already-there'
+import type { ListReceived } from '../../../shared/browser-rows-to-list'
 import type { BrowserListStore, ListKept, ListOwner } from './list-store'
 import type { BrowserFramesApi, BrowserLinesAnswer, BrowserRequestsApi } from './lines-api'
 import type { BrowserWorkInput } from './work'
@@ -49,6 +50,7 @@ interface ListTask {
   columns: readonly ListColumn[]
   leftOut: readonly string[]
   file?: BrowserListView['file']
+  received?: ListReceived
   /** Rows whose values were not found together in the member's own request (own-rows.ts). */
   foreign?: readonly number[]
   /** Of those, the one cell that differs from the table they gave. */
@@ -106,6 +108,8 @@ export interface BrowserListStart {
   columns: readonly ListColumn[]
   /** The file the table was read from, for the card. */
   file?: BrowserListView['file']
+  /** The table is a site's, received by the app: where from, the rows left aside before it began, and its columns that go nowhere (rows-to-list.ts). */
+  received?: { from: ListReceived; aside: Readonly<Record<number, string>>; unused: readonly string[] }
   /** What the member gave by their own hand (member-given.ts; none: nothing of the table is taken for theirs). */
   given?: MemberRows
   /** `asker()` as taken when the AI asked, before anything was read: a list is only begun for the member who is still there. */
@@ -687,7 +691,7 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
     const beside = besideOf(l)
     return {
       ...(accountUnchecked(run, l.kept.account) ? { accountUnchecked: true as const } : {}),
-      ...(beside.length > 0 ? { beside } : {}), ...(task.file ? { file: task.file } : {}),
+      ...(beside.length > 0 ? { beside } : {}), ...(task.file ? { file: task.file } : {}), ...(task.received ? { received: task.received } : {}),
       title: task.task, siteLabel: task.site, verb: run.person?.verb ?? LIST_VERB, table: run.table, edits: run.edits, states: run.states, phase: run.phase, ...(l.looking ? { look: { state: 'looking' as const } } : l.kept.look ? { look: l.kept.look } : {}), ...(run.person ? { person: run.person } : {}), ...(run.ended ? { ended: true as const } : {}), busy: l.acting, leftOut: [...task.leftOut],
       ...(run.stop ? { stop: run.stop } : {}), ...(l.message ? { message: l.message } : {}), ...(l.leaving ? { leaving: true as const } : {}),
       ...(l.kept.respelled ? { respelled: Object.entries(l.kept.respelled).map(([c, r]) => ({ column: run.table.columns[Number(c)], ...r })) } : {}),
@@ -709,7 +713,9 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
       if (!userId || !input.still()) return no(BROWSER_WORK_WORDS.failed)
       const problem = listTableProblem(input.table)
       if (problem) return no(T.badTable(problem))
-      if (input.table.rows.length > LIST_ROWS_MAX) return no(T.tooManyRows(input.table.rows.length, LIST_ROWS_MAX))
+      const { aside = {} } = input.received ?? {}
+      const going = input.table.rows.length - Object.keys(aside).length
+      if (going > LIST_ROWS_MAX) return no(T.tooManyRows(going, LIST_ROWS_MAX))
       const headings = input.table.columns.map(flat)
       const lost = input.columns.find(c => !headings.includes(flat(c.column)))
       if (lost) return no(T.noColumn(lost.column))
@@ -741,9 +747,9 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
       const kept: KeptList = {
         task: {
           conversationId: input.conversationId, companyRoot: input.companyRoot, site: input.site, skill: input.skill, task: input.task, said: [...input.said],
-          columns: placed, foreign, changed, ...(input.given?.own ? { copied: true as const } : {}), ...(input.given?.byAi ? { byAi: true as const } : {}), ...(input.given?.why ? { noCopy: input.given.why } : {}), ...(input.file ? { file: input.file } : {}), leftOut: input.table.columns.filter((_, i) => !columns.some(c => c.at === i)),
+          columns: placed, foreign, changed, ...(input.given?.own ? { copied: true as const } : {}), ...(input.given?.byAi ? { byAi: true as const } : {}), ...(input.received ? { noCopy: 'from-a-site' as const, received: input.received.from } : input.given?.why ? { noCopy: input.given.why } : {}), ...(input.file ? { file: input.file } : {}), leftOut: input.received ? [...input.received.unused] : input.table.columns.filter((_, i) => !columns.some(c => c.at === i)),
         },
-        run: leftOutBefore(startList(table, () => crypto.randomUUID()), before, earlier.flatMap(e => e.known)), seen: {}, doubt: null, since: new Date(now()).toISOString(), look: { state: 'looking' },
+        run: leftAside(leftOutBefore(startList(table, () => crypto.randomUUID()), before, earlier.flatMap(e => e.known)), aside), seen: {}, doubt: null, since: new Date(now()).toISOString(), look: { state: 'looking' },
       }
       // What cannot be kept (no OS keychain) is not begun: one by one, the member presses for each and nothing is to be remembered.
       if (!deps.store.save(owner, kept)) return no(T.oneByOne)

@@ -28,6 +28,8 @@ import type { BrowserAiSwitch } from './ai-switch'
 import type { BrowserContext } from './context'
 import type { BrowserLinesAnswer, BrowserRunsApi } from './lines-api'
 import { createFileReading } from './file-reading'
+import type { HeldRowsStore } from './held-rows'
+import { ROWS_TO_LIST_WORDS } from '../../../shared/browser-rows-to-list'
 import { FILE_NOTE, fileWordsForAi, LAST_FILE_ONLY, ROWS_LABEL } from '../../../shared/browser-file-words'
 import type { ReceiveStore } from './receive-file'
 import { NO_PAGE_WRITES, operatePage } from './page-operation'
@@ -70,6 +72,8 @@ export interface BrowserBrowseDeps {
   carried?: CarriedValues
   /** Where a file the site hands out lies while it is read (receive-file.ts); absent, or no `carried`: every download stays refused. */
   receive?: () => ReceiveStore
+  /** Holds the rows of a file received so, for a list into another site (held-rows.ts); absent: they are only counted. */
+  held?: Pick<HeldRowsStore, 'begin'>
   /** What a company's Skill reads for one of its records (part.ts); absent: no Skill can be named. */
   part?: OpenPart
   /** The waits before the operator is asked again after no answer (tests shorten them). */
@@ -192,8 +196,9 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
       // Left in `finally` whatever `enter` answers or throws (a gate attached late must not keep the window in `ai` mode).
       entered = true
       // A Skill's reading of a page is declared: a file is no answer to it; nor to a look at what is there.
+      const holding = deps.held?.begin(companyId, input.conversationId) ?? null
       const files = deps.receive && deps.carried && input.conversationId && !part && !look ? createFileReading({
-        store: deps.receive(), companyId, target: input.task,
+        store: deps.receive(), companyId, site: host, target: input.task, ...(holding ? { hold: holding.hold } : {}),
         // How many rows, where nothing was asked for: a file is said to be of something.
         items: input.items.length > 0 ? input.items : [ROWS_LABEL], today: localMinute(new Date(now()).toISOString()).slice(0, 10),
         renew: async () => (await deps.api.runContinue(companyId, runId, { wait: true })).kind === 'ok', signal: cut.signal, current, timeLeft: () => deadline - now(),
@@ -265,6 +270,7 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
       const asked = items.flatMap((_, i) => (answer.unread.includes(i + 1) ? [] : [i]))
       // Once a file was read, its numbers are the answer or there is none: never one of the screen's in their place.
       const file = answer.do === 'done' ? files?.result() ?? null : null
+      const held = file?.read ? files?.held() ?? null : null
       const labels = file?.read ? file.read.labels : asked.map(i => items[i])
       const reader = part?.reader(asked)
       const renew = async () => (await deps.api.runContinue(companyId, runId)).kind === 'ok'
@@ -299,7 +305,7 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
       keep(k, view(carried, reading))
       // The card's copy of the values goes when they do, and the reading with them; the rest of the card stays.
       if (carried.length > 0 || reading) deps.carried?.whenGone(() => { if (cards.has(k)) cards.set(k, view([], null)) })
-      return { kind: 'card', runId, words: [browseWordsForAi(end.kind === 'done' ? { kind: 'done' } : end, shown, unread), !got.framesUnread ? '' : readAllAsked(end.kind === 'done', shown, unread) ? FRAMES_UNREAD_ALL_READ_FOR_AI : FRAMES_UNREAD_FOR_AI, carriedWordsForAi(carried, missing), file ? fileWordsForAi(file.last) : '', file?.read?.several ? `${LAST_FILE_ONLY}。ユーザーにもそう伝えてください。` : '', readingWordsForAi(reading, answers.length > 0 && !file?.read)].filter(w => w !== '').join('\n') }
+      return { kind: 'card', runId, words: [browseWordsForAi(end.kind === 'done' ? { kind: 'done' } : end, shown, unread), !got.framesUnread ? '' : readAllAsked(end.kind === 'done', shown, unread) ? FRAMES_UNREAD_ALL_READ_FOR_AI : FRAMES_UNREAD_FOR_AI, carriedWordsForAi(carried, missing), file ? fileWordsForAi(file.last) : '', file?.read?.several ? `${LAST_FILE_ONLY}。ユーザーにもそう伝えてください。` : '', held === null ? '' : held === 'too-many' ? ROWS_TO_LIST_WORDS.notHeld : ROWS_TO_LIST_WORDS.held(held.rows, held.count), readingWordsForAi(reading, answers.length > 0 && !file?.read)].filter(w => w !== '').join('\n') }
     } finally {
       clearTimeout(timer)
       clearInterval(watchStop)

@@ -55,6 +55,15 @@ export const leftOutBefore = (run: ListRun, rows: readonly number[], known: read
   edits: { ...run.edits, go: Object.fromEntries(rows.map(row => [row, false])) },
 })
 
+/**
+ * Left aside before the list began, each with its reason (browser-rows-to-list.ts): not one of them goes by the list's press.
+ * The member may choose one, on a card of its own. `go` says it too, which an older app reads.
+ */
+export const leftAside = (run: ListRun, aside: Readonly<Record<number, string>>): ListRun => onward({
+  ...run, states: { ...run.states, ...Object.fromEntries(Object.entries(aside).map(([row, why]) => [row, { ...run.states[Number(row)], state: 'todo' as const, aside: why }])) },
+  edits: { ...run.edits, go: { ...run.edits.go, ...Object.fromEntries(Object.keys(aside).map(row => [row, false])) } },
+})
+
 /** The same thing written another way (「1,200円」, 「1200円」) is the same values. */
 const sameCells = (a: readonly string[], b: readonly string[]) => a.every((v, i) => sameSpelling(v) === sameSpelling(b[i]))
 
@@ -100,7 +109,7 @@ export function takeBefore(run: ListRun): ListRun {
   if (run.ended || (run.phase !== 'rest' && run.phase !== 'finished')) return run
   const rows = Object.keys(run.states).map(Number).filter(row => run.states[row].before)
   // One that was seen at the site stays out for that.
-  const states = Object.fromEntries(Object.entries(run.states).flatMap(([k, now]): Array<[string, ListRowNow]> => (!rows.includes(Number(k)) ? [[k, now]] : now.there ? [[k, { state: 'todo', there: now.there }]] : [])))
+  const states = Object.fromEntries(Object.entries(run.states).flatMap(([k, now]): Array<[string, ListRowNow]> => (!rows.includes(Number(k)) ? [[k, now]] : Object.keys(stays(now)).length > 0 ? [[k, { state: 'todo', ...stays(now) }]] : [])))
   const go = Object.fromEntries(Object.entries(run.edits.go).filter(([k]) => !rows.includes(Number(k))))
   const next = { ...run, states, edits: { ...run.edits, go } }
   return run.phase === 'finished' ? again(next) : next
@@ -146,8 +155,11 @@ export function pressRest(run: ListRun): ListRun {
 
 const put = (run: ListRun, row: number, now: ListRowNow): ListRowStates => ({ ...run.states, [row]: now })
 
+/** What was known of a row before it went, whatever becomes of it. */
+const stays = (now: ListRowNow | undefined): Pick<ListRowNow, 'there' | 'aside'> => ({ ...(now?.there ? { there: now.there } : {}), ...(now?.aside !== undefined ? { aside: now.aside } : {}) })
+
 /** What is said of a waiting row while it is on its way, and when it comes back. */
-const kept = (now: ListRowNow | undefined) => ({ ...(now?.why ? { why: now.why } : {}), ...(now?.there ? { there: now.there } : {}) })
+const kept = (now: ListRowNow | undefined) => ({ ...(now?.why ? { why: now.why } : {}), ...stays(now) })
 
 export const sending = (run: ListRun, row: number): ListRun => (nextRow(run) === row ? { ...run, states: put(run, row, { ...kept(run.states[row]), state: 'sending' }) } : run)
 
@@ -178,7 +190,7 @@ export function skipped(run: ListRun, row: number): ListRun {
 export function rowEnded(run: ListRun, row: number, now: ListRowNow & { state: 'done' | 'refused' | 'not-sent' | 'unknown' }): ListRun {
   if (stateOf(run, row) !== 'sending') return run
   const next: ListRun = {
-    ...run, states: put(run, row, { ...now, ...(run.states[row].there ? { there: run.states[row].there } : {}) }), ...(now.state === 'done' ? firstIn(run, row) : {}),
+    ...run, states: put(run, row, { ...now, ...stays(run.states[row]) }), ...(now.state === 'done' ? firstIn(run, row) : {}),
     missed: now.state === 'done' ? 0 : run.missed + 1,
   }
   if (now.state === 'unknown') return stopped(next, { kind: 'unknown', row })
@@ -191,7 +203,7 @@ export function putBack(run: ListRun, row: number): ListRun {
   if (stateOf(run, row) !== 'sending') return run
   const states: Record<number, ListRowNow> = { ...run.states }
   // Why it was left for last stays with it.
-  if (states[row].why || states[row].there) states[row] = { ...kept(states[row]), state: 'todo' }
+  if (Object.keys(kept(states[row])).length > 0) states[row] = { ...kept(states[row]), state: 'todo' }
   else delete states[row]
   return { ...run, states }
 }
@@ -206,8 +218,7 @@ export const stopped = (run: ListRun, stop: ListStop): ListRun => ({ ...run, pha
 export function answered(run: ListRun, row: number, was: boolean | 'taken'): ListRun {
   if (stateOf(run, row) !== 'unknown') return run
   // Seen at the site before it went: it still was, whatever became of it.
-  const { there } = run.states[row]
-  const states = put(run, row, { ...(was === 'taken' ? { state: 'done', unseen: true } : was ? { state: 'done', byPerson: true } : { state: 'not-sent' }), ...(there ? { there } : {}) })
+  const states = put(run, row, { ...(was === 'taken' ? { state: 'done', unseen: true } : was ? { state: 'done', byPerson: true } : { state: 'not-sent' }), ...stays(run.states[row]) })
   const next = { ...run, states, stop: null, ...(was ? firstIn(run, row) : {}), missed: 0 }
   return onward({ ...next, phase: phaseOf(next) })
 }
@@ -237,8 +248,8 @@ export function again(run: ListRun): ListRun {
     const row = Number(key)
     if (now.state !== 'refused' && now.state !== 'not-sent') continue
     tries[row] = (tries[row] ?? 0) + 1
-    const there = now.there ? { there: now.there } : {}
-    if (now.state === 'refused') { states[row] = { state: 'todo', why: LIST_WORDS.refusedBefore, ...there }; if (phase === 'rest') go[row] = false } else if (now.there) { states[row] = { state: 'todo', ...there } } else { delete states[row] }
+    const before = stays(now)
+    if (now.state === 'refused') { states[row] = { state: 'todo', why: LIST_WORDS.refusedBefore, ...before }; if (phase === 'rest') go[row] = false } else if (Object.keys(before).length > 0) { states[row] = { state: 'todo', ...before } } else { delete states[row] }
   }
   const next: ListRun = { ...run, states, tries, edits: { ...run.edits, go }, pressed: [], each: [], stop: null, missed: 0, firstDone, phase, ...(run.person && anew ? { person: { ...run.person, firsts: [] } } : {}) }
   // In front of the table the member may still choose a row left out.
@@ -252,6 +263,5 @@ export function reopened(run: ListRun, account?: string): ListRun {
   const row = run.table.rows.findIndex((_, i) => ['sending', 'unknown'].includes(stateOf(run, i)))
   // Why it stood still already is still so.
   if (row < 0 && run.stop && run.stop.kind !== 'login') return run
-  const there = run.states[row]?.there
-  return row >= 0 ? stopped({ ...run, states: put(run, row, { state: 'unknown', ...(there ? { there } : {}) }) }, { kind: 'unknown', row }) : stopped(run, { kind: 'could-not', why: accountUnchecked(run, account) ? LIST_WORDS.reopenedLogin : LIST_WORDS.reopened })
+  return row >= 0 ? stopped({ ...run, states: put(run, row, { state: 'unknown', ...stays(run.states[row]) }) }, { kind: 'unknown', row }) : stopped(run, { kind: 'could-not', why: accountUnchecked(run, account) ? LIST_WORDS.reopenedLogin : LIST_WORDS.reopened })
 }
