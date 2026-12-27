@@ -178,7 +178,7 @@ export interface BrowserFrameRepository {
   insertRunStep(runId: string, mark: FrameRunStep, createdAt: string): void
   /** The step a run is marked for, or null. */
   runStep(runId: string): FrameRunStep | null
-  /** How the app said a marked run ended (its latest word). */
+  /** How the app said a marked run ended; a `done` is kept only once this server bears it out. */
   setRunStepResult(runId: string, result: BrowserResultWord): void
   /** Every run marked for a record's step, whoever's, in the order they began. */
   worksOfStep(recordId: string, pluginId: string, step: string): FrameRunStepWork[]

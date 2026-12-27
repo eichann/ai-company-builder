@@ -41,23 +41,29 @@ const stopResult = (why: WorkStopReason, wait: unknown): BrowserResult => (why =
 export interface WriteEnded {
   outcome: WorkOutcome<WorkWrite>
   /**
-   * What was decided to go this time, by its line (`workWriteLine`): what stood on the card the person pressed, a list's rows.
+   * What was decided to go this time, by its line (`workWriteLine`) and frame: what stood on the card the person pressed, a list's rows.
    * Null: nobody said it in numbers. Then the AI's own word that it is through stands, with nothing it tried left over.
    */
-  decided: ReadonlyArray<{ line: string; times: number }> | null
+  decided: ReadonlyArray<{ line: string; frame?: number; times: number }> | null
   /** What may go at most (the approved procedure's writes); null: not known. Used up, nothing can be left, whoever says so or not. */
-  approved: ReadonlyArray<{ line: string; max: number }> | null
+  approved: ReadonlyArray<{ line: string; frame?: number; max: number }> | null
   /** The AI's word for why it needs a person, unread; another word than the four is `missing_fact`. */
   wait?: unknown
 }
 
-/** Each line went as often as all that is said of it comes to. */
-const wentAsOften = (done: readonly WorkWrite[], said: ReadonlyArray<{ line: string; times: number }>): boolean =>
-  said.length > 0 && said.every(({ line }) => done.filter(w => w.line === line).length >= said.filter(s => s.line === line).reduce((n, s) => n + s.times, 0))
+/** Each decided send went as often as all that is said of it comes to; where one line is declared apart only by frame, none without a frame is told apart. */
+const wentAsOften = (done: readonly WorkWrite[], said: ReadonlyArray<{ line: string; frame?: number; times: number }>, declared: ReadonlyArray<{ line: string; frame?: number }> = said): boolean => {
+  const unclear = said.some(s => {
+    const same = declared.filter(o => o.line === s.line)
+    return same.length > 1 && (s.frame === undefined || same.some(o => o.frame === undefined))
+  })
+  const went = (s: { line: string; frame?: number }) => done.filter(w => w.line === s.line && (s.frame === undefined || w.frame === s.frame)).length
+  return said.length > 0 && !unclear && said.every(s => went(s) >= said.filter(o => o.line === s.line && o.frame === s.frame).reduce((n, o) => n + o.times, 0))
+}
 
 /** Nothing of this time's work is missing. Ended without the AI's word (an answer lost, read back as in), only what can be counted says so. */
 const allWent = (o: WriteEnded['outcome'], decided: WriteEnded['decided'], approved: WriteEnded['approved']): boolean =>
-  (decided ? wentAsOften(o.done, decided) : o.end.kind === 'done' || (approved !== null && wentAsOften(o.done, approved.map(a => ({ line: a.line, times: a.max })))))
+  (decided ? wentAsOften(o.done, decided, approved ?? decided) : o.end.kind === 'done' || (approved !== null && wentAsOften(o.done, approved.map(a => ({ line: a.line, frame: a.frame, times: a.max })))))
 
 export const writeResult: ToBrowserResult<WriteEnded> = ({ outcome: o, decided, approved, wait }) => {
   const stop = o.end.kind === 'stopped' ? stopResult(o.end.why, wait) : null

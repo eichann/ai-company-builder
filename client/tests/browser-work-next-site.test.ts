@@ -260,7 +260,7 @@ test('work for a record: its start goes through the record\'s, its card says for
     const w = world(pair, undefined, {
       steps: [counted(SAVE, 1), DONE],
       end: async () => { await new Promise(resolve => setTimeout(resolve, 5)); seen.push('over') },
-      forRecord: { start: (body, send) => { seen.push(`start ${'skill' in body}`); return send(body) }, line: () => ({ line: `for it ${seen.length}`, checking: true as const }), ended: (o, { decided, approved }) => { seen.push(`ended ${o.standing} of ${approved?.map(a => `${a.line} ×${a.max}`)}`); assert.deepEqual(decided, [{ line: 'POST /items', times: 1 }]); assert.equal(o.done[0].line, approved?.[0].line, 'a write is counted by the very line it is approved under') } },
+      forRecord: { start: (body, send) => { seen.push(`start ${'skill' in body}`); return send(body) }, line: () => ({ line: `for it ${seen.length}`, checking: true as const }), ended: (o, { decided, approved }) => { seen.push(`ended ${o.standing} of ${approved?.map(a => `${a.line} ×${a.max}`)}`); assert.deepEqual(decided, [{ line: 'POST /items', frame: 1, times: 1 }]); assert.equal(o.done[0].line, approved?.[0].line, 'a write is counted by the very line it is approved under') } },
     })
     await w.tool.execute({ site: pair.from, task: '登録する', skill: 'items' })
     assert.deepEqual(seen, ['start true', 'ended done of POST /items ×1', 'over'])
@@ -283,7 +283,7 @@ test('work for a record that starts without a card: how many go this time is sai
       forRecord: { start: (body, send) => send(body), line: () => ({ line: 'x' }), ended: (o, c) => { counts = { ...c, went: o.done.length } } },
     })
     await w.tool.execute({ site: pair.from, task: '3件を登録する', skill: 'items' })
-    assert.deepEqual(counts, { decided: [{ line: 'POST /items', times: 3 }], approved: [{ line: 'POST /items', max: 5 }], went: 1 })
+    assert.deepEqual(counts, { decided: [{ line: 'POST /items', frame: 1, times: 3 }], approved: [{ line: 'POST /items', frame: 1, max: 5 }], went: 1 })
     assert.deepEqual(w.sent, [pair.from], 'pressed once')
   }
 })
@@ -302,7 +302,7 @@ test('work for a record with a plan\'s card: how many go this time is always sai
     assert.ok(card.ok && /今回：[^"]* 3回/.test(JSON.stringify(card.view)), JSON.stringify(card))
     await w.wiring.approve('co-1', w.cards[0], `sha256:${'c'.repeat(64)}`)
     await asked
-    assert.deepEqual(counts, { decided: [{ line: 'POST /items', times: 3 }], approved: [{ line: 'POST /items', max: 5 }], went: ['POST /items'] })
+    assert.deepEqual(counts, { decided: [{ line: 'POST /items', frame: 1, times: 3 }], approved: [{ line: 'POST /items', frame: 1, max: 5 }], went: ['POST /items'] })
   }
 })
 

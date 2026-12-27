@@ -825,8 +825,8 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       const lineOf = (f: BrowserFrameView) => workWriteLine(f.method, f.path, f.query ?? null)
       input.forRecord?.ended(outcome, {
         // What stood on the card the person pressed; where none is pressed, what the operator said before its first act.
-        decided: (plan?.times ?? sends?.said)?.map(t => ({ line: lineOf(run.frames.find(f => f.frame === t.frame)!), times: t.times })) ?? null,
-        approved: run.frames.map(f => ({ line: lineOf(f), max: f.max })),
+        decided: (plan?.times ?? sends?.said)?.map(t => ({ line: lineOf(run.frames.find(f => f.frame === t.frame)!), frame: t.frame, times: t.times })) ?? null,
+        approved: run.frames.map(f => ({ line: lineOf(f), frame: f.frame, max: f.max })),
       })
       const answer = worked.kind === 'answer' ? worked.answer : null
       const checks = answer?.do === 'done' ? answer.checks : []

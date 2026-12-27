@@ -426,6 +426,33 @@ describe('what the server holds of the work must bear the result out', () => {
     expect(await tell(conv, row(0, ['done']), all)).toMatchObject({ moved: true })
   })
 
+  it('one list through does not move while another list of the same wait stands part-way; through both, it does', async () => {
+    const { id, conv } = await begun()
+    const row = (list: string, i: number) => work(conv, ['done'], { list: { id: list, row: i } })
+    row('list-a', 0)
+    expect(await tell(conv, row('list-a', 1), { result: 'unknown', wait: 'unknown_write', counts: counts({ done: 2, not_yet: 3, total: 5 }) })).toBeNull()
+    row('list-b', 0)
+    const allOfB = { result: 'done', counts: counts({ done: 2, total: 2 }) }
+    expect(await tell(conv, row('list-b', 1), allOfB)).toBeNull()
+    expect(stateOf(id)).toBe('to_register')
+    for (const i of [2, 3]) row('list-a', i)
+    expect(await tell(conv, row('list-a', 4), { result: 'done', counts: counts({ done: 5, total: 5 }) })).toMatchObject({ moved: true })
+    expect(stateOf(id)).toBe('registered')
+  })
+
+  it('a list done its count does not bear out is no ground for a later work to count that list as through', async () => {
+    const { id, conv } = await begun()
+    const row = (i: number) => work(conv, ['done'], { list: { id: 'list-short', row: i } })
+    const first = row(0)
+    const all = { result: 'done', counts: counts({ done: 3, total: 3 }) }
+    expect(await tell(conv, first, all)).toBeNull()
+    expect(await tell(conv, work(conv, ['done']), DONE)).toBeNull()
+    expect(stateOf(id)).toBe('to_register')
+    row(1)
+    row(2)
+    expect(await tell(conv, first, all), 'the same answer once the rows are there').toMatchObject({ moved: true })
+  })
+
   it('after a list stood still, one thing done by itself does not move the record: the person can, and so can the list once it is through', async () => {
     const { id, conv } = await begun()
     const of = (i: number) => work(conv, ['done'], { list: { id: 'list-2', row: i } })

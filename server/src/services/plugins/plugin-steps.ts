@@ -35,7 +35,7 @@
 import { createStepJobs, type StepJobDeps } from './plugin-step-jobs'
 import { BROWSER_RESULT_LABELS, readBrowserResult, type BrowserResult } from '../../../shared/core/browser-result'
 import { parseBrowserSkillPath } from '../../../shared/core/browser-skill'
-import { siteWorksBearOut } from './step-site-works'
+import { siteResultBearsOut, siteWorksBearOut } from './step-site-works'
 import { aiStopCovers, type AiStopPolicyLike } from '../../../shared/core/agent-stop'
 import { isValidSkillName } from '../../../shared/core/names'
 import { parseAiRunProcedure } from '../../../shared/core/ai-runs'
@@ -430,7 +430,7 @@ export function createPluginStepService(deps: PluginStepDeps) {
     if (!own) return null
     const { run, mark } = own
     if (run.state !== 'ended') return 'notEnded' as const
-    browserFrames.setRunStepResult(runId, r.result)
+    if (r.result !== 'done') browserFrames.setRunStepResult(runId, r.result)
     const result = r.wait === undefined ? STEP_MOVING_RESULTS.find(x => x === r.result) : undefined
     const said = result && namedMove(member.companyId, mark.recordId, mark, s => s.onResult?.[result])
     if (!result || !said || said.stopped) return null
@@ -442,7 +442,9 @@ export function createPluginStepService(deps: PluginStepDeps) {
       const other = browserFrames.runStep(id) === null ? browserFrames.run(id) : null
       return !!other?.conversationId && pluginSteps.consultationStep(other.userId, other.conversationId)?.recordId === mark.recordId
     })
-    if (!work || unmarked || !siteWorksBearOut(works, work, r, doubts)) return null
+    if (!work || unmarked || !siteResultBearsOut(works, work, r, doubts)) return null
+    if (r.result === 'done') browserFrames.setRunStepResult(runId, r.result)
+    if (!siteWorksBearOut(works, work, r, doubts)) return null
     const m = moveStanding(member, mark.recordId, said, arrival => arrival.version === mark.arrival)
     return m && { ...m, note: resultMoveNote(result, run.host) }
   }

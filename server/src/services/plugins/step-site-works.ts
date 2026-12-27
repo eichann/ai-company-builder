@@ -18,7 +18,7 @@ const cameToNothing = (w: FrameRunStepWork) => w.writes.length === 0 && (w.resul
  * `works`: every marked work of the record and step; `inDoubt`: works with a write nobody knows the end of. Two works of one
  * wait that came to different results, or one still going, are a person's to look at.
  */
-export function siteWorksBearOut(works: readonly FrameRunStepWork[], work: FrameRunStepWork, r: BrowserResult, inDoubt: ReadonlySet<string>): boolean {
+export function siteResultBearsOut(works: readonly FrameRunStepWork[], work: FrameRunStepWork, r: BrowserResult, inDoubt: ReadonlySet<string>): boolean {
   if (works.some(w => inDoubt.has(w.runId))) return false
   const now = works.filter(w => w.arrival === work.arrival)
   if (now.some(w => !w.ended)) return false
@@ -35,11 +35,17 @@ export function siteWorksBearOut(works: readonly FrameRunStepWork[], work: Frame
   const left = writes.some((x, i) => isOut(x.w) && !writes.slice(i + 1).some(y => isIn(y.w) && sameItem(x.of, y.of) && y.w.target === x.w.target && y.w.account === x.w.account))
   if (left) return false
   if (r.counts && (r.counts.total === 0 || r.counts.done !== r.counts.total)) return false
-  if (work.list === null) {
-    // A list that did not come through, and then one thing done by itself: the rest of the list may still be to do.
-    const throughs = new Set(now.flatMap(w => (w.list && w.result === 'done' ? [w.list.id] : [])))
-    return work.writes.some(isIn) && now.every(w => w.list === null || throughs.has(w.list.id))
-  }
+  if (work.list === null) return work.writes.some(isIn)
   const rows = new Set(now.filter(w => w.list?.id === work.list?.id && w.writes.some(isIn)).map(w => w.list?.row))
   return rows.size === r.counts?.total
+}
+
+export function siteWorksBearOut(works: readonly FrameRunStepWork[], work: FrameRunStepWork, r: BrowserResult, inDoubt: ReadonlySet<string>): boolean {
+  if (!siteResultBearsOut(works, work, r, inDoubt)) return false
+  if (r.result !== 'done') return true
+  const now = works.filter(w => w.arrival === work.arrival)
+  // A list that did not come through, and then other work done: the rest of the list may still be to do.
+  const throughs = new Set(now.flatMap(w => (w.list && w.result === 'done' ? [w.list.id] : [])))
+  if (work.list !== null) throughs.add(work.list.id)
+  return now.every(w => w.list === null || throughs.has(w.list.id))
 }
