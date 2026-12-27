@@ -54,6 +54,18 @@ const PAGES: Record<string, string> = {
     document.getElementById('tag').addEventListener('keydown', e => { got.push(e.key); if (e.key === 'Enter') { document.getElementById('tags').textContent += '[' + e.target.value + ']'; e.target.value = '' } })
     document.getElementById('file').onclick = () => got.push('file')`),
   '/sent': page('送りました'),
+  // Each hand of a person's makes the page send something of its own.
+  '/hands': page(`<style>body > * { position: absolute; margin: 0; width: 90px; height: 40px }</style>
+    <button id="twice" style="left:10px;top:10px">二度</button><button id="right" style="left:110px;top:10px">右</button><button id="over" style="left:210px;top:10px">かざす</button>
+    <div id="card" draggable="true" style="left:10px;top:70px;background:#fcc">札</div><div id="box" style="left:210px;top:70px;background:#cfc">箱</div>
+    <textarea id="cells" aria-label="表" style="left:10px;top:130px;width:200px"></textarea><canvas id="grid" style="left:10px;top:200px;width:300px;height:200px;background:#eee"></canvas>`, `
+    window.pasted = null; const did = what => fetch('/did/' + what, { method: 'POST', body: '{}' }).catch(() => {}), on = (id, type, what, more) => document.getElementById(id).addEventListener(type, e => { more?.(e); did(what) })
+    on('twice', 'dblclick', 'twice'); on('right', 'contextmenu', 'right', e => e.preventDefault()); on('over', 'mouseenter', 'over')
+    document.getElementById('card').addEventListener('dragstart', e => e.dataTransfer.setData('text/plain', '札'))
+    document.getElementById('box').addEventListener('dragover', e => e.preventDefault()); on('box', 'drop', 'drag', e => e.preventDefault())
+    on('cells', 'paste', 'paste', e => { e.preventDefault(); pasted = e.clipboardData.getData('text/plain') })
+    document.getElementById('cells').addEventListener('keydown', e => { if ((e.metaKey || e.ctrlKey) && e.key === 'b') did('key') })
+    on('grid', 'wheel', 'wheel')`),
   '/login': page('<input aria-label="合言葉" type="password" id="pw">'),
   // A scroll that writes; a confirm whose OK leads to a plain address a while later.
   '/writes': page('<div style="height:3000px"><button id="del">削除する</button></div>', `
@@ -225,6 +237,28 @@ async function main() {
     await l.js(`document.getElementById('pw').focus()`); await l.look()
     out.password = (await l.act({ do: 'key', key: 'Enter' })).why
     await l.close()
+  }
+  {
+    const held: string[] = []
+    const o = await open('/hands', { holdWrite: async w => { held.push(new URL(w.url).pathname); return { kind: 'fail' } }, neverRead: () => false })
+    const did: Array<[string, string]> = []
+    const hand = async (what: string, action: (ref: (name: string) => number) => BrowserBrowseAction) => {
+      const s = await o.look()
+      const before = held.length
+      const r = await o.act(action(name => s.elements.find(e => e.name === name)!.ref))
+      for (let i = 0; i < 40 && held.length === before; i++) await wait(50)
+      did.push([what, r.why ?? r.outcome])
+    }
+    await hand('twice', ref => ({ do: 'click', ref: ref('二度'), times: 2 }))
+    await hand('right', ref => ({ do: 'click', ref: ref('右'), button: 'right' }))
+    await hand('over', ref => ({ do: 'hover', ref: ref('かざす') }))
+    await hand('drag', () => ({ do: 'drag', x: 50, y: 90, toX: 250, toY: 90 }))
+    await o.js(`document.getElementById('cells').focus()`)
+    await hand('paste', () => ({ do: 'paste', text: '甲\t乙\n丙' }))
+    await hand('key', () => ({ do: 'key', key: 'Mod+B' }))
+    await hand('wheel', () => ({ do: 'scroll', to: 'down', x: 100, y: 300 }))
+    out.hands = { did, held, pasted: await o.js('pasted') }
+    await o.close()
   }
   out.reached = reached
   writeResult(out)
