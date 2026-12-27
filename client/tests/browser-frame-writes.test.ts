@@ -2593,7 +2593,7 @@ test('a one-off request: what the card showed it writes to is not asked about ag
     if (asked) { t.wiring.allow(COMPANY, FRAME_RUN, false); await t.done }
     return { card, asked: asked?.ask?.items ?? null, sent: t.w.site.requests.length, told: JSON.stringify([t.w.promises, t.w.materials.at(-1)]) }
   }
-  const on = ['人数を増やした時の料金（番号 4）：送る（作る・保存する）']
+  const on = ['人数を増やした時の料金（番号 4）：送る /tickets/4/reply']
   const same = await run('/tickets/4/reply')
   assert.deepEqual([same.card, same.asked, same.sent], [on, null, 1])
   assert.equal(same.told.includes('人数を増やした時の料金（'), false, 'the name stays on the card')
@@ -2603,17 +2603,20 @@ test('a one-off request: what the card showed it writes to is not asked about ag
   }
   // Each frame is let go its own item alone.
   const both = await run('/customers/4/save', { shows: { address: '/tickets/4', title: '人数を増やした時の料金', elements: [...snapshot().elements, { ref: 9, role: 'link', name: '見本商事', path: '/customers/9', logLabel: '' }] } }, { targets: [...targets, { path: '/customers/9', name: '見本商事' }] })
-  assert.deepEqual([both.card, both.asked], [[`${on[0]} /tickets/4/reply`, '見本商事（番号 9）：送る（作る・保存する） /customers/9/save'], [CW.askTarget('4')]])
+  assert.deepEqual([both.card, both.asked], [[...on, '見本商事（番号 9）：送る /customers/9/save'], [CW.askTarget('4')]])
   // A number among the values it puts in names nothing it writes to.
   assert.deepEqual((await run('/customers/4/save', {}, { values: [{ label: '数量', value: '4' }] })).asked, [CW.askTarget('4')])
   // A given value says what is written to only while it is not what the write carries as something else.
   const count = enteredField({ key: 'count', name: 'count', heading: '数量', value: '4', words: '4' })
-  const given = (values: typeof PERSON) => run('/tickets/4/reply', { saveBody: '{"count":"4"}', heldPage: { entered: async () => [count] } }, { targets: [] }, values)
+  const given = (values: typeof PERSON) => run('/tickets/4/reply', {
+    saveBody: '{"count":"4"}', heldPage: { entered: async () => [count] }, frameStart: () => ({ kind: 'ok', value: { ...started({ needsApproval: true, adhoc: true }), frames: [frames[0]] } }),
+  }, { writes: [{ method: 'POST', path: frames[0].path, max: 1 }], targets: [] }, values)
   assert.deepEqual((await given([{ label: '数量', value: '4' }])).asked, [CW.askTarget('4')])
   assert.deepEqual((await given([{ label: '数量', value: '4' }, { label: '問い合わせの番号', value: '4' }])).asked, null)
   // Where the card says what a write is to, a given amount names no other item of it; a write it says nothing of goes by the given values.
+  const alone = (path: string, values: typeof PERSON, fields: Record<string, string> = {}) => run(path, { ...(fields._method ? { saveBody: JSON.stringify({ title: '冬のクーポン', ...fields }) } : {}), frameStart: () => ({ kind: 'ok', value: { ...started({ needsApproval: true, adhoc: true }), frames: [{ ...frames[1], fields }] } }) }, { writes: [{ method: 'POST', path: frames[1].path, max: 1, ...(fields._method ? { fields } : {}) }], targets: [] }, values)
   assert.deepEqual((await run('/tickets/7/reply', {}, {}, [{ label: '金額', value: '7' }])).asked, [CW.askTarget('7')])
-  assert.deepEqual((await run('/customers/7/save', {}, {}, [{ label: '会員番号', value: '7' }])).asked, null)
+  assert.deepEqual((await alone('/customers/7/save', [{ label: '会員番号', value: '7' }])).asked, null)
   // Answer 4, close 7: the two are never let go for each other's write.
   const pair = ['/tickets/{n}/reply', '/tickets/{n}/close'].map((path, i) => ({ frame: i + 1, method: 'POST', path, fields: {}, max: 1, used: 0, left: 1 }))
   const two = (to: string) => run(to, {
@@ -2621,6 +2624,16 @@ test('a one-off request: what the card showed it writes to is not asked about ag
     frameStart: () => ({ kind: 'ok', value: { ...started({ needsApproval: true, adhoc: true }), frames: pair } }),
   }, { writes: pair.map(({ method, path, max }) => ({ method, path, max })), targets: [{ ...targets[0], write: 1 }, { path: '/tickets/7', name: '納品書の再発行', write: 2 }] })
   for (const [to, id] of [['/tickets/7/reply', '7'], ['/tickets/4/close', '4']]) assert.deepEqual((await two(to)).asked, [CW.askTarget(id)], to)
+  // 「4番に返信、7番を閉じて」 by numbers alone: each stands on the card with its one act, and is let go for that one.
+  const NUMBERS = [{ label: '返信する番号', value: '4' }, { label: '閉じる番号', value: '7' }]
+  const byNumber = (to: string, plan: Record<string, unknown> = {}) => run(to, { shows: { address: '/tickets', title: '一覧' }, frameStart: () => ({ kind: 'ok', value: { ...started({ needsApproval: true, adhoc: true }), frames: pair } }) },
+    { writes: pair.map(({ method, path, max }) => ({ method, path, max })), targets: [{ path: '/tickets/4', name: '4', write: 1 }, { path: '/tickets/7', name: '7', write: 2 }], ...plan }, NUMBERS)
+  const right = await byNumber('/tickets/7/close')
+  assert.deepEqual([right.card, right.asked, right.sent], [['番号 4（名前は確かめられていません）：送る /tickets/4/reply', '番号 7（名前は確かめられていません）：送る /tickets/7/close'], null, 1])
+  for (const [to, id] of [['/tickets/4/close', '4'], ['/tickets/7/reply', '7']]) assert.deepEqual((await byNumber(to)).asked, [CW.askTarget(id)], to)
+  // Nothing of it on the card: the numbers alone say neither which act is for which, nor that one is to be deleted.
+  assert.deepEqual((await byNumber('/tickets/7/close', { targets: [] })).asked, [CW.askTarget('7')])
+  assert.deepEqual((await alone('/customers/7/save', [{ label: '会員番号', value: '7' }], { _method: 'DELETE' })).asked, [CW.askTarget('7')])
   // A write the person presses themselves says its address and all it carries on that card: no question comes before it.
   const own = await oneOff({
     savePath: '/tickets/7/reply', press: true,
@@ -2628,7 +2641,10 @@ test('a one-off request: what the card showed it writes to is not asked about ag
   }, [])
   let now: BrowserWriteView | undefined
   for (let i = 0; i < 400 && !now?.press && !now?.ask; i++) { now = viewOf(own.wiring); await new Promise(resolve => setTimeout(resolve, 5)) }
-  assert.deepEqual([now?.ask, now?.press !== undefined], [undefined, true])
+  // Answered before it is judged: a question left open would hold the test instead of failing it.
+  const before = now?.ask?.items ?? null
+  if (before) { own.wiring.allow(COMPANY, FRAME_RUN, false); await own.done }
+  assert.deepEqual([before, now?.press !== undefined], [null, true])
   await own.wiring.press(COMPANY, FRAME_RUN, now?.press?.seq ?? 0, true)
   await own.done
   // What is let go must be read on the card: out of shape, no card.
@@ -2639,6 +2655,16 @@ test('a one-off request: what the card showed it writes to is not asked about ag
   // Not on the card, or not taken by the server: asked as ever.
   assert.deepEqual((await run('/tickets/4/reply', {}, { targets: [{ path: '/tickets/5', name: '別の件名' }] })).asked, [CW.askTarget('4')])
   assert.deepEqual((await run('/tickets/4/reply', { promiseAdd: { kind: 'no-answer' } })).asked, [CW.askTarget('4')])
+})
+
+test('a one-off plan says on its card what follows a ? — a number as one, a word as it stands — and calls a POST only a send', () => {
+  const f = (query: string | null) => ({ frame: 1, method: 'POST', path: '/orders/update', query, fields: {}, max: 1 }) as unknown as Parameters<typeof workPlanSentences>[0]['frames'][number]
+  const says = (query: string | null, oneOff = true) => workPlanSentences({ summary: '直します', affects: '', frames: [f(query)], oneOff }).slice(1)
+  assert.deepEqual(says('action=delete&id=13'), ['サイトへ書くこと：送る 1回まで', '書く先の番号：id=13。アドレスに付く言葉：action=delete'])
+  assert.deepEqual(says(null), ['サイトへ書くこと：送る 1回まで'])
+  // Said once: not again where it stands beside what is written to.
+  assert.equal(workPlanSentences({ summary: '直します', affects: '', frames: [f('id=13')], oneOff: true, targets: [{ frame: 1 }] }).length, 2)
+  assert.deepEqual(says('id=13', false), ['サイトへ書くこと：送る（作る・保存する） 1回まで'])
 })
 
 test('a plan of as many values as one may name comes on the card whole, and none of them is asked about again', async () => {

@@ -26,7 +26,7 @@ import { compareAfterRead, workMayAskAgain, type AfterReadResult, type WorkEnd, 
 import type { BrowserWriteOutcome, BrowserWriteSteps } from './browser-runner'
 import type { HeldPart } from './browser-attach'
 import type { EnteredField } from './browser-entered'
-import { planTargetsOf, type PlanTarget } from './browser-plan-targets'
+import { doesOf, planTargetsOf, type PlanTarget } from './browser-plan-targets'
 import { pressValueShowable } from './shown-value'
 import { said } from './browser-point'
 import { BROWSER_WORDS } from './browser-operation'
@@ -1026,7 +1026,7 @@ const WORK_INTRO = (what: string) => `あなたは会社が登録したサイト
 const WORK_PLAN_VALUES_LINE = `values には、このあとサイトに入れる値を全部書く（あなたが考える文章、選ぶ選択肢、付ける印、日付も。${BROWSER_WORK_LIMITS.values} 個まで）。label は画面の欄の見出しのまま、value は入れる文字・選ぶ選択肢の文字のまま（印は「付ける」か「外す」）。人はここで見た値だけを承認し、本番では同じ文字を入れる。あなたが考える文章は、そのまま1回で入れられるように ${BROWSER_BROWSE_LIMITS.typeText - 20} 字まで・改行なしで書ききる。person.values の値は、もう見せてあるので書かない。`
 
 /** What is written to is on the plan's card too, by the site's own name for it (browser-plan-targets.ts): seen there, it is not asked about again. */
-const WORK_PLAN_TARGETS_LINE = 'targets には、書く先が前からある物（番号で決まる1件）の時だけ、その物を全部書く（なければ []）。writes の path の番号の所は {n} にする。{"write":<writes の何番目か。1 から>,"path":"<その物のページのアドレス。下見で一度開く>","name":"<そのページに書いてある、その物の名前や件名。1字も変えずに写す>"}。'
+const WORK_PLAN_TARGETS_LINE = 'targets には、書く先が前からある物（番号で決まる1件）の時だけ、その物を全部書く（なければ []）。writes の path は、書く物を表す番号の所だけ {n} にする（店や親の番号のように、どの物でも同じ番号はそのまま書く）。{"write":<writes の何番目か。1 から>,"path":"<その物のページのアドレス。下見で一度開く>","name":"<そのページに書いてある、その物の名前や件名。1字も変えずに写す>"}。'
 
 /** The write run's preview (read only): the operator reads what it needs and answers the plan for the member's card. */
 export const BROWSER_OPERATOR_WORK_PREVIEW_PROMPT = [
@@ -1488,11 +1488,13 @@ export const BROWSER_WORK_CARD_WORDS = {
   does: (times: ReadonlyArray<readonly [string, number]>) => `サイトへ書くこと：${times.map(([what, n]) => `${what} ${n}回まで`).join('、')}`,
   /** One of a run's writes by its place among them: the same name where it is spoken of without its address. */
   frameAt: (i: number, all: number) => (all > 1 ? `${i + 1}つ目の書く先` : '書く先'),
-  /** What a write sent on ［任せる］ alone carries: its fixed fields and the fields that take a promised value (a `_method` is said as what is done). */
-  carries: (f: WorkFrame): string => {
+  /** What a write sent on ［任せる］ alone carries: its fixed fields and the fields that take a promised value (a `_method` is said as what is done). A one-off write's `?` too: which record it is (unless `named` beside what is written to), or what is done, may stand there. */
+  carries: (f: WorkFrame, oneOff = false, named = false): string => {
     const fixed = Object.entries(f.fields).filter(([k]) => k !== '_method').map(([k, v]) => `${k}=${v}`)
     const bound = Object.entries(f.bind ?? {}).map(([k, label]) => `${k}＝「${label}」`)
-    return [...(fixed.length > 0 ? [`決まった項目：${fixed.join('、')}`] : []), ...(bound.length > 0 ? [`約束した値を入れる項目：${bound.join('、')}`] : [])].join('。')
+    const after = oneOff && f.query ? f.query.split('&') : [], number = (p: string) => /\d/.test(p.slice(p.indexOf('=') + 1))
+    const numbers = named ? [] : after.filter(number), others = after.filter(p => !number(p))
+    return [...(numbers.length > 0 ? [`番号：${numbers.join('、')}`] : []), ...(others.length > 0 ? [`アドレスに付く言葉：${others.join('、')}`] : []), ...(fixed.length > 0 ? [`決まった項目：${fixed.join('、')}`] : []), ...(bound.length > 0 ? [`約束した値を入れる項目：${bound.join('、')}`] : [])].join('。')
   },
   /** Where the run reads after it writes, to check what it wrote (the declaration's after_read), in one line. */
   afterRead: (addresses: readonly string[]) => `書いたあと確かめに読むところ：${addresses.join('、')}`,
@@ -1671,11 +1673,15 @@ export function workCardButtons(view: Partial<Pick<BrowserWriteView, 'next' | 'f
  * The plan card's sentences: what will be done, who else is affected, what is done at the site and how many times at most.
  * A write no card asks about again (not `confirm: person`) says here what it carries: ［任せる］ is the last look at it.
  */
-export function workPlanSentences(input: { summary: string; affects: string; frames: readonly WorkFrame[] }): string[] {
+export function workPlanSentences(input: { summary: string; affects: string; frames: readonly WorkFrame[]; oneOff?: boolean; targets?: ReadonlyArray<{ frame: number }> }): string[] {
   const times = new Map<string, number>()
-  for (const f of input.frames) times.set(browserSkillWriteDoes(f), (times.get(browserSkillWriteDoes(f)) ?? 0) + f.max)
+  const does = input.oneOff ? doesOf : browserSkillWriteDoes
+  for (const f of input.frames) times.set(does(f), (times.get(does(f)) ?? 0) + f.max)
   return [input.summary, ...(input.affects.trim() ? [CW.affects(input.affects)] : []), ...(times.size > 0 ? [CW.does([...times])] : []),
-    ...input.frames.flatMap((f, i) => (f.confirm === 'person' || CW.carries(f) === '' ? [] : [`${CW.frameAt(i, input.frames.length)}の${CW.carries(f)}`]))]
+    ...input.frames.flatMap((f, i) => {
+      const carries = f.confirm === 'person' ? '' : CW.carries(f, input.oneOff, input.targets?.some(t => t.frame === i + 1))
+      return carries === '' ? [] : [`${CW.frameAt(i, input.frames.length)}の${carries}`]
+    })]
 }
 /** Each frame whole — its address, its fixed fields, its count — and where the run reads after it: what the plan's check needs, folded. */
 export const workPlanAddresses = (frames: readonly WorkFrame[], afterRead: readonly string[] = []): string[] =>

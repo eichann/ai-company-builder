@@ -545,12 +545,12 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
           const earlier = await askEarlier(frameRun, forCard(plan.summary))
           if (earlier) return stoppedBefore(earlier)
         }
-        targets = shownTargets(plan.targets ?? [], places, frameRun.frames)
+        targets = shownTargets(plan.targets ?? [], places, frameRun.frames, input.values ?? [])
       }
       const run = frameRun as BrowserFrameRunStart
       const up = cards.open(request, {
         runId: run.runId, phase: run.needsApproval ? 'ready' : 'running', values: plan?.values ?? [], targets, mine: (input.values ?? []).map(v => ({ ...v })),
-        sentences: [...(trial ? [TW.planFirst] : []), ...workPlanSentences({ summary: plan ? forCard(plan.summary) : shown(input.task), affects: forCard(plan?.affects ?? ''), frames: workFrames(run.frames) }), ...(run.frames.some(f => f.showAll) ? [CW.pressKept] : []), ...draftMarks],
+        sentences: [...(trial ? [TW.planFirst] : []), ...workPlanSentences({ summary: plan ? forCard(plan.summary) : shown(input.task), affects: forCard(plan?.affects ?? ''), frames: workFrames(run.frames), oneOff: run.source === 'adhoc', targets }), ...(run.frames.some(f => f.showAll) ? [CW.pressKept] : []), ...draftMarks],
         addresses: workPlanAddresses(workFrames(run.frames), draft !== null ? run.afterRead ?? [] : []),
         planHash: run.planHash, approvalToken: run.approvalToken, trails: plan ? [previewTrail, workTrail] : [workTrail], reminder, ...(input.remind && !reminder ? { noReminder: input.remind.record } : {}),
       })

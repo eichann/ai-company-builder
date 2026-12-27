@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { BROWSER_OPERATOR_WORK_PREVIEW_PROMPT } from '../shared/browser-frame-writes'
-import { createSeenPlaces, planTargetsOf, shownTargets, TARGET_WORDS, unnamedTargets } from '../shared/browser-plan-targets'
+import { createSeenPlaces, numberSaysItself, planTargetsOf, shownTargets, TARGET_WORDS, unnamedTargets } from '../shared/browser-plan-targets'
 
 const place = (address: string, title: string, text = '', links: Array<[string, string]> = []) => ({ address, title, text, elements: links.map(([path, name], ref) => ({ ref, role: 'link' as const, name, path, logLabel: '' })) })
 const seen = () => {
@@ -33,8 +33,8 @@ test('an item is of the one write the operator names it for; where that is not s
   const rows = shownTargets([{ ...four, write: 1 }, { ...seven, write: 2 }, { ...seven, write: 3 }, { ...seven, write: 9 }, four], s, frames)
   assert.deepEqual(rows.map(t => [t.id, t.frame]), [['4', 1], ['7', 2], ['7', 3]])
   // What is done stands beside each, and two that read alike say their addresses.
-  assert.deepEqual(TARGET_WORDS.values(rows), ['人数を 増やした時の料金（番号 4）：送る（作る・保存する） /tickets/4/reply', '納品書の再発行（番号 7）：消す', '納品書の再発行（番号 7）：送る（作る・保存する） /tickets/7/close'])
-  assert.deepEqual(TARGET_WORDS.values(shownTargets([{ path: '/rooms/west/edit', name: '西の部屋' }], s, [frame('/rooms/{x}/save')])), ['西の部屋（west）：送る（作る・保存する）'])
+  assert.deepEqual(TARGET_WORDS.values(rows), ['人数を 増やした時の料金（番号 4。ページの題：問い合わせの一覧）：送る /tickets/4/reply', '納品書の再発行（番号 7）：消す', '納品書の再発行（番号 7）：送る /tickets/7/close'])
+  assert.deepEqual(TARGET_WORDS.values(shownTargets([{ path: '/rooms/west/edit', name: '西の部屋' }], s, [frame('/rooms/{x}/save')])), ['西の部屋（west）：送る /rooms/west/save'])
 })
 
 test('a name another item has too names neither: a related one on this one\'s page, or a title every page has', () => {
@@ -53,6 +53,32 @@ test('what names an item written to: what the card showed for the frame, what th
   assert.deepEqual([at({ shown: true, allowed: new Set(['d4']) }), at({ shown: true, made: new Set(['4']) })], [[], []])
 })
 
+test('a number after the ? is named by the one page whose form writes there; opened beside another, each keeps its own name', () => {
+  const at = (id: string, name: string, more: Array<[string, string]> = []) => ({ address: `/shops/3/edit?id=${id}`, title: '取引先を直す', text: `会社名：${name}`,
+    elements: [['/shops/3/update', `id=${id}`], ...more].map(([path, query], ref) => ({ ref, role: 'button' as const, name: '保存', path: null, logLabel: '', sends: { method: 'POST' as const, path, query } })) }) as unknown as Parameters<ReturnType<typeof createSeenPlaces>['saw']>[0]
+  const frames = (query: string) => [{ method: 'POST' as const, path: '/shops/3/update', query, fields: {} }]
+  const of = (s: ReturnType<typeof createSeenPlaces>, query: string, name: string) => TARGET_WORDS.values(shownTargets([{ path: '/shops/3/edit?id=13', name }], s, frames(query)))
+  const s = createSeenPlaces()
+  s.saw(at('12', '見本商事'))
+  s.saw(at('13', '例示工業'))
+  assert.deepEqual([of(s, 'id=13', '見本商事'), of(s, 'id=13', '取引先を直す'), of(s, 'id=14', '例示工業')], [[], [], []])
+  assert.deepEqual(of(s, 'id=13', '例示工業'), ['例示工業（id=13。ページの題：取引先を直す）：送る /shops/3/update?id=13'])
+  // A list with a form for each row: which of them the name is of is not known.
+  const list = createSeenPlaces()
+  list.saw(at('13', '例示工業', [['/shops/3/update', 'id=12']]))
+  assert.deepEqual(of(list, 'id=13', '例示工業'), [])
+  // Nor is what such a page says the name of the number in its path.
+  assert.deepEqual(shownTargets([{ path: '/shops/3/edit?id=12', name: '見本商事' }], s, [frame('/shops/{n}/update')]), [])
+})
+
+test('a number the person gave, its name not found, stands on the card with the one act the operator says; it says itself only what one plain write is to', () => {
+  const frames = [frame('/tickets/{n}/reply'), frame('/tickets/{n}/delete')]
+  const rows = shownTargets([{ path: '/tickets/4', name: 'x', write: 1 }, { path: '/tickets/7', name: 'x', write: 2 }, { path: '/tickets/8', name: 'x', write: 2 }], createSeenPlaces(), frames, [{ value: '4' }, { value: '7' }])
+  assert.deepEqual(TARGET_WORDS.values(rows), ['番号 4（名前は確かめられていません）：送る /tickets/4/reply', '番号 7（名前は確かめられていません）：送る /tickets/7/delete'])
+  const gone = frame('/tickets/{n}', 'DELETE'), over = { ...frame('/tickets/{n}'), fields: { _method: 'DELETE' } }
+  assert.deepEqual([numberSaysItself(frames[0], frames), numberSaysItself(gone, [gone]), numberSaysItself(over, [over]), numberSaysItself(frames[0], [frames[0], frame('/notes')]), ...[frame('/tickets/7/delete'), { ...frame('/tickets/delete'), query: 'id=7' }].map(f => numberSaysItself(frames[0], [frames[0], f]))], [false, false, false, true, false, false])
+})
+
 test('not a target: a name that does not stand there, a page never shown, the number alone, a character that hides', () => {
   assert.deepEqual([
     shown('/tickets/7', '納品書', '/tickets/{n}/reply'), shown('/tickets/7', '書の再発行', '/tickets/{n}/reply'), shown(`/rooms/${'w'.repeat(65)}`, '長い番号の部屋', '/rooms/{x}/save'),
@@ -62,7 +88,9 @@ test('not a target: a name that does not stand there, a page never shown, the nu
 })
 
 test('the same number under another address is another thing; of two open parts none is told', () => {
-  for (const frame of ['/customers/{n}/save', '/archive/tickets/{n}/reply', '/tickets/{n}/lines/{n}', '/tickets/5', '/tickets', '/{x}']) assert.deepEqual(shown('/tickets/4', '人数を 増やした時の料金', frame), [], frame)
+  for (const frame of ['/customers/{n}/save', '/archive/tickets/{n}/reply', '/tickets/{n}/lines/{n}', '/tickets', '/{x}']) assert.deepEqual(shown('/tickets/4', '人数を 増やした時の料金', frame), [], frame)
+  // One the plan spells out stands on the card without a name.
+  assert.deepEqual(shown('/tickets/4', '人数を 増やした時の料金', '/tickets/5'), [['5', '', 1]])
   const s = createSeenPlaces()
   s.saw(place('/tickets/4/lines/9', '9行目'))
   assert.deepEqual(shownTargets([{ path: '/tickets/4/lines/9', name: '9行目' }], s, [frame('/tickets/{n}/reply')]), [], 'a page of something inside it')

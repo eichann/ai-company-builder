@@ -38,7 +38,7 @@ import { browserWriteAnswerKind, browserWriteTarget } from '../../../../shared/c
 import type { BrowserFramePermit, BrowserFramePermitRequest } from '../../../../shared/types/browser-frames'
 import type { BrowserLinesAnswer } from './lines-api'
 import { enteredTimes, unseenFields } from '../../../shared/browser-entered'
-import { unnamedTargets } from '../../../shared/browser-plan-targets'
+import { numberSaysItself, unnamedTargets } from '../../../shared/browser-plan-targets'
 import type { BrowserWriteAsk } from '../../../shared/browser-line-writes'
 import { browserHeldWriteFingerprint } from '../../../../shared/core/browser-press'
 import { BROWSER_CONFIRM_BUTTON_DEFAULT } from '../../../../shared/core/browser-skill'
@@ -455,7 +455,7 @@ export function createFrameWriter(deps: FrameWriterDeps) {
         if (said.kind === 'broken' || !deps.targets || (frame.confirm === 'person' && frame.showAll)) return said
         const unnamed = unnamedTargets({
           pattern: frame.path, path: shape.path, digests: c.segments, made: madeAll, allowed: state.targets.get(frame.frame),
-          shown: deps.targets.shown.has(frame.frame), values: deps.targets.values, used: v => enteredTimes(entered, shape, v),
+          shown: deps.targets.shown.has(frame.frame) || !numberSaysItself(frame, deps.frames), values: deps.targets.values, used: v => enteredTimes(entered, shape, v),
         })
         if (unnamed.length === 0) return said
         const ask = said.kind === 'ask' ? said : { kind: 'ask' as const, fields: [], targets: [], values: [] }

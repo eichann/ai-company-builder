@@ -277,6 +277,19 @@ test('the plan before ［任せる］: what the write carries is in sight, its a
   await expect(address).toBeVisible()
 })
 
+test('the plan before ［任せる］: which record, by its name or its number alone, and what is done to each stand in sight', async ({ page }) => {
+  const state = await openPreview(page, 'browser-inspection-card', { frame: '1', plan: 'query' })
+  const card = page.getByRole('group', { name: 'ブラウザ操作：AI が書く作業' })
+  await expect(card.getByText('書く先の番号')).toHaveCount(0)
+  await expect(card.getByText('株式会社みほん食品（id=13）：送る /shops/update?id=13')).toBeVisible()
+  await card.screenshot({ path: test.info().outputPath('plan-query.png') })
+  await openPreview(page, 'browser-inspection-card', { frame: '1', plan: 'mix' })
+  await expect(card.getByText('人数を増やした時の料金（番号 4）：送る /tickets/4/reply')).toBeVisible()
+  await expect(card.getByText('番号 7（名前は確かめられていません）：送る /tickets/7/delete')).toBeVisible()
+  await card.screenshot({ path: test.info().outputPath('plan-mix.png') })
+  expectNoPageErrors(state)
+})
+
 // How a write run ended (`?frame=1&result=…`): what the member must know stands in sight, what they may look up is folded.
 const ended = (page: import('@playwright/test').Page) => page.getByRole('group', { name: 'ブラウザ操作：AI が書く作業', exact: true })
 
