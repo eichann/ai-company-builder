@@ -56,8 +56,13 @@ const inquiry = (r, label) => ({ label, onclick: pressed(() => write(r, 'write_m
 
 /** 日を入れる欄。過ぎた日は選べない。希望より遅ければ、入れたその場で言う。 */
 const field = r => `day-${r.id}`
+/** 日が入るまで青いボタンは無い: 決めるか聞き直すかは、答えを読んでから。入ったら［この日で決める］（並びの1つ目）が青い。 */
+const dayIn = r => Boolean(document.getElementById(field(r))?.value)
 const dayField = r => el('div', { class: 'acb-row' }, el('span', { 'aria-hidden': 'true' }, WORK.day),
-  el('input', { id: field(r), type: 'date', class: 'acb-ui-input', style: 'width: auto', 'aria-label': WORK.day, min: today(), oninput: e => { document.getElementById(`${field(r)}-late`).textContent = late(r, e.target.value) } }),
+  el('input', { id: field(r), type: 'date', class: 'acb-ui-input', style: 'width: auto', 'aria-label': WORK.day, min: today(), oninput: e => {
+    document.getElementById(`${field(r)}-late`).textContent = late(r, e.target.value)
+    e.target.closest('.acb-ui-card').querySelector('.acb-ui-card-press button').toggleAttribute('data-primary', dayIn(r))
+  } }),
   el('span', { id: `${field(r)}-late`, class: 'acb-muted', role: 'status' }))
 async function settle(r) {
   const date = document.getElementById(field(r)).value
@@ -68,7 +73,7 @@ async function settle(r) {
 
 /** その状態で、担当に見せる物と次の一歩。 */
 const AT = {
-  replied: r => ({ title: '答えを見て、決める番です', big: [{ label: '相手の答え', value: reading(r) }], values: [{ label: '相手の言葉', value: words(r), long: true }], own: dayField(r), primary: { label: 'この日で決める', onclick: pressed(() => settle(r)) }, others: [again(r)] }),
+  replied: r => { const decide = { label: 'この日で決める', onclick: pressed(() => settle(r)) }; return { title: '答えを見て、決める番です', big: [{ label: '相手の答え', value: reading(r) }], values: [{ label: '相手の言葉', value: words(r), long: true }], own: dayField(r), primary: dayIn(r) ? decide : null, others: [dayIn(r) ? null : decide, again(r)] } },
   to_write: r => ({ title: '聞く文を書く番です', primary: inquiry(r, '聞く文を書く'), note: '足りない事は、記録の経緯にあります' }),
   to_send: r => ({ title: '聞く文を送る番です', values: [{ label: '宛先', value: r.fields.mail_to }, { label: '聞く文', value: r.fields.inquiry, long: true }],
     primary: { label: '送った', onclick: pressed(() => act(r, 'sent')) }, others: [inquiry(r, '文を直す')], note: '自分のメールで送ってから押します' }),

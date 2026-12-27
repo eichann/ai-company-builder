@@ -46,7 +46,8 @@ for (const { name, work, day, first } of WORKS) {
     await write('相手の答えを書く', `17日は候補の1つ。決まりかを聞く\n${SAID}`, '書いておく')
     await expect(big).toHaveText('相手の答え17日は候補の1つ。決まりかを聞く')
     await expect(card).toContainText(SAID)
-    await expect(card.locator('[data-primary]')).toHaveText(['この日で決める'])
+    await expect(card.locator('[data-primary]')).toHaveCount(0)
+    await expect(card.getByRole('button')).toHaveText(['この日で決める', 'もう一度聞く', '記録を開く'])
     // What was read is the reason, already written.
     await write('もう一度聞く', null, '聞く文に戻す')
     await expect(big).toContainText('希望の日')
@@ -58,14 +59,19 @@ for (const { name, work, day, first } of WORKS) {
     await fine(kit, await f.locator('body').innerText())
   })
 
-  test(`${name}: 日を入れて決める。空と過ぎた日では決まらず、希望より遅い日はその場で分かる`, async ({ kit }) => {
+  test(`${name}: 日を入れて決める。日を入れると青くなり、空と過ぎた日では決まらず、希望より遅い日はその場で分かる`, async ({ kit }) => {
     const { f, card, big, button, write } = await open(kit)
     await write('相手の答えを書く', '1月17日に決まり', '書いておく')
     await button('この日で決める').click()
     await expect(f.getByRole('alert')).toHaveText(`「${day}」を入れてください`)
+    const blue = card.locator('[data-primary]')
     await card.getByLabel(day).fill('2025-01-17')
+    await expect(blue).toHaveText(['この日で決める'])
     await button('この日で決める').click()
     await expect(f.getByRole('alert')).toHaveText('過ぎた日では決められません')
+    await expect(blue).toHaveText(['この日で決める'])
+    await card.getByLabel(day).fill('')
+    await expect(blue).toHaveCount(0)
     await card.getByLabel(day).fill('2027-01-17')
     await expect(card.getByRole('status')).toHaveText('希望より2日遅い')
     await button('この日で決める').click()
