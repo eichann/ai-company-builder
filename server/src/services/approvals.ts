@@ -119,7 +119,7 @@ const DESTINATION_PAGE = 200
  */
 export interface RecordApprovalLine {
   id: string
-  /** The plugin's operation, without the plugin's id. */
+  /** The plugin's operation, or the action an OK was asked for (`records.request_ok`), without the plugin's id. */
   operation: string
   state: ApprovalState
   askedAt: string
@@ -128,6 +128,8 @@ export interface RecordApprovalLine {
   asked: Array<{ field: string; after: string | number | boolean | null }>
   /** While pending: who may approve it now by its rule (a role's holders, else the person asked). Empty otherwise. */
   waitingFor: string[]
+  /** Pending, but the record changed since an action's OK was asked: approving it writes nothing, it must be asked again. */
+  outdated?: true
   outcome: { by: string; at: string; note: string | null } | null
 }
 /** At most this many requests about one record are told. */
@@ -1363,13 +1365,18 @@ export function createApprovalService(deps: ApprovalDeps) {
     },
 
     /**
-     * The requests of the plugin's operations about one record, each only when `member` may read it (the one rule of
-     * every card: `load` with reading), newest first. No await: the door answers in the same stretch as its read check.
+     * The requests about one record — the plugin's operations, and the OKs asked from its screen for the record's own
+     * actions (`requestAction`) — each only when `member` may read it (the one rule of every card: `load` with reading),
+     * newest first. No await: the door answers in the same stretch as its read check.
      */
     onRecord(member: Member, pluginId: string, operations: readonly string[], recordId: string): RecordApprovalLine[] {
       const handle = companyData.forCompany(member.companyId)
-      if (!handle.records.settings().enabled || operations.length === 0) return []
-      const names = operations.map(o => `${pluginId}.${o}`)
+      if (!handle.records.settings().enabled) return []
+      const row = handle.records.byIds([recordId])[0]
+      const def = row ? currentTypes(handle.records).get(row.type)?.definition : undefined
+      const names = [...new Set([...operations, ...Object.keys(def?.actions ?? {})])].map(o => `${pluginId}.${o}`)
+      if (names.length === 0) return []
+      const version = handle.records.states([recordId])[0]?.version
       const byOperation = { types: [TYPE], fields: [{ name: 'operation', values: names }] }
       // A まとまり's requests hold it in their `bundle` link: all of them, however many others there are. Any other
       // record's are found among the newest `SCAN_MAX` of the operations' requests (no index holds the record).
@@ -1380,15 +1387,21 @@ export function createApprovalService(deps: ApprovalDeps) {
       const lines: RecordApprovalLine[] = []
       for (const r of rows) {
         const a = load(member, r.id, true)
-        const fp = a && a.about === recordId && a.pluginId === pluginId ? pluginPayloadOf(member.companyId, r.id) : null
-        if (!a || !fp) continue
-        const op = str(a.fields.operation) ?? ''
+        if (!a || a.about !== recordId || a.pluginId !== pluginId) continue
+        const op = (str(a.fields.operation) ?? '').slice(pluginId.length + 1)
+        // An operation of the outside only when the plugin still uses it; an action's OK whatever the action is now.
+        const outside = operations.includes(op) ? pluginPayloadOf(member.companyId, r.id)?.payload : undefined
+        const action = outside ? undefined : actionPayloadOf(member.companyId, r.id)?.payload
+        if (!outside && !action) continue
+        // Of an action's OK, the values given with it (what its card shows too): never the state it moves to, nor what the engine set.
+        const changes = outside ? outside.changes : (action?.changes ?? []).filter(c => Object.prototype.hasOwnProperty.call(action?.args ?? {}, c.field))
         const pending = a.state === 'pending'
         const { last } = requestOrigin(handle, r.id)
         lines.push({
-          id: r.id, operation: op.slice(pluginId.length + 1), state: a.state, askedAt: a.row.createdAt, requestedBy: a.requestedBy,
-          asked: fp.payload.changes.map(c => ({ field: c.field, after: c.after })),
+          id: r.id, operation: op, state: a.state, askedAt: a.row.createdAt, requestedBy: a.requestedBy,
+          asked: changes.map(c => ({ field: c.field, after: c.after })),
           waitingFor: pending ? waitingFor(member.companyId, a) : [],
+          ...(pending && action && action.record.version !== version ? { outdated: true as const } : {}),
           outcome: pending || !last || last.version === 1 ? null : { by: last.actorId, at: last.at, note: last.note || null },
         })
       }

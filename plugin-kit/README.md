@@ -570,7 +570,7 @@ documents:
 |---|---|---|
 | `records.linked` | `{ recordId }` | `{ items: [{ id, kind, kindLabel, title, at, state, stateLabel }], more }`。このプラグインの型の記録のうち、本人が今読める物の見出しだけ（欄の中身は出ません。開くのは `ui.open`）。`hands.bridge` を書いた画面は、渡している型だけ |
 | `me.person` | `{}` | `{ id, name }`。見ている本人 |
-| `approvals.status` | `{ recordId }` | `{ approvals: [{ id, operation, state, input, waitingFor: [名前], askedAt, byName?, at?, note? }], approvers: { 役割: [名前] } }`（お願いは新しい順）。本人が ACB で見られるお願いだけ。`approvers` は、宣言した役割ごとに、その記録を読める役割の人 |
+| `approvals.status` | `{ recordId }` | `{ approvals: [{ id, operation, state, input, waitingFor: [名前], askedAt, outdated?, byName?, at?, note? }], approvers: { 役割: [名前] } }`（お願いは新しい順）。外への操作のお願いと、`records.request_ok` で頼んだ OK の両方が出ます。本人が ACB で見られるお願いだけ。`approvers` は、宣言した役割ごとに、その記録を読める役割の人 |
 | `records.correct` | `{ recordId, operation, expectedVersion, fields }` | `{ operation: { id, state, undoable } \| null, record: { id, version } }`。その場で直す。`uses.operations` の更新の操作（`via` に `plugin`）で、渡している欄を、見た版に対して。全部の欄が自動（`field_policy_defaults: auto`、お金の欄でない）のときだけすぐ書きます |
 | `records.undo` | `{ recordId, operationId, fields? }` | 同じ形。［元に戻す］。`fields`（欄の名前、1〜50個）を渡すと、その変更のうちその欄だけを戻します（1つの欄の［元に戻す］）。その変更のあとに読み替え表が変わっていれば、欄だけでは戻せません（`NOT_UNDOABLE`）。一部の欄を戻したあとで変更をまるごと戻そうとしたときも断られます（`NOT_UNDOABLE`）。この2つの断りと承認が要る欄の断りは、キットの試しの世界では出ません（本物の ACB だけ）。渡さなければ変更をまるごと戻します。`records.correct` の変更と、AI がひとりでに変えた自動の欄（だれも承認していないもの。知らせ「AI が変えました」）を前の値に戻します。戻せないのは、その欄がそのあとに変わったとき（ほかの欄が変わっただけなら戻せます）と、記録の状態が変わったときです。戻すのは、画面を押した人です |
 
@@ -598,6 +598,7 @@ documents:
 - 記録はまだ変わりません。決まりが名指しする人が ACB の画面で承認した時に、その操作がお願いした人として1回だけ行われます。
 - お願いの後に記録や決まりが変わると、そのお願いは使えなくなります（もう一度お願いします）。
 - `acb.call('records.ok_status', { approvalId })` で、その人がこの画面のプラグインから出したお願いの今の状態（`pending`・`approved` など）だけが分かります。
+- 画面を開き直した時は `approvals.status` で聞きます。待っているお願いが、`operation` に操作の名前（`set_discount` など）を入れて出ます。`outdated: true` は、頼んだ後に記録が変わり、OK をもらっても書かれないお願いです。もう一度頼みます。
 - 下見（preview・test-ui・デモ）には承認がないので、どちらもいつも断ります。テスト会社とアプリで確かめてください。
 
 ## 画面から人の手順を始める（橋の4版・ui.bridge: 4 と ui.app: 2）

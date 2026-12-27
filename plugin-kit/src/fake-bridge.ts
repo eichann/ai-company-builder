@@ -338,6 +338,7 @@ const GATE: Record<PluginBridgeOp, Handler> = {
       id: l.id, operation: l.operation, state: l.state, askedAt: l.askedAt,
       input: ctx.narrowed ? null : { fields: Object.fromEntries(l.asked.map(c => [c.field, c.after])) },
       waitingFor: named(l.waitingFor),
+      ...(l.outdated ? { outdated: true as const } : {}),
       ...(l.outcome ? { byName: own(names, l.outcome.by) ?? '', at: l.outcome.at, ...(!ctx.narrowed && l.outcome.note !== null ? { note: l.outcome.note } : {}) } : {}),
     }))
     return { ok: true, value: { status: 200, value: { approvers: Object.fromEntries(Object.entries(holders).map(([role, ids]) => [role, named(ids)])), approvals } } }
