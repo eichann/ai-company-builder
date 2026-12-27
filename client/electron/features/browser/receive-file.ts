@@ -51,8 +51,8 @@ export function shownName(name: string): string {
 export interface EnclosedOnly {
   /** The company's AI is enclosed for this member, the computer can do it, and no AI turn ran without it since the app started. */
   mayHold(companyId: string): boolean
-  /** Called before an AI turn that is not enclosed: false = something is left, and the turn does not start. */
-  beforeUnenclosed(empty: () => Promise<boolean>): void
+  /** An AI turn counts as enclosed only when `place` is out of its reach too. `empty`: called before one that is not; false = something is left, and the turn does not start. */
+  beforeUnenclosed(place: string, empty: () => Promise<boolean>): void
 }
 
 /**
@@ -81,21 +81,28 @@ export function createReceiveStore(deps: { root: string; enclosed: EnclosedOnly;
     if (held === one) held = null
     return true
   }
-  /** What lies here beside the engine's own folder: a file on its way, or one an earlier run left. */
+  /**
+   * What lies here: a file on its way, or one an earlier run left. `first` only when it could not be emptied at the start:
+   * otherwise it holds nothing but what the engine is at this moment starting, for any window (the person's own save too).
+   * A link in the folder's place (another program's) goes itself, never what it points to.
+   */
   const left = (): string[] => {
-    try { return fs.readdirSync(deps.root).filter(name => name !== 'first') } catch (error) {
+    try {
+      if (fs.lstatSync(deps.root).isSymbolicLink()) { usable = false; fs.unlinkSync(deps.root); return [] }
+      return fs.readdirSync(deps.root).filter(name => !usable || name !== 'first')
+    } catch (error) {
       const code = (error as NodeJS.ErrnoException)?.code
       if (code === 'ENOENT' || code === 'ENOTDIR') return []
       throw error
     }
   }
   // Another copy's folder is that one's to empty.
-  if (deps.mine) deps.enclosed.beforeUnenclosed(async () => {
+  if (deps.mine) deps.enclosed.beforeUnenclosed(deps.root, async () => {
     held?.unsafe.abort()
     for (const until = performance.now() + DONE_MS; ; await new Promise(resolve => setTimeout(resolve, WATCH_MS))) {
       try {
-        if (held) clear(held)
         for (const name of left()) fs.rmSync(path.join(deps.root, name), { recursive: true, force: true })
+        if (held) clear(held)
         if (left().length === 0) return true
       } catch { /* still open somewhere: tried again */ }
       if (performance.now() > until) return false
@@ -105,8 +112,8 @@ export function createReceiveStore(deps: { root: string; enclosed: EnclosedOnly;
     /** Null: not usable, so downloads are left to start where they always did. */
     first: usable ? first : null,
     freeBytes,
-    /** A new folder for one file of that company's, or why there is none. `unsafe`: it may lie here no longer. `remove`: that one goes, tried a while longer when another program (Windows' own check) has it open. */
-    place(companyId: string): { file: string; unsafe: AbortSignal; remove(): Promise<void> } | { why: BrowserDownloadWord } {
+    /** A new folder for one file of that company's, or why there is none. `unsafe`: it may lie here no longer (`look`: asked now). `remove`: that one goes, tried a while longer when another program (Windows' own check) has it open. */
+    place(companyId: string): { file: string; unsafe: AbortSignal; look(): void; remove(): Promise<void> } | { why: BrowserDownloadWord } {
       if (!deps.enclosed.mayHold(companyId)) return { why: 'not-safe-on-this-computer' }
       if (held?.done) clear(held)
       if (!usable || held) return { why: 'cannot-receive-now' }
@@ -114,13 +121,12 @@ export function createReceiveStore(deps: { root: string; enclosed: EnclosedOnly;
       const one = { folder: path.join(deps.root, randomUUID()), done: false, unsafe: new AbortController() }
       try { fs.mkdirSync(one.folder, { mode: 0o700 }) } catch { return { why: 'cannot-receive-now' } }
       held = one
-      const watch = setInterval(() => {
-        if (one.done) clearInterval(watch)
-        else if (!deps.enclosed.mayHold(companyId)) one.unsafe.abort()
-      }, WATCH_MS)
+      const look = () => { if (!deps.enclosed.mayHold(companyId)) one.unsafe.abort() }
+      const watch = setInterval(() => { if (one.done) clearInterval(watch); else look() }, WATCH_MS)
       watch.unref()
       return {
         unsafe: one.unsafe.signal,
+        look,
         // No ending: nothing opens it by a double click.
         file: path.join(one.folder, 'file'),
         async remove() { for (let i = 0; i < 20 && !clear(one); i++) await new Promise(resolve => setTimeout(resolve, WATCH_MS)) },
@@ -160,6 +166,8 @@ interface Press {
 interface Arrival {
   name: string
   file: string
+  /** Ends it when it may not lie there now. */
+  lookSafe(): void
   remove(): Promise<void>
   end(why: BrowserDownloadWord): void
   /** Null: whole and closed on the disk. */
@@ -223,7 +231,7 @@ export function createFileReceiver(deps: {
     return received >= L.perRun ? 'too-many-in-this-run' : null
   }
 
-  function arrive(item: ArrivingFile, { file, unsafe, remove }: { file: string; unsafe: AbortSignal; remove(): Promise<void> }): Arrival {
+  function arrive(item: ArrivingFile, { file, unsafe, look: lookSafe, remove }: { file: string; unsafe: AbortSignal; look(): void; remove(): Promise<void> }): Arrival {
     item.setSavePath(file)
     const from = now()
     const wholeMs = Math.min(L.wholeMs, deps.timeLeft() - L.spareMs)
@@ -243,7 +251,7 @@ export function createFileReceiver(deps: {
     }
     let timer: ReturnType<typeof setInterval> | undefined
     const one: Arrival = {
-      name: shownName(item.getFilename()), file, remove, cut, ended: endedAs, why: null,
+      name: shownName(item.getFilename()), file, lookSafe, remove, cut, ended: endedAs, why: null,
       end(why) {
         if (one.why) return
         one.why = why
@@ -348,6 +356,8 @@ export function createFileReceiver(deps: {
       const kind = fileKind(Buffer.concat(head))
       const readable = deps.accepts.find(k => k === kind)
       if (!readable) return kind === 'excel' ? 'excel-not-readable' : kind === 'pdf' ? 'pdf-not-readable' : 'kind-not-readable'
+      one.lookSafe()
+      if (one.why) return one.why
       received++
       const used = await deps.use({ kind: readable, name: one.name, bytes: fs.statSync(one.file).size, read: () => read() }, one.cut.signal)
       return one.why ?? (used ? 'file-received' : 'kind-not-readable')

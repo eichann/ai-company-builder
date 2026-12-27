@@ -36,7 +36,7 @@ class Item extends EventEmitter implements ArrivingFile {
 /** A computer whose AI is enclosed, until a test says otherwise; `before` is what the store asks to be told. */
 function enclosedPc(holds: (companyId: string) => boolean = () => true): EnclosedOnly & { before: Array<() => Promise<boolean>> } {
   const before: Array<() => Promise<boolean>> = []
-  return { before, mayHold: companyId => holds(companyId), beforeUnenclosed: empty => { before.push(empty) } }
+  return { before, mayHold: companyId => holds(companyId), beforeUnenclosed: (_place, empty) => { before.push(empty) } }
 }
 
 /** A run left in the middle of a test goes with it. */
@@ -496,6 +496,36 @@ void test('before an AI turn that is not enclosed: one on its way, one being rea
   assert.equal(await pc.before[0](), true)
   await until(() => !reading)
   assert.deepEqual([fs.readdirSync(root), await said], [['first'], 'not-safe-on-this-computer'])
+})
+
+void test('it stops being safe between two looks: a file that is whole is not read', async () => {
+  let safe = true
+  const { w, item, store, outcome } = arriving({ store: createReceiveStore({ root: path.join(makeTempDir('acb-receive-'), 'received'), mine: true, enclosed: enclosedPc(() => safe) }) })
+  safe = false
+  item.whole()
+  assert.deepEqual([await outcome(), w.got], ['not-safe-on-this-computer', []])
+  assert.ok(store.first)
+})
+
+void test('a link put in the folder\'s place goes itself, never what it points to; a start that could not be emptied is all emptied', async t => {
+  const other = makeTempDir('acb-receive-other-')
+  fs.writeFileSync(path.join(other, 'theirs'), 'x')
+  const root = path.join(makeTempDir('acb-receive-'), 'received')
+  const pc = enclosedPc()
+  createReceiveStore({ root, mine: true, enclosed: pc })
+  fs.rmSync(root, { recursive: true })
+  fs.symlinkSync(other, root)
+  assert.equal(await pc.before[0](), true)
+  assert.deepEqual([fs.readdirSync(other), fs.existsSync(root)], [['theirs'], false])
+
+  fs.mkdirSync(path.join(root, 'first'), { recursive: true })
+  fs.writeFileSync(path.join(root, 'first', 'begun'), CSV)
+  const refusing = t.mock.method(fs, 'rmSync', () => { throw Object.assign(new Error('EBUSY'), { code: 'EBUSY' }) })
+  const late = enclosedPc()
+  assert.equal(createReceiveStore({ root, mine: true, enclosed: late, log: { warn() {} } }).first, null)
+  refusing.mock.restore()
+  assert.equal(await late.before[0](), true)
+  assert.deepEqual(fs.readdirSync(root), [])
 })
 
 void test('a file that cannot be removed is said to be left, so that turn does not start', async t => {

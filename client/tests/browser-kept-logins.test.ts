@@ -408,13 +408,19 @@ test('anything else of a site\'s on the disk has the same rule: 囲う, a comput
 
   let gone = false
   const heldThen: boolean[] = []
-  w.browser.enclosedOnly.beforeUnenclosed(async () => { heldThen.push(may()); return gone })
+  w.browser.enclosedOnly.beforeUnenclosed(path.join(w.userData, 'received'), async () => { heldThen.push(may()); return gone })
   assert.equal(await w.browser.beforeAiTurn(enclosed(w.userData)), true)
   assert.deepEqual([heldThen, may()], [[], true], 'an enclosed turn empties nothing')
   assert.equal(await w.browser.beforeAiTurn({}), false, 'something is left: the turn does not start')
   gone = true
   assert.equal(await w.browser.beforeAiTurn({}), true)
   assert.deepEqual([heldThen, may()], [[false, false], false], 'nothing new could come while it was emptied, nor in this run')
+
+  const within = world()
+  let emptied = 0
+  within.browser.enclosedOnly.beforeUnenclosed('/elsewhere/received', async () => { emptied++; return true })
+  assert.equal(await within.browser.beforeAiTurn(enclosed(within.userData)), true)
+  assert.equal(emptied, 1, 'a turn that could read that place is not an enclosed one')
 
   const windows = world({ platformEncloses: false })
   windows.browser.policyAnswered('c1', policy('enforce'))
