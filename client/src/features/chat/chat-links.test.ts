@@ -18,7 +18,7 @@ function draw(text: string, root = ROOT): string {
 }
 const fileIn = (html: string) => /data-company-file="([^"]*)"/.exec(html)?.[1] ?? null
 
-test('a file of the company folder opens in every way the AI writes its link', () => {
+void test('a file of the company folder opens in every way the AI writes its link', () => {
   for (const [written, rel] of [
     ['[a](営業/提案書.md)', '営業/提案書.md'],
     ['[a](営業/見積.xlsx)', '営業/見積.xlsx'],
@@ -45,7 +45,7 @@ test('a file of the company folder opens in every way the AI writes its link', (
   assert.equal(fileIn(draw('[a](C:/Users/demo/会社/営業/提案書.md:12)', 'C:/Users/demo/会社')), '営業/提案書.md')
 })
 
-test('what opens nothing is not something to press', () => {
+void test('what opens nothing is not something to press', () => {
   for (const written of [
     '[a](/tmp/よそ.md)', '[a](../よそ.md)', '[a](営業/../../よそ.md)', '[a](営業/%2e%2e/%2e%2e/よそ.md)', `[a](${ROOT}-other/営業/a.md)`,
     '[a](営業/x\u202Edm.md)', '[a](営業/x%E2%80%8B.md)', '[a](営業/.env)', '[a](.git/config.txt)', '[a](営業/.GIT/a.md)', '[a](営業)', '[a](営業/)',
@@ -62,7 +62,7 @@ test('what opens nothing is not something to press', () => {
   }
 })
 
-test('in backticks only a whole path below a folder is asked about, never a bare name or a command', () => {
+void test('in backticks only a whole path below a folder is asked about, never a bare name or a command', () => {
   assert.equal(companyFileInCode('営業/資 料.md:12', ROOT)?.rel, '営業/資 料.md')
   assert.equal(companyFileInCode('営業/100%.md', ROOT)?.rel, '営業/100%.md')
   for (const code of ['package.json', '営業/*.md', '../よそ.md', '/tmp/よそ.md', '営業/', 'acb-record:task-0123ab', 'https://example.com/a.md', 'npm run build']) {
@@ -70,7 +70,7 @@ test('in backticks only a whole path below a folder is asked about, never a bare
   }
 })
 
-test('a path in backticks is one to ask about in running text only: not in a link\'s own words, nor in a code block', () => {
+void test('a path in backticks is one to ask about in running text only: not in a link\'s own words, nor in a code block', () => {
   const marked = (text: string) => (draw(text).match(/data-file-words/g) ?? []).length
   assert.equal(marked('- **`営業/a.md`** と `営業/資 料.md`'), 2)
   // Its words are the link's: a button in a button would open two files with one press.
