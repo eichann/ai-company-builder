@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // "Does the app do the same on Windows as on a Mac?", answered by the app's own tests (client/tests, client/src and the
-// sync harness; not the ones that open a real window), each test counted by its name.
+// sync harness and those that open a real window), each test counted by its name.
 //
-//   node .github/scripts/os-parity.mjs run --group client|sync [--part 1/2] [--only a.test.ts,b.test.ts] --out <dir>
+//   node .github/scripts/os-parity.mjs run --group client|sync|window [--part 1/2] [--only a.test.ts,b.test.ts] --out <dir>
 //       runs them, one file per process, and writes <dir>/results.json. Red only when it could not run them.
 //   node .github/scripts/os-parity.mjs check --results <dir>
 //       holds Windows' results against windows-parity.json: a test that did not pass and is not listed is red, and so
@@ -11,7 +11,8 @@
 //   node .github/scripts/os-parity.mjs compare --mac <dir> --windows <dir>
 //       of the tests that pass on the Mac, how many pass on Windows: one line.
 //   node .github/scripts/os-parity.mjs shrinks --base <commit>
-//       the list only shrinks: against `commit` nothing was added, but what a Windows computer cannot have.
+//       the list only shrinks: against `commit` nothing was added, but what a Windows computer cannot have and the tests
+//       of a file that `commit` ran on Windows in no group (its own GROUPS say which); and no file stops being run.
 import { spawn, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -123,9 +124,12 @@ export function comparison(mac, windows) {
   return { total, same }
 }
 
-/** What `after` lists that `before` did not, but what a Windows computer cannot or need not have. */
-export function added(before, after) {
-  return [...after].flatMap(([file, tests]) => [...tests]
+/**
+ * What `after` lists that `before` did not, but what a Windows computer cannot or need not have, and the tests of a file
+ * outside `ran`: `before`'s version never ran it on Windows, so what it says there was not known.
+ */
+export function added(before, after, ran) {
+  return [...after].filter(([file]) => ran.has(file) || before.has(file)).flatMap(([file, tests]) => [...tests]
     .filter(([name, { kind, count = 1 }]) => kind !== 'not-needed' && !(count <= (before.get(file)?.has(name) ? before.get(file).get(name).count ?? 1 : 0))).map(([name]) => `${file} > ${name}`))
 }
 
@@ -140,9 +144,30 @@ const windowed = f => f.endsWith('-electron.test.ts')
 const GROUPS = {
   client: () => [...inDir('tests'), ...walk('src')].filter(f => !windowed(f)).sort(),
   sync: () => inDir('tests/sync').sort(),
+  /** One at a time: side by side, windows take the keyboard from each other. */
+  window: () => inDir('tests').filter(windowed).sort(),
+}
+const filesOf = groups => new Set(Object.values(groups).flatMap(files => files()))
+/**
+ * The files another version of this script (`source`) runs, of those here now: its own GROUPS are asked, beside this
+ * checkout's client/. A version that has none, or runs nothing, throws: never "nothing was run before".
+ */
+export async function filesRunBy(source) {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'os-parity-')))
+  try {
+    const file = path.join(dir, '.github', 'scripts', 'os-parity.mjs')
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+    fs.symlinkSync(clientDir, path.join(dir, 'client'), 'junction')
+    fs.writeFileSync(file, `${source}\nexport { GROUPS as groupsAsked }\n`)
+    const files = filesOf((await import(pathToFileURL(file).href)).groupsAsked)
+    if (files.size === 0) throw new Error('that version runs no file')
+    return files
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
 }
 /** Minutes a file may take before it is stopped and told as not ended. */
-const MINUTES = { client: 6, sync: 30 }
+const MINUTES = { client: 6, sync: 30, window: 25 }
 
 // ---- run ----
 
@@ -180,7 +205,7 @@ function runFile(file, out, minutes) {
 
 async function run() {
   const group = option('--group')
-  if (!GROUPS[group]) fail('run --group client|sync')
+  if (!GROUPS[group]) fail('run --group client|sync|window')
   const all = GROUPS[group]()
   const only = option('--only')?.split(',').filter(Boolean)
   const unknown = only?.filter(f => !all.includes(f)) ?? []
@@ -192,7 +217,7 @@ async function run() {
   const queue = [...files], results = []
   // Written as it goes: a job cut off half-way still says what it found.
   const save = () => fs.writeFileSync(path.join(out, 'results.json'), JSON.stringify(results))
-  await Promise.all(Array.from({ length: Math.min(files.length, os.availableParallelism()) }, async () => {
+  await Promise.all(Array.from({ length: group === 'window' ? 1 : Math.min(files.length, os.availableParallelism()) }, async () => {
     for (let file; (file = queue.shift());) {
       const r = await runFile(file, out, MINUTES[group])
       results.push(r)
@@ -223,7 +248,7 @@ if (process.argv[1] && fs.realpathSync(process.argv[1]) === fs.realpathSync(file
   else if (command === 'check') {
     const list = readList(fs.readFileSync(LIST, 'utf-8'))
     const problems = problemsOf(readResults(resultFiles(option('--results'))), list,
-      f => fs.existsSync(path.join(clientDir, f)), [...GROUPS.client(), ...GROUPS.sync()])
+      f => fs.existsSync(path.join(clientDir, f)), [...filesOf(GROUPS)])
     // GitHub shows ten of these above the page: the new failures are first.
     for (const p of problems) console.log(`::error::${p.text.replaceAll('%', '%25').replace(/\s+/g, ' ')}`)
     say(pageOf(problems, list))
@@ -232,14 +257,18 @@ if (process.argv[1] && fs.realpathSync(process.argv[1]) === fs.realpathSync(file
     const mac = readResults(resultFiles(option('--mac')))
     const { total, same } = comparison(mac, readResults(resultFiles(option('--windows'))))
     if (total === 0) fail('no test passed on the Mac: nothing to compare')
-    const windows = inDir('tests').filter(windowed).length
-    say(`**Mac で通る試験 ${total} 本のうち、Windows で通る ${same} 本（${(Math.floor((same / total) * 1000) / 10).toFixed(1)}%）**。本物の窓を開く試験 ${windows} ファイルは、Windows ではまだ流していません。`)
+    say(`**Mac で通る試験 ${total} 本のうち、Windows で通る ${same} 本（${(Math.floor((same / total) * 1000) / 10).toFixed(1)}%）**`)
   } else if (command === 'shrinks') {
     const base = option('--base')
     const before = spawnSync('git', ['show', `${base}:.github/scripts/windows-parity.json`], { cwd: here, encoding: 'utf-8' })
     if (before.status !== 0) { console.log('No list before this change.'); process.exit(0) }
-    const more = added(readList(before.stdout), readList(fs.readFileSync(LIST, 'utf-8')))
+    const script = spawnSync('git', ['show', `${base}:.github/scripts/os-parity.mjs`], { cwd: here, encoding: 'utf-8' })
+    if (script.status !== 0) fail(`${base} has a list, but no script that says what it ran`)
+    const ran = await filesRunBy(script.stdout), runs = filesOf(GROUPS)
+    const left = [...ran].filter(f => !runs.has(f))
+    for (const f of left) console.log(`::error::ran on Windows before this change, and would not any more: ${f}`)
+    const more = added(readList(before.stdout), readList(fs.readFileSync(LIST, 'utf-8')), ran)
     for (const a of more) console.log(`::error::the list only shrinks; make this one pass on Windows instead: ${a}`)
-    if (more.length > 0) process.exit(1)
+    if (more.length + left.length > 0) process.exit(1)
   } else fail('run, check, compare or shrinks')
 }

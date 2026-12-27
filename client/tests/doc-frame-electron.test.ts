@@ -20,6 +20,7 @@ import net from 'node:net'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { makeTempDir, stopWithTempDirs } from '../../shared/testing/temp-dirs'
+import { electronEnv } from './electron-env'
 import { electronPath, skip } from './real-electron'
 
 const clientDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -99,7 +100,7 @@ before(async () => {
   const output = await new Promise<string>((resolve, reject) => {
     const child = spawn(electron, [path.join(clientDir, 'tests/doc-frame-harness/main.ts')], {
       cwd: clientDir,
-      env: { ...process.env, ELECTRON_RUN_AS_NODE: '', NODE_OPTIONS: '--import tsx', DOC_TEST_DIR: dir, DOC_TEST_PORTS: JSON.stringify(ports) },
+      env: electronEnv({ DOC_TEST_DIR: dir, DOC_TEST_PORTS: JSON.stringify(ports) }),
       stdio: ['ignore', 'pipe', 'pipe'],
     })
     stopWithTempDirs(child)
@@ -317,7 +318,7 @@ describe('printed to PDF', () => {
     const output = await new Promise<string>((resolve, reject) => {
       const child = spawn(electron, [path.join(clientDir, 'tests/doc-frame-harness/pdf.ts')], {
         cwd: clientDir,
-        env: { ...process.env, ELECTRON_RUN_AS_NODE: '', NODE_OPTIONS: '--import tsx', DOC_TEST_DIR: dir },
+        env: electronEnv({ DOC_TEST_DIR: dir }),
         stdio: ['ignore', 'pipe', 'pipe'],
       })
       stopWithTempDirs(child)
