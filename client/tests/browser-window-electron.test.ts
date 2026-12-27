@@ -557,7 +557,7 @@ test('the operator sees a folder tree driven by script alone: each item listed o
   assert.equal(r.treeDomAfterShot, r.treeDomBefore, 'neither the snapshot nor the screen changed the page\'s document')
 })
 
-test('a row menu appended at the end of a long page gets its refs first (production 2026-11-27): the elements are ordered before the cap — the open menu, then the screen, the rest last —, a press on its choice reaches the page, an element it covers has no mark', { skip }, () => {
+test('a row menu appended at the end of a long page is listed first (production 2026-11-27): the elements are ordered before the cap — the open menu, then the screen, the rest last —, a press on its choice reaches the page, an element it covers has no mark', { skip }, () => {
   const r = result.browse
   assert.equal(r.menuError, undefined)
   assert.equal(r.menuEntered, true)
@@ -572,9 +572,9 @@ test('a row menu appended at the end of a long page gets its refs first (product
   assert.ok(list.names.includes('経路0') && list.names.includes('その他1'), 'the first rows are there')
   assert.equal(list.names.includes('その他399'), false, 'the last row, off the screen, is left out first')
   assert.equal(r.moreClick, 'ok')
-  // The menu's two choices are the first refs, with their marks.
+  // The menu's two choices are listed first, with their marks. Their numbers are new ones: a number is never used again.
   const open = r.menuOpen as { first: Array<{ ref: number; role: string; name: string; box: boolean }>; count: number; coveredBox: unknown; coveredListed: boolean }
-  assert.deepEqual(open.first, [{ ref: 0, role: 'item', name: 'コピーを作成', box: true }, { ref: 1, role: 'item', name: '削除', box: true }])
+  assert.deepEqual(open.first.map(({ ref: _number, ...e }) => e), [{ role: 'item', name: 'コピーを作成', box: true }, { role: 'item', name: '削除', box: true }])
   assert.equal(open.count, 400)
   assert.equal(open.coveredListed, true)
   assert.equal(open.coveredBox, null, 'no mark on what the open menu covers')
