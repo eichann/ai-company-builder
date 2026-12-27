@@ -340,17 +340,20 @@ async function checkTypeChanges(ref: RefUpdate): Promise<string> {
 
 async function checkWindowsPaths(changes: RefChanges): Promise<string> {
   const r = await runGit(['-c', 'core.quotePath=false', 'ls-tree', '-r', '--name-only', changes.ref.newSha])
+  if (!r.ok) return unableToCheck(changes.ref.refname)
   const all = captured(r.stdout.toString('latin1'))
   if (all.length === 0) return ''
   const tree = all.split('\n')
   const added = await changes.nameLists(['--diff-filter=A'])
-  const addedLines = added.ok ? nameListLines(added).filter(l => l.length > 0) : []
+  if (!added.ok) return unableToCheck(changes.ref.refname)
+  const addedLines = nameListLines(added).filter(l => l.length > 0)
   return captured([...windowsPathProblems(tree), ...diskCollisions(tree, addedLines)].join('\n'))
 }
 
 async function checkGitlinks(ref: RefUpdate): Promise<string> {
   const base = ref.oldSha === ZERO_SHA ? EMPTY_TREE : ref.oldSha
   const r = await runGit(['-c', 'core.quotePath=false', 'diff-tree', '-r', base, ref.newSha])
+  if (!r.ok) return unableToCheck(ref.refname)
   return captured(addedGitlinks(r.stdout.toString('latin1')).join('\n'))
 }
 
