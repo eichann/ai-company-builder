@@ -42,7 +42,7 @@ export { loosenedRules, offeringOnly, okByLabel, okNeededBy, ruleRefusal, rulesB
 export type { BrokenRule, RuleGap, TypeRule } from '../../shared/core/type-rules'
 export { CREATE_NOT_ALLOWED, DUPLICATE_RECORD, shownUniqueOnly, UNIQUE_DEFAULT_SAY, uniqueKeysOf } from '../../shared/core/type-create'
 export type { UniqueKey } from '../../shared/core/type-create'
-export { validateTypeDefinition, FIELD_KINDS, ACTION_ACTORS, ACTION_VIA, interfaceNames, interfaceDef } from '../../shared/core/record-types'
+export { validateTypeDefinition, parseTypeFile, FIELD_KINDS, ACTION_ACTORS, ACTION_VIA, interfaceNames, interfaceDef } from '../../shared/core/record-types'
 export { coreTypeDefinitions } from '../../shared/core/core-types'
 export { RECORD_ID_RE, isPersonalPath } from '../../shared/core/records'
 // A made document's paragraphs and version as the app's `documents.read` answers them (one rule; the hash handed in).
