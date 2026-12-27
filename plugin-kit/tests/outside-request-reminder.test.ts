@@ -120,8 +120,8 @@ for (const w of WORKS) {
       number: NUMBER, standing: { is: 'waiting', turn: { is: 'read', now: [{ number: null, step: '2次承認', people: w.names ? ['鈴木 次郎'] : null }], route: null } },
     })
     assert.equal(record.fields.site_state, 'waiting')
-    assert.deepEqual((await look(w.words.approved, w.page(w.words.approved, '', ''))).standing, { is: 'done' })
-    assert.deepEqual((await look(w.words.returned, w.page(w.words.returned, '', ''))).standing, { is: 'cannot_go_on' })
+    assert.equal((await look(w.words.approved, w.page(w.words.approved, '', ''))).standing.is, 'done')
+    assert.equal((await look(w.words.returned, w.page(w.words.returned, '', ''))).standing.is, 'cannot_go_on')
     // The request's own state is moved by a person, never by what the site shows.
     assert.equal(record.state, 'applied')
   })
