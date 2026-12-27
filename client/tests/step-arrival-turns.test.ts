@@ -8,7 +8,7 @@ import { createRecordsApi } from '../electron/records/api'
 import { createRunRegistry } from '../electron/records/runs'
 import type { RecordToolProvider } from '../electron/records/tools'
 import { pluginTurnCandidate } from '../shared/ai-turn-steps/plugin'
-import { ARRIVAL_READ_TOOL, SETTLED_WORDS, parseStepArrivals } from '../shared/ai-turn-steps/step-arrival'
+import { ARRIVAL_READ_TOOL, REPLY_WORDS, SETTLED_WORDS, parseStepArrivals } from '../shared/ai-turn-steps/step-arrival'
 
 const PARCEL = 'parcel-0a1b2c3d4e5f'
 const WAITING = 'parcel-111111111111'
@@ -98,4 +98,12 @@ test('all that belongs to the record is over: under a key of its own, its AI tol
   assert.ok(claimed.claimed && claimed.message?.includes(SETTLED_WORDS) && !claimed.message.includes(ARRIVAL_READ_TOOL), JSON.stringify(claimed))
   assert.deepEqual(w.sent.filter(s => s.at.startsWith('POST')).map(s => s.body), [{ arrivalId: 's-1', deviceId: 'device-arrival-1', conversationId: CONV }])
   assert.equal(w.claims.pluginStepTools(CONV, 'sample-shipping__prepare_parcel')?.allowsRecordTool(ARRIVAL_READ_TOOL), false)
+})
+
+test('an answer to a mail: under a key of its own, its AI told so, and it may read that answer', async () => {
+  const w = world({ turns: [], arrivals: [arrival('a-1', WAITING)], replies: [arrival('r-1')] })
+  assert.deepEqual((await w.claims.pluginTurns('acme')).map(t => [t.recordId, t.arrivalId, t.startedBy]), [[WAITING, 'a-1', 'arrivals'], [PARCEL, 'r-1', 'replies']])
+  const claimed = await w.claims.claim('acme', PARCEL, 1, CONV)
+  assert.ok(claimed.claimed && claimed.message?.includes(REPLY_WORDS), JSON.stringify(claimed))
+  assert.equal(w.claims.pluginStepTools(CONV, 'sample-shipping__prepare_parcel')?.allowsRecordTool(ARRIVAL_READ_TOOL), true)
 })

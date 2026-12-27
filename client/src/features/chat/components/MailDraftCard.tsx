@@ -139,6 +139,7 @@ function MailContent({ row, draft, body, fills, onFill, busy, whomRef }: { row: 
         <ul aria-label="リンク" className="pl-4">{linksIn(draft.body ?? '').map((url, i) => <li key={i} className="break-all">{url}</li>)}</ul>
       </div>}
       {draft.state === 'draft' && draft.schedule && <p className="mt-2 text-small text-text-muted">{MAIL_WORDS.schedule(draft.schedule, draft.scheduleOnCalendar)}</p>}
+      {draft.state === 'draft' && draft.answerRead && <p data-answer-read className="mt-2 text-small text-text-muted">{MAIL_WORDS.answerRead}</p>}
       {!row && <AfterSentNote draft={draft} />}
     </>
   )

@@ -13,7 +13,7 @@ import { operationProblems, skillDirOf } from './browser-parts'
 import { parseBrowserSkillOperation } from '../../shared/core/browser-skill-operation'
 import { browserSkillWriteLine, parseBrowserSkillDeclaration, BROWSER_SKILL_PROBLEM_WORDS } from '../../shared/core/browser-skill'
 import { parsePluginManifest } from '../../shared/core/plugin-manifest'
-import { isArrivalStep, isSettledStep, isTriggeredStep } from '../../shared/core/plugin-declaration'
+import { isArrivalStep, isReplyStep, isSettledStep, isTriggeredStep } from '../../shared/core/plugin-declaration'
 import { jobTriggerText } from '../../shared/core/job-words'
 import { stepWhenTrigger } from '../../shared/core/plugin-step-jobs'
 
@@ -68,6 +68,13 @@ export function goLiveList(manifestText: string, skills: ReadonlyArray<{ name: s
       items.push({
         who: '使う人', what: `「${label}」は、1件に属する記録が、登録した分は全部済むと、その1件の担当の人の AI が始めます。`,
         details: ['動かす人を選ぶ設定はありません。担当が入っていないと始まりません。', '入れた時にもう待っていた分は、ひとりでには始まりません。担当に、何件あるかを1回だけ知らせます。', '動くのは、担当の人の PC の ACB が開いているときです。開くまで待ちます（期限はありません）。'],
+      })
+      continue
+    }
+    if (isReplyStep(step)) {
+      items.push({
+        who: '使う人', what: `「${label}」は、担当の人が ACB から送ったメールに返信が届くと、その人の AI が始めます。`,
+        details: ['動かす人を選ぶ設定はありません。その人が、ACB で「メールを読む」を許可している必要があります。', '読むのは、ACB から送ったメールへの返信だけです。使い始める前に送ったメールへの返信では始まりません。', '動くのは、担当の人の PC の ACB が開いているときです。24時間のうちに始まらなければ、ふつうの来た連絡のままです。'],
       })
       continue
     }

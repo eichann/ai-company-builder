@@ -11,12 +11,12 @@
 import type { CheckResult } from './checker'
 import { useOfConnector } from './connector-use'
 import {
-  CONNECTOR_ROLES, asksFirst, automaticStepCeiling, callOf, connectorRoleOnlyReads, coreTypeDefinitions, deliverableFolderOf, isArrivalStep, isMoneyField, isSettledStep, isTriggeredStep, jobStepCeiling,
+  CONNECTOR_ROLES, asksFirst, automaticStepCeiling, callOf, connectorRoleOnlyReads, coreTypeDefinitions, deliverableFolderOf, isArrivalStep, isMoneyField, isReplyStep, isSettledStep, isTriggeredStep, jobStepCeiling,
   reaches, stepAllowsCall, stepAllowsOperation, stepRunMayWrite, type JobStepEvent, type PluginManifest, type PluginStep, type TypeDefinition,
 } from './contract'
 
 /** How the step's AI begins. `person_auto`: a person's step the company set to begin by itself. */
-export type ReachStart = 'record' | 'person' | 'person_auto' | 'time' | 'event' | 'outside' | 'settled'
+export type ReachStart = 'record' | 'person' | 'person_auto' | 'time' | 'event' | 'outside' | 'settled' | 'reply'
 
 const RUN_GATE = 'server/tests/integration/plugin-run-gate.test.ts'
 const STEPS = 'server/tests/integration/plugin-steps.test.ts'
@@ -24,6 +24,7 @@ const TIMED = 'server/tests/integration/step-job-runs.test.ts'
 const EVENT = 'server/tests/integration/step-event-runs.test.ts'
 const OUTSIDE = 'server/tests/integration/step-arrivals.test.ts'
 const SETTLED = 'server/tests/integration/step-settled.test.ts'
+const REPLY = 'server/tests/integration/step-reply.test.ts'
 const UNATTENDED = 'client/tests/ai-turn-unattended.test.ts'
 const STEP_TOOLS = 'client/tests/plugin-step-turns.test.ts'
 /** The tests that show ACB refuses: the file and the test's (or the table row's) own title. */
@@ -50,6 +51,10 @@ export const PROOFS = {
   settledRun: { file: SETTLED, title: 'reads the record and what belongs to it, nothing else; writes on the record alone; makes nothing' },
   settledReaders: { file: SETTLED, title: 'one that not everyone who reads the record reads: it does not start, and only an assignee who reads them all is told' },
   settledTools: { file: 'client/tests/step-arrival-turns.test.ts', title: 'all that belongs to the record is over: under a key of its own, its AI told so, and nothing of what arrives from outside' },
+  replyReads: { file: REPLY, title: "it reads nothing of the mailbox but that answer, and no more once the record is another's" },
+  replyWrites: { file: REPLY, title: 'writes what its step declares on its own record, and nothing else' },
+  replyDraft: { file: REPLY, title: "is the reply to that answer, to those the first mail went to; it is the person's turn then, and they send it" },
+  replyTools: { file: 'client/tests/step-arrival-turns.test.ts', title: 'an answer to a mail: under a key of its own, its AI told so, and it may read that answer' },
   unattended: { file: UNATTENDED, title: "an unattended run loads none of the member's settings, MCP servers, hooks or plugins, and has no built-in shell / web / write tools" },
   toolCeiling: { file: STEP_TOOLS, title: 'the tool ceiling maps each declared tool and nothing else' },
   jobCeiling: { file: 'client/tests/job-step-runs.test.ts', title: "its ceiling: the server's routes for its tools, of the writes only what it declares, and job_report" },
@@ -86,6 +91,7 @@ export const MARKS: Record<ReachRow['mark'], { sign: string; means: string }> = 
 const WHEN: Record<Exclude<ReachStart, 'event'>, string> = {
   record: '自動で始まる。人はいない', time: '時刻で始まる。人はいない', person: '人が始めて、その人と進める', person_auto: '会社が「自動で始める」にした時の違い',
   outside: '外のサービスから合図が届くと始まる。人はいない', settled: '属する記録が、登録した分は全部済むと始まる。人はいない',
+  reply: '担当の人が ACB から送ったメールに、返信が届くと始まる。人はいない',
 }
 /** A new event is written here before the kit compiles: what its run reads may be its own rule. */
 const EVENTS: Record<JobStepEvent, string> = { minutes_read: '会議の議事録が読まれると始まる。人はいない' }
@@ -98,6 +104,7 @@ const BY_START: Record<Exclude<ReachStart, 'person'>, { said: readonly [Proof, .
   event: { said: ['event', 'jobCeiling'], own: ['event', 'jobCeiling'], none: ['jobCeiling'], operations: 'event', roles: 'event', tools: 'jobCeiling' },
   outside: { said: ['outsideWrites'], own: ['outsideWrites'], none: ['outsideWrites'], operations: 'outsideTools', roles: 'outsideTools', tools: 'outsideTools' },
   settled: { said: ['settledRun'], own: ['settledRun'], none: ['settledRun'], operations: 'settledTools', roles: 'settledTools', tools: 'settledTools' },
+  reply: { said: ['replyWrites'], own: ['replyWrites'], none: ['replyWrites'], operations: 'replyTools', roles: 'replyTools', tools: 'replyTools' },
 }
 
 const quoted = (labels: string[]) => {
@@ -114,7 +121,7 @@ interface World {
   joined: { manifest: PluginManifest; types: Record<string, TypeDefinition> } | null
 }
 
-const startOf = (step: PluginStep): ReachStart => (isSettledStep(step) ? 'settled' : isArrivalStep(step) ? 'outside' : isTriggeredStep(step) ? (step.when.kind === 'time' ? 'time' : 'event') : step.start === 'person' ? 'person' : 'record')
+const startOf = (step: PluginStep): ReachStart => (isSettledStep(step) ? 'settled' : isReplyStep(step) ? 'reply' : isArrivalStep(step) ? 'outside' : isTriggeredStep(step) ? (step.when.kind === 'time' ? 'time' : 'event') : step.start === 'person' ? 'person' : 'record')
 const whenOf = (step: PluginStep, start: ReachStart) => (start !== 'event' ? WHEN[start] : isTriggeredStep(step) && step.when.kind === 'event' ? EVENTS[step.when.event] : '')
 
 /** The step as the server holds a run of it that began so. */
@@ -194,12 +201,14 @@ function unattendedRows(w: World, name: string, declared: PluginStep, start: Exc
   const records = step.tools.includes('records')
   const outside = start === 'outside'
   const settled = start === 'settled'
-  const inJob = start === 'time' || start === 'event' || outside || settled
+  const reply = start === 'reply'
+  const inJob = start === 'time' || start === 'event' || outside || settled || reply
   const files = !inJob && (step.tools.includes('files_read') || step.tools.includes('files_write'))
   const rows: ReachRow[] = []
   // What a run reads: one place, so that a rule that narrows it in shared/core changes this line and nothing else.
   if (outside && records) rows.push({ id: 'records.other', start, about: '読む', mark: 'refused', text: '届いた合図、その番号を持つ記録とそれに直接つながった記録、この手順が前に作った物だけ。どれも、始まりの記録を見られる人の全員が見られる物に限ります（担当だけが見られる記録や、本人だけのメールは読めません）。ほかの記録は、探しても見つかりません', proof: ['outsideReads', 'outsideNear', 'outsideReaders'] })
   else if (settled && records) rows.push({ id: 'records.other', start, about: '読む', mark: 'refused', text: '始まりの記録と、それに属する記録だけ。属する記録のうち、始まりの記録を見られる人の全員が見られるわけではない物が1つでもあれば、始まりません。ほかの記録は、探しても見つかりません', proof: ['settledRun', 'settledReaders'] })
+  else if (reply && records) rows.push({ id: 'records.other', start, about: '読む', mark: 'refused', text: '届いた返信1通と、それが答えているメール、始まりの記録とそれに直接つながった記録、この手順が前に作った物だけ。ほかのメールと記録は、探しても見つかりません', proof: ['replyReads'] }, { id: 'records.seen', start, about: '書く', mark: 'asked', text: '記録に書いた返信の中身は、その記録を見られる人の全員が読めます' })
   else if (records) {
     rows.push({ id: 'records.unreadable', start, about: '読む', mark: 'refused', text: '担当の人が見られない記録は、読めません', proof: ['unreadable'] })
     rows.push({ id: 'records.other', start, about: '読む', mark: 'asked', text: '担当の人が見られる記録は、ほかの仕事の物も読めます（この1件だけには絞られません）' })
@@ -224,7 +233,7 @@ function unattendedRows(w: World, name: string, declared: PluginStep, start: Exc
       text: creates.length ? `新しく作れる記録は${quoted(creates.map(t => (has(w.types, t) ? w.types[t].label : t)))}だけ` : '新しい記録は作れません',
     })
   }
-  if (!settled && stepRunMayWrite(step, { kind: 'files' })) rows.push({ id: 'records.files', start, about: '作る', mark: 'asked', text: '記録に付けるファイルは絞られません' })
+  if (!settled && !reply && stepRunMayWrite(step, { kind: 'files' })) rows.push({ id: 'records.files', start, about: '作る', mark: 'asked', text: '記録に付けるファイルは絞られません' })
   if (!inJob && step.tools.includes('files_write')) {
     const { said: where, ...folder } = folderOf(name, step)
     rows.push({ ...folder, start, mark: 'refused', text: `ファイルを作る・直す道具で書けるのは、${where}の中だけ`, proof: ['folder'] })
@@ -235,11 +244,11 @@ function unattendedRows(w: World, name: string, declared: PluginStep, start: Exc
   const web = !inJob && step.tools.includes('web_research')
   if (web) rows.push({ id: 'web', start, about: '送る', mark: 'asked', text: 'Web の検索はできます（検索の言葉は外に出ます）' })
   const drafts = !outside && !settled && stepRunMayWrite(step, { kind: 'mail-draft' })
-  if (drafts) rows.push({ id: 'mail', start, about: '送る', mark: 'refused', text: 'メールは下書きまでで、送るのは人です', proof: ['mailByPerson'] })
+  if (drafts) rows.push({ id: 'mail', start, about: '送る', mark: 'refused', text: reply ? 'メールは、届いた返信への返事の下書きまで。宛先は、はじめのメールを送った相手だけ。送るのは人です' : 'メールは下書きまでで、送るのは人です', proof: reply ? ['replyDraft', 'mailByPerson'] : ['mailByPerson'] })
   // A run a clock or a meeting started asks nobody (the same row of the table: refused).
   if (!inJob) rows.push({ id: 'question', start, about: '人に聞く', mark: 'refused', text: '同僚への質問を書けます（担当の人が押すまで届きません）', proof: ['asksPerson'] })
   const cannot = ([
-    [drafts, 'mail', 'メールの下書きと送信', outside ? 'outsideMakes' : settled ? 'settledRun' : inJob ? 'jobCeiling' : 'noRecords'],
+    [drafts, 'mail', 'メールの下書きと送信', outside ? 'outsideMakes' : settled ? 'settledRun' : reply ? 'replyWrites' : inJob ? 'jobCeiling' : 'noRecords'],
     [connector.length > 0, 'connector', 'つなぎ先への書き込み', noOperations],
     [web, 'web', 'Web の検索', ceiling],
     [false, 'sites', 'サイトの操作', 'unattended'],

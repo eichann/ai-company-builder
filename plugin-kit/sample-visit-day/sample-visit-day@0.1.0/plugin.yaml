@@ -1,0 +1,27 @@
+# 見本の訪問の日決め: a day is asked by mail, and the answer to that very mail starts the AI — `when: { mail_reply }`.
+# To be copied for any work where a person asks somebody outside by mail and goes on with the answer (../README.md). Fictional names only.
+id: sample-visit-day
+label: 見本の訪問の日決め
+version: 0.1.0
+kind: official
+contract: 3
+description: 訪問の日をメールで聞き、返信が来たら AI が希望の日を書き出し、担当が決める（見本）
+types: [visit]
+
+steps:
+  read_day:
+    label: 希望の日を書き出す
+    when: { mail_reply: { about: visit, personal_info: not_used } }
+    start: ai_turn
+    procedure: { default: steps/read_day.md, overridable: true }
+    tools: [records, outbound_draft]
+    actions: [visit.note_day]
+    creates: []
+
+hands:
+  bridge:
+    visit: {}
+
+ui:
+  bridge: 4
+  tab: { label: 訪問の日, icon: CalendarDays, entry: ui/index.html }

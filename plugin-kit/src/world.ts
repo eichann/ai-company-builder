@@ -16,7 +16,7 @@ import { addBusinessDays, addDays, inWorkingHours } from '../../shared/core/busi
 import { waitOfNotice, waitsOfDayText, waitStands, waitTellings, waitText } from '../../shared/core/type-waits'
 import { sampleLocal, sampleNow } from './sample-clock'
 import {
-  RECORD_TITLE_ARG, RECORD_TITLE_CHANGE, actionWho, callOf, checkValue, implementsInterface, isCorrection, isSettledStep, doneByHand, asGiven, mayLeaveOut, givesNothing, NOTHING_GIVEN, notOnCreate, normalizeRecordTitle, NOTE_MAX, parseRecordQuery, parseTagsValue, queryProblem, reaches, roleOfWho, ruleRefusal, SLOT_FIELDS, okByLabel, okNeededBy, rulesUnmetBy, setsRecordTitle, CREATE_NOT_ALLOWED, DUPLICATE_RECORD, UNIQUE_DEFAULT_SAY, uniqueKeysOf,
+  RECORD_TITLE_ARG, RECORD_TITLE_CHANGE, actionWho, callOf, checkValue, implementsInterface, isCorrection, isReplyStep, isSettledStep, doneByHand, asGiven, mayLeaveOut, givesNothing, NOTHING_GIVEN, notOnCreate, normalizeRecordTitle, NOTE_MAX, parseRecordQuery, parseTagsValue, queryProblem, reaches, roleOfWho, ruleRefusal, SLOT_FIELDS, okByLabel, okNeededBy, rulesUnmetBy, setsRecordTitle, CREATE_NOT_ALLOWED, DUPLICATE_RECORD, UNIQUE_DEFAULT_SAY, uniqueKeysOf,
   type ActionDef, type LedgerEntry, type LedgerValue, type PluginManifest, type RecordDetail, type RecordLinkView, type RecordQueryResult, type RecordSummary, type TypeDefinition,
 } from './contract'
 import { settingValue, type SampleData, withHeld, type SampleRecord } from './sample-data'
@@ -34,8 +34,10 @@ const own = <T>(o: Record<string, T> | undefined, k: string): T | undefined => (
 /** `touched`: the order records were changed in (0: as the sample has them) — the latest first, as the server lists them. */
 interface Row { rec: SampleRecord; version: number; updatedAt: string; touched: number; entered: { at: string; version: number } }
 
-/** A step that starts once all that belongs to its record is over, as it would start. */
-export interface KitBegun { at: string; step: string; label: string; recordId: string; title: string; userId: string; name: string; count: number }
+/** A step that something began by itself, as it would start: all that belongs to its record is over (`count`: how many), or an answer came. */
+export interface KitBegun { at: string; step: string; label: string; recordId: string; title: string; userId: string; name: string; count?: number }
+/** A record whose mail an answer may be said to have come to: its step would start. */
+export interface KitAnswerable { step: string; label: string; recordId: string; title: string; name: string }
 /** A notice of a type's `waits` in the practice company: when, to whom, in the server's words. */
 export interface KitTold { at: string; userId: string; name: string; recordId: string; count: number; text: string }
 /** The practice company's time goes on this far in one go. */
@@ -621,6 +623,18 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
     }
     return [...begun.values()]
   }
+  /** What a step `when: { mail_reply }` waits for: a record of its type that is not over and has its person. The mail itself is not in a sample. */
+  const answerable = (): Array<KitAnswerable & { userId: string }> => Object.entries(manifest.steps).flatMap(([step, s]) => (isReplyStep(s) ? [...rows.values()].flatMap(({ rec }) => {
+    const userId = rec.fields?.assignee
+    return rec.type === s.when.about && !types.get(rec.type)?.final.includes(rec.state) && typeof userId === 'string' && isMember(userId)
+      ? [{ step, label: s.label || step, recordId: rec.id, title: rec.title, name: nameOf(data, userId), userId }] : []
+  }) : []))
+  /** An answer to the mail about a record came: its step begins (services/plugins/step-reply.ts). No AI runs here. */
+  function answerCame(step: string, recordId: string): boolean {
+    const a = answerable().find(x => x.step === step && x.recordId === recordId)
+    if (a) begun.set(`${step}\n${recordId}\n${begun.size}`, { ...a, at: sampleLocal(now()) })
+    return a !== undefined
+  }
   function lookAtWaits(at: string): void {
     if (!inWorkingHours(at)) return
     const tellings = waitTellings(at.slice(0, 10))
@@ -718,6 +732,8 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
     told: (): KitTold[] => { lookAtWaits(sampleLocal(now())); return [...notices.values()] },
     /** The steps begun because all that belongs to a record is over, oldest first. */
     begun: lookAtSettled,
+    answerable: (): KitAnswerable[] => answerable().map(({ userId: _, ...a }) => a),
+    answerCame,
     /** A record's 経緯 written here, oldest first (the engine's ledger; the sample's own past is not in it). */
     ledgerOf: (recordId: string): readonly LedgerEntry[] => ledger.get(recordId) ?? [],
     /** The plugin's writes on a record, newest first (plugin-operations.ts `operationsOn`). */
