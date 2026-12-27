@@ -22,9 +22,17 @@ export type WrittenPlace =
 
 const DRIVE = /^[A-Za-z]:[\\/]/
 
-/** A folder's own absolute path that is a Windows one. */
+/** Whether a full path, whoever wrote it, can only be a Windows one. `//a/b` is not: on a Mac that is `/a/b`. */
+export function isWindowsPath(path: string): boolean {
+  return DRIVE.test(path) || path.startsWith('\\\\')
+}
+
+/**
+ * Whether the company folder (its own path, as the app keeps it) is on a Windows PC. A share is also `//server/share/a`,
+ * as the screen keeps it (`screenPath`): a Mac's own folder never starts with two `/`, for the app keeps it resolved.
+ */
 export function isWindowsFolder(folder: string): boolean {
-  return DRIVE.test(folder) || folder.startsWith('\\\\')
+  return isWindowsPath(folder) || /^\/\/[^\\/]/.test(folder)
 }
 
 /** Whether a path is written from the top (a drive, a share or `/`), not from a folder. */
@@ -36,14 +44,14 @@ const isHome = (written: string) => /^~([\\/]|$)/.test(written)
 
 /** Whether `written` says its own place, whatever folder it is used in (a drive, `/`, a share, home). */
 export function isOwnPlace(base: string | undefined, written: string): boolean {
-  return base !== undefined && isWindowsFolder(base) ? isWrittenFromTop(written) || /^[A-Za-z]:/.test(written) || isHome(written) : written.startsWith('/')
+  return base !== undefined && isWindowsPath(base) ? isWrittenFromTop(written) || /^[A-Za-z]:/.test(written) || isHome(written) : written.startsWith('/')
 }
 
 /** `written` from `base` (a command's `cd`, `git -C`): itself when it says its own place, `/d/a` as `D:/a`; `\a` keeps the drive of `base`. */
 export function writtenFrom(base: string | undefined, written: string): string {
   if (!base) return written
   if (DRIVE.test(base) && /^\\(?![\\/])/.test(written)) return base.slice(0, 2) + written
-  const mounted = isWindowsFolder(base) ? /^\/([A-Za-z])\/(.*)$/s.exec(written) : null
+  const mounted = isWindowsPath(base) ? /^\/([A-Za-z])\/(.*)$/s.exec(written) : null
   if (mounted) return `${mounted[1].toUpperCase()}:/${mounted[2]}`
   return isOwnPlace(base, written) ? written : `${base}/${written}`
 }
@@ -196,5 +204,5 @@ export type FullPath = string & { readonly [fullPath]: true }
  * through `AllowedRoots.validate`, which makes it the PC's own spelling again.
  */
 export function screenPath(path: string): FullPath {
-  return (isWindowsFolder(path) ? path.replace(/\\/g, '/') : path) as FullPath
+  return (isWindowsPath(path) ? path.replace(/\\/g, '/') : path) as FullPath
 }

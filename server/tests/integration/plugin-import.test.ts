@@ -44,7 +44,7 @@ vi.mock('../../src/lib/auth', () => ({
 /** What is told outside ACB, as the composition hands it over: how many notices, and whether as one run's. */
 const toldOutside = vi.hoisted(() => [] as Array<{ rows: number; together: boolean }>)
 vi.mock('../../src/services/slack-notices', () => ({
-  createSlackNotices: () => ({ deliver: async () => 0, outside: (_c: string, rows: unknown[], together?: unknown) => { toldOutside.push({ rows: rows.length, together: together !== undefined }) } }),
+  createSlackNotices: () => ({ deliver: async () => 0, outside: (_c: string, rows: unknown[], how?: { oneRun: boolean }) => { toldOutside.push({ rows: rows.length, together: how?.oneRun === true }) } }),
 }))
 
 // Creating a real company repository (and its hook) can take a while on a busy machine.

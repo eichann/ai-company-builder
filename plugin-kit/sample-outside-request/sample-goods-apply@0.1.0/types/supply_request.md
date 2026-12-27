@@ -38,7 +38,7 @@ actions:
   # 「届いていない」と言えるのは、サイトを見た人だけ。AI が自分からは押せない。担当が頼めば押せる
   not_arrived:   { label: 届いていなかった, from: [confirming], to: preparing, who: [assignee], ai_on_request: [assignee], hand_to: assignee, via: [screen, plugin] }
   sent_myself:   { label: 自分でサイトで出した, from: [preparing], to: applied, who: [assignee], ai_on_request: [assignee], args: { number: text, applied_on: date, seen_at: datetime, applicant: person }, optional: [applicant], hand_to: assignee, via: [screen, plugin] }
-  # サイトで見た状況: 今は人が見て押す。AI がサイトの状況を記録に入れられるようになったら、変えるのはこの3つと ui/found.js
+  # サイトで見た状況: この見本では人が見て押す（サイトの状態を欄に残す書き方は ../../README.md の3）
   still_waiting: { label: まだ待っている, from: [applied], who: [assignee], ai_on_request: [assignee], args: { seen_at: datetime }, via: [screen, plugin] }
   approved:      { label: 承認された, from: [applied], to: approved, who: [assignee], ai_on_request: [assignee], args: { seen_at: datetime }, via: [screen, plugin] }
   returned:      { label: 差し戻された, from: [applied], to: returned, who: [assignee], ai_on_request: [assignee], args: { return_reason: long_text, seen_at: datetime }, hand_to: assignee, via: [screen, plugin] }
