@@ -987,6 +987,26 @@ describe('the same rows asked for again', () => {
       assert.deepEqual(now, subject.table.rows.map((_, i) => (was[i].unseen ? 'unknown' : 'already')))
       assert.equal(new Set(now).size, 2)
     })
+    it(`${name}: a column more, or one less, than went before: the rows stay out, and none is said to be in`, async () => {
+      const w = world(subject, { end: () => ({ kind: 'done', business: 'matched' }) })
+      await w.toRest()
+      await w.pressRest()
+      await w.until(v => v.phase === 'finished')
+      // The very same columns: there.
+      await new Promise(r => setTimeout(r, 20))
+      assert.equal(w.start().words, T.started(subject.table.rows.length))
+      const same = await w.until(x => x.phase === 'finished')
+      assert.ok(listTableView(same.table, same.edits, same.states).rows.every(r => r.is === 'already'))
+      const more = { table: { columns: [...subject.table.columns, '備考欄'], rows: subject.table.rows.map(r => [...r, 'x']) }, columns: [...subject.columns, { column: '備考欄', label: '備考欄' }] }
+      for (const other of [more, { columns: subject.columns.slice(1) }]) {
+        // The list before it gives the site back first.
+        await new Promise(r => setTimeout(r, 20))
+        assert.equal(w.start(other).words, T.started(subject.table.rows.length))
+        const v = await w.until(x => x.phase === 'finished')
+        const now = listTableView(v.table, v.edits, v.states).rows
+        assert.ok(now.every(r => r.is === 'unknown' && !r.goes), JSON.stringify(now.map(r => r.is)))
+      }
+    })
     for (const added of [1, 2]) {
       it(`${name}: ${added} row(s) added to a table that is through: only those go, and it is through again, day after day`, async () => {
         const w = world(subject)

@@ -29,10 +29,11 @@ export type ListRowState = 'todo' | 'sending' | 'done' | 'refused' | 'not-sent' 
  * `unseen`: a `done` row the site took, and nothing read afterwards showed it there (said so, never 「入りました」);
  * `before`: a `todo` row an earlier list sent already; `there`: one seen at the site before anything was sent, with the site's
  * own line (`fixed`: the member changed its values since); `read`: what was read back is another value than was sent; `earlier`: the
- * list that sent a `before` row knew it to be in (absent: it did not, or was kept before this); `wait`: why it needs a person.
+ * list that sent a `before` row knew it to be in (absent: it did not, or was kept before this); `other`: the member gave a
+ * `before` row other values than went; `wait`: why it needs a person.
  * Written by the app alone: no edit of the card's takes it off.
  */
-export interface ListRowNow { state: ListRowState; why?: string; byPerson?: true; unseen?: true; before?: true; there?: { line: string; fixed?: true }; read?: 'differs'; earlier?: 'in'; wait?: BrowserWait }
+export interface ListRowNow { state: ListRowState; why?: string; byPerson?: true; unseen?: true; before?: true; other?: true; there?: { line: string; fixed?: true }; read?: 'differs'; earlier?: 'in'; wait?: BrowserWait }
 export type ListRowStates = Readonly<Record<number, ListRowNow>>
 
 /** Why a row looks unlike the others; `column` is the cell to look at. */
@@ -257,7 +258,7 @@ export function listRowCounted(now: ListRowNow | undefined, goes: boolean): { is
     case 'unknown': return { is: 'unknown' }
     case 'sending': return { is: 'not_yet' }
     case 'todo':
-    case undefined: return goes ? { is: 'not_yet' } : now?.there || now?.earlier === 'in' ? { is: 'already' } : now?.before ? { is: 'unknown' } : { is: 'left_out' }
+    case undefined: return goes ? { is: 'not_yet' } : now?.there?.fixed || now?.other ? { is: 'left_out' } : now?.there || now?.earlier === 'in' ? { is: 'already' } : now?.before ? { is: 'unknown' } : { is: 'left_out' }
   }
 }
 

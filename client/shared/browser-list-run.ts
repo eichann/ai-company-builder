@@ -73,10 +73,17 @@ export function putRight(before: PutRight, was: ListTable, is: ListTable): PutRi
   }))
 }
 
-/** The member put values right: of a row seen at the site, that was of other values. */
-export const editedBy = (run: ListRun, edits: ListEdits, changed: PutRight): ListRun => ({
-  ...run, edits, states: Object.fromEntries(Object.entries(run.states).map(([row, now]) => [row, now.there ? { ...now, there: { line: now.there.line, ...(changed[Number(row)] ? { fixed: true } : {}) } } : now])),
-})
+/** The member put values right: what was seen at the site, or sent before, was of other values (put back, of these). */
+export function editedBy(run: ListRun, edits: ListEdits, changed: PutRight): ListRun {
+  const [was, is] = [listEdited(run.table, run.edits).rows, listEdited(run.table, edits).rows]
+  const same = (a: readonly string[], b: readonly string[]) => a.every((v, i) => v === b[i])
+  const next = (row: number, now: ListRowNow): ListRowNow => {
+    const { other, ...rest } = now
+    const moved = now.before && (same(was[row], is[row]) ? other : !same(run.table.rows[row], is[row]))
+    return { ...rest, ...(moved ? { other: true } : {}), ...(now.there ? { there: { line: now.there.line, ...(changed[row] ? { fixed: true } : {}) } } : {}) }
+  }
+  return { ...run, edits, states: Object.fromEntries(Object.entries(run.states).map(([row, now]) => [row, next(Number(row), now)])) }
+}
 
 /** The member wants the rows an earlier list sent once more: they are rows like any other. */
 export function takeBefore(run: ListRun): ListRun {

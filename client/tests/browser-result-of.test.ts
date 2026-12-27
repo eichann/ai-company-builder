@@ -8,7 +8,7 @@ import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { readBrowserResult, type BrowserResult } from '../../shared/core/browser-result'
 import { NO_LIST_EDITS, listCountsWords, listProgressWords, listRowCounted, listStopWords, listTableView, listVerb, type ListRowNow, type ListStop, type ListTable } from '../shared/browser-list'
-import { leftOutBefore, startList, type ListRun } from '../shared/browser-list-run'
+import { editedBy, leftOutBefore, startList, type ListRun } from '../shared/browser-list-run'
 import { listResult, readResult, writeResult, type ReadEnded, type WriteEnded } from '../shared/browser-result-of'
 import { WORK_STOP_REASONS, workOutcomeOf, type AfterReadResult, type WorkOutcomeInput, type WorkStopReason, type WorkWrite } from '../shared/browser-work-outcome'
 
@@ -143,6 +143,9 @@ const ROWS: ReadonlyArray<{ now: ListRowNow; out?: true; is: string; wait?: stri
   { now: { state: 'todo', before: true, earlier: 'in' }, out: true, is: 'already', words: 'もうあります' },
   { now: { state: 'todo', before: true }, out: true, is: 'unknown', words: '前に送りました（入ったかは未確認）' },
   { now: { state: 'todo' }, out: true, is: 'left_out', words: '入れません' },
+  // Other values than were seen there, or went before: nothing is known of these, and they were not sent.
+  { now: { state: 'todo', there: { line: '1 | 講座', fixed: true } }, out: true, is: 'left_out', words: '入れません' },
+  { now: { state: 'todo', before: true, earlier: 'in', other: true }, out: true, is: 'left_out', words: '入れません' },
   { now: { state: 'todo' }, is: 'not_yet', words: 'まだ' },
   { now: { state: 'refused' }, is: 'refused', words: '断られました（入っていません）' },
   { now: { state: 'not-sent' }, is: 'failed', words: '入っていません' },
@@ -165,6 +168,16 @@ describe('a list', () => {
     assert.equal(listRowCounted({ state: 'done', unseen: true }, false).is, 'unknown')
     const run = leftOutBefore(startList(names(2), () => 'x'), [0, 1], [1])
     assert.deepEqual(listTableView(run.table, run.edits, run.states).rows.map(r => r.is), ['unknown', 'already'])
+  })
+
+  it('a row sent before and given other values is not in by that; put back, it is again', () => {
+    const at = (run: ListRun) => listTableView(run.table, run.edits, run.states).rows.map(r => r.is)
+    const sent = leftOutBefore(startList(names(2), () => 'x'), [0, 1], [1])
+    const edited = editedBy(sent, { ...sent.edits, cells: { 0: { 1: '別館' }, 1: { 1: '別館' } } }, {})
+    assert.deepEqual(at(edited), ['left_out', 'left_out'])
+    // Another edit elsewhere changes nothing of it.
+    assert.deepEqual(at(editedBy(edited, { ...edited.edits, go: { 0: false, 1: false } }, {})), ['left_out', 'left_out'])
+    assert.deepEqual(at(editedBy(edited, { ...edited.edits, cells: { 0: { 1: '第1会場' }, 1: { 1: '第2会場' } } }, {})), ['unknown', 'already'])
   })
 
   it('every three rows with every stop: the counts are of every row, only rows known to be in are counted in, and "nothing was sent" only when it is so', () => {

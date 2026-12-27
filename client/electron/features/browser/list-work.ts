@@ -305,7 +305,9 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
     const rows = [run.table, listEdited(run.table, run.edits)].flatMap(t => t.rows.map((r, i) => ({ key: key(r, task.columns), sent: ['done', 'unknown', 'sending'].includes(run.states[i]?.state ?? 'todo') })))
     const among = (keys: Set<string>) => table.rows.flatMap((r, i) => (keys.has(key(r, columns)) ? [i] : []))
     const went = listEdited(run.table, run.edits)
-    const inThere = went.rows.filter((_, i) => run.states[i]?.state === 'done' && ['done', 'already'].includes(listRowCounted(run.states[i], false).is))
+    // Known only where every column went: what the other list never sent is not known to be in.
+    const whole = both.length === columns.length && both.length === task.columns.length
+    const inThere = !whole ? [] : went.rows.filter((_, i) => run.states[i]?.state === 'done' && ['done', 'already'].includes(listRowCounted(run.states[i], false).is))
     return both.length === 0 ? { all: [], sent: [], known: [] } : { all: among(new Set(rows.map(r => r.key))), sent: among(new Set(rows.filter(r => r.sent).map(r => r.key))), known: among(new Set(inThere.map(r => key(r, task.columns)))) }
   }
   /** May it still send a row without the member asking for another list? One they stopped themselves may not. */
