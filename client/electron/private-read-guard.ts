@@ -196,20 +196,29 @@ export function foldersNamedIn(ctx: PrivateReadContext, text: string): string[] 
   })
 }
 
+/** A command's text as its shell joins the words of it: no quotes or escapes, one `/` for each step, and lists cut apart. */
+function asShellJoins(command: string, windows: boolean): string {
+  const joined = windows ? command.replace(/\\+/g, '/') : command.replace(/\\\n?/g, '')
+  return joined.replace(/\$?["']/g, '').replace(/\/(?:\.?\/)+/g, '/').replace(/[,<{}]/g, ' ')
+}
+
 /**
- * Private folders `text` names from the company's top (`foldersNamedIn`) or from `cwd` — a command run in a private
- * folder's parent names it by its last part(s) (`cat 給与/a.csv` in `経理`).
+ * Private folders a command names from the company's top or from `cwd` — a command run in a private folder's parent
+ * names it by its last part(s) (`cat 給与/a.csv` in `経理`). Read as it is written and as its shell joins it: either
+ * counts. For a command only: in a result's text (`foldersNamedIn`) a comma is ordinary writing.
  */
-export function foldersNamedFrom(ctx: PrivateReadContext, text: string, cwd?: string): string[] {
-  const named = new Set(foldersNamedIn(ctx, text))
+export function foldersNamedFrom(ctx: PrivateReadContext, command: string, cwd?: string): string[] {
+  const readings = [command, asShellJoins(command, isWindowsFolder(ctx.root))]
+  const namedIn = (at: PrivateReadContext) => readings.flatMap(text => foldersNamedIn(at, text))
+  const named = new Set(namedIn(ctx))
   const place = cwd ? placeInCompany(ctx.root, cwd) : null
   const from = place?.kind === 'inside' ? place.rel : null
   const folders = ctx.getPrivateFolders()
-  if (from && folders && text) {
+  if (from && folders && command) {
     const base = `${from.normalize('NFC')}/`
     const below = folders.filter(f => f.normalize('NFC').toLowerCase().startsWith(base.toLowerCase()))
     const rel = (f: string) => f.normalize('NFC').slice(base.length)
-    const hit = foldersNamedIn({ root: ctx.root, getPrivateFolders: () => below.map(rel) }, text)
+    const hit = namedIn({ root: ctx.root, getPrivateFolders: () => below.map(rel) })
     for (const f of below) if (hit.includes(rel(f))) named.add(f)
   }
   return [...named]
