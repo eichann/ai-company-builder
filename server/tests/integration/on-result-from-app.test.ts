@@ -161,7 +161,7 @@ it.each([
   expect((await services.pluginSteps.startPerson(sato, id, 'sample-courses', 'guide')).ok, 'not before').toBe(false)
   const got = await siteWork(conv, id, shown)
   expect(got.line).toBe(`この作業は「${title}」のためです。`)
-  expect(got.words).toContain('記録が進みました（操作「登録した」）')
+  expect(got.words).toContain('元の仕事が次へ進みました（操作「登録した」）')
   expect(stateOf(id)).toBe('registered')
   expect((await services.pluginSteps.startPerson(sato, id, 'sample-courses', 'guide')).ok).toBe(true)
 })
@@ -184,7 +184,7 @@ it.each([
   ['three were decided on the card and one went', { ...ONE, counts: { decided: [{ line: ADD, times: 3 }], approved: [{ line: ADD, max: 3 }] } }], ['the change decided with it never came', { ...ONE, counts: { decided: [{ line: ADD, times: 1 }, { line: CHANGE, times: 1 }], approved: [{ line: ADD, max: 1 }, { line: CHANGE, max: 1 }] } }], ['one its procedure promised is not shown', { ...TWO, after: TWO.after.slice(0, 1), promised: TWO.sent }], ['one sent beside the promised is shown otherwise', { ...TWO, after: [TWO.after[0], ['人数', '4']], promised: { 会社名: '架空商事' } }],
 ] as Array<[string, Shown | null]>)('entered, but %s: the record waits for the person, and the AI is told so', async (_what, shown) => {
   const { id, conv } = await begun()
-  expect((await siteWork(conv, id, shown)).words).toContain('記録は進んでいません')
+  expect((await siteWork(conv, id, shown)).words).toContain('元の仕事は、まだ次へ進んでいません')
   expect(stateOf(id)).toBe('to_register')
 })
 
@@ -192,6 +192,6 @@ it('work for another thing in the same consultation moves no record', async () =
   const { id, conv } = await begun()
   const other = await begun()
   expect(await siteWork(conv, null)).toEqual({ words: '登録しました', line: null })
-  expect((await siteWork(conv, other.id)).words).toContain('記録は進んでいません')
+  expect((await siteWork(conv, other.id)).words).toContain('元の仕事は、まだ次へ進んでいません')
   expect([stateOf(id), stateOf(other.id)]).toEqual(['to_register', 'to_register'])
 })

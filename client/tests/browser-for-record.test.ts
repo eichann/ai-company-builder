@@ -14,6 +14,7 @@ import type { BrowserLinesAnswer } from '../electron/features/browser/lines-api'
 import { createPendingEnds } from '../electron/features/browser/pending-ends'
 import type { BrowserWorkInput } from '../electron/features/browser/work'
 import { FOR_RECORD_WORDS as W } from '../shared/browser-for-record'
+import { BROWSER_LIST_TOOL_WORDS } from '../shared/browser-list-card'
 import { workOutcomeOf } from '../shared/browser-work-outcome'
 
 const RECORD = 'entry-a1b2c3d4'
@@ -243,4 +244,16 @@ test('the title shows as one short line, whatever characters it has', async () =
   const w = world({ mark: { record: RECORD, title: `\u202e架空\n${'あ'.repeat(200)}` } })
   await w.ask()
   assert.ok(!/\p{C}/u.test(w.lines[0]) && w.lines[0].length < 110, w.lines[0])
+})
+
+test('neither the person nor the AI, who repeats it, is told of a "record": the piece of work is called by its title (owner, 2026-12-27)', () => {
+  for (const [title, action] of [['新人研修 24人', '全員登録した'], ['架空商事の申し込み', '申請した']] as const) {
+    const all = [{ is: 'unmarked' }, ...(['marked', 'telling', 'untold', 'stays'] as const).map(is => ({ is, title })), { is: 'moved', title, action }] as const
+    for (const r of all) {
+      assert.doesNotMatch(W.line(r), /記録/)
+      assert.doesNotMatch(W.forAi(r), /記録/)
+      if (r.is !== 'unmarked') assert.ok(W.line(r).includes(`「${title}」`))
+    }
+  }
+  for (const words of [W.listAgain, W.listTakenOver, W.listOver, BROWSER_LIST_TOOL_WORDS.oneByOne]) assert.doesNotMatch(words, /記録/)
 })
