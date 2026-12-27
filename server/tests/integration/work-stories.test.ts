@@ -292,6 +292,7 @@ describe('［渡す］', () => {
     const pass = (over: object = {}) => ({ requestId: nextId(), recordVersion: seen('sato', id).recordVersion, version: 1, hash, assignee: 'suzuki', ...over })
     expect(code(stories().handOver(m('sato'), id, { ...seen('sato', id), assignee: 'suzuki' }))).toBe('NOT_SPEAKER')
     expect(code(stories().handOver(m('sato'), id, pass({ hash: seen('sato', id).hash })))).toBe('VERSION_CONFLICT')
+    expect(code(stories().handOver(m('sato'), id, pass({ version: 2 })))).toBe('VERSION_CONFLICT')
     expect(rows()).toEqual(before)
     const press = pass()
     const passed = ok(stories().handOver(m('sato'), id, press))

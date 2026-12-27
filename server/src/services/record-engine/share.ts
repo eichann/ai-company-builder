@@ -12,7 +12,7 @@ import { RECORD_NOT_FOUND, RECORDS_DISABLED } from '../records'
 import type { EngineContext } from './context'
 import { AUDIENCE_DECIDED, inheritedAudience } from './audience'
 import { listLedgerValue, listSubjects } from './members'
-import { inAudience, listedUserIds, ON_THEIR_LIST_ONLY, onList, recordReader } from '../record-access'
+import { inAudience, listedUserIds, onList, recordReader } from '../record-access'
 import { findPrivateScope, FULL_ACCESS_ROLES } from '../../../shared/core/permissions'
 import type { RecordSetSubject } from '../../ports/records'
 import { ASSIGNEE_CANNOT_READ, OWNER_CANNOT_READ, REVIEWER_CANNOT_READ, bad, conflict, featureOffRefusal, outsideTypeAudience } from './refusals'
@@ -35,6 +35,9 @@ export const SHARE_ACTION = 'share'
 export const INVITE_ACTION = 'invite'
 /** The ledger action of taking people, groups or departments off a members-only record's list. */
 export const REMOVE_MEMBERS_ACTION = 'remove_members'
+
+/** Types only ever seen by the people on their list: 「部署に出す」 is not for them (a 「仕事の説明」, owner decision 2026-12-27). */
+const ON_THEIR_LIST_ONLY: ReadonlySet<string> = new Set(['work_story'])
 
 const STALE = 'ほかの人が先に変えました。最新の状態を見てからもう一度お試しください'
 /** The groups and departments on a row's list, as subjects (without who is in them). */
