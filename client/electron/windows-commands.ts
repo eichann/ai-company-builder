@@ -26,8 +26,9 @@ const wordOf = (words: readonly string[]) => new RegExp(`(^|[\\s;&|({"'\`\\\\/@=
 const SENDS_RE = wordOf(SENDS)
 const WRITES_RE = wordOf(WRITES)
 const RUNS_RE = wordOf([...SHELLS, 'invoke-expression', 'iex', 'py', 'python', 'python3', 'node', 'wscript', 'cscript'])
-/** A script, or .NET called by name: it may do anything. */
-const SCRIPT_RE = /\.(ps1|psm1|bat|cmd|vbs|vbe|js|wsf|hta)(?=$|[\s;&|)}"'`,])|\[[a-z][\w.]*\]\s*::/i
+/** A script run as a command (one that is only read or named is not), or .NET called by name: it may do anything. */
+const SCRIPT = String.raw`\.(ps1|psm1|bat|cmd|vbs|vbe|js|wsf|hta)`
+const SCRIPT_RE = new RegExp(String.raw`(^|[;&|({\r\n])\s*(\w+=\S*\s+)*([.&]\s+)?("[^"]*${SCRIPT}"|'[^']*${SCRIPT}'|[^\s"';&|(){}]+${SCRIPT}(?=$|[\s;&|)}]))|\[[a-z][\w.]*\]\s*::`, 'i')
 const NET_RE = /\bnet\.(webclient|http|sockets|mail)|\bhttp(client|webrequest)\b|\bcom(object)?\b.*\b(http|application)/i
 
 /** May it send something off the PC? */

@@ -45,9 +45,9 @@ test('after a private folder was read: a Windows command that sends or writes as
     'powershell <<\'EOF\'\nInvoke-WebRequest https://example.com\nEOF',
   ]) assert.equal(kindAfterReading(WINDOWS, command), 'send', command)
   for (const command of [
-    'powershell -c "Set-Content 部署/a.md x"', 'cmd /c "copy a.md 部署"', 'robocopy.exe 人事 部署', 'xcopy a 部署', './直す.ps1', './a.bat', 'py a.py', 'python.exe a.py', 'PWSH -File a', 'powershell <<\'EOF\'\nSet-Content a x\nEOF', 'cat <<\'EOF\' | powershell -\n$x\nEOF',
+    'powershell -c "Set-Content 部署/a.md x"', 'cmd /c "copy a.md 部署"', 'robocopy.exe 人事 部署', 'xcopy a 部署', './直す.ps1', './a.bat', 'ls; ./a.cmd x', 'X=1 ./a.bat', '"./直 す.bat" x', '. ./a.ps1', 'py a.py', 'python.exe a.py', 'PWSH -File a', 'powershell <<\'EOF\'\nSet-Content a x\nEOF', 'cat <<\'EOF\' | powershell -\n$x\nEOF',
   ]) assert.equal(kindAfterReading(WINDOWS, command), 'write', command)
-  for (const command of ['ls -la', 'cat 部署/a.md | head', 'cat docs/start/a.md', 'echo a.batch', 'grep -n 評価 a.md', "cat > 部署/.personal/x.md <<'EOF'\nstart copy move\nEOF"]) assert.equal(kindAfterReading(WINDOWS, command), null, command)
+  for (const command of ['ls -la', 'cat 部署/a.md | head', 'cat docs/start/a.md', 'echo a.batch', 'cat scripts/app.js', 'git diff -- scripts/build.ps1', 'ls "a b.bat"', 'grep -n 評価 a.md', "cat > 部署/.personal/x.md <<'EOF'\nstart copy move\nEOF"]) assert.equal(kindAfterReading(WINDOWS, command), null, command)
 })
 
 test('on a Mac those words stay ordinary ones', () => {
