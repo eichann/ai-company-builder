@@ -36,6 +36,8 @@ export interface WorkStoryRepository {
   version(storyId: string, version: number): WorkStoryVersionRow | null
   /** Oldest first. */
   versions(storyId: string): WorkStoryVersionRow[]
-  /** The operator's erasure (record-contents.ts): every writer's draft, and every version's text. How many texts went. */
+  /** The operator's erasure (record-contents.ts): every writer's draft, and every version's text. How many texts went, drafts included. */
   erase(storyId: string): number
+  /** Forget one writer's own draft as it was at `seen`. False: it moved meanwhile, or there is none. */
+  dropDraft(storyId: string, userId: string, seen: number): boolean
 }

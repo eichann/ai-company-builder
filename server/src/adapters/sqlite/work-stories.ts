@@ -41,8 +41,11 @@ export function sqliteWorkStoryRepository(conn: Database.Database, companyId: st
     version: (storyId, version) => versions(storyId, version)[0] ?? null,
     versions: storyId => versions(storyId, null),
     erase(storyId) {
-      conn.prepare('DELETE FROM work_story_drafts WHERE company_id = ? AND story_id = ?').run(companyId, storyId)
-      return conn.prepare('DELETE FROM work_story_version_texts WHERE company_id = ? AND story_id = ?').run(companyId, storyId).changes
+      const drafts = conn.prepare('DELETE FROM work_story_drafts WHERE company_id = ? AND story_id = ?').run(companyId, storyId).changes
+      return drafts + conn.prepare('DELETE FROM work_story_version_texts WHERE company_id = ? AND story_id = ?').run(companyId, storyId).changes
+    },
+    dropDraft(storyId, userId, seen) {
+      return conn.prepare('DELETE FROM work_story_drafts WHERE company_id = ? AND story_id = ? AND user_id = ? AND rev = ?').run(companyId, storyId, userId, seen).changes === 1
     },
   }
 }

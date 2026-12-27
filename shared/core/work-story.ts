@@ -46,6 +46,9 @@ export interface WorkStory {
   from: WorkStoryOrigin[]
 }
 
+/** Business days whoever receives a story has to answer, unless the person handing it over says otherwise. */
+export const WORK_STORY_REPLY_DAYS = 3
+
 /** What a version handed over is: how the work is `now`, or how it could be. The one list: a kind outside it is not written, and not read as either. */
 export const STORY_VERSION_KINDS = ['now', 'proposal'] as const
 export type StoryVersionKind = (typeof STORY_VERSION_KINDS)[number]

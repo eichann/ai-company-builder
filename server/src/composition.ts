@@ -585,6 +585,11 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   const clientActivity = createClientActivityService({ ...repos, ...shared })
   // 業務の関数's confirmed answers: kept by the door's writes, named by a record's 経緯.
   const computeConfirmations = sqliteComputeConfirmations(conn)
+  /** The company's clock and its own holidays. */
+  const companyDay = (companyId: string) => ({
+    now: companyNow(shared.clock.nowMs(), DEFAULT_COMPANY_TIME_ZONE),
+    holidays: taskSettings.settingsOf(companyId).companyHolidays.map(h => h.date),
+  })
   const recordEngine = createRecordEngine({
     ...shared,
     // The function's name only to who uses its plugin: a reader of the record may be somebody else.
@@ -630,10 +635,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     // 会議から AI が作るやること: 案として出す / 自動で作る (records.md "Task version 11").
     proposesFromMeeting: companyId => taskSettings.settingsOf(companyId).meetingTasks === 'propose',
     // 返事待ち's default 見込み (records.md "Task version 12"): the company's day and holidays.
-    companyDay: companyId => ({
-      now: companyNow(shared.clock.nowMs(), DEFAULT_COMPANY_TIME_ZONE),
-      holidays: taskSettings.settingsOf(companyId).companyHolidays.map(h => h.date),
-    }),
+    companyDay,
     // A task the AI makes from a message gets a due: the message's deadline, else this 目安 (inbox.md).
     replyGuideline: (companyId, receivedAt) => {
       const s = taskSettings.settingsOf(companyId)
@@ -1145,7 +1147,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     preparedPress,
     okWaivers,
     runQuestions,
-    workStories: records.workStories({ transactions: shared.transactions, writer: serviceRecords, typeOff }),
+    workStories: records.workStories({ transactions: shared.transactions, writer: serviceRecords, typeOff, invite: recordEngine.invite, companyDay }),
     // Where a plugin's sheet is copied: the admin's choice, and emptying rows left behind (services/sheet-copies.ts).
     sheetCopies,
     stepJobs,
