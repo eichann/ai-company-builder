@@ -141,6 +141,8 @@ const frameView = (): BrowserWriteView => ({
   ...(pressView() ? { press: pressView() } : {}),
   // `?ask=1`: a write outside the run's promise waits for ［書いてよい］.
   ...(params.get('ask') === '1' ? { phase: 'running' as const, contentHash: null, cancellable: false, ask: { does: '送る（作る・保存する）', address: '/coupons/3001/publish', items: ['状態：公開'] } } : {}),
+  // `?own=16` | `40` | `41`: how the card holds many values the member gave, and more than it takes.
+  ...(params.has('own') ? { mine: Array.from({ length: Number(params.get('own')) }, (_, i) => ({ label: `寸法 ${i + 1}`, value: String(1200 + i) })) } : {}),
   ...(params.get('carried') === 'calc' ? { mine: CALC_MINE } : {}),
   // `?carried=1`: values the app carried from another site, beside one the member gave.
   ...(params.get('carried') === '1' ? { mine: [
