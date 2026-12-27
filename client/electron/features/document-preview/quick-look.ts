@@ -30,6 +30,55 @@ function run(command: string, args: string[], cwd: string, signal: AbortSignal, 
   })
 }
 
+/**
+ * Calls the same work again when the first call does not end: measured Quick Look runs sometimes never end (8 of 416),
+ * while calling the same document again succeeds. The first call is never cut off; once both run, the first success wins
+ * and the other is aborted. A failure before the second starts is final.
+ */
+export function hedged<T>(attempt: (n: number, signal: AbortSignal) => Promise<T>, afterMs: number, signal: AbortSignal): Promise<T> {
+  signal.throwIfAborted()
+  return new Promise<T>((resolve, reject) => {
+    const controllers: AbortController[] = []
+    let started = 0
+    let failed = 0
+    let done = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+
+    function finish(settle: () => void, winner = -1, reason?: unknown) {
+      if (done) return
+      done = true
+      if (timer !== undefined) clearTimeout(timer)
+      signal.removeEventListener('abort', stopped)
+      controllers.forEach((controller, at) => {
+        if (at === winner || controller.signal.aborted) return
+        if (reason === undefined) controller.abort(); else controller.abort(reason)
+      })
+      settle()
+    }
+    function stopped() { finish(() => reject(signal.reason), -1, signal.reason) }
+
+    const launch = () => {
+      const at = started++
+      const controller = new AbortController()
+      controllers[at] = controller
+      let result: Promise<T>
+      try { result = Promise.resolve(attempt(at, controller.signal)) } catch (error) { result = Promise.reject(error) }
+      result.then(
+        value => finish(() => resolve(value), at),
+        error => {
+          if (done) return
+          failed++
+          if (started === 1 || failed === started) finish(() => reject(error))
+        },
+      )
+    }
+
+    signal.addEventListener('abort', stopped, { once: true })
+    launch()
+    if (!done) timer = setTimeout(() => { if (!done) launch() }, afterMs)
+  })
+}
+
 const PICTURE: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif' }
 /** What it wrote beside the page, by the names it gives: never a path of the document's. */
 const BESIDE = /^Attachment\d+\.[a-z]+$/
@@ -63,8 +112,13 @@ const partOf = (copy: string, cwd: string, signal: AbortSignal): ReadPart => (na
 }
 
 export const drawWithQuickLook: DrawDocument = async (copy, kind, workDir, signal) => {
-  await run('/usr/bin/qlmanage', ['-p', '-o', workDir, copy], workDir, signal)
-  const dir = path.join(workDir, `${path.basename(copy)}.qlpreview`)
+  const output = await hedged(async (n, drawSignal) => {
+    const one = path.join(workDir, `quick-look-${n}`)
+    await fs.promises.mkdir(one, { mode: 0o700 })
+    await run('/usr/bin/qlmanage', ['-p', '-o', one, copy], workDir, drawSignal)
+    return one
+  }, 5_000, signal)
+  const dir = path.join(output, `${path.basename(copy)}.qlpreview`)
   // It ends well also when it drew nothing.
   const page = await fs.promises.readFile(path.join(dir, 'Preview.html'), 'utf-8').catch(() => null)
   if (page === null) return null
