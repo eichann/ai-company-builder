@@ -17,6 +17,7 @@
 // chat.insertText are handled as the app does, __acbInserted lists what reached the chat's input;
 // __acbEndSignIn() ends 山田 太郎's sign-in as main tells it).
 import { useRef, useState } from 'react'
+import type { DocumentPreviewResult } from '../shared/document-preview'
 import { createRoot } from 'react-dom/client'
 import '../src/i18n'
 import '../src/index.css'
@@ -98,6 +99,9 @@ let nextViewId = 7
 // Files that are not text on "disk" (?view=not-text: an Excel file; a spec adds others and sends the change).
 const notText = new Set<string>()
 if (params.get('view') === 'not-text') { files[`${ROOT}/営業部/売上.xlsx`] = ''; notText.add(`${ROOT}/営業部/売上.xlsx`) }
+// What main draws of one (a spec sets it; `after`: ms it takes): not set, it cannot be drawn.
+const drawn: Record<string, { result: DocumentPreviewResult; after: number }> = {}
+Object.assign(window, { __acbDraw: (p: string, result: DocumentPreviewResult, after = 0) => { drawn[p] = { result, after }; emitChanges?.([{ type: 'change', path: p }]) } })
 Object.assign(window, { __acbSetNotText: (p: string, yes: boolean) => { if (yes) notText.add(p); else notText.delete(p); emitChanges?.([{ type: 'change', path: p }]) } })
 const writes: Array<[string, string]> = []
 // Saves of these paths fail (a spec adds them); closing the window as main asks it (close-guard.ts).
@@ -116,6 +120,11 @@ Object.assign(window, {
   electronAPI: {
     readFile: async (p: string) => (notText.has(p) ? NOT_TEXT : p in files ? files[p] : null),
     exists: async (p: string) => p in files,
+    openDocumentPreview: async (p: string): Promise<DocumentPreviewResult> => {
+      const now = drawn[p]
+      if (now?.after) await new Promise(resolve => setTimeout(resolve, now.after))
+      return now?.result ?? { ok: false, reason: 'none' }
+    },
     readFileBinary: async () => null,
     writeFile: async (p: string, content: string) => {
       if (failWrites.has(p)) return false
