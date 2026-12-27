@@ -1,5 +1,4 @@
-// サイトで見た状況を記録に入れる所。今は人がサイトを見て押す。
-// AI がサイトの状況を記録に入れられるようになったら、差し替えるのはこのファイルと、型の still_waiting・approved・returned だけ。
+// サイトで見た状況を記録に入れる所。この見本では、人がサイトを見て押す。
 window.found = (r, { button, act, askFor, seenNow }) => [
   button('まだ待っている', () => act(r, 'still_waiting', seenNow())),
   button('承認された', () => act(r, 'approved', seenNow())),
