@@ -193,6 +193,7 @@ contract.invoke fs:delete
 contract.invoke fs:exists
 contract.invoke fs:move
 contract.invoke fs:openCompanyFolder
+contract.invoke fs:openDocument
 contract.invoke fs:openVideo
 contract.invoke fs:readDirectory
 contract.invoke fs:readDirectoryTree
@@ -623,6 +624,7 @@ main.handle fs:delete @ features/fs/ipc.ts (targetPath: string)
 main.handle fs:exists @ features/fs/ipc.ts (targetPath: string)
 main.handle fs:move @ features/fs/ipc.ts (sourcePath: string, destinationPath: string)
 main.handle fs:openCompanyFolder @ features/fs/ipc.ts (companyId: string, folder: string)
+main.handle fs:openDocument @ features/fs/ipc.ts (filePath: string)
 main.handle fs:openVideo @ features/fs/ipc.ts (filePath: string)
 main.handle fs:readDirectory @ features/fs/ipc.ts (dirPath: string)
 main.handle fs:readDirectoryTree @ features/fs/ipc.ts (dirPath: string, maxDepth: number = 2)
@@ -1222,6 +1224,7 @@ preload openCompanyFolder -> invoke fs:openCompanyFolder($0, $1)
 preload openCompanySkillBackup -> invoke skillShelf:openBackup($0, $1)
 preload openDocView -> invoke docView:open($0, $1)
 preload openDocViewDriveVideo -> invoke docView:openDriveVideo($0, $1)
+preload openDocument -> invoke fs:openDocument($0)
 preload openDocumentPreview -> invoke preview:open($0)
 preload openExternal -> invoke shell:openExternal($0)
 preload openFileInMainWindow -> invoke chatWindow:openFile($0)
