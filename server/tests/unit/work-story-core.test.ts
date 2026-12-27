@@ -183,6 +183,8 @@ describe('what changed since the base', () => {
     ['a box moved between two groups of one name', 'subgraph \ns1[a]\ns2[b]\nend\nsubgraph \ns3[c]\nend', 'subgraph \ns1[a]\nend\nsubgraph \ns3[c]\ns2[b]\nend', ['picture+']],
     ['the shape of a box alone', 's1[a] --> s2[b]', 's1[a] --> s2{b}', ['picture+']],
     ['a shape next to a change with a name', 's1[a] --> s2[b]', 's1[c] --> s2{b}', ['picture+', 'box-words s1']],
+    ['the text alone: indented, an empty line, quotes, a semicolon, the lines in another order', 's1[a] --> s2[b]\ns2 --> s3[c]', '\n  s2["b"] --> s3["c"];\n\n  s1["a"]-->s2', ['picture']],
+    ['the way it runs', 's1[a] --> s2[b]', 's1[a] -.-> s2[b]', ['picture+']],
     ['the lines in another order next to it', 's1[a] --> s2[b]\ns2 --> s3[d]', 's1[c]\ns2[b] --> s3[d]\ns1 --> s2', ['picture', 'box-words s1']],
   ])('%s', (_, was, now, told) => {
     const at = (flow: string) => ({ ...LUNCH, notes: [], open: [], flow: `flowchart TD\n${flow}` })

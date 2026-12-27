@@ -240,8 +240,9 @@ export function compareWithBase(base: WorkStory, now: WorkStory): WorkStoryChang
   const origins = now.from.map(o => ({ at: place(o.at), was: o.was.map(place) })).filter(o => b.boxes.has(o.at))
   // A picture that cannot be read has no boxes to say 「なくなった」 or 「増えた」 of; an empty one really has none.
   const read = [[base, a], [now, b]] as const
-  const named = read.every(([story, flow]) => flow.boxes.size > 0 || story.flow.trim() === '') ? namedChanges(a, b, origins) : []
-  if (base.flow.trim() !== now.flow.trim()) changes.push({ kind: 'picture', ...(named.length === 0 || drawnOtherwise(a, b) || (!named.some(c => c.kind === 'group') && groupedOtherwise(a, b)) ? { rest: true as const } : {}) })
+  const both = read.every(([story, flow]) => flow.boxes.size > 0 || story.flow.trim() === '')
+  const named = both ? namedChanges(a, b, origins) : []
+  if (base.flow.trim() !== now.flow.trim()) changes.push({ kind: 'picture', ...(!both || drawnOtherwise(a, b) || (!named.some(c => c.kind === 'group') && groupedOtherwise(a, b)) ? { rest: true as const } : {}) })
   changes.push(...named)
 
   for (const kind of ['notes', 'open'] as const) {

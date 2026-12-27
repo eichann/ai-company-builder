@@ -77,6 +77,15 @@ test('a proposal nobody agreed to is not told as if it were so already, and a re
   await expect(page.locator('[data-story-step="s2"]')).toContainText('増えた：メールが届いたら')
 })
 
+test('a group with another name is one line and one change, however many boxes it holds', async ({ page }) => {
+  await openPreview(page, 'work-story', { at: 'renamed' })
+  await expect(page.getByRole('status')).toHaveText('前の説明から、1か所が変わりました')
+  await expect(page.locator('ol > li')).toHaveText(['会って決める3つの段変わった前は「面接」'])
+  await page.locator('[data-story-group="g"]').click()
+  await expect(page.locator('[data-story-step]')).toHaveCount(3)
+  await expect(page.locator('[data-story-step]').getByText('変わった')).toHaveCount(0)
+})
+
 test('a large work starts with its groups closed; one opens in the picture and in the list together', async ({ page }) => {
   const errors = await openPreview(page, 'work-story', { at: 'big' })
   await drawn(page)

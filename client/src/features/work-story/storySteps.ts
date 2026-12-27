@@ -42,6 +42,8 @@ export interface StoryView {
   counts: { boxes: number; explained: number; open: number; changed: number }
   /** What they were, when they changed. */
   titleWas?: string
+  /** Groups with another name around the same boxes: one change each, told at the group. By id; `wasId`: its id before. */
+  renamed: Map<string, { was: string; wasId: string }>
   troubleWas?: string
   /** Something of the picture changed that is told at no step: seen only in the two pictures. */
   pictureChanged: boolean
@@ -107,6 +109,26 @@ type Listed = 'arrow-added' | 'arrow-gone' | 'arrow-words' | 'notes' | 'open'
 type ListedChange = Extract<WorkStoryChange, { kind: Listed }>
 type BoxChange = Extract<WorkStoryChange, { kind: 'box-added' | 'box-gone' | 'box-words' }>
 
+/** The groups that only have another name now: every box that stood in one stands in it still. */
+function renamedGroups(changes: readonly WorkStoryChange[], now: FlowReading, before: FlowReading): Map<string, { was: string; wasId: string; boxes: Set<string> }> {
+  const found = new Map<string, { was: string; wasId: string; boxes: Set<string> }>()
+  for (const c of changes) if (c.kind === 'group' && c.was.length === c.now.length && c.was.filter((g, i) => g !== c.now[i]).length === 1) {
+    const deep = c.was.findIndex((g, i) => g !== c.now[i])
+    for (const at of c.boxes) {
+      const [id, wasId] = [groupsAt(now, now.groupOf.get(at))[deep], groupsAt(before, before.groupOf.get(at))[deep]]
+      if (id === undefined || wasId === undefined) continue
+      const one = found.get(id) ?? { was: c.was[deep], wasId, boxes: new Set<string>() }
+      if (one.wasId === wasId) one.boxes.add(at)
+      found.set(id, one)
+    }
+  }
+  const inside = (read: FlowReading, other: FlowReading, group: string) => [...read.groupOf.keys()].filter(at => other.boxes.has(at) && groupsAt(read, read.groupOf.get(at)).includes(group))
+  for (const [id, { wasId, boxes }] of found) {
+    if (![...inside(now, before, id), ...inside(before, now, wasId)].every(at => boxes.has(at))) found.delete(id)
+  }
+  return found
+}
+
 export function storyView(story: WorkStory, base?: WorkStory): StoryView {
   const now = readFlow(story.flow)
   const before = base ? readFlow(base.flow) : now
@@ -126,10 +148,12 @@ export function storyView(story: WorkStory, base?: WorkStory): StoryView {
   const wordsOf = (at: string) => (now.boxes.get(at) ?? before.boxes.get(at)) || at
 
   const changes = base ? compareWithBase(base, story) : []
+  const renamed = renamedGroups(changes, now, before)
+  const inRenamed = new Set([...renamed.values()].flatMap(g => [...g.boxes]))
   const boxChange = new Map<string, BoxChange>()
   const wasIn = new Map<string, string[]>()
   for (const c of changes) {
-    if (c.kind === 'group') for (const at of c.boxes) wasIn.set(at, c.was)
+    if (c.kind === 'group') for (const at of c.boxes) if (!inRenamed.has(at)) wasIn.set(at, c.was)
     if ((c.kind === 'box-added' || c.kind === 'box-words' || c.kind === 'box-gone') && !(c.kind === 'box-gone' && before.groups.has(c.at))) boxChange.set(c.at, c)
   }
   const came = (at: string) => boxChange.get(at)?.kind === 'box-added'
@@ -212,17 +236,17 @@ export function storyView(story: WorkStory, base?: WorkStory): StoryView {
   const loose = [...everywhere].filter(at => !shown.has(at))
     .flatMap(at => [...texts('notes', at), ...texts('open', at)].filter(t => !(lostTold.has(at) && t.change === 'gone')))
   const numbered = steps.filter(s => s.number !== null && s.change !== 'gone')
-  // Boxes that moved together, or a group with another name, are one change.
+  // Boxes that moved together are one change.
   const onlyMoved = (s: StoryStep) => !!s.wasIn && !s.wasWords && !told(s.notes, s.open) && !s.arrows.some(a => a.change || told(a.notes, a.open))
   const alone = new Set(steps.filter(onlyMoved).map(s => s.at))
   const moves = changes.filter(c => c.kind === 'group' && c.boxes.some(at => alone.has(at))).length
   return {
-    steps, whole, loose,
+    steps, whole, loose, renamed: new Map([...renamed].map(([id, { was, wasId }]) => [id, { was, wasId }])),
     counts: {
       boxes: numbered.length,
       explained: numbered.filter(s => s.notes.some(n => n.change !== 'gone')).length,
       open: story.open.length,
-      changed: steps.filter(s => s.change && !alone.has(s.at)).length + moves + whole.filter(w => w.changed).length + (told(loose) ? 1 : 0) + (base && base.title !== story.title ? 1 : 0) + (base && base.trouble !== story.trouble ? 1 : 0),
+      changed: steps.filter(s => s.change && !alone.has(s.at)).length + moves + renamed.size + whole.filter(w => w.changed).length + (told(loose) ? 1 : 0) + (base && base.title !== story.title ? 1 : 0) + (base && base.trouble !== story.trouble ? 1 : 0),
     },
     ...(base && base.title !== story.title ? { titleWas: base.title } : {}),
     ...(base && base.trouble !== story.trouble ? { troubleWas: base.trouble } : {}),

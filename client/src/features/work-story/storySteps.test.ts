@@ -87,9 +87,9 @@ test('a way on to a box without a number has that box\'s words', () => {
 })
 
 test('boxes in another group say where they were, and moving together is one change', () => {
-  const view = storyView(story('subgraph g[窓口]\ns1[a]\ns2[b]\nend'), story('subgraph g[受付]\ns1[a]\ns2[b]\nend'))
-  assert.deepEqual(view.steps.map(s => [s.change, s.wasIn]), [['changed', ['受付']], ['changed', ['受付']]])
-  assert.equal(view.counts.changed, 1)
+  const view = storyView(story('subgraph g[受付]\ns1[a]\ns2[b]\nend\ns3[c]'), story('s1[a]\ns2[b]\nsubgraph g[受付]\ns3[c]\nend'))
+  assert.deepEqual(view.steps.map(s => [s.at, s.change, s.wasIn]), [['s1', 'changed', []], ['s2', 'changed', []], ['s3', 'changed', ['受付']]])
+  assert.equal(view.counts.changed, 2)
   assert.equal(storyView(story('s1{a}'), story('s1[a]')).pictureChanged, true)
 })
 
@@ -109,4 +109,15 @@ test('a long story with much said of it is read at once', () => {
 
 test('a picture that is not there yet and one that cannot be read are not the same', () => {
   assert.deepEqual(['', 'sequenceDiagram\n  a->>b: c', 'flowchart TD\ns1[a]'].map(flow => storyView({ ...story(''), flow }).picture), ['none', 'unread', 'drawn'])
+})
+
+test('a group with another name is one change, told at the group and not at each of its boxes', () => {
+  const inside = 's1[a]\ns2[b]\nsubgraph k[電話]\ns3[c]\nend\nend'
+  for (const [now, id, wasId] of [['g[窓口]', 'g', 'g'], ['窓口', '窓口', 'g']]) {
+    const view = storyView(story(`subgraph ${now}\n${inside}`), story(`subgraph g[受付]\n${inside}`))
+    assert.deepEqual([...view.renamed], [[id, { was: '受付', wasId }]])
+    assert.deepEqual([view.steps.map(s => s.change), view.counts.changed, view.pictureChanged], [[undefined, undefined, undefined], 1, false])
+  }
+  // One of its boxes elsewhere: not the same group with another name.
+  assert.equal(storyView(story('subgraph g[窓口]\ns1[a]\nend\ns2[b]'), story('subgraph g[受付]\ns1[a]\ns2[b]\nend')).renamed.size, 0)
 })

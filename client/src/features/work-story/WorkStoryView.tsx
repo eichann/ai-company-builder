@@ -34,12 +34,14 @@ export function WorkStoryView({ story, base, names, heading = true, isDark }: { 
   const [closed, setClosed] = useState<ReadonlySet<string>>(() => {
     const groups = (steps: readonly StoryStep[]) => steps.flatMap(s => s.groups.map(g => g.id))
     const open = new Set(groups(view.steps.filter(s => s.change)))
-    return new Set(view.steps.length > OPEN_AT_FIRST ? groups(view.steps).filter(g => !open.has(g)) : [])
+    // A group that only has another name is one line, closed.
+    const renamed = [...view.renamed].flatMap(([id, { wasId }]) => (open.has(id) ? [] : [id, wasId]))
+    return new Set([...renamed, ...(view.steps.length > OPEN_AT_FIRST ? groups(view.steps).filter(g => !open.has(g)) : [])])
   })
   const look = useMemo(() => {
     const at = (...changes: StepChange[]) => new Map(view.steps.flatMap(s => (s.change && changes.includes(s.change) ? [[s.at, s.change] as const] : [])))
     return {
-      marked: { now: at('added', 'changed'), before: at('gone', 'changed') },
+      marked: { now: new Map([...at('added', 'changed'), ...[...view.renamed.keys()].map(g => [g, 'changed'] as const)]), before: new Map([...at('gone', 'changed'), ...[...view.renamed.values()].map(g => [g.wasId, 'changed'] as const)]) },
       bare: new Set(view.steps.filter(s => s.bare).map(s => s.at)),
     }
   }, [view])
@@ -62,7 +64,11 @@ export function WorkStoryView({ story, base, names, heading = true, isDark }: { 
     setPicked({ ids: withRelated(at), show: at })
   }, [view, withRelated])
 
-  const shown = base && !all ? view.steps.filter(s => s.change) : view.steps
+  const onlyRenamed = useMemo(() => {
+    const changed = new Set(view.steps.filter(s => s.change).flatMap(s => s.groups.map(g => g.id)))
+    return new Set([...view.renamed.keys()].filter(id => !changed.has(id)))
+  }, [view])
+  const shown = base && !all ? view.steps.filter(s => s.change || s.groups.some(g => onlyRenamed.has(g.id))) : view.steps
   const hidden = view.steps.length - shown.length
   const more = !!base && !all && (hidden > 0 || view.whole.some(w => !w.changed))
   const beside = !narrow && !base
@@ -86,7 +92,7 @@ export function WorkStoryView({ story, base, names, heading = true, isDark }: { 
           <ol className="divide-y divide-[color:var(--color-border)] border-y border-[color:var(--color-border)]">
             {rowsOf(shown, closed).map(row => ('step' in row
               ? <Step key={`${row.step.change === 'gone' ? 'gone:' : ''}${row.step.at}`} step={row.step} picked={picked.ids.has(row.step.at)} onNumber={toBox} />
-              : <Group key={`group:${row.at}`} {...row} onPress={() => { setClosed(turned(row.id)); setPicked({ ids: new Set(), show: row.id }) }} />))}
+              : <Group key={`group:${row.at}`} {...row} was={view.renamed.get(row.id)?.was} onPress={() => { setClosed(turned(row.id)); setPicked({ ids: new Set(), show: row.id }) }} />))}
             {view.whole.filter(w => !base || all || w.changed).map(w => (
               <li key={w.at} className="py-3">
                 <p className="font-strong">{w.at === 'all' ? '仕事の全体' : 'いつでも起きること'}</p>
@@ -141,13 +147,15 @@ function rowsOf(steps: readonly StoryStep[], closed: ReadonlySet<string>): Row[]
   return rows
 }
 
-function Group({ id, words, holds, open, deep, onPress }: { id: string; words: string; holds: number; open: boolean; deep: number; onPress: () => void }) {
+function Group({ id, words, was, holds, open, deep, onPress }: { id: string; words: string; was?: string; holds: number; open: boolean; deep: number; onPress: () => void }) {
+  const sides = useContext(Sides)
   return (
     <li>
       <button type="button" aria-expanded={open} data-story-group={id} onClick={onPress}
         className={`flex w-full items-center gap-2 rounded-small py-2.5 text-left hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-focus focus-visible:ring-focus-ring ${deep > 0 ? 'pl-4' : ''}`}>
         <CaretRight size={12} aria-hidden className={`shrink-0 text-text-muted transition-transform ${open ? 'rotate-90' : ''}`} />
         <span className="font-strong">{words}</span><span className="text-small text-text-muted">{counted(holds)}</span>
+        {was !== undefined && <><StatusBadge variant="selected" icon={null}>{CHANGE_WORD.changed}</StatusBadge><span className="text-small text-text-muted">{sides.was}「{was || '名前のないまとまり'}」</span></>}
       </button>
     </li>
   )
