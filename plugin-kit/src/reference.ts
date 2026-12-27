@@ -109,7 +109,7 @@ export const EXAMPLE_TYPE: Doc = {
     files: { label: '資料', target: 'file', cardinality: 'many' },
   },
   rules: { checked: { when: { counterpart_kind: 'company' }, need: { domain: { filled: true } }, say: '見本', ok_by: 'admin', skippable: { up_to: { counterpart_kind: { in: ['company'] } }, per_day: 5 } } },
-  waits: { no_answer: { state: 'open', after: { working_hours: 4 }, notify: ['requested_by'], say: '見本' } },
+  waits: { no_answer: { state: 'open', after: { working_hours: 4 }, notify: ['requested_by'], say: '見本', every: 'business_day' } },
   create_who: ['admin', 'ai'],
   audience: [{ field: 'assignee' }],
   unique: { one_domain: { fields: ['counterpart_kind', 'domain'], say: '見本' } },

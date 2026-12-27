@@ -17,3 +17,11 @@ steps:
     tools: [records]
     actions: [order_line.drafted, order_line.cannot_draft]
     creates: []
+
+hands:
+  bridge:
+    order_line: {}
+
+ui:
+  bridge: 4
+  tab: { label: 納期の確認, icon: CalendarCheck, entry: ui/index.html }
