@@ -14,18 +14,18 @@ const inside = (a: Rect, b: Rect) => a.x >= b.x && a.y >= b.y && a.x + a.width <
 
 const GROUPED = 's1[受ける] --> s2\nsubgraph g1[確かめる]\ns2{見る} -->|よい| s3[控える]\nsubgraph g2[電話]\ns4[かける]\nend\ns2 -->|だめ| s4\nend\ns3 --> s5[送る]\ns4 --> s5\ns5 -->|戻る| s2'
 
-test('a closed group is one box, and what goes in or out of it is its own; what is inside it is not drawn', () => {
+void test('a closed group is one box, and what goes in or out of it is its own; what is inside it is not drawn', () => {
   const closed = withClosed(read(GROUPED), new Set(['g1', 'g2']))
   assert.deepEqual(closed.boxes.map(b => [b.id, b.holds]), [['s1', undefined], ['g1', 3], ['s5', undefined]])
   assert.deepEqual(closed.arrows, [{ from: 's1', to: 'g1', words: '' }, { from: 'g1', to: 's5', words: '' }, { from: 's5', to: 'g1', words: '戻る' }])
   assert.deepEqual(closed.groups, [])
 })
 
-test('two conditions from one box to another are told together, on one arrow', () => {
+void test('two conditions from one box to another are told together, on one arrow', () => {
   assert.deepEqual(read('s1 -->|急ぎ| s2\ns1 -->|大口| s2').arrows, [{ from: 's1', to: 's2', words: '急ぎ・大口' }])
 })
 
-test('every box stands in its group and apart from the others, and every arrow has a way, however large the flow is', () => {
+void test('every box stands in its group and apart from the others, and every arrow has a way, however large the flow is', () => {
   for (const flow of [read(GROUPED), flowOf(large(100).flow), flowOf(large(300).flow)]) {
     const places = placed(flow)
     const boxes = flow.boxes.map(b => rect(places, flow, b.id))
@@ -38,14 +38,14 @@ test('every box stands in its group and apart from the others, and every arrow h
   }
 })
 
-test('a long flow is folded to use the width; a short one stays one line down', () => {
+void test('a long flow is folded to use the width; a short one stays one line down', () => {
   const places = placed(flowOf(large(300).flow))
   assert.ok(places.height / places.width < 2 && places.width / places.height < 2, `${places.width} by ${places.height}`)
   const short = read('s1 --> s2\ns2 --> s3')
   assert.equal(new Set(short.boxes.map(b => { const r = rect(placed(short), short, b.id); return r.x + r.width / 2 })).size, 1)
 })
 
-test('in two versions put together a box has one place, but one that went to another group stands where it was in each', () => {
+void test('in two versions put together a box has one place, but one that went to another group stands where it was in each', () => {
   const now = read('s1[受ける] --> s9[新しい段]\ns9 --> s2[送る]\nsubgraph g1[控え]\ns3[綴じる]\nend\ns2 --> s3')
   const before = read('s1[受ける] --> s2[送る]\nsubgraph g1[控え]\ns3[綴じる]\ns2\nend\ns2 --> s3')
   const places = placed(now, before)
@@ -56,7 +56,7 @@ test('in two versions put together a box has one place, but one that went to ano
   assert.ok(apart(rect(places, now, 's2'), group))
 })
 
-test('a box put in while talking moves no other sideways', () => {
+void test('a box put in while talking moves no other sideways', () => {
   const text = large(300).flow
   const more = text.replace('s152["', 's301["足した段"]\ns152["').replace('s151 --> s152', 's151 --> s301\ns301 --> s152')
   const [was, is] = [flowOf(text), flowOf(more)]
@@ -65,7 +65,7 @@ test('a box put in while talking moves no other sideways', () => {
   for (const box of was.boxes) assert.ok(Math.abs(rect(a, was, box.id).x - rect(b, is, box.id).x) < 8, box.id)
 })
 
-test('a flow with arrows everywhere is ordered by some of them only, so that it cannot take the memory; none is lost', () => {
+void test('a flow with arrows everywhere is ordered by some of them only, so that it cannot take the memory; none is lost', () => {
   let seed = 7
   const any = () => `s${1 + ((seed = (seed * 16807) % 2147483647) % 500)}`
   const ways = new Map(Array.from({ length: 1000 }, () => ({ from: any(), to: any(), width: 0 })).map(a => [arrowAt(a.from, a.to), a]))
@@ -75,7 +75,7 @@ test('a flow with arrows everywhere is ordered by some of them only, so that it 
   assert.ok(straight > 0 && straight < ways.size, `${straight} of ${ways.size}`)
 })
 
-test('what is pressed is what is seen there: a box, a closed group, an open group by its name', () => {
+void test('what is pressed is what is seen there: a box, a closed group, an open group by its name', () => {
   const flow = withClosed(read(GROUPED), new Set(['g2']))
   const places = placed(flow)
   const view = { scale: 0.5, x: 30, y: 10 }
@@ -86,7 +86,7 @@ test('what is pressed is what is seen there: a box, a closed group, an open grou
   assert.equal(press(rect(places, flow, 's1'), -40, 0), null)
 })
 
-test('the flow is never lost out of sight, and what was in the middle stays there when the flow is placed anew', () => {
+void test('the flow is never lost out of sight, and what was in the middle stays there when the flow is placed anew', () => {
   const size = { width: 600, height: 400 }
   const [was, is] = [read(GROUPED), read(`s8[前の段] --> s1\n${GROUPED}`)]
   const [a, b] = [placed(was), placed(is)]
