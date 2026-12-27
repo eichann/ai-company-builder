@@ -1,7 +1,7 @@
 // `work_combinations`: examples of work the tools make together, read when a request needs more than one tool. It asks the
 // server nothing and holds nothing of the company's; its turn (records/tool-providers.ts) keeps it out of automatic runs.
 import { z } from 'zod'
-import { workCombinationsText } from '../../../shared/work-combinations'
+import { workCombinationsText } from '../../../../shared/core/work-combinations'
 import type { ExtraRecordTools, RecordToolDescriptor } from '../../records/tools'
 
 export const WORK_COMBINATIONS_TOOL = 'work_combinations'

@@ -1,4 +1,4 @@
-// The examples of work the tools make together (client/shared/work-combinations.ts): each names tools that exist, taken
+// The examples of work the tools make together (shared/core/work-combinations.ts): each names tools that exist, taken
 // from where the tools are made — so a tool renamed or removed fails here, not in a consultation that was told it is there.
 // Run: npx tsx --test tests/work-combinations.test.ts
 import { test } from 'node:test'
@@ -21,7 +21,7 @@ import { CHOICE_TOOL_NAMES } from '../shared/choice-prompt'
 import { AGENT_IDS, agentCan } from '../shared/agents/registry'
 import { secondOpinionToolName } from '../shared/agents/second-opinion'
 import { builtinToolDisplay } from '../shared/tool-display'
-import { WORK_COMBINATIONS, workCombinationsText } from '../shared/work-combinations'
+import { WORK_COMBINATIONS, workCombinationsText } from '../../shared/core/work-combinations'
 import { WORK_COMBINATIONS_TOOL } from '../electron/features/work-combinations/tool'
 
 function access(boundToRun: boolean): RecordTurnAccess {

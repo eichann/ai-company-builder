@@ -119,7 +119,7 @@ import { claudeCode } from './real/step-ai'
 import { setWait } from './real/start-wait'
 import { startRealWorld, WORLD_MARK } from './real/world'
 import { WAIVERS_FILE, applyWaiverFile, waiversPathFor, type Waived } from './waivers'
-import { workCombinationsText } from '../../client/shared/work-combinations'
+import { workCombinationsText } from '../../shared/core/work-combinations'
 
 const KIT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 

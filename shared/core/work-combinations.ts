@@ -2,7 +2,7 @@
  * Examples of work the tools make together, for an AI that is asked for something no single tool says (a consultation's
  * `work_combinations`, `acb-kit combinations`). Read when wanted, never in every turn. Examples only: what is not here is not
  * refused for it (the first line the AI reads says so), and nothing in the app decides by this list. Every tool named is one
- * that exists (tests/work-combinations.test.ts fails when one is gone). Pure.
+ * that exists (client/tests/work-combinations.test.ts fails when one is gone). Pure.
  */
 
 /** What to look at before saying 「できます」, one word each, and how to look. */
