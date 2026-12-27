@@ -54,6 +54,8 @@ export function createLoginWaits(deps: LoginWaitsDeps) {
   const waits = new Map<string, Wait>()
   /** Runs whose end the server has not answered yet; `over` once it was sent (it may be sent again for minutes). */
   const running = new Map<string, Run & { over: boolean }>()
+  /** Runs the server answered about: their person was told (or it said there is nothing to tell). */
+  const told = new Set<string>()
   let stopLooking: (() => void) | null = null
 
   const settle = () => {
@@ -76,7 +78,9 @@ export function createLoginWaits(deps: LoginWaitsDeps) {
       w.telling = true
       void deps.tell(w.companyId, runId).catch((): BrowserLinesAnswer => ({ kind: 'no-answer' })).then((a) => {
         w.telling = false
-        if (a.kind !== 'no-answer' && waits.get(runId) === w) { waits.delete(runId); settle() }
+        if (a.kind === 'no-answer') return
+        told.add(runId)
+        if (waits.get(runId) === w) { waits.delete(runId); settle() }
       })
     }
     settle()
@@ -113,12 +117,14 @@ export function createLoginWaits(deps: LoginWaitsDeps) {
         },
       }
     },
+    /** Whether the person will still be, or was, told of this run's stop. */
+    settled: (runId: string): 'waiting' | 'told' | 'no' => (waits.has(runId) || running.has(runId) ? 'waiting' : told.has(runId) ? 'told' : 'no'),
     /** The member answered a stopped card of this consultation: they are there. */
     answered(companyId: string, conversationId: string | null): void {
       drop(r => r.companyId === companyId && r.conversationId === conversationId)
     },
     /** Sign-out: the previous account's waits go. */
-    clear(): void { drop(() => true) },
+    clear(): void { drop(() => true); told.clear() },
   }
 }
 

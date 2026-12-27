@@ -11,6 +11,7 @@ import {
   type JobDefinitionResult, type JobStepProcedure, type JobStepRun, type JobTrigger,
 } from './jobs'
 import { isTriggeredStep, type PluginStep } from './plugin-declaration'
+import { commonSiteReads } from './step-site-reads'
 import { STEP_RUNS_PER_DAY_DEFAULT, type PluginStepJobWhen } from './triggers'
 
 /**
@@ -19,7 +20,7 @@ import { STEP_RUNS_PER_DAY_DEFAULT, type PluginStepJobWhen } from './triggers'
  * no connector role (no person is there to use a key). A step with no `actions` / `creates` gives none here: a timed step
  * declares both (plugin-flow-declaration.ts).
  */
-export function jobStepCeiling(installed: PluginStep, run: Pick<JobStepRun, 'tools' | 'actions' | 'creates' | 'computes'>): PluginStep {
+export function jobStepCeiling(installed: PluginStep, run: Pick<JobStepRun, 'tools' | 'actions' | 'creates' | 'computes' | 'siteReads'>): PluginStep {
   const both = (a: readonly string[] | undefined, b: readonly string[]) => (a ?? []).filter(x => b.includes(x))
   return {
     ...installed,
@@ -27,6 +28,7 @@ export function jobStepCeiling(installed: PluginStep, run: Pick<JobStepRun, 'too
     actions: both(installed.actions, run.actions),
     creates: both(installed.creates, run.creates),
     computes: both(installed.computes, run.computes ?? []),
+    siteReads: commonSiteReads(installed.siteReads, run.siteReads),
     connectorRoles: [],
   }
 }
@@ -71,6 +73,7 @@ export function triggeredStepJob(input: {
       kind: 'plugin_step', plugin: input.pluginId, step: input.stepName, procedure: input.procedure,
       tools: [...step.tools], actions: [...(step.actions ?? [])], creates: [...(step.creates ?? [])],
       ...(step.computes?.length ? { computes: [...step.computes] } : {}),
+      ...(step.siteReads?.length ? { siteReads: step.siteReads } : {}),
     },
     placement: 'a',
     missed: { ...step.missed },

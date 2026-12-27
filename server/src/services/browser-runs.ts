@@ -107,6 +107,9 @@ export const BROWSER_OPERATOR_RUN_WORDS = {
   notWaiting: 'この作業は、いまログインを待っていません',
   loginNotice: (site: string) => `ブラウザの仕事が、ログインのところで止まりました（サイト：${site}）。「AIへの相談」を開いてログインすると、続けられます。時間がたっていたら、もう一度頼んでください`,
   loginOutside: (site: string) => `ACB：ブラウザの仕事が、ログインのところで止まりました（サイト：${site}）。\nACB を開いてログインすると、続けられます。時間がたっていたら、もう一度頼んでください。`,
+  /** The same of a run no consultation asked for (a timed step's): nothing to open there and nothing to ask for again. */
+  loginNoticeByItself: (site: string) => `自動の仕事が、ログインを待っています（サイト：${site}）。ACB でログインすると、次の回から進みます`,
+  loginOutsideByItself: (site: string) => `ACB：自動の仕事が、ログインを待っています（サイト：${site}）。\nACB を開いてログインすると、次の回から進みます。`,
   tooLate: '時間切れです。計画の残り時間が足りないため、作業を始めませんでした。もう一度頼んでください',
 } as const
 const W = BROWSER_OPERATOR_RUN_WORDS
@@ -215,14 +218,14 @@ export function createBrowserRunService(deps: BrowserRunDeps) {
     /** The notice's text in the member's inbox, built when read: only while the run still waits (else null, not shown). */
     noticeText(member: Member, dedupeKey: string | null): string | null {
       const run = ownRun(member, LOGIN_KEY_RE.exec(dedupeKey ?? '')?.[1])
-      return run && waitsForSignIn(member, run) ? W.loginNotice(run.host) : null
+      return run && waitsForSignIn(member, run) ? (run.conversationId === null ? W.loginNoticeByItself : W.loginNotice)(run.host) : null
     },
 
     /** The words sent outside for a notice of this kind; null for any other. */
     outsideText(companyId: string, row: NotificationRow): string | null {
       const id = row.kind === LOGIN_KIND ? LOGIN_KEY_RE.exec(row.dedupeKey ?? '')?.[1] : undefined
       const run = id ? repo(companyId).byId(id) : null
-      return run && run.userId === row.userId ? W.loginOutside(run.host) : null
+      return run && run.userId === row.userId ? (run.conversationId === null ? W.loginOutsideByItself : W.loginOutside)(run.host) : null
     },
   }
 

@@ -52,12 +52,18 @@ export function readOwnAutoRun(value: unknown): boolean {
  * which the AI's first message names (an unattended run has no records_get;
  * null when the server's answer did not say).
  */
+/**
+ * What of a site a timed step's run waits for, where the person can help: `window` = they have its window open (closing it, or
+ * letting this run use it, starts the run); `login` = they are not logged in there; `not-listed` = the company does not list it.
+ */
+export interface SiteWait { host: string; for: 'window' | 'login' | 'not-listed' }
+
 export type AiTurnClaimResult =
   /** `message`: the first message main made (a business plugin's step: its pinned procedure, plugin-steps.md). */
   | { claimed: true; version: number | null; message?: string }
   /** `retryAfterMs`: when to try this one again (a job's place not synced yet); absent → the runner's own wait. */
   /** `said`: the refusal in the member's words, where someone waits for this very start (a correction). */
-  | { claimed: false; reason: 'taken' | 'not-allowed' | 'unavailable'; retryAfterMs?: number; said?: string }
+  | { claimed: false; reason: 'taken' | 'not-allowed' | 'unavailable'; retryAfterMs?: number; said?: string; waits?: SiteWait }
 
 /** ［直すのをやめる］. */
 export type StopCorrectionResult = { ok: true } | { ok: false; error: string }

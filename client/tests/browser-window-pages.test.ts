@@ -266,6 +266,7 @@ void test('the person\'s wheel in the second window counts as in the first: the 
     w.window.browse.finished?.()
     w.win.emit('hide')
     assert.equal(w.window.leftOver?.(), !wheel)
+    assert.equal(w.window.person?.(), wheel)
     w.window.close()
   }
 })
