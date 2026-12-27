@@ -59,6 +59,12 @@ export async function stepRunCreateRefusal(c: Context, h: RecordTokenHolder, typ
   return refused ? refusal(c, refused) : null
 }
 
+/** The same for an undo, whose entry is in the body (`POST /item/:recordId/undo`). */
+export async function stepUndoRefusal(c: Context, h: RecordTokenHolder, recordId: string, version: unknown): Promise<Response | null> {
+  const refused = await pluginRunGate.undoRefusal(h.member, { runId: h.run?.id ?? null, conversationId: h.conversationId }, recordId, version)
+  return refused ? refusal(c, refused) : null
+}
+
 // The conversation and the execution run come from the token, never the body (a body's proposedBy / conversationId is ignored here).
 // The run's generation rides along so the engine and the Drive put fence the run again at the write (records.md "Execution runs").
 // `askedTurn`: only a member's turn's token, never one bound to a run (records.md "The AI at the member's request").

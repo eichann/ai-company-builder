@@ -2810,3 +2810,45 @@ describe('a run of the member\'s own draft, for real (owner decision 2026-12-23)
     expect(count('browser_draft_trial_results')).toBe(0)
   })
 })
+
+describe('which wait of a business record a work is for (forStep)', () => {
+  const MARK = { recordId: 'entry-0001ab', pluginId: 'sample-courses', step: 'register', arrival: 3, title: '架空商事' }
+  const asked: unknown[][] = []
+  const marking = (mark: typeof MARK | null) => makeFrames({ stepWorkOf: (...a) => { asked.push(a); return mark } })
+  const markOf = (id: string) => sqliteCompanyData(conn).forCompany(CO).browserFrames.runStep(id)
+  const body = { skill: SKILL, conversationId: 'conv-1', forStep: { record: MARK.recordId } }
+  beforeEach(async () => { asked.length = 0; put(yaml); await approveSkill('pre_approved') })
+
+  it('the server says which wait it is, keeps it with the run from its start, and answers the record\'s own title', async () => {
+    const run = value(await marking(MARK).start(alice, { ...body, forStep: { record: MARK.recordId, list: { id: 'list-1', row: 0 } } }, PC))
+    expect(run.forStep).toEqual({ record: MARK.recordId, title: MARK.title })
+    expect(asked).toEqual([[alice, 'conv-1', MARK.recordId, SKILL_P]])
+    expect(markOf(run.runId)).toEqual({ recordId: MARK.recordId, pluginId: MARK.pluginId, step: MARK.step, arrival: 3, list: { id: 'list-1', row: 0 } })
+    expect(() => conn.prepare('UPDATE browser_frame_run_steps SET record_id = ?').run('entry-0002ab')).toThrow(/keeps the step/)
+    expect(() => conn.prepare('DELETE FROM browser_frame_run_steps').run()).toThrow(/keeps the step/)
+  })
+
+  it('it fits no wait: the work starts all the same, marked for nothing, and the answer says so', async () => {
+    const run = value(await marking(null).start(alice, body, PC))
+    expect(run.forStep).toBeUndefined()
+    expect(markOf(run.runId)).toBeNull()
+  })
+
+  it('never a test, a plan made on the spot, or a work of no consultation', async () => {
+    const f = marking(MARK)
+    for (const b of [{ ...body, trial: 1 }, { ...body, conversationId: undefined }, { plan: adhoc, conversationId: 'conv-1', forStep: body.forStep }]) {
+      const clean = Object.fromEntries(Object.entries(b).filter(([, v]) => v !== undefined))
+      const run = value(await f.start(alice, clean, PC))
+      expect(run.forStep).toBeUndefined()
+      expect(markOf(run.runId)).toBeNull()
+      value(f.end(alice, run.runId))
+    }
+    expect(asked).toEqual([])
+  })
+
+  it('another form is refused, never read as none', async () => {
+    for (const forStep of [null, 'entry-0001ab', {}, { record: 'x' }, { record: MARK.recordId, step: 'register' }, { record: MARK.recordId, list: { id: 'l' } }, { record: MARK.recordId, list: { id: 'l', row: -1 } }]) {
+      expect((await marking(MARK).start(alice, { ...body, forStep }, PC)).ok).toBe(false)
+    }
+  })
+})

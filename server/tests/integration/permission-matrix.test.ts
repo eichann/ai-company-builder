@@ -939,6 +939,7 @@ const MATRIX: Row[] = [
   r('GET /api/companies/:companyId/me/plugin-steps/meetings/:recordId', w => ({ path: `${C(w)}/me/plugin-steps/meetings/meeting-nosuch01` }), [200, 200, 200, 200, 404, 401], 'one not read by the member is answered as one with nothing to say'),
   r('POST /api/companies/:companyId/me/plugin-steps/meetings/:recordId/start', w => ({ path: `${C(w)}/me/plugin-steps/meetings/meeting-nosuch01/start` }), [404, 404, 404, 404, 404, 401]),
   r('POST /api/companies/:companyId/me/plugin-steps/consultations', w => ({ path: `${C(w)}/me/plugin-steps/consultations`, body: {} }), [400, 400, 400, 400, 404, 401]),
+  r('POST /api/companies/:companyId/me/plugin-steps/results', w => ({ path: `${C(w)}/me/plugin-steps/results`, body: { conversationId: 'conv-none', runId: 'bf_none', result: { result: 'done' } } }), MEMBERS, 'a consultation or a work that is not the caller\'s own moves nothing and is answered as one with nothing to move (on-result.test.ts)'),
   r('GET /api/companies/:companyId/me/plugin-steps/consultations/:conversationId', w => ({ path: `${C(w)}/me/plugin-steps/consultations/conv-none` }), MEMBERS),
   r('POST /api/companies/:companyId/me/plugin-steps/records/:recordId/:pluginId/:step/start', w => ({ path: `${C(w)}/me/plugin-steps/records/deal-nosuch01/no-such-plugin/work/start`, body: {} }), [404, 404, 404, 404, 404, 401]),
   // 「ブラウザ操作」 plans (agent-browser.md "Plans, executions, permits and locks"): a person's session; a plan and
