@@ -31,6 +31,8 @@ export interface PluginStepRuns {
    * the claim is rolled back.
    */
   claimRefusal(member: Member, recordId: string, step: string): Refusal | null
+  /** `RunSubjects.endsHere` of a plugin step's run. */
+  endsHere(member: Member, run: { id: string; recordId: string; step: string }): boolean
   /** A plugin step's run finished as done (a person's step started by itself answers what asked for it). */
   afterDoneRun(member: Member, run: { recordId: string; step: string; createdAt: string }): void
 }
@@ -79,6 +81,8 @@ export function createRecordRunSubjects(deps: RecordRunSubjectDeps) {
       if (run.subject.kind !== 'record' || !pluginSteps?.isPluginStep(run.step)) return null
       return pluginSteps.claimRefusal(member, run.subject.id, run.step)
     },
+
+    endsHere: (member, run) => pluginSteps?.isPluginStep(run.step) === true && pluginSteps.endsHere(member, { id: run.id, recordId: run.subject.id, step: run.step }),
 
     afterDone(member, run: RunSubjectRun) {
       if (run.subject.kind !== 'record') return
@@ -135,6 +139,7 @@ export function runSubjectsByKind(byKind: { record: RunSubjects<Refusal>; occurr
       // A run of a kind with no resolver (or one that says nothing) shows nothing it cannot vouch for.
       return of(run.subject.kind)?.hides?.(member, run) ?? true
     },
+    endsHere(member, run) { return of(run.subject.kind)?.endsHere?.(member, run) ?? false },
     bindsTokens(run) {
       if (run.subject.kind === 'record') return true
       return of(run.subject.kind)?.bindsTokens?.(run) ?? false
