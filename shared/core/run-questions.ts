@@ -22,10 +22,10 @@ export const RUN_QUESTIONS_PER_RUN = 3
 export const WAITING_ANSWER_CODE = 'WAITING_ANSWER'
 
 /**
- * The first app version that shows a question and takes its answer. null: asking is not open yet — no AI may ask and no
- * question is sent; opened by a change of its own (the tests that ask give a version themselves).
+ * The first app version that shows a question and takes its answer. null would close asking: no AI may ask and no
+ * question is sent (the tests that ask give a version themselves).
  */
-export const RUN_QUESTIONS_APP_VERSION: string | null = null
+export const RUN_QUESTIONS_APP_VERSION: string | null = '0.10.0'
 
 /** A wait of a run: it ends once, by something to go on with (`resolved`) or without (`cancelled`). */
 export const RUN_WAIT_STATES = ['waiting', 'resolved', 'cancelled'] as const
