@@ -140,7 +140,7 @@ export async function openRowsList(o: {
     /** The consultation AI's request for the list, with the file. */
     async start() {
       const list = startListFromFile({ lists: wired.lists, readTable: readCsvTable, makerOf: () => null, files: (_c, companyRoot) => createRunAttachments({ companyRoot, tempRoot: path.join(root, 'temp'), readers: async () => [] }) })
-      const tool = createBrowserWorkTool(async () => ({ words: 'not a list' }), ['op.test'], i => list({ ...i, companyId: COMPANY, conversationId: null, companyRoot: path.join(root, 'company'), onCard: (id) => { card = id } }))
+      const tool = createBrowserWorkTool(async () => ({ words: 'not a list' }), ['op.test'], i => list({ ...i, signal: new AbortController().signal, companyId: COMPANY, conversationId: null, companyRoot: path.join(root, 'company'), onCard: (id) => { card = id } }))
       return tool.execute({ site: 'op.test', task: '一覧を入れる', skill: 'rows', list: { file: '表/一覧.csv', columns: subject.columns } })
     },
     /** The app closed and opened again, as far as its parts go; `kept`: on another PC, which has nothing of it. */

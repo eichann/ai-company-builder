@@ -34,7 +34,7 @@ import type { BrowserFieldHeading } from '../../../shared/browser-browse'
 import { browserPathSegments, browserPromiseVerdict, browserValueText, type BrowserPermitCheck, type BrowserPromiseState, type BrowserRunPromiseAddition } from '../../../../shared/core/browser-run-promise'
 import { browserMadeFrom } from '../../../../shared/core/browser-skill'
 import type { BrowserRunWriteOutcome, BrowserRunWriteStep } from '../../../../shared/core/browser-run-log'
-import { browserWriteAnswerKind } from '../../../../shared/core/browser-frame-match'
+import { browserWriteAnswerKind, browserWriteTarget } from '../../../../shared/core/browser-frame-match'
 import type { BrowserFramePermit, BrowserFramePermitRequest } from '../../../../shared/types/browser-frames'
 import type { BrowserLinesAnswer } from './lines-api'
 import { browserHeldWriteFingerprint } from '../../../../shared/core/browser-press'
@@ -130,6 +130,8 @@ export interface FrameWriteRecord {
   /** `sent` is the whole of what the write said (`sentBodyWhole`): only then may the write ledger's read-back speak for it. */
   sentWhole?: boolean
   path: string | null
+  /** What an answered write changed, as the server's ledger keys it: the very request its permit was asked for. */
+  target?: ReturnType<typeof browserWriteTarget>
   /** The site's answer as text, when it answered with success (what `{created}` is read from). */
   answerText: string | null
   /** The server's write (its permit) and when it was permitted, when one was given (the card's answer about a write in doubt). */
@@ -648,7 +650,7 @@ export function createFrameWriter(deps: FrameWriterDeps) {
       // refuse `site-refused` whole; independent review of #859) — the run is halted above anyway.
       const kept: BrowserRunWriteOutcome = result === 'refused' ? (recorded ? 'site-refused' : 'unknown') : result
       keep({
-        line, outcome: kept, status: result === 'done' ? null : answer.status, sent: sentFields(shape), sentWhole: sentBodyWhole(shape), path: shape.path,
+        line, outcome: kept, status: result === 'done' ? null : answer.status, sent: sentFields(shape), sentWhole: sentBodyWhole(shape), path: shape.path, target: browserWriteTarget(request),
         answerText: result === 'done' ? answer.body : null, ...ids, ...(kept === 'site-refused' && refusal ? { refusal } : {}), ...(promised ? { promised } : {}), ...(signedOut ? { signedOut: true as const } : {}),
       }, kept)
     }

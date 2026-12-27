@@ -264,7 +264,8 @@ export function listTableView(table: ListTable, edits: ListEdits, states: ListRo
 
 /** Why it stands still. Three wait for a word of the member's own; for anything else the reason says it. */
 export type ListStop =
-  | { kind: 'person' } | { kind: 'login'; row: number } | { kind: 'unknown'; row: number }
+  /** A login's `row`: the one it stopped before, not sent. Absent: the last row to go has its own answer. */
+  | { kind: 'person' } | { kind: 'login'; row?: number } | { kind: 'unknown'; row: number }
   /** `firsts`: another approval of the Skill, so its first rows are looked at anew. */
   /** `account`: the site has another account than the list's; the member signs in there again. */
   /** `openSite`: its reason sends the member to look at the site. Only the button for it: how the list goes on is as for any other. */
@@ -410,7 +411,7 @@ export const LIST_WORDS = Object.freeze({
 export function listStopWords(stop: ListStop, name: (row: number) => string, accountUnchecked = false): { headline: string; note: string } {
   switch (stop.kind) {
     case 'unknown': return { headline: `${name(stop.row)}が入ったか分かりません`, note: '二重に入れないように、残りも止めています。サイトで見て、どちらかを選んでください。どちらを選んでも、次の行から続けます。入っていなかった行は、最後にもう一度確かめて入れ直せます。' }
-    case 'login': return { headline: 'サイトのログインが切れたので、止まっています', note: `${name(stop.row)}は、まだ送っていません。${accountUnchecked ? LIST_WORDS.sameLogin : 'ログインすると、この行から続けます。'}` }
+    case 'login': return { headline: 'サイトのログインが切れたので、止まっています', note: `${stop.row === undefined ? '残りの行' : name(stop.row)}は、まだ送っていません。${accountUnchecked ? LIST_WORDS.sameLogin : stop.row === undefined ? 'ログインすると、残りから続けます。' : 'ログインすると、この行から続けます。'}` }
     case 'could-not': return { headline: '続けられないので、残りを止めています', note: `${stop.why}。入った行はそのままです。残りをもう一度確かめると、続きから始めます。` }
     case 'each': return { headline: 'この一覧は、まとめて任せられません', note: `${stop.why}残りは入れていません。相談で、1件ずつ頼んでください。` }
     case 'person': return { headline: 'あなたが止めました', note: '止める前に送った行の結果は、下の表で見られます。残りは入れていません。' }
