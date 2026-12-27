@@ -1630,7 +1630,7 @@ registerOutboundMailIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cookie
 registerTasksIpc(ipc, {
   baseUrl: getServerApiUrl, cookies: session.cookies,
   turns: turnReads,
-  ownReminders: companyId => reminderDesk.rows(companyId),
+  ownReminders: companyId => reminderDesk.items(companyId),
   changed: companyId => inFlightReads.changed(companyId),
   filesRefused: (companyId, shown) => madePdfs.refusal(companyId, shown),
   // Tag suggestions: a Haiku model through the company's key (the broker's relay), text only.
@@ -1755,6 +1755,7 @@ app.whenReady().then(async () => {
       serverUrl: getServerApiUrl,
       brokerTokens,
       drivePicking,
+      reminders: { items: companyId => reminderDesk.items(companyId), userId: session.userId },
       writingStyle: companyId => writingStyles.forTurn(companyId),
       paths: allowedRoots,
       // Where each turn works: a registered root that is this account's folder of the company (features/chat/place.ts).

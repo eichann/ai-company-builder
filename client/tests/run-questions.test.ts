@@ -35,6 +35,9 @@ test('each press goes to its own address with what was on the card, and the ques
     [{ kind: 'send', to: { member: 'u-tanaka' }, question: QUESTION }, 'press', { to: { member: 'u-tanaka' }, question: QUESTION }],
     [{ kind: 'sendTo', member: 'u-suzuki', question: QUESTION }, 'ask-another', { to: { member: 'u-suzuki' }, question: QUESTION }],
     [{ kind: 'answerSelf', text: 'はい', heard: true }, 'answer-self', { text: 'はい', heard: true }],
+    [{ kind: 'send', to: { member: 'u-tanaka' }, question: QUESTION, reminders: true }, 'press', { to: { member: 'u-tanaka' }, question: QUESTION, reminders: true }],
+    [{ kind: 'sendTo', member: 'u-suzuki', question: QUESTION, reminders: true }, 'ask-another', { to: { member: 'u-suzuki' }, question: QUESTION, reminders: true }],
+    [{ kind: 'stopReminders' }, 'stop-reminders', {}],
     [{ kind: 'takeBack' }, 'take-back', {}],
     [{ kind: 'answer', text: 'はい' }, 'answer', { text: 'はい' }],
     [{ kind: 'handBack', why: 'not_mine' }, 'hand-back', { why: 'not_mine' }],
@@ -113,4 +116,14 @@ test('its person may ask another only while it is with nobody ACB can take it to
   assert.deepEqual(questionsOf({ asked: [], waiting: [{ ...waitingQuestion(), notTo: 'u-sato' }] })?.waiting[0].notTo, undefined)
   // Only said when the server did: an older one's answer promises nothing.
   assert.deepEqual([true, 'yes', undefined].map(aiGoesOn => questionsOf({ asked: [], waiting: [{ ...waitingQuestion(), aiGoesOn }] })?.waiting[0].aiGoesOn), [true, undefined, undefined])
+})
+
+test('reminders: a state this app does not know is none, only a press that says so asks for them, and one nobody answered is a row to act on', () => {
+  const read = (reminders: unknown) => questionsOf({ asked: [], waiting: [{ ...waitingQuestion({ state: 'open', canSend: false }), reminders }] })!
+  assert.deepEqual(['on', 'later', undefined].map(r => read(r).waiting[0].reminders), ['on', undefined, undefined])
+  const send = { kind: 'send', to: { member: 'u-tanaka' }, question: QUESTION }
+  assert.deepEqual([true, 'yes', undefined].map(reminders => readQuestionPress({ ...send, reminders })), [{ ...send, reminders: true }, send, send])
+  assert.deepEqual([questionsToAct(read('on')).length, questionsAway(read('on')).length], [0, 1])
+  const back = read('unanswered')
+  assert.deepEqual([questionsToAct(back).map(questionLine), questionsAway(back).length], [['まだ返事がない'], 0])
 })

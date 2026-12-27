@@ -119,6 +119,8 @@ export interface ServerClockDeps {
   okWaiverSweep?: (companyId: string) => number
   /** 任せた催促 (services/mail/entrusted-reminders.ts `sweep`): sends nothing; rounds whose time went by are told, old texts cleared. Every company. */
   reminderSweep?: (companyId: string) => void
+  /** 「人に聞いて続ける」 (services/run-questions.ts `remind`): questions not answered are told again. The notices written. */
+  remindQuestions?: (companyId: string) => number
   /** Start the jobs' runner (services/job-occurrences.ts `createJobRunner`): never awaited by the clock. */
   startJobRunner?: () => void
   /** Let the event loop serve requests between companies. */
@@ -221,6 +223,7 @@ export function createServerClock(deps: ServerClockDeps) {
     if (deps.interruptedSends) run.interrupted += deps.interruptedSends(companyId)
     run.moved += moveWaitOver(companyId)
     run.notices += deps.notifications.sweep(companyId, limits.notices)
+    if (deps.remindQuestions) run.notices += deps.remindQuestions(companyId)
     if (deps.startLate) run.notices += await deps.startLate(companyId, limits.notices)
     if (deps.expireContent) run.expired += await deps.expireContent(companyId)
     if (deps.pollInbox) run.mailRead += await deps.pollInbox(companyId, deps.yieldNow)

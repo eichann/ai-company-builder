@@ -14,7 +14,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { createBrowserListStore, type BrowserListStore } from '../electron/features/browser/list-store'
 import { type BrowserListsDeps, LIST_ROWS_MAX, wireBrowserLists, type KeptList } from '../electron/features/browser/list-work'
-import type { AlreadyThere } from '../shared/browser-already-there'
+import { ALREADY_THERE_WORDS, type AlreadyThere } from '../shared/browser-already-there'
 import { startListFromFile } from '../electron/features/browser/list-ipc'
 import { createRunAttachments } from '../electron/features/browser/attach-files'
 import { createBrowserWorkTool } from '../electron/browser-request/inspect-tool'
@@ -102,6 +102,7 @@ interface Over {
   older?: true
   /** What is seen at the site before the first row (absent: seen to the end, none of the rows). */
   look?: BrowserListsDeps['look']
+  now?: () => number
 }
 const NONE_THERE: AlreadyThere = { there: {}, pages: 1, all: true, upTo: '' }
 
@@ -180,7 +181,7 @@ function world(subject: Subject, over: Over = {}) {
       return { words: 'x' }
     } finally { running-- }
   }
-  const wire = () => wireBrowserLists({ server: () => 's', userId: () => 'u-1', work, look: over.look ?? (async () => NONE_THERE), api: server.requestsApi as never, store, log: { warn: () => {} } })
+  const wire = () => wireBrowserLists({ server: () => 's', userId: () => 'u-1', work, look: over.look ?? (async () => NONE_THERE), api: server.requestsApi as never, store, log: { warn: () => {} }, ...(over.now ? { now: over.now } : {}) })
   let lists = wire()
   open.push(() => lists.clear())
   let card = ''
@@ -1383,6 +1384,58 @@ describe('rows that are at the site already', () => {
     const v = await w.until(x => !!x.first?.places)
     assert.notEqual(v.first!.row, 0)
     await w.act({ do: 'pause' })
+  })
+
+  describe('pressed on another day', () => {
+    const DAY = 24 * 60 * 60 * 1000
+    /** At the table before the one press, a day after the site was looked at; what the next look says is told with `answer`. */
+    const nextDay = async () => {
+      let day = 0
+      const h = held()
+      const w = world(FURNITURE, { look: h.look, now: () => Date.now() + day * DAY })
+      w.start()
+      h.asked[0].answer(seen({}))
+      await w.first()
+      await w.first()
+      await w.until(v => v.phase === 'rest')
+      day = 1
+      return { w, h, sent: w.site.length, left: FURNITURE.table.rows.length - w.site.length }
+    }
+    it('the site is looked at first: nothing new there, and the same press sends', async () => {
+      const { w, h, sent, left } = await nextDay()
+      const pressed = w.pressRest()
+      await new Promise(r => setTimeout(r, 5))
+      assert.deepEqual([w.view().look, w.site.length], [{ state: 'looking' }, sent])
+      // Those this list sent itself are there because of it.
+      const mine = states(w.view()).flatMap((s, row) => (s === 'done' ? [[row, LINE]] : []))
+      assert.equal(mine.length, sent)
+      h.asked[1].answer(seen(Object.fromEntries(mine)))
+      await pressed
+      const v = await w.until(x => x.phase === 'finished')
+      assert.deepEqual([w.site.length, states(v).filter(s => s === 'done').length], [sent + left, sent + left])
+    })
+    for (const answer of ['there', null] as const) {
+      it(`${answer ? 'a row there now' : 'no look at all'}: nothing goes, it is said, and the next press goes on`, async () => {
+        const { w, h, sent, left } = await nextDay()
+        const row = states(w.view()).lastIndexOf('todo')
+        const pressed = w.pressRest()
+        await new Promise(r => setTimeout(r, 5))
+        h.asked[1].answer(answer && seen({ [row]: LINE }))
+        await pressed
+        assert.deepEqual([w.view().phase, w.site.length, w.view().message, w.view().look?.state], ['rest', sent, ALREADY_THERE_WORDS.lookedAnew, answer ? 'seen' : 'not-seen'])
+        await w.pressRest()
+        await w.until(x => x.phase === 'finished')
+        assert.deepEqual([w.site.length, h.asked.length], [sent + left - (answer ? 1 : 0), 2])
+      })
+    }
+    it('［ここで止める］ ends that look too, and nothing goes', async () => {
+      const { w, h, sent } = await nextDay()
+      const pressed = w.pressRest()
+      await new Promise(r => setTimeout(r, 5))
+      await w.act({ do: 'pause' })
+      await pressed
+      assert.deepEqual([h.asked[1].signal.aborted, w.view().phase, w.site.length], [true, 'stopped', sent])
+    })
   })
 
   it('no line of the site, nor how far it was seen, is in what the AI hears: not when it asks, nor asking again once it was seen', async () => {

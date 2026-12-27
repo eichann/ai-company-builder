@@ -60,6 +60,7 @@ import { browserPromiseState, browserPromiseValueKey, buildBrowserRunPromise, ty
 import { createWorkCards, stopAsks, type WorkCard, type WorkCardsDeps, type WorkRequest } from './work-cards'
 import type { BrowserFramesApi, BrowserLinesAnswer, BrowserRunsApi } from './lines-api'
 import { sendEnd } from './pending-ends'
+import { logAmount, logId, safeLog } from '../../app-log'
 import type { PreviewOperator } from './preview'
 import { CARRIED_WORDS, carriedUnseen, carriedWordsForAi, type WorkValue } from '../../../shared/browser-carried'
 import type { Pointed } from '../../../shared/browser-point'
@@ -451,7 +452,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       goesOn?.use()
       // A value's label names a field, it is never typed: told to the operator with the files hidden like the request (Codex
       // review of #1629). The promise keeps the labels as said (a Skill's field binds by its label).
-      const person: WorkPerson = { said: (input.said ?? []).map(hide), values: (input.values ?? []).map(v => ({ label: hide(v.label), value: v.value })), ...(decided ? { decided: [decided] } : {}) }
+      const person: WorkPerson = { said: (input.said ?? []).map(hide), values: (input.values ?? []).map(v => ({ label: hide(v.label), value: v.value, ...(v.from ? { outside: true as const } : {}) })), ...(decided ? { decided: [decided] } : {}) }
       // The consultation AI's request is withheld only when the Skill's steps are what the operator works from: a Skill with
       // no steps here (none in it, or a company without the company folder) keeps the request, as before (Codex review).
       const skillRun = steps !== null
@@ -565,10 +566,11 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       }
       /** The card's question about a write outside the promise: true once the person said 「書いてよい」 and the server took it. */
       const askPerson = async (q: PromiseAsk): Promise<'allowed' | 'denied' | 'failed'> => {
-        if (!promised || !deps.api.framePromiseAdd) return 'failed'
+        if (!promised || (q.addition && !deps.api.framePromiseAdd)) return 'failed'
         // Never past the work's own operating time: an answer after it could no longer be sent (independent review).
         const until = Math.min(now() + ASK_MS, Date.parse(run.expiresAt) || now() + ASK_MS, workUntil.at)
         if (!(await up.mayWrite(q, { until, signal: cut.signal }))) return 'denied'
+        if (!q.addition || !deps.api.framePromiseAdd) return 'allowed'
         const a = await deps.api.framePromiseAdd(companyId, run.runId, q.addition).catch((): BrowserLinesAnswer => ({ kind: 'no-answer' }))
         if (a.kind !== 'ok') return 'failed'
         added.push(q.addition)
@@ -669,6 +671,11 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         ...(input.row ? { application: (row => () => row)(input.row) } : {}),
         given: input.values ?? [],
         known: [...(input.values ?? []), ...(plan ? workPlanPromiseValues(plan.values, input.values ?? []) : [])],
+        ...(run.source === 'adhoc' && !trial ? {
+          comparesEntered: (n: { fields: number; entered: number; asked: number }) => (deps.log ?? safeLog).info('[browser] a one-off write compared with what was shown', {
+            run: logId(run.runId), fields: logAmount(n.fields, ''), entered: logAmount(n.entered, ''), asked: logAmount(n.asked, ''),
+          }),
+        } : {}),
         // The files this run put into the page, by field: a write carrying one is built from these copies.
         ...(runFiles ? { attachments: (files => () => files.approved())(runFiles) } : {}),
         // 事前テスト: the first fitting write goes to the server's judgment instead of a permit; the work ends with it.

@@ -52,9 +52,12 @@ export const leftOutBefore = (run: ListRun, rows: readonly number[], known: read
   edits: { ...run.edits, go: Object.fromEntries(rows.map(row => [row, false])) },
 })
 
-/** Seen at the site before anything went in, by row with the site's line: they stay out. `fixed`: put right by the member while it was looked at. */
+/**
+ * Seen at the site, by row with the site's line: of the rows not sent yet, they stay out (one this list sent is there because
+ * of it). `fixed`: put right by the member while it was looked at.
+ */
 export const markThere = (run: ListRun, there: Readonly<Record<number, string>>, fixed: (row: number) => boolean): ListRun => onward({
-  ...run, states: { ...run.states, ...Object.fromEntries(Object.entries(there).map(([row, line]) => [row, { ...run.states[Number(row)], state: 'todo', there: { line, ...(fixed(Number(row)) ? { fixed: true } : {}) } }])) },
+  ...run, states: { ...run.states, ...Object.fromEntries(Object.entries(there).filter(([row]) => stateOf(run, Number(row)) === 'todo').map(([row, line]) => [row, { ...run.states[Number(row)], state: 'todo', there: { line, ...(fixed(Number(row)) ? { fixed: true } : {}) } }])) },
 })
 
 /**
@@ -185,7 +188,9 @@ export const stopped = (run: ListRun, stop: ListStop): ListRun => ({ ...run, pha
  */
 export function answered(run: ListRun, row: number, was: boolean | 'taken'): ListRun {
   if (stateOf(run, row) !== 'unknown') return run
-  const states = put(run, row, was === 'taken' ? { state: 'done', unseen: true } : was ? { state: 'done', byPerson: true } : { state: 'not-sent' })
+  // Seen at the site before it went: it still was, whatever became of it.
+  const { there } = run.states[row]
+  const states = put(run, row, { ...(was === 'taken' ? { state: 'done', unseen: true } : was ? { state: 'done', byPerson: true } : { state: 'not-sent' }), ...(there ? { there } : {}) })
   const next = { ...run, states, stop: null, ...(was ? firstIn(run, row) : {}), missed: 0 }
   return onward({ ...next, phase: phaseOf(next) })
 }
@@ -230,5 +235,6 @@ export function reopened(run: ListRun, account?: string): ListRun {
   const row = run.table.rows.findIndex((_, i) => ['sending', 'unknown'].includes(stateOf(run, i)))
   // Why it stood still already is still so.
   if (row < 0 && run.stop && run.stop.kind !== 'login') return run
-  return row >= 0 ? stopped({ ...run, states: put(run, row, { state: 'unknown' }) }, { kind: 'unknown', row }) : stopped(run, { kind: 'could-not', why: accountUnchecked(run, account) ? LIST_WORDS.reopenedLogin : LIST_WORDS.reopened })
+  const there = run.states[row]?.there
+  return row >= 0 ? stopped({ ...run, states: put(run, row, { state: 'unknown', ...(there ? { there } : {}) }) }, { kind: 'unknown', row }) : stopped(run, { kind: 'could-not', why: accountUnchecked(run, account) ? LIST_WORDS.reopenedLogin : LIST_WORDS.reopened })
 }

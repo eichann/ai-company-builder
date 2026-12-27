@@ -99,6 +99,8 @@ export const ALREADY_THERE_WORDS = Object.freeze({
   /** How far it was seen, and when. */
   how: ({ all, pages, upTo, at }: Extract<ListLook, { state: 'seen' }>, time: (iso: string) => string) =>
     `${time(at)}に、サイトの一覧を${all ? '最後まで見ました' : '見ました。まだ見ていない所があるかもしれません'}（${[`${pages}画面`, ...(upTo ? [upTo] : [])].join('・')}）。`,
+  /** Looked at anew at a press on another day: that press sent nothing. */
+  lookedAnew: '日が変わったので、サイトをもう一度見に行きました。まだ送っていません。確かめてから、もう一度押してください。',
   none: '見た所に、同じ行はありませんでした。',
   changed: (n: number) => `値を直した行が ${n} 件あります。サイトとは、直す前の値で見比べました。`,
 })

@@ -1,0 +1,27 @@
+# 見本の研修の準備: one work divided into records of its own, so one that waits for a person's answer holds up none of the
+# others. No question is declared anywhere: any step's AI may ask. To be copied: ../README.md. Fictional names only.
+id: sample-prepare
+label: 見本の研修の準備
+version: 0.1.0
+kind: official
+contract: 2
+description: 研修の準備を、AI が作る物ごとに分けて進める。1つが人の答えを待つ間も、ほかは進む（見本）
+types: [course, course_part]
+
+steps:
+  divide:
+    label: 準備を分ける
+    for: { type: course, state: dividing }
+    start: ai_turn
+    procedure: { default: steps/divide.md, overridable: true }
+    tools: [records]
+    actions: [course.divided, course.cannot_divide]
+    creates: [course_part]
+  make:
+    label: 準備の物を1つ作る
+    for: { type: course_part, state: making }
+    start: ai_turn
+    procedure: { default: steps/make.md, overridable: true }
+    tools: [records]
+    actions: [course_part.made]
+    creates: []
