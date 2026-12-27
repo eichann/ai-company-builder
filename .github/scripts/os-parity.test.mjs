@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
 import { test } from 'node:test'
-import { added, comparison, pageOf, problemsOf, readList } from './os-parity.mjs'
+import { added, comparison, filesRunBy, pageOf, problemsOf, readList } from './os-parity.mjs'
 
 const FILE = 'tests/a.test.ts'
 const ran = (tests, more = {}) => [{ file: FILE, tests: Object.entries(tests).map(([name, status]) => ({ name, status })), ...more }]
 const list = (names, kind = 'app') => readList(JSON.stringify(names.length ? { [FILE]: [{ kind, why: 'why', tests: names }] } : {}))
+const RAN = new Set([FILE])
 const problems = (results, listed, exists = true) => problemsOf(results, listed, () => exists, [FILE]).map(p => p.text)
 
 test('what does not pass and is not listed is told: failed, skipped, or a file that broke', () => {
@@ -31,10 +33,31 @@ test('two tests of one name pass only together', () => {
 })
 
 test('the list grows only by what Windows cannot or need not have', () => {
-  assert.deepEqual(added(list(['x']), list(['x'])), [])
-  assert.deepEqual(added(list(['x']), list([])), [])
-  assert.deepEqual(added(list(['x']), list(['x', 'y'])), [`${FILE} > y`])
-  assert.deepEqual(added(list([]), list(['y'], 'not-needed')), [])
+  assert.deepEqual(added(list(['x']), list(['x']), RAN), [])
+  assert.deepEqual(added(list(['x']), list([]), RAN), [])
+  assert.deepEqual(added(list(['x']), list(['x', 'y']), RAN), [`${FILE} > y`])
+  assert.deepEqual(added(list([]), list(['y'], 'not-needed'), RAN), [])
+})
+
+test('a file the version before never ran on Windows may bring its tests to the list, once', () => {
+  assert.deepEqual(added(list([]), list(['x', 'y']), new Set(['tests/other.test.ts'])), [])
+  // From the next change on it has been run.
+  assert.deepEqual(added(list(['x', 'y']), list(['x', 'y', 'z']), RAN), [`${FILE} > z`])
+})
+
+test('a file that was run already brings none, be it one test, and be the file itself new to the list', () => {
+  assert.deepEqual(added(list([]), list(['x']), RAN), [`${FILE} > x`])
+  assert.deepEqual(added(list(['x']), list(['x', 'y']), new Set()), [`${FILE} > y`], 'listed before: it was run')
+})
+
+test('what a version ran is asked of its own GROUPS, over the files here now; one that cannot say is refused, not taken as none', async () => {
+  const source = fs.readFileSync(new URL('./os-parity.mjs', import.meta.url), 'utf-8')
+  const whole = await filesRunBy(source)
+  assert.ok(whole.has('tests/real-windows.test.ts') && whole.has('tests/doc-frame-electron.test.ts'))
+  const narrower = await filesRunBy(source.replace(/^  window: .*$/m, ''))
+  assert.ok(narrower.has('tests/real-windows.test.ts') && !narrower.has('tests/doc-frame-electron.test.ts'))
+  await assert.rejects(filesRunBy(source.replace('const GROUPS', 'const OTHERS')))
+  await assert.rejects(filesRunBy('const GROUPS = {}'), /runs no file/)
 })
 
 test('a count stands for tests not named: exactly that many do not pass, and it only goes down', () => {
@@ -42,9 +65,9 @@ test('a count stands for tests not named: exactly that many do not pass, and it 
   assert.deepEqual(problems(ran({ x: 'failed', y: 'passed' }), counted(1)), [])
   assert.match(problems(ran({ x: 'failed', y: 'failed' }), counted(1)).join(), /2 tests .* the list says 1/)
   assert.match(problems(ran({ x: 'passed', y: 'passed' }), counted(1)).join(), /0 tests .* the list says 1/)
-  assert.deepEqual(added(counted(2), counted(1)), [])
-  assert.equal(added(counted(1), counted(2)).length, 1)
-  assert.equal(added(readList('{}'), counted(1)).length, 1)
+  assert.deepEqual(added(counted(2), counted(1), RAN), [])
+  assert.equal(added(counted(1), counted(2), RAN).length, 1)
+  assert.equal(added(readList('{}'), counted(1), RAN).length, 1)
 })
 
 test('the number: of what passes on the Mac, what passes on Windows; a skip, or a file never run, is not a pass', () => {

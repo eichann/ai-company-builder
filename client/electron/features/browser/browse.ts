@@ -177,9 +177,16 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
       const trail = createOperatorTrail('browse', toolset)
       // The server's last refusal of a step, for the consultation AI's words.
       let refusal: Exclude<BrowserLinesAnswer, { kind: 'ok' }> | null = null
+      // The server asks again before every step: the PC, the setting, the stop, the person's level; the lease renewed.
+      const mayGoOn = async (...wait: [{ wait: true }] | []) => {
+        const going = await deps.api.runContinue(companyId, runId, ...wait)
+        if (going.kind === 'ok') return null
+        refusal = going
+        return { reason: going.kind === 'no-answer' ? 'no-answer' as const : 'refused' as const, why: 'server-refused' as const }
+      }
       const got = await operatePage({
         win,
-        operator: { toolset, ask: turn => operator.step({ cli: resolved.cli, model: operator.model, parentEnv, prompt: 'browse', toolset, ...turn }) },
+        operator: { toolset, prompt: 'browse', ask: turn => operator.step({ cli: resolved.cli, model: operator.model, parentEnv, prompt: 'browse', toolset, ...turn }) },
         task: {
           host, items: input.items.length, values: [],
           material: turn => browseMaterial({ task: input.task, items: input.items, ...turn }),
@@ -196,13 +203,7 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
           // `whyNot` is told in this run's own reasons below; the loop only passes it on.
           current, whyNot: () => 'context-changed', steps: L.rounds, timeLeft: () => deadline - now(), signal: cut.signal,
           ...(deps.againMs ? { againMs: deps.againMs } : {}),
-          nextStep: async () => {
-            // The server asks again before every step: the PC, the setting, the stop, the person's level; the lease renewed.
-            const going = await deps.api.runContinue(companyId, runId)
-            if (going.kind === 'ok') return null
-            refusal = going
-            return { reason: going.kind === 'no-answer' ? 'no-answer' : 'refused', why: 'server-refused' }
-          },
+          nextStep: () => mayGoOn(), nextField: () => mayGoOn({ wait: true }),
         },
         record: { trail, log: steps },
       })

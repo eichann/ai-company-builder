@@ -90,6 +90,7 @@ test('型の定義が入ってくる道は、ここで確かめた道だけ（�
     'server/src/lib/push-check/check.ts': 'compares before / after for breaking changes only; the index decides what is stored',
     'server/src/adapters/sqlite/records.ts': 'the repository write itself, and the startup move to a core version (the core definition)',
     'server/src/ports/records.ts': 'the port',
+    'plugin-kit/src/flow.ts': 'draws a type before its package is whole (acb-kit flow); nothing is stored',
     'plugin-kit/src/reference.ts': 'checks a made-up example to list what may be written (acb-kit reference); nothing is stored',
   }
   const PATTERN = /\b(parseTypeFile|validateTypeDefinition|insertTypeVersion)\s*\(|INSERT INTO record_types\b/

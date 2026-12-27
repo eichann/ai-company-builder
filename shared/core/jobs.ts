@@ -948,8 +948,9 @@ export function jobConsentCanonical(definition: JobDefinition): string {
  * Reading a stored version (jobs.md "Shapes this build does not know", stage 4-0): its definition when its
  * `schema` is one `known` lists (by default this build's `JOB_SCHEMAS`) and the stored text says the same schema;
  * null otherwise — a newer shape (a later build wrote it, then the server was rolled back), or a text that is not
- * a definition. A null definition is never run, retried, claimed, approved or accepted, and never crashes a reader.
- * A known schema is returned exactly as stored (schema 1 byte for byte as before).
+ * a definition — or a plugin step's job (schema 7) whose trigger this build does not know: its events are added inside the
+ * schema, and one read as another would start the step on the wrong event. A null definition is never run, retried, claimed,
+ * approved or accepted, and never crashes a reader. A known one is returned exactly as stored (schema 1 byte for byte as before).
  */
 export function storedJobDefinition(v: { schema: number; definition: string }, known: readonly number[] = JOB_SCHEMAS): JobDefinition | null {
   if (!known.includes(v.schema)) return null
@@ -960,6 +961,7 @@ export function storedJobDefinition(v: { schema: number; definition: string }, k
     return null
   }
   if (!parsed || typeof parsed !== 'object' || (parsed as { schema?: unknown }).schema !== v.schema) return null
+  if (v.schema === JOB_PLUGIN_STEP_SCHEMA && !isKnownJobTrigger((parsed as { trigger?: unknown }).trigger)) return null
   return parsed as JobDefinition
 }
 

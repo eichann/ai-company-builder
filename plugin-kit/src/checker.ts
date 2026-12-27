@@ -221,43 +221,53 @@ const HELPER_OPS: Record<string, string> = {
 const CHAT_RE = /AI\s*に(?:相談|聞く|質問|話しかけ)|チャット|\b(?:chat|consult)[-_ ]?(?:panel|box|input|log|messages?|send)\b|相談(?:する|欄|の欄)/i
 const ON_SCREEN = { from: 'plugin', by: 'person' } as const
 
-const fromStates = (t: TypeDefinition, from: string[] | null): string[] => from ?? t.states.filter(s => !t.final.includes(s))
+export const fromStates = (t: TypeDefinition, from: string[] | null): string[] => from ?? t.states.filter(s => !t.final.includes(s))
 /** A person may run it: `who` names someone other than the AI or the system, and a person's screen may call it. */
-const byAPerson = (a: ActionDef): boolean => a.who.some(w => w !== 'ai' && w !== 'system') && (reaches(a, { from: 'core', by: 'person' }) || reaches(a, ON_SCREEN))
+export const byAPerson = (a: ActionDef): boolean => a.who.some(w => w !== 'ai' && w !== 'system') && (reaches(a, { from: 'core', by: 'person' }) || reaches(a, ON_SCREEN))
 /** The fields through which a record is someone's turn (plugin-steps.ts: an `ai_turn` step runs for its assignee or next actor). */
 const TURN_FIELDS = ['assignee', 'next_actor']
+
+/** What is open in a type's flow, state by state: said by the check here, and by the flow picture (flow.ts) in a client's words. */
+export interface StateProblem { kind: 'no-way-out' | 'not-reached' | 'ai-no-human'; state: string }
+
+export function stateProblems(t: TypeDefinition): StateProblem[] {
+  const actions = Object.values(t.actions)
+  // A type without actions (a 相手, a reference list) is not a flow: nothing waits on it.
+  if (actions.length === 0) return []
+  const out: StateProblem[] = []
+  const leaves = (s: string) => actions.some(a => fromStates(t, a.from).includes(s) && a.to !== null && a.to !== s)
+  // Reachable: walked from where records start (a loop of states nothing enters is not reached).
+  const reached = new Set<string>([...(t.initial ? [t.initial] : []), ...(t.createStates ?? [])])
+  for (let grew = true; grew;) {
+    grew = false
+    for (const a of actions) {
+      if (a.to && !reached.has(a.to) && fromStates(t, a.from).some(s => reached.has(s))) { reached.add(a.to); grew = true }
+    }
+  }
+  for (const state of t.states) {
+    if (!t.final.includes(state) && !leaves(state)) out.push({ kind: 'no-way-out', state })
+    if (!reached.has(state) && t.initial !== null) out.push({ kind: 'not-reached', state })
+  }
+  for (const state of aiTurnStates(t)) {
+    // A person takes the work back: an action they can run from a screen that moves the record out of the AI's state.
+    if (!actions.some(a => fromStates(t, a.from).includes(state) && byAPerson(a) && a.to !== null && a.to !== state)) out.push({ kind: 'ai-no-human', state })
+  }
+  return out
+}
+
+const STATE_FINDINGS: Record<StateProblem['kind'], { rule: RuleId; severity: Severity; say: (state: string) => string }> = {
+  'no-way-out': { rule: 'dead-end', severity: 'error', say: s => `状態「${s}」は終わりの状態ではないのに、ここから動く操作がありません。仕事がここで止まったままになります（final に入れるか、出ていく操作を足してください）` },
+  'not-reached': { rule: 'dead-end', severity: 'warning', say: s => `状態「${s}」にはどの操作でもたどり着きません` },
+  'ai-no-human': { rule: 'ai-turn-no-human', severity: 'error', say: s => `状態「${s}」は AI の番ですが、人がこの状態から先へ動かす操作がありません。AI が止まったとき、人が引き取れません（who に担当などの人を入れ、via に screen か plugin を含み、to で別の状態へ移る操作を足してください）` },
+}
 
 /** Dead ends, unreachable states, AI turns nobody can take back, steps that never start. */
 export function flowFindings(manifest: PluginManifest, types: Record<string, TypeDefinition>): Finding[] {
   const out: Finding[] = []
   for (const [name, t] of Object.entries(types)) {
-    const actions = Object.values(t.actions)
-    // A type without actions (a 相手, a reference list) is not a flow: nothing waits on it.
-    if (actions.length === 0) continue
-    const leaves = (s: string) => actions.some(a => fromStates(t, a.from).includes(s) && a.to !== null && a.to !== s)
-    // Reachable: walked from where records start (a loop of states nothing enters is not reached).
-    const reached = new Set<string>([...(t.initial ? [t.initial] : []), ...(t.createStates ?? [])])
-    for (let grew = true; grew;) {
-      grew = false
-      for (const a of actions) {
-        if (a.to && !reached.has(a.to) && fromStates(t, a.from).some(s => reached.has(s))) { reached.add(a.to); grew = true }
-      }
-    }
-    for (const s of t.states) {
-      if (!t.final.includes(s) && !leaves(s)) {
-        out.push({ rule: 'dead-end', severity: 'error', where: `types/${name}.md: ${s}`, message: `状態「${s}」は終わりの状態ではないのに、ここから動く操作がありません。仕事がここで止まったままになります（final に入れるか、出ていく操作を足してください）` })
-      }
-      if (!reached.has(s) && t.initial !== null) {
-        out.push({ rule: 'dead-end', severity: 'warning', where: `types/${name}.md: ${s}`, message: `状態「${s}」にはどの操作でもたどり着きません` })
-      }
-    }
-    const aiStates = aiTurnStates(t)
-    for (const s of aiStates) {
-      // A person takes the work back: an action they can run from a screen that moves the record out of the AI's state.
-      const takeBack = actions.some(a => fromStates(t, a.from).includes(s) && byAPerson(a) && a.to !== null && a.to !== s)
-      if (!takeBack) {
-        out.push({ rule: 'ai-turn-no-human', severity: 'error', where: `types/${name}.md: ${s}`, message: `状態「${s}」は AI の番ですが、人がこの状態から先へ動かす操作がありません。AI が止まったとき、人が引き取れません（who に担当などの人を入れ、via に screen か plugin を含み、to で別の状態へ移る操作を足してください）` })
-      }
+    for (const p of stateProblems(t)) {
+      const { rule, severity, say } = STATE_FINDINGS[p.kind]
+      out.push({ rule, severity, where: `types/${name}.md: ${p.state}`, message: say(p.state) })
     }
   }
   const all = typesWithCore(types)
