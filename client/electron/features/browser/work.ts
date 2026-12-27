@@ -741,6 +741,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         return said(TW.forAi[seen.outcome])
       }
       const held = writer.records()
+      const lookAgain = createLookAgain(current, deps.lookAgainAtMs)
       /**
        * The write ledger's machine check (agent-browser.md "The write ledger across requests"): the write in doubt (the one
        * with a permit; nothing more was permitted after it) read back at its very address — read before it, no other write
@@ -765,7 +766,6 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
           .catch((): BrowserLinesAnswer => ({ kind: 'no-answer' }))
         return told.kind === 'ok'
       }
-      const lookAgain = createLookAgain(current, deps.lookAgainAtMs)
       const inDoubtFirst = held.find(r => r.outcome === 'unknown' && typeof r.write === 'number')
       const landed = await readBack(inDoubtFirst) ? inDoubtFirst : undefined
       const records = landed ? held.map(r => (r === landed ? { ...r, outcome: 'done' as const, status: null, signedOut: undefined } : r)) : held
