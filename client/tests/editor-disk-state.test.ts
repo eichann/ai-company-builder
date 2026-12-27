@@ -9,8 +9,10 @@ import {
   decideSave,
   editorOverwriteBackupPlan,
   withExternal,
+  withTyped,
   type EditorFileState,
 } from '../shared/editor-disk-state'
+import { NOT_TEXT } from '../shared/file-text'
 
 const clean = (text: string): EditorFileState => ({ content: text, originalContent: text })
 const dirty = (base: string, mine: string): EditorFileState => ({ content: mine, originalContent: base })
@@ -126,6 +128,30 @@ test('a compare choice acts only on the version the member was shown', () => {
   assert.deepEqual(decideCompareChoice(dirty('v1', 'mine'), 'ai', null), { action: 'compare-again', external: { kind: 'deleted' } })
   // The disk now holds the edits themselves: nothing left to choose.
   assert.deepEqual(decideCompareChoice(dirty('v1', 'mine'), 'ai', 'mine'), { action: 'already-saved' })
+})
+
+test('a file that is not text holds nothing to save, and shows its text once it is text again', () => {
+  const f = applyDiskDecision(clean('v1'), decideOnDiskEvent(clean('v1'), NOT_TEXT))
+  assert.equal(f.notText, true)
+  assert.equal(f.content, '')
+  assert.deepEqual(decideOnDiskEvent(f, NOT_TEXT), { action: 'none' })
+  assert.equal(withTyped(f, 'the last text of the editor going away'), f)
+  assert.deepEqual(decideSave({ ...f, content: 'typed' }, 'v1'), { action: 'refuse' })
+  // Empty text is text: the tab must not stay closed to editing.
+  const back = applyDiskDecision(f, decideOnDiskEvent(f, ''))
+  assert.equal(back.notText, false)
+  assert.deepEqual(decideSave({ ...back, content: 'typed' }, ''), { action: 'write', recreate: false })
+})
+
+test('edits, and the disk is no longer text: kept in the tab, never saved over it by any of the ways', () => {
+  const f = dirty('v1', 'mine')
+  const held = applyDiskDecision(f, decideOnDiskEvent(f, NOT_TEXT))
+  assert.deepEqual(held.external, { kind: 'not-text' })
+  assert.equal(held.content, 'mine')
+  assert.equal(canAutosave(held), false)
+  assert.deepEqual(decideSave(f, NOT_TEXT), { action: 'refuse' })
+  assert.deepEqual(decideCompareChoice(f, 'v2', NOT_TEXT), { action: 'compare-again', external: { kind: 'not-text' } })
+  assert.deepEqual(decideOnDiskEvent(held, 'v1'), { action: 'clear' })
 })
 
 test('backup location: .backups/<ts>_editor_overwrite/<rel>', () => {
