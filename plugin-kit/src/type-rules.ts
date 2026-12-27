@@ -1,7 +1,7 @@
 /**
  * A type's `rules` as the kit shows them: which records of the sample company do not meet one today (said before a
- * rule is added: nothing is refused for them, until someone changes what the rule speaks of), and a rule no action
- * lets anyone meet.
+ * rule is added: nothing is refused for them, until someone changes what the rule speaks of), a rule no action
+ * lets anyone meet, and a `who_unless` whose field may still be empty where the action is pressed.
  */
 import { unmetRules, type PluginManifest, type TypeDefinition } from './contract'
 import type { SampleData } from './sample-data'
@@ -38,5 +38,35 @@ export function unreachableNeeds(manifest: Pick<PluginManifest, 'uses'>, t: Type
   return Object.entries(t.rules ?? {}).flatMap(([rule, r]) => {
     const fields = [...new Set(r.need.map(n => n.field))].filter(f => !settable.has(f))
     return fields.length > 0 ? [{ rule, fields }] : []
+  })
+}
+
+/**
+ * `who_unless` holds an action back only while its field has the value named: an empty field holds nothing back. The
+ * fields that may still be empty in a state the action is pressed from, by the type's own actions: from where a record
+ * may start (a value given as it is made is not counted on), a field stops being empty only past an action that asks for
+ * it. Told, not stopped: 「返事が来た」 being empty may well mean that the action is free.
+ */
+export function emptyGuards(t: TypeDefinition): Array<{ action: string; field: string; states: string[] }> {
+  const actions = Object.values(t.actions)
+  const from = (a: { from: string[] | null }) => a.from ?? t.states.filter(s => !t.final.includes(s))
+  const mayBeEmptyIn = (field: string): Set<string> => {
+    const open = new Set([...(t.initial ? [t.initial] : []), ...(t.createStates ?? [])])
+    for (let grew = true; grew;) {
+      grew = false
+      for (const a of actions) {
+        const fills = Object.prototype.hasOwnProperty.call(a.args, field) && !a.optional?.includes(field)
+        if (a.to && !fills && !open.has(a.to) && from(a).some(s => open.has(s))) { open.add(a.to); grew = true }
+      }
+    }
+    return open
+  }
+  return Object.entries(t.actions).flatMap(([action, a]) => {
+    const fields = [...new Set(Object.values(a.whoUnless ?? {}).flatMap(c => Object.keys(c)))]
+    return fields.flatMap(field => {
+      const open = mayBeEmptyIn(field)
+      const states = from(a).filter(s => open.has(s))
+      return states.length > 0 ? [{ action, field, states }] : []
+    })
   })
 }

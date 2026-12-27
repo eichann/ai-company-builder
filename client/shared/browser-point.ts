@@ -606,6 +606,11 @@ function readRowValue(item: PointItem, cells: readonly string[], words: string):
   return oneValue(readAt(readings(item, cells.join(CELLS)), named))
 }
 
+/** The value a cell of a file holds, the cell alone. */
+export const readCell = (item: PointItem, cell: string): PointValue => oneValue(readings(item, said(cell)).map(r => r.value))
+/** A scale is written in these words (千円, 単位：百万円, %): the numbers beside them are not what they seem. */
+export const saysScale = (text: string): boolean => SCALE.test(said(text))
+
 // ── The AI's part ───────────────────────────────────────────────────────────────────────────────────────────────────
 
 export const BROWSER_POINT_PROMPT = [

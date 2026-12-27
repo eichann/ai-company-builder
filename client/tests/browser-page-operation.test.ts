@@ -17,7 +17,7 @@ import type { RunAttachments } from '../electron/features/browser/attach-files'
 import type { BrowserLinesAnswer } from '../electron/features/browser/lines-api'
 import type { PreviewOperator } from '../electron/features/browser/preview'
 import { wireBrowserWork } from '../electron/features/browser/work'
-import { fieldNow, readBrowserPageSnapshot, typedResult, type BrowserActResult, type BrowserAim, type BrowserBrowseAction, type BrowserBrowseSurface, type BrowserWorkHooks } from '../shared/browser-browse'
+import { fieldNow, readBrowserPageSnapshot, typedResult, type BrowserActHow, type BrowserActResult, type BrowserAim, type BrowserBrowseAction, type BrowserBrowseSurface, type BrowserWorkHooks } from '../shared/browser-browse'
 import { BROWSER_OPERATOR_TOOLSETS, browserToolsetPrompt, type BrowserOperatorToolset } from '../shared/browser-operator-toolsets'
 import { BROWSER_WORK_WORDS as WORK_WORDS, WORK_NOT_PRESSED_WHILE_SENDING, WORK_SAVE_UNKNOWN, workRetrySentence, workWordsForAi, type HeldPageWrite } from '../shared/browser-frame-writes'
 import type { WorkStopReason } from '../shared/browser-work-outcome'
@@ -51,7 +51,7 @@ interface World {
   /** The asks (from 1) that get no answer (`true`: every one). */
   operatorFails?: true | number[]
   aim?: (a: BrowserBrowseAction) => BrowserAim
-  act?: (a: BrowserBrowseAction, signal: AbortSignal) => BrowserActResult | Promise<BrowserActResult>
+  act?: (a: BrowserBrowseAction, signal: AbortSignal, how?: BrowserActHow) => BrowserActResult | Promise<BrowserActResult>
   /** The page has these text fields too (refs from 11), and a select (ref 10). */
   fields?: number
   now?: () => number
@@ -105,9 +105,9 @@ function world(o: World) {
     },
     async screenshot() { call('screen'); return { mediaType: 'image/jpeg', data: new Uint8Array([1]), width: 800, height: 600 } },
     ...(o.aim ? { async aim(a: BrowserBrowseAction) { call('aim'); return o.aim!(a) } } : {}),
-    async act(a, signal) {
+    async act(a, signal, how) {
       actSignals.push(signal); call(`act ${a.do}`)
-      const r = await o.act?.(a, signal) ?? { outcome: 'ok' as const }
+      const r = await o.act?.(a, signal, how) ?? { outcome: 'ok' as const }
       if ((a.do === 'type' || a.do === 'select') && a.ref !== undefined) holds.set(a.ref, a.do === 'select' ? a.option : r.typed?.value ?? a.text)
       return r
     },
@@ -770,11 +770,12 @@ test('the same value put again after a fill with a lost write, and no write afte
     const site = new Map<number, string>()
     let holds = new Map<number, string>()
     const texts: string[] = []
+    const opened: Array<boolean | undefined> = []
     let filledOnce = false
     let hooks: BrowserWorkHooks = undefined as never
-    const act = async (a: BrowserBrowseAction): Promise<BrowserActResult> => {
+    const act = async (a: BrowserBrowseAction, _signal: AbortSignal, how?: BrowserActHow): Promise<BrowserActResult> => {
       await new Promise(r => setTimeout(r, 30))
-      if (a.do === 'go') { holds = new Map(site); return { outcome: 'ok' } }
+      if (a.do === 'go') { opened.push(how?.reopen); holds = new Map(site); return { outcome: 'ok' } }
       if (a.do !== 'type' || a.ref === undefined) return { outcome: 'ok' }
       const { ref, text } = a
       texts.push(text)
@@ -789,8 +790,9 @@ test('the same value put again after a fill with a lost write, and no write afte
     const list = fields(3)
     const one = list.map(f => JSON.stringify({ do: 'type', ...f }))
     const reopened = saved === 'reopen'
+    const GO = '{"do":"go","path":"/items/7"}'
     const w = await filled({
-      answers: [FILL(list), ...(reopened ? [one[1], '{"do":"go","path":"/items/7"}', ...one.slice(1)] : one), '{"do":"type","ref":15,"text":"メモ"}', DONE], writeStartMs: 80, pressGapMs: 150, act, on: (c, x) => { hooks = x.hooks; if (c === 'ask 2') filledOnce = true }, fieldsNow: refs => refs.map(r => holds.get(r) ?? null), ...(frames ? { frames: structuredClone(frames) as never } : {}),
+      answers: [FILL(list), ...(reopened ? [one[1], GO, ...one.slice(1), one[0], GO] : one), '{"do":"type","ref":15,"text":"メモ"}', DONE], writeStartMs: 80, pressGapMs: 150, act, on: (c, x) => { hooks = x.hooks; if (c === 'ask 2') filledOnce = true }, fieldsNow: refs => refs.map(r => holds.get(r) ?? null), ...(frames ? { frames: structuredClone(frames) as never } : {}),
     })
     assert.equal(texts.includes(''), false, name)
     assert.deepEqual([w.told(1)[0].outcome, w.told(1)[0].filled], ['stopped', 0], name)
@@ -802,7 +804,49 @@ test('the same value put again after a fill with a lost write, and no write afte
     const own = (w.jobs.at(-1)!.material as { history: Entry[] }).history.at(-1) as Entry & { saved?: string }
     assert.deepEqual([own.ref, own.outcome, own.saved], [15, 'ok', undefined], name)
     if (frames) assert.deepEqual([...site].sort(), list.map(f => [f.ref, f.text]), name)
-    if (reopened) assert.ok((w.told(5).slice(3) as Array<{ outcome: string; saved?: string }>).every(e => e.outcome === 'ok' && e.saved === undefined), 'opened again, a typing the page heard is told as any other')
+    // What a field holds once the page was opened again came from the site: the same words are not told twice.
+    if (reopened) assert.deepEqual((w.told(7) as Array<{ outcome: string; saved?: string }>).slice(2).filter(e => e.outcome !== 'ok' || e.saved !== undefined), [])
+    assert.deepEqual(opened, reopened ? [true, false] : [], name)
+  }
+})
+
+test('after a fill with a lost write, a page gone back to, or one that did not open again, does not count as opened: the same value put again is told', async () => {
+  const list = fields(3)
+  const same1 = JSON.stringify({ do: 'type', ...list[1] })
+  const GO = '{"do":"go","path":"/items/7"}'
+  for (const [name, after, goes, asked] of [
+    ['another page, then back to the kept one', ['{"do":"go","path":"/items"}', '{"do":"back"}', same1], ['ok'], [false]],
+    ['opened again, away and back', [same1, GO, '{"do":"back"}', same1], ['ok'], [true]],
+    ['the page did not open', [same1, GO, same1, GO], ['failed', 'ok'], [true, true]],
+  ] as const) {
+    const kept = new Map<number, string>()
+    let holds = kept
+    const opened: Array<boolean | undefined> = []
+    let hooks: BrowserWorkHooks = undefined as never
+    const w = await filled({
+      answers: [FILL(list), ...after, DONE], writeStartMs: 80, pressGapMs: 150,
+      frames: [{ frame: 1, method: 'PATCH', path: '/items/7', fields: {}, max: 20, used: 0, left: 20 }] as never,
+      on: (_c, x) => { hooks = x.hooks },
+      fieldsNow: refs => refs.map(r => holds.get(r) ?? null),
+      // The page hears a change only; back shows it as it was left.
+      act: async (a: BrowserBrowseAction, _signal: AbortSignal, how?: BrowserActHow): Promise<BrowserActResult> => {
+        await new Promise(r => setTimeout(r, 30))
+        if (a.do === 'back') { holds = kept; return { outcome: 'ok' } }
+        if (a.do === 'go') {
+          const outcome = goes[opened.push(how?.reopen) - 1]
+          if (outcome === 'ok') holds = new Map()
+          return { outcome }
+        }
+        if (a.do !== 'type' || a.ref === undefined) return { outcome: 'ok' }
+        const { ref, text } = a
+        if (holds.get(ref) !== text) setTimeout(() => void hooks.holdWrite({ ...save(0), method: 'PATCH', url: `https://${HOST}/items/7`, body: { kind: 'text', text: JSON.stringify({ [`f${ref}`]: text }) }, send: steps => save(30).send(steps) }), 50)
+        holds.set(ref, text)
+        return same()
+      },
+    })
+    const last = (w.jobs.at(-1)!.material as { history: Array<Entry & { do: string; saved?: string }> }).history.filter(e => e.do === 'type').at(-1)
+    assert.deepEqual([last?.outcome, last?.saved], ['stopped', WORK_SAVE_UNKNOWN['unknown-reopen']], name)
+    assert.deepEqual(opened, asked, name)
   }
 })
 

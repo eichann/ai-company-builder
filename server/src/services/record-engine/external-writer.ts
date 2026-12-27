@@ -102,6 +102,9 @@ export type ExternalRecordResult =
 /** The fields that put a person in charge of a record or next to act on it: who is told of a change. */
 const PEOPLE_FIELDS = ['assignee', 'next_actor'] as const
 
+/** A title from outside is cut to this. */
+const TITLE_MAX = 200
+
 export function createExternalRecordWriter(deps: Pick<RecordEngineDeps, 'companyData' | 'transactions' | 'clock' | 'ids' | 'isMember' | 'roleOf' | 'notify' | 'recordChanged' | 'recordWritten' | 'typeRetirement'>) {
   /** The values of a write the record would keep, and what is said of the others. */
   function keptValues(companyId: string, def: TypeDefinition, given: Readonly<Record<string, unknown>>): { fields: Record<string, LedgerValue>; problems: string[] } {
@@ -138,6 +141,26 @@ export function createExternalRecordWriter(deps: Pick<RecordEngineDeps, 'company
         // A person's own write is their OK of an `ok_by` naming them, by the engine's one rule (`writerOk`).
         writerOks: w.writerOks ?? (w.author === undefined ? undefined : authorOks(w.type, w.recordId, w.author)),
       })
+    },
+
+    /**
+     * Of `given` (values read outside, after `apply`), what the record does not hold: `not-kept`, a value it cannot keep
+     * (too long); `behind`, one it could, but the record was not written. Compared as `apply` keeps them. Its own fields
+     * only: the title and summary are never written outside (plugin-mapping.ts). Reads only.
+     */
+    notHeld(companyId: string, recordId: string, given: Readonly<Record<string, unknown>>): Map<string, 'not-kept' | 'behind'> {
+      const out = new Map<string, 'not-kept' | 'behind'>()
+      const records = deps.companyData.forCompany(companyId).records
+      const row = records.byIds([recordId])[0]
+      const def = row && currentTypes(records).get(row.type)?.definition
+      if (!def) return out
+      const { fields } = keptValues(companyId, def, given)
+      const held = JSON.parse(records.states([recordId])[0]?.fields ?? '{}') as Record<string, unknown>
+      for (const f of Object.keys(given)) {
+        if (!Object.prototype.hasOwnProperty.call(fields, f)) out.set(f, 'not-kept')
+        else if ((held[f] ?? null) !== fields[f]) out.set(f, 'behind')
+      }
+      return out
     },
 
     apply(companyId: string, input: ExternalRecordInput): ExternalRecordResult {
@@ -185,7 +208,7 @@ export function createExternalRecordWriter(deps: Pick<RecordEngineDeps, 'company
         const to = [...new Set(named.filter((u): u is string => typeof u === 'string'))]
         if (to.length > 0) { try { deps.notify(companyId, to, { type: def.name, entry, fields: values, ...(input.together ? { together: input.together } : {}) }) } catch { /* the app's own check catches up */ } }
       }
-      const title = input.title === null ? null : input.title.normalize('NFC').slice(0, 200)
+      const title = input.title === null ? null : input.title.normalize('NFC').slice(0, TITLE_MAX)
 
       if (input.recordId === null) {
         const id = newRecordId(def.name, deps.ids.newToken().slice(0, 16))

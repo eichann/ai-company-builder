@@ -11,7 +11,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import Database from 'better-sqlite3'
-import { initDatabase, migratePluginInstallKeyReference, migratePluginOperationCreates, migratePluginTables, migrateRecordTypeSources } from '../../src/db'
+import { initDatabase, migratePluginInstallKeyReference, migratePluginLeftOut, migratePluginOperationCreates, migratePluginTables, migrateRecordTypeSources } from '../../src/db'
 
 const BEFORE = `
   CREATE TABLE companies (id TEXT PRIMARY KEY, name TEXT NOT NULL, slug TEXT NOT NULL UNIQUE, owner_id TEXT NOT NULL, repo_path TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
@@ -125,6 +125,29 @@ describe('plugin_operations for creates (milestone 4)', () => {
     expect(() => conn.prepare("UPDATE plugin_operations SET external_id = '78' WHERE id = 'new-1'").run()).toThrow(/keeps its company/)
     // Another company's record is refused on insert too.
     expect(() => op(conn, 'new-2', 'deal-b', null)).toThrow(/same company/)
+  })
+})
+
+describe('plugin_read_marks.left_out', () => {
+  it('added to a table made before it, whose marks stay; a server from before it still writes there, and leaves it as it is', () => {
+    const conn = new Database(':memory:')
+    initDatabase(conn)
+    conn.exec('ALTER TABLE plugin_read_marks DROP COLUMN left_out')
+    conn.prepare("INSERT INTO companies (id, name, slug, owner_id, created_at, updated_at) VALUES ('a', 'a', 'a', 'u', 'x', 'x')").run()
+    conn.prepare("INSERT INTO plugin_installs (company_id, plugin_id, version, fingerprint, service, connection_id, updated_at, updated_by) VALUES ('a', 'p', '1.0.0', 'f', '', 'c', 'x', 'u')").run()
+    // The statement of the server before the column.
+    const before = (object: string, through: string) => conn.prepare(`
+      INSERT INTO plugin_read_marks (company_id, plugin_id, connection_id, account_id, object, through, read_at) VALUES ('a', 'p', 'c', '9', ?, ?, 'x')
+      ON CONFLICT(company_id, plugin_id, connection_id, account_id, object) DO UPDATE SET through = excluded.through, read_at = excluded.read_at`).run(object, through)
+    before('deal', 't1')
+    initDatabase(conn)
+    migratePluginLeftOut(conn)
+    const rows = () => conn.prepare('SELECT object, through, left_out FROM plugin_read_marks ORDER BY object').all()
+    expect(rows()).toEqual([{ object: 'deal', through: 't1', left_out: '[]' }])
+    conn.prepare("UPDATE plugin_read_marks SET left_out = '[\"7\"]'").run()
+    before('deal', 't2')
+    before('ticket', 't3')
+    expect(rows()).toEqual([{ object: 'deal', through: 't2', left_out: '["7"]' }, { object: 'ticket', through: 't3', left_out: '[]' }])
   })
 })
 

@@ -187,6 +187,7 @@ describe('a timed step runs on its person\'s PC within its step', () => {
     const write = async (w: Json) => (await services.pluginRunGate.runWriteRefusal(alice, { runId: run.id, conversationId: 'conv-sr-1' }, w))?.body.code ?? null
     expect(await write({ kind: 'create', type: 'task' })).toBeNull()
     expect(await write({ kind: 'create', type: 'decision' })).toBe('NOT_IN_STEP')
+    expect([await write({ kind: 'action', type: 'task', action: 'set_due' }), await write({ kind: 'action', type: 'task', action: 'close' })]).toEqual([null, 'NOT_IN_STEP'])
     expect(await write({ kind: 'own-gate' })).toBe('NOT_IN_STEP')
     expect(await services.pluginRunGate.allowsConnectorRole(alice, run.id, 'mail.read')).toBe(false)
   })
