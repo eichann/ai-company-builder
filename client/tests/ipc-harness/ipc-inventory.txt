@@ -155,7 +155,6 @@ contract.invoke companySetup:openWorkingFolder
 contract.invoke config:getAgentEnvPassthrough
 contract.invoke config:getApiKeyStatus
 contract.invoke config:getAuthMode
-contract.invoke config:getBrowserOperatorToolset
 contract.invoke config:getClaudeCodeStatus
 contract.invoke config:getPermissionMode
 contract.invoke config:getServerUrl
@@ -163,7 +162,6 @@ contract.invoke config:hasApiKey
 contract.invoke config:setAgentEnvPassthrough
 contract.invoke config:setApiKey
 contract.invoke config:setAuthMode
-contract.invoke config:setBrowserOperatorToolset
 contract.invoke config:setPermissionMode
 contract.invoke config:setServerUrl
 contract.invoke config:validateServerUrl
@@ -584,7 +582,6 @@ main.handle companySetup:openWorkingFolder @ features/company-setup/ipc.ts (fold
 main.handle config:getAgentEnvPassthrough @ features/settings/ipc.ts ()
 main.handle config:getApiKeyStatus @ features/settings/ipc.ts ()
 main.handle config:getAuthMode @ features/settings/ipc.ts ()
-main.handle config:getBrowserOperatorToolset @ features/settings/ipc.ts ()
 main.handle config:getClaudeCodeStatus @ features/settings/ipc.ts (root?: string)
 main.handle config:getPermissionMode @ features/settings/ipc.ts ()
 main.handle config:getServerUrl @ features/settings/ipc.ts ()
@@ -592,7 +589,6 @@ main.handle config:hasApiKey @ features/settings/ipc.ts ()
 main.handle config:setAgentEnvPassthrough @ features/settings/ipc.ts (names: string[])
 main.handle config:setApiKey @ features/settings/ipc.ts (apiKey: string)
 main.handle config:setAuthMode @ features/settings/ipc.ts (mode: 'claude-code' | 'codex' | 'api-key')
-main.handle config:setBrowserOperatorToolset @ features/settings/ipc.ts (toolset: BrowserOperatorToolset)
 main.handle config:setPermissionMode @ features/settings/ipc.ts (mode: PermissionMode)
 main.handle config:setServerUrl @ features/settings/server-address-ipc.ts (url: string)
 main.handle config:validateServerUrl @ features/settings/server-address-ipc.ts (url: string)
@@ -1032,8 +1028,6 @@ preload getAuthMode -> invoke config:getAuthMode()
 preload getAutoTurnSettings -> invoke aiTurns:settings($0)
 preload getBrowserInspection -> invoke browserLines:card($0, $1)
 preload getBrowserList -> invoke browserLists:card($0, $1)
-preload getBrowserOperatorToolset -> invoke config:getBrowserOperatorToolset()
-preload getBrowserOperatorToolset : () => Promise<"current" | "compact" | "playwright" | "openai" | "anthropic" | "bulk">
 preload getBrowserPc -> invoke browserDevice:get($0)
 preload getBrowserPlan -> invoke browserPlans:get($0, $1)
 preload getBrowserRecording -> invoke browserRecording:get($0)
@@ -1307,8 +1301,6 @@ preload sendOutboundMail -> invoke outboundMail:send($0, $1, $2, $3, $4, $5, $6,
 preload setAgentEnvPassthrough -> invoke config:setAgentEnvPassthrough($0)
 preload setApiKey -> invoke config:setApiKey($0)
 preload setAuthMode -> invoke config:setAuthMode($0)
-preload setBrowserOperatorToolset -> invoke config:setBrowserOperatorToolset($0)
-preload setBrowserOperatorToolset : (toolset: "current" | "compact" | "playwright" | "openai" | "anthropic" | "bulk") => Promise<boolean>
 preload setDocViewBounds -> invoke docView:setBounds($0, $1)
 preload setDocViewReview -> invoke docView:review($0, $1)
 preload setDocViewZoom -> invoke docView:setZoom($0, $1)

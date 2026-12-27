@@ -36,7 +36,6 @@ import type { ArchivedList, ArchivedSearchResult, ChatHistoryChange, ChatMetadat
 import type { RelayOffer } from './relay'
 import type { RelayCardAnswer, RelayCardStatus } from './relay-card'
 import type { PermissionMode } from './permission-mode'
-import type { BrowserOperatorToolset } from './browser-operator-toolsets'
 import type { EditorEditsReason } from './editor-disk-state'
 import type { DocumentImageResult } from './document-images'
 import type { WriteAccess } from './write-access'
@@ -967,8 +966,6 @@ export interface IpcInvokeChannels {
   'claudeSignIn:openPage': { args: []; result: boolean }
   'config:getPermissionMode': { args: []; result: PermissionMode }
   'config:setPermissionMode': { args: [mode: PermissionMode]; result: boolean }
-  'config:getBrowserOperatorToolset': { args: []; result: BrowserOperatorToolset }
-  'config:setBrowserOperatorToolset': { args: [toolset: BrowserOperatorToolset]; result: boolean }
   'config:getServerUrl': { args: []; result: string | null }
   // Main checks the address and asks the member in its own dialog before it changes (settings/server-address-ipc.ts)
   'config:setServerUrl': { args: [url: string]; result: SimpleResult }
@@ -1471,8 +1468,6 @@ export interface ElectronAPI {
   openClaudeSignInPage: Invoke<'claudeSignIn:openPage'>
   getPermissionMode: Invoke<'config:getPermissionMode'>
   setPermissionMode: Invoke<'config:setPermissionMode'>
-  getBrowserOperatorToolset: Invoke<'config:getBrowserOperatorToolset'>
-  setBrowserOperatorToolset: Invoke<'config:setBrowserOperatorToolset'>
 
   // Server URL config
   getServerUrl: Invoke<'config:getServerUrl'>
