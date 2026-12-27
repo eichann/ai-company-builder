@@ -65,9 +65,18 @@ test('settings: defaults, validation, persisted in userData/config.json', async 
   await h.invoke('config:setPermissionMode', 'auto')
 })
 
-test('settings: 「ブラウザ操作」\'s operator tool set is today\'s by default, only a known set is stored, and an unknown stored value reads as today\'s', async () => {
+test('settings: a PC that never chose 「係の道具」 fills many fields at once; one that chose a field at a time keeps it', async () => {
   const configFile = path.join(h.userData, 'config.json')
-  assert.equal(await h.invoke('config:getBrowserOperatorToolset'), 'current')
+  const stored = () => JSON.parse(fs.readFileSync(configFile, 'utf-8')).browserOperatorToolset
+  assert.deepEqual([stored(), await h.invoke('config:getBrowserOperatorToolset')], [undefined, 'bulk'])
+  assert.equal(await h.invoke('config:setBrowserOperatorToolset', 'current'), true)
+  assert.deepEqual([stored(), await h.invoke('config:getBrowserOperatorToolset')], ['current', 'current'])
+  const { browserOperatorToolset: _chosen, ...rest } = JSON.parse(fs.readFileSync(configFile, 'utf-8'))
+  fs.writeFileSync(configFile, JSON.stringify(rest))
+})
+
+test('settings: only a known operator tool set of 「ブラウザ操作」 is stored', async () => {
+  const configFile = path.join(h.userData, 'config.json')
   for (const bad of ['mcp', 'COMPACT', '', 1, null]) assert.equal(await h.invoke('config:setBrowserOperatorToolset', bad as never), false)
   assert.equal(JSON.parse(fs.readFileSync(configFile, 'utf-8')).browserOperatorToolset, undefined)
   assert.equal(await h.invoke('config:setBrowserOperatorToolset', 'compact'), true)
