@@ -1286,18 +1286,20 @@ async function signInScenarios(win: BrowserShellWindow, site: BrowserSiteSetting
   const out: Record<string, unknown> = {}
   const page = win.webContents
   const hooks = { stopped: () => false, pageRead: () => true, sessionRequest: () => ({ allow: false as const, reason: 'none' }) }
+  /** Until the window is there and loaded (15 s at most): a busy machine takes longer than a fixed wait. */
+  const arrived = async (url: string) => { for (let i = 0; i < 150 && (page.getURL() !== url || page.isLoading()); i++) await wait(100) }
   win.updateSite({ ...site, signIns: [{ host: 'idp.test', pathPrefixes: ['/login/'] }] } as BrowserSiteSetting)
   await wait(300)
   await page.loadURL('https://op.test/after-login').catch(() => {})
   await wait(300)
   await js(`location.href = 'https://idp.test/login/start'; 1`)
-  await wait(1500)
+  await arrived('https://idp.test/login/start')
   out.humanOnIdp = page.getURL()
   out.signingIn = win.run.signingIn?.() ?? null
   out.enterOnIdp = await win.run.enterAi(hooks)
   out.humanFetch = await js(`fetch('/login/api').then(r => r.text(), () => 'refused')`)
   await js(`document.forms[0].submit(); 1`).catch(() => {})
-  await wait(1500)
+  await arrived('https://op.test/after-login')
   out.backOnSite = page.getURL()
   out.enterOnSite = await win.run.enterAi(hooks)
   await js(`location.href = 'https://idp.test/login/again?ai=1'; 1`)
@@ -1314,7 +1316,7 @@ async function signInScenarios(win: BrowserShellWindow, site: BrowserSiteSetting
   const ended: string[] = []
   await win.record.start({ observe: o => recorded.push(o), ended: r => ended.push(r) })
   await js(`location.href = 'https://idp.test/login/rec'; 1`)
-  await wait(1500)
+  await arrived('https://idp.test/login/rec')
   await js(`document.forms[0].submit(); 1`).catch(() => {})
   await wait(1500)
   out.recordingEnded = ended
@@ -1325,10 +1327,10 @@ async function signInScenarios(win: BrowserShellWindow, site: BrowserSiteSetting
   await page.loadURL('https://op.test/after-login').catch(() => {})
   await wait(300)
   await js(`location.href = 'https://idp.test/login/removed'; 1`)
-  await wait(1500)
+  await arrived('https://idp.test/login/removed')
   out.onIdpBeforeRemoval = page.getURL()
   win.updateSite(site)
-  await wait(1500)
+  await arrived('https://op.test/')
   out.afterRemoval = page.getURL()
   await page.loadURL('https://op.test/').catch(() => {})
   await wait(300)
