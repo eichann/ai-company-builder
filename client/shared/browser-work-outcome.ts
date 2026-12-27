@@ -11,6 +11,7 @@
  *
  * Not here: whether a write may be sent (frame-writes.ts), how a test ended (`trialStopOf`), what a list does next (list-work.ts).
  */
+import type { browserWriteTarget } from '../../shared/core/browser-frame-match'
 import { browserValueText } from '../../shared/core/browser-run-promise'
 import type { BrowserRunWriteOutcome } from '../../shared/core/browser-run-log'
 
@@ -183,6 +184,8 @@ export interface WorkWrite {
   line: string
   outcome: BrowserRunWriteOutcome
   path: string | null
+  /** What it changed, as the server's ledger keys it (`browserWriteTarget`); absent: the site gave no answer to it. */
+  target?: ReturnType<typeof browserWriteTarget>
   /** The server's number of it, once permitted: only such a write can be asked about on the card. */
   write?: number | null
   /** A refused write read again and found unchanged, or not. */
@@ -196,11 +199,11 @@ export interface WorkWrite {
 export type WriteStanding = 'done' | 'in-doubt' | 'not-done'
 
 /**
- * Whether the site's error to the `i`-th write still stands: no later done write of the run to the very same address put
- * it right (its corrected try settles it).
+ * Whether the site's error to the `i`-th write still stands: no later done write of the run to the very same target
+ * (the server's rule, never the card's words) put it right (its corrected try settles it).
  */
 const stillRefused = (writes: readonly WorkWrite[], i: number): boolean =>
-  !writes.slice(i + 1).some(o => o.outcome === 'done' && o.path !== null && o.path === writes[i].path && o.line === writes[i].line)
+  !writes.slice(i + 1).some(o => o.outcome === 'done' && o.target !== undefined && JSON.stringify(o.target) === JSON.stringify(writes[i].target))
 
 /** The standing of the `i`-th write among the run's writes, in the order the page made them. */
 function standingOf(writes: readonly WorkWrite[], i: number): WriteStanding {

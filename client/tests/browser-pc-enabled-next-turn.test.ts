@@ -37,7 +37,7 @@ function world(opts: { withKey: boolean }) {
   const device = createBrowserDevice({ key, baseUrl: () => SERVER, cookies: () => ['s=1'], userId: () => 'u1', computerName: () => 'pc', fetch: fetchFn })
   const aiSwitch = createRegisteredPcSwitch({ registered: () => device.enabledHere() })
   let now = 0
-  const fresh = createFreshBeforeTurn({ on: aiSwitch, hasKey: () => key.header() !== null, ask: c => device.view(c), now: () => now })
+  const fresh = createFreshBeforeTurn({ on: device.enabledFor, hasKey: () => key.header() !== null, ask: c => device.view(c), now: () => now })
   return {
     device, aiSwitch, fresh, asked,
     enable: () => { state = 'enabled' },
@@ -81,6 +81,14 @@ test('asked only when it can change something, and a waiting PC is not asked on 
     await w.fresh(CO)
     assert.equal(w.asked.length, after, 'usable already: nothing is asked before a turn')
   } finally { w.done() }
+})
+
+test('usable in another company is no answer for this one: it is asked for the turn\'s own company', async () => {
+  const asked: string[] = []
+  const fresh = createFreshBeforeTurn({ on: c => c === 'co-2', hasKey: () => true, ask: async (c) => { asked.push(c) } })
+  await fresh('co-2')
+  await fresh(CO)
+  assert.deepEqual(asked, [CO])
 })
 
 test('a server that does not answer in time never holds the turn up for long', async () => {

@@ -1089,7 +1089,7 @@ agentControl.policy.onPolicy(companyId => browserDevice.refresh(companyId))
 // On only while this PC is registered and enabled for the signed-in member (D5: nothing on this PC turns it on by itself).
 const browserAiSwitch = createRegisteredPcSwitch({ registered: () => browserDevice.enabledHere() })
 // 「記録する」 (agent-browser.md "Recording"): the member records the work once in the site's window and sends it to the
-// company. In main's memory only; it needs this PC allowed (the switch above) and the site in the policy; this PC's key
+// company. In main's memory only; it needs this PC allowed in that company and the site in the policy; this PC's key
 // goes only on the send.
 // Where a recording's end goes: the consultation's waiting 「やって見せてください」, bound once it is built (just below).
 let recordingSettled: (companyId: string, outcome: BrowserRecordingSettled, startedBy: string | null) => void = () => {}
@@ -1097,7 +1097,7 @@ let cardsChanged: (companyId: string) => void = () => {}
 const browserRecordings = createBrowserRecordings({
   windows: browser,
   userId: session.userId,
-  mayRecord: browserAiSwitch,
+  mayRecord: browserDevice.enabledFor,
   api: createBrowserRecordingsHttp({ baseUrl: getServerApiUrl, cookies: session.cookies, deviceKey: browserDeviceKey.header }),
   changed: companyId => { appWindow.send('browser:changed', { companyId }); cardsChanged(companyId) },
   settled: (companyId, outcome, startedBy) => recordingSettled(companyId, outcome, startedBy),
@@ -1735,7 +1735,7 @@ app.whenReady().then(async () => {
       browserWrites,
       agentStop: agentControl.stop,
       // This PC made usable while the app was open: the next turn has the browser tools (gap 22 of 12/23).
-      browserFreshBeforeTurn: createFreshBeforeTurn({ on: browserAiSwitch, hasKey: () => browserDeviceKey.header() !== null, ask: companyId => browserDevice.view(companyId) }),
+      browserFreshBeforeTurn: createFreshBeforeTurn({ on: browserDevice.enabledFor, hasKey: () => browserDeviceKey.header() !== null, ask: companyId => browserDevice.view(companyId) }),
       // Not usable yet: the tools are offered all the same, and a call stops with the one next thing for the person.
       browserPc: createBrowserPcFirst({
         sites: browser.usableHosts, enabledFor: browserDevice.enabledFor,
