@@ -430,6 +430,18 @@ export function createBrowserWindowShell(options: {
         } catch { /* the entries stay */ }
       }
       /**
+       * An address with a fragment, opened from an empty page, both seen to load (from its own page it would only move within
+       * it). `kept`: the page not seen to be emptied. `emptied`: it was, and the address did not open, asked twice.
+       */
+      const openFromEmpty = async (url: string, signal: AbortSignal): Promise<'fresh' | 'kept' | 'emptied'> => {
+        const kept = contents.navigationHistory.getActiveIndex()
+        if (!(await loadDocument(EMPTY_PAGE, signal))) return 'kept'
+        const opened = (await loadDocument(url, signal)) || ((await loadDocument(EMPTY_PAGE, signal)) && (await loadDocument(url, signal)))
+        if (!opened) return 'emptied'
+        tidyBack(url, kept)
+        return 'fresh'
+      }
+      /**
        * The page around the AI's use of the window is always opened afresh, and this is the one place that does it (`enter`,
        * `leave`), in `ai` mode with the gate as it is: `fresh` only once a new document of `url` was seen to load (a GET: a
        * form's answer is asked again as a page, never its form sent again). An address with a fragment is opened from an
@@ -442,12 +454,7 @@ export function createBrowserWindowShell(options: {
         signIn.refusedTarget = null
         if (!(await withoutWorker(signal))) return 'kept'
         if (!url.includes('#')) return (await loadDocument(url, signal)) ? 'fresh' : 'kept'
-        const kept = contents.navigationHistory.getActiveIndex()
-        if (!(await loadDocument(EMPTY_PAGE, signal))) return 'kept'
-        const opened = (await loadDocument(url, signal)) || ((await loadDocument(EMPTY_PAGE, signal)) && (await loadDocument(url, signal)))
-        if (!opened) return 'emptied'
-        tidyBack(url, kept)
-        return 'fresh'
+        return openFromEmpty(url, signal)
       }
       /**
        * The address for the person themselves, in `human` mode, once the earlier page was seen to go (`emptied`) and the AI did
@@ -685,7 +692,7 @@ export function createBrowserWindowShell(options: {
         // pressed; otherwise nothing is done and the answer is `refused` (`moved` / `covered`). A press tells the element its
         // click reached, typing what the field holds afterwards, and every action the page's dialogs (each dismissed, but a
         // write run's press may have its confirm answered OK, once: `answerDialog`).
-        async act(action, signal) {
+        async act(action, signal, { reopen = false } = {}) {
           const result = (r: BrowserActResult): BrowserActResult => {
             pressMayOk = null
             const dialogs = dialogsSeen.splice(0)
@@ -780,7 +787,11 @@ export function createBrowserWindowShell(options: {
               if (!host || sameDomainPath(url, host) === null) return failed()
               // An address is the window's own to go to: the site's second window is done with.
               pages.closeSecond()
-              if (!(await navigate(() => contents.loadURL(url), signal))) return failed()
+              const now = contents.getURL()
+              // The page shown, with what follows its `#` (a screen of its own on many sites; the operator is never told it).
+              if (reopen && now.includes('#') && sameDomainPath(now, host) === sameDomainPath(url, host)) {
+                if (await openFromEmpty(now, AbortSignal.any([signal, AbortSignal.timeout(BROWSER_BROWSE_LIMITS.settleMs)])) !== 'fresh') return failed()
+              } else if (!(await navigate(() => contents.loadURL(url), signal))) return failed()
               break
             }
             case 'back':

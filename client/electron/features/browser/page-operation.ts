@@ -167,6 +167,8 @@ export async function operatePage(o: PageOperation): Promise<PageOperationEnd> {
   let refusedBetween: PageOperationRefused | null = null
   /** What is told of the last `fill`. */
   let lastFill: BrowserBrowseHistoryEntry | null = null
+  /** After a `fill` with a lost write: the operator was asked to open the page again; a page was opened since, so what its fields hold came from the site. */
+  let reopen: 'asked' | 'opened' | null = null
   const stopped = (why: WorkStopReason) => ({ kind: 'stopped' as const, why })
   const outOfTime = (): PageOperationEnd => ({ kind: 'end', reason: 'timeout', end: stopped('timeout') })
   const writesHalted = (): PageOperationEnd => {
@@ -404,12 +406,14 @@ export async function operatePage(o: PageOperation): Promise<PageOperationEnd> {
     // compares did not hear it, and one saved by a button would not write either. A field is never emptied to be heard
     // (the page could save the empty value and nothing after it); what is known is told.
     const lost = o.writes.fillLost()
-    const again = lost !== null && (action.do === 'type' || action.do === 'select') && 'ref' in action && await holds(action as BrowserFillField)
-    const done = await o.win.act(action, o.going.signal)
+    const again = lost !== null && reopen !== 'opened' && (action.do === 'type' || action.do === 'select') && 'ref' in action && await holds(action as BrowserFillField)
+    const done = await o.win.act(action, o.going.signal, { reopen: reopen === 'asked' })
+    if (lost !== null && action.do === 'go' && done.outcome === 'ok') reopen = 'opened'
     acted = mayWrite
     const entry = browseHistoryEntry(action, done)
     if (again && done.outcome === 'ok' && !(await writeFirst()) && lastPress !== null && o.writes.heldCount() === lastPress.since) {
       Object.assign(entry, { outcome: 'stopped', saved: lost === 'kept-back' ? 'unknown-reopen' : 'unknown' })
+      if (lost === 'kept-back') reopen = 'asked'
       o.record.trail.saveUnknown()
     }
     history.push(entry)

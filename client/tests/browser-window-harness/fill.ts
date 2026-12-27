@@ -59,6 +59,8 @@ document.addEventListener('input', () => { let sum = 0; for (const r of document
   '/unpicks': `<p><label>品名<input class="f"></label></p><p><select class="f" aria-label="区分" onchange="setTimeout(() => { this.value = '新規' }, 50)"><option>新規</option><option>継続</option></select></p><p><label>備考<input class="f"></label></p>`,
   '/asks': plain(6, `oninput="confirm('消しますか')"`),
 }
+// The same in a page that tells its screens apart by what follows the `#`: without it, its first screen.
+PAGES['/screens'] = PAGES['/hears'].replace('ReactDOM.createRoot', `if (location.hash !== '#/items/7') document.body.textContent = '入口の画面'\nelse ReactDOM.createRoot`)
 let saved = 0
 https.createServer({ key: fs.readFileSync(path.join(dir, 'key.pem')), cert: fs.readFileSync(path.join(dir, 'cert.pem')) }, (req, res) => {
   if (req.method !== 'GET') saved++
@@ -91,7 +93,7 @@ async function scenario(at: string, value: (name: string) => string, once = true
         // A fill whose save was lost: each of its fields typed again by itself, the page opened again, and each once more.
         if (lost && fills > 0) {
           const boxes = page!.elements.filter(e => e.role === 'textbox')
-          if (fills === boxes.length + 1) { heard = String(await win.webContents.executeJavaScript(`document.getElementById('sum').textContent`)); return { ok: true, text: JSON.stringify({ do: 'go', path: at }) } }
+          if (fills === boxes.length + 1) { heard = String(await win.webContents.executeJavaScript(`document.getElementById('sum').textContent`)); return { ok: true, text: JSON.stringify({ do: 'go', path: page!.address }) } }
           const field = boxes[fills <= boxes.length ? fills - 1 : fills - boxes.length - 2]
           return { ok: true, text: field ? JSON.stringify({ do: 'type', ref: field.ref, text: value(field.name) }) : '{"do":"done","result":"入れました","unread":[]}' }
         }
@@ -116,9 +118,11 @@ async function scenario(at: string, value: (name: string) => string, once = true
   })
   const values = await win.webContents.executeJavaScript(`[...document.querySelectorAll('.f')].map(e => e.value)`)
   const totals = await win.webContents.executeJavaScript(`document.getElementById('sum')?.textContent ?? null`)
+  // The operator's own `go` to the address it is told, as ever: without what follows the `#`.
+  const plain = at.includes('#') ? await win.browse.act({ do: 'go', path: at.split('#')[0] }, new AbortController().signal).then(() => win.webContents.executeJavaScript(`location.hash + '|' + document.body.textContent.trim()`)) : null
   await win.browse.leave()
   win.close()
-  return { entered, end: end.kind, history: told.length > 1 ? told.at(-1)!.history : null, values, totals, heard, held, saved, ms, fills, logged: log.length, trail: trail.view().steps }
+  return { entered, plain, end: end.kind, history: told.length > 1 ? told.at(-1)!.history : null, values, totals, heard, held, saved, ms, fills, logged: log.length, trail: trail.view().steps }
 }
 
 app.on('window-all-closed', () => {})
@@ -127,6 +131,7 @@ app.whenReady().then(async () => {
   out.rows = await scenario('/rows', name => (name.startsWith('数') ? '2' : '1500'), false)
   out.clears = await scenario('/clears', name => (name === '納期' ? '2027/1/20' : name === '区分' ? '継続' : '見本'))
   out.hears = await scenario('/hears', name => (name === '納期' ? '2027/1/20' : '見本'), true, true)
+  out.screens = await scenario('/screens#/items/7', name => (name === '納期' ? '2027/1/20' : '見本'), true, true)
   out.unpicks = await scenario('/unpicks', name => (name === '区分' ? '継続' : '見本'))
   for (const at of ['autosave', 'turns', 'asks', 'cuts', 'back']) out[at] = await scenario(`/${at}`, () => '見本')
   writeResult(out)
