@@ -20,7 +20,7 @@ import {
 } from '../../../shared/core/jobs'
 import { jobStepLines } from '../../../shared/core/job-words'
 import { jobStepCeiling, triggeredStepJob } from '../../../shared/core/plugin-step-jobs'
-import { siteReadAsked } from '../../../shared/core/step-site-reads'
+import { siteReadAsked, siteReadHolds } from '../../../shared/core/step-site-reads'
 import { stepMayCompute, stepRunMayWrite } from '../../../shared/core/plugin-step-runs'
 
 const DIR = join(__dirname, '../fixtures/plugins/sample-flow')
@@ -247,7 +247,7 @@ describe('the 業務の関数 a step\'s AI may ask (computes)', () => {
 
 describe('what a run with nobody there reads on a site (site_reads)', () => {
   // Two made-up businesses, by the same words: a supplier's delivery dates, a course's applicants.
-  const READS = 'site_reads:\n  - { skill: delivery-check, record: deal, with: { code: order_no, arrives_on: delivery_on } }\n  - { skill: applicants-count, record: deal }'
+  const READS = 'site_reads:\n  - { skill: delivery-check, site: supplier.example.com, record: deal, takes: { code: order_no }, gives: { arrives_on: delivery_on } }\n  - { skill: applicants-count, site: courses.example.com, record: deal, takes: { course: course_no } }'
   const NAMED = `${MORNING}\n${READS}`
   const jobOf = (lines: string) => {
     const r = triggeredStepJob({ pluginId: 'sample-flow', stepName: 'morning_follow_up', step: stepOf(lines), procedure: { source: 'plugin', fingerprint: 'b'.repeat(64) }, actingUser: 'u-sales' })
@@ -257,7 +257,8 @@ describe('what a run with nobody there reads on a site (site_reads)', () => {
 
   it('is written on a step started by `when` only, for a type of the plugin, with the records tool', () => {
     expect(stepOf(NAMED).siteReads).toEqual([
-      { skill: 'delivery-check', record: 'deal', with: { code: 'order_no', arrives_on: 'delivery_on' } }, { skill: 'applicants-count', record: 'deal' },
+      { skill: 'delivery-check', site: 'supplier.example.com', record: 'deal', takes: { code: 'order_no' }, gives: { arrives_on: 'delivery_on' } },
+      { skill: 'applicants-count', site: 'courses.example.com', record: 'deal', takes: { course: 'course_no' } },
     ])
     expect(stepOf(MORNING)).not.toHaveProperty('siteReads')
     const other = (start: string) => errorsOf(`${NAMED.replace(/when: .*/, 'for: { type: deal, state: proposing }').replace('start: ai_turn', `start: ${start}`)}`)
@@ -268,10 +269,13 @@ describe('what a run with nobody there reads on a site (site_reads)', () => {
     expect(errorsOf(`${MORNING}\nbrowser_skills: [delivery-check]`)).toMatch(/browser_skills は、start: person の手順だけ/)
   })
 
-  it('takes no site, words or address of its own, no Skill twice and no field twice', () => {
+  it('names one site and all that leaves for it, and takes no words or address, no Skill twice and no field twice', () => {
     for (const bad of [
-      '- { skill: delivery-check, record: deal, site: shop.example.com }', '- { skill: delivery-check, record: deal, task: 全部読む }', '- { skill: ../x, record: deal }',
-      '- { skill: a-b, record: deal }\n  - { skill: a-b, record: deal, with: { code: phone } }', '- { skill: a-b, record: deal, with: { code: phone, name: phone } }',
+      '- { skill: a-b, record: deal, takes: { code: phone } }', '- { skill: a-b, site: https://a.example.com/x, record: deal, takes: { code: phone } }',
+      '- { skill: a-b, site: a.example.com, record: deal }', '- { skill: a-b, site: a.example.com, record: deal, takes: { code: phone }, task: 全部読む }', '- { skill: ../x, site: a.example.com, record: deal, takes: { code: phone } }',
+      '- { skill: a-b, site: a.example.com, record: deal, takes: { code: phone } }\n  - { skill: a-b, site: a.example.com, record: deal, takes: { code: order_no } }',
+      '- { skill: a-b, site: a.example.com, record: deal, takes: { code: phone, name: phone } }', '- { skill: a-b, site: a.example.com, record: deal, takes: { code: phone }, gives: { state: phone } }',
+      '- { skill: a-b, site: a.example.com, record: deal, takes: { code: phone }, gives: { code: order_no } }',
     ]) expect(errorsOf(`${MORNING}\nsite_reads:\n  ${bad}`), bad).toMatch(/site_reads は、サイトを読む会社の Skill/)
     expect(errorsOf(`${MORNING}\nsite_reads: []`)).toMatch(/site_reads は、サイトを読む会社の Skill/)
   })
@@ -280,11 +284,11 @@ describe('what a run with nobody there reads on a site (site_reads)', () => {
     expect(jobOf(MORNING).run).not.toHaveProperty('siteReads')
     const { definition, run } = jobOf(NAMED)
     expect(parseJobDefinition(JSON.parse(JSON.stringify(definition)))).toEqual({ ok: true, definition })
-    expect(jobStepLines(run, definition.grant.limits).join('\n')).toMatch(/サイトを見る（読むだけ）：「delivery-check」「applicants-count」/)
+    expect(jobStepLines(run, definition.grant.limits).filter(l => l.startsWith('サイト'))).toEqual(['supplier', 'courses'].map(s => `サイトを見る（読むだけ）：${s}.example.com（あなたのログインを使います。サイトに渡すのは、記録の1つの欄だけ）`))
     expect(jobStepLines(jobOf(MORNING).run, definition.grant.limits).join('\n')).not.toMatch(/サイト/)
-    const consents = [MORNING, NAMED, NAMED.replace('code: order_no', 'code: phone')].map(l => jobConsentCanonical(jobOf(l).definition))
-    expect(new Set(consents).size).toBe(3)
-    for (const siteReads of [[], null, [{ skill: 'a-b' }], [{ skill: 'a-b', record: 'deal', site: 'x' }]]) {
+    const consents = [MORNING, NAMED, NAMED.replace('code: order_no', 'code: phone'), NAMED.replace('supplier.', 'other.'), NAMED.replace('code: order_no', 'code: order_no, name: customer')].map(l => jobConsentCanonical(jobOf(l).definition))
+    expect(new Set(consents).size).toBe(5)
+    for (const siteReads of [[], null, [{ skill: 'a-b' }], [{ skill: 'a-b', site: 'a.example.com', record: 'deal' }], [{ skill: 'a-b', record: 'deal', takes: { code: 'x' } }]]) {
       const r = parseJobDefinition({ ...definition, run: { ...run, siteReads } })
       expect(r.ok ? [] : r.problems).toContain('run.siteReads.BAD')
     }
@@ -292,11 +296,25 @@ describe('what a run with nobody there reads on a site (site_reads)', () => {
 
   it('of a run is what the installed step and the accepted run say alike, its fields too', () => {
     const at = stepOf(NAMED)
-    const accepted = (code: string) => [{ skill: 'delivery-check', record: 'deal', with: { code, arrives_on: 'delivery_on' } }]
+    const accepted = (code: string, site = 'supplier.example.com', arrives_on = 'delivery_on') => [{ skill: 'delivery-check', site, record: 'deal', takes: { code }, gives: { arrives_on } }]
     const run = { tools: ['records'], actions: [], creates: [] }
     expect(jobStepCeiling(at, { ...run, siteReads: accepted('order_no') }).siteReads).toEqual(accepted('order_no'))
-    expect(jobStepCeiling(at, { ...run, siteReads: accepted('phone') }).siteReads).toEqual([])
+    for (const other of [accepted('phone'), accepted('order_no', 'other.example.com'), accepted('order_no', undefined, 'due')]) expect(jobStepCeiling(at, { ...run, siteReads: other }).siteReads).toEqual([])
     expect(jobStepCeiling(at, run).siteReads).toEqual([])
+  })
+
+  it('is held against the Skill as it is now: another site or one more thing handed over reads nothing, mended words ask nobody', () => {
+    const [read] = stepOf(NAMED).siteReads ?? []
+    const skill = { site: 'supplier.example.com', takes: { code: {} }, gives: { arrives_on: {}, state: {} } }
+    const fields = { code: 'order_no', arrives_on: 'delivery_on' }
+    expect(siteReadHolds(read, skill)).toEqual({ ok: true, fields })
+    // What comes back more goes into the record's own field, and what is gone is left out: neither leaves for the site.
+    expect(siteReadHolds(read, { ...skill, gives: { ...skill.gives, note: {} } })).toEqual({ ok: true, fields })
+    expect(siteReadHolds(read, { ...skill, gives: {} })).toEqual({ ok: true, fields: { code: 'order_no' } })
+    for (const site of ['other.example.com', null]) expect(siteReadHolds(read, { ...skill, site })).toEqual({ ok: false, changed: 'site' })
+    expect(siteReadHolds(read, { ...skill, takes: { code: {}, phone: { required: false } } })).toEqual({ ok: false, changed: 'takes' })
+    // What was accepted to come back is no leave to hand it over.
+    expect(siteReadHolds(read, { ...skill, takes: { code: {}, arrives_on: {} }, gives: {} })).toEqual({ ok: false, changed: 'takes' })
   })
 
   it('is asked for by a Skill and a record alone: any other word, Skill or type of record opens nothing', () => {
@@ -304,7 +322,7 @@ describe('what a run with nobody there reads on a site (site_reads)', () => {
     const record = 'deal-3f2a9c0b'
     expect(siteReadAsked(reads, { skill: 'delivery-check', record })).toEqual({ read: reads[0], recordId: record })
     for (const bad of [
-      { skill: 'delivery-check', record, with: { code: 'phone' } }, { skill: 'delivery-check', record, site: 'shop.example.com' }, { skill: 'delivery-check', record, task: '電話番号で探して' },
+      { skill: 'delivery-check', record, takes: { code: 'phone' } }, { skill: 'delivery-check', record, site: 'shop.example.com' }, { skill: 'delivery-check', record, task: '電話番号で探して' },
       { skill: 'other', record }, { skill: 'delivery-check', record: 'customer-3f2a9c0b' }, { skill: 'delivery-check' }, null, 'delivery-check',
     ]) expect(siteReadAsked(reads, bad), JSON.stringify(bad)).toBeNull()
   })

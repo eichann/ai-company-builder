@@ -90,7 +90,7 @@ ${withMorning ? `  morning:
     actions: []
     creates: []
     site_reads:
-      - { skill: delivery-check, record: deal, with: { code: order_no } }
+      - { skill: delivery-check, site: supplier.example.com, record: deal, takes: { code: order_no } }
 ` : ''}${COMPUTE}`
 
 async function call(user: string, method: string, path: string, body?: unknown) {
@@ -173,7 +173,7 @@ describe('a step that reads a site with nobody there', () => {
     expect(await listed('plugin_step,plugin_step_event')).toEqual([])
     expect((await claim(['plugin_step', 'plugin_step_event'])).body.code).toBe('JOB_CHECK_NOT_SUPPORTED')
     const turns = await listed('plugin_step,plugin_step_site')
-    expect(turns.map((t: Json) => [t.occurrenceId, t.step.siteReads])).toEqual([[occurrenceId, [{ skill: 'delivery-check', record: 'deal', with: { code: 'order_no' } }]]])
+    expect(turns.map((t: Json) => [t.occurrenceId, t.step.siteReads])).toEqual([[occurrenceId, [{ skill: 'delivery-check', site: 'supplier.example.com', record: 'deal', takes: { code: 'order_no' } }]]])
     expect((await claim(['plugin_step', 'plugin_step_site'])).status).toBe(201)
     await call('sr-owner', 'DELETE', '/plugins/sample-sales/step-jobs/site_look')
   })

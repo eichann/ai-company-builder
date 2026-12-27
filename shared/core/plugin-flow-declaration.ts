@@ -256,7 +256,7 @@ function parseSiteReads(where: string, v: YamlValue | undefined, timed: boolean,
   if (v === undefined) return undefined
   if (!timed) { err(`${where}の site_reads は、時刻か議事録で始まる手順（when）だけに書けます。人が始める手順では browser_skills を使います`); return undefined }
   const reads = readStepSiteReads(v)
-  if (!reads) { err(`${where}の site_reads は、サイトを読む会社の Skill と、読む相手の記録の並びです（例：- { skill: delivery-check, record: order, with: { code: order_no } }）。同じ Skill は1回、${MAX_STEP_SITE_READS} つまで。with は名前が違う項目だけを書きます`); return undefined }
+  if (!reads) { err(`${where}の site_reads は、サイトを読む会社の Skill と、読む相手の記録の並びです（例：- { skill: delivery-check, site: supplier.example.com, record: order, takes: { code: order_no } }）。takes には、サイトに渡す項目を全部（Skill の項目: 記録の欄）、gives には、返る項目のうち欄の名前が違う物だけを書きます。同じ Skill は1回、${MAX_STEP_SITE_READS} つまで`); return undefined }
   for (const r of reads) if (!types.includes(r.record)) err(`${where}の site_reads の record「${r.record}」という型は、この業務プラグインにありません`)
   if (!tools.includes('records')) err(`${where}の site_reads を書くときは、tools に records も書いてください（読んだ値は記録に残します）`)
   return reads

@@ -189,7 +189,7 @@ export function jobStepLines(run: Pick<JobStepRun, 'tools' | 'creates' | 'action
   lines.push(run.creates.length > 0 ? `作れる記録：${run.creates.length}種類（手順が決めたものだけ）` : '作れる記録：なし')
   if (run.actions.length > 0) lines.push(`進められる操作：${run.actions.length}種類（手順が決めたものだけ）`)
   if (run.computes?.length) lines.push(`使える計算：${run.computes.length}種類（手順が決めたものだけ）`)
-  if (run.siteReads?.length) lines.push(`サイトを見る（読むだけ）：${run.siteReads.map(r => `「${r.skill}」`).join('')}の手順で、あなたのログインを使います`)
+  for (const r of run.siteReads ?? []) lines.push(`サイトを見る（読むだけ）：${r.site}（あなたのログインを使います。サイトに渡すのは、記録の${Object.keys(r.takes).length}つの欄だけ）`)
   lines.push(run.tools.includes('outbound_draft') ? '外に送るもの：下書きまで（送るのは人）' : '外に送るもの：なし')
   lines.push(`上限：1つの仕事は ${jobMinutesText(limits.minutes)}まで（途中で止まった仕事はやり直せません。次の時刻の仕事で動きます）`)
   return lines
