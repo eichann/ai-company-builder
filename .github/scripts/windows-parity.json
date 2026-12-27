@@ -83,12 +83,55 @@
       "count": 2
     }
   ],
+  "tests/browser-look-electron.test.ts": [
+    {
+      "kind": "app",
+      "why": "the picture of a site's window nobody sees does not come out",
+      "tests": [
+        "the one page is read with the member's login in a window never on the screen, and nothing it tries reaches the site"
+      ]
+    },
+    {
+      "kind": "app",
+      "why": "a site's window that others cover is not known to be covered, so it is not closed by itself",
+      "tests": [
+        "only a covered, untouched window of a work that ended for certain is left over"
+      ]
+    }
+  ],
+  "tests/browser-operator-tools-electron.test.ts": [
+    {
+      "kind": "app",
+      "why": "words further down a list that loads as it goes are not found by their text; the cause is not known yet",
+      "tests": [
+        "words a list has not loaded yet are gone on down for, to its end"
+      ]
+    }
+  ],
   "tests/browser-operator-windows.test.ts": [
     {
       "kind": "not-needed",
       "why": "asks for a real Claude Code, by hand only",
       "tests": [
         "Windows: the real Claude Code starts closed (its init passes every check) and only lacks a login"
+      ]
+    }
+  ],
+  "tests/browser-second-window-electron.test.ts": [
+    {
+      "kind": "app",
+      "why": "the picture of a site's window nobody sees does not come out",
+      "tests": [
+        "the operator picks in the site's own window with its ordinary actions, and the page has the value"
+      ]
+    }
+  ],
+  "tests/browser-window-electron.test.ts": [
+    {
+      "kind": "app",
+      "why": "the app keeps no site's login on Windows yet",
+      "tests": [
+        "a kept login lives in Partitions/<its name> (its page-less sessions in memory) and removing it leaves nothing"
       ]
     }
   ],
@@ -158,6 +201,22 @@
       "why": "asks a Mac's disk",
       "tests": [
         "on this Mac: every cased character lands where diskKey says"
+      ]
+    }
+  ],
+  "tests/doc-frame-electron.test.ts": [
+    {
+      "kind": "app",
+      "why": "a document that loads takes the keyboard from the app",
+      "tests": [
+        "a document never takes the keyboard by itself (its load, focus(), autofocus), hidden or shown; a click gives it the keyboard"
+      ]
+    },
+    {
+      "kind": "app",
+      "why": "Escape in a full-screen document takes the window out of full screen, but not the page",
+      "tests": [
+        "Escape in a document shown full screen leaves full screen and gives the keyboard back to the app"
       ]
     }
   ],

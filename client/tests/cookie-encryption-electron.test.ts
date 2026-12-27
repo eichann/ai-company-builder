@@ -71,7 +71,11 @@ function cookieRow(dir: string): { file: string; value: string; encrypted: strin
   }
   const file = find(path.join(dir, 'userData', 'Partitions', 'acb-browser-keep-test'))
   assert.ok(file, 'the partition\'s cookie store is on disk')
-  const out = execFileSync('sqlite3', ['-readonly', '-separator', '|', file, "select value, hex(encrypted_value) from cookies where name = 'sid'"], { encoding: 'utf8' }).trim()
+  const sql = "select value, hex(encrypted_value) from cookies where name = 'sid'"
+  // GitHub's Windows has no sqlite3 program; its Python reads the same file.
+  const out = (process.platform === 'win32'
+    ? execFileSync('python', ['-I', '-c', "import sqlite3, sys; db = sqlite3.connect(sys.argv[1]); print('|'.join(db.execute(sys.argv[2]).fetchone())); db.close()", file, sql], { encoding: 'utf8' })
+    : execFileSync('sqlite3', ['-readonly', '-separator', '|', file, sql], { encoding: 'utf8' })).trim()
   const [value, encrypted] = out.split('|')
   return { file, value: value ?? '', encrypted: encrypted ?? '' }
 }

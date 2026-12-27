@@ -1,8 +1,8 @@
 name: Windows parity
 
-# "Does the app do the same on Windows as on a Mac?" as a number: the app's tests, those that open a real window too, run on both,
-# compared by each test's name (.github/scripts/os-parity.mjs). What may still not pass on Windows is listed, with its
-# reason, in .github/scripts/windows-parity.json, and that list only shrinks. Not a required check.
+# "Does the app do the same on Windows as on a Mac?" as a number: the app's tests, those that open a real window too,
+# run on both, compared by each test's name (.github/scripts/os-parity.mjs). What may still not pass on Windows is
+# listed, with its reason, in .github/scripts/windows-parity.json, and that list only shrinks. Not a required check.
 on:
   schedule:
     # Nightly (20:47 UTC = 05:47 JST).
