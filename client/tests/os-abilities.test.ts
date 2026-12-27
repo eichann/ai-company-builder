@@ -7,7 +7,8 @@ import { generateCodexText } from '../electron/agents/codex-text'
 import { writeCodexHandoff } from '../electron/handoff/codex'
 import { CODEX_WINDOWS_UNSUPPORTED } from '../shared/agent'
 import { CLAUDE_NEVER_GIVEN_TOOLS, CLAUDE_READ_ONLY_TOOLS, CLAUDE_TOOLS_OF_SH, createClaudeConnection } from '../electron/agents/claude'
-import { createFileSystemTools, NO_COMMANDS_HERE } from '../electron/chat-tools'
+import { createFileSystemTools, NO_COMMANDS_HERE, runInGitBash } from '../electron/chat-tools'
+import { findWindowsGitBash } from '../electron/windows-git-bash'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -74,19 +75,48 @@ test('where a command may run in another shell, Claude Code has only the tools t
   assert.deepEqual(saidOnWindows, await words(), 'a tool no turn is given is refused in the same words on both')
 })
 
-test('…and an API key\'s consultation runs no command, says so, and still reads and writes files', async () => {
+test('…and an API key\'s consultation without Git for Windows runs no command, says so, and still reads and writes files', async () => {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'acb-abilities-')))
+  const own = process.env.CLAUDE_CODE_GIT_BASH_PATH
   try {
     let asked = 0
-    const tools = createFileSystemTools(dir, async () => { asked++; return { approved: true } })
+    const approve = async () => { asked++; return { approved: true } }
     const call = { toolCallId: 'c', messages: [] }
-    assert.match(tools.executeCommand.description!, process.platform === 'win32' ? /Not available/ : /^Execute a shell command/)
-    assert.match(await on('win32', async () => createFileSystemTools(dir).executeCommand.description!), /^Not available on this PC/)
-    const run = async () => tools.executeCommand.execute!({ command: 'echo hi > made.txt' }, call)
-    await assert.rejects(on('win32', run), (why: Error) => why.message === NO_COMMANDS_HERE)
+    process.env.CLAUDE_CODE_GIT_BASH_PATH = path.join(dir, 'not-there', 'bash.exe')
+    const without = await on('win32', async () => createFileSystemTools(dir, approve))
+    assert.match(without.executeCommand.description!, /^Not available on this PC/)
+    await assert.rejects(async () => without.executeCommand.execute!({ command: 'echo hi > made.txt' }, call), (why: Error) => why.message === NO_COMMANDS_HERE)
     assert.deepEqual([asked, fs.readdirSync(dir)], [0, []], 'nobody is asked for what cannot run')
-    if (process.platform !== 'win32') { await run(); assert.deepEqual(fs.readdirSync(dir), ['made.txt']) }
-    await on('win32', async () => tools.writeFile.execute!({ path: 'a.md', content: 'x' }, call))
+    await on('win32', async () => without.writeFile.execute!({ path: 'a.md', content: 'x' }, call))
     assert.equal(fs.readFileSync(path.join(dir, 'a.md'), 'utf8'), 'x')
+  } finally {
+    if (own === undefined) delete process.env.CLAUDE_CODE_GIT_BASH_PATH; else process.env.CLAUDE_CODE_GIT_BASH_PATH = own
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('an API key\'s consultation runs a command as sh reads it, on this computer', async () => {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'acb-command-')))
+  try {
+    const tools = createFileSystemTools(dir)
+    assert.match(tools.executeCommand.description!, /^Execute a shell command/)
+    const run = async (command: string) => String(await tools.executeCommand.execute!({ command }, { toolCallId: 'c', messages: [] })).trim()
+    for (const name of ['見積 1.md', '見積 2.md']) fs.writeFileSync(path.join(dir, name), '架空商事\n')
+    assert.equal(await run('cat "見積 1.md" | wc -l | tr -d " "'), '1')
+    assert.equal(await run('printf "%s\\n" *'), '見積 1.md\n見積 2.md')
+    assert.equal(await run("printf '%s ' '*' \"\\\"引用\\\"\" 'a\\b' $((1+2))"), '* "引用" a\\b 3')
+    assert.equal(await run('x=1\necho "行$x"'), '行1')
+    assert.equal(await run('echo out; echo err >&2; exit 3'), 'Exit code: 3\nstdout:\nout\n\nstderr:\nerr')
   } finally { fs.rmSync(dir, { recursive: true, force: true }) }
+})
+
+test('Git for Windows\' bash: a command that goes on too long, or says too much, is answered without waiting for what it started; one waiting for input is given none', async () => {
+  const bash = process.platform === 'win32' ? findWindowsGitBash(process.env)! : '/bin/bash'
+  const run = (command: string, limitMs?: number) => new Promise<{ code: unknown; out: string }>(resolve =>
+    runInGitBash(bash, command, os.tmpdir(), process.env, (error, out) => resolve({ code: error?.code, out }), limitMs))
+  const started = Date.now()
+  assert.deepEqual(await run('echo first; sleep 20; echo never', 3000), { code: 'timeout', out: 'first\n' })
+  assert.ok(Date.now() - started < 15_000, 'what still holds the output is not waited for')
+  assert.equal((await run('yes 架空商事')).code, 'too much output')
+  assert.deepEqual(await run('cat; echo end'), { code: undefined, out: 'end\n' })
 })

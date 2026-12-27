@@ -7,6 +7,7 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { isProgramFile } from '../host-process'
+import { installedGitBashes, windowsEnvValue, windowsPathFolders } from '../windows-git-bash'
 import type { ClaudeCodeStatus } from '../../shared/ipc-contract'
 
 /** What finding the file says; whether the login can be used is not in it, so nothing can read it from here. */
@@ -44,13 +45,10 @@ export function windowsClaudePaths(home: string): string[] {
  * member's own choosing. A Git it cannot place counts as there, so the member is never told a false 「入っていない」.
  */
 export function windowsGitMissing(env: NodeJS.ProcessEnv, isFile: (file: string) => boolean = isProgramFile): boolean {
-  const { join } = path.win32
-  const value = (name: string) => Object.entries(env).find(([key]) => key.toLowerCase() === name.toLowerCase())?.[1] ?? ''
-  if (value('CLAUDE_CODE_GIT_BASH_PATH')) return false
-  const programs = [value('ProgramFiles'), value('ProgramW6432'), value('ProgramFiles(x86)'), value('LOCALAPPDATA') && join(value('LOCALAPPDATA'), 'Programs')]
+  if (windowsEnvValue(env, 'CLAUDE_CODE_GIT_BASH_PATH')) return false
   const places = [
-    ...['C:\\Program Files', 'C:\\Program Files (x86)', ...programs].filter(Boolean).map(dir => join(dir, 'Git', 'bin', 'bash.exe')),
-    ...value('PATH').split(';').map(dir => dir.trim().replace(/^"|"$/g, '')).filter(Boolean).flatMap(dir => [join(dir, 'git.exe'), join(dir, 'git.cmd')]),
+    ...installedGitBashes(env),
+    ...windowsPathFolders(env).flatMap(dir => ['git.exe', 'git.cmd'].map(name => path.win32.join(dir, name))),
   ]
   return !places.some(isFile)
 }

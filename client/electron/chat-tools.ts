@@ -6,6 +6,8 @@ import { exec } from 'child_process'
 import crypto from 'crypto'
 import { checkWritePath, decideGitDirWrite, decideRecordEdit, decideReservedWrite, decideToolWrite, keepBeforePersonalWrite, notePersonalWrite, type WriteGuard } from './write-guard'
 import { osAbilities } from './os-abilities'
+import { onInputRefused, startHostProcess, stopHostProcess } from './host-process'
+import { findWindowsGitBash } from './windows-git-bash'
 import { agentEnv } from './agents/agent-env'
 import { withoutBrokerEnv } from '../shared/broker-env'
 import { categorizeTool, type GuardReason, type ToolDecision, type ToolEventTracker } from '../shared/agent-events'
@@ -140,8 +142,55 @@ const listDirectorySchema = z.object({
     .describe('Directory path relative to working directory (default: ".")'),
 })
 
-/** The commands here are written for sh; Windows would run them in another shell. */
-export const NO_COMMANDS_HERE = 'Windows では、APIキーでの相談からコマンドを実行できません（ファイルの読み書きはできます）。コマンドが必要な仕事は、この PC に Git for Windows が入っていれば、設定で Claude Code を選ぶとできます。別の方法を試さず、このことをユーザーに伝えてください。'
+/** The commands here are written for sh, and the guards read them as sh's: where there is none, none is run. */
+export const NO_COMMANDS_HERE = 'この PC に Git for Windows が入っていないため、コマンドを実行できません（ファイルの読み書きはできます）。管理者に相談して入れてもらい、アプリを開き直してください。別の方法を試さず、このことをユーザーに伝えてください。'
+
+/** What runs a command: the system's own sh, Git for Windows' bash by its full path, or nothing. */
+const commandShell = (): string | null => (osAbilities().commandsRunInShAlone ? 'sh' : findWindowsGitBash(process.env))
+
+const COMMAND_TIMEOUT_MS = 30_000
+const COMMAND_MAX_OUTPUT = 1024 * 1024 // 1 MB
+type CommandEnd = (error: { code?: number | string | null } | null, stdout: string, stderr: string) => void
+
+/**
+ * `exec` for Git for Windows' bash. Not `exec` itself: past a limit it waits for whatever still holds the output, and what
+ * bash started may go on after bash is ended. Here the answer comes once bash itself has ended.
+ */
+export function runInGitBash(bash: string, command: string, cwd: string, env: NodeJS.ProcessEnv, ended: CommandEnd, limitMs = COMMAND_TIMEOUT_MS): void {
+  // The space makes Node quote the command whatever is in it: unquoted, this bash's start would expand its `*` before bash reads it.
+  const child = startHostProcess({ command: bash, args: ['-c', ` ${command}`], cwd, env })
+  const said = { stdout: '', stderr: '' }
+  let failed: { code: string } | null = null
+  let told = false
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const end = (error: { code?: number | string | null } | null) => {
+    if (told) return
+    told = true
+    clearTimeout(timer)
+    child.stdout.destroy()
+    child.stderr.destroy()
+    ended(error, said.stdout, said.stderr)
+  }
+  const stop = (code: string) => {
+    if (failed) return
+    failed = { code }
+    if (child.exitCode !== null || child.signalCode !== null) { end(failed); return }
+    child.once('exit', () => end(failed))
+    stopHostProcess(child)
+  }
+  timer = setTimeout(() => stop('timeout'), limitMs)
+  for (const name of ['stdout', 'stderr'] as const) {
+    child[name].setEncoding('utf8').on('data', (text: string) => {
+      if (said[name].length + text.length > COMMAND_MAX_OUTPUT) stop('too much output')
+      else said[name] += text
+    })
+  }
+  // It is given no input: one that ends without reading has not failed.
+  onInputRefused(child, () => {})
+  child.stdin.end()
+  child.once('error', error => end({ code: (error as NodeJS.ErrnoException).code }))
+  child.once('close', code => end(failed ?? (code === 0 ? null : { code })))
+}
 
 const executeCommandSchema = z.object({
   command: z.string().describe('Shell command to execute'),
@@ -149,6 +198,7 @@ const executeCommandSchema = z.object({
 
 export function createFileSystemTools(workingDirectory: string, requestApproval?: RequestApproval, writeGuard?: WriteGuard, events?: ToolEventTracker, turnEnv?: Record<string, string>, toolStop?: ToolStopCheck, places?: ToolPlaces) {
   const opens = openCheck(path.resolve(workingDirectory), places)
+  const shell = commandShell()
   return {
     readFile: tool({
       description:
@@ -231,14 +281,14 @@ export function createFileSystemTools(workingDirectory: string, requestApproval?
 
     executeCommand: tool({
       // Said before a call too: a refused one takes one of the turn's steps.
-      description: osAbilities().commandsRunInShAlone
+      description: shell
         ? 'Execute a shell command in the working directory. Use for build, test, or inspection tasks. Dangerous commands are blocked.'
         : `Not available on this PC: do not call it. ${NO_COMMANDS_HERE}`,
       inputSchema: executeCommandSchema,
       execute: async ({ command }) => {
         const log = logCall(events, 'executeCommand', { command }, undefined, toolStop)
         log.refuseIfStopped()
-        if (!osAbilities().commandsRunInShAlone) { log.decide('guard-denied'); throw new Error(NO_COMMANDS_HERE) }
+        if (!shell) { log.decide('guard-denied'); throw new Error(NO_COMMANDS_HERE) }
         let guarded = decideToolWrite(writeGuard, 'Bash', { command }, workingDirectory)
         if (!guarded.deny) guarded = await decideReservedWrite(writeGuard, 'Bash', { command }, workingDirectory)
         if (guarded.deny) { log.decide('guard-denied', guarded.code); throw new Error(guarded.message) }
@@ -294,31 +344,25 @@ export function createFileSystemTools(workingDirectory: string, requestApproval?
         if (kept.deny) { log.decide('guard-denied', kept.code); throw new Error(kept.message) }
         let exitedWithError = false
         return log.run(() => new Promise<string>((resolve) => {
-          exec(
-            command,
-            {
-              cwd: workingDirectory,
-              timeout: 30_000,
-              maxBuffer: 1024 * 1024, // 1 MB
-              env: agentEnv({ ...withoutBrokerEnv(process.env), ...turnEnv, FORCE_COLOR: '0' }),
-            },
-            (error, stdout, stderr) => {
-              const out = truncate(stdout, 10_000) // 10 KB
-              const err = truncate(stderr, 5_000) // 5 KB
+          const env = agentEnv({ ...withoutBrokerEnv(process.env), ...turnEnv, FORCE_COLOR: '0' })
+          const ended: CommandEnd = (error, stdout, stderr) => {
+            const out = truncate(stdout, 10_000) // 10 KB
+            const err = truncate(stderr, 5_000) // 5 KB
 
-              if (error) {
-                exitedWithError = true
-                resolve(
-                  `Exit code: ${error.code ?? 1}\n` +
-                    (out ? `stdout:\n${out}\n` : '') +
-                    (err ? `stderr:\n${err}` : ''),
-                )
-              } else {
-                notePersonalWrite(writeGuard, 'Bash', { command }, workingDirectory)
-                resolve(out || '(no output)')
-              }
-            },
-          )
+            if (error) {
+              exitedWithError = true
+              resolve(
+                `Exit code: ${error.code ?? 1}\n` +
+                  (out ? `stdout:\n${out}\n` : '') +
+                  (err ? `stderr:\n${err}` : ''),
+              )
+            } else {
+              notePersonalWrite(writeGuard, 'Bash', { command }, workingDirectory)
+              resolve(out || '(no output)')
+            }
+          }
+          if (shell === 'sh') exec(command, { cwd: workingDirectory, timeout: COMMAND_TIMEOUT_MS, maxBuffer: COMMAND_MAX_OUTPUT, env }, ended)
+          else runInGitBash(shell, command, workingDirectory, env, ended)
         }), () => exitedWithError)
       },
     }),

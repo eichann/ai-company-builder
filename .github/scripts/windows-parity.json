@@ -33,13 +33,6 @@
       "tests": [
         "Codex: approvals carry the member's answer, items the outcome; Codex's own policy otherwise"
       ]
-    },
-    {
-      "kind": "app",
-      "why": "Windows gives the AI a fixed list of tools, and runs no command in a consultation with an API key",
-      "tests": [
-        "API key: the five tools report decisions and outcomes"
-      ]
     }
   ],
   "tests/ai-turn-unattended.test.ts": [
@@ -48,15 +41,6 @@
       "why": "Windows gives the AI a fixed list of tools, and runs no command in a consultation with an API key",
       "tests": [
         "a member's own consultation keeps its settings, MCP servers and tools"
-      ]
-    }
-  ],
-  "tests/ai-write-keep-personal.test.ts": [
-    {
-      "kind": "app",
-      "why": "Windows gives the AI a fixed list of tools, and runs no command in a consultation with an API key",
-      "tests": [
-        "a shell command naming a .personal file (rm, mv, sed -i…) keeps it first; the API-key chat's commands too"
       ]
     }
   ],
@@ -261,13 +245,6 @@
       "tests": [
         "every agent kind asks before a conversation marked as having read a private folder writes or sends",
         "every agent kind asks before a conversation marked as having read a private folder writes or sends > codex"
-      ]
-    },
-    {
-      "kind": "app",
-      "why": "Windows gives the AI a fixed list of tools, and runs no command in a consultation with an API key",
-      "tests": [
-        "every agent kind asks before a conversation marked as having read a private folder writes or sends > api-key"
       ]
     }
   ],
