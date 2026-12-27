@@ -27,14 +27,18 @@ test('what was understood, the lines it rests on and the picture are in sight; t
   expectNoPageErrors(state)
 })
 
-test('none certain is said in sight, with what is missing and that a part of the page was not shown to the AI', async ({ page }) => {
+test('none certain is said in sight with why and two lines of what was looked at; the whole of it and the caveats are behind ［くわしく］', async ({ page }) => {
   await openPreview(page, 'browser-inspection-card', q({ reading: 'unsure' }))
   const part = page.locator('[data-site-reading="unsure"]')
   await expect(part).toContainText('言い切れませんでした')
-  await expect(part).toContainText('どちらの事かが')
-  await expect(part).toContainText('画面の一部は、AI に見えていません。')
-  await expect(page.getByText('会議用の机は2台の注文。', { exact: false })).toBeVisible()
+  await expect(part).toContainText('どちらの事か決められません')
+  await expect(part.locator('[data-so-far]')).toContainText('AI の途中のまとめ注文の履歴に、')
+  const caveats = [page.getByText('画面の一部は、AI に見えていません。'), page.getByText('ブラウザ操作の係の AI のまとめ', { exact: false }), page.getByText('サイトは何も変えていません', { exact: false }), page.getByText('読み取った時刻')]
+  for (const c of caveats) await expect(c).toBeHidden()
   await shot(page, 'reading-unsure')
+  await page.getByText('くわしく', { exact: true }).click()
+  for (const c of caveats) await expect(c).toBeVisible()
+  await shot(page, 'reading-unsure-open')
 })
 
 test('a heading that could not be read stays in sight beside the reading', async ({ page }) => {

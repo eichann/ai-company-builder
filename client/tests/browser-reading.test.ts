@@ -107,7 +107,6 @@ test('the person\'s card has what was understood, the page\'s lines and the pict
   for (const s of ['指示', '全部届いた', '出荷', '机', '従わない', 'orders']) assert.ok(!words.includes(s), s)
   const reading = w.card()!.reading!
   assert.deepEqual(reading.grounds, [PAGE.lines[1].text, PAGE.lines[2].text])
-  assert.equal(reading.at, `https://${HOST}/orders/1`)
   assert.equal(Buffer.from(reading.screen!.base64, 'base64').toString(), w.seen.at(-1)!.image)
   assert.equal(w.card('u-2'), undefined)
   for (const out of [JSON.stringify(w.finished), w.log.join('\n')]) for (const s of ['出荷', '指示', reading.screen!.base64, '一部だけ届いた']) assert.ok(!out.includes(s), s)
@@ -120,7 +119,8 @@ test('not certain, unreadable or resting on a line that is not there: the AI tha
     const w = world({ read })
     const r = await w.run()
     assert.equal(r.kind === 'card' ? r.words.includes('どれとも言い切れませんでした') : false, true, read)
-    assert.ok(r.kind === 'card' && !r.words.includes('別の注文'))
+    assert.ok(r.kind === 'card' && !r.words.includes('別の注文') && !r.words.includes('まとめ\n'))
+    if (read.includes('別の注文')) assert.equal(readBrowserInspectionView(w.card())?.reading?.soFar, 'まとめ')
   }
   assert.equal(readingWordsForAi(null, false), '')
   const w = world({ read: said({ choice: null }) })
@@ -171,7 +171,7 @@ test('after two hours the reading and its picture are gone from the card, which 
 })
 
 test('the renderer takes a reading in its own shape only', () => {
-  const good = { says: '1台だけ', answer: null, grounds: ['机 2台'], asked: true, at: `https://${HOST}/`, partOnly: false, screen: { mediaType: 'image/jpeg', base64: 'AAAA' } }
+  const good = { says: '1台だけ', answer: null, grounds: ['机 2台'], asked: true, partOnly: false, screen: { mediaType: 'image/jpeg', base64: 'AAAA' } }
   assert.deepEqual(readSiteReading(good), good)
   for (const bad of [null, { ...good, says: 1 }, { ...good, grounds: [1] }, { ...good, grounds: Array(13).fill('a') }, { ...good, answer: 3 }, { ...good, asked: 'x' }]) assert.equal(readSiteReading(bad), null)
   assert.equal(readSiteReading({ ...good, screen: { mediaType: 'image/svg+xml', base64: 'AAAA' } })!.screen, undefined)

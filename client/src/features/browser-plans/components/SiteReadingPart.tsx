@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { MoreSection } from '../../../shared/ui/InfoCard'
 import { WarningCircle } from '@phosphor-icons/react'
 import { BROWSER_READING_WORDS as W, type SiteReading } from '../../../../shared/browser-reading'
 
@@ -13,6 +14,8 @@ export function SiteReadingPart({ reading }: { reading: SiteReading }) {
   const [large, setLarge] = useState(false)
   const unsure = reading.asked && reading.answer === null
   const { screen } = reading
+  // Not certain, the card says little: a longer text is cut here and whole behind ［くわしく］ (`SiteReadingRest`).
+  const cut = unsure ? 'line-clamp-2' : 'whitespace-pre-wrap'
   return (
     <div role="group" aria-label={W.what} data-site-reading={unsure ? 'unsure' : 'read'} className="mt-3">
       <p className="text-small text-text-muted">{W.what}</p>
@@ -21,7 +24,7 @@ export function SiteReadingPart({ reading }: { reading: SiteReading }) {
           <WarningCircle size={15} weight="fill" aria-hidden className="shrink-0 text-warning-icon" />{W.unsure}
         </p>
       )}
-      <p data-says className={`mt-1 whitespace-pre-wrap break-words text-text ${!unsure && reading.says.length <= LARGE_MAX ? 'text-title' : 'text-body'}`}>{reading.says}</p>
+      <p data-says className={`mt-1 ${cut} break-words text-text ${!unsure && reading.says.length <= LARGE_MAX ? 'text-title' : 'text-body'}`}>{reading.says}</p>
       <div className={large ? 'mt-3 space-y-3' : 'mt-3 flex flex-wrap items-start gap-4'}>
         {reading.grounds.length > 0 && (
           <div className="min-w-0 flex-1">
@@ -38,7 +41,23 @@ export function SiteReadingPart({ reading }: { reading: SiteReading }) {
         )}
       </div>
       {reading.answer !== null && <p data-told className="mt-2 text-small text-text-muted">{W.told(reading.answer)}</p>}
-      {reading.partOnly && <p className="mt-2 text-small text-text-muted">{W.partOnly}</p>}
+      {unsure && reading.soFar && (
+        <div data-so-far className="mt-3">
+          <p className="text-small text-text-muted">{W.soFar}</p>
+          <p className={`mt-1 ${cut} break-words text-body text-text`}>{reading.soFar}</p>
+        </div>
+      )}
+      {reading.partOnly && !unsure && <p className="mt-2 text-small text-text-muted">{W.partOnly}</p>}
     </div>
+  )
+}
+
+/** What a reading that is not certain leaves out of sight, behind ［くわしく］. */
+export function SiteReadingRest({ reading }: { reading: SiteReading }) {
+  return (
+    <>
+      <MoreSection title={W.why}>{reading.says}</MoreSection>
+      {reading.partOnly && <p>{W.partOnly}</p>}
+    </>
   )
 }

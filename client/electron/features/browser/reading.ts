@@ -13,7 +13,7 @@ import type { PreviewOperator, PreviewOperatorCli } from './preview'
 const STEP_MS = 60_000
 const MARGIN_MS = 5_000
 
-interface Seen { words: BrowserPageWords; at: string; image: BrowserOperatorImage | null }
+interface Seen { words: BrowserPageWords; image: BrowserOperatorImage | null }
 
 async function seePage(win: BrowserBrowseSurface, going: () => boolean): Promise<Seen | null> {
   let last: Seen | null = null
@@ -25,8 +25,8 @@ async function seePage(win: BrowserBrowseSurface, going: () => boolean): Promise
     const image = await win.screenshot?.({ ...page, elements: [] }) ?? null
     const after = await win.words?.()
     if (!after) return last
-    if (JSON.stringify(after) === JSON.stringify(words)) return { words, at: page.address, image }
-    last = { words: after, at: page.address, image: null }
+    if (JSON.stringify(after) === JSON.stringify(words)) return { words, image }
+    last = { words: after, image: null }
   }
   return last
 }
@@ -62,7 +62,7 @@ export async function readForPerson(o: {
     const screen = browserStopScreen(seen.image, bytes => Buffer.from(bytes).toString('base64'))
     const reading = readReading(step.text, o.answers, page, screen !== null)
     if (!reading) return none('answer')
-    return { ...reading, asked: o.answers.length > 0, at: seen.at.split('?')[0], partOnly, ...(screen ? { screen } : {}) }
+    return { ...reading, asked: o.answers.length > 0, partOnly, ...(screen ? { screen } : {}) }
   } catch {
     return none('threw')
   }

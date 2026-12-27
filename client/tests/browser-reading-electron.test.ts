@@ -9,7 +9,7 @@ import { runHarness } from './browser-window-harness/run'
 import { READING_CASES } from './browser-window-harness/reading-pages'
 import { electronPath, skip } from './real-electron'
 
-interface Reading { id: string; words: string; lines: string | null; middle: string | null; ground: string | null; at: string | null; pictured: boolean }
+interface Reading { id: string; words: string; lines: string | null; middle: string | null; ground: string | null; at: string; pictured: boolean }
 let readings: Reading[]
 before(async () => { if (!skip) ({ readings } = await runHarness<{ readings: Reading[] }>(electronPath(), 'reading.ts', 180_000)) })
 

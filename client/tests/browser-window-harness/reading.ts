@@ -51,9 +51,10 @@ async function reads(id: string, link: string) {
   })
   const { words } = await browse({ ...SCOPE, site: 'op.test', task: link, items: [], answers: READING_ANSWERS, signal: new AbortController().signal })
   const reading = card(SCOPE.userId, SCOPE.companyId, RUN)?.reading
+  const at = win.webContents.getURL()
   win.close()
   const seen = given as { material: { page: { outside: string } }; image: Uint8Array | null } | null
-  return { id, words, lines: seen?.material.page.outside ?? null, middle: seen?.image ? middle(seen.image) : null, ground: reading?.grounds[0] ?? null, at: reading?.at ?? null, pictured: reading?.screen !== undefined }
+  return { id, words, lines: seen?.material.page.outside ?? null, middle: seen?.image ? middle(seen.image) : null, ground: reading?.grounds[0] ?? null, at, pictured: reading?.screen !== undefined }
 }
 
 runScenarios({

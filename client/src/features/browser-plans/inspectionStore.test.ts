@@ -43,7 +43,7 @@ test('an answer that arrives after the card went is dropped', async () => {
 test('a card left open lets go of what was read off the page once main has deleted it, and one closed asks nothing more', async t => {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.parse('2026-12-24T01:00:00.000Z') })
   const key = inspectionKey('u1', 'c1', `bo_${'c'.repeat(32)}`)
-  const reading = { says: 'ひみつの読み取り', answer: null, grounds: ['行'], asked: false, at: 'https://x.example.test/', partOnly: false }
+  const reading = { says: 'ひみつの読み取り', answer: null, grounds: ['行'], asked: false, partOnly: false }
   const kept = { ...view, readAt: '2026-12-24T01:00:00.000Z' }
   let answer: BrowserInspectionGetResult = { ok: true, view: { ...kept, reading } as never }
   let asked = 0

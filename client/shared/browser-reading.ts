@@ -73,21 +73,22 @@ export function readReading(text: string, answers: readonly string[], page: Poin
 export interface SiteReading extends ReadingAnswer {
   /** Answers were asked for (`answer` null: none of them for certain). */
   asked: boolean
-  /** The page's path. */
-  at: string
   /** Something of the page was not shown to the AI as words. */
   partOnly: boolean
+  /** Not certain: what the operator says of all it looked at (the reading is of the last page alone). */
+  soFar?: string
   screen?: BrowserStopScreen
 }
 
+const SO_FAR_MAX = 20_000
 const isStr = (v: unknown, max: number): v is string => typeof v === 'string' && v.length <= max
 /** A reading as the renderer is handed it, or null. */
 export function readSiteReading(v: unknown): SiteReading | null {
   const r = v as SiteReading | null
-  if (!r || typeof r !== 'object' || !isStr(r.says, L.says) || !(r.answer === null || isStr(r.answer, L.answer)) || !isStr(r.at, 2000) || typeof r.asked !== 'boolean' || typeof r.partOnly !== 'boolean') return null
+  if (!r || typeof r !== 'object' || !isStr(r.says, L.says) || !(r.answer === null || isStr(r.answer, L.answer)) || typeof r.asked !== 'boolean' || typeof r.partOnly !== 'boolean') return null
   if (!Array.isArray(r.grounds) || r.grounds.length > L.grounds || !r.grounds.every(g => isStr(g, L.ground + 1))) return null
   const screen = r.screen === undefined ? null : readBrowserStopScreen(r.screen)
-  return { says: r.says, answer: r.answer, grounds: [...r.grounds], asked: r.asked, at: r.at, partOnly: r.partOnly, ...(screen ? { screen } : {}) }
+  return { says: r.says, answer: r.answer, grounds: [...r.grounds], asked: r.asked, partOnly: r.partOnly, ...(isStr(r.soFar, SO_FAR_MAX) ? { soFar: r.soFar } : {}), ...(screen ? { screen } : {}) }
 }
 
 export const BROWSER_READING_WORDS = {
@@ -100,6 +101,8 @@ export const BROWSER_READING_WORDS = {
   screen: '読んだ時の画面',
   larger: '画面を大きく見る',
   smaller: '画面を小さくする',
+  soFar: 'AI の途中のまとめ',
+  why: '言い切れなかった理由',
   partOnly: '画面の一部は、AI に見えていません。',
 } as const
 

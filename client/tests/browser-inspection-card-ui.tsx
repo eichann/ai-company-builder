@@ -64,7 +64,7 @@ const card: BrowserCard = {
 }
 // `?reading=1` | `unsure` | `unread`: what an AI understood of a site's page, with the page's lines and its picture.
 const READING = params.get('reading')
-function pictured(): string {
+function pictured(title: string, rows: string[][]): string {
   const c = document.createElement('canvas')
   c.width = 1100; c.height = 700
   const g = c.getContext('2d')!
@@ -72,23 +72,24 @@ function pictured(): string {
   g.fillStyle = '#fff'; g.fillRect(0, 0, 1100, 700)
   g.fillStyle = '#1f4e79'; g.fillRect(0, 0, 1100, 64)
   say('みほん備品 — ご注文の状況', 32, 42, 'bold 26px sans-serif', '#fff')
-  say('ご注文 会議用の机（2台）', 32, 128, 'bold 24px sans-serif')
-  for (const [i, row] of [['1台目', 'お届け済み', '12月24日'], ['2台目', '破損のため送り直し中', '12月29日 予定']].entries()) {
+  say(title, 32, 128, 'bold 24px sans-serif')
+  for (const [i, row] of rows.entries()) {
     g.strokeStyle = '#ccd'; g.strokeRect(32, 160 + i * 64, 1036, 64)
-    row.forEach((t, n) => say(t, 56 + n * 340, 200 + i * 64))
+    row.forEach((t, n) => say(t, 56 + n * 380, 200 + i * 64))
   }
   return c.toDataURL('image/jpeg', 0.8).split(',')[1]
 }
+const SO_FAR = '注文の履歴に、会議用の机の注文が2件ありました。12月18日の2台はお届け済み、12月24日の1台は準備中です。'
 const readingView = (): BrowserInspectionView => ({
   card: browseCard({
     host: 'orders.example.test', items: READING === 'unread' ? ['お届け先'] : [], unread: READING === 'unread' ? [1] : [], reading: true,
-    outcome: { kind: 'done', result: '会議用の机は2台の注文。1台目は12月24日にお届け済み、2台目は送り直し中。' },
+    outcome: { kind: 'done', result: READING === 'unsure' ? SO_FAR : '会議用の机は2台の注文。1台目は12月24日にお届け済み、2台目は破損で送り直し中。' },
   }),
   readAt: new Date().toISOString(), siteLabel: 'orders.example.test',
   trail: [{ phase: 'browse', steps: [{ action: 'click', page: '/orders', label: '注文の状況を見る', reason: '注文のページを開くため' }], more: 0, end: { kind: 'done', reason: null }, notes: null }],
   reading: READING === 'unsure'
-    ? { says: '机の注文は2件あり、どちらの事かが画面からは決められません。', answer: null, asked: true, grounds: ['会議用の机 | 2台 | お届け済み', '会議用の机 | 1台 | 準備中'], at: 'https://orders.example.test/orders', partOnly: true, screen: { mediaType: 'image/jpeg', base64: pictured() } }
-    : { says: '1台は届いていて、もう1台は破損で送り直し中です。', answer: '一部だけ届いた', asked: true, grounds: ['1台目 | お届け済み | 12月24日', '2台目 | 破損のため送り直し中 | 12月29日 予定'], at: 'https://orders.example.test/orders', partOnly: false, screen: { mediaType: 'image/jpeg', base64: pictured() } },
+    ? { says: '会議用の机の注文が2件あり、どちらの事か決められません。', answer: null, asked: true, soFar: SO_FAR, grounds: ['12月18日 会議用の机 2台 | お届け済み', '12月24日 会議用の机 1台 | 準備中'], partOnly: true, screen: { mediaType: 'image/jpeg', base64: pictured('ご注文の履歴', [['12月18日 会議用の机 2台', 'お届け済み'], ['12月24日 会議用の机 1台', '準備中']]) } }
+    : { says: '1台は届いていて、もう1台は破損で送り直し中です。', answer: '一部だけ届いた', asked: true, grounds: ['1台目 | お届け済み | 12月24日', '2台目 | 破損のため送り直し中 | 12月29日 予定'], partOnly: false, screen: { mediaType: 'image/jpeg', base64: pictured('ご注文 会議用の机（2台）', [['1台目', 'お届け済み', '12月24日'], ['2台目', '破損のため送り直し中', '12月29日 予定']]) } },
 })
 const view: BrowserInspectionView = READING ? readingView() : { card, readAt: new Date().toISOString(), siteLabel: MANUAL ? '配信ツール' : 'Lステップ' }
 

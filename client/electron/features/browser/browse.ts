@@ -244,7 +244,7 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
       const readAt = new Date(now()).toISOString()
       const view = (values: typeof carried, seen: typeof reading): BrowserInspectionView => ({
         card: browseCard({ host, items: input.items, outcome: end, unread: answer.unread, carried: values, reading: !!seen }),
-        readAt, siteLabel: host, trail: [trail.view()], ...(seen ? { reading: seen } : {}),
+        readAt, siteLabel: host, trail: [trail.view()], ...(seen ? { reading: { ...seen, ...(seen.asked && seen.answer === null && end.kind === 'done' && end.result.trim() !== '' ? { soFar: end.result } : {}) } } : {}),
       })
       keep(k, view(carried, reading))
       // The card's copy of the values goes when they do, and the reading with them; the rest of the card stays.
