@@ -21,7 +21,7 @@ import { createRecordTools } from '../electron/records/tools'
 import { createRecordsApi } from '../electron/records/api'
 import type { PreviewOperator } from '../electron/features/browser/preview'
 import { BROWSER_BROWSE_WORDS } from '../shared/browser-browse'
-import { CARRIED_WORDS, withCarriedValues } from '../shared/browser-carried'
+import { askedLines, CARRIED_WORDS, withCarriedValues } from '../shared/browser-carried'
 import { readCarriedRecordedCard } from '../shared/carried-recorded-card'
 import type { AppCardPart } from '../shared/app-card'
 import { pointPage, type PointPage } from '../shared/browser-point'
@@ -58,12 +58,14 @@ const TYPES = {
 const COMPANY = 'company-1', RECORD = 'delivery-abcdef12'
 const SKILL = { orders: 'ship-check', papers: 'result-check' } as const
 
-interface World { type?: keyof typeof TYPES; fields?: Record<string, unknown>; version?: number; site?: keyof typeof MADE_SITES; signedOut?: boolean; files?: Record<string, string>; old?: boolean }
+interface World { type?: keyof typeof TYPES; fields?: Record<string, unknown>; version?: number; site?: keyof typeof MADE_SITES; signedOut?: boolean; files?: Record<string, string>; old?: boolean; frames?: boolean; /** What the server answers for the record instead of it. */ fails?: 'offline' | 500 | 404 }
 /** Everything but the site, the server and the AI (`answers`: the operator's, in turn) is the app's own. */
-async function world({ type = 'delivery', fields, version = 4, site = 'orders', signedOut = false, files, old = false }: World, answers: (string | ((page: PointPage) => string))[]) {
+async function world({ type = 'delivery', fields, version = 4, site = 'orders', signedOut = false, files, old = false, frames = false, fails }: World, answers: (string | ((page: PointPage) => string))[]) {
   const made: MadeSite = MADE_SITES[site]
   const { surface } = madeWindow(made, signedOut)
+  if (frames) { const { words } = surface; surface.words = async () => ({ ...(await words!())!, frames: true }) }
   const materials: unknown[] = []
+  const scopes: string[] = []
   const read: string[] = []
   const writes: Array<{ path: string; body: { args: Record<string, unknown>; note?: string } }> = []
   const cards: AppCardPart[] = []
@@ -75,11 +77,16 @@ async function world({ type = 'delivery', fields, version = 4, site = 'orders', 
     const path = new URL(url).pathname
     if (path.endsWith('/me/record-tokens')) {
       const { scope } = JSON.parse(init.body as string) as { scope: string }
+      scopes.push(scope)
       return new Response(JSON.stringify({ success: true, data: { token: `acb_rec_co.${'a'.repeat(64)}`, tokenId: 'tok-1', scope, expiresAt: 'x' } }), { status: 201 })
     }
     if (path === '/api/records-ai/types') return json({ types: Object.values(TYPES).map(definition => ({ definition })) })
     if (path === '/api/records-ai/plugins') return json({ plugins: [] })
-    if (path === `/api/records-ai/item/${RECORD}`) { read.push(path); return json({ record }) }
+    if (path === `/api/records-ai/item/${RECORD}`) {
+      read.push(path)
+      if (fails === 'offline') throw new TypeError('fetch failed')
+      return fails ? new Response('{}', { status: fails }) : json({ record })
+    }
     if (path.startsWith('/api/records-ai/item/') && init.method === 'POST') { writes.push({ path, body: JSON.parse(init.body as string) }); return json({ record, entry: { version: version + 1, changes: [] } }) }
     return json({})
   }) as unknown as typeof globalThis.fetch
@@ -89,7 +96,8 @@ async function world({ type = 'delivery', fields, version = 4, site = 'orders', 
       const [, own, file] = /^\.claude\/skills\/([^/]+)\/(.+)$/.exec(q.path) ?? []
       const text = own === SKILL[site] ? shared[file] : undefined
       if (text === undefined) throw Object.assign(new Error('not found'), { code: 'NOT_FOUND' })
-      return { content: text, size: Buffer.byteLength(text), hasMore: false, truncated: false }
+      // As the server answers: lines without their \r and without the last break, and the file's own size.
+      return { content: text.replace(/\r/g, '').replace(/\n$/, ''), size: Buffer.byteLength(text), hasMore: false, truncated: false }
     },
   } as never, companyId, name)
   let at = 0
@@ -114,7 +122,7 @@ async function world({ type = 'delivery', fields, version = 4, site = 'orders', 
     companyId: COMPANY, conversationId: 'conv-1', onAppCard: c => cards.push(c), newId: () => 'card-1', carriedValue: n => carried.find({ userId: 'u-1', companyId: COMPANY, conversationId: 'conv-1' }, n),
   }))!
   return {
-    materials, read, writes, cards, carried, tools, shown,
+    materials, read, scopes, writes, cards, carried, tools, shown,
     ask: (more: Record<string, unknown> = {}) => tool.execute({ part: SKILL[site], record: RECORD, ...more }),
     put: async (args: Record<string, unknown>, more: Record<string, unknown> = {}) => JSON.parse(await tools.execute(`${type}__set_result`, { id: RECORD, expectedVersion: version, ...args, ...more })) as { error?: string },
     card: () => wiring.card('u-1', COMPANY, shown[0]),
@@ -211,7 +219,10 @@ test('nothing is opened when the call, the Skill or the record does not say whic
   const cases: Array<[World, Record<string, unknown>, string]> = [
     [{}, { site: orders.host }, BROWSER_BROWSE_WORDS.badPart], [{}, { task: '注文 42 を見て' }, BROWSER_BROWSE_WORDS.badPart], [{}, { record: undefined }, BROWSER_BROWSE_WORDS.badPart],
     [{}, { part: 'no-such' }, PART_WORDS.noSkill], [{ files: { 'SKILL.md': 'x' } }, {}, PART_WORDS.noSkill], [{ files: { 'operation.yaml': 'contract: 9' } }, {}, PART_WORDS.broken],
-    [{ files: { 'operation.yaml': orders.operation, 'SKILL.md': 'あ'.repeat(30_000) } }, {}, PART_WORDS.unread],
+    [{ files: { 'operation.yaml': orders.operation, 'SKILL.md': 'あ'.repeat(30_000) } }, {}, PART_WORDS.broken],
+    [{ files: { 'operation.yaml': orders.operation, 'SKILL.md': 'a\r\nb\r\nc\nd' } }, {}, PART_WORDS.broken],
+    [{ files: { 'operation.yaml': orders.operation.replace('\n', '\r\n').replace('\nabout', '\r\nabout') } }, {}, PART_WORDS.broken],
+    [{ fails: 'offline' }, {}, PART_WORDS.recordUnread], [{ fails: 500 }, {}, PART_WORDS.recordUnread], [{ fails: 404 }, {}, PART_WORDS.noRecord],
     [{ files: { 'operation.yaml': 'contract: 0\nlabel: 入れる\nabout: 入れる\neffect: write\ntakes: { no: { label: 番号, kind: code } }\n' } }, {}, PART_WORDS.notRead],
     [{ fields: { order_no: '' } }, {}, PART_WORDS.empty('注文番号', 'order_no')], [{ fields: { order_no: 42 } }, {}, PART_WORDS.empty('注文番号', 'order_no')], [{ fields: {} }, {}, PART_WORDS.empty('注文番号', 'order_no')],
     [{}, { with: { shipped: 'shipped_on' } }, PART_WORDS.badWith], [{}, { with: { shipped_on: 'pieces' } }, PART_WORDS.badWith], [{ old: true }, {}, PART_WORDS.oldRecord],
@@ -278,4 +289,42 @@ test('a value under a heading that names a secret is not carried, whatever the S
     return [read[0].value.kind, createCarriedValues({ first: 1 }).keep(scope, 'training.example.test', ['修了証の番号'], read, own).length]
   }
   assert.deepEqual([kept('結果'), kept('仮パスワード')], [['code', 1], ['code', 0]])
+})
+
+test('the person\'s card says by which field of the record it was looked up; the AI is not told it', async () => {
+  const w = await world({}, [go('/orders?page=1'), DONE, points(['42', '出荷済み'], ['42', '2026/12/20'], ['42', '3'])])
+  const words = await w.ask()
+  await w.put({ ship_state: '<<読んだ値1>>', shipped_on: '<<読んだ値2>>' })
+  const card = readCarriedRecordedCard(w.cards[0].data)!
+  assert.deepEqual(askedLines(card.items), ['調べた番号：注文番号＝42'])
+  assert.doesNotMatch(words, /調べた|42/)
+})
+
+test('a value no longer held is said to be gone, in a field of any kind: never that the field is a wrong one', async () => {
+  const w = await world({}, [])
+  for (const field of ['ship_state', 'shipped_on', 'pieces']) assert.equal((await w.put({ [field]: '<<読んだ値7>>' })).error, CARRIED_WORDS.recordGone(7), field)
+  assert.deepEqual(w.writes, [])
+})
+
+test('a Skill whose lines end in the Windows way is read as any other', async () => {
+  const { operation, steps } = MADE_SITES.orders
+  const w = await world({ files: { 'operation.yaml': operation.replace(/\n/g, '\r\n'), 'SKILL.md': steps.replace(/\n/g, '\r\n') } }, [go('/orders?page=1'), DONE, points(['42', '出荷済み'], null, null)])
+  assert.match(await w.ask(), /：shipped/)
+})
+
+test('the record is opened to be read alone, and a page with a frame of its own gives no value: what is in it is not seen', async () => {
+  const w = await world({ frames: true }, [go('/orders?page=1'), DONE, points(['42', '出荷済み'], ['42', '2026/12/20'], ['42', '3'])])
+  assert.doesNotMatch(await w.ask(), /読んだ値1/)
+  // Before the world's own tools (`act`) nothing else was asked for.
+  assert.deepEqual(w.scopes, ['act', 'read'])
+})
+
+test('two rows under the same heading that say different days or numbers, and a sign in the place before a number, give none', () => {
+  const op = operationOf(MADE_SITES.papers)
+  const read = (item: string, p: PointPage, line: number, words: string) => readPart(JSON.stringify({ answers: [{ item: 1, line, words, altered: false }] }), op, [item], p, 'T-1')![0]
+  const twice = (heading: string, a: string, b: string) => page(['受講番号', 'T-1'], [heading, a], 'これまで', [heading, 'メモ', '担当'], [b, 'なし', '山'])
+  assert.deepEqual([read('passed_on', twice('修了日', '2026/12/20', '2026/12/21'), 2, '2026/12/20').why, read('points', twice('得点', '88', '72'), 2, '88').why], ['several', 'several'])
+  assert.equal(read('points', twice('得点', '88', '88'), 2, '88').why, null)
+  const signed = (mark: string) => read('points', page(['受講番号', '増減', '得点'], ['T-1', mark, '1,200']), 2, '1,200')
+  assert.deepEqual([signed('▲').why, signed('').why, signed('-').why], ['altered', null, null])
 })

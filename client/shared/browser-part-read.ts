@@ -34,6 +34,9 @@ function cellValue(g: OperationGives, text: string): string | null {
   return v.kind === g.kind ? JSON.stringify(v) : null
 }
 
+/** A mark of less than nothing in a place of its own right before the number's (▲ | 1,200). A lone - is not one: it says an empty place as often, and is the AI's to tell. */
+const signBefore = ({ line, words }: PointedPlace) => (line.cells ?? []).some((c, i, cells) => i > 0 && c.includes(said(words)) && /^[▲△▼▽]$/u.test(cells[i - 1]))
+
 /**
  * One declared value of the thing numbered `key`, where the AI pointed: under its heading, on the thing's own row or page,
  * whole and of its declared kind; else unread and why. The one door for it: a page and a file's rows (as `PointPage`) alike.
@@ -45,8 +48,8 @@ export function readGive(at: PointedPlace | null, g: OperationGives, keyHeading:
   const choice = g.kind === 'choice'
   const seen = readOwn(at, { heading, keyHeading, state: choice, value: s => (choice ? choiceSaid(choices, s) : cellValue(g, s)) }, page, key)
   if (seen.kind !== 'seen') return no(seen.why)
-  // A scale over the column or beside the number, and the AI's own word that something changes it: they can only say no.
-  if (g.kind === 'number' && (!at!.plain || saysScale(at!.line.text) || saysScale(seen.read.headings.state))) return no('altered')
+  // A scale over the column or beside the number, a sign in the place before it, and the AI's own word that something changes it: they can only say no.
+  if (g.kind === 'number' && (!at!.plain || saysScale(at!.line.text) || signBefore(at!) || saysScale(seen.read.headings.state))) return no('altered')
   return { value: choice ? { kind: 'choice', value: seen.value } : JSON.parse(seen.value) as PointValue, line: seen.line, around: aroundOf(page, at!.line, at!.words), why: null }
 }
 

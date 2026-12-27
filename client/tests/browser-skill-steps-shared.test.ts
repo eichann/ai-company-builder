@@ -67,9 +67,14 @@ it('not read whole, or the server not reached for one of them: no steps, never a
   const files = { [`${at}/SKILL.md`]: steps, [`${at}/site-notes.md`]: '注意\n' }
   for (const s of [
     server(files, { [`${at}/site-notes.md`]: 'down' }), server(files, { [`${at}/SKILL.md`]: { hasMore: true } }), server(files, { [`${at}/SKILL.md`]: { truncated: true } }),
-    server({ ...files, [`${at}/SKILL.md`]: '一\r\n二\r\n' }),
+    server({ ...files, [`${at}/SKILL.md`]: '一\r\n二\n三\n四\n' }),
   ]) assert.deepEqual(await read(s, 'shelf'), { kind: 'none' })
   assert.deepEqual(await read(server({ ...files, [`${at}/SKILL.md`]: 'x'.repeat(65 * 1024) }), 'shelf'), { kind: 'too-large' })
+})
+
+it('line breaks of the Windows way are put back as they were, letter for letter: the seal is of the file itself', async () => {
+  const text = '一\r\n二\r\n'
+  assert.deepEqual(await read(server({ [`${at}/SKILL.md`]: text }), 'shelf'), browserSkillStepsText([{ name: 'SKILL.md', text }]))
 })
 
 it('a name that is no Skill place asks the server nothing', async () => {

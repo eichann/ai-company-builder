@@ -71,14 +71,14 @@ export function createCarriedValues({ now = Date.now, first = now(), every = (fn
   const key = (s: CarriedScope) => (s.conversationId ? JSON.stringify([s.userId, s.companyId, s.conversationId]) : null)
   return {
     /** Keeps what was read under `labels`; answers the ones that can be carried, each with its number. */
-    keep(scope: CarriedScope, site: string, labels: readonly string[], read: readonly Pointed[], own: ReadonlyArray<{ own: OwnPlace; shown: (choice: string) => string }> = []): Array<CarriedValue<SiteFrom>> {
+    keep(scope: CarriedScope, site: string, labels: readonly string[], read: readonly Pointed[], own: ReadonlyArray<{ own: OwnPlace; asked?: CarriedValue['asked']; shown: (choice: string) => string }> = []): Array<CarriedValue<SiteFrom>> {
       const k = key(scope)
       if (k === null) return []
       const at = new Date(now()).toISOString()
       const added = read.flatMap((r, i): Array<CarriedValue<SiteFrom>> => {
         // A choice's id means something only to the record it was read for.
         const v = own[i] && r.value.kind === 'choice' ? { kind: 'choice' as const, text: r.value.value, shown: own[i].shown(r.value.value) } : carriedText(r.value)
-        return v && r.line !== null && pressValueShowable(v.text) && !isSecret(labels[i], r.around ?? { line: r.line, over: [] }, v.text) ? [{ number: next++, label: labels[i], ...v, ...(own[i] ? { own: own[i].own } : {}), from: { site, at, line: r.line } }] : []
+        return v && r.line !== null && pressValueShowable(v.text) && !isSecret(labels[i], r.around ?? { line: r.line, over: [] }, v.text) ? [{ number: next++, label: labels[i], ...v, ...(own[i] ? { own: own[i].own, ...(own[i].asked ? { asked: own[i].asked } : {}) } : {}), from: { site, at, line: r.line } }] : []
       })
       add(k, added)
       return added

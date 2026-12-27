@@ -37,6 +37,8 @@ export interface CarriedValue<F extends CarriedFrom = CarriedFrom> {
   number: number; label: string; kind: 'number' | 'date' | 'code' | 'text' | 'choice'; text: string; from: F
   /** Read for one record by a company's Skill (features/browser/part.ts): it goes into that record as it was then, into that field, and into no other. */
   own?: OwnPlace
+  /** The record's field and what stood in it, by which the thing was looked up on the site: for the person's card alone. */
+  asked?: { field: string; value: string }
   /** A choice in the site's words, for the person (`text` is the company's own id of it). */
   shown?: string
   /** A computed value a record may take (`output`: its name in the answer); absent: read off a site, or the server does not take it. */
@@ -137,6 +139,7 @@ export const CARRIED_WORDS = {
   recordedCalc: (label: string, value: string | null, calc: string | null) => `「${label}」${value === null ? '' : `の「${value}」`}は、${calc === null ? '計算' : `計算「${calc}」`}の答えです`,
   /** A value read for one record, named anywhere else. */
   ownIntro: '次の値は、アプリがサイトから、この記録のために読みました。同じ記録の操作を1回だけ呼び、それぞれの欄に <<読んだ値N>> とだけ書いてください（expectedVersion は下の version のまま。アプリが元の値を入れます）。値を自分で書き写さないでください。',
+  lookedUp: (label: string, value: string) => `調べた${/\p{N}/u.test(value) ? '番号' : '物'}：${label}＝${value}`,
   ownLine: (field: string) => `欄 ${field} に入れる`,
   ownOther: (own: OwnPlace) => `この読んだ値は、記録 ${own.record}（version ${own.version}）の欄 ${own.field} のために読んだ物です。ほかの記録・ほかの欄には入れられません。記録が変わっていたら、もう一度読んでから入れてください。何も残していません。`,
   ownKind: (label: string) => `「${label}」の欄は、読んだ値と種類か選択肢が違うので入れられません。値を自分で書かず、欄の作りが合っていないことをユーザーに伝えてください。何も残していません。`,
@@ -272,7 +275,7 @@ export function withCarriedValues(
 }
 
 /** A value the app put into a record, or the server for it: the field's own label, and what was read or answered. */
-export interface RecordedCarried { label: string; value: CarriedValue; /** A choice by the field's own name of it. */ shown?: string; /** Of a computed one: the field the server was asked to put it into. */ field?: string }
+export interface RecordedCarried { label: string; value: CarriedValue; /** By which field of the record it was looked up, by that field's name. */ asked?: { label: string; value: string }; /** A choice by the field's own name of it. */ shown?: string; /** Of a computed one: the field the server was asked to put it into. */ field?: string }
 interface NotedCarried { label: string; value: { from: Pick<SiteFrom, 'site' | 'at'> } }
 
 /**
@@ -308,6 +311,8 @@ export interface CarriedPlaces {
   /** The input's keys that take a value read off a site (the record type's own text arguments), with their labels. */
   site: Readonly<Record<string, string>>
   /** The field an input's key fills, where the input names a record and its version: what a value read for that record (`own`) may go into. */
+  /** A field of that record by its own name. */
+  named?: (field: string) => string
   own?: (key: string) => { field: string; label: string; kind: string; options: readonly string[]; optionLabels?: Readonly<Record<string, string>> } | null
   /** The fields a computed answer may go into (`number`: it holds a number): the input's own (an action's arguments) or those under `in` (a create's `fields`). */
   computed?: { in?: string; field: (key: string) => { field: string; label: string; number: boolean } | null }
@@ -327,17 +332,18 @@ export function recordInputWithCarried(
 ): { input: Record<string, unknown>; carried: RecordedCarried[]; computed?: ComputedWrite } | { refused: string } {
   const out = { ...input }
   const carried: RecordedCarried[] = []
-  const sited: Array<{ label: string; value: CarriedValue<SiteFrom>; shown?: string }> = []
+  const sited: Array<{ label: string; value: CarriedValue<SiteFrom>; shown?: string; asked?: { label: string; value: string } }> = []
   for (const [key, v] of places.own ? Object.entries(input) : []) {
     const m = typeof v === 'string' ? REF_RE.exec(v.trim()) : null
     const at = m && m[1] === HEADS.site ? places.own!(key) : null
     const value = m && at ? named(m, find) : null
+    if (m && at && !value) return { refused: CARRIED_WORDS.recordGone(Number(m[2])) }
     if (!value?.own || 'calc' in value.from) continue
     const { own } = value
     if (input.id !== own.record || input.expectedVersion !== own.version || at!.field !== own.field) return { refused: CARRIED_WORDS.ownOther(own) }
     if (at!.kind !== OWN_KINDS[value.kind] || (value.kind === 'choice' && !at!.options.includes(value.text))) return { refused: CARRIED_WORDS.ownKind(at!.label) }
     out[key] = value.kind === 'number' ? Number(value.text) : value.text
-    sited.push({ label: at!.label, value: { ...value, from: value.from }, ...(value.kind === 'choice' ? { shown: at!.optionLabels?.[value.text] ?? value.shown ?? value.text } : {}) })
+    sited.push({ label: at!.label, value: { ...value, from: value.from }, ...(value.asked ? { asked: { label: places.named?.(value.asked.field) ?? value.asked.field, value: value.asked.value } } : {}), ...(value.kind === 'choice' ? { shown: at!.optionLabels?.[value.text] ?? value.shown ?? value.text } : {}) })
   }
   for (const [f, label] of Object.entries(places.site)) {
     const v = out[f]
@@ -382,9 +388,13 @@ export function recordInputWithCarried(
   return { input: out, carried, ...(computed ? { computed } : {}) }
 }
 
+/** By what the values were looked up on the site, a line for each such field: seen by the person, who alone can tell that it is the wrong one. */
+export const askedLines = (of: ReadonlyArray<{ asked?: { label: string; value: string } }>): string[] =>
+  [...new Set(of.flatMap(({ asked }) => (asked ? [CARRIED_WORDS.lookedUp(asked.label, asked.value)] : [])))]
+
 /** The values a write names by their numbers, for a person asked before it runs: which field, the value, where from; '' for none. */
 export const carriedToRecord = (carried: readonly RecordedCarried[]): string =>
-  carried.map(({ label, value, shown }) => CARRIED_WORDS.willRecord(label, shown ?? value.text, CARRIED_WORDS.cardFrom(value.from, carriedTime(value.from.at)))).join('\n')
+  [...carried.map(({ label, value, shown }) => CARRIED_WORDS.willRecord(label, shown ?? value.text, CARRIED_WORDS.cardFrom(value.from, carriedTime(value.from.at)))), ...askedLines(carried)].join('\n')
 
 /** A run that would send a carried value with no card for the person to see first (a pre-approved Skill none of whose writes waits for a press). */
 export const carriedUnseen = (values: readonly WorkValue[] | undefined, run: { needsApproval: boolean; trial?: boolean; frames: ReadonlyArray<{ confirm?: 'person' }> }): boolean =>

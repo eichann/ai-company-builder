@@ -44,10 +44,11 @@ export async function readBrowserSkillSteps(companyRoot: string, skill: string, 
   return browserSkillStepsText(files)
 }
 
-/** A file's own text from the read's lines, which leave out the last line break and any `\r`; null when that is not every byte of it. */
+/** A file's own text from the read's lines, which leave out the last line break and any `\r` (put back where every line had one); null when its size is none of these. Line breaks of two kinds may come to the same size: whether the text is the approved one is the seal's to say. */
 function wholeText(got: Partial<CompanyFileContent> | null): string | null {
   if (!got || typeof got.content !== 'string' || got.hasMore !== false || got.truncated !== false) return null
-  return [got.content, `${got.content}\n`].find(text => Buffer.byteLength(text, 'utf8') === got.size) ?? null
+  const windows = got.content.replace(/\n/g, '\r\n')
+  return [got.content, `${got.content}\n`, windows, `${windows}\r\n`].find(text => Buffer.byteLength(text, 'utf8') === got.size) ?? null
 }
 
 /**
@@ -60,23 +61,24 @@ export async function skillStepsHereOrShared(deps: { validate: (p: string) => st
   const here = await readBrowserSkillSteps(companyRoot, skill, deps.validate)
   const place = placeOf(skill)
   if (here?.kind !== 'none' || !place) return here
-  return await sharedSteps(deps.files, companyId, place.path) ?? here
+  const shared = await sharedSteps(deps.files, companyId, place.path)
+  return shared === null || shared === 'not-whole' ? here : shared
 }
 
-/** A Skill's file as the company's shared folder has it; `absent`, or null when it cannot be read whole. */
-async function sharedFile(files: Pick<CompanyFilesApi, 'get'>, companyId: string, folder: string, name: string): Promise<{ text: string } | 'absent' | null> {
+/** A Skill's file as the company's shared folder has it; `absent`, `not-whole` (too long, or line breaks of two kinds: the same next time), or null when the server did not answer. */
+async function sharedFile(files: Pick<CompanyFilesApi, 'get'>, companyId: string, folder: string, name: string): Promise<{ text: string } | 'absent' | 'not-whole' | null> {
   try {
     const text = wholeText(await files.get(companyId, 'content', { path: `${folder}/${name}`, limit: BROWSER_SKILL_STEPS_LIMITS.chars }) as Partial<CompanyFileContent> | null)
-    return text === null ? null : { text }
+    return text === null ? 'not-whole' : { text }
   } catch (e) {
     return (e as { code?: unknown } | null)?.code === 'NOT_FOUND' ? 'absent' : null
   }
 }
-async function sharedSteps(files: Pick<CompanyFilesApi, 'get'>, companyId: string, folder: string): Promise<BrowserSkillStepsText | null> {
+async function sharedSteps(files: Pick<CompanyFilesApi, 'get'>, companyId: string, folder: string): Promise<BrowserSkillStepsText | 'not-whole' | null> {
   const found: BrowserSkillStepFile[] = []
   for (const name of BROWSER_SKILL_STEP_FILES) {
     const file = await sharedFile(files, companyId, folder, name)
-    if (file === null) return null
+    if (file === null || file === 'not-whole') return file
     if (file !== 'absent') found.push({ name, text: file.text })
   }
   return browserSkillStepsText(found)
@@ -86,16 +88,18 @@ async function sharedSteps(files: Pick<CompanyFilesApi, 'get'>, companyId: strin
 export interface SkillPart { operation: BrowserSkillOperation; steps: string | null }
 /**
  * The same from the shared folder alone: what it reads goes into the company's records, so everyone's runs read by one text,
- * never by a copy somebody changed on their PC. `absent`: no such Skill, or it says no operation; `unread`: it cannot be
- * read whole (offline, too long); `broken`: its operation does not parse.
+ * never by a copy somebody changed on their PC. `absent`: no such Skill, or it says no operation; `unread`: the
+ * server did not answer; `broken`: the same next time (its operation does not parse, a file too long or not read whole).
  */
 export async function sharedSkillPart(files: Pick<CompanyFilesApi, 'get'>, companyId: string, skill: string): Promise<SkillPart | 'absent' | 'unread' | 'broken'> {
   const place = placeOf(skill)
   if (!place) return 'absent'
   const file = await sharedFile(files, companyId, place.path, BROWSER_SKILL_OPERATION_FILE)
   if (file === null || file === 'absent') return file ?? 'unread'
+  if (file === 'not-whole') return 'broken'
   const operation = parseBrowserSkillOperation(file.text)
   if (!operation.ok) return 'broken'
   const steps = await sharedSteps(files, companyId, place.path)
-  return steps === null || steps.kind === 'too-large' ? 'unread' : { operation: operation.value, steps: steps.kind === 'text' ? steps.text : null }
+  if (steps === null) return 'unread'
+  return steps === 'not-whole' || steps.kind === 'too-large' ? 'broken' : { operation: operation.value, steps: steps.kind === 'text' ? steps.text : null }
 }

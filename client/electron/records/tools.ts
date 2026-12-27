@@ -919,6 +919,7 @@ export function actionToolSpecs(types: TypeDefinition[], place: { department?: s
           return {
             site: Object.fromEntries(args.filter(([, kind]) => kind === 'text').map(([arg]) => [argKey(arg), fieldLabel(t, arg)])),
             computed: { field: key => { const at = args.find(([arg, kind]) => argKey(arg) === key && COMPUTED_KINDS.has(kind)); return at ? { field: at[0], label: fieldLabel(t, at[0]), number: at[1] === 'number' } : null } },
+            named: field => fieldLabel(t, field),
             own: key => { const at = args.find(([arg]) => argKey(arg) === key); const f = at && t.fields[at[0]]; return f ? { field: at[0], label: fieldLabel(t, at[0]), kind: at[1], options: f.options ?? [], ...(f.optionLabels ? { optionLabels: f.optionLabels } : {}) } : null },
           }
         },
@@ -1916,7 +1917,7 @@ function refusalForAi(error: RecordsApiError): { error: string; code: string; ve
 function recordedItems(recorded: readonly RecordedCarried[]): Pick<CarriedRecordedCard, 'items' | 'computed'> {
   const computed = recorded.flatMap(({ label, value: { text, from } }) => ('calc' in from ? [{ label, value: text.length > 200 ? `${text.slice(0, 199)}…` : text, calc: from.calc }] : []))
   return {
-    items: recorded.flatMap(({ label, shown, value: { text, from } }) => ('calc' in from ? [] : [{ label, value: shown ?? text, site: from.site, at: from.at }])),
+    items: recorded.flatMap(({ label, shown, asked, value: { text, from } }) => ('calc' in from ? [] : [{ label, value: shown ?? text, site: from.site, at: from.at, ...(asked ? { asked } : {}) }])),
     ...(computed.length > 0 ? { computed } : {}),
   }
 }

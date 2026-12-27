@@ -196,5 +196,5 @@ export function readOwn(at: { line: PointLine; words: string } | null, ask: OwnA
   const seenAt = answered([...states.map(s => s.value), ...texts], {
     where: 'page', headings: { state: together(states.map(s => s.heading))!, number: together(numbered) }, layout: layoutOf(page, at.line, k),
   })
-  return ask.state && seenAt.kind === 'seen' && [...beside, ...only].some(v => v !== seenAt.value) ? unsure('several') : seenAt
+  return seenAt.kind === 'seen' && [...(ask.state ? beside : []), ...only].some(v => v !== seenAt.value) ? unsure('several') : seenAt
 }
