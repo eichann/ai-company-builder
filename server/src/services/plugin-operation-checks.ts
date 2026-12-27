@@ -16,6 +16,7 @@ import type { LedgerValue } from '../../shared/core/record-ledger'
 import { ONTOLOGY_NAME_RE, callOf, reaches } from '../../shared/core/record-types'
 import { RECORD_ID_RE } from '../../shared/core/records'
 import { PLUGIN_RUN_STEP_SEPARATOR } from '../../shared/core/plugin-run-step-name'
+import { stepAllowsCall, stepAllowsOperation } from '../../shared/core/plugin-step-runs'
 import { AI_STOPPED_WORDS, aiStopCovers } from '../../shared/core/agent-stop'
 import type { CompanyData } from '../ports/company-data'
 import type { RecordRow } from '../ports/records'
@@ -100,22 +101,6 @@ export const stepOf = (manifest: Pick<PluginManifest, 'steps'>, name: string): P
  */
 export { asksFirst }
 
-/** May a step call this operation of its own plugin: the plugin declared it, the step has `plugin_operations` (and `approvals` when it asks first). */
-export function stepAllowsOperation(step: Pick<PluginStep, 'tools'>, manifest: Pick<PluginManifest, 'operations'>, operation: string): boolean {
-  const op = Object.prototype.hasOwnProperty.call(manifest.operations, operation) ? manifest.operations[operation] : undefined
-  if (!op || !step.tools.includes('plugin_operations')) return false
-  return !asksFirst(op) || step.tools.includes('approvals')
-}
-
-/**
- * May a step read through this contract-3 call: only a step a person started
- * (`start: person`, "AI 単独では読めません"), with `plugin_operations`, and a call its
- * plugin declared. The gate and the tool list both ask this.
- */
-export function stepAllowsCall(step: Pick<PluginStep, 'tools' | 'start'>, manifest: Pick<PluginManifest, 'calls'>, call: string): boolean {
-  return step.start === 'person' && step.tools.includes('plugin_operations') && Object.prototype.hasOwnProperty.call(manifest.calls ?? {}, call)
-}
-
 /**
  * The run claimed now in this conversation (`ai_runs.conversation_id`), or null: a token issued for it without `run` is
  * still that run's turn, with no person there. A run waiting for a person is not: the person talking in it is there.
@@ -125,12 +110,6 @@ export function stepAllowsCall(step: Pick<PluginStep, 'tools' | 'start'>, manife
 export function runClaimedIn(handle: Pick<CompanyData, 'aiRuns'>, userId: string, conversationId: string | null | undefined, nowMs: number): string | null {
   if (!conversationId) return null
   return handle.aiRuns.openOf(userId).find(r => r.conversationId === conversationId && claimedAt(r, nowMs))?.id ?? null
-}
-
-/** May a step use a connector role (`mail.send`): declared as is, or the bare role (`mail`) for all its operations. */
-export function stepAllowsConnectorRole(step: Pick<PluginStep, 'connectorRoles'>, role: string): boolean {
-  const bare = role.split('.')[0]
-  return step.connectorRoles.some(r => r === role || r === bare)
 }
 
 /** Where the record (or the created record's folder) sits, for `who`'s department managers. */

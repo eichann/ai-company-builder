@@ -14,7 +14,7 @@
  * Pure (shared/core): the server, the app and the admin console use this one copy.
  */
 import { CONNECTOR_ROLES, isConnectorRole } from './connector-roles'
-import type { PluginStep } from './plugin-declaration'
+import { asksFirst, type PluginManifest, type PluginStep } from './plugin-declaration'
 import { isValidFolderName } from './names'
 import { foldAsciiCase } from './paths'
 
@@ -87,6 +87,28 @@ export function stepRunMayWrite(step: Pick<PluginStep, 'for' | 'tools' | 'action
  */
 export function stepMayCompute(step: Pick<PluginStep, 'tools' | 'computes'>, name: string): boolean {
   return step.tools.includes('records') && (step.computes ?? []).includes(name)
+}
+
+/** May a step call this operation of its own plugin: the plugin declared it, the step has `plugin_operations` (and `approvals` when it asks first). */
+export function stepAllowsOperation(step: Pick<PluginStep, 'tools'>, manifest: Pick<PluginManifest, 'operations'>, operation: string): boolean {
+  const op = Object.prototype.hasOwnProperty.call(manifest.operations, operation) ? manifest.operations[operation] : undefined
+  if (!op || !step.tools.includes('plugin_operations')) return false
+  return !asksFirst(op) || step.tools.includes('approvals')
+}
+
+/**
+ * May a step read through this contract-3 call: only a step a person started
+ * (`start: person`, "AI 単独では読めません"), with `plugin_operations`, and a call its
+ * plugin declared. The gate and the tool list both ask this.
+ */
+export function stepAllowsCall(step: Pick<PluginStep, 'tools' | 'start'>, manifest: Pick<PluginManifest, 'calls'>, call: string): boolean {
+  return step.start === 'person' && step.tools.includes('plugin_operations') && Object.prototype.hasOwnProperty.call(manifest.calls ?? {}, call)
+}
+
+/** May a step use a connector role (`mail.send`): declared as is, or the bare role (`mail`) for all its operations. */
+export function stepAllowsConnectorRole(step: Pick<PluginStep, 'connectorRoles'>, role: string): boolean {
+  const bare = role.split('.')[0]
+  return step.connectorRoles.some(r => r === role || r === bare)
 }
 
 /** Why a deliverable folder's name cannot be used (Japanese), or null. One folder name: no `/`, never hidden. */
