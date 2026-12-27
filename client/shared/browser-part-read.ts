@@ -41,7 +41,7 @@ function cellValue(g: OperationGives, text: string): string | null {
 /** A mark of less than nothing in a place of its own right before the number's (▲ | 1,200). A lone - is not one: it says an empty place as often, and is the AI's to tell. */
 const signBefore = ({ line, words }: PointedPlace) => (line.cells ?? []).some((c, i, cells) => i > 0 && c.includes(said(words)) && /^[▲△▼▽]$/u.test(cells[i - 1]))
 /** A scale or a minus right beside the number, where it is not the number that was pointed at (3万円, 88%, マイナス3). */
-const changed = ({ line, words }: PointedPlace) => spansOf(line.text, said(words)).some(s => scaleAfter(line.text.slice(s.to)) || saysMinus(`${line.text.slice(0, s.from)}N${line.text.slice(s.to)}`))
+export const changed = ({ line, words }: { line: { text: string }; words: string }) => spansOf(line.text, said(words)).some(s => scaleAfter(line.text.slice(s.to)) || saysMinus(`${line.text.slice(0, s.from)}N${line.text.slice(s.to)}`))
 
 /** The number beside its own heading on the line (受講番号 | T-2, 受講番号：T-2, or on the line below), or null. */
 function numberBeside(page: PointPage, at: number, heads: readonly string[], k: string): string | null {

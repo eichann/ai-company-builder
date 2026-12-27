@@ -6,16 +6,18 @@
  * - The app reads every line of the file: the rows of that number are those whose cell in the pointed column is the number,
  *   whole. A value is taken off one of them alone, in the column of its own heading.
  * - A heading that stands over two columns, and a number where the file says a scale (千円), give no value.
- * - A value is all that its cell says. With anything else in it (取消 3,000円) nothing is taken: what the cell says is given
- *   back for the person's card (`cell`), who can tell what it means.
- * - What the app cannot tell is said for that card beside the value (`Pointed.line`): how many other rows have that number,
- *   and that the same letters stand in another column too.
+ * - A value with something else in its cell (1,200円（税込）, 取消 3,000円) is the AI's reading, and is marked as such
+ *   (`byAi`), as a page's is (browser-part-read.ts): what the other words mean is the AI's to judge, and no list of them is
+ *   here. Where it says that they change the value nothing is taken, and the cell's words go back for the person's card (`cell`).
+ * - What the app cannot tell is said for that card beside the value (`Pointed.line`): what else its cell says, how many other
+ *   rows have that number, and that the same letters stand in another column too.
  *
  * The key is the caller's to check: letters of the member's own words. No site word and no business word. Pure. Removing the
  * feature: this file.
  */
 import { CsvUnreadable, csvWriting, readCsvLines, type CsvProblem, type CsvSource } from './browser-csv'
 import { BROWSER_POINT_PROMPT, evidence, headingSaid, pointedPlaces, pointMaterial, pointPage, readPointed, said, wholeCode, wholeDay, wholeNumber, type Pointed, type PointItem, type PointedPlace, type PointValue } from './browser-point'
+import { changed } from './browser-part-read'
 import { saysAnyScale, unitInRow } from './browser-table-cells'
 
 export const FILE_CELL_LIMITS = Object.freeze({
@@ -136,10 +138,13 @@ export async function readFileCells(source: CsvSource, asked: { target: string; 
       const over = shown.flatMap(([n, c]) => (n <= head.line && c.length === cells.length ? [c[head.column]] : []))
       const around = { line: place.line.text, over }
       const unread = { line, read: { ...NONE, around, cell: evidence(said(cells[head.column]), place.words) } }
-      if (value.value.kind === 'unsure' || !allOf(cells[head.column], place.words, value.value)) return unread
+      if (value.value.kind === 'unsure') return unread
+      const whole = allOf(cells[head.column], place.words, value.value)
+      if (!whole && value.value.kind === 'number' && changed({ line: { text: said(cells[head.column]) }, words: place.words })) return unread
       if (value.value.kind === 'number' && (seen.scales > 0 || seen.scaled.has(head.column) || cells.some(unitInRow) || shown.some(([n, c]) => n < head.line && n < own.line && c.some(saysAnyScale)))) return unread
-      return { line, read: { value: value.value, around, line: [
+      return { line, read: { value: value.value, around, ...(whole ? {} : { byAi: 'part' as const }), line: [
         `「${own.name}」が ${key} の行（${line}行目）の「${head.name}」`,
+        ...(whole ? [] : [`マスには「${evidence(said(cells[head.column]), place.words)}」とあります`]),
         ...(rows.length > 1 ? [`同じ番号の行が、ほかに${rows.length - 1}行あります。選んだ行：${evidence(place.line.text, place.words)}`] : []),
         ...(elsewhere > 0 ? [`「${own.name}」でない列に ${key} がある行も、${elsewhere}行あります`] : []),
       ].join('。') } }
