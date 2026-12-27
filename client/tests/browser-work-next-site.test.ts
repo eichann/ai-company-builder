@@ -326,8 +326,8 @@ test('a second request refused for how it names the number goes through once put
 test('a number the site shows after the write goes on with nothing declared: beside the form it stayed on, or on the page it moved to', async () => {
   const shown = [
     // The same page, a sentence of it; another page, a row of its table.
-    { pair: PAIRS[0], body: '{"ok":true}', after: [['申請を受け付けました。申請番号は R-2041 です 社外秘']], point: '{"answers":[{"item":1,"line":1,"words":"R-2041"}]}', value: 'R-2041', label: '申請番号' },
-    { pair: PAIRS[1], body: '', after: [['登録の詳細'], ['控え番号', '00417-A']], point: '{"answers":[{"item":1,"line":2,"words":"00417-A"}]}', value: '00417-A', label: '控え番号' },
+    { pair: PAIRS[0], body: '{"ok":true}', after: [['申請を受け付けました。申請番号は R-2041 です 社外秘']], point: '{"answers":[{"item":1,"line":1,"words":"R-2041","altered":false}]}', value: 'R-2041', label: '申請番号' },
+    { pair: PAIRS[1], body: '', after: [['登録の詳細'], ['控え番号', '00417-A']], point: '{"answers":[{"item":1,"line":2,"words":"00417-A","altered":false}]}', value: '00417-A', label: '控え番号' },
   ]
   for (const s of shown) {
     const w = world({ ...s.pair, body: s.body }, undefined, { noReceipt: true, after: s.after, point: s.point })
@@ -350,7 +350,7 @@ test('a number shown once, right after the write, goes on although the operator 
     { pair: PAIRS[1], after: [['控え番号', '00417-A']], words: '00417-A', label: '控え番号' },
   ]) {
     const at = (unread: string) => world({ ...s.pair, body: '' }, undefined, {
-      noReceipt: true, after: s.after, later: [['一覧']], point: JSON.stringify({ answers: [{ item: 1, line: 1, words: s.words }] }),
+      noReceipt: true, after: s.after, later: [['一覧']], point: JSON.stringify({ answers: [{ item: 1, line: 1, words: s.words, altered: false }] }),
       // Several looks after it: only the one right after the send is kept, so its page is not crowded out.
       steps: [SAVE, ...Array<string>(4).fill('{"do":"go","path":"/list"}'), DONE.replace('[]', unread)],
     })
@@ -367,7 +367,7 @@ test('a number already on the page before the write, or one the answer and the p
     { pair: PAIRS[0], line: ['申請番号は R-2040 です'], old: 'R-2040' },
     { pair: PAIRS[1], line: ['伝票番号', '00416'], old: '00416' },
   ]) {
-    const point = JSON.stringify({ answers: [{ item: 1, line: 1, words: s.old }] })
+    const point = JSON.stringify({ answers: [{ item: 1, line: 1, words: s.old, altered: false }] })
     const label = s.pair.receipt.label
     const stale = world({ ...s.pair, body: '' }, undefined, { noReceipt: true, before: [s.line], after: [s.line, ['登録できませんでした']], later: [['一覧']], point, steps: [SAVE, '{"do":"go","path":"/list"}', DONE.replace('[]', '[1]')] })
     const words = await stale.tool.execute({ site: s.pair.from, task: '登録する', skill: 'items', items: [label] })
@@ -387,7 +387,7 @@ test('a number already on the page before the write, or one the answer and the p
 
 test('nothing is read for the next site off a page after a write the site refused, or when what was pointed at is not on the page', async () => {
   const after = [['申請番号は R-2041 です']]
-  const point = '{"answers":[{"item":1,"line":1,"words":"R-2041"}]}'
+  const point = '{"answers":[{"item":1,"line":1,"words":"R-2041","altered":false}]}'
   for (const [w, looked] of [[world(PAIRS[0], { status: 422 }, { noReceipt: true, after, point }), false], [world(PAIRS[0], undefined, { noReceipt: true, after, point: point.replace('R-2041', 'R-9999') }), true]] as const) {
     const words = await w.tool.execute({ site: PAIRS[0].from, task: '登録する', skill: 'items', items: ['申請番号'] })
     assert.ok(!words.includes('<<読んだ値'), words)
@@ -449,8 +449,8 @@ actions:
 
 test('the number read on the first site is in the record before the second is asked, and the AI only names it', async () => {
   const shown = [
-    { after: [['申請番号は R-2041 です']], point: '{"answers":[{"item":1,"line":1,"words":"R-2041"}]}', value: 'R-2041' },
-    { after: [['控え番号', '00417-A']], point: '{"answers":[{"item":1,"line":1,"words":"00417-A"}]}', value: '00417-A' },
+    { after: [['申請番号は R-2041 です']], point: '{"answers":[{"item":1,"line":1,"words":"R-2041","altered":false}]}', value: 'R-2041' },
+    { after: [['控え番号', '00417-A']], point: '{"answers":[{"item":1,"line":1,"words":"00417-A","altered":false}]}', value: '00417-A' },
   ]
   for (const [i, pair] of PAIRS.entries()) {
     const w = world({ ...pair, body: '' }, undefined, { noReceipt: true, after: shown[i].after, point: shown[i].point })

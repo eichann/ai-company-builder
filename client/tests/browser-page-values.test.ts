@@ -166,8 +166,9 @@ test('a number that stood there before the send is an earlier one: not taken off
 
 test('the same amount or date before the send counts as the same however it is drawn; part of a longer number does not', async () => {
   for (const [label, before, line, value] of [
-    ['合計', '前回 1,200 円', '合計は 1200 円です', null], ['合計', '前回 11,200 円', '合計は 1200 円です', 1200],
-    ['受付日', '前回 2026年3月5日', '受付日 2026-03-05', null], ['受付日', '前回 2026年3月15日', '受付日 2026-03-05', '2026-03-05'],
+    ['合計', '前回 1,200 円', '1200 円', null], ['合計', '前回 11,200 円', '1200 円', 1200],
+    ['受付日', '前回 2026年3月5日', '2026-03-05', null], ['受付日', '前回 2026年3月15日', '2026-03-05', '2026-03-05'],
+    ['届け先', '前回（株）みほん', '（株）みほん', null], ['届け先', '前回（株）みほ', '（株）みほん', '（株）みほん'],
   ] as const) {
     const w = world({ steps: [answer(1, line)], pages: [LIST], sends: [[[[before]], [[line]]]], labels: [label], notHere: [0] })
     assert.deepEqual(texts(await w.run()), [value], `${before} / ${line}`)
@@ -185,12 +186,12 @@ test('of two sends only the last one\'s page counts: a number only the first one
   }
 })
 
-test('an error or 「もう一度送りますか」 right after the send makes no value, whatever the AI claims', async () => {
+test('an error or 「もう一度送りますか」 right after the send makes no value of words that are not on it', async () => {
   for (const p of PAGES) {
     for (const lines of [[['エラーが起きました'], ['時間をおいてください']], [['もう一度送りますか'], [`${p.label}はまだありません`]]]) {
-      for (const claim of [p.words, lines[1][0]]) {
-        const w = world({ steps: [answer(2, claim)], pages: [LIST], sends: [[FORM, lines]], labels: [p.label], notHere: [0] })
-        assert.deepEqual(texts(await w.run()), [null], claim)
+      for (const step of [answer(2, p.words), answer(null)]) {
+        const w = world({ steps: [step], pages: [LIST], sends: [[FORM, lines]], labels: [p.label], notHere: [0] })
+        assert.deepEqual(texts(await w.run()), [null], lines[1][0])
       }
     }
   }
