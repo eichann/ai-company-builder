@@ -7,7 +7,7 @@
  * the inventory of "every reader of a sent mail goes through the rule" is this default, not a list of call sites.
  */
 import { describe, expect, it } from 'vitest'
-import { BY_PLACE, recordReader, recordReaders, type ConcernedReading } from '../../src/services/record-access'
+import { BY_PLACE, readByEveryone, recordReader, recordReaders, type ConcernedReading } from '../../src/services/record-access'
 import type { RecordAccessRow } from '../../src/ports/records'
 import type { ScopeWithRules } from '../../shared/core/permissions'
 
@@ -33,5 +33,42 @@ describe('a record the rule decides, on a road without the rule', () => {
   it('any other type reads by its place, with or without the rule', () => {
     expect(recordReader(member, open).record(at('task'))).toBe(true)
     expect(recordReader(member, open, rule(false)).record(at('task'))).toBe(true)
+  })
+})
+
+describe('the rows all of several people read', () => {
+  const people = ['u-a', 'u-b', 'u-c'].map(userId => ({ userId, role: 'member' as const }))
+  const mail = (id: string): RecordAccessRow => ({ ...at('outbound_message'), id })
+  const [all, notB, onlyA] = [mail('all'), mail('not-b'), mail('only-a')]
+  const reads: Record<string, string[]> = { 'u-a': ['all', 'not-b', 'only-a'], 'u-b': ['all'], 'u-c': ['all', 'not-b'] }
+  /** As the mail's own rule: what was read for one person is kept in their reader; asked of a row it was not handed, it reads it alone. */
+  const counted = () => {
+    const made: string[] = []
+    let alone = 0
+    const concerned: ConcernedReading = m => {
+      made.push(m.userId)
+      const facts = new Map<string, boolean>()
+      const learn = (r: RecordAccessRow) => facts.set(r.id, reads[m.userId].includes(r.id))
+      return { reads: r => { if (!facts.has(r.id)) { alone++; learn(r) } return facts.get(r.id) === true }, prime: rows => rows.forEach(learn) }
+    }
+    return { concerned, made, alone: () => alone }
+  }
+
+  it('the same answer as asking each person of each row, whoever is asked first', () => {
+    const rows = [all, notB, onlyA, at('task'), { ...at('task'), id: 'mine', personalOwner: 'u-a' }]
+    for (const order of [people, [...people].reverse()]) {
+      const { concerned } = counted()
+      const each = rows.filter(r => recordReaders('co', r, order, open, concerned).length === order.length)
+      expect(readByEveryone('co', rows, order, open, concerned)).toEqual(each)
+      expect(each.map(r => r.id)).toEqual(['all', 'task-0001aa'])
+    }
+  })
+  it('one reader a person, its facts read for all the rows at once; nobody more once no row is left', () => {
+    const c = counted()
+    readByEveryone('co', [all, notB, onlyA], people, open, c.concerned)
+    expect([c.made, c.alone()]).toEqual([['u-a', 'u-b', 'u-c'], 0])
+    const none = counted()
+    expect(readByEveryone('co', [onlyA], people, open, none.concerned)).toEqual([])
+    expect(none.made).toEqual(['u-a', 'u-b'])
   })
 })

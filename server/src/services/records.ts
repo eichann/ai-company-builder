@@ -31,7 +31,7 @@ import type { Member } from './access'
 import { requireFullAccess } from './access'
 import { logError, logId } from '../lib/error-log'
 import { ok, refuse, type Outcome } from './outcome'
-import { keepPrimed, linkAllowed, recordReader, recordReaders, type KeepRow, type RecordReader, type ConcernedReading } from './record-access'
+import { keepPrimed, linkAllowed, readByEveryone, recordReader, recordReaders, type KeepRow, type RecordReader, type ConcernedReading } from './record-access'
 import { MAIL_STUB_FIELDS } from '../../shared/core/mail-visibility'
 import { readableRows, readRow, whoAndWhenOnlySummary } from './readable-row'
 import { createWorkStories, type WorkStoryServiceDeps } from './work-stories'
@@ -646,16 +646,16 @@ export function createRecordService(deps: RecordServiceDeps) {
 
   /**
    * Of these records, the ones that everyone who reads record `id` now reads too, by every rule of who reads a record
-   * (`recordReaders`): what a run reads of them and writes on `id` reaches nobody who may not read it. Kept in their order.
+   * (`readByEveryone`): what a run reads of them and writes on `id` reaches nobody who may not read it. Kept in their order.
    */
   function readByAllReadersOf(companyId: string, id: string, others: readonly string[]): string[] {
     const { records, scopes } = deps.companyData.forCompany(companyId)
     const rules = scopes.listWithRules()
     const own = records.byIds([id])[0]
-    const readers = new Set(own ? recordReaders(companyId, own, deps.membersOf?.(companyId) ?? [], rules, deps.concerned) : [])
-    if (readers.size === 0 || others.length === 0) return []
-    const people = (deps.membersOf?.(companyId) ?? []).filter(m => readers.has(m.userId))
-    const all = new Set(records.byIds([...others]).filter(r => recordReaders(companyId, r, people, rules, deps.concerned).length === people.length).map(r => r.id))
+    const members = deps.membersOf?.(companyId) ?? []
+    const readers = new Set(own && others.length > 0 ? recordReaders(companyId, own, members, rules, deps.concerned) : [])
+    if (readers.size === 0) return []
+    const all = new Set(readByEveryone(companyId, records.byIds([...others]), members.filter(m => readers.has(m.userId)), rules, deps.concerned).map(r => r.id))
     return others.filter(o => all.has(o))
   }
 
