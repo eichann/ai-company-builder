@@ -12,7 +12,7 @@
 import { describe, expect, it } from 'vitest'
 import { existsSync, readFileSync, readdirSync } from 'fs'
 import { join } from 'path'
-import { mayApprove, stricterApprover } from '../../../shared/core/approvals'
+import { mayApprove, okApproverWith, stricterApprover } from '../../../shared/core/approvals'
 import { combineUse, parsePluginMapping, validatePluginPackage } from '../../../shared/core/plugins'
 import { parseTypeFile } from '../../../shared/core/record-types'
 
@@ -71,5 +71,15 @@ describe('roles in a package and a mapping', () => {
     expect(ok.ok && ok.value.approvalBy.amount).toBe('role:sales_manager')
     expect(parsePluginMapping(mapping('role:finance'), use.value).ok).toBe(false)
     expect(parsePluginMapping(mapping('role'), use.value).ok).toBe(false)
+  })
+})
+
+describe('whom to ask when the company\'s rule and the type\'s rules name different people', () => {
+  it('someone who may say both, else an owner / admin: never one whose press the rules would refuse', () => {
+    expect(okApproverWith('self', ['other:role:a'])).toBe('role:a')
+    expect(okApproverWith('dept_manager', ['other:dept_manager'])).toBe('dept_manager')
+    expect(okApproverWith('role:a', ['other:dept_manager'])).toBe('admin')
+    expect(okApproverWith('role:b', ['other:role:a'])).toBe('admin')
+    expect(okApproverWith('admin', ['other:role:a'])).toBe('admin')
   })
 })

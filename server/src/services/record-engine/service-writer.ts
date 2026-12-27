@@ -419,6 +419,7 @@ export function createServiceRecordWriter(deps: Pick<RecordEngineDeps, 'companyD
         ],
         attachments: [], decision: null, isDecision: false, typeVersion: def.version, reversesVersion: null,
         proposedBy: input.actor.kind === 'human' && input.actor.proposedBy === 'ai' ? 'ai' : null, conversationId: input.actor.conversationId ?? null,
+        ...(input.actor.onBehalfOf ? { onBehalfOf: input.actor.onBehalfOf } : {}),
         runId: runOf(input.actor),
         ...(input.actor.kind === 'human' && input.actor.via ? { via: { plugin: input.actor.via.plugin, version: input.actor.via.version } } : {}),
       }

@@ -126,6 +126,7 @@ import { createSeenOnSite } from './features/browser/seen'
 import { createConfirmedPlaces } from './features/browser/seen-confirmed'
 import { registerSeenOnSiteIpc } from './features/browser/seen-ipc'
 import { createReminderLooks, entrustedReminderOf, reminderLooksHttp } from './features/browser/reminder-looks'
+import { decideForAi } from './features/inbox/decide-for-ai'
 import { createDecideWatch } from './features/inbox/decide-watch'
 import type { DesktopTarget } from '../shared/notifications-app'
 import { createDecideReads } from './services/decide-reads'
@@ -1764,6 +1765,7 @@ app.whenReady().then(async () => {
       brokerTokens,
       drivePicking,
       reminders: { items: companyId => reminderDesk.items(companyId), userId: session.userId },
+      myTurnBeside: companyId => decideForAi(companyId, { decide: decideReads.decide, notices: notices.refreshNow, userId: session.userId }),
       writingStyle: companyId => writingStyles.forTurn(companyId),
       paths: allowedRoots,
       // Where each turn works: a registered root that is this account's folder of the company (features/chat/place.ts).

@@ -19,6 +19,7 @@ import { MAPPING_SECTIONS, moneyPropertyProblems } from './plugin-mapping'
 import { workContextProblems } from './plugin-work-context'
 import type { PluginStepArrivalWhen } from './triggers'
 import { isMoneyField, parseTypeFile, reaches, type TypeDefinition } from './record-types'
+import { readOkBy } from './type-rules'
 import { isYamlMap, parseYamlLite } from './yaml-lite'
 
 /**
@@ -100,7 +101,8 @@ export function validatePluginPackage(input: {
         if (a.type === 'role' && !declaredRole(manifest, `role:${a.id}`)) errors.push(`型「${tname}」の audience の役割「${a.id}」は、このプラグインの roles にない役割です`)
       }
       for (const [rname, r] of Object.entries(t.rules ?? {})) {
-        if (r.okBy?.startsWith('role:') && !declaredRole(manifest, r.okBy)) errors.push(`型「${tname}」の決まり「${rname}」の ok_by「${r.okBy}」は、このプラグインの roles にない役割です`)
+        const okWho = r.okBy === undefined ? undefined : readOkBy(r.okBy).who
+        if (okWho?.startsWith('role:') && !declaredRole(manifest, okWho)) errors.push(`型「${tname}」の決まり「${rname}」の ok_by「${r.okBy}」は、このプラグインの roles にない役割です`)
       }
     }
     errors.push(...flowProblems(manifest, owned, stepFiles, uiFiles), ...useProblems(manifest, owned), ...handsProblems(manifest.hands, owned, manifest.uses))

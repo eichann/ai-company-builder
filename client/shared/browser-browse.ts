@@ -105,6 +105,8 @@ export interface BrowserBrowseElement {
   name: string
   /** A link's path when it stays on the domain. */
   path?: string
+  /** Where a form's button sends (`POST`), when it stays on the domain (without a query: it may carry a key of the form's); `as`: its `_method`, when a plan can name it. */
+  sends?: { path: string; as?: string }
   /** A text field's current value (never a password's). */
   value?: string
   options?: string[]
@@ -674,6 +676,11 @@ export function readBrowserPageSnapshot(text: unknown, host: string): BrowserPag
     const el: BrowserBrowseElement = { ref: e.ref as number, role, name: oneLine(e.name, L.name), logLabel: oneLine(e.logLabel, L.name) }
     const path = sameDomainPath(e.href, host)
     if (role === 'link' && path) el.path = path
+    const to = role === 'button' && isMap(e.sends) ? sameDomainPath(e.sends.href, host) : null
+    if (to && isMap(e.sends)) {
+      const as = e.sends.as
+      el.sends = { path: to.split('?', 1)[0], ...(typeof as === 'string' && /^(PUT|PATCH|DELETE)$/.test(as) ? { as } : {}) }
+    }
     if (role !== 'password' && typeof e.value === 'string' && e.value !== '') el.value = oneLine(e.value, L.name)
     if (role === 'select' && Array.isArray(e.options)) {
       el.options = e.options.slice(0, L.options).map(o => oneLine(o, L.name))
@@ -1060,6 +1067,7 @@ export function pageMaterial(p: BrowserPageSnapshot): unknown {
     elements: p.elements.map(e => ({
       ref: e.ref, role: e.role, name: o(e.name),
       ...(e.path !== undefined ? { path: o(e.path) } : {}),
+      ...(e.sends ? { sendsTo: { method: 'POST', path: o(e.sends.path), ...(e.sends.as ? { _method: e.sends.as } : {}) } } : {}),
       ...(e.value !== undefined ? { value: o(e.value) } : {}),
       ...(e.options ? { options: e.options.map(o) } : {}),
       ...(e.optionsLeftOut ? { optionsLeftOut: optionsLeftOutWords(e.optionsLeftOut) } : {}),
