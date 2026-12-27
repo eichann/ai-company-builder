@@ -65,11 +65,8 @@ function dayOf(cell: string): Day | null {
   const m = /^(?:(\d{4})(?:([-/.])(\d{1,2})\2(\d{1,2})|年(\d{1,2})月(\d{1,2})日)|(\d{1,2})(?:\/(\d{1,2})|月(\d{1,2})日))(?: ?[(（]([日月火水木金土])[)）])?(?:[ T](\d{1,2}:\d{2})(?::00)?)?$/.exec(flat(cell))
   if (!m) return null
   const [month, day] = [m[3] ?? m[5] ?? m[7], m[4] ?? m[6] ?? m[8] ?? m[9]].map(Number)
-  // A leap year where none is said: 2/29 is a day.
-  const at = new Date(Date.UTC(Number(m[1] ?? 2000), month - 1, day))
-  if (at.getUTCMonth() !== month - 1 || at.getUTCDate() !== day) return null
   // Not that day's own weekday: one of the two is wrong, and nothing says which.
-  if (m[1] && m[10] && '日月火水木金土'[at.getUTCDay()] !== m[10]) return null
+  if (m[1] && m[10] && '日月火水木金土'[new Date(Date.UTC(Number(m[1]), month - 1, day)).getUTCDay()] !== m[10]) return null
   return { year: m[1] ?? null, of: `${month}/${day}`, time: m[11]?.padStart(5, '0') ?? null }
 }
 /** Both write a day, and it is the same one: `sure` when both say its year, and its time or neither does; `maybe` when one says less than the other. */
