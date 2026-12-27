@@ -161,31 +161,6 @@
       ]
     }
   ],
-  "tests/git-answer.test.ts": [
-    {
-      "kind": "test",
-      "why": "its stand-in for git is a shell script",
-      "tests": [
-        "a git ended by a signal has given no answer, whatever it printed",
-        "an output left open with nothing said fails after the silence: no wait without an end, no cut list",
-        "git's own answers stay as they were: a quiet \"no\" is empty, an error keeps git's words",
-        "the scan for large files: gone is left out, a size that cannot be read is named, a link never is",
-        "what git printed is used whole, also when it arrives long after git ended"
-      ]
-    }
-  ],
-  "tests/git-start.test.ts": [
-    {
-      "kind": "test",
-      "why": "its stand-in for git is a shell script",
-      "tests": [
-        "a first start that takes long is waited out with the app's own git",
-        "a folder that git says is another server's is still refused as that",
-        "an answer that did not come, or came in part, is not another server, and gets no token",
-        "the computer's git is used only when the app's is known not to run, and when it runs itself"
-      ]
-    }
-  ],
   "tests/handoff.test.ts": [
     {
       "kind": "app",
@@ -372,21 +347,6 @@
       "why": "Windows gives the AI a fixed list of tools, and runs no command in a consultation with an API key",
       "tests": [
         "a files-only turn has no sub-agent; an ordinary one keeps the turn's tools and guards for its sub-agents"
-      ]
-    }
-  ],
-  "tests/sync/git-answers.test.ts": [
-    {
-      "kind": "test",
-      "why": "its stand-in for git is a shell script",
-      "tests": [
-        "git:sync acts only on whole answers of git > a file too large to share is found when the lists come late; when they are cut off, nothing is sent and the next sync does it",
-        "git:sync acts only on whole answers of git > a private folder made public: nothing is replaced when git's answers are cut off; the next sync keeps the edit",
-        "git:sync acts only on whole answers of git > a private folder made public: the unsent edit is kept when git's answers come late",
-        "git:sync acts only on whole answers of git > a private folder the member may only read: nothing is replaced when git's answers are cut off; the next sync keeps the edit",
-        "git:sync acts only on whole answers of git > a private folder the member may only read: the unsent edit is kept when git's answers come late",
-        "git:sync acts only on whole answers of git > a sync that stopped half-way: nothing is replaced when git's answers are cut off; the next sync keeps the edit",
-        "git:sync acts only on whole answers of git > a sync that stopped half-way: the unsent edit is kept when git's answers come late"
       ]
     }
   ],
