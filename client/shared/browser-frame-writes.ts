@@ -657,13 +657,24 @@ export function readBackLanded(sent: Readonly<Record<string, string>> | null, be
   if (!sent || !was || !now) return false
   const fields = Object.entries(sent)
   if (fields.length === 0) return false
-  const plain = (o: Record<string, unknown>, k: string): string | null => {
-    if (!Object.prototype.hasOwnProperty.call(o, k)) return null
-    const x = o[k]
-    return typeof x === 'string' ? x : typeof x === 'number' || typeof x === 'boolean' ? String(x) : null
-  }
-  const same = (x: string | null, v: string) => x !== null && browserValueText(x) === browserValueText(v)
-  return fields.every(([k, v]) => same(plain(now, k), v)) && fields.some(([k, v]) => { const b = plain(was, k); return b !== null && !same(b, v) })
+  return fields.every(([k, v]) => sameText(plainField(now, k), v)) && fields.some(([k, v]) => { const b = plainField(was, k); return b !== null && !sameText(b, v) })
+}
+const plainField = (o: Record<string, unknown>, k: string): string | null => {
+  if (!Object.prototype.hasOwnProperty.call(o, k)) return null
+  const x = o[k]
+  return typeof x === 'string' ? x : typeof x === 'number' || typeof x === 'boolean' ? String(x) : null
+}
+const sameText = (x: string | null, v: string) => x !== null && browserValueText(x) === browserValueText(v)
+/**
+ * Whether such a write may only not show yet, on the same whole answers: some of what was sent reads otherwise, and every
+ * such field reads as it did before (for the card's rows: `stillBefore`).
+ */
+export function readBackStillBefore(sent: Readonly<Record<string, string>> | null, before: string | null, after: string | null): boolean {
+  const was = jsonObject(before)
+  const now = jsonObject(after)
+  if (!sent || !was || !now) return false
+  const off = Object.entries(sent).filter(([k, v]) => !sameText(plainField(now, k), v))
+  return off.length > 0 && off.every(([k]) => { const b = plainField(was, k); return b !== null && sameText(plainField(now, k), b) })
 }
 /**
  * "Sent is not done": a refused write is known **not saved** only when its own address, read right before it and again

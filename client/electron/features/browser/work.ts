@@ -25,7 +25,7 @@ import { createHash, createHmac, randomBytes } from 'node:crypto'
 import { BROWSER_COMPANY_ID_RE } from '../../../shared/browser-plans'
 import { FRAMES_UNREAD_FOR_AI, type BrowserBrowseSurface } from '../../../shared/browser-browse'
 import {
-  BROWSER_WORK_CARD_WORDS as CW, BROWSER_WORK_WORDS as W, afterReadTarget, beforeReadAddress, createdIdOf, readBackLanded, readBackUnchanged, topFields, workFrameOf, workPersonButtons,
+  BROWSER_WORK_CARD_WORDS as CW, BROWSER_WORK_WORDS as W, afterReadTarget, beforeReadAddress, createdIdOf, readBackLanded, readBackStillBefore, readBackUnchanged, topFields, workFrameOf, workPersonButtons,
   workPlanAddresses, workPlanSentences, workWordsShown, workResultCard, workReceipts, workRefusedWords, workStopNext, type WorkCardButtons, workWordsForAi, workWriteLine,
   BROWSER_TRIAL_WORDS as TW, workTrialCard, workTrialSeenOf, type WorkTrialSeen, type WorkAnswer, type WorkAnswered, type WorkApprovedPlan, type WorkFrame, type WorkPerson,
 } from '../../../shared/browser-frame-writes'
@@ -753,13 +753,13 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         if (!r || r.path === null || typeof r.write !== 'number' || held.some(o => o !== r && o.path === r.path)) return false
         if (!afterReads.some(p => beforeReadAddress(p, r.path) === r.path) || !beforeAt.has(r.path)) return false
         const [address, was] = [r.path, beforeAt.get(r.path) ?? null]
-        const before = was === null ? null : topFields(was)
-        if (!r.sentWhole || before === null) return false
+        // Nothing read before is no proof, however often it is read now.
+        if (!r.sentWhole || was === null || topFields(was) === null) return false
         let seen = false
         await lookAgain(async () => {
           const now = await readBoth(address)
           seen = readBackLanded(r.sent, was, now.text)
-          return seen || !(now.later || stillBefore({ pattern: address, before, after: now.top, sent: r.sent }))
+          return seen || !(now.later || readBackStillBefore(r.sent, was, now.text))
         })
         if (!seen) return false
         const told = await deps.api.frameReport(companyId, run.runId, { write: r.write, result: 'done', reason: 'read-back' })

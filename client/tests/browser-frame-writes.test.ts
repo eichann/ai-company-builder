@@ -26,7 +26,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
 import {
   workPlanAddresses, workPlanSentences, workWordsShown, BROWSER_WORK_CARD_WORDS as CW, WORK_NOT_PRESSED_WHILE_SENDING, WORK_PERSON_SENDS, WORK_LABEL_NOT_TYPED, WORK_PREVIEW_FILES, WORK_VALUE_NOT_TYPED, BROWSER_WORK_WORDS as W, afterReadAddress, beforeReadAddress, createdIdOf, frameRequestFor, parseWorkAnswer, readBackUnchanged,
-  WORK_WRITE_SENDING, WORK_WRITE_SENDING_WORDS, WORK_WRITE_WHY_WORDS, WORK_WRITE_WORDS, workPersonPressed, pickFrame, readBackLanded, readHeldWrite, sentBodyWhole, sentFields, workMaterial, workFrameOf, workRefusedWriteLine, workResultCard, workRetrySentence, workStopNext, workWordsForAi, 
+  WORK_WRITE_SENDING, WORK_WRITE_SENDING_WORDS, WORK_WRITE_WHY_WORDS, WORK_WRITE_WORDS, workPersonPressed, pickFrame, readBackLanded, readBackStillBefore, readHeldWrite, sentBodyWhole, sentFields, workMaterial, workFrameOf, workRefusedWriteLine, workResultCard, workRetrySentence, workStopNext, workWordsForAi, 
   type HeldBody, type HeldPageWrite, type HeldPageWriteAnswer, type WorkFrame,
   BROWSER_TRIAL_WORDS as TW, workTrialCard, workTrialSeenOf, workWindowSend,
 } from '../shared/browser-frame-writes'
@@ -2268,6 +2268,24 @@ test('all that is looked for shares the four times, from the first look: 1, 3, 1
   await again(look)
   assert.equal(at.length, 4)
   assert.ok(at[1] >= 39 && at[2] >= 79 && at[3] - at[2] < 30, at.join())
+  // Seen at the first time: what is looked for next waits for the second one.
+  const shared = createLookAgain(() => true, [40, 80])
+  const start = performance.now()
+  let looks = 0
+  await shared(async () => ++looks === 2)
+  const later: number[] = []
+  await shared(async () => { later.push(performance.now() - start); return false })
+  assert.ok(later.length === 2 && later[1] >= 79, later.join())
+})
+
+test('readBackStillBefore: on the whole answers, however many fields the page has', () => {
+  const many = Object.fromEntries(Array.from({ length: 60 }, (_, i) => [`f${i}`, i]))
+  const j = (title: string, more: object = {}) => JSON.stringify({ ...many, title, ...more })
+  assert.equal(readBackStillBefore({ title: '冬' }, j('秋'), j('秋', { at: '9:01' })), true)
+  assert.equal(readBackStillBefore({ title: '冬' }, j('秋'), j('冬')), false, 'it is there')
+  assert.equal(readBackStillBefore({ title: '冬' }, j('秋'), j('春')), false, 'it became something else')
+  assert.equal(readBackStillBefore({ title: '冬', price: '1' }, j('秋'), j('秋')), false, 'a field the page never shows proves nothing')
+  for (const none of [null, '[]', '<p>']) assert.equal(readBackStillBefore({ title: '冬' }, none, j('秋')), false)
 })
 
 test('stillBefore: every field that differs reads as before the write, by the fields sent alone', () => {

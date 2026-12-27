@@ -16,12 +16,16 @@ export function createLookAgain(going: () => boolean, at: readonly number[] = LO
   return async (look: () => Promise<boolean>): Promise<void> => {
     first ??= performance.now()
     if (await look()) return
-    for (; next < at.length; next++) {
-      for (let left = first + at[next] - performance.now(); left > 0; left = first + at[next] - performance.now()) {
+    while (next < at.length) {
+      const due = first + at[next]
+      for (let left = due - performance.now(); left > 0; left = due - performance.now()) {
         if (!going()) return
         await new Promise(resolve => setTimeout(resolve, Math.min(left, NOTICE_MS)))
       }
-      if (!going() || await look()) return
+      if (!going()) return
+      // Taken before the look: what is looked for next has the times still to come, never this one again.
+      next++
+      if (await look()) return
     }
   }
 }
