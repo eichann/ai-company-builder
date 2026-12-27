@@ -12,6 +12,7 @@ import { BrowserWindow } from './ipc-harness/fake-electron.ts'
 import { BROWSER_DEVICE_HEADER, parseBrowserDeviceKey } from '../../shared/core/browser-device.ts'
 import { BROWSER_PC_WORDS, type BrowserPcResult } from '../shared/browser-device.ts'
 import { browserDeviceKeyFile } from '../electron/features/browser/device.ts'
+import { BROWSER_RECORDING_MAIN_WORDS } from '../electron/features/browser/recording.ts'
 
 const CO = 'co-pc'
 let h: MainHarness
@@ -105,4 +106,13 @@ test('D5: an old hand-placed opt-in file in userData turns nothing on; only this
   await fromMain('browserDevice:get', CO)
   await fromMain('browserPlans:list', CO)
   assert.ok(asked() > 0, 'an enabled registration turns it on')
+})
+
+test('a recording needs this PC enabled in its own company: enabled in another one starts none (main\'s own composition)', async () => {
+  state = 'enabled'
+  await fromMain('browserDevice:get', CO)
+  const start = (company: string) => fromMain<{ ok: boolean; message?: string }>('browserRecording:start', company, 'forms.example.test')
+  assert.deepEqual(await start('co-other'), { ok: false, message: BROWSER_RECORDING_MAIN_WORDS.noPc })
+  // Past that check in its own company (the site is not one of the policy's here).
+  assert.notEqual((await start(CO)).message, BROWSER_RECORDING_MAIN_WORDS.noPc)
 })
