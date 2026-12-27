@@ -35,6 +35,11 @@ export function facilityApply(into: string): { dir: string; data: string; type: 
   swap(join(dir, 'types', 'facility_use.md'),
     [/備品の購入申請/g, '施設の利用申込み'], ['label: 買う物', 'label: 使う施設'],
     [/  amount: .*\n  place: .*\n  reason: .*\n/, '  use_on:         { label: 使う日, kind: date, source: server }\n  headcount:      { label: 人数, kind: number, source: server }\n  purpose:        { label: 使う目的, kind: long_text, source: server }\n'],
+    [/words: \{ waiting: .*\n      state_heading: .*\n      key_heading: .*\n      lists: .*\n/, `words: { waiting: [審査しています], approved: [利用できます], returned: [直してください], withdrawn: [とりやめ] }
+      state_heading: [受付の様子]
+      key_heading: [申込番号]
+      lists: ["https://rooms.acb-twin.test/entries"]
+`], [/turn: .*\n      route: .*\n/, 'turn: { step: [いまの係] }\n      route: { step: [係], who: [確かめる人] }\n'],
     ['args: { amount: number, place: text, reason: long_text }, optional: [amount, place, reason]', 'args: { use_on: date, headcount: number, purpose: long_text }, optional: [use_on, headcount, purpose]'])
   swap(join(dir, 'steps', 'apply.md'), names[1], [/備品の購入申請|備品の申請/g, '施設の利用申込み'], ['goods-apply-form', 'room-apply-form'],
     ['買う物（件名）、金額 `amount`、受け取る場所 `place`、使う理由 `reason`', '使う施設（件名）、使う日 `use_on`、人数 `headcount`、使う目的 `purpose`'])
