@@ -13,6 +13,7 @@
  *   that is not a string refuses the answer; a trail handed to the renderer past its caps or with an unsafe character is
  *   left off the card (the card still shows).
  */
+import { DEFAULT_BROWSER_OPERATOR_TOOLSET } from '../shared/browser-operator-toolset-choice'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createBrowserContext } from '../electron/features/browser/context'
@@ -189,7 +190,7 @@ test('a preview the app ended because the operator never answered in its form, u
   const view = wiring.previewCard('u-1', COMPANY, RUN)
   assert.ok(view)
   assert.match(view.card.headline, /決まった形で答えられませんでした/)
-  assert.deepEqual(view.trail, [{ phase: 'preview', steps: [], more: 0, end: null, notes: null, problem: 'not-json', toolset: 'current' }])
+  assert.deepEqual(view.trail, [{ phase: 'preview', steps: [], more: 0, end: null, notes: null, problem: 'not-json', toolset: DEFAULT_BROWSER_OPERATOR_TOOLSET }])
   assert.ok(!JSON.stringify(view).includes('still not json'), 'never the operator\'s own text')
 })
 

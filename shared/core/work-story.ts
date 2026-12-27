@@ -46,6 +46,11 @@ export interface WorkStory {
   from: WorkStoryOrigin[]
 }
 
+/** What a version handed over is: how the work is `now`, or how it could be. The one list: a kind outside it is not written, and not read as either. */
+export const STORY_VERSION_KINDS = ['now', 'proposal'] as const
+export type StoryVersionKind = (typeof STORY_VERSION_KINDS)[number]
+export const storyVersionKind = (v: unknown): StoryVersionKind | null => STORY_VERSION_KINDS.find(k => k === v) ?? null
+
 const KEYS = ['format', 'title', 'trouble', 'flow', 'notes', 'open', 'from'] as const
 const filled = (v: unknown): v is string => typeof v === 'string' && v.trim() !== ''
 

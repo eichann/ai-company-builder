@@ -1,8 +1,9 @@
 /** 「人に聞いて続ける」: the tool a business plugin's own run asks a colleague with, and when (electron/features/ai-turns/ask-person.ts). Pure. */
 export const ASK_PERSON_TOOL = 'ask_person'
 
-/** When to ask: the one copy, in the first message and in the tool's own words. */
-export const WHEN_TO_ASK = '探しても分からず、その答えで作る物の中身が変わる時だけ聞く。空欄のまま渡せて、あとで1か所埋めれば済む物は、聞かずに空欄にして、最後のお願いに書く。'
+/** When to ask: the one copy, in the first message and in the tool's own words. Only what is in a person's head (owner decision 2026-12-27): what is
+ * written the AI finds itself, and what it may not read stays unread — nobody is asked to copy it out; whether to show it is its owner's to decide. */
+export const WHEN_TO_ASK = '聞くのは、どこにも書かれていない、その人の記憶・見立て・判断だけ。書かれている物は自分で探す。見られない資料は中身を聞かず、見せてよいかを持ち主に決めてもらうよう、最後のお願いに書く。空欄のまま渡せる物も、聞かずに空欄にして、そこに書く。'
 /** What comes before asking. */
 export const DO_FIRST = '聞くとこの回は終わるので、答えがなくても作れる物は、先に作る。'
 

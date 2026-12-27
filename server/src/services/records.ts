@@ -17,7 +17,7 @@ import { isOrderedField, parseRecordQuery, queryProblem } from '../../shared/cor
 import { pathKey } from '../../shared/core/paths'
 import { turnsOf } from '../../shared/core/record-turns'
 import { enteredByWaitOver, SERVICE_STATE_TYPES, TASK_WAIT_OVER_STEP, WAIT_OVER, waitCameBack } from '../../shared/core/core-types'
-import { featuresFrom, type CompanyFeatures } from '../../shared/core/features'
+import { featuresFrom, typeGiven, type CompanyFeatures } from '../../shared/core/features'
 import { recordTypeViewOnly, type TypeRetirements } from '../../shared/core/type-retirement'
 import type {
   RecordDetail, RecordFieldValue, RecordIndexProblem, RecordLinkView, RecordQueryResult, RecordSettings, RecordSummary, RecordTopic, RecordTopicsResult, RecordTypeView,
@@ -33,7 +33,8 @@ import { logError, logId } from '../lib/error-log'
 import { ok, refuse, type Outcome } from './outcome'
 import { keepPrimed, linkAllowed, recordReader, type KeepRow, type RecordReader, type ConcernedReading } from './record-access'
 import { MAIL_STUB_FIELDS } from '../../shared/core/mail-visibility'
-import { whoAndWhenOnlySummary } from './readable-row'
+import { readableRows, whoAndWhenOnlySummary } from './readable-row'
+import { createWorkStories, type WorkStoryServiceDeps } from './work-stories'
 import { currentTypes, unusedTypeParts, type CurrentType, type RecordIndexer } from './record-index'
 import { SOURCE_FIELD_NAMES, sourceFieldsView, sourceFieldTypes } from './source-fields'
 import type { Role } from '../../shared/core/roles'
@@ -637,6 +638,19 @@ export function createRecordService(deps: RecordServiceDeps) {
   }
 
   return {
+    /** 「仕事の説明」 (work-stories.ts), read by this service's own rule of who reads a record and by no other. */
+    workStories(rest: Pick<WorkStoryServiceDeps, 'transactions' | 'writer' | 'typeOff'>) {
+      const off = (member: Member) => (enabled(member) ? null : refuse('not-found', RECORDS_DISABLED.error, { code: RECORDS_DISABLED.code }))
+      return createWorkStories({
+        ...rest, companyData: deps.companyData, clock, recordsOff: off,
+        opened(member, recordId, type) {
+          const { records, reader } = readView(member)
+          const [row] = readableRows(reader, member, records, records.byIds([recordId]).filter(r => r.type === type))
+          return off(member) ?? (row ? ok(row) : refuse('not-found', RECORD_NOT_FOUND.error, { code: RECORD_NOT_FOUND.code }))
+        },
+      })
+    },
+
     settings(member: Member): Outcome<RecordSettings> {
       const allowed = requireFullAccess(member, ADMIN_ONLY)
       if (!allowed.ok) return allowed
@@ -696,7 +710,8 @@ export function createRecordService(deps: RecordServiceDeps) {
       if (!records.settings().enabled) return refuse('not-found', RECORDS_DISABLED.error, { code: RECORDS_DISABLED.code })
       const versions = new Map<string, number[]>()
       for (const row of records.typeVersions()) versions.set(row.name, [...(versions.get(row.name) ?? []), row.version])
-      const types = [...currentTypes(records)].sort(([a], [b]) => (a < b ? -1 : 1)).map(([name, t]): RecordTypeView => ({
+      const features = featuresOf(member)
+      const types = [...currentTypes(records)].filter(([name]) => typeGiven(name, features)).sort(([a], [b]) => (a < b ? -1 : 1)).map(([name, t]): RecordTypeView => ({
         definition: t.definition, source: t.source, versions: versions.get(name) ?? [t.version],
       }))
       // 「使う機能」 rides along (an older app ignores it): the app's tools and screens follow it.
@@ -705,7 +720,7 @@ export function createRecordService(deps: RecordServiceDeps) {
       // The types a migration keeps 「見るだけ」, and why, ride along too (an older app ignores them; the server refuses any change anyway).
       const retiredTypes = retiredOf(member)
       return ok({
-        types, features: featuresOf(member),
+        types, features,
         // This server takes 「会議で分かったこと」 with the end of a reading: a newer app asks its AI for them only then.
         meetingFindings: true,
         ...(onlyWhenAsked.length > 0 ? { onlyWhenAsked } : {}),

@@ -172,15 +172,6 @@
       ]
     }
   ],
-  "tests/doc-frame-electron.test.ts": [
-    {
-      "kind": "app",
-      "why": "Escape in a full-screen document takes the window out of full screen, but not the page",
-      "tests": [
-        "Escape in a document shown full screen leaves full screen and gives the keyboard back to the app"
-      ]
-    }
-  ],
   "tests/handoff.test.ts": [
     {
       "kind": "app",

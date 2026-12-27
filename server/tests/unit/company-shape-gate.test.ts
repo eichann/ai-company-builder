@@ -18,7 +18,7 @@ const plugin = {
 const ok = {
   shapeVersion: 1, takenAt: '2026-12-22T01:02:03.456Z',
   people: [{ id: 'p-ab2c-01', role: 'member', departments: ['d-ab2c-01'], manages: [] }], departments: ['d-ab2c-01'],
-  features: { taskList: true, meetings: true, inbox: true, decisions: true, projects: true, afterMeeting: false },
+  features: { taskList: true, meetings: true, inbox: true, decisions: true, projects: true, afterMeeting: false, workStories: false },
   plugins: [plugin], notOnShelf: 0,
   omitted: ['company-types', 'task-settings', 'field-policies', 'money-batches', 'plugin-settings', 'mapping-outside', 'private-folders'],
 }
@@ -73,7 +73,7 @@ describe('the export stops on a leak', () => {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       shelf: { find: () => shelfPackage, packagesFor: () => [shelfPackage] } as any,
       members: () => members,
-      featuresOf: () => ({ taskList: true, meetings: true, inbox: true, decisions: true, projects: true, afterMeeting: false }),
+      featuresOf: () => ({ taskList: true, meetings: true, inbox: true, decisions: true, projects: true, afterMeeting: false, workStories: false }),
       writeBackOf: () => writeBack,
       // The shuffle's draws: always the first place (with max - 1 it would keep the order).
       randomInt: () => 0,
