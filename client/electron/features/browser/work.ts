@@ -55,7 +55,9 @@ import { isOwnWordsFragment, type OwnWords } from '../../../shared/own-words'
 import type { ChoiceQuestion, ChoiceResult } from '../../../shared/choice-prompt'
 import { createFrameWriter, type FrameWriteRecord, type PressAsk, type PromiseAsk, type WriterApplication, type WriterPress, type WriterPromise } from './frame-writes'
 import { BROWSER_PRESS_HOLD_MS } from '../../../../shared/core/browser-press'
+import { createSeenPlaces, letGo, shownTargets, type ShownTarget } from '../../../shared/browser-plan-targets'
 import { pressValueShowable, WORK_VALUE_ASK, workPlanPromiseValues, workValueQuestion } from '../../../shared/browser-frame-writes'
+import { createFormSends } from '../../../shared/browser-form-sends'
 import { browserPromiseState, browserPromiseValueKey, buildBrowserRunPromise, type BrowserRunPromiseAddition, type BrowserRunPromiseInput } from '../../../../shared/core/browser-run-promise'
 import { createWorkCards, stopAsks, type WorkCard, type WorkCardsDeps, type WorkRequest } from './work-cards'
 import type { BrowserFramesApi, BrowserLinesAnswer, BrowserRunsApi } from './lines-api'
@@ -486,21 +488,26 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       const seeAccountInPreview = async () => { if (marker()) { await seeAccount(); account.first ??= undefined } }
       // The preview (read only): unless a pre-approved Skill version whose text nobody changed since.
       let plan: Extract<WorkAnswer, { do: 'plan' }> | null = null
+      /** What the plan's card shows it will write to. */
+      let targets: ShownTarget[] = []
       if (!frameRun || frameRun.needsApproval) {
+        const places = createSeenPlaces()
         const previewFinished = { ok: false }
         const previewRan: { runId: string | null } = { runId: null }
+        const forms = createFormSends()
         const previewed = await runOperator({
           phase: 'preview', userId, companyId, host, win, operator, cli: resolved.cli, task: operatorTask, person, skill: skillRun, plan: null, items: operatorItems, steps, files: labelled.map(l => l.label), ...(typesLabel ? { typesLabel } : {}),
           adhoc: frameRun === null, frames: frameRun ? workFrames(frameRun.frames) : null, frameRunId: frameRun?.runId ?? null,
           cut, current, whyNot, conversation, neverReadFits, accountMarker: marker(), writer: null, trail: previewTrail, finished: previewFinished, ran: previewRan,
-          onEntered: seeAccountInPreview,
+          onEntered: seeAccountInPreview, onPage: page => { places.saw(page); forms.saw(page) },
         })
         if (previewed.kind === 'refused') return said(previewed.words)
         // A preview that ended without a plan still leaves the member a card: why it stopped (the fixed words) and what the
         // operator tried (its trail), named by the preview's operator run (incident 2026-11-27: a need-person stop left nothing).
         const previewEnd: WorkEnd | null = previewed.kind === 'end' ? previewed.end
           : previewed.answer.do === 'stop' ? { kind: 'stopped', why: previewed.answer.why }
-            : previewed.answer.do === 'plan' ? null : { kind: 'stopped', why: 'operator' }
+            : previewed.answer.do !== 'plan' ? { kind: 'stopped', why: 'operator' }
+              : forms.cannotSend(previewed.answer.writes ?? []) ? { kind: 'stopped', why: 'form-address' } : null
         // Its operator's question (need-person) or the window (need-login) goes first on that card, never to the AI.
         const previewNext = previewEnd && previewed.kind === 'answer' && previewed.answer.do === 'stop'
           ? workStopNext(previewEnd, operatorQuestion(previewed.answer, previewTrail)) : previewEnd ? workStopNext(previewEnd, null) : null
@@ -518,6 +525,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         if (previewed.kind === 'end') return withFrames(workWordsForAi(previewed.end, input.items, [], [], false, [], buttons))
         if (previewed.answer.do === 'stop') return withFrames(workWordsForAi({ kind: 'stopped', why: previewed.answer.why }, input.items, previewed.answer.unread, [], asked, [], buttons))
         if (previewed.answer.do !== 'plan') return said(W.failed)
+        if (previewEnd) return withFrames(workWordsForAi(previewEnd, input.items, previewed.answer.unread, [], false, [], buttons))
         plan = previewed.answer
         // The page it opened on showed no account: the one it ended on. Neither does: the work's own first reading decides.
         if (account.first === undefined) await seeAccountInPreview()
@@ -537,12 +545,13 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
           const earlier = await askEarlier(frameRun, forCard(plan.summary))
           if (earlier) return stoppedBefore(earlier)
         }
+        targets = shownTargets(plan.targets ?? [], places, frameRun.frames, input.values ?? [])
       }
       const run = frameRun as BrowserFrameRunStart
       const up = cards.open(request, {
-        runId: run.runId, phase: run.needsApproval ? 'ready' : 'running', values: plan?.values ?? [], mine: (input.values ?? []).map(v => ({ ...v })),
-        sentences: [...(trial ? [TW.planFirst] : []), ...workPlanSentences({ summary: plan ? forCard(plan.summary) : shown(input.task), affects: forCard(plan?.affects ?? ''), frames: workFrames(run.frames) }), ...(run.frames.some(f => f.showAll) ? [CW.pressKept] : []), ...draftMarks],
-        addresses: workPlanAddresses(workFrames(run.frames), draft !== null ? run.afterRead ?? [] : []),
+        runId: run.runId, phase: run.needsApproval ? 'ready' : 'running', values: plan?.values ?? [], targets, mine: (input.values ?? []).map(v => ({ ...v })),
+        sentences: [...(trial ? [TW.planFirst] : []), ...workPlanSentences({ summary: plan ? forCard(plan.summary) : shown(input.task), affects: forCard(plan?.affects ?? ''), frames: workFrames(run.frames), oneOff: run.source === 'adhoc' }), ...(run.frames.some(f => f.showAll) ? [CW.pressKept] : []), ...draftMarks],
+        addresses: workPlanAddresses(workFrames(run.frames), draft !== null ? run.afterRead ?? [] : [], run.source === 'adhoc'),
         planHash: run.planHash, approvalToken: run.approvalToken, trails: plan ? [previewTrail, workTrail] : [workTrail], reminder, ...(input.remind && !reminder ? { noReminder: input.remind.record } : {}),
       })
       card = up
@@ -616,6 +625,12 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
           up.stopped(why)
           return said(workWordsForAi({ kind: 'stopped', why }, input.items, [], [], false, [], up.buttons()))
         }
+        // What they were shown and let go: each frame's own targets. One the server did not take is asked about when it comes.
+        for (const frame of promised && deps.api.framePromiseAdd ? new Set(targets.filter(letGo).map(t => t.frame)) : []) {
+          const addition: BrowserRunPromiseAddition = { frame, fields: [], targets: targets.filter(t => letGo(t) && t.frame === frame).map(t => digest(t.id)), binds: [] }
+          const a = await deps.api.framePromiseAdd!(companyId, run.runId, addition).catch((): BrowserLinesAnswer => ({ kind: 'no-answer' }))
+          if (a.kind === 'ok') added.push(addition)
+        }
       }
 
       // The work: the page's writes held, each sent once within the frames.
@@ -681,6 +696,8 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         press: () => writerPress,
         ...(input.row ? { application: (row => () => row)(input.row) } : {}),
         given: input.values ?? [],
+        // One-off only: a procedure's number is given as a value and entered as one, and it says itself where it writes.
+        ...(run.source === 'adhoc' ? { targets: { shown: new Set(targets.filter(t => t.id !== '').map(t => t.frame)), values: input.values ?? [] } } : {}),
         known: [...(input.values ?? []), ...(plan ? workPlanPromiseValues(plan.values, input.values ?? []) : [])],
         ...(run.source === 'adhoc' && !trial ? {
           comparesEntered: (n: { fields: number; entered: number; asked: number }) => (deps.log ?? safeLog).info('[browser] a one-off write compared with what was shown', {
