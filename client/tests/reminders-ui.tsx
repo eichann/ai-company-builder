@@ -16,6 +16,8 @@ import '../src/index.css'
 import { BrowserWriteCard } from '../src/features/browser-plans/components/BrowserWriteCard'
 import type { ReminderCalls } from '../src/features/browser-plans/api'
 import { ReminderPanel } from '../src/shared/ui/reminders/ReminderPanel'
+import { appCardElement } from '../src/features/chat/appCardViews'
+import { REMINDER_CARD } from '../shared/reminder-card'
 import type { BrowserWriteGetResult, BrowserWriteView } from '../shared/browser-line-writes'
 import type { ReminderCard, ReminderChange, ReminderNeed, ReminderOffer, ReminderOnRecord, ReminderStepShown } from '../shared/reminder-views'
 import type { ReminderTime } from '../../shared/core/entrusted-reminders'
@@ -64,7 +66,7 @@ const changed = (o: ReminderOffer, change: ReminderChange): ReminderOffer => off
 })
 const onRecord = (o: ReminderOffer, more: Partial<ReminderOnRecord> = {}): ReminderOnRecord => ({
   next: (more.rounds ?? o.times.map(t => ({ ...t, over: false }))).find(r => !r.over) ?? null,
-  id: 'r1', via: VIA, steps: STEPS, turn: null, rounds: o.times.map(t => ({ ...t, over: false, why: null, sends: [] })), letters: o.letters, answered: [], notes: [], looked: null, ended: null, again: null, ...more,
+  id: 'r1', about: '研修の契約', via: VIA, steps: STEPS, turn: null, rounds: o.times.map(t => ({ ...t, over: false, why: null, sends: [] })), letters: o.letters, answered: [], notes: [], looked: null, ended: null, again: null, ...more,
 })
 const REFUSED = '文が長すぎます。短くしてください。'
 
@@ -121,6 +123,18 @@ function Record() {
   }} />
 }
 
+/** `?at=chat`: what `reminders_show` puts into a reply. `&gone=1`: it is not to be seen any more. */
+function InChat() {
+  return appCardElement({ type: REMINDER_CARD.partType, data: { id: 'c1', companyId: 'co-preview', recordId: 'request-000001' } }, 'c1')
+}
+if (params.get('at') === 'chat') {
+  let shown = has('gone') ? [] : [onRecord(offer(START), { turn: { step: 0, people: ['柏木'] } })]
+  installElectronAPI({
+    getRecordReminders: async () => shown,
+    actOnRecordReminder: async (_c, _r, act) => { calls.push(JSON.stringify(act)); shown = shown.map(r => ({ ...r, ended: '催促を止めました。' })); return null },
+  })
+}
+
 createRoot(document.getElementById('root')!).render(
-  <main className="min-h-screen bg-bg p-8 text-text"><section className="mx-auto max-w-xl">{params.get('at') === 'record' ? <Record /> : <Card />}</section></main>,
+  <main className="min-h-screen bg-bg p-8 text-text"><section className="mx-auto max-w-xl">{params.get('at') === 'record' ? <Record /> : params.get('at') === 'chat' ? <InChat /> : <Card />}</section></main>,
 )
