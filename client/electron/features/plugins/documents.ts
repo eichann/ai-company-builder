@@ -17,7 +17,7 @@ import { isPersonalPath } from '../../../../shared/core/records'
 import type { PluginPackageRef } from '../../../shared/plugin-bridge'
 import { BRIDGE_ERROR, type BridgeDocumentsReadArgs, type PluginBridgeAnswer } from '../../../shared/plugin-bridge-ops'
 import { DOCUMENT_MAX_BYTES, DOCUMENT_NOT_READ_TEXT, DOCUMENT_TEXT_KINDS, documentVersionWith, paragraphSpansWith, paragraphsWith, type DocumentAnswer, type DocumentParagraph, type ParagraphSpan } from '../../../shared/document-paragraphs'
-import { openItself } from '../../verified-files'
+import { openItself, sameFile } from '../../verified-files'
 
 export { DOCUMENT_MAX_BYTES } from '../../../shared/document-paragraphs'
 const TEXT_KINDS = DOCUMENT_TEXT_KINDS
@@ -81,8 +81,8 @@ export async function readPersonalDocument(root: string, rel: string): Promise<P
       // A folder on the way swapped for a link between the check and the open: the file opened is not the one at the
       // path asked (its real path checked again, and the same file there), or nothing is read.
       if (await placeOf(root, rel) !== real) return null
-      const there = await fsp.stat(real).catch(() => null)
-      if (!there || there.dev !== stat.dev || there.ino !== stat.ino) return null
+      const there = await fsp.stat(real, { bigint: true }).catch(() => null)
+      if (!there || !sameFile(there, await handle.stat({ bigint: true }))) return null
       const bytes = Buffer.alloc(stat.size)
       const { bytesRead } = await handle.read(bytes, 0, stat.size, 0)
       const read = bytes.subarray(0, bytesRead)

@@ -11,6 +11,7 @@ import { notDownloadedUserMessage } from '../shared/sparse-paths'
 import { isTempSaveFile } from '../shared/temp-save-file'
 import { notDownloadedFolderFor } from './sync/not-downloaded'
 import { logWarn } from './app-log'
+import { sameFile } from './verified-files'
 
 /**
  * Refuse an app file operation that would create or change something inside
@@ -34,16 +35,15 @@ export function notDownloadedRefusal(absPath: string): string | null {
  * it on a case- or normalization-insensitive disk, e.g. a.md → A.md).
  */
 export async function nameTaken(target: string, source?: string): Promise<boolean> {
-  let at: fs.Stats
+  let at: fs.BigIntStats
   try {
-    at = await fs.promises.lstat(target)
+    at = await fs.promises.lstat(target, { bigint: true })
   } catch {
     return false
   }
   if (source !== undefined) {
     try {
-      const from = await fs.promises.lstat(source)
-      if (from.dev === at.dev && from.ino === at.ino) return false
+      if (sameFile(await fs.promises.lstat(source, { bigint: true }), at)) return false
     } catch { /* the source is gone: the operation fails on its own */ }
   }
   return true
