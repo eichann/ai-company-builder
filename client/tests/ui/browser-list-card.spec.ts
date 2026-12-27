@@ -416,3 +416,9 @@ test('rows left aside before the list: each with its reason, where the table cam
   // It goes on its own card: the one press stands for as many as before.
   await expect(page.getByRole('button', { name: press! })).toBeVisible()
 })
+
+test('a row left aside that the site has too: both are said where it can be chosen', async ({ page }) => {
+  await openPreview(page, 'browser-list-card', q({ aside: '1', there: '1' }))
+  await expect(page.locator('[data-there-row="3"]')).toContainText('残した理由：備考に「変更」とあります')
+  await expect(page.locator('[data-there-row="5"]')).not.toContainText('残した理由')
+})

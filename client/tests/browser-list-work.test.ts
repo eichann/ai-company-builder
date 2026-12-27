@@ -980,6 +980,41 @@ describe('a table still being read is begun only for the member who asked, while
   })
 })
 
+describe('rows of a table that were left aside, and another list', () => {
+  const WHY = '頼まれた月の行ではありません'
+  const given = (aside: Record<number, string>, rows: number) => ({ received: { from: { site: 'from.example.test', at: '2026-12-27T00:00:00.000Z', rows, period: null, checked: false, unread: 0, beside: [] }, aside, unused: [] } })
+  for (const [name, subject] of [['a register of furniture', FURNITURE], ['bookings of a room', LECTURES]] as const) {
+    const all = [...subject.table.rows.keys()]
+    const but = (keep: readonly number[]) => Object.fromEntries(all.filter(i => !keep.includes(i)).map(i => [i, WHY]))
+    it(`${name}: the other rows of one table, asked for while the first ones wait: that list is not ended, nor is the new one refused`, async () => {
+      const w = world(subject)
+      w.start(given(but([0, 1]), all.length))
+      await w.first()
+      await w.first()
+      const v = await w.until(x => x.phase !== 'first')
+      const first = w.card()
+      assert.deepEqual([w.site.length, states(v).slice(0, 2)], [2, ['done', 'done']])
+      assert.equal(w.start(given(but([2, 3]), all.length)).words, T.started(all.length))
+      assert.notEqual(w.card(), first)
+      // What the first list sent is told of all the same: the member may choose a row left aside.
+      assert.deepEqual(all.filter(i => w.view().states[i]?.before), [0, 1])
+      assert.equal(w.view().states[0].aside, WHY)
+      const old = w.lists().view(COMPANY, first)
+      assert.ok(old.ok)
+      assert.notEqual(old.view.phase, 'moved')
+    })
+    it(`${name}: one that is going in, and was sent by a list that ended: left out, and that list gives way`, async () => {
+      const w = world(subject)
+      w.start(given(but([0, 1]), all.length))
+      await w.first()
+      await w.first()
+      await w.until(x => x.phase === 'finished')
+      assert.equal(w.start(given(but([1, 2]), all.length)).words, T.started(all.length))
+      assert.deepEqual(all.filter(i => w.view().states[i]?.before), [0, 1])
+    })
+  }
+})
+
 describe('the same rows asked for again', () => {
   for (const [name, subject] of [['a register of furniture', FURNITURE], ['bookings of a room', LECTURES]] as const) {
     /** Rows like the subject's own, and none of them. */

@@ -313,12 +313,13 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
   /**
    * Rows of `table` this list has too (`all`), those it sent or may have sent, and of them those it knew to be in (`known`: by the values that went, never by the file's from before the member's fix): by every value the site got, as the file
    * or the member's fix has it. Headings only one of the two has (the Skill changed between them) are not compared.
+   * A row left aside in either is no part of what is asked for (`all`): only whether it was sent is told of it.
    */
-  function sharedWith(l: Live, table: ListTable, columns: readonly ListColumn[]): { all: number[]; sent: number[]; known: number[] } {
+  function sharedWith(l: Live, table: ListTable, columns: readonly ListColumn[], aside: Readonly<Record<number, string>> = {}): { all: number[]; sent: number[]; known: number[] } {
     const { run, task } = l.kept
     const both = columns.map(c => c.label).filter(label => task.columns.some(c => c.label === label)).sort()
     const key = (row: readonly string[], cols: readonly ListColumn[]) => JSON.stringify(both.map(label => sameSpelling(row[cols.findIndex(c => c.label === label)] ?? '')))
-    const rows = [run.table, listEdited(run.table, run.edits)].flatMap(t => t.rows.map((r, i) => ({ key: key(r, task.columns), sent: ['done', 'unknown', 'sending'].includes(run.states[i]?.state ?? 'todo') })))
+    const rows = [run.table, listEdited(run.table, run.edits)].flatMap(t => t.rows.map((r, i) => ({ key: key(r, task.columns), sent: ['done', 'unknown', 'sending'].includes(run.states[i]?.state ?? 'todo'), out: run.states[i]?.state === 'todo' && run.states[i].aside !== undefined && run.edits.go[i] !== true })))
     const among = (keys: Set<string>) => table.rows.flatMap((r, i) => (keys.has(key(r, columns)) ? [i] : []))
     // Two rows alike and one of them in: one is known to be.
     const known = (keys: string[]) => table.rows.flatMap((r, i) => { const at = keys.indexOf(key(r, columns)); return at < 0 ? [] : (keys.splice(at, 1), [i]) })
@@ -329,7 +330,7 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
     const seen = Object.values(l.kept.seen)
     const beside = seen.length === 0 || listBeside(seen, seen[0].sent).some(b => 'value' in b.from)
     const inThere = !whole || beside ? [] : went.rows.filter((_, i) => run.states[i]?.state === 'done' && ['done', 'already'].includes(listRowCounted(run.states[i], false).is))
-    return both.length === 0 ? { all: [], sent: [], known: [] } : { all: among(new Set(rows.map(r => r.key))), sent: among(new Set(rows.filter(r => r.sent).map(r => r.key))), known: known(inThere.map(r => key(r, task.columns))) }
+    return both.length === 0 ? { all: [], sent: [], known: [] } : { all: among(new Set(rows.filter(r => !r.out).map(r => r.key))).filter(i => !(i in aside)), sent: among(new Set(rows.filter(r => r.sent).map(r => r.key))), known: known(inThere.map(r => key(r, task.columns))) }
   }
   /** May it still send a row without the member asking for another list? One they stopped themselves may not. */
   const goesOn = ({ kept: { run } }: Live) => run.phase !== 'finished' && run.stop?.kind !== 'each' && run.stop?.kind !== 'person' && !(run.stop?.kind === 'could-not' && run.stop.account)
@@ -727,7 +728,7 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
       const placed = columns.map(c => ({ column: input.table.columns[c.at], label: c.label }))
       // Asked again with the table put in, as the waiting card said: that card, not pressed, stops as by the member's own stop.
       const giveWay = mine(input.companyId).filter(l => input.given?.own && !l.kept.task.copied && l.kept.task.conversationId === input.conversationId && l.kept.task.site === input.site
-        && l.ask !== null && l.going !== null && !l.going.let && !l.acting && sharedWith(l, table, placed).all.length > 0)
+        && l.ask !== null && l.going !== null && !l.going.let && !l.acting && sharedWith(l, table, placed, aside).all.length > 0)
       if (mine(input.companyId).some(l => (l.driving || l.acting) && l.kept.task.site === input.site && !giveWay.includes(l))) return no(T.otherList)
       for (const l of giveWay) {
         set(l, stopped(putBack(l.kept.run, l.going!.row), { kind: 'person' }))
@@ -737,8 +738,9 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
       // does not (through, stopped by the member) ends here, and the rows it sent stay out until the member chooses them.
       const name = (skill: string) => skill.split('/').at(-1)
       const earlier = mine(input.companyId).filter(l => l.kept.task.site === input.site && name(l.kept.task.skill) === name(input.skill))
-        .map(l => ({ l, ...sharedWith(l, table, placed) })).filter(e => e.all.length > 0)
-      if (earlier.some(e => e.sent.length > 0 && goesOn(e.l))) return no(T.unfinished)
+        .map(l => ({ l, ...sharedWith(l, table, placed, aside) }))
+      const again = earlier.filter(e => e.all.length > 0)
+      if (again.some(e => e.sent.length > 0 && goesOn(e.l))) return no(T.unfinished)
       const before = [...new Set(earlier.flatMap(e => e.sent))]
       const written = rowsWrittenBy(table.rows, input.given?.texts ?? [])
       const foreign = [...table.rows.keys()].filter(i => !input.given?.own?.has(i) && !written.has(i))
@@ -754,7 +756,7 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
       // What cannot be kept (no OS keychain) is not begun: one by one, the member presses for each and nothing is to be remembered.
       if (!deps.store.save(owner, kept)) return no(T.oneByOne)
       // Only one of them may send a row; not kept so on this PC, the new one is not begun.
-      const olds = earlier.filter(e => !e.l.kept.run.ended).map(e => set(e.l, moved(e.l.kept.run)))
+      const olds = again.filter(e => !e.l.kept.run.ended).map(e => set(e.l, moved(e.l.kept.run)))
       if (olds.includes(false)) { deps.store.save(owner, { ...kept, run: moved(kept.run) }); return no(T.oneByOne) }
       const l = live(owner, kept, false)
       input.onCard(owner.cardId)

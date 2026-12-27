@@ -52,7 +52,8 @@ export const BROWSER_ROW_CHOICE_PROMPT = [
   OPERATOR_OUTSIDE_LINE,
 ].join('\n')
 
-const line = (cells: readonly string[]) => cells.map(c => c.replace(/\s+/g, ' ')).join(' | ')
+// Each cell in its own quotes: one with a separator in it is never two.
+const line = (cells: readonly string[]) => JSON.stringify(cells.map(c => c.replace(/\s+/g, ' ')))
 
 /** All that the first is given: the Skill's headings, what was asked, and of each column a few cells from the first row to the last. */
 export function rowColumnsMaterial(rows: TakenRows, labels: readonly string[], request: string): { fields: readonly string[]; request: string; above: OutsideValue[]; columns: Array<{ column: number; heading: OutsideValue; values: OutsideValue[] }> } {
@@ -81,7 +82,7 @@ export interface RowChoice { aside: Readonly<Record<number, string>>; checks: re
 
 /** All that the second is given. `today`: YYYY-MM-DD. Null: more than it can go over in one reading. */
 export function rowChoiceMaterial(rows: TakenRows, request: string, today: string): { today: string; request: string; above: OutsideValue[]; table: OutsideValue } | null {
-  const table = [`列の番号: ${rows.columns.map((c, i) => `${i + 1}=${c.replace(/\s+/g, ' ')}`).join(' | ')}`, ...rows.rows.map((r, i) => `${i + 1}: ${line(r)}`)].join('\n')
+  const table = [`列の番号: ${JSON.stringify(rows.columns.map((c, i) => `${i + 1}=${c.replace(/\s+/g, ' ')}`))}`, ...rows.rows.map((r, i) => `${i + 1}: ${line(r)}`)].join('\n')
   return rows.rows.length > L.rows || table.length > L.chars ? null : { today, request, above: [...rows.above, ...rows.leftOut].map(cells => outsideValue(line(cells))), table: outsideValue(table) }
 }
 
@@ -154,7 +155,7 @@ export function narrowedTo(rows: TakenRows, columns: readonly number[], labels: 
 export interface ListReceived { site: string; at: string; rows: number; period: { from: string; to: string } | null; /** The app went over dates or words again; `unread`: of the rows that go, those whose day it could not read. */ checked: boolean; unread: number; /** Lines of the file beside the rows, as they stand. */ beside: string[] }
 export const receivedOf = (rows: ReceivedRows, choice: RowChoice, unread: number): ListReceived => ({
   site: rows.from.site, at: rows.from.at, rows: rows.rows.length, period: rows.from.period && { from: rows.from.period.from, to: rows.from.period.to },
-  checked: choice.checks.length > 0 || rows.from.period !== null, unread, beside: [...rows.above, ...rows.leftOut].map(cells => cleanLabel(line(cells.filter(c => c.trim() !== '')), 200)).slice(0, 20),
+  checked: choice.checks.length > 0 || rows.from.period !== null, unread, beside: [...rows.above, ...rows.leftOut].map(cells => cleanLabel(cells.filter(c => c.trim() !== '').join(' '), 200)).slice(0, 20),
 })
 
 export const ROWS_TO_LIST_WORDS = Object.freeze({
@@ -173,6 +174,7 @@ export const ROWS_TO_LIST_WORDS = Object.freeze({
   from: ({ site, rows, period }: ListReceived, at: string) => `${site} から ${at} に受け取った ${rows} 行（期間：${period ? `${period.from}〜${period.to}` : '分かりません'}）`,
   chosenBy: ({ checked, unread }: Pick<ListReceived, 'checked' | 'unread'>) => `入れる行は AI が見分けました。${!checked ? 'アプリでは確かめ直していません。' : `日付や決まった言葉は、アプリも確かめました${unread > 0 ? `（${unread} 行は、日付の書き方がアプリでは読めず、AI だけの見分けです）` : ''}。`}`,
   asideTitle: (n: number) => `残した行が ${n} 件あります`,
+  asideToo: (why: string) => `残した理由：${why}`,
   asideNote: '頼まれた条件に合うと言い切れないので、入れません。入れる物があれば、その行だけ選べます。',
   beside: (lines: readonly string[]) => `ファイルにあった、行ではない文：${lines.join('／')}`,
 })

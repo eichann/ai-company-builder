@@ -188,7 +188,7 @@ function SeenThere({ rows, any, changed, look, name, busy, onTake }: { rows: rea
   // Some were seen and the member has decided on each: never "none was there".
   if (rows.length === 0) return <p data-there="0" className="mt-3 break-words text-small text-text-muted">{!any && THERE.none}{how}{put}</p>
   return (
-    <RowsOut kind="there" rows={rows} title={THERE.there(rows.length)} note={<>{THERE.thereNote}{how}{put}</>} why={row => THERE.line(row.there ?? '')} name={name} busy={busy} {...(onTake ? { onTake } : {})} />
+    <RowsOut kind="there" rows={rows} title={THERE.there(rows.length)} note={<>{THERE.thereNote}{how}{put}</>} why={row => [THERE.line(row.there ?? ''), ...(row.aside !== null ? [RW.asideToo(row.aside)] : [])].join('。')} name={name} busy={busy} {...(onTake ? { onTake } : {})} />
   )
 }
 

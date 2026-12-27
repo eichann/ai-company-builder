@@ -66,6 +66,11 @@ describe('what the AIs may answer', () => {
     assert.ok(row([{ row: 1, go: true }, { row: 2, go: false }])!.aside[1], 'a reason, also where the AI gave none')
   })
 
+  it('a cell with a separator in it is not two cells', () => {
+    const of = (row: string[]) => JSON.stringify(rowChoiceMaterial({ ...PEOPLE, columns: ['a', 'b', 'c'], rows: [row] }, '頼み', '2026-12-27'))
+    assert.notEqual(of(['x | y', 'z', '']), of(['x', 'y | z', '']))
+  })
+
   it('both are given to an AI without any tool, the table as text from outside', () => {
     for (const prompt of ['row-columns', 'row-choice'] as const) {
       const args = browserOperatorArgs('m', prompt)
