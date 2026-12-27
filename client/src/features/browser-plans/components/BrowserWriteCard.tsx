@@ -6,6 +6,7 @@ import { BROWSER_WRITE_CARD_WORDS as W, type BrowserWriteGetResult, type Browser
 import type { BrowserInspectionView } from '../../../../shared/browser-inspection'
 import { useInterval } from '../../../shared/hooks/useInterval'
 import { useEventListener } from '../../../shared/hooks/useEventListener'
+import { UNSEEN_WORDS as UW } from '../../../../shared/browser-entered'
 import { BROWSER_WORK_CARD_WORDS as WW, pressMoneyText, writeLineSaid } from '../../../../shared/browser-frame-writes'
 import { CARRIED_WORDS, computedTimes } from '../../../../shared/browser-carried'
 import { BROWSER_WAITING_WORDS } from '../../../../shared/browser-waiting-cards'
@@ -166,14 +167,21 @@ export const BrowserWriteCard = memo(function BrowserWriteCard({ companyId, card
 
   // A write outside the run's promise waits for the person: nothing is sent until they answer.
   if (view.ask) {
+    const { unseen = [], items } = view.ask
+    // Values nobody was shown and nothing else: the line and the values, the rest folded.
+    const alone = unseen.length > 0 && items.length === 0
     const answer = (yes: boolean) => press(() => (ports.answers ? allowBrowserWrite(companyId, cardId, yes, ports.answers) : allowBrowserWrite(companyId, cardId, yes)))
     return (
-      <InfoCard cardRef={waitRef} label={view.title} data={{ 'data-write-phase': view.phase, 'data-promise-ask': '' }} state="attention" title={WW.askTitle}
-        alerts={[...(problem ? [problem] : []), ...view.ask.items.map((s, i) => <span key={i} className="whitespace-pre-wrap">{s}</span>)]}
-        values={[{ label: W.sendsTo, value: view.siteLabel, from: view.ask.does }]}
-        primary={<SettledButton key={view.ask.items.join('\n')} disabled={busy} onPress={() => answer(true)}>{WW.askAllow}</SettledButton>}
+      <InfoCard cardRef={waitRef} label={view.title} data={{ 'data-write-phase': view.phase, 'data-promise-ask': '' }} state="attention"
+        title={!alone ? WW.askTitle : UW.title(unseen)}
+        alerts={[...(problem ? [problem] : []), ...items.map((s, i) => <span key={i} className="whitespace-pre-wrap">{s}</span>)]}
+        values={[
+          ...unseen.map((u): InfoValue => ({ label: u.label, value: <span className="whitespace-pre-wrap">{UW.change(u.shown, u.value)}</span>, look: true })),
+          ...(alone ? [] : [{ label: W.sendsTo, value: view.siteLabel, from: view.ask.does }]),
+        ]}
+        primary={<SettledButton key={JSON.stringify([items, unseen])} disabled={busy} onPress={() => answer(true)}>{WW.askAllow}</SettledButton>}
         others={<Button disabled={busy} onClick={() => answer(false)}>{WW.askDeny}</Button>}
-        note={`${WW.askNote}${until ?? ''}`}
+        note={`${alone ? UW.waits : WW.askNote}${until ?? ''}`}
         more={<><MoreSection title={W.address}>{`${view.siteLabel}${view.ask.address}`}</MoreSection>{plan}{addresses}{trail}</>}>
         {values}
       </InfoCard>

@@ -25,6 +25,7 @@ import type { BrowserFrameView } from '../../shared/types/browser-frames'
 import { compareAfterRead, workMayAskAgain, type AfterReadResult, type WorkEnd, type WorkStopReason } from './browser-work-outcome'
 import type { BrowserWriteOutcome, BrowserWriteSteps } from './browser-runner'
 import type { HeldPart } from './browser-attach'
+import type { EnteredField } from './browser-entered'
 import { pressValueShowable } from './shown-value'
 import { said } from './browser-point'
 import { BROWSER_WORDS } from './browser-operation'
@@ -50,7 +51,8 @@ export const BROWSER_WORK_LIMITS = Object.freeze({
   /** The preview's plan for the card. */
   summary: 1000,
   affects: 500,
-  values: 10,
+  /** Every value the work will enter, not a few chosen ones. */
+  values: 20,
   valueLabel: 40,
   value: 200,
   /** The operator's checks after writing (AI が確かめた). */
@@ -108,6 +110,8 @@ export interface HeldWritePage {
    * the operator last looked at that same page. Null: neither is known.
    */
   headings(): Promise<ReadonlyMap<string, BrowserFieldHeading> | null>
+  /** What the AI's actions entered in the run's pages so far, this one's as it stands now (browser-entered.ts). */
+  entered?(): Promise<EnteredField[]>
   /** Its window is open while the operator is shown another one: the page shown says nothing of this write. */
   behind(): boolean
   /** Its window is gone: what the site did with the write can be told from no page of it. */
@@ -1000,13 +1004,21 @@ const WORK_STOP_WHEN = (work: boolean) => `stop は、ログインが要る（ne
 const COMMON_LINES = [OPERATOR_OUTSIDE_LINE, ...OPERATOR_SCREEN_LINES, OPERATOR_REASON_LINE]
 const WORK_INTRO = (what: string) => `あなたは会社が登録したサイトで${what}係。毎回 JSON と画面の画像を受け取り、次の1つの JSON だけを返す。`
 
+/**
+ * The plan's card is where the person sees what goes in, once: a value left out of it is asked about later, a second press
+ * (`unseenFields`). What the AI writes itself counts most, and only what one `type` takes goes in as the card showed it
+ * (told with room: an AI counts letters roughly). The person's own values are on the card already.
+ */
+const WORK_PLAN_VALUES_LINE = `values には、このあとサイトに入れる値を全部書く（あなたが考える文章、選ぶ選択肢、付ける印、日付も。${BROWSER_WORK_LIMITS.values} 個まで）。label は画面の欄の見出しのまま、value は入れる文字・選ぶ選択肢の文字のまま（印は「付ける」か「外す」）。人はここで見た値だけを承認し、本番では同じ文字を入れる。あなたが考える文章は、そのまま1回で入れられるように ${BROWSER_BROWSE_LIMITS.typeText - 20} 字まで・改行なしで書ききる。person.values の値は、もう見せてあるので書かない。`
+
 /** The write run's preview (read only): the operator reads what it needs and answers the plan for the member's card. */
 export const BROWSER_OPERATOR_WORK_PREVIEW_PROMPT = [
   WORK_INTRO('、頼まれた書く作業の下見をする'),
   ...OPERATOR_ACTION_LINES,
-  '{"do":"plan","summary":"<これからすること>","affects":"<ほかに影響する人・もの>","values":[{"label":"<名前>","value":"<下見で読んだ大事な値>"}],"writes":<下>,"unread":[<読めなかった items の番号>]}',
+  '{"do":"plan","summary":"<これからすること>","affects":"<ほかに影響する人・もの>","values":[{"label":"<欄の見出し>","value":"<入れる値>"}],"writes":<下>,"unread":[<読めなかった items の番号>]}',
   WORK_STOP_LINE,
   '下見なので読むだけ。変えるボタンは押さない。',
+  WORK_PLAN_VALUES_LINE,
   'writes は frames が null のときだけ [{"method":"POST|PUT|PATCH|DELETE","path":"/<決まった語で始まる。数字は {n}、ほかの1区切りは {x}>","max":<1〜20>}]。',
   WORK_SOURCE_LINE(false),
   WORK_STOP_WHEN(false),
