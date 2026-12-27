@@ -167,8 +167,9 @@ export async function compareVersions(files: HandedFileVersions | undefined, mem
   const blobNow = (companyPath: string) => { const { repo, path } = placeOf(companyPath); return files.blobAt(member.companyId, repo, path, 'now') }
   const keptPaths = new Set(kept.flatMap(a => ('kind' in a ? [] : [a.path])))
   const followed = linkedNow.filter(t => driveLinkFileId(t) === null && !keptPaths.has(t) && reads(t))
+  // Each new place stands for one file kept: of two with the same content, one deleted is not the other one moved.
   const movedWith = async (blob: string) => {
-    for (const t of followed) if (await blobNow(t) === blob) return true
+    for (const [i, t] of followed.entries()) if (await blobNow(t) === blob) { followed.splice(i, 1); return true }
     return false
   }
   for (const a of kept) {

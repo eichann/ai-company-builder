@@ -265,6 +265,20 @@ describe('an OK is for the files as they were when it was asked', () => {
     expect(await press(id)).toMatchObject({ ok: false, body: { code: 'APPROVAL_STALE' } })
   })
 
+  it('two linked files of the same content, one moved and one deleted: nothing is written', async () => {
+    const copy = '営業部/見積書の控え.md'
+    const text = `同じ中身 ${Math.random()}\n`
+    synced(PATH, text)
+    synced(copy, text)
+    const deal = await dealWith({ path: PATH }, { path: copy })
+    await indexed()
+    const id = await ask(deal)
+    synced(copy, { movedTo: '営業部/見積書の控え 1月.md' })
+    synced(PATH, null)
+    await indexed()
+    expect(await press(id)).toMatchObject({ ok: false, body: { code: 'APPROVAL_STALE' } })
+  })
+
   it('that a file changed is answered to the one who pressed, never kept where others read it', async () => {
     const deal = await dealWith({ path: PATH })
     const id = await ask(deal)
