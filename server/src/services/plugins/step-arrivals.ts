@@ -235,7 +235,7 @@ export function createStepArrivals(deps: StepArrivalDeps) {
   }
 
   /** Whether all that belongs to the row's record is over, by the same entry, and whom that concerns. */
-  function settledNow(handle: CompanyData, s: InstalledArrivalStep | undefined, row: Pick<StepArrivalRow, 'id' | 'sourceId' | 'recordId'>): RowNow {
+  function settledNow(handle: CompanyData, s: InstalledArrivalStep | undefined, row: Pick<StepArrivalRow, 'id' | 'sourceId' | 'recordId'>, isOver?: (recordId: string) => boolean): RowNow {
     const recordId = row.recordId
     const run = newestRun(handle, row)
     const started = (movedOn: boolean, removed: boolean) => run && { userId: run.userId, movedOn, removed }
@@ -245,7 +245,7 @@ export function createStepArrivals(deps: StepArrivalDeps) {
     const entry = state?.state === when.state ? enteredAt(handle.records.ledger(recordId), when.state) : null
     const inEntry = entry !== null && settledSource(recordId, entry) === row.sourceId
     // Begun: more may come. Not begun: one question decides most, before the longer one of who reads them all.
-    const settled = run !== null || (inEntry && settledRecords(handle, when, s.child, [recordId]).length === 1)
+    const settled = run !== null || (inEntry && (isOver ? isOver(recordId) : settledRecords(handle, when, s.child, [recordId]).length === 1))
     const children = settled ? childrenOf(handle, when, recordId) : []
     const assignee = fieldsOf(state?.fields).assignee
     const verdict = judgeSettled({
@@ -260,8 +260,11 @@ export function createStepArrivals(deps: StepArrivalDeps) {
   function look(handle: CompanyData, installed: readonly InstalledArrivalStep[], rows: readonly StepArrivalRow[]): (row: StepArrivalRow) => RowNow {
     const outside = rows.filter(r => r.kind !== SETTLED)
     const seen = lookOutside(handle, installed, outside)
+    const settled = rows.filter(r => r.kind === SETTLED && r.recordId !== null)
+    const s = settled.length > 0 ? stepOf(installed, settled[0]) : undefined
+    const over = new Set(s && onSettled(s) ? settledRecords(handle, s.step.when, s.child, settled.map(r => r.recordId as string)) : [])
     return row => {
-      if (row.kind === SETTLED) return settledNow(handle, stepOf(installed, row), row)
+      if (row.kind === SETTLED) return settledNow(handle, stepOf(installed, row), row, id => over.has(id))
       const { listens, matches } = seen(row)
       return { verdict: outsideVerdict(handle, row, listens, matches), matches }
     }
@@ -318,12 +321,27 @@ export function createStepArrivals(deps: StepArrivalDeps) {
   function enteredBefore(companyId: string, s: InstalledArrivalStep<SettledStep>): Array<{ recordId: string; assignee: string }> {
     const { records } = companyData.forCompany(companyId)
     const from = since(companyId, s)
-    const states = records.states(records.candidates({ types: [s.step.when.about], states: [s.step.when.state] }, MATCHED_AT_ONCE).map(r => r.id))
+    const states: ReturnType<typeof records.states> = []
+    for (let after: string | null = null, full = true; full;) {
+      const page: Array<{ id: string }> = records.candidatePage({ types: [s.step.when.about], states: [s.step.when.state] }, after, MATCHED_AT_ONCE)
+      states.push(...records.states(page.map(r => r.id)))
+      after = page.at(-1)?.id ?? null
+      full = page.length === MATCHED_AT_ONCE
+    }
     return states.flatMap(x => {
       const { assignee } = fieldsOf(x.fields)
       if (typeof assignee !== 'string' || assignee === '') return []
       const entry = enteredAt(records.ledger(x.recordId), s.step.when.state)
       return !entry || entry.at < from ? [{ recordId: x.recordId, assignee }] : []
+    })
+  }
+  /** Whether one of the member's own is over and still not begun because someone does not read all of it — asked as the notice is read: only of one they read whole now. */
+  function leftUnread(member: Member, s: InstalledArrivalStep<SettledStep> & { child: TypeDefinition }): boolean {
+    const handle = companyData.forCompany(member.companyId)
+    const mine = handle.records.states(settledRecords(handle, s.step.when, s.child)).filter(x => fieldsOf(x.fields).assignee === member.userId)
+    return mine.some(({ recordId }) => {
+      const children = childrenOf(handle, s.step.when, recordId)
+      return children !== null && reads(member, [recordId, ...children]) && deps.readByAllReadersOf(handle.companyId, recordId, children).length < children.length
     })
   }
   /** Takes the step's records all of whose own are over, once for each entry, when they may begin; answers how many. */
@@ -455,6 +473,7 @@ export function createStepArrivals(deps: StepArrivalDeps) {
           const count = enteredBefore(member.companyId, s).filter(x => x.assignee === member.userId && reads(member, [x.recordId])).length
           return count === 0 ? null : `「${s.step.label}」は、使い始める前から待っていた「${s.about.label}」では自動で始まりません（あなたの担当に ${count} 件あります）。そろったら、記録を開いて進めてください`
         }
+        if (why === 'unread' && !leftUnread(member, s)) return null
         return why === 'unread'
           ? `「${s.child.label}」は登録した分が全部済みましたが、見られない人がいるため、AI は「${s.step.label}」を始めていません。担当している「${s.about.label}」を開いて、ご自分でまとめてください`
           : `「${s.step.label}」を、AI が終えられませんでした。担当している「${s.about.label}」を開いて、続きを進めてください`
@@ -528,7 +547,8 @@ export function createStepArrivals(deps: StepArrivalDeps) {
         if (free.length === 0) continue
         const seen = look(handle, installed, free)
         for (const r of free) {
-          if (turns.arrivals.length + turns.settled.length >= TURNS_SHOWN) return turns
+          // Its own share each: an app that leaves one kind alone is still given the other.
+          if (into(r).length >= TURNS_SHOWN) continue
           const v = seen(r).verdict
           if (v.kind === 'turn' && isTheirs(member, r, v) && !deps.claimRefusal(member, v.recordId, runStepOf(r))) {
             into(r).push({ arrivalId: r.id, pluginId: r.pluginId, step: r.step, label: s.step.label, recordId: v.recordId, occurredAt: r.occurredAt })

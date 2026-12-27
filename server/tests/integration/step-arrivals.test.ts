@@ -57,6 +57,8 @@ type Case = typeof ORDER | typeof BOOKING
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let services: any, db: any, app: any
 let kekDir: string, shelfDir: string
+/** A business whose step starts by the other kind (step-settled.test.ts). */
+const SETTLED = 'settled-opening'
 const endpoints: Record<string, { id: string; secret: string }> = {}
 let n = 0
 
@@ -116,6 +118,7 @@ beforeAll(async () => {
   chmodSync(join(kekDir, 'kek'), 0o600)
   shelfDir = makeTempDir('acb-sa-shelf-')
   for (const id of readdirSync(FIXTURES)) cpSync(join(FIXTURES, id), join(shelfDir, `${id}@1.0.0`), { recursive: true })
+  cpSync(join(FIXTURES, '../plugins-settled', SETTLED), join(shelfDir, `${SETTLED}@1.0.0`), { recursive: true })
   Object.assign(process.env, { BROKER_KEK_FILE: join(kekDir, 'kek'), PLUGINS_DIR: shelfDir,
     // The events list is asked of nobody: a port of this machine nothing listens on.
     ACB_ALLOW_FAKE_UPSTREAMS: '1', ACB_FAKE_PORTAL_URL: 'http://127.0.0.1:9', ACB_FAKE_PORTAL_HOST: `${BOOKING.connector}.example`, ACB_FAKE_PORTAL_SERVICE: BOOKING.connector })
@@ -128,7 +131,7 @@ beforeAll(async () => {
   services = (await import('../../src/composition')).services
   app = (await import('../../src/app')).app
   const loaded = await services.pluginShelf.load()
-  expect(loaded.loaded.sort(), JSON.stringify(loaded.refused)).toEqual(readdirSync(FIXTURES).map(id => `${id}@1.0.0`).sort())
+  expect(loaded.loaded.sort(), JSON.stringify(loaded.refused)).toEqual([...readdirSync(FIXTURES), SETTLED].map(id => `${id}@1.0.0`).sort())
 
   const { ensureCompanyScope } = await import('../../src/adapters/sqlite/permission-store')
   db.prepare('INSERT INTO companies (id, name, slug, owner_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(CO, CO, CO, owner.userId, ts(), ts())
@@ -379,7 +382,7 @@ describe('what is never begun', () => {
   })
 
   it('the list searches the records once for the step, however many wait, and not at all when none may begin', async () => {
-    for (let i = 0; i < 8; i++) { await record(ORDER, `many-${i}`, mika.userId); await deliver(ORDER, `many-${i}`) }
+    for (let i = 0; i < 8; i++) { await record(ORDER, `share-${i}`, mika.userId); await deliver(ORDER, `share-${i}`) }
     sweep()
     /** What the list answered, and how many times it searched the records of the type. */
     const asked = async () => {
@@ -693,4 +696,18 @@ describe('while its run is going', () => {
     expect(services.stepArrivals.noticeText(mika, noticesOf(mika.userId)[0])).toContain('終えられませんでした')
     expect((await turns()).length).toBe(0)
   })
+})
+
+it('each kind has its own share of what is listed at once: many of one never keep the other from an app that knows only that', async () => {
+  expect((await services.plugins.install(owner, SETTLED, { version: '1.0.0', keyId: null })).ok).toBe(true)
+  expect((await services.plugins.setEnabled(owner, SETTLED, { enabled: true })).ok).toBe(true)
+  at(Date.now() + 60_000)
+  const made = async (type: string, fields: Json) => (await services.recordEngine.create(owner, { kind: 'human' }, { type, title: `見本 ${++n}`, fields })).value.record.id as string
+  const opening = await made('opening', { assignee: mika.userId })
+  const check = await made('corner_check', { opening_day: opening, assignee: mika.userId })
+  expect((await services.recordEngine.act(mika, { kind: 'human' }, check, 'pass', { expectedVersion: versionOf(check) })).ok).toBe(true)
+  for (let i = 0; i < 21; i++) { await record(ORDER, `kinds-${i}`, mika.userId); await deliver(ORDER, `kinds-${i}`) }
+  sweep()
+  const listed = (await call(mika.userId, 'GET', co('/me/plugin-step-turns'))).body.data
+  expect([listed.arrivals.length, listed.settled.map((t: Json) => t.recordId)]).toEqual([20, [opening]])
 })

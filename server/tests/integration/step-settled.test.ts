@@ -332,6 +332,21 @@ describe('who reads what it is made of', () => {
     expect(counted.stopped).toEqual([])
   })
 
+  it('that it did not start is asked again as it is read: said to who reads them all still, while there is something left to do', async () => {
+    const { parent, own } = await waiting(OPENING, 2)
+    for (const id of own) await act(id, 'pass')
+    alone(own[0], mika.userId)
+    sweep()
+    const text = async () => ((await call(mika.userId, 'GET', co('/me/notifications'))).body.data.items as Json[]).filter(i => i.kind === 'step_not_started').map(i => i.text)
+    expect((await text())[0]).toContain('見られない人がいる')
+    // Read later, when she does not read one herself any more, or there is nothing left to do: not said.
+    alone(own[1], ren.userId)
+    expect((await text()).join()).not.toContain('見られない人がいる')
+    alone(own[1], mika.userId)
+    await act(parent, 'open')
+    expect((await text()).join()).not.toContain('見られない人がいる')
+  })
+
   it('put away after the look: not listed any more', async () => {
     const { own } = await waiting(OPENING, 1)
     await act(own[0], 'pass')
