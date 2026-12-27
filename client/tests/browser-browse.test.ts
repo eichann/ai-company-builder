@@ -28,7 +28,7 @@ import type { PreviewOperator } from '../electron/features/browser/preview'
 import { browserInspectForTurn, browserBrowseDescription } from '../electron/browser-request/inspect-tool'
 import { readBrowserInspectionView } from '../shared/browser-inspection'
 import {
-  BROWSER_BROWSE_LIMITS, BROWSER_BROWSE_WORDS as W, BROWSER_OPERATOR_BROWSE_PROMPT, FRAMES_UNREAD_ALL_READ_FOR_AI, FRAMES_UNREAD_FOR_AI, browseHistoryEntry, browseLogStep, browserPageAsksSignIn, pageMaterial, browserDialog, pageWithScreen, parseBrowseAnswer, readBrowserAim, readBrowserPageSnapshot, readBrowserPressPoint, sameButForm, typedResult,
+  BROWSER_BROWSE_LIMITS, BROWSER_BROWSE_WORDS as W, BROWSER_OPERATOR_BROWSE_PROMPT, FRAMES_UNREAD_ALL_READ_FOR_AI, FRAMES_UNREAD_FOR_AI, OPERATOR_LINK_LINE, browseHistoryEntry, browseLogStep, browserPageAsksSignIn, pageMaterial, browserDialog, pageWithScreen, parseBrowseAnswer, readBrowserAim, readBrowserPageSnapshot, readBrowserPressPoint, sameButForm, typedResult,
   type BrowserActResult, type BrowserAim, type BrowserBrowseAction, type BrowserBrowseSurface, type BrowserPageSnapshot,
 } from '../shared/browser-browse'
 import { BROWSER_OPERATOR_WORK_PREVIEW_PROMPT, BROWSER_OPERATOR_WORK_PROMPT } from '../shared/browser-frame-writes'
@@ -712,6 +712,12 @@ test('the hit-test\'s answer is read strictly: an unknown refusal or shape is "n
     assert.match(p, /"do":"type","ref":<ref。省くといまの入力欄>/)
     assert.match(p, /page\.screen/)
   }
+})
+
+test('the operator is told in every kind of work that a link is judged by where it goes too, and one that changes something is opened once', () => {
+  for (const p of [BROWSER_OPERATOR_BROWSE_PROMPT, BROWSER_OPERATOR_WORK_PREVIEW_PROMPT, BROWSER_OPERATOR_WORK_PROMPT]) assert.ok(p.split('\n').includes(OPERATOR_LINK_LINE))
+  // While it only looks, links are named beside buttons.
+  for (const p of [BROWSER_OPERATOR_BROWSE_PROMPT, BROWSER_OPERATOR_WORK_PREVIEW_PROMPT]) assert.match(p, /変えるボタンやリンクは押さない/)
 })
 
 test('a sign-in page (a password field) stops the reading before its screen is taken: no image, no operator step, the card says to sign in', async () => {
