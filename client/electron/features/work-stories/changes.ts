@@ -35,6 +35,24 @@ function places(text: string, find: string): number[] {
   return all
 }
 
+/**
+ * Texts given back as the AI read them are the very ones that were there (`left`: the ones not given back). Each one once:
+ * two may read the same, and one written just as it was is that one.
+ */
+function asItWas(had: readonly string[], given: readonly string[]): { texts: string[]; left: string[] } {
+  const left = [...had]
+  const take = (same: (t: string) => boolean): string | undefined => { const i = left.findIndex(same); return i < 0 ? undefined : left.splice(i, 1)[0] }
+  const texts: Array<string | undefined> = given.map(text => take(t => t === text))
+  return { texts: given.map((text, i) => texts[i] ?? take(t => asRead(t) === asRead(text)) ?? had.find(t => asRead(t) === asRead(text)) ?? text), left }
+}
+
+/** What of a picture is given back as one: a line; a box with its number; the words of a box or an arrow alone. */
+const PICTURE_PIECES = [/[^\n]+/g, /(?<![\p{L}\p{N}_])[\p{L}\p{N}_]+@?[[({/\\>]+(?:"[^"]*"|[^"\])}\n]*)/gu, /"[^"]*"|\|[^|\n]*\|/g] as const
+const pictureAsItWas = (was: string, given: string): string => asRead(was) === was ? given : PICTURE_PIECES.reduce((now, piece) => {
+  const { texts } = asItWas(was.match(piece) ?? [], now.match(piece) ?? [])
+  return now.replace(piece, () => texts.shift()!)
+}, given)
+
 /** Numbers that hold two boxes in a picture. */
 export const twoBoxes = (flow: string): string[] => [...readFlow(flow).twoWords]
 
@@ -54,6 +72,7 @@ export function applyStoryChanges(before: WorkStory, changes: StoryChanges, now:
     }
     flow = parts.join(replace)
   }
+  flow = pictureAsItWas(before.flow, flow)
   const drawn = flow !== before.flow
   const twice = drawn ? twoBoxes(flow) : []
   if (twice.length > 0) {
@@ -78,7 +97,7 @@ export function applyStoryChanges(before: WorkStory, changes: StoryChanges, now:
   }
   const field = (kind: 'title' | 'trouble'): string => {
     const said = changes[kind]
-    if (said === undefined || asRead(said) === asRead(before[kind])) return before[kind]
+    if (said === undefined || asItWas([before[kind]], [said]).left.length === 0) return before[kind]
     if (before[kind] !== '') replaced.push({ kind, was: [before[kind]] })
     return said
   }
@@ -86,12 +105,7 @@ export function applyStoryChanges(before: WorkStory, changes: StoryChanges, now:
     const at = place(change.at)
     const here = all.filter(n => place(n.at) === at)
     if ('add' in change) return here.some(n => asRead(n.text) === asRead(change.add)) ? all : [...all, { at, text: change.add }]
-    // A text given back as it was read is the very one that was there, each one once: two may read the same.
-    const gone = here.map(n => n.text)
-    const set = change.set.map(text => {
-      const i = gone.findIndex(t => asRead(t) === asRead(text))
-      return i < 0 ? text : gone.splice(i, 1)[0]
-    })
+    const { texts: set, left: gone } = asItWas(here.map(n => n.text), change.set)
     if (gone.length > 0) replaced.push({ kind, at, was: gone })
     return [...all.filter(n => place(n.at) !== at), ...set.map(text => ({ at, text }))]
   }, before[kind])

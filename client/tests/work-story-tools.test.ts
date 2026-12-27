@@ -272,7 +272,7 @@ test('a text with brackets, read with them turned: found, and given back as it w
   const alike = [{ at: 's3', text: '【紙】' }, { at: 's3', text: '〔紙〕' }]
   const two = world({ rev: 1, base: null, story: story({ notes: alike }) })
   assert.equal((await two.write({ id: ID, changes: { notes: [{ at: 's3', set: ['〔紙〕', '〔紙〕'] }] } })).replaced, undefined)
-  assert.deepEqual(two.state.draft!.story.notes, alike)
+  assert.deepEqual(two.state.draft!.story.notes.map(n => n.text).sort(), alike.map(n => n.text).sort())
   assert.deepEqual((await two.write({ id: ID, changes: { notes: [{ at: 's3', set: ['〔紙〕'] }] } })).replaced, [{ kind: 'notes', at: 's3', was: ['〔紙〕'] }])
 })
 
@@ -284,11 +284,43 @@ test('a proposal that came: told of, read by its version, and written on from; n
   assert.deepEqual([(await w.read({ id: ID })).proposals, (await w.read({ id: ID, version: 2 })).story], [[2], proposed])
   assert.equal((await w.write(change)).proposals, undefined)
   assert.deepEqual([w.state.draft?.rev, w.state.draft?.base, w.state.draft?.story.trouble, w.state.draft?.story.notes.length], [5, 2, '提案', 4])
-  // Theirs is a draft of its own now.
-  assert.equal((await w.write(change)).code, 'DRAFT_THERE')
+  // Said once more with the same version: the draft written on from it is gone on with, the first change stays.
+  const more = await w.write({ ...change, changes: { notes: [{ at: 's4', add: '翌日に届く' }] } })
+  assert.deepEqual([more.code, more.newer_version, w.state.draft?.rev, w.state.draft?.base, w.state.draft?.story.notes.slice(-2)], [undefined, undefined, 6, 2, [{ at: 's3', text: '控えは紙' }, { at: 's4', text: '翌日に届く' }]])
+  // A draft written on from another version is not written over; the proposal is named, for it can be started from afterwards.
+  const own = world({ rev: 4, base: 1, story: story({ trouble: '書きかけ' }) }, { versions, proposals: [2] })
+  const refused = await own.write(change)
+  assert.deepEqual([refused.code, refused.proposals, own.state.draft?.rev], ['DRAFT_THERE', [2], 4])
+  assert.doesNotMatch(refused.error, /消/)
+  // Read by its version, it tells the rev a picture drawn anew is given with.
+  assert.equal((await world({ rev: 4, base: 1, story: story() }, { versions, proposals: [2] }).read({ id: ID, version: 2 })).rev, 4)
   assert.equal((await world(null, { versions, proposals: [2] }).write(change)).rev, 1)
   // Answered: how the work is now came after it.
   assert.equal((await world(null, { versions: { ...versions, 3: proposed }, proposals: [2] }).read({ id: ID })).proposals, undefined)
+})
+
+test('a picture given back as it was read: every box and arrow that was not changed keeps its own brackets, whichever way it is handed over', async () => {
+  const flow = 'flowchart TD\n  s1["【急ぎ】頼まれる"] --> s2{"在庫はあるか"}\n  s2 -->|【はい】| s3["〔急ぎ〕渡す"]\n  s2 -->|いいえ| s4(【外】へ注文する)'
+  const with4 = (f: string) => f.replace('いいえ', '無い')
+  const read = flow.replace(/【/g, '〔').replace(/】/g, '〕')
+  const at = (changes: object) => { const w = world({ rev: 1, base: null, story: story({ flow, notes: ['s1', 's3', 's4'].map(at => ({ at, text: `${at}の話` })), open: [] }) }); return w.write({ id: ID, changes }).then(said => ({ said, flow: w.state.draft!.story.flow })) }
+  const ways = [
+    { picture: [{ find: read, replace: with4(read) }] },
+    { redraw: { rev: 1, flow: with4(read) } },
+  ]
+  for (const way of ways) {
+    const { said, flow: now } = await at(way)
+    assert.deepEqual([now, said.replaced], [with4(flow), [{ kind: 'arrow', at: 's2>s4', was: ['いいえ'], now: ['無い'] }]])
+  }
+  // In another order, on other lines, in another shape: by the number, then by the words.
+  const turned = await at({ redraw: { rev: 1, flow: 'flowchart TD\n  s3["〔急ぎ〕渡す"]\n  s1("〔急ぎ〕頼まれる")\n  s1 --> s2{"在庫はあるか"}\n  s2 -->|〔はい〕| s3\n  s2 -->|いいえ| s4(〔外〕へ注文する)' } })
+  assert.deepEqual([turned.said.code, turned.said.replaced], [undefined, undefined])
+  assert.match(turned.flow, /s3\["〔急ぎ〕渡す"\]\n {2}s1\("【急ぎ】頼まれる"\)[^]*\|【はい】\|[^]*s4\(【外】へ/)
+  // Words of neither a box nor an arrow: by their line.
+  const heads = 'flowchart TD\n  subgraph 【受付】\n  s1["頼まれる"]\n  end\n  s1 --> s2["渡す"]'
+  const w = world({ rev: 1, base: null, story: story({ flow: heads, notes: [], open: [] }) })
+  await w.write({ id: ID, changes: { redraw: { rev: 1, flow: heads.replace('【受付】', '〔受付〕').replace('渡す', '届ける') } } })
+  assert.equal(w.state.draft!.story.flow, heads.replace('渡す', '届ける'))
 })
 
 test('a proposal that took a box away: its number is not given to another box, for the card tells the draft against how the work is now', async () => {

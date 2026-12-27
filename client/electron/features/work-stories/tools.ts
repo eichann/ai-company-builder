@@ -122,7 +122,7 @@ export function createWorkStoryTools(access: RecordTurnAccess, signal?: AbortSig
   const versionOf = async (id: string, version: number) =>
     (await access.call('GET', `/work-stories/${encodeURIComponent(id)}/versions/${version}`, undefined, signal) as { story: WorkStory | null }).story
 
-  async function standing(id: string, startFrom?: number): Promise<Standing | 'draft-there' | null> {
+  async function standing(id: string, startFrom?: number): Promise<Standing | { draftThere: true; proposals: number[] } | null> {
     const view = await access.call('GET', `/work-stories/${encodeURIComponent(id)}`, undefined, signal) as StoryView
     const now = view.versions.filter(v => v.kind === 'now' && !v.erased).map(v => v.version)
     const newest = now.length > 0 ? Math.max(...now) : null
@@ -132,9 +132,10 @@ export function createWorkStoryTools(access: RecordTurnAccess, signal?: AbortSig
     // How the work is now stands beside what the draft goes on from: the card tells a draft from a proposal against it.
     const handedOf = async (baseStory: WorkStory | null, base: number | null) =>
       [baseStory, newest !== null && newest !== base ? await versionOf(id, newest) : null].filter(s => s !== null)
-    if (startFrom !== undefined) {
+    // A draft already written on from that version is gone on with: it holds what was changed first.
+    if (startFrom !== undefined && (!view.draft || asHanded || view.draft.base !== startFrom)) {
       // What they wrote and gave to nobody is never written over.
-      if (view.draft && !asHanded) return 'draft-there'
+      if (view.draft && !asHanded) return { draftThere: true, proposals }
       const story = await versionOf(id, startFrom)
       return story && { story, rev: view.draft?.rev ?? 0, base: startFrom, handed: await handedOf(story, startFrom), newest, proposals }
     }
@@ -165,7 +166,8 @@ export function createWorkStoryTools(access: RecordTurnAccess, signal?: AbortSig
     let meant: string | null = null
     for (;;) {
       const from = await standing(id, startFrom)
-      if (from === 'draft-there') return err('まだだれにも渡していない書きかけがあるので、何も変えていません\n消してよいかは本人が決めます。先に渡すか、記録の画面の［書きかけを消す］を押してもらってください。', 'DRAFT_THERE')
+      // The proposals are named: once this draft is handed over, they are no longer told of, yet can still be started from.
+      if (from && 'draftThere' in from) return err('まだだれにも渡していない書きかけがあるので、何も変えていません\n書きかけの内容と、提案のどこを取り入れたいかを本人に伝え、start_from を付けずに今の書きかけを直してください。提案から書き始めたい時は、今の書きかけを先に渡してもらい、そのあと同じ start_from で直せます。', 'DRAFT_THERE', { proposals: from.proposals })
       if (!from) return err('この仕事の説明には、続きを書ける文がありません。', 'NOTHING_TO_CHANGE')
       const done = applyStoryChanges(from.story, changes, { rev: from.rev, handed: from.handed })
       if (!done.ok) return err(done.error, done.code, done)
@@ -175,7 +177,7 @@ export function createWorkStoryTools(access: RecordTurnAccess, signal?: AbortSig
         const saved = await access.call('PUT', `/work-stories/${encodeURIComponent(id)}/draft`, { story: done.story, rev: from.rev, base: from.base }, signal) as { rev: number }
         return told({
           id, rev: saved.rev, ...takenAway(done.replaced), ...toAskNext(done.story, from.handed),
-          ...(from.newest !== null && from.newest !== from.base ? { newer_version: from.newest } : {}), ...waiting(from),
+          ...(from.newest !== null && from.newest > (from.base ?? 0) ? { newer_version: from.newest } : {}), ...waiting(from),
         })
       } catch (error) {
         if (meant !== null || codeOf(error) !== 'DRAFT_MOVED') throw error
@@ -197,10 +199,10 @@ export function createWorkStoryTools(access: RecordTurnAccess, signal?: AbortSig
           const input = parsed.data as { id: string; version?: number; at?: string[] }
           if (input.version === undefined) {
             const here = await standing(input.id)
-            return here && here !== 'draft-there' ? readingOf(here.story, input.at, { id: input.id, rev: here.rev, base: here.base, ...waiting(here) }, here.handed) : err('読める文がありません。', 'NOTHING_TO_READ')
+            return here && !('draftThere' in here) ? readingOf(here.story, input.at, { id: input.id, rev: here.rev, base: here.base, ...waiting(here) }, here.handed) : err('読める文がありません。', 'NOTHING_TO_READ')
           }
-          const story = await versionOf(input.id, input.version)
-          return story ? readingOf(story, input.at, { id: input.id, version: input.version }) : err('この版の中身は消されています。', 'ERASED')
+          const [story, view] = await Promise.all([versionOf(input.id, input.version), access.call('GET', `/work-stories/${encodeURIComponent(input.id)}`, undefined, signal) as Promise<StoryView>])
+          return story ? readingOf(story, input.at, { id: input.id, version: input.version, rev: view.draft?.rev ?? 0 }) : err('この版の中身は消されています。', 'ERASED')
         }
         const input = parsed.data as { id?: string; create?: Parameters<typeof create>[0]; start_from?: number; changes?: StoryChanges }
         if (input.create && !input.id && !input.changes && input.start_from === undefined) return await create(input.create)
