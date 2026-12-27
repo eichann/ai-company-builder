@@ -21,7 +21,7 @@ import type { BrowserPageWords } from '../../../shared/browser-browse'
 import { pointPage } from '../../../shared/browser-point'
 import { readSeenRoute } from '../../../shared/browser-seen-route'
 import { waitingOnSite } from '../../../shared/seen-on-site'
-import type { ReminderCard, ReminderChange, ReminderChoice, ReminderNeed, ReminderOnRecord, ReminderRow } from '../../../shared/reminder-views'
+import type { ReminderCard, ReminderChange, ReminderChoice, ReminderNeed, ReminderItem, ReminderOnRecord } from '../../../shared/reminder-views'
 import type { Answered, RemindersHttp } from './api'
 import { DEFAULT_TEXTS, DEFAULT_WAIT_HOURS, changedPlan, firstTimes, offerOf, onRecordOf, planAgain, rowOf, shownOf, planSteps, stepsOnPage, type Preview, type ReadStep, type ReminderAskInput, type ReminderPlan, type ReminderView } from './plan'
 
@@ -365,17 +365,17 @@ export function createReminderDesk(deps: ReminderDeskDeps) {
         return onRecordOf(v, { via: deps.service.name, now: now(), again: more })
       }))).flatMap(v => v ?? [])
     },
-    /** The same, as one line on each record's row of the task list, and whose they are. Null: not known now. */
-    async rows(companyId: string): Promise<{ member: string; rows: ReadonlyMap<string, ReminderRow> } | null> {
+    /** The same of every record, one line each, and whose they are; what goes on first. Null: not known now. */
+    async items(companyId: string): Promise<{ member: string; items: ReminderItem[] } | null> {
       const member = deps.userId()
       const all = await list(companyId)
       if (!member || !all) return null
-      const rows = new Map<string, ReminderRow>()
-      for (const recordId of new Set(all.map(v => v.recordId))) {
-        const row = rowOf(shownOf(all.filter(v => v.recordId === recordId))[0], now())
-        if (row) rows.set(recordId, row)
-      }
-      return { member, rows }
+      const items = [...new Set(all.map(v => v.recordId))].flatMap(recordId => {
+        const v = shownOf(all.filter(x => x.recordId === recordId))[0]
+        const row = rowOf(v, now())
+        return row && v.content ? [{ recordId, title: v.content.title, row }] : []
+      })
+      return { member, items: [...items.filter(i => i.row.is !== 'ended'), ...items.filter(i => i.row.is === 'ended')] }
     },
     /** ［続ける］ on a record: what stood there, and nothing else. */
     async entrustAgain(companyId: string, recordId: string, hash: string): Promise<string | null> {

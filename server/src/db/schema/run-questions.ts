@@ -38,6 +38,8 @@ export const runQuestionSchema = `
     -- to nobody (neither: its person finds out). answered_by: who put the answer in; heard: they say it is what the one
     -- asked told them. pressed_by: who read it and sent it: none goes
     -- without one. nth: a wait's questions in order (its person asked another): the last is the one it waits for. No due date, assignee or approval: a question carries no such thing.
+    -- remind: ACB reminds the one asked (its person was shown so when they sent it, and has not stopped it). reminded: how
+    -- often it has, one more once its person was told that no answer came. reminded_at: when the one asked was last reminded.
     CREATE TABLE IF NOT EXISTS run_questions (
       company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
       id TEXT NOT NULL,
@@ -55,6 +57,9 @@ export const runQuestionSchema = `
       sent_at TEXT,
       answered_at TEXT,
       nth INTEGER NOT NULL DEFAULT 1,
+      remind INTEGER NOT NULL DEFAULT 0,
+      reminded INTEGER NOT NULL DEFAULT 0,
+      reminded_at TEXT,
       CHECK (asked_to IS NULL OR asked_name IS NULL),
       CHECK (asked_to <> asked_by),
       CHECK (heard = 0 OR (state = 'answered' AND answered_by IS NOT asked_to AND COALESCE(asked_to, asked_name) IS NOT NULL)),
@@ -75,6 +80,10 @@ export const runQuestionSchema = `
 export function migrateRunQuestions(conn: Database.Database): void {
   const columns = (conn.pragma('table_info(run_questions)') as Array<{ name: string }>).map(c => c.name)
   if (!columns.includes('nth')) conn.exec('ALTER TABLE run_questions ADD COLUMN nth INTEGER NOT NULL DEFAULT 1')
+  // A question sent before there were reminders has none: its person was not told of any.
+  for (const [name, type] of [['remind', 'INTEGER NOT NULL DEFAULT 0'], ['reminded', 'INTEGER NOT NULL DEFAULT 0'], ['reminded_at', 'TEXT']]) {
+    if (!columns.includes(name)) conn.exec(`ALTER TABLE run_questions ADD COLUMN ${name} ${type}`)
+  }
   conn.exec(`
     DROP INDEX IF EXISTS idx_run_questions_wait;
     CREATE UNIQUE INDEX idx_run_questions_wait ON run_questions(company_id, wait_id, nth);

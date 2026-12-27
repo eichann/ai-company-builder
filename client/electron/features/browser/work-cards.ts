@@ -11,7 +11,7 @@ import {
   type PressCardItem, type WorkCardButtons, type WorkPlanValue,
 } from '../../../shared/browser-frame-writes'
 import { doubtNow, draftCanMend, type WorkEnd, type WorkOutcome, type WorkStopReason } from '../../../shared/browser-work-outcome'
-import { BROWSER_WRITE_CARD_WORDS, type BrowserWriteGetResult, type BrowserWriteResultView, type BrowserWriteView } from '../../../shared/browser-line-writes'
+import { BROWSER_WRITE_CARD_WORDS, type BrowserWriteAsk, type BrowserWriteGetResult, type BrowserWriteResultView, type BrowserWriteView } from '../../../shared/browser-line-writes'
 import type { BrowserInspectionView } from '../../../shared/browser-inspection'
 import { BROWSER_STOP_WORDS, browserStopScreen, trailForCard, type BrowserStopNext, type BrowserStopScreen, type OperatorTrailRecorder } from '../../../shared/browser-operator-trail'
 import type { BrowserWaitingCard } from '../../../shared/browser-waiting-cards'
@@ -104,7 +104,7 @@ interface Entry {
   /** A run of the member's own draft that stopped where the draft can be mended: the card offers the AI's fix. */
   fixDraft?: true | null
   /** A write outside the run's promise the card asks about now (its line and items; the person's card only), or null. */
-  ask?: { does: string; address: string; items: string[] } | null
+  ask?: BrowserWriteAsk | null
   /** The card's ［書いてよい］／［書かない］, waited for by the writer (set while `ask` is up). */
   answerAsk?: ((allow: boolean) => void) | null
   /** 催促 offered with its request, or entrusted with it. */
@@ -226,7 +226,7 @@ export function workCardView(e: WorkCardShown, at: number, reminders: ReminderCa
     title: CW.title, siteLabel: e.host, phase: e.phase, values: e.values.map((v, i) => ({ name: `v${i + 1}`, label: v.label, value: ownValueShown(v.value, e.mine), needsConfirm: false, confirmed: false })),
     sentences: [...e.sentences], ...(e.addresses?.length ? { addresses: [...e.addresses] } : {}), card: e.card, readAt: e.readAt, contentHash: e.phase === 'ready' ? e.planHash : null, message: e.message,
     result, ...(e.phase === 'ready' ? { cancellable: true } : {}), ...trailOf(e.trails), ...(e.next ? { next: e.next, ...(e.screen ? { screen: e.screen } : {}) } : {}),
-    ...(e.ask ? { ask: { does: e.ask.does, address: e.ask.address, items: [...e.ask.items] } } : {}), ...(e.fixDraft ? { fixDraft: true as const } : {}),
+    ...(e.ask ? { ask: { does: e.ask.does, address: e.ask.address, items: [...e.ask.items], ...(e.ask.unseen ? { unseen: e.ask.unseen.map(u => ({ ...u })) } : {}) } } : {}), ...(e.fixDraft ? { fixDraft: true as const } : {}),
     ...(e.press ? { press: { seq: e.press.seq, does: e.press.does, address: e.press.address, verb: e.press.verb, items: e.press.items.map(i => ({ ...i })) } } : {}),
     ...(e.mine.length > 0 ? { mine: e.mine.map(v => ({ ...v })) } : {}),
     // That there are none is said where the request is pressed for, not again afterwards.
@@ -434,7 +434,7 @@ export function createWorkCards(deps: WorkCardsDeps) {
       },
       /** ［書いてよい］ (true) or ［書かない］ about a write outside the run's promise. */
       mayWrite: (q: PromiseAsk, wait: CardWait): Promise<boolean> =>
-        waitOn(e, wait, false, (end) => { e.ask = { does: q.does, address: q.address, items: q.items }; e.answerAsk = end }, () => { e.ask = null; e.answerAsk = null }),
+        waitOn(e, wait, false, (end) => { e.ask = { does: q.does, address: q.address, items: q.items, ...(q.unseen ? { unseen: q.unseen } : {}) }; e.answerAsk = end }, () => { e.ask = null; e.answerAsk = null }),
       /**
        * ［申請する］ for a held write registered as `seq`: `send` sends the press to the server (again when no answer came: the
        * server answers the same press the same), and only its yes is `pressed`.

@@ -394,7 +394,7 @@ export interface BrowserWriteView {
    * A write outside the run's promise waiting for the person's ［書いてよい］／［書かない］ (agent-browser.md "The run's promise"):
    * its line and what is outside the promise, in plain words (the person's card only); absent: none waiting.
    */
-  ask?: { does: string; address: string; items: string[] }
+  ask?: BrowserWriteAsk
   /**
    * A write the person sends from ACB (`confirm: person`) waiting for their ［申請する］ (or the target's own words, `verb`):
    * its registration's number (what the press names: a card replaced meanwhile is never pressed), the write's line and each
@@ -405,6 +405,8 @@ export interface BrowserWriteView {
   reminders?: ReminderCard
 }
 
+/** `unseen`: each field going out with a value nobody was shown (browser-entered.ts), beside the one they saw (null: none has its name). */
+export interface BrowserWriteAsk { does: string; address: string; items: string[]; unseen?: Array<{ label: string; shown: string | null; value: string }> }
 export type BrowserWriteGetResult = { ok: true; view: BrowserWriteView } | { ok: false; message: string }
 
 const isStrMax = (v: unknown, max: number): v is string => typeof v === 'string' && v.length <= max
@@ -453,7 +455,11 @@ export function readBrowserWriteView(v: unknown, readCard: (c: unknown) => Brows
   const a = x.ask as Record<string, unknown> | undefined
   // Each item may hold a value as long as the held body allows (a text area's long text): never cut, never dropped for its length.
   const askItems = (v: unknown): v is string[] => Array.isArray(v) && v.length <= 50 && v.every(i => isStrMax(i, 1024 * 1024))
-  const ask = a && typeof a === 'object' && Object.keys(a).length === 3 && isStrMax(a.does, 40) && isStrMax(a.address, 300) && askItems(a.items) ? { does: a.does, address: a.address, items: [...a.items] } : null
+  const text = (v: unknown): v is string => isStrMax(v, 1024 * 1024)
+  const unseen = Array.isArray(a?.unseen) && a.unseen.length > 0 && a.unseen.length <= 500
+    && a.unseen.every((u: Record<string, unknown> | null) => u && text(u.label) && text(u.value) && (u.shown === null || text(u.shown)))
+    ? a.unseen.map(({ label, shown, value }: NonNullable<BrowserWriteAsk['unseen']>[number]) => ({ label, shown, value })) : null
+  const ask = a && typeof a === 'object' && Object.keys(a).length === (a.unseen === undefined ? 3 : 4) && isStrMax(a.does, 40) && isStrMax(a.address, 300) && askItems(a.items) && (a.unseen === undefined || unseen) ? { does: a.does, address: a.address, items: [...a.items], ...(unseen ? { unseen } : {}) } : null
   // The member's own values out of shape, or more than the card shows: no card to press, never a card without them.
   const mine = readMine(x.mine)
   if (x.mine !== undefined && !mine) return null

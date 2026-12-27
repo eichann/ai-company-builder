@@ -31,6 +31,9 @@ const CASES: Record<string, () => Partial<MemberQuestions>> = {
   // The AI ended the turn after a question short of the end.
   wentback: () => ({ waiting: [waitingQuestion({ canSend: false, to: null, toName: null, question: WENT_BACK.unseen, soFar: LAST_WORDS })] }),
   open: () => ({ waiting: [waitingQuestion({ canSend: false, state: 'open', sentAt: '2026-12-26T01:00:00.000Z', ...words })] }),
+  // ACB reminds the one asked.
+  reminds: () => ({ waiting: [waitingQuestion({ reminders: 'offered', ...words })] }),
+  unanswered: () => ({ waiting: [waitingQuestion({ canSend: false, state: 'open', sentAt: '2026-12-21T01:00:00.000Z', reminders: 'unanswered', ...words })] }),
   unknown: () => ({ waiting: [waitingQuestion({ canSend: false, state: 'unknown', ...words })] }),
   notmine: () => ({ waiting: [waitingQuestion({ canSend: false, state: 'not_mine', ...words })] }),
   // Everyone was asked already; the work was handed to its person after the AI asked.
