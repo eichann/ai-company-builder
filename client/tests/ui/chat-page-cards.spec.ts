@@ -61,6 +61,8 @@ test('only links to HTML pages of the company folder are cards; a card opens its
 test('a link to another file of the company folder opens it, one that is gone says so, and a path in backticks is pressed only when the file is here', async ({ page }) => {
   const state = await openPreview(page, 'editor-tabs', { view: 'html' })
   const files = reply(page).locator('[data-company-file]')
+  // A path in backticks is asked about when it comes into view; both of them are below the window's edge at first.
+  await reply(page).locator('code').last().scrollIntoViewIfNeeded()
   await expect(files).toHaveText(['会社案内', '提案書', '消した資料', '営業部/提案書.md'])
 
   await reply(page).getByRole('button', { name: '消した資料' }).click()
