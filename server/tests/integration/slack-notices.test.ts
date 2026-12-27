@@ -194,7 +194,8 @@ describe('notice DMs (あなたの番)', () => {
     expect(sent[0].text).not.toContain('NOTE-TEXT')
   })
 
-  it('a passed wait of a business type is not the member\'s turn: said in its own words, and only while it still waits', async () => {
+  /** A type whose application waits for its answer: a passed wait is told to who asked. */
+  function suppliesType() {
     const t = parseTypeFile('supplies', `---
 label: 備品の申請
 version: 1
@@ -213,6 +214,10 @@ waits:
 `, { rules: true })
     if (!t.ok) throw new Error(t.errors.join())
     source.forCompany('c1').records.insertTypeVersion({ name: 'supplies', version: 1, definition: canonicalTypeJson(t.definition), source: 'plugin', commitSha: null, createdAt: TS })
+  }
+
+  it('a passed wait of a business type is not the member\'s turn: said in its own words, and only while it still waits', async () => {
+    suppliesType()
     const rec = ok(engine.create(m('u-alice'), HUMAN, { type: 'supplies', title: '会議室のモニター', fields: { asker: 'u-bob', memo: 'SECRET-MEMO' } })).record
     const row: NotificationRow = {
       id: 'n1', userId: 'u-bob', kind: 'state_waiting', recordId: rec.id, recordVersion: 1, action: '', actorId: null, actorKind: null,
@@ -234,6 +239,25 @@ waits:
     expect(fake.posted.map(p => p.text)).toEqual(['ACB：「申請中」のままの記録が25件あります。「会議室のモニター」「申請0」ほか\n「会議室のモニター」など、知らせを始めた時点でもう時間が過ぎていた「備品の申請」が300件あります\nACB のアプリで開いてください。'])
     ok(await engine.act(m('u-alice'), HUMAN, rec.id, 'approve', { expectedVersion: 1 }))
     expect(await deliverNow([row])).toBe(0)
+  })
+
+  it('the cap of a batch is for all its members together: 20 turns are told, and every passed wait besides', async () => {
+    suppliesType()
+    const sent: string[] = []
+    const own = createSlackNotices({ companyData: source, sendNoticeDm: async (_c, u) => { sent.push(u); return { ok: true, json: {} } as never }, pause: async () => {} })
+    const row = (userId: string, recordId: string, over: Partial<NotificationRow> = {}): NotificationRow =>
+      ({ id: userId, userId, kind: 'asked', recordId, recordVersion: 1, action: '', actorId: null, actorKind: null, dedupeKey: null, createdAt: TS, readAt: null, ...over })
+    const waits = (userId: string) => {
+      const { id } = ok(engine.create(m('u-alice'), HUMAN, { type: 'supplies', title: userId, fields: { asker: 'u-bob' } })).record
+      return row(userId, id, { kind: 'state_waiting', dedupeKey: waitRoundKey({ recordId: id, enteredVersion: 1, wait: 'no_answer' }) })
+    }
+    const turns = Array.from({ length: 21 }, (_, i) => {
+      const { id } = ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title: `仕事${i}`, fields: { assignee: 'u-bob' } })).record
+      conn.prepare("UPDATE record_state SET fields = json_set(fields, '$.assignee', ?1, '$.next_actor', ?1) WHERE company_id = 'c1' AND record_id = ?2").run(`turn${i}`, id)
+      return row(`turn${i}`, id)
+    })
+    await own.deliver('c1', [waits('wait-first'), ...turns, waits('wait-last')])
+    expect(sent).toEqual(['wait-first', ...turns.slice(0, 20).map(t => t.userId), 'wait-last'])
   })
 
   it('a turn that reaches nobody, told to a manager, is not the manager\'s turn: in ACB only', async () => {
@@ -291,9 +315,9 @@ describe('many brought in by one run (an import)', () => {
     await allow('u-alice', 'U0TWO')
   })
   /** An outside system's record of a request type, `to`'s turn; `folder`: where it is read. */
-  const bring = (title: string, to: string, together?: NoticesTogether, folder: string | null = null) => {
+  const bring = (title: string, to: string, together?: NoticesTogether, folder: string | null = null, over: { recordId?: string; expectedVersion?: number } = {}) => {
     const r = outside.apply('c1', {
-      recordId: null, type: 'task', folder, audience: null, title, fields: { assignee: to, purpose: 'SECRET-PURPOSE' }, links: {}, action: 'x.import', source: 'x', ...(together ? { together } : {}),
+      recordId: null, type: 'task', folder, audience: null, title, fields: { assignee: to, purpose: 'SECRET-PURPOSE' }, links: {}, action: 'x.import', source: 'x', ...(together ? { together } : {}), ...over,
       receipt: { plugin: 'x', pluginVersion: '1.0.0', fingerprint: 'f', mappingVersion: 1, connectionId: 'c', accountId: 'a', object: 'o', outsideId: title, outsideModifiedAt: TS, operationId: null, kind: 'observed' },
     })
     if (!r.ok) throw new Error(r.reason)
@@ -365,6 +389,21 @@ describe('many brought in by one run (an import)', () => {
     expect((await texts())[1]).toEqual(['D0TWO', turnsTogetherText(own(['あ', 'い', 'う', 'え']))])
   })
 
+  it('a turn that came to a member while others were told: told by its own message then, not once more in theirs', async () => {
+    let id = ''
+    // While bob is told, alice's 「あ」 goes to bob and comes back to her.
+    onPause = () => {
+      onPause = null
+      for (const [version, to] of [[1, 'u-bob'], [2, 'u-alice']] as const) bring('あ', to, undefined, null, { recordId: id, expectedVersion: version })
+    }
+    await notices.tellTogether('c1', async together => {
+      bring('先の人の分', 'u-bob', together)
+      id = bring('あ', 'u-alice', together)
+      bring('い', 'u-alice', together)
+    })
+    expect((await texts()).filter(t => t[0] === 'D0TWO').map(t => t[1])).toEqual([noticeDmText('あ', false), noticeDmText('い', false)])
+  })
+
   it('what each member reads is asked once for each of them, however many records they have', async () => {
     const asked: string[] = []
     const prepare = conn.prepare.bind(conn)
@@ -398,7 +437,7 @@ describe('many brought in by one run (an import)', () => {
     const own = createSlackNotices({ companyData: source, sendNoticeDm: async (_c, u) => { sent.push(u); return { ok: true, json: {} } as never }, pause: async ms => { pauses.push(ms) } })
     const all = rows.map(u => ({ id: bring(u, 'u-bob'), u }))
     for (const r of all) conn.prepare("UPDATE record_state SET fields = json_set(fields, '$.assignee', ?) WHERE company_id = 'c1' AND record_id = ?").run(r.u, r.id)
-    await own.deliver('c1', all.map((r): NotificationRow => ({ id: r.id, userId: r.u, kind: 'asked', recordId: r.id, recordVersion: 1, action: '', actorId: null, actorKind: null, dedupeKey: null, createdAt: TS, readAt: null })), { readsNow: () => () => true, oneRun: true })
+    await own.deliver('c1', all.map((r): NotificationRow => ({ id: r.id, userId: r.u, kind: 'asked', recordId: r.id, recordVersion: 1, action: '', actorId: null, actorKind: null, dedupeKey: null, createdAt: TS, readAt: null })), { tellsNow: () => () => true, oneRun: true })
     expect([sent.length, pauses.length]).toEqual([25, 24])
   })
 })

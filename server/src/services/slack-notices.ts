@@ -22,8 +22,8 @@
  * a sign-in, services/browser-runs.ts `loginWaits`). Nothing is stored; nothing of the text is
  * logged.
  *
- * Members are told one after another, with a pause between. Whose turn it is, what still waits and whether they read the
- * record (`ToldOutside.readsNow`) are asked member by member, right before theirs is sent (others' messages came in
+ * Members are told one after another, with a pause between. Whose turn it is, what still waits, whether they read the
+ * record and whether a later notice told them already (`ToldOutside.tellsNow`) are asked member by member, right before theirs is sent (others' messages came in
  * between); a record they no longer read is in neither the count nor the titles.
  *
  * One run that brought in many records hands its notices in as one (`oneRun`): from `TURNS_TOLD_AS_ONE` records on, a
@@ -146,8 +146,8 @@ export function createSlackNotices(deps: SlackNoticesDeps) {
 
   /** One member's messages, as things stand now. */
   function memberTurns(companyId: string, rows: NotificationRow[], how: ToldOutside | undefined, cap: number): Dm[] {
-    const reads = how?.readsNow()
-    const dms = turnNotices(companyId, reads ? rows.filter(r => r.recordId === '' || reads(r)) : rows, cap)
+    const tells = how?.tellsNow()
+    const dms = turnNotices(companyId, tells ? rows.filter(r => r.recordId === '' || tells(r)) : rows, cap)
     if (!how?.oneRun) return dms
     const turns = dms.flatMap(d => (d.turn === undefined ? [] : [d.turn]))
     if (turns.length < TURNS_TOLD_AS_ONE) return dms
