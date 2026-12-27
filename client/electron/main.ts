@@ -68,7 +68,7 @@ import { wireSync, PRIVATE_HELD_DIR } from './features/sync/wire'
 import { isolateCheckoutFor } from './sync/private-sync'
 import { createAccountFolders } from './services/account-folders'
 import { createBrowserPcFirst } from './browser-request/pc-first'
-import { createChatServerConfig } from './features/chat/server-config'
+import { appChatServerConfig } from './features/chat/server-config'
 import { companyCloneAmong, companyRootRefusal, type CompanyRootCheckDeps } from './features/fs/company-roots'
 import { createOwnWordsMarks } from './features/chat/own-words'
 import { registerOwnWordsIpc } from './features/chat/own-words-ipc'
@@ -1672,7 +1672,7 @@ app.whenReady().then(async () => {
   serveLocalFiles(allowedRoots)
   // Start embedded Hono chat server
   try {
-    const serverConfig = createChatServerConfig({
+    const result = await startChatServer(appChatServerConfig({
       config,
       // 所属 decides whose department instruction texts a working folder's turn gets (owner decision 2026-12-12).
       myAffiliation: myAffiliation.read,
@@ -1771,10 +1771,7 @@ app.whenReady().then(async () => {
       skillShelf,
       // Every AI turn: a site login kept on this PC goes first unless the turn is enclosed (agent-browser.md).
       beforeAiTurn: turn => browser.beforeAiTurn(turn),
-    })
-    // A business plugin's step run: only its step's tools (plugin-steps.md), from the claim main holds.
-    const result = await startChatServer({
-      ...serverConfig,
+    }, {
       // The screen's marks (screen-events.ts): what the screen's plugin reads of a record, asked of the server as that plugin.
       pluginRecordRead: async (companyId, plugin, recordId) => {
         const answer = await screenPluginBridge.call(companyId, { id: plugin.pluginId, version: plugin.version }, 'records.get', { recordId })
@@ -1782,6 +1779,7 @@ app.whenReady().then(async () => {
       },
       // 「本人の頼み」: a turn's own words only through a mark main issued at the person's press, used once.
       redeemOwnWords: (markIds, target) => ownWordsMarks.redeem(markIds, target),
+      // A business plugin's step run: only its step's tools (plugin-steps.md), from the claim main holds.
       pluginStepTools: (conversationId, step) => aiTurnClaims.pluginStepTools(conversationId, step) ?? aiTurnClaims.jobTools(conversationId, step)
         ?? aiTurnClaims.outsideWorkTools(conversationId, step),
       // A person step's consultation: its AI's plugin power is that step's (plugin-steps.md).
@@ -1822,7 +1820,7 @@ app.whenReady().then(async () => {
         if (!job && aiTurnClaims.outsideWorkOf(conversationId)) return Promise.resolve({ nowhere: true as const, reads: [] })
         return job ? Promise.resolve(job) : stepWriteAreas.areaOf(companyId, conversationId)
       },
-    })
+    }))
     chatServerInfo = { port: result.port, authToken: result.authToken }
     chatTurns = result.turns
     startup.mark('chatServer.started')
