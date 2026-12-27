@@ -51,6 +51,7 @@ const WAY_OF: Record<string, WayId | { not: string }> = {
   record: 'record',
   occurrence: 'timed',
   'outside-work': { not: '外の仕事1件の読み書きだけに絞られた回（outside-works.test.ts）' },
+  'step-arrival': { not: '外の合図1件と、その番号を持つ記録1件だけに絞られた回（step-arrivals.test.ts）' },
   work: { not: 'クラウドで動く任せた仕事。記録の通行証は出ない（cloud-works.test.ts）' },
 }
 

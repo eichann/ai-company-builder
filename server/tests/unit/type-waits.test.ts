@@ -8,6 +8,8 @@
  * - told only once the time has passed, counted in working time, and only in working hours;
  * - once per entry into the state, person and wait — whatever a restart, a second run or a long stop does; a record that
  *   comes back into the state is a new wait;
+ * - counted from a date: from that day whatever the entry was, again by a day put in later; every business day: one notice
+ *   a person a day with how many they read;
  * - a record that moved on is told of no more, and its notice is settled;
  * - only people who read the record now; nothing for a plugin turned off, a kind of record in 「見るだけ」, or a wait dropped;
  * - what had passed already when the type began to have the wait is one notice a person, not one each;
@@ -30,7 +32,7 @@ import { createRecordEngine, type RecordEngine } from '../../src/services/record
 import { applyRecordChanges, currentTypes, ensureCoreTypes } from '../../src/services/record-index'
 import { compareTypeDefinitions, parseTypeFile, type TypeDefinition } from '../../../shared/core/record-types'
 import { companyExtensionConflicts } from '../../../shared/core/plugin-type-upgrade'
-import { WAIT_DAYS_MAX, WAIT_LOOK_BACK_DAYS, waitPassed } from '../../../shared/core/type-waits'
+import { WAIT_DAYS_MAX, WAIT_LOOK_BACK_DAYS, waitPassed, waitStands } from '../../../shared/core/type-waits'
 
 const CO = 'a'
 const TS = '2026-12-01T00:00:00.000Z'
@@ -78,6 +80,27 @@ actions:
   bring_back: { label: 返す, from: [lent], to: returned, who: [anyone] }
 waits:
   not_back: { state: lent, after: { business_days: 2 }, notify: [keeper, borrower], say: 機材が戻るのを待っています }
+---
+`
+/** A quote asked of a supplier by a day, and a contract that runs out: nothing in common but a date somebody has to keep. */
+const QUOTE = (every = ', every: business_day') => `---
+label: 見積もりの依頼
+version: 1
+storage: server
+fields:
+  keeper: { label: 担当, kind: person }
+  reply_by: { label: 返事の期限, kind: date }
+  memo: { label: 覚え書き, kind: text }
+states: [asked, got]
+state_labels: { asked: 返事待ち }
+initial: asked
+final: [got]
+actions:
+  take: { label: 受け取る, from: [asked], to: got, who: [anyone] }
+  set_day: { label: 期限を直す, who: [anyone], args: { reply_by: date } }
+  note: { label: 覚え書きを書く, who: [anyone], args: { memo: text } }
+waits:
+  no_reply: { state: asked, after: { past: reply_by, business_days: 1 }, notify: [keeper], say: 返事が来ていなければ、聞き直す番です${every} }
 ---
 `
 const parse = (text: string, rules = true) => parseTypeFile('t', text, { rules })
@@ -216,7 +239,7 @@ describe('once, and only while it stands', () => {
     at('2027-04-01T10:00'); expect(sweep()).toBe(0)
     expect(WAIT_LOOK_BACK_DAYS).toBeLessThan(NOTIFICATION_KEEP_DAYS)
     // …and the longest wait there can be still passes inside the look back.
-    expect(waitPassed({ businessDays: WAIT_DAYS_MAX }, '2027-04-15T10:00', '2027-05-28T10:00')).toBe(true)
+    expect(waitPassed({ businessDays: WAIT_DAYS_MAX }, { entered: '2027-04-15T10:00', due: null }, '2027-05-28T10:00')).toBe(true)
   })
 
   it('two waits of one type: each only in its own state, and two in one state each once', async () => {
@@ -238,6 +261,132 @@ describe('once, and only while it stands', () => {
     expect(told.reduce((a, b) => a + b)).toBe(5)
     expect(waitsOf('u-sakura')).toHaveLength(5)
   })
+})
+
+describe('counted from a date', () => {
+  beforeEach(() => store('studio', { quote: typeOf('quote', QUOTE('')) }))
+  const quote = (title: string, reply_by: string | null, extra: Record<string, unknown> = {}) => make('quote', title, { keeper: 'u-sakura', ...(reply_by ? { reply_by } : {}) }, 'u-sakura', extra)
+  const texts = () => waitsOf('u-sakura').map(i => i.text)
+  const LATE = '「棚の見積もり」は、返事の期限（12月25日）を過ぎましたが、「返事待ち」のままです。返事が来ていなければ、聞き直す番です'
+
+  it('the morning of the first business day after that day, once; none without a date', async () => {
+    quote('棚の見積もり', '2026-12-25'); quote('日付なし', null); quote('先の日', '2026-12-28')
+    for (const t of ['2026-12-25T17:59', '2026-12-26T12:00', '2026-12-28T08:59']) { at(t); expect(sweep(), t).toBe(0) }
+    at('2026-12-28T09:00'); expect(sweep()).toBe(1)
+    expect(texts()).toEqual([LATE])
+    at('2026-12-28T15:00'); expect(sweep()).toBe(0)
+  })
+
+  it('another day put in: the notice is settled and says so, and that day is told of in its turn', async () => {
+    const id = quote('棚の見積もり', '2026-12-25')
+    at('2026-12-28T09:00'); expect(sweep()).toBe(1)
+    await act(id, 'note', { memo: '電話した' })
+    expect(waitsOf('u-sakura')[0].settled).toBeUndefined()
+    await act(id, 'set_day', { reply_by: '2027-01-05' })
+    expect(waitsOf('u-sakura')).toMatchObject([{ settled: true, text: '「棚の見積もり」は、返事の期限（12月25日）を過ぎていましたが、そのあと日付が変わりました' }])
+    at('2027-01-05T17:00'); expect(sweep()).toBe(0)
+    at('2027-01-06T09:00'); expect(sweep()).toBe(1)
+    expect(texts()).toContain('「棚の見積もり」は、返事の期限（1月5日）を過ぎましたが、「返事待ち」のままです。返事が来ていなければ、聞き直す番です')
+  })
+
+  it('a record long in its state is told of by its date; a date long gone is not', () => {
+    quote('長い付き合い', '2027-06-01'); quote('昔の日付', '2026-12-28')
+    at('2027-06-02T09:00'); expect(sweep()).toBe(1)
+    expect(texts()[0]).toContain('長い付き合い')
+  })
+
+  it('past already when the type began to have it: one notice with how many; a day put in afterwards is told as itself', async () => {
+    store('studio', { quote: { ...typeOf('quote', QUOTE('')), waits: undefined, version: 2 } })
+    for (let i = 0; i < 30; i++) quote(`古い見積もり${i}`, '2026-12-24')
+    const id = quote('棚の見積もり', '2027-01-20')
+    at('2026-12-28T10:00'); store('studio', { quote: { ...typeOf('quote', QUOTE('')), version: 3 } })
+    expect(sweep()).toBe(1)
+    expect(texts()).toEqual([expect.stringContaining('「見積もりの依頼」が30件あります')])
+    at('2026-12-28T11:00'); await act(id, 'set_day', { reply_by: '2026-12-25' })
+    expect(sweep()).toBe(1)
+    expect(texts()).toContain(LATE)
+  })
+})
+
+describe('told again each business day', () => {
+  beforeEach(() => store('studio', { quote: typeOf('quote', QUOTE()) }))
+  const quote = (title: string, keeper = 'u-sakura') => make('quote', title, { keeper, reply_by: '2026-12-25' })
+  const open = (u = 'u-sakura') => waitsOf(u).filter(i => !i.settled).map(i => i.text)
+
+  it('one notice a person a day with how many, whatever runs; the day before is settled; nothing once all moved on', async () => {
+    const ids = ['棚', '机', '椅子'].map(t => quote(t)); quote('窓', 'u-morita')
+    at('2026-12-28T09:00'); expect(sweep(2)).toBe(2)
+    expect(open()).toEqual([expect.stringMatching(/^「.+」など、待ったまま止まっている記録が3件あります（朝の時点）$/)])
+    expect(open('u-morita')).toEqual(['「窓」は、返事の期限（12月25日）を過ぎましたが、「返事待ち」のままです。返事が来ていなければ、聞き直す番です'])
+    expect(outside).toHaveLength(2)
+    at('2026-12-28T16:00'); expect(sweep()).toBe(0)
+    await act(ids[0], 'take')
+    // The 29th is the company's day off.
+    at('2026-12-29T10:00'); expect(sweep()).toBe(0)
+    expect(open()).toHaveLength(1)
+    at('2026-12-30T10:00'); expect(sweep()).toBe(2)
+    expect(open()).toEqual([expect.stringContaining('2件')])
+    await act(ids[1], 'take'); await act(ids[2], 'take')
+    at('2026-12-31T10:00'); expect(sweep()).toBe(1)
+    expect(waitsOf('u-sakura').filter(i => i.settled)).toHaveLength(2)
+  })
+
+  it('what passes during the day is in the next morning\'s, so that a day tells once', async () => {
+    store('office', { supplies: typeOf('supplies', SUPPLIES(2, `waits:
+  no_answer: { state: applying, after: { working_hours: 4 }, every: business_day, notify: [requested_by], say: 返事を待っています }`)) })
+    await applied()
+    at('2026-12-28T13:00'); expect(sweep()).toBe(0)
+    at('2026-12-30T09:00'); expect(sweep()).toBe(1)
+    expect(open()).toEqual(['「会議室のモニター」は、12月25日 17:00 から「申請中」のままです。返事を待っています'])
+  })
+
+  it('of one record: another day put in settles it, and it is told no more until that day is past', async () => {
+    const id = quote('棚')
+    at('2026-12-28T09:00'); expect(sweep()).toBe(1)
+    await act(id, 'set_day', { reply_by: '2026-12-30' })
+    expect(waitsOf('u-sakura')).toMatchObject([{ settled: true, text: '「棚」は、返事の期限を過ぎていましたが、そのあと日付が変わりました' }])
+    at('2026-12-30T10:00'); expect(sweep()).toBe(0)
+    at('2026-12-31T10:00'); expect(sweep()).toBe(1)
+  })
+
+  it('neither counts nor names a record its person does not read, or of a kind not shown to them', () => {
+    const hidden = quote('見えない棚'); quote('机')
+    run('UPDATE records SET personal_owner = ? WHERE id = ?', 'u-morita', hidden)
+    store('office', { supplies: typeOf('supplies', SUPPLIES(2, `waits:
+  no_answer: { state: applying, after: { working_hours: 1 }, every: business_day, notify: [requested_by], say: 返事を待っています }`)) })
+    make('supplies', '見るだけの種類', { requested_by: 'u-sakura' }, 'u-sakura')
+    run("UPDATE record_state SET state = 'applying' WHERE record_id LIKE 'supplies-%'")
+    run("UPDATE record_ledger SET to_state = 'applying' WHERE record_id LIKE 'supplies-%'")
+    off.add('supplies')
+    at('2026-12-28T09:00'); expect(sweep()).toBe(1)
+    expect(open()).toEqual([expect.stringContaining('「机」は、返事の期限（12月25日）を過ぎました')])
+  })
+
+  it('outside: one message with the count', async () => {
+    quote('棚'); quote('机')
+    at('2026-12-28T09:00'); sweep()
+    const sent: string[] = []
+    const slack = createSlackNotices({ companyData: source, sendNoticeDm: async (_co, _u, text) => { sent.push(text); return { ok: true, json: {} } as never }, pause: async () => {} })
+    expect(await slack.deliver(CO, outside, how)).toBe(1)
+    expect(sent[0]).toContain('待ったまま止まっている記録が2件あります')
+  })
+})
+
+it('no more than 60 days are looked back, from the entry or from the date it is counted from', () => {
+  const wait = (over: object) => ({ state: 'asked', after: { businessDays: 1 }, notify: ['keeper'], say: 'x', every: 'business_day' as const, ...over })
+  const told = (w: ReturnType<typeof wait>, entered: string, day: string) => waitStands(w, { state: 'asked', entered, values: { day } }, '2027-03-01T10:00') !== null
+  expect([told(wait({}), '2026-12-31T10:00', ''), told(wait({}), '2026-12-30T10:00', '')]).toEqual([true, false])
+  const dated = wait({ after: { past: 'day', businessDays: 1 } })
+  expect([told(dated, '2025-01-01T10:00', '2026-12-31'), told(dated, '2026-12-31T10:00', '2026-12-30')]).toEqual([true, false])
+})
+
+it('repeating no more: what had passed is one notice with how many, not one each', () => {
+  store('studio', { quote: typeOf('quote', QUOTE()) })
+  for (const t of ['棚', '机', '窓']) make('quote', t, { keeper: 'u-sakura', reply_by: '2026-12-25' })
+  at('2026-12-28T09:00'); expect(sweep()).toBe(1)
+  store('studio', { quote: { ...typeOf('quote', QUOTE('')), version: 2 } })
+  at('2026-12-28T10:00'); expect(sweep()).toBe(1)
+  expect(waitsOf('u-sakura')[0].text).toContain('「見積もりの依頼」が3件あります')
 })
 
 describe('a type that begins to have a wait', () => {
@@ -290,12 +439,22 @@ it('a failure in the waits never holds up the company\'s other notices', () => {
 })
 
 it('counted in business days, what came in outside working hours counts from when they next begin: never told before what came in earlier', () => {
-  const passed = (since: string, now: string) => waitPassed({ businessDays: 1 }, since, now)
+  const passed = (since: string, now: string) => waitPassed({ businessDays: 1 }, { entered: since, due: null }, now)
   // Friday 17:00 → Monday 17:00; Friday 20:00, Saturday and Monday 07:00 → Monday 09:00 → Tuesday 09:00.
   expect([passed('2026-12-25T17:00', '2026-12-28T16:59'), passed('2026-12-25T17:00', '2026-12-28T17:00')]).toEqual([false, true])
   for (const since of ['2026-12-25T20:00', '2026-12-26T10:00', '2026-12-28T07:00']) {
     expect([passed(since, '2026-12-28T20:00'), passed(since, '2026-12-29T08:59'), passed(since, '2026-12-29T09:00')], since).toEqual([false, false, true])
   }
+})
+
+it('a record\'s own entries are read for when it entered its state, never the company\'s whole ledger for each (20,000 records: 23 s a run)', async () => {
+  await applied()
+  const asked: string[] = []
+  const seen = new Database(conn.serialize(), { verbose: sql => { asked.push(String(sql)) } })
+  sqliteCompanyData(seen).forCompany(CO).records.candidatePage({ types: ['supplies'], finishedSince: { since: TS, finals: [{ type: 'supplies', state: 'applying' }] } }, null, 10)
+  const sql = asked.find(q => q.includes('record_ledger l')) as string
+  const plan = (seen.prepare(`EXPLAIN QUERY PLAN ${sql}`).all() as Array<{ detail: string }>).map(p => p.detail).filter(d => / l /.test(d))
+  expect(plan).toEqual([expect.stringContaining('company_id=? AND record_id=?')])
 })
 
 it('25 people whose waits pass at the same time: a Slack message to each, one by one, none dropped for being past the twentieth', async () => {
@@ -389,6 +548,8 @@ describe('the declaration', () => {
       [{ state: 'approved' }, /終わり/], [{ state: 'nowhere' }, /終わり/], [{ state: 'sent_back' }, /state_labels/],
       [{ after: '{ hours: 4 }' }, /after/], [{ after: '{ working_hours: 0 }' }, /after/], [{ after: '{ working_hours: 1.5 }' }, /after/],
       [{ after: '{ working_hours: 4, business_days: 1 }' }, /after/], [{ after: `{ business_days: ${WAIT_DAYS_MAX + 1} }` }, /after/],
+      [{ after: '{ past: due }' }, /after/], [{ after: '{ past: requested_by, business_days: 1 }' }, /past/], [{ after: '{ past: constructor, business_days: 1 }' }, /past/],
+      [{ after: '{ past: due, working_hours: 1 }' }, /after/], [{ say: 'x, every: hour' }, /every/],
       [{ notify: '[due]' }, /notify/], [{ notify: '[]' }, /notify/], [{ notify: '["role:boss"]' }, /notify/], [{ say: '""' }, /say/],
     ]
     for (const [over, words] of bad) {

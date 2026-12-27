@@ -12,7 +12,9 @@
  * tests/kit-vs-real.test.ts asks it and a real test company the same calls.
  */
 import { mayApprove, okApprover, type ApproverSpec } from '../../shared/core/approvals'
-import { sampleNow } from './sample-clock'
+import { addBusinessDays, addDays, inWorkingHours } from '../../shared/core/business-days'
+import { waitOfNotice, waitsOfDayText, waitStands, waitTellings, waitText } from '../../shared/core/type-waits'
+import { sampleLocal, sampleNow } from './sample-clock'
 import {
   RECORD_TITLE_ARG, RECORD_TITLE_CHANGE, actionWho, callOf, checkValue, implementsInterface, isCorrection, asGiven, mayLeaveOut, givesNothing, NOTHING_GIVEN, notOnCreate, normalizeRecordTitle, NOTE_MAX, parseRecordQuery, parseTagsValue, queryProblem, reaches, roleOfWho, ruleRefusal, SLOT_FIELDS, okByLabel, okNeededBy, rulesUnmetBy, setsRecordTitle, CREATE_NOT_ALLOWED, DUPLICATE_RECORD, UNIQUE_DEFAULT_SAY, uniqueKeysOf,
   type ActionDef, type LedgerEntry, type LedgerValue, type PluginManifest, type RecordDetail, type RecordLinkView, type RecordQueryResult, type RecordSummary, type TypeDefinition,
@@ -30,7 +32,12 @@ const refuse = (kind: Refusal['kind'], error: string, code?: string, extra: Reco
 const own = <T>(o: Record<string, T> | undefined, k: string): T | undefined => (o && Object.prototype.hasOwnProperty.call(o, k) ? o[k] : undefined)
 
 /** `touched`: the order records were changed in (0: as the sample has them) — the latest first, as the server lists them. */
-interface Row { rec: SampleRecord; version: number; updatedAt: string; touched: number }
+interface Row { rec: SampleRecord; version: number; updatedAt: string; touched: number; entered: { at: string; version: number } }
+
+/** A notice of a type's `waits` in the practice company: when, to whom, in the server's words. */
+export interface KitTold { at: string; userId: string; name: string; recordId: string; count: number; text: string }
+/** The practice company's time goes on this far in one go. */
+export const ADVANCE_DAYS_MAX = 400
 
 export interface ApprovalRequest {
   id: string; operation: string; recordId: string | null; input: Record<string, unknown>; requestedBy: string; requestedAt: string
@@ -105,11 +112,12 @@ export type WriteRules = (operation: string, fields: Record<string, LedgerValue>
 
 export function createWorld(input: { manifest: PluginManifest; types: Map<string, TypeDefinition>; data: SampleData; now?: () => string; writeRules?: WriteRules }) {
   const { manifest, types, data, writeRules } = input
-  const now = input.now ?? (() => sampleNow(data.today))
+  let advanced: string | null = null
+  const now = () => (advanced === null ? (input.now ?? (() => sampleNow(data.today)))() : sampleNow(advanced))
   // One moment for the whole sample: records without `movedDaysAgo` all moved then, those with it that many days before.
   const opened = Date.parse(now())
   const movedAt = (r: SampleRecord) => new Date(opened - (r.movedDaysAgo ?? 0) * 86_400_000).toISOString()
-  const rows = new Map<string, Row>(data.records.map(r => [r.id, { rec: withHeld(structuredClone(r), opened), version: 1, updatedAt: movedAt(r), touched: 0 }]))
+  const rows = new Map<string, Row>(data.records.map(r => [r.id, { rec: withHeld(structuredClone(r), opened), version: 1, updatedAt: movedAt(r), touched: 0, entered: { at: movedAt(r), version: 1 } }]))
   const approvals = new Map<string, ApprovalRequest>()
   /** What went to the outside service in this practice company (a change written there, or written back), in order. */
   const outsideWrites: Array<{ recordId: string; at: string; fields: Record<string, LedgerValue> }> = []
@@ -329,6 +337,7 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
     row.version++
     row.updatedAt = now()
     row.touched = ++touches
+    if (toState !== fromState) row.entered = { at: row.updatedAt, version: row.version }
     const entry: LedgerEntry = {
       recordId, version: row.version, action: actionName, fromState, toState, actorId: member.userId, actorKind: actor.kind, actorSource: null,
       at: row.updatedAt, note, changes, attachments: [], decision: null, isDecision: action.decision, typeVersion: def.version, reversesVersion: null,
@@ -578,13 +587,55 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
     }
     const unmet = brokenRules(def, null, fields, f => def.fields[f]?.source === 'server' && !def.fields[f].money && !def.fields[f].onCreate && f !== SLOT_FIELDS.apartBy, _actor, null)
     if (unmet) return unmet
-    const row: Row = { rec: { id: chosen.id, type: def.name, title: titled.title, state: state ?? '', fields, links }, version: 1, updatedAt: now(), touched: ++touches }
+    const row: Row = { rec: { id: chosen.id, type: def.name, title: titled.title, state: state ?? '', fields, links }, version: 1, updatedAt: now(), touched: ++touches, entered: { at: now(), version: 1 } }
     rows.set(chosen.id, row)
     keep(entryOf(row, _actor, member, 'create', [
       ...(row.rec.state ? [{ field: 'state', before: null, after: row.rec.state }] : []),
       ...Object.entries(fields).filter(([, v]) => v !== null).map(([field, after]) => ({ field, before: null, after })),
     ], '', ''))
     return { ok: true, value: { record: summary(row) } }
+  }
+  const notices = new Map<string, KitTold>()
+  /** One look of the server's clock (services/type-waits.ts) at `at`, by the same rule (shared/core/type-waits.ts); everyone in the sample reads everything. */
+  function lookAtWaits(at: string): void {
+    if (!inWorkingHours(at)) return
+    const tellings = waitTellings(at.slice(0, 10))
+    const own = [...rows.values()].flatMap(row => Object.entries(types.get(row.rec.type)?.waits ?? {}).flatMap(([wait, w]) => {
+      const fields = row.rec.fields ?? {}
+      const from = waitStands(w, { state: row.rec.state, entered: sampleLocal(row.entered.at), values: fields }, at)
+      if (!from) return []
+      const people = [...new Set(w.notify.map(f => fields[f]).filter((u): u is string => typeof u === 'string' && isMember(u)))]
+      return tellings.told({ round: { recordId: row.rec.id, enteredVersion: row.entered.version, wait, due: from.due }, type: row.rec.type, every: w.every !== undefined, before: null }, people)
+    }))
+    for (const t of [...own, ...tellings.together()]) {
+      const key = `${t.userId}\n${t.key}`
+      if (notices.has(key)) continue
+      const { rec, entered } = rows.get(t.recordId)!
+      const def = types.get(rec.type)
+      const of = waitOfNotice(t.key, def, rec.state, rec.fields ?? {})
+      const [y, m, d, time] = sampleLocal(entered.at).split(/[-T]/)
+      notices.set(key, {
+        at, userId: t.userId, name: nameOf(data, t.userId), recordId: t.recordId, count: t.count,
+        text: t.count > 1 ? waitsOfDayText(rec.title, t.count) : waitText(rec.title, def, of?.wait ?? null, { state: rec.state, standing: true, due: of?.due ?? null, since: y && `${Number(m)}月${Number(d)}日 ${time}` }),
+      })
+    }
+  }
+  /**
+   * The practice company's time goes on to `to` (`YYYY-MM-DDTHH:MM`, never back), the clock looking at the waits each hour
+   * of the business days on the way. Only the waits: nothing else of the company happens by itself.
+   */
+  function advanceTo(to: string): string | null {
+    const from = sampleLocal(now())
+    if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(to) || sampleLocal(sampleNow(to)) !== to) return `「${to}」という日時はありません`
+    if (to <= from) return `いまは ${from.replace('T', ' ')} です。時間は先にだけ進められます`
+    if (to.slice(0, 10) > addDays(from.slice(0, 10), ADVANCE_DAYS_MAX)) return `一度に進められるのは ${ADVANCE_DAYS_MAX} 日までです`
+    lookAtWaits(from)
+    for (let day = from.slice(0, 10); day <= to.slice(0, 10); day = addDays(day, 1)) {
+      for (let h = 9; h < 18; h++) { const at = `${day}T${String(h).padStart(2, '0')}:00`; if (at > from && at < to) lookAtWaits(at) }
+    }
+    advanced = to
+    lookAtWaits(to)
+    return null
   }
   const okRequests = new Map<string, OkRequest>()
   /** Every request of both kinds in the order asked (the sample's clock may stand still). */
@@ -636,6 +687,11 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
 
   return {
     manifest, types, data, memberOf, query, get, act, requestApproval, approvalCard, create, runUpdate, undoLast, undoableOf, requestOk, okStatus, approveOk,
+    advanceTo,
+    /** The practice company's time now, `YYYY-MM-DDTHH:MM`, and nine in the morning of its next business day. */
+    time: () => { const at = sampleLocal(now()); return { now: at, nextMorning: `${addBusinessDays(at.slice(0, 10), 1)}T09:00` } },
+    /** The notices of the types' `waits` so far, oldest first. */
+    told: (): KitTold[] => { lookAtWaits(sampleLocal(now())); return [...notices.values()] },
     /** A record's 経緯 written here, oldest first (the engine's ledger; the sample's own past is not in it). */
     ledgerOf: (recordId: string): readonly LedgerEntry[] => ledger.get(recordId) ?? [],
     /** The plugin's writes on a record, newest first (plugin-operations.ts `operationsOn`). */

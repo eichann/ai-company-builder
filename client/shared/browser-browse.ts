@@ -163,6 +163,8 @@ export interface BrowserPageSnapshot {
   viewport?: [number, number]
   /** How many usable elements the page had beyond `elements` (the cap, after the priority order); absent when none. */
   omitted?: number
+  /** How many frames (another page inside this one) it has in view of a reader, none of whose words, fields or buttons are here; absent: none. */
+  framesUnread?: number
   /**
    * The page has a password or one-time-code field somewhere, beyond the elements' cap too (hidden, in an open shadow root
    * or a same-origin frame): a sign-in page (`browserPageAsksSignIn`). Absent: none found.
@@ -694,6 +696,7 @@ export function readBrowserPageSnapshot(text: unknown, host: string): BrowserPag
     ...(leftOut(v.textAfter) > 0 ? { textAfter: leftOut(v.textAfter) } : {}),
     ...(viewport ? { viewport } : {}),
     ...(omitted > 0 ? { omitted } : {}),
+    ...(leftOut(v.framesUnread) > 0 ? { framesUnread: Math.min(leftOut(v.framesUnread), 999) } : {}),
     ...(v.signIn === true ? { signIn: true } : {}),
   }
 }
@@ -1052,6 +1055,10 @@ export const optionsLeftOutWords = (count: number): string => `ほか${count}件
 export const textLeftOutWords = (p: Pick<BrowserPageSnapshot, 'textBefore' | 'textAfter'>): string =>
   `前に${p.textBefore ?? 0}字、後に${p.textAfter ?? 0}字ある。scroll で動くと、その所の文が出る`
 
+/** The page's frames as the operator is told them: how many and what that means, never where one leads. */
+export const framesUnreadWords = (count: number): string =>
+  `この画面には、中を読めない枠（別の画面を埋め込んだ所）が${count}個ある。中の文字・欄・ボタンは text にも elements にも無く、押すことも入れることもできない（画像に見えている文字は読んでよい）。探す物が見当たらない時は、無いと言い切らず、枠の中かもしれないと書く`
+
 /** The page now as both operators' materials show it: every word of it as outside text. */
 export function pageMaterial(p: BrowserPageSnapshot): unknown {
   const o = (s: string): OutsideValue => outsideValue(s)
@@ -1073,6 +1080,7 @@ export function pageMaterial(p: BrowserPageSnapshot): unknown {
       ...(e.focused ? { focused: true } : {}),
     })),
     ...(p.omitted ? { elementsLeftOut: p.omitted } : {}),
+    ...(p.framesUnread ? { framesUnread: framesUnreadWords(p.framesUnread) } : {}),
     ...(p.screen ? { screen: { width: p.screen[0], height: p.screen[1] } } : {}),
   }
 }
@@ -1164,6 +1172,16 @@ export const BROWSER_BROWSE_WORDS = {
 } as const
 const BW = BROWSER_BROWSE_WORDS
 
+/**
+ * A page the operator saw had frames it could not read (`framesUnread`): the consultation AI is told only that there were
+ * (how many is the page's own number, so it stands on the member's card alone).
+ */
+export const FRAMES_UNREAD_FOR_AI = '見た画面に、AI が中を読めない枠（別の画面を埋め込んだ所）がありました。その中に何があるかは分かりません。見つからなかった物を「無い」と言い切らず、必要なら、ユーザーにサイトの画面で確かめてもらってください。'
+/** The same when every heading asked for was read: whether something can be missing without anyone seeing it is in the request, which the consultation AI has and the app does not judge. */
+export const FRAMES_UNREAD_ALL_READ_FOR_AI = '頼んだ見出しは全部読めましたが、見た画面に、AI が中を読めない枠（別の画面を埋め込んだ所）がありました。「全部」「一覧」のように、抜けがあっても気づけない頼みだった時だけ、枠の中は見ていないとユーザーに短く伝えてください。ほかの時は言わなくてかまいません。'
+export const framesUnreadOnCard = (count: number): string =>
+  `見た画面に、AI が中を読めない枠（別の画面を埋め込んだ所）が${count}個ありました。その中にある物は、ここに入っていないかもしれません。`
+
 /** The chat AI's words for a finished run: fixed sentences and its own headings by number — never anything of the page. */
 export function browseWordsForAi(outcome: { kind: 'done' } | { kind: 'stopped'; why: BrowserBrowseStop }, items: readonly string[], unread: readonly number[]): string {
   const headings = unread.map(n => items[n - 1]).filter((h): h is string => typeof h === 'string')
@@ -1186,6 +1204,9 @@ export const BROWSER_BROWSE_CARD_WORDS = {
 } as const
 
 /** The member's card of one run (main's memory only): the operator's summary, each heading read or not, the note. */
+/** Every heading asked for was read (none asked for: nobody can say so). */
+export const readAllAsked = (done: boolean, items: readonly string[], unread: readonly number[]): boolean => done && items.length > 0 && unread.length === 0
+
 export function browseCard(input: {
   host: string
   items: readonly string[]
@@ -1193,10 +1214,15 @@ export function browseCard(input: {
   unread: readonly number[]
   /** The headings whose value the app read off the page itself (browser-carried.ts), each shown with the page's line. */
   carried?: ReadonlyArray<{ label: string; text: string; from: { line: string } }>
+  /** The most frames it could not read on one page it saw. */
+  framesUnread?: number
 }): BrowserCard {
   const C = BROWSER_BROWSE_CARD_WORDS
   const done = input.outcome.kind === 'done'
   const all = done && input.unread.length === 0
+  const frames = input.framesUnread ? [framesUnreadOnCard(input.framesUnread)] : []
+  // A map or an advertisement is a frame too: with all that was asked for read, it is no warning.
+  const aside = readAllAsked(done, input.items, input.unread)
   const carriedOf = (h: string) => input.carried?.find(v => v.label === h)
   const result = input.outcome.kind === 'done' && input.outcome.result.trim() !== '' ? input.outcome.result : null
   return {
@@ -1214,7 +1240,8 @@ export function browseCard(input: {
       }] : []),
     ],
     checks: [],
-    notes: [C.note, ...(input.carried?.length ? [C.toldAi] : [])],
+    notes: [C.note, ...(input.carried?.length ? [C.toldAi] : []), ...(aside ? [] : frames)],
+    ...(aside && frames.length > 0 ? { asides: frames } : {}),
   }
 }
 

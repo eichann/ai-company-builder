@@ -15,14 +15,22 @@
  */
 import { resolve } from 'node:path'
 import { byAPerson, fromStates, stateProblems } from './checker'
-import { aiTurnStates, isTriggeredStep, parsePluginManifest, parseTypeFile, roleOfWho, validatePluginPackage, type ActionDef, type PluginManifest, type TypeDefinition } from './contract'
+import { aiTurnStates, isArrivalStep, isTriggeredStep, parsePluginManifest, parseTypeFile, roleOfWho, validatePluginPackage, type ActionDef, type PluginManifest, type TypeDefinition } from './contract'
 import { readPackageFolder } from './package-files'
 import { kitText } from './parts'
 import { esc } from './press-page'
+import { waitDateField, type TypeWait } from '../../shared/core/type-waits'
 import { waitsForRole } from './waiting-states'
 
 type Manifest = PluginManifest
 type Step = Manifest['steps'][string]
+
+/** 「働く時間で 4 時間」「「返事の期限」を過ぎて 1 営業日」: how long a wait is. */
+const waitLength = (w: TypeWait, field: (name: string) => string): string => {
+  if ('workingHours' in w.after) return `働く時間で ${w.after.workingHours} 時間`
+  const from = waitDateField(w)
+  return `${from === null ? '' : `「${field(from)}」を過ぎて `}${w.after.businessDays} 営業日`
+}
 
 export interface FlowAction {
   label: string
@@ -115,7 +123,7 @@ export function flowOf(manifest: Manifest | null, types: Record<string, TypeDefi
   const missing = manifest ? manifest.types.filter(n => !own(types, n)).length : 0
   const out: Flow = {
     title: manifest?.label ?? all.map(t => t.label).join('・'),
-    types: moving.map(t => typeOf(t, manifest)), starts: Object.values(manifest?.steps ?? {}).filter(x => x.opensOn || isTriggeredStep(x)).map(startWords), still: all.filter(t => !moving.includes(t)).map(t => t.label), draft: said.draft, why: said.why,
+    types: moving.map(t => typeOf(t, manifest)), starts: Object.values(manifest?.steps ?? {}).filter(x => x.opensOn || isTriggeredStep(x) || isArrivalStep(x)).map(startWords), still: all.filter(t => !moving.includes(t)).map(t => t.label), draft: said.draft, why: said.why,
   }
   if (missing > 0) out.draft = `作っている途中の下書きです。まだ書いていない記録の種類が ${missing} つあります。`
   return out
@@ -183,7 +191,7 @@ function typeOf(t: TypeDefinition, manifest: Manifest | null): FlowType {
       aiSteps: here.filter(x => x.start === 'ai_turn').map(x => x.label),
       personSteps: here.filter(x => x.start === 'person').map(x => x.label),
       takeBack: turn === 'ai' ? out.filter(byAPerson).map(a => `［${a.label}］（${words(a.who.filter(w => w !== 'ai'))}）`) : [],
-      waits: Object.values(t.waits ?? {}).filter(w => w.state === s).map(w => `${'workingHours' in w.after ? `働く時間で ${w.after.workingHours} 時間` : `${w.after.businessDays} 営業日`}たっても動かなければ、${w.notify.map(field).join('・')}に知らせる`),
+      waits: Object.values(t.waits ?? {}).filter(w => w.state === s).map(w => `${waitLength(w, field)}たっても動かなければ、${w.every ? '営業日ごとに1回、' : ''}${w.notify.map(field).join('・')}に知らせる`),
     }
   })
 
@@ -241,6 +249,7 @@ const EVENT_WORDS: Record<Extract<NonNullable<Step['when']>, { kind: 'event' }>[
 
 function startWords(s: Step): string {
   if (s.opensOn) return `${EVENT_WORDS[s.opensOn.event]}：AI が「${s.label}」を始める`
+  if (isArrivalStep(s)) return `外のサービスから合図が届いた時：AI が「${s.label}」を始める`
   if (!isTriggeredStep(s)) return s.label
   if (s.when.kind === 'event') return `${EVENT_WORDS[s.when.event]}：AI が「${s.label}」を始める`
   const { time } = s.when

@@ -126,6 +126,13 @@ Environment: copy `.env.example` to `.env`; `AUTH_SECRET` (`openssl rand -base64
   `server/src/services|routes|ports`, `shared/core` or the app. A service's way of speaking goes in
   its declaration or one adapter behind a port, members read its display name, features ask a
   capability (`no-service-names.test.ts`, server and client).
+- **Browser automation has three layers, and a change says which one it is in** (owner decisions 2026-12-23,
+  2026-12-27). **Top**: what a piece of work may change and what counts as done — said by the company's
+  checked procedure or a site's declaration, never by the core. **Middle**: reading a page, moving, filling —
+  the AI's judgment; no rule here about a value's form, a table's shape or a site's words. **Bottom**: what is
+  really sent is compared by the app with what the person approved; allowed sites only, logins never shown to
+  the AI, nothing sent twice, it can be stopped. Which goes where: what a machine can decide is code, what needs
+  judgment is the AI's, and what could do real harm is checked once by a person afterwards.
 - **Agents and models come from the registry** (`client/shared/agents/registry.ts`, factories
   in `client/electron/agents/registry.ts`): callers ask `capabilities` instead of branching on an
   agent id, and every model id lives there (a test fails on a literal elsewhere), so adding a
