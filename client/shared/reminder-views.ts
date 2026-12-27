@@ -46,6 +46,8 @@ export type ReminderSendState = 'sending' | 'sent' | 'not_sent' | 'unknown'
 /** One entrusted reminder, seen by the member who entrusted it alone. */
 export interface ReminderOnRecord {
   id: string
+  /** What they are about. */
+  about: string
   via: string
   steps: ReminderStepShown[]
   /** Whose turn it was when last looked at; null: not seen yet, or it could not be read. */
@@ -352,13 +354,13 @@ export function readReminderOnRecord(v: unknown): ReminderOnRecord | null {
   }))
   const answered = textsOf(r.answered)
   const notes = textsOf(r.notes)
-  if (!isText(r.id) || !isText(r.via) || !steps || !rounds || !answered || !notes) return null
+  if (!isText(r.id) || !isText(r.about) || !isText(r.via) || !steps || !rounds || !answered || !notes) return null
   const next = r.next === null ? null : timeOf(raw(r.next))
   if (r.next !== null && !next) return null
   const t = raw(r.turn)
   const people = some(textsOf(t.people))
   return {
-    id: r.id, via: r.via, steps, rounds, next, answered, notes, looked: isText(r.looked) && LOCAL.test(r.looked) ? r.looked : null,
+    id: r.id, about: r.about, via: r.via, steps, rounds, next, answered, notes, looked: isText(r.looked) && LOCAL.test(r.looked) ? r.looked : null,
     turn: people && Number.isInteger(t.step) && steps[t.step as number] ? { step: t.step as number, people } : null,
     letters: lettersOf(r.letters, steps), ended: wordsOrNull(r.ended), again: readReminderOffer(r.again),
   }

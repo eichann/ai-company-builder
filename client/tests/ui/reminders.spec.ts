@@ -264,6 +264,8 @@ test('in a consultation the card shows how it stands now, and one press on it st
   const state = await open(page, { at: 'chat' })
   const card = page.locator('[data-reminder-card]')
   await expect(card).toContainText('柏木さんの承認を待っています')
+  // Which of them it is: the conversation around it may speak of several.
+  await expect(card.locator('[data-reminder-about]')).toHaveText('研修の契約')
   expect(await calls(page)).toEqual([])
   if (process.env.SCREENSHOTS) await card.screenshot({ path: `${process.env.SCREENSHOTS}/rot-chat-card.png` })
   await card.getByRole('button', { name: '催促を止める' }).click()

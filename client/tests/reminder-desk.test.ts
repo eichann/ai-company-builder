@@ -362,6 +362,9 @@ test('stopped, what is left is entrusted again as it stands on the record, at ti
   await w.desk.stop('c1', 'e1')
   w.s.now += 7 * 86_400_000
   const [on] = await w.desk.onRecord('c1', 'r1')
+  // What they are about comes with it to the screen: a card away from the record says it.
+  const read = readReminderCard({ is: 'on', reminder: on })
+  assert.equal(read?.is === 'on' && read.reminder.about, '研修の契約')
   assert.equal(on.ended, '催促を止めました。')
   assert.equal(on.again?.times[0].from, '2026-12-22T10:00')
   assert.equal(await w.desk.entrustAgain('c1', 'r1', 'other'), W.gone)

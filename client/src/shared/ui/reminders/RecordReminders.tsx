@@ -12,8 +12,8 @@ export interface RecordReminderCalls {
 /** Whose turn it is moves without anything on this screen: read again this often while it is up. */
 const AGAIN_MS = 60_000
 
-/** 「任せた催促」 of a record, for the member who entrusted them alone. Where there are none: nothing, or that (`sayNone`). Key it by the record. */
-export function RecordReminders({ companyId, recordId, calls, sayNone = false }: { companyId: string; recordId: string; calls: RecordReminderCalls; sayNone?: boolean }) {
+/** 「任せた催促」 of a record, for the member who entrusted them alone. `alone`: shown away from the record, so it says what they are about, and that there are none; else nothing where there are none. Key it by the record. */
+export function RecordReminders({ companyId, recordId, calls, alone = false }: { companyId: string; recordId: string; calls: RecordReminderCalls; alone?: boolean }) {
   const [list, setList] = useState<ReminderOnRecord[] | null>(null)
   const [begun, setBegun] = useState(false)
   const load = () => { setBegun(true); void calls.read(companyId, recordId).then(setList).catch(() => {}) }
@@ -28,6 +28,6 @@ export function RecordReminders({ companyId, recordId, calls, sayNone = false }:
     stop: (id: string) => act({ do: 'stop', id }), entrust: (hash: string) => act({ do: 'entrust', hash }),
     revise: (hash: string, change: Extract<ReminderCardAct, { do: 'revise' }>['change']) => act({ do: 'revise', hash, change }),
   }
-  if (sayNone && list?.length === 0) return <p className="text-small text-text-muted">{REMINDER_WORDS.noneHere}</p>
-  return <>{list?.map(r => <ReminderPanel key={r.id} reminder={r} ports={ports} />)}</>
+  if (alone && list?.length === 0) return <p className="text-small text-text-muted">{REMINDER_WORDS.noneHere}</p>
+  return <>{list?.map(r => <ReminderPanel key={r.id} reminder={r} named={alone} ports={ports} />)}</>
 }

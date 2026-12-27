@@ -48,6 +48,10 @@ test('not known, or another member’s: said so, never 「ありません」', a
   const { ask, w } = await turn({ items: async () => ({ member: 'other', items: ITEMS }) })
   w.me = 'other'
   assert.equal((await ask('reminders_list')).checked, false)
+  // …or while their list was being read: it was the one before's.
+  const left = await turn({ items: async () => { left.w.me = 'other'; return { member: 'me', items: ITEMS } } })
+  assert.equal((await left.ask('reminders_show', { recordId: 'request-000001' })).checked, false)
+  assert.deepEqual(left.w.cards, [])
 })
 
 test('asked to stop one, the AI shows the card and nothing else: it holds the record alone', async () => {

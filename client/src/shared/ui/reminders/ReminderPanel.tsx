@@ -7,9 +7,9 @@ import { useReminderCall } from './useReminderCall'
 
 /**
  * 「任せた催促」, for the member who entrusted it alone: whose turn it is, when the next one goes and to whom, what went, and
- * ［催促を止める］. Ended, it says why and shows what is left; ［続ける］ entrusts exactly that with one press.
+ * ［催促を止める］. `named`: also what it is about, where the screen around it does not say so. Ended, it says why and shows what is left; ［続ける］ entrusts exactly that with one press.
  */
-export function ReminderPanel({ reminder, ports }: { reminder: ReminderOnRecord; ports: Pick<ReminderPorts, 'stop' | 'entrust' | 'revise'> }) {
+export function ReminderPanel({ reminder, ports, named = false }: { reminder: ReminderOnRecord; named?: boolean; ports: Pick<ReminderPorts, 'stop' | 'entrust' | 'revise'> }) {
   const { busy, failure, press } = useReminderCall()
   const { ended, again, steps, turn, letters } = reminder
   const past = reminder.rounds.filter(r => r.over || r.sends.length > 0)
@@ -24,6 +24,7 @@ export function ReminderPanel({ reminder, ports }: { reminder: ReminderOnRecord;
       line={ended ?? (reminder.next ? W.next(reminder.next, steps) : W.noNext)} alerts={[...reminder.notes, ...missed.map(r => `${reminderTime(r)}\u3000${reminderOutcome(r)}`)]}
       others={ended ? undefined : <Button disabled={busy} onClick={() => press(() => ports.stop(reminder.id))}>{W.stop}</Button>}
       note={failure ? <span role="alert" className="text-danger-text">{failure}</span> : undefined}>
+      {named && <p data-reminder-about className="mt-2 break-words text-body text-text">{reminder.about}</p>}
       {!ended && reminder.answered.length > 0 && <p className="mt-2 text-body text-text-muted">{W.answered(reminder.answered)}</p>}
       {quiet && <p data-reminder-quiet className="mt-2 text-body text-text-muted">{`${reminderTime(quiet)}\u3000${reminderOutcome(quiet)}`}</p>}
       {ended && again && <div className="mt-3"><ReminderEntrust key={again.hash} offer={again} lead={W.againLead} label={W.again} ports={ports} /></div>}

@@ -66,7 +66,7 @@ const changed = (o: ReminderOffer, change: ReminderChange): ReminderOffer => off
 })
 const onRecord = (o: ReminderOffer, more: Partial<ReminderOnRecord> = {}): ReminderOnRecord => ({
   next: (more.rounds ?? o.times.map(t => ({ ...t, over: false }))).find(r => !r.over) ?? null,
-  id: 'r1', via: VIA, steps: STEPS, turn: null, rounds: o.times.map(t => ({ ...t, over: false, why: null, sends: [] })), letters: o.letters, answered: [], notes: [], looked: null, ended: null, again: null, ...more,
+  id: 'r1', about: '研修の契約', via: VIA, steps: STEPS, turn: null, rounds: o.times.map(t => ({ ...t, over: false, why: null, sends: [] })), letters: o.letters, answered: [], notes: [], looked: null, ended: null, again: null, ...more,
 })
 const REFUSED = '文が長すぎます。短くしてください。'
 
