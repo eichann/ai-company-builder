@@ -13,12 +13,32 @@ export interface StoryChoice {
   version: number | null
   /** The version it is shown against. */
   against: number | null
+  /**
+   * How the work is now, when this was not written from it: what changed there since is not in it, and it would take its
+   * place. Two that parted from one version are not compared (`compareWithBase`), so nothing stands beside it.
+   */
+  behind?: number
   /** The one main press: hand over, propose, agree. `pass`: how the work is now may go to one more person, as it is. Null: only to be read. */
   press: 'handOver' | 'propose' | 'agree' | 'pass' | null
 }
 
 const last = (view: StoryRead, fits: (v: StoryVersionLine) => boolean) => [...view.versions].reverse().find(v => !v.erased && fits(v))
 export const newestNow = (view: StoryRead) => last(view, v => v.kind === 'now')
+
+/** Whether `version` (null: none) goes on from how the work is now, by what each was written from, or says just the same as it. */
+function onNow(view: StoryRead, version: number | null, now: StoryVersionLine): boolean {
+  for (let at = view.versions.find(v => v.version === version); at; at = view.versions.find(v => v.version === at!.base && v.version < at!.version)) {
+    if (at.version === now.version || at.hash === now.hash) return true
+  }
+  return false
+}
+
+/** What a writing that would change how the work is now is told against: the work now, or nothing and that it is behind. */
+function toldAgainst(view: StoryRead, from: number | null): Pick<StoryChoice, 'against' | 'behind'> {
+  const now = view.versions.filter(v => v.kind === 'now').at(-1)
+  if (!now) return { against: from }
+  return onNow(view, from, now) ? { against: now.version } : { against: null, behind: now.version }
+}
 
 /** A proposal of someone else: the one who spoke may agree to it, once more too when the work has been said another way since. */
 export function mayAgree(view: StoryRead, me: string, v: StoryVersionLine): boolean {
@@ -36,12 +56,12 @@ export const openDraft = (view: StoryRead) => (view.draft && view.versions.find(
 export function chooseStory(view: StoryRead, me: string, asked?: number): StoryChoice | null {
   const now = newestNow(view)
   const draft = asked === undefined ? openDraft(view) : null
-  if (draft) return { version: null, against: draft.base, press: !view.writable ? null : view.speaker === me ? 'handOver' : draft.base === null ? null : 'propose' }
+  if (draft) return { version: null, ...toldAgainst(view, draft.base), press: !view.writable ? null : view.speaker === me ? 'handOver' : draft.base === null ? null : 'propose' }
   const v = asked === undefined ? proposalWaiting(view, me) ?? now ?? last(view, () => true) : view.versions.find(o => o.version === asked && !o.erased)
   if (!v) return null
-  // A proposal still to be answered is told against how the work is now, whichever version it was written from: agreeing
-  // replaces all of it. One that is over is told against its own base.
-  if (mayAgree(view, me, v)) return { version: v.version, against: now?.version ?? null, press: 'agree' }
+  // A proposal still to be answered is told against how the work is now: agreeing replaces all of it. One that is over is
+  // told against its own base.
+  if (mayAgree(view, me, v)) return { version: v.version, ...toldAgainst(view, v.version), press: 'agree' }
   return { version: v.version, against: v.kind === 'proposal' ? v.base : null, press: view.writable && v === now ? 'pass' : null }
 }
 
@@ -65,8 +85,8 @@ export type StoryPress =
   | { kind: 'agree'; version: number; requestId: string; recordVersion: number; hash: string }
   | { kind: 'discard'; rev: number }
 
-/** `now` null: not theirs to see (any more); absent: not read. `untold`: it was done, and whoever it concerns is not told (off the list since). */
-export type StoryCardResult = { ok: true; now?: StoryCardNow | null; removed?: true; untold?: true } | { ok: false; said: string; now?: StoryCardNow | null }
+/** `now` null: not theirs to see (any more); absent: not read. `untold`: it was done, and whoever it concerns is not told (off the list since). `unanswered`: whether it was done is not known. */
+export type StoryCardResult = { ok: true; now?: StoryCardNow | null; removed?: true; untold?: true } | { ok: false; said: string; now?: StoryCardNow | null; unanswered?: true }
 
 const text = (v: unknown, max = 200): v is string => typeof v === 'string' && v !== '' && v.length <= max
 const count = (v: unknown): v is number => Number.isInteger(v) && (v as number) > 0
@@ -110,8 +130,13 @@ export const STORY_WORDS = {
   propose: (who: string) => `${who}に提案する`,
   agree: 'これでお願いする',
   goes: '渡るのは、この図と説明の文です。書いてあることは、そのまま相手に見えます。',
-  /** Said of whom it goes to, whether or not they see it already; a group is whoever is in it. */
-  goesTo: (who: string, group: boolean) => `渡すと、${who}${group ? 'に入っている人' : ''}にも見えます。書いてあることは、そのまま見えます。`,
+  /** Said of whom it goes to, whether or not they see it already; a group is whoever is in it, now or later. */
+  goesTo: (who: string, group: boolean) => `${who}${group ? 'に入っている人（後から入った人も）' : ''}と、いま見られる人みんなに見えます。渡すと、取り消せません。`,
+  toAll: '見られる人みんなに見えます。取り消せません。',
+  /** `what`: 書きかけ or 提案. */
+  behind: (what: string, version: number, press: StoryChoice['press']) =>
+    `この${what}には、今の仕事（${version}版）で変わった所が入っていません。${press === null ? '' : press === 'propose' ? '相手がこの提案でお願いすると、置き換わります。' : press === 'agree' ? 'お願いすると、置き換わります。' : '渡すと、置き換わります。'}`,
+  seeNow: '今の仕事を見る',
   earlier: '前の版と提案も、相手に見えます。',
   agreeing: '押すと、この中身が今の仕事の説明になります。違う所は、右の相談でそのまま言えます。',
   to: '渡す相手',

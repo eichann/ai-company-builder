@@ -449,6 +449,27 @@ describe('［提案する］ and ［これでお願いする］', () => {
     expect(ok(stories().get(m('sato'), id)).title).toBe(ORDER_NEXT.title)
   })
 
+  it('the title it had while it was one’s own is told to nobody; from then on, before and after', () => {
+    const id = begin('tanaka', { ...ORDER, title: '山本さんの尻ぬぐい' })
+    ok(stories().saveDraft(m('tanaka'), id, { story: ORDER, rev: 1, base: null }))
+    ok(stories().handOver(m('tanaka'), id, { ...seen('tanaka', id), assignee: 'sato' }))
+    expect(JSON.stringify(ok(services.recordEngine.history(m('sato'), id) as never))).not.toContain('尻ぬぐい')
+    ok(stories().saveDraft(m('tanaka'), id, { story: ORDER_NEXT, rev: 3, base: 1 }))
+    ok(stories().handOver(m('tanaka'), id, { ...seen('tanaka', id), assignee: 'sato' }))
+    const { entries } = ok(services.recordEngine.history(m('sato'), id) as never) as { entries: Array<{ changes: Array<{ field: string }> }> }
+    expect(entries.flatMap(e => e.changes).filter(c => c.field === 'record.title')).toEqual([
+      expect.objectContaining({ before: null, after: ORDER.title }), expect.objectContaining({ before: ORDER.title, after: ORDER_NEXT.title }),
+    ])
+  })
+
+  it('says whether who spoke is still in the company', () => {
+    const id = begin()
+    ok(stories().handOver(m('tanaka'), id, { ...seen('tanaka', id), assignee: 'sato' }))
+    expect(ok(stories().get(m('sato'), id)).speakerHere).toBe(true)
+    conn.prepare("DELETE FROM memberships WHERE user_id = 'tanaka'").run()
+    expect(ok(stories().get(m('sato'), id)).speakerHere).toBe(false)
+  })
+
   it('a proposal is of a version, and says something new', () => {
     const id = begin()
     ok(stories().handOver(m('tanaka'), id, { ...seen('tanaka', id), assignee: 'sato' }))

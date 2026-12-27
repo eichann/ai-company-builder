@@ -50,6 +50,7 @@ export interface WorkStoryServiceDeps {
   writer: Pick<ServiceRecordWriter, 'create' | 'transition' | 'discard'>
   /** 「招待する」, with every rule of it (record-engine/share.ts). */
   invite: (member: Member, actor: ActorInput, recordId: string, body: unknown) => Outcome<unknown>
+  isMember: (companyId: string, userId: string) => boolean
   /** The company's clock, `YYYY-MM-DDTHH:MM`, and its own holidays. */
   companyDay: (companyId: string) => { now: string; holidays: string[] }
   /** The company's switch is off, or the type is kept 「見るだけ」. */
@@ -175,7 +176,7 @@ export function createWorkStories(deps: WorkStoryServiceDeps) {
         }
         const linked = deps.writer.transition(member.companyId, {
           recordId: row.id, action: press, expectedVersion, to: null, ...(task ? { links: { tasks: [...tasks, task] } } : {}), actor, quiet: true,
-          ...(kind === 'now' && !same ? { title: content.story.title } : {}),
+          ...(kind === 'now' && !same ? { title: content.story.title, ...(versions.length === 0 ? { titleWasOwn: true as const } : {}) } : {}),
         })
         if (!linked.ok) return undo(linked.reason === 'feature-off' ? off() : linked.reason === 'stale' ? moved() : refuse('bad-request', '渡せませんでした', { code: 'STORY_REFUSED' }))
         if (task === null) return ok({ version, task })
@@ -302,8 +303,9 @@ export function createWorkStories(deps: WorkStoryServiceDeps) {
       const d = written.draftOf(row.id, member.userId)
       const story = d && JSON.parse(d.story) as WorkStory
       const { records } = deps.companyData.forCompany(member.companyId)
+      const speaker = speakerOf(member.companyId, row.id)
       return ok({
-        id: row.id, speaker: assigneeOf(member.companyId, row.id), title: row.title, writable: !deps.typeOff(member.companyId, WORK_STORY_TYPE),
+        id: row.id, speaker, speakerHere: deps.isMember(member.companyId, speaker), title: row.title, writable: !deps.typeOff(member.companyId, WORK_STORY_TYPE),
         versions: written.versions(row.id).map(lineOf),
         draft: d && story && { rev: d.rev, hash: hashCanonical(canonicalJson(story)), base: d.base, story, updatedAt: d.updatedAt },
         recordVersion: records.states([row.id])[0]?.version ?? 0,

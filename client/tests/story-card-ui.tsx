@@ -1,5 +1,5 @@
 // Preview of a 「仕事の説明」's card (features/work-story/StoryCard) with main answered here.
-//   ?at=first|handed|proposed|both|proposing   &me=u-tanaka|u-sato   &answer=ok|refused|none|untold|unread   &gone=<who left the company>   &dark=1
+//   ?at=first|handed|proposed|both|behind|proposing   &me=u-tanaka|u-sato   &answer=ok|refused|none|untold|unread   &gone=<who left the company>   &members=none   &dark=1
 import { createRoot } from 'react-dom/client'
 import '../src/index.css'
 import { WorkStoryCard } from '../src/app/WorkStoryCard'
@@ -12,8 +12,9 @@ const at = (params.get('at') ?? 'first') as keyof typeof VIEWS
 const me = params.get('me') ?? (at === 'proposing' ? 'u-sato' : 'u-tanaka')
 const answer = params.get('answer') ?? 'ok'
 if (params.get('dark') === '1') { document.documentElement.classList.add('dark'); useAppStore.setState({ theme: 'dark' }) }
-let view = VIEWS[at]
+let view = { ...VIEWS[at], speakerHere: params.get('gone') !== 'u-tanaka' }
 const pressed: StoryPress[] = []
+let changes = 0
 let held: Promise<void> | undefined
 Object.assign(window, {
   pressed,
@@ -29,7 +30,7 @@ Object.assign(window, {
         return { ok: true, now: cardOf(view, me, press.version) }
       }
       pressed.push(press)
-      if (answer === 'none') return { ok: false, said: STORY_WORDS.unsure, now: cardOf(view, me) }
+      if (answer === 'none') return { ok: false, said: STORY_WORDS.unsure, now: cardOf(view, me), unanswered: true }
       if (answer === 'refused') return { ok: false, said: '画面を開いた後に、中身が変わりました。もう一度見てから押してください', now: cardOf(view, me) }
       const next = view.versions.length + 1
       if ((press.kind === 'handOver' && 'rev' in press.of) || press.kind === 'agree') view = { ...view, versions: [...view.versions, line(next, 'now', me, press.hash, press.kind === 'agree' ? press.version : null)] }
@@ -42,4 +43,4 @@ Object.assign(window, {
     },
   },
 })
-createRoot(document.getElementById('root')!).render(<main className="min-h-screen bg-bg p-5"><WorkStoryCard companyId="co-1" storyId={view.id} members={MEMBERS.filter(m => m.id !== params.get('gone'))} onGone={() => {}} /></main>)
+createRoot(document.getElementById('root')!).render(<main className="min-h-screen bg-bg p-5"><WorkStoryCard companyId="co-1" storyId={view.id} members={params.get('members') === 'none' ? [] : MEMBERS.filter(m => m.id !== params.get('gone'))} onChanged={() => { changes += 1; Object.assign(window, { changes }) }} onGone={() => {}} /></main>)

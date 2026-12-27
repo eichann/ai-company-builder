@@ -26,6 +26,8 @@ interface Props {
   members: ReadonlyArray<{ id: string; name: string }>
   /** ［見る人を足す］, drawn by the screen; `done` closes it. */
   renderInvite: (recordVersion: number, done: (said: string | null) => void) => ReactNode
+  /** Something was done to it: whatever else tells of it (its title, who sees it) is read again. */
+  onChanged: () => void
   /** The story went with the draft: its page ends. */
   onGone: () => void
 }
@@ -41,7 +43,7 @@ function Main({ disabled, onPress, onEarly, children }: { disabled: boolean; onP
 
 const SELECT = `max-w-full rounded-control border ${STATE_BOX.plain} bg-surface px-2 py-1 text-body text-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring`
 
-export function StoryCard({ companyId, storyId, members, renderInvite, onGone }: Props) {
+export function StoryCard({ companyId, storyId, members, renderInvite, onChanged, onGone }: Props) {
   const isDark = useAppStore(s => s.theme) === 'dark'
   const [now, setNow] = useState<StoryCardNow | null | undefined>(undefined)
   const [said, setSaid] = useState<{ text: string; good?: true } | null>(null)
@@ -58,12 +60,12 @@ export function StoryCard({ companyId, storyId, members, renderInvite, onGone }:
   const pressing = useRef(false)
   /** The last read asked for while another was on its way. */
   const readAfter = useRef<StoryPress | null>(null)
-  /** One id for one press of one content to one person: pressed again when no answer came, it is the same press. */
-  const request = useRef<{ of: string; id: string }>({ of: '', id: '' })
+  /** The ids of the presses no answer came to, by what each sends: pressed again it is the same press. Answered, it is over. */
+  const unanswered = useRef(new Map<string, string>())
   const to = useId()
   const looks = useId()
 
-  const run = async (press: StoryPress, done?: string, untold = done) => {
+  const run = async (press: StoryPress, done?: string, untold = done, what = '') => {
     if (press.kind === 'read' && running.current) { readAfter.current = press; return }
     if (press.kind !== 'read') {
       if (pressing.current) return
@@ -77,8 +79,9 @@ export function StoryCard({ companyId, storyId, members, renderInvite, onGone }:
     try {
       const r = await storyCard(companyId, storyId, press)
       if (r.now !== undefined || r.ok) setNow(r.now)
+      if (r.ok || !r.unanswered) unanswered.current.delete(what)
       if (!r.ok) setSaid({ text: r.said })
-      else if (done) { setSaid({ text: r.untold ? untold ?? done : done, good: true }); setAsked(undefined); if (readAfter.current) readAfter.current = { kind: 'read' }; setReceiver(''); setLooker(''); setOpen(null); if (r.removed) onGone() }
+      else if (done) { setSaid({ text: r.untold ? untold ?? done : done, good: true }); setAsked(undefined); if (readAfter.current) readAfter.current = { kind: 'read' }; setReceiver(''); setLooker(''); setOpen(null); if (r.removed) onGone(); else onChanged() }
     } catch {
       setSaid({ text: W.failed })
     } finally {
@@ -105,7 +108,7 @@ export function StoryCard({ companyId, storyId, members, renderInvite, onGone }:
   if (now === null) return wrap(<p className="text-body text-text-muted">{W.gone}</p>)
 
   const { view, me, choice, story, against } = now
-  const nameOf = (id: string) => { const m = members.find(p => p.id === id); return m ? `${m.name}さん` : '会社にいない人' }
+  const nameOf = (id: string) => { const m = members.find(p => p.id === id); return m ? `${m.name}さん` : '名前の分からない人' }
   const lineOf = (v: StoryVersionLine) => [`${v.version}版`, v.kind === 'proposal' ? W.proposal : W.now, nameOf(v.madeBy), monthDay(v.madeAt)].join('・')
   const shown = choice?.version ? view.versions.find(v => v.version === choice.version) : undefined
   const draft = view.draft
@@ -119,13 +122,14 @@ export function StoryCard({ companyId, storyId, members, renderInvite, onGone }:
   const group = offered.find(s => `${s.type}:${s.id}` === chosen)
   const assignee = group ? looker : chosen
   const idFor = (of: string) => {
-    if (request.current.of !== of) request.current = { of, id: crypto.randomUUID() }
-    return request.current.id
+    const id = unanswered.current.get(of) ?? crypto.randomUUID()
+    unanswered.current.set(of, id)
+    return id
   }
   const early = () => setSaid({ text: W.tooEarly })
 
+  const newest = view.versions.filter(v => v.kind === 'now').at(-1)
   let press: ReactNode = null
-  const speakerHere = view.speaker === me || members.some(m => m.id === view.speaker)
   if (passing || (choice?.press === 'handOver' && draft)) {
     const from = passing ? { of: { version: passing.version }, hash: passing.hash } : { of: { rev: draft!.rev }, hash: draft!.hash }
     const who = group ? group.name : assignee ? nameOf(assignee) : ''
@@ -146,28 +150,29 @@ export function StoryCard({ companyId, storyId, members, renderInvite, onGone }:
         {who && assignee ? <Main key={what} disabled={busy} onEarly={early} onPress={() => void run({
           kind: 'handOver', requestId: idFor(what), recordVersion: view.recordVersion, ...from, assignee,
           ...(group ? { to: { type: group.type, id: group.id } } : {}),
-        }, W.handed(who))}>{W.handOver(who)}</Main> : <Button variant="primary" disabled>{W.hand}</Button>}
+        }, W.handed(who), undefined, what)}>{W.handOver(who)}</Main> : <Button variant="primary" disabled>{W.hand}</Button>}
       </div>
       <p className="text-small text-text-muted">{who ? W.goesTo(who, !!group) : W.goes}{view.versions.length > 0 && W.earlier}</p>
     </>
-  } else if (choice?.press === 'propose' && !speakerHere) {
+  } else if (choice?.press === 'propose' && !view.speakerHere) {
     press = <p className="text-body">{W.speakerGone}</p>
   } else if (choice?.press === 'propose' && draft) {
     const what = `propose:${draft.hash}:${draft.rev}`
     press = <>
-      <Main key={what} disabled={busy} onEarly={early} onPress={() => void run({ kind: 'propose', requestId: idFor(what), recordVersion: view.recordVersion, rev: draft.rev, hash: draft.hash }, W.proposed(nameOf(view.speaker)))}>{W.propose(nameOf(view.speaker))}</Main>
-      <p className="text-small text-text-muted">{W.goes}</p>
+      <Main key={what} disabled={busy} onEarly={early} onPress={() => void run({ kind: 'propose', requestId: idFor(what), recordVersion: view.recordVersion, rev: draft.rev, hash: draft.hash }, W.proposed(nameOf(view.speaker)), undefined, what)}>{W.propose(nameOf(view.speaker))}</Main>
+      <p className="text-small text-text-muted">{W.toAll}</p>
     </>
   } else if (choice?.press === 'agree' && shown) {
-    const what = `agree:${shown.version}`
+    // Agreed to once more after the work was said another way since, it is another press.
+    const what = `agree:${shown.version}:${newest?.version ?? 0}`
     press = <>
-      <Main key={what} disabled={busy} onEarly={early} onPress={() => void run({ kind: 'agree', version: shown.version, requestId: idFor(what), recordVersion: view.recordVersion, hash: shown.hash }, W.agreed(nameOf(shown.madeBy)), W.agreedUntold(nameOf(shown.madeBy)))}>{W.agree}</Main>
-      <p className="text-small text-text-muted">{W.agreeing}</p>
+      <Main key={what} disabled={busy} onEarly={early} onPress={() => void run({ kind: 'agree', version: shown.version, requestId: idFor(what), recordVersion: view.recordVersion, hash: shown.hash }, W.agreed(nameOf(shown.madeBy)), W.agreedUntold(nameOf(shown.madeBy)), what)}>{W.agree}</Main>
+      <p className="text-small text-text-muted">{W.agreeing}{W.toAll}</p>
     </>
   }
 
   // 「今の仕事」 is said of the newest only: a proposal read later stands beside what was then.
-  const isNow = choice?.against === view.versions.filter(v => v.kind === 'now').at(-1)?.version
+  const isNow = choice?.against === newest?.version
   const names = { before: isNow ? W.nowSide : W.thenSide, now: shown || choice?.press === 'propose' ? W.proposalSide : W.draftSide }
 
   const readable = view.versions.filter(v => !v.erased)
@@ -179,15 +184,19 @@ export function StoryCard({ companyId, storyId, members, renderInvite, onGone }:
       {asked !== undefined && <TextButton onClick={() => look()}>{W.newest}</TextButton>}
       {readable.length > (shown ? 1 : 0) && <TextButton onClick={() => setOpen(open === 'versions' ? null : 'versions')}>{W.versions}</TextButton>}
       {choice?.press === 'pass' && <TextButton onClick={() => setOpen(open === 'pass' ? null : 'pass')}>{W.pass}</TextButton>}
-      {view.writable && <TextButton onClick={() => setOpen('invite')}>{W.invite}</TextButton>}
+      {view.writable && view.versions.length > 0 && <TextButton onClick={() => setOpen('invite')}>{W.invite}</TextButton>}
       {view.writable && openDraft(view) && !shown && <TextButton danger onClick={() => setDiscarding(draft!.rev)}>{W.discard}</TextButton>}
     </div>
     {open === 'versions' && <ul className="space-y-1 rounded-control bg-surface-sunken px-3 py-2">{[...readable].reverse().map(v => (
       <li key={v.version}><button type="button" aria-current={v.version === shown?.version || undefined} onClick={() => look(v.version)} className="rounded-small text-body text-link hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring">{lineOf(v)}</button></li>
     ))}</ul>}
+    {choice?.behind !== undefined && <p data-story-behind className={`flex flex-wrap items-center gap-2 rounded-control border px-3 py-2 text-body ${STATE_BOX.warn}`}>
+      {W.behind(shown ? W.proposal : W.draftSide, choice.behind, choice.press === 'propose' && !view.speakerHere ? null : choice.press)}
+      {readable.some(v => v.version === choice.behind) && <TextButton onClick={() => look(choice.behind)}>{W.seeNow}</TextButton>}
+    </p>}
     {press && <div className={`space-y-2 rounded-control border bg-surface-raised p-3 ${STATE_BOX.plain}`}>{press}</div>}
     {story && <div className="h-screen max-h-screen"><WorkStoryView key={`${choice?.version ?? 'draft'}`} story={story} base={against ?? undefined} names={names} heading={false} isDark={isDark} /></div>}
-    {open === 'invite' && renderInvite(view.recordVersion, text => { setOpen(null); if (text) { setSaid({ text, good: true }); void run({ kind: 'read', version: asked }) } })}
+    {open === 'invite' && renderInvite(view.recordVersion, text => { setOpen(null); if (text) { setSaid({ text, good: true }); onChanged(); void run({ kind: 'read', version: asked }) } })}
     <ConfirmDialog isOpen={discarding !== null} danger title={W.discardAsk} message={W.discardLine} confirmText={W.discard} onCancel={() => setDiscarding(null)}
       onConfirm={() => { setDiscarding(null); if (discarding !== null) void run({ kind: 'discard', rev: discarding }, W.discarded) }} />
   </>)

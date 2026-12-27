@@ -72,7 +72,7 @@ export function createWorkStoryHttp(deps: WorkStoryDeps) {
     // Only what the story's own rules say (with a code) is for the member; a guard's words (`Unauthorized`…) are not.
     const refused = a && a.status >= 400 && a.status < 500 && a.status !== 401 && typeof a.body?.code === 'string' ? a.body.error : undefined
     const said = typeof refused === 'string' && refused.length <= 300 ? refused : n === undefined ? W.failed : W.unsure
-    return { ok: false, said, ...(n !== undefined ? { now: n } : {}) }
+    return { ok: false, said, ...(n !== undefined ? { now: n } : {}), ...(typeof refused === 'string' ? {} : { unanswered: true as const }) }
   }
   return { card }
 }

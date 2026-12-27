@@ -14,16 +14,21 @@ async function press(page: Page, name: string) {
 test('handed over in one press, to a person or to a group with whom of it looks; the next time knows whom', async ({ page }) => {
   const errors = await openPreview(page, 'story-card', { at: 'first' })
   await expect(shown(page)).toHaveText('書きかけ（見えるのは、あなただけです）')
+  // Nobody is let in before the first is handed over: they would read a title it may not end with.
+  await expect(page.getByRole('button', { name: '見る人を足す' })).toHaveCount(0)
   await expect(page.getByRole('button', { name: '渡す', exact: true })).toBeDisabled()
   await page.getByLabel('渡す相手').selectOption({ label: '佐藤さん' })
-  await expect(page.getByText('渡すと、佐藤さんにも見えます。')).toBeVisible()
+  await expect(page.getByText('佐藤さんと、いま見られる人みんなに見えます。渡すと、取り消せません。')).toBeVisible()
   await page.getByLabel('渡す相手').selectOption({ label: '仕組みを作る人' })
-  await expect(page.getByText('渡すと、仕組みを作る人に入っている人にも見えます。')).toBeVisible()
+  await expect(page.getByText('仕組みを作る人に入っている人（後から入った人も）と、いま見られる人みんなに見えます。渡すと、取り消せません。')).toBeVisible()
   await expect(page.getByRole('button', { name: '渡す', exact: true })).toBeDisabled()
   await page.getByLabel('見る担当').selectOption({ label: '佐藤さん' })
   await press(page, '仕組みを作る人に渡す')
   await expect(page.getByRole('status').first()).toHaveText('仕組みを作る人に渡しました。やることが届いています。')
   await expect(shown(page)).toContainText('1版・今の仕事・田中さん')
+  await expect(page.getByRole('button', { name: '見る人を足す' })).toBeVisible()
+  // The page around it is read again: its title, and who sees it.
+  expect(await page.evaluate(() => (window as unknown as { changes: number }).changes)).toBe(1)
   expect(await pressed(page)).toMatchObject([{ kind: 'handOver', hash: 'done', of: { rev: 3 }, recordVersion: 4, assignee: 'u-sato', to: { type: 'group', id: 'g-make' } }])
   expectNoPageErrors(errors)
 })
@@ -32,6 +37,7 @@ test('a proposal stands before and after, and one press takes it', async ({ page
   await openPreview(page, 'story-card', { at: 'proposed' })
   await expect(shown(page)).toContainText('2版・提案・佐藤さん')
   await expect(page.locator('canvas')).toHaveCount(2)
+  await expect(page.getByText('見られる人みんなに見えます。取り消せません。')).toBeVisible()
   await press(page, 'これでお願いする')
   await expect(page.getByText('今の仕事の説明になりました。佐藤さんにやることが届いています。')).toBeVisible()
   await expect(shown(page)).toContainText('3版・今の仕事')
@@ -58,6 +64,37 @@ test('with no answer nothing is said to have gone, and pressing again is the sam
   await expect.poll(async () => (await pressed(page)).length).toBe(2)
   const [first, second] = await pressed(page)
   expect(second.requestId).toBe(first.requestId)
+})
+
+test('answered, a press is over: the same to the same person later is another one', async ({ page }) => {
+  await openPreview(page, 'story-card', { at: 'handed' })
+  for (const n of [1, 2]) {
+    await page.getByRole('button', { name: 'ほかの人にも渡す' }).click()
+    await page.getByLabel('渡す相手').selectOption({ label: '鈴木さん' })
+    await press(page, '鈴木さんに渡す')
+    await expect.poll(async () => (await pressed(page)).length).toBe(n)
+    await expect(page.getByLabel('渡す相手')).toHaveCount(0)
+  }
+  const [first, second] = await pressed(page)
+  expect(second.requestId).not.toBe(first.requestId)
+})
+
+test('a draft from before the work changed says what it lacks, beside no comparison, and leads to the work now and back', async ({ page }) => {
+  await openPreview(page, 'story-card', { at: 'behind' })
+  const line = page.locator('[data-story-behind]')
+  await expect(line).toContainText('この書きかけには、今の仕事（2版）で変わった所が入っていません。渡すと、置き換わります。')
+  await expect(page.locator('canvas')).toHaveCount(1)
+  await line.getByRole('button', { name: '今の仕事を見る' }).click()
+  await expect(shown(page)).toContainText('2版・今の仕事')
+  await expect(line).toHaveCount(0)
+  await page.getByRole('button', { name: '一番新しいものに戻る' }).click()
+  await expect(line).toBeVisible()
+})
+
+test('names not read yet are not said to have left the company, and the proposal still goes', async ({ page }) => {
+  await openPreview(page, 'story-card', { at: 'proposing', members: 'none' })
+  await expect(page.getByRole('button', { name: /に提案する$/ })).toBeVisible()
+  await expect(page.getByText(/会社を抜けた|会社にいない/)).toHaveCount(0)
 })
 
 test('how the work is now goes to one more person as it is, by anyone who sees it', async ({ page }) => {

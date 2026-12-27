@@ -9,6 +9,8 @@ import assert from 'node:assert/strict'
 import { createWorkStoryHttp, registerWorkStoryIpc } from '../electron/features/work-stories/ipc'
 import type { IpcInvokeEvent, IpcRegistrar } from '../electron/ipc/registrar'
 import { chooseStory, lastReceiver, readStoryPress, STORY_WORDS as W, type StoryPress } from '../shared/work-story-card'
+import { historyLines } from '../shared/record-views'
+import type { LedgerEntry } from '../../shared/core/record-ledger'
 import type { StoryRead } from '../../shared/types/work-stories'
 import { draftOf, line, VIEWS, viewOf } from './ui/fixtures/story-card'
 import { COMPARED, DONE } from './ui/fixtures/work-stories'
@@ -32,14 +34,28 @@ void test('what stands before the person, and the one press on it', () => {
   for (const [name, view, me, expected] of cases) assert.deepEqual(chooseStory(view, me), expected, name)
 })
 
-void test('of two proposals from the same version, the second is told against what the first made of the work', () => {
+void test('what was not written from how the work is now says so, and is not compared with it', () => {
+  const now3 = [line(1, 'now', SPEAKER, 'done'), line(2, 'now', SPEAKER, 'talking', 1)]
+  assert.deepEqual(chooseStory(viewOf({ versions: now3, draft: draftOf('proposed', 1) }), SPEAKER), { version: null, against: null, behind: 2, press: 'handOver' })
+  assert.deepEqual(chooseStory(viewOf({ versions: now3, draft: draftOf('proposed', 1) }), MAKER), { version: null, against: null, behind: 2, press: 'propose' })
+  assert.deepEqual(chooseStory(viewOf({ versions: now3, draft: draftOf('proposed') }), SPEAKER), { version: null, against: null, behind: 2, press: 'handOver' }, 'from no version')
+  const gone = [now3[0], { ...now3[1], erased: true as const }]
+  assert.deepEqual(chooseStory(viewOf({ versions: gone, draft: draftOf('proposed', 1) }), SPEAKER)?.behind, 2, 'the newest, its text erased')
+  // Written on from a proposal that went on from the work now; and from one that has become it.
+  const proposal = [line(1, 'now', SPEAKER, 'done'), line(2, 'proposal', MAKER, 'proposed', 1)]
+  assert.deepEqual(chooseStory(viewOf({ versions: proposal, draft: draftOf('talking', 2) }), MAKER), { version: null, against: 1, press: 'propose' })
+  assert.deepEqual(chooseStory(viewOf({ versions: [...proposal, line(3, 'now', SPEAKER, 'proposed', 2)], draft: draftOf('talking', 2) }), MAKER), { version: null, against: 3, press: 'propose' })
+  for (const press of ['handOver', 'propose', 'agree'] as const) assert.match(W.behind(W.draftSide, 3, press), /（3版）で変わった所が入っていません。.*置き換わります/)
+})
+
+void test('of two proposals from the same version, the second does not have what the first made of the work', () => {
   const versions = [line(1, 'now', SPEAKER, 'done'), line(2, 'proposal', MAKER, 'proposed', 1), line(3, 'proposal', 'u-suzuki', 'talking', 1), line(4, 'now', SPEAKER, 'proposed', 2)]
   const view = viewOf({ versions })
   assert.deepEqual(chooseStory(view, SPEAKER), { version: 4, against: null, press: 'pass' }, 'older than how the work is now: not put before them')
-  assert.deepEqual(chooseStory(view, SPEAKER, 3), { version: 3, against: 4, press: 'agree' })
+  assert.deepEqual(chooseStory(view, SPEAKER, 3), { version: 3, against: null, behind: 4, press: 'agree' })
   assert.deepEqual(chooseStory(view, SPEAKER, 2), { version: 2, against: 1, press: null }, 'agreed to already')
   const since = viewOf({ versions: [...versions, line(5, 'now', SPEAKER, 'talking', 4)] })
-  assert.deepEqual(chooseStory(since, SPEAKER, 2), { version: 2, against: 5, press: 'agree' }, 'and once more, when the work was said another way since')
+  assert.deepEqual(chooseStory(since, SPEAKER, 2), { version: 2, against: null, behind: 5, press: 'agree' }, 'and once more, when the work was said another way since')
 })
 
 void test('a draft that goes back to what an earlier version said is still a draft to hand over', () => {
@@ -109,7 +125,12 @@ void test('done, and what it is now could not be read: it is said to be done, ne
 })
 
 void test('refused: the server\'s words; no answer: that it is not known, never that it went', async () => {
-  const said = async (post: Reply) => { const r = await world(post).card('co-1', 'work_story-hiring01', HAND); return r.ok ? 'ok' : r.said }
+  const said = async (post: Reply) => {
+    const r = await world(post).card('co-1', 'work_story-hiring01', HAND)
+    if (r.ok) return 'ok'
+    assert.equal(r.unanswered === true, r.said === W.unsure, 'not known to have been refused: the same press again is that press')
+    return r.said
+  }
   assert.equal(await said({ status: 409, body: { error: '中身が変わりました', code: 'VERSION_CONFLICT' } }), '中身が変わりました')
   assert.equal(await said('none'), W.unsure)
   // A guard's own words are no words for a member.
@@ -132,4 +153,12 @@ void test('only the main window, and only a well-formed press', async () => {
   }
   assert.deepEqual(readStoryPress({ ...HAND, more: 1 }), HAND, 'nothing else goes with it')
   assert.deepEqual(await call(1, 'co-1', 'work_story-hiring01', HAND), { ok: true, now: null })
+})
+
+void test('its 経緯 is told in words, and the title it had before the first hand-over is not in it', () => {
+  const entry = (action: string, changes: LedgerEntry['changes'] = []) => ({ recordId: 'work_story-hiring01', version: 2, action, actorId: SPEAKER, actorKind: 'human', at: '2026-12-26T03:00:00.000Z', note: '', changes } as unknown as LedgerEntry)
+  const said = (e: LedgerEntry) => historyLines([e], undefined, { [SPEAKER]: '田中' })[0].text
+  assert.equal(said(entry('hand_over', [{ field: 'record.title', before: null, after: '採用の受付' }])), '田中：渡しました（「採用の受付」）')
+  assert.equal(said(entry('hand_over', [{ field: 'record.title', before: '採用', after: '採用の受付' }])), '田中：渡しました（「採用」→「採用の受付」）')
+  for (const action of ['propose', 'agree', 'invite']) assert.doesNotMatch(said(entry(action)), /[a-z]/)
 })

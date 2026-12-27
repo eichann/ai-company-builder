@@ -18,6 +18,8 @@ export interface StoryRead {
   title: string
   /** Who told the work: proposals go to them, and they alone answer one. */
   speaker: string
+  /** They are still in the company: else a proposal goes to nobody. */
+  speakerHere: boolean
   /** False while the company's switch is off: nothing can be written. */
   writable: boolean
   versions: StoryVersionLine[]
