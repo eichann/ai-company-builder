@@ -9,7 +9,7 @@ import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import { GATES, GUARDED_TYPES } from './gates.mjs'
 import guardrails from './eslint-rule.mjs'
-import { findUnguarded, countsOf, serverProgram, consoleUsesIn, countsByBaseScript } from './unguarded-calls.mjs'
+import { findUnguarded, countsOf, serverProgram, consoleUsesIn, countsByBaseScript, browserMiddleIn, findBrowserMiddle, notMiddle } from './unguarded-calls.mjs'
 import { compareToBaseline } from '../design-tokens/design-lint.mjs'
 import { findExceptions, noteProblem } from './rule-map.mjs'
 
@@ -271,4 +271,56 @@ export const countsOf = found => { const c = {}; for (const x of found) { c[x.fi
   // Against the base's baseline of one, that is growth the new counting cannot excuse.
   assert.deepEqual(compareToBaseline(counts, { 'a.ts': { console: 1 } }).grown.map(g => `${g.file} ${g.rule} ${g.before}→${g.now}`), ['a.ts console 1→2'])
   assert.deepEqual(fs.readdirSync(DIR).filter(f => f.startsWith('.unguarded-calls-base-')), [])
+})
+
+const MIDDLE_FILE = 'client/shared/browser-x.ts'
+const TOOL_FILE = 'client/electron/browser-request/x-tool.ts'
+// One of each way a rule in the middle of browser work is written; [kind, file, text].
+const MIDDLE_RULES = [
+  ['browser-word-pattern', MIDDLE_FILE, "const isTotal = (s: string) => /合計|小計/.test(s)"],
+  ['browser-word-pattern', MIDDLE_FILE, "const YEN = /^¥\\d+$/"],
+  ['browser-word-pattern', MIDDLE_FILE, "const ESCAPED = /\\u5186$/"],
+  ['browser-word-pattern', MIDDLE_FILE, "const KANA = /^\\p{Script=Katakana}+$/u"],
+  ['browser-word-pattern', MIDDLE_FILE, "const DAY = new RegExp('月$')"],
+  ['browser-word-pattern', MIDDLE_FILE, "const U = '千円'\nconst UNIT = new RegExp(`${U}$`)"],
+  ['browser-word-pattern', MIDDLE_FILE, "const U = ['千円', '万円']\nconst UNIT = RegExp(U.join('|'))"],
+  ['browser-word-pattern', MIDDLE_FILE, 'const WHEN = String.raw`\\d{1,2}月`'],
+  ['browser-word-pattern', MIDDLE_FILE, "const rows = `(() => { const n = ${1}\nreturn /合計/.test(document.title) })()`"],
+  ['browser-word-list', MIDDLE_FILE, "const sums = (s: string) => ['合計', '小計'].includes(s)"],
+  ['browser-word-list', MIDDLE_FILE, "const SUMS = new Set(['合計', '小計'])\nconst is = (s: string) => SUMS.has(s)"],
+  ['browser-word-list', MIDDLE_FILE, "const SUMS = ['合計', 'total'] as const\nconst is = (s: string) => SUMS.some(w => s.includes(w))"],
+  ['browser-word-list', MIDDLE_FILE, "const O = { sums: ['合計'] }\nconst is = (s: string) => O.sums.includes(s)"],
+  ['browser-tool-arg', TOOL_FILE, "export const xSchema = z.object({ task: z.string() })"],
+  ['browser-tool-arg', TOOL_FILE, "export const ySchema = xSchema.extend({ unit: z.string() })"],
+]
+
+test('ブラウザ操作の「中」に、アプリの決まり（日本語の形・語の並び・道具の欄）が1つ増えると落ち、減ると落ちない', () => {
+  for (const [kind, file, text] of MIDDLE_RULES) {
+    const one = browserMiddleIn(file, text)
+    assert.deepEqual(one.map(x => x.kind), [kind], text)
+    // The same rule once more under other names, beside what the baseline holds.
+    const two = countsOf([...one, ...browserMiddleIn(file, text)])
+    assert.deepEqual(compareToBaseline(two, countsOf(one)).grown.map(g => `${g.rule} ${g.before}→${g.now}`), [`${kind} 1→2`], text)
+    assert.deepEqual(compareToBaseline(countsOf(one), two).grown, [], text)
+  }
+  assert.deepEqual(browserMiddleIn(TOOL_FILE, 'export const s = z.object({ remind: z.array(z.object({ name: z.string() })) })').map(x => x.place), ['s.remind', 's.remind.name'])
+})
+
+test('コメント・頼み文・画面の文・語でない形は「中」の決まりに数えない', () => {
+  assert.deepEqual(browserMiddleIn(MIDDLE_FILE, [
+    '// 合計は /合計/ で探す',
+    "const PROMPT = ['あなたは画面を読む係。', '合計があれば答える。'].join('\\n')",
+    "const WORDS = { failed: '読めませんでした。もう一度試してください。' }",
+    "const TABS = ['一覧', '詳しく']",
+    'const NUMBER = /^\\d+(?:,\\d{3})*$/',
+    'const QUOTES = /[「」]/g',
+    "const said = (n: number) => `${n}件を読みました`",
+  ].join('\n')), [])
+})
+
+test('「中」に数えない物の一覧は、どれも今ある物を指し、理由がある', () => {
+  const all = findBrowserMiddle({ all: true })
+  const stale = [...notMiddle().keys()].filter(what => (what.includes('#') ? !all.some(x => `${x.file}#${x.place}` === what) : !fs.existsSync(path.join(ROOT, what))))
+  assert.deepEqual(stale, [], '一覧から消す（shared/guardrails/browser-middle-not-counted.txt）')
+  assert.throws(() => notMiddle('client/shared/browser-x.ts\n'), /理由/)
 })
