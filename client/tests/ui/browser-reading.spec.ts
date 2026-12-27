@@ -33,6 +33,7 @@ test('none certain is said in sight, with what is missing and that a part of the
   await expect(part).toContainText('言い切れませんでした')
   await expect(part).toContainText('どちらの事かが')
   await expect(part).toContainText('画面の一部は、AI に見えていません。')
+  await expect(page.getByText('会議用の机は2台の注文。', { exact: false })).toBeVisible()
   await shot(page, 'reading-unsure')
 })
 

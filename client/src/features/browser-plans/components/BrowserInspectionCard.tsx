@@ -167,9 +167,10 @@ export function InspectionBody({ view, companyId, cardId, say, askRef }: { view:
   const empty = card.sections.length === 0 && card.checks.length === 0 && !card.account
   const said = empty ? splitHeadline(card.headline) : { title: card.title, rest: card.headline }
   const see = cardId.startsWith('bo_') && !next
-  // With what was asked for shown on its own grounds and nothing left unread, the summary and the headings are the rest.
-  const behind = !!view.reading && card.state === 'all_ok' && card.notes.length === 0
   const unsure = view.reading?.asked === true && view.reading.answer === null
+  // With what was asked for shown on its own grounds and nothing left unread, the summary and the headings are the rest. Not
+  // certain, they stay in sight: the reading is of the last page alone, the summary of all that was looked at.
+  const behind = !!view.reading && !unsure && card.state === 'all_ok' && card.notes.length === 0
   return (
     <InfoCard label={card.title} data={{ 'data-inspection-state': card.state }} state={next ? 'ask' : empty ? 'plain' : unsure ? 'attention' : STATE[card.state]} title={asks ? BROWSER_STOP_WORDS.decide : said.title} where={view.siteLabel}
       line={asks ? undefined : said.rest || undefined} alerts={card.notes}
