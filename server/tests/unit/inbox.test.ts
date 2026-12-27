@@ -1660,6 +1660,7 @@ describe('the number a sent mail really has (sent-numbers.ts)', () => {
     expect(stateOf(rr).state).toBe('checking')
     // Another company never knows the number.
     expect(inbox.receive('b', 'u-alice', mail({ references: [REAL] }))).not.toBe('continued')
+    expect([source.forCompany('a'), source.forCompany('b')].map(h => h.outbound.sendsNumbered([REAL]).length)).toEqual([1, 0])
   })
 
   it('not read at the send: the next poll reads it before what came in, so the answer in that very poll is known', async () => {
