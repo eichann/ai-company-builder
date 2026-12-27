@@ -10,11 +10,12 @@
 import type { PluginApprovalPayload } from '../../shared/core/approvals'
 import type { ApprovalState } from '../../shared/core/approval-machine'
 import { companyNow, DEFAULT_COMPANY_TIME_ZONE } from '../../shared/core/calendar'
-import { externalToAcb, type CreateContentSlot } from '../../shared/core/plugins'
+import { externalToAcb, type CreateContentSlot, type PluginManifest, type PluginMapping } from '../../shared/core/plugins'
 import type { FieldDef, TypeDefinition } from '../../shared/core/record-types'
 import type { PluginFieldValue } from '../../shared/types/plugins'
-import type { ActivePlugin } from './plugins/plugins'
 
+/** What is read of the plugin the request goes through (null: gone or off). */
+type Plugin = { manifest: PluginManifest; types: Record<string, TypeDefinition>; mapping: PluginMapping }
 type Line = { label: string; shown: string }
 
 export const NOT_ON_CARD: Line = { label: 'ご注意', shown: 'カードに出せていない項目があります' }
@@ -36,7 +37,7 @@ export const createWordsShown = (at: { state: ApprovalState; isRequester: boolea
   at.isRequester || at.state === 'approved' || at.state === 'failed' || (at.state === 'pending' && at.mayApprove)
 
 export function createLines(
-  payload: PluginApprovalPayload & { create: NonNullable<PluginApprovalPayload['create']> }, plugin: ActivePlugin | null, def: TypeDefinition | null,
+  payload: PluginApprovalPayload & { create: NonNullable<PluginApprovalPayload['create']> }, plugin: Plugin | null, def: TypeDefinition | null,
   shown: (v: PluginFieldValue, f: FieldDef | undefined) => string, wordsShown: boolean,
 ): Line[] {
   const { title, properties } = payload.create
@@ -44,7 +45,7 @@ export function createLines(
   /** The outside properties the card has: what is sent and not here is said to be missing. */
   const onCard = new Set<string>()
   if (payload.record === null) {
-    const values = plugin ? externalToAcb({ manifest: plugin.manifest, types: plugin.types }, plugin.mapping, payload.object, properties).values : {}
+    const values = plugin ? externalToAcb(plugin, plugin.mapping, payload.object, properties).values : {}
     for (const [field, value] of Object.entries(values)) {
       const property = plugin!.mapping.objects[payload.object].fields[field].from
       if (field === 'title') { if (properties[property] === title) onCard.add(property); continue }
