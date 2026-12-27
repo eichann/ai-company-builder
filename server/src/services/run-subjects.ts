@@ -107,12 +107,12 @@ export type RecordRunSubjects = ReturnType<typeof createRecordRunSubjects>
 
 /**
  * The run's subjects by kind (B PR 5a): a record's run asks the records' resolver, a job occurrence's
- * the jobs' (services/job-runs.ts), an outside work's and a 任せた仕事's their own services'. A kind with no resolver is not found, and its hooks do nothing —
+ * the jobs' (services/job-runs.ts), an outside work's, a 任せた仕事's and a step's arrival's their own services'. A kind with no resolver is not found, and its hooks do nothing —
  * except `routeRefusal`, which refuses (a run of an unknown kind reaches no route).
  */
-export function runSubjectsByKind(byKind: { record: RunSubjects<Refusal>; occurrence?: RunSubjects<Refusal>; outsideWork?: RunSubjects<Refusal>; work?: RunSubjects<Refusal> }): RunSubjects<Refusal> {
+export function runSubjectsByKind(byKind: { record: RunSubjects<Refusal>; occurrence?: RunSubjects<Refusal>; outsideWork?: RunSubjects<Refusal>; work?: RunSubjects<Refusal>; stepArrival?: RunSubjects<Refusal> }): RunSubjects<Refusal> {
   const of = (kind: string): RunSubjects<Refusal> | undefined => (kind === 'record' ? byKind.record : kind === 'occurrence' ? byKind.occurrence
-    : kind === 'outside-work' ? byKind.outsideWork : kind === 'work' ? byKind.work : undefined)
+    : kind === 'outside-work' ? byKind.outsideWork : kind === 'work' ? byKind.work : kind === 'step-arrival' ? byKind.stepArrival : undefined)
   return {
     resolve(member, subject, step) {
       const s = of(subject.kind)
@@ -128,6 +128,7 @@ export function runSubjectsByKind(byKind: { record: RunSubjects<Refusal>; occurr
       const s = of(run.subject.kind)
       return s?.routeRefusal ? s.routeRefusal(member, run, route, params) : notInStep()
     },
+    writeRefusal(member, run) { return of(run.subject.kind)?.writeRefusal?.(member, run) ?? null },
     renewRefusal(member, run) { return of(run.subject.kind)?.renewRefusal?.(member, run) ?? null },
     hides(member, run) {
       if (run.subject.kind === 'record') return false
