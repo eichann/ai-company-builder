@@ -10,6 +10,7 @@ import { join } from 'node:path'
 import { after, test } from 'node:test'
 import { SAMPLE_DATA, SAMPLE_DIR } from '../src/create'
 import { demoScriptFor } from '../src/demo/export'
+import { askedFromScreen, createDemoApprovals } from '../src/demo/approvals'
 import { OUTSIDE_HEADING_MAX, outsideRows, outsideTitle } from '../src/demo/outside-look'
 import { readDemoScript } from '../src/demo/script'
 import { loadPlugin } from '../src/load'
@@ -56,10 +57,11 @@ test('marked only where the demo wrote outside (and wrote back); a type\'s actio
   assert.ok(r.ok)
   const { world } = loaded
   const look = r.script.outside[0]
+  const asks = createDemoApprovals({ world, viewer: () => 'u-tamura', service: '見本', keepers: [askedFromScreen(world)], onPress: () => {} })
   const tamura = world.memberOf('u-tamura')!
   const rows = () => {
     const imported = loaded.data.records.find(x => x.id === 'deal-000001')!
-    return outsideRows(look, imported, world.outsideWritesOf('deal-000001'), world.waitingOutside('deal-000001'), world.types.get('deal'), id => loaded.data.people.find(p => p.id === id)?.name ?? null)
+    return outsideRows(look, imported, world.outsideWritesOf('deal-000001'), asks.waitingFields('deal-000001'), world.types.get('deal'), id => loaded.data.people.find(p => p.id === id)?.name ?? null)
       .map(x => [x.heading, x.value, x.wroteAt !== null, x.waiting])
   }
   const version = () => { const got = world.get(tamura, 'deal-000001'); assert.ok(got.ok); return got.value.record.version }

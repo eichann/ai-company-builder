@@ -8,6 +8,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
+import { createDemoApprovals } from '../src/demo/approvals'
 import { createPreparedSets } from '../src/demo/prepared'
 import { readDemoScript } from '../src/demo/script'
 import { loadPlugin } from '../src/load'
@@ -39,10 +40,11 @@ function played(d: PreparedDemo) {
   const at = { viewer: step.as }
   const { world } = loaded
   const sets = createPreparedSets({ world, now: () => '2026-12-27T01:00:00.000Z', viewer: () => at.viewer, from: 'demo@example.com', onPress: () => { said.push(`${world.outsideWritesOf(step.prepared!.record).length} 件書いた後`) } })
+  const cards = createDemoApprovals({ world, viewer: () => at.viewer, service: '見本のサービス', keepers: [sets.asks], onPress: () => { said.push('承認') } })
   const open = () => sets.open(0, step.prepared!, step.as)
   const record = step.prepared!.record
   const seen = () => { const v = sets.of(record)!; return { runId: v.runId, input: { hash: v.hash, slots: v.slots.map(s => ({ slot: s.slot, hash: s.hash })) }, states: v.slots.map(s => s.state), ids: v.slots.map(s => s.id) } }
-  return { sets, world, record, at, said, open, seen }
+  return { sets, cards, world, record, at, said, open, seen }
 }
 
 test('one press sends the change and the mail once, each in its order; a second press sends nothing again', async () => {
@@ -81,7 +83,7 @@ test('money waits for the one the mapping names, and the mail that rests on it w
   p.open()
   const { runId, input, states, ids } = p.seen()
   assert.deepEqual(states, ['waiting', 'waiting'])
-  const card = p.sets.approval(ids[0]!)!
+  const card = p.cards.of(ids[0]!)!
   assert.equal(card.approverRuleLabel, '営業の責任者')
   assert.equal(card.viewerMayApprove, false)
   assert.deepEqual(card.changes.map(c => [c.label, c.beforeShown, c.afterShown, c.diffShown]).at(-1), ['金額', '300,000円', '350,000円', '+50,000円'])
@@ -108,7 +110,7 @@ test('only the one it was prepared for sees it; a text changed after it was show
   assert.ok(old.ok && old.press.outcome === 'changed')
   assert.deepEqual([p.world.outsideWritesOf(p.record), p.said], [[], []])
   p.at.viewer = 'u-mori'
-  assert.deepEqual([p.sets.of(p.record), p.sets.mail(mail.id), p.sets.approval(ids[0]!)], [null, null, null])
+  assert.deepEqual([p.sets.of(p.record), p.sets.mail(mail.id), p.cards.of(ids[0]!)], [null, null, null])
   const other = await p.sets.press(runId, input)
   assert.equal(other.ok ? '' : other.code, 'PREPARED_NOTHING')
 })

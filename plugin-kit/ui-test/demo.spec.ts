@@ -140,6 +140,7 @@ test('光っているボタンを見る人が自分で押しても、台本ど�
         const fill = press && 'fill' in press ? press.fill : undefined
         if (press && 'first' in press && press.first) await target.click()
         for (const [name, value] of Object.entries(fill ?? {})) await frame.getByLabel(name, { exact: true }).fill(value)
+        if (press && 'enter' in press && press.enter) await frame.getByLabel(Object.keys(fill ?? {}).at(-1)!, { exact: true }).press('ControlOrMeta+Enter')
         if (!press || !fill || ('button' in press && press.button)) {
           await expect(target).toBeEnabled()
           // Headless Chromium may hand a click to the screen's frame element before the frame takes input (no click
