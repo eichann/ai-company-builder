@@ -72,7 +72,7 @@ test('a write with a ? has no sure name: its whole address, the title of the pag
   s.saw(place('/orders/8', 'つくえ'))
   const orders = (id: string, name: string, query?: string) => shownTargets([{ path: `/orders/${id}`, name }], s, [{ ...frame('/orders/{n}/update'), ...(query ? { query } : {}) }])
   assert.deepEqual([TARGET_WORDS.values(orders('8', 'つくえ', 'tab=2')), orders('8', 'つくえ', 'tab=2').map(letGo)], [['番号 8（名前は確かめられていません。AI の読み：つくえ）：送る /orders/8/update?tab=2'], [true]])
-  assert.deepEqual([TARGET_WORDS.values(orders('7', '会議用のいす')), orders('7', '会議用のいす').map(letGo)], [['送る：/orders/（番号）/update'], [false]])
+  assert.deepEqual([TARGET_WORDS.values(orders('7?tab=2', '会議用のいす')), orders('7?tab=2', '会議用のいす').map(letGo)], [['送る：/orders/（番号）/update'], [false]])
 })
 
 test('every write says its whole address on the card: what each does the other way round reads otherwise', () => {
