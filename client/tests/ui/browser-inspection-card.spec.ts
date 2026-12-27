@@ -338,6 +338,28 @@ test('a write outside the promise: where it goes and what is written are in sigh
   }
 })
 
+test('a value nobody was shown: one line, and the value seen beside the one that goes; the rest is folded', async ({ page }) => {
+  await openPreview(page, 'browser-inspection-card', q({ frame: '1', ask: 'unseen' }))
+  const card = page.locator('[data-promise-ask]')
+  await expect(card.getByText('金額が、見せた値と違います', { exact: true })).toBeVisible()
+  await expect(card.getByText('12,000 → 120,000', { exact: true })).toBeVisible()
+  await expect(card.getByText('/coupons/3001')).toBeHidden()
+  await expect(card.getByText('この作業の約束にない書き込みです。')).toHaveCount(0)
+  await card.getByRole('button', { name: '書いてよい' }).click()
+  await expect.poll(() => calls(page)).toEqual(['allowBrowserWrite true'])
+})
+
+test('values no other was shown of are asked about in one press, and never said to differ', async ({ page }) => {
+  await openPreview(page, 'browser-inspection-card', q({ frame: '1', ask: 'new' }))
+  const card = page.locator('[data-promise-ask]')
+  await expect(card.getByText('まだお見せしていない値があります', { exact: true })).toBeVisible()
+  await expect(card.getByText('在庫が少ないため', { exact: true })).toBeVisible()
+  await expect(card.getByText('印を外しました', { exact: true })).toBeVisible()
+  await expect(card.getByText(/違います/)).toHaveCount(0)
+  await card.getByRole('button', { name: '書いてよい' }).click()
+  await expect.poll(() => calls(page)).toEqual(['allowBrowserWrite true'])
+})
+
 test('a write that ended otherwise and asks to mend the draft has one main button', async ({ page }) => {
   await openPreview(page, 'browser-inspection-card', q({ frame: '1', result: 'differ', fix: '1' }))
   await expect(ended(page).locator('[data-fix-draft]')).toBeVisible()

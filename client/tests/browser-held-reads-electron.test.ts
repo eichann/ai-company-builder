@@ -20,6 +20,7 @@ interface Read {
   field: string | null; route: string[][] | string | null; first: boolean; login: boolean | null; twice: boolean | null; page: unknown; byElectron: boolean
 }
 let reads: Read[]
+let enters: Array<{ press: string; error?: string; entered: boolean; did: string[]; ms: number; unseen: string[][] | null; saved: number }>
 
 function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -57,8 +58,9 @@ before(async () => {
   const text = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null
   fs.rmSync(dir, { recursive: true, force: true })
   assert.notEqual(text, null, `no result from the Electron harness:\n${output}`)
-  const result = JSON.parse(text!) as { error?: string; reads: Read[] }
+  const result = JSON.parse(text!) as { error?: string; reads: Read[]; enters: typeof enters }
   reads = result.reads
+  enters = result.enters
   assert.equal(result.error, undefined, `${result.error}\n${JSON.stringify(reads)}\n${output}`)
 })
 const FORM = 'フォームで送る'
@@ -93,4 +95,13 @@ test('a page that keeps the call back or passes it on too late is not read; one 
   const late = reads.find(r => r.press === 'あとで送る')!
   assert.deepEqual([late.loading, late.login, late.route], [true, null, null], JSON.stringify(late))
   assert.ok(late.ms.every(ms => ms < 1_000), JSON.stringify(late))
+})
+
+test('what the AI put in by real presses is compared as the write is held, sent by a form or as an object of the page\'s own: what differs from the values shown is told, the values as shown are not', { skip }, t => {
+  for (const e of enters) t.diagnostic(JSON.stringify(e))
+  const differs = [['金額', '12,000円', '120,000'], ['納期', '2027年1月20日', '2027-01-21'], ['個数', '1', '2'], ['部署', '営業部', '総務部'], ['知らせる', '付ける', '印を外しました']]
+  assert.deepEqual(enters.map(e => [e.error, e.entered, new Set(e.did).size, e.did[0], e.saved]), Array(4).fill([undefined, true, 1, 'ok', 0]))
+  const told = (e: typeof enters[number]) => [...e.unseen ?? []].sort((a, b) => differs.findIndex(d => d[0] === a[0]) - differs.findIndex(d => d[0] === b[0]))
+  assert.deepEqual(enters.map(told), [differs, differs, [], []])
+  assert.ok(enters.every(e => e.ms < 2_500))
 })
