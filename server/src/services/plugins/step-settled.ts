@@ -8,6 +8,8 @@
  * - **Once each time it enters the state**: `sourceOf` is the record and the version it entered at, so what holds twice for
  *   the same entry is one row. A change taken back leads to the entry it brought back, not to a new one.
  * - Nothing begun and it holds no more: the row goes, so that it can hold again. Begun: more that come or reopen do not stop it.
+ * - **Never over a person's own work**: once a person has done one of the step's actions on the record since it came to wait,
+ *   it is done for that time, begun or not. Taken back, it is not.
  * - What is written on the record is read by all who read the record, so all of them read every one of those it is made from.
  */
 import { MIGRATION_ACTOR } from '../../../shared/core/core-types'
@@ -25,6 +27,8 @@ export interface SettledFacts {
   /** The record is in the state, by the same entry. */
   inEntry: boolean
   settled: boolean
+  /** A person did the step's work on it since it came to wait. */
+  byHand: boolean
   /** Everyone who reads the record reads every one that points at it. */
   allRead: boolean
   assignee: string | null
@@ -40,12 +44,12 @@ export type SettledVerdict =
 
 export function judgeSettled(f: SettledFacts): SettledVerdict {
   if (!f.started) {
-    if (!f.listens || !f.inEntry || !f.settled) return { kind: 'drop', unread: false }
+    if (!f.listens || !f.inEntry || !f.settled || f.byHand) return { kind: 'drop', unread: false }
     if (!f.allRead) return { kind: 'drop', unread: true }
     return f.assignee ? { kind: 'turn', assignee: f.assignee } : { kind: 'wait' }
   }
   if (!f.listens) return { kind: 'wait' }
-  if (!f.inEntry && !f.started.movedOn) return { kind: 'end', reason: 'RECORD_CHANGED' }
+  if (f.byHand || (!f.inEntry && !f.started.movedOn)) return { kind: 'end', reason: 'RECORD_CHANGED' }
   if (f.started.userId !== f.assignee) return { kind: 'end', reason: 'ASSIGNEE_CHANGED' }
   if (!f.allRead || f.started.removed) return { kind: 'end', reason: 'READERS_CHANGED' }
   return { kind: 'turn', assignee: f.assignee }

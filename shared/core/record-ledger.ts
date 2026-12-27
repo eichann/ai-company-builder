@@ -266,3 +266,19 @@ export function replayRecordState(entries: LedgerEntry[], version: number): Repl
   if (out.version !== version) throw new Error(`replay: version ${version} does not exist (latest ${out.version})`)
   return out
 }
+
+/**
+ * Whether a person has done one of these actions (`type.action`) on the record since that version, themselves or by asking
+ * their AI in a consultation, and it was not taken back.
+ */
+export function doneByHand(ledger: readonly LedgerEntry[], since: number, actions: readonly string[]): boolean {
+  const names = new Set(actions.map(a => a.slice(a.indexOf('.') + 1)))
+  const undone = new Set<number>()
+  for (const e of [...ledger].sort((a, b) => b.version - a.version)) {
+    if (e.version <= since) return false
+    if (undone.has(e.version)) continue
+    if (e.reversesVersion !== null) undone.add(e.reversesVersion)
+    else if (names.has(e.action) && (e.actorKind === 'human' || (!!e.askedBy && !e.runId))) return true
+  }
+  return false
+}

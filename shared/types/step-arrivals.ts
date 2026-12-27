@@ -38,5 +38,3 @@ export interface StepArrivalSignal {
  * numbers only. `reason` is a code; a new one may come: an app shows the ones it knows.
  */
 export interface StepArrivalCount { step: string; reason: string; count: number }
-/** `waiting`: those of `when: { all_settled }` still not begun a day after they could have been. */
-export interface StepArrivalCounts { days: number; stopped: StepArrivalCount[]; waiting: Array<{ step: string; count: number }> }
