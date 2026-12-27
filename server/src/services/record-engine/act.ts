@@ -1,5 +1,5 @@
 /** Running an action of a record's type: the engine's five duties (records.md "The state engine"). */
-import { FULL_ACCESS_ROLES, findPrivateScope } from '../../../shared/core/permissions'
+import { FULL_ACCESS_ROLES } from '../../../shared/core/permissions'
 import { isSameOrAncestorPath } from '../../../shared/core/paths'
 import { actionWho, asGiven, AI_ASKED_PER_TURN, AI_ASKED_REFUSALS, AI_ONLY_OWNER_FIELDS, aiAskedNeedsSetting, aiOnRequestField, implementsInterface, givesNothing, interfaceDef, isCorrection, isSystemOnly, linkPersonWho, linkWhoName, mayLeaveOut, normalizeRecordTitle, NOTHING_GIVEN, OK_FIELDS, RECORD_TITLE_ARG, setsRecordTitle, callOf, reaches, type ActionDef, type TypeDefinition } from '../../../shared/core/record-types'
 import { ROLE_WHO_PREFIX } from '../../../shared/core/plugin-roles'
@@ -25,7 +25,7 @@ import { followLinkName, followWords, placeWithin, WIDER_THAN_BUNDLE } from './b
 import { inAudience, linkAllowed, type RecordReader } from '../record-access'
 import type { EngineContext } from './context'
 import { evidenceToWrite, refId } from './evidence'
-import { checkReviewedFiles, handedFilesOf, okAttachments, withBlob, type FilePlace } from './reviewed-files'
+import { checkReviewedFiles, filePlace, handedFilesOf, okAttachments, withBlob } from './reviewed-files'
 import { linkLedgerValue, MAX_LINK_TARGETS, withLinkTargets } from './links'
 import { linksShown, scrubLedger } from './personal-links'
 import { AI_HANDS_BY_CARD, ASSIGNEE_CANNOT_READ, MATERIAL_NOT_USABLE, OWNER_CANNOT_READ, REVIEWER_CANNOT_READ, bad, conflict, fileLinksUnavailable, OK_BY_CANNOT_READ, featureOffRefusal, runFenceRefusal, serviceStateOnly, STATE_CHANGED_BY_SERVICE, WOULD_LOSE_SIGHT } from './refusals'
@@ -101,16 +101,6 @@ export function whoWithFallback(action: ActionDef, who: string[], own: { readers
  */
 /** A record named as evidence (material, precedent, supersedes) that is missing, unreadable or out of reach: one answer. */
 const RECORD_MATERIAL_REFUSED = 'materials: a record you can read, at a version it has had'
-
-/** Where a company file is kept: a private folder's own repository for a path inside one, else the company's. */
-function filePlace(scopes: Parameters<typeof findPrivateScope>[0]): FilePlace {
-  return path => {
-    const priv = findPrivateScope(scopes, path)
-    return priv?.repoId
-      ? { repo: { kind: 'scope', repoId: priv.repoId }, path: path.slice(priv.path.length + 1) }
-      : { repo: { kind: 'company' }, path }
-  }
-}
 
 export function linkedPeopleOf(records: RecordRepository, row: RecordRow, name: string, field: string): string[] {
   const targets = records.linksFrom([row.id]).filter(l => l.name === name && l.targetId !== null).map(l => l.targetId as string)

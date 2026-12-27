@@ -150,7 +150,20 @@ export interface RecordActionApprovalPayload {
   changes: Array<{ field: string; before: LedgerValue; after: LedgerValue }>
   /** The rules whose OK is asked: name, who says it, and the rule as written (`ruleHash`). */
   rules: Array<{ rule: string; by: string; hash: string }>
+  /**
+   * The files the record links, each at the version it had when the OK was asked (as the one who asked opened it): the
+   * press gives the OK only while each is still that version. One whose version could not be told then is not here, and
+   * the card says so; absent altogether on a request made before files were kept (the card says the same).
+   */
+  files?: FixedFile[]
 }
+
+/**
+ * A file at one version: a company file by its git blob id, a Drive file by its revision and the sha256 of its content
+ * (null: ACB reads no content of its kind — Excel, Word, an image; its revision alone says which version it is). A
+ * Google document's revision is no number here: it moves by itself, and its content alone is compared.
+ */
+export type FixedFile = { path: string; blob: string } | { kind: 'drive'; fileId: string; revisionId: string; sha256: string | null }
 
 export type ApprovalPayload = PluginApprovalPayload | SkillShareApprovalPayload | RecordActionApprovalPayload
 
