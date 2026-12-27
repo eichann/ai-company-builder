@@ -10,7 +10,7 @@ import { recordToolDisplay } from '../../../shared/acb-tool-displays'
 import { recordMentionHref } from '../../../shared/record-mentions'
 import type { RecordTurnAccess } from '../../records/api'
 import type { ExtraRecordTools, RecordToolDescriptor } from '../../records/tools'
-import { applyStoryChanges, nextNumber, spot, type Replaced, type StoryChanges } from './changes'
+import { applyStoryChanges, nextNumber, spot, twoBoxes, type Replaced, type StoryChanges } from './changes'
 
 /** The longest answer of a read; a longer story is read by its numbers. */
 const READ_MAX = 50_000
@@ -50,6 +50,7 @@ const WRITE: RecordToolDescriptor = {
       redraw: z.object({ flow: text, rev: z.number().int().min(0).describe('work_story_read の答えの rev') }).strict().optional().describe('図を丸ごと描き直す時だけ。説明は残る'),
       notes: z.array(noteChange).optional().describe('add はその番号に1つ足す。set はその番号の説明を全部入れ替える（[] で消す）'),
       open: z.array(noteChange).optional().describe('まだ決まっていない事。add と set は notes と同じ'),
+      same_box: z.array(at).optional().describe('同じ箱のまま言い方を変えた番号と、消した箱を戻した番号。説明はその箱に付いたまま。別の箱にする時は入れない'),
       from: z.array(origin).optional().describe('箱を分けた・まとめた時の、元の番号'),
     }).strict().optional().describe('直す時。変える所だけを渡す'),
   }).strict(),
@@ -66,7 +67,7 @@ const INSTRUCTIONS =
   '次に聞く所は、答えの bare（説明がまだの箱）と open から、仕組みを作る時に止まる所を選ぶ。' +
   '裏で次を思い浮かべ、その仕事で効く抜けだけを聞く（一覧を見せない・順に埋めない）：目的と終わりの印、始まるきっかけ、見る資料、数字や日付が食い違った時の正しい方、関わる人、だれがしてよいか、判断の決め手、次へ移る条件と差し戻し、何日待ちいつ催促するか、例外、使う道具や場所、二度やったらどうなるか、前回からの学び、かかる時間。' +
   '箱ごとに、何を見て決めたかも聞く。「決まっていない」「分からない」は埋めず、その箱の open に残す。本人が「もういい」と言ったらそこで終え、残りは open に置く。' +
-  '答えを受け取るたびに書き、会話には「①〜③に書きました」のような1行と、作った時の link だけを出す。図や説明の全文を会話に書かない。違うと言われたら、その番号から外して正しい番号へ移す。人に渡すのは、メンバーが画面で押す。あなたは渡せない。その仕事を話した人（記録の担当）がほかの人なら、直した物は、話した人への提案になると伝える。'
+  '答えを受け取るたびに書き、会話には「①〜③に書きました」のような1行と、作った時の link だけを出す。図や説明の全文を会話に書かない。答えに replaced がある時は、消えた物・替わった物を「③の『控えは紙』を消しました」のように1行で伝える。違うと言われたら、その番号から外して正しい番号へ移す。人に渡すのは、メンバーが画面で押す。あなたは渡せない。その仕事を話した人（記録の担当）がほかの人なら、直した物は、話した人への提案になると伝える。'
 
 interface StoryView {
   title: string
@@ -102,6 +103,8 @@ export function createWorkStoryTools(access: RecordTurnAccess, signal?: AbortSig
   async function create(given: Pick<WorkStory, 'title' | 'trouble' | 'flow' | 'notes' | 'open'>): Promise<string> {
     const numbered = (notes: WorkStory['notes']) => notes.map(n => ({ ...n, at: spot(n.at) }))
     const story: WorkStory = { format: WORK_STORY_FORMAT, ...given, notes: numbered(given.notes), open: numbered(given.open), from: [] }
+    const twice = twoBoxes(story.flow)
+    if (twice.length > 0) return err('この番号に、違う言葉の箱が2つあります。箱ごとに別の番号を付けてください。何も作っていません。', 'TWO_BOXES', { numbers: twice })
     const problems = workStoryProblems(story)
     if (problems.length > 0) return err('仕事の説明の形になりませんでした。何も作っていません。', 'BAD_STORY', { problems: problems.slice(0, 20) })
     const made = await access.call('POST', '/work-stories', { story, requestId: newId() }, signal) as { id: string; rev: number }
@@ -116,7 +119,7 @@ export function createWorkStoryTools(access: RecordTurnAccess, signal?: AbortSig
       const from = await standing(id)
       if (!from) return err('この仕事の説明には、続きを書ける文がありません。', 'NOTHING_TO_CHANGE')
       const done = applyStoryChanges(from.story, changes, { rev: from.rev, base: from.baseStory })
-      if (!done.ok) return JSON.stringify(done)
+      if (!done.ok) { const { ok: _no, error, code, ...more } = done; return err(error, code, more) }
       const takes = JSON.stringify(done.replaced)
       if (meant !== null && takes !== meant) return err('同じ所が、ほかの相談で書き変わりました。もう一度読んでから直してください。何も変えていません。', 'DRAFT_MOVED')
       try {

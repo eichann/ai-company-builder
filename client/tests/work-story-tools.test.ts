@@ -4,6 +4,9 @@
  * - only the places handed over change; all of a call's changes stand or none does; what a change took away is answered;
  * - a draft that moved is changed where it stands now, once, and never when that takes away what another consultation wrote; a picture drawn from an older draft is not put over a newer one;
  * - a number the earlier version gives to another box is not given to a new one;
+ * - an explanation stays with the box it was said about: a number never holds two boxes, and a number with explanations does not
+ *   become another box unless the AI names it; every box gone or renamed is answered;
+ * - the person sees which numbers were written, and a refused call never reads as written;
  * - no answer to a write is never said to be a failure;
  * - a long story is answered by its numbers, with what was not read named;
  * - nobody present (a run): no tools; a token that only reads: no writing.
@@ -13,6 +16,8 @@ import assert from 'node:assert/strict'
 import { createWorkStoryTools } from '../electron/features/work-stories/tools'
 import { RecordsApiError, type RecordTurnAccess } from '../electron/records/api'
 import type { WorkStory } from '../../shared/core/work-story'
+import { recordToolDisplay } from '../shared/acb-tool-displays'
+import { failureOf, toolLineOf } from '../shared/tool-display'
 
 const ID = 'work_story-0123456789ab'
 const story = (over: Partial<WorkStory> = {}): WorkStory => ({
@@ -60,7 +65,7 @@ test('only what is handed over changes: the rest of what the person said is save
     flow: story().flow.replace('s3["渡す"]', 's3["渡して控えに書く"]\n  s3 --> s5["月末に数える"]'),
     notes: [{ at: 's2>s4', text: '残り2個から' }, { at: 's3', text: '控えは紙' }, { at: 's1', text: '口頭で来る' }, { at: 's1', text: '月に4回' }],
   }) })
-  assert.deepEqual(said.replaced, [{ kind: 'notes', at: 's1', was: ['たまにメール'] }])
+  assert.deepEqual(said.replaced, [{ kind: 'box', at: 's3', was: ['渡す'], now: '渡して控えに書く' }, { kind: 'notes', at: 's1', was: ['たまにメール'] }])
   assert.deepEqual(said.bare.map(b => b.at), ['s2', 's5', 's4'])
   assert.equal(said.next_number, 's6')
 })
@@ -112,6 +117,50 @@ test('after handing over: the first change starts from the newest version, and a
   assert.equal((await w.write({ id: ID, changes: { title: '備品' } })).next_number, 's5')
   // The same box put back is the same box.
   assert.equal((await again('s4["注文する"]')).rev, 3)
+})
+
+test('two consultations that each add a box under the same number: the second is refused, so their explanations never mix', async () => {
+  const w = world({ rev: 1, base: null, story: story() })
+  await w.write({ id: ID, changes: { picture: [{ find: 's4["注文する"]', replace: 's4["注文する"]\n  s4 --> s5["届いたら確かめる"]' }], notes: [{ at: 's5', add: '数を見る' }] } })
+  const after = structuredClone(w.state.draft)
+  const said = await w.write({ id: ID, changes: { picture: [{ find: 's3["渡す"]', replace: 's3["渡す"]\n  s3 --> s5["名前を控える"]' }], notes: [{ at: 's5', add: 'ノートに書く' }] } })
+  assert.deepEqual([said.code, said.numbers, said.next_number], ['TWO_BOXES', ['s5'], 's6'])
+  assert.deepEqual(w.state.draft, after)
+  assert.equal((await w.write({ create: { title: '備品', trouble: '', flow: 'flowchart TD\n  s1["頼まれる"] --> s1["渡す"]' } })).code, 'TWO_BOXES')
+})
+
+test('numbers given anew by a redrawing: an explanation does not move to another box, unless the AI names the box as the same one', async () => {
+  const w = world({ rev: 1, base: null, story: story({ notes: [{ at: 's3', text: '控えは紙' }, { at: 's2>s4', text: '残り2個から' }], open: [] }) })
+  const swapped = story().flow.replace('s3["渡す"]', 's3["注文する"]').replace('s4["注文する"]', 's4["渡す"]')
+  const said = await w.write({ id: ID, changes: { redraw: { rev: 1, flow: swapped } } })
+  assert.deepEqual([said.code, said.boxes], ['EXPLAINED_BOX', [{ at: 's3', was: '渡す', now: '注文する' }, { at: 's4', was: '注文する', now: '渡す' }]])
+  assert.deepEqual(w.state.writes, [])
+  // The same box said in other words; and a box without explanations: both saved, both told.
+  const reworded = await w.write({ id: ID, changes: { same_box: ['s3'], redraw: { rev: 1, flow: story().flow.replace('渡す', '手渡しする').replace('頼まれる', '口頭で頼まれる') } } })
+  assert.deepEqual(reworded.replaced, [{ kind: 'box', at: 's1', was: ['頼まれる'], now: '口頭で頼まれる' }, { kind: 'box', at: 's3', was: ['渡す'], now: '手渡しする' }])
+  // Explained anew in the same call: nothing old is left to sit at the wrong box.
+  assert.equal((await w.write({ id: ID, changes: { notes: [{ at: 's3', set: ['倉庫で'] }], picture: [{ find: '手渡しする', replace: '棚に置く' }] } })).rev, 3)
+})
+
+test('a box taken away: told, and its number is not another box\'s while its explanations are there', async () => {
+  const w = world({ rev: 1, base: null, story: story() })
+  const gone = await w.write({ id: ID, changes: { picture: [{ find: '\n  s2 -->|いいえ| s4["注文する"]', replace: '' }] } })
+  assert.deepEqual([gone.replaced, gone.next_number], [[{ kind: 'box', at: 's4', was: ['注文する'] }], 's5'])
+  const again = (box: string, more = {}) => w.write({ id: ID, changes: { picture: [{ find: 's3["渡す"]', replace: `s3["渡す"] --> ${box}` }], ...more } })
+  const said = await again('s4["部長に聞く"]')
+  assert.deepEqual([said.code, said.boxes], ['EXPLAINED_BOX', [{ at: 's4', now: '部長に聞く' }]])
+  // The same box put back, named as such.
+  assert.equal((await again('s4["注文する"]', { same_box: ['s4'] })).rev, 3)
+})
+
+test('the row in the consultation names the numbers written, and a refused call reads as refused', async () => {
+  const detail = (input: unknown) => toolLineOf('mcp__acb_records__work_story_write', input, recordToolDisplay('work_story_write')).detail
+  assert.equal(detail({ id: ID, changes: { notes: [{ at: 's5', add: 'a' }, { at: 's3', set: [] }], open: [{ at: 's2 > s4', add: 'b' }, { at: 'all', add: 'c' }] } }), '2→4・3・5番、全体')
+  assert.equal(detail({ id: ID, changes: { picture: [{ find: 's3["渡す"]', replace: 's3["渡す"] --> s12{"足りるか"}' }] } }), '12番')
+  assert.equal(detail({ id: ID, changes: { redraw: { rev: 1, flow: 'x' }, notes: [{ at: 's3', add: 'a' }] } }), '図の描き直し、3番')
+  assert.equal(detail({ id: ID, changes: { notes: Array.from({ length: 30 }, (_, i) => ({ at: `s${i + 1}`, add: 'a' })) } }), '1・2・3・4・5・6・7・8番など30か所')
+  const w = world({ rev: 1, base: null, story: story() })
+  assert.ok(failureOf('output-available', undefined, await w.tools!.execute('work_story_write', { id: ID, changes: { picture: [{ find: 'どこにも無い', replace: '' }] } })))
 })
 
 test('making one: the record is linked by its id; no answer from the server is never said to be a failure', async () => {

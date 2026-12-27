@@ -14,14 +14,17 @@ export interface StoryChanges {
   redraw?: { flow: string; rev: number }
   notes?: NoteChange[]
   open?: NoteChange[]
+  /** Numbers whose words change while the box stays the same one, or a box put back: its explanations are still about it. */
+  same_box?: string[]
   /** New boxes that were split or merged from others; each entry replaces that box's own (`was` empty: none). */
   from?: Array<{ at: string; was: string[] }>
 }
 
-export interface Replaced { kind: 'notes' | 'open' | 'title' | 'trouble'; at?: string; was: string[] }
+/** `box`: a box gone from the picture, or (`now`) one that reads otherwise. */
+export interface Replaced { kind: 'notes' | 'open' | 'title' | 'trouble' | 'box'; at?: string; was: string[]; now?: string }
 export type Applied =
   | { ok: true; story: WorkStory; replaced: Replaced[] }
-  | { ok: false; code: 'NOT_ONE_PLACE' | 'DRAWN_FROM_ANOTHER' | 'NUMBER_USED' | 'BAD_STORY'; error: string; [detail: string]: unknown }
+  | { ok: false; code: 'NOT_ONE_PLACE' | 'DRAWN_FROM_ANOTHER' | 'NUMBER_USED' | 'TWO_BOXES' | 'EXPLAINED_BOX' | 'BAD_STORY'; error: string; [detail: string]: unknown }
 
 /** A number however it was written: `s2 > s4` is `s2>s4`. */
 export const spot = (at: string) => at.normalize('NFC').replace(/\s+/g, '')
@@ -39,9 +42,21 @@ export function applyStoryChanges(before: WorkStory, changes: StoryChanges, now:
     }
     flow = parts.join(replace)
   }
-  const reused = usedNumbers(before, flow, now.base)
+  const drawn = flow !== before.flow
+  const twice = drawn ? twoBoxes(flow) : []
+  if (twice.length > 0) {
+    return { ok: false, code: 'TWO_BOXES', numbers: twice, next_number: nextNumber([before, now.base]), error: 'この番号に、違う言葉の箱が2つできます。work_story_read で今の図を読み、新しい箱には next_number からの番号を付けてください。言い方を変えるだけなら、図の中の同じ番号を全部そろえてください。何も変えていません。' }
+  }
+  const same = new Set(changes.same_box?.map(spot))
+  const reused = usedNumbers(before, flow, now.base).filter(at => !same.has(at))
   if (reused.length > 0) {
     return { ok: false, code: 'NUMBER_USED', numbers: reused, next_number: nextNumber([before, now.base]), error: 'この番号は、前の版で別の箱に使っています。新しい箱には next_number からの番号を付けてください。何も変えていません。' }
+  }
+  const had = readFlow(before.flow).boxes
+  const has = drawn ? readFlow(flow).boxes : had
+  for (const [at, was] of had) {
+    const words = has.get(at)
+    if (words !== was) replaced.push({ kind: 'box', at, was: [was], ...(words === undefined ? {} : { now: words }) })
   }
   const field = (kind: 'title' | 'trouble'): string => {
     const said = changes[kind]
@@ -62,10 +77,24 @@ export function applyStoryChanges(before: WorkStory, changes: StoryChanges, now:
     ...before, title: field('title'), trouble: field('trouble'), flow, notes: list('notes'), open: list('open'),
     from: [...before.from.filter(o => !origins.some(n => n.at === spot(o.at))), ...origins.filter(o => o.was.length > 0)],
   }
+  // What was said about a number stays with the box it was said about: another box there would take it for its own.
+  const stays = [...before.notes, ...before.open].filter(n => [...story.notes, ...story.open].some(m => spot(m.at) === spot(n.at) && m.text === n.text))
+  const explained = new Set(stays.flatMap(n => spot(n.at).split('>')))
+  const known = now.base ? readFlow(now.base.flow).boxes : null
+  const others = [...has].filter(([at, words]) => explained.has(at) && !same.has(at) && had.get(at) !== '' && had.get(at) !== words && (had.has(at) || known?.get(at) !== words))
+  if (others.length > 0) {
+    return {
+      ok: false, code: 'EXPLAINED_BOX', boxes: others.slice(0, 20).map(([at, words]) => ({ at, was: had.get(at), now: words })), next_number: nextNumber([before, now.base]),
+      error: 'この番号には前の箱の説明が残っていて、別の箱に付いてしまいます。別の箱なら next_number からの番号を付けてください。同じ箱の言い方を変えるだけの時と、消した箱を戻す時は、その番号を same_box に入れてください。何も変えていません。',
+    }
+  }
   const problems = workStoryProblems(story)
   return problems.length === 0 ? { ok: true, story, replaced }
     : { ok: false, code: 'BAD_STORY', problems: problems.slice(0, 20), error: '仕事の説明の形になりませんでした。何も変えていません。' }
 }
+
+/** Numbers that hold two boxes in a picture. */
+export const twoBoxes = (flow: string): string[] => [...readFlow(flow).twoWords]
 
 /** New boxes under a number the version it is based on gives to another box: the comparison would take them for that box. */
 function usedNumbers(before: WorkStory, flow: string, base: WorkStory | null): string[] {

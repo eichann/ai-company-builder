@@ -112,6 +112,24 @@ function coreThingName(type: unknown): string | undefined {
 const say = (label: string, running: string, many: string, describe?: ToolDisplay['describe']): ToolDisplay => ({ label, running, many, ...(describe ? { describe } : {}) })
 const records = (name: string) => `mcp__acb_records__${name}`
 
+/** Where a 「仕事の説明」 was written: 「3・5番、全体」, a new one by its title. The numbers are the ones the person sees on the picture. */
+function storyDetail(input: Record<string, unknown>): string | undefined {
+  const list = (v: unknown) => (Array.isArray(v) ? v : []) as Array<Record<string, unknown>>
+  const { title } = (input.create ?? {}) as Record<string, unknown>
+  if (typeof title === 'string') return shortText(title)
+  const c = (input.changes ?? {}) as Record<string, unknown>
+  // A box of the picture is written when its words are in the new text and not in the old one.
+  const drawn = list(c.picture).flatMap(p => [...String(p.replace).matchAll(/s(\d{1,9})\s*[[({][^\n]*?[\])}]+/g)].filter(m => !String(p.find).includes(m[0])).map(m => `s${m[1]}`))
+  const at = [...new Set([...[...list(c.notes), ...list(c.open)].map(n => String(n.at).replace(/\s+/g, '')), ...drawn])]
+  const numbers = at.filter(a => /^s\d+(>s\d+)?$/.test(a)).map(a => a.replace(/s/g, '').replace('>', '→')).sort((a, b) => parseInt(a) - parseInt(b))
+  const shown = numbers.slice(0, 8).filter((_, i) => numbers.slice(0, i + 1).join('・').length <= 24)
+  return [
+    c.redraw ? '図の描き直し' : '',
+    shown.length > 0 ? `${shown.join('・')}番${shown.length < numbers.length ? `など${numbers.length}か所` : ''}` : '',
+    at.includes('all') ? '全体' : '', at.includes('any') ? 'いつでも起こる事' : '',
+  ].filter(Boolean).join('、') || (c.picture ? '図' : undefined)
+}
+
 /** What the other AI was shown: 「この相談とファイル 2 件を見せました」 (never a path or the question). */
 function shownDetail(input: Record<string, unknown>): string | undefined {
   const files = countOf(input.files)
@@ -160,7 +178,7 @@ export const ACB_TOOL_DISPLAYS: Readonly<Record<string, ToolDisplay>> = {
   [records('minutes_propose_bundle')]: say('会議を案件などにつなぐ案をカードにしました', '会議を案件などにつなぐ案を用意しています', '会議を案件などにつなぐ案を {n} 件カードにしました'),
   [records('decisions_record')]: say('決めたことを残しました', '決めたことを残しています', '決めたことを {n} 件残しました', input => shortText(input.title)),
   [records('work_story_read')]: say('仕事の説明を読みました', '仕事の説明を読んでいます', '仕事の説明を {n} 回読みました'),
-  [records('work_story_write')]: say('仕事の説明に書きました', '仕事の説明に書いています', '仕事の説明に {n} 回書きました'),
+  [records('work_story_write')]: say('仕事の説明に書きました', '仕事の説明に書いています', '仕事の説明に {n} 回書きました', storyDetail),
   [records('reply_context')]: say('返事の前に、相手と件の記録を調べました', '返事の前に、相手と件の記録を調べています', '返事の前に、相手と件の記録を {n} 回調べました'),
   [records('mail_recipients')]: say('宛先の候補を調べました', '宛先の候補を調べています', '宛先の候補を {n} 回調べました'),
   [records('mail_draft_show')]: say('メールの下書きを出しました', 'メールの下書きを出しています', 'メールの下書きを {n} 件出しました'),

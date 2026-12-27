@@ -84,6 +84,8 @@ export function workStoryProblems(value: unknown): string[] {
 export interface FlowReading {
   /** Every box by its id, numbered or not, with its words ('' when it has none). */
   boxes: Map<string, string>
+  /** Boxes written with two different words: two boxes under one number (`boxes` has the later one). */
+  twoWords: Set<string>
   /** Every arrow as `s3>s5`, with its words (one entry per arrow drawn). */
   arrows: Map<string, string[]>
 }
@@ -108,9 +110,10 @@ function inside(s: string): string {
  */
 export function readFlow(flow: string): FlowReading {
   const boxes = new Map<string, string>()
+  const twoWords = new Set<string>()
   const arrows = new Map<string, string[]>()
   const head = /^[ \t]*(?:flowchart|graph)\b(?:[ \t]+(?:TB|TD|BT|LR|RL)\b)?/m.exec(flow)
-  if (!head) return { boxes, arrows }
+  if (!head) return { boxes, arrows, twoWords }
   // Words are put aside first (quoted, on an arrow, in a box), so that nothing written in them reads as an arrow.
   const kept: string[] = []
   const aside = (m: string) => `\uE000${kept.push(m) - 1}\uE001`
@@ -127,7 +130,10 @@ export function readFlow(flow: string): FlowReading {
   const boxOf = (s: string, alone: boolean): string | null => {
     const m = /^([\p{L}\p{N}_]+)@?(?:(\uE000\d+\uE001)|:::|$)/u.exec(s.trim())
     if (!m || (alone && !m[2])) return null
-    if (m[2] || !boxes.has(m[1])) boxes.set(m[1], m[2] ? words(m[2]) : '')
+    const said = m[2] ? words(m[2]) : ''
+    const had = boxes.get(m[1])
+    if (said && had && said !== had) twoWords.add(m[1])
+    if (m[2] || had === undefined) boxes.set(m[1], said)
     return m[1]
   }
   let drawn = 0
@@ -144,14 +150,14 @@ export function readFlow(flow: string): FlowReading {
       if (onArrow && kept[Number(onArrow[1])].startsWith('|')) { said = words(onArrow[0]); next = next.slice(onArrow[0].length) }
       const after = next.split('&').map(s => boxOf(s, false))
       for (const a of before) for (const b of after) {
-        if (++drawn > DRAWN_MAX) return { boxes: new Map(), arrows: new Map() }
+        if (++drawn > DRAWN_MAX) return { boxes: new Map(), arrows: new Map(), twoWords: new Set() }
         if (a !== null && b !== null) arrows.set(`${a}>${b}`, [...(arrows.get(`${a}>${b}`) ?? []), said])
       }
       before = after
     }
-    if (boxes.size > DRAWN_MAX) return { boxes: new Map(), arrows: new Map() }
+    if (boxes.size > DRAWN_MAX) return { boxes: new Map(), arrows: new Map(), twoWords: new Set() }
   }
-  return { boxes, arrows }
+  return { boxes, arrows, twoWords }
 }
 
 const place = (at: string) => at.normalize('NFC').replace(/\s+/g, '')
