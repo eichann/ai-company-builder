@@ -33,7 +33,8 @@ import { logError, logId } from '../lib/error-log'
 import { ok, refuse, type Outcome } from './outcome'
 import { keepPrimed, linkAllowed, recordReader, type KeepRow, type RecordReader, type ConcernedReading } from './record-access'
 import { MAIL_STUB_FIELDS } from '../../shared/core/mail-visibility'
-import { whoAndWhenOnlySummary } from './readable-row'
+import { readableRows, whoAndWhenOnlySummary } from './readable-row'
+import { createWorkStories, type WorkStoryServiceDeps } from './work-stories'
 import { currentTypes, unusedTypeParts, type CurrentType, type RecordIndexer } from './record-index'
 import { SOURCE_FIELD_NAMES, sourceFieldsView, sourceFieldTypes } from './source-fields'
 import type { Role } from '../../shared/core/roles'
@@ -637,6 +638,19 @@ export function createRecordService(deps: RecordServiceDeps) {
   }
 
   return {
+    /** 「仕事の説明」 (work-stories.ts), read by this service's own rule of who reads a record and by no other. */
+    workStories(rest: Pick<WorkStoryServiceDeps, 'transactions' | 'writer' | 'typeOff'>) {
+      const off = (member: Member) => (enabled(member) ? null : refuse('not-found', RECORDS_DISABLED.error, { code: RECORDS_DISABLED.code }))
+      return createWorkStories({
+        ...rest, companyData: deps.companyData, clock, recordsOff: off,
+        opened(member, recordId, type) {
+          const { records, reader } = readView(member)
+          const [row] = readableRows(reader, member, records, records.byIds([recordId]).filter(r => r.type === type))
+          return off(member) ?? (row ? ok(row) : refuse('not-found', RECORD_NOT_FOUND.error, { code: RECORD_NOT_FOUND.code }))
+        },
+      })
+    },
+
     settings(member: Member): Outcome<RecordSettings> {
       const allowed = requireFullAccess(member, ADMIN_ONLY)
       if (!allowed.ok) return allowed

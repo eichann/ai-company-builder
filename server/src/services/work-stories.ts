@@ -12,14 +12,12 @@ import { FEATURE_OFF } from '../../shared/core/features'
 import { workStoryProblems, type WorkStory } from '../../shared/core/work-story'
 import type { Clock } from '../ports/clock'
 import type { CompanyDataSource } from '../ports/company-data'
+import type { RecordRow } from '../ports/records'
 import type { Transactions } from '../ports/transactions'
 import type { WorkStoryVersionRow } from '../ports/work-stories'
 import type { Member } from './access'
 import { ok, refuse, type Outcome, type Refusal } from './outcome'
-import { readableRows } from './readable-row'
-import { recordReader, type ConcernedReading } from './record-access'
 import type { ActorInput, ServiceRecordWriter } from './record-engine'
-import { RECORD_NOT_FOUND, RECORDS_DISABLED } from './records'
 
 export const WORK_STORY_TYPE = 'work_story'
 
@@ -40,7 +38,10 @@ export interface WorkStoryServiceDeps {
   companyData: CompanyDataSource
   transactions: Transactions
   clock: Clock
-  concerned?: ConcernedReading
+  /** The records are off for the company: the answer, else null. */
+  recordsOff: (member: Member) => Refusal | null
+  /** The record of `type` as the member reads it now, else the answer for one that does not exist (records.ts). */
+  opened: (member: Member, recordId: string, type: string) => Outcome<RecordRow>
   writer: Pick<ServiceRecordWriter, 'create'>
   /** The company's switch is off, or the type is kept 「見るだけ」. */
   typeOff: (companyId: string, type: string) => boolean
@@ -51,13 +52,10 @@ const lineOf = ({ version, kind, base, madeBy, madeAt, hash, story }: WorkStoryV
   ({ version, kind, base, madeBy, madeAt, hash, ...(story === null ? { erased: true as const } : {}) })
 
 export function createWorkStories(deps: WorkStoryServiceDeps) {
-  /** The story as the member reads it now, else the answer for one that does not exist. */
+  /** The story as the member reads it now, with what is written of it; else the refusal. */
   function opened(member: Member, storyId: string) {
-    const handle = deps.companyData.forCompany(member.companyId)
-    if (!handle.records.settings().enabled) return refuse('not-found', RECORDS_DISABLED.error, { code: RECORDS_DISABLED.code })
-    const reader = recordReader(member, handle.scopes.listWithRules(), deps.concerned)
-    const [row] = readableRows(reader, member, handle.records, handle.records.byIds([storyId]).filter(r => r.type === WORK_STORY_TYPE))
-    return row ? { ok: true as const, handle, row } : refuse('not-found', RECORD_NOT_FOUND.error, { code: RECORD_NOT_FOUND.code })
+    const read = deps.opened(member, storyId, WORK_STORY_TYPE)
+    return read.ok ? { ok: true as const, row: read.value, written: deps.companyData.forCompany(member.companyId).workStories } : read
   }
 
   function storyIn(body: unknown): { ok: true; story: WorkStory; text: string } | Refusal {
@@ -71,6 +69,8 @@ export function createWorkStories(deps: WorkStoryServiceDeps) {
   return {
     /** Begin one: `{ story }`. The record, read by its speaker alone, and their draft, together or not at all. */
     create(member: Member, actor: ActorInput, body: unknown): Outcome<{ id: string; rev: number }> {
+      const recordsOff = deps.recordsOff(member)
+      if (recordsOff) return recordsOff
       if (deps.typeOff(member.companyId, WORK_STORY_TYPE)) return off()
       const given = storyIn(body)
       if (!given.ok) return given
@@ -80,8 +80,7 @@ export function createWorkStories(deps: WorkStoryServiceDeps) {
           actor: { id: member.userId, kind: actor.kind, source: actor.source ?? null, conversationId: actor.conversationId ?? null },
         })
         if (!made.ok) {
-          return made.reason === 'feature-off' ? off() : made.reason === 'records-off' ? refuse('not-found', RECORDS_DISABLED.error, { code: RECORDS_DISABLED.code })
-            : refuse('bad-request', '仕事の説明を作れませんでした', { code: 'STORY_REFUSED' })
+          return made.reason === 'feature-off' ? off() : refuse('bad-request', '仕事の説明を作れませんでした', { code: 'STORY_REFUSED' })
         }
         const id = made.record.id
         deps.companyData.forCompany(member.companyId).workStories.saveDraft({ storyId: id, userId: member.userId, base: null, story: given.text, updatedAt: deps.clock.now() }, 0)
@@ -92,11 +91,11 @@ export function createWorkStories(deps: WorkStoryServiceDeps) {
     get(member: Member, storyId: string): Outcome<StoryView> {
       const found = opened(member, storyId)
       if (!found.ok) return found
-      const { handle, row } = found
-      const d = handle.workStories.draftOf(row.id, member.userId)
+      const { written, row } = found
+      const d = written.draftOf(row.id, member.userId)
       return ok({
         id: row.id, title: row.title, writable: !deps.typeOff(member.companyId, WORK_STORY_TYPE),
-        versions: handle.workStories.versions(row.id).map(lineOf),
+        versions: written.versions(row.id).map(lineOf),
         draft: d && { rev: d.rev, base: d.base, story: JSON.parse(d.story) as WorkStory, updatedAt: d.updatedAt },
       })
     },
@@ -105,8 +104,8 @@ export function createWorkStories(deps: WorkStoryServiceDeps) {
     version(member: Member, storyId: string, version: number): Outcome<StoryVersionLine & { story: WorkStory | null }> {
       const found = opened(member, storyId)
       if (!found.ok) return found
-      const row = Number.isInteger(version) ? found.handle.workStories.version(found.row.id, version) : null
-      if (!row) return refuse('not-found', RECORD_NOT_FOUND.error, { code: RECORD_NOT_FOUND.code })
+      const row = Number.isInteger(version) ? found.written.version(found.row.id, version) : null
+      if (!row) return refuse('not-found', 'この版は見つかりません', { code: 'STORY_VERSION_NOT_FOUND' })
       return ok({ ...lineOf(row), story: row.story === null ? null : JSON.parse(row.story) as WorkStory })
     },
 
@@ -122,11 +121,11 @@ export function createWorkStories(deps: WorkStoryServiceDeps) {
       if (!given.ok) return given
       const { rev, base } = body as { rev?: unknown; base?: unknown }
       if (typeof rev !== 'number' || !Number.isInteger(rev) || rev < 0) return refuse('bad-request', 'rev: the draft you read (0: none)', { code: 'REV_REQUIRED' })
-      const { handle, row } = found
-      if (base !== null && !(typeof base === 'number' && Number.isInteger(base) && handle.workStories.version(row.id, base))) {
+      const { written, row } = found
+      if (base !== null && !(typeof base === 'number' && Number.isInteger(base) && written.version(row.id, base))) {
         return refuse('bad-request', 'base: a version of this story, or null', { code: 'BAD_BASE' })
       }
-      const saved = handle.workStories.saveDraft({ storyId: row.id, userId: member.userId, base, story: given.text, updatedAt: deps.clock.now() }, rev)
+      const saved = written.saveDraft({ storyId: row.id, userId: member.userId, base, story: given.text, updatedAt: deps.clock.now() }, rev)
       return saved ? ok({ rev: rev + 1 }) : refuse('conflict', '読んだ後に、この下書きが書き変わりました。もう一度読んでから直してください', { code: 'DRAFT_MOVED' })
     },
   }

@@ -165,7 +165,7 @@ describe('a version', () => {
       { version: 1, kind: 'now', base: null, madeBy: 'tanaka', hash: first.hash }, { version: 2, kind: 'proposal', base: 1, madeBy: 'sato' },
     ])
     expect(ok(stories().version(m('tanaka'), id, 1)).story).toEqual(GRANT)
-    for (const v of [0, 3, Number.NaN, 1.5]) expect(code(stories().version(m('tanaka'), id, v)), String(v)).toBe('RECORD_NOT_FOUND')
+    for (const v of [0, 3, Number.NaN, 1.5]) expect(code(stories().version(m('tanaka'), id, v)), String(v)).toBe('STORY_VERSION_NOT_FOUND')
     for (const change of ["story = '{}'", "kind = 'proposal'", "made_by = 'sato'"]) {
       expect(() => conn.exec(`UPDATE work_story_versions SET ${change} WHERE version = 1`), change).toThrow(/never rewritten/)
     }

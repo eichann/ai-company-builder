@@ -154,7 +154,6 @@ import { wireCloudRuns, wireMemberRunners, wireWorks } from './composition/works
 import { wireGoogle } from './composition/google'
 import { wireEntrustedReminders } from './composition/entrusted-reminders'
 import { wireMeetings } from './composition/meetings'
-import { wireWorkStories } from './composition/work-stories'
 import { wireOutboundMail } from './composition/outbound-mail'
 import { parsePluginRunStep } from './services/plugins'
 import { sendsOneMail } from '../shared/core/plugin-declaration'
@@ -678,8 +677,6 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     roleOf: (companyId, userId) => access.memberOf(companyId, userId)?.role ?? null,
   })
 
-  const workStories = wireWorkStories({ shared, concerned, serviceRecords, typeOff })
-
   // Connector and business plugins (composition/plugins.ts): the shelf, the installs, the connector and what goes through it.
   const { pluginConnector, ...pluginServices } = wirePluginServices({
     shared, repos, pluginsDir: options.pluginsDir !== undefined ? options.pluginsDir : PLUGINS_DIR, upstream, brokerVault, keyBroker, agentStops, agentEvents, features, taskSettings, workSwitches, concerned,
@@ -1143,7 +1140,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     preparedPress,
     okWaivers,
     runQuestions,
-    workStories,
+    workStories: records.workStories({ transactions: shared.transactions, writer: serviceRecords, typeOff }),
     // Where a plugin's sheet is copied: the admin's choice, and emptying rows left behind (services/sheet-copies.ts).
     sheetCopies,
     stepJobs,

@@ -341,8 +341,7 @@
       "type-migration#PlanCheck",
       "type-migration#createTypeMigration",
       "type-retirement#createTypeRetirement",
-      "type-retirement#recordedMigrationRuns",
-      "work-stories#createWorkStories"
+      "type-retirement#recordedMigrationRuns"
     ],
     "mail": [
       "ACB_SEND_WINDOW_AFTER_MS",
@@ -531,7 +530,7 @@
     "foundation": 39,
     "company": 32,
     "permissions": 27,
-    "records": 76,
+    "records": 75,
     "mail": 22,
     "approvals": 18,
     "notices": 4,
