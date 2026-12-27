@@ -119,6 +119,8 @@ export class FakeContents extends EventEmitter {
   loaded() { this.loading = false; this.emit('did-stop-loading') }
   getURL() { return this.url }
   stop() { this.stopped++ }
+  /** The page's window goes, as `window.close()` has it go. */
+  close() { BrowserWindow.made.find(w => w.webContents === this)?.destroy() }
   print() {}
   /** The real input it got, in order; `onInput` is told as each comes (a page may close its window at one). */
   readonly inputs: Array<{ type: string } & Record<string, unknown>> = []
