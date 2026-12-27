@@ -1,6 +1,7 @@
 // What a plan's card may say it writes to (client/shared/browser-plan-targets.ts): only what the app itself was shown.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { BROWSER_OPERATOR_WORK_PREVIEW_PROMPT } from '../shared/browser-frame-writes'
 import { createSeenPlaces, planTargetsOf, shownTargets, TARGET_WORDS, unnamedTargets } from '../shared/browser-plan-targets'
 
 const place = (address: string, title: string, text = '', links: Array<[string, string]> = []) => ({ address, title, text, elements: links.map(([path, name], ref) => ({ ref, role: 'link' as const, name, path, logLabel: '' })) })
@@ -77,4 +78,8 @@ test('never more on the card than the promise takes at once; what is no pointer 
   const long = '長'.repeat(81)
   s.saw(place('/tickets/50', long))
   assert.deepEqual([shownTargets([{ path: '/tickets/50', name: long }], s, [frame('/tickets/{n}/reply')]), shownTargets([{ path: '/tickets/50', name: long.slice(1) }], s, [frame('/tickets/{n}/reply')])], [[], []])
+})
+
+test('the preview is told both where a form sends and how to name what it writes to', () => {
+  for (const told of ['送るボタンの sendsTo', 'targets には、', '"write":<writes の何番目か']) assert.ok(BROWSER_OPERATOR_WORK_PREVIEW_PROMPT.includes(told), told)
 })
