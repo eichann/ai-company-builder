@@ -222,10 +222,22 @@ describe('what is not such an answer', () => {
     expect(JSON.parse(rows()[0].source_id)[0]).toBe((db.prepare('SELECT id FROM outbound_sends WHERE company_id = ? AND message_id = ?').get(CO, second.id) as Json).id)
   })
 
+  it('the card of a mail says its answer is read only where it is: the assignee\'s own, and their app is new enough', async () => {
+    const recordId = await recordOf(VISIT.type)
+    const says = async (user: string) => {
+      const refs = (await good(user, 'POST', '/outbound-recipients', { bundleId: recordId })).recipients
+      return (await good(user, 'POST', '/outbound', { bundleId: recordId, toRefs: [refs[0].ref], subject: `お伺い ${++n}`, body: 'x' })).draft.answerRead
+    }
+    expect([await says(sato.userId), await says(tanaka.userId)]).toEqual([true, undefined])
+    appIs('0.11.0')
+    expect(await says(sato.userId)).toBeUndefined()
+  })
+
   it('what the person themselves answered, though the mail went to them too: starts nothing', async () => {
     const mail = await mailed(await recordOf(VISIT.type), [CUSTOMER, GOOGLE_SEED.member])
-    await comes([mail.number], { from: GOOGLE_SEED.member, to: CUSTOMER, labelIds: ['SENT'] })
-    expect(rows()).toEqual([])
+    const came = await comes([mail.number], { threadId: 'srthread-own' })
+    await comes([mail.number, `<${came}@outside.example>`], { threadId: 'srthread-own', from: GOOGLE_SEED.member, to: CUSTOMER, labelIds: ['SENT'] })
+    expect(waits().map(w => w[2])).toEqual(['ANSWERED'])
   })
 
   it('a mail sent before the business had the step: its answer starts nothing', async () => {
