@@ -195,6 +195,12 @@ KIT=(
   client/shared/ client/electron/ client/src/ client/tests/plugin-demo/
   server/src/ admin/src/ admin/app/
   server/tests/fakes/hubspot/ server/tests/fixtures/plugins/sample-hub/ server/tests/helpers/concerned.ts
+  # The tests `check` names for each line that says ACB refuses (plugin-kit/src/step-reach.ts `PROOFS`): their titles are read.
+  server/tests/integration/permission-paths.test.ts server/tests/integration/plugin-run-gate.test.ts
+  server/tests/integration/plugin-steps.test.ts server/tests/integration/step-job-runs.test.ts
+  server/tests/integration/step-event-runs.test.ts server/tests/integration/approvals.test.ts
+  server/tests/integration/outbound-mail.test.ts client/tests/ai-turn-unattended.test.ts
+  client/tests/plugin-step-turns.test.ts client/tests/job-step-runs.test.ts client/tests/step-deliverable-folder.test.ts
 )
 
 pathspecs() {
