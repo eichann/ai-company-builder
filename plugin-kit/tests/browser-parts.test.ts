@@ -70,14 +70,18 @@ test('画面のたどり方・アドレス・権限は、書く場所が無い',
   for (const key of ['url: /orders', 'steps: [押す]', 'selector: "#a"', 'writes: []', 'who: [admin]']) assert.match(refused(`${ORDERS}${key}\n`), /知らない項目/, key)
   assert.match(refused(but(ORDERS, 'site: sales.example.com', 'site: https://sales.example.com/orders')), /site/)
   assert.match(refused(but(ORDERS, 'label: 出荷日, kind: date', 'label: 出荷日, kind: date, script: x')), /知らない項目「script」/)
-  // Free words of a site are no answer.
-  assert.match(refused(but(ORDERS, 'label: 出荷日, kind: date', 'label: 備考, kind: text')), /自由な文は返せません/)
+  // Free words have no kind: read as they stand, for a text field alone (a write's receipt always has one).
+  assert.equal(parse(but(ORDERS, 'label: 出荷日, kind: date', 'label: 備考')).gives.shipped_on.kind, 'text')
+  assert.match(refused(but(ORDERS, 'label: 出荷日, kind: date', 'label: 備考, kind: text')), /kind を書きません/)
+  assert.match(refused(`${TRAINING}gives: { no: { label: 受付番号 } }\n`), /kind は/)
 })
 
 test('読む手順は、どの1件かと、無ければ答えにならない物を必ず言う', () => {
   assert.match(refused(but(ORDERS, ', key: true, heading: [注文番号]', '')), /key: true/)
   assert.match(refused(but(ORDERS, 'kind: code, key: true', 'kind: number, key: true')), /code か text/)
-  assert.match(refused(but(ORDERS, 'key: true, heading: [注文番号]', 'key: true')), /heading/)
+  // Where to look and how the site says a choice may be left out: the reader judges.
+  assert.deepEqual(parse(but(but(ORDERS, 'key: true, heading: [注文番号]', 'key: true'), 'options: { waiting: [未出荷, 準備中], shipped: [出荷済み] }', 'options: [waiting, shipped]')).gives.state.options, { waiting: [], shipped: [] })
+  assert.match(refused(but(ORDERS, 'options: { waiting: [未出荷, 準備中], shipped: [出荷済み] }', 'options: [waiting, waiting]')), /options/)
   assert.match(refused(but(ORDERS, ', required: true', '')), /required: true/)
   assert.match(refused(but(SEATS, 'kind: text, key: true, heading: [講座名]', 'kind: text, key: true, heading: [残席]')), /同じ heading/)
 })

@@ -4,8 +4,9 @@
  * that share nothing (a list over two pages; a search and a page each) and two businesses on one of them.
  *
  * - the AI names the Skill and the record; the number is the record's, letter for letter, and never told to the AI;
- * - a value is taken only of that very thing, under its heading and of its kind; an unknown word, the same number twice, a
- *   number that is only like it and a signed-out page give none, and the AI is told what was not read;
+ * - reading is the AI's, whatever the page's layout and words; the app refuses what a machine can tell is wrong (words or a
+ *   number not on the page, the same number twice, another row's, a scale, not of its kind) and says which was not read;
+ * - what the app cannot vouch for itself is told as the AI's reading, with the page's line, to the person alone;
  * - it goes into that record, at the version it was read for, into the field it was read for, of the same kind: nowhere else;
  * - the AI never gets a number (an identifier) or a line of the page: a number, a date and the company's own option alone.
  */
@@ -21,7 +22,7 @@ import { createRecordTools } from '../electron/records/tools'
 import { createRecordsApi } from '../electron/records/api'
 import type { PreviewOperator } from '../electron/features/browser/preview'
 import { BROWSER_BROWSE_WORDS } from '../shared/browser-browse'
-import { askedLines, CARRIED_WORDS, withCarriedValues } from '../shared/browser-carried'
+import { askedLines, carriedNote, carriedToRecord, carriedWordsForAi, CARRIED_WORDS, splitCarriedNote, withCarriedValues } from '../shared/browser-carried'
 import { readCarriedRecordedCard } from '../shared/carried-recorded-card'
 import type { AppCardPart } from '../shared/app-card'
 import { pointPage, type PointPage } from '../shared/browser-point'
@@ -249,9 +250,12 @@ test('whatever row the AI points at, a value of another order is never taken: ev
     for (const { key, why } of MADE_SITES.orders.cases) {
       const own = drawn.lines.filter(l => l.cells?.[0] === key)
       for (const line of drawn.lines) {
-        const answer = JSON.stringify({ answers: [2, 3, 4].map((c, i) => ({ item: i + 1, line: drawn.lines.indexOf(line) + 1, words: line.cells?.[c] || line.text, altered: false })) })
+        const answer = JSON.stringify({ answers: [2, 3, 4].map((c, i) => ({ item: i + 1, line: drawn.lines.indexOf(line) + 1, words: line.cells?.[c] || line.text, altered: false, means: 'shipped' })) })
         const got = readPart(answer, op, names, drawn, key)!
-        if (own.length !== 1 || line !== own[0]) assert.ok(got.every(g => g.value.kind === 'unsure'), `${key} ${why} ${line.text}`)
+        if (own.length !== 1 || line !== own[0]) {
+          // A line that is no order's row (a title) is for the AI to judge: never told as the app's own.
+          assert.deepEqual(got.filter(g => g.value.kind !== 'unsure' && (own.length !== 1 || line.cells !== null || !g.byAi)), [], `${key} ${why} ${line.text}`)
+        }
       }
     }
   }
@@ -337,18 +341,231 @@ test('the AI\'s word that a value is not what it says as it stands stops a day, 
   assert.deepEqual(read(true), [null, 'altered', 'altered', 'altered'])
 })
 
-test('a number, a day or an identifier with anything beside it in its cell is unread, never a part of it nor the other way round', () => {
+test('a page made in another way is read by the AI: other headings, a card of headings and values, a sentence, other words for a choice', () => {
+  const op = operationOf(MADE_SITES.orders)
+  const pages: Array<[PointPage, Array<[line: number, words: string]>]> = [
+    [page(['番号', '配送ステータス', '発送日', '数量'], ['42', 'お届け中', '2026/12/20', '3個']), [[2, 'お届け中'], [2, '2026/12/20'], [2, '3']]],
+    [page('注文番号', '42', '出荷状況', '発送しました', '出荷日', '2026/12/20', '個数', '3'), [[4, '発送しました'], [6, '2026/12/20'], [8, '3']]],
+    [page('ご注文 42 は 2026/12/20 に発送しました。個数は3です。'), [[1, '発送しました'], [1, '2026/12/20'], [1, '3']]],
+    [page(['注文番号', '#42'], ['配送', '出荷済み'], ['発送日', '2026/12/20'], ['数', '3']), [[2, '出荷済み'], [3, '2026/12/20'], [4, '3']]],
+  ]
+  const names = Object.keys(op.gives)
+  const answer = (at: Array<[number, string]>, choice = 'shipped') => JSON.stringify({ answers: at.map(([line, words], i) => ({ item: i + 1, line, words, altered: false, ...(i === 0 ? { means: choice } : {}) })) })
+  for (const [p, at] of pages) {
+    assert.deepEqual(readPart(answer(at), op, names, p, '42')!.map(r => [(r.value as { value?: unknown }).value, !!r.byAi]), [['shipped', true], ['2026-12-20', true], [3, true]], p.lines[0].text)
+    // Held to the page: words that are not there, a choice the company does not have, a number that is not on the page.
+    assert.equal(readPart(answer([[at[0][0], '配達済み'], ...at.slice(1)] as typeof at), op, names, p, '42')![0].value.kind, 'unsure')
+    assert.equal(readPart(answer(at, 'lost'), op, names, p, '42')![0].value.kind, 'unsure')
+    assert.ok(readPart(answer(at), op, names, p, '43')!.every(r => r.why === 'not-there'))
+  }
+  // The company's own word for another choice is not read otherwise, and a part of a number is no number: the whole of it is read, or nothing.
+  const said = page('注文 42', '未出荷', '1,200 個', '-3', 'A-3')
+  assert.deepEqual(readPart(answer([[2, '未出荷'], [2, '出荷'], [4, '3'], [3, '200'], [5, '3'], [3, '1,200']]), op, ['ship_state', 'ship_state', 'pieces', 'pieces', 'pieces', 'pieces'], said, '42')!.map(r => (r.value as { value?: unknown }).value), [undefined, undefined, undefined, undefined, undefined, 1200])
+})
+
+test('the AI\'s reading goes in and is said as such to the person, with the line; the AI is not told the line', async () => {
+  const w = await world({ files: { 'operation.yaml': MADE_SITES.orders.operation.replace('heading: [出荷状況]', 'heading: [配送]').replace('出荷日, kind: date', '出荷日, kind: date, heading: [出た日]') } },
+    [go('/orders?page=1'), DONE, p => points(['42', '出荷済み'], ['42', '2026/12/20'], null)(p).replace('"altered":false}', '"altered":false,"means":"shipped"}')])
+  const words = await w.ask()
+  assert.equal(words.split(CARRIED_WORDS.byAi.whole).length, 3)
+  assert.doesNotMatch(words, /あおば商店/)
+  await w.put({ ship_state: '<<読んだ値1>>', shipped_on: '<<読んだ値2>>' })
+  assert.deepEqual(w.writes[0].body.args, { ship_state: 'shipped', shipped_on: '2026-12-20' })
+  assert.match(readCarriedRecordedCard(w.cards[0].data)!.items[0].aiLine!, /42 \| あおば商店 \| 出荷済み/)
+  assert.deepEqual(splitCarriedNote(w.writes[0].body.note!).carried.map(c => c.byAi), ['whole', 'whole'])
+})
+
+test('without a kind the words go into a text field as they stand, and the AI is told only that there are some', async () => {
+  const w = await world({ type: 'course', site: 'papers', fields: { trainee_no: 'T-0114' }, files: { 'operation.yaml': `contract: 0
+label: コースを調べる
+about: 受講番号の1人分について、コースの名前を答える
+effect: read
+site: training.example.test
+takes: { trainee_no: { label: 受講番号, kind: code, key: true } }
+gives: { course: { label: コース, required: true } }
+` } }, [go('/results/8'), DONE, points(['コース', '溶接'])])
+  const words = await w.ask({ with: { course: 'certificate_no' } })
+  assert.match(words, new RegExp(CARRIED_WORDS.text))
+  assert.doesNotMatch(words, /溶接/)
+  await w.put({ certificate_no: '<<読んだ値1>>' })
+  assert.deepEqual(w.writes[0].body.args, { certificate_no: '溶接' })
+  // Never into a field of another kind.
+  assert.ok((await w.put({ points: '<<読んだ値1>>' })).error)
+})
+
+test('a row of another thing and a scale over the number are refused however the number and the heading are written', () => {
+  const op = operationOf(MADE_SITES.papers)
+  const at = (line: number, words: string, means?: string) => JSON.stringify({ answers: [{ item: 1, line, words, altered: false, ...(means ? { means } : {}) }] })
+  const points = (p: PointPage, key: string, line: number, words: string) => readPart(at(line, words), op, ['points'], p, key)![0]
+  // Numbers of letters alone, in the first column or in a later one.
+  assert.deepEqual([2, 3].map(l => points(page(['人', '点'], ['ABC', '88'], ['ABD', '72']), 'ABC', l, l === 2 ? '88' : '72').value.kind), ['number', 'unsure'])
+  assert.deepEqual([2, 3].map(l => points(page(['名前', '人', '点'], ['あ', 'ABC', '88'], ['い', 'WXYZ', '72']), 'ABC', l, l === 2 ? '88' : '72').value.kind), ['number', 'unsure'])
+  // Of two columns: beside another one's number, but not the second value of one page.
+  assert.deepEqual([2, 3].map(l => points(page(['金額', '人'], ['1200', 'T-1'], ['3400', 'T-2']), 'T-1', l, l === 2 ? '1200' : '3400').value.kind), ['number', 'unsure'])
+  // A thousand said by a heading the Skill does not know.
+  assert.equal(points(page(['人', '点（千）'], ['T-1', '88']), 'T-1', 2, '88').why, 'altered')
+  assert.equal(points(page('T-1', '点（千）', '88'), 'T-1', 3, '88').why, 'altered')
+})
+
+test('a day without its year is the AI\'s reading: its month and day are those written, and never another year than the one there', () => {
+  const op = operationOf(MADE_SITES.papers)
+  const day = (words: string, means?: string) => readPart(JSON.stringify({ answers: [{ item: 1, line: 2, words, altered: false, ...(means ? { means } : {}) }] }), op, ['passed_on'], page(['受講番号', 'T-1'], ['認定', words]), 'T-1')![0]
+  for (const words of ['12月20日(日)', '12/20', '令和8年12月20日', '20/12']) assert.deepEqual([(day(words, '2026-12-20').value as { value?: string }).value, day(words, '2026-12-20').byAi], ['2026-12-20', 'whole'], words)
+  for (const [words, means] of [['12/20', undefined], ['12/20', '2026-12-21'], ['12/20', '2026-11-20'], ['3月4日', '2026-04-03'], ['2/30', '2026-02-30'], ['12/12', '2026-12-11'], ['2025年度の12/20', '2026-12-20'], ['12', '2026-12-12'], ['あした', '2026-12-28']] as const) assert.equal(day(words, means).value.kind, 'unsure', words)
+})
+
+test('the same number in two rows is told in fixed words, to the person and to the AI, by the app where it reads and by the operator where it stops; under no known heading too', async () => {
+  const op = operationOf(MADE_SITES.orders)
+  const list = page(['番号', '配送'], ['42', '出荷済み'], ['42', '未出荷'], ['43', '出荷済み'])
+  const read = (line: number | null, p = list, key = '42') => readPart(JSON.stringify({ answers: [{ item: 1, line, words: '出荷済み', altered: false, means: 'shipped' }] }), op, ['ship_state'], p, key)![0]
+  assert.deepEqual([read(2), read(null)].map(r => [r.value.kind, r.why, r.twice]), [['unsure', 'several', true], ['unsure', 'several', true]])
+  assert.deepEqual([read(4, list, '43').value.kind, read(null, list, '43').twice], ['choice', undefined])
+  // A list of what was done to one thing on its own page is not two things.
+  assert.equal(read(2, page(['番号', '42'], ['配送', '出荷済み'], ['番号', '日付', 'メモ'], ['42', '12/20', 'あ'], ['42', '12/21', 'い'])).value.kind, 'choice')
+
+  const W = BROWSER_BROWSE_WORDS, stop = (more: string) => `{"do":"stop","why":"need-person","unread":[]${more}}`
+  const byOperator = await world({}, [go('/orders?page=1'), stop(',"twice":true')])
+  const told = await byOperator.ask()
+  assert.match(told, /同じ番号の行が2つありました/)
+  assert.ok(byOperator.card()!.card.headline.includes(W.stoppedTwice))
+  assert.doesNotMatch(told, /42/)
+  const other = await world({}, [go('/orders?page=1'), stop('')])
+  assert.doesNotMatch(await other.ask(), /2つありました/)
+
+  const byApp = await world({ fields: { order_no: '5007' } }, [go('/orders?page=1'), DONE, points(null, null, null)])
+  assert.ok((await byApp.ask()).includes(W.twice))
+  assert.ok(byApp.card()!.card.headline.includes(W.twice))
+})
+
+test('a scale right after the number, and the year right before a day, are not left out by pointing at less', () => {
+  const op = operationOf(MADE_SITES.papers)
+  const read = (item: string, text: string, words: string, means?: string) => readPart(JSON.stringify({ answers: [{ item: 1, line: 2, words, altered: false, ...(means ? { means } : {}) }] }), op, [item], page('T-1', text), 'T-1')![0]
+  assert.deepEqual(['3万点', '88%', '88点'].map((t, i) => read('points', t, i === 0 ? '3' : '88').value.kind), ['unsure', 'unsure', 'number'])
+  assert.deepEqual(['認定は2025年12月20日です', '認定は2026年12月20日です'].map(t => read('passed_on', t, '12月20日', '2026-12-20').value.kind), ['unsure', 'date'])
+  // What the place says as a whole goes before what the AI takes it for.
+  assert.deepEqual(read('passed_on', '2025年12月20日', '12月20日', '2026-12-20').value, { kind: 'date', value: '2025-12-20' })
+})
+
+test('what is told of a value is what stands there as a whole: the company\'s word around the pointed part, a longer word, another column\'s number, a number where words were asked for', () => {
+  const op = operationOf(MADE_SITES.orders)
+  const read = (item: string, p: PointPage, words: string, as = op) => readPart(JSON.stringify({ answers: [{ item: 1, line: 2, words, altered: false, means: 'shipped' }] }), as, [item], p, '42')![0]
+  assert.deepEqual([['未出荷', '出荷'], ['出荷', '出荷'], ['unshipped', 'shipped'], ['shipped', 'shipped']].map(([there, words]) => read('ship_state', page('注文 42', there), words).value.kind), ['unsure', 'choice', 'unsure', 'choice'])
+  // 42 pieces of another order is no second order 42.
+  assert.equal(read('ship_state', page(['番号', '配送', '数'], ['42', 'お届け中', '5'], ['7', 'お届け中', '42']), 'お届け中').value.kind, 'choice')
+  const free = { ...op, gives: { note: { label: '棚', kind: 'text' as const, required: true, heading: [], options: null } } }
+  assert.deepEqual(read('note', page(['注文番号', '42'], ['棚', '88']), '88', free).value, { kind: 'text', value: '88' })
+  assert.deepEqual(read('note', page('注文 42', '置いた所は 88 番'), '88', free).value, { kind: 'text', value: '88' })
+})
+
+test('a person asked before it is recorded is told that it is the AI\'s reading', () => {
+  const value = { number: 1, label: '状態', kind: 'date' as const, text: '2026-12-20', from: { site: 'a.example.test', at: '2026-12-27T00:00:00.000Z', line: 'x' } }
+  const [ai, app] = [{ ...value, byAi: 'whole' as const }, value].map(v => carriedToRecord([{ label: '出荷日', value: v }]))
+  assert.deepEqual([ai.includes('AI の読み'), app.includes('AI の読み')], [true, false])
+})
+
+test('what the AI points at is taken as it is written there; where something else stands with it, that is told, to the AI, to the person and in the record, and it is never the app\'s own reading', () => {
   const op = operationOf(MADE_SITES.papers)
   const read = (item: string, heading: string, cell: string, words = cell) => {
     const [r] = readPart(JSON.stringify({ answers: [{ item: 1, line: 2, words, altered: false }] }), op, [item], page(['受講番号', 'T-1'], [heading, cell]), 'T-1')!
-    return r.value.kind === 'unsure' ? r.why : r.value.value
+    return r.value.kind === 'unsure' ? null : [r.value.value, r.byAi]
   }
-  for (const [cell, value] of [['1,200', 1200], ['1,200円', 1200], ['-3', -3], ['‹1,200›', 1200], ['‹3件›', 3]] as const) assert.equal(read('points', '得点', cell), value, cell)
-  for (const cell of ['(3)', '取消 1,200円', '1,200円（税込）', '▲3', '約3', '3千円']) assert.equal(read('points', '得点', cell), 'other-words', cell)
-  // Pointing at the number inside it alone does not make it one.
-  assert.deepEqual([read('points', '得点', '(3)', '3'), read('points', '得点', '取消 1,200円', '1,200円')], ['other-words', 'other-words'])
-  assert.equal(read('passed_on', '修了日', '‹2026/12/20›'), '2026-12-20')
-  assert.deepEqual([read('passed_on', '修了日', '2026/12/20（日）'), read('passed_on', '修了日', '取消 2026/12/20'), read('passed_on', '修了日', '2026/12/20〜2026/12/22')], ['2026-12-20', 'other-words', 'other-words'])
-  assert.equal(read('certificate_no', '修了証番号', '‹C-0001›'), 'C-0001')
-  assert.deepEqual(['C-0001', '0012', '「C-0001」', 'No.1042', '第1042号', '取消 C-0001'].map(c => read('certificate_no', '修了証番号', c)), ['C-0001', '0012', 'C-0001', 'other-words', 'other-words', 'other-words'])
+  const number = (cell: string, words?: string) => read('points', '得点', cell, words), code = (cell: string, words?: string) => read('certificate_no', '修了証番号', cell, words)
+  assert.deepEqual([number('1,200'), number('1,200円'), number('1,200円', '1,200'), number('-3'), number('‹1,200›'), number('‹3件›')], [[1200, undefined], [1200, undefined], [1200, undefined], [-3, undefined], [1200, undefined], [3, undefined]])
+  assert.deepEqual([number('1,200円(税込)', '1,200円'), number('取消 1,200円', '1,200円'), number('約3', '3')], [[1200, 'part'], [1200, 'part'], [3, 'part']])
+  // Under another heading the AI's; the counter beside it is the number's own, not another word.
+  assert.deepEqual([read('points', '点', '1,200円', '1,200'), read('certificate_no', '証書', 'No.1042 / A.1042', '1042')], [[1200, 'whole'], null])
+  // A number with what makes it another one is none, however little of it is pointed at.
+  assert.deepEqual([number('(3)'), number('(3)', '3'), number('▲3', '3'), number('3千円', '3'), number('取消 1,200円'), number('マイナス3', '3'), number('3割', '3'), number('500 K', '500'), number('得点 -3', '3')], Array(9).fill(null))
+  assert.deepEqual([code('C-0001'), code('0012'), code('「C-0001」'), code('‹C-0001›')], [['C-0001', undefined], ['0012', undefined], ['C-0001', undefined], ['C-0001', undefined]])
+  assert.deepEqual([code('No.1042'), code('No.1042', '1042'), code('第1042号'), code('第1042号', '1042'), code('取消 C-0001', 'C-0001'), code('なし')], [['No.1042', 'whole'], ['No.1042', 'whole'], ['第1042号', 'whole'], ['1042', 'part'], ['C-0001', 'part'], null])
+
+  const value = { number: 1, label: '得点', kind: 'number' as const, text: '100', byAi: 'part' as const, from: { site: 'a.example.test', at: '2026-12-27T00:00:00.000Z', line: '得点 | 取消 100点' } }
+  assert.ok(carriedWordsForAi([value]).includes(CARRIED_WORDS.byAi.part))
+  assert.deepEqual(splitCarriedNote(carriedNote([{ label: '得点', value }])).carried.map(c => c.byAi), ['part'])
+  assert.match(carriedToRecord([{ label: '得点', value }]), /前後に別の字/)
+})
+
+test('a day is the day with its weekday, a holiday or a time of here beside it, under a known heading or another: never by the clock of elsewhere', () => {
+  const op = operationOf(MADE_SITES.papers), was = process.env.TZ
+  process.env.TZ = 'Asia/Tokyo'
+  try {
+    const read = (heading: string, cell: string, words = cell) => {
+      const { value } = readPart(JSON.stringify({ answers: [{ item: 1, line: 2, words, altered: false }] }), op, ['passed_on'], page(['受講番号', 'T-1'], [heading, cell]), 'T-1')![0]
+      return value.kind === 'unsure' ? null : value.value
+    }
+    for (const heading of ['修了日', '認定']) {
+      for (const cell of ['2026-12-24T10:12:00+09:00', '2026/12/24 10時12分', '2026/12/24(祝)', '2026/12/24（木・祝） 10:12', '2026年12月24日(木)']) assert.equal(read(heading, cell), '2026-12-24', cell)
+      for (const cell of ['2026-12-24T23:12:00Z', '2026-12-24T23:12:00-05:00', '2026-12-24T23:12:00+00:00', '2026/12/24(仮)', '2026/12/24〜2026/12/26']) assert.equal(read(heading, cell), null, cell)
+      assert.equal(read(heading, '2026-12-24T10:12:00+09:00', '2026-12-24'), '2026-12-24')
+    }
+  } finally { if (was === undefined) delete process.env.TZ; else process.env.TZ = was }
+})
+
+test('a value under another number of the same heading is never taken: a longer number, a card after the thing\'s own, a cell with a name beside the number', () => {
+  const read = (site: MadeSite, item: string, p: PointPage, key: string, line: number, words: string, means?: string) =>
+    readPart(JSON.stringify({ answers: [{ item: 1, line, words, altered: false, ...(means ? { means } : {}) }] }), operationOf(site), [item], p, key)![0]
+  const { orders, papers } = MADE_SITES
+  // Searched for 1042, and the only row is 11042's.
+  for (const head of [['注文番号', '会社', '配送'], ['会社', '注文番号', '配送']]) {
+    const row = head[0] === '会社' ? ['あ', '11042', '出荷済み'] : ['11042', 'あ', '出荷済み']
+    assert.equal(read(orders, 'ship_state', page('「1042」の検索結果', head, row), '1042', 3, '出荷済み', 'shipped').why, 'not-its-own')
+  }
+  // Cards one after another, however each writes its number.
+  for (const number of [(n: string) => [['受講番号', n]], (n: string) => [`受講番号：${n}`], (n: string) => [`受講番号 ${n}`], (n: string) => ['受講番号', n]] as Array<(n: string) => Array<string | string[]>>) {
+    for (const points of [['点', '88', '72'], ['得点', '88', '72']].map(([h, a, b]) => [[h, a], [h, b]])) {
+      const p = page(...number('T-1'), points[0], ...number('T-2'), points[1])
+      const at = (words: string) => p.lines.findIndex(l => l.cells?.[1] === words) + 1
+      assert.equal(read(papers, 'points', p, 'T-1', at('72'), '72').value.kind, 'unsure')
+      assert.deepEqual(points[0][0] === '点' ? read(papers, 'points', p, 'T-1', at('88'), '88').value : null, points[0][0] === '点' ? { kind: 'number', value: 88 } : null)
+    }
+  }
+  // Two rows of T-1, a name beside it; a row whose number is said once for the rows under it; a note that names T-1.
+  const named = page(['受講番号', '点', 'メモ'], ['T-1 佐藤', '88', ''], ['T-1 佐藤', '72', ''], ['T-2 田中', '60', ''], ['', '61', ''], ['T-3 鈴木', '50', 'T-1 の次'])
+  assert.deepEqual([2, 3].map(l => { const r = read(papers, 'points', named, 'T-1', l, l === 2 ? '88' : '72'); return [r.why, r.twice] }), [['several', true], ['several', true]])
+  assert.deepEqual([4, 5].map(l => read(papers, 'points', named, 'T-1', l, l === 4 ? '60' : '61').value.kind), ['unsure', 'unsure'])
+  assert.equal(read(papers, 'points', named, 'T-2', 4, '60').twice, true)
+  assert.deepEqual(read(papers, 'points', named, 'T-3', 6, '50').value, { kind: 'number', value: 50 })
+})
+
+test('the page\'s line is not kept with the AI\'s reading when something else on it is a secret: only that it is the AI\'s', () => {
+  const op = operationOf(MADE_SITES.papers)
+  const kept = (...lines: Array<string | string[]>) => {
+    const p = page(...lines), line = p.lines.findIndex(l => l.text.includes('88')) + 1
+    const read = readPart(JSON.stringify({ answers: [{ item: 1, line, words: '88', altered: false }] }), op, ['points'], p, 'T-1')!
+    return createCarriedValues({ first: 1 }).keep({ userId: 'u', companyId: 'c', conversationId: 'v' }, 'x.test', ['点数'], read).map(v => [v.byAi, v.from.line])
+  }
+  assert.deepEqual(kept(['受講番号', '点', '仮パスワード'], ['T-1', '88', 'abcd']), [['whole', '']])
+  assert.deepEqual(kept(['受講番号', 'T-1'], ['点', '88', '仮パスワード', 'abcd']), [['whole', '']])
+  assert.deepEqual(kept(['受講番号', '点', 'メモ'], ['T-1', '88', `ghp_${'a'.repeat(36)}`]), [['whole', '']])
+  assert.deepEqual(kept(['受講番号', '点', 'メモ'], ['T-1', '88', 'abcd']), [['whole', 'T-1 | 88 | abcd']])
+  const card = readCarriedRecordedCard({ id: 'c', companyId: 'c', items: [{ label: '点数', value: '88', site: 'x.test', at: '2026-12-27T00:00:00Z', aiRead: 'whole' }] })!
+  assert.equal(card.items[0].aiRead, 'whole')
+})
+
+test('two rows of the number stop it though only a search field has its declared heading', () => {
+  const op = operationOf(MADE_SITES.orders)
+  for (const search of [['注文番号', '1042'], ['注文番号：1042'], ['注文番号', '']]) for (const head of ['注文No', '注文番号(No.)']) for (const state of ['配送', '出荷状況']) {
+    const read = (...rows: string[][]) => readPart(JSON.stringify({ answers: [{ item: 1, line: 3, words: '出荷済み', altered: false, means: 'shipped' }] }), op, ['ship_state'], page(search, [head, '会社', state], ...rows), '1042')![0]
+    const two = read(['1042', 'あ', '出荷済み'], ['1042', 'い', '未出荷'])
+    assert.deepEqual([two.value.kind, two.why, two.twice], ['unsure', 'several', true], `${search} ${head} ${state}`)
+    assert.equal(read(['1042', 'あ', '出荷済み'], ['1043', 'い', '未出荷']).value.kind, 'choice')
+  }
+})
+
+test('with a value whose own line says no number the person sees the nearest ones: heading and number, nothing else of those lines', () => {
+  const op = operationOf(MADE_SITES.papers)
+  const kept = (words: string, lines: Array<string | string[]>, of = op) => {
+    const p = page(...lines), line = p.lines.findIndex(l => l.text.includes(words)) + 1
+    const read = readPart(JSON.stringify({ answers: [{ item: 1, line, words, altered: false }] }), of, ['points'], p, 'T-1')!
+    return createCarriedValues({ first: 1 }).keep({ userId: 'u', companyId: 'c', conversationId: 'v' }, 'x.test', ['点数'], read).map(v => v.from.line)
+  }
+  // Numbers that come after their values: the app cannot tell whose it is, the person can.
+  assert.deepEqual(kept('72', [['点', '88'], ['受講番号', 'T-1'], ['点', '72'], ['受講番号', 'T-2']]), ['点 | 72 … 近くの番号：受講番号 T-1、受講番号 T-2'])
+  assert.deepEqual(kept('88', [['受講番号', '点'], ['T-1', '88'], ['T-2', '72']]), ['T-1 | 88'])
+  const own = { first: ['受講番号', 'T-1', '1990/4/2', '青葉市1-2-3'], text: '受講番号：T-1 山田 1990/4/2 青葉市1-2-3', secret: ['受講番号', 'T-1', '仮パスワード', 'abcd1'] }
+  const table = [['会員', '名前', '仮パスワード'], ['T-7', '山田', 'xy12z']]
+  for (const line of Object.values(own)) assert.deepEqual(kept('88', [...table, '本人', line, '成績', ['点', '88'], '一覧', ...table]), ['点 | 88 … 近くの番号：受講番号 T-1'], String(line))
+  // The number is itself what lets someone in.
+  const takes = Object.fromEntries(Object.entries(op.takes).map(([n, t]) => [n, t.key ? { ...t, heading: ['認証コード'] } : t])) as typeof op.takes
+  assert.deepEqual(kept('88', [['認証コード', 'T-1'], '成績', ['点', '88']], { ...op, takes }), ['点 | 88'])
 })
