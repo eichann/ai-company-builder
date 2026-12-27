@@ -971,7 +971,14 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
         // watchdog. (The member's own versions are always local — they were
         // written or checked out on this machine — so in practice this never
         // downloads anything.)
-        const catFile = (spec: string): Promise<Buffer> => git.binaryCatFile(['-p', spec])
+        // Git may end having said only the first part of it, so the content must be the one its id names: an object is
+        // stored and told without any conversion (line ends, encodings), so the two agree for every whole answer.
+        const catFile = async (oid: string): Promise<Buffer> => {
+          const content = await git.binaryCatFile(['-p', oid])
+          const id = createHash(oid.length === 64 ? 'sha256' : 'sha1').update(`blob ${content.length}\0`).update(content).digest('hex')
+          if (id !== oid) throw new Error('git told only a part of the version')
+          return content
+        }
 
         // The member's side of every path this pick conflicts on (index stage 3), by git's object id. A path that is
         // not in it was deleted on the member's side: nothing of theirs to save. A nested repository's commit is no file.
@@ -1004,13 +1011,12 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
         // Which versions there are is asked of git first, so one that is there
         // and cannot be read throws and stops the sync, here and below: it is
         // never taken for "nothing to save".
-        // Git's object id of the content saved for each path, to tell later
+        // Git's object id of the version saved for each path, to tell later
         // which versions a conflicted pick replaces that are not saved yet.
         const savedVersions = new Map<string, Set<string>>()
-        const markSaved = (file: string, content: Buffer) => {
-          const id = createHash('sha1').update(`blob ${content.length}\0`).update(content).digest('hex')
+        const markSaved = (file: string, oid: string) => {
           if (!savedVersions.has(file)) savedVersions.set(file, new Set())
-          savedVersions.get(file)!.add(id)
+          savedVersions.get(file)!.add(oid)
         }
         const backupConflictFiles = async (files: string[], replacing: Map<string, string>) => {
           for (const file of files) {
@@ -1020,7 +1026,7 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
             const destPath = path.join(backupPath, backupPrefix, backupCopyName(file, backupPrefix))
             fs.mkdirSync(path.dirname(destPath), { recursive: true })
             fs.writeFileSync(destPath, content)
-            markSaved(file, content)
+            markSaved(file, oid)
           }
           fs.mkdirSync(backupPath, { recursive: true })
           writeBackupMetadata()
@@ -1042,7 +1048,7 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
             const destPath = path.join(roundPath, backupPrefix, backupCopyName(file, backupPrefix))
             fs.mkdirSync(path.dirname(destPath), { recursive: true })
             fs.writeFileSync(destPath, content)
-            markSaved(file, content)
+            markSaved(file, oid)
           }
           const copies = renamedCopies(replaced.map(r => r.file), backupPrefix)
           fs.writeFileSync(

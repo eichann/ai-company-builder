@@ -735,9 +735,9 @@ describe('a conflict backup that fails', { concurrency: CONCURRENCY }, () => {
   })
 })
 
-/** A world where git can be made to refuse single calls: `refuse` says which. */
+/** A world where git can be made to refuse single calls (`refuse` says which), or to tell a file's content only in part (`cutShort`). */
 function createRefusing(t: TestContext) {
-  const git: { refuse: (method: string, args: string[]) => boolean } = { refuse: () => false }
+  const git: { refuse: (method: string, args: string[]) => boolean; cutShort: boolean } = { refuse: () => false, cutShort: false }
   const world = World.create(t, {
     members: [{ name: 'a' }, { name: 'b' }],
     seed: { 'x.md': '0\n', 'y.md': 'y\n' },
@@ -749,7 +749,9 @@ function createRefusing(t: TestContext) {
           if (typeof value !== 'function') return value
           return (...args: unknown[]) => git.refuse(String(name), args.flat().filter(arg => typeof arg === 'string'))
             ? Promise.reject(new Error('fatal: refused'))
-            : value.apply(target, args)
+            : name === 'binaryCatFile' && git.cutShort
+              ? (value.apply(target, args) as Promise<Buffer>).then(whole => whole.subarray(0, whole.length - 2))
+              : value.apply(target, args)
         },
       }),
     }),
@@ -783,6 +785,23 @@ describe('a version of the member\'s that cannot be read for its copy', { concur
     const out = ok(await a.sync(), 'a')
     assert.deepEqual(out.result.conflictFiles, ['x.md'])
     assert.deepEqual(copies(a), ['a\n'])
+    await settleAndCheck(world)
+  })
+
+  scenario('content that git told only in part is never kept as the copy: it stops the same way', async t => {
+    const { world, a, b, git } = createRefusing(t)
+    b.write('x.md', 'b\r\n')
+    ok(await b.sync(), 'b')
+    a.write('x.md', 'a whole\r\nversion\r\n')
+
+    git.cutShort = true
+    stopped(await a.sync())
+    assert.equal(a.readText('x.md'), 'a whole\r\nversion\r\n')
+    assert.deepEqual(a.backups(), [])
+
+    git.cutShort = false
+    ok(await a.sync(), 'a')
+    assert.deepEqual(copies(a), ['a whole\r\nversion\r\n'])
     await settleAndCheck(world)
   })
 
