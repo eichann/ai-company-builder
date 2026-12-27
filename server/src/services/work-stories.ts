@@ -117,7 +117,8 @@ export function createWorkStories(deps: WorkStoryServiceDeps) {
   /**
    * The one movement under every press: the version, whoever receives it on the list, one やること and the story's link to
    * it, all or nothing. `to`: who is added (null: whoever is to look, when they do not read it yet).
-   * The same press again (`requestId`) answers what it made; a press from an older screen (`recordVersion`) is refused.
+   * The same press again (`requestId`) answers what it made. A press from an older screen (`recordVersion`), or while the
+   * switch is off, is refused by the record's own writer, and undone with the rest.
    */
   function fix(
     member: Member, storyId: string, body: unknown, press: Press,
@@ -136,8 +137,6 @@ export function createWorkStories(deps: WorkStoryServiceDeps) {
       const made = written.versions(row.id).filter(v => v.madeBy === member.userId && v.kind === kind && v.hash === b.hash).at(-1)
       return made ? ok({ version: made.version, task, reused: true }) : refuse('conflict', 'requestId: already used for another press', { code: 'REQUEST_ID_USED' })
     }
-    if (deps.typeOff(member.companyId, WORK_STORY_TYPE)) return off()
-    if (records.states([row.id])[0]?.version !== b.recordVersion) return moved()
     const said = say(found, b)
     if (!said.ok) return said
     const { content, assignee, to } = said.value

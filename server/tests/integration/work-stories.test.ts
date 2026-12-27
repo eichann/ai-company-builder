@@ -23,7 +23,10 @@ import { createRecordContentErasure } from '../../src/services/record-contents'
 import { hashCanonical } from '../../src/lib/content-hash'
 import { canonicalJson } from '../../../shared/core/fixed-content'
 import type { Role } from '../../../shared/core/roles'
-import { GRANT, ORDER, ORDER_NEXT } from '../fixtures/work-stories'
+import { GRANT, ORDER, ORDER_NEXT as NEXT } from '../fixtures/work-stories'
+
+/** Another title too, so that whose title the record has can be told. */
+const ORDER_NEXT = { ...NEXT, title: '受注の手配（新しいやり方）' }
 
 vi.mock('../../src/lib/auth', () => ({
   getUserFromRequest: vi.fn().mockResolvedValue(null),
@@ -290,6 +293,7 @@ describe('［渡す］', () => {
     expect(rows()).toEqual(before)
     ok(services.features.set(m('admin'), { feature: 'workStories', on: false }))
     expect(press({})).toBe('FEATURE_OFF')
+    expect(press({ recordVersion: undefined })).not.toBe('ok')
     expect(conn.prepare('SELECT COUNT(*) AS n FROM work_story_versions').get()).toEqual({ n: 0 })
   })
 
@@ -299,6 +303,23 @@ describe('［渡す］', () => {
     expect(code(stories().handOver(m('owner'), id, press))).toBe('RECORD_NOT_FOUND')
     ok(invite(id, 'tanaka', [user('sato')]))
     expect(code(stories().handOver(m('sato'), id, { ...press, ...seen('sato', id) }))).toBe('NO_DRAFT')
+  })
+})
+
+describe('［渡す］ to someone who reads it already', () => {
+  it('is refused from an older screen and while the switch is off, and leaves nothing', () => {
+    const id = begin()
+    const old = seen('tanaka', id)
+    ok(invite(id, 'tanaka', [user('sato')]))
+    const before = rows()
+    const press = (over: object) => code(stories().handOver(m('tanaka'), id, { ...seen('tanaka', id), assignee: 'sato', ...over }))
+    expect(press({ recordVersion: old.recordVersion })).toBe('VERSION_CONFLICT')
+    expect(press({ recordVersion: undefined })).toBe('VERSION_CONFLICT')
+    expect(rows()).toEqual(before)
+    ok(services.features.set(m('admin'), { feature: 'workStories', on: false }))
+    const off = rows()
+    expect(press({})).toBe('FEATURE_OFF')
+    expect(rows()).toEqual(off)
   })
 })
 
