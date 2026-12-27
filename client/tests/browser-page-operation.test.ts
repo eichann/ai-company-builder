@@ -18,7 +18,7 @@ import type { BrowserLinesAnswer } from '../electron/features/browser/lines-api'
 import type { PreviewOperator } from '../electron/features/browser/preview'
 import { wireBrowserWork } from '../electron/features/browser/work'
 import { fieldNow, readBrowserPageSnapshot, typedResult, type BrowserActHow, type BrowserActResult, type BrowserAim, type BrowserBrowseAction, type BrowserBrowseSurface, type BrowserWorkHooks } from '../shared/browser-browse'
-import { BROWSER_OPERATOR_TOOLSETS, browserToolsetPrompt, type BrowserOperatorToolset } from '../shared/browser-operator-toolsets'
+import { BROWSER_OPERATOR_TOOLSETS, DEFAULT_BROWSER_OPERATOR_TOOLSET, browserToolsetPrompt, type BrowserOperatorToolset } from '../shared/browser-operator-toolsets'
 import { BROWSER_WORK_WORDS as WORK_WORDS, WORK_NOT_PRESSED_WHILE_SENDING, WORK_SAVE_UNKNOWN, workRetrySentence, workWordsForAi, type HeldPageWrite } from '../shared/browser-frame-writes'
 import type { WorkStopReason } from '../shared/browser-work-outcome'
 
@@ -180,7 +180,7 @@ const save = (ms: number): HeldPageWrite => ({
 const stoppedWords = (why: WorkStopReason) => workWordsForAi({ kind: 'stopped', why, nothingWritten: true }, ['番号'], [], [], false, [], { now: ['見る'], later: [] })
 const GOLDEN = '{"phase":"work","person":{"said":["1つだけ"],"values":[{"number":1,"label":"名前","value":"冬の\\n箱"}]},"steps":null,"plan":null,"request":"品物を1つ登録する","items":[{"number":1,"heading":{"outside":"番号"}}],"frames":[{"frame":1,"method":"POST","path":"/items","fields":{},"left":1}],"page":{"address":{"outside":"/items/new?from=menu"},"title":{"outside":"品物の登録"},"text":{"outside":"品物を登録します"},"truncated":false,"elements":[{"ref":1,"role":"button","name":{"outside":"登録"}},{"ref":2,"role":"textbox","name":{"outside":"名前"}}],"screen":{"width":800,"height":600}},"history":[{"number":1,"do":"wait","outcome":"ok"},{"number":2,"do":"type","ref":2,"outcome":"ok"}],"writes":[],"notes":{"outside":"名前はまだ"},"round":3,"roundsLeft":17}'
 const GOLDEN_PREVIEW = '{"phase":"preview","person":{"said":["1つだけ"],"values":[{"number":1,"label":"名前","value":"冬の\\n箱"}]},"steps":null,"request":"品物を1つ登録する","items":[{"number":1,"heading":{"outside":"番号"}}],"frames":[{"frame":1,"method":"POST","path":"/items","fields":{},"left":1}],"page":{"address":{"outside":"/items/new?from=menu"},"title":{"outside":"品物の登録"},"text":{"outside":"品物を登録します"},"truncated":false,"elements":[{"ref":1,"role":"button","name":{"outside":"登録"}},{"ref":2,"role":"textbox","name":{"outside":"名前"}}],"screen":{"width":800,"height":600}},"history":[{"number":1,"do":"click","ref":1,"outcome":"ok"}],"writes":[],"notes":{"outside":""},"round":2,"roundsLeft":18}'
-const TRAIL = '{"phase":"work","steps":[{"action":"type","page":"/items/new?from","label":"名前","reason":"名前を入れる"}],"more":0,"end":{"kind":"stop","reason":"押せない"},"notes":"あと1つ","unlisted":"色の欄","toolset":"current"}'
+const TRAIL = '{"phase":"work","steps":[{"action":"type","page":"/items/new?from","label":"名前","reason":"名前を入れる"}],"more":0,"end":{"kind":"stop","reason":"押せない"},"notes":"あと1つ","unlisted":"色の欄","toolset":"' + DEFAULT_BROWSER_OPERATOR_TOOLSET + '"}'
 const LOOK = ['continue', 'look', 'screen', 'ask']
 const CLICK = '{"do":"click","ref":1}'
 const DONE = '{"do":"done","result":"登録しました","unread":[]}'
@@ -190,7 +190,7 @@ test('each step asks the server, reads the page, takes its screen, asks the oper
   await w.run()
   assert.deepEqual(w.calls, [...LOOK, 'act wait', ...LOOK, 'act type', ...LOOK])
   for (const j of w.jobs) {
-    assert.deepEqual([j.cli, j.model, j.prompt, j.toolset, j.parentEnv, j.timeoutMs, j.image?.data], [{ path: '/bin/operator', pathDirs: ['/bin'] }, 'm-1', 'work', 'current', { LANG: 'ja' }, 90_000, new Uint8Array([1])])
+    assert.deepEqual([j.cli, j.model, j.prompt, j.toolset, j.parentEnv, j.timeoutMs, j.image?.data], [{ path: '/bin/operator', pathDirs: ['/bin'] }, 'm-1', 'work', DEFAULT_BROWSER_OPERATOR_TOOLSET, { LANG: 'ja' }, 90_000, new Uint8Array([1])])
   }
   assert.deepEqual(w.logged.map(l => [l.outcome, l.reason ?? null, l.steps.length]), [['done', null, 2]])
 })
