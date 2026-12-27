@@ -33,7 +33,7 @@
  */
 import {
   APPROVER_LABELS, SKILL_PLACED_ACTION, SKILL_SHARE_OPERATION, approvalPayloadCanonical, isPluginOperationPayload, isRecordActionPayload, okApprover, skillShareDestination, skillSharePayload, skillShareText, approvalReasonProblem, isSkillSharePayload, skillShareApproverRule,
-  type ApprovalPayload, type ApproverSpec, type PluginApprovalPayload, type RecordActionApprovalPayload, type SkillShareApprovalPayload,
+  type ApprovalPayload, type ApproverSpec, type FixedFile, type PluginApprovalPayload, type RecordActionApprovalPayload, type SkillShareApprovalPayload,
   isDraftReason,
 } from '../../shared/core/approvals'
 import { MEETING_TYPE } from '../../shared/core/minutes'
@@ -144,7 +144,17 @@ export const SKILL_ASK_SUPERSEDED = { code: 'SKILL_ASK_SUPERSEDED', error: 'こ�
 /** An OK request is for an action alone: no files, decision or OK statement of its own (they wait on more than the write). */
 export const OK_REQUEST_PLAIN = { code: 'OK_REQUEST_PLAIN', error: 'OK のお願いには、ファイル・つながり・判断の材料は付けられません。値の変更だけでお願いしてください。' }
 export const OK_REQUEST_PRIVATE = { code: 'OK_REQUEST_PRIVATE', error: '見られる人を決めた記録では、OK をお願いできません。見られる人の中で相談してください。' }
-export const OK_REQUEST_STALE = { code: 'APPROVAL_STALE', error: 'お願いした後に記録や決まりが変わったため、このお願いでは変えていません。もう一度お願いしてください。' }
+export const OK_REQUEST_STALE = { code: 'APPROVAL_STALE', error: 'お願いした後に中身や決まりが変わったため、このお願いでは変えていません。もう一度お願いしてください。' }
+/**
+ * The file changed after the request, answered to an approver who sees every file it keeps (else the sentence above,
+ * which names none). Never kept in the 経緯: others who read the request may not see the file.
+ */
+export const OK_REQUEST_FILE_CHANGED = 'お願いの後に、付いているファイルが変わったか、移されました。何も変えていません。いまの中身で、もう一度お願いが必要です。'
+/** Never of a file: the approver may not see the one it is about. */
+export const OK_REQUEST_UNCHECKED = { code: 'OK_REQUEST_UNCHECKED', error: 'お願いの中身を、いまは確かめられませんでした。何も変えていません。少し待ってから、もう一度押してください。' }
+export const OK_REQUEST_UNCHECKABLE = { code: 'OK_REQUEST_UNCHECKABLE', error: 'お願いの中身を確かめられないため、何も変えていません。お願いした人に、もう一度お願いしてもらってください。' }
+/** On the card: a file the viewer sees whose version the request does not keep. */
+export const OK_REQUEST_FILES_NOT_KEPT = '付いているファイルが、お願いの後に変わっていないかは確かめられません。開いて確かめてから押してください'
 export const OK_NOT_NEEDED = { code: 'OK_NOT_NEEDED', error: 'この変更に OK は要りません。そのまま変えられます。' }
 export const SKILL_ASK_PLACED = { code: 'SKILL_ASK_PLACED', error: 'この Skill はもう置いてあります。' }
 
@@ -216,6 +226,13 @@ export interface ApprovalDeps {
   actions?: {
     plan(member: Member, actor: ActorInput, recordId: string, action: string, body: unknown): Promise<Outcome<PlannedAction>>
     act(member: Member, actor: ActorInput, recordId: string, action: string, body: unknown, held: HeldInWrite<Refusal>, approved: { okGiven: ReadonlySet<string>; changes: RecordActionApprovalPayload['changes'] }): Promise<Outcome<unknown>>
+  }
+  /** The files a record links (the record engine's rule of 「見てもらう」): an OK request keeps their versions and compares them at the press. */
+  linkedFiles: {
+    keep(member: Member, recordId: string): Promise<FixedFile[]>
+    compare(member: Member, recordId: string, kept: readonly FixedFile[]): Promise<'same' | 'changed' | 'cannot-open' | 'unchecked'>
+    /** Whether a file the viewer sees on the record has no version kept. */
+    notKept(viewer: Member, recordId: string, kept: readonly FixedFile[] | undefined): boolean
   }
   /** The business plugin that owns an ACB type (null: none). */
   typeOwner?: (companyId: string, type: string) => string | null
@@ -693,6 +710,8 @@ export function createApprovalService(deps: ApprovalDeps) {
     const reads = readsNow(viewer, handle, payload.record.id)
     const { first, last } = requestOrigin(handle, a.row.id)
     const pending = a.state === 'pending'
+    // Only of files this viewer sees: one they may not read is not there for them, this sentence included.
+    const filesNotKept = pending && reads && deps.linkedFiles.notKept(viewer, payload.record.id, payload.files) ? [OK_REQUEST_FILES_NOT_KEPT] : []
     // The rules whose OK is asked, as written when it was asked: one written otherwise since is not told (its words may
     // no longer be why), and the card says so.
     const asked = payload.rules.map(r => ({ r, rule: def?.rules?.[r.rule] }))
@@ -725,7 +744,8 @@ export function createApprovalService(deps: ApprovalDeps) {
       // written when the OK was asked.
       okRequest: { says: glance?.reasons ?? [] },
       glance: glance ? {
-        reasons: glance.reasons, rulesChanged: current.length < asked.length,
+        // `reasons` is what every app that may give an OK shows on top (OK_REASONS_APP_VERSION), so the sentence goes there.
+        reasons: [...glance.reasons, ...filesNotKept], rulesChanged: current.length < asked.length,
         steady: pending ? glance.steady.map(field => ({ field, label: def?.fields[field]?.label ?? field, shown: steadyShown(values[field] ?? null, def?.fields[field]) })) : [],
       } : { reasons: [], rulesChanged: false, steady: [] },
     }
@@ -1176,6 +1196,7 @@ export function createApprovalService(deps: ApprovalDeps) {
         action, args: isObj(b.args) ? b.args as Record<string, LedgerValue> : {}, note: typeof b.note === 'string' ? b.note : '',
         changes: p.changes.map(c => ({ field: c.field, before: c.before, after: c.after })),
         rules: needed.map(n => ({ rule: n.rule, by: n.by, hash: ruleHash(def, n.rule) })),
+        files: await deps.linkedFiles.keep(member, row.id),
       }
       const isBundle = implementsInterface(def, 'bundle')
       const audienceNow = () => handle.records.byIds([row.id])[0]?.audience ?? null
@@ -1800,19 +1821,29 @@ export function createApprovalService(deps: ApprovalDeps) {
       return !!def && payload.rules.every(r => def.rules?.[r.rule]?.okBy === r.by && ruleHash(def, r.rule) === r.hash)
     }
     const approverActor = { id: member.userId, kind: 'human' as const, source: null, onBehalfOf }
-    const stale = async (): Promise<Outcome<{ approval: ApprovalView }>> => {
+    const stale = async (why: string = OK_REQUEST_STALE.error): Promise<Outcome<{ approval: ApprovalView }>> => {
       const next = approvalNext(a.state, 'mark_stale')
       const t = next.ok ? writer.transition(member.companyId, {
         recordId: a.row.id, action: 'mark_stale', expectedVersion: a.version, to: next.to, fields: { next_actor: null }, actor: approverActor, note: OK_REQUEST_STALE.error, notify: [a.requestedBy],
       }) : null
       if (!t?.ok) logError('approvals', 'Marking an OK request stale failed', undefined, { company: logId(member.companyId) })
       const v = await view(member, load(member, a.row.id) ?? a)
-      return refuse('conflict', OK_REQUEST_STALE.error, { code: 'APPROVAL_STALE', ...(v ? { approval: v } : {}) })
+      return refuse('conflict', why, { code: 'APPROVAL_STALE', ...(v ? { approval: v } : {}) })
     }
     if (!asAsked()) return stale()
     // The one who asked, as they are now: the engine asks again what they may do (and again in the write).
     const requester = memberNow(deps.roleOf, member.companyId, a.requestedBy)
     if (requester === null) return refuse('forbidden', 'お願いした人がこの操作をできなくなったため、実行していません', { code: 'NOT_ALLOWED' })
+    // The files are still the versions the OK was asked for, looked at as the one who asked. Right before the write, whose
+    // transaction cannot wait for Google or git; the action runs in it, so nothing waits between the OK and its use.
+    const files = await deps.linkedFiles.compare(requester, payload.record.id, payload.files ?? [])
+    if (files === 'changed') {
+      const reads = recordReader(member, handle.scopes.listWithRules()).file
+      return stale((payload.files ?? []).every(f => 'kind' in f || reads(f.path)) ? OK_REQUEST_FILE_CHANGED : undefined)
+    }
+    if (files === 'cannot-open') return refuse('conflict', OK_REQUEST_UNCHECKABLE.error, { code: OK_REQUEST_UNCHECKABLE.code })
+    // A conflict, not `unavailable`: the app reads a 5xx as a lost connection and drops the sentence.
+    if (files === 'unchecked') return refuse('conflict', OK_REQUEST_UNCHECKED.error, { code: OK_REQUEST_UNCHECKED.code })
     const actor: ActorInput = { kind: 'human', via: { plugin: payload.plugin.id, version: payload.plugin.version }, conversationId: null }
     const approverNow = (): boolean => {
       const now = memberNow(deps.roleOf, member.companyId, member.userId)

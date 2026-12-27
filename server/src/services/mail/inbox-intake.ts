@@ -17,6 +17,7 @@ import { inAudience, onList, recordReader, placeOfRow, INBOX_LIMITS, SUBJECT_NON
 import { logWarn } from '../../lib/error-log'
 import type { InboxOwnReply } from './inbox-own-reply'
 import type { InboxThreadTidy } from './inbox-thread-tidy'
+import { withOurNumbers } from './sent-numbers'
 
 /** Added to that note when her own reply, seen there, ended her 返事のお願い (`shared/core/reply-seen.ts`). */
 const SEEN_AND_CLOSED = '（返信を見たので終わりにしました）'
@@ -59,7 +60,7 @@ export interface OwnMessageAwaiting {
 export const AWAITED_END_CONDITION = '送ったメールに相手から返事が来て、こちらがすることがなくなったら終わり（返事の中身で、次にすることがあれば担当に渡す）'
 
 export function createInboxIntake(ctx: InboxContext, after: Pick<InboxOwnReply, 'afterOwnReply' | 'afterSeenFirst'> & { tidyDrafts: InboxThreadTidy['tidyDrafts']; foldInto: InboxThreadTidy['foldInto'] }) {
-  const { deps, clock, handleOf, featureOn, takesFor, settingsOf, memberOf, readable, counterpartOf, replyRequestsOf, followingUp, logFailure, writerKey, newestWriterOf, incomingOf } = ctx
+  const { deps, clock, handleOf, featureOn, takesFor, settingsOf, memberOf, readable, counterpartOf, replyRequestsOf, followingUp, logFailure, writerKey, newestWriterOf, incomingOf, seenMessage } = ctx
   const { afterOwnReply, afterSeenFirst, tidyDrafts, foldInto } = after
 
   /** Parties with the member each is (the connector's word when it is a member here, else by address). */
@@ -271,7 +272,7 @@ export function createInboxIntake(ctx: InboxContext, after: Pick<InboxOwnReply, 
     // The inbox turned off: nothing comes in (Slack's signals, our own replies) until it is on again.
     if (!featureOn(companyId)) return 'skipped'
     if (deps.roleOf(companyId, reporterId) === null) return 'skipped'
-    const known = handle.inbox.message(msg.channel, msg.messageId)
+    const known = seenMessage(handle, reporterId, msg)
     if (known) {
       // The same message in another member's mailbox (Bcc, a list): it reached them too.
       if (known.direction === 'in' && msg.outgoing !== true) handle.inbox.addReached(known.interactionId, [reporterId])
@@ -298,7 +299,7 @@ export function createInboxIntake(ctx: InboxContext, after: Pick<InboxOwnReply, 
     const inRowsAudience = (row: RecordRow, userId: string) => { const m = memberOf(companyId, userId); return m !== null && inAudience(row.audience, m) }
     const reporterReads = (row: RecordRow) => !!reporter && recordReader(reporter, handle.scopes.listWithRules(), deps.concerned).record(row)
     const eligible: RecordRow[] = []
-    for (const id of handle.inbox.interactionsOf(msg.channel, msg.references ?? [])) {
+    for (const id of handle.inbox.interactionsOf(msg.channel, msg.channel === 'email' ? withOurNumbers(handle, msg.references ?? []) : msg.references ?? [])) {
       const row = handle.records.byIds([id])[0]
       if (!row || row.removedAt !== null || row.type !== 'interaction') continue
       if (departmentOnly && row.personalOwner !== null) continue

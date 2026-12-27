@@ -21,7 +21,8 @@ import { INBOX_AI_TITLE_MAX, INBOX_CHANNELS, INBOX_NO_SUBJECT, type IncomingMess
 import type { ThreadUnavailableReason } from '../../../shared/types/threads'
 import type { Clock, IdGenerator } from '../../ports/clock'
 import type { CompanyData, CompanyDataSource } from '../../ports/company-data'
-import type { InboxSource } from '../../ports/inbox'
+import type { InboxMessageRow, InboxSource } from '../../ports/inbox'
+import type { SentMailNumber } from './sent-numbers'
 import type { Transactions } from '../../ports/transactions'
 import type { RecordRow } from '../../ports/records'
 import { hasFullAccess, type Member } from '../access'
@@ -77,6 +78,8 @@ export interface InboxDeps {
    * and such a reply keeps the AI's check (`shared/core/reply-seen.ts`). Absent → only the flag on ACB's own report.
    */
   sentByAcb?: (companyId: string, userId: string, msg: IncomingMessage) => boolean
+  /** Reads a sent mail's copy in the member's own mailbox, for its real number (sent-numbers.ts). Absent → never read. */
+  sentMailNumber?: SentMailNumber
   companyData: CompanyDataSource
   /**
    * 「使う機能」 受信の振り分け・返事のお願い is on (records.md "Features on and off"). Off: nothing comes in
@@ -302,6 +305,15 @@ export function createInboxContext(deps: InboxDeps) {
     return { tasks: states.filter(st => !TASK_FINAL.includes(st)).length, replies }
   }
 
+  /**
+   * The row of a message the inbox has already: by its number, and a mail of the member's own also by its pointer in their
+   * mailbox — ACB's report and the mailbox's copy of one mail may carry two numbers (sent-numbers.ts).
+   */
+  function seenMessage(handle: CompanyData, reporterId: string, msg: Pick<IncomingMessage, 'channel' | 'messageId' | 'sourceRef' | 'outgoing'>): InboxMessageRow | null {
+    return handle.inbox.message(msg.channel, msg.messageId)
+      ?? (msg.channel === 'email' && msg.outgoing === true ? handle.inbox.sentBySource(reporterId, msg.sourceRef) : null)
+  }
+
   /** The role's connector for the inbox's channel, or why there is none. */
   async function sourceFor(companyId: string): Promise<InboxSource | null> {
     if (!deps.roles) return null
@@ -312,7 +324,7 @@ export function createInboxContext(deps: InboxDeps) {
   return {
     deps, companyData, clock, sources, handleOf, notFound, disabled, featureOn, featureOff, takesFor,
     settingsOf, memberOf, readable, counterpartOf, replyRequestsOf, followingUp, openWork, logFailure,
-    writerKey, newestWriterOf, incomingOf, sourceFor,
+    writerKey, newestWriterOf, incomingOf, seenMessage, sourceFor,
   }
 }
 

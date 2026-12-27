@@ -8,7 +8,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
 import { buildReplica, replicaPageProblem } from './replica'
-import { readSiteShape, siteExpired, siteWords, SITE_FILE } from './site'
+import { readSiteShape, siteExpired, siteWords, SITE_FILE, type SiteValues } from './site'
 import { tryBrowserStep } from './try'
 
 const USAGE = '使い方: acb-kit browser replica|try <見本のサイトのフォルダ> [--skill browser.yaml] [--values 値.json] [--out フォルダ] [--words-ok] [--press]'
@@ -28,7 +28,7 @@ export async function browserCommand(pos: string[], flags: Record<string, string
   const skillText = existsSync(skillPath) ? readFileSync(skillPath, 'utf8') : null
   console.log(`見本の画面：${site.label}（${site.from === 'hearing' ? '聞き取りから作った形。本番には使えません' : `記録から。${site.expires} まで`}）`)
   const valuesPath = typeof flags.values === 'string' ? resolve(flags.values) : join(folder, 'values.sample.json')
-  const values = existsSync(valuesPath) ? JSON.parse(readFileSync(valuesPath, 'utf8')) as Record<string, string> : {}
+  const values = existsSync(valuesPath) ? JSON.parse(readFileSync(valuesPath, 'utf8')) as SiteValues : {}
   if (sub === 'replica') {
     const built = buildReplica(site, skillText, values)
     if (!built.ok) { for (const p of built.problems) console.error(`✗ ${p}`); return 1 }

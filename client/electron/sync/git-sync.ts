@@ -971,38 +971,64 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
         // watchdog. (The member's own versions are always local — they were
         // written or checked out on this machine — so in practice this never
         // downloads anything.)
-        const catFile = (spec: string): Promise<Buffer> => git.binaryCatFile(['-p', spec])
+        // Git may end having said only the first part of it, so the content must be the one its id names: an object is
+        // stored and told without any conversion (line ends, encodings), so the two agree for every whole answer.
+        const catFile = async (oid: string): Promise<Buffer> => {
+          const content = await git.binaryCatFile(['-p', oid])
+          const id = createHash(oid.length === 64 ? 'sha256' : 'sha1').update(`blob ${content.length}\0`).update(content).digest('hex')
+          if (id !== oid) throw new Error('git told only a part of the version')
+          return content
+        }
+
+        // The member's side of every path this pick conflicts on (index stage 3), by git's object id. A path that is
+        // not in it was deleted on the member's side: nothing of theirs to save. A nested repository's commit is no file.
+        const memberSide = async (): Promise<Map<string, string>> => {
+          const versions = new Map<string, string>()
+          const listed = await git.raw(['ls-files', '-u', '-z'])
+          if (!listed) throw new Error('git named no version of the conflicted files') // a conflict has at least one
+          for (const entry of listed.split('\0')) {
+            const tab = entry.indexOf('\t')
+            if (tab === -1) continue
+            const [mode, oid, stage] = entry.slice(0, tab).split(' ')
+            if (stage === '3' && mode !== '160000') versions.set(entry.slice(tab + 1), oid)
+          }
+          return versions
+        }
+        // The file at that path in the member's latest commit, or undefined when there is none.
+        const latestVersion = async (file: string): Promise<string | undefined> => {
+          const [entry] = (await git.raw(['ls-tree', '-z', localHash, '--', literalPathspec(file)])).split('\0')
+          const [, type, oid] = entry.split('\t')[0].split(' ')
+          return type === 'blob' ? oid : undefined
+        }
 
         // Back up the local version of the given files into the timestamped
         // backup folder: the member's latest version (localHash) when the
         // file still exists there, otherwise the local side of the pick being
-        // replayed (index stage 3). The fallback matters when a later,
-        // not-yet-pushed commit renamed or deleted the file — localHash has
-        // no such path, and the edit that conflicted here would otherwise be
-        // replaced by the server version without a copy anywhere.
-        // Git's object id of the content saved for each path, to tell later
+        // replayed. The fallback matters when a later, not-yet-pushed commit
+        // renamed or deleted the file — localHash has no such path, and the
+        // edit that conflicted here would otherwise be replaced by the server
+        // version without a copy anywhere.
+        // Which versions there are is asked of git first, so one that is there
+        // and cannot be read throws and stops the sync, here and below: it is
+        // never taken for "nothing to save".
+        // Git's object id of the version saved for each path, to tell later
         // which versions a conflicted pick replaces that are not saved yet.
         const savedVersions = new Map<string, Set<string>>()
-        const markSaved = (file: string, content: Buffer) => {
-          const id = createHash('sha1').update(`blob ${content.length}\0`).update(content).digest('hex')
+        const markSaved = (file: string, oid: string) => {
           if (!savedVersions.has(file)) savedVersions.set(file, new Set())
-          savedVersions.get(file)!.add(id)
+          savedVersions.get(file)!.add(oid)
         }
-        const backupConflictFiles = async (files: string[]) => {
-          fs.mkdirSync(backupPath, { recursive: true })
+        const backupConflictFiles = async (files: string[], replacing: Map<string, string>) => {
           for (const file of files) {
+            const oid = await latestVersion(file) ?? replacing.get(file)
+            if (oid === undefined) continue
+            const content = await catFile(oid) // read first: a try that saves nothing leaves no folder
             const destPath = path.join(backupPath, backupPrefix, backupCopyName(file, backupPrefix))
             fs.mkdirSync(path.dirname(destPath), { recursive: true })
-            for (const spec of [`${localHash}:${file}`, `:3:${file}`]) {
-              // Not there (e.g. a file only the server side has): try the next
-              // source. A write that fails is not this: it stops the sync.
-              const content = await catFile(spec).catch(() => null)
-              if (!content) continue
-              fs.writeFileSync(destPath, content)
-              markSaved(file, content)
-              break
-            }
+            fs.writeFileSync(destPath, content)
+            markSaved(file, oid)
           }
+          fs.mkdirSync(backupPath, { recursive: true })
           writeBackupMetadata()
         }
 
@@ -1013,25 +1039,16 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
         // separate commits. Every such version (the local side of this pick,
         // index stage 3) goes into a sibling folder for this round, with its
         // own _metadata.json so it lists and restores like any backup.
-        const backupReplacedVersions = async (round: number) => {
-          const raw = await git.raw(['ls-files', '-u', '-z'])
-          const replaced: Array<{ file: string; oid: string }> = []
-          for (const entry of (raw || '').split('\0')) {
-            const tab = entry.indexOf('\t')
-            if (tab === -1) continue
-            const [, oid, stage] = entry.slice(0, tab).split(' ')
-            const file = entry.slice(tab + 1)
-            if (stage === '3' && !savedVersions.get(file)?.has(oid)) replaced.push({ file, oid })
-          }
+        const backupReplacedVersions = async (round: number, replacing: Map<string, string>) => {
+          const replaced = [...replacing].filter(([file, oid]) => !savedVersions.get(file)?.has(oid)).map(([file, oid]) => ({ file, oid }))
           if (replaced.length === 0) return
           const roundPath = `${backupPath}_${round}`
           for (const { file, oid } of replaced) {
-            const content = await catFile(oid).catch(() => null)
-            if (!content) continue // unreadable object: nothing more to save for this path
+            const content = await catFile(oid)
             const destPath = path.join(roundPath, backupPrefix, backupCopyName(file, backupPrefix))
             fs.mkdirSync(path.dirname(destPath), { recursive: true })
             fs.writeFileSync(destPath, content)
-            markSaved(file, content)
+            markSaved(file, oid)
           }
           const copies = renamedCopies(replaced.map(r => r.file), backupPrefix)
           fs.writeFileSync(
@@ -1077,8 +1094,9 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
             // the content is read out of localHash, not the worktree), then
             // b. adopt whatever the server decided, c. mark resolved.
             try {
-              await backupConflictFiles(newConflicts)
-              await backupReplacedVersions(round)
+              const replacing = await memberSide()
+              await backupConflictFiles(newConflicts, replacing)
+              await backupReplacedVersions(round, replacing)
             } catch (backupError) {
               // Nothing may be replaced without its copy. The local work is
               // committed, so undoing this sync's own rebase keeps all of it.

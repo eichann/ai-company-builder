@@ -4,7 +4,7 @@
  * (git and the approver's own Google permission are the composition's: the real git path is in
  * `tests/integration/records.test.ts`).
  */
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import Database from 'better-sqlite3'
 import { initDatabase } from '../../src/db'
 import { sqliteCompanyData } from '../../src/adapters/sqlite/company-data'
@@ -13,7 +13,7 @@ import type { CompanyDataSource } from '../../src/ports/company-data'
 import { ensureCoreTypes } from '../../src/services/record-index'
 import { createRecordEngine, type ActorInput, type RecordEngine } from '../../src/services/record-engine'
 import type { VerifiedDriveFile } from '../../src/services/record-engine/types'
-import { checkReviewedFiles, type DriveVersionNow, type HandedFileVersions } from '../../src/services/record-engine/reviewed-files'
+import { checkReviewedFiles, compareVersions, fixVersions, type DriveVersionNow, type HandedFileVersions } from '../../src/services/record-engine/reviewed-files'
 import type { Member } from '../../src/services/access'
 
 const TS = '2026-12-19T00:00:00.000Z'
@@ -259,5 +259,50 @@ describe('the check alone', () => {
     driveNow = () => ({ kind: 'cannot-open' })
     const both = [{ link: 'files', path: PATH, commit: COMMIT, blob: BLOB }, { link: 'files', kind: 'drive' as const, fileId: FILE_ID, revisionId: 'rev-1', sha256: SHA }]
     expect(await checkReviewedFiles(files, m('u-alice'), both, placeOf, () => true)).toMatchObject({ ok: false, body: { code: 'REVIEWED_FILE_CANNOT_OPEN' } })
+  })
+})
+
+describe('reading many Drive files at one press', () => {
+  const ids = Array.from({ length: 20 }, (_, i) => `1DriveFileNumber${String(i).padStart(6, '0')}`)
+  const kept = ids.map(fileId => ({ kind: 'drive' as const, fileId, revisionId: 'rev-1', sha256: SHA }))
+  const place = (path: string) => ({ repo: { kind: 'company' as const }, path })
+  const answering = (ms: (fileId: string) => number) => {
+    const now = { open: 0, most: 0, asked: 0 }
+    const reading: HandedFileVersions = {
+      blobAt: async () => null,
+      driveNow: async (_m, fileId) => {
+        now.asked += 1
+        now.most = Math.max(now.most, ++now.open)
+        await new Promise(done => setTimeout(done, ms(fileId)))
+        now.open -= 1
+        return { kind: 'opened', revisionId: 'rev-1', sha256: SHA }
+      },
+    }
+    return { now, reading }
+  }
+
+  it('a few at a time, each once: every one is told in the time a few take', async () => {
+    vi.useFakeTimers()
+    try {
+      const { now, reading } = answering(() => 1000)
+      const told = compareVersions(reading, m('u-bob'), kept, place, () => true)
+      await vi.advanceTimersByTimeAsync(4000)
+      expect(await told).toBe('same')
+      expect(now).toEqual({ open: 0, most: 5, asked: 20 })
+    } finally { vi.useRealTimers() }
+  })
+
+  it('one that never answers holds nobody past the time an app waits: not checked, and nothing more is asked', async () => {
+    vi.useFakeTimers()
+    try {
+      const { now, reading } = answering(() => 60_000)
+      const told = compareVersions(reading, m('u-bob'), kept, place, () => true)
+      const fixed = fixVersions(answering(id => (id === ids[0] ? 60_000 : 10)).reading, m('u-bob'), ids.map(id => `drive:${id}`), place, () => true)
+      await vi.advanceTimersByTimeAsync(15_000)
+      expect(await told).toBe('unchecked')
+      expect((await fixed).map(f => ('kind' in f ? f.fileId : ''))).toEqual(ids.slice(1))
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(now.asked).toBe(5)
+    } finally { vi.useRealTimers() }
   })
 })
