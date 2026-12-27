@@ -16,6 +16,7 @@ import {
 } from '../../../shared/browser-browse'
 import { carriedWordsForAi } from '../../../shared/browser-carried'
 import type { CarriedValues } from './carried-values'
+import { readingWordsForAi } from '../../../shared/browser-reading'
 import type { BrowserInspectionView } from '../../../shared/browser-inspection'
 import type { WorkAnswer } from '../../../shared/browser-frame-writes'
 import { BROWSER_OPERATOR_REFUSED_WORDS } from '../../../shared/browser-operator'
@@ -28,6 +29,7 @@ import type { BrowserContext } from './context'
 import type { BrowserLinesAnswer, BrowserRunsApi } from './lines-api'
 import { NO_PAGE_WRITES, operatePage } from './page-operation'
 import { readPageValues } from './page-values'
+import { readForPerson } from './reading'
 import { sendEnd, type PendingEnds } from './pending-ends'
 import type { PreviewOperator } from './preview'
 import { safeLog, type SafeLog, logId, logCode } from '../../app-log'
@@ -103,7 +105,7 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
 
   /** The consultation AI's read task: a card for the member, fixed words for the AI. Off: nothing read, started or sent. */
   async function browse(input: {
-    companyId: string; conversationId: string | null; site: string; task: string; items: readonly string[]; signal: AbortSignal
+    companyId: string; conversationId: string | null; site: string; task: string; items: readonly string[]; answers?: readonly string[]; signal: AbortSignal
   }): Promise<BrowserBrowseOutcome> {
     const refused = (words: string): BrowserBrowseOutcome => ({ kind: 'refused', words })
     if (!deps.aiSwitch()) return refused(W.off)
@@ -221,10 +223,18 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
       // The headings' values off the page the operator ended on (page-values.ts), what a stop meanwhile leaves out aside: what
       // the operator had read by then is still the member's card.
       const labels = input.items.filter((_, i) => !answer.unread.includes(i + 1))
+      const renew = async () => (await deps.api.runContinue(companyId, runId)).kind === 'ok'
       const read = deps.carried && input.conversationId && answer.do === 'done' ? await readPageValues({
         runId, ...(deps.log ? { log: deps.log } : {}), win, task: input.task, labels, operator, cli: resolved.cli, parentEnv, signal: cut.signal, current, timeLeft: () => deadline - now(),
-        renew: async () => (await deps.api.runContinue(companyId, runId)).kind === 'ok',
+        renew,
       }) : []
+      // What was asked for, understood by an AI without tools and shown beside the page's own lines. `carried` holds the two
+      // hours it is kept for: without it nothing is read.
+      const answers = input.answers ?? []
+      const reading = deps.carried && answer.do === 'done' ? await readForPerson({
+        win, task: input.task, answers, operator, cli: resolved.cli, parentEnv, signal: cut.signal, renew, current, timeLeft: () => deadline - now(),
+        none: why => (deps.log ?? safeLog).info('[browser] page not read for the person', { run: logId(runId), why: logCode(why) }),
+      }) : null
       // Kept for this member only, in memory: the card is the one place what the operator read is shown.
       if (deps.userId() !== userId) { outcome = 'stopped'; reason = 'context-changed'; return refused(W.interrupted) }
       const carried = deps.carried?.keep({ userId, companyId, conversationId: input.conversationId }, host, labels, read) ?? []
@@ -232,14 +242,14 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
       const missing = read.length > 0 ? labels.filter(l => !carried.some(c => c.label === l)) : []
       const k = key(userId, companyId, runId)
       const readAt = new Date(now()).toISOString()
-      const view = (values: typeof carried): BrowserInspectionView => ({
-        card: browseCard({ host, items: input.items, outcome: end, unread: answer.unread, carried: values, ...(got.framesUnread ? { framesUnread: got.framesUnread } : {}) }),
-        readAt, siteLabel: host, trail: [trail.view()],
+      const view = (values: typeof carried, seen: typeof reading): BrowserInspectionView => ({
+        card: browseCard({ host, items: input.items, outcome: end, unread: answer.unread, carried: values, reading: !!seen, ...(got.framesUnread ? { framesUnread: got.framesUnread } : {}) }),
+        readAt, siteLabel: host, trail: [trail.view()], ...(seen ? { reading: { ...seen, ...(seen.answer === null && end.kind === 'done' && end.result.trim() !== '' ? { soFar: end.result } : {}) } } : {}),
       })
-      keep(k, view(carried))
-      // The card's copy of the values goes when they do; the rest of the card stays.
-      if (carried.length > 0) deps.carried?.whenGone(() => { if (cards.has(k)) cards.set(k, view([])) })
-      return { kind: 'card', runId, words: [browseWordsForAi(end.kind === 'done' ? { kind: 'done' } : end, input.items, answer.unread), !got.framesUnread ? '' : readAllAsked(end.kind === 'done', input.items, answer.unread) ? FRAMES_UNREAD_ALL_READ_FOR_AI : FRAMES_UNREAD_FOR_AI, carriedWordsForAi(carried, missing)].filter(w => w !== '').join('\n') }
+      keep(k, view(carried, reading))
+      // The card's copy of the values goes when they do, and the reading with them; the rest of the card stays.
+      if (carried.length > 0 || reading) deps.carried?.whenGone(() => { if (cards.has(k)) cards.set(k, view([], null)) })
+      return { kind: 'card', runId, words: [browseWordsForAi(end.kind === 'done' ? { kind: 'done' } : end, input.items, answer.unread), !got.framesUnread ? '' : readAllAsked(end.kind === 'done', input.items, answer.unread) ? FRAMES_UNREAD_ALL_READ_FOR_AI : FRAMES_UNREAD_FOR_AI, carriedWordsForAi(carried, missing), readingWordsForAi(reading, answers.length > 0)].filter(w => w !== '').join('\n') }
     } finally {
       clearTimeout(timer)
       clearInterval(watchStop)
