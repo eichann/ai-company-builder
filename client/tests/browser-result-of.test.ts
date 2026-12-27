@@ -26,7 +26,7 @@ function ended(kinds: readonly Kind[], end: 'done' | WorkStopReason, over: Parti
   }))
   const placed = kinds.filter(k => OUTCOME[k] === 'done' && k !== 'no-place')
   const reads = placed.map((k, from): AfterReadResult => ({ pattern: '/a', before: [['name', 'x']], after: k === 'not-read' ? null : [['name', k === 'in' ? 'A' : 'B']], sent: { name: 'A' }, from }))
-  return { outcome: workOutcomeOf({ writes, ran: ran(end), inDoubt: false, leftUnrecorded: false, landed: false, reads, personButtons: [], ...over }), approved: over.approved === undefined ? [...new Set(writes.map(w => w.line))].map(line => ({ line, max: 1 })) : over.approved, wait: over.wait }
+  return { outcome: workOutcomeOf({ writes, ran: ran(end), inDoubt: false, leftUnrecorded: false, landed: false, reads, personButtons: [], ...over }), decided: over.decided ?? null, approved: over.approved === undefined ? [...new Set(writes.map(w => w.line))].map(line => ({ line, max: 1 })) : over.approved, wait: over.wait }
 }
 
 describe('one write task', () => {
@@ -136,15 +136,35 @@ describe('one write task', () => {
     assert.deepEqual(writeResult(ended(['in', 'kept-back'], 'done', {}, true)), { result: 'partial', wait: 'permission' })
   })
 
-  it('an approved write that never came is not done, however the run says it ended; one nobody can count is not either', () => {
-    const of = (...approved: Array<[string, number]>) => writeResult(ended(['in'], 'done', { approved: approved.map(([line, max]) => ({ line, max })) }))!.result
-    assert.deepEqual([of(['PUT /a0', 1]), of(['PUT /a0', 1], ['POST /b', 1]), of(['PUT /a0', 2]), of(['PUT /a0', 1], ['PUT /a0', 1]), of()], ['done', 'partial', 'partial', 'partial', 'partial'])
-    assert.equal(writeResult(ended(['in'], 'done', { approved: null }))!.result, 'partial')
+  it('all of it is what was decided this time, never all that the procedure allows; stopped on the way or fewer than decided is a part', () => {
+    // Two pieces of work that share nothing: things entered in a register, and rooms booked.
+    for (const [add, change] of [['POST /items', 'PUT /items/{n}'], ['POST /bookings', 'POST /bookings/{n}/move']]) {
+      /** `n` writes of the first kind that went in; what was decided, what may go at most, and how the run ended. */
+      const of = (n: number, over: Partial<WriteEnded>, end: 'done' | WorkStopReason = 'done') => {
+        const e = ended(Array.from({ length: n }, () => 'in' as const), end)
+        for (const w of e.outcome.done) w.line = add
+        return writeResult({ ...e, decided: null, approved: null, ...over })!.result
+      }
+      const both = { approved: [{ line: add, max: 1 }, { line: change, max: 1 }] }
+      const upTo3 = { approved: [{ line: add, max: 3 }] }
+      // The procedure has another kind this time has no use for, or allows more of this one: nobody said how many, and the AI is through.
+      assert.deepEqual([of(1, both), of(1, upTo3), of(1, {})], ['done', 'done', 'done'])
+      // Three were meant and one went: said in numbers, the AI's own word that it is through does not change it.
+      const three = { ...upTo3, decided: [{ line: add, times: 3 }] }
+      assert.deepEqual([of(1, three), of(2, three), of(3, three)], ['partial', 'partial', 'done'])
+      assert.deepEqual([of(1, { ...both, decided: [{ line: add, times: 1 }] }), of(1, { ...both, decided: [{ line: add, times: 1 }, { line: change, times: 1 }] }), of(1, { decided: [{ line: add, times: 1 }, { line: add, times: 1 }] })], ['done', 'partial', 'partial'])
+      // Nobody said how many, and it stopped on the way: the AI, a login, the time.
+      for (const why of ['need-person', 'need-login', 'timeout', 'rounds', 'stop-button'] as const) assert.deepEqual([of(1, both, why), of(1, upTo3, why)], ['partial', 'partial'], why)
+      // Decided, yet no write said: nothing says that it all went.
+      assert.equal(of(1, { decided: [] }), 'partial')
+    }
   })
 
   it('an answer lost and the write read back as in: all of it only where nothing else was approved', () => {
     const lost = (more: Array<{ line: string; max: number }>) => writeResult(ended(['in'], 'done', { ran: { kind: 'end', end: { kind: 'unknown' } }, landed: true, approved: [{ line: 'PUT /a0', max: 1 }, ...more] }))
+    // The AI never came to say that it was through.
     assert.deepEqual([lost([]), lost([{ line: 'PUT /b', max: 1 }])], [{ result: 'done' }, { result: 'partial' }])
+    assert.equal(writeResult(ended(['in'], 'done', { ran: { kind: 'end', end: { kind: 'unknown' } }, landed: true, approved: null }))!.result, 'partial')
   })
 })
 
