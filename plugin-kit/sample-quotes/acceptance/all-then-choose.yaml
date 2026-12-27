@@ -1,0 +1,11 @@
+name: 頼んだ分が済み、比べた結果が書かれてから、担当だけが決められる
+kind: example
+why: どこに決めるかは担当が選び、AI が比べる前には決まらないこと
+steps:
+  - { as: u-mori, act: choose, record: request-000001, args: { chosen: quote-000001 }, expect: { status: 409 } }
+  - { as: u-ueda, act: give_up, record: quote-000003, expect: { status: 403 } }
+  - { as: u-mori, act: receive, record: quote-000003, args: { amount: 310000, terms: 2月に届く }, expect: { status: 200, state: received } }
+  - { as: u-mori, act: give_up, record: quote-000004, expect: { status: 200, state: given_up } }
+  - { as: u-mori, act: write_comparison, record: request-000001, args: { comparison: 見本オフィス用品が安いが組み立ては別 }, expect: { status: 200, state: choosing } }
+  - { as: u-ueda, act: choose, record: request-000001, args: { chosen: quote-000001 }, expect: { status: 403 } }
+  - { as: u-mori, act: choose, record: request-000001, args: { chosen: quote-000001 }, expect: { status: 200, state: done } }

@@ -19,6 +19,15 @@ export function sqliteStepArrivalRepository(conn: Database.Database, companyId: 
           ON CONFLICT (company_id, plugin_id, step, kind, source_id) DO NOTHING`)
         .run(companyId, r.id, r.pluginId, r.step, r.kind, r.sourceId, r.occurredAt, r.receivedAt).changes === 1
     },
+    taken: a => conn.prepare('SELECT 1 FROM step_arrivals WHERE company_id = ? AND plugin_id = ? AND step = ? AND kind = ? AND source_id = ?')
+      .get(companyId, a.pluginId, a.step, a.kind, a.sourceId) !== undefined,
+    forgetUnknown: a => conn.prepare(`DELETE FROM step_arrivals WHERE company_id = ? AND plugin_id = ? AND step = ? AND kind = ? AND source_id = ? AND state = 'stopped' AND reason = 'STEP_OFF'
+          AND NOT EXISTS (SELECT 1 FROM ai_runs r WHERE r.company_id = ? AND r.subject_kind = 'step-arrival' AND r.record_id = step_arrivals.id)`)
+      .run(companyId, a.pluginId, a.step, a.kind, a.sourceId, companyId).changes === 1,
+    untake(id) {
+      conn.prepare(`DELETE FROM step_arrivals WHERE company_id = ? AND id = ? AND state = 'waiting'
+          AND NOT EXISTS (SELECT 1 FROM ai_runs r WHERE r.company_id = ? AND r.subject_kind = 'step-arrival' AND r.record_id = ?)`).run(companyId, id, companyId, id)
+    },
     byId: id => (conn.prepare(`SELECT ${COLUMNS} FROM step_arrivals WHERE company_id = ? AND id = ?`).get(companyId, id) as StepArrivalRow | undefined) ?? null,
     waitingSteps: () => conn.prepare("SELECT DISTINCT plugin_id AS pluginId, step FROM step_arrivals WHERE company_id = ? AND state = 'waiting'")
       .all(companyId) as Array<{ pluginId: string; step: string }>,

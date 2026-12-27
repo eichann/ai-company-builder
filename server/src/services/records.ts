@@ -664,18 +664,25 @@ export function createRecordService(deps: RecordServiceDeps) {
    * (`readByEveryone`): what a run reads of them and writes on `id` reaches nobody who may not read it. Kept in their order.
    */
   function readByAllReadersOf(companyId: string, id: string, others: readonly string[]): string[] {
+    return readByAllReaders(companyId)(id, others)
+  }
+  /** `readByAllReadersOf` for several records asked in one breath: the members and the rules are read once. Never kept over an await. */
+  function readByAllReaders(companyId: string): (id: string, others: readonly string[]) => string[] {
     const { records, scopes } = deps.companyData.forCompany(companyId)
     const rules = scopes.listWithRules()
-    const own = records.byIds([id])[0]
     const members = deps.membersOf?.(companyId) ?? []
-    const readers = new Set(own && others.length > 0 ? recordReaders(companyId, own, members, rules, deps.concerned) : [])
-    if (readers.size === 0) return []
-    const all = new Set(readByEveryone(records, records.byIds([...others]), members.filter(m => readers.has(m.userId)), rules, deps.concerned).map(r => r.id))
-    return others.filter(o => all.has(o))
+    return (id, others) => {
+      const own = records.byIds([id])[0]
+      const readers = new Set(own && others.length > 0 ? recordReaders(companyId, own, members, rules, deps.concerned) : [])
+      if (readers.size === 0) return []
+      const all = new Set(readByEveryone(records, records.byIds([...others]), members.filter(m => readers.has(m.userId)), rules, deps.concerned).map(r => r.id))
+      return others.filter(o => all.has(o))
+    }
   }
 
   return {
     readByAllReadersOf,
+    readByAllReaders,
 
     /**
      * The record `id` and those one step from it that the member is shown: linked either way, or pointed at by a field — its
