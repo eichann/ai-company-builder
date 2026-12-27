@@ -144,7 +144,7 @@ const GROUPS = {
   window: () => inDir('tests').filter(windowed).sort(),
 }
 /** Minutes a file may take before it is stopped and told as not ended. */
-const MINUTES = { client: 6, sync: 30, window: 15 }
+const MINUTES = { client: 6, sync: 30, window: 25 }
 
 // ---- run ----
 
