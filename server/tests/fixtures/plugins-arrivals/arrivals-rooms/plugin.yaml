@@ -1,0 +1,28 @@
+# 見本の部屋の予約: a fictional service that tells ACB what happened. Used by step-arrivals.test.ts only.
+id: arrivals-rooms
+label: 見本の部屋の予約
+version: 1.0.0
+kind: official
+contract: 3
+service: arrivals-rooms
+base_url: https://arrivals-rooms.example/api
+auth: { type: company_key, header: authorization, format: bearer, slots: [read] }
+account_info: { method: GET, path: /account, id_field: account_id, environment_field: environment, expected_environment: staging }
+actor: { member_header: X-ACB-Actor }
+limits: { per_minute: 60 }
+events:
+  booking_moved:
+    fields:
+      booking_ref: { class: normal, keep: pointer, kind: id, required: true }
+      change: { class: normal, keep: summary, kind: code, values: [time, room, cancelled] }
+      starts_on: { class: normal, keep: summary, kind: date }
+signature: { scheme: standard_webhooks, max_age: 5m }
+polls:
+  moved:
+    path: /moved
+    cursor: { param: cursor, next: next_cursor }
+    items: events
+    type_field: type
+    every: 15m
+    fields:
+      booking_ref: { class: normal, keep: pointer }

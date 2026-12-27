@@ -713,6 +713,8 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
     }
     return 0
   })()
+  // The page's frames with room for a word: nothing in them is in the text or among the elements. Only how many: where one leads is never told.
+  const framesUnread = Array.from(document.querySelectorAll('iframe, frame')).filter(el => { const r = el.getBoundingClientRect(); return r.width >= 40 && r.height >= 16 && visible(el) }).length
   // A sign-in page: any password field at all — uncapped, hidden or not, in an open shadow root or a same-origin frame (the
   // operator is stopped before the screen is taken: browserPageAsksSignIn). Bounded walk; a frame that cannot be read is skipped.
   // A one-time-code field (a sign-in's second step): marked as one, or a short numeric field named or labelled as a code.
@@ -753,7 +755,7 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
     }
     return false
   })()
-  return JSON.stringify({ address: location.href, title: document.title, text: text.slice(cutFrom, cutFrom + MAX_TEXT), truncated: text.length > MAX_TEXT, textBefore: cutFrom, textAfter: Math.max(0, text.length - cutFrom - MAX_TEXT), elements, omitted: pool.length - chosen.length, viewport: [vw, vh], signIn })
+  return JSON.stringify({ address: location.href, title: document.title, text: text.slice(cutFrom, cutFrom + MAX_TEXT), truncated: text.length > MAX_TEXT, textBefore: cutFrom, textAfter: Math.max(0, text.length - cutFrom - MAX_TEXT), elements, omitted: pool.length - chosen.length, viewport: [vw, vh], signIn, framesUnread })
 })()`
 
 /**

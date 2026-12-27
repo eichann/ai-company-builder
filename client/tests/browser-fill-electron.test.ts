@@ -19,7 +19,7 @@ const clientDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
 
 interface Told { do: string; outcome: string; why?: string; filled: number; of: number; pageWrite?: string; typed?: string; dialogs?: unknown[]; changed?: unknown[] }
 interface Form { entered: boolean; end: string; history: Told[]; values: string[]; totals: string | null; heard: string | null; plain: string | null; held: number; saved: number; ms: number; fills: number; logged: number; trail: Array<{ fill?: unknown }> }
-interface Result { error?: string; forty: Form; rows: Form; autosave: Form; turns: Form; asks: Form; cuts: Form; back: Form; clears: Form; hears: Form; screens: Form; unpicks: Form }
+interface Result { error?: string; forty: Form; rows: Form; autosave: Form; turns: Form; asks: Form; cuts: Form; back: Form; clears: Form; hears: Form; screens: Form; unpicks: Form; inside: { entered: boolean; clean: boolean; framesUnread?: number; elements: number; text: string; presses: unknown[] } }
 let result: Result
 
 function freePort(): Promise<number> {
@@ -124,4 +124,9 @@ test('a field that takes only part of it, or that the page puts back to what it 
     assert.deepEqual([form.history[0].outcome, form.history[0].filled, form.history[0].typed], ['stopped', 2, typed], JSON.stringify(form))
     assert.deepEqual(form.values, ['見本', '見本', third, '', '', ''])
   }
+})
+
+test('a page with frames, one of a site the window refuses among them: the operator works on, is told how many it cannot read, and a press into one does nothing', { skip }, () => {
+  const refused = { ok: false, why: 'frame' }
+  assert.deepEqual(result.inside, { entered: true, clean: true, framesUnread: 3, elements: 0, text: '注文', presses: [refused, refused, refused] })
 })

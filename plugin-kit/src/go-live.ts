@@ -11,7 +11,7 @@ import { readCases } from './real/run-cases'
 import { BROWSER_LEVEL_WORDS } from '../../shared/core/browser-operation'
 import { browserSkillWriteLine, parseBrowserSkillDeclaration, BROWSER_SKILL_PROBLEM_WORDS } from '../../shared/core/browser-skill'
 import { parsePluginManifest } from '../../shared/core/plugin-manifest'
-import { isTriggeredStep } from '../../shared/core/plugin-declaration'
+import { isArrivalStep, isTriggeredStep } from '../../shared/core/plugin-declaration'
 import { jobTriggerText } from '../../shared/core/job-words'
 import { stepWhenTrigger } from '../../shared/core/plugin-step-jobs'
 
@@ -62,8 +62,16 @@ export function goLiveList(manifestText: string, skills: ReadonlyArray<{ name: s
   // A step started by a time (`when:`, design memo 「きっかけで動く手順」): it runs only once an owner or an admin names its
   // one responsible person and that person accepts it in their ACB (the server's step jobs; nobody chosen = never runs).
   for (const [name, step] of Object.entries(m.steps ?? {})) {
-    if (!isTriggeredStep(step)) continue
     const label = step.label || name
+    // One started by an outside signal has nobody to choose: it is the turn of whoever the record is assigned to.
+    if (isArrivalStep(step)) {
+      items.push({
+        who: '使う人', what: `「${label}」は、外のサービスから合図が届くと、その記録の担当の人の AI が始めます。`,
+        details: ['動かす人を選ぶ設定はありません。記録に担当と相手の番号が入っていないと始まりません。', '動くのは、担当の人の PC の ACB が開いているときです。24時間のうちに開かないと、始めません。'],
+      })
+      continue
+    }
+    if (!isTriggeredStep(step)) continue
     items.push({
       who: 'オーナーか管理者', what: `「業務」の「${m.label}」の「手順」で、自動の仕事「${label}」（${jobTriggerText(stepWhenTrigger(step.when))}）を動かす人を1人選びます。`,
       details: ['選べるのは、その記録を見られる人です。選ぶまで、この手順は一度も動きません。'],

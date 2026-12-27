@@ -102,6 +102,7 @@ import { browserSkillsRoute } from './routes/browser-skills'
 import { browserFramesRoute } from './routes/browser-frames'
 import { browserReadinessRoute } from './routes/browser-readiness'
 import { outsideWorksRoute, recordsAiOutsideWorksRoute } from './routes/outside-works'
+import { recordsAiArrivalRoute, stepArrivalsRoute } from './routes/step-arrivals'
 // lane C ▲
 import { requestLog } from './lib/request-log'
 import { appDownloadUrl } from './lib/config'
@@ -373,6 +374,8 @@ app.route('/api/companies/:companyId', browserReadinessRoute)
 app.route('/api/companies/:companyId', entrustedRemindersRoute)
 // Outside works (outside-works.md): a read and one draft pinned to one outside subject.
 app.route('/api/companies/:companyId', outsideWorksRoute)
+app.route('/api/companies/:companyId', stepArrivalsRoute)
 app.route('/api/records-ai/outside-works', recordsAiOutsideWorksRoute)
+app.route('/api/records-ai/arrival', recordsAiArrivalRoute)
 app.route('/api/records-ai', recordsAiWorkStoriesRoute)
 // lane C ▲
