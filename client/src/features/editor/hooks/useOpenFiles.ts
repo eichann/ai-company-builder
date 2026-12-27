@@ -3,8 +3,9 @@ import { readFile } from '../api'
 import { isBinaryFile } from '../fileKinds'
 import { subscribeFileChanges } from '../../../shared/lib/fileEvents'
 import { normalizePathSeparators } from '../../../shared/lib/path'
+import { isNotText, textOrNull } from '../../../../shared/file-text'
 import { publishUnsavedEdits } from '../../../shared/lib/unsavedEdits'
-import { applyDiskDecision, decideOnDiskEvent, isDirty, type EditorFileState } from '../../../../shared/editor-disk-state'
+import { applyDiskDecision, decideOnDiskEvent, isDirty, withTyped, type EditorFileState } from '../../../../shared/editor-disk-state'
 
 /**
  * An open tab. `originalContent` is the disk version the tab last loaded or
@@ -164,8 +165,9 @@ export function useOpenFiles(
         const newMap = new Map(prev)
         newMap.set(filePath, {
           path: filePath,
-          content: fileContent || '',
-          originalContent: fileContent || '',
+          content: textOrNull(fileContent) || '',
+          originalContent: textOrNull(fileContent) || '',
+          notText: isNotText(fileContent),
           isLoading: false,
         })
         return newMap
@@ -223,12 +225,7 @@ export function useOpenFiles(
     setFileContents(prev => {
       const newMap = new Map(prev)
       const file = newMap.get(filePath)
-      if (file) {
-        newMap.set(filePath, {
-          ...file,
-          content: newContent,
-        })
-      }
+      if (file) newMap.set(filePath, withTyped(file, newContent))
       return newMap
     })
   }, [])

@@ -11,16 +11,21 @@
  * before dropping them).
  */
 import type { BackupReason } from './backup-reasons'
+import { isNotText, type FileText } from './file-text'
 
 export type ExternalChange =
   | { kind: 'changed'; diskContent: string }
   | { kind: 'deleted' }
+  /** What is on disk now is not text: the edits are never saved over it. */
+  | { kind: 'not-text' }
 
 export interface EditorFileState {
   content: string
   originalContent: string
   /** The file is gone on disk (shown read from memory). */
   missing?: boolean
+  /** The file is not text: nothing of it is shown and nothing is saved (`content` is empty). */
+  notText?: boolean
   /** Set only while the tab has edits: what happened on disk meanwhile. */
   external?: ExternalChange
   /**
@@ -34,11 +39,18 @@ export function isDirty(file: Pick<EditorFileState, 'content' | 'originalContent
   return file.content !== file.originalContent
 }
 
+/** The member typed. A file that is not text takes nothing: an editor going away may still hand its last text. */
+export function withTyped<T extends EditorFileState>(file: T, content: string): T {
+  return file.notText ? file : { ...file, content }
+}
+
 export type DiskEventDecision =
   /** Nothing to do. */
   | { action: 'none' }
   /** No edits: show the disk version. */
   | { action: 'reload'; content: string }
+  /** No edits, and the file is not text (any more). */
+  | { action: 'not-text' }
   /** No edits, file gone: keep showing it, marked deleted. */
   | { action: 'mark-missing' }
   /** Edits + a different disk version (or the file is gone): banner, autosave paused. */
@@ -49,10 +61,14 @@ export type DiskEventDecision =
   | { action: 'adopt'; content: string }
 
 /** What a watcher event means for an open tab; `disk` = the file now (null = gone). */
-export function decideOnDiskEvent(file: EditorFileState, disk: string | null): DiskEventDecision {
+export function decideOnDiskEvent(file: EditorFileState, disk: FileText): DiskEventDecision {
+  if (isNotText(disk)) {
+    if (isDirty(file)) return file.external?.kind === 'not-text' ? { action: 'none' } : { action: 'conflict', external: { kind: 'not-text' } }
+    return file.notText && !file.missing ? { action: 'none' } : { action: 'not-text' }
+  }
   if (!isDirty(file)) {
     if (disk === null) return file.missing ? { action: 'none' } : { action: 'mark-missing' }
-    if (disk === file.originalContent && !file.missing) return { action: 'none' }
+    if (disk === file.originalContent && !file.missing && !file.notText) return { action: 'none' }
     return { action: 'reload', content: disk }
   }
   if (disk === null) {
@@ -84,7 +100,8 @@ export function applyDiskDecision<T extends EditorFileState>(file: T, decision: 
   const outsideChanges = (file.outsideChanges ?? 0) + 1
   switch (decision.action) {
     case 'none': return file
-    case 'reload': return { ...file, content: decision.content, originalContent: decision.content, missing: false, external: undefined, outsideChanges }
+    case 'reload': return { ...file, content: decision.content, originalContent: decision.content, missing: false, notText: false, external: undefined, outsideChanges }
+    case 'not-text': return { ...file, content: '', originalContent: '', missing: false, notText: true, external: undefined, outsideChanges }
     case 'mark-missing': return { ...file, missing: true, outsideChanges }
     case 'conflict': return withExternal(file, decision.external)
     case 'clear': return { ...file, external: undefined, missing: false }
@@ -99,9 +116,12 @@ export type SaveDecision =
   | { action: 'already-saved' }
   /** Someone else changed the file since the tab loaded it: ask, back up, then overwrite. */
   | { action: 'ask'; diskContent: string }
+  /** The file is not text: never written over. */
+  | { action: 'refuse' }
 
 /** Before writing: compare the disk (`disk`, null = gone) with what the tab loaded. */
-export function decideSave(file: EditorFileState, disk: string | null): SaveDecision {
+export function decideSave(file: EditorFileState, disk: FileText): SaveDecision {
+  if (file.notText || isNotText(disk)) return { action: 'refuse' }
   if (disk === null) return { action: 'write', recreate: true }
   if (disk === file.content) return { action: 'already-saved' }
   if (disk === file.originalContent) return { action: 'write', recreate: false }
@@ -123,7 +143,8 @@ export type CompareChoiceDecision =
  * (`disk`, null = gone) against the version the member was shown
  * (`compared`): never act on a version they did not see.
  */
-export function decideCompareChoice(file: Pick<EditorFileState, 'content'>, compared: string, disk: string | null): CompareChoiceDecision {
+export function decideCompareChoice(file: Pick<EditorFileState, 'content'>, compared: string, disk: FileText): CompareChoiceDecision {
+  if (isNotText(disk)) return { action: 'compare-again', external: { kind: 'not-text' } }
   if (disk === compared) return { action: 'go' }
   if (disk === file.content) return { action: 'already-saved' }
   return { action: 'compare-again', external: disk === null ? { kind: 'deleted' } : { kind: 'changed', diskContent: disk } }
