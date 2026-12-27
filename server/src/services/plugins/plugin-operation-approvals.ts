@@ -29,7 +29,7 @@ import { VAULT_UNAVAILABLE } from '../../ports/secret-cipher'
 import { withNow, type Precheck } from './plugin-connector'
 import { createPolicy, placeOf, type OperationChecks } from '../plugin-operation-checks'
 import {
-  accountRefused, changedMeanwhile, conflict, isObj, isoOf, notActive, notFound, notSentVault, operationOff, overUnreadable, rawOf, stripTitle,
+  accountRefused, changedMeanwhile, conflict, isObj, isoOf, notActive, notFound, notSentVault, operationOff, rawOf, stripTitle,
   type OperationActor, type OperationView, type PluginOperationDeps, type Serialised,
 } from './plugin-operation-common'
 import { attachedInput, newRecordWrite, noteOf, recordInput } from './plugin-operation-inputs'
@@ -172,7 +172,7 @@ export function createOperationApprovals(
         // The precheck again before the answer is written into the record (Codex follow-up round 3).
         if (precheck.now?.()) return refuse('unavailable', words(member.companyId, pluginId).currentUnreadable, { code: 'OUTSIDE_UNAVAILABLE' })
         const seen = importer.applyOne(member.companyId, plugin, link.accountId, link.object, outside, {}, null, null)
-        const unreadable = overUnreadable(plugin, link.object, outside.properties, names)
+        const unreadable = importer.overUnreadable(plugin, link.object, outside.properties, names)
         if (unreadable) return unreadable
         if (seen?.changed) {
           const now = externalToAcb(pkg, plugin.mapping, link.object, outside.properties).values

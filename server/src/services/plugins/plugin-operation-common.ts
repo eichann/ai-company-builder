@@ -5,7 +5,7 @@
  * serialisation, and small value helpers. The service is composed in
  * `plugin-operations.ts`.
  */
-import { unreadableFields, type AcbValue, type ExternalProperties } from '../../../shared/core/plugins'
+import type { AcbValue, ExternalProperties } from '../../../shared/core/plugins'
 import type { LedgerVia } from '../../../shared/core/record-ledger'
 import type { PluginOperationRecordView } from '../../../shared/types/plugins'
 import type { AgentStopPolicy } from '../../../shared/types/agent-stop'
@@ -15,13 +15,12 @@ import type { ConnectorWire } from '../../ports/connector-wire'
 import type { Transactions } from '../../ports/transactions'
 import type { PluginOperationRow, PluginRepository } from '../../ports/plugins'
 import type { Member } from '../access'
-import { refuse, type Refusal } from '../outcome'
+import { refuse } from '../outcome'
 import { VAULT_UNAVAILABLE } from '../../ports/secret-cipher'
 import { KEY_VAULT_BUSY, NOT_SENT_VAULT_TEXT } from '../../../shared/core/vault-words'
 import type { PluginConnector } from './plugin-connector'
 import type { PluginImportService } from './plugin-import'
-import { outsideName, outsideValueUnknown } from '../outside-words'
-import type { ActivePlugin, PluginService } from './plugins'
+import type { PluginService } from './plugins'
 import type { ExternalRecordWriter } from '../record-engine'
 import { RECORD_NOT_FOUND } from '../records'
 import type { Role } from '../../../shared/core/roles'
@@ -111,14 +110,6 @@ export const approvalRequired = (fields?: string[]) => conflict(
   fields ? `承認が必要な欄のため、変えていません：${fields.join('、')}（ほかの欄も変えていません。承認を頼んでください）` : 'この操作は承認が必要です。承認されるまで何も送っていません',
   'APPROVAL_REQUIRED', fields ? { fields } : {})
 export const operationOff = () => refuse('bad-request', 'この操作はいまは使わない設定です（何も送っていません）', { code: 'OPERATION_OFF' })
-
-/** `fields` may not be changed over what `properties`, just read outside, holds: ACB shows an older value of one of them. */
-export function overUnreadable(plugin: ActivePlugin, object: string, properties: ExternalProperties, fields: readonly string[]): Refusal | null {
-  const unreadable = unreadableFields({ manifest: plugin.manifest, types: plugin.types }, plugin.mapping, object, properties, fields)
-  if (unreadable.length === 0) return null
-  const type = plugin.types[plugin.manifest.objects[object]?.recordType ?? '']
-  return conflict(outsideValueUnknown(outsideName(plugin.manifest), unreadable.map(f => type?.fields[f]?.label ?? f)), 'OUTSIDE_VALUE_UNKNOWN', { fields: unreadable })
-}
 
 /** The plugin's `who` in the engine's words (`viewer` is anyone who reaches the record: it was read-checked first). */
 export const engineWho = (who: string[]) => who.map(w => (w === 'viewer' ? 'anyone' : w))

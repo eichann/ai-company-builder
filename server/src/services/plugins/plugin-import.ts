@@ -21,7 +21,7 @@
  */
 import { createPluginPages } from './plugin-pages'
 import { createListReads, newPass, newReadCache, type ObjectPass, type ReadCache } from './plugin-list-read'
-import { externalToAcb, type ExternalProperties } from '../../../shared/core/plugins'
+import { externalToAcb, unreadableFields, type ExternalProperties } from '../../../shared/core/plugins'
 import type { ExternalReceipt, LedgerValue } from '../../../shared/core/record-ledger'
 import { RECORD_ID_RE } from '../../../shared/core/records'
 import type { Clock, IdGenerator } from '../../ports/clock'
@@ -30,7 +30,7 @@ import type { NoticesTogether } from '../../ports/notifications'
 import type { ConnectorWire, WireFilter } from '../../ports/connector-wire'
 import type { Transactions } from '../../ports/transactions'
 import { hasFullAccess, type Member } from '../access'
-import { ok, refuse, type Outcome } from '../outcome'
+import { ok, refuse, type Outcome, type Refusal } from '../outcome'
 import { EXTERNAL_ID_RE, installsAsPrepared, withNow, type ConnectorCall, type ConnectorResult, type Precheck, type PluginConnector } from './plugin-connector'
 import { pluginAudience } from './plugin-audience'
 import type { ActivePlugin, PluginService } from './plugins'
@@ -41,6 +41,7 @@ import { RECORD_NOT_FOUND } from '../records'
 import { CONTACT_OBJECT, PLUGIN_NOT_FOUND, PLUGINS_FORBIDDEN, storeBusinessTypes } from './plugins'
 import { refusingUniqueOverlap } from './plugin-service-common'
 import { outsideName, outsideWords } from '../outside-words'
+import { outsideValueUnknown } from '../../../shared/core/outside-words'
 import { logCode, logId, logWarn } from '../../lib/error-log'
 
 export const IMPORT_TIME_LIMIT_MS = 5 * 60_000
@@ -263,6 +264,15 @@ export function createPluginImportService(deps: PluginImportDeps) {
     return { recordId: result.recordId, created: result.created, changed: result.changed }
   }
 
+  /** `fields` may not be changed over what `properties`, just read outside, holds: ACB shows an older value of one of them. */
+  function overUnreadable(plugin: ActivePlugin, object: string, properties: ExternalProperties, fields: readonly string[]): Refusal | null {
+    const unreadable = unreadableFields({ manifest: plugin.manifest, types: plugin.types }, plugin.mapping, object, properties, fields)
+    if (unreadable.length === 0) return null
+    const type = plugin.types[plugin.manifest.objects[object]?.recordType ?? '']
+    const said = outsideValueUnknown(outsideName(plugin.manifest), unreadable.map(f => type?.fields[f]?.label ?? f))
+    return refuse('conflict', said, { code: 'OUTSIDE_VALUE_UNKNOWN', fields: unreadable })
+  }
+
   /**
    * An import's write after awaiting the outside: the precheck's synchronous part asked again (the one place the import
    * asks it before `applyOne`; inventory-tested). Non-null: nothing is written.
@@ -456,9 +466,9 @@ export function createPluginImportService(deps: PluginImportDeps) {
         }
         // The page was awaited (and each object's get): the run's right asked again before anything of it is written —
         // the person demoted, the plugin turned off or its connection renewed meanwhile → the run stops, nothing applied.
+        let leftOut = false
         const stop = stillWrites(precheck)
         if (stop) return { report, stop: { status: 'stopped', reason: stop } }
-        let leftOut = false
         const done = applyOne(companyId, plugin, accountId, object, read, links, report, together, () => { leftOut = true })
         pass.took(item.id, modified, { whole: pass.whole, leftOut })
         if (!done) { report.problems['反映できませんでした'] = (report.problems['反映できませんでした'] ?? 0) + 1; continue }
@@ -718,6 +728,7 @@ export function createPluginImportService(deps: PluginImportDeps) {
     verifyAccount,
     precheckFor,
     applyOne,
+    overUnreadable,
     isOlder,
     propertiesOf,
     bringIn,
