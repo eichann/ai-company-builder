@@ -7,10 +7,11 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { readBrowserResult, type BrowserResult } from '../../shared/core/browser-result'
+import { BROWSER_WORK_CARD_WORDS, afterReadSection } from '../shared/browser-frame-writes'
 import { NO_LIST_EDITS, listCountsWords, listProgressWords, listRowCounted, listStopWords, listTableView, listVerb, type ListRowNow, type ListStop, type ListTable } from '../shared/browser-list'
 import { editedBy, leftOutBefore, moved, putRight, startList, takeBefore, type ListRun } from '../shared/browser-list-run'
 import { listResult, readResult, writeResult, type ReadEnded, type WriteEnded } from '../shared/browser-result-of'
-import { WORK_STOP_REASONS, workOutcomeOf, type AfterReadResult, type WorkOutcomeInput, type WorkStopReason, type WorkWrite } from '../shared/browser-work-outcome'
+import { WORK_STOP_REASONS, compareAfterRead, workOutcomeOf, type AfterReadResult, type WorkOutcomeInput, type WorkStopReason, type WorkWrite } from '../shared/browser-work-outcome'
 
 type Kind = 'in' | 'other-value' | 'not-read' | 'no-place' | 'no-answer' | 'refused-unchanged' | 'refused-unread' | 'kept-back' | 'not-sent'
 const KINDS: readonly Kind[] = ['in', 'other-value', 'not-read', 'no-place', 'no-answer', 'refused-unchanged', 'refused-unread', 'kept-back', 'not-sent']
@@ -50,7 +51,7 @@ describe('one write task', () => {
 
   it('each stop with nothing sent', () => {
     const table: Record<WorkStopReason, BrowserResult> = {
-      'need-login': { result: 'person', wait: 'sign_in' }, 'site-window-login': { result: 'person', wait: 'sign_in' }, 'other-account': { result: 'person', wait: 'sign_in' }, 'account-unread': { result: 'person', wait: 'sign_in' },
+      'need-login': { result: 'person', wait: 'sign_in' }, 'site-window-login': { result: 'person', wait: 'sign_in' }, 'other-account': { result: 'person', wait: 'sign_in' }, 'account-unread': { result: 'failed' },
       'need-person': { result: 'person', wait: 'missing_fact' },
       refused: { result: 'person', wait: 'permission' }, 'server-refused': { result: 'person', wait: 'permission' }, 'ai-stopped': { result: 'person', wait: 'permission' },
       'earlier-unknown': { result: 'unknown', wait: 'unknown_write' }, 'earlier-done': { result: 'already' }, 'not-found': { result: 'absent' }, 'read-back': { result: 'partial' },
@@ -68,6 +69,48 @@ describe('one write task', () => {
   it('what the AI says it needs a person for; a word it may not say, or none, is a fact it lacks', () => {
     for (const wait of ['person_verification', 'missing_fact', 'ambiguous_target', 'permission'] as const) assert.deepEqual(writeResult(ended([], 'need-person', { wait })), { result: 'person', wait })
     for (const wait of ['sign_in', 'unknown_write', 'toString', '', null, undefined, 3]) assert.deepEqual(writeResult(ended([], 'need-person', { wait })), { result: 'person', wait: 'missing_fact' }, String(wait))
+  })
+
+  it('read back in part: in when two of the values it sent stand there together, or its only one; never on one of several, nor beside another value', () => {
+    /** One write of these fields, read again as `after`; `more`: what the read says besides, and how the run promised it. */
+    const of = (sent: Record<string, string>, after: Record<string, string>, more: Partial<AfterReadResult> = {}) => {
+      const read: AfterReadResult = { pattern: '/a', before: null, after: Object.entries(after), sent, from: 0, ...more }
+      const e = ended(['in'], 'done', { reads: [read] })
+      return [writeResult(e)!.result, compareAfterRead(read).notShown.join()]
+    }
+    // Two pieces of work that share nothing: a chair in a register, and a room booked.
+    for (const [a, b, c] of [['品名', '数量', '金額'], ['部屋', '日にち', '人数']]) {
+      const sent = { [a]: 'い', [b]: '3', [c]: '12000' }
+      assert.deepEqual(of(sent, { [a]: 'い' }), ['unknown', `${b},${c}`])
+      assert.deepEqual(of(sent, { [a]: 'い', [b]: '3' }), ['done', c])
+      assert.deepEqual(of(sent, sent), ['done', ''])
+      assert.deepEqual(of(sent, { [a]: 'い', [b]: '3', [c]: '9' })[0], 'person')
+      // The three shapes: its only field; both of two; one of two.
+      assert.deepEqual([of({ [a]: 'い' }, { [a]: 'い' }), of({ [a]: 'い', [b]: '3' }, { [a]: 'い', [b]: '3' }), of({ [a]: 'い', [b]: '3' }, { [a]: 'い' })].map(r => r[0]), ['done', 'done', 'unknown'])
+      // A field the procedure sends the same every time is neither asked for nor a second value; where it sends nothing else, it is what was sent.
+      const fixed = { fixed: ['種別'] }
+      assert.deepEqual(of({ [a]: 'い', 種別: '1' }, { [a]: 'い' }, fixed), ['done', ''])
+      assert.deepEqual(of({ [a]: 'い', [b]: '3', 種別: '1' }, { [a]: 'い', 種別: '1' }, fixed), ['unknown', b])
+      assert.deepEqual([of({ 種別: '1' }, { 種別: '1' }, fixed)[0], of({ 種別: '1' }, { id: '7' }, fixed)[0], of({ [a]: 'い', 種別: '1' }, { [a]: 'い', 種別: '2' }, fixed)[0]], ['done', 'unknown', 'person'])
+      // The only one sent; one more the write carried that cannot be compared makes it one of several.
+      assert.deepEqual(of({ [a]: 'い' }, { [a]: 'い', id: '7' }), ['done', ''])
+      assert.deepEqual(of({ [a]: 'い' }, { [a]: 'い' }, { sentWhole: false })[0], 'unknown')
+      // An empty one that reads empty is no second value; where nothing else was sent, it is the one.
+      assert.deepEqual(of({ [a]: 'い', [b]: '3', [c]: '' }, { [a]: 'い', [c]: '' }), ['unknown', b])
+      assert.deepEqual(of({ [c]: '' }, { [c]: '' })[0], 'done')
+      // Every field the procedure promised, however many others are there.
+      assert.deepEqual(of(sent, { [a]: 'い', [b]: '3' }, { promised: { [c]: '12000' } })[0], 'unknown')
+      // Two places with one value each are not one place with two.
+      const at = (after: Record<string, string>): AfterReadResult => ({ pattern: '/a', before: null, after: Object.entries(after), sent, from: 0 })
+      assert.equal(writeResult(ended(['in'], 'done', { reads: [at({ [a]: 'い' }), at({ [b]: '3' })] }))!.result, 'unknown')
+      assert.equal(writeResult(ended(['in'], 'done', { reads: [at({ [a]: 'い' }), at({ [a]: 'い', [b]: '3' })] }))!.result, 'done')
+      // What does not stand there is said with the values, one press away; what does is not.
+      const rows = (after: Record<string, string>) => JSON.stringify(afterReadSection(at(after)).section.rows)
+      assert.ok(rows({ [a]: 'い', [b]: '3' }).includes(BROWSER_WORK_CARD_WORDS.notShown([c])))
+      assert.equal(rows(sent).includes('確かめていません'), false)
+      // What the card says of it stays: nothing compared was otherwise.
+      assert.deepEqual(ended(['in'], 'done', { reads: [at({ [a]: 'い' })] }).outcome.end, { kind: 'done', business: 'matched' })
+    }
   })
 
   it('some in, some not: what stopped it says whose turn it is', () => {
@@ -177,6 +220,13 @@ describe('a list', () => {
     assert.equal(listRowCounted({ state: 'done', unseen: true }, false).is, 'unknown')
     const run = leftOutBefore(startList(names(2), () => 'x'), [0, 1], [1])
     assert.deepEqual(listTableView(run.table, run.edits, run.states).rows.map(r => r.is), ['unknown', 'already'])
+  })
+
+  it('a list a former version kept says only on the row that it was sent before: chosen again and not sent, still never safe to send anew', () => {
+    const now: ListRowNow = { state: 'todo', before: true }
+    const kept = list([now], { kind: 'person' }, { 0: true })
+    assert.equal('sentBefore' in kept, false)
+    assert.deepEqual([listResult(kept)?.result, listResult({ ...kept, edits: { ...kept.edits, cells: { 0: { 1: '別館' } } } })?.result, listResult(list([{ state: 'todo' }], { kind: 'person' }, { 0: true }))?.result], ['unknown', 'failed', 'failed'])
   })
 
   it('a row sent before and given other values is not in by that; put back, it is again', () => {

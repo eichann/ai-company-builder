@@ -61,7 +61,7 @@ const sameCells = (a: readonly string[], b: readonly string[]) => a.every((v, i)
 /** With the values it has now it was seen at the site, or an earlier list sent it: whatever this list did, it may be in. */
 export function mayBeIn(run: ListRun, row: number): boolean {
   const there = run.states[row]?.there
-  return (there !== undefined && !there.fixed) || (run.sentBefore?.includes(row) === true && sameCells(run.table.rows[row], listEdited(run.table, run.edits).rows[row]))
+  return (there !== undefined && !there.fixed) || ((run.sentBefore?.includes(row) === true || run.states[row]?.before === true) && sameCells(run.table.rows[row], listEdited(run.table, run.edits).rows[row]))
 }
 
 /**

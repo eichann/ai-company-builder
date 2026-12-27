@@ -80,6 +80,8 @@ interface Over {
   outside?: (n: number) => boolean
   /** The n-th run's window lost the page after its write: another may have left with no record. */
   strays?: (n: number) => boolean
+  /** How many of its values reading a row back shows (none said: all). */
+  shows?: (n: number) => number
   /** The n-th run's page tried once more and was lost while the app held that write: it has no number at the server. */
   heldAsLost?: (n: number) => boolean
   /** The n-th run is lost right after its write, its end told to nobody. */
@@ -181,7 +183,9 @@ function world(subject: Subject, over: Over = {}) {
       // As the page's loop ends once the writer sends nothing more (page-operation.ts).
       const halted = writer.halted()
       const ran = chosen ? { kind: 'end', end: chosen } as const : halted ? { kind: 'end', end: halted === 'in-doubt' ? { kind: 'unknown' } : { kind: 'stopped', why: halted } } as const : { kind: 'answer', answer: { do: 'done' } } as const
-      input.row!.ended(workOutcomeOf({ writes: records, ran, inDoubt: writer.halted() === 'in-doubt', leftUnrecorded: over.strays?.(n) ?? false, landed: false, reads: [], personButtons: [] }), over.inVain?.(n))
+      // Read back as it was sent, whole.
+      const reads = chosen?.kind === 'done' && chosen.business === 'matched' ? records.filter(r => r.outcome === 'done').map((r, from) => ({ pattern: r.path!, before: null, after: Object.entries(r.sent ?? {}).slice(0, over.shows?.(n)), sent: r.sent, from })) : []
+      input.row!.ended(workOutcomeOf({ writes: records, ran, inDoubt: writer.halted() === 'in-doubt', leftUnrecorded: over.strays?.(n) ?? false, landed: false, reads, personButtons: [] }), over.inVain?.(n))
       return { words: 'x' }
     } finally { running-- }
   }
@@ -709,7 +713,7 @@ describe('what stops it', () => {
         await w.pressRest()
         const v = await w.until(x => x.phase === 'stopped' || x.phase === 'finished')
         // The last row, once let go, leaves nothing to stand still for: the row says why itself.
-        if (v.phase === 'finished') { assert.match(v.states[3].why ?? '', /サイトに(入っている人が|だれが入っているか)/); assert.equal(v.states[3].wait, 'sign_in') }
+        if (v.phase === 'finished') { assert.match(v.states[3].why ?? '', /サイトに(入っている人が|だれが入っているか)/); assert.equal(v.states[3].wait, why === T.accountChanged ? 'sign_in' : undefined) }
         else {
           assert.deepEqual(v.stop, { kind: 'could-not', why, openSite: true, ...(why === T.accountChanged ? { wait: 'sign_in' } : {}) })
           // The site is one press away, and that is all: asked for again, it is still this list that goes on.
@@ -997,6 +1001,13 @@ describe('the same rows asked for again', () => {
       assert.deepEqual([w.card(), w.site.length], [card, 1])
       // Other rows are not it.
       assert.equal(w.start({ table: { ...subject.table, rows: others(4) } }).words, T.started(4))
+    })
+    it(`${name}: a row read back with one of its values is not said to be in; with two together it is`, async () => {
+      const w = world(plain, { end: () => ({ kind: 'done', business: 'matched' }), shows: n => (n % 2 ? 1 : 2) })
+      await w.toRest()
+      await w.pressRest()
+      const v = await w.until(x => x.phase === 'finished')
+      assert.deepEqual(listTableView(v.table, v.edits, v.states).rows.map(r => r.is), subject.table.rows.map((_, i) => (i % 2 ? 'done' : 'unknown')))
     })
     it(`${name}: of the rows sent before, those read back as in are there; the others may be, and are never said to be`, async () => {
       const w = world(plain, { end: n => (n % 2 ? { kind: 'done', business: 'matched' } : { kind: 'done', business: 'unconfirmed' }) })
