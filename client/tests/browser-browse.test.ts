@@ -432,6 +432,16 @@ test('a refusal at a step (the AI stopped, the person lowered) stops the run bef
   assert.deepEqual(w.finished.map(f => [f.outcome, f.reason]), [['stopped', 'refused']])
 })
 
+test('reading with many fields in one answer: a refusal heard between two of them stops the run before the next one', async () => {
+  const { w, run } = world({
+    toolset: 'bulk', answers: ['{"do":"fill","fields":[{"ref":0,"text":"箱"},{"ref":4,"option":"古い順"}]}'],
+    continue: n => (n === 2 ? { kind: 'refused', code: 'BROWSER_AI_STOPPED' } : { kind: 'ok', value: {} }),
+  })
+  w.window = { ...w.window!, async act(action) { w.acted.push(action); return { outcome: 'ok', typed: { result: 'value-same' } } } }
+  assert.deepEqual(await run(), { kind: 'refused', words: W.stopped })
+  assert.deepEqual([w.acted.length, w.finished.map(f => [f.outcome, f.reason])], [1, [['stopped', 'refused']]])
+})
+
 test('stop: the turn\'s signal mid-step, or the AI stop, ends the run — no card, the window left, finish told', async () => {
   const turn = new AbortController()
   const a = world({ answers: ['{"do":"click","ref":1}', '{"do":"click","ref":1}'], onStep: n => { if (n === 1) turn.abort() } })
