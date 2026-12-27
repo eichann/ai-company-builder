@@ -205,6 +205,7 @@ Object.assign(window, {
     onDocViewEvent: (cb: (event: unknown) => void) => { docEvent = cb; return () => { if (docEvent === cb) docEvent = null } },
     openExternal: async (url: string) => { opened.push(url); return { success: true } },
     // 「ほかのアプリで開く」 for a video the player cannot read.
+    openDocument: async (path: string) => { opened.push(`document:${path}`); return { success: !path.includes('開けない') } },
     openVideo: async (path: string) => { opened.push(`video:${path}`); return { success: true } },
   },
 })
@@ -224,6 +225,7 @@ function externalDelete(p: string) {
 }
 Object.assign(window, { __acbExternalEdit: externalEdit, __acbExternalDelete: externalDelete, __acbFiles: files, __acbWrites: writes, __acbPinned: pinned, __acbHasUnsavedEdits: hasUnsavedEdits,
   __acbFailWrites: failWrites, __acbBackups: backups, __acbFailBackups: failBackups, __acbDocCalls: docCalls, __acbDocEvent: (e: unknown) => docEvent?.(e), __acbOpened: opened, __acbInserted: inserted,
+  __acbEmit: (changes: { type: string; path: string }[]) => emitChanges?.(changes),
   __acbFileChange: (p: string) => emitChanges?.([{ type: 'change', path: p }]), __acbCloseAnswers: closeAnswers, __acbRequestClose: () => requestClose?.(),
   __acbWritesAtAnswer: writesAtAnswer, __acbHeldBackups: () => heldBackups.length, __acbReleaseBackup: () => heldBackups.shift()?.() })
 

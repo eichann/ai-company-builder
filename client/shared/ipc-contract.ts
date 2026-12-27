@@ -571,6 +571,7 @@ export interface IpcInvokeChannels {
    * `.mov` regular file inside the allowed roots, handed to the OS's own app; nothing else.
    */
   'fs:openVideo': { args: [path: string]; result: SimpleResult }
+  'fs:openDocument': { args: [path: string]; result: SimpleResult }
   /** A Word or Excel file of the company folder drawn to be read (features/document-preview); nothing is written. */
   'preview:open': { args: [path: string]; result: DocumentPreviewResult }
   /**
@@ -1398,6 +1399,7 @@ export interface ElectronAPI {
   readFile: Invoke<'fs:readFile'>
   readFileBinary: Invoke<'fs:readFileBinary'>
   openVideo: Invoke<'fs:openVideo'>
+  openDocument: Invoke<'fs:openDocument'>
   openDocumentPreview: Invoke<'preview:open'>
   openDocView: Invoke<'docView:open'>
   closeDocView: Invoke<'docView:close'>

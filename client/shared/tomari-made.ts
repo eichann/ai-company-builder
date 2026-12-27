@@ -16,6 +16,7 @@ import { normalizeRepoPath, pathKey } from '../../shared/core/paths'
 import { RECORD_ID_RE } from '../../shared/core/records'
 import { TOMARI_LIMITS, type TomariMadeCloud, type TomariMadeEntry } from './tomari-file'
 import type { FullPath } from './pc-path'
+import { OWN_APP_KINDS } from './own-app-files'
 
 /** Kinds the app shows itself (the editor, the document view, the PDF and media viewers). */
 export const TOMARI_MADE_APP_KINDS: ReadonlySet<string> = new Set([
@@ -28,7 +29,7 @@ export const TOMARI_MADE_APP_KINDS: ReadonlySet<string> = new Set([
  * macros (`.xlsm`, `.docm`, `.pptm`, and the older `.doc`, `.xls`, `.ppt`, which can hold them too; Codex review).
  */
 export const TOMARI_MADE_MAC_KINDS: ReadonlySet<string> = new Set([
-  'pptx', 'xlsx', 'docx', 'key', 'numbers', 'pages', 'm4a', 'mp3', 'wav', 'aac',
+  ...OWN_APP_KINDS, 'm4a', 'mp3', 'wav', 'aac',
 ])
 
 export type TomariMadeOpens = 'app' | 'mac' | null
