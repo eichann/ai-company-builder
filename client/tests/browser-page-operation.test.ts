@@ -62,6 +62,8 @@ interface World {
   attach?: () => { ok: true; field: string } | { ok: false; why: 'moved' }
   writeStartMs?: number
   pressGapMs?: number
+  /** The agent's operator stays for the whole piece of work. */
+  stays?: true
 }
 
 /** A pre-approved Skill's run (no card, no preview): only the work's loop. */
@@ -132,6 +134,7 @@ function world(o: World) {
     async framePermit(_c: string, _r: string, body: { frame: number }) { return ok({ write: 1, frame: body.frame, permittedAt: new Date().toISOString(), validMs: 5000 }) },
     async frameReport() { return ok({}) },
     async frameGet() { return { kind: 'no-answer' } as BrowserLinesAnswer },
+    async frameApprove() { return ok({}) },
     async frameEnd() { return ok({}) },
   }
   let n = 0
@@ -142,6 +145,12 @@ function world(o: World) {
       call('ask'); jobs.push(job)
       return o.operatorFails === true || o.operatorFails?.includes(jobs.length) ? { ok: false, code: 'cancelled' } : { ok: true, text: o.answers[n++] ?? '{"do":"stop","why":"blocked","unread":[]}' }
     },
+  }
+  /** The staying operator, as it was opened, asked and closed. */
+  const staying: string[] = []
+  if (o.stays) operator.open = () => {
+    staying.push('open')
+    return { step: job => { staying.push(job.prompt!); return operator.step(job) }, async close() { staying.push('close') } }
   }
   const wiring = wireBrowserWork({
     aiSwitch: () => true, userId: () => 'u-1', context: createBrowserContext({ userId: () => 'u-1', aiSwitch: () => true }), stopped: () => aiStopped,
@@ -154,7 +163,7 @@ function world(o: World) {
   })).words
   const card = () => { const c = wiring.card(COMPANY, FRAME_RUN); assert.ok(c?.ok); return c.view }
   const trail = () => card().trail?.at(-1)
-  return { calls, jobs, actSignals, logged, run, card, trail, previewCard: () => wiring.previewCard('u-1', COMPANY, RUN) }
+  return { staying, calls, jobs, actSignals, logged, run, card, trail, ready: () => { const c = wiring.card(COMPANY, FRAME_RUN); return c?.ok === true && c.view.phase === 'ready' }, approve: () => wiring.approve(COMPANY, FRAME_RUN, 'c'.repeat(64)), previewCard: () => wiring.previewCard('u-1', COMPANY, RUN) }
 }
 
 /** One small file, read by main (no disk). */
@@ -204,6 +213,28 @@ test('the preview\'s material, letter by letter: the same loop, told it is the p
   await w.run()
   assert.deepEqual(w.jobs.map(j => j.prompt), ['work-preview', 'work-preview'])
   assert.equal(JSON.stringify(w.jobs[1].material), GOLDEN_PREVIEW)
+})
+
+test('an operator that stays is opened once for the preview and the work and closed however they end; what is asked, done and told is what a new one per step gets', async () => {
+  const PLAN = '{"do":"plan","summary":"登録する","affects":"なし","values":[],"unread":[]}'
+  for (const [name, over, asked] of [
+    ['done', { answers: ['{"do":"type","ref":2,"text":"<<値1>>"}', CLICK, DONE] }, ['work', 'work', 'work']],
+    ['the preview stops', { preview: true, answers: [CLICK, '{"do":"stop","why":"blocked","unread":[]}'] }, ['work-preview', 'work-preview']],
+    ['the AI stop', { answers: [CLICK, CLICK], on: (c: string, w: { stopAi(): void }) => { if (c === 'look 2') w.stopAi() } }, ['work']],
+    ['no answer', { answers: [], operatorFails: true }, ['work', 'work', 'work']],
+  ] as Array<[string, World, string[]]>) {
+    const [stays, anew] = [world({ ...over, stays: true }), world(over)]
+    assert.equal(await stays.run(), await anew.run(), name)
+    assert.deepEqual(stays.staying, ['open', ...asked, 'close'], name)
+    assert.deepEqual([stays.calls, stays.logged, stays.jobs.map(j => j.material)], [anew.calls, anew.logged, anew.jobs.map(j => j.material)], name)
+  }
+  // Both parts of one piece of work, the person's answer between them.
+  const both = world({ preview: true, answers: [PLAN, DONE], stays: true })
+  const words = both.run()
+  for (let i = 0; i < 200 && !both.ready(); i++) await new Promise(r => setTimeout(r, 5))
+  await both.approve()
+  await words
+  assert.deepEqual(both.staying, ['open', 'work-preview', 'work', 'close'])
 })
 
 test('a stop between two calls does nothing further: no more reading, no answer asked for, no action done', async () => {
