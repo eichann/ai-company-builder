@@ -51,8 +51,8 @@ export function createNoticeMarks(deps: NoticeMarkDeps) {
     const about = handle.records.requestTargets(approvalIds)
     return new Map(approvalIds.map(id => {
       const runId = handle.records.ledger(id)[0]?.runId
-      const subject = runId ? handle.aiRuns.byId(runId)?.subject : undefined
-      return [id, [about.get(id) ?? null, subject?.kind === 'record' ? subject.id : null].filter((r): r is string => r !== null)]
+      const run = runId ? handle.aiRuns.byId(runId) : null
+      return [id, [about.get(id) ?? null, run ? handle.aiRuns.recordOf(run) : null].filter((r): r is string => r !== null)]
     }))
   }
 

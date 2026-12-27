@@ -129,8 +129,10 @@ export function createPluginRunGate(deps: Pick<PluginServiceDeps, 'companyData' 
       if (runId === null) return null
       const at = await stepNow(member, { runId, conversationId: null })
       if (at === null) return null
-      // A route that answers for itself (a plugin's create, a Drive put) is never a timed step's: nobody is there to see it.
-      if (write.kind === 'own-gate' && await deps.occurrenceStepOf(member.companyId, runId) !== null) return notInStep('write')
+      // A route that answers for itself (a plugin's create, a Drive put) is never a `when` step's — a timed one's or an
+      // arrival's: nobody is there to see it.
+      if (write.kind === 'own-gate' && (companyData.forCompany(member.companyId).aiRuns.byId(runId)?.subject.kind === 'step-arrival'
+        || await deps.occurrenceStepOf(member.companyId, runId) !== null)) return notInStep('write')
       return at !== false && stepRunMayWrite(at.step, write.kind === 'action' ? { ...write, type: typeOf(member, write.recordId) ?? write.type } : write) ? null : notInStep('write')
     },
   }

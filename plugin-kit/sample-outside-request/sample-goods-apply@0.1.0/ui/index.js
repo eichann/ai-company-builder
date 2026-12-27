@@ -82,11 +82,11 @@ const NEXT = {
     button('届いていなかった', () => notArrived(r)),
   ]),
   applied: r => [...window.found(r, { button, act, askFor, seenNow }), more(r, fixNumber(r), withdraw(r, '取り下げた'))],
-  returned: r => [button('直して出し直す', () => act(r, 'fix_again', { numbers_before: window.where.numbersBefore(r.fields) }), true), more(r, fixNumber(r), withdraw(r, '取り下げた'))],
+  returned: r => [button('直して出し直す', () => act(r, 'fix_again', { numbers_before: window.where.numbersBefore(r.fields), number: '' }), true), more(r, fixNumber(r), withdraw(r, '取り下げた'))],
   approved: r => [more(r, button('押し間違いを戻す', async () => {
     if (await ask({ title: `${r.title}は、まだ承認されていませんか？`, yes: '申請中に戻す' }, '承認を待っている所に戻します。戻したことは、経緯に残ります。')) await act(r, 'mistaken', { number: r.fields.number, applied_on: r.fields.applied_on })
   }))],
-  // 一度も出していない物は、申請中には戻さない。番号は、出し直す前の物かもしれないので、人が確かめる。
+  // いま出している番号が無い物（一度も出していない・出し直す前にやめた）は、申請中には戻さない。
   withdrawn: r => (r.fields.number ? [more(r, button('押し間違いを戻す', async () => {
     const said = await askFor(`${r.title}は、サイトでまだ申請中ですか？ 番号と出した日を確かめてください`, '申請中に戻す', [NUMBER, APPLIED_ON], r.fields)
     if (said) await act(r, 'mistaken', said)

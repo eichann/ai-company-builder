@@ -286,6 +286,20 @@ describe('until its person presses what it brought, the record is theirs alone',
     expect(handle.records.ledger(id)).toHaveLength(entries)
   })
 
+  it('a run something from outside began on it is told by its record too: asked by nobody, held once the meeting has its まとまり, and placed by the press', async () => {
+    const { meeting: m, id, run } = await begun()
+    const arrivalId = `arrival-oo-${++n}`
+    handle.stepArrivals.take({ id: arrivalId, pluginId: 'sample-hiring', step: 'look', kind: 'outside', sourceId: arrivalId, occurredAt: ts(), receivedAt: ts() })
+    handle.stepArrivals.about(arrivalId, id)
+    const fromOutside = `run-oo-out-${++n}`
+    insertRun(handle.aiRuns, { ...handle.aiRuns.byId(run), id: fromOutside, subject: { kind: 'step-arrival', id: arrivalId }, state: 'running', conversationId: 'conv-oo-out', claimExpiresAt: new Date(Date.now() + 600_000).toISOString(), createdAt: ts(), updatedAt: ts(), closedAt: null, revises: null })
+    expect(services.pluginSteps.callOf(member, ai(member, fromOutside))).toEqual({ asked: false, inRun: true, unpressed: true })
+    link(m)
+    expect(await services.pluginSteps.stepOfRun(CO, handle.aiRuns.byId(fromOutside))).toMatchObject({ tools: ['records'], creates: [] })
+    services.pluginSteps.pressed(member, { runId: fromOutside })
+    expect(place(id)).toEqual({ folder: '現場', personalOwner: null })
+  })
+
   it('stopped inside the press: nothing of it stays, the record is theirs alone', async () => {
     const { id, run } = await begun()
     const entries = handle.records.ledger(id).length

@@ -11,6 +11,8 @@
  * - The count and the sum are of the same rows.
  * - A cell of the added column that is no number, a line of another width, a scale written beside the table (千円): no number.
  * - What was asked for a period is said to be of it only when the app read every row's date and found it within.
+ * - Rows are handed on (`take`) only as what was counted, in the pass that counted them, and only when they are what was
+ *   asked for: never those of a pointing that was given up, nor of a whole file that was asked for a part of.
  *
  * Several passes over the file, each piece by piece: nothing of it is kept but the lines shown. No site word and no
  * business word. Pure. Removing the feature: this file, and `readCsvLines` of browser-csv.ts.
@@ -217,9 +219,21 @@ export interface TableProof {
   emptyLines: number
   period: { column: number; from: string; to: string } | null
 }
+/** How much may be handed on. */
+export interface TakeLimits { rows: number; columns: number; characters: number }
+/** The rows that were counted, and beside them what the file says that was not counted (a scale, a second line of headings, a note, a subtotal): every cell as the file writes it. What any of it means is for who reads it. */
+export interface TakenRows {
+  /** The line of headings: one may be empty, or stand twice. */
+  columns: readonly string[]
+  rows: ReadonlyArray<readonly string[]>
+  /** The lines over the headings, and those left out of the count (`TableProof.leftOut`, in the same order); empty ones aside. */
+  above: ReadonlyArray<readonly string[]>
+  leftOut: ReadonlyArray<readonly string[]>
+}
+
 /** `of`: the asked condition holds for every row (`asked`), or the numbers are of the whole file: a row was not seen to be of the period, or there is a condition the app cannot check. */
 export type TableCount =
-  | { ok: true; values: Array<number | null>; of: 'asked' | 'whole-file-not-the-period' | 'whole-file-not-checked'; proof: TableProof }
+  | { ok: true; values: Array<number | null>; /** Asked for and what was asked holds: the rows, or `too-many`. */ taken?: TakenRows | 'too-many'; of: 'asked' | 'whole-file-not-the-period' | 'whole-file-not-checked'; proof: TableProof }
   | { ok: false; why: TableCountProblem }
 
 const no = (why: TableCountProblem) => ({ ok: false as const, why })
@@ -238,7 +252,7 @@ function readOnce<T>(read: (cell: string) => T): (cell: string) => T {
 }
 
 /** One pass by one pointing: the numbers, why there are none, or what has to be asked once more. */
-async function countBy(source: CsvSource, survey: TableSurvey, p: TablePointing, signal: AbortSignal): Promise<TableCount | { again: Again }> {
+async function countBy(source: CsvSource, survey: TableSurvey, p: TablePointing, signal: AbortSignal, take: TakeLimits | null): Promise<TableCount | { again: Again }> {
   const odd = new Set(survey.odd)
   const at = p.items.includes('sum') ? p.column! - 1 : null
   const onDay = p.condition.kind === 'date' ? p.condition : null
@@ -249,6 +263,16 @@ async function countBy(source: CsvSource, survey: TableSurvey, p: TablePointing,
   let line = 0, above = 0, first = 0, last = 0, rows = 0, emptyCells = 0, emptyLines = 0
   let inPeriod = true
   let over: readonly string[] = []
+  // This pass's own: gone with it when it gives no answer. Null: not wanted, or more than can be handed on.
+  let taken = take && survey.width <= take.columns ? { columns: [] as readonly string[], rows: [] as string[][], above: [] as string[][], leftOut: [] as string[][] } : null
+  let characters = 0
+  const keep = (cells: string[], to: 'rows' | 'above' | 'leftOut' | 'columns') => {
+    if (!take || !taken) return
+    characters += cells.reduce((n, c) => n + c.length, 0)
+    if (characters > take.characters || (to === 'rows' && taken.rows.length === take.rows)) taken = null
+    else if (to === 'columns') taken.columns = cells
+    else taken[to].push(cells)
+  }
   // What an adding up nobody marked would come to: all above it, all above it but the lines like it, and those since the last one.
   const all = new Sum(), plain = new Sum()
   let group = new Sum()
@@ -259,10 +283,12 @@ async function countBy(source: CsvSource, survey: TableSurvey, p: TablePointing,
       if (at !== null && cells.some(saysScale)) return no('scale-written')
       // A row over the headings would be left out without a word.
       if (!nothing && !odd.has(line) && (++above > L.above || cells.some(c => numberOf(c) !== null || dateOf(c) !== null))) return no('not-pointed')
+      if (!nothing) keep(cells, 'above')
       over = cells
       continue
     }
     if (line === p.headings) {
+      keep(cells, 'columns')
       if (nothing || cells.length !== survey.width || cells.some(c => numberOf(c) !== null || dateOf(c) !== null)) return no('not-pointed')
       if (at !== null) {
         if (saysScale(cells[at])) return no('scale-written')
@@ -276,6 +302,7 @@ async function countBy(source: CsvSource, survey: TableSurvey, p: TablePointing,
     if (p.leaveOut.has(line)) {
       if (at !== null && cells.some(saysScale)) return no('scale-written')
       leftOut.push(line)
+      keep(cells, 'leftOut')
       group = new Sum()
       continue
     }
@@ -284,6 +311,7 @@ async function countBy(source: CsvSource, survey: TableSurvey, p: TablePointing,
     rows++
     first ||= line
     last = line
+    keep(cells, 'rows')
     if (onDay) { const d = date(cells[onDay.column - 1]); inPeriod &&= d !== null && d >= onDay.from && d <= onDay.to }
     if (at === null) continue
     if (empty(cells[at])) { emptyCells++; continue }
@@ -302,10 +330,12 @@ async function countBy(source: CsvSource, survey: TableSurvey, p: TablePointing,
   if (rows === 0) return no('no-rows')
   const sum = at === null ? null : all.n === 0 ? null : all.value()
   if (at !== null && sum === null) return no('cells-not-numbers')
+  const of = p.condition.kind === 'other' ? 'whole-file-not-checked' : inPeriod ? 'asked' : 'whole-file-not-the-period'
   return {
     ok: true,
+    ...(take && of === 'asked' ? { taken: taken ?? 'too-many' as const } : {}),
     values: p.items.map(t => (t === 'count' ? rows : t === 'sum' ? sum : null)),
-    of: p.condition.kind === 'other' ? 'whole-file-not-checked' : inPeriod ? 'asked' : 'whole-file-not-the-period',
+    of,
     proof: {
       headings: p.headings, column: at === null ? null : at + 1, first, last, leftOut, emptyCells, emptyLines,
       period: onDay && inPeriod ? { column: onDay.column, from: onDay.from, to: onDay.to } : null,
@@ -316,9 +346,9 @@ async function countBy(source: CsvSource, survey: TableSurvey, p: TablePointing,
 /**
  * The numbers asked for (`items`: the asker's own headings, 「件数」「合計」) of the one table in the file, or why there are
  * none. `ask`: an AI without any tool, given the prompt and the material; null when it did not answer. It is asked at most
- * twice. Ends with the signal's own error when that is cut.
+ * twice. `take`: the rows are wanted too. Ends with the signal's own error when that is cut.
  */
-export async function countTable(source: CsvSource, asked: { target: string; items: readonly string[]; /** YYYY-MM-DD */ today: string }, ask: (prompt: string, material: unknown, signal: AbortSignal) => Promise<string | null>, signal: AbortSignal): Promise<TableCount> {
+export async function countTable(source: CsvSource, asked: { target: string; items: readonly string[]; /** YYYY-MM-DD */ today: string }, ask: (prompt: string, material: unknown, signal: AbortSignal) => Promise<string | null>, signal: AbortSignal, take: TakeLimits | null = null): Promise<TableCount> {
   try {
     const survey = await surveyTable(source, signal)
     if (!survey) return no('too-many-odd-lines')
@@ -340,7 +370,7 @@ export async function countTable(source: CsvSource, asked: { target: string; ite
       if (!p || p.items.every(t => t === null)) return no('not-pointed')
       if (!p.fits) return no('another-table')
       if (p.condition.kind === 'none' && TIME_SAID.test([asked.target, ...asked.items].join('\n').normalize('NFKC'))) p.condition = { kind: 'other' }
-      const counted = await countBy(source, survey, p, signal)
+      const counted = await countBy(source, survey, p, signal, take)
       if (!('again' in counted)) return counted
       if (turn === 1) return no(counted.again.notNumbers.length > 0 ? 'cells-not-numbers' : 'not-pointed')
       lines = [...new Set([...lines, ...counted.again.ask])].sort((a, b) => a - b)
