@@ -184,7 +184,7 @@ export interface WorkWrite {
   line: string
   outcome: BrowserRunWriteOutcome
   path: string | null
-  /** What it changed, as the server's ledger keys it (`browserWriteTarget`); absent: the site gave no answer to it. */
+  /** What it changed, as the server's ledger keys it (`browserWriteTarget`); absent: the site gave no answer to it. One the app kept back for its values: what it would have changed. */
   target?: ReturnType<typeof browserWriteTarget>
   /** The server's number of it, once permitted: only such a write can be asked about on the card. */
   write?: number | null
@@ -199,11 +199,11 @@ export interface WorkWrite {
 export type WriteStanding = 'done' | 'in-doubt' | 'not-done'
 
 /**
- * Whether the site's error to the `i`-th write still stands: no later done write of the run to the very same target
- * (the server's rule, never the card's words) put it right (its corrected try settles it).
+ * Whether the `i`-th write, refused by the site or kept back by the app, still stands so: no later done write of the run to
+ * the very same target (the server's rule, never the card's words) put it right (its corrected try settles it).
  */
-const stillRefused = (writes: readonly WorkWrite[], i: number): boolean =>
-  !writes.slice(i + 1).some(o => o.outcome === 'done' && o.target !== undefined && JSON.stringify(o.target) === JSON.stringify(writes[i].target))
+const stillRefused = (writes: readonly WorkWrite[], i: number): boolean => !putRight(writes, i)
+const putRight = (writes: readonly WorkWrite[], i: number): boolean => writes[i].target !== undefined && writes.slice(i + 1).some(o => o.outcome === 'done' && o.target !== undefined && JSON.stringify(o.target) === JSON.stringify(writes[i].target))
 
 /** The standing of the `i`-th write among the run's writes, in the order the page made them. */
 function standingOf(writes: readonly WorkWrite[], i: number): WriteStanding {
@@ -305,7 +305,7 @@ export function workOutcomeOf<W extends WorkWrite>(input: WorkOutcomeInput<W>): 
   const numbered = inDoubt.filter(w => typeof w.write === 'number')
   return {
     end, done: by('done'), inDoubt, notDone: by('not-done'),
-    left: writes.filter((w, i) => told[i].is === 'not-done' && (w.outcome !== 'site-refused' || stillRefused(writes, i))),
+    left: writes.filter((_, i) => told[i].is === 'not-done' && stillRefused(writes, i)),
     // One the site took whose place nobody could tell was never read again.
     readBack: by('done').some(w => w.path === null) ? 'unconfirmed' : workBusinessOf(by('done').length, input.reads),
     standing: end.kind === 'unknown' || inDoubt.length > 0 ? 'in-doubt' : outcomes.includes('done') ? 'done' : 'not-done',
