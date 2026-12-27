@@ -39,6 +39,7 @@
  * and this module installs, turns on / off, sets the read scope and saves mappings.
  */
 import type { PluginPackage } from '../../../shared/core/plugins'
+import type { PluginStepSend } from '../../../shared/core/plugin-declaration'
 import type { PluginSheet } from '../../../shared/core/plugin-sheets-declaration'
 import type { TypeDefinition } from '../../../shared/core/record-types'
 import { MAPPING_SECTIONS, mappingInterfaceLinkProblems, newMappingProblems } from '../../../shared/core/plugin-mapping'
@@ -744,6 +745,19 @@ export function createPluginService(deps: PluginServiceDeps) {
       if (evaluated.problem) return { ok: false, problem: evaluated.problem }
       if (evaluated.active) return { ok: true, plugin: evaluated.active }
       return { ok: false, problem: isBusinessInstall(companyId, install) ? 'no-connector' : 'not-a-business' }
+    },
+
+    /**
+     * What a step of the business plugin sends (`sends:`), as it may run now, or null. Unlike `active`, not about a
+     * connector: a plugin that uses none has its steps all the same; of one that uses one, ready as `active` asks.
+     */
+    async stepSends(companyId: string, pluginId: string): Promise<{ version: string; fingerprint: string; sends: (step: string) => PluginStepSend[] | undefined } | null> {
+      const install = companyData.forCompany(companyId).plugins.install(pluginId)
+      if (!install) return null
+      const { problem, active } = await evaluate(companyId, install)
+      const manifest = problem ? undefined : shelf.find(companyId, pluginId, install.version)?.pkg.manifest
+      if (manifest?.role !== 'business') return null
+      return { version: install.version, fingerprint: active?.fingerprint ?? install.fingerprint, sends: step => (Object.prototype.hasOwnProperty.call(manifest.steps, step) ? manifest.steps[step].sends : undefined) }
     },
   }
 
