@@ -136,6 +136,10 @@ test('a print of the page never brings up the computer\'s print panel while the 
   assert.deepEqual(result.ownPrint, { printed: 1, boxes: 0 })
 })
 
+test('while the AI works, a page has only the ways of sending the gate is asked about, a window it opens too', { skip }, () => {
+  assert.deepEqual((result.front as Record<string, unknown>).kinds, ['つなぎ方 undefined,undefined', 'undefined'])
+})
+
 test('no other window opens: from the second one, another site\'s, a second at once, one that sends, one no press asked for, one whose reading changes something', { skip }, () => {
   assert.deepEqual([result.deeper, result.otherSite, result.two, result.afterGo, result.posting, result.changing, result.again, result.late], [2, 1, 2, 1, 1, 1, 1, 1])
   assert.deepEqual(result.beside, { entered: true, told: ['new-window-not-opened'], windows: 1 }, 'nor beside a window that holds what it sends')

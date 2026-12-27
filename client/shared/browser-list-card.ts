@@ -2,6 +2,7 @@
  * A list's card as main hands it to the window, what the member may do on it, and the fixed words the consultation AI hears
  * (owner decision 2026-12-24, 案2; electron/features/browser/list-work.ts drives it). Pure.
  */
+import type { ListLook } from './browser-already-there'
 import type { ListEdits, ListPerson, ListRowStates, ListStop, ListTable } from './browser-list'
 
 /** A list's card in a reply and in 受け箱 (main's own id). */
@@ -29,6 +30,8 @@ export interface BrowserListView {
   /** Stopped at a login with rows already in, and the app cannot tell the site's account: it goes on only by the member's own press. */
   accountUnchecked?: true
   busy: boolean
+  /** Whether the rows are at the site already, looked at before the first goes (absent: a list from before that). */
+  look?: ListLook
   /** Columns rewritten the way the site writes a number or a day: one cell before and after. */
   respelled?: Array<{ column: string; from: string; to: string }>
   /** What every row carries that no heading of the table shows: the column it repeats, or its one value. */
