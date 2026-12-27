@@ -1,0 +1,465 @@
+{
+  "tests/agent-connection.test.ts": [
+    {
+      "kind": "app",
+      "why": "Windows gives the AI a fixed list of tools, and runs no command in a consultation with an API key",
+      "tests": [
+        "a consultation runs on Claude Code's own system prompt with ACB's standing instructions after it, and no auto memory"
+      ]
+    }
+  ],
+  "tests/agent-env.test.ts": [
+    {
+      "kind": "app",
+      "why": "Codex is not offered on Windows yet",
+      "tests": [
+        "Codex app-server: no planted secret"
+      ]
+    }
+  ],
+  "tests/agent-stop.test.ts": [
+    {
+      "kind": "app",
+      "why": "Codex is not offered on Windows yet",
+      "tests": [
+        "Codex: a stopped kind's approval is declined without asking; one that starts anyway ends the turn"
+      ]
+    }
+  ],
+  "tests/agent-tool-events.test.ts": [
+    {
+      "kind": "app",
+      "why": "Codex is not offered on Windows yet",
+      "tests": [
+        "Codex: approvals carry the member's answer, items the outcome; Codex's own policy otherwise"
+      ]
+    },
+    {
+      "kind": "app",
+      "why": "Windows gives the AI a fixed list of tools, and runs no command in a consultation with an API key",
+      "tests": [
+        "API key: the five tools report decisions and outcomes"
+      ]
+    }
+  ],
+  "tests/ai-turn-unattended.test.ts": [
+    {
+      "kind": "app",
+      "why": "Windows gives the AI a fixed list of tools, and runs no command in a consultation with an API key",
+      "tests": [
+        "a member's own consultation keeps its settings, MCP servers and tools"
+      ]
+    }
+  ],
+  "tests/ai-write-keep-personal.test.ts": [
+    {
+      "kind": "app",
+      "why": "Windows gives the AI a fixed list of tools, and runs no command in a consultation with an API key",
+      "tests": [
+        "a shell command naming a .personal file (rm, mv, sed -i…) keeps it first; the API-key chat's commands too"
+      ]
+    }
+  ],
+  "tests/app-git-askpass.test.ts": [
+    {
+      "kind": "test",
+      "why": "made with a Mac's permissions and links",
+      "count": 2
+    }
+  ],
+  "tests/browser-frame-writes.test.ts": [
+    {
+      "kind": "test",
+      "why": "reads the sources by a URL's path",
+      "tests": [
+        "only the card reaches the person's answer: no AI tool, agent or chat server names it"
+      ]
+    }
+  ],
+  "tests/browser-kept-logins.test.ts": [
+    {
+      "kind": "app",
+      "why": "an AI's commands cannot be enclosed on Windows yet",
+      "count": 2
+    }
+  ],
+  "tests/browser-operator-windows.test.ts": [
+    {
+      "kind": "not-needed",
+      "why": "asks for a real Claude Code, by hand only",
+      "tests": [
+        "Windows: the real Claude Code starts closed (its init passes every check) and only lacks a login"
+      ]
+    }
+  ],
+  "tests/chat-tools-read.test.ts": [
+    {
+      "kind": "test",
+      "why": "made with a Mac's permissions and links",
+      "count": 5
+    }
+  ],
+  "tests/choice-prompt.test.ts": [
+    {
+      "kind": "app",
+      "why": "Codex is not offered on Windows yet",
+      "tests": [
+        "Codex: ask_user over the loopback MCP helper blocks for the member, links the tool row, and returns the answer"
+      ]
+    }
+  ],
+  "tests/codex-connection.test.ts": [
+    {
+      "kind": "app",
+      "why": "Codex is not offered on Windows yet",
+      "tests": [
+        "API-key auth and unavailable effort fail before generation",
+        "ChatGPT auth, exact model/effort, resume and one-copy text output",
+        "Codex questions map answers by id and permissions grant only the exact request for one turn",
+        "a business plugin step's consultation runs with the app's MCP servers only: the member's own are off (trial 12/23, a browser tool of theirs)",
+        "a chat thread starts and resumes with Codex's sub-agents off, and the one-shots run without them",
+        "a title runs with the shell and every other tool off (it runs without the company sandbox); a chat keeps them",
+        "approval is scoped and rejection is sent back; stop interrupts and disposes",
+        "in a folder without .git, Codex is told where the root is, or it would not read the company's Skills from a department folder",
+        "missing workspace does not make the shared temporary directory writable",
+        "normal Codex chats use workspace automation on both start and resume",
+        "plan usage: read once per turn, then sparse updates; titles never ask",
+        "server-resolved prompts disappear without replying late or interrupting the ongoing turn",
+        "stopping a turn cancels outstanding interaction and never sends a late answer",
+        "the browser tool that says which AI can: served as acb_browser, its call reported under the app name",
+        "the limit stays below the window Codex reported, and a re-summary item reaches the caller",
+        "title is ephemeral and never inherits a conversation session",
+        "web research: the app tool is served, Codex web search is off, and its calls are reported under the app name",
+        "とまり's thread gets the compaction limit on resume, counted over the whole context; an ordinary one gets none"
+      ]
+    }
+  ],
+  "tests/company-files.test.ts": [
+    {
+      "kind": "app",
+      "why": "Codex is not offered on Windows yet",
+      "tests": [
+        "Codex session: the tools are a token-protected loopback MCP server for the turn, closed afterwards"
+      ]
+    }
+  ],
+  "tests/company-site-tools.test.ts": [
+    {
+      "kind": "app",
+      "why": "Codex is not offered on Windows yet",
+      "tests": [
+        "Codex: the turn ends there and says that the site may have opened already"
+      ]
+    }
+  ],
+  "tests/disk-key.test.ts": [
+    {
+      "kind": "not-needed",
+      "why": "asks a Mac's disk",
+      "tests": [
+        "on this Mac: every cased character lands where diskKey says"
+      ]
+    }
+  ],
+  "tests/git-answer.test.ts": [
+    {
+      "kind": "test",
+      "why": "its stand-in for git is a shell script",
+      "tests": [
+        "a git ended by a signal has given no answer, whatever it printed",
+        "an output left open with nothing said fails after the silence: no wait without an end, no cut list",
+        "git's own answers stay as they were: a quiet \"no\" is empty, an error keeps git's words",
+        "the scan for large files: gone is left out, a size that cannot be read is named, a link never is",
+        "what git printed is used whole, also when it arrives long after git ended"
+      ]
+    }
+  ],
+  "tests/git-start.test.ts": [
+    {
+      "kind": "test",
+      "why": "its stand-in for git is a shell script",
+      "tests": [
+        "a first start that takes long is waited out with the app's own git",
+        "a folder that git says is another server's is still refused as that",
+        "an answer that did not come, or came in part, is not another server, and gets no token",
+        "the computer's git is used only when the app's is known not to run, and when it runs itself"
+      ]
+    }
+  ],
+  "tests/handoff.test.ts": [
+    {
+      "kind": "app",
+      "why": "Codex is not offered on Windows yet",
+      "tests": [
+        "Codex uses only explicit dynamic save tool and cumulative usage, no original native session",
+        "abort closes transport and refuses delayed callbacks; wrong thread/turn cannot save",
+        "plain text is not a substitute for a save; duplicate and unrelated tool calls fail closed"
+      ]
+    }
+  ],
+  "tests/host-process-quit.test.ts": [
+    {
+      "kind": "not-needed",
+      "why": "Windows' own: host-process-windows.test.ts",
+      "tests": [
+        "a taskkill that could not end them is told in the log, and the app goes on ending",
+        "a taskkill that never answers does not keep the app from ending",
+        "quitting ends every program still running, all in one go, and none that has ended or never started; quitting again is nothing",
+        "the app stops them after its last saves, and not while quitting can still be called off"
+      ]
+    }
+  ],
+  "tests/host-process.test.ts": [
+    {
+      "kind": "not-needed",
+      "why": "how a Mac starts a program; Windows' way: host-process-windows.test.ts",
+      "tests": [
+        "a descriptor left open in the app is closed in the child, the standard three stay",
+        "a start names the user it already is: that makes Node fork instead of posix_spawn, which fails under Electron (EBADF)",
+        "arguments and the program's path reach the child exactly: none is read by the shell",
+        "the child gets exactly the environment it is handed, never the app's",
+        "with a group of its own, a stop takes what the program started too",
+        "without one, a stop ends the program alone (what it started is its own to end)"
+      ]
+    }
+  ],
+  "tests/ipc-sign-out-stops-ai.test.ts": [
+    {
+      "kind": "test",
+      "why": "its stand-in for Claude Code is a shell script",
+      "tests": [
+        "a reply stopped by the sign-out is saved with the words that say why, and is there when the same person comes back",
+        "a server that does not answer the sign-out does not keep the AI at work meanwhile",
+        "another person signed in without a sign-out first: the AI of the person before stops",
+        "signing out stops every AI at work, though the page that asked stays open, and the reply says why",
+        "the page is gone (closed, reloaded or crashed: its connection ends): its AI stops",
+        "the same person's AI works on: their sign-in is confirmed again, the server ended it, or the server is not reached"
+      ]
+    }
+  ],
+  "tests/ipc-skill-asks.test.ts": [
+    {
+      "kind": "test",
+      "why": "made with a Mac's permissions and links",
+      "count": 3
+    }
+  ],
+  "tests/nested-repos.test.ts": [
+    {
+      "kind": "not-needed",
+      "why": "git on a Mac alone reads both ways a Mac writes such a name as one",
+      "tests": [
+        "negations and a folder named in NFD on disk follow git"
+      ]
+    },
+    {
+      "kind": "not-needed",
+      "why": "a Windows disk holds no such name",
+      "tests": [
+        "a guarded folder named like pathspec magic does not switch off the backup for its neighbours",
+        "folder names that look like pathspec magic or hold `:12:` are read as names"
+      ]
+    }
+  ],
+  "tests/private-carry-paths.test.ts": [
+    {
+      "kind": "app",
+      "why": "Codex is not offered on Windows yet",
+      "tests": [
+        "every agent kind asks before a conversation marked as having read a private folder writes or sends",
+        "every agent kind asks before a conversation marked as having read a private folder writes or sends > codex"
+      ]
+    },
+    {
+      "kind": "app",
+      "why": "Windows gives the AI a fixed list of tools, and runs no command in a consultation with an API key",
+      "tests": [
+        "every agent kind asks before a conversation marked as having read a private folder writes or sends > api-key"
+      ]
+    }
+  ],
+  "tests/program-start-run.test.ts": [
+    {
+      "kind": "test",
+      "why": "starts programs as on a Mac",
+      "tests": [
+        "a program that takes no more input and goes on is a failure after a short wait, told once",
+        "a write that fails before the program has ended decides nothing: its end does",
+        "found and did not run: each use says so, never as an answer that failed"
+      ]
+    }
+  ],
+  "tests/program-start.test.ts": [
+    {
+      "kind": "test",
+      "why": "files a Mac would start",
+      "tests": [
+        "Claude Code and Codex are looked for past what cannot be started",
+        "a program that may be started is a full path to a file that can be executed",
+        "an exit says \"never ran\" only as the shell says it, an error only when it is the start's"
+      ]
+    }
+  ],
+  "tests/review-request.test.ts": [
+    {
+      "kind": "app",
+      "why": "Codex is not offered on Windows yet",
+      "tests": [
+        "Codex session: the tool is a loopback MCP server for the turn, closed afterwards"
+      ]
+    }
+  ],
+  "tests/sandbox-claude.test.ts": [
+    {
+      "kind": "app",
+      "why": "an AI's commands cannot be enclosed on Windows yet",
+      "tests": [
+        "a Skill path that a link takes out of the company folder keeps the usual handling",
+        "a command refused writing a Skill file in the company folder: the AI is sent to Edit / Write, not told it lacks the right"
+      ]
+    }
+  ],
+  "tests/sandbox-codex.test.ts": [
+    {
+      "kind": "app",
+      "why": "Codex is not offered on Windows yet",
+      "tests": [
+        "Codex did not apply the profile + company says record only: the turn runs and says so",
+        "Codex did not apply the profile + company says stop: the turn never starts",
+        "enforce: the thread runs the app's permission profile with its proxy, never a legacy sandbox mode",
+        "observe or off: the thread starts exactly as before (workspace-write, no profile)",
+        "record only without the profile: the host removes what only enclosed turns may sit next to first; refused, no turn"
+      ]
+    }
+  ],
+  "tests/sandbox-policy.test.ts": [
+    {
+      "kind": "app",
+      "why": "Codex is not offered on Windows yet",
+      "tests": [
+        "a too-old Codex never starts: the chat shows the notice and the settings check reports it"
+      ]
+    }
+  ],
+  "tests/sandbox-read-deny.test.ts": [
+    {
+      "kind": "app",
+      "why": "an AI's commands cannot be enclosed on Windows yet",
+      "count": 1
+    }
+  ],
+  "tests/steering.test.ts": [
+    {
+      "kind": "app",
+      "why": "Codex is not offered on Windows yet",
+      "tests": [
+        "Codex: turn/steer into the active turn; a refusal is not delivered; nothing after the turn ends"
+      ]
+    }
+  ],
+  "tests/step-consultation-app-mcp.test.ts": [
+    {
+      "kind": "app",
+      "why": "Windows gives the AI a fixed list of tools, and runs no command in a consultation with an API key",
+      "tests": [
+        "Claude Code: a step's consultation loads no MCP server but the app's, and its own browser integrations are denied; its own tools stay"
+      ]
+    }
+  ],
+  "tests/subagents.test.ts": [
+    {
+      "kind": "app",
+      "why": "Windows gives the AI a fixed list of tools, and runs no command in a consultation with an API key",
+      "tests": [
+        "a files-only turn has no sub-agent; an ordinary one keeps the turn's tools and guards for its sub-agents"
+      ]
+    }
+  ],
+  "tests/sync/git-answers.test.ts": [
+    {
+      "kind": "test",
+      "why": "its stand-in for git is a shell script",
+      "tests": [
+        "git:sync acts only on whole answers of git > a file too large to share is found when the lists come late; when they are cut off, nothing is sent and the next sync does it",
+        "git:sync acts only on whole answers of git > a private folder made public: nothing is replaced when git's answers are cut off; the next sync keeps the edit",
+        "git:sync acts only on whole answers of git > a private folder made public: the unsent edit is kept when git's answers come late",
+        "git:sync acts only on whole answers of git > a private folder the member may only read: nothing is replaced when git's answers are cut off; the next sync keeps the edit",
+        "git:sync acts only on whole answers of git > a private folder the member may only read: the unsent edit is kept when git's answers come late",
+        "git:sync acts only on whole answers of git > a sync that stopped half-way: nothing is replaced when git's answers are cut off; the next sync keeps the edit",
+        "git:sync acts only on whole answers of git > a sync that stopped half-way: the unsent edit is kept when git's answers come late"
+      ]
+    }
+  ],
+  "tests/sync/interrupted.test.ts": [
+    {
+      "kind": "not-needed",
+      "why": "how a Mac tells which git runs where; Windows' own way has its scenario beside it",
+      "tests": [
+        "a leftover index.lock > a git inside a nested repository works on that repository: it does not hold this one back",
+        "a leftover index.lock > a git is seen in a folder registered in other capitals than on disk",
+        "a leftover index.lock > a stopped rebase and an old lock stay when the computer could not tell what runs: cut off, failed, no place told",
+        "a leftover index.lock > no git runs here only when each one was told to work elsewhere; a computer without the commands is not stopped for good"
+      ]
+    }
+  ],
+  "tests/sync/skill-files.test.ts": [
+    {
+      "kind": "not-needed",
+      "why": "a Windows disk marks no file as one that may be run",
+      "tests": [
+        "git:sync skill files > a chmod +x alone is refused like any change: it goes back, the loop ends, other work is shared"
+      ]
+    },
+    {
+      "kind": "not-needed",
+      "why": "a Windows disk holds no such name",
+      "tests": [
+        "git:sync skill files > a name the server refuses: the member is told which file, nothing is retried, and renaming it ends it"
+      ]
+    }
+  ],
+  "tests/test-temp-dirs.test.ts": [
+    {
+      "kind": "test",
+      "why": "ends programs by signals, which Windows does not have",
+      "tests": [
+        "a child still writing in the folder is stopped before the folder goes",
+        "a folder goes when its process ends: normally, by an uncaught exception, by SIGTERM or SIGINT",
+        "the test files that left the most behind (kept logins, the document player) leave no temp folder"
+      ]
+    }
+  ],
+  "tests/voice-formatter.test.ts": [
+    {
+      "kind": "app",
+      "why": "Codex is not offered on Windows yet",
+      "tests": [
+        "Codex abort interrupts and closes; tool requests and API auth fail closed",
+        "Codex formatting uses an isolated ephemeral turn, disabled tools and no resume/history",
+        "rate limits keep an actionable error and never return it as formatted text"
+      ]
+    }
+  ],
+  "tests/voice-helper.test.ts": [
+    {
+      "kind": "not-needed",
+      "why": "the Mac's own voice helper",
+      "tests": [
+        "idle helper does not start capture; start preserves device and stop finalizes once"
+      ]
+    }
+  ],
+  "tests/voice-probe.test.ts": [
+    {
+      "kind": "not-needed",
+      "why": "the Mac's own voice helper",
+      "tests": [
+        "devices: list, timeout and failure are distinguished",
+        "every start of the helper hands over only the names it reads, never a key or a token of the app",
+        "probe: a timeout is reported as a timeout and is retryable",
+        "probe: available, and the launch line is not mistaken for an answer",
+        "probe: helper-reported errors keep their message; only macOS < 26 is permanent"
+      ]
+    }
+  ]
+}

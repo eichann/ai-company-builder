@@ -19,6 +19,7 @@ import { createInsightsDesktop, fileInsightsNotifiedStore, INSIGHTS_DESKTOP_PER_
 import { createInsightsWatch } from '../electron/features/insights/watch'
 import type { InsightItem } from '../shared/insights'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
+import { readOnly } from '../../shared/testing/read-only'
 
 const quiet = { warn: () => {} }
 
@@ -125,11 +126,11 @@ test('a failed write keeps the record on disk: a restart still knows what was sh
     const kept = { day: '2026-11-30', count: 1, keys: ['co/reply_overdue:task-abc001:v1'] }
     store.save(kept)
     // The next write cannot finish (the folder became read-only): the earlier record is still whole.
-    fs.chmodSync(dir, 0o500)
+    const writable = readOnly(dir)
     try {
       assert.throws(() => store.save({ day: '2026-11-30', count: 2, keys: [] }))
     } finally {
-      fs.chmodSync(dir, 0o700)
+      writable()
     }
     assert.deepEqual(store.load(), kept)
     assert.deepEqual(fs.readdirSync(dir), ['insights-notified.json'])

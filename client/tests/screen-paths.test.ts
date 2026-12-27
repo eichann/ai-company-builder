@@ -9,6 +9,8 @@ import { screenPath } from '../shared/pc-path'
 import { AllowedRoots } from '../electron/allowed-roots'
 import { createChatPlaces } from '../electron/features/chat/place'
 import { parseRememberedCompany } from '../src/features/company/restore-company'
+import { openCompanyWithoutFolder, openedCompany } from '../src/features/company/folderSetup'
+import { parseGroups, tabKeyOf } from '../src/features/editor/tidyTabs'
 import { safeReadEditorState } from '../src/features/editor/hooks/useEditorPersistence'
 import { withoutComments } from '../../shared/testing/module-imports'
 
@@ -72,6 +74,21 @@ test('what the screen saved before is read in the spelling it gets now, one file
   }
 })
 
+test('a company just set up is held in the spelling the screens cut at `/`', async () => {
+  const company = { id: 'co', name: 'サンプル商事', createdAt: '2026-12-01' } as Parameters<typeof openedCompany>[0]
+  assert.deepEqual(['C:\\Users\\社員\\サンプル商事', '/Users/m/サンプル商事'].map(p => openedCompany(company, p, []).rootPath), ['C:/Users/社員/サンプル商事', '/Users/m/サンプル商事'])
+  const opened = await openCompanyWithoutFolder(company, 'C:\\co', { openWorkingFolder: async () => ({ success: true }), readDepartments: async () => [] })
+  assert.deepEqual('company' in opened && [opened.company.rootPath, opened.company.folderKind], ['C:/co', 'none'])
+  h.fake.paths.home = path.join(h.base, 'home')
+  const parent = await h.invoke<{ folder: string }>('companySetup:defaultParentFolder')
+  assert.equal(parent.folder, screenPath(path.join(h.fake.paths.home, 'AI Company Builder')))
+})
+
+test('a tidied tab opens the file it was, also outside the company folder', () => {
+  const keys = (...paths: string[]) => parseGroups([{ id: 'g', at: '2026-12-01T00:00:00Z', day: '2026-12-01', items: paths.map(p => ({ id: p, kind: 'file', path: p, title: 'a' })) }])[0].items.map(i => tabKeyOf(i, 'C:/co'))
+  assert.deepEqual(keys('営業/a.md', 'C:\\co\\営業\\a.md', 'D:/x/a.md', '\\\\server\\share\\a.md', '/Users/m/a.md'), ['C:/co/営業/a.md', 'C:/co/営業/a.md', 'D:/x/a.md', '//server/share/a.md', '/Users/m/a.md'])
+})
+
 /** Text of the contract whose name says a path and whose type is plain text: why it is no `FullPath`. */
 const NO_FULL_PATH: Record<string, string[]> = {
   'company-relative, with `/`': ['DepartmentInfo.folder', 'GitGrepResult.file', 'FolderSizesResponse.path', 'GitResult.path'],
@@ -82,10 +99,12 @@ const NO_FULL_PATH: Record<string, string[]> = {
     'BackupInfo.path', 'BackupRestoreResult.keptPath'],
   'a program, shown as it is': ['ClaudeCodeStatus.cliPath'],
   'no screen reads it': ['ToolInfo.path'],
-  'waits for the folder setup\'s own change': ['companySetup:defaultParentFolder.folder'],
+  'text that is no place': ['fs:readFile (its whole answer)', 'privateFolders:reservedPathRefusal (its whole answer)', 'config:getServerUrl (its whole answer)',
+    'chatHistory:restorePrevious (its whole answer)', 'reminders:act (its whole answer)', 'browserAccess:consultation (its whole answer)'],
 }
 
-test('a new path in the contract says whether it is a full one', () => {
+// Looks at single texts in ipc-contract.ts: not at lists of paths there, nor at types kept in other files. It does not find all.
+test('a new path in the contract says whether it is a full one (lists, and types kept in other files, are not looked at)', () => {
   const source = withoutComments(fs.readFileSync(new URL('../shared/ipc-contract.ts', import.meta.url), 'utf8'), 'ipc-contract.ts')
   const found = new Set<string>()
   let owner = ''
@@ -97,7 +116,8 @@ test('a new path in the contract says whether it is a full one', () => {
     const at = channel ? channel[2].indexOf('result:') : 0
     if (channel && at < 0 && channel[2].startsWith('{ args')) continue
     if (channel && /^\[/.test(channel[2]) && !/IpcEventChannels/.test(owner)) continue
-    for (const m of (channel ? channel[2].slice(Math.max(at, 0)) : line).matchAll(/(\w*(?:[pP]ath|[fF]older|[dD]ir|[fF]ile))\??: string(?!\[)/g)) found.add(`${channel?.[1] ?? owner}.${m[1]}`)
+    for (const m of (channel ? channel[2].slice(Math.max(at, 0)) : line).matchAll(/(\w*(?:[pP]ath|[fF]older|[dD]ir|[fF]ile|[rR]oot))\??: string(?!\[)/g)) found.add(`${channel?.[1] ?? owner}.${m[1]}`)
+    if (channel && /result: string( \| null)? *\}/.test(channel[2])) found.add(`${channel[1]} (its whole answer)`)
   }
   assert.deepEqual([...found].sort(), Object.values(NO_FULL_PATH).flat().sort(), 'a full path is typed FullPath (screenPath makes it); anything else is listed with its reason')
 })

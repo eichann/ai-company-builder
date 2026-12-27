@@ -47,11 +47,14 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
-import { dirname, join, posix, relative, resolve } from 'node:path'
+import path, { dirname, join, posix, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { importsIn, importsOfFile, withoutComments } from '../../shared/testing/module-imports'
+import { slashed } from '../../shared/testing/paths'
 
 const CLIENT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+/** With `/` on every computer, as the lists below write a path. */
+const relative = (from: string, to: string) => slashed(path.relative(from, to))
 
 function sourceFiles(dir: string, { tests = false } = {}): string[] {
   if (!existsSync(dir)) return []
