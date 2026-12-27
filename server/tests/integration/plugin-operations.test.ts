@@ -437,14 +437,16 @@ describe('one write per outside object at a time', () => {
     const member = { companyId: CO, userId: 'op-member', role: 'member' }
     fake.changeDealOutside('1000000007', { dealstage: 'qualifiedtobuy' })
     await person('op-member', 'POST', `/records/${id}/operations/refresh_deal`, {})
-    fake.faults.delayMs = 30
     const body = update(id, { next_step: '先に書いたほう' })
-    const [first, asked] = await Promise.all([
-      person('op-member', 'POST', `/records/${id}/operations/update_deal`, body),
-      services.pluginOperations.prepareApproval(member, { kind: 'human' }, 'sample-sales', id, 'update_deal', { expectedVersion: body.expectedVersion, fields: { stage: 'final', next_step: '前の画面のまま' } }),
-    ])
-    fake.faults.delayMs = 0
-    expect([first.status, asked.ok, asked.body?.code]).toEqual([200, false, 'VERSION_CONFLICT'])
+    // Asked for while the first write is at work outside: it waits for that one.
+    let asked: Promise<Json> | null = null
+    arrival.on = () => {
+      arrival.on = null
+      asked = services.pluginOperations.prepareApproval(member, { kind: 'human' }, 'sample-sales', id, 'update_deal', { expectedVersion: body.expectedVersion, fields: { stage: 'final', next_step: '前の画面のまま' } })
+    }
+    const first = await person('op-member', 'POST', `/records/${id}/operations/update_deal`, body)
+    const refused = await (asked as unknown as Promise<Json>)
+    expect([first.status, refused.ok, refused.body?.code]).toEqual([200, false, 'VERSION_CONFLICT'])
   })
 })
 
