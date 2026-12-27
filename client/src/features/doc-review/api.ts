@@ -11,6 +11,7 @@ import {
   type Review,
   type ReviewFileData,
 } from './model'
+import { textOrNull } from '../../../shared/file-text'
 import { tempSaveFileName } from '../../../shared/temp-save-file'
 import type { ElectronPort } from '../../shared/ipc/electron-api'
 
@@ -27,7 +28,7 @@ export type ReviewFiles = ReviewReads & ReviewWrites
 
 /** The document's text, or null when it cannot be read. */
 export function readDocument(filePath: string, reads: ReviewReads = window.electronAPI): Promise<string | null> {
-  return reads.readFile(filePath)
+  return reads.readFile(filePath).then(textOrNull)
 }
 
 // ============================================================================
@@ -56,7 +57,7 @@ export async function readAllReviews(filePath: string, reads: ReviewReads = wind
     const reviews: Review[] = []
     for (const entry of reviewFiles) {
       try {
-        const content = await reads.readFile(entry.path)
+        const content = textOrNull(await reads.readFile(entry.path))
         if (content) {
           const data = JSON.parse(content) as ReviewFileData
           reviews.push(data.review)
@@ -115,7 +116,7 @@ async function cleanupRepliesForReview(filePath: string, reviewId: string, files
 
     for (const entry of replyFiles) {
       try {
-        const content = await files.readFile(entry.path)
+        const content = textOrNull(await files.readFile(entry.path))
         if (!content) continue
         const data = JSON.parse(content) as ReplyFileData
         const filteredReplies = data.replies.filter(r => r.reviewId !== reviewId)
@@ -167,7 +168,7 @@ export async function readAllReplies(filePath: string, reads: ReviewReads = wind
     const allResolutions: ResolutionEntry[] = []
     for (const entry of replyFiles) {
       try {
-        const content = await reads.readFile(entry.path)
+        const content = textOrNull(await reads.readFile(entry.path))
         if (content) {
           const data = JSON.parse(content) as ReplyFileData
           allReplies.push(...data.replies)
@@ -250,7 +251,7 @@ function writeSidecar(path: string, content: string, files: ReviewFiles): Promis
 
 /** The parsed file, null when it does not exist; throws when it is there but unreadable. */
 async function readJsonSidecar<T>(path: string, files: ReviewReads): Promise<T | null> {
-  const content = await files.readFile(path)
+  const content = textOrNull(await files.readFile(path))
   if (content === null) {
     if (await files.exists(path)) throw new ReviewSaveError(path)
     return null
@@ -283,7 +284,7 @@ function oneAtATime<T>(path: string, run: () => Promise<T>): Promise<T> {
 
 export async function readReviewRequestFile(filePath: string, reads: ReviewReads = window.electronAPI): Promise<{ requestedBy: string; requestedAt: string } | null> {
   try {
-    const content = await reads.readFile(getReviewRequestFilePath(filePath))
+    const content = textOrNull(await reads.readFile(getReviewRequestFilePath(filePath)))
     if (!content) return null
     return JSON.parse(content)
   } catch {

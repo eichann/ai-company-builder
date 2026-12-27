@@ -8,6 +8,7 @@ import type { GoogleFeature, GoogleRelayService } from '../../../shared/google'
 import type { SlackFeature } from '../../../shared/slack'
 import type { WorkSwitch } from '../../../shared/work-switches'
 import type { RecordSwitch, RecordSwitchValue } from '../../../shared/record-switches'
+import { textOrNull } from '../../../shared/file-text'
 import type { TomariSettingsChange } from '../../../shared/tomari-settings'
 import type { InsightTuning } from '../../../../shared/core/insights'
 import type { BrowserRecordingEdit } from '../../../shared/browser-recorder'
@@ -65,7 +66,7 @@ const gitignorePath = (rootPath: string) => `${rootPath}/.gitignore`
 
 /** The .gitignore's text, or null when there is none. */
 export function readGitignore(rootPath: string, reads: GitignoreReads = window.electronAPI) {
-  return reads.readFile(gitignorePath(rootPath))
+  return reads.readFile(gitignorePath(rootPath)).then(textOrNull)
 }
 
 export function writeGitignore(rootPath: string, content: string, writes: GitignoreWrites = window.electronAPI) {

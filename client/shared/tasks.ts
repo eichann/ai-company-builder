@@ -16,6 +16,7 @@ import type { MeetingBundleQuestion } from '../../shared/types/minutes'
 import type { PreparedSetView, PressAnswer } from '../../shared/types/prepared-press'
 import { incomingClose } from './record-details'
 import { stateLabel } from './record-views'
+import type { ReminderRow } from './reminder-views'
 import { thingName } from './thing-words'
 
 /**
@@ -45,6 +46,8 @@ export interface TaskListItem {
   turn: TaskTurn
   /** Whose turn or what it waits for, in words (「田中さんの番」「返事待ち：先方の見積」), when not the member's. */
   waitingFor: string | null
+  /** The member's own 催促 on it, for them alone: main lays it on from their own list, and it is on no record. Changes no place. */
+  reminder?: ReminderRow
   /** Owner-only (「あなただけ」): only the member sees it. */
   personal: boolean
   /** The member asked it of themselves (requester and assignee): they may finish it from the list. */

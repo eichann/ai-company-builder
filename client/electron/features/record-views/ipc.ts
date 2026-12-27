@@ -26,7 +26,7 @@ import {
   type FindHomeResult, type FindResult, type RecordCardLink, type RecordCardResult, type RecordCardView, type RecordListResult,
 } from '../../../shared/record-views'
 import { bundleActionsOf, bundleDetailOf, DETAIL_FIELDS, incomingHandle, recordDetailOf } from '../../../shared/record-details'
-import { siteStateRows } from '../../../shared/seen-on-site'
+import { siteStateRows, waitingOnSite } from '../../../shared/seen-on-site'
 import { linkedDriveFileOf } from '../../../shared/drive-links'
 import { appLinkConnectorOf } from '../../../../shared/core/builtin-connectors'
 import { PRIVATE_SCOPE_ID_RE, type MyPrivateFolder, type PrivateFolderMember } from '../../../shared/private-folder-ui'
@@ -317,7 +317,7 @@ export function createRecordViewsApi(deps: RecordViewsDeps) {
           ...(retirement ? { retired: retirement } : {}),
           version: detail.record.version,
           ...(view ? { detail: view } : {}),
-          ...(sites.length > 0 ? { sites } : {}), ...(Object.values(def?.fields ?? {}).some(f => Object.values(f.seenOnSite?.means ?? {}).includes('waiting')) ? { reminders: true as const } : {}),
+          ...(sites.length > 0 ? { sites } : {}), ...(waitingOnSite(def?.fields).length > 0 ? { reminders: true as const } : {}),
           fields: cardFields(rest, def, members),
           history: historyLines(entries, def, members),
           links,
