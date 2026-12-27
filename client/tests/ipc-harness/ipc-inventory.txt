@@ -444,6 +444,7 @@ contract.invoke voice:resetPrompt
 contract.invoke voice:setPrompt
 contract.invoke voice:start
 contract.invoke voice:stop
+contract.invoke workStory:card
 contract.invoke workSwitches:get
 contract.invoke workSwitches:set
 contract.invoke works:act
@@ -873,6 +874,7 @@ main.handle voice:resetPrompt @ voice-input.ts ()
 main.handle voice:setPrompt @ voice-input.ts (instructions: unknown)
 main.handle voice:start @ voice-input.ts (id: unknown, deviceId?: unknown)
 main.handle voice:stop @ voice-input.ts (id: string)
+main.handle workStory:card @ features/work-stories/ipc.ts (companyId, storyId, press)
 main.handle workSwitches:get @ features/work-switches/ipc.ts (companyId)
 main.handle workSwitches:set @ features/work-switches/ipc.ts (companyId, which, on)
 main.handle works:act @ features/works/ipc.ts (companyId, workId, act, version)
@@ -1404,4 +1406,5 @@ preload withdrawBrowserPc -> invoke browserDevice:withdraw($0)
 preload withdrawJobProposal -> invoke jobProposals:withdraw($0, $1)
 preload withdrawRelayCard -> invoke relay:withdraw($0, $1, $2)
 preload withdrawWork -> invoke works:withdraw($0, $1)
+preload workStoryCard -> invoke workStory:card($0, $1, $2)
 preload writeFile -> invoke fs:writeFile($0, $1)

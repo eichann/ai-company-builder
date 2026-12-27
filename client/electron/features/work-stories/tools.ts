@@ -71,10 +71,13 @@ const INSTRUCTIONS =
 
 interface StoryView {
   title: string
-  versions: Array<{ version: number; kind: string; erased?: boolean }>
-  draft: { rev: number; base: number | null; story: WorkStory } | null
+  versions: Array<{ version: number; kind: string; hash: string; erased?: boolean }>
+  draft: { rev: number; hash: string; base: number | null; story: WorkStory } | null
 }
-/** What the caller writes on from: their draft, or the newest 「今の姿」 handed over. */
+/**
+ * What the caller writes on from: their draft, or the newest 「今の姿」 handed over. Once the work was said another
+ * way, a draft that only says what was handed over before is not written on from: it would undo what the work became since.
+ */
 interface Standing { story: WorkStory; rev: number; base: number | null; baseStory: WorkStory | null; newest: number | null }
 
 /** The code of a `RecordsApiError` (records/api.ts), told by its shape: a feature does not load the records' code. */
@@ -94,10 +97,13 @@ export function createWorkStoryTools(access: RecordTurnAccess, signal?: AbortSig
     const view = await access.call('GET', `/work-stories/${encodeURIComponent(id)}`, undefined, signal) as StoryView
     const now = view.versions.filter(v => v.kind === 'now' && !v.erased).map(v => v.version)
     const newest = now.length > 0 ? Math.max(...now) : null
-    const base = view.draft ? view.draft.base : newest
+    const from = view.draft && view.versions.find(v => v.version === view.draft!.base)
+    const over = from != null && newest !== null && from.version < newest && from.hash === view.draft?.hash
+    const open = over ? null : view.draft
+    const base = open ? open.base : newest
     const baseStory = base === null ? null : await versionOf(id, base)
-    if (view.draft) return { story: view.draft.story, rev: view.draft.rev, base, baseStory, newest }
-    return baseStory && { story: baseStory, rev: 0, base, baseStory, newest }
+    if (open) return { story: open.story, rev: open.rev, base, baseStory, newest }
+    return baseStory && { story: baseStory, rev: view.draft?.rev ?? 0, base, baseStory, newest }
   }
 
   async function create(given: Pick<WorkStory, 'title' | 'trouble' | 'flow' | 'notes' | 'open'>): Promise<string> {

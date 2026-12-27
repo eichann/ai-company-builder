@@ -994,14 +994,15 @@ export const browseFieldsNowScript = (refs: readonly number[]): string => `(() =
   return a ? JSON.stringify(a.fieldsNow(${JSON.stringify(refs)})) : null
 })()`
 
-/** The text of the box a page's print becomes (`BROWSER_NO_PRINT_SCRIPT`): the shell's sign, never shown. */
+/** The text of the box a page's print becomes (`BROWSER_AI_PAGE_SCRIPT`): the shell's sign, never shown. */
 export const BROWSER_PRINT_SIGN = 'acb:print'
 /**
  * In the page's own world, before its scripts: printing asks the shell with a box of its own (`BROWSER_PRINT_SIGN`), never
  * the computer's print panel, which comes over the person's work and takes their keyboard. A window the page opens is made
  * so at once (its own gate comes a moment later). The page sees a print that was called off.
+ * `WebTransport` is not there, as in a browser without it: the page goes by its requests, the ones the gate is asked about.
  */
-export const BROWSER_NO_PRINT_SCRIPT = `(() => {
+export const BROWSER_AI_PAGE_SCRIPT = `(() => {
   const quiet = w => {
     const box = w.alert.bind(w), exec = w.Document.prototype.execCommand, open = w.open
     const print = () => {
@@ -1010,6 +1011,7 @@ export const BROWSER_NO_PRINT_SCRIPT = `(() => {
       w.dispatchEvent(new w.Event('afterprint'))
     }
     w.print = print
+    delete w.WebTransport
     w.Document.prototype.execCommand = function (command, ...rest) {
       if (String(command).toLowerCase() !== 'print') return exec.call(this, command, ...rest)
       print()
