@@ -134,6 +134,16 @@ export function migrateOutboundSendSources(conn: Database.Database): void {
 }
 
 /**
+ * The number (Message-ID) a sent mail really has, read from its copy after the send (services/mail/sent-numbers.ts): null =
+ * not read yet, '' = the copy is gone or has none. Nullable and additive: an older build ignores the column.
+ */
+export function migrateOutboundSentNumber(conn: Database.Database): void {
+  const cols = new Set((conn.prepare('PRAGMA table_info(outbound_sends)').all() as Array<{ name: string }>).map(c => c.name))
+  if (!cols.has('sent_number')) conn.exec('ALTER TABLE outbound_sends ADD COLUMN sent_number TEXT')
+  conn.exec('CREATE INDEX IF NOT EXISTS idx_outbound_sends_number ON outbound_sends(company_id, sent_number)')
+}
+
+/**
  * Who reads a sent mail (outbound-mail.md "Who reads a sent mail", owner decision 2026-12-13): the company's setting
  * (`mail_visibility_settings`, no row = the default 当事者だけ（送ったことだけ）) and, per mail, the 「やりとり」 its send
  * made (`outbound_mails.receipt_id`): that record says what was sent, so it is read by the mail's rule. Additive: an

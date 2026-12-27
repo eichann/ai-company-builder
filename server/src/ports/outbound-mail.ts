@@ -131,6 +131,15 @@ export interface OutboundMailRepository {
    * `unknown` meanwhile: a late answer changes nothing — outbound-mail.md "A send left half-done"). Throws for `memberSaid`.
    */
   finishSend(id: string, outcome: SendOutcome, reason: string | null, providerMessageId: string | null, at: string): boolean
+  /**
+   * A member's sends that went out since `since` whose real number is not known yet, newest first
+   * (services/mail/sent-numbers.ts); only those the provider gave an id.
+   */
+  sendsWithoutNumber(userId: string, since: string, limit: number): Array<{ id: string; messageId: string; providerMessageId: string }>
+  /** Keeps the number a sent mail really has; one known already stays. */
+  setSentNumber(id: string, number: string): void
+  /** The sends whose real number is one of these, with the address each went from. */
+  sendsNumbered(numbers: readonly string[]): Array<{ id: string; fromEmail: string }>
   /** The latest send of a draft. */
   lastSend(messageId: string): OutboundSendRow | null
   /**

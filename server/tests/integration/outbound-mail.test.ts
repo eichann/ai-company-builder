@@ -925,6 +925,58 @@ describe('返事を待つ: a new mail we send first waits for their answer (outb
     expect(waitingFor(interaction.id)[0].state).toBe('checking')
   })
 
+  describe('the number the sent mail really has is read after the send (sent-numbers.ts)', () => {
+    const readsOf = (id: string) => google.requests.filter(r => r.method === 'GET' && r.path.endsWith(`/messages/${id}`)).length
+    const numberOf = (d: Json) => (db.prepare('SELECT outcome, sent_number FROM outbound_sends WHERE company_id = ? AND message_id = ?').get(CO, d.id) as Json)
+    const send = async (d: Json) => person('m-sato', 'POST', `/outbound/${d.id}/send`, { hash: d.hash, awaitReply: { until: day(5) } })
+    beforeAll(async () => {
+      await allow('m-sato', ['minutes', 'mail', 'inbox'])
+      services.inbox.connect(CO, 'm-sato', 'email')
+      google.sentCopies.renumbered = true
+    })
+    afterAll(() => {
+      google.sentCopies.renumbered = false
+      google.sentCopies.unreadable = false
+      db.prepare("DELETE FROM inbox_connections WHERE company_id = ? AND user_id = 'm-sato'").run(CO)
+    })
+
+    it('one more request per mail, after it: their answer names only the service\'s number and still ends the wait', async () => {
+      const d = await draft({ expectsReply: true })
+      // The copy answers only once the send has been answered: the send never waits for it.
+      let answer: () => void = () => {}
+      google.sentCopies.held = new Promise(resolve => { answer = resolve })
+      const r = await send(d)
+      expect(r.body.data?.outcome, r.text).toBe('sent')
+      expect(numberOf(d)).toEqual({ outcome: 'sent', sent_number: null })
+      answer()
+      google.sentCopies.held = null
+      const { id } = google.sent[google.sent.length - 1]
+      const real = `<renumbered-${id}@mail.example>`
+      await vi.waitFor(() => expect(numberOf(d)).toEqual({ outcome: 'sent', sent_number: real }), { timeout: 10_000 })
+      expect(readsOf(id)).toBe(1)
+      expect(services.inbox.receive(CO, 'm-sato', {
+        channel: 'email', messageId: `<answer-${id}@a-corp.example>`, references: [real], sourceRef: `gmail:answer-${id}`,
+        occurredAt: new Date().toISOString(), subject: 'Re: お見積り', from: { address: GOOGLE_SEED.customerSuzuki }, to: [{ address: GOOGLE_SEED.member }],
+      })).toBe('continued')
+      expect(waitingFor(interactionOfLastSent().id)[0].state).toBe('checking')
+      expect(logLines.join('\n')).not.toContain(real)
+    })
+
+    it('the copy cannot be read: the mail is 「送れた」 all the same, and nothing of the answer says otherwise', async () => {
+      const ok = await send(await draft({ expectsReply: true }))
+      const d = await draft({ expectsReply: true })
+      await vi.waitFor(() => expect(db.prepare("SELECT COUNT(*) AS n FROM outbound_sends WHERE company_id = ? AND by_user = 'm-sato' AND outcome = 'sent' AND provider_message_id IS NOT NULL AND sent_number IS NULL").get(CO).n).toBe(0), { timeout: 10_000 })
+      google.sentCopies.unreadable = true
+      const r = await send(d)
+      expect([r.status, r.body.data?.outcome], r.text).toEqual([200, 'sent'])
+      expect(Object.keys(r.body.data).sort()).toEqual(Object.keys(ok.body.data).sort())
+      const { id } = google.sent[google.sent.length - 1]
+      await vi.waitFor(() => expect(readsOf(id)).toBeGreaterThan(0), { timeout: 10_000 })
+      expect(numberOf(d)).toEqual({ outcome: 'sent', sent_number: null })
+      expect(stateOf(d.id).state).toBe('sent')
+    })
+  })
+
   it('a department task\'s mail outside any まとまり: its やりとり stays in that department, never company-wide (audit B-M2)', async () => {
     const task = await person('m-sato', 'POST', '/records/item', { type: 'task', title: '社内に共有する', folder: '営業部', fields: { assignee: 'm-sato' } })
     expect(task.status, task.text).toBe(201)

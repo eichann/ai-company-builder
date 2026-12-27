@@ -193,6 +193,21 @@ export function sqliteOutboundMailRepository(conn: Database.Database, companyId:
       return conn.prepare("UPDATE outbound_sends SET outcome = ?, reason = ?, provider_message_id = ?, finished_at = ? WHERE company_id = ? AND id = ? AND outcome = 'sending'")
         .run(storedOutcome(outcome), reason, providerMessageId, at, companyId, id).changes > 0
     },
+    sendsWithoutNumber(userId, since, limit) {
+      return conn.prepare(`SELECT id, message_id AS messageId, provider_message_id AS providerMessageId FROM outbound_sends
+        WHERE company_id = ? AND by_user = ? AND outcome = 'sent' AND provider_message_id IS NOT NULL AND sent_number IS NULL AND started_at >= ?
+        ORDER BY started_at DESC, rowid DESC LIMIT ?`).all(companyId, userId, since, limit) as Array<{ id: string; messageId: string; providerMessageId: string }>
+    },
+    setSentNumber(id, number) {
+      conn.prepare('UPDATE outbound_sends SET sent_number = ? WHERE company_id = ? AND id = ? AND sent_number IS NULL').run(number, companyId, id)
+    },
+    sendsNumbered(numbers) {
+      const asked = numbers.filter(n => n !== '')
+      if (asked.length === 0) return []
+      return conn.prepare(`SELECT s.id, m.from_email AS fromEmail FROM outbound_sends s
+        JOIN outbound_mails m ON m.company_id = s.company_id AND m.message_id = s.message_id
+        WHERE s.company_id = ? AND s.sent_number IN (SELECT value FROM json_each(?))`).all(companyId, JSON.stringify(asked)) as Array<{ id: string; fromEmail: string }>
+    },
     lastSend(messageId) {
       const r = conn.prepare(`SELECT ${SEND_COLUMNS} FROM outbound_sends WHERE company_id = ? AND message_id = ? ORDER BY started_at DESC, rowid DESC LIMIT 1`)
         .get(companyId, messageId) as SendRow | undefined

@@ -962,6 +962,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   outboundMail.onReplySent(reply => { inboxLane.inbox.receiveOwnReply(reply.companyId, reply.userId, replyAsIncoming(reply), reply.schedule) })
   // A new mail sent with 「返事を待つ」 (outbound-mail.md "Waiting for their answer"): the inbox waits for their answer.
   outboundMail.onAwaitingReply(a => { inboxLane.inbox.awaitOwnMessage({ ...a, channel: 'email' }) })
+  // A mail went out: the number it really has is read, so their answer is known by it (services/mail/sent-numbers.ts).
+  outboundMail.onMailSent((companyId, userId) => { void inboxLane.inbox.readSentNumbers(companyId, userId) })
   // lane B ▼
   const inboxLane = wireInboxLane({
     conn, ...shared, memberships: repos.memberships, serviceRecords, contactEngine: recordEngine, concerned,
@@ -973,6 +975,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     roles: connectorsLane.connectorRoles,
     onSlackSignal: listen => connectorsLane.onSlackSignal(listen),
     inboxSources: coreConnectors.inboxSources,
+    mailReader: coreConnectors.roleProviders.mailReader,
     // 予定を入れる (inbox.md "A meeting time settled by her reply"): her own calendar, her own grant's write permission.
     calendarWriter: coreConnectors.roleProviders.calendarWriter,
     calendarReader: coreConnectors.roleProviders.calendar,

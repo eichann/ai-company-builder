@@ -62,6 +62,8 @@ export interface InboxLaneDeps {
   onSlackSignal?: (listen: (signal: SlackSignal) => void) => void
   /** Lane A's mail sources by connector id (Gmail): the server clock's poll reads through them. */
   inboxSources?: Record<string, InboxSource>
+  /** The core role `mail`'s read: a sent mail's own copy, for its real number. */
+  mailReader?: InboxDeps['mailReader']
   /** The core role 「予定を読む・入れる」's write (a meeting time her reply settled, on her own calendar). */
   calendarWriter?: CalendarWriter
   /** Her own calendar's taken times, read right before an event is put (with `calendarWriter`). */
@@ -185,6 +187,7 @@ export function wireInboxLane(deps: InboxLaneDeps) {
     pluginNotifiers: deps.pluginShelf ? pluginNotifiersOf(deps.companyData, deps.pluginShelf) : undefined,
     threadUnreadable: deps.threadUnreadable,
     stoppedRun: deps.stoppedRun,
+    mailReader: deps.mailReader,
     sentByAcb: acbSentFor(deps.companyData, () => deps.clock.nowMs()),
     calendarWritable: replySchedules ? deps.calendarWritable : undefined,
     onScheduleRead: replySchedules ? (companyId, interactionId) => replySchedules.onScheduleRead(companyId, interactionId) : undefined,

@@ -80,6 +80,7 @@ import { parseDraftBasis, type StoredDraftBasis } from '../../../shared/core/rep
 import { createReplyContextService } from './reply-context'
 import { attachLinkedFile, type LinkedFilesDeps } from './linked-files'
 import { documentAsked, documentFileName, type DocumentPlugin } from './record-documents'
+import { ourMessageId } from './sent-numbers'
 import type { Role } from '../../../shared/core/roles'
 import type { PressLine } from '../../../shared/core/run-correction'
 
@@ -427,6 +428,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     `${userId}|${meetingId ?? ''}|${bundleId ?? ''}${interactionId ? `|${interactionId}` : ''}`
   const replyListeners: Array<(r: ReplySent) => void> = []
   const awaitListeners: Array<(a: SentAwaitingReply) => void> = []
+  const sentListeners: Array<(companyId: string, userId: string) => void> = []
 
   /** The やること a draft was made for: its own `task` link, else a task that links it as what its AI prepared. */
   function taskOf(companyId: string, messageId: string): string | null {
@@ -1243,7 +1245,12 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       const gmailId = isObj(result.json) && typeof result.json.id === 'string' && /^[A-Za-z0-9_-]{1,100}$/.test(result.json.id) ? result.json.id : null
       if (!handle.outbound.finishSend(sendId, sendOutcomeOf(result), null, gmailId, at)) return lateAnswer(member, d.mail, MAIL_UNKNOWN_TEXT)
       const threadId = isObj(result.json) && typeof result.json.threadId === 'string' && /^[A-Za-z0-9_-]{1,100}$/.test(result.json.threadId) ? result.json.threadId : null
-      return finishSent(member, d.mail, recordVersion, at, gmailId, content.to.concat(content.cc), actor, sendId, { threadId, waitDay }, resendNote(gate.reason))
+      const answer = finishSent(member, d.mail, recordVersion, at, gmailId, content.to.concat(content.cc), actor, sendId, { threadId, waitDay }, resendNote(gate.reason))
+      // Everything of the send is settled and answered: what is told here can neither delay nor fail it.
+      for (const listen of sentListeners) {
+        try { listen(member.companyId, member.userId) } catch (err) { logError('outbound-mail', 'sent listener failed', err) }
+      }
+      return answer
     }
     // Only a send known not to have left stays a draft; anything else may have reached them (#1279).
     const outcome = sendOutcomeOf(result)
@@ -1561,9 +1568,6 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     const keep = outbound.version(messageId, version)?.attachments?.map(a => a.sha256) ?? []
     outbound.deleteAttachmentBytes(messageId, at, keep)
   }
-
-  /** The Message-ID ACB gives a mail it sends (known afterwards, for the inbox's thread). */
-  const ourMessageId = (sendId: string, from: string) => `<acb.${sendId.replace(/[^A-Za-z0-9.-]/g, '')}@${emailDomain(from)}>`
 
   /** The meeting time the content that went out settles (its fixed content; only its AI gives one). */
   function sentSchedule(companyId: string, outboundId: string): DraftSchedule | null {
@@ -2587,6 +2591,9 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
 
     /** Who starts waiting for their answer to a new mail sent with 「返事を待つ」 (the inbox). Bound once at wiring. */
     onAwaitingReply(listen: (a: SentAwaitingReply) => void): void { awaitListeners.push(listen) },
+
+    /** Who is told that a member's mail went out, after all of it is settled (its real number is read then). Bound once at wiring. */
+    onMailSent(listen: (companyId: string, userId: string) => void): void { sentListeners.push(listen) },
 
     /** After an unknown send: POST /outbound/:id/resolve { sent }. sent → `sent`; not sent → back to `draft` (sending again needs この内容で送る again). */
     resolve(member: Member, messageId: unknown, rawBody: unknown): Outcome<{ draft: OutboundMailView }> {
