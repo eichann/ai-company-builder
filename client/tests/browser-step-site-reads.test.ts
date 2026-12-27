@@ -5,8 +5,8 @@
  *
  * - the AI gives a Skill and a record, nothing else; the Skill as it is now must still be what was accepted;
  * - asked for several at once, they are read one after another, and only a window a read opened is closed after it;
- * - a site the person has open is not begun on unless they pressed to let the run use it, one they come to is let go of, and
- *   neither is gone back to in the run;
+ * - a site the person has open is not read even when they pressed to let the run start despite it; one they come to is let
+ *   go of, and neither is gone back to in the run;
  * - no login costs no run, and is told until the telling arrived; a required value that was not read leaves none to write,
  *   while the AI's reading of a value it could do without leaves only that field out;
  * - a number not yet on the site is an ordinary result; what was asked for and not read is known when the run ends (`left`).
@@ -222,7 +222,7 @@ test('before the run is taken: free = now; in use, held by another run or off th
   // Which site, and what the person could do about it.
   w.now.way = 'window-open'
   assert.deepEqual(await w.reads.wait(COMPANY, [w.read]), { retryAfterMs: SITE_WINDOW_AGAIN_MS, waits: { host, for: 'window' } })
-  assert.equal(await w.reads.wait(COMPANY, [w.read], new Set([host])), null, 'they pressed to let this run use it')
+  assert.equal(await w.reads.wait(COMPANY, [w.read], new Set([host])), null, 'they pressed to let this run start despite it')
   assert.ok(await w.reads.wait(COMPANY, [w.read], new Set(['training.example.test'])), 'another site\'s press is not this one\'s')
   w.now.way = 'not-listed'
   assert.deepEqual(await w.reads.wait(COMPANY, [w.read], new Set([host])), { retryAfterMs: SITE_READ_AGAIN_MS, waits: { host, for: 'not-listed' } })
@@ -273,17 +273,18 @@ test('a consultation\'s AI works in the site\'s window: said as what it is, its 
   assert.equal(w.left(), null)
 })
 
-test('the person\'s window they let the run use: read in it, never closed, and theirs again when they come to it', async () => {
+test('a window they let the run start despite is still not read while it is open; once none is there, what they do from the press on counts', async () => {
   const w = await world('delivery', ORDER, { lent: true })
   w.now.there = true
+  assert.equal(await w.ask(), W.personHere)
+  w.now.there = false
+  assert.equal(await w.ask(), W.personHere, 'not gone back to in this run')
+  assert.deepEqual([w.runs, w.now.opened, w.now.closed, w.left()], [[], 0, 0, 'unread'])
+
+  const free = await world('delivery', ORDER, { lent: true })
   const before = Date.now()
-  assert.match(await w.ask(), /読んだ値/)
-  assert.deepEqual([w.now.opened, w.now.closed, w.now.there], [0, 0, true])
-  assert.ok(w.now.since !== undefined && w.now.since <= before, 'what counts is what they did from the press on')
-  const came = await world('delivery', ORDER, { lent: true, onStep: now => { now.person = true } })
-  came.now.there = true
-  assert.equal(await came.ask(), W.personHere)
-  assert.equal(came.now.closed, 0)
+  assert.match(await free.ask(), /読んだ値/)
+  assert.ok(free.now.since !== undefined && free.now.since <= before, 'what counts is what they did from the press on')
 })
 
 test('what the run asked for and did not read is known at its end: a login that is gone by its name, anything else as not read', async () => {

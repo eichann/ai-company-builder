@@ -5,8 +5,8 @@
 //
 // What always holds, and what holds it:
 // - only what was accepted: the Skill as it is now is held against the step in the very read that uses it (`siteReadHolds`);
-// - the person's window is theirs: a site they have open is not begun on (`wait` before the run is taken, and again at each
-//   read) unless they pressed to let this run use it, and one they come to meanwhile is let go of at once and not gone back to;
+// - the person's window is theirs: a site they have open is not read, however the run was allowed to start; one they come
+//   to meanwhile is let go of at once and not gone back to;
 // - one read at a time, however many the AI asks for at once; only a window a read opened is closed after it;
 // - a login that is not there costs no run: the run is not taken, and the person is told on the screen and, away, outside ACB;
 // - nobody is there to see a mark: the AI's own reading (`byAi`) is never passed on (`goesOnAlone`). A required one leaves
@@ -49,7 +49,7 @@ export interface StepSiteReadsDeps {
 
 export interface SiteReadingRun {
   companyId: string; conversationId: string; reads: readonly StepSiteRead[]
-  /** The sites whose open window the person pressed to let this run use. */
+  /** The sites whose open window the person pressed to let this run start despite; never permission to read in that window. */
   lent?: ReadonlySet<string>
 }
 /** A run not taken yet: when to ask again, and what the person could do about it (absent: another work of the AI's is there). */
@@ -127,7 +127,7 @@ export function createStepSiteReads(deps: StepSiteReadsDeps) {
     const busy = () => deps.browse.busyWindows.has(`${companyId}\0${site}`)
     // Before whose window it is: one the AI works in for a consultation is there too, and is not the person's.
     if (busy()) return { words: SITE_READ_WORDS.busy }
-    if (!lent && deps.windows.siteForRun(companyId, site) === 'window-open') { over.set(site, SITE_READ_WORDS.personHere); return { words: SITE_READ_WORDS.personHere } }
+    if (deps.windows.siteForRun(companyId, site) === 'window-open') { over.set(site, SITE_READ_WORDS.personHere); return { words: SITE_READ_WORDS.personHere } }
     let came = false
     const theirs = () => (came ||= deps.windows.personAt(companyId, site, lent ? since : undefined))
     let opened = false

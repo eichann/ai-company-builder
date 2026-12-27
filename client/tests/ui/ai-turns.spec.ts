@@ -84,7 +84,7 @@ test('a claim answered 「not yet」 waits before it is asked again, and its emp
   expect(await chat(page, c => c.requests.filter(r => r.path === '/api/chat').length)).toBe(0)
 })
 
-test('a timed step held up at a site says which one; the member\'s one press opens it to log in, then lets this run use the window', async ({ page }) => {
+test('a timed step held up at a site says which one; the member\'s one press opens it to log in, then lets this run start despite the window', async ({ page }) => {
   await openPreview(page, 'chat-header', { list: 'open', turn: 'manual', autoturn: 'site-login' })
   const notice = page.getByRole('status', { name: 'AI の番の自動実行' })
   await expect(notice).toContainText('orders.example.test へのログインを待っています', { timeout: 15_000 })

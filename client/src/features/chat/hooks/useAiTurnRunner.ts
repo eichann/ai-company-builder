@@ -318,7 +318,7 @@ export function useAiTurnRunner(options: AiTurnRunnerOptions): { notice: string 
     setNotice({ text: null, canResume: false })
   }, [loadLog, saveLog])
 
-  // The member's press on that notice: this turn may use the window they have open, or the site opens for them to log in.
+  // The member's press on that notice: this turn may start despite the window they have open, or the site opens for them to log in.
   // Either way it is asked for again at once; the window they logged in at is theirs until they press again or close it.
   const pressSite = useCallback(async ({ key, waits }: { key: string; waits: SiteWait }) => {
     if (waits.for === 'window') lentWindows.current.set(key, new Set([...lentWindows.current.get(key) ?? [], waits.host]))

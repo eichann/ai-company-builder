@@ -541,7 +541,7 @@ export function createBrowserController(deps: BrowserControllerDeps) {
       if (user) signedOutAt.set(siteKey(user, companyId, host), Date.now())
     },
 
-    /** The site's window is there and it is the person's, or is not known not to be. `since`: one they let the run use — they came to it from then on. */
+    /** The site's window is there and it is the person's, or is not known not to be. `since`: one they let the run start despite — they came to it from then on. */
     personAt(companyId: string, host: string, since?: number): boolean {
       const user = deps.userId()
       const win = user ? openOf(user, companyId, host) : undefined

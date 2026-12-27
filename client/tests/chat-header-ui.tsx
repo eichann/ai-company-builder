@@ -354,7 +354,7 @@ installElectronAPI({
     aiTurns.claims.push([companyId, recordId, version, conversationId])
     aiTurns.order.push('claim')
     if (autoTurn === 'later') return { claimed: false, reason: 'unavailable', retryAfterMs: 30_000 }
-    // As main answers: the login first, then the window they logged in at, until they let the run use it.
+    // As main answers: the login first, then the window they logged in at, until they let the run start despite it.
     if (autoTurn?.startsWith('site-') && siteWindows.length === 0) {
       return { claimed: false, reason: 'unavailable', retryAfterMs: 600_000, waits: { host: 'orders.example.test', for: autoTurn === 'site-login' && aiTurns.opened.length === 0 ? 'login' : 'window' } }
     }
