@@ -20,6 +20,7 @@ import { parseCompanyDay } from '../../shared/core/company-day'
 import { canonicalJson } from '../../shared/core/fixed-content'
 import { newRecordId } from '../../shared/core/records'
 import { WORK_STORY_REPLY_DAYS, workStoryProblems, type StoryVersionKind, type WorkStory } from '../../shared/core/work-story'
+import type { StoryVersionLine, StoryRead } from '../../shared/types/work-stories'
 import { hashCanonical, sha256Hex } from '../lib/content-hash'
 import type { Clock } from '../ports/clock'
 import type { CompanyDataSource } from '../ports/company-data'
@@ -33,23 +34,7 @@ import type { ActorInput, ServiceRecordWriter } from './record-engine'
 
 export const WORK_STORY_TYPE = 'work_story'
 
-/** A version without its text; `erased`: its text is gone (the operator's erasure). */
-export type StoryVersionLine = Pick<WorkStoryVersionLine, 'version' | 'kind' | 'base' | 'madeBy' | 'madeAt' | 'hash'> & { erased?: true }
-/** `hash`: of what is saved, for the press that hands over exactly what was on screen. */
-export interface StoryDraft { rev: number; hash: string; base: number | null; story: WorkStory; updatedAt: string }
-export interface StoryView {
-  id: string
-  title: string
-  /** False while the company's switch is off: nothing can be written. */
-  writable: boolean
-  versions: StoryVersionLine[]
-  /** The caller's own. */
-  draft: StoryDraft | null
-  /** The record's, moved by every change of it: a press says which one was on screen. */
-  recordVersion: number
-  /** The やること its hand-overs made, each with the version it is about; only those the caller reads. */
-  tasks: Array<{ id: string; version: number }>
-}
+export type { StoryVersionLine, StoryRead } from '../../shared/types/work-stories'
 
 /** What a press made. `reused`: it was made before, nothing new. `task` null: whoever proposed it is off the list now, and is told nothing. */
 export interface StoryFixed { version: number; task: string | null; reused?: true }
@@ -65,6 +50,7 @@ export interface WorkStoryServiceDeps {
   writer: Pick<ServiceRecordWriter, 'create' | 'transition' | 'discard'>
   /** 「招待する」, with every rule of it (record-engine/share.ts). */
   invite: (member: Member, actor: ActorInput, recordId: string, body: unknown) => Outcome<unknown>
+  isMember: (companyId: string, userId: string) => boolean
   /** The company's clock, `YYYY-MM-DDTHH:MM`, and its own holidays. */
   companyDay: (companyId: string) => { now: string; holidays: string[] }
   /** The company's switch is off, or the type is kept 「見るだけ」. */
@@ -190,7 +176,7 @@ export function createWorkStories(deps: WorkStoryServiceDeps) {
         }
         const linked = deps.writer.transition(member.companyId, {
           recordId: row.id, action: press, expectedVersion, to: null, ...(task ? { links: { tasks: [...tasks, task] } } : {}), actor, quiet: true,
-          ...(kind === 'now' && !same ? { title: content.story.title } : {}),
+          ...(kind === 'now' && !same ? { title: content.story.title, ...(versions.length === 0 ? { titleWasOwn: true as const } : {}) } : {}),
         })
         if (!linked.ok) return undo(linked.reason === 'feature-off' ? off() : linked.reason === 'stale' ? moved() : refuse('bad-request', '渡せませんでした', { code: 'STORY_REFUSED' }))
         if (task === null) return ok({ version, task })
@@ -212,9 +198,11 @@ export function createWorkStories(deps: WorkStoryServiceDeps) {
     }
   }
 
+  const assigneeOf = (companyId: string, recordId: string): string =>
+    textOf((JSON.parse(deps.companyData.forCompany(companyId).records.states([recordId])[0]?.fields ?? '{}') as Record<string, unknown>).assignee)
+
   /** Who told the work: the record's `assignee`, which no action changes. */
-  const speakerOf = (companyId: string, storyId: string): string =>
-    textOf((JSON.parse(deps.companyData.forCompany(companyId).records.states([storyId])[0]?.fields ?? '{}') as Record<string, unknown>).assignee)
+  const speakerOf = assigneeOf
 
   const tasksOf = (companyId: string, storyId: string): string[] =>
     deps.companyData.forCompany(companyId).records.linksFrom([storyId]).flatMap(l => (l.name === 'tasks' && l.targetId !== null ? [l.targetId] : []))
@@ -248,14 +236,15 @@ export function createWorkStories(deps: WorkStoryServiceDeps) {
       return ok({ content: content.value, assignee: speakerOf(member.companyId, found.row.id), to: null })
     }),
 
-    /** ［これでお願いする］: `{ requestId, recordVersion, hash, due? }` — by the speaker alone: the proposal on screen, whole, is how the work is from now on, once; whoever proposed it hears, while on the list. */
+    /** ［これでお願いする］: `{ requestId, recordVersion, hash, due? }` — by the speaker alone: the proposal on screen, whole, is how the work is from now on (nothing new while it already is); whoever proposed it hears, while on the list. */
     agree: (member: Member, storyId: string, version: number, body: unknown) => fix(member, storyId, body, 'agree', (found, b) => {
       const row = isPositive(version) ? found.written.version(found.row.id, version) : null
       if (!row || row.kind !== 'proposal' || row.story === null) return refuse('not-found', 'この提案は見つかりません', { code: 'STORY_VERSION_NOT_FOUND' })
       if (speakerOf(member.companyId, found.row.id) !== member.userId) return refuse('forbidden', '［これでお願いする］を押せるのは、話した人だけです', { code: 'NOT_SPEAKER' })
       if (row.hash !== b.hash) return moved()
-      const already = found.written.versions(found.row.id).find(v => v.kind === 'now' && v.base === version && v.hash === row.hash)
-      if (already) return ok({ already: already.version })
+      // Only while it is still how the work is: once the speaker has said otherwise, going back to it is the next version, and is told.
+      const newest = found.written.versions(found.row.id).filter(v => v.kind === 'now').at(-1)
+      if (newest?.base === version && newest.hash === row.hash) return ok({ already: newest.version })
       return ok({ content: { kind: 'now', story: JSON.parse(row.story) as WorkStory, hash: row.hash, base: version, fromDraft: null }, assignee: row.madeBy, to: null })
     }),
 
@@ -307,18 +296,20 @@ export function createWorkStories(deps: WorkStoryServiceDeps) {
       })
     },
 
-    get(member: Member, storyId: string): Outcome<StoryView> {
+    get(member: Member, storyId: string): Outcome<StoryRead> {
       const found = opened(member, storyId)
       if (!found.ok) return found
       const { written, row } = found
       const d = written.draftOf(row.id, member.userId)
       const story = d && JSON.parse(d.story) as WorkStory
+      const { records } = deps.companyData.forCompany(member.companyId)
+      const speaker = speakerOf(member.companyId, row.id)
       return ok({
-        id: row.id, title: row.title, writable: !deps.typeOff(member.companyId, WORK_STORY_TYPE),
+        id: row.id, speaker, speakerHere: deps.isMember(member.companyId, speaker), title: row.title, writable: !deps.typeOff(member.companyId, WORK_STORY_TYPE),
         versions: written.versions(row.id).map(lineOf),
         draft: d && story && { rev: d.rev, hash: hashCanonical(canonicalJson(story)), base: d.base, story, updatedAt: d.updatedAt },
-        recordVersion: deps.companyData.forCompany(member.companyId).records.states([row.id])[0]?.version ?? 0,
-        tasks: tasksOf(member.companyId, row.id).filter(id => deps.opened(member, id, 'task').ok).map(id => ({ id, version: versionOfTask(id) })),
+        recordVersion: records.states([row.id])[0]?.version ?? 0,
+        tasks: tasksOf(member.companyId, row.id).filter(id => deps.opened(member, id, 'task').ok).map(id => ({ id, version: versionOfTask(id), assignee: assigneeOf(member.companyId, id) })),
       })
     },
 

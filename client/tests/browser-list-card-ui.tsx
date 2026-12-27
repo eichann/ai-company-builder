@@ -74,7 +74,13 @@ const DEMO: Partial<Parameters<typeof BrowserListCard>[0]> = demo ? {
 } : {}
 // A day later, one more row: the fifty of yesterday stay out.
 if (at === 'before') for (let i = 0; i < table.rows.length; i++) if (!states[i]) states[i] = { state: 'todo', before: true, why: LIST_WORDS.sentBefore }
-const phase: BrowserListView['phase'] = at === 'first' ? 'first' : at === 'before' ? 'finished' : at === 'rest' || at === 'running' || at === 'finished' ? at : 'stopped'
+// Two rows (`there=many`: all but the odd ones) the site has already, seen before the first went in; `look=not-seen` | `looking` | `part` | `anew` (looked at again, at the press); `changed=1`: two rows put right since, one of them there; `there=in`: both of them sent since.
+const THERE = params.get('there')
+if (THERE) for (const i of THERE === 'many' ? table.rows.keys() : [3, 5]) if (!states[i]) states[i] = { state: THERE === 'in' ? 'done' : 'todo', there: { line: `${i + 101} | ${table.rows[i].join(' | ')}` } }
+const LOOK = params.get('look') ?? (THERE ? 'seen' : null)
+const look: BrowserListView['look'] = LOOK === null ? undefined : LOOK === 'anew' ? { state: 'looking' } : LOOK === 'looking' || LOOK === 'not-seen' ? { state: LOOK } : { state: 'seen', at: '2026-12-27T01:05:00.000Z', pages: 2, all: LOOK !== 'part', upTo: LOOK === 'part' ? '60件中40件まで' : '60件中60件まで', changed: params.has('changed') ? { 1: ['x'], 3: ['x'] } : {} }
+if (LOOK === 'looking') for (const k of Object.keys(states)) delete states[Number(k)]
+const phase: BrowserListView['phase'] = LOOK === 'looking' ? 'first' : at === 'first' ? 'first' : at === 'before' ? 'finished' : at === 'rest' || at === 'running' || at === 'finished' ? at : 'stopped'
 
 /** Main's half stood in for: the first row waits for its press, then the rest; a login stop goes on when the window comes back. */
 let live: BrowserListView = {
@@ -109,7 +115,7 @@ function Rest() {
     <main className="min-h-screen bg-bg p-6">
       <div className="mx-auto max-w-3xl">
         <BrowserListCard title={demo?.title ?? (TRAINING ? '研修の席を予約する' : '取引先を登録する')} siteLabel={demo?.site ?? (TRAINING ? '研修の予約サイト' : '取引先の登録サイト')} verb={demo?.verb ?? (TRAINING ? '予約する' : '登録する')}
-          table={table} edits={edits} states={states} phase={phase} stop={stop} {...DEMO} onEdits={setEdits} onFirst={() => calls.push('first')} onSkip={() => calls.push('skip')} onTakeBefore={() => calls.push('take before')}
+          table={table} edits={edits} states={states} phase={phase} stop={stop} look={look} {...DEMO} onEdits={setEdits} onFirst={() => calls.push('first')} onSkip={() => calls.push('skip')} onTakeBefore={() => calls.push('take before')}
           onPress={() => calls.push(`press ${JSON.stringify(edits)}`)} onCancel={() => calls.push('cancel')} onPause={() => calls.push('pause')}
           onAnswer={(row, was) => calls.push(`answer ${row} ${was}`)} onOpenSite={() => calls.push('open')} onGoOn={() => calls.push('go on')} />
       </div>

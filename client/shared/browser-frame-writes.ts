@@ -1578,6 +1578,8 @@ export const BROWSER_WORK_CARD_WORDS = {
   stoppedNothingSent: 'サイトには何も書いていません。',
   stoppedSplit: '送ったものと送っていないものを下に分けています。',
   compare: (name: string) => `「${name}」と違う項目があります。意図した変更か確かめてください。`,
+  /** Also said of a list's rows. What a site writes another way (12,000 for 12000) is there, so never 「出ていません」 alone. */
+  notShown: (names: readonly string[]) => `「${names.join('」「')}」は、送った値と同じ形では画面に出ていないので、確かめていません。`,
   sentDiffers: '送った値と、読み直した値が違う項目があります。サイトの画面で確かめてください。',
   /** A send nobody pressed for: the given values whose field went empty, by name. */
   sentEmpty: '値を渡したのに、空のまま送った欄があります。サイトの画面で確かめてください',
@@ -1691,6 +1693,7 @@ export function afterReadSection(r: AfterReadResult): { section: BrowserCardSect
     return want === null ? { label, before: was, after: shownRead(now), by: 'none' }
       : { label, before: was, after: shownRead(now), compared: shownRead(want), by: 'machine', mark: ok ? 'ok' : 'ng' }
   })
+  if (found.notShown.length > 0) rows.push({ label: '', value: read(CW.notShown(found.notShown)) })
   return { section: { heading: CW.reread(r.pattern), rows }, ...found }
 }
 

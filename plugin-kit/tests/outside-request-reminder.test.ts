@@ -44,7 +44,7 @@ const WORKS = [
 ] as const
 
 function world({ work, list }: typeof WORKS[number]) {
-  const parsed = parseTypeFile(work.type, readFileSync(join(work.dir, 'types', `${work.type}.md`), 'utf8'))
+  const parsed = parseTypeFile(work.type, readFileSync(join(work.dir, 'types', `${work.type}.md`), 'utf8'), { rules: true })
   assert.ok(parsed.ok, JSON.stringify(parsed))
   const definition = parsed.definition
   const record = { id: 'r1', type: work.type, state: 'confirming', version: 1, fields: { assignee: 'me' } as Record<string, unknown> }
