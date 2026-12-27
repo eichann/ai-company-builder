@@ -59,7 +59,7 @@ export const REFERENCE_MEANINGS = {
   step: {
     label: '画面に出す手順の名前',
     for: 'どの型の、どの状態のときの手順か（when と一方だけ）',
-    when: '時刻や外の合図で始める手順のきっかけ（for と一方だけ、start: ai_turn だけ）。{ every: day, at: "08:00", business_days_only: true }／{ every: week, weekday: mon, at }／{ every: month, day: 1 か last, at }。時刻の手順を動かす人は入れたあとに会社が決める。{ outside: { event: つなぎ先の知らせ, about: 型, match: 番号の欄 } } は、合図の番号（match と同じ名前の項目）と同じ値の記録がちょうど1件ある時に、その記録の担当（assignee）の人の AI が始める',
+    when: '時刻や外の合図で始める手順のきっかけ（for と一方だけ、start: ai_turn だけ）。{ every: day, at: "08:00", business_days_only: true }／{ every: week, weekday: mon, at }／{ every: month, day: 1 か last, at }。時刻の手順を動かす人は入れたあとに会社が決める。{ outside: { event: つなぎ先の知らせ, about: 型, match: 番号の欄 } } は、合図の番号（match と同じ名前の項目）と同じ値の記録がちょうど1件ある時に、その記録の担当（assignee）の人の AI が始める。AI が読めるのは、その記録と、それに直接つながった記録、この手順が前に作った物だけ',
     missed: 'when の手順で、PC が閉じていて遅れた回の扱い。省くと2時間以内なら一番新しい回だけ始める。skip は遅れた回を始めない。{ expires_after: 6h } で待つ長さ',
     start: 'ai_turn は、記録の担当（assignee か next_actor）の PC のアプリが自動で始める。person は人が始める',
     procedure: 'AI が読む手順書',
@@ -70,6 +70,7 @@ export const REFERENCE_MEANINGS = {
     computes: 'この手順の AI が呼んでよい業務の関数（compute）の名前。書かなければ1つも呼べない。tools に records が要る',
     sends: '自動で進んだ回に AI が準備した物を、人が確かめて1回押すと、書いた順に送る（中身は下の「sends[]」と「sends の使い方」）',
     browser_skills: 'この手順が使うブラウザの手順（browser.yaml のある会社の Skill）の名前。start: person の手順だけ。サイトと書き込み先は Skill の browser.yaml に書く',
+    on_sent: 'メールが送れたら、送った人が押したのと同じように進める操作の名前（for の型の操作。sends が省けないメール1つだけの、start: ai_turn の手順だけ）。例：on_sent: thanked。送る前のカードに「送ると、…に進めます」と出る。届いたか分からない時は進まず、進まなかった時はカードがそう言う。操作は、人が記録の画面から押せて、値もメモも承認も要らず、決めた事として残らない（decision: true でない）物。この手順の AI が自分で記録を動かせる操作は、actions に書けない。Slack の文では進まない',
     opens_on: '手順の記録を、出来事から自動で1件作る（for と start: ai_turn の手順だけ）。{ minutes_read: { field: 会議を入れる欄 } } で、社外の人がいて、どの記録にもつながっていない会議の議事録が読まれた時に、読んだ人の担当で、1会議に1回だけ。その後つながりが選ばれたら動かない。型には会議を入れる欄（kind: record, target: meeting）と、人の欄だけの audience が要る。作られた記録は、担当の人が押す（お願いを承認する・メールを送る）か、記録の画面で部署に出すまで、本人だけに見える。その型の手順の tools に files_write は書けない',
     runs_as: 'この手順を動かす・使う人（[{ type: role, id: 役割の名前 }] か { type: user, id: … }。役割は roles に書いたもの）。会社の管理者が選ぶ時に、その人たちが先に選ばれた形で出る（決めるのは管理者）。when の手順には書いておく',
   },
@@ -182,7 +183,7 @@ export const REFERENCE_MEANINGS = {
     when: 'どんな値の時の決まりか（欄: 値、{ in: [...] }、{ gte: 100 }）。並べた全部に当てはまる時',
     need: 'その時に要る欄と値。入っていればよいなら { filled: true }',
     say: '断られた人が読む文。どうすればよいかを書く',
-    ok_by: 'when に入れる書き込みに、だれの OK が要るか。role:<このプラグインの役割>・dept_manager・admin。書いたら need は省ける',
+    ok_by: 'when に入れる書き込みに、だれの OK が要るか。role:<このプラグインの役割>・dept_manager・admin。頭に other: を付けると（other:role:approver）、頼んだ本人の OK は数えない（管理者も自分の分には出せない）。書いたら need は省ける',
     skippable: 'OK を省いてよい一番外の範囲（ok_by と一緒に）。up_to に数・日付の欄は { lte: 値 }、選ぶ欄は { in: [...] }、per_day に1日の最多。OK を出す人がこの中で範囲を決めた時だけ省ける。up_to の欄を変える書き込みにも OK が要る',
   },
   field: {
@@ -312,6 +313,7 @@ export const SENDS_USE: readonly string[] = [
   '書く決まり: メールには tools に outbound_draft、つなぎ先の操作には approvals が要る。メールは1つ、同じ操作も1つまで。',
   '順番: 待つ相手が送れなかった・送れたか分からない時は、それを待つ物だけを送らない。待たない物（rests_on: []）は送る。分からない物は、もう一度送らない。',
   'ほかの人の OK が要る物（だれの OK かは reference mapping）: お願いのまま待ち、それを待つ物も送られない。待たない物だけが先に送られる。',
+  '送れた後に記録を進める: メール1つだけの手順なら on_sent に操作の名前を書く。書かなければ、記録はそのまま（人が操作を押す）。',
   '人が中身を直した後: 前に見た中身のままでは送れない。直した中身を見て、もう一度押す。［直す］で AI に頼むと、AI が準備し直した物が新しいまとまりになり、前のまとまりは押せなくなる。',
 ]
 
@@ -375,7 +377,7 @@ export const CONSULTATION_TOOLS: readonly string[] = [
   'minutes_propose_bundle', 'minutes_read', 'nudge_propose', 'nudge_text_draft', 'proposal_folder',
   'read_consultation', 'records_ai_turn', 'records_made_documents', 'records_my_turn', 'records_propose_ask',
   'records_propose_hand', 'records_propose_paragraph', 'records_propose_settle', 'records_propose_share', 'records_undo', 'reminders_list', 'reminders_show', 'reply_context', 'request_review', 'screen_mark',
-  'search_consultations', 'tabs_list', 'tabs_restore', 'tabs_tidy', 'web_research', 'works_propose',
+  'search_consultations', 'tabs_list', 'tabs_restore', 'tabs_tidy', 'web_research', 'work_story_read', 'work_story_write', 'works_propose',
 ]
 
 /** The sample company's file: typed, so a key added to its type needs a line here before the kit compiles. */

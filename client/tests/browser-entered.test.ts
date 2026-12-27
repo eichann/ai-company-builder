@@ -4,7 +4,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { JSDOM } from 'jsdom'
-import { BROWSER_ENTERED_TOOK_SCRIPT, browserEnteredFromScript, browserEnteringScript, readBrowserEntered, readBrowserEntering, unseenFields, UNSEEN_WORDS, type EnteredField } from '../shared/browser-entered'
+import { BROWSER_ENTERED_TOOK_SCRIPT, browserEnteredFromScript, browserEnteringScript, enteringOf, readBrowserEntered, readBrowserEntering, unseenFields, UNSEEN_WORDS, type EnteredField } from '../shared/browser-entered'
+import type { BrowserBrowseAction } from '../shared/browser-browse'
 import { readHeldWrite } from '../shared/browser-frame-writes'
 
 type Known = Array<{ label: string; value: string }>
@@ -250,4 +251,16 @@ test('read again it answers the same, and anything out of shape is nothing', () 
   assert.deepEqual(p.took(), p.took())
   for (const bad of [null, '', '{', '{}', '[{}]', '[{"key":"a","name":"","heading":"","how":"guessed","value":"","words":"","here":true}]']) assert.equal(readBrowserEntered(bad), null, String(bad))
   assert.equal(readBrowserEntering('{"fields":[]}'), null)
+})
+
+test('whatever the operator does is watched for what it changes, a way of doing it nobody listed too; only reading on is not', () => {
+  const of = (a: object) => enteringOf(a as BrowserBrowseAction)
+  for (const a of [{ do: 'go', path: '/a' }, { do: 'back' }, { do: 'wait', seconds: 1 }, { do: 'wait', text: '完了' }, { do: 'scroll', to: 'down', ref: 3 }, { do: 'scroll', text: '合計' }]) assert.equal(of(a), null)
+  assert.deepEqual([
+    { do: 'type', ref: 1, text: '見本' }, { do: 'type', text: '見本' }, { do: 'select', ref: 2, option: '総務部' }, { do: 'click', ref: 3 }, { do: 'click', x: 5, y: 6 }, { do: 'key', key: 'Enter' },
+    { do: 'something-new', ref: 4, text: '見本' }, { do: 'something-new', x: 7, y: 8 }, { do: 'something-new' },
+  ].map(of), [
+    { do: 'enter', ref: 1, text: '見本' }, { do: 'enter', text: '見本' }, { do: 'enter', ref: 2, text: '総務部' }, { do: 'press', ref: 3 }, { do: 'press', x: 5, y: 6 }, { do: 'press' },
+    { do: 'enter', ref: 4, text: '見本' }, { do: 'press', x: 7, y: 8 }, { do: 'press' },
+  ])
 })

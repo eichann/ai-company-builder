@@ -44,7 +44,7 @@ export interface TypeRule {
   need: RuleNeed[]
   /** What the person reads when the rule is not met: what to do, in the company's words. */
   say: string
-  /** Who must say OK to a write into `when` (`role:<name>`, `dept_manager`, `admin`); absent: no OK. */
+  /** Who must say OK to a write into `when` (`role:<name>`, `dept_manager`, `admin`, each also with `other:` before it); absent: no OK. */
   okBy?: string
   /** `skippable`: the outermost range the company may skip this OK in, and the most a day (only with `okBy`). */
   skippable?: RuleSkippable
@@ -79,12 +79,20 @@ export interface BrokenRule {
   ok?: string
 }
 
-/** What `ok_by` may name: a role the plugin declares, or one of the core's. */
-export const OK_BY_RE = /^(role:[a-z][a-z0-9_]{0,39}|dept_manager|admin)$/
+/** What `ok_by` may name: a role the plugin declares, or one of the core's; `other:` before it: never the asker themselves. */
+export const OK_BY_RE = /^(other:)?(role:[a-z][a-z0-9_]{0,39}|dept_manager|admin)$/
+
+const OTHER = 'other:'
+/** `ok_by` read: who gives the OK, and whether the asker's own does not count (`other:`, ok-askers.ts). */
+export const readOkBy = (by: string): { who: string; notAsker: boolean } => (by.startsWith(OTHER) ? { who: by.slice(OTHER.length), notAsker: true } : { who: by, notAsker: false })
+/** `who` as `ok_by` says it when the asker's own OK does not count. */
+export const notAskers = (who: string): string => `${OTHER}${who}`
 
 const CORE_OK_LABELS: Record<string, string> = { dept_manager: '部署の管理役', admin: '管理者' }
 /** Who `ok_by` names, as the company reads it: a role by the label its plugin declares (`roleLabel`), else 「担当の役割」. */
 export function okByLabel(by: string, roleLabel: (role: string) => string | null): string {
+  const { who, notAsker } = readOkBy(by)
+  if (notAsker) return `${okByLabel(who, roleLabel)}（頼んだ本人のほか）`
   if (own(CORE_OK_LABELS, by)) return CORE_OK_LABELS[by]
   return (by.startsWith('role:') ? roleLabel(by.slice('role:'.length)) : null) ?? '担当の役割'
 }
@@ -151,7 +159,7 @@ export function parseTypeRules(raw: YamlValue | undefined, fields: Record<string
     for (const k of Object.keys(r)) if (!keys.includes(k)) err(`${where}に知らない項目「${k}」があります`)
     const when = parseSide(where, 'when', r.when, fields, isDate, err) as RuleWhen[]
     const okBy = r.ok_by === undefined ? undefined : typeof r.ok_by === 'string' && OK_BY_RE.test(r.ok_by) ? r.ok_by : null
-    if (okBy === null) err(`${where}の ok_by は role:<役割の名前>・dept_manager・admin のどれかで書いてください`)
+    if (okBy === null) err(`${where}の ok_by は role:<役割の名前>・dept_manager・admin のどれかで書いてください（頼んだ本人の OK を認めないときは、頭に other: を付けます）`)
     // With `ok_by`, `need` may be left out (an OK alone).
     const need = okBy && r.need === undefined ? [] : parseSide(where, 'need', r.need, fields, isDate, err)
     const both = unique(need.map(n => n.field)).filter(f => when.some(w => w.field === f))
@@ -275,7 +283,7 @@ export function loosenedRules(prev: Pick<RuledType, 'rules'>, next: Pick<RuledTy
     const after = own(next.rules ?? {}, rule)
     if (!after) return [{ rule, gone: true }]
     // A field of `when` gone too: empty, it kept the rule undecided, and so refused.
-    const same = (before.okBy === undefined || before.okBy === after.okBy) && before.need.every(n => after.need.some(m => within(m, n))) && after.when.every(w => before.when.some(b => within(b, w)))
+    const same = (before.okBy === undefined || before.okBy === after.okBy || after.okBy === notAskers(before.okBy)) && before.need.every(n => after.need.some(m => within(m, n))) && after.when.every(w => before.when.some(b => within(b, w)))
       && before.when.every(b => after.when.some(w => w.field === b.field))
       // A range field dropped from `skippable`: a change of it no longer asks the OK again.
       && (before.skippable?.upTo ?? []).every(b => (after.skippable?.upTo ?? []).some(w => w.field === b.field))

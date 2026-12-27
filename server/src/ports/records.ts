@@ -444,6 +444,8 @@ export interface RecordRepository {
   ledger(recordId: string): LedgerEntry[]
   /** The records with a ledger entry made in this AI run, in the order it first wrote them. */
   writtenByRun(runId: string): string[]
+  /** The records these AI runs made (not only wrote on), newest first. */
+  madeByRuns(runIds: readonly string[], limit: number): string[]
   appendLedger(entry: LedgerEntry): void
 
   /**

@@ -9,13 +9,15 @@
  * for reading only, whoever reads the source of a create of a record (its basis meeting): the people a merged
  * request is told of.
  */
-import { isPluginOperationPayload, isRecordActionPayload, mayApprove, SKILL_SHARE_OPERATION, type ApprovalPayload, type ApproverSpec, type PluginApprovalPayload } from '../../shared/core/approvals'
+import { askersOf } from '../../shared/core/ok-askers'
+import { APPROVER_RULES, isPluginOperationPayload, isRecordActionPayload, mayApprove, notAskersOk, SKILL_SHARE_OPERATION, type ApprovalPayload, type ApproverSpec, type PluginApprovalPayload } from '../../shared/core/approvals'
 import { isSameOrAncestorPath } from '../../shared/core/paths'
 import { FULL_ACCESS_ROLES, isHiddenFrom } from '../../shared/core/permissions'
 import type { LedgerValue } from '../../shared/core/record-ledger'
+import { notAskers, readOkBy } from '../../shared/core/type-rules'
 import { resolveSource, sourceRecordId, type Source } from '../../shared/core/source-slots'
 import type { CompanyData, CompanyDataSource } from '../ports/company-data'
-import type { RecordAccessRow, RecordLinkRow, RecordStateRow } from '../ports/records'
+import type { RecordAccessRow, RecordRepository, RecordLinkRow, RecordStateRow } from '../ports/records'
 import type { Member } from './access'
 import type { FixedPayloadRow } from '../ports/fixed-payloads'
 import type { FixedPayloadService } from './fixed-payloads'
@@ -32,9 +34,13 @@ export interface ApprovalRoleHolders {
 
 /** What the rule reads of a request: its stored fields and links, nothing of its content but the source. */
 export interface ApprovalFacts {
+  id: string
   folder: string | null
   fields: Record<string, LedgerValue>
-  /** `role:<name>` for `approver_rule: role` (approval version 5, plan C3); anything unreadable is the strictest (admin). */
+  /**
+   * `role:<name>` for `approver_rule: role` (approval version 5, plan C3); anything unreadable is the strictest (admin).
+   * Stored with `other:` before it (`storedApprover`), read here without: whose OK it is not is the request's rules' to say.
+   */
   rule: ApproverSpec
   requestedBy: string
   /** The business plugin whose operation it is (from `operation`: `<plugin>.<operation>`). */
@@ -65,6 +71,37 @@ export const roleOfSpec = (s: ApproverSpec): string | null => (s.startsWith('rol
 export function createSourceOf(payload: PluginApprovalPayload): Source | null {
   if (!payload.create || payload.record !== null) return null
   return resolveSource({ meeting: payload.basis?.meetingId ?? null })
+}
+
+/** Whether someone may approve a request; `asker`: they would, but it is their own (`other:`). */
+export interface Standing { ok: boolean; onBehalfOf: string | null; asker?: true }
+
+/** The rule a request's fields hold (`storedApprover` wrote them), read without `other:`. */
+function approverStored(fields: Readonly<Record<string, LedgerValue>>): ApproverSpec {
+  if (fields.approver_rule !== 'role') return APPROVER_RULES.find(r => r === fields.approver_rule) ?? 'admin'
+  const stored = str(fields.approver_role)
+  if (!stored) return 'admin'
+  const { who, notAsker } = readOkBy(stored)
+  if (!notAsker) return `role:${who}`
+  return who.startsWith('role:') ? who as ApproverSpec : APPROVER_RULES.find(r => r === who) ?? 'admin'
+}
+
+/**
+ * The rule as a request keeps it. With `notAsker` the whole of it stays in `approver_role`, `other:` included: a server
+ * of before `other:` finds nobody holding such a role, so no asker approves there either (owners / admins only).
+ */
+export function storedApprover(rule: ApproverSpec, notAsker: boolean): { approver_rule: string; approver_role: string | null } {
+  if (notAsker) return { approver_rule: 'role', approver_role: notAskers(rule) }
+  const role = roleOfSpec(rule)
+  return role === null ? { approver_rule: rule, approver_role: null } : { approver_rule: 'role', approver_role: role }
+}
+
+/** The askers of what a request's content writes, asked by `askedBy`. */
+export function askersOfPayload(records: Pick<RecordRepository, 'ledger'>, p: ApprovalPayload, askedBy: readonly (string | null)[]): ReadonlySet<string> | null {
+  if (!isRecordActionPayload(p) && !isPluginOperationPayload(p)) return null
+  const after = Object.fromEntries(p.changes.map(c => [c.field, c.after]))
+  const id = p.record?.id
+  return askersOf(id == null ? null : () => records.ledger(id), { after, moves: p.changes.some(c => c.field === 'state'), askedBy })
 }
 
 export function createApprovalAccess(deps: ApprovalAccessDeps) {
@@ -101,6 +138,22 @@ export function createApprovalAccess(deps: ApprovalAccessDeps) {
     } catch { return null }
   }
 
+  /**
+   * Those whose OK a request does not take (`other:` on one of its rules, read per rule from its fixed content): its
+   * requester and whom they stood in for, and the record's askers (`askersOf`). `anyone`: no rule says so, and no history
+   * is read. null: it cannot be told, so nobody's press counts.
+   */
+  function askersOfRequest(companyId: string, id: string): ReadonlySet<string> | null | 'anyone' {
+    const row = deps.fixed.current(companyId, 'approval', id)
+    if (!row || row.canonical === null) return 'anyone'
+    let p: ApprovalPayload
+    try { p = JSON.parse(row.canonical) as ApprovalPayload } catch { return null }
+    if (!notAskersOk(p)) return 'anyone'
+    const records = deps.companyData.forCompany(companyId).records
+    const first = records.ledger(id).find(e => e.version === 1)
+    return first ? askersOfPayload(records, p, [first.actorId, first.onBehalfOf ?? null]) : null
+  }
+
   /** The facts of a request (null: no state or unreadable fields — read by nobody). */
   function factsOf(handle: CompanyData, row: Pick<RecordAccessRow, 'id' | 'folder'>): ApprovalFacts | null {
     return factsFrom(row, handle.records.states([row.id])[0], handle.records.linksFrom([row.id]))
@@ -109,11 +162,10 @@ export function createApprovalAccess(deps: ApprovalAccessDeps) {
     if (!s) return null
     let fields: Record<string, LedgerValue> = {}
     try { fields = JSON.parse(s.fields) as Record<string, LedgerValue> } catch { return null }
-    const roleName = fields.approver_rule === 'role' ? str(fields.approver_role) : null
-    const rule: ApproverSpec = roleName ? `role:${roleName}` : (['self', 'dept_manager', 'admin'] as const).find(r => r === fields.approver_rule) ?? 'admin'
+    const rule = approverStored(fields)
     const operation = str(fields.operation) ?? ''
     return {
-      folder: row.folder, fields, rule, requestedBy: str(fields.requested_by) ?? '',
+      id: row.id, folder: row.folder, fields, rule, requestedBy: str(fields.requested_by) ?? '',
       pluginId: operation.includes('.') ? operation.slice(0, operation.indexOf('.')) : '',
       bundle: links.find(l => l.name === 'bundle')?.targetId ?? null,
     }
@@ -127,7 +179,18 @@ export function createApprovalAccess(deps: ApprovalAccessDeps) {
    * or a request asked of them; never the absentee's admin role. `onBehalfOf`
    * names that absentee (the ledger's 「代わりに承認（本来は X）」).
    */
-  function standing(member: Member, a: ApprovalFacts): { ok: boolean; onBehalfOf: string | null } {
+  function standing(member: Member, a: ApprovalFacts): Standing {
+    const byRule = standingByRule(member, a, () => false)
+    if (!byRule.ok) return byRule
+    // Whose OK it is not (`other:`): neither who presses nor whom they stand in for. Read only for one who else may.
+    const askers = askersOfRequest(member.companyId, a.id)
+    if (askers === 'anyone') return byRule
+    if (askers === null || askers.has(member.userId)) return { ok: false, onBehalfOf: null, asker: true }
+    return standingByRule(member, a, absentee => askers.has(absentee))
+  }
+
+  /** `standing` by the request's rule alone; `skip`: absent members nobody stands in for here. */
+  function standingByRule(member: Member, a: ApprovalFacts, skip: (absentee: string) => boolean): Standing {
     const own = mayApprove(a.rule, {
       isRequester: a.requestedBy === member.userId,
       isDeptManager: asksManager(a) && managesFolder(member.companyId, member.userId, member.role, a.folder),
@@ -136,6 +199,7 @@ export function createApprovalAccess(deps: ApprovalAccessDeps) {
     })
     if (own) return { ok: true, onBehalfOf: null }
     for (const absentee of deps.actsFor?.(member.companyId, member.userId) ?? []) {
+      if (skip(absentee)) continue
       const asThem = a.fields.assignee === absentee || mayApprove(a.rule, {
         isRequester: a.requestedBy === absentee,
         isDeptManager: asksManager(a) && managesFolder(member.companyId, absentee, 'member', a.folder),
@@ -181,7 +245,7 @@ export function createApprovalAccess(deps: ApprovalAccessDeps) {
 
   /** Requester, the person asked, an owner / admin, or someone who qualifies — what the request's own fields say. */
   const involvedIn = (member: Member, a: ApprovalFacts): boolean =>
-    a.requestedBy === member.userId || a.fields.assignee === member.userId || FULL_ACCESS_ROLES.has(member.role) || standing(member, a).ok
+    a.requestedBy === member.userId || a.fields.assignee === member.userId || FULL_ACCESS_ROLES.has(member.role) || standingByRule(member, a, () => false).ok
 
   /**
    * Whether `member` is among the request's people — the place is the caller's to ask (`recordReader`). `reading`:
@@ -270,18 +334,23 @@ export type ApprovalAccess = ReturnType<typeof createApprovalAccess>
 export function concernedReadingOf(companyData: CompanyDataSource, approval: Pick<ApprovalAccess, 'reading'>, mail: MailReadingDeps = NARROWEST_MAIL_READING): ConcernedReading {
   const mails = mailReadingOf(companyData, mail)
   return member => {
-    const approvals = approval.reading(member)
-    const mailOf = mails(member)
+    // Each made when a row of its kind is first asked: it opens the company's data, and a check of many people's reading
+    // makes one per person, most of them for ordinary records that ask neither.
+    let approvals: ConcernedCheck | null = null
+    let mailCheck: ReturnType<typeof mails> | null = null
+    const approvalOf = () => (approvals ??= approval.reading(member))
+    const mailOf = () => (mailCheck ??= mails(member))
     return {
       reads: row => {
-        if (row.type === APPROVAL_TYPE) return approvals.reads(row)
-        const r = mailOf.readingOf(row)
+        if (row.type === APPROVAL_TYPE) return approvalOf().reads(row)
+        const r = mailOf().readingOf(row)
         return r === 'full' || r === 'other'
       },
-      stub: row => row.type !== APPROVAL_TYPE && mailOf.readingOf(row) === 'stub',
+      stub: row => row.type !== APPROVAL_TYPE && mailOf().readingOf(row) === 'stub',
       prime: rows => {
-        approvals.prime(rows.filter(r => r.type === APPROVAL_TYPE))
-        mailOf.prime(rows)
+        const asked = rows.filter(r => r.type === APPROVAL_TYPE)
+        if (asked.length > 0) approvalOf().prime(asked)
+        if (asked.length < rows.length) mailOf().prime(rows)
       },
     }
   }

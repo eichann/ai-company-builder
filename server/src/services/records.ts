@@ -31,9 +31,9 @@ import type { Member } from './access'
 import { requireFullAccess } from './access'
 import { logError, logId } from '../lib/error-log'
 import { ok, refuse, type Outcome } from './outcome'
-import { keepPrimed, linkAllowed, recordReader, type KeepRow, type RecordReader, type ConcernedReading } from './record-access'
+import { keepPrimed, linkAllowed, recordReader, recordReaders, type KeepRow, type RecordReader, type ConcernedReading } from './record-access'
 import { MAIL_STUB_FIELDS } from '../../shared/core/mail-visibility'
-import { readableRows, whoAndWhenOnlySummary } from './readable-row'
+import { readableRows, readRow, whoAndWhenOnlySummary } from './readable-row'
 import { createWorkStories, type WorkStoryServiceDeps } from './work-stories'
 import { currentTypes, unusedTypeParts, type CurrentType, type RecordIndexer } from './record-index'
 import { SOURCE_FIELD_NAMES, sourceFieldsView, sourceFieldTypes } from './source-fields'
@@ -101,6 +101,8 @@ export interface RecordServiceDeps {
    * (second authorization review #3). Without it the role the request started with stands.
    */
   roleOf?: (companyId: string, userId: string) => Role | null
+  /** Everyone in the company, for `readByAllReadersOf`. Absent → nobody is known, so nothing is read by all. */
+  membersOf?: (companyId: string) => Member[]
   /**
    * The 相手 records the caller is told are one with these (名寄せ, services/identities.ts `sameActor`: their group as the
    * caller sees it — live, readable, tied through readable members only). For `actor` queries; absent → the record alone.
@@ -346,6 +348,24 @@ export function typedLinkView(viewerId: string, source: { personalOwner: string 
 /** Ledger rows read per step of `changesAfter` (≤ 200: one query's ids), and at most per call. */
 const CHANGES_BATCH = 200
 const CHANGES_SCAN = 2000
+
+/** Records whose field names one record, looked at once: far above what one piece of work gathers. */
+const POINTED_AT_MOST = 2000
+
+/**
+ * The rows every one of `people` reads in full. Asked a person at a time: one reader each, its facts read for all the
+ * rows left at once, so many people and many mails do not multiply the queries.
+ */
+export function readByEveryone(records: Pick<RecordRepository, 'states'>, rows: readonly RecordRow[], people: readonly Member[], scopes: ScopeWithRules[], concerned?: ConcernedReading): RecordRow[] {
+  let left = [...rows]
+  for (const member of people) {
+    if (left.length === 0) break
+    const reader = recordReader(member, scopes, concerned)
+    reader.prime(left)
+    left = readableRows(reader, member, records, left)
+  }
+  return left
+}
 
 export function createRecordService(deps: RecordServiceDeps) {
   const { companyData, clock, indexer } = deps
@@ -606,6 +626,8 @@ export function createRecordService(deps: RecordServiceDeps) {
       if (!linkTarget) return refuse('not-found', RECORD_NOT_FOUND.error, { code: RECORD_NOT_FOUND.code })
       filter.link = q.link
     }
+    // Kept near a record: only those are looked through, so how many others match tells nothing (nor costs anything).
+    if (member.recordsWithin) filter.ids = filter.ids?.filter(id => member.recordsWithin?.has(id)) ?? [...member.recordsWithin]
     if (filter.types?.length === 0 || filter.ids?.length === 0) return ok({ total: 0, records: [], ...(linksCut ? { more: true as const } : {}) })
 
     const old = oldConnectionIds(member)
@@ -637,9 +659,47 @@ export function createRecordService(deps: RecordServiceDeps) {
     return { records, scopes, reader: recordReader(member, scopes, deps.concerned), types: currentTypes(records), oldConnection: oldConnectionIds(member) }
   }
 
+  /**
+   * Of these records, the ones that everyone who reads record `id` now reads too, by every rule of who reads a record
+   * (`readByEveryone`): what a run reads of them and writes on `id` reaches nobody who may not read it. Kept in their order.
+   */
+  function readByAllReadersOf(companyId: string, id: string, others: readonly string[]): string[] {
+    const { records, scopes } = deps.companyData.forCompany(companyId)
+    const rules = scopes.listWithRules()
+    const own = records.byIds([id])[0]
+    const members = deps.membersOf?.(companyId) ?? []
+    const readers = new Set(own && others.length > 0 ? recordReaders(companyId, own, members, rules, deps.concerned) : [])
+    if (readers.size === 0) return []
+    const all = new Set(readByEveryone(records, records.byIds([...others]), members.filter(m => readers.has(m.userId)), rules, deps.concerned).map(r => r.id))
+    return others.filter(o => all.has(o))
+  }
+
   return {
+    readByAllReadersOf,
+
+    /**
+     * The record `id` and those one step from it that the member is shown: linked either way, or pointed at by a field — its
+     * own, or one of `types`' (a quote that names its deal holds no link). Read anew at each call: a link taken off, or a
+     * record no longer readable, is out at the next one. Two steps away is never in, nor one that someone who reads `id` does
+     * not read (`readByAllReadersOf`).
+     */
+    oneStepFrom(member: Member, id: string, types: readonly string[]): ReadonlySet<string> {
+      const { records, reader, types: known } = readView(member)
+      const shown = (r: RecordRow) => readRow(reader, member, records, r).kind !== 'none'
+      const own = records.byIds([id]).find(shown)
+      if (!own) return new Set()
+      const pointing = (type: string) => Object.entries(types.includes(type) ? known.get(type)?.definition.fields ?? {} : {}).filter(([, f]) => f.kind === 'record').map(([name]) => name)
+      const fields = parseFields(records.states([id])[0]?.fields)
+      const named = pointing(own.type).map(name => fields[name]).filter((v): v is string => typeof v === 'string' && v !== '')
+      const back = types.flatMap(t => pointing(t).flatMap(name => records.candidates({ types: [t], fields: [{ name, values: [id] }] }, POINTED_AT_MOST).map(r => r.id)))
+      const linked = [...records.linksFrom([id]).flatMap(l => (l.targetId === null ? [] : [l.targetId])), ...records.linksTo([id]).map(l => l.sourceId)]
+      const near = records.byIds([...new Set([...linked, ...named, ...back])])
+      const allowed = near.filter(r => (linkAllowed(own, r) || linkAllowed(r, own)) && shown(r)).map(r => r.id)
+      return new Set([id, ...readByAllReadersOf(member.companyId, id, allowed)])
+    },
+
     /** 「仕事の説明」 (work-stories.ts), read by this service's own rule of who reads a record and by no other. */
-    workStories(rest: Pick<WorkStoryServiceDeps, 'transactions' | 'writer' | 'typeOff' | 'invite' | 'companyDay'>) {
+    workStories(rest: Pick<WorkStoryServiceDeps, 'transactions' | 'writer' | 'typeOff' | 'invite' | 'companyDay' | 'isMember'>) {
       const off = (member: Member) => (enabled(member) ? null : refuse('not-found', RECORDS_DISABLED.error, { code: RECORDS_DISABLED.code }))
       return createWorkStories({
         ...rest, companyData: deps.companyData, clock, recordsOff: off,

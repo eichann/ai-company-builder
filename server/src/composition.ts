@@ -834,6 +834,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     },
     reviewDoneAwaited: (companyId, userId) => jobs.awaitsReviewDone(companyId, userId),
     sentOfRun: (member, runId) => pluginsLane.pluginSteps.pressed(member, { runId }),
+    onSent: { tells: (member, id) => pluginsLane.pluginSteps.afterSent(member, id), moves: (member, id) => pluginsLane.pluginSteps.moveSent(member, id) },
   })
 
   const records = createRecordService({
@@ -841,6 +842,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     features: companyId => features.of(companyId),
     retirements: companyId => typeRetirement.retirements(companyId),
     roleOf: (companyId, userId) => access.memberOf(companyId, userId)?.role ?? null,
+    membersOf: companyId => repos.memberships.listByCompany(companyId).flatMap(m => access.memberOf(companyId, m.user_id) ?? []),
     // A run of required work (F20) is not told to hold back the kinds the company requires it to make.
     onlyWhenAsked: (member, runId) => {
       const work = runId ? workOfRun(shared.companyData, member.companyId, runId) : null
@@ -1022,13 +1024,13 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   // lane C ▼
   const pluginsLane = wirePluginsLane({
     conn, companyData: shared.companyData, clock: shared.clock, ids: shared.ids, pluginShelf, agentPolicy, recordEngine, approvals, pluginOperations, runSubjects, actsFor,
-    usesPlugin: (member, pluginId) => pluginUse.uses(member, pluginId),
+    usesPlugin: (member, pluginId) => pluginUse.uses(member, pluginId), prepared: approvals.corrections,
     memberOf: access.memberOf, agentStops, isMember: (companyId, userId) => access.memberOf(companyId, userId) !== null,
     managedFolders: (companyId, userId) => permissionViews.managedFolders(companyId, userId),
     hasCompanyFolder: companyFolders.has,
     switchStops: stepSwitchStops,
     arrivals: {
-      ids: shared.ids, transactions: shared.transactions, claimRun: aiRuns.claimArrival,
+      ids: shared.ids, transactions: shared.transactions, oneStepFrom: records.oneStepFrom, readByAllReadersOf: records.readByAllReadersOf, claimRun: aiRuns.claimArrival,
       runsByItself: (companyId, userId, stepKey) => autoRunOf(companyId, userId) === 'on' && !stepSwitchStops(companyId, userId, stepKey),
       tell: (companyId, notices) => { notifications.tellStepNotStarted(companyId, notices) },
     },
@@ -1158,7 +1160,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     preparedPress,
     okWaivers,
     runQuestions,
-    workStories: records.workStories({ transactions: shared.transactions, writer: serviceRecords, typeOff, invite: recordEngine.invite, companyDay }),
+    workStories: records.workStories({ transactions: shared.transactions, writer: serviceRecords, typeOff, invite: recordEngine.invite, companyDay, isMember: (companyId, userId) => access.memberOf(companyId, userId) !== null }),
     // Where a plugin's sheet is copied: the admin's choice, and emptying rows left behind (services/sheet-copies.ts).
     sheetCopies,
     stepJobs,

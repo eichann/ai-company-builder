@@ -1,0 +1,10 @@
+# The same input for each row of a table (README 「同じ入力を何件もする」): one write a row, sent by the person's press.
+domain: learners.acb-twin.test
+writes:
+  - method: POST
+    path: /learners
+    max: 1
+    confirm: person
+    button: 登録する
+    body: [name, kana, mail, venue_no]
+    bind: { name: 氏名, kana: フリガナ, mail: メール, venue_no: 会場の受付番号 }

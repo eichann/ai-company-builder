@@ -307,6 +307,8 @@ export interface PluginsLaneDeps {
   standing: (companyId: string, recordId: string, runStep: string) => { waiting: boolean; waitedFor: string | null; goesOnFrom: string | null }
   /** The jobs' writes of a plugin step started by `when:` (services/jobs.ts `saveStepJob` / `retireStepJob`). */
   stepJobWrites: { saveStepJob: JobService['saveStepJob']; retireStepJob: JobService['retireStepJob'] }
+  /** What a run and the runs it corrects prepared (services/prepared-press.ts). */
+  prepared: NonNullable<Parameters<typeof createPluginStepService>[0]['prepared']>
   /** The folders a business plugin's records are put in now (its mapping's; none without one). */
   foldersOf: (companyId: string, pluginId: string) => string[]
   /** The company's members now (whom a timed step may run as: the 動かす人 list, its `runs_as` suggestion). */
@@ -319,7 +321,7 @@ export function wirePluginsLane(deps: PluginsLaneDeps) {
     companyData: deps.companyData, stepJobWrites: deps.stepJobWrites, membersOf: deps.membersOf, clock: deps.clock, shelf: deps.pluginShelf, skillTree: (companyId, name) => (deps.hasCompanyFolder(companyId) ? companySkillTree(companyId, name) : Promise.resolve(null)), actsFor: deps.actsFor,
     act: (member, actor, recordId, action, body) => deps.recordEngine.act(member, actor, recordId, action, body),
     wouldAct: async (member, actor, recordId, action, body) => (await deps.recordEngine.planAct(member, actor, recordId, action, body)).ok,
-    memberOf: deps.memberOf, aiStops: member => deps.agentStops.policyFor(member),
+    prepared: deps.prepared, memberOf: deps.memberOf, aiStops: member => deps.agentStops.policyFor(member),
     opening: {
       create: (member, actor, body, chosen) => deps.recordEngine.create(member, actor, body, chosen),
       share: (member, actor, recordId, body) => deps.recordEngine.share(member, actor, recordId, body),
@@ -358,9 +360,9 @@ export function wirePluginsLane(deps: PluginsLaneDeps) {
   deps.approvals.useRoles(pluginRoles.resolver)
   // A plugin operation's `who` (C4 follow-up): `role:<name>` is held on the operation's record; a
   // delegate stands in for an absent holder, as in the engine (plugin-roles.md "Absence") — but never gives the holder's
-  // own OK of an `ok_by` rule (`direct`), as the engine's `writerOk` asks the holder alone.
-  deps.pluginOperations.useRoles((companyId, pluginId, recordId, role, userId, direct) =>
-    [userId, ...(direct === true ? [] : deps.actsFor(companyId, userId))].some(u => pluginRoles.holdsForPlugin(companyId, pluginId, recordId, role, u)))
+  // own OK of an `ok_by` rule (held through the holder, not themselves), as the engine's `writerOk` asks the holder alone.
+  deps.pluginOperations.useRoles((companyId, pluginId, recordId, role, userId) =>
+    [userId, ...deps.actsFor(companyId, userId)].find(u => pluginRoles.holdsForPlugin(companyId, pluginId, recordId, role, u)) ?? null)
   // C4 「業務×操作の関所」: a step's run uses only the connector roles its step declares
   // (its operations are gated in plugin-operation-checks.ts, through the plugins service).
   const pluginRunGate = createPluginRunGate({ companyData: deps.companyData, shelf: deps.pluginShelf, runStepOf, occurrenceStepOf: (companyId, runId) => pluginSteps.stepJobs.stepOfRunNow(companyId, runId), clock: deps.clock, usesPlugin: deps.usesPlugin })

@@ -52,6 +52,8 @@ export interface AiRunView {
   operations: AiRunOperationView[]
   /** 「直す」: the run whose prepared set this one corrects (absent on every other run and from older servers). */
   corrects?: string
+  /** `GET /ai-runs/:runId` of a run at work: it is over once its AI stops, though its record stays (`RunSubjects.endsHere`). */
+  endsHere?: true
   createdAt: string
   updatedAt: string
 }

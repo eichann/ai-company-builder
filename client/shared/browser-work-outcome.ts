@@ -60,8 +60,9 @@ export const draftCanMend = (end: { kind: string; why?: WorkStopReason; refusedW
  * `nothing-sent`: the operator said it was done but no write of the run reached the site (trial 12/23: it stopped before the
  * send button a person was to press) — said as it is, never as "sent". `refused`: the site answered a write with an error and
  * no later write of the run put it right, so it is never said as taken, whatever the operator or the other writes say.
+ * `still-before`: the site took it, and what was read back is still what was there before: slow to show, or not saved.
  */
-export type WorkBusiness = 'matched' | 'differs' | 'unconfirmed' | 'nothing-sent' | 'refused'
+export type WorkBusiness = 'matched' | 'differs' | 'still-before' | 'unconfirmed' | 'nothing-sent' | 'refused'
 
 export type WorkEnd =
   /**
@@ -112,7 +113,7 @@ export function workEndAfterRefusals(end: WorkEnd, outcomes: readonly BrowserRun
  * the member approves on the card has no after-read.
  */
 export const workSettled = (end: WorkEnd, outcomes: readonly BrowserRunWriteOutcome[]): boolean =>
-  end.kind === 'done' && end.business !== 'differs' && outcomes.length > 0 && outcomes.every(o => o === 'done')
+  end.kind === 'done' && end.business !== 'differs' && end.business !== 'still-before' && outcomes.length > 0 && outcomes.every(o => o === 'done')
 
 // ── What reading back found ─────────────────────────────────────────────────────────────────────────────────────────
 
@@ -174,9 +175,23 @@ export function compareAfterRead(r: AfterReadResult): { fields: AfterReadField[]
 }
 
 /**
+ * Whether what was sent may only not show yet: some of it reads otherwise, and every field sent reads as it did before the
+ * write — once one of them turned into what was sent, the write shows, and the rest is written another way
+ * (a date, an amount) or was not taken. By the fields sent, never the whole text: a page's own time of day moves.
+ */
+export function stillBefore(r: AfterReadResult): boolean {
+  const { fields, differs } = compareAfterRead(r)
+  if (differs.length === 0 || r.before === null || r.before === 'created') return false
+  const was = new Map(r.before)
+  const asBefore = (f: AfterReadField) => was.has(f.label) && browserValueText(was.get(f.label)!) === browserValueText(f.now)
+  return fields.every(f => f.want === null || asBefore(f))
+}
+
+/**
  * What reading back says of the run (agent-browser.md "Sent is not done"): `matched` only when every done write (`done`:
  * how many) was read again at an address that came from it, every value compared there — promised, else sent — reads as
- * it should, and nothing promised was missing; `differs` when anything compared reads otherwise; else `unconfirmed`
+ * it should, and nothing promised was missing; `differs` when anything compared reads otherwise (`still-before` when all
+ * of that is as it was before the write); else `unconfirmed`
  * (nothing written, nothing read, a write no address came from, a promised field not shown, nothing to compare).
  * `sent`: the run's writes that reached the site whatever its answer (`done`, `unknown`, `site-refused`); none →
  * `nothing-sent`.
@@ -185,17 +200,19 @@ export function workBusinessOf(done: number, reads: readonly AfterReadResult[], 
   if (sent === 0) return 'nothing-sent'
   if (stillRefused > 0) return 'refused'
   let differs = false
+  let before = false
   let short = done === 0
   for (let i = 0; i < done; i++) {
     const mine = reads.filter(r => r.from === i && r.after)
     if (mine.length === 0) { short = true; continue }
     for (const r of mine) {
       const s = compareAfterRead(r)
-      if (s.differs.length > 0) differs = true
+      if (stillBefore(r)) before = true
+      else if (s.differs.length > 0) differs = true
       if (s.unconfirmed.length > 0 || s.compared === 0) short = true
     }
   }
-  return differs ? 'differs' : short ? 'unconfirmed' : 'matched'
+  return differs ? 'differs' : before ? 'still-before' : short ? 'unconfirmed' : 'matched'
 }
 
 /**
