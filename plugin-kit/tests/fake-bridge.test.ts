@@ -122,6 +122,12 @@ test('決まりが OK を求める変更は、画面からお願いでき（#151
     assert.equal((await deal()).fields.confidence, 'b') // asking writes nothing
     assert.deepEqual((await call('records.ok_status', { approvalId: approval.id }))?.ok && (await call('records.ok_status', { approvalId: approval.id }) as { data: unknown }).data, { state: 'pending' })
 
+    // Opened again, the screen still learns that it waits, for whom, and for which action.
+    const standing = async () => ((await call('approvals.status', { recordId: 'deal-000001' })) as { data: { approvals: Array<{ id: string; operation: string; state: string; waitingFor: string[]; outdated?: true }> } }).data.approvals
+    const [waits] = await standing()
+    assert.deepEqual([waits.id, waits.operation, waits.state, waits.outdated], [approval.id, 'set_confidence', 'pending', undefined])
+    assert.equal(waits.waitingFor.length > 0, true)
+
     assert.ok((await b.approveOk(approval.id)).ok)
     assert.equal((await deal()).fields.confidence, 'a')
     assert.deepEqual((await call('records.ok_status', { approvalId: approval.id }) as { data: unknown }).data, { state: 'approved' })
@@ -134,6 +140,7 @@ test('決まりが OK を求める変更は、画面からお願いでき（#151
     const late = await call('records.request_ok', { recordId: 'deal-000001', action: 'set_confidence', input: { expectedVersion: (await deal()).version, args: { confidence: 'a' } } })
     const lateId = ((late as { data: { approval: { id: string } } }).data).approval.id
     await call('records.act', { recordId: 'deal-000001', action: 'set_confidence', expectedVersion: (await deal()).version, args: { confidence: 'c' } })
+    assert.equal((await standing()).find(l => l.id === lateId)?.outdated, true)
     assert.equal((await b.approveOk(lateId)).ok, false)
     assert.equal((await deal()).fields.confidence, 'c')
     assert.deepEqual((await call('records.ok_status', { approvalId: lateId }) as { data: unknown }).data, { state: 'stale' })

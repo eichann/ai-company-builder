@@ -16,6 +16,7 @@ import {
 } from '../shared/browser-frame-writes'
 import { readBrowserWriteView } from '../shared/browser-line-writes'
 import { workPersonOf } from '../electron/browser-request/inspect-tool'
+import { readBrowserWriteView } from '../shared/browser-line-writes'
 import { typedResult } from '../shared/browser-browse'
 import { browserPromiseValueKey, browserValueText } from '../../shared/core/browser-run-promise'
 
@@ -98,4 +99,17 @@ test('a form\'s \\r\\n is the person\'s \\n: for the digest\'s text, the person\
   const section = afterReadSection({ pattern: '/form', before: null, after: [['note', sent]], sent: { note: sent }, promised: { note: BODY }, from: 0 } as never)
   assert.deepEqual(section.differs, [])
   assert.equal(readBackLanded({ note: sent }, JSON.stringify({ note: '' }), JSON.stringify({ note: BODY })), true)
+})
+
+test('as many values as a request takes reach their card, every one; the card of one more is no card, never one without them', () => {
+  const given = (n: number) => Array.from({ length: n }, (_, i) => ({ label: `寸法${i + 1}`, value: String(1200 + i) }))
+  const taken = workPersonOf([], given(40))
+  assert.deepEqual(taken, { said: [], values: given(40) })
+  assert.equal(workPersonOf([], given(41)), null)
+  const view = (mine: unknown) => readBrowserWriteView({
+    title: 't', siteLabel: 'op.test', phase: 'ready', values: [], sentences: ['書く'], card: null, readAt: null, message: null, result: null, contentHash: `sha256:${'a'.repeat(64)}`, ...(mine === undefined ? {} : { mine }),
+  }, () => null)
+  assert.deepEqual(view(given(40))?.mine, given(40))
+  assert.equal(view(undefined)?.phase, 'ready')
+  for (const unread of [given(41), [{ label: '寸法1' }], 'x']) assert.equal(view(unread), null)
 })

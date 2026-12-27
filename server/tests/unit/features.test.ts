@@ -139,7 +139,7 @@ const decisionBody = () => ({ folder: '営業部', title: '値引きは10%まで
 
 describe('the switches', () => {
   it('every feature is on until an owner or admin turns one off; a member cannot, a bad body changes nothing', () => {
-    expect(features.of('a')).toEqual({ taskList: true, meetings: true, inbox: true, decisions: true, projects: true, afterMeeting: false })
+    expect(features.of('a')).toEqual({ taskList: true, meetings: true, inbox: true, decisions: true, projects: true, afterMeeting: false, workStories: false })
     const byMember = features.set(m('u-alice'), { feature: 'meetings', on: false })
     expect(byMember.ok).toBe(false)
     expect(byMember.ok ? null : byMember.kind).toBe('forbidden')
@@ -152,7 +152,7 @@ describe('the switches', () => {
     expect(view.updatedBy).toBe('u-admin')
     expect(changedCompanies).toEqual(['a'])
     // The other switches and another company are untouched.
-    expect(features.of('a')).toEqual({ taskList: true, meetings: false, inbox: true, decisions: true, projects: true, afterMeeting: false })
+    expect(features.of('a')).toEqual({ taskList: true, meetings: false, inbox: true, decisions: true, projects: true, afterMeeting: false, workStories: false })
     expect(features.of('b').meetings).toBe(true)
     expect(features.get(m('u-alice')).canEdit).toBe(false)
   })
