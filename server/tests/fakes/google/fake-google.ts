@@ -307,6 +307,8 @@ export interface FakeGoogle {
   changeDoc(id: string, text?: string): void
   /** A Meet artifact moves on (e.g. ENDED → FILE_GENERATED). */
   setArtifactState(conferenceId: string, kind: 'smartNotes' | 'transcripts', artifactId: string, state: ArtifactState): void
+  /** On: a sent message is kept in the sender's own mailbox too, under a Message-ID of the service's own (off: not kept). `unreadable`: asking for one answers 500; `held`: only after this. */
+  sentCopies: { renumbered: boolean; unreadable: boolean; held: Promise<void> | null }
   /** Every message Gmail "sent", oldest first. */
   sent: SentMessage[]
   /** A mail arrives in an account's Gmail (受信を読む). */
@@ -466,6 +468,7 @@ export function createFakeGoogle(options: FakeGoogleOptions = {}): FakeGoogle {
   const conferences = seed.conferences.map(c => ({ ...c, smartNotes: c.smartNotes.map(a => ({ ...a })), transcripts: c.transcripts.map(a => ({ ...a })) }))
   const docs = new Map(seed.docs.map(d => [d.id, { ...d }]))
   const sent: SentMessage[] = []
+  const sentCopies: FakeGoogle['sentCopies'] = { renumbered: false, unreadable: false, held: null }
   const mails: SeedMail[] = (seed.mails ?? []).map(m => ({ ...m, headers: { ...m.headers }, labelIds: [...m.labelIds] }))
   const requests: FakeGoogleRequestLog[] = []
 
@@ -1633,6 +1636,12 @@ export function createFakeGoogle(options: FakeGoogleOptions = {}): FakeGoogle {
     const id = randomBytes(8).toString('hex')
     const threadId = typeof body.threadId === 'string' && body.threadId ? body.threadId : id
     sent.push({ id, threadId, account: a.email, ...parsed, sentAt: iso(now()), via: 'raw', raw: text })
+    if (sentCopies.renumbered) {
+      mails.push({
+        id, threadId, account: a.email.toLowerCase(), labelIds: ['SENT'], receivedAt: iso(now()), text: 'sent copy',
+        headers: { From: parsed.from ?? a.email, To: parsed.to.join(', '), Subject: 'sent copy', 'Message-ID': `<renumbered-${id}@mail.example>` },
+      })
+    }
     if (dropCount > 0) {
       dropCount--
       return dropAnswer(c)
@@ -1696,11 +1705,13 @@ export function createFakeGoogle(options: FakeGoogleOptions = {}): FakeGoogle {
     })
   })
 
-  app.get('/gmail/v1/users/:userId/messages/:id', c => {
+  app.get('/gmail/v1/users/:userId/messages/:id', async c => {
     const a = bearer(c, NEEDS.gmailRead, 'gmail.googleapis.com')
     const box = mailboxOf(c, a)
     const m = mails.find(x => x.id === c.req.param('id') && x.account.toLowerCase() === box)
     if (!m) throw apiError(404, 'Requested entity was not found.', 'notFound')
+    if (sentCopies.held && m.labelIds.includes('SENT')) await sentCopies.held
+    if (sentCopies.unreadable && m.labelIds.includes('SENT')) throw apiError(500, 'Internal error encountered.', 'backendError')
     const format = c.req.query('format') ?? 'full'
     const wanted = (c.req.queries('metadataHeaders') ?? []).map(h => h.toLowerCase())
     const allHeaders = Object.entries(m.headers).map(([name, value]) => ({ name, value }))
@@ -2219,6 +2230,7 @@ export function createFakeGoogle(options: FakeGoogleOptions = {}): FakeGoogle {
     changeDoc,
     setArtifactState,
     sent,
+    sentCopies,
     doc(id) {
       const d = docs.get(id)
       return d ? { text: d.text, version: d.version, modifiedTime: d.modifiedTime } : null
