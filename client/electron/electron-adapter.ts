@@ -482,6 +482,18 @@ export function guardEverySession(page: AppPage): void {
 }
 
 /**
+ * The browser engine writes the start of a download before anybody says where it goes: from here on into `folder`, not into
+ * the person's own downloads folder. One place for the whole app is all Electron has (a session's `setDownloadPath` leaves
+ * it as it was; measured, Electron 45). Set only once the app's own session is there: that one keeps the person's folder as
+ * where its save dialog opens. Read `app.getPath('downloads')` before calling this.
+ */
+export function startDownloadsIn(folder: string): void {
+  void app.whenReady().then(() => {
+    if (session.defaultSession) app.setPath('downloads', folder)
+  })
+}
+
+/**
  * The app's Blink settings, for every page of every session (Chromium hands the switch to each renderer
  * process, a plugin frame's and a document view's too). The ONE place the `blink-settings` switch is
  * written: Chromium keeps only the last value of a switch, so a second `appendSwitch('blink-settings', …)`
