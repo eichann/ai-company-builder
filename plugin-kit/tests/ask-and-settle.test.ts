@@ -46,7 +46,7 @@ for (const [name, work] of WORKS) {
     // The only way to the turn of settling is a reply that is written.
     assert.deepEqual(actions.filter(([, a]) => a.to === 'replied').map(([n, a]) => [n, a.args, a.optional ?? []]), [['answered', { answer: 'long_text' }, []]])
     assert.deepEqual(actions.filter(([, a]) => a.to === 'settled').map(([n, a]) => [n, a.who, a.from, a.aiOnRequest]), [['settle', ['assignee'], ['replied'], undefined]])
-    assert.deepEqual(actions.filter(([, a]) => a.who.includes('ai')).map(([n, a]) => [n, a.to]), [['drafted', 'to_send'], ['cannot_draft', 'to_send'], ['answered', 'replied']])
+    assert.deepEqual(actions.filter(([, a]) => a.who.includes('ai')).map(([n, a]) => [n, a.to]), [['drafted', 'to_send'], ['cannot_draft', 'to_write'], ['answered', 'replied']])
   })
 
   test(`${name}: 受け入れのケースが、本物のサーバーで通る。同じ物は2つ作れない`, { timeout: 300_000 }, async () => {

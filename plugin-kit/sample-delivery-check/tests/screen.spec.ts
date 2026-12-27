@@ -53,6 +53,8 @@ for (const { name, work, day, first } of WORKS) {
     await expect(big).not.toContainText('17日')
     await expect(button('この日で決める')).toHaveCount(0)
     await expect(card.locator('details')).toContainText('前に聞いた時の答え: 17日は候補の1つ。決まりかを聞く')
+    expect((await f.locator('body').innerText()).split('くわしく')[0]).not.toContain('17日')
+    await expect(card.locator('details')).not.toHaveAttribute('open')
     await fine(kit, await f.locator('body').innerText())
   })
 
@@ -76,6 +78,7 @@ for (const { name, work, day, first } of WORKS) {
     await page.locator('#viewer').selectOption('u-ueda')
     await expect(card.getByRole('heading')).toHaveText('森（見本）の番です')
     await expect(card.getByRole('button')).toHaveText(['記録を開く'])
+    await expect(f.getByRole('list', { name: 'ほかの物' }).locator('li')).toContainText(['森（見本）の番です', '森（見本）の番です'])
     await fine(kit, await f.locator('body').innerText())
   })
 }
