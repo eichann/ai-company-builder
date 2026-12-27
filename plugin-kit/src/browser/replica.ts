@@ -18,6 +18,7 @@ import { createHash } from 'node:crypto'
 import { browserFrameMismatch, browserNeverReadFits } from '../../../shared/core/browser-frame-match'
 import { browserPromiseImplicitField, browserPromiseLabelKey } from '../../../shared/core/browser-run-promise'
 import { BROWSER_CONFIRM_BUTTON_DEFAULT, browserConfirmUnexplained, parseBrowserSkillDeclaration, BROWSER_SKILL_PROBLEM_WORDS, type BrowserSkillDeclaration, type BrowserSkillWrite } from '../../../shared/core/browser-skill'
+import { pressCardItems } from '../../../client/shared/browser-frame-writes'
 import { TABLE_MAX, type SiteFieldKind, type SiteReadPage, type SiteSendPage, type SiteShape, type SiteShow, type SiteValues } from './site'
 
 export interface ReplicaPage {
@@ -83,9 +84,21 @@ export function pageFills(page: SiteSendPage, frame: BrowserSkillWrite | undefin
   })
 }
 
-/** What the person sees before their press: each field under its heading (an amount first, in yen), the fixed fields counted. */
+/**
+ * What the person sees before their press: each field under its heading (an amount first, in yen), the fixed fields counted.
+ * A target with `show: all` names no field: the app's own rows of such a card, by the headings the page has. Null when
+ * there is nothing it can show as it is sent: the app refuses such a write, never pressed blind.
+ */
+/** Said where `heldCard` has none. */
+export const NO_CARD = '送る中身を、カードでそのまま見せられません（本物のアプリでは送りません）。'
 export interface HeldCard { lines: Array<{ heading: string; value: string }>; fixed: number; button: string }
-export function heldCard(frame: BrowserSkillWrite, sent: ReadonlyMap<string, string>): HeldCard {
+export function heldCard(frame: BrowserSkillWrite, sent: ReadonlyMap<string, string>, page: Pick<SiteSendPage, 'fields' | 'submit'>): HeldCard | null {
+  const button = frame.button ?? BROWSER_CONFIRM_BUTTON_DEFAULT
+  if (frame.showAll) {
+    const headings = new Map(page.fields.map(f => [f.name, { heading: f.label, secret: false }]))
+    const rows = pressCardItems({ path: frame.path, showAll: true }, { method: frame.method, path: page.submit.path, query: null, fields: new Map([...sent].map(([k, v]) => [k, [v]])) }, [], headings)
+    return rows === null || rows.length === 0 ? null : { lines: rows.map(r => ({ heading: r.label, value: r.value })), fixed: 0, button }
+  }
   const money = (f: string) => frame.money?.includes(f) === true
   const fields = [...Object.entries(frame.bind ?? {}), ...Object.entries(frame.show ?? {})]
   const lineOf = ([f, heading]: [string, string]) => {
@@ -95,7 +108,7 @@ export function heldCard(frame: BrowserSkillWrite, sent: ReadonlyMap<string, str
   return {
     lines: [...fields.filter(([f]) => money(f)), ...fields.filter(([f]) => !money(f))].map(lineOf),
     fixed: Object.keys(frame.fields).length,
-    button: frame.button ?? BROWSER_CONFIRM_BUTTON_DEFAULT,
+    button,
   }
 }
 
@@ -213,7 +226,8 @@ function loginHtml(site: SiteShape): string {
 export function replicaPageProblem(html: string, host: string): string | null {
   if (/type\s*=\s*["']?password/i.test(html)) return 'パスワードの欄があります。'
   if (/<form[^>]*\saction\s*=/i.test(html)) return '送り先（form action）を持つ form があります。'
-  const outside = [...html.matchAll(/(?:https?:)?\/\/([a-z0-9.-]+)/gi)].map(m => m[1].toLowerCase()).filter(h => h !== host)
+  // The page's own script is named by its hash, whose letters may hold `//` (about one page in 140): no address stands in one.
+  const outside = [...html.replace(/'sha256-[A-Za-z0-9+/]{43}='/g, '').matchAll(/(?:https?:)?\/\/([a-z0-9.-]+)/gi)].map(m => m[1].toLowerCase()).filter(h => h !== host)
   if (outside.length > 0) return 'ほかのサイトのアドレスがあります。'
   return null
 }

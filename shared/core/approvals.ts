@@ -12,6 +12,7 @@
  */
 import { canonicalJson } from './fixed-content'
 import type { LedgerValue } from './record-ledger'
+import { readOkBy } from './type-rules'
 
 /** Who approves (design §9 q3): the member the request is for, a manager of the record's department, or an owner / admin. */
 export const APPROVER_RULES = ['self', 'dept_manager', 'admin'] as const
@@ -113,6 +114,11 @@ export interface PluginApprovalPayload {
    * Absent on a request made before it was recorded (and where the record has no ACB type): nothing is compared.
    */
   rules?: Array<{ rule: string; by: string; hash: string }>
+  /**
+   * Where one of `rules` takes no asker's own OK (`other:`): its askers that neither the request's history nor the
+   * record's says — whom a new record is for, and a second absent member its requester stood in for.
+   */
+  askers?: string[]
 }
 
 /**
@@ -177,13 +183,27 @@ export const isRecordActionPayload = (p: ApprovalPayload | null | undefined): p 
 /**
  * Who says the OK of an action needing several (`ok_by` of each rule): the one when they are all the same, else an
  * owner / admin — never the stricter of two, since a holder of one role is not the one the other names.
+ * Whether the asker's own counts (`other:`) is each rule's own, read from the request's rules (`notAskersOk`), never from this one answer.
  */
 export function okApprover(bys: readonly string[]): ApproverSpec {
-  const distinct = [...new Set(bys)]
+  const distinct = [...new Set(bys.map(by => readOkBy(by).who))]
   if (distinct.length !== 1) return 'admin'
   const [by] = distinct
   return by === 'admin' || by === 'dept_manager' || by.startsWith('role:') ? by as ApproverSpec : 'admin'
 }
+
+/**
+ * Whom to ask for a write whose company rule names `asked` and whose `ok_by` rules need `bys`: someone who may say both,
+ * else an owner / admin — never one whose press the rules would refuse.
+ */
+export function okApproverWith(asked: ApproverSpec, bys: readonly string[]): ApproverSpec {
+  const ok = okApprover(bys)
+  return stricterApprover(asked, ok) === ok ? ok : 'admin'
+}
+
+/** Whether the OK asked is one the asker may not give (`other:` on any of the request's rules). */
+export const notAskersOk = (p: ApprovalPayload | null | undefined): boolean =>
+  (isRecordActionPayload(p) || isPluginOperationPayload(p)) && (p.rules ?? []).some(r => readOkBy(r.by).notAsker)
 
 /** The approval record's `operation` for 「管理する人に頼む」 (a plugin's is `<plugin>.<operation>`). */
 export const SKILL_SHARE_OPERATION = 'skill.share'

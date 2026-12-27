@@ -3,7 +3,7 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { nextRow } from '../shared/browser-list-run'
-import { LIST_WORDS, NO_LIST_EDITS, listForeignAtOnce, listOdds, listStateWords, listStopWords, listTableProblem, listTableView, listVerb, type ListTable } from '../shared/browser-list'
+import { LIST_WORDS, NO_LIST_EDITS, listForeignAtOnce, listCountsWords, listOdds, listStateWords, listStopWords, listTableProblem, listTableView, listVerb, type ListTable } from '../shared/browser-list'
 
 const yen = (n: number) => `${n.toLocaleString('ja-JP')}円`
 const equipment = (): string[][] => Array.from({ length: 50 }, (_, i) => [`机 ${i + 1}`, i % 7 === 0 ? '会議室' : '事務室', yen(20_000 + ((i * 3_700) % 19_000))])
@@ -65,11 +65,11 @@ describe('what goes', () => {
 describe('words', () => {
   it('every state is counted in words', () => {
     const v = listTableView(EQUIPMENT, NO_LIST_EDITS, { 0: { state: 'done' }, 1: { state: 'refused' }, 2: { state: 'unknown' } })
-    assert.equal(LIST_WORDS.counts(v.rows), 'まだ 47 件・入りました 1 件・断られました（入っていません） 1 件・入ったか分かりません 1 件')
+    assert.equal(listCountsWords(v.rows), '入りました 1 件・入ったか分かりません 1 件・断られました（入っていません） 1 件・まだ 47 件')
   })
   it('a row in doubt says that the rest waits, and what each answer does', () => {
-    const w = listStopWords({ kind: 'unknown', row: 22 }, r => `${r + 1}行目（机 23）`)
-    assert.equal(w.headline, '23行目（机 23）が入ったか分かりません')
+    const w = listStopWords({ kind: 'unknown', row: 22 }, r => `${r + 1}行目（机 23）`, '50件中22件入れて、止まりました')
+    assert.equal(w.headline, '50件中22件入れて、止まりました。23行目（机 23）が入ったか分かりません')
     assert.match(w.note, /残りも止めています/)
   })
 })
@@ -148,6 +148,6 @@ describe('the words of the press', () => {
     assert.equal(LIST_WORDS.rest({ going: 45, each: 2, left: 1 }, v), '45件をまとめて申請します（2件は、あとで1件ずつ・1件は申請しません）')
     assert.equal(LIST_WORDS.rest({ going: 0, each: 3, left: 0 }, v), '3件を、1件ずつ確かめます')
     assert.deepEqual([v.wentOf(50), plain.wentOf(50), plain.go], ['50件を申請しました', '50件が入りました', '送信'])
-    assert.equal(listStateWords({ state: 'done', unseen: true }, v), '送りました（入ったかは未確認）')
+    assert.equal(listStateWords({ state: 'done', is: 'unknown' }, v), '送りました（入ったかは未確認）')
   })
 })

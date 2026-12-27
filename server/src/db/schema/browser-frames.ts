@@ -797,3 +797,50 @@ export function migrateBrowserFrameDraftRuns(conn: Database.Database): void {
     END;
   `)
 }
+
+/**
+ * Which wait of a business record a run works for (`browser_frame_run_steps`; `on_result`, services/plugins/plugin-steps.ts):
+ * one row per marked run — the record, the plugin's step, and the ledger version that brought the record to the step's state
+ * (which time it waits there). Made only at the run's start, in its transaction, of a Skill's run; none: the run moves no
+ * record. A row of a list names the list and the row, both or neither. `result`: how the app said it ended (its latest word,
+ * shared/core/browser-result.ts), the only column that changes. Idempotent.
+ */
+export function migrateBrowserFrameRunSteps(conn: Database.Database): void {
+  conn.exec(`
+    CREATE TABLE IF NOT EXISTS browser_frame_run_steps (
+      company_id TEXT NOT NULL,
+      run_id TEXT NOT NULL,
+      record_id TEXT NOT NULL,
+      plugin_id TEXT NOT NULL,
+      step TEXT NOT NULL,
+      arrival INTEGER NOT NULL CHECK (arrival >= 1),
+      list_id TEXT,
+      list_row INTEGER CHECK (list_row IS NULL OR list_row >= 0),
+      result TEXT,
+      created_at TEXT NOT NULL,
+      PRIMARY KEY (company_id, run_id),
+      FOREIGN KEY (company_id, run_id) REFERENCES browser_frame_runs(company_id, id) ON DELETE CASCADE,
+      CHECK ((list_id IS NULL) = (list_row IS NULL))
+    );
+    CREATE INDEX IF NOT EXISTS idx_browser_frame_run_steps_record ON browser_frame_run_steps(company_id, record_id);
+    CREATE TRIGGER IF NOT EXISTS browser_frame_run_steps_at_start BEFORE INSERT ON browser_frame_run_steps
+      WHEN NOT EXISTS (SELECT 1 FROM browser_frame_runs WHERE company_id = NEW.company_id AND id = NEW.run_id AND source = 'skill' AND state IN ('waiting', 'open'))
+        OR NEW.result IS NOT NULL
+        OR EXISTS (SELECT 1 FROM browser_frame_trials WHERE company_id = NEW.company_id AND run_id = NEW.run_id)
+    BEGIN
+      SELECT RAISE(ABORT, 'a run is marked for a step only at its start');
+    END;
+    CREATE TRIGGER IF NOT EXISTS browser_frame_run_steps_fixed BEFORE UPDATE ON browser_frame_run_steps
+      WHEN NEW.company_id IS NOT OLD.company_id OR NEW.run_id IS NOT OLD.run_id OR NEW.record_id IS NOT OLD.record_id OR NEW.plugin_id IS NOT OLD.plugin_id
+        OR NEW.step IS NOT OLD.step OR NEW.arrival IS NOT OLD.arrival OR NEW.list_id IS NOT OLD.list_id OR NEW.list_row IS NOT OLD.list_row OR NEW.created_at IS NOT OLD.created_at
+        OR NEW.result IS NULL
+    BEGIN
+      SELECT RAISE(ABORT, 'a run keeps the step it was marked for');
+    END;
+    CREATE TRIGGER IF NOT EXISTS browser_frame_run_steps_no_delete BEFORE DELETE ON browser_frame_run_steps
+      WHEN EXISTS (SELECT 1 FROM browser_frame_runs WHERE company_id = OLD.company_id AND id = OLD.run_id)
+    BEGIN
+      SELECT RAISE(ABORT, 'a run keeps the step it was marked for');
+    END;
+  `)
+}

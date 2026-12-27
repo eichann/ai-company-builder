@@ -9,7 +9,7 @@ import { runHarness } from './browser-window-harness/run'
 import { electronPath, skip } from './real-electron'
 
 interface Listed { error?: string; phase: string; states: string[]; sitesAtFirstCard: number; log: string[]; runs: number; respelled: Array<{ column: string }>; site: Array<{ body: string }> }
-let result: Record<'goods' | 'seats', Listed>
+let result: Record<'goods' | 'seats', Listed> & { again: { error?: string; first: string[]; sent: number; again: { phase: string; look: { state: string; pages: number }; states: string[]; there: string[]; sent: number } } }
 
 before(async () => { if (!skip) result = await runHarness(electronPath(), 'list.ts', 600_000) })
 
@@ -37,4 +37,13 @@ test('a list by a page that saves by itself: every row of a CSV goes in once, no
   const saved = seats.site.map(s => JSON.parse(s.body) as Record<string, string>).map(b => `${b.day}|${b.who}|${b.status}`)
   assert.deepEqual(saved.sort(), ['2027-02-01|見本 一郎|open', '2027-02-02|見本 花子|open', '2027-02-03|見本 次郎|open', '2027-02-04|見本 三郎|open'].sort())
   assert.deepEqual(seats.respelled.map(x => x.column), ['日にち'])
+})
+
+test('the same file again on another PC: the site\'s own list is opened first, and not one row goes in twice', { skip }, () => {
+  const { again, first, sent, error } = result.again
+  assert.equal(error, undefined, error)
+  const all = JSON.stringify(result.again)
+  assert.deepEqual([first, sent], [['done', 'done', 'done'], 3], all)
+  assert.deepEqual([again.phase, again.look.state, again.sent, again.states], ['finished', 'seen', 0, ['todo', 'todo', 'todo']], all)
+  assert.deepEqual(again.there.map(l => l.split(' | ')[0]), ['長机', '演台', '譜面台'], all)
 })

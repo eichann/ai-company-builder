@@ -60,6 +60,9 @@ const CORE_ALLOWED = [
   'client/shared/document-paragraphs.ts',
   // The app's own AI tools in the app's own words, listed beside a connector's operations.
   'client/shared/acb-tool-displays.ts',
+  // The practice site's card shows what the app's own card would (`pressCardItems`): one rule, never a copy (a copy once
+  // showed 28 fields as empty). The rule goes to a small file of its own once the work on this large one has settled.
+  'client/shared/browser-frame-writes.ts',
 ]
 
 test('the kit imports only the core\'s public contracts', () => {

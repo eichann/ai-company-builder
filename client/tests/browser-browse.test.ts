@@ -20,6 +20,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createBrowserContext } from '../electron/features/browser/context'
 import { wireBrowserBrowse } from '../electron/features/browser/browse'
+import { wireAlreadyThere } from '../electron/features/browser/already-there'
 import { createCarriedValues, workWithCarried, CARRIED_LIMITS } from '../electron/features/browser/carried-values'
 import { CARRIED_WORDS, withCarriedValues } from '../shared/browser-carried'
 import type { BrowserLinesAnswer, BrowserRunsApi } from '../electron/features/browser/lines-api'
@@ -760,10 +761,10 @@ test('a window on a company account screen (「ログインの時に移る先」
 const ROWS = `合計\t1,200,000円\n申請日\t2026年12月24日\n申請番号\tR-1042\n会社名\t株式会社みほん\n${INJECTION}`
 const HEADINGS = ['合計', '申請日', '申請番号', '会社名']
 const pointed = JSON.stringify({ answers: [
-  { item: 1, line: 1, words: '1,200,000円', altered: false }, { item: 2, line: 2, words: '2026年12月24日' }, { item: 3, line: 3, words: 'R-1042' }, { item: 4, line: 4, words: '株式会社みほん' },
+  { item: 1, line: 1, words: '1,200,000円', altered: false }, { item: 2, line: 2, words: '2026年12月24日', altered: false }, { item: 3, line: 3, words: 'R-1042', altered: false }, { item: 4, line: 4, words: '株式会社みほん', altered: false },
 ] })
 
-test('the values the app read: the AI hears a number and a date, of an identifier only that there is one, of free text and the rows nothing; the card shows each with its row', async () => {
+test('the values the app read: the AI hears a number and a date, of an identifier and of other words only that they are there, of the rows nothing; the card shows each with its row', async () => {
   const carried = createCarriedValues({ first: 1 })
   const { run, wiring, prompts, materials, images, w } = world({ words: ROWS, carried, answers: [done('読みました'), pointed] })
   const r = await run({ items: HEADINGS })
@@ -771,9 +772,10 @@ test('the values the app read: the AI hears a number and a date, of an identifie
   assert.ok(words.includes('<<読んだ値1>>「合計」：1200000'), words)
   assert.ok(words.includes('<<読んだ値2>>「申請日」：2026-12-24'))
   assert.ok(words.includes(`<<読んだ値3>>「申請番号」：${CARRIED_WORDS.code}`))
+  assert.ok(words.includes(`<<読んだ値4>>「会社名」：${CARRIED_WORDS.text}`))
   for (const s of ['1042', 'みほん', INJECTION, '1,200,000円', '|']) assert.ok(!words.includes(s), s)
   const card = JSON.stringify(readBrowserCard(wiring.card('u-1', COMPANY, RUN)!.card))
-  for (const s of ['1200000（画面の行：「合計 | 1,200,000円」）', 'R-1042（画面の行：「申請番号 | R-1042」）', '数字と日付は相談の AI にも渡しました']) assert.ok(card.includes(s), s)
+  for (const s of ['1200000（画面の行：「合計 | 1,200,000円」）', 'R-1042（画面の行：「申請番号 | R-1042」）', '株式会社みほん（画面の行：「会社名 | 株式会社みほん」）', '数字と日付は相談の AI にも渡しました']) assert.ok(card.includes(s), s)
   // A second closed step that only points, on the page's rows: no screen, the server asked again before it, no new line for the operator.
   assert.deepEqual(prompts, ['browse', 'point', 'reading'])
   assert.equal(images[1], null)
@@ -872,7 +874,7 @@ test('after two hours a value is deleted, not only refused: from what is held an
   assert.ok(card().includes('R-1042'))
   t += 1
   tick()
-  for (const s of ['1200000', '1,200,000', 'R-1042']) assert.ok(!card().includes(s), s)
+  for (const s of ['1200000', '1,200,000', 'R-1042', '株式会社みほん']) assert.ok(!card().includes(s), s)
   assert.ok(card().includes('読みました'))
   assert.equal(ticks.size, 0)
   // Deleted: a clock set back brings nothing again.
@@ -928,4 +930,36 @@ test('what follows the `#` of an address is never told to the operator, and an a
   const page = readBrowserPageSnapshot(JSON.stringify({ address: 'https://www.example-lms.test/items?tab=1#/items/7', title: '', viewport: [800, 600], text: '', truncated: false, elements: [{ ref: 1, role: 'link', name: '次', href: 'https://www.example-lms.test/items#/items/8' }] }), 'www.example-lms.test')!
   assert.deepEqual([page.address, page.elements[0].path], ['/items?tab=1', '/items'])
   for (const path of ['/items#/items/7', '/#/items/7', '/items#']) assert.deepEqual(parseBrowseAnswer(JSON.stringify({ do: 'go', path }), { snapshot: page, items: 1 }), { problem: 'path' }, path)
+})
+
+test('a look for the app itself: every page as the operator saw it, then one step without tools while the window is held; no card, no words, and the run ended before it answers', async () => {
+  const { w, wiring, prompts, materials } = world({ answers: [JSON.stringify({ do: 'click', ref: 1 }), done('見ました'), '{"a":1}'] })
+  const pages: string[] = []
+  const at: unknown[] = []
+  const r = await wiring.browse({
+    companyId: COMPANY, conversationId: null, site: HOST, task: '一覧を見る', items: [], signal: new AbortController().signal,
+    look: { page: p => pages.push(p.text), async then({ step, whole }) { at.push(whole, w.left, await step({ prompt: 'already-there', material: { m: 1 }, timeoutMs: 1000 })) } },
+  })
+  assert.deepEqual([r, pages.length, at], [{ kind: 'refused', words: '' }, 2, [true, 0, { ok: true, text: '{"a":1}' }]])
+  assert.deepEqual([prompts.at(-1), materials.at(-1), w.finished.length, w.left], ['already-there', { m: 1 }, 1, 1])
+})
+
+test('a look that meets a sign-in reads nothing of it with the AI', async () => {
+  const { w, wiring } = world({ answers: [JSON.stringify({ do: 'stop', why: 'need-login', unread: [] })] })
+  let asked = 0
+  await wiring.browse({ companyId: COMPANY, conversationId: null, site: HOST, task: '一覧を見る', items: [], signal: new AbortController().signal, look: { page: () => {}, async then() { asked++ } } })
+  assert.deepEqual([asked, w.finished.length], [0, 1])
+})
+
+test('which rows are there already, when the operator gave up on the way: what it found counts, and finding none is "not seen", never "none there"', async () => {
+  const stops = [...['not-found', 'blocked', 'need-person'].map(why => JSON.stringify({ do: 'stop', why, unread: [] })), done('見ました')]
+  for (const [i, end] of stops.entries()) {
+    for (const there of [[], [{ row: 1, line: 2 }]]) {
+      const { wiring } = world({ answers: [end, JSON.stringify({ there, all: true, upTo: '' })] })
+      const got = await wireAlreadyThere(wiring.browse)({ companyId: COMPANY, conversationId: null, site: HOST, task: '登録する', table: { columns: ['名前'], rows: [['a']] }, signal: new AbortController().signal })
+      const whole = i === 3
+      if (there.length === 0 && !whole) assert.equal(got, null, end)
+      else assert.deepEqual([Object.keys(got?.there ?? {}), got?.all], [there.length ? ['0'] : [], whole], end)
+    }
+  }
 })

@@ -342,6 +342,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     conn, shared, push, agentBrowser, agentStops, agentPolicy, memberships: repos.memberships, hasCompanyFolder: companyFolders.has,
     catalog: options.browserConnectors, opened: options.browserOpened,
     // Built below; called only after construction.
+    stepWorkOf: (member, conversationId, recordId, skill) => pluginsLane.pluginSteps.siteWorkFor(member, conversationId, recordId, skill),
     memberOf: (companyId, userId) => access.memberOf(companyId, userId),
     noticesOutside: (companyId, rows) => connectorsLane.noticesOutside(companyId, rows),
   })
@@ -1160,7 +1161,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     preparedPress,
     okWaivers,
     runQuestions,
-    workStories: records.workStories({ transactions: shared.transactions, writer: serviceRecords, typeOff, invite: recordEngine.invite, companyDay }),
+    workStories: records.workStories({ transactions: shared.transactions, writer: serviceRecords, typeOff, invite: recordEngine.invite, companyDay, isMember: (companyId, userId) => access.memberOf(companyId, userId) !== null }),
     // Where a plugin's sheet is copied: the admin's choice, and emptying rows left behind (services/sheet-copies.ts).
     sheetCopies,
     stepJobs,

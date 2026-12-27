@@ -105,6 +105,8 @@ export interface BrowserBrowseElement {
   name: string
   /** A link's path when it stays on the domain. */
   path?: string
+  /** Where a form's button sends (`POST`), when it stays on the domain (without a query: it may carry a key of the form's); `as`: its `_method`, when a plan can name it. */
+  sends?: { path: string; as?: string }
   /** A text field's current value (never a password's). */
   value?: string
   options?: string[]
@@ -533,7 +535,8 @@ export type BrowserBrowseAnswer =
   | BrowserBrowseAction
   /** Done: the summary for the member's card, and which of the asked headings (1-based) could not be read. */
   | { do: 'done'; result: string; unread: number[] }
-  | { do: 'stop'; why: BrowserBrowseStop; unread: number[] }
+  /** `twice`: two things on the site have the number that was asked for. */
+  | { do: 'stop'; why: BrowserBrowseStop; unread: number[]; twice?: true }
 
 /**
  * A row of a table as the browser lays it out: every column filled, a cell that reaches in from the left or from above written
@@ -673,6 +676,11 @@ export function readBrowserPageSnapshot(text: unknown, host: string): BrowserPag
     const el: BrowserBrowseElement = { ref: e.ref as number, role, name: oneLine(e.name, L.name), logLabel: oneLine(e.logLabel, L.name) }
     const path = sameDomainPath(e.href, host)
     if (role === 'link' && path) el.path = path
+    const to = role === 'button' && isMap(e.sends) ? sameDomainPath(e.sends.href, host) : null
+    if (to && isMap(e.sends)) {
+      const as = e.sends.as
+      el.sends = { path: to.split('?', 1)[0], ...(typeof as === 'string' && /^(PUT|PATCH|DELETE)$/.test(as) ? { as } : {}) }
+    }
     if (role !== 'password' && typeof e.value === 'string' && e.value !== '') el.value = oneLine(e.value, L.name)
     if (role === 'select' && Array.isArray(e.options)) {
       el.options = e.options.slice(0, L.options).map(o => oneLine(o, L.name))
@@ -746,7 +754,7 @@ const KEYS: Record<BrowserBrowseAnswer['do'], readonly string[]> = {
   click: ['do'], type: ['do', 'text'], select: ['do', 'ref', 'option'], go: ['do', 'path'], back: ['do'],
   wait: ['do'], scroll: ['do'], key: ['do', 'key'], done: ['do', 'result', 'unread'], stop: ['do', 'why', 'unread'],
 }
-const MAY: Partial<Record<BrowserBrowseAnswer['do'], readonly string[]>> = { click: ['ref', 'x', 'y'], type: ['ref'], wait: ['seconds', 'text'], scroll: ['to', 'text', 'ref', 'x', 'y'] }
+const MAY: Partial<Record<BrowserBrowseAnswer['do'], readonly string[]>> = { click: ['ref', 'x', 'y'], type: ['ref'], wait: ['seconds', 'text'], stop: ['twice'], scroll: ['to', 'text', 'ref', 'x', 'y'] }
 
 /** An address the operator may name: a path of the domain — `/`, no `//`, backslash, fragment, space or control. */
 export function browsePathProblem(path: unknown): string | null {
@@ -879,7 +887,7 @@ function parseAnswerBody(v: Record<string, unknown>, kind: keyof typeof KEYS, ct
     case 'stop': {
       const unread = unreadList(v.unread, ctx.items)
       if (!unread || !(BROWSER_BROWSE_STOPS as readonly unknown[]).includes(v.why)) return { problem: 'stop' }
-      return { answer: { do: 'stop', why: v.why as BrowserBrowseStop, unread } }
+      return { answer: { do: 'stop', why: v.why as BrowserBrowseStop, unread, ...(v.twice === true ? { twice: true as const } : {}) } }
     }
   }
 }
@@ -1059,6 +1067,7 @@ export function pageMaterial(p: BrowserPageSnapshot): unknown {
     elements: p.elements.map(e => ({
       ref: e.ref, role: e.role, name: o(e.name),
       ...(e.path !== undefined ? { path: o(e.path) } : {}),
+      ...(e.sends ? { sendsTo: { method: 'POST', path: o(e.sends.path), ...(e.sends.as ? { _method: e.sends.as } : {}) } } : {}),
       ...(e.value !== undefined ? { value: o(e.value) } : {}),
       ...(e.options ? { options: e.options.map(o) } : {}),
       ...(e.optionsLeftOut ? { optionsLeftOut: optionsLeftOutWords(e.optionsLeftOut) } : {}),
@@ -1073,6 +1082,9 @@ export function pageMaterial(p: BrowserPageSnapshot): unknown {
   }
 }
 
+/** Said beside the company's steps, in the material itself (no prompt line for a run without them). */
+export const COMPANY_STEPS_HOW = '会社が決めた、このサイトの進み方。これに沿い、画面が違う時は自分で道を探す。'
+
 /** The material of one step: the request (outside text), the page now (outside text), the operator's own steps so far. */
 export function browseMaterial(input: {
   task: string
@@ -1084,10 +1096,13 @@ export function browseMaterial(input: {
   round: number
   /** What was wrong with its last answer (the app's fixed sentence), or null: none. */
   retry?: string | null
+  /** The company's own steps of this site (its shared Skill), or absent: the operator finds the way. */
+  steps?: string | null
 }): unknown {
   const o = (s: string): OutsideValue => outsideValue(s)
   return {
     task: o(input.task),
+    ...(input.steps ? { companySteps: { how: COMPANY_STEPS_HOW, text: input.steps } } : {}),
     items: input.items.map((heading, i) => ({ number: i + 1, heading: o(heading) })),
     page: pageMaterial(input.page),
     history: input.history.map(h => ({ ...h })),
@@ -1134,6 +1149,7 @@ export function browseHeading(v: unknown): string | null {
 
 export const BROWSER_BROWSE_WORDS = {
   off: 'ブラウザ操作は、このアプリではまだ使えません。ユーザーにそう伝えてください。',
+  badPart: 'part（会社の Skill の名前）と record（記録の id）を書き、site・task・items・answers は書かずに、もう一度呼んでください。with は、名前が違う欄だけを { 部品の項目: 記録の欄 } で書きます。サイトは見ていません。',
   badInput: '頼み方の形が正しくありません。site（下の一覧のサイト）、task（してほしいことを文で）、items（読んでほしいものの見出し。10個まで、各40字まで）を入れて、もう一度呼んでください。',
   badAnswers: 'answers の形が正しくありません。答えの候補を2〜6個、同じものを入れずに、各60字まで（「」は使わない）で入れて、もう一度呼んでください。',
   notAllowed: 'このサイトは、会社の設定でいまは使えません。ユーザーにそう伝えてください。',
@@ -1156,6 +1172,9 @@ export const BROWSER_BROWSE_WORDS = {
   } satisfies Record<BrowserBrowseStop, string>,
   /** The site asks for a login in a window it opened (`BrowserBrowseSurface.inSiteWindow`). */
   siteWindowLogin: '止まりました：サイトが開いた小窓での確認（ログインなど）が要るため、AI はここから先へ進めません。サイトは読んだだけで、何も変えていません。ユーザーに、サイトにログインし直してからもう一度頼むか、それでも同じなら、いつものブラウザで進めるよう伝えてください。',
+  /** Of a company's Skill, asked for one thing by its number. */
+  twice: '同じ番号の行が2つありました。どちらの物か決められないので、値を読んでいません。',
+  stoppedTwice: '止まりました：同じ番号の行が2つありました。どちらの物か決められないので、値を読んでいません。',
   stoppedFooter: 'サイトは何も変えていません。ユーザーにカードを見て、サイトの画面で確かめてもらってください。',
   unread: (headings: readonly string[]) => `読めなかったもの：${headings.map(h => `「${h}」`).join('、')}`,
 } as const
@@ -1172,9 +1191,10 @@ export const framesUnreadOnCard = (count: number): string =>
   `見た画面に、AI が中を読めない枠（別の画面を埋め込んだ所）が${count}個ありました。その中にある物は、ここに入っていないかもしれません。`
 
 /** The chat AI's words for a finished run: fixed sentences and its own headings by number — never anything of the page. */
-export function browseWordsForAi(outcome: { kind: 'done' } | { kind: 'stopped'; why: BrowserBrowseStop }, items: readonly string[], unread: readonly number[]): string {
+export function browseWordsForAi(outcome: { kind: 'done' } | { kind: 'stopped'; why: BrowserBrowseStop }, items: readonly string[], unread: readonly number[], twice = false): string {
   const headings = unread.map(n => items[n - 1]).filter((h): h is string => typeof h === 'string')
-  const lines = outcome.kind === 'done' ? [BW.done] : [BW.stoppedBy[outcome.why], BW.stoppedFooter]
+  const lines = outcome.kind === 'done' ? [BW.done] : [twice ? BW.stoppedTwice : BW.stoppedBy[outcome.why], BW.stoppedFooter]
+  if (twice && outcome.kind === 'done') lines.push(BW.twice)
   if (headings.length > 0) lines.push(BW.unread(headings))
   return lines.join('\n')
 }
@@ -1189,6 +1209,7 @@ export const BROWSER_BROWSE_CARD_WORDS = {
   /** A value the app read off the page itself, where the AI pointed. */
   readFrom: (text: string, line: string) => `${text}（画面の行：「${line}」）`,
   toldAi: '「頼んだもの」のうち、数字と日付は相談の AI にも渡しました。番号と画面の行は渡していません。',
+  toldAiChoice: '「頼んだもの」のうち、数字と日付と、会社が決めた選択肢のどれかは、相談の AI にも渡しました。番号と画面の行は渡していません。',
   note: 'AI がサイトの画面を読んでまとめたものです。機械で確かめた値ではありません。大事な値は、サイトの画面で確かめてください。',
 } as const
 
@@ -1202,11 +1223,13 @@ export function browseCard(input: {
   outcome: { kind: 'done'; result: string } | { kind: 'stopped'; why: BrowserBrowseStop }
   unread: readonly number[]
   /** The headings whose value the app read off the page itself (browser-carried.ts), each shown with the page's line. */
-  carried?: ReadonlyArray<{ label: string; text: string; from: { line: string } }>
+  carried?: ReadonlyArray<{ label: string; text: string; shown?: string; from: { line: string } }>
   /** The card shows a reading with its grounds and its picture, itself told as an AI's: no second note about it. */
   reading?: boolean
   /** The most frames it could not read on one page it saw. */
   framesUnread?: number
+  /** Two rows had the number that was asked for (`BROWSER_BROWSE_WORDS.twice`). */
+  twice?: boolean
 }): BrowserCard {
   const C = BROWSER_BROWSE_CARD_WORDS
   const done = input.outcome.kind === 'done'
@@ -1219,19 +1242,19 @@ export function browseCard(input: {
   return {
     title: C.title,
     state: all ? 'all_ok' : 'not_read',
-    headline: done ? C.done : `${C.stopped} ${BW.stoppedBy[(input.outcome as { why: BrowserBrowseStop }).why]}`,
+    headline: done ? `${C.done}${input.twice ? BW.twice : ''}` : `${C.stopped} ${input.twice ? BW.stoppedTwice : BW.stoppedBy[(input.outcome as { why: BrowserBrowseStop }).why]}`,
     sections: [
       { heading: C.section, rows: [{ label: input.host, value: result ? { status: 'read', text: result } : { status: 'unreadable' } }] },
       ...(input.items.length > 0 ? [{
         heading: C.asked,
         rows: input.items.map((h, i) => ({
           label: h,
-          value: done && !input.unread.includes(i + 1) ? { status: 'read' as const, text: carriedOf(h) ? C.readFrom(carriedOf(h)!.text, carriedOf(h)!.from.line) : C.readOk } : { status: 'unreadable' as const },
+          value: done && !input.unread.includes(i + 1) ? { status: 'read' as const, text: carriedOf(h) ? C.readFrom(carriedOf(h)!.shown ?? carriedOf(h)!.text, carriedOf(h)!.from.line) : C.readOk } : { status: 'unreadable' as const },
         })),
       }] : []),
     ],
     checks: [],
-    notes: [...(input.reading ? [] : [C.note]), ...(input.carried?.length ? [C.toldAi] : []), ...(aside ? [] : frames)],
+    notes: [...(input.reading ? [] : [C.note]), ...(input.carried?.length ? [input.carried.some(v => v.shown !== undefined) ? C.toldAiChoice : C.toldAi] : []), ...(aside ? [] : frames)],
     ...(aside && frames.length > 0 ? { asides: frames } : {}),
   }
 }

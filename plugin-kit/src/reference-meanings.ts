@@ -71,6 +71,7 @@ export const REFERENCE_MEANINGS = {
     sends: '自動で進んだ回に AI が準備した物を、人が確かめて1回押すと、書いた順に送る（中身は下の「sends[]」と「sends の使い方」）',
     browser_skills: 'この手順が使うブラウザの手順（browser.yaml のある会社の Skill）の名前。start: person の手順だけ。サイトと書き込み先は Skill の browser.yaml に書く',
     on_sent: 'メールが送れたら、送った人が押したのと同じように進める操作の名前（for の型の操作。sends が省けないメール1つだけの、start: ai_turn の手順だけ）。例：on_sent: thanked。送る前のカードに「送ると、…に進めます」と出る。届いたか分からない時は進まず、進まなかった時はカードがそう言う。操作は、人が記録の画面から押せて、値もメモも承認も要らず、決めた事として残らない（decision: true でない）物。この手順の AI が自分で記録を動かせる操作は、actions に書けない。Slack の文では進まない',
+    on_result: 'サイトでの作業の結果ごとに、始めた人が押したのと同じように進める操作の名前（for の型の操作。start: person で browser_skills が1つだけの手順だけ）。例：on_result: { done: registered, absent: to_check }。done だけでよく、書かなかった結果では記録はそのまま人の番。書ける結果は done（できた。読み直して確かめた時だけ）、partial（一部だけ）、absent（見つからない）、refused（断られた）の4つ。done のほかは、人が確かめる状態へだけ進められる（この業務の AI の手順が始まる状態と、終わりの状態へは進められない。会社が別に決めた自動の仕事は、人が押した時と同じく、その状態から始まる事がある）。もうある・分からない・人が要る・動かなかった時は書けず、記録はそのまま人の番になる。結果はアプリが決め、サーバーが書き込みの控えと照らす。AI の言葉では進まず、この手順の相談の AI はその記録を自分で進められない（番号などを残す、状態の変わらない操作はできる）。操作の決まりは on_sent と同じ。どの作業がこの記録のためかは、作業を始める時に付く印で決まる。印の無い作業、届いたか分からない書き込みが残る時、同じ待ちの作業どうしで結果が違う時は進まない。今のアプリはまだ結果を伝えないので、伝えるアプリが出るまでは、人が記録の画面で押す。この項目を知らないアプリは、画面（ui）のある版の画面を出さないので、画面のある版には、使う人全員のアプリが新しくなってから書く',
     opens_on: '手順の記録を、出来事から自動で1件作る（for と start: ai_turn の手順だけ）。{ minutes_read: { field: 会議を入れる欄 } } で、社外の人がいて、どの記録にもつながっていない会議の議事録が読まれた時に、読んだ人の担当で、1会議に1回だけ。その後つながりが選ばれたら動かない。型には会議を入れる欄（kind: record, target: meeting）と、人の欄だけの audience が要る。作られた記録は、担当の人が押す（お願いを承認する・メールを送る）か、記録の画面で部署に出すまで、本人だけに見える。その型の手順の tools に files_write は書けない',
     runs_as: 'この手順を動かす・使う人（[{ type: role, id: 役割の名前 }] か { type: user, id: … }。役割は roles に書いたもの）。会社の管理者が選ぶ時に、その人たちが先に選ばれた形で出る（決めるのは管理者）。when の手順には書いておく',
   },
@@ -183,7 +184,7 @@ export const REFERENCE_MEANINGS = {
     when: 'どんな値の時の決まりか（欄: 値、{ in: [...] }、{ gte: 100 }）。並べた全部に当てはまる時',
     need: 'その時に要る欄と値。入っていればよいなら { filled: true }',
     say: '断られた人が読む文。どうすればよいかを書く',
-    ok_by: 'when に入れる書き込みに、だれの OK が要るか。role:<このプラグインの役割>・dept_manager・admin。書いたら need は省ける',
+    ok_by: 'when に入れる書き込みに、だれの OK が要るか。role:<このプラグインの役割>・dept_manager・admin。頭に other: を付けると（other:role:approver）、頼んだ本人の OK は数えない（管理者も自分の分には出せない）。書いたら need は省ける',
     skippable: 'OK を省いてよい一番外の範囲（ok_by と一緒に）。up_to に数・日付の欄は { lte: 値 }、選ぶ欄は { in: [...] }、per_day に1日の最多。OK を出す人がこの中で範囲を決めた時だけ省ける。up_to の欄を変える書き込みにも OK が要る',
   },
   field: {
@@ -377,7 +378,7 @@ export const CONSULTATION_TOOLS: readonly string[] = [
   'minutes_propose_bundle', 'minutes_read', 'nudge_propose', 'nudge_text_draft', 'proposal_folder',
   'read_consultation', 'records_ai_turn', 'records_made_documents', 'records_my_turn', 'records_propose_ask',
   'records_propose_hand', 'records_propose_paragraph', 'records_propose_settle', 'records_propose_share', 'records_undo', 'reminders_list', 'reminders_show', 'reply_context', 'request_review', 'screen_mark',
-  'search_consultations', 'tabs_list', 'tabs_restore', 'tabs_tidy', 'web_research', 'works_propose',
+  'search_consultations', 'tabs_list', 'tabs_restore', 'tabs_tidy', 'web_research', 'work_story_read', 'work_story_write', 'works_propose',
 ]
 
 /** The sample company's file: typed, so a key added to its type needs a line here before the kit compiles. */
