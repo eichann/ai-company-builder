@@ -10,7 +10,7 @@ import AgentBrowserPage from '@/app/companies/[id]/advanced/ai-safety/browser/pa
 import {
   BROWSER_INTRO, BROWSER_LEVEL_LABELS, BROWSER_LOGIN_NOTE, BROWSER_MODE_LABELS, BROWSER_PARTS_NOTE, BROWSER_WHERE_AI_RUNS_NOTE,
   SIGN_INS_APP_NOTE, SIGN_INS_HELP, SIGN_INS_TITLE, SITE_PARTS_APP_DEFAULT_BUTTON, SITE_PARTS_APP_DEFAULT_NOTE, SITE_PARTS_INTRO,
-  SITE_PARTS_POST_WARNING, SITE_PARTS_SCRIPT_WARNING,
+  SITE_PARTS_POST_WARNING, SITE_PARTS_SCRIPT_WARNING, draftBrowserSettings, siteDrafts,
 } from '@/lib/agent-browser'
 import type { AgentBrowserView, Capabilities } from '@/lib/api'
 import { base, companyRoutes, renderInCompany } from './company-harness'
@@ -124,6 +124,11 @@ describe('ブラウザ操作', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('操作するサイトは、画面の部品を取る先に書けません')
     expect(screen.getByRole('button', { name: '保存' })).toBeDisabled()
     expect(calls.some((c) => c.method === 'PUT')).toBe(false)
+  })
+
+  it('a save of something else keeps a site\'s limit: without it the whole host would open', () => {
+    const settings = { mode: 'on' as const, sites: [{ host: 'office.example.com', level: 'write' as const, assetHosts: [], within: ['/forms/'] }, { host: 'crm.example.com', level: 'read' as const, assetHosts: [] }] }
+    expect(draftBrowserSettings('on', siteDrafts(settings))).toEqual(settings)
   })
 
   it('the same site twice cannot be saved', async () => {
