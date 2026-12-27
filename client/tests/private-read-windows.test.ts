@@ -23,10 +23,12 @@ const MAY_READ = [
   'Get-ChildItem -Recurse', 'gci -r', 'dir /s', 'dir/s', 'findstr /s 給与 a.txt', 'Select-String 給与 a.txt', 'robocopy 人事 out', 'xcopy 人事 out', 'Copy-Item 人事 out -Recurse', 'Set-Location 人事', 'sl 人事', 'type %DIR%\\a.md',
   'cat (Join-Path 人事 評価)', 'gc ^a.md', 'gc 人事\\..\\a.md', 'gc 人事\\HYOUKA~1\\a.md', 'powershell -EncodedCommand AAAA', 'powershell -File a.ps1', '.\\a.ps1', 'python a.py', 'py a.py', 'npm test', 'Get-Content a.md; tool x', 'Get-Content a.md\ntool x',
   `"${SHELL}" -NoProfile -Command "Get-ChildItem -Recurse"`, `${SHELL} -Command 'tool x'`, 'cmd /d /c "dir /s"', 'Compress-Archive 人事 a.zip', 'Get-Content -Path 部署\\a.md -Include x', '"get-content" a.md',
+  'gc a.md,人事\\評価\\a.md', 'gc 人事\\.\\評価\\a.md', 'gc 人事/./評価/a.md', 'gc 人事//評価/a.md', 'gc 人事"\\評価"\\a.md', "gc 人'事'\\評価\\a.md", 'gc “人事\\評価\\a.md”', 'type<人事\\評価\\a.md', 'gc 人事\\評価.\\a.md', 'gc "人事\\評価 \\a.md"', 'gc -Path:人事\\評価\\a.md',
+  'gc FileSystem::x', 'gc a.md:x', 'gc C:a.md', 'gci –Recurse', 'gc "a.md',
 ]
 /** Reads only what it names, and no private folder: not asked. */
 const READS_ITS_OWN = [
-  'Get-Content 部署\\a.md', 'gc -Path "部署\\a.md" -Encoding utf8', 'TYPE 部署\\a.md', 'dir 部署', 'dir /b 部署', 'Get-ChildItem 部署 | Select-Object -First 5', 'echo hello', 'mkdir 部署\\新規',
+  'Get-Content 部署\\a.md', 'gc -Path "部署\\a.md" -Encoding utf8', 'TYPE 部署\\a.md', 'dir 部署', 'dir /b 部署', 'Get-ChildItem 部署 | Select-Object -First 5', 'echo hello', 'mkdir 部署\\新規', 'gc .\\部署\\a.md', 'gc "C:\\Users\\member\\会社\\部署\\a b.md"', "type '部署\\a.md'", 'gc \\\\files\\share\\a.md',
   `"${SHELL}" -NoProfile -Command "Get-Content 部署\\a.md"`, `${SHELL} -Command 'Get-Date'`, 'cmd /c "type 部署\\a.md"',
 ]
 

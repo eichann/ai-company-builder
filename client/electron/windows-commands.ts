@@ -58,19 +58,31 @@ function withoutShell(command: string): string {
   return quoted ? quoted[2] : body
 }
 
+/** Written another way than a plain path or word: a variable, a pattern, an escape, a list, a quote or a dash PowerShell also takes. */
+const NOT_PLAIN = /[*?[\]$`~%^@!{}(),<\u2013-\u2015\u2018-\u201F]|\.\./
+/** A word, or the whole of one in quotes. */
+const WORD = String.raw`(?:"[^"]*"|'[^']*'|[^\s"']+)`
+const WORDS_RE = new RegExp(String.raw`^\s*(?:${WORD}(?:\s+${WORD})*)?\s*$`)
+
+/** A word as one spelling only: no doubled or dotted step, no dot or space at a name's end, no colon but a drive's. */
+function isPlainWord(word: string): boolean {
+  const said = word.replace(/^(["'])(.*)\1$/s, '$2')
+  const path = said.replace(/^\.[\\/]|^[A-Za-z]:(?=[\\/])/, '')
+  return !/:|[^\\/][\\/]{2}|[. ](?=[\\/]|$)/.test(path)
+}
+
 /**
  * May the command read a file it does not name in words the guard finds? Only a command made of nothing but
- * `READS_WHAT_IT_NAMES` with plain words may not: a variable, a pattern, `..`, an escape, an option not listed, another
- * program or anything not read here may.
+ * `READS_WHAT_IT_NAMES` with plain words may not: an option not listed, another program or anything not read here may.
  */
 export function mayReadUnseen(command: string): boolean {
   const text = withoutShell(command)
-  if (/[*?[\]$`~%^@!{}()]|\.\.|\\\\[?.]\\/.test(text)) return true
+  if (NOT_PLAIN.test(text)) return true
   return text.split(/[;&|\r\n]+/).some(part => {
-    const words = part.trim().split(/\s+/).filter(Boolean)
-    if (words.length === 0) return false
-    const [program, ...rest] = words
+    if (!WORDS_RE.test(part)) return true
+    const [program, ...rest] = part.match(new RegExp(WORD, 'g')) ?? []
+    if (program === undefined) return false
     return !READS_WHAT_IT_NAMES.includes(program.toLowerCase())
-      || rest.some(word => /^[-/]/.test(word) && !/^\/[^/\s]+\//.test(word) && !PLAIN_OPTIONS.includes(word.toLowerCase()))
+      || rest.some(word => !isPlainWord(word) || (/^[-/]/.test(word) && !/^\/[^/\s]+\//.test(word) && !PLAIN_OPTIONS.includes(word.toLowerCase())))
   })
 }
