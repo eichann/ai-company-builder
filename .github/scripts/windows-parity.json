@@ -122,7 +122,7 @@
   "tests/browser-window-electron.test.ts": [
     {
       "kind": "app",
-      "why": "the app keeps no site's login on Windows yet",
+      "why": "clearing away a kept login does not finish on Windows (the app keeps none there yet)",
       "tests": [
         "a kept login lives in Partitions/<its name> (its page-less sessions in memory) and removing it leaves nothing"
       ]
