@@ -123,7 +123,7 @@ test('the operator starts with exactly the closed arguments, in a fresh empty fo
   ])
   // The window tools' start (agent-browser.md "The operator's window tools") is the same closed start — still no tool —
   // with only its own fixed prompt.
-  const browse = browserOperatorArgs(MODEL, 'browse')
+  const browse = browserOperatorArgs(MODEL, 'browse', 'current')
   assert.deepEqual(browse.slice(0, -1), browserOperatorArgs(MODEL).slice(0, -1))
   assert.equal(browse.at(-1), BROWSER_OPERATOR_BROWSE_PROMPT)
   assert.equal(browse[browse.indexOf('--tools') + 1], '')

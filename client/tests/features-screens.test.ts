@@ -44,10 +44,10 @@ const decisionAsked = (asked: Array<{ path: string; body: unknown }>) => asked.s
 test('the list carries the features; an older server without them reads as everything on (but the trial 「会議のあと」, off by default)', async () => {
   const off = await tasksHarness({ taskList: false, meetings: true, inbox: true, decisions: true, projects: false }).api.list('co1')
   assert.ok(off.success)
-  assert.deepEqual(off.data.features, { taskList: false, meetings: true, inbox: true, decisions: true, projects: false, afterMeeting: false })
+  assert.deepEqual(off.data.features, { taskList: false, meetings: true, inbox: true, decisions: true, projects: false, afterMeeting: false, workStories: false })
   const old = await tasksHarness(undefined).api.list('co1')
   assert.ok(old.success)
-  assert.deepEqual(old.data.features, { taskList: true, meetings: true, inbox: true, decisions: true, projects: true, afterMeeting: false })
+  assert.deepEqual(old.data.features, { taskList: true, meetings: true, inbox: true, decisions: true, projects: true, afterMeeting: false, workStories: false })
 })
 
 test('決めたこと to confirm are read only while 決めたこと is on', async () => {

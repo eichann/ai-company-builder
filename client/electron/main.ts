@@ -1250,9 +1250,11 @@ const reminderLooks = createReminderLooks({
   look: ask => seenOnSite.look(ask),
   mayRun: async companyId => agentControl.stop.oneShotAiAllowed() && await agentControl.stop.stopPolicyConfirmed(companyId),
   userId: session.userId,
+  seen: companyId => appWindow.send('records:changed', { companyId }),
   tell: (companyId, reminder, words) => notifyAndOpen('催促のための確かめ', words, { companyId, target: { recordId: reminder.recordId } }),
 })
-remindersChanged = companyId => reminderLooks.changed(companyId)
+// The task list's rows say how the member's own stand.
+remindersChanged = companyId => { reminderLooks.changed(companyId); appWindow.send('records:changed', { companyId }) }
 agentControl.policy.onPolicy(companyId => reminderLooks.know(companyId))
 lifecycle.beforeQuit(() => reminderLooks.stop())
 // Its write task on a registered domain (agent-browser.md "Writes within frames, in the app", step ⑤b): the chat's
@@ -1620,6 +1622,7 @@ registerOutboundMailIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cookie
 registerTasksIpc(ipc, {
   baseUrl: getServerApiUrl, cookies: session.cookies,
   turns: turnReads,
+  ownReminders: companyId => reminderDesk.rows(companyId),
   changed: companyId => inFlightReads.changed(companyId),
   filesRefused: (companyId, shown) => madePdfs.refusal(companyId, shown),
   // Tag suggestions: a Haiku model through the company's key (the broker's relay), text only.

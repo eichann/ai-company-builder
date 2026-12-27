@@ -4,7 +4,7 @@
  * spreadsheet speaks is the implementation's (adapters/google-sheet-cells.ts), whose calls pass the relay's checks for
  * a member's own permission (services/google-relay.ts `coreCall`: the admin's stops, the AI emergency stop, the cap).
  */
-import type { FileAudience } from '../../shared/core/google-relay'
+import type { FileAudience, FileOwnership } from '../../shared/core/google-relay'
 import type { SendFailureKind } from '../../shared/core/send-outcome'
 import type { SheetCell } from '../../shared/core/plugin-sheets-declaration'
 
@@ -20,6 +20,8 @@ export interface SheetCaller {
    * up never leaves rows in sight that must go.
    */
   upkeep?: string
+  /** What the call is for, in the log's operation name only; absent: a sheet copy. */
+  purpose?: 'append'
 }
 
 /**
@@ -35,6 +37,11 @@ export interface SheetCallFailure {
   reason: string
 }
 
+/** A tab of a file: its own id, its name, and how many columns it has. */
+export interface SheetTab { id: number; title: string; columns: number }
+/** A file as the member sees it: its name and its tabs in their order, and whether the company holds it (`fileOwnership`). */
+export interface SheetFile { ownership: FileOwnership; title: string; tabs: SheetTab[] }
+
 /** A cell read back: a number, a text, or empty. */
 export type SheetValue = number | string
 
@@ -44,6 +51,8 @@ export interface SheetCells {
    * file, its members (`fileAudience`). A group passes only when it is one of `approvedGroups`; `groups` lists those seen.
    */
   audience(caller: SheetCaller, spreadsheetId: string, approvedGroups: readonly string[]): Promise<({ ok: true } & FileAudience) | SheetCallFailure>
+  /** Whose the file is, its name and its tabs, read fresh. */
+  about(caller: SheetCaller, spreadsheetId: string): Promise<({ ok: true } & SheetFile) | SheetCallFailure>
   /** Every row of the tab, from its first column to `width` columns (values as stored, not as shown); null when the tab is gone. */
   readCells(caller: SheetCaller, spreadsheetId: string, tabId: number, width: number): Promise<{ ok: true; rows: SheetValue[][] | null } | SheetCallFailure>
   /**
@@ -63,8 +72,25 @@ export interface SheetCells {
   addTab(caller: SheetCaller, spreadsheetId: string, tabId: number, titles: readonly string[], beforeSend: () => boolean): Promise<{ ok: true } | SheetCallFailure>
   /** The file a link the admin pasted points at (its id), or null when it is not a spreadsheet's link. */
   fileOf(link: string): string | null
+  /** The tab the link opens (its id), or null when it names none. */
+  tabOf(link: string): number | null
   /** The link that opens the file at the tab. */
   linkOf(spreadsheetId: string, tabId: number): string
+}
+
+/**
+ * Only adding below a table a person keeps: no row is addressed, so nothing that is there can be
+ * written over, and ACB's own tab is neither made nor emptied. The composition root makes it from `SheetCells`.
+ */
+export interface SheetRowsBelow extends Pick<SheetCells, 'about' | 'audience' | 'readCells' | 'fileOf' | 'tabOf' | 'linkOf'> {
+  /** Add rows after the tab's last row with anything in it, all in one call: all of them or none. `beforeSend` as for `writeCells`. */
+  addBelow(caller: SheetCaller, spreadsheetId: string, tabId: number, rows: ReadonlyArray<readonly SheetCell[]>, beforeSend: () => boolean): Promise<{ ok: true } | SheetCallFailure>
+}
+export function rowsBelow(cells: SheetCells): SheetRowsBelow {
+  return {
+    about: cells.about, audience: cells.audience, readCells: cells.readCells, fileOf: cells.fileOf, tabOf: cells.tabOf, linkOf: cells.linkOf,
+    addBelow: (caller, spreadsheetId, tabId, rows, beforeSend) => cells.writeCells(caller, spreadsheetId, tabId, rows.map(row => ({ at: 'append', cells: row })), beforeSend),
+  }
 }
 
 /** The largest tab id a file takes (tab ids are chosen by ACB: 0 … this). */

@@ -52,6 +52,10 @@ const defaultData: TaskListData = {
     it({ id: 'meeting-00bb22', type: 'meeting', typeLabel: '会議', title: 'D社 定例 第2回', turn: 'mine', state: 'read', waitingFor: 'どの案件・プロジェクトの会議か選んでください', needsBundle: true, bundleGroup: { key: 'g-d', label: 'D社 定例' } }),
   ],
 }
+// `?reminder=1`: a request the member entrusted 催促 for, its next one tomorrow.
+if (params.get('reminder') === '1') defaultData.items.push(it({ id: 'request-0001', type: 'supply_request', typeLabel: '備品の申請', title: '会議室のモニター', turn: 'mine', state: 'applied', reminder: {
+  is: 'going', enough: false, steps: [{ name: '1次承認', people: [{ name: '柏木', seenAs: '柏木 透' }] }], turn: { step: 0, people: ['柏木'] }, next: { from: `${day(1)}T10:00`, until: `${day(1)}T17:00` },
+} }))
 const PROJECT = { id: 'project-a00001', title: 'A社 研修導入', typeLabel: 'プロジェクト' }
 const manualData: TaskListData = {
   available: true, listDepartmentIds: null, me: 'u-me',
