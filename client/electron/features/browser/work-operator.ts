@@ -290,7 +290,7 @@ export function createOperatorRuns(deps: OperatorDeps) {
             frames: typeof o.frames === 'function' ? o.frames() : o.frames, writes: writer?.seen() ?? [], files: o.attach?.labels ?? o.files,
             personSends: o.holdsForPerson && writer ? personSendsNow(writer) : [], ...turn,
           }),
-          read: (text, page) => parseWorkAnswer(text, { snapshot: page, items: o.items.length, phase: o.phase, adhoc: o.adhoc, domain: o.host, files: o.attach?.labels.length ?? 0 }),
+          read: (text, page) => parseWorkAnswer(text, { snapshot: page, items: o.items.length, phase: o.phase, adhoc: o.adhoc, domain: o.host, files: o.attach?.labels.length ?? 0, hands: o.operator.hands }),
           ...(o.typesLabel ? { typesLabel: o.typesLabel } : {}), ...(o.attach ? { attach: o.attach } : {}),
         },
         writes: writer ? {

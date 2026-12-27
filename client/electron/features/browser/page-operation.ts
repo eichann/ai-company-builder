@@ -201,10 +201,10 @@ async function operate(o: PageOperation, saw: (page: BrowserPageSnapshot) => voi
    * words for a file); the card says the app held it back.
    */
   const forWindow = <A extends BrowserBrowseAction>(answer: A): { action: A } | { why: 'no-value' | 'value-mixed' | 'label' } => {
-    const typed = answer.do === 'type' ? workValueNamed(answer.text, o.task.values) : undefined
+    const typed = answer.do === 'type' || answer.do === 'paste' ? workValueNamed(answer.text, o.task.values) : undefined
     if (typed && 'refused' in typed) return { why: typed.refused }
     const action: A = typed ? { ...answer, text: typed.text } : answer
-    if (o.task.typesLabel && ((action.do === 'type' && o.task.typesLabel(action.text)) || (action.do === 'go' && o.task.typesLabel(decodedPath(action.path))))) {
+    if (o.task.typesLabel && (((action.do === 'type' || action.do === 'paste') && o.task.typesLabel(action.text)) || (action.do === 'go' && o.task.typesLabel(decodedPath(action.path))))) {
       o.record.trail.labelHeld()
       return { why: 'label' }
     }

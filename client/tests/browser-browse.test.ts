@@ -700,6 +700,28 @@ test('a window without the hit-test refuses every press by position and typing w
   assert.deepEqual((materials[2] as { history: unknown[] }).history, [{ do: 'click', outcome: 'refused', why: 'nothing' }, { do: 'type', outcome: 'refused', why: 'nothing' }])
 })
 
+test('every hand is an answer of the operator that was told of them, and out of form for any other', () => {
+  const p = pageWithScreen(readBrowserPageSnapshot(JSON.stringify({ address: 'https://op.example.test/a', title: '', text: '', viewport: [1000, 600], elements: [{ ref: 7, role: 'button', name: '行' }, { ref: 8, role: 'textbox', name: '備考' }, { ref: 9, role: 'file', name: '添付' }] }), 'op.example.test')!, shot())
+  const read = (said: string, hands?: boolean) => parseBrowseAnswer(said, { snapshot: p, items: 0, hands })
+  const long = 'あ'.repeat(5_000) + '\\n2行目\\t'
+  for (const [said, answer] of [
+    ['{"do":"click","ref":7,"times":2}', { do: 'click', ref: 7, times: 2 }], ['{"do":"click","x":250,"y":150,"button":"right"}', { do: 'click', x: 501, y: 301, button: 'right' }],
+    ['{"do":"hover","ref":7}', { do: 'hover', ref: 7 }], ['{"do":"hover","x":0,"y":0}', { do: 'hover', x: 1, y: 1 }],
+    ['{"do":"drag","x":0,"y":0,"to_x":250,"to_y":150}', { do: 'drag', x: 1, y: 1, toX: 501, toY: 301 }],
+    ['{"do":"paste","text":"甲\\t乙"}', { do: 'paste', text: '甲\t乙' }], [`{"do":"type","ref":8,"text":"${long}"}`, { do: 'type', ref: 8, text: JSON.parse(`"${long}"`) }],
+    ['{"do":"key","key":"Mod+Shift+ArrowDown"}', { do: 'key', key: 'Mod+Shift+ArrowDown' }], ['{"do":"key","key":"Delete"}', { do: 'key', key: 'Delete' }],
+  ] as const) {
+    assert.deepEqual(read(said, true), { answer }, said)
+    assert.ok('problem' in read(said), said)
+  }
+  // No other than those: the file field, a point outside the picture, a key that is the computer's or the clipboard's, a third press.
+  for (const bad of [
+    '{"do":"hover","ref":9}', '{"do":"drag","x":0,"y":0,"to_x":500,"to_y":0}', '{"do":"drag","ref":7}', '{"do":"click","ref":7,"times":3}', '{"do":"click","ref":7,"button":"middle"}',
+    '{"do":"paste","text":""}', '{"do":"paste","text":"\\u0007"}', `{"do":"paste","text":"${'x'.repeat(20_001)}"}`,
+    ...['Mod+C', 'Mod+x', 'Ctrl+V', 'Cmd+Shift+V', 'A', 'Shift+A', 'Alt+A', 'F5', 'Alt+F4', 'Mod+Mod+A', 'Mod+Cmd+A', 'Fn+A', 'Mod+', '+', 'Mod+constructor', 'constructor+A', 'PrintScreen'].map(key => JSON.stringify({ do: 'key', key })),
+  ]) assert.ok('problem' in read(bad, true), bad)
+})
+
 test('the hit-test\'s answer is read strictly: an unknown refusal or shape is "nothing"; a label is one line, capped', () => {
   assert.deepEqual(readBrowserAim('{"ok":false,"why":"file"}'), { ok: false, why: 'file' })
   assert.deepEqual(readBrowserAim('{"ok":false,"why":"whatever"}'), { ok: false, why: 'nothing' })

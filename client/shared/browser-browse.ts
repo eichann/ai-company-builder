@@ -50,6 +50,8 @@ export const BROWSER_BROWSE_LIMITS = Object.freeze({
   heading: 40,
   /** What the operator may type into one field. */
   typeText: 200,
+  /** What one with every hand may type or paste at once. */
+  longText: 20_000,
   /** A page as the operator sees it. */
   pageText: 30_000,
   title: 200,
@@ -193,17 +195,46 @@ export function pageWithScreen(page: BrowserPageSnapshot, image: BrowserOperator
   return sane(width) && sane(height) ? { ...plain, screen: [width, height] } : plain
 }
 
-/** The keys the operator may send, one at a time (no letters: those are typed; no Space, no shortcuts). */
-export const BROWSER_KEYS = ['Enter', 'Escape', 'Tab', 'ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight'] as const
+/** The keys an operator may send, one at a time: the first seven to one of a step, all of them to one with every hand (`hands`). */
+const PLAIN_KEYS = ['Enter', 'Escape', 'Tab', 'ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight'] as const
+export const BROWSER_KEYS = [...PLAIN_KEYS, 'Backspace', 'Delete', 'Home', 'End', 'PageUp', 'PageDown', 'Space'] as const
 export type BrowserKey = typeof BROWSER_KEYS[number]
+/** One key press: one of `BROWSER_KEYS`, or a letter or digit with `mod` (Command on a Mac, Control elsewhere). */
+export interface BrowserKeyPress { mod: boolean; alt: boolean; shift: boolean; key: string }
+const HELD_KEYS: Readonly<Record<string, 'mod' | 'alt' | 'shift'>> = { Mod: 'mod', Meta: 'mod', Cmd: 'mod', Command: 'mod', Ctrl: 'mod', Control: 'mod', Alt: 'alt', Option: 'alt', Shift: 'shift' }
+/**
+ * The key the operator named, alone or with others held (`Enter`, `Mod+A`, `Mod+Shift+ArrowDown`); null when it is none it may
+ * send. What a key does on a site is the operator's to know. C, X and V with `Mod` are not to be sent: they read and change
+ * the clipboard, which is the person's. None of the others reaches the app or the computer (browser-window-input.ts `pressKeys`).
+ */
+export function readBrowserKey(name: unknown): BrowserKeyPress | null {
+  if (typeof name !== 'string') return null
+  const parts = name.split('+')
+  const last = parts.pop()!
+  const held = parts.map(p => (Object.prototype.hasOwnProperty.call(HELD_KEYS, p) ? HELD_KEYS[p] : null))
+  if (held.includes(null) || new Set(held).size !== held.length) return null
+  const press = { mod: held.includes('mod'), alt: held.includes('alt'), shift: held.includes('shift') }
+  if ((BROWSER_KEYS as readonly string[]).includes(last)) return { ...press, key: last }
+  const key = last.toUpperCase()
+  return press.mod && /^[A-Z0-9]$/.test(key) && !/^[CXV]$/.test(key) ? { ...press, key } : null
+}
+/** Enter and Space press what has the focus: done as a press of the mouse is, whatever is held with them. */
+export const keyPresses = (name: string): boolean => ['Enter', 'Space'].includes(readBrowserKey(name)?.key ?? '')
 
 export type BrowserBrowseAction =
-  | { do: 'click'; ref: number }
+  | { do: 'click'; ref: number; times?: 2; button?: 'right' }
   /** A press at a point of the screen image, mapped by the parser to the viewport's CSS pixels (`x`, `y`). */
-  | { do: 'click'; x: number; y: number }
+  | { do: 'click'; x: number; y: number; times?: 2; button?: 'right' }
   | { do: 'type'; ref: number; text: string }
   /** Typing into the element that has the focus now (after a press on it): a text field, never a password or file field. */
   | { do: 'type'; text: string }
+  /** The same words as a paste: a page that hears one takes them its own way (cells of a table); any other gets them typed. */
+  | { do: 'paste'; text: string }
+  /** The mouse over something, nothing pressed. */
+  | { do: 'hover'; ref: number }
+  | { do: 'hover'; x: number; y: number }
+  /** Pressed at one point, let go at another. */
+  | { do: 'drag'; x: number; y: number; toX: number; toY: number }
   | { do: 'select'; ref: number; option: string }
   | { do: 'go'; path: string }
   | { do: 'back' }
@@ -216,7 +247,7 @@ export type BrowserBrowseAction =
    */
   | { do: 'scroll'; to: 'down' | 'up'; ref?: number; x?: number; y?: number }
   /** One key to what has the focus now (`focused`): never a password, a file field, a frame or a select's own list. */
-  | { do: 'key'; key: BrowserKey }
+  | { do: 'key'; key: string }
   /** To the next place of these words on the page, going on down for them when the page loads more that way. */
   | { do: 'scroll'; text: string }
 
@@ -255,8 +286,16 @@ export function readBrowserAim(text: unknown): BrowserAim {
   return { ok: false, why: (BROWSER_AIM_REFUSALS as readonly unknown[]).includes(v.why) ? v.why as BrowserAimRefusal : 'nothing' }
 }
 
-/** A press by position, a typing without a ref, a key: the actions `aim` is asked about. */
-export const aimedAction = (a: BrowserBrowseAction): boolean => a.do === 'key' || ((a.do === 'click' || a.do === 'type') && !('ref' in a))
+/** Where a real wheel is to be turned (`browseScrollScript`: only over a picture the page draws itself), and how far down; null: nowhere. */
+export function readBrowserWheel(text: unknown): { x: number; y: number; by: number } | null {
+  let v: unknown
+  try { v = typeof text === 'string' ? JSON.parse(text) : null } catch { return null }
+  const w = isMap(v) && v.ok === true && isMap(v.wheel) ? v.wheel : null
+  return w && [w.x, w.y, w.by].every(n => Number.isSafeInteger(n)) ? { x: w.x as number, y: w.y as number, by: w.by as number } : null
+}
+
+/** What goes to a position or to what has the focus: the actions `aim` is asked about. */
+export const aimedAction = (a: BrowserBrowseAction): boolean => a.do === 'key' || a.do === 'paste' || a.do === 'drag' || ((a.do === 'click' || a.do === 'type' || a.do === 'hover') && !('ref' in a))
 
 // ── What an action did (agent-browser.md "What a press did") ─────────────────────────────────────────────────────────
 
@@ -349,8 +388,11 @@ export interface BrowserActResult {
   state?: { role: 'checkbox' | 'radio' | 'option'; on: boolean }
 }
 
-/** Fixed words the operator reads as they are: it moved, it moved and there is no more that way, there was no more already. */
-export const BROWSER_SCROLL_RESULTS = ['moved', 'moved-to-end', 'already-at-end'] as const
+/**
+ * Fixed words the operator reads as they are: it moved, it moved and there is no more that way, there was no more already; the
+ * wheel was turned over a picture the page draws itself (a canvas), and only the screen shows whether that moved.
+ */
+export const BROWSER_SCROLL_RESULTS = ['moved', 'moved-to-end', 'already-at-end', 'wheel-turned-look-at-the-screen'] as const
 export interface BrowserScrolled { result: typeof BROWSER_SCROLL_RESULTS[number]; place?: { at: number; of: number } }
 
 /** What a scroll did (JSON from the isolated world), checked; anything else: not told. */
@@ -648,6 +690,9 @@ const CONTROL_RE = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/g
 /** Any control character at all (an address or typed text holds none: no tab or line break either). */
 // eslint-disable-next-line no-control-regex
 const ANY_CONTROL_RE = /[\x00-\x1f\x7f-\x9f]/
+/** The same but a tab and a line break. */
+// eslint-disable-next-line no-control-regex
+const HIDDEN_CONTROL_RE = /[\x00-\x08\x0b-\x1f\x7f-\x9f]/
 const clean = (v: unknown, max: number): string => (typeof v === 'string' ? v.replace(CONTROL_RE, ' ').slice(0, max) : '')
 const oneLine = (v: unknown, max: number): string => clean(v, max * 2).replace(/\s+/g, ' ').trim().slice(0, max)
 
@@ -750,10 +795,14 @@ function screenBox(v: unknown): [number, number, number, number] | null {
 /** Each answer's keys: those it must carry, and those it may (a press by `ref` or by `x`/`y`; typing with or without a ref). */
 /** A read run's answers (a write run's `attach` is its own: never here). */
 const KEYS: Record<BrowserBrowseAnswer['do'], readonly string[]> = {
-  click: ['do'], type: ['do', 'text'], select: ['do', 'ref', 'option'], go: ['do', 'path'], back: ['do'],
+  click: ['do'], hover: ['do'], drag: ['do', 'x', 'y', 'to_x', 'to_y'], paste: ['do', 'text'], type: ['do', 'text'], select: ['do', 'ref', 'option'], go: ['do', 'path'], back: ['do'],
   wait: ['do'], scroll: ['do'], key: ['do', 'key'], done: ['do', 'result', 'unread'], stop: ['do', 'why', 'unread'],
 }
-const MAY: Partial<Record<BrowserBrowseAnswer['do'], readonly string[]>> = { click: ['ref', 'x', 'y'], type: ['ref'], wait: ['seconds', 'text'], scroll: ['to', 'text', 'ref', 'x', 'y'] }
+const MAY: Partial<Record<BrowserBrowseAnswer['do'], readonly string[]>> = { click: ['ref', 'x', 'y'], hover: ['ref', 'x', 'y'], type: ['ref'], wait: ['seconds', 'text'], scroll: ['to', 'text', 'ref', 'x', 'y'] }
+
+/** `hands`: the operator was told of every hand (`OPERATOR_HAND_LINES`); without it an answer that uses one is out of form. */
+interface AnswerContext { snapshot: BrowserPageSnapshot | null; items: number; hands?: boolean }
+const HANDS_ONLY: ReadonlyArray<keyof typeof KEYS> = ['hover', 'drag', 'paste']
 
 /** An address the operator may name: a path of the domain — `/`, no `//`, backslash, fragment, space or control. */
 export function browsePathProblem(path: unknown): string | null {
@@ -780,13 +829,14 @@ function unreadList(v: unknown, items: number): number[] | null {
  * step is a fresh, tool-less process) and shown on the person's card as its memo; and `reason`: its short reason for this
  * answer, for the person's card only (`operatorReason`; agent-browser.md "The operator's trail on the card").
  */
-export function parseBrowseAnswer(text: string, ctx: { snapshot: BrowserPageSnapshot | null; items: number }): { answer: BrowserBrowseAnswer; notes?: string; reason?: string; unlisted?: string } | { problem: string } {
+export function parseBrowseAnswer(text: string, ctx: AnswerContext): { answer: BrowserBrowseAnswer; notes?: string; reason?: string; unlisted?: string } | { problem: string } {
   let v: unknown
   try { v = JSON.parse(text.trim()) } catch { return { problem: 'not-json' } }
   if (!isMap(v) || typeof v.do !== 'string' || !Object.prototype.hasOwnProperty.call(KEYS, v.do)) return { problem: 'shape' }
   const kind = v.do as keyof typeof KEYS
+  if (!ctx.hands && (HANDS_ONLY as readonly string[]).includes(kind)) return { problem: 'shape' }
   const keys = KEYS[kind]
-  const may = MAY[kind] ?? []
+  const may = [...(MAY[kind] ?? []), ...(ctx.hands && kind === 'click' ? ['times', 'button'] : [])]
   if (!keys.every(k => Object.prototype.hasOwnProperty.call(v, k)) || !Object.keys(v).every(k => keys.includes(k) || may.includes(k) || OPERATOR_MEMO_KEYS.includes(k))) return { problem: 'keys' }
   if (v.notes !== undefined && (typeof v.notes !== 'string' || v.notes.length > L.notes)) return { problem: 'notes' }
   const reason = operatorReason(v.reason)
@@ -822,23 +872,32 @@ export function operatorReason(v: unknown): string | undefined | false {
   return trailLine(v) ?? undefined
 }
 
-function parseAnswerBody(v: Record<string, unknown>, kind: keyof typeof KEYS, ctx: { snapshot: BrowserPageSnapshot | null; items: number }): { answer: BrowserBrowseAnswer } | { problem: string } {
+function parseAnswerBody(v: Record<string, unknown>, kind: keyof typeof KEYS, ctx: AnswerContext): { answer: BrowserBrowseAnswer } | { problem: string } {
   const element = (ref: unknown) => (Number.isSafeInteger(ref) ? ctx.snapshot?.elements.find(e => e.ref === ref) ?? null : null)
   switch (kind) {
+    case 'paste':
+      return typeof v.text === 'string' && v.text !== '' && longText(v.text) ? { answer: { do: 'paste', text: v.text } } : { problem: 'text' }
+    case 'drag': {
+      const from = screenPoint(v.x, v.y, ctx.snapshot), to = screenPoint(v.to_x, v.to_y, ctx.snapshot)
+      return from && to ? { answer: { do: 'drag', x: from[0], y: from[1], toX: to[0], toY: to[1] } } : { problem: 'point' }
+    }
+    case 'hover':
     case 'click': {
+      if (![undefined, 1, 2].includes(v.times as undefined) || ![undefined, 'left', 'right'].includes(v.button as undefined)) return { problem: 'keys' }
+      const how = { ...(v.times === 2 ? { times: 2 as const } : {}), ...(v.button === 'right' ? { button: 'right' as const } : {}) }
       const byRef = v.ref !== undefined
       const byPoint = v.x !== undefined || v.y !== undefined
       if (byRef === byPoint) return { problem: byRef ? 'point' : 'ref' }
       if (byPoint) {
         const at = screenPoint(v.x, v.y, ctx.snapshot)
-        return at ? { answer: { do: 'click', x: at[0], y: at[1] } } : { problem: 'point' }
+        return at ? { answer: kind === 'hover' ? { do: kind, x: at[0], y: at[1] } : { do: kind, x: at[0], y: at[1], ...how } } : { problem: 'point' }
       }
       const e = element(v.ref)
       // A file field is never pressed (no file chooser of this computer opens; a write run attaches instead).
-      return e && e.role !== 'file' ? { answer: { do: 'click', ref: e.ref } } : { problem: 'ref' }
+      return e && e.role !== 'file' ? { answer: kind === 'hover' ? { do: kind, ref: e.ref } : { do: kind, ref: e.ref, ...how } } : { problem: 'ref' }
     }
     case 'type': {
-      if (typeof v.text !== 'string' || v.text.length > L.typeText || ANY_CONTROL_RE.test(v.text)) return { problem: 'text' }
+      if (typeof v.text !== 'string' || (ctx.hands ? !longText(v.text) : v.text.length > L.typeText || ANY_CONTROL_RE.test(v.text))) return { problem: 'text' }
       // No ref: into the element that has the focus (the window checks it is a text field — never a password or file).
       if (v.ref === undefined) return { answer: { do: 'type', text: v.text } }
       const e = element(v.ref)
@@ -861,7 +920,7 @@ function parseAnswerBody(v: Record<string, unknown>, kind: keyof typeof KEYS, ct
     case 'back':
       return { answer: { do: 'back' } }
     case 'key':
-      return (BROWSER_KEYS as readonly unknown[]).includes(v.key) ? { answer: { do: 'key', key: v.key as BrowserKey } } : { problem: 'key' }
+      return (ctx.hands ? readBrowserKey(v.key) !== null : (PLAIN_KEYS as readonly unknown[]).includes(v.key)) ? { answer: { do: 'key', key: v.key as string } } : { problem: 'key' }
     case 'scroll': {
       const byText = v.text !== undefined
       const byPoint = v.x !== undefined || v.y !== undefined
@@ -891,6 +950,8 @@ function parseAnswerBody(v: Record<string, unknown>, kind: keyof typeof KEYS, ct
     }
   }
 }
+
+const longText = (v: string): boolean => v.length <= L.longText && !HIDDEN_CONTROL_RE.test(v)
 
 /** Words to look for on the page: one line, not empty, no longer than what may be typed. */
 const searchText = (v: unknown): v is string => typeof v === 'string' && v.trim() !== '' && v.length <= L.typeText && !ANY_CONTROL_RE.test(v)
@@ -940,6 +1001,14 @@ export const OPERATOR_ACTION_LINES: readonly string[] = [
   '{"do":"type","ref":<ref。省くといまの入力欄>,"text":"<200字まで>"}',
   '{"do":"select","ref":<ref>,"option":"<options のどれか>"}',
   '{"do":"go","path":"/<同じサイトのアドレス>"}、{"do":"back"}、{"do":"wait","seconds":<1〜5>}',
+]
+
+/** The rest of a person's hands, told after the action lines to the operator that has them (`AnswerContext.hands`). */
+export const OPERATOR_HAND_LINES: readonly string[] = [
+  'click には "times":2（続けて2回）と "button":"right"（右のボタン）も足せる。type の text は2万字まで、改行も入れられる。',
+  '{"do":"hover","ref":<ref>} または {"do":"hover","x":<画素>,"y":<画素>} でかざす。{"do":"drag","x":<画素>,"y":<画素>,"to_x":<画素>,"to_y":<画素>} で引っぱって放す。',
+  '{"do":"paste","text":"<文字>"} で、"focused" の所へ貼り付ける（書いた文字だけ。表には、列をタブ、行を改行で分けて一度に入れられる）。',
+  `key は ${BROWSER_KEYS.join('・')} も、"Mod+A"（全部を選ぶ）"Shift+ArrowDown" のような組み合わせも送れる（Mod は Mac なら Command、ほかは Control。英字と数字は Mod と一緒の時だけ。Mod と C・X・V は使えない）。`,
 ]
 
 /** Many fields in one answer: not in a write run's preview, whose page starts over before the work (what it typed is gone). */
@@ -1131,12 +1200,12 @@ export function browseLogStep(action: BrowserBrowseAction, page: BrowserPageSnap
   }
   // The stored log's words are a contract with the server, and a scroll changes nothing: kept as the wait it is to the site
   // (the card's trail says what it was: `BrowserTrailAction`).
-  if (action.do === 'scroll') return { page: at(page.address), action: 'wait', label: null }
+  if (action.do === 'scroll' || action.do === 'hover') return { page: at(page.address), action: 'wait', label: null }
   // A press by position or a typing without a ref: the element the window's hit-test found (its kept-form label, as a ref's).
   const element = 'ref' in action ? page.elements.find(e => e.ref === action.ref) : aimed?.ok ? aimed : undefined
   const label = !element || element.role === 'link' || element.role === 'option' ? null : browserRunLabel(element.logLabel)
   // A key is kept as the press it is (the same contract as a scroll's).
-  return { page: at(page.address), action: action.do === 'key' ? 'click' : action.do, label: action.do === 'back' || action.do === 'wait' ? null : label }
+  return { page: at(page.address), action: action.do === 'key' || action.do === 'drag' ? 'click' : action.do === 'paste' ? 'type' : action.do, label: action.do === 'back' || action.do === 'wait' ? null : label }
 }
 
 // ── The chat AI's fixed words, and the member's card ────────────────────────────────────────────────────────────────

@@ -24,7 +24,7 @@
  *   (`moved` / `covered`). A press then says which element its click reached; typing, what the field holds
  *   (agent-browser.md "What a press did").
  */
-import { BROWSER_BROWSE_LIMITS as L } from './browser-browse'
+import { BROWSER_BROWSE_LIMITS as L, keyPresses } from './browser-browse'
 
 /** The isolated world the window's scripts run in (one number, never the page's own world 0). */
 export const BROWSER_BROWSE_WORLD = 1207
@@ -522,10 +522,10 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
   }
   // A key goes to what the snapshot showed as having the focus, still what it was — never to what the page moved the focus to
   // since (a button that sends), nor where it would open something of this computer's or cannot be seen into.
-  const aimKey = key => {
+  const aimKey = presses => {
     const a = focusedOf()
     if (a !== focusNow) return no('moved')
-    if (key === 'Enter') arm()
+    if (presses) arm()
     if (!a) return { ok: true, role: 'other', logLabel: '' }
     if (a.matches(FRAME)) return no('frame')
     if (fileField(a)) return no('file')
@@ -664,17 +664,24 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
   const goes = (el, down) => scrolls(el) && room(el, down) > 2
   const fromHere = (el, down) => { for (let p = el; p; p = parentOf(p)) if (p !== document.body && goes(p, down)) return p; return null }
   let lastScroll = null
+  // A picture the page draws itself under the point: nothing of it scrolls but by the page's own hearing of a wheel.
+  const drawnAt = (x, y) => document.elementsFromPoint(x, y).find(el => el.tagName === 'CANVAS')
   const scrollBy = (to, ref, x, y) => {
     const down = to === 'down'
+    const [px, py] = x === null ? [window.innerWidth / 2, window.innerHeight / 2] : [x, y]
     let box
     if (ref !== null) {
       const el = refs[ref]
       if (!el || !el.isConnected) return no('moved')
       box = fromHere(el, down)
-    } else if (x !== null) box = fromHere(deepAt(x, y), down)
-    else {
-      box = fromHere(deepAt(window.innerWidth / 2, window.innerHeight / 2), down) || (goes(pageBox, down) ? pageBox : null)
-      if (!box) {
+    } else {
+      box = fromHere(deepAt(px, py), down) || (x === null && goes(pageBox, down) ? pageBox : null)
+      const drawn = !box && drawnAt(px, py)
+      if (drawn) {
+        lastScroll = { wheel: true }
+        return { ok: true, wheel: { x: Math.round(px), y: Math.round(py), by: Math.round((down ? 0.85 : -0.85) * Math.min(drawn.clientHeight, window.innerHeight)) } }
+      }
+      if (!box && x === null) {
         let most = 0
         for (const el of bounded(document.body.getElementsByTagName('*'))) {
           const b = goes(el, down) && visible(el) && boxOf(el)
@@ -713,6 +720,7 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
   }
   const scrolled = () => {
     if (!lastScroll) return null
+    if (lastScroll.wheel) return { result: 'wheel-turned-look-at-the-screen' }
     if (lastScroll.words) return { result: 'moved', at: lastScroll.at, of: lastScroll.of }
     return { result: !lastScroll.box ? 'already-at-end' : room(lastScroll.box, lastScroll.down) > 2 ? 'moved' : 'moved-to-end' }
   }
@@ -795,11 +803,15 @@ ${BROWSER_SNAPSHOT_SCRIPT}`
  * element), run in the isolated world against the last snapshot (`window.__acbAim`, made by `BROWSER_SNAPSHOT_SCRIPT`);
  * answers `{ ok, role, logLabel }` or `{ ok: false, why }` as JSON. Null for an action that is neither.
  */
-export function browseAimScript(action: { do: string; x?: number; y?: number; ref?: number; key?: string }): string | null {
+export function browseAimScript(action: { do: string; x?: number; y?: number; toX?: number; toY?: number; ref?: number; key?: string }): string | null {
   let call: string
-  if (action.do === 'click' && action.ref === undefined && Number.isFinite(action.x) && Number.isFinite(action.y)) call = `a.at(${JSON.stringify(action.x)}, ${JSON.stringify(action.y)})`
-  else if (action.do === 'type' && action.ref === undefined) call = 'a.focus()'
-  else if (action.do === 'key') call = `a.key(${JSON.stringify(action.key)})`
+  const at = (x?: number, y?: number) => `a.at(${JSON.stringify(x)}, ${JSON.stringify(y)})`
+  const pointed = action.ref === undefined && Number.isFinite(action.x) && Number.isFinite(action.y)
+  if ((action.do === 'click' || action.do === 'hover') && pointed) call = at(action.x, action.y)
+  // Where it is let go is looked at as well (an empty place is one to let go at), and what is told is where it starts.
+  else if (action.do === 'drag' && pointed && Number.isFinite(action.toX) && Number.isFinite(action.toY)) call = `(to => to.ok || to.why === 'nothing' ? ${at(action.x, action.y)} : to)(${at(action.toX, action.toY)})`
+  else if (action.do === 'paste' || (action.do === 'type' && action.ref === undefined)) call = 'a.focus()'
+  else if (action.do === 'key') call = `a.key(${keyPresses(String(action.key))})`
   else return null
   return `(() => {
   const a = window.__acbAim
@@ -1061,4 +1073,14 @@ export const BROWSER_FIELD_HEADINGS_SCRIPT = `(() => {
     if (heading || type === 'password') out.push([name, heading || '', type === 'password'])
   }
   return JSON.stringify(out)
+})()`
+
+/** The app's own words as a paste to what has the focus: true when the page took them, false when it left them (they are typed then). */
+export const browsePasteScript = (text: string): string => `(() => {
+  let a = document.activeElement
+  while (a && a.shadowRoot && a.shadowRoot.activeElement) a = a.shadowRoot.activeElement
+  if (!a) return false
+  const data = new DataTransfer()
+  data.setData('text/plain', ${JSON.stringify(text)})
+  return !a.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true, composed: true }))
 })()`

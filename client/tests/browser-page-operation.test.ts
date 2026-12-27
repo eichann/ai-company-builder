@@ -249,6 +249,26 @@ test('a picture the operator was not sent: a press by position is refused, nothi
   assert.match(String((unsent.jobs[1].material as { retry?: string }).retry), /画像/)
 })
 
+test('the hands beyond press, type and choose are the staying operator\'s alone; the person\'s own value goes in by a paste as by typing, whole or not at all', async () => {
+  const acted = async (answer: string, stays: boolean) => {
+    const did: BrowserBrowseAction[] = []
+    await world({
+      answers: [answer, DONE], ...(stays ? { stays: true as const } : {}),
+      aim: () => ({ ok: true, role: 'textbox', logLabel: '名前' }), act: a => { did.push(a); return { outcome: 'ok' } },
+    }).run()
+    return did
+  }
+  const value = ((await acted('{"do":"type","ref":2,"text":"<<値1>>"}', true))[0] as { text: string }).text
+  assert.doesNotMatch(value, /<<値/)
+  for (const [answer, does] of [
+    ['{"do":"hover","ref":2}', [{ do: 'hover', ref: 2 }]], ['{"do":"key","key":"Mod+A"}', [{ do: 'key', key: 'Mod+A' }]],
+    ['{"do":"paste","text":"<<値1>>"}', [{ do: 'paste', text: value }]], ['{"do":"paste","text":"前 <<値1>>"}', []],
+  ] as const) {
+    assert.deepEqual(await acted(answer, true), does, answer)
+    assert.deepEqual(await acted(answer, false), [], answer)
+  }
+})
+
 test('a stop between two calls does nothing further: no more reading, no answer asked for, no action done', async () => {
   // Where the AI stop comes (as this call is made) → the last call made.
   const points: Array<[string, string[]]> = [

@@ -23,6 +23,8 @@ const SECOND_WINDOW_PRESS_MS = 5_000
 const SECOND_WINDOW_GATE_MS = 10_000
 /** A first page broken off may be a file on its way: the browser says so within this long, and of a window gone by then it names none. */
 const SECOND_WINDOW_FILE_MS = 1_000
+/** The input of the app's own turn of the wheel comes within this long after it. */
+const OWN_WHEEL_MS = 1_000
 /** How long a script of main's own world is waited for. */
 const SCRIPT_MS = 5_000
 /**
@@ -146,6 +148,13 @@ export function createSitePages<Window extends SiteWindow<Page>, Page extends Si
   /** The last real press or key in the first window (a page's script makes none). */
   let lastInput = -Infinity
   contents.on('input-event', (_event, input) => { if (input.type === 'mouseDown' || input.type === 'rawKeyDown' || input.type === 'keyDown') lastInput = performance.now() })
+  /**
+   * Whether an input is the person's wheel or trackpad: not when the app itself has just turned the wheel (its scrolling
+   * goes on a moment by itself). One of theirs within that moment is not told apart.
+   */
+  let ownWheelUntil = -Infinity
+  const wheeled = (type: string): boolean => /^(mouseWheel|gesture|touch)/.test(type) && performance.now() > ownWheelUntil
+  const turning = (turn: () => boolean): boolean => { ownWheelUntil = performance.now() + OWN_WHEEL_MS; return turn() }
   function closeSecond() {
     const s = second
     second = null
@@ -224,7 +233,7 @@ export function createSitePages<Window extends SiteWindow<Page>, Page extends Si
         })
         c.on('will-prevent-unload', event => event.preventDefault())
         // The person's wheel there is theirs as much as on the first (as above).
-        c.on('input-event', (_event, input) => { if (/^(mouseWheel|gesture|touch)/.test(input.type)) touch() })
+        c.on('input-event', (_event, input) => { if (wheeled(input.type)) touch() })
         w.on('page-title-updated', event => event.preventDefault())
         w.on('closed', () => { if (second === page) { second = null; state.second = null } })
         // The AI's, whoever opened the first: behind every app's windows and without the keyboard. Out of sight when the shell's windows are.
@@ -369,7 +378,7 @@ export function createSitePages<Window extends SiteWindow<Page>, Page extends Si
   /** The document the operator was last shown: its numbers and points mean nothing on another one. */
   let shownDocument: SeenDocument | null = null
   return {
-    first, operated, inWorld, inWorldNow, whileHeld, heldPage, closeSecond,
+    first, operated, inWorld, inWorldNow, whileHeld, heldPage, closeSecond, wheeled, turning,
     /** No write of that page is held any more. */
     heldOver: tidy,
     /** One action of the operator, with what may be asked of its page while a write is held made ready before it. */

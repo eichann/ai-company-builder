@@ -14,7 +14,7 @@ import { withoutComments } from '../../shared/testing/module-imports'
 import type * as Fake from './browser-window-fake/electron'
 import { engine, newPartition, opened, operated, until } from './browser-window-fake/window'
 import { BROWSE_CLICKED_SCRIPT, BROWSE_DATE_KIND_SCRIPT, BROWSER_FIELD_HEADINGS_SCRIPT, BROWSER_SNAPSHOT_SCRIPT, browseAimScript, browseFileFieldScript, browseFileHeldScript, browseFocusScript, browsePointScript, browsePutDateScript, browseScrollScript, browseSelectScript } from '../shared/browser-browse-script'
-import type { BrowserPageSnapshot } from '../shared/browser-browse'
+import type { BrowserBrowseAction, BrowserPageSnapshot } from '../shared/browser-browse'
 import { BROWSER_POINT_SCRIPT, browserPointMarkScript } from '../shared/browser-point'
 import { browserAccountMarkerScript } from '../shared/browser-browse'
 import { BROWSER_ENTERED_TOOK_SCRIPT, browserEnteredFromScript, browserEnteringScript, type EnteredField } from '../shared/browser-entered'
@@ -566,6 +566,79 @@ void test('a number of one page is no element\'s of the next, nor of the window 
   const r = await browse.act({ do: 'click', ref: given[0] }, go())
   assert.deepEqual([r.outcome, r.why, kinds(s.contents)], ['refused', 'moved', []])
   w.window.close()
+})
+
+/** Every hand of a person on a page of one button (1): what of it went in, by the window's own input and by the gate's connection. */
+async function handed(action: BrowserBrowseAction, o: { drags?: boolean; stops?: boolean; paste?: boolean; code?: (code: string) => unknown } = {}) {
+  const w = await operated()
+  page(w.contents, '/')
+  const { world } = w.contents
+  const ran: string[] = []
+  w.contents.world = code => {
+    ran.push(code)
+    if (code.includes("new ClipboardEvent('paste'")) return o.paste ?? false
+    return o.code?.(code) ?? (/a\.(at|focus|key)\(/.test(code) ? JSON.stringify({ ok: true, role: 'button', logLabel: 'b' }) : world(code))
+  }
+  await w.window.browse.snapshot()
+  const stop = new AbortController()
+  const { sendInputEvent } = w.contents
+  w.contents.sendInputEvent = input => {
+    sendInputEvent.call(w.contents, input)
+    if (input.type === 'mouseMove' && input.button === 'left' && !stop.signal.aborted) {
+      if (o.drags) w.contents.debugger.tells('Input.dragIntercepted', { data: { items: [] } })
+      if (o.stops) stop.abort()
+    }
+  }
+  const r = await w.window.browse.act(action, stop.signal)
+  const sent = w.contents.debugger.sent.filter(c => c.method.startsWith('Input.')).map(c => ({ ...c.params, method: c.method.slice(6) }))
+  w.window.close()
+  return { outcome: r.outcome, why: r.why, inputs: w.contents.inputs, sent, ran }
+}
+
+void test('twice, the right button and over: each is the window\'s real input where it was looked at, and nothing is pressed by a hover', async () => {
+  const downs = (all: ReadonlyArray<Record<string, unknown>>) => all.filter(i => i.type === 'mouseDown').map(i => [i.x, i.y, i.button, i.clickCount])
+  assert.deepEqual(downs((await handed({ do: 'click', ref: 1, times: 2 })).inputs), [[10, 20, 'left', 1], [10, 20, 'left', 2]])
+  assert.deepEqual(downs((await handed({ do: 'click', x: 5, y: 6, button: 'right' })).inputs), [[5, 6, 'right', 1]])
+  for (const [hover, at] of [[{ do: 'hover', ref: 1 }, [10, 20]], [{ do: 'hover', x: 5, y: 6 }, [5, 6]]] as const) {
+    const { outcome, inputs } = await handed(hover)
+    assert.deepEqual([outcome, inputs.every(i => i.type === 'mouseMove'), [inputs.at(-1)!.x, inputs.at(-1)!.y]], ['ok', true, at])
+  }
+})
+
+void test('a drag is let go whatever happens: where it was meant, or outside the page when it is stopped; a page\'s own drag never leaves the page', async () => {
+  const drag = { do: 'drag', x: 5, y: 6, toX: 50, toY: 60 } as const
+  for (const drags of [false, true]) {
+    const done = await handed(drag, { drags })
+    const last = done.inputs.at(-1)!
+    assert.deepEqual([done.outcome, last.type, last.x, last.y], ['ok', 'mouseUp', 50, 60])
+    assert.deepEqual(done.sent.filter(c => c.method === 'dispatchDragEvent').map(c => (c as { type?: string }).type), drags ? ['dragEnter', 'dragOver', 'drop'] : [])
+    // The computer's own drag is kept off for as long as this one lasts, and no longer.
+    assert.deepEqual(done.sent.filter(c => c.method === 'setInterceptDrags').map(c => (c as { enabled?: boolean }).enabled), [true, false])
+    const cut = await handed(drag, { drags, stops: true })
+    const up = cut.inputs.at(-1)!
+    assert.deepEqual([cut.outcome, up.type, Number(up.x) < 0], ['failed', 'mouseUp', true])
+    assert.equal(cut.sent.some(c => (c as { type?: string }).type === 'drop'), false)
+  }
+  // The other end is looked at too: another site's frame there takes nothing.
+  const there = await handed(drag, { code: code => (/a\.at\(50, 60\)/.test(code) ? JSON.stringify({ ok: false, why: 'frame' }) : undefined) })
+  assert.deepEqual([there.outcome, there.why, there.inputs], ['refused', 'frame', []])
+})
+
+void test('a key with others held goes in by the gate\'s connection alone, never as input the app\'s menu hears', async () => {
+  const { outcome, inputs, sent } = await handed({ do: 'key', key: 'Mod+A' })
+  assert.deepEqual([outcome, inputs, sent.map(c => c.method)], ['ok', [], ['dispatchKeyEvent', 'dispatchKeyEvent']])
+  const alone = await handed({ do: 'key', key: 'Delete' })
+  assert.deepEqual([alone.inputs.map(i => i.type), alone.sent], [['keyDown', 'keyUp'], []])
+})
+
+void test('a paste carries the words given and never reads what the person copied; a page that does not hear it gets them typed', async () => {
+  for (const paste of [true, false]) {
+    const { outcome, sent, ran } = await handed({ do: 'paste', text: '甲\t乙\n丙' }, { paste })
+    assert.deepEqual([outcome, sent.map(c => [c.method, (c as { text?: string }).text])], ['ok', paste ? [] : [['insertText', '甲\t乙\n丙']]])
+    const asked = ran.find(code => code.includes("new ClipboardEvent('paste'"))!
+    assert.ok(asked.includes(JSON.stringify('甲\t乙\n丙')))
+    assert.doesNotMatch(asked, /navigator|execCommand/)
+  }
 })
 
 void test('an element that is not any more what the operator was shown (the page moved on) is not pressed', async () => {
