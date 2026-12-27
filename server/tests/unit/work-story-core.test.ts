@@ -84,6 +84,11 @@ describe('reading the picture', () => {
     expect(arrowsOf('s1 --> fork((同時)) --> s2')).toEqual({ 's1>fork': [''], 'fork>s2': [''] })
   })
 
+  it('reads what stands on the first line too', () => {
+    expect([...readFlow('graph LR; s1[受注]-->s2(確認);').arrows.keys()]).toEqual(['s1>s2'])
+    expect([...readFlow('flowchart TD s1[受注] --> s2[確認]').boxes.keys()]).toEqual(['s1', 's2'])
+  })
+
   it('does not read what is written in words, comments and colours', () => {
     const flow = 's1["表[甲] --> s8 を見る; 続き"] -->|"s5 --> s6"| s2[注文 --> 確認]\n%% s3 --> s4\nstyle s1 fill:#fff\nclass s1 wait\nsubgraph s8["まとめ"]\ns9:::wait\nend'
     expect(arrowsOf(flow)).toEqual({ 's1>s2': ['s5 --> s6'] })

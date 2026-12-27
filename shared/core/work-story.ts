@@ -85,7 +85,7 @@ const plain = (s: string) => s.normalize('NFC').replace(/<br\s*\/?>/gi, ' ').rep
 export function readFlow(flow: string): FlowReading {
   const boxes = new Map<string, string>()
   const arrows = new Map<string, string[]>()
-  const head = /^[ \t]*(?:flowchart|graph)\b[^\n;]*/m.exec(flow)
+  const head = /^[ \t]*(?:flowchart|graph)\b(?:[ \t]+(?:TB|TD|BT|LR|RL)\b)?/m.exec(flow)
   if (!head) return { boxes, arrows }
   // Words are put aside first (quoted, on an arrow, in a box), so that nothing written in them reads as an arrow.
   const kept: string[] = []
