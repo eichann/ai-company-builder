@@ -417,6 +417,12 @@ export interface RecordDetail {
    * found within the scan budget; more may be linked. Absent = every readable link is there.
    */
   linksMore?: true
+  /**
+   * An approval request still sent back: who sent it back, when and why, copied from the request's ledger as this
+   * caller is shown it. Absent once the request moves on (withdrawn, approved, …), when the caller's ledger view does
+   * not carry the reason, and from older servers.
+   */
+  sentBack?: { by: string; at: string; reason: string }
 }
 
 /** At most this many record ids in one `POST /records/topics`. */
