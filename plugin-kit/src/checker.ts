@@ -63,6 +63,7 @@
 import {
   APP_UI_VERSION, PRESS_NEEDS_UI_APP, BRIDGE_OPS, RUN_OPS, TYPE_LAYER_WORDS, carriesPluginId, stepRunNameProblems, aiTurnStates, bridgeVersionOf, roleOfWho, sheetCell, validatePluginPackage, reaches, handedTypes,
   type ActionDef, type PluginManifest, type TypeDefinition,
+  readOkBy,
 } from './contract'
 import { basename, posix } from 'node:path'
 import { aiMakeFindings } from './ai-make-range'
@@ -395,6 +396,7 @@ export function createFindings(types: Record<string, TypeDefinition>): Finding[]
 function whoUses(manifest: PluginManifest, types: Record<string, TypeDefinition>): Array<{ who: string; where: string }> {
   const out: Array<{ who: string; where: string }> = []
   for (const [tn, t] of Object.entries(types)) for (const [an, a] of Object.entries(t.actions)) for (const w of a.who) out.push({ who: w, where: `types/${tn}.md: ${an}` })
+  for (const [tn, t] of Object.entries(types)) for (const [rn, rule] of Object.entries(t.rules ?? {})) if (rule.okBy) out.push({ who: readOkBy(rule.okBy).who, where: `types/${tn}.md: rules.${rn}` })
   for (const [on, use] of Object.entries(manifest.uses?.operations ?? {})) for (const w of use.who) out.push({ who: w, where: `plugin.yaml: operations.${on}` })
   for (const [sn, s] of Object.entries(manifest.settings)) if (s.kind === 'role') out.push({ who: `role:${s.default}`, where: `plugin.yaml: settings.${sn}` })
   return out

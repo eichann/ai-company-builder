@@ -1,5 +1,5 @@
 // 1件が今どこまで進んでいて、次にだれが何をするか。担当が替わっても、見ただけで続きができるように書く。
-// ctx: { me: 見ている人の id, nameOf: 人の id → 名前, sending: この画面から始めた AI がまだ動いているか }
+// ctx: { ok: この申請で頼んだ社内の OK（ok.js）, me: 見ている人の id, nameOf: 人の id → 名前, sending: この画面から始めた AI がまだ動いているか }
 window.where = (() => {
   const { date } = window.acbUi
   const { sentTo, contents } = window.request
@@ -14,12 +14,16 @@ window.where = (() => {
   const numbersBefore = f => [f.numbers_before, `${f.number}（${date(f.applied_on)} に出した物）`].filter(Boolean).join('、')
 
   /** 次にすることを1つだけ。reason: 差し戻しの理由（直し終えて出すまで）。wait: だれかの返事を待っている。 */
-  function next(r, { me, nameOf, sending }) {
+  function next(r, { me, nameOf, sending, ok }) {
     const f = r.fields
     const site = siteOf(f)
     // 自分の番なら名前は付けない。ほかの人が担当の時だけ、だれがするかを付ける。
     const who = f.assignee === me ? '' : nameOf(f.assignee) ? `${nameOf(f.assignee)}さんが` : '担当が'
-    const does = (what, detail = '') => ({ what: `${who}${what}`, reason: cameBack(r) ? `理由: ${f.return_reason}` : '', detail, wait: false })
+    const does = (what, detail = '') => ({ what: `${who}${what}`, reason: cameBack(r) ? `理由: ${f.return_reason}` : '', detail: [r.state === 'preparing' ? ok?.said : '', detail].filter(Boolean).join(' '), wait: false })
+    if (r.state === 'preparing' && ok?.waiting) return {
+      what: `${ok.waiting.length ? `${ok.waiting.map(n => `${n}さん`).join('か')}の` : ''} OK を待っています`.replace(/^ /, ''), wait: true,
+      detail: '頼んだ値は、ACB の「承認のお願い」で見られます。OK が出ると入ります。それまでは、中身を直すことも出すこともできません。',
+    }
     if (r.state === 'preparing') {
       if (missing(r).length) return does('申請の中身を書く', `まだ書いていない所: ${missing(r).join('、')}`)
       return cameBack(r) ? does(`直して、${siteName(f)}に出し直す`) : does(`${siteName(f)}に出す`)
