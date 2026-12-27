@@ -844,6 +844,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     features: companyId => features.of(companyId),
     retirements: companyId => typeRetirement.retirements(companyId),
     roleOf: (companyId, userId) => access.memberOf(companyId, userId)?.role ?? null,
+    membersOf: companyId => repos.memberships.listByCompany(companyId).flatMap(m => access.memberOf(companyId, m.user_id) ?? []),
     // A run of required work (F20) is not told to hold back the kinds the company requires it to make.
     onlyWhenAsked: (member, runId) => {
       const work = runId ? workOfRun(shared.companyData, member.companyId, runId) : null
@@ -1029,7 +1030,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     hasCompanyFolder: companyFolders.has,
     switchStops: stepSwitchStops,
     arrivals: {
-      ids: shared.ids, transactions: shared.transactions, claimRun: aiRuns.claimArrival,
+      ids: shared.ids, transactions: shared.transactions, oneStepFrom: records.oneStepFrom, readByAllReadersOf: records.readByAllReadersOf, claimRun: aiRuns.claimArrival,
       runsByItself: (companyId, userId, stepKey) => autoRunOf(companyId, userId) === 'on' && !stepSwitchStops(companyId, userId, stepKey),
       tell: (companyId, notices) => { notifications.tellStepNotStarted(companyId, notices) },
     },

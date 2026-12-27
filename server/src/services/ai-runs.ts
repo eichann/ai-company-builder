@@ -933,6 +933,12 @@ export function createAiRunService(deps: AiRunDeps) {
       return aiTurnRouteAllowed(run.step, route, params, run.subject.id) ? null : notInStep()
     },
 
+    /** The records a live run of the member's is kept to (its subject's); null: all the member reads. */
+    recordsWithin(member: Member, runId: string): ReadonlySet<string> | null {
+      const run = repo(member.companyId).byId(runId)
+      return run && run.userId === member.userId ? subjects.recordsWithin?.(member, liveRun(run)) ?? null : null
+    },
+
     /**
      * An outside operation within a run, by its idempotency key (header
      * `Idempotency-Key`). Runs `exec` at most once per key with an effect:

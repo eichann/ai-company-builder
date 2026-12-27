@@ -128,6 +128,7 @@ export function runSubjectsByKind(byKind: { record: RunSubjects<Refusal>; occurr
       const s = of(run.subject.kind)
       return s?.routeRefusal ? s.routeRefusal(member, run, route, params) : notInStep()
     },
+    recordsWithin(member, run) { return of(run.subject.kind)?.recordsWithin?.(member, run) ?? null },
     writeRefusal(member, run) { return of(run.subject.kind)?.writeRefusal?.(member, run) ?? null },
     renewRefusal(member, run) { return of(run.subject.kind)?.renewRefusal?.(member, run) ?? null },
     hides(member, run) {
