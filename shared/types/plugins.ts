@@ -472,6 +472,13 @@ export interface PluginStepTurn extends PluginStepView {
 }
 
 /**
+ * POST …/me/plugin-steps/results: what the end of work on a site did to the step's record (`on_result`). `action` is named as
+ * the person reads it; `moved: false`: it did not go through, and the person presses that action on the record. The answer is `{ move: PluginStepResultMove | null, notEnded?: true }`;
+ * `notEnded`: the work has not ended for this server yet, tell it again after its end.
+ */
+export interface PluginStepResultMove { record: string; action: string; state: string | null; moved: boolean }
+
+/**
  * POST …/me/plugin-steps/records/:recordId/:pluginId/:step/start (a
  * `start: person` step): the work's pinned procedure and the step's ceiling.
  */

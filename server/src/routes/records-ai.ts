@@ -59,7 +59,7 @@ import { services } from '../composition'
 import type { Outcome, Refusal } from '../services/outcome'
 import { RECORD_NOT_FOUND } from '../services/records'
 import type { Member } from '../services/access'
-import { aiActor, holderAgain, keyedWrite, noteEffect, stepRunCreateRefusal } from './record-ai-auth'
+import { aiActor, holderAgain, keyedWrite, noteEffect, stepRunCreateRefusal, stepUndoRefusal } from './record-ai-auth'
 import { withComputed } from './record-ai-computed'
 import type { RecordTokenHolder } from '../services/record-ai-tokens'
 import { answer, refusal } from './respond'
@@ -219,7 +219,10 @@ recordsAiRoute.post('/item/:recordId/actions/:action', aiActs, serviceBody, asyn
 
 // The member's own recent change taken back at their request (the engine decides: a member's turn, their own entry, recent).
 recordsAiRoute.post('/item/:recordId/undo', aiActs, serviceBody, async (c) => {
-  const h = c.var.holder
+  const held = await stepUndoRefusal(c, c.var.holder, c.req.param('recordId'), (c.var.body as { version?: unknown } | null)?.version)
+  if (held) return held
+  const h = holderAgain(c, c.var.holder)
+  if (h instanceof Response) return h
   return answer(c, recordEngine.undo(h.member, aiActor(c, h), c.req.param('recordId'), c.var.body))
 })
 
