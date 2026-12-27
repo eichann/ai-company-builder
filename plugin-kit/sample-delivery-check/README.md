@@ -1,7 +1,6 @@
 # ひな形：外の人に日を聞き、返事を待ち、来なければ電話し、担当が決める
 
 社外の人に「いつですか」と聞いて待つ仕事の見本です（題材は架空の発注の納期）。写して、下の「変える所」だけを直して始めます。
-**画面とデモは、まだありません。** 型・手順・受け入れのケースまでです。
 
 ## 1. 形
 
@@ -19,9 +18,11 @@
   その下に相手の言葉をそのまま。見込みなのか、一部だけなのか、値段の話があるのかも、ここに書きます。選ぶ欄や決まりにはしません。
 - **約束になる所は、担当が1回確かめる**: 答えを書いただけでは決まりません。担当が答えを見て、日を入れて［この日で決める］を押します。AI は頼まれても押せません。
 
+画面は1枚です。担当の番の1件を大きく出し、答えの1行目がまず目に入ります。過ぎた日では決められない事と、希望より何日遅いかは、画面が計算して出します。
+
 知っておく事:
 
-- もう一度聞いた後も、「相手の答え」には前の答えが残ります。「決める番」より前に残っているのは前の答えなので、画面ではそう分かるように出してください。
+- もう一度聞いた後も、「相手の答え」には前の答えが残ります。「決める番」より前に残っているのは前の答えなので、画面では「前に聞いた時の答え」として［くわしく］の中にだけ出します。
 - 電話をかけるのは人です。つながらなかった時は何も書かず、「返事待ち」のままにします。そこから2営業日を数え直すことはしません。
 
 ## 2. 変える所（ほかは、そのまま使う）
@@ -31,7 +32,8 @@
 | 名前 | `plugin.yaml` |
 | 型の名前、中身の欄、決める日の名前、`unique`、本文（答えの書き方） | `types/order_line.md`（ファイルの名前も） |
 | 聞く事 | `steps/inquiry.md` |
-| 見本の会社・ケース | `<id>.sample.json`・`acceptance/` |
+| 画面の言葉と欄 | `ui/index.js` の `WORK`、`ui/index.html` の題 |
+| 見本の会社・ケース・デモ | `<id>.sample.json`・`acceptance/`・`demo/` |
 
 状態と操作は変えずに使えます。似ていない題材（面談の日程確認）に、この表の所だけを変えて写せることを、キットの試験
 （`../tests/ask-and-settle.test.ts`）が毎回確かめています。
@@ -53,6 +55,8 @@
 ```bash
 node plugin-kit/bin/acb-kit.mjs check    plugin-kit/sample-delivery-check/sample-delivery@0.1.0 --strict
 node plugin-kit/bin/acb-kit.mjs test     plugin-kit/sample-delivery-check/sample-delivery@0.1.0
+node plugin-kit/bin/acb-kit.mjs test-ui  plugin-kit/sample-delivery-check/sample-delivery@0.1.0 --specs plugin-kit/sample-delivery-check/tests
+node plugin-kit/bin/acb-kit.mjs export-demo plugin-kit/sample-delivery-check/sample-delivery@0.1.0 --out demo.html
 node plugin-kit/bin/acb-kit.mjs run-step inquiry --record order_line-000001 --plugin plugin-kit/sample-delivery-check/sample-delivery@0.1.0
 ```
 
