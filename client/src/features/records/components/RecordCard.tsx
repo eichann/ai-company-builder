@@ -52,7 +52,7 @@ interface Props {
   /** The caller keys this component by it. */
   recordId: string
   /** Business plugins' sections for the record's type (plugin-frame.md "The four slots"), drawn by the screen. */
-  renderSections?: (record: { id: string; type: string }) => ReactNode
+  renderSections?: (record: { id: string; type: string }, reload: () => void) => ReactNode
   /** A 来た連絡's thread around it and the reply draft (`app/recordSource.tsx`), drawn by the screen. */
   renderSource?: (record: RecordViewSummary) => ReactNode
   /** Read: its title and kind, for its tab in the middle. */
@@ -342,7 +342,7 @@ export function RecordCard({ companyId, rootPath, recordId, renderSections, rend
   const shareButton = widens ? <ShareWider as="button" {...widenTo} /> : null
   const detail = card.detail
   const workable = detail?.kind === 'bundle' && renderPeek
-  const cardBody = <CardBody companyId={companyId} seenByOwn={seenBy} shareOwn={shareButton} bundleEdit={bundleEdit} {...(renderPeek && detail?.kind === 'bundle' ? { bundleWork: { listKey: workKey, shown: peek, onOpen: work.show } } : {})} participants={participants} card={card} rootPath={rootPath} incoming={incoming} renderMeeting={viewOnly ? undefined : renderMeeting} onReload={reload} sections={renderSections?.(card.record)} source={renderSource?.(card.record)} renderApproval={renderApproval}
+  const cardBody = <CardBody companyId={companyId} seenByOwn={seenBy} shareOwn={shareButton} bundleEdit={bundleEdit} {...(renderPeek && detail?.kind === 'bundle' ? { bundleWork: { listKey: workKey, shown: peek, onOpen: work.show } } : {})} participants={participants} card={card} rootPath={rootPath} incoming={incoming} renderMeeting={viewOnly ? undefined : renderMeeting} onReload={reload} sections={renderSections?.(card.record, reload)} source={renderSource?.(card.record)} renderApproval={renderApproval}
     field={field} fieldFirst={toPress === card.record.id} notes={notes} notDownloadedFolderOf={notDownloadedFolderOf} driveRows={driveRows} driveExtra={driveExtra}
     drop={{ label: `ファイル・フォルダ・${driveExtra ? 'Drive のリンク・' : ''}やること・相談`,
       // A Drive link dragged from the browser is linked too, where the card offers Drive.
