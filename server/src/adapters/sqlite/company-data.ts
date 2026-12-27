@@ -11,11 +11,13 @@ import { sqliteConnectorRepository } from './connectors'
 import { sqliteDepartmentRepository } from './departments'
 import { sqliteGoogleDriveRepository } from './google-drive'
 import { sqliteFixedPayloadRepository } from './fixed-payloads'
+import { sqliteWorkStoryRepository } from './work-stories'
 import { sqliteSheetCopyRepository } from './sheet-copies'
 import { sqliteEntrustedReminderRepository } from './entrusted-reminders'
 import { sqliteOkWaiverRepository } from './ok-waivers'
 import { sqliteRunQuestionRepository } from './run-questions'
 import { sqliteRunWaitRepository } from './run-waits'
+import { sqliteStepArrivalRepository } from './step-arrivals'
 import { sqliteGroupRepository, sqlitePermissionHistoryRepository } from './groups'
 import { sqliteHoldingItemRepository, sqliteHoldingTicketRepository } from './holding'
 import { sqliteInvitationRepository } from './invitations'
@@ -108,6 +110,7 @@ export function sqliteCompanyData(conn: Database.Database, options: { readerChan
         googleDrive: sqliteGoogleDriveRepository(conn, companyId),
         outbound: sqliteOutboundMailRepository(conn, companyId),
         fixedPayloads: sqliteFixedPayloadRepository(conn, companyId),
+        workStories: sqliteWorkStoryRepository(conn, companyId),
         sheetCopies: sqliteSheetCopyRepository(conn, companyId),
         okWaivers: sqliteOkWaiverRepository(conn, companyId),
         entrustedReminders: sqliteEntrustedReminderRepository(conn, companyId),
@@ -147,6 +150,7 @@ export function sqliteCompanyData(conn: Database.Database, options: { readerChan
         browserRuns: sqliteBrowserRunRepository(conn, companyId),
         browserFrames: sqliteBrowserFrameRepository(conn, companyId),
         outsideWorks: sqliteOutsideWorkRepository(conn, companyId),
+        stepArrivals: sqliteStepArrivalRepository(conn, companyId),
         // lane C ▲
         archive: sqliteCompanyRowsExport(conn, companyId),
       }

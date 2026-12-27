@@ -38,6 +38,8 @@ export const AI_ROUTES = [
   // An outside work's read and its one draft, and its reads around it — those only from the work's own run
   // (outside-works.md; its subject's `routeRefusal`). No built-in step grants them.
   'POST /outside-works/:workId/read', 'POST /outside-works/:workId/context/:name', 'POST /outside-works/:workId/write',
+  // What arrived from outside for the run of a plugin's step it started (services/plugins/step-arrivals.ts): its own only.
+  'GET /arrival',
   'GET /identities/records/:recordId', 'POST /identities/proposals',
   'GET /inbox/items/:recordId', 'POST /inbox/items/:recordId/judgement', 'POST /inbox/items/:recordId/reply-check',
   // 「返事の下調べ」 (owner decision 2026-12-18): the records about the counterpart and the topic of the run's own record.
@@ -47,6 +49,9 @@ export const AI_ROUTES = [
   'GET /google/drive/status', 'POST /google/drive/read', 'POST /google/drive/put', 'GET /google/drive/puts/:putId',
   // A member's AI proposing a time job (jobs.md "Member proposals"): a consultation's only — a run-bound token is refused there.
   'GET /job-proposals-ai/places', 'POST /job-proposals-ai/candidates',
+  // 「仕事の説明」 (services/work-stories.ts): a consultation's only — a run-bound token is refused there. Handing one over is
+  // a person's press and has no route here.
+  'POST /work-stories', 'GET /work-stories/:storyId', 'GET /work-stories/:storyId/versions/:version', 'PUT /work-stories/:storyId/draft',
 ] as const
 export type AiRouteId = typeof AI_ROUTES[number]
 

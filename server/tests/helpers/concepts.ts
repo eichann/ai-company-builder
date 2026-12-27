@@ -86,6 +86,13 @@ export const CONCEPTS: readonly Concept[] = [
     },
   },
   {
+    id: 'work-stories', label: '仕事の説明', area: 'records', tables: ['work_story_drafts', 'work_story_versions', 'work_story_version_texts'],
+    definition: '人が話した仕事の進め方（流れの図1枚と、番号に付く説明）。書きかけは書いた人だけの物で、渡した版は後から変わらない。',
+    differsFrom: {
+      'approved-content': '渡した版は、だれかが承認した中身ではない。何も実行せず、送りもしない。',
+    },
+  },
+  {
     id: 'approved-content', label: '承認した中身', area: 'approvals', tables: ['fixed_payloads'],
     definition: '承認した版の本文と指紋。送る直前にもう一度確かめる（#1296）。',
     differsFrom: { compute: '承認した版から変わっていないことを守る。業務の関数の確かめは「計算の答えが同じ」こと。' },
@@ -197,6 +204,11 @@ export const CONCEPTS: readonly Concept[] = [
   {
     id: 'outside-events', label: '外からの出来事', area: 'connectors', definition: '外のサービスから届く・取りに行く出来事（Webhook・定期の読み取り）。',
     tables: ['webhook_endpoints', 'outside_events', 'outside_poll_cursors', 'outside_poll_runs'],
+  },
+  {
+    id: 'step-arrivals', label: '知らせで始まる手順', area: 'plugins', tables: ['step_arrivals'],
+    definition: '外から届いた知らせ1件が、業務プラグインの手順1つを始めたか・待っているか・なぜ始めなかったか（知らせの中身は outside_events のまま）。実行は ai_runs（対象 step-arrival）。',
+    differsFrom: { 'outside-works': '外の仕事は外のサービスの1件に紐づく下書きで、決まった1人の物。こちらは会社の記録1件の、いまの担当の AI の番。', 'outside-events': '届いた知らせそのもの。ここは手順ごとの行き先だけを持つ。' },
   },
   // ── APIキーの預かり ──
   { id: 'broker', label: 'APIキーの預かり', area: 'broker', definition: '会社の API キーを預かり、使わせる仕組み。', tables: ['broker_services', 'broker_keys', 'broker_tokens', 'broker_settings', 'broker_usage', 'broker_history'] },

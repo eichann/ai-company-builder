@@ -170,3 +170,40 @@ test('a given value left out and one in another field are said on top before the
   await expect(card.locator('[data-press-empty]')).toHaveCount(0)
   await expect(card.locator('[data-press-item]', { hasText: '備考' })).toBeVisible()
 })
+
+const entrust = (page: import('@playwright/test').Page) => page.getByRole('button', { name: '任せる' })
+
+test('［任せる］ with every value on screen beside it: one press, as ever', async ({ page }) => {
+  await page.setViewportSize({ width: 760, height: 900 })
+  await openPreview(page, 'browser-inspection-card', q({ frame: '1', own: '16' }))
+  await entrust(page).evaluate(el => el.scrollIntoView({ block: 'end' }))
+  await expect(page.locator('[data-own-values] [data-row-piece]').first()).toBeInViewport({ ratio: 1 })
+  await expect(entrust(page)).not.toHaveAttribute('aria-disabled', 'true')
+  await entrust(page).click()
+  await expect.poll(async () => (await calls(page)).length).toBe(1)
+})
+
+test('［任せる］ with more values than the screen holds: a press goes to the first one not seen; read through, one press lets it go', async ({ page }) => {
+  // The page opens on a screen that ends above the card's values; the button is then jumped to.
+  await page.setViewportSize({ width: 760, height: 500 })
+  await openPreview(page, 'browser-inspection-card', q({ frame: '1', own: '40' }))
+  await expect(page.locator('[data-own-values] [data-row-piece]')).toHaveCount(40)
+  await entrust(page).evaluate(el => el.scrollIntoView({ block: 'end' }))
+  await expect(entrust(page)).not.toHaveAttribute('aria-disabled', 'true')
+  await entrust(page).click()
+  await expect(entrust(page)).not.toBeInViewport()
+  await expect(page.locator('[data-write-phase="ready"]')).toContainText('まだ表示していない値がある')
+  expect(await calls(page)).toEqual([])
+  const rows = await page.locator('[data-row-piece]').count()
+  for (let i = 0; i < rows; i++) { await page.locator('[data-row-piece]').nth(i).evaluate(el => new Promise(r => { el.scrollIntoView({ block: 'center' }); requestAnimationFrame(() => requestAnimationFrame(r)) })) }
+  await entrust(page).scrollIntoViewIfNeeded()
+  await expect(entrust(page)).not.toHaveAttribute('aria-disabled', 'true')
+  await entrust(page).click()
+  await expect.poll(async () => (await calls(page)).length).toBe(1)
+})
+
+test('values the card cannot read whole: no ［任せる］ to press', async ({ page }) => {
+  await openPreview(page, 'browser-inspection-card', q({ frame: '1', own: '41' }))
+  await expect(page.getByRole('group', { name: '書き込みのカード' })).toContainText('カードを読み込めませんでした')
+  await expect(entrust(page)).toHaveCount(0)
+})

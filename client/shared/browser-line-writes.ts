@@ -454,10 +454,9 @@ export function readBrowserWriteView(v: unknown, readCard: (c: unknown) => Brows
   // Each item may hold a value as long as the held body allows (a text area's long text): never cut, never dropped for its length.
   const askItems = (v: unknown): v is string[] => Array.isArray(v) && v.length <= 50 && v.every(i => isStrMax(i, 1024 * 1024))
   const ask = a && typeof a === 'object' && Object.keys(a).length === 3 && isStrMax(a.does, 40) && isStrMax(a.address, 300) && askItems(a.items) ? { does: a.does, address: a.address, items: [...a.items] } : null
-  // The member's own values only in their exact shape (else left off; the card still shows).
+  // The member's own values out of shape, or more than the card shows: no card to press, never a card without them.
   const mine = readMine(x.mine)
-  // One carried from a site is never shown without where it came from: such a view out of shape is no card to press.
-  if (!mine && Array.isArray(x.mine) && x.mine.some(i => (i as WorkValue | null)?.from !== undefined)) return null
+  if (x.mine !== undefined && !mine) return null
   // The person's press (a write sent from ACB) only in its exact shape (else left off: nothing can be pressed, the write
   // waits until the card's time and is not sent). Without this the card never shows its ［申請する］.
   const press = readPress(x.press)
@@ -472,9 +471,15 @@ export function readBrowserWriteView(v: unknown, readCard: (c: unknown) => Brows
   }
 }
 
-/** The member's own values as main sends them: at most 16, a label ≤ 200 and a value ≤ 10,000 characters each. */
+/**
+ * How many of their own values a member may give one task: what the request's door takes (`BROWSER_WORK_LIMITS.personValues`)
+ * and what their card shows are this one number, so that no value goes that the card does not show.
+ */
+export const OWN_VALUES_MAX = 40
+
+/** The member's own values as main sends them: at most `OWN_VALUES_MAX`, a label ≤ 200 and a value ≤ 10,000 characters each. */
 function readMine(v: unknown): NonNullable<BrowserWriteView['mine']> | null {
-  if (!Array.isArray(v) || v.length === 0 || v.length > 16) return null
+  if (!Array.isArray(v) || v.length === 0 || v.length > OWN_VALUES_MAX) return null
   const out: WorkValue[] = []
   for (const raw of v) {
     const i = raw as Record<string, unknown>

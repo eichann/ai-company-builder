@@ -16,6 +16,7 @@ import { companySchema, migrateCompanyFolderKind, migrateInvitationClaims } from
 import { connectorSchema, migrateConnectorProviders, migrateGooglePicker } from './schema/connectors'
 import { contentStoreSchema } from './schema/content-store'
 import { fixedPayloadSchema, migrateFixedPayloads } from './schema/fixed-payloads'
+import { migrateWorkStories, workStorySchema } from './schema/work-stories'
 import { migrateNotificationsForUser, notificationSchema } from './schema/notifications'
 import { migrateMailVisibility, migrateOutboundAttachments, migrateOutboundBasis, migrateOutboundSendSources, migrateOutboundSentNumber, migrateOutboundToMember, outboundMailSchema } from './schema/outbound-mail'
 import { migrateDepartmentRuleSubject, migrateGroupRuleSubject, migrateRuleAndManagerCompanies, permissionSchema } from './schema/permissions'
@@ -62,6 +63,7 @@ import { browserSkillSchema, migrateBrowserSkillTextVersions } from './schema/br
 import { browserRunSchema, migrateBrowserRunBudget, migrateBrowserRunPreviewBudget, migrateBrowserRunWriteSiteRefused } from './schema/browser-runs'
 import { browserFrameSchema, migrateBrowserFramePresses, migrateBrowserFrameTrials, migrateBrowserFrameDraftRuns, migrateBrowserRequests, migrateBrowserFramePromise, migrateBrowserFrameQuery, migrateBrowserFrameWriteRefused } from './schema/browser-frames'
 import { migrateOutsideWorkEvents, outsideWorkSchema } from './schema/outside-works'
+import { stepArrivalSchema } from './schema/step-arrivals'
 // lane C ▲
 // The migrations tests run on their own against older databases.
 export { migrateCompanyFolderKind, migrateInvitationClaims } from './schema/company'
@@ -113,6 +115,7 @@ const SCHEMA = [
   pluginSchema,
   connectorSchema,
   fixedPayloadSchema,
+  workStorySchema,
   taskSchema,
   contentStoreSchema,
   outboundMailSchema,
@@ -192,6 +195,7 @@ const SCHEMA = [
   browserBlockedHostSchema,
   // Outside works: one work about one outside subject, and its writes (outside-works.md).
   outsideWorkSchema,
+  stepArrivalSchema,
   // lane C ▲
 ]
 
@@ -337,6 +341,8 @@ export function initDatabase(conn: Database.Database = sqlite) {
   migrateOkWaivers(conn)
   // 「人に聞いて続ける」: a wait ends once, a question only goes forward.
   migrateRunQuestions(conn)
+  // 「仕事の説明」: a version handed over is never rewritten.
+  migrateWorkStories(conn)
   // 「任せた催促」: never rewritten, each round sent at most once.
   migrateEntrustedReminders(conn)
   // lane A ▲
