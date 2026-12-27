@@ -32,6 +32,8 @@ export interface BrowserListView {
   busy: boolean
   /** Whether the rows are at the site already, looked at before the first goes (absent: a list from before that). */
   look?: ListLook
+  /** The rows are looked for on the site's own list, after they went. */
+  checking?: true
   /** Columns rewritten the way the site writes a number or a day: one cell before and after. */
   respelled?: Array<{ column: string; from: string; to: string }>
   /** What every row carries that no heading of the table shows: the column it repeats, or its one value. */

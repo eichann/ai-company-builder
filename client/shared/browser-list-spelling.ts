@@ -41,3 +41,6 @@ export function listRespelled(cells: readonly string[], cell: string, held: stri
   const [first] = ways
   return first && first.every(c => c !== null) && ways.every(w => w.every((c, i) => c === first[i])) ? first as string[] : null
 }
+
+/** The value and every way above of writing it: the only spellings that may be taken for the same value where something follows from it. */
+export const writtenWays = (value: string): ReadonlySet<string> => new Set([value, ...WAYS.flatMap(way => way(value) ?? [])])
