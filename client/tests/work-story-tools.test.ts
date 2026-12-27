@@ -5,7 +5,7 @@
  * - a draft that moved is changed where it stands now, once, and never when that takes away what another consultation wrote; a picture drawn from an older draft is not put over a newer one;
  * - a number the earlier version gives to another box is not given to a new one;
  * - an explanation stays with the box it was said about: a number never holds two boxes, and a number with explanations does not
- *   become another box unless the AI names it; every box gone or renamed is answered;
+ *   become another box unless the AI names it; every box and arrow gone or changed is answered;
  * - the person sees which numbers were written, and a refused call never reads as written;
  * - no answer to a write is never said to be a failure;
  * - a long story is answered by its numbers, with what was not read named;
@@ -44,14 +44,21 @@ function world(draft: Draft, opts: { versions?: Record<number, WorkStory>; befor
       const b = body as { story: WorkStory; rev: number; base: number | null }
       if (method === 'POST') { state.writes.push({ method, body: b as never }); return { id: ID, rev: 1 } }
       opts.beforePut?.(state)
-      if (b.rev !== (state.draft?.rev ?? 0)) throw new RecordsApiError('DRAFT_MOVED', 'moved')
+      if (b.rev !== (state.draft?.rev ?? 0)) throw new RecordsApiError('DRAFT_MOVED', '下書きが書き変わっています')
       state.writes.push({ method, body: b as never })
       state.draft = { rev: b.rev + 1, base: b.base, story: b.story }
       return { rev: b.rev + 1 }
     },
   }
   const tools = createWorkStoryTools(access)
-  const run = async (name: string, input: unknown) => JSON.parse(await tools!.execute(name, input)) as Answer
+  const run = async (name: string, input: unknown) => {
+    const text = await tools!.execute(name, input)
+    // Whatever is refused, in every test here: the person reads one short plain sentence, never a tool's or a field's name.
+    const failure = failureOf('output-available', undefined, text)
+    if (!opts.fail) assert.equal(failure !== undefined, 'error' in JSON.parse(text))
+    if (!opts.fail && failure) assert.match(failure.reason ?? '', /^[^a-z_…]{5,60}$/)
+    return JSON.parse(text) as Answer
+  }
   return { state, tools, write: (input: unknown) => run('work_story_write', input), read: (input: unknown) => run('work_story_read', input) }
 }
 
@@ -65,7 +72,7 @@ test('only what is handed over changes: the rest of what the person said is save
     flow: story().flow.replace('s3["渡す"]', 's3["渡して控えに書く"]\n  s3 --> s5["月末に数える"]'),
     notes: [{ at: 's2>s4', text: '残り2個から' }, { at: 's3', text: '控えは紙' }, { at: 's1', text: '口頭で来る' }, { at: 's1', text: '月に4回' }],
   }) })
-  assert.deepEqual(said.replaced, [{ kind: 'box', at: 's3', was: ['渡す'], now: '渡して控えに書く' }, { kind: 'notes', at: 's1', was: ['たまにメール'] }])
+  assert.deepEqual(said.replaced, [{ kind: 'box', at: 's3', was: ['渡す'], now: ['渡して控えに書く'] }, { kind: 'notes', at: 's1', was: ['たまにメール'] }])
   assert.deepEqual(said.bare.map(b => b.at), ['s2', 's5', 's4'])
   assert.equal(said.next_number, 's6')
 })
@@ -137,15 +144,25 @@ test('numbers given anew by a redrawing: an explanation does not move to another
   assert.deepEqual(w.state.writes, [])
   // The same box said in other words; and a box without explanations: both saved, both told.
   const reworded = await w.write({ id: ID, changes: { same_box: ['s3'], redraw: { rev: 1, flow: story().flow.replace('渡す', '手渡しする').replace('頼まれる', '口頭で頼まれる') } } })
-  assert.deepEqual(reworded.replaced, [{ kind: 'box', at: 's1', was: ['頼まれる'], now: '口頭で頼まれる' }, { kind: 'box', at: 's3', was: ['渡す'], now: '手渡しする' }])
+  assert.deepEqual(reworded.replaced, [{ kind: 'box', at: 's1', was: ['頼まれる'], now: ['口頭で頼まれる'] }, { kind: 'box', at: 's3', was: ['渡す'], now: ['手渡しする'] }])
   // Explained anew in the same call: nothing old is left to sit at the wrong box.
   assert.equal((await w.write({ id: ID, changes: { notes: [{ at: 's3', set: ['倉庫で'] }], picture: [{ find: '手渡しする', replace: '棚に置く' }] } })).rev, 3)
+})
+
+test('a condition or an arrow lost in a redrawing is told; the same arrows written in another order are not', async () => {
+  const w = world({ rev: 1, base: null, story: story({ notes: [], open: [] }) })
+  const redraw = async (flow: string) => (await w.write({ id: ID, changes: { redraw: { rev: w.state.draft!.rev, flow } } })).replaced
+  assert.equal(await redraw('flowchart TD\n  s2{"在庫はあるか"} -->|いいえ| s4["注文する"]\n  s2 -->|はい| s3["渡す"]\n  s1["頼まれる"] --> s2'), undefined)
+  assert.deepEqual(await redraw('flowchart TD\n  s1["頼まれる"] --> s2{"在庫はあるか"}\n  s2 -->|いいえ| s3["渡す"]\n  s2 -->|はい| s4["注文する"]'),
+    [{ kind: 'arrow', at: 's2>s4', was: ['いいえ'], now: ['はい'] }, { kind: 'arrow', at: 's2>s3', was: ['はい'], now: ['いいえ'] }])
+  assert.deepEqual(await redraw('flowchart TD\n  s1["頼まれる"] --> s2{"在庫はあるか"}\n  s2 --> s3["渡す"]\n  s4["注文する"]'),
+    [{ kind: 'arrow', at: 's2>s3', was: ['いいえ'], now: [''] }, { kind: 'arrow', at: 's2>s4', was: ['はい'] }])
 })
 
 test('a box taken away: told, and its number is not another box\'s while its explanations are there', async () => {
   const w = world({ rev: 1, base: null, story: story() })
   const gone = await w.write({ id: ID, changes: { picture: [{ find: '\n  s2 -->|いいえ| s4["注文する"]', replace: '' }] } })
-  assert.deepEqual([gone.replaced, gone.next_number], [[{ kind: 'box', at: 's4', was: ['注文する'] }], 's5'])
+  assert.deepEqual([gone.replaced, gone.next_number], [[{ kind: 'box', at: 's4', was: ['注文する'] }, { kind: 'arrow', at: 's2>s4', was: ['いいえ'] }], 's5'])
   const again = (box: string, more = {}) => w.write({ id: ID, changes: { picture: [{ find: 's3["渡す"]', replace: `s3["渡す"] --> ${box}` }], ...more } })
   const said = await again('s4["部長に聞く"]')
   assert.deepEqual([said.code, said.boxes], ['EXPLAINED_BOX', [{ at: 's4', now: '部長に聞く' }]])

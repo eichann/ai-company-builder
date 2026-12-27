@@ -5,12 +5,12 @@
 import { randomUUID } from 'crypto'
 import { z } from 'zod'
 import { RECORD_ID_RE } from '../../../../shared/core/records'
-import { numberCheck, readFlow, workStoryProblems, WORK_STORY_FORMAT, type WorkStory } from '../../../../shared/core/work-story'
+import { numberCheck, place, readFlow, workStoryProblems, WORK_STORY_FORMAT, type WorkStory } from '../../../../shared/core/work-story'
 import { recordToolDisplay } from '../../../shared/acb-tool-displays'
 import { recordMentionHref } from '../../../shared/record-mentions'
 import type { RecordTurnAccess } from '../../records/api'
 import type { ExtraRecordTools, RecordToolDescriptor } from '../../records/tools'
-import { applyStoryChanges, nextNumber, spot, twoBoxes, type Replaced, type StoryChanges } from './changes'
+import { applyStoryChanges, nextNumber, twoBoxes, type Replaced, type StoryChanges } from './changes'
 
 /** The longest answer of a read; a longer story is read by its numbers. */
 const READ_MAX = 50_000
@@ -67,7 +67,7 @@ const INSTRUCTIONS =
   '次に聞く所は、答えの bare（説明がまだの箱）と open から、仕組みを作る時に止まる所を選ぶ。' +
   '裏で次を思い浮かべ、その仕事で効く抜けだけを聞く（一覧を見せない・順に埋めない）：目的と終わりの印、始まるきっかけ、見る資料、数字や日付が食い違った時の正しい方、関わる人、だれがしてよいか、判断の決め手、次へ移る条件と差し戻し、何日待ちいつ催促するか、例外、使う道具や場所、二度やったらどうなるか、前回からの学び、かかる時間。' +
   '箱ごとに、何を見て決めたかも聞く。「決まっていない」「分からない」は埋めず、その箱の open に残す。本人が「もういい」と言ったらそこで終え、残りは open に置く。' +
-  '答えを受け取るたびに書き、会話には「①〜③に書きました」のような1行と、作った時の link だけを出す。図や説明の全文を会話に書かない。答えに replaced がある時は、消えた物・替わった物を「③の『控えは紙』を消しました」のように1行で伝える。違うと言われたら、その番号から外して正しい番号へ移す。人に渡すのは、メンバーが画面で押す。あなたは渡せない。その仕事を話した人（記録の担当）がほかの人なら、直した物は、話した人への提案になると伝える。'
+  '答えを受け取るたびに書き、会話には「①〜③に書きました」のような1行と、作った時の link だけを出す。図や説明の全文を会話に書かない。答えに replaced がある時は、消えた物・替わった物を「③の『控えは紙』を消しました」のように1行で伝える（間に段を足して、つなぎ直しただけの矢印は言わなくてよい）。違うと言われたら、その番号から外して正しい番号へ移す。人に渡すのは、メンバーが画面で押す。あなたは渡せない。その仕事を話した人（記録の担当）がほかの人なら、直した物は、話した人への提案になると伝える。'
 
 interface StoryView {
   title: string
@@ -101,12 +101,12 @@ export function createWorkStoryTools(access: RecordTurnAccess, signal?: AbortSig
   }
 
   async function create(given: Pick<WorkStory, 'title' | 'trouble' | 'flow' | 'notes' | 'open'>): Promise<string> {
-    const numbered = (notes: WorkStory['notes']) => notes.map(n => ({ ...n, at: spot(n.at) }))
+    const numbered = (notes: WorkStory['notes']) => notes.map(n => ({ ...n, at: place(n.at) }))
     const story: WorkStory = { format: WORK_STORY_FORMAT, ...given, notes: numbered(given.notes), open: numbered(given.open), from: [] }
     const twice = twoBoxes(story.flow)
-    if (twice.length > 0) return err('この番号に、違う言葉の箱が2つあります。箱ごとに別の番号を付けてください。何も作っていません。', 'TWO_BOXES', { numbers: twice })
+    if (twice.length > 0) return err('同じ番号の箱が2つあるので、まだ何も作っていません\n箱ごとに別の番号を付けてください。', 'TWO_BOXES', { numbers: twice })
     const problems = workStoryProblems(story)
-    if (problems.length > 0) return err('仕事の説明の形になりませんでした。何も作っていません。', 'BAD_STORY', { problems: problems.slice(0, 20) })
+    if (problems.length > 0) return err('仕事の説明の形にならず、まだ何も作っていません', 'BAD_STORY', { problems: problems.slice(0, 20) })
     const made = await access.call('POST', '/work-stories', { story, requestId: newId() }, signal) as { id: string; rev: number }
     return JSON.stringify({ id: made.id, rev: made.rev, link: `[${story.title}](${recordMentionHref(made.id)})`, ...toAskNext(story) })
   }
@@ -121,7 +121,7 @@ export function createWorkStoryTools(access: RecordTurnAccess, signal?: AbortSig
       const done = applyStoryChanges(from.story, changes, { rev: from.rev, base: from.baseStory })
       if (!done.ok) return err(done.error, done.code, done)
       const takes = JSON.stringify(done.replaced)
-      if (meant !== null && takes !== meant) return err('同じ所が、ほかの相談で書き変わりました。もう一度読んでから直してください。何も変えていません。', 'DRAFT_MOVED')
+      if (meant !== null && takes !== meant) return err('同じ所がほかの相談で書き変わっていたので、まだ何も変えていません\nもう一度読んでから直してください。', 'DRAFT_MOVED')
       try {
         const saved = await access.call('PUT', `/work-stories/${encodeURIComponent(id)}/draft`, { story: done.story, rev: from.rev, base: from.base }, signal) as { rev: number }
         return JSON.stringify({
@@ -156,13 +156,13 @@ export function createWorkStoryTools(access: RecordTurnAccess, signal?: AbortSig
         const input = parsed.data as { id?: string; create?: Parameters<typeof create>[0]; changes?: StoryChanges }
         if (input.create && !input.id && !input.changes) return await create(input.create)
         if (input.id && input.changes && !input.create) return await change(input.id, input.changes)
-        return err('新しく作る時は create だけ、直す時は id と changes を渡してください。', 'BAD_INPUT')
+        return err('渡し方が正しくなく、まだ何も変えていません\n新しく作る時は create だけ、直す時は id と changes を渡してください。', 'BAD_INPUT')
       } catch (error) {
         const code = codeOf(error)
         if (code === null || !(error instanceof Error)) throw error
         // No answer to a write: it may have been saved. Never said to have failed.
         const unsure = spec === WRITE && (code === 'OFFLINE' || code === 'SERVER_ERROR')
-        return err(unsure ? '書けたかどうかを確かめられませんでした。もう一度書く前に、work_story_read か records_query で今の姿を確かめてください。' : error.message, code)
+        return err(unsure ? '書けたかどうかを確かめられませんでした\nもう一度書く前に、work_story_read か records_query で今の姿を確かめてください。' : error.message, code)
       }
     },
   }
@@ -181,7 +181,7 @@ function toAskNext(story: WorkStory, base: WorkStory | null = null) {
   return {
     next_number: nextNumber([story, base]),
     bare: bare.slice(0, BARE_NAMED).map(b => ({ at: b, words: boxes.get(b) })), bare_count: bare.length, open_count: story.open.length,
-    ...(loose.length > 0 ? { not_in_picture: [...new Set(loose.map(n => spot(n.at)))] } : {}),
+    ...(loose.length > 0 ? { not_in_picture: [...new Set(loose.map(n => place(n.at)))] } : {}),
     ...(boxes.size === 0 ? { picture_cannot_be_read: true } : {}),
   }
 }
@@ -191,7 +191,7 @@ export function readingOf(story: WorkStory, wanted: string[] | undefined, head: 
   if (!wanted) {
     const whole = JSON.stringify({ ...head, story, ...toAskNext(story, base) })
     if (whole.length <= READ_MAX) return whole
-    const places = (notes: WorkStory['notes']) => [...new Set(notes.map(n => spot(n.at)))]
+    const places = (notes: WorkStory['notes']) => [...new Set(notes.map(n => place(n.at)))]
     const trouble = story.trouble.length > TROUBLE_MAX ? { trouble_cut: `${story.trouble.slice(0, TROUBLE_MAX)}…（長いので途中まで。書き戻さないでください）` } : { trouble: story.trouble }
     return JSON.stringify({ ...head, title: story.title, ...trouble, flow: story.flow, from: story.from, explained_at: places(story.notes), open_at: places(story.open), ...toAskNext(story, base), too_long: '長いので、説明の文は入れていません。at で番号を指定して読んでください。' })
   }
@@ -200,16 +200,16 @@ export function readingOf(story: WorkStory, wanted: string[] | undefined, head: 
   const places: object[] = []
   let size = 0
   for (const [i, asked] of wanted.entries()) {
-    const at = spot(asked)
+    const at = place(asked)
     // A box with the arrows that start or end there; anything else is that place alone.
-    const here = (n: { at: string }) => spot(n.at) === at || (boxes.has(at) && spot(n.at).split('>').includes(at))
+    const here = (n: { at: string }) => place(n.at) === at || (boxes.has(at) && place(n.at).split('>').includes(at))
     const named = boxes.has(at) ? new RegExp(`(?<![\\p{L}\\p{N}_])${at}(?![\\p{L}\\p{N}_])`, 'u') : null
-    const place = { at, notes: story.notes.filter(here), open: story.open.filter(here), ...(named ? { picture_lines: lines.filter(l => named.test(l)) } : {}) }
-    size += JSON.stringify(place).length
+    const found = { at, notes: story.notes.filter(here), open: story.open.filter(here), ...(named ? { picture_lines: lines.filter(l => named.test(l)) } : {}) }
+    size += JSON.stringify(found).length
     // One place alone over the limit is still answered, cut: said so, for a cut text must not be written back.
     if (size > READ_MAX && i > 0) return JSON.stringify({ ...head, places, not_read: wanted.slice(i) })
-    if (size > READ_MAX) return JSON.stringify({ ...head, places: [], cut: `この番号の説明は長いので、途中までです。set で書き戻さないでください。\n${JSON.stringify(place).slice(0, READ_MAX)}`, not_read: wanted.slice(1) })
-    places.push(place)
+    if (size > READ_MAX) return JSON.stringify({ ...head, places: [], cut: `この番号の説明は長いので、途中までです。set で書き戻さないでください。\n${JSON.stringify(found).slice(0, READ_MAX)}`, not_read: wanted.slice(1) })
+    places.push(found)
   }
   return JSON.stringify({ ...head, places })
 }
