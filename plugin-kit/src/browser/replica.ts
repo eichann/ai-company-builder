@@ -36,8 +36,8 @@ export type ReplicaBuild = {
   pages: ReplicaPage[]
   sends: ReplicaSend[]
   /**
-   * What the real app does not do yet (plain words): a file field is drawn, but a send with a file is not one the app lets
-   * out today. `try` fails while any is here, so the sample never says a step works that the app would refuse.
+   * What the sample cannot show (plain words): a file field is drawn, but nothing is attached here (the real app sends one
+   * from the person's own copy: `files` of browser.yaml). `try` fails while any is here, so the sample never says such a step works.
    */
   notYet: string[]
 } | { ok: false; problems: string[] }
@@ -121,7 +121,7 @@ export function buildReplica(site: SiteShape, skillText: string | null, values: 
   const find = valueFinder(values)
   const pages: ReplicaPage[] = site.pages.map(p => ({ path: p.path, html: p.kind === 'read' ? readHtml(site, p, find) : pageHtml(site, p, declaration.writes[(frameOfPage(declaration, p) as number) - 1]) }))
   if (site.login === 'shared') pages.unshift({ path: '/', html: loginHtml(site) })
-  const notYet = site.pages.flatMap(p => p.kind === 'read' ? [] : p.fields.filter(f => f.kind === 'file').map(f => `「${p.title}」の「${f.label}」：ファイルを添付して送ることは、今のアプリではまだできません（見本では欄の形だけ見せます）。`))
+  const notYet = site.pages.flatMap(p => p.kind === 'read' ? [] : p.fields.filter(f => f.kind === 'file').map(f => `「${p.title}」の「${f.label}」：ファイルを添付して送る所は、見本の画面では確かめられません（欄の形だけ見せます）。本物のアプリの事前テストで確かめます。`))
   return { ok: true, pages, sends, notYet }
 }
 
