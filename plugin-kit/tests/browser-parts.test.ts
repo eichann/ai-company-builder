@@ -119,7 +119,11 @@ test('使っている業務は、それぞれの新しい版だけから数え�
   const dir = join(plugins, 'broken@1.0.0')
   mkdirSync(dir)
   writeFileSync(join(dir, 'plugin.yaml'), 'id: [')
-  assert.match(partListLines(search()).join('\n'), /broken@1\.0\.0（plugin\.yaml が読めないので、使っている/)
+  // Wherever users are listed, a plugin that cannot be read is told.
+  const s = search()
+  const course = s.found.find(p => p.name === 'course-entry')!
+  for (const lines of [partListLines(s), partSpecLines(partSpec(course, s)), partChangeLines(course, course.dir, s).lines]) assert.match(lines.join('\n'), /分かりません: .*broken@1\.0\.0/)
+  assert.match(partSpecLines(partSpec(course, s)).join('\n'), /読めた業務の中にはありません/)
   rmSync(dir, { recursive: true })
 })
 
@@ -151,11 +155,11 @@ test('動かなくなる変更は、使っている業務の名前と一緒に�
   mkdirSync(was, { recursive: true })
   writeFileSync(join(was, 'operation.yaml'), but(ORDERS, 'label: 出荷日, kind: date', 'label: 出荷日, kind: code'))
   const part = search().found.find(p => p.name === 'shipment-status')!
-  const r = partChangeLines(part, was)
+  const r = partChangeLines(part, was, search())
   assert.equal(r.ok, false)
   assert.equal(r.lines.filter(l => l.includes('備品の購入申請')).length, 2)
-  assert.equal(partChangeLines(part, part.dir).ok, true)
-  assert.equal(partChangeLines(part, join(home, 'gone')).ok, false)
+  assert.equal(partChangeLines(part, part.dir, search()).ok, true)
+  assert.equal(partChangeLines(part, join(home, 'gone'), search()).ok, false)
 })
 
 test('本番の前の一覧は、読むだけの手順も受け取り、「見るだけ」のサイトとして出す（承認も事前テストも言わない）', () => {
@@ -183,6 +187,12 @@ test('コマンドから：一覧・1つの中身・直した時の確かめ・�
   assert.equal(kit('connectors', 'nobody', ...at).status, 1)
   assert.equal(kit('connectors', 'shipment-status', ...at, '--before', join('was', 'shipment-status', 'operation.yaml')).status, 1)
   assert.equal(kit('connectors', 'shipment-status', ...at, '--before', join('company', '.claude', 'skills', 'shipment-status')).status, 0)
+  // A folder that is not there is not the one around it.
+  assert.equal(kit('connectors', 'shipment-status', ...at, '--before', join('company', '.claude', 'skills', 'shipment-status', 'gone')).status, 1)
+  // Two declarations of one Skill are not one of them.
+  const course = join('company', '.claude', 'skills', 'course-entry')
+  writeFileSync(join(home, course, 'old.yaml'), TRAINING_WRITES)
+  assert.match(kit('go-live', join('plugins', 'chase-late@0.2.0'), join(course, 'browser.yaml'), join(course, 'old.yaml')).stderr, /「course-entry」が2つ/)
   const live = kit('go-live', join('plugins', 'chase-late@0.2.0'), join('company', '.claude', 'skills', 'shipment-status', 'operation.yaml'))
   assert.equal(live.status, 0, live.stderr)
 })

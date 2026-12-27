@@ -28,6 +28,8 @@ export interface PartSearch {
   /** Where Skills were looked for, and where the plugins that use them were. */
   looked: Array<{ dir: string; there: boolean }>
   usesLooked: string
+  /** Plugins that cannot be read: what they use is not known, so a list of users is never said to be whole beside them. */
+  usesUnread: string[]
   unreadable: Array<{ dir: string; why: string }>
 }
 
@@ -66,12 +68,12 @@ export function readPart(dir: string): Omit<FoundPart, 'usedBy'> | null | string
 const foldersIn = (dir: string) => readdirSync(dir).sort().map(n => join(dir, n)).filter(p => statSync(p).isDirectory())
 
 /** Which steps of the plugins in `dir` (the newest version of each) name which Skill. */
-function usesIn(dir: string, unreadable: PartSearch['unreadable']): Map<string, PartUse[]> {
+function usesIn(dir: string, unread: string[]): Map<string, PartUse[]> {
   const newest = new Map<string, { version: string; uses: Array<[string, PartUse]> }>()
   for (const p of existsSync(dir) ? foldersIn(dir).filter(d => PLUGIN_PACKAGE_DIR_RE.test(basename(d))) : []) {
     const m = parsePluginManifest(textOf(join(p, 'plugin.yaml')) ?? '')
     // A plugin that cannot be read may be a user too: said, never counted as none.
-    if (!m.ok) { unreadable.push({ dir: p, why: 'plugin.yaml が読めないので、使っているブラウザの手順が分かりません' }); continue }
+    if (!m.ok) { unread.push(p); continue }
     const { id, version, label, steps } = m.value
     const had = newest.get(id)
     if (had && comparePluginVersions(had.version, version) >= 0) continue
@@ -92,14 +94,15 @@ export function findParts(cwd: string, skills: string | null, plugins: string | 
   const place = skills === null || existsSync(inside) ? inside : given
   const usesLooked = resolve(cwd, plugins ?? '.')
   const unreadable: PartSearch['unreadable'] = []
-  const uses = usesIn(usesLooked, unreadable)
+  const usesUnread: string[] = []
+  const uses = usesIn(usesLooked, usesUnread)
   const found: FoundPart[] = []
   for (const dir of existsSync(place) ? foldersIn(place) : []) {
     const part = readPart(dir)
     if (typeof part === 'string') unreadable.push({ dir, why: part })
     else if (part) found.push({ ...part, usedBy: uses.get(part.name) ?? [] })
   }
-  return { found, looked: [{ dir: place, there: existsSync(place) }], usesLooked, unreadable }
+  return { found, looked: [{ dir: place, there: existsSync(place) }], usesLooked, usesUnread, unreadable }
 }
 
 const NOT_KNOWN = 'このコマンドでは分かりません'
@@ -111,7 +114,7 @@ export interface PartSpec {
   runs: string; started: string
   /** How a write is approved, and what is known once it went. */
   approval: string; proof: string
-  usedBy: PartUse[]; usesLooked: string
+  usedBy: PartUse[]; usesLooked: string; usesUnread: string[]
   /** Other Skills of the same site: looked at before one more is made. */
   sameSite: string[]
   /** Never read out of files, so never said as yes. */
@@ -135,7 +138,7 @@ export function partSpec(p: FoundPart, all: PartSearch): PartSpec {
       : `オーナーか管理者が書き込み先を承認。${pressed === writes.length ? '送る前に、毎回人が中身を見て押す' : pressed > 0 ? `${writes.length} つのうち ${pressed} つは、送る前に毎回人が中身を見て押す` : '人が押すかどうかは、承認の形で決まる'}`,
     proof: writes.length === 0 ? '読んだ内容はカードに出て、人が確かめます'
       : p.declaration!.afterRead.length > 0 ? '書いた後に読み直して比べます。一致しない時と読めない時は「確かめられなかった」です' : '書いた後の読み直しがありません（after_read なし）。サイトが受け付けた事までしか分かりません',
-    usedBy: p.usedBy, usesLooked: all.usesLooked,
+    usedBy: p.usedBy, usesLooked: all.usesLooked, usesUnread: all.usesUnread,
     sameSite: all.found.filter(o => o !== p && siteOfPart(o) === siteOfPart(p)).map(o => o.name),
     approvedInCompany: NOT_KNOWN, mayUse: NOT_KNOWN,
   }
@@ -143,6 +146,8 @@ export function partSpec(p: FoundPart, all: PartSearch): PartSpec {
 
 const KIND: Readonly<Record<string, string>> = { code: '番号', text: '文字', number: '数', date: '日付', choice: '選ぶ' }
 const itemLine = (i: PartItem) => `${i.name}「${i.label}」: ${KIND[i.kind]}${i.options ? `（${i.options.join(' / ')}）` : ''}${i.key ? '・どの1件かを決める' : ''}${i.required ? '' : '・無いこともある'}`
+/** Said wherever users are listed, before "none" is believed. */
+const unreadLines = (dirs: readonly string[]) => dirs.map(d => `plugin.yaml が読めないので、この業務が使っているかは分かりません: ${d}`)
 const useLine = (u: PartUse) => `${u.plugin} ${u.version} の「${u.step}」`
 
 export function partSpecLines(s: PartSpec): string[] {
@@ -154,7 +159,7 @@ export function partSpecLines(s: PartSpec): string[] {
     ]),
     ...(s.files.length > 0 ? [`付けるファイル: ${s.files.join('、')}`] : []),
     `動く所: ${s.runs}`, `始め方: ${s.started}`, `承認: ${s.approval}`, `済んだ事の確かめ: ${s.proof}`,
-    `使っている業務: ${s.usedBy.map(useLine).join('、') || 'ありません'}（見た場所: ${s.usesLooked}）`,
+    `使っている業務: ${s.usedBy.map(useLine).join('、') || (s.usesUnread.length > 0 ? '読めた業務の中にはありません' : 'ありません')}（見た場所: ${s.usesLooked}）`, ...unreadLines(s.usesUnread),
     ...(s.sameSite.length > 0 ? [`同じサイトのほかの手順: ${s.sameSite.join('、')}`] : []),
     `会社で承認されているか: ${s.approvedInCompany}`, `使う人に許可があるか: ${s.mayUse}`, '',
     '今の ACB のアプリは、渡す物・返る物の説明をまだ読みません。記録のどの欄を渡し、どの欄に残すかは、手順書（steps/）に書きます。',
@@ -166,13 +171,14 @@ export function partListLines(s: PartSearch): string[] {
     'ブラウザの手順（会社の Skill。手順の browser_skills に名前を書いて使う）:',
     ...(s.found.length > 0 ? s.found.map(p => `- ${p.name}「${p.operation?.label ?? '説明書がまだありません'}」 ${p.declaration ? 'サイトを変える' : '読むだけ'}・${siteOfPart(p)}・使っている業務 ${new Set(p.usedBy.map(u => u.plugin)).size}`) : ['見つかりませんでした。']),
     `見た場所: ${s.looked.map(l => `${l.dir}${l.there ? '' : '（ありません）'}`).join('、')}`,
+    ...unreadLines(s.usesUnread),
     ...s.unreadable.map(u => `読めませんでした: ${u.dir}（${u.why}）`),
     s.found.length > 0 ? 'くわしくは: acb-kit connectors <手順の名前>。新しく作る前に、近い物をここで開き、どこが違って使えないのかを人に言います。' : '会社のフォルダにあるなら: acb-kit connectors --skills <会社のフォルダ>',
   ]
 }
 
 /** `connectors <name> --before <the Skill's folder as it was>`: may the businesses that use it go on as they are? */
-export function partChangeLines(p: FoundPart, beforeDir: string): { ok: boolean; lines: string[] } {
+export function partChangeLines(p: FoundPart, beforeDir: string, all: Pick<PartSearch, 'usesUnread'>): { ok: boolean; lines: string[] } {
   const was = readPart(beforeDir)
   if (was === null || typeof was === 'string') return { ok: false, lines: [`前の手順を読めません: ${beforeDir}${was ? `（${was}）` : ''}`] }
   if (!was.operation || !p.operation) return { ok: false, lines: [`比べられません。${was.operation ? '今' : '前'}の手順に ${BROWSER_SKILL_OPERATION_FILE} がありません。`] }
@@ -186,10 +192,10 @@ export function partChangeLines(p: FoundPart, beforeDir: string): { ok: boolean;
       ...(breaks.length > 0 ? ['使っている業務が動かなくなる変更です。前の形を残すか、別の名前の Skill にしてください:', ...breaks.map(b => `✗ ${b}`)] : []),
       ...(asks.length > 0 ? ['意味が変わっていないか、使っている業務の人に確かめてください:', ...asks.map(a => `- ${a}`)] : []),
       ...(breaks.length + asks.length === 0 ? ['渡す物と返る物は、前のまま使えます。画面のたどり方と書き込み先の変更は、ここでは比べていません。'] : []),
-      '使っている業務:', ...users,
+      '使っている業務:', ...users, ...unreadLines(all.usesUnread),
     ],
   }
 }
 
-/** The Skill's folder a given file or folder is of. */
-export const skillDirOf = (path: string): string => (existsSync(path) && statSync(path).isDirectory() ? path : dirname(path))
+/** The Skill's folder a given file or folder is of; a path that is not there stays itself, never the folder around it. */
+export const skillDirOf = (path: string): string => (!existsSync(path) || statSync(path).isDirectory() ? path : dirname(path))

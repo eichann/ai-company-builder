@@ -283,7 +283,7 @@ async function run(argv: string[]): Promise<number> {
       if (pos[0] && !one && !part) { console.error(`「${pos[0]}」という連携もブラウザの手順も、見つかりませんでした。`); for (const line of [...listLines(found), '', ...partListLines(parts)]) console.error(line); return 1 }
       if (flags.before !== undefined) {
         if (!part || typeof flags.before !== 'string') { console.error('使い方: acb-kit connectors <ブラウザの手順の名前> --before <前の手順のフォルダ>'); return 2 }
-        const change = partChangeLines(part, skillDirOf(flags.before))
+        const change = partChangeLines(part, skillDirOf(flags.before), parts)
         for (const line of change.lines) (change.ok ? console.log : console.error)(line)
         return change.ok ? 0 : 1
       }

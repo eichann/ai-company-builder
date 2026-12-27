@@ -108,7 +108,7 @@ export function goLiveList(manifestText: string, skills: ReadonlyArray<{ name: s
   const given = skills.map(s => s.name)
   for (const name of new Set(given.filter((n, i) => given.indexOf(n) !== i))) problems.push(`Skill「${name}」が2つ渡されています。会社の中で同じ名前の Skill は区別できないので、どちらかの名前を変えてください。`)
   if (usedBy.size > 0) {
-    for (const [name, labels] of usedBy) if (!given.includes(name)) problems.push(`手順「${labels.join('」「')}」が使う Skill「${name}」の browser.yaml（読むだけの手順なら operation.yaml）も渡してください。`)
+    for (const [name, labels] of usedBy) if (!given.includes(name)) problems.push(`手順「${labels.join('」「')}」が使う Skill「${name}」の browser.yaml も渡してください（読むだけの手順なら operation.yaml）。`)
     for (const name of new Set(given)) if (!usedBy.has(name)) problems.push(`Skill「${name}」は、どの手順も使っていません。使う手順の browser_skills に書くか、渡さないでください。`)
   }
   const hosts = new Map<string, BrowserOperationLevel>()
@@ -206,11 +206,10 @@ export function goLiveCommand(pos: string[]): number {
   // One Skill's two files may both be given: its folder is read once.
   const skills: Array<{ name: string; text: string | null; operation: string | null }> = []
   for (const f of skillFiles) if (!existsSync(f)) { console.error(`✗ ${f} を読めません。`); return 1 }
-  for (const d of new Set(skillFiles.map(f => resolve(skillDirOf(f))))) {
-    // A `browser.yaml` kept under another name is still read as the one given.
-    const named = skillFiles.find(f => resolve(dirname(f)) === d && f.endsWith('.yaml') && !['browser.yaml', 'operation.yaml'].includes(basename(f)))
-    skills.push({ name: basename(d), text: readText(named ?? join(d, 'browser.yaml')), operation: readText(join(d, 'operation.yaml')) })
-  }
+  // A `browser.yaml` kept under another name is one of its own: beside the folder's, two of one name are refused below.
+  const itself = (f: string) => ['browser.yaml', 'operation.yaml'].includes(basename(f)) || skillDirOf(f) === f
+  for (const f of new Set(skillFiles.filter(f => !itself(f)).map(f => resolve(f)))) skills.push({ name: basename(dirname(f)), text: readText(f), operation: null })
+  for (const d of new Set(skillFiles.filter(itself).map(f => resolve(skillDirOf(f))))) skills.push({ name: basename(d), text: readText(join(d, 'browser.yaml')), operation: readText(join(d, 'operation.yaml')) })
   const r = goLiveList(manifest, skills, unapprovedBeside(dir))
   if (!r.ok) { for (const p of r.problems) console.error(`✗ ${p}`); return 1 }
   console.log('本番で使う前にやること（ACB の中で、書いてある人が行います）：')
