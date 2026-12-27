@@ -820,13 +820,15 @@ describe('what stops it', () => {
     await w.until(x => x.phase === 'finished')
     assert.deepEqual(w.site.map(s => s.kind), ['desk', 'desk', 'desk2', 'desk2', 'desk2', 'desk2'])
   })
-  it('the site shows something else than was sent: that row is in, the rest waits', async () => {
-    const w = world(FURNITURE, { end: n => (n === 3 ? { kind: 'done', business: 'differs' } : null) })
-    await w.toRest()
-    await w.pressRest()
-    const v = await w.until(x => x.phase === 'stopped')
-    assert.deepEqual([v.stop?.kind, states(v).filter(s => s === 'done').length], ['could-not', 3])
-  })
+  for (const [business, why] of [['differs', T.differs(2)], ['still-before', T.stillBefore(2)]] as const) {
+    it(`read back as ${business}: the site took that row, and the rest waits`, async () => {
+      const w = world(FURNITURE, { end: n => (n === 3 ? { kind: 'done', business } : null) })
+      await w.toRest()
+      await w.pressRest()
+      const v = await w.until(x => x.phase === 'stopped')
+      assert.deepEqual([v.stop, states(v).filter(s => s === 'done').length, w.site.length], [{ kind: 'could-not', why }, 3, 3])
+    })
+  }
   for (const [how, answer] of [['in', 200], ['refused by the site', 422]] as const) {
     it(`the row is ${how}, and the login was out after it: it is never told as not sent, and the login goes on with the others`, async () => {
       const w = world(FURNITURE, { account: () => 'mark-a', unchanged: true, site: n => (n === 3 ? answer : 200), after: n => (n === 3 ? { kind: 'stopped', why: 'need-login' } : null) })

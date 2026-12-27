@@ -463,6 +463,8 @@ export interface Sites {
     cut: { in: number; saved: boolean } | null
     /** The login runs out once the n-th row from now is in. */
     signOutIn: number
+    /** The seats answer each row's number and have it at an address of its own, this long after it was taken; `never`: that row (from 1) is not shown. */
+    shows: { afterMs: number; never?: number; taken: number[] } | null
   }
   /** Writes that carried a file, as the site received them (path and body). */
   attach: Array<{ path: string; body: string }>
@@ -471,7 +473,7 @@ export interface Sites {
 
 export async function startSites(certDir: string, ports: { site: number; evil: number; udp: number }): Promise<Sites> {
   const tls = { key: fs.readFileSync(path.join(certDir, 'key.pem')), cert: fs.readFileSync(path.join(certDir, 'cert.pem')) }
-  const state: Sites = { hits: [], lstep: { 201: ['300'], 202: [] }, evilConnections: 0, udpPackets: 0, work: [], flow: [], rows: [], rowsWay: { account: 'acct-1', signedOut: false, cut: null, signOutIn: 0 }, attach: [], close: () => {} }
+  const state: Sites = { hits: [], lstep: { 201: ['300'], 202: [] }, evilConnections: 0, udpPackets: 0, work: [], flow: [], rows: [], rowsWay: { account: 'acct-1', signedOut: false, cut: null, signOutIn: 0, shows: null }, attach: [], close: () => {} }
   const record = (req: import('node:http').IncomingMessage, body: string) =>
     state.hits.push({ host: (req.headers.host ?? '').split(':')[0], method: req.method ?? '', path: req.url ?? '/', body })
 
@@ -569,7 +571,17 @@ export async function startSites(certDir: string, ports: { site: number; evil: n
         const json = post && url === '/rows/seats'
         res.setHeader('content-type', json ? 'application/json' : 'text/html; charset=utf-8')
         const page = url === '/rows/seats' ? ROWS_SEATS_PAGE : ROWS_GOODS_PAGE(post ? '登録しました' : '')
+        if (json && way.shows) { res.end(`{"id":${way.shows.taken.push(Date.now())}}`); return }
         res.end(json ? '{"ok":true}' : page.replace('<title>', `<meta name="rows-account" content="${way.account}"><title>`))
+        return
+      }
+      if (host === 'op.test' && url.startsWith('/rows/seats/') && state.rowsWay.shows) {
+        const { afterMs, never, taken } = state.rowsWay.shows
+        const n = Number(url.slice('/rows/seats/'.length))
+        const row = state.rows.filter(r => r.path === '/rows/seats').slice(-taken.length)[n - 1]
+        const there = row !== undefined && n !== never && Date.now() - taken[n - 1] >= afterMs
+        res.writeHead(there ? 200 : 404, { 'content-type': 'application/json' })
+        res.end(there ? row.body : '{}')
         return
       }
       if (host === 'op.test' && (url === '/rows/orders' || url === '/rows/kept')) {

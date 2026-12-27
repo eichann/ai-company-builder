@@ -31,7 +31,8 @@ import {
   BROWSER_TRIAL_WORDS as TW, workTrialCard, workTrialSeenOf, workWindowSend,
 } from '../shared/browser-frame-writes'
 import { cardChecks } from '../src/features/browser-plans/model'
-import { workEndAfterRefusals, workBusinessOf } from '../shared/browser-work-outcome'
+import { createLookAgain, LOOK_AGAIN_AT_MS } from '../electron/features/browser/look-again'
+import { stillBefore, workEndAfterRefusals, workBusinessOf, type AfterReadResult } from '../shared/browser-work-outcome'
 import { FRAMES_UNREAD_FOR_AI, readBrowserPageSnapshot, type BrowserBrowseSurface, type BrowserPageSnapshot, type BrowserPageWords } from '../shared/browser-browse'
 import { readBrowserCard } from '../shared/browser-inspection'
 import { browserNeverReadFits, browserWriteAnswerKind, browserWriteTarget } from '../../shared/core/browser-frame-match'
@@ -589,6 +590,11 @@ interface WorkWorld {
   signInFrom?: number
   /** The site's other window made the write: whether it is open behind the one the operator is shown, and what it shows. */
   heldPage?: Partial<NonNullable<HeldPageWrite['page']>>
+  /** When what the site does not show yet is looked for again (absent: never). */
+  lookAgainAtMs?: number[]
+  /** The site's answer to a read: over `reads`, by how often this address was read (from 1). */
+  readAnswer?: (address: string, nth: number) => { status: number; body: string } | null
+  readCounts?: Record<string, number>
   /** The account marker's digest each read gives, in order (the last one repeats); absent: the window cannot read it. */
   accounts?: Array<string | null>
   /** How often the window was asked for the account marker. */
@@ -755,11 +761,12 @@ function workWorld(over: Partial<WorkWorld> = {}) {
   const wiring = wireBrowserWork({
     aiSwitch: () => true, userId: () => w.user ?? 'u-1', context, stopped: () => false, window: () => (shown ? surface : null), registered: () => true,
     ...(w.reopens !== undefined ? { openWindow: async () => { w.calls.push('openWindow'); shown = w.reopens!; return shown ? { kind: 'opened' as const } : { kind: 'none' as const, loginRemoved: false } } } : {}),
-    reader: () => shown ? ({ async read(address) { w.calls.push(`read ${address}`); return w.reads[address] !== undefined ? { status: 200, body: w.reads[address] } : { status: 404, body: '' } }, closed: () => false }) : null,
+    reader: () => shown ? ({ async read(address) { w.calls.push(`read ${address}`); const n = (w.readCounts ??= {})[address] = (w.readCounts[address] ?? 0) + 1; const own = w.readAnswer?.(address, n); if (own === null) throw new Error('no answer'); if (own) return own; return w.reads[address] !== undefined ? { status: 200, body: w.reads[address] } : { status: 404, body: '' } }, closed: () => false }) : null,
     api: api as never, operator: () => operator, cliPath: () => '/bin/claude', parentEnv: () => ({}),
     ...(w.idleMaxMs !== undefined ? { idleMaxMs: w.idleMaxMs } : {}),
     writeStartMs: w.writeStartMs ?? 20,
     pressGapMs: w.pressGapMs ?? 50,
+    lookAgainAtMs: w.lookAgainAtMs ?? [],
     ...(w.now ? { now: w.now } : {}),
     ...(w.toolset ? { toolset: () => w.toolset! } : {}),
     ...(w.onWaiting ? { onWaiting: w.onWaiting } : {}),
@@ -2194,6 +2201,82 @@ test('the read-back: a write whose answer was lost is found done when its own ad
     assert.equal(not.w.calls.includes('frameReport done read-back'), false, `${before} → ${after}`)
     assert.equal(words, workWordsForAi({ kind: 'unknown' }, [], [], [], false, [], DOUBT_LATER))
   }
+})
+
+/** The Skill's one frame writes to /coupons, and names where it is read after. */
+const SLOW = { frameStart: () => ({ kind: 'ok' as const, value: started({ needsApproval: false, afterRead: ['/coupons'] }) }), lookAgainAtMs: [10, 20, 30, 40] }
+const OLD = { status: 200, body: '{"title":"秋のクーポン","seen":1}' }
+const NEW = { status: 200, body: '{"title":"冬のクーポン","seen":2}' }
+
+test('a site slow to show a write: what is not there yet is only read again, four times, and never sent again', async () => {
+  // The first two reads are before the write: as the work begins, and right before it leaves. A clock of the page's own moves with every read.
+  for (const [name, notYet] of [['as before', (n: number) => ({ status: 200, body: `{"title":"秋のクーポン","seen":${n}}` })], ['nothing there', () => ({ status: 404, body: '' })], ['no answer', () => null], ['an error of the site', () => ({ status: 503, body: '' })]] as const) {
+    for (const answered of [true, false]) {
+      const at = (shownFrom: number) => workWorld({
+        ...SLOW, answers: [CLICK_SAVE, DONE_PLAIN], ...(answered ? {} : { site: { requests: [], answer: () => null } }),
+        readAnswer: (_a, n) => (n <= 2 ? OLD : n >= shownFrom ? NEW : notYet(n)),
+      })
+      const seen = at(6)
+      await seen.tool.execute({ site: HOST, task: 'x', skill: 'coupons' })
+      const result = viewOf(seen.wiring)!
+      // One whose answer was lost is read once more, for its card.
+      assert.deepEqual([seen.w.site.requests.length, seen.w.readCounts], [1, { '/coupons': answered ? 6 : 7 }], `${name} ${answered}: stops looking once it is seen`)
+      assert.deepEqual([result.result!.unknown, result.card!.headline.includes(answered ? CW.done : CW.readBackDone)], [[], true], `${name} ${answered}`)
+      const never = at(99)
+      const said = await never.tool.execute({ site: HOST, task: 'x', skill: 'coupons' })
+      assert.deepEqual([never.w.site.requests.length, never.w.readCounts], [1, { '/coupons': 7 }], `${name} ${answered}: two before, one at once, four more`)
+      const last = viewOf(never.wiring)!
+      if (!answered) assert.ok(said.startsWith(W.unknown) && last.result!.confirm, 'the person is asked')
+      else if (name === 'as before') assert.deepEqual([said.startsWith(W.doneStillBefore), last.card!.headline, last.card!.state], [true, CW.doneStillBefore, 'ng'])
+      else assert.ok(said.startsWith(W.doneOnward(false)), said)
+    }
+  }
+})
+
+test('not waited for: a value the site wrote another way, a page that is no data, a login asked for, a write that can prove nothing', async () => {
+  for (const after of [{ status: 200, body: '{"title":"冬のクーポン（済）"}' }, { status: 200, body: '<p>一覧</p>' }, { status: 302, body: '' }, { status: 403, body: '' }]) {
+    const t = workWorld({ ...SLOW, answers: [CLICK_SAVE, DONE_PLAIN], readAnswer: (_a, n) => (n <= 2 ? OLD : after) })
+    await t.tool.execute({ site: HOST, task: 'x', skill: 'coupons' })
+    assert.deepEqual(t.w.readCounts, { '/coupons': 3 }, JSON.stringify(after))
+  }
+  const already = workWorld({ ...SLOW, answers: [CLICK_SAVE], site: { requests: [], answer: () => null }, readAnswer: () => NEW })
+  await already.tool.execute({ site: HOST, task: 'x', skill: 'coupons' })
+  assert.deepEqual(already.w.readCounts, { '/coupons': 3 }, 'it was so before')
+})
+
+test('still as before is not taken back by a last look without an answer, and the turn goes on to no other site', async () => {
+  const t = workWorld({ ...SLOW, answers: [CLICK_SAVE, DONE_PLAIN], readAnswer: (_a, n) => (n < 7 ? OLD : null) })
+  const said = await t.tool.execute({ site: HOST, task: 'x', skill: 'coupons' })
+  assert.ok(said.startsWith(W.doneStillBefore), said)
+})
+
+test('a stop while waiting ends the wait: no further look', async () => {
+  const t = workWorld({ ...SLOW, lookAgainAtMs: [60_000], answers: [CLICK_SAVE, DONE_PLAIN], abortAfterMs: 700, readAnswer: () => OLD })
+  const began = performance.now()
+  await t.tool.execute({ site: HOST, task: 'x', skill: 'coupons' })
+  assert.ok(performance.now() - began < 5_000)
+  assert.deepEqual([t.w.readCounts, t.w.site.requests.length], [{ '/coupons': 3 }, 1])
+})
+
+test('all that is looked for shares the four times, from the first look: 1, 3, 10 and 30 seconds', async () => {
+  assert.deepEqual(LOOK_AGAIN_AT_MS, [1_000, 3_000, 10_000, 30_000])
+  const again = createLookAgain(() => true, [40, 80])
+  const began = performance.now()
+  const at: number[] = []
+  const look = async () => { at.push(performance.now() - began); return false }
+  await again(look)
+  await again(look)
+  assert.equal(at.length, 4)
+  assert.ok(at[1] >= 39 && at[2] >= 79 && at[3] - at[2] < 30, at.join())
+})
+
+test('stillBefore: every field that differs reads as before the write, by the fields sent alone', () => {
+  const r = (before: AfterReadResult['before'], after: Array<[string, string]>) => ({ pattern: '/x', before, after, sent: { a: '1', b: '2' } })
+  assert.equal(stillBefore(r([['a', '0'], ['b', '0'], ['at', '9:00']], [['a', '0'], ['b', '0'], ['at', '9:01']])), true)
+  assert.equal(stillBefore(r([['a', '0'], ['b', '0']], [['a', '1'], ['b', '0']])), true, 'one shows before the other')
+  assert.equal(stillBefore(r([['a', '0'], ['b', '0']], [['a', '5'], ['b', '0']])), false, 'it became something else')
+  assert.equal(stillBefore(r([['a', '0'], ['b', '0']], [['a', '1'], ['b', '2']])), false, 'it is there')
+  for (const none of [null, 'created'] as const) assert.equal(stillBefore(r(none, [['a', '0'], ['b', '0']])), false)
 })
 
 test('readBackLanded: every sent value and a change, on the whole answers, nothing less', () => {

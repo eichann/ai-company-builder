@@ -49,6 +49,8 @@ export async function openRowsList(o: {
   csv?: string
   /** The name of the page's `<meta>` that says whose account it is, where the Skill has one. */
   marker?: string
+  /** Where a row is read again once it was sent, where the Skill says one (`after_read`); it is then read as the app does. */
+  readBack?: string
 }) {
   const { shell, sites, subject } = o
   // A window of its own: what goes wrong with one page never reaches the other.
@@ -75,7 +77,7 @@ export async function openRowsList(o: {
         runId: `bf_${String(runs).padStart(32, subject.submit === '登録' ? '0' : '1')}`, state: 'open', endReason: null, host: 'op.test', source: 'skill', skill: 'rows', planHash: `sha256:${'e'.repeat(64)}`,
         needsApproval: false, approval: 'pre_approved', createdAt: '', expiresAt: new Date(Date.now() + 3_600_000).toISOString(), endedAt: null,
         frames: [{ frame: 1, method: 'POST', path: subject.page, query: null, fields: {}, max: 1, used: 0, left: 1, bind: subject.bind }], writes: [],
-        approvalToken: null, afterRead: [], neverRead: [], ...(o.marker ? { accountMarker: o.marker } : {}),
+        approvalToken: null, afterRead: o.readBack ? [o.readBack] : [], neverRead: [], ...(o.marker ? { accountMarker: o.marker } : {}),
       })
     },
     async framePromise() { return ok({ made: true }) },
@@ -115,7 +117,7 @@ export async function openRowsList(o: {
   const wire = (kept: string) => {
     const works = wireBrowserWork({
       aiSwitch: () => true, userId: () => 'u-1', context: createBrowserContext({ userId: () => 'u-1', aiSwitch: () => true }),
-      stopped: () => false, window: () => win.browse, reader: () => ({ async read() { return { status: 404, body: '' } }, closed: () => false }),
+      stopped: () => false, window: () => win.browse, reader: () => (o.readBack ? win.preview : { async read() { return { status: 404, body: '' } }, closed: () => false }),
       registered: () => true, api: api as never, operator: () => operator, cliPath: () => '/bin/true', parentEnv: () => ({}),
       writeStartMs: 300,
     })
