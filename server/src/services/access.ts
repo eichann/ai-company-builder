@@ -52,8 +52,8 @@ export function requireOwner(member: Member, error: string): Outcome<Member> {
 }
 
 export interface AccessPolicy {
-  /** The membership, or null. */
-  memberOf(companyId: string, userId: string): Member | null
+  /** The membership, or null; `recordsWithin`: kept to these records (`Member.recordsWithin`). */
+  memberOf(companyId: string, userId: string, recordsWithin?: ReadonlySet<string>): Member | null
   member(companyId: string, userId: string): Outcome<Member>
   fullAccessMember(companyId: string, userId: string, error: string): Outcome<Member>
   /**
@@ -76,7 +76,10 @@ export function memberNow(roleOf: (companyId: string, userId: string) => Role | 
 }
 
 export function createAccessPolicy(memberships: MembershipRepository): AccessPolicy {
-  const memberOf = (companyId: string, userId: string): Member | null => memberNow((c, u) => memberships.roleOf(c, u), companyId, userId)
+  const memberOf = (companyId: string, userId: string, recordsWithin?: ReadonlySet<string>): Member | null => {
+    const member = memberNow((c, u) => memberships.roleOf(c, u), companyId, userId)
+    return member && recordsWithin ? { ...member, recordsWithin } : member
+  }
   return {
     memberOf,
     member(companyId, userId) {

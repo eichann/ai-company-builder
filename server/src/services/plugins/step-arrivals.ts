@@ -15,7 +15,6 @@ import { AI_TURN_BASE_ROUTES, pluginStepWrite } from '../../../shared/core/ai-tu
 import { DEFAULT_COMPANY_TIME_ZONE, companyNow, companyTimeMs } from '../../../shared/core/calendar'
 import { jobStepRouteAllowed } from '../../../shared/core/jobs'
 import { isArrivalStep, type ArrivalStep, type PluginManifest, type PluginStepProcedurePin } from '../../../shared/core/plugins'
-import { recordReachOf } from '../../../shared/core/plugin-step-runs'
 import type { TypeDefinition } from '../../../shared/core/record-types'
 import { STEP_ARRIVAL_WAIT_MS } from '../../../shared/core/triggers'
 import type { AiRunView } from '../../../shared/types/ai-runs'
@@ -295,9 +294,7 @@ export function createStepArrivals(deps: StepArrivalDeps) {
    */
   function near(member: Member, row: StepArrivalRow, recordId: string): ReadonlySet<string> {
     const at = deps.arrivalSteps(member.companyId).find(s => s.pluginId === row.pluginId && s.name === row.step)
-    if (!at) return new Set()
-    if (recordReachOf(at.step) !== 'one-step') return new Set([recordId])
-    return new Set([...deps.oneStepFrom(member, recordId, at.manifest.types), ...madeFor(member, row, recordId).map(m => m.id)])
+    return new Set(at ? [...deps.oneStepFrom(member, recordId, at.manifest.types), ...madeFor(member, row, recordId).map(m => m.id)] : [])
   }
 
   const runSubjects: RunSubjects<Refusal> = {

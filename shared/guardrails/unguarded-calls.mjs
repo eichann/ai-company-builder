@@ -140,8 +140,9 @@ export function findUnguarded(program, { inFile = f => /^(server\/src|shared\/co
   // `{ companyId, userId, role }` whose type is inferred (handed to a Member later): exactly those three, the role a Role.
   const looksLikeMember = node => {
     const type = checker.getTypeAtLocation(node)
-    // Its type has exactly companyId, userId and role (written out, or a spread of a member with its role replaced).
-    const names = type.getProperties().map(p => p.name)
+    // Its type has exactly companyId, userId and role (written out, or a spread of a member with its role replaced), beside
+    // what a Member may carry and need not (`recordsWithin`).
+    const names = type.getProperties().filter(p => !(p.flags & ts.SymbolFlags.Optional)).map(p => p.name)
     if (names.length !== 3 || !['companyId', 'userId', 'role'].every(n => names.includes(n))) return false
     if (!node.properties.some(p => (ts.isPropertyAssignment(p) || ts.isShorthandPropertyAssignment(p)) && p.name.getText() === 'role')) return false
     const role = type.getProperty('role')

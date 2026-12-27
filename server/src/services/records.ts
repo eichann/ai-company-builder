@@ -33,7 +33,7 @@ import { logError, logId } from '../lib/error-log'
 import { ok, refuse, type Outcome } from './outcome'
 import { keepPrimed, linkAllowed, recordReader, type KeepRow, type RecordReader, type ConcernedReading } from './record-access'
 import { MAIL_STUB_FIELDS } from '../../shared/core/mail-visibility'
-import { whoAndWhenOnlySummary } from './readable-row'
+import { readRow, whoAndWhenOnlySummary } from './readable-row'
 import { currentTypes, unusedTypeParts, type CurrentType, type RecordIndexer } from './record-index'
 import { SOURCE_FIELD_NAMES, sourceFieldsView, sourceFieldTypes } from './source-fields'
 import type { Role } from '../../shared/core/roles'
@@ -647,15 +647,16 @@ export function createRecordService(deps: RecordServiceDeps) {
      */
     oneStepFrom(member: Member, id: string, types: readonly string[]): ReadonlySet<string> {
       const { records, reader, types: known } = readView(member)
-      const own = records.byIds([id])[0]
-      if (!own || own.removedAt !== null || !reader.record(own)) return new Set()
+      const shown = (r: RecordRow) => readRow(reader, member, records, r).kind !== 'none'
+      const own = records.byIds([id]).find(shown)
+      if (!own) return new Set()
       const pointing = (type: string) => Object.entries(types.includes(type) ? known.get(type)?.definition.fields ?? {} : {}).filter(([, f]) => f.kind === 'record').map(([name]) => name)
       const fields = parseFields(records.states([id])[0]?.fields)
       const named = pointing(own.type).map(name => fields[name]).filter((v): v is string => typeof v === 'string' && v !== '')
       const back = types.flatMap(t => pointing(t).flatMap(name => records.candidates({ types: [t], fields: [{ name, values: [id] }] }, POINTED_AT_MOST).map(r => r.id)))
       const linked = [...records.linksFrom([id]).flatMap(l => (l.targetId === null ? [] : [l.targetId])), ...records.linksTo([id]).map(l => l.sourceId)]
       const near = records.byIds([...new Set([...linked, ...named, ...back])])
-      return new Set([id, ...near.filter(r => r.removedAt === null && (linkAllowed(own, r) || linkAllowed(r, own)) && (reader.record(r) || reader.stub(r))).map(r => r.id)])
+      return new Set([id, ...near.filter(r => (linkAllowed(own, r) || linkAllowed(r, own)) && shown(r)).map(r => r.id)])
     },
 
     settings(member: Member): Outcome<RecordSettings> {

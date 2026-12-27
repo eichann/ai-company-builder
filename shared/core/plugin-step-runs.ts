@@ -14,7 +14,7 @@
  * Pure (shared/core): the server, the app and the admin console use this one copy.
  */
 import { CONNECTOR_ROLES, isConnectorRole } from './connector-roles'
-import { isArrivalStep, type PluginStep } from './plugin-declaration'
+import type { PluginStep } from './plugin-declaration'
 import { isValidFolderName } from './names'
 import { foldAsciiCase } from './paths'
 
@@ -50,14 +50,6 @@ export function automaticStepCeiling<S extends { tools: readonly string[]; conne
     connectorRoles: step.connectorRoles.filter(connectorRoleOnlyReads),
   }
 }
-
-/**
- * How far among the company's records a step's run reads, by what starts it: everything its member reads, or only the
- * record it is about and those one step from it (`one-step`: linked either way, or pointed at by a field). What arrives
- * from outside steers such a run, so it is kept near its record. The server decides by it and the kit says it.
- */
-export type StepRecordReach = 'member' | 'one-step'
-export const recordReachOf = (step: PluginStep): StepRecordReach => (isArrivalStep(step) ? 'one-step' : 'member')
 
 /** What a run of a step asks to write (`pluginStepWrite` in ai-turn-routes.ts reads it off the route). */
 export type StepRunWrite =
