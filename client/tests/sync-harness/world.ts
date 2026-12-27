@@ -51,6 +51,7 @@ import { privateBackupsDir } from '../../electron/sync/private-folders'
 import { askComputer, type AskComputer } from '../../electron/sync/live-git'
 import { slashed } from '../../../shared/testing/paths'
 import { makeTempDir } from '../../../shared/testing/temp-dirs'
+import { writeFakeGit } from '../fake-git'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 /** The server's node as the push checker reads a path: with `/` (the real server is never Windows). */
@@ -1112,24 +1113,16 @@ export class Member {
   /**
    * From now on the app's git answers the listings (`ls-files`, `status`) in another way, until `null`:
    *  - a number: it ends first and what it printed comes that many ms later (a busy computer),
-   *  - `cut`: it is ended half-way, by a signal, with part of the list printed.
+   *  - `cut`: it is ended half-way, from outside, with part of the list printed.
    */
   listsThrough(how: number | 'cut' | null): this {
     this.gitBinary = 'git'
     if (how === null) return this
-    const file = path.join(this.world.root, `git-${this.name}-${how}`)
-    const real = execFileSync('/bin/sh', ['-c', 'command -v git'], { env: this.world.env(), encoding: 'utf-8' }).trim()
-    fs.writeFileSync(file, `#!/bin/sh
-list=
-for a; do case "$a" in -c|*=*) ;; ls-files|status) list=1; break ;; -*) ;; *) break ;; esac; done
-[ -n "$list" ] || exec '${real}' "$@"
-out=$(mktemp "\${TMPDIR:-/tmp}/acb-list.XXXXXX")
-'${real}' "$@" > "$out"
-code=$?
-${how === 'cut' ? 'head -c 3 "$out"; rm -f "$out"; kill -KILL $$' : `(sleep ${how / 1000}; cat "$out"; rm -f "$out") &
-exit $code`}
-`, { mode: 0o755 })
-    this.gitBinary = file
+    this.gitBinary = writeFakeGit(this.world.root, `git-${this.name}-${how}`, `
+const command = args.find((a, i) => !a.startsWith('-') && args[i - 1] !== '-c')
+if (command !== 'ls-files' && command !== 'status') asReal()
+const { stdout, status } = askReal('pipe')
+${how === 'cut' ? 'print(stdout.subarray(0, 3)); cutOff()' : `later(${how}, stdout); process.exitCode = status ?? 1`}`)
     return this
   }
 

@@ -87,8 +87,8 @@ const LEFT_OPEN = Buffer.from('output left open')
 const ONLY_COMPLETE_ANSWERS = {
   completion: { onClose: true, onExit: false },
   errors: (error: Buffer | Error | undefined, { exitCode, stdErr }: { exitCode: number | null; stdErr: Buffer[] }) =>
-    // No exit code: ended by a signal.
-    error ?? (exitCode === null || stdErr.includes(LEFT_OPEN) ? new Error(GIT_ANSWER_INCOMPLETE) : undefined),
+    // No exit code: ended by a signal. Windows has none: a git that crashed ends there with a code no program gives itself.
+    error ?? (exitCode === null || exitCode > 255 || stdErr.includes(LEFT_OPEN) ? new Error(GIT_ANSWER_INCOMPLETE) : undefined),
 } satisfies Partial<SimpleGitOptions>
 
 /**
