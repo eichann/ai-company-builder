@@ -121,7 +121,7 @@ test('what is no number, or is written in a scale, can only be left out; a colum
 })
 
 test('an amount with a minus among words is taken off or left out, never added', async () => {
-  for (const [cell, shape] of [['取消 -1200円', '取消 -N円'], ['▼1200', '▼N'], ['△-1200', '△-N'], ['-(1200)', '-(N)'], ['返金 ▲¥1200', '返金 ▲¥N']]) {
+  for (const [cell, shape] of [['取消 -1200円', '取消 -N円'], ['▼1200', '▼N'], ['△-1200', '△-N'], ['△¥-1200', '△¥-N'], ['-(1200)', '-(N)'], ['返金 ▲¥1200', '返金 ▲¥N']]) {
     const text = table(...PLAIN, `2026/12/5,大野,${cell}`)
     const sums = await Promise.all(['add', 'subtract', 'leave'].map(async does => values((await count(text, [{}, { forms: { [shape]: does } }])).answer)))
     assert.deepEqual(sums, ['cells-not-numbers', [5, 6600], [5, 7800]], cell)
