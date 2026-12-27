@@ -14,6 +14,7 @@ import type { PluginHands } from './plugin-hands-declaration'
 import type { PluginCompute } from './plugin-compute-declaration'
 import type { PluginSheet } from './plugin-sheets-declaration'
 import type { PluginDocument } from './plugin-documents-declaration'
+import type { StepSiteRead } from './step-site-reads'
 import type { JobMissed, PluginStepArrivalWhen, PluginStepJobWhen } from './triggers'
 
 /**
@@ -693,6 +694,8 @@ export interface PluginStepCommon {
    * Skill's `browser.yaml` says the site and its writes; absent = the step names none.
    */
   browserSkills?: string[]
+  /** What a run of the step reads on a site with nobody there (`site_reads`, a `when` step's only: step-site-reads.ts). Absent = nothing. */
+  siteReads?: StepSiteRead[]
   /** `opens_on` (a `for` step with `start: ai_turn` only): what makes the step's record by itself. Absent = nothing does. */
   opensOn?: PluginStepOpening
   /**
