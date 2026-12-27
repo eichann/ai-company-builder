@@ -72,7 +72,7 @@ import { procedureFindings } from './procedure-tools'
 import { redPresses } from './screen-look'
 import { loadSampleData, sampleDataProblems, typesWithCore, type SampleData } from './sample-data'
 import { serverRefusalFindings } from './server-refusals'
-import { unreachableNeeds } from './type-rules'
+import { emptyGuards, unreachableNeeds } from './type-rules'
 import { nameClashes, type NameClash } from './ui-names'
 import { waitingFindings } from './waiting-states'
 import { writtenBackFindings } from './written-back'
@@ -187,7 +187,7 @@ export function typeNameMatch(message: string, manifestText: string): string {
 }
 
 export function ruleFindings(manifest: PluginManifest, types: Record<string, TypeDefinition>): Finding[] {
-  return [...typeRuleFindings(manifest, types), ...createAndUniqueFindings(types)]
+  return [...typeRuleFindings(manifest, types), ...emptyGuardFindings(types), ...createAndUniqueFindings(types)]
 }
 
 /** What `unique` does, said once per key (shared/core/type-create.ts); a `create_who` role is the package check's. */
@@ -195,6 +195,14 @@ function createAndUniqueFindings(types: Record<string, TypeDefinition>): Finding
   return Object.entries(types).flatMap(([name, t]) => Object.entries(t.unique ?? {}).map(([key, k]): Finding => ({
     rule: 'unique', severity: 'info', where: `types/${name}.md: unique.${key}`,
     message: `${k.fields.map(f => `「${t.fields[f].label}」`).join('×')}が同じ記録は、サーバーが1つだけにします（画面・AI・取り込みのどれからでも。取り込みでは2つ目を飛ばします）。どれかが空の記録は数えません`,
+  })))
+}
+
+/** A `who_unless` that may hold nothing back where the action is pressed (told only: an empty field may be meant to). */
+function emptyGuardFindings(types: Record<string, TypeDefinition>): Finding[] {
+  return Object.entries(types).flatMap(([name, t]) => emptyGuards(t).map((g): Finding => ({
+    rule: 'type-rule', severity: 'info', where: `types/${name}.md: actions.${g.action}.who_unless`,
+    message: `「${t.fields[g.field].label}」（${g.field}）は、${g.states.map(s => `「${t.stateLabels?.[s] ?? s}」`).join('・')} でまだ空のことがあります。空の間は、who_unless は操作「${t.actions[g.action].label}」を止めません。空なら押せてよい時は、このままで構いません。止めたい時は、その状態に入る操作の args に、省けない引数としてこの欄を足してください`,
   })))
 }
 

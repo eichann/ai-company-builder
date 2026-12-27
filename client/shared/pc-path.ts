@@ -40,6 +40,11 @@ export function isWrittenFromTop(written: string): boolean {
   return written.startsWith('/') || written.startsWith('\\') || DRIVE.test(written)
 }
 
+/** `written` below its drive (`\\a` of `C:\\a`), or as it is when it names none; `C:a` has no top and stays. */
+export function belowDrive(written: string): string {
+  return DRIVE.test(written) ? written.slice(2) : written
+}
+
 const isHome = (written: string) => /^~([\\/]|$)/.test(written)
 
 /** Whether `written` says its own place, whatever folder it is used in (a drive, `/`, a share, home). */
@@ -192,6 +197,13 @@ export function windowsFullPath(target: string, base: string, cwd?: string): str
   const top = readWindows(base, null)
   const path = readWindows(target, cwd ? readWindows(cwd, top) : top)
   return path && [path.top, ...path.segments].join('/') + (path.segments.length === 0 ? '/' : '')
+}
+
+/** A full Windows path as Git Bash spells it (`C:\a` as `/c/a`), which Claude Code's permission rules take too; anything else as it is. */
+export function mountedPath(path: string): string {
+  if (!isWindowsPath(path)) return path
+  const slashed = path.replace(/\\/g, '/')
+  return DRIVE.test(path) ? `/${path[0].toLowerCase()}${slashed.slice(2)}` : slashed
 }
 
 declare const fullPath: unique symbol

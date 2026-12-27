@@ -33,8 +33,13 @@ export interface StepArrivalRepository {
   waitingOf(pluginId: string, step: string): StepArrivalRow[]
   /** The kept event behind each row: its connection, its name and its fields. */
   signals(rows: ReadonlyArray<Pick<StepArrivalRow, 'id'>>): Map<string, StepSignalSource & { fields: Record<string, unknown> }>
-  /** Whether a later occurrence of the same step on the same record has arrived. */
-  newerExists(row: Pick<StepArrivalRow, 'pluginId' | 'step' | 'kind' | 'occurredAt'>, recordId: string): boolean
+  /**
+   * Whether a later one of the same step on the same record has arrived: by when it happened — or came, for one said to
+   * happen later than it came — and of two at the same time, the one that came later. Of any two, exactly one is the later.
+   */
+  newerExists(row: Pick<StepArrivalRow, 'pluginId' | 'step' | 'kind' | 'occurredAt' | 'receivedAt' | 'sourceId'>, recordId: string): boolean
+  /** The records the step's runs made for this record before, whichever arrival began them, newest first. */
+  madeFor(at: { pluginId: string; step: string }, recordId: string, limit: number): string[]
   /** Which record a waiting row is about. */
   about(id: string, recordId: string | null): void
   /** Ends a waiting row; false when it was over already. */

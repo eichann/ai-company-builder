@@ -87,6 +87,11 @@ export interface AiRunRepository {
   madeSince(subject: RunSubject, atIso: string): boolean
   /** How many runs of this kind and step were made for the member at or after `atIso`. */
   madeByCount(userId: string, kind: RunSubject['kind'], step: string, atIso: string): number
+  /**
+   * The record a run works on, whatever began it; null: none of its own. Who may see what a run makes, what it holds up and
+   * how far it goes on follow from it, so they ask this and never tell a run by its kind: one left out would loosen them silently.
+   */
+  recordOf(run: Pick<AiRunRow, 'subject'>): string | null
   /** Runs of the member not closed yet, newest first — of every subject kind (callers choose what to show). */
   openOf(userId: string): AiRunRow[]
   /**

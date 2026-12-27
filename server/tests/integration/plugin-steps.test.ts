@@ -1284,6 +1284,9 @@ describe('a person\'s step the company starts by itself (「自動で始める�
     expect(await services.pluginRunGate.allowsConnectorRole(member, run.id, 'mail.read')).toBe(true)
     expect(await services.pluginRunGate.allowsConnectorRole(member, run.id, 'mail.send')).toBe(false)
     expect(await services.pluginRunGate.allowsConnectorRole(member, run.id, 'mail')).toBe(false)
+    // Nor another type's action: its own type's only.
+    const act = async (type: string) => (await services.pluginRunGate.runWriteRefusal(member, { runId: run.id, conversationId: null }, { kind: 'action', type, action: 'set_next' }))?.body.code ?? null
+    expect([await act('deal'), await act('task')]).toEqual([null, 'NOT_IN_STEP'])
     // Finished: answered, no longer a turn until the next meeting.
     expect(services.aiRuns.finish(member, run.id, { generation: run.generation, outcome: 'done' })).toMatchObject({ ok: true })
     expect(proposeTurns()).toEqual([])

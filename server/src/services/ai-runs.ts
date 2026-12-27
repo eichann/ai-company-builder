@@ -239,7 +239,8 @@ export function createAiRunService(deps: AiRunDeps) {
    * is as if it did not exist in the list and the detail (its record, its consultation, its operations' targets).
    */
   function shownTo(member: Member, run: AiRunRow, reads = readsNow(member)): boolean {
-    return run.subject.kind !== 'record' || reads(run.subject.id)
+    const recordId = repo(member.companyId).recordOf(run)
+    return recordId === null || reads(recordId)
   }
 
   /**

@@ -18,8 +18,8 @@ import { electronPath, skip } from './real-electron'
 const clientDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
 
 interface Told { do: string; outcome: string; why?: string; filled: number; of: number; pageWrite?: string; typed?: string; dialogs?: unknown[]; changed?: unknown[] }
-interface Form { entered: boolean; end: string; history: Told[]; values: string[]; totals: string | null; heard: string | null; held: number; saved: number; ms: number; fills: number; logged: number; trail: Array<{ fill?: unknown }> }
-interface Result { error?: string; forty: Form; rows: Form; autosave: Form; turns: Form; asks: Form; cuts: Form; back: Form; clears: Form; hears: Form; unpicks: Form }
+interface Form { entered: boolean; end: string; history: Told[]; values: string[]; totals: string | null; heard: string | null; plain: string | null; held: number; saved: number; ms: number; fills: number; logged: number; trail: Array<{ fill?: unknown }> }
+interface Result { error?: string; forty: Form; rows: Form; autosave: Form; turns: Form; asks: Form; cuts: Form; back: Form; clears: Form; hears: Form; screens: Form; unpicks: Form }
 let result: Result
 
 function freePort(): Promise<number> {
@@ -102,13 +102,15 @@ test('fields that a later one emptied or put back are not counted and are named;
   assert.deepEqual(r.trail[0].fill, { names: ['個数', '納期', '備考'], of: 5, gone: ['品名', '区分'] })
 })
 
-test('typed again after a fill whose save was lost: a page made with React hears nothing and each is told as not known to be saved; opened again, it hears each field once and holds it', { skip }, () => {
-  const r = result.hears
-  assert.equal(r.heard, '品名=見本 納期=2027-01-20', JSON.stringify(r))
-  assert.equal(r.totals, '品名=見本 納期=2027-01-20')
-  assert.deepEqual(r.values, ['見本', '2027-01-20'])
-  assert.deepEqual((r.history as Array<{ do: string; outcome: string; saved?: string }>).map(h => [h.do, h.outcome, h.saved ?? null]), [
-    ['fill', 'stopped', null], ['type', 'stopped', 'unknown-reopen'], ['type', 'stopped', 'unknown-reopen'], ['go', 'ok', null], ['type', 'ok', null], ['type', 'ok', null]])
+test('typed again after a fill whose save was lost: a page made with React hears nothing and each is told as not known to be saved; opened again (also the screen its `#` names), it hears each field once and holds it', { skip }, () => {
+  for (const r of [result.hears, result.screens]) {
+    assert.equal(r.heard, '品名=見本 納期=2027-01-20', JSON.stringify(r))
+    assert.equal(r.totals, '品名=見本 納期=2027-01-20')
+    assert.deepEqual(r.values, ['見本', '2027-01-20'])
+    assert.deepEqual((r.history as Array<{ do: string; outcome: string; saved?: string }>).map(h => [h.do, h.outcome, h.saved ?? null]), [
+      ['fill', 'stopped', null], ['type', 'stopped', 'unknown-reopen'], ['type', 'stopped', 'unknown-reopen'], ['go', 'ok', null], ['type', 'ok', null], ['type', 'ok', null]])
+  }
+  assert.equal(result.screens.plain, '|入口の画面', 'an address the operator goes to by itself is as it was')
 })
 
 test('a choice the page puts back a moment later: not counted, and nothing after it is entered', { skip }, () => {

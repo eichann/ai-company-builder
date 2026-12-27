@@ -1030,3 +1030,9 @@ test('another form of what was typed is told from another value: only the listed
   for (const [a, b] of same) assert.equal(sameButForm(a, b), true, `${a} ${b}`)
   for (const [a, b] of other) for (const [x, y] of [[a, b], [b, a]]) assert.equal(sameButForm(x, y), false, `${x} ${y}`)
 })
+
+test('what follows the `#` of an address is never told to the operator, and an address of its own with one is refused', () => {
+  const page = readBrowserPageSnapshot(JSON.stringify({ address: 'https://www.example-lms.test/items?tab=1#/items/7', title: '', viewport: [800, 600], text: '', truncated: false, elements: [{ ref: 1, role: 'link', name: '次', href: 'https://www.example-lms.test/items#/items/8' }] }), 'www.example-lms.test')!
+  assert.deepEqual([page.address, page.elements[0].path], ['/items?tab=1', '/items'])
+  for (const path of ['/items#/items/7', '/#/items/7', '/items#']) assert.deepEqual(parseBrowseAnswer(JSON.stringify({ do: 'go', path }), { snapshot: page, items: 1 }), { problem: 'path' }, path)
+})

@@ -48,6 +48,7 @@ import { RECORD_ID_RE, isPersonalPath, newRecordId } from '../../../shared/core/
 import { isGate, isSameOrAncestorPath } from '../../../shared/core/permissions'
 import type { PluginStepAfterMeeting, PluginStepContinuationView, PluginStepOnRecord, PluginStepSkillsView, PluginStepStartView, PluginStepTurn, PluginStepView } from '../../../shared/types/plugins'
 import type { LedgerEntry } from '../../../shared/core/record-ledger'
+import type { AiRunRow } from '../../ports/ai-runs'
 import type { Clock } from '../../ports/clock'
 import type { CompanyDataSource } from '../../ports/company-data'
 import type { RecordAccessRow, RecordArrivalRow, RecordRow } from '../../ports/records'
@@ -673,7 +674,8 @@ export function createPluginStepService(deps: PluginStepDeps) {
         // The member's own run only: a colleague's newer preparation does not hide the member's (review).
         const first = handle.records.ledger(taskId)[0]
         const run = first?.runId && first.actorId === member.userId ? handle.aiRuns.byId(first.runId) : null
-        const ofRun = run?.subject.kind === 'record' ? { recordId: run.subject.id, pluginId: parsePluginRunStep(run.step)?.pluginId } : null
+        const onRecord = run ? handle.aiRuns.recordOf(run) : null
+        const ofRun = run && onRecord ? { recordId: onRecord, pluginId: parsePluginRunStep(run.step)?.pluginId } : null
         const ofConsultation = first && !first.runId && first.conversationId && first.actorId === member.userId
           ? handle.pluginSteps.consultationStep(member.userId, first.conversationId) : null
         const bound = ofRun ?? ofConsultation
@@ -833,12 +835,14 @@ export function createPluginStepService(deps: PluginStepDeps) {
       if (runId === null) return asked
       const run = handle.aiRuns.byId(runId)
       if (!run) return { asked: false, inRun: true, unpressed: false }
-      const bound = run.subject.kind === 'record' ? parsePluginRunStep(run.step) : null
-      const turn = !!bound && installedStep(member.companyId, bound.pluginId, bound.step)?.step.start === 'ai_turn'
+      const recordId = handle.aiRuns.recordOf(run)
+      const bound = recordId === null ? null : parsePluginRunStep(run.step)
+      // A run something from outside began was brought by nobody's press, whoever brought its record there.
+      const turn = !!bound && run.subject.kind === 'record' && installedStep(member.companyId, bound.pluginId, bound.step)?.step.start === 'ai_turn'
       return {
-        asked: !!run.revises || turn && pressedBy(member, handle.records.arrivals([run.subject.id])[0], uiAppIn(member.companyId)),
+        asked: !!run.revises || turn && pressedBy(member, handle.records.arrivals([recordId ?? ''])[0], uiAppIn(member.companyId)),
         inRun: true,
-        unpressed: !!bound && unpressed(member.companyId, handle.records.byIds([run.subject.id])[0]),
+        unpressed: !!bound && unpressed(member.companyId, handle.records.byIds([recordId ?? ''])[0]),
       }
     },
 
@@ -851,10 +855,12 @@ export function createPluginStepService(deps: PluginStepDeps) {
      * alone. Never throws: what was pressed is sent already.
      */
     pressed(member: Member, by: StepPress): void {
-      const { aiRuns, records } = companyData.forCompany(member.companyId)
+      const handle = companyData.forCompany(member.companyId)
+      const { aiRuns, records } = handle
       const run = by.runId ? aiRuns.byId(by.runId) : null
-      const bound = run && run.subject.kind === 'record' ? parsePluginRunStep(run.step) : null
-      const [id, pluginId] = run && bound ? [run.subject.id, bound.pluginId] : [by.recordId, by.pluginId]
+      const onRecord = run ? handle.aiRuns.recordOf(run) : null
+      const bound = run && onRecord ? parsePluginRunStep(run.step) : null
+      const [id, pluginId] = onRecord && bound ? [onRecord, bound.pluginId] : [by.recordId, by.pluginId]
       const row = id && pluginId ? records.byIds([id])[0] : undefined
       const folder = row && pluginId && row.personalOwner === member.userId && unpressed(member.companyId, row) ? usualFolder(member, pluginId) : null
       if (!row || !folder || !deps.opening) return
@@ -880,17 +886,19 @@ export function createPluginStepService(deps: PluginStepDeps) {
      * narrowed by the run's pinned version; null when the run is not a plugin
      * step's; false when its pinned version may not run now (stopped, gone).
      */
-    async stepOfRun(companyId: string, run: { step: string; procedure: string | null; subject?: { kind: string; id: string } }): Promise<PluginStep | null | false> {
+    async stepOfRun(companyId: string, run: { step: string; procedure: string | null; subject?: AiRunRow['subject'] }): Promise<PluginStep | null | false> {
       const bound = parsePluginRunStep(run.step)
       if (!bound) return null
       const inst = installedStep(companyId, bound.pluginId, bound.step)
       if (!inst) return false
       // A run of a `start: person` step is always the automatic one: nothing that reaches outside.
       // The meeting an `opens_on` run is for has its まとまり now (chosen while it ran): it may still close its own record, and nothing else.
-      const { records } = companyData.forCompany(companyId)
-      const stands = run.subject?.kind !== 'record'
-        || openingStands(companyId, bound.pluginId, inst.step, records.byIds([run.subject.id])[0], parseFields(records.states([run.subject.id])[0]?.fields))
-      const ceiling = (s: PluginStep): PluginStep => !stands ? { ...s, tools: s.tools.filter(t => t === 'records'), connectorRoles: [], creates: [], computes: [], ...(s.actions ? { actions: s.actions.filter(x => x.startsWith(`${s.for?.type}.`)) } : {}) }
+      const handle = companyData.forCompany(companyId)
+      const { records } = handle
+      const onRecord = run.subject ? handle.aiRuns.recordOf({ subject: run.subject }) : null
+      const stands = onRecord === null
+        || openingStands(companyId, bound.pluginId, inst.step, records.byIds([onRecord])[0], parseFields(records.states([onRecord])[0]?.fields))
+      const ceiling = (s: PluginStep): PluginStep => !stands ? { ...s, tools: s.tools.filter(t => t === 'records'), connectorRoles: [], creates: [], computes: [], ...(s.actions ? { actions: s.actions.filter(x => x.startsWith(`${s.for?.type ?? (isArrivalStep(s) ? s.when.about : '')}.`)) } : {}) }
         : s.start === 'person' || inst.step.start === 'person' ? automaticStepCeiling(s) : s
       const pin = parseAiRunProcedure(run.procedure)?.pin
       if (!pin || pin.source !== 'plugin' || pin.version === inst.version) return ceiling(inst.step)
@@ -1155,6 +1163,7 @@ export function createPluginStepService(deps: PluginStepDeps) {
   const arrivals = createStepArrivals({
     ...deps.arrivals, companyData, clock, shelf, arrivalSteps, readable, memberOf: (companyId, userId) => deps.memberOf?.(companyId, userId) ?? null,
     pinForRun: (member, recordId, runStep) => service.pinForRun(member, recordId, runStep), stepToCorrect: (member, recordId, runStep) => service.stepToCorrect(member, recordId, runStep),
+    claimRefusal: (member, recordId, runStep) => service.claimRefusal(member, recordId, runStep),
   })
   return { ...service, arrivals }
 }

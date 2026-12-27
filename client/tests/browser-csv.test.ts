@@ -1,7 +1,7 @@
 /** A CSV file as a table (shared/browser-csv.ts): every cell as the file writes it, or no table at all. */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { CSV_LIMITS, readCsvTable } from '../shared/browser-csv'
+import { CSV_LIMITS, CsvUnreadable, csvWriting, readCsvLines, readCsvTable, type CsvSource } from '../shared/browser-csv'
 
 const read = (text: string | Buffer) => readCsvTable(Buffer.from(text as string))
 const table = (columns: string[], ...rows: string[][]) => ({ ok: true, table: { columns, rows } })
@@ -35,4 +35,52 @@ test('past a limit there is no table, not its first rows', () => {
   assert.equal(read(wide(CSV_LIMITS.columns)).ok, true)
   assert.deepEqual(read(wide(CSV_LIMITS.columns + 1)), no('too-large'))
   assert.deepEqual(read(`a,b\n1,${'x'.repeat(CSV_LIMITS.bytes)}`), no('too-large'))
+})
+
+// ── A file of any length ──
+
+const never = new AbortController().signal
+const pieces = (bytes: Uint8Array, size: number): CsvSource => async function* () { for (let at = 0; at < bytes.length; at += size) yield bytes.subarray(at, at + size) }
+async function lines(bytes: Uint8Array | string, size = 1) {
+  const source = pieces(Buffer.from(bytes as string), size)
+  const all: string[][] = []
+  for await (const some of readCsvLines(source, await csvWriting(source, never), never)) all.push(...some)
+  return all
+}
+const unread = (why: string) => (e: unknown) => e instanceof CsvUnreadable && e.why === why
+
+test('however the file is cut into pieces, its lines are the same: a letter, a quote, a line end cut in two', async () => {
+  const text = '\ufeff売上一覧\r\n\r\n日付,店,金額\r\n12/1,"青山 ""本店""\r\n2階","1,200"\r\n12/2,,\r\n\r\n\r\n'
+  const want = [['売上一覧'], [''], ['日付', '店', '金額'], ['12/1', '青山 "本店"\r\n2階', '1,200'], ['12/2', '', '']]
+  for (const size of [1, 2, 3, 7, 1000]) assert.deepEqual(await lines(text, size), want, String(size))
+  const sjis = Buffer.from('93fa95742c8be08a7a0d0a31322f332c81a5333030', 'hex')
+  for (const size of [1, 2, 5, 100]) assert.deepEqual(await lines(sjis, size), [['日付', '金額'], ['12/3', '▼300']], String(size))
+  assert.deepEqual(await lines('a\tb,c\r1\t2'), [['a', 'b,c'], ['1', '2']])
+})
+
+test('Shift_JIS is found out even when its first letter comes late in the file', async () => {
+  const late = Buffer.concat([Buffer.from('a,b\n' + '1,2\n'.repeat(50_000)), Buffer.from('93fa2c33', 'hex')])
+  const all = await lines(late, 4096)
+  assert.deepEqual([all.length, all.at(-1)], [50_002, ['日', '3']])
+})
+
+test('a file that cannot be read to its end throws, and says why', async () => {
+  await assert.rejects(lines('a,b\n1,"2'), unread('not-a-table'))
+  await assert.rejects(lines('a,b\n1,\u00002'), unread('not-a-table'))
+  await assert.rejects(lines(Buffer.from('612c620a31ff', 'hex')), unread('letters'))
+  await assert.rejects(lines(`${Array(201).fill('x').join(',')}\n`, 100), unread('too-large'))
+  await assert.rejects(lines(`a,${'x'.repeat(10_001)}\n`, 5000), unread('too-large'))
+  // A quote nobody closes is not held to the end of a large file.
+  let read = 0
+  const open: CsvSource = async function* () { yield Buffer.from('a,b\n"'); for (let i = 0; i < 1000; i++) { read = i; yield Buffer.alloc(100_000, 'x') } }
+  await assert.rejects(async () => { for await (const some of readCsvLines(open, { encoding: 'utf-8', separator: ',' }, never)) void some }, unread('too-large'))
+  assert.ok(read < 20, String(read))
+})
+
+test('reading stops when the run is cut', async () => {
+  const cut = new AbortController()
+  let given = 0
+  const source: CsvSource = async function* () { for (let i = 0; i < 100; i++) { if (i === 3) cut.abort(new Error('cut')); given = i; yield Buffer.from('a,b\n') } }
+  await assert.rejects(async () => { for await (const some of readCsvLines(source, { encoding: 'utf-8', separator: ',' }, cut.signal)) void some }, /cut/)
+  assert.equal(given, 3)
 })
