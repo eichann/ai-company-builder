@@ -21,7 +21,7 @@
  */
 import { createPluginPages } from './plugin-pages'
 import { createListReads, newPass, newReadCache, type ObjectPass, type ReadCache } from './plugin-list-read'
-import { externalToAcb, type ExternalProperties } from '../../../shared/core/plugins'
+import { externalToAcb, unreadableFields, type ExternalProperties } from '../../../shared/core/plugins'
 import type { ExternalReceipt, LedgerValue } from '../../../shared/core/record-ledger'
 import { RECORD_ID_RE } from '../../../shared/core/records'
 import type { Clock, IdGenerator } from '../../ports/clock'
@@ -30,7 +30,7 @@ import type { NoticesTogether } from '../../ports/notifications'
 import type { ConnectorWire, WireFilter } from '../../ports/connector-wire'
 import type { Transactions } from '../../ports/transactions'
 import { hasFullAccess, type Member } from '../access'
-import { ok, refuse, type Outcome } from '../outcome'
+import { ok, refuse, type Outcome, type Refusal } from '../outcome'
 import { EXTERNAL_ID_RE, installsAsPrepared, withNow, type ConnectorCall, type ConnectorResult, type Precheck, type PluginConnector } from './plugin-connector'
 import { pluginAudience } from './plugin-audience'
 import type { ActivePlugin, PluginService } from './plugins'
@@ -41,6 +41,7 @@ import { RECORD_NOT_FOUND } from '../records'
 import { CONTACT_OBJECT, PLUGIN_NOT_FOUND, PLUGINS_FORBIDDEN, storeBusinessTypes } from './plugins'
 import { refusingUniqueOverlap } from './plugin-service-common'
 import { outsideName, outsideWords } from '../outside-words'
+import { outsideValueNotHeld, type WhyNotHeld } from '../../../shared/core/outside-words'
 import { logCode, logId, logWarn } from '../../lib/error-log'
 
 export const IMPORT_TIME_LIMIT_MS = 5 * 60_000
@@ -210,11 +211,11 @@ export function createPluginImportService(deps: PluginImportDeps) {
 
   /**
    * Translate one outside object and hand it to the engine; remember the
-   * link. Returns what happened, or null when it could not be applied.
+   * link. Returns what happened, or null when it could not be applied. `leftOut`: told when that is only for now.
    */
   function applyOne(
     companyId: string, plugin: ActivePlugin, accountId: string, object: string,
-    item: { id: string; properties: ExternalProperties }, links: Record<string, string[]>, report: ImportObjectReport | null, together: NoticesTogether | null,
+    item: { id: string; properties: ExternalProperties }, links: Record<string, string[]>, report: ImportObjectReport | null, together: NoticesTogether | null, leftOut?: () => void,
   ): { recordId: string; created: boolean; changed: boolean } | null {
     const pkg = { manifest: plugin.manifest, types: plugin.types }
     const { values, problems } = externalToAcb(pkg, plugin.mapping, object, item.properties)
@@ -255,11 +256,36 @@ export function createPluginImportService(deps: PluginImportDeps) {
       return r
     })
     if (!result.ok) {
+      if (result.reason === 'duplicate') leftOut?.()
       // The same deal and month as a record already here (the type's `unique`): this one is skipped, the run goes on.
       if (result.reason === 'duplicate' && report) report.problems[DUPLICATE_SKIPPED] = (report.problems[DUPLICATE_SKIPPED] ?? 0) + 1
       return null
     }
     return { recordId: result.recordId, created: result.created, changed: result.changed }
+  }
+
+  /**
+   * Of `fields`, those whose value outside (`properties`, just read and handed to `applyOne`) the record does not hold, and
+   * why: whoever changes one sees an older value, not the one they would replace. Not one the answer does not name.
+   */
+  function notHeld(companyId: string, plugin: ActivePlugin, object: string, recordId: string, properties: ExternalProperties, fields: readonly string[]): Map<string, WhyNotHeld> {
+    const pkg = { manifest: plugin.manifest, types: plugin.types }
+    const rules = plugin.mapping.objects[object]?.fields
+    const out = new Map<string, WhyNotHeld>(unreadableFields(pkg, plugin.mapping, object, properties, fields)
+      .map(f => [f, rules?.[f].values || rules?.[f].people ? 'no-word' : 'not-kept']))
+    const values = Object.entries(externalToAcb(pkg, plugin.mapping, object, properties).values).filter(([f]) => fields.includes(f))
+    for (const [f, why] of writer.notHeld(companyId, recordId, Object.fromEntries(values))) out.set(f, why)
+    return out
+  }
+
+  /** The refusal to change `fields` over a value outside that the record does not hold (`notHeld`). */
+  function overNotHeld(companyId: string, plugin: ActivePlugin, object: string, recordId: string, properties: ExternalProperties, fields: readonly string[]): Refusal | null {
+    const not = notHeld(companyId, plugin, object, recordId, properties, fields)
+    const why = [...not.values()][0]
+    if (why === undefined) return null
+    const type = plugin.types[plugin.manifest.objects[object]?.recordType ?? '']
+    const labels = [...not].filter(([, w]) => w === why).map(([f]) => type?.fields[f]?.label ?? f)
+    return refuse('conflict', outsideValueNotHeld(outsideName(plugin.manifest), labels, why), { code: 'OUTSIDE_VALUE_UNKNOWN', fields: [...not.keys()] })
   }
 
   /**
@@ -291,6 +317,39 @@ export function createPluginImportService(deps: PluginImportDeps) {
     if (stillWrites(precheck)) return { left: 'not-read' }
     const applied = applyOne(companyId, plugin, accountId, object, full, {}, null, null)
     return applied ? { recordId: applied.recordId } : { left: 'not-taken' }
+  }
+
+  /**
+   * What an earlier read could not make a record of, asked for again by id (plugin-list-read.ts), as the import takes it:
+   * in full, only in a pipeline it reads. Those that need not be asked for again. Ends where the outside cannot be read for now.
+   */
+  async function readLeftOut(
+    companyId: string, plugin: ActivePlugin, accountId: string, object: string, ids: readonly string[], precheck: Precheck,
+    deadline: number, cache: ReadCache, together: NoticesTogether,
+  ): Promise<Set<string>> {
+    const settled = new Set<string>()
+    const rule = plugin.mapping.objects[object]
+    const { pipelines } = rule.import
+    const associations = Object.values(rule.links).map(l => l.fromAssociation)
+    const query = wire.getQuery({ properties: [...new Set([...propertiesOf(plugin, object), ...(pipelines.length > 0 ? [wire.pipeline] : [])])], ...(associations.length > 0 ? { associations } : {}) })
+    if (!plugin.manifest.objects[object]?.endpoints.get) return settled
+    for (const id of ids) {
+      if (clock.nowMs() > deadline) break
+      const got = await connector.call(companyId, plugin, { endpoint: 'get', object, id, behind: true, query }, precheck)
+      if (!got.ok && notForNow(got)) break
+      const full = got.ok ? objectOf(got.body) : null
+      // Gone, merged into another, or moved to a pipeline that is not this business's.
+      if (isGone(got) || (full && (full.id !== id || (pipelines.length > 0 && !pipelines.includes(String(full.properties[wire.pipeline] ?? '')))))) { settled.add(id); continue }
+      if (!full) continue
+      const pass = newPass({ sinceMs: null, taken: () => false })
+      const links = await linkedRecords(companyId, plugin, accountId, object, full.associations, precheck, cache, null, pass, together)
+      if (pass.held !== null) break
+      let left = false
+      if (stillWrites(precheck)) break
+      applyOne(companyId, plugin, accountId, object, full, links, null, together, () => { left = true })
+      if (!left) settled.add(id)
+    }
+    return settled
   }
 
   /** Records for the associated objects of `item` (their own get, mapped like any object), by link name. */
@@ -422,10 +481,11 @@ export function createPluginImportService(deps: PluginImportDeps) {
         }
         // The page was awaited (and each object's get): the run's right asked again before anything of it is written —
         // the person demoted, the plugin turned off or its connection renewed meanwhile → the run stops, nothing applied.
+        let leftOut = false
         const stop = stillWrites(precheck)
         if (stop) return { report, stop: { status: 'stopped', reason: stop } }
-        const done = applyOne(companyId, plugin, accountId, object, read, links, report, together)
-        if (pass.whole) changed?.take(item.id, modified)
+        const done = applyOne(companyId, plugin, accountId, object, read, links, report, together, () => { leftOut = true })
+        pass.took(item.id, modified, { whole: pass.whole, leftOut })
         if (!done) { report.problems['反映できませんでした'] = (report.problems['反映できませんでした'] ?? 0) + 1; continue }
         if (done.created) report.created++
         else if (done.changed) report.updated++
@@ -446,7 +506,7 @@ export function createPluginImportService(deps: PluginImportDeps) {
   const lists = createListReads({
     companyData, clock, plugins, readsSome: deps.readsSome, keyStamp: deps.keyStamp, tellTogether: deps.tellTogether, running,
     steps: {
-      precheckFor, verifyAccount,
+      precheckFor, verifyAccount, readLeftOut,
       async readObject(companyId, plugin, accountId, object, precheck, deadline, cache, pass, together) {
         const { report, stop } = await importObject(companyId, plugin, accountId, object, precheck, deadline, cache, pass, together)
         return { truncated: report.truncated, stopped: stop?.reason ?? null }
@@ -497,7 +557,7 @@ export function createPluginImportService(deps: PluginImportDeps) {
             await deps.tellTogether(companyId, async together => {
               for (const object of Object.keys(plugin.mapping.objects)) {
                 if (!plugin.manifest.objects[object]?.endpoints.search) continue
-                const pass = newPass(null)
+                const pass = lists.passOver(companyId, plugin, object, null)
                 const { report: r, stop } = await importObject(companyId, plugin, account.accountId, object, precheck, deadline, cache, pass, together)
                 report.objects[object] = r
                 if (stop) { report.status = stop.status; report.reason = stop.reason; break }
@@ -683,6 +743,8 @@ export function createPluginImportService(deps: PluginImportDeps) {
     verifyAccount,
     precheckFor,
     applyOne,
+    notHeld,
+    overNotHeld,
     isOlder,
     propertiesOf,
     bringIn,

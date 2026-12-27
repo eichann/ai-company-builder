@@ -19,7 +19,7 @@ import { fixedPayloadSchema, migrateFixedPayloads } from './schema/fixed-payload
 import { migrateNotificationsForUser, notificationSchema } from './schema/notifications'
 import { migrateMailVisibility, migrateOutboundAttachments, migrateOutboundBasis, migrateOutboundSendSources, migrateOutboundSentNumber, migrateOutboundToMember, outboundMailSchema } from './schema/outbound-mail'
 import { migrateDepartmentRuleSubject, migrateGroupRuleSubject, migrateRuleAndManagerCompanies, permissionSchema } from './schema/permissions'
-import { migratePluginInstallKeyReference, migratePluginOperationCreates, migratePluginTables, pluginSchema } from './schema/plugins'
+import { migratePluginInstallKeyReference, migratePluginLeftOut, migratePluginOperationCreates, migratePluginTables, pluginSchema } from './schema/plugins'
 import { migrateMeetingAutoRead, migrateMeetingAutoSeries, migrateMeetingFindings } from './schema/meetings'
 import { migrateAiAskedColumns, migrateRecordLedgerDelivery, migrateRecordLedgerProvenance, migrateRecordLinkCreator, migrateRecordPersonalOwner, migrateRecordAudiences, migrateRecordTypeAudience, migrateRecordTypeSources, migrateRecordViewerSets, migrateRecordViewers, recordSchema } from './schema/records'
 import { migrateMemberAbsenceHistory, migrateMemberWorkSwitches, taskSchema } from './schema/tasks'
@@ -67,7 +67,7 @@ import { stepArrivalSchema } from './schema/step-arrivals'
 // The migrations tests run on their own against older databases.
 export { migrateCompanyFolderKind, migrateInvitationClaims } from './schema/company'
 export { migrateDepartmentRuleSubject, migrateGroupRuleSubject, migrateRuleAndManagerCompanies } from './schema/permissions'
-export { migratePluginInstallKeyReference, migratePluginOperationCreates, migratePluginTables } from './schema/plugins'
+export { migratePluginInstallKeyReference, migratePluginLeftOut, migratePluginOperationCreates, migratePluginTables } from './schema/plugins'
 export { migrateMeetingAutoRead, migrateMeetingAutoSeries } from './schema/meetings'
 export { migrateRecordLedgerDelivery, migrateRecordLedgerProvenance, migrateRecordPersonalOwner, migrateRecordAudiences, migrateRecordTypeAudience, migrateRecordTypeSources, migrateRecordViewerSets, migrateRecordViewers } from './schema/records'
 export { migrateConnectorProviders } from './schema/connectors'
@@ -226,6 +226,7 @@ export function initDatabase(conn: Database.Database = sqlite) {
   migrateBrokerSettings(conn)
   migratePluginInstallKeyReference(conn)
   migratePluginOperationCreates(conn)
+  migratePluginLeftOut(conn)
   migratePluginTables(conn)
   // After migratePluginTables (which may rebuild plugin_operations).
   migrateAiRunColumns(conn)

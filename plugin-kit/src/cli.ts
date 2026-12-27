@@ -82,6 +82,7 @@ import { dirname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { browserCommand } from './browser/command'
 import { checkFolder, type Finding } from './checker'
+import { reachLines, stepReach } from './step-reach'
 import { goLiveCommand } from './go-live'
 import { casesApproveCommand } from './case-approve-command'
 import { runComputeSteps } from './compute-cases'
@@ -318,13 +319,15 @@ async function run(argv: string[]): Promise<number> {
       let findings = r.findings
       let waived: Waived[] = []
       if (waiverPath) ({ findings, waived } = applyWaiverFile(waiverPath, r.pkg.folderName, r.findings))
-      if (flags.json) { console.log(JSON.stringify({ findings, waived, fingerprint: r.fingerprint }, null, 2)) } else {
+      const reach = stepReach(r, data)
+      if (flags.json) { console.log(JSON.stringify({ findings, waived, fingerprint: r.fingerprint, reach }, null, 2)) } else {
         printFindings(pos[0], findings, flags.github === true)
         printWaived(waived, flags.github === true)
         const errors = findings.filter(f => f.severity === 'error').length
         const warnings = findings.filter(f => f.severity === 'warning').length
         console.log(`\n${r.pkg.folderName}: 直すところ ${errors} / 確かめるところ ${warnings}${waived.length ? ` / 理由を書いて通したもの ${waived.length}` : ''}${data ? '' : '（見本データなし: 役割は確かめていません）'}`)
         if (r.fingerprint && r.manifest) console.log(`指紋（fingerprint v2）: ${r.fingerprint}\n運用担当の plugins.lock の行: <このリポジトリ> ${r.manifest.id}@${r.manifest.version} ${r.fingerprint}`)
+        for (const l of reachLines(reach)) console.log(l)
       }
       const failing = findings.filter(f => f.severity === 'error' || (flags.strict && f.severity === 'warning'))
       return failing.length > 0 ? 1 : 0
