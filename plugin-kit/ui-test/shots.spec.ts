@@ -10,8 +10,10 @@ import { pathToFileURL } from 'node:url'
 import type { Page } from '@playwright/test'
 import { buildDemo } from '../src/demo/export'
 import { guideNow } from '../src/demo/guide-now'
+import { readDemoScript } from '../src/demo/script'
 import { loadPlugin } from '../src/load'
 import { SCREENS_FILE, type PicturedScreen } from '../src/look/command'
+import { slotsOf } from '../src/preview-server'
 import { lookNotes, readScreen } from '../src/screen-look'
 import { expect, pluginUnderTest, test } from './fixtures'
 
@@ -94,6 +96,9 @@ test('画面の写真を残す', async ({ kit, page }) => {
     // `acb-kit look` asks for the screens alone; the demo's runs are still what they show.
     if (script && !process.env.ACB_KIT_SHOTS_SCREENS) {
       const file = join(home, 'demo.html')
+      const loaded = loadPlugin(dir, data)
+      const read = readDemoScript(script, loaded, slotsOf(loaded))
+      if (!read.ok) throw new Error(read.problems.join('\n'))
       writeFileSync(file, await buildDemo({ dir, data, script }))
       // The demo's file is opened from this machine; the test of the screens lets out only the preview's address.
       await page.unroute('**/*')
@@ -119,13 +124,18 @@ test('画面の写真を残す', async ({ kit, page }) => {
         const row: Row = { title: `台本 ${i} / ${steps}「${await page.locator('#step-title').textContent()}」`, note: await page.locator('#step-say').textContent() ?? '', shots: [] }
         rows.push(row)
         // The step's button on the plugin's screen (a question to the consult or the core's sheet is pressed by ［次へ］).
-        const target = page.frameLocator('iframe[data-demo-screen]').locator('[data-acb-demo-target]')
+        const frame = page.frameLocator('iframe[data-demo-screen]')
+        const target = frame.locator('[data-acb-demo-target]')
+        const its = read.script.steps[i - 1].press
+        const typed = Object.entries(its && 'fill' in its ? its.fill ?? {} : {})
         const press = /^光っている所/.test(await check.textContent() ?? '') && await target.count() === 1 ? (await target.textContent())?.trim() : undefined
         await snap(row, `demo-${i}-before`, press ? `［${press}］を押す前` : '開いたところ')
         if (press) {
           // Headless Chromium may give the first click to the frame element itself: pressed again until the guide hears it.
           await expect(async () => {
             if (await pressed.count()) return
+            // What the step types first, where its fields are open by now.
+            for (const [name, value] of typed) { const f = frame.getByLabel(name, { exact: true }); if (await f.count()) await f.fill(value) }
             await target.click({ timeout: 2000 })
             await expect(pressed).toHaveCount(1, { timeout: 1500 })
           }).toPass({ timeout: 30_000 })

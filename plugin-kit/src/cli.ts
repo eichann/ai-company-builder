@@ -19,6 +19,9 @@
  *   acb-kit flow <version folder> [--out f]           the flow as one page a client reads, before any screen is made: who does
  *                                                    what, where it goes back, and what is not decided yet (src/flow.ts;
  *                                                    the types alone are enough)
+ *   acb-kit made-up <version folder> --from f,f [--report f] [--out f]
+ *                                                    what the AI settled and nobody had said: days, amounts, who reads and
+ *                                                    who presses, each looked for in the person's words (src/made-up/)
  *   acb-kit preview <version folder> --data f [--serve] [--port n]
  *   acb-kit preview <version folder> --real [--data f] [--home d]
  *                                                    a disposable test company on the core's real server (src/real/)
@@ -124,7 +127,7 @@ function parseArgs(argv: string[]): { pos: string[]; flags: Record<string, strin
     if (!a.startsWith('--')) { pos.push(a); continue }
     const key = a.slice(2)
     const next = argv[i + 1]
-    if (next !== undefined && !next.startsWith('--') && ['apps', 'as', 'base', 'before', 'cases', 'company', 'connectors', 'data', 'demo', 'dir', 'home', 'kind', 'label', 'minutes', 'model', 'again', 'propose', 'screen', 'stop', 'out', 'plugin', 'port', 'record', 'replace', 'script', 'server', 'shots', 'skill', 'specs', 'values', 'wait', 'waivers', 'with'].includes(key)) { flags[key] = next; i++ } else flags[key] = true
+    if (next !== undefined && !next.startsWith('--') && ['apps', 'as', 'base', 'before', 'cases', 'company', 'connectors', 'data', 'demo', 'dir', 'from', 'home', 'kind', 'label', 'minutes', 'model', 'again', 'propose', 'screen', 'stop', 'out', 'plugin', 'port', 'record', 'replace', 'report', 'script', 'server', 'shots', 'skill', 'specs', 'values', 'wait', 'waivers', 'with'].includes(key)) { flags[key] = next; i++ } else flags[key] = true
   }
   return { pos, flags }
 }
@@ -347,6 +350,11 @@ async function run(argv: string[]): Promise<number> {
         if (err instanceof FlowRefused) { console.error(err.message); return 1 }
         throw err
       }
+    }
+    case 'made-up': {
+      if (!pos[0] || typeof flags.from !== 'string' || flags.report === true || flags.out === true) { console.error('使い方: acb-kit made-up <版のフォルダ> --from 依頼の文.md,仕事の説明.json [--report 渡す報告.md] [--out ページ.html]'); return 2 }
+      const { madeUpCommand } = await import('./made-up/command')
+      return madeUpCommand(pos[0], flags.from.split(',').map(f => f.trim()).filter(Boolean), flags.report as string | undefined, flags.out as string | undefined)
     }
     case 'preview': {
       if (!pos[0]) { console.error('使い方: acb-kit preview <版のフォルダ> [--data 見本.json] [--serve]'); return 2 }

@@ -106,7 +106,7 @@ export function BasisFolds({ view, names, openShort = false, corrected = false }
           {view.materials.map(m => <li key={m.recordId}>{m.kind === 'meeting' ? '会議' : '記録'}「{m.title}」{m.version !== null ? `（お願いしたときの版 ${m.version}）` : ''}</li>)}
         </ul>}
         {openShort && view.precedents.total === 0 && <p className="mt-1 text-text-muted">前例：なし</p>}
-      </Fold> : !view.contentHidden && <Fold summary="根拠：なし" empty />}
+      </Fold> : !view.contentHidden && !view.reasonHidden && <Fold summary="根拠：なし" empty />}
       {view.precedents.total > 0 ? <Fold summary={`前例（同じ部署・同じ欄の承認）：${view.precedents.total} 件`}>
         {view.precedents.items.length === 0 ? <p className="text-text-muted">見られる前例はありません</p> : <ul aria-label="前例" className="space-y-1">
           {view.precedents.items.map(p => <li key={p.approvalId}>

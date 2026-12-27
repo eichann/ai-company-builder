@@ -153,6 +153,7 @@ const api: ElectronAPI = {
   readFile: (path: string) => invoke('fs:readFile', path),
   readFileBinary: (path: string) => invoke('fs:readFileBinary', path),
   openVideo: (path: string) => invoke('fs:openVideo', path),
+  openDocumentPreview: (path: string) => invoke('preview:open', path),
   openDocView: (filePath: string, companyId?: string) => invoke('docView:open', filePath, companyId),
   closeDocView: (viewId: number, keepPlace?: boolean) => invoke('docView:close', viewId, keepPlace),
   setDocViewBounds: (viewId: number, bounds: DocViewBounds | null) => invoke('docView:setBounds', viewId, bounds),

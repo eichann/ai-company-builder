@@ -6,7 +6,7 @@
 // (`measureReply`), since nothing can leave the shown frame to say how tall it is.
 // Over ~300 lines would be the CSS; it stays here because the frame, its look and its measure change together.
 import { sanitizeReplyHtml } from './replyHtmlCleaning'
-import { parseInert } from './markupCleaning'
+import { parseInert } from '../../shared/lib/markupCleaning'
 import { CHAT_MARKDOWN_CLASS, cssForTheme, SLIDE_HEIGHT, SLIDE_WIDTH, writtenSoFar, type RichPiece } from './richReply'
 import { markdownHtml } from './richReplyMarkdown'
 
