@@ -105,3 +105,6 @@ export function setFrontmatterField(content: string, key: string, value: string)
   }
   return `---\n${lines.join('\n')}\n---\n${content.slice(match[0].length)}`
 }
+
+/** A Skill whose SKILL.md is not text (another character code, broken): nothing is written into it. */
+export const SKILL_MD_NOT_TEXT = 'この Skill の説明のファイル（SKILL.md）を文字として読めないため、変えていません。'

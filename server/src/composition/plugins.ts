@@ -38,8 +38,6 @@ import {
 import type { ConcernedReading } from '../services/record-access'
 import { createExternalRecordWriter } from '../services/record-engine'
 import type { createRecordService } from '../services/records'
-import type { TaskSettingsService } from '../services/task-settings'
-import type { WorkSwitches } from '../services/work-switches'
 import type { CompositionShared } from './shared'
 import { DEFAULT_COMPANY_TIME_ZONE } from '../../shared/core/calendar'
 import type { CompanyDataSource } from '../ports/company-data'
@@ -85,8 +83,7 @@ export interface PluginServicesWiringDeps {
   agentStops: Pick<AgentStopService, 'policyFor'>
   agentEvents: Pick<AgentEventService, 'recordServerEvent'>
   features: Pick<ReturnType<typeof createFeatureService>, 'of'>
-  taskSettings: Pick<TaskSettingsService, 'settingsOf'>
-  workSwitches: Pick<WorkSwitches, 'isOn'>
+  autoRunOf: Parameters<typeof createOutsideWorks>[0]['autoRunOf']
   concerned: ConcernedReading
   /** access.ts's own: null when they are not in the company. */
   memberOf: (companyId: string, userId: string) => Member | null
@@ -107,6 +104,8 @@ export interface PluginServicesWiringDeps {
   records: () => Pick<ReturnType<typeof createRecordService>, 'settings' | 'updateSettings' | 'query'>
   identities: () => Pick<ReturnType<typeof createIdentityService>, 'sameActor'>
   aiRuns: () => Pick<AiRunService, 'claimOutsideWork' | 'writeFence'>
+  /** The business plugins whose steps start on what arrives from outside: their events lists are read too. */
+  stepsListening: (companyId: string) => string[]
 }
 type ExternalWriterDeps = Parameters<typeof createExternalRecordWriter>[0]
 
@@ -118,7 +117,7 @@ const connectorWire = hubspotWire
 
 export function wirePluginServices(deps: PluginServicesWiringDeps) {
   const {
-    shared, upstream, brokerVault, keyBroker, agentStops, agentEvents, features, taskSettings, workSwitches, concerned, memberOf, managedFolders,
+    shared, upstream, brokerVault, keyBroker, agentStops, agentEvents, features, autoRunOf, concerned, memberOf, managedFolders,
     typeRetirement, notify, tellTogether, recordChanged, recordWritten,
   } = deps
   const { brokerKeys, companies, memberships } = deps.repos
@@ -233,14 +232,13 @@ export function wirePluginServices(deps: PluginServicesWiringDeps) {
     claimRun: (member, body, appBuild) => deps.aiRuns().claimOutsideWork(member, body, appBuild),
     // The run's fence at each send of its reads and after their answers (built below, called only after construction).
     runFence: (member, run) => deps.aiRuns().writeFence(member, run),
-    autoRunOf: (companyId, userId) => !taskSettings.settingsOf(companyId).autoRun.enabled ? 'company-off'
-      : workSwitches.isOn(companyId, userId, 'autoRun') ? 'on' : 'member-off',
+    autoRunOf,
   })
   // How the outside works ended, per kind and day (outside-works.md "The outcome counts"): read only.
   const outsideWorkCounts = createOutsideWorkCounts({ ...shared, plugins })
   // The connector's events list, read by the server into the same receipts as the webhook endpoint's (outside-works.md).
   const outsidePolls = createOutsidePolls({
-    ...shared, plugins, shelf: pluginShelf, connector: pluginConnector, pluginsListening: companyId => outsideWorks.pluginsListening(companyId),
+    ...shared, plugins, shelf: pluginShelf, connector: pluginConnector, pluginsListening: companyId => [...new Set([...outsideWorks.pluginsListening(companyId), ...deps.stepsListening(companyId)])],
   })
   return {
     pluginConnector,
@@ -303,6 +301,8 @@ export interface PluginsLaneDeps {
   hasCompanyFolder: (companyId: string) => boolean
   /** 「使う記録」 (F20): a step run by itself does not run for the member now (services/record-switch-work.ts). */
   switchStops?: (companyId: string, userId: string, stepKey: string) => boolean
+  /** What the steps started by what arrives from outside need (services/plugins/step-arrivals.ts). */
+  arrivals: Parameters<typeof createPluginStepService>[0]['arrivals']
   /** Whether a step's run on a record waits, whom it waited for and what it goes on from (services/run-waits.ts). */
   standing: (companyId: string, recordId: string, runStep: string) => { waiting: boolean; waitedFor: string | null; goesOnFrom: string | null }
   /** The jobs' writes of a plugin step started by `when:` (services/jobs.ts `saveStepJob` / `retireStepJob`). */
@@ -328,6 +328,7 @@ export function wirePluginsLane(deps: PluginsLaneDeps) {
     // 4b-4 §3 ④: the Skills a set watch takes over (job-set-watch.ts, the one copy of which they are).
     skillsTakenOver: companyId => skillsTakenBySetWatches(deps.companyData.forCompany(companyId)),
     switchStops: deps.switchStops,
+    arrivals: deps.arrivals,
     standing: deps.standing,
   })
   // A meeting read moves its まとまり to the business plugin's step for it (plan C5, plugin-steps.md).

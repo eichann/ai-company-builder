@@ -280,6 +280,19 @@ describe('a screen asks the OK a type rule needs; approving runs the action once
     expect((await lines(seller)).find((l: Json) => l.id === again)).toMatchObject({ state: 'approved', waitingFor: [], byName: `名前-${manager.userId}` })
   })
 
+  it('only the requests about the record are opened: others of the plugin change neither its lines nor how much is read', async () => {
+    const deal = makeDeal('お願いの多い会社の案件')
+    const mine = [asked(await ask(deal, 20)), asked(await ask(deal, 21))]
+    const read = () => {
+      const spy = vi.spyOn(db, 'prepare')
+      try { return { lines: services.approvals.onRecord(seller, 'sample-flow', [], deal), reads: spy.mock.calls.length } } finally { spy.mockRestore() }
+    }
+    const alone = read()
+    expect(alone.lines.map((l: Json) => l.id).sort()).toEqual([...mine].sort())
+    for (let i = 0; i < 5; i++) asked(await ask(makeDeal(`ほかの案件 ${i}`), 20))
+    expect(read()).toEqual(alone)
+  })
+
   it('what an OK was asked for that is no field of the record (its new state) is not told as one', async () => {
     const deal = makeDeal('受注の OK を頼む案件')
     asked(await bridge(seller, 'records.request_ok', { recordId: deal, action: 'win', input: { expectedVersion: stateOf(deal).version, args: { discount: 21, next_step: '契約書' } } }))

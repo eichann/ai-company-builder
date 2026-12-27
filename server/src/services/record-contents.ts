@@ -66,7 +66,7 @@ export function createRecordContentErasure(deps: RecordContentErasureDeps) {
     },
 
     /** Every content of one record, and its fixed content's text. */
-    eraseRecord(companyId: string, recordId: string, reason: string): { erased: string[]; fixedPayloadsCleared: number; approvalsCleared: string[]; toCheck: string[] } {
+    eraseRecord(companyId: string, recordId: string, reason: string): { erased: string[]; fixedPayloadsCleared: number; approvalsCleared: string[]; toCheck: string[]; storyTextsCleared: number } {
       if (!ERASE_REASON_RE.test(reason)) throw new Error('reason: a short word (a-z, 0-9, _ . : -)')
       const at = deps.clock.now()
       const handle = deps.companyData.forCompany(companyId)
@@ -83,8 +83,8 @@ export function createRecordContentErasure(deps: RecordContentErasureDeps) {
         if (mail > 0) handle.outbound.markBodyDeleted(recordId, at)
         fixedPayloadsCleared += mail
         // A 「仕事の説明」: the text of every version, and what each writer still had.
-        fixedPayloadsCleared += handle.workStories.erase(recordId)
-        return { erased, fixedPayloadsCleared, approvalsCleared, toCheck }
+        const storyTextsCleared = handle.workStories.erase(recordId)
+        return { erased, fixedPayloadsCleared, approvalsCleared, toCheck, storyTextsCleared }
       })
     },
 
@@ -117,6 +117,11 @@ export function createRecordContentErasure(deps: RecordContentErasureDeps) {
     /** What one approval fixed, and nothing else of it: a `check approval` that does hold the words, or a `cleared approval` after a restore. */
     eraseApproval(companyId: string, approvalId: string): number {
       return deps.transactions.run(() => clearApprovals(companyId, [approvalId], deps.clock.now()))
+    },
+
+    /** The versions' texts and the drafts of a 「仕事の説明」, and nothing else of it: a `cleared story` after a restore. */
+    eraseStory(companyId: string, storyId: string): number {
+      return deps.transactions.run(() => deps.companyData.forCompany(companyId).workStories.erase(storyId))
     },
 
     /** The numbers of a meeting's findings, for the operator to choose one; never their words. */

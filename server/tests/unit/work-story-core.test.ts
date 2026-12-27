@@ -118,7 +118,7 @@ describe('a picture that would stop the reading', () => {
   const many = Array.from({ length: 1_500 }, (_, i) => `a${i}`).join('&')
   it.each<[string, string]>([
     ...['[', '(', '{', '[(', '"', '|', '.', '-', '=', '~', '<', '&', ' ', '%', 's1["', 's1[a', '-.', '<br ', 'a-->'].map((p): [string, string] => [`${p} over and over`, full(p)]),
-    ['closing brackets in quotes', `flowchart TD\ns1["${']'.repeat(19_900)}x"]`],
+    ['closing brackets in quotes', `flowchart TD\ns1["${']'.repeat(WORK_STORY_FLOW_MAX - 100)}x"]`],
     ['every box to every box', `flowchart TD\n${many} --> ${many}`],
   ])('%s: it is over at once, and the story is still taken', (_, flow) => {
     const story = { ...GRANT, flow }
@@ -127,6 +127,14 @@ describe('a picture that would stop the reading', () => {
     numberCheck(story)
     compareWithBase(GRANT, story)
     expect(performance.now() - start).toBeLessThan(1_000)
+  })
+
+  it('a very detailed job of 1,000 boxes is read whole', () => {
+    const flow = ['flowchart TB', ...Array.from({ length: 1_000 }, (_, i) => `s${i + 1}["${i + 1}つ目の作業を確かめて次の表に写す"]\ns${i + 1} --> s${i + 2}`).slice(0, 999), 's1000[終わり]'].join('\n')
+    const story = { ...GRANT, flow, notes: Array.from({ length: 1_000 }, (_, i) => ({ at: `s${i + 1}`, text: '在庫の表と見くらべる。'.repeat(30) })) }
+    expect(workStoryProblems(story)).toEqual([])
+    expect([readFlow(flow).boxes.size, readFlow(flow).arrows.size]).toEqual([1_000, 999])
+    expect(numberCheck(story).bare).toEqual([])
   })
 
   it('too many boxes or arrows is a picture that cannot be read, and nothing said is lost', () => {

@@ -506,6 +506,10 @@ const MATRIX: Row[] = [
   // 「仕事の説明」: nobody reads one they are not on the list of, an owner and an administrator included (work-stories.test.ts).
   r('GET /api/companies/:companyId/work-stories/:storyId', w => ({ path: `${C(w)}/work-stories/work_story-nosuch0001` }), [404, 404, 404, 404, 404, 401]),
   r('GET /api/companies/:companyId/work-stories/:storyId/versions/:version', w => ({ path: `${C(w)}/work-stories/work_story-nosuch0001/versions/1` }), [404, 404, 404, 404, 404, 401]),
+  r('POST /api/companies/:companyId/work-stories/:storyId/hand-over', w => ({ path: `${C(w)}/work-stories/work_story-nosuch0001/hand-over`, body: {} }), [404, 404, 404, 404, 404, 401]),
+  r('POST /api/companies/:companyId/work-stories/:storyId/propose', w => ({ path: `${C(w)}/work-stories/work_story-nosuch0001/propose`, body: {} }), [404, 404, 404, 404, 404, 401]),
+  r('POST /api/companies/:companyId/work-stories/:storyId/versions/:version/agree', w => ({ path: `${C(w)}/work-stories/work_story-nosuch0001/versions/1/agree`, body: {} }), [404, 404, 404, 404, 404, 401]),
+  r('POST /api/companies/:companyId/work-stories/:storyId/discard-draft', w => ({ path: `${C(w)}/work-stories/work_story-nosuch0001/discard-draft`, body: {} }), [404, 404, 404, 404, 404, 401]),
   r('POST /api/records-ai/work-stories', () => ({ path: '/api/records-ai/work-stories', body: {} }), [401, 401, 401, 401, 401, 401], 'a session is not a record token'),
   r('GET /api/records-ai/work-stories/:storyId', () => ({ path: '/api/records-ai/work-stories/x' }), [401, 401, 401, 401, 401, 401], 'a session is not a record token'),
   r('GET /api/records-ai/work-stories/:storyId/versions/:version', () => ({ path: '/api/records-ai/work-stories/x/versions/1' }), [401, 401, 401, 401, 401, 401], 'a session is not a record token'),
@@ -1082,6 +1086,10 @@ const MATRIX: Row[] = [
   r('POST /api/records-ai/outside-works/:workId/read', () => ({ path: '/api/records-ai/outside-works/nosuch/read' }), [401, 401, 401, 401, 401, 401], 'a session is not a record token'),
   r('POST /api/records-ai/outside-works/:workId/context/:name', () => ({ path: '/api/records-ai/outside-works/nosuch/context/person', body: {} }), [401, 401, 401, 401, 401, 401], 'a session is not a record token'),
   r('POST /api/records-ai/outside-works/:workId/write', () => ({ path: '/api/records-ai/outside-works/nosuch/write', body: {} }), [401, 401, 401, 401, 401, 401], 'a session is not a record token'),
+  // A plugin's step started from outside (step-arrivals.ts): the assignee's own turns; the counts are owners' / admins'.
+  r('POST /api/companies/:companyId/step-arrival-claims', w => ({ path: `${C(w)}/step-arrival-claims`, body: {} }), [404, 404, 404, 404, 404, 401]),
+  r('GET /api/companies/:companyId/plugins/:pluginId/step-arrivals', w => ({ path: `${C(w)}/plugins/sample-sales/step-arrivals` }), [200, 200, 403, 403, 404, 401]),
+  r('GET /api/records-ai/arrival', () => ({ path: '/api/records-ai/arrival' }), [401, 401, 401, 401, 401, 401], 'a session is not a record token'),
   // lane C ▲
 ]
 
@@ -1170,6 +1178,10 @@ const CROSS: CrossRow[] = [
   x('POST /api/companies/:companyId/ai-runs/:runId/prepared/press', (w, id) => ({ path: `${C(w)}/ai-runs/${id}/prepared/press`, body: { hash: 'sha256:x', slots: [] } }), w => w.other.aiRun),
   x('GET /api/companies/:companyId/work-stories/:storyId', (w, id) => ({ path: `${C(w)}/work-stories/${id}` }), w => w.other.workStory),
   x('GET /api/companies/:companyId/work-stories/:storyId/versions/:version', (w, id) => ({ path: `${C(w)}/work-stories/${id}/versions/1` }), w => w.other.workStory),
+  x('POST /api/companies/:companyId/work-stories/:storyId/hand-over', (w, id) => ({ path: `${C(w)}/work-stories/${id}/hand-over`, body: {} }), w => w.other.workStory),
+  x('POST /api/companies/:companyId/work-stories/:storyId/propose', (w, id) => ({ path: `${C(w)}/work-stories/${id}/propose`, body: {} }), w => w.other.workStory),
+  x('POST /api/companies/:companyId/work-stories/:storyId/versions/:version/agree', (w, id) => ({ path: `${C(w)}/work-stories/${id}/versions/1/agree`, body: {} }), w => w.other.workStory),
+  x('POST /api/companies/:companyId/work-stories/:storyId/discard-draft', (w, id) => ({ path: `${C(w)}/work-stories/${id}/discard-draft`, body: {} }), w => w.other.workStory),
   x('POST /api/companies/:companyId/run-questions/:questionId/press', (w, id) => ({ path: `${C(w)}/run-questions/${id}/press`, body: { to: { member: 'pm-owner' }, question: 'どちらですか？' } }), w => w.other.runQuestion),
   x('POST /api/companies/:companyId/run-questions/:questionId/ask-another', (w, id) => ({ path: `${C(w)}/run-questions/${id}/ask-another`, body: { to: { member: 'pm-owner' }, question: 'どちらですか？' } }), w => w.other.runQuestion),
   x('POST /api/companies/:companyId/run-questions/:questionId/answer-self', (w, id) => ({ path: `${C(w)}/run-questions/${id}/answer-self`, body: { text: '左です' } }), w => w.other.runQuestion),
@@ -1323,6 +1335,7 @@ const CROSS: CrossRow[] = [
   x('PUT /api/companies/:companyId/plugins/:pluginId/roles/:role', (w, id) => ({ path: `${C(w)}/plugins/${id}/roles/approver`, body: { userIds: [] } }), w => w.other.plugin, 'no-such-plugin'),
   x('PUT /api/companies/:companyId/plugins/:pluginId/roles/:role/bundles/:recordId', (w, id) => ({ path: `${C(w)}/plugins/other-sales/roles/approver/bundles/${id}`, body: { userIds: [] } }), w => w.other.record, 'deal-nosuch01'),
   x('GET /api/companies/:companyId/plugins/:pluginId/step-skills', (w, id) => ({ path: `${C(w)}/plugins/${id}/step-skills` }), w => w.other.plugin, 'no-such-plugin'),
+  x('GET /api/companies/:companyId/plugins/:pluginId/step-arrivals', (w, id) => ({ path: `${C(w)}/plugins/${id}/step-arrivals` }), w => w.other.plugin, 'no-such-plugin'),
   x('PUT /api/companies/:companyId/plugins/:pluginId/step-skills/:step', (w, id) => ({ path: `${C(w)}/plugins/${id}/step-skills/work`, body: { skill: null } }), w => w.other.plugin, 'no-such-plugin'),
   x('PUT /api/companies/:companyId/plugins/:pluginId/step-settings/:step', (w, id) => ({ path: `${C(w)}/plugins/${id}/step-settings/work`, body: { autoStart: false } }), w => w.other.plugin, 'no-such-plugin'),
   x('GET /api/companies/:companyId/me/plugin-steps/records/:recordId', (w, id) => ({ path: `${C(w)}/me/plugin-steps/records/${id}` }), w => w.other.record, 'deal-nosuch01'),

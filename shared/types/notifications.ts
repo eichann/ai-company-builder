@@ -167,6 +167,9 @@ export const NOTIFICATION_KINDS = [
   // on it would pass, once per reading or linking (key `after_meeting_not_started:<meeting>:<entry version>`). Settled once
   // it began or somebody went on by hand. An app released before it keeps it and shows the server's text.
   'after_meeting_not_started',
+  // A business plugin's step that begins on what arrives from outside did not begin, or stopped: to the one whose record it
+  // is, once a day per step (key `step_not_started:<several|left>:<plugin>:<step>:<day>`), about no record; built when read.
+  'step_not_started',
   'others',
 ] as const
 export type NotificationKind = typeof NOTIFICATION_KINDS[number]
@@ -229,6 +232,7 @@ export const NOTIFICATION_KIND_LABELS: Record<NotificationKind, string> = {
   entrusted_reminder: '任せた催促が止まった・送らなかった',
   state_waiting: '業務の記録が、決めた時間がたっても次へ進んでいない',
   after_meeting_not_started: '会議のあとに始まるはずの準備が、始まっていない',
+  step_not_started: '外のサービスからの知らせで始まる仕事を、AI が進められなかった',
   others: 'そのほかの動き（担当になった・差し戻された・中止されたなど）',
 }
 
@@ -287,6 +291,7 @@ export const NOTIFICATION_DEFAULTS: Record<NotificationKind, boolean> = {
   entrusted_reminder: true,
   state_waiting: true,
   after_meeting_not_started: true,
+  step_not_started: true,
   others: false,
 }
 
@@ -303,7 +308,7 @@ export const NOTIFICATION_DEFAULTS: Record<NotificationKind, boolean> = {
  */
 export const UNDOABLE_NOTIFICATION_KINDS: readonly NotificationKind[] = ['replied_done', 'mail_left_inbox', 'mail_archived', 'calendar_added']
 
-export const RECORDLESS_NOTIFICATION_KINDS: readonly NotificationKind[] = ['morning_summary', 'connection_broken', 'job_paused', 'job_expired', 'job_skipped', 'job_failed', 'job_chain_stopped', 'job_day_limit', 'job_set_declined', 'job_accept_needed', 'job_proposal', 'job_proposal_returned', 'run_question', 'company_restored', 'browser_shape_changed', 'push_refused', 'ok_waiver', 'browser_pc_ready', 'browser_login_waiting', 'entrusted_reminder']
+export const RECORDLESS_NOTIFICATION_KINDS: readonly NotificationKind[] = ['morning_summary', 'connection_broken', 'job_paused', 'job_expired', 'job_skipped', 'job_failed', 'job_chain_stopped', 'job_day_limit', 'job_set_declined', 'job_accept_needed', 'job_proposal', 'job_proposal_returned', 'run_question', 'company_restored', 'browser_shape_changed', 'push_refused', 'ok_waiver', 'browser_pc_ready', 'browser_login_waiting', 'entrusted_reminder', 'step_not_started']
 
 /** A scheduled job's occurrence notices (jobs.md "Notices"): key `<kind>:<job id>:<occurrence id>`. */
 export const JOB_OCCURRENCE_NOTIFICATION_KINDS: readonly NotificationKind[] = ['job_expired', 'job_skipped', 'job_failed']

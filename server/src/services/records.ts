@@ -639,7 +639,7 @@ export function createRecordService(deps: RecordServiceDeps) {
 
   return {
     /** 「仕事の説明」 (work-stories.ts), read by this service's own rule of who reads a record and by no other. */
-    workStories(rest: Pick<WorkStoryServiceDeps, 'transactions' | 'writer' | 'typeOff'>) {
+    workStories(rest: Pick<WorkStoryServiceDeps, 'transactions' | 'writer' | 'typeOff' | 'invite' | 'companyDay'>) {
       const off = (member: Member) => (enabled(member) ? null : refuse('not-found', RECORDS_DISABLED.error, { code: RECORDS_DISABLED.code }))
       return createWorkStories({
         ...rest, companyData: deps.companyData, clock, recordsOff: off,

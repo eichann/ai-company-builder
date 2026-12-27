@@ -159,6 +159,7 @@ export function readBrowserCard(v: unknown): BrowserCard | null {
     checks.push({ label: c.label, mark: c.mark as BrowserCardMark, fields: [...c.fields as string[]] })
   }
   if (!v.notes.every(n => isStr(n, 500))) return null
+  if (v.asides !== undefined && !(Array.isArray(v.asides) && v.asides.length <= 50 && v.asides.every(n => isStr(n, 500)))) return null
   let account: BrowserCard['account']
   if (v.account !== undefined) {
     const value = isMap(v.account) && isStr(v.account.label, 200) ? readValue(v.account.value) : null
@@ -167,7 +168,7 @@ export function readBrowserCard(v: unknown): BrowserCard | null {
   }
   return {
     title: v.title, state: v.state as BrowserCard['state'], headline: v.headline, ...(account ? { account } : {}),
-    sections, checks, notes: [...v.notes as string[]],
+    sections, checks, notes: [...v.notes as string[]], ...(v.asides ? { asides: [...v.asides as string[]] } : {}),
   }
 }
 

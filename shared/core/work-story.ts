@@ -21,13 +21,14 @@ import { isObj, keysExactly } from './strict-shape'
 
 export const WORK_STORY_FORMAT = 1
 export const WORK_STORY_TITLE_MAX = 200
-/** What the app's chat still draws as a picture (client/src/features/chat/diagrams.ts, `MERMAID_MAX_CHARS`). */
-export const WORK_STORY_FLOW_MAX = 20_000
+/** Room for a picture of `BOXES_MAX` boxes with Japanese words in each (measured 12/27: 1,000 boxes are 54,000 characters). */
+export const WORK_STORY_FLOW_MAX = 60_000
 /** All of it together, as JSON: one limit, so that no single long explanation is refused. */
-export const WORK_STORY_MAX = 200_000
+export const WORK_STORY_MAX = 600_000
 
 /** More boxes or arrows than this is not a picture anyone reads: it is taken as one that cannot be read. */
-const DRAWN_MAX = 500
+const BOXES_MAX = 1_000
+const ARROWS_MAX = 2_000
 
 /** `at`: a box `s3`, an arrow `s3>s5`, the whole work `all`, or something that may happen any time `any`. */
 export interface WorkStoryNote { at: string; text: string }
@@ -45,6 +46,9 @@ export interface WorkStory {
   open: WorkStoryNote[]
   from: WorkStoryOrigin[]
 }
+
+/** Business days whoever receives a story has to answer, unless the person handing it over says otherwise. */
+export const WORK_STORY_REPLY_DAYS = 3
 
 /** What a version handed over is: how the work is `now`, or how it could be. The one list: a kind outside it is not written, and not read as either. */
 export const STORY_VERSION_KINDS = ['now', 'proposal'] as const
@@ -179,14 +183,14 @@ export function readFlow(flow: string): FlowReading {
       if (onArrow && kept[Number(onArrow[1])].startsWith('|')) { said = words(onArrow[0]); next = next.slice(onArrow[0].length) }
       const after = next.split('&').map(s => boxOf(s, false))
       for (const a of before) for (const b of after) {
-        if (++drawn > DRAWN_MAX) return nothing()
+        if (++drawn > ARROWS_MAX) return nothing()
         if (a === null || b === null) continue
         arrows.set(`${a}>${b}`, [...(arrows.get(`${a}>${b}`) ?? []), said])
         looksAt(`${a}>${b}`, link + parts[i])
       }
       before = after
     }
-    if (boxes.size > DRAWN_MAX) return nothing()
+    if (boxes.size > BOXES_MAX) return nothing()
   }
   for (const id of groupOf.keys()) if (!boxes.has(id)) groupOf.delete(id)
   return { boxes, arrows, groups, groupOf, look: new Map([...looks].map(([at, all]) => [at, all.sort().join('\n')])) }
