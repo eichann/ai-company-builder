@@ -426,6 +426,21 @@ describe('what the server holds of the work must bear the result out', () => {
     expect(await tell(conv, row(0, ['done']), all)).toMatchObject({ moved: true })
   })
 
+  it('after a list stood still, one thing done by itself does not move the record: the person can, and so can the list once it is through', async () => {
+    const { id, conv } = await begun()
+    const of = (i: number) => work(conv, ['done'], { list: { id: 'list-2', row: i } })
+    of(0)
+    expect(await tell(conv, of(1), { result: 'unknown', wait: 'unknown_write', counts: counts({ done: 2, not_yet: 3, total: 5 }) })).toBeNull()
+    expect(await tell(conv, work(conv, ['done']), DONE)).toBeNull()
+    expect(stateOf(id)).toBe('to_register')
+    await act(sato, id, 'registered')
+    expect(stateOf(id)).toBe('registered')
+    const last = await begun()
+    const one = work(last.conv, ['done'], { list: { id: 'list-3', row: 0 } })
+    expect(await tell(last.conv, work(last.conv, ['done']), DONE), 'a list nobody told the end of').toBeNull()
+    expect(await tell(last.conv, one, { result: 'done', counts: counts({ done: 1, total: 1 }) })).toMatchObject({ moved: true })
+  })
+
   it('a list of which some went in: the action named for that', async () => {
     const { id, conv } = await begun()
     expect(await tell(conv, work(conv, ['done'], { list: { id: 'list-1', row: 0 } }), { result: 'partial', counts: counts({ done: 1, absent: 1, total: 2 }) })).toMatchObject({ moved: true })
@@ -470,6 +485,8 @@ describe('the AI moves the record nowhere itself', () => {
     const { id, conv } = await begun()
     const other = await begun()
     expect(await gate(conv, id, 'registered')).toBe('STEP_MOVES_BY_RESULT')
+    // The AI repeats these words to the member, for whom it is a piece of work, not a "record".
+    expect((await services.pluginRunGate.runWriteRefusal(sato, { runId: null, conversationId: conv }, { kind: 'action', type: 'entry', action: 'registered', recordId: id }))?.body.error).not.toContain('記録')
     expect(await gate(conv, id, 'look')).toBe('STEP_MOVES_BY_RESULT')
     expect(await gate(conv, id, 'note')).toBeNull()
     // Another record, and an ordinary consultation: as before.

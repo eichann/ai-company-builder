@@ -35,7 +35,11 @@ export function siteWorksBearOut(works: readonly FrameRunStepWork[], work: Frame
   const left = writes.some((x, i) => isOut(x.w) && !writes.slice(i + 1).some(y => isIn(y.w) && sameItem(x.of, y.of) && y.w.target === x.w.target && y.w.account === x.w.account))
   if (left) return false
   if (r.counts && (r.counts.total === 0 || r.counts.done !== r.counts.total)) return false
-  if (work.list === null) return work.writes.some(isIn)
+  if (work.list === null) {
+    // A list that did not come through, and then one thing done by itself: the rest of the list may still be to do.
+    const throughs = new Set(now.flatMap(w => (w.list && w.result === 'done' ? [w.list.id] : [])))
+    return work.writes.some(isIn) && now.every(w => w.list === null || throughs.has(w.list.id))
+  }
   const rows = new Set(now.filter(w => w.list?.id === work.list?.id && w.writes.some(isIn)).map(w => w.list?.row))
   return rows.size === r.counts?.total
 }
