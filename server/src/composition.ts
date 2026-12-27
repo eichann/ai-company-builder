@@ -594,8 +594,9 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     }),
     concerned,
     files: gitRecordFileWriter(),
-    // The OK of 「見てもらう」 against the versions handed over (record-engine/reviewed-files.ts): git for company files, the
-    // approver's own Google permission for Drive files (the Google connector, built below; called after construction only).
+    // A linked file's version now (record-engine/reviewed-files.ts), for the OK of 「見てもらう」 and an OK request's: git for
+    // company files, the looking member's own Google permission for Drive files (the Google connector, built below; called
+    // after construction only).
     handedFiles: {
       blobAt: gitBlobAt,
       driveNow: (member, fileId) => googleDrive.versionNow(member, fileId),
@@ -720,6 +721,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       plan: (m, actor, recordId, action, b) => recordEngine.planAct(m, actor, recordId, action, b),
       act: (m, actor, recordId, action, b, held, approved) => recordEngine.act(m, actor, recordId, action, b, held, approved),
     },
+    linkedFiles: recordEngine.linkedFiles,
     typeOwner: (companyId, type) => plugins.typeOwner(companyId, type),
     pluginLabel: (companyId, pluginId) => {
       const install = shared.companyData.forCompany(companyId).plugins.install(pluginId)
