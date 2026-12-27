@@ -11,6 +11,8 @@ test('a link to an HTML file inside the company folder is a card: absolute, comp
   assert.deepEqual(pageCardOf(encodeURI(PAGE), ROOT), { path: PAGE, name: '比べる表.html', personal: true })
   assert.deepEqual(pageCardOf(`%2F${encodeURIComponent(ROOT.slice(1))}%2F営業部%2Fa.html`, ROOT), { path: `${ROOT}/営業部/a.html`, name: 'a.html', personal: false })
   assert.deepEqual(pageCardOf('営業部/報告/売上.htm', `${ROOT}/`), { path: `${ROOT}/営業部/報告/売上.htm`, name: '売上.htm', personal: false })
+  // A place in the page is left out.
+  assert.deepEqual(pageCardOf(`${PAGE}#top`, ROOT), { path: PAGE, name: '比べる表.html', personal: true })
 })
 
 test('on a Windows PC a page the AI wrote in any spelling is the file the screen has', () => {
@@ -31,7 +33,6 @@ test('no card for the web, other schemes, a place outside the company folder, a 
     'mailto:x/営業部/a.html',
     'javascript:x/営業部/a.html',
     '営業部/報告/a.html?b.html',
-    '営業部/報告/a.html#b.html',
     '/tmp/よそ.html',
     `${ROOT}-other/営業部/x.html`,
     `${ROOT}/営業部/../../x.html`,
@@ -42,7 +43,6 @@ test('no card for the web, other schemes, a place outside the company folder, a 
     `${ROOT}/営業部/.secret.html`,
     `${ROOT}/営業部/提案書.md`,
     `${PAGE}?x=1`,
-    `${PAGE}#top`,
     `${ROOT}/営業部/a%0a.html`,
     `${ROOT}/営業部/x\u202Elmth.html`,
     `${ROOT}/営業部/x%E2%80%8B.html`,
