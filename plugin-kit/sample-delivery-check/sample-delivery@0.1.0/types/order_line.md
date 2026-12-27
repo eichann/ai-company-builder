@@ -41,6 +41,8 @@ actions:
   cancel:        { label: 取り消す, from: [preparing, to_send, waiting, replied], to: cancelled, who: [assignee], ai_on_request: [assignee], note: optional, via: [screen, plugin] }
 waits:
   no_answer: { state: waiting, after: { business_days: 2 }, notify: [assignee], say: 返事が来ていれば確かめ、まだなら電話する番です }
+  # 日付の欄を過ぎても決まらない間は、営業日ごとにまとめて1件
+  late: { state: waiting, after: { past: wished, business_days: 1 }, every: business_day, notify: [assignee], say: 相手に電話するか、わけを書いて決める番です }
   not_settled: { state: replied, after: { business_days: 2 }, notify: [assignee], say: 相手の答えを見て、決めるか、もう一度聞く番です }
 unique:
   one_line: { fields: [order_no, line_no], say: この発注番号の明細は、もうあります }
