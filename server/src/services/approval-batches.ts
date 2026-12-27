@@ -64,7 +64,7 @@ export function createApprovalBatches(deps: ApprovalBatchDeps) {
 
   const itemOf = (v: ApprovalView): ApprovalBatchItem => ({
     approvalId: v.id, hash: v.hash, recordId: v.recordId, recordTitle: v.recordTitle, changes: v.changes,
-    requestedBy: v.requestedBy, requestedByAi: v.requestedByAi, proposedReason: v.proposedReason, ...(v.reasonHidden ? { reasonHidden: true as const } : {}), createdAt: v.createdAt,
+    requestedBy: v.requestedBy, requestedByAi: v.requestedByAi, proposedReason: v.proposedReason, createdAt: v.createdAt,
   })
 
   /** The request as the viewer may see it now, when it is in card `key`; else null. */

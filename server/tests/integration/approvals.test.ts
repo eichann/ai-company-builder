@@ -803,7 +803,7 @@ describe('every other road to a record (security review 2026-12-13 #1, #2, #8)',
       }
       const operate = async (kind: 'ai' | 'human', operation: string, recordId: string | null, body: Json) => {
         const r = await services.approvals.request({ companyId: CO, userId: 'ap-member', role: 'member' }, { kind, ...(kind === 'ai' ? { source: 'claude' } : {}) }, 'sample-sales', recordId, operation,
-          { ...body, note: FROM_MEETING, basis: { meetingId: meeting, quote: QUOTE } })
+          { note: FROM_MEETING, basis: { meetingId: meeting, quote: QUOTE }, ...body })
         expect(r.ok, JSON.stringify(r)).toBe(true)
         return r.value.approval as Json
       }
@@ -875,6 +875,20 @@ describe('every other road to a record (security review 2026-12-13 #1, #2, #8)',
         const r = await press('approve', ' ')
         expect(r, JSON.stringify(r.body)).toMatchObject({ status: 200, body: { data: { approval: { state: 'approved', outcome: { note: PRESSED_REASON } } } } })
         expect(await historyOf('ap-boss', deal)).toContain(PRESSED_REASON)
+      })
+
+      it('a quote with no meeting named: only who asked is shown it and the reason, and the 決めたこと does not copy them', async () => {
+        attendeesOnly(false)
+        const deal = recordOf('1000000002')
+        const approval = await operate('ai', 'update_deal', deal, { expectedVersion: versionOf(deal), fields: { amount: 1327000 }, basis: { quote: QUOTE } })
+        const shown = async (u: string) => { const c = await cardOf(u, approval.id); return [c.basis.quote, c.proposedReason, c.reasonHidden] }
+        expect(await shown('ap-boss')).toEqual([null, null, true])
+        expect(await shown('ap-member')).toEqual([QUOTE, FROM_MEETING, undefined])
+        const decided = vi.spyOn(services.decisions, 'record')
+        try {
+          expect((await person('ap-boss', 'POST', `/${approval.id}/approve`, { hash: approval.hash, reason: FROM_MEETING })).status).toBe(200)
+          expect((decided.mock.calls.at(-1)![2] as Json).why).not.toContain(FROM_MEETING)
+        } finally { decided.mockRestore() }
       })
 
       it('after the press: the deal\'s 経緯, its approval lines, the next request\'s precedents and the 決めたこと keep it from who does not read the meeting', async () => {

@@ -330,8 +330,6 @@ export interface ApprovalBatchItem {
   requestedByAi: boolean
   /** The requester's (or their AI's) reason, as written. */
   proposedReason: string | null
-  /** As the card's (`ApprovalView`): whom to ask is said instead. */
-  reasonHidden?: true
   createdAt: string
 }
 

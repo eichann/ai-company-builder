@@ -351,6 +351,48 @@ test('a binary file reaches the renderer byte for byte; a missing file or folder
   assert.deepEqual(await h.invoke('fs:readDirectory', path.join(dir, 'missing')), [])
 })
 
+// What a person's folder really holds beside text (2026-12-27): read as text and saved, each of these was replaced by broken letters.
+const NOT_TEXT_FILES: [name: string, bytes: Buffer][] = [
+  ['売上.xlsx', Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x14, 0x00, 0x06, 0x00, 0x08, 0x00, 0xe3, 0x9d, 0xff, 0x6c])],
+  ['顧客リスト（Shift_JIS）.csv', Buffer.from([0x89, 0xef, 0x8e, 0xd0, 0x96, 0xbc, 0x2c, 0x92, 0x53, 0x93, 0x96, 0x0d, 0x0a])],
+  ['UTF-16.txt', Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from('会社名', 'utf16le')])],
+  ['half-written.md', Buffer.from('会社名').subarray(0, 8)],
+  ['ascii-with-nul.bin', Buffer.from('a\0b\r\n')],
+]
+
+test('a file whose bytes are not text is told apart by its content, and a save never lands on it', async () => {
+  const dir = shapes('not-text')
+  for (const [name, bytes] of NOT_TEXT_FILES) {
+    const file = path.join(dir, name)
+    fs.writeFileSync(file, bytes)
+    assert.deepEqual(await h.invoke('fs:readFile', file), { notText: true }, name)
+    assert.equal(await h.invoke('fs:writeFile', file, 'x'), false, name)
+    assert.deepEqual(fs.readFileSync(file), bytes, `${name} keeps its bytes`)
+  }
+  // The name decides nothing: text called .xlsx is text, and what was text at the read may not be at the save.
+  const turned = path.join(dir, 'notes.xlsx')
+  fs.writeFileSync(turned, 'ただの文字')
+  assert.equal(await h.invoke('fs:readFile', turned), 'ただの文字')
+  fs.writeFileSync(turned, NOT_TEXT_FILES[0][1])
+  assert.equal(await h.invoke('fs:writeFile', turned, 'ただの文字と続き'), false)
+  assert.deepEqual(fs.readFileSync(turned), NOT_TEXT_FILES[0][1])
+  // There but not readable (here: a folder) is not 「無い」, which a save would make again.
+  assert.deepEqual(await h.invoke('fs:readFile', dir), { notText: true })
+})
+
+test('text goes back to the very bytes it was read from: UTF-8, with a BOM, with Windows line ends, empty', async () => {
+  const dir = shapes('text-bytes')
+  for (const text of ['会社名,担当\nA社,山田\n', '\uFEFF会社名,担当\r\nA社,山田\r\n', '𠮷野家 😀', '']) {
+    const file = path.join(dir, 'a.csv')
+    const bytes = Buffer.from(text, 'utf-8')
+    fs.writeFileSync(file, bytes)
+    const read = await h.invoke('fs:readFile', file)
+    assert.equal(read, text)
+    assert.equal(await h.invoke('fs:writeFile', file, read), true)
+    assert.deepEqual(fs.readFileSync(file), bytes)
+  }
+})
+
 test('a save into a folder that no longer exists fails instead of creating the folder again', async () => {
   const dir = shapes('write')
   assert.equal(await h.invoke('fs:writeFile', path.join(dir, 'w.md'), 'written'), true)

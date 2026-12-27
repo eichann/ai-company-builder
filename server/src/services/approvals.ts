@@ -120,7 +120,7 @@ const DESTINATION_PAGE = 200
  */
 export interface RecordApprovalLine {
   id: string
-  /** The plugin's operation, without the plugin's id. */
+  /** The plugin's operation, or the action an OK was asked for (`records.request_ok`), without the plugin's id. */
   operation: string
   state: ApprovalState
   askedAt: string
@@ -129,6 +129,8 @@ export interface RecordApprovalLine {
   asked: Array<{ field: string; after: string | number | boolean | null }>
   /** While pending: who may approve it now by its rule (a role's holders, else the person asked). Empty otherwise. */
   waitingFor: string[]
+  /** Pending, but the record, its rules or the plugin changed since an action's OK was asked: approving it writes nothing, it must be asked again. */
+  outdated?: true
   outcome: { by: string; at: string; note: string | null } | null
 }
 /** At most this many requests about one record are told. */
@@ -570,6 +572,20 @@ export function createApprovalService(deps: ApprovalDeps) {
       out.push({ kind: isMeeting ? 'meeting' : 'record', recordId: r.id, title: r.title, version: !isMeeting && payload.record?.id === r.id ? payload.record.version : null })
     }
     return out
+  }
+
+  /**
+   * Whether an OK request is still about what is there: the record's type, the plugin as installed, each rule as written.
+   * The record's version is not asked here: the write's `expectedVersion` (the version asked about) is the one check of
+   * it, and its conflict marks the request stale as this does.
+   */
+  function actionAsAsked(handle: CompanyData, payload: RecordActionApprovalPayload): boolean {
+    const row = handle.records.byIds([payload.record.id])[0]
+    if (!row || row.removedAt !== null || row.type !== payload.record.type || (row.typeVersion ?? null) !== payload.record.typeVersion) return false
+    const install = handle.plugins.install(payload.plugin.id)
+    if (!install || !install.enabled || install.version !== payload.plugin.version || install.fingerprint !== payload.plugin.fingerprint) return false
+    const def = currentTypes(handle.records).get(row.type)?.definition
+    return !!def && payload.rules.every(r => def.rules?.[r.rule]?.okBy === r.by && ruleHash(def, r.rule) === r.hash)
   }
 
   /** Whether the member reads this live record now (the record a request is about). */
@@ -1372,13 +1388,18 @@ export function createApprovalService(deps: ApprovalDeps) {
     },
 
     /**
-     * The requests of the plugin's operations about one record, each only when `member` may read it (the one rule of
-     * every card: `load` with reading), newest first. No await: the door answers in the same stretch as its read check.
+     * The requests about one record — the plugin's operations, and the OKs asked from its screen for the record's own
+     * actions (`requestAction`) — each only when `member` may read it (the one rule of every card: `load` with reading),
+     * newest first. No await: the door answers in the same stretch as its read check.
      */
     onRecord(member: Member, pluginId: string, operations: readonly string[], recordId: string): RecordApprovalLine[] {
       const handle = companyData.forCompany(member.companyId)
-      if (!handle.records.settings().enabled || operations.length === 0) return []
-      const names = operations.map(o => `${pluginId}.${o}`)
+      if (!handle.records.settings().enabled) return []
+      const row = handle.records.byIds([recordId])[0]
+      const def = row ? currentTypes(handle.records).get(row.type)?.definition : undefined
+      const names = [...new Set([...operations, ...Object.keys(def?.actions ?? {})])].map(o => `${pluginId}.${o}`)
+      if (names.length === 0) return []
+      const version = handle.records.states([recordId])[0]?.version
       const byOperation = { types: [TYPE], fields: [{ name: 'operation', values: names }] }
       // A まとまり's requests hold it in their `bundle` link: all of them, however many others there are. Any other
       // record's are found among the newest `SCAN_MAX` of the operations' requests (no index holds the record).
@@ -1390,15 +1411,21 @@ export function createApprovalService(deps: ApprovalDeps) {
       const told = deps.requestWords(member)
       for (const r of rows) {
         const a = load(member, r.id, true)
-        const fp = a && a.about === recordId && a.pluginId === pluginId ? pluginPayloadOf(member.companyId, r.id) : null
-        if (!a || !fp) continue
-        const op = str(a.fields.operation) ?? ''
+        if (!a || a.about !== recordId || a.pluginId !== pluginId) continue
+        const op = (str(a.fields.operation) ?? '').slice(pluginId.length + 1)
+        // An operation of the outside only while the plugin uses it, an action's OK only while the type has the action.
+        const outside = operations.includes(op) ? pluginPayloadOf(member.companyId, r.id)?.payload : undefined
+        const action = outside ? undefined : actionPayloadOf(member.companyId, r.id)?.payload
+        if (!outside && !action) continue
+        // Of an action's OK, the values given with it (what its card shows too): never the state it moves to, nor what the engine set.
+        const changes = outside ? outside.changes : (action?.changes ?? []).filter(c => Object.prototype.hasOwnProperty.call(action?.args ?? {}, c.field))
         const pending = a.state === 'pending'
         const { last } = requestOrigin(handle, r.id)
         lines.push({
-          id: r.id, operation: op.slice(pluginId.length + 1), state: a.state, askedAt: a.row.createdAt, requestedBy: a.requestedBy,
-          asked: fp.payload.changes.map(c => ({ field: c.field, after: c.after })),
+          id: r.id, operation: op, state: a.state, askedAt: a.row.createdAt, requestedBy: a.requestedBy,
+          asked: changes.map(c => ({ field: c.field, after: c.after })),
           waitingFor: pending ? waitingFor(member.companyId, a) : [],
+          ...(pending && action && (action.record.version !== version || !actionAsAsked(handle, action)) ? { outdated: true as const } : {}),
           outcome: pending || !last || last.version === 1 ? null : { by: last.actorId, at: last.at, note: decidersNote(last.note, a, told(a.row.id).reason) },
         })
       }
@@ -1824,16 +1851,7 @@ export function createApprovalService(deps: ApprovalDeps) {
     if (!actions) return notFound()
     const handle = companyData.forCompany(member.companyId)
     if (!readsNow(member, handle, payload.record.id)) return refuse('forbidden', TARGET_UNREADABLE.error, { code: TARGET_UNREADABLE.code })
-    const asAsked = (): boolean => {
-      const row = handle.records.byIds([payload.record.id])[0]
-      // The record's version is not asked here: the write's `expectedVersion` (the version asked about) is the one check of
-      // it, and its conflict marks the request stale as this does.
-      if (!row || row.removedAt !== null || row.type !== payload.record.type || (row.typeVersion ?? null) !== payload.record.typeVersion) return false
-      const install = handle.plugins.install(payload.plugin.id)
-      if (!install || !install.enabled || install.version !== payload.plugin.version || install.fingerprint !== payload.plugin.fingerprint) return false
-      const def = currentTypes(handle.records).get(row.type)?.definition
-      return !!def && payload.rules.every(r => def.rules?.[r.rule]?.okBy === r.by && ruleHash(def, r.rule) === r.hash)
-    }
+    const asAsked = (): boolean => actionAsAsked(handle, payload)
     const approverActor = { id: member.userId, kind: 'human' as const, source: null, onBehalfOf }
     const stale = async (why: string = OK_REQUEST_STALE.error): Promise<Outcome<{ approval: ApprovalView }>> => {
       const next = approvalNext(a.state, 'mark_stale')

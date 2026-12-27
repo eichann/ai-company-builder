@@ -9,7 +9,7 @@
  *
  * Erasing a record's content also clears the text of its fixed content
  * (an approval's payload, a mail's body: `fixed_payloads`, approvals.md /
- * outbound-mail.md), which already keeps only its hash once cleared. An approval may also hold a copy of a meeting's
+ * outbound-mail.md), which already keeps only its hash once cleared; so with the versions of a 「仕事の説明」. An approval may also hold a copy of a meeting's
  * words (`basis`): it is cleared with the meeting it names, or with the finding whose words it holds. One that cannot be
  * told to be a copy is never cleared by guess: its number is given back for the operator to look at (`toCheck`). Fixed content has no
  * smaller part to clear: a request still waiting goes stale, leaves everyone's queue and has to be asked for again.
@@ -82,6 +82,8 @@ export function createRecordContentErasure(deps: RecordContentErasureDeps) {
         const mail = handle.fixedPayloads.clearBodies('outbound_message', [recordId], at)
         if (mail > 0) handle.outbound.markBodyDeleted(recordId, at)
         fixedPayloadsCleared += mail
+        // A 「仕事の説明」: the text of every version, and what each writer still had.
+        fixedPayloadsCleared += handle.workStories.erase(recordId)
         return { erased, fixedPayloadsCleared, approvalsCleared, toCheck }
       })
     },
