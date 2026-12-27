@@ -188,6 +188,7 @@ export const ACB_TOOL_DISPLAYS: Readonly<Record<string, ToolDisplay>> = {
   // A scheduled job's run hands back its one やること's title (job-report-tool.ts).
   // An automatic run's question to a colleague: not sent yet (its person reads it first).
   [records('ask_person')]: say('人への質問を書きました', '人への質問を書いています', '人への質問を {n} 件書きました'),
+  [records('arrival_read')]: say('届いた知らせを読みました', '届いた知らせを読んでいます', '届いた知らせを {n} 回読みました'),
   [records('correction_report')]: say('直しを終えました', '直しを終えています', '直しを {n} 回終えました'),
   [records('job_report')]: say('自動の仕事の結果を渡しました', '自動の仕事の結果を渡しています', '自動の仕事の結果を {n} 回渡しました'),
   [records('job_step')]: say('会議のまとめを残しました', '会議のまとめを残しています', '会議のまとめを {n} 件残しました'),

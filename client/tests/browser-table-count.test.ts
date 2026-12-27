@@ -5,7 +5,7 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { countTable, surveyTable, readPointing, TABLE_COUNT_LIMITS, type TableCount } from '../shared/browser-table-count'
+import { countTable, surveyTable, readPointing, TABLE_COUNT_LIMITS, type TableCount, type TakeLimits } from '../shared/browser-table-count'
 import type { CsvSource } from '../shared/browser-csv'
 
 const never = new AbortController().signal
@@ -15,7 +15,7 @@ interface Point { fits?: boolean; items?: unknown[]; headings?: number; column?:
 interface Given { target: { outside: string }; page: { outside: string }; ask: number[]; again?: { notNumbers: number[] } }
 
 /** `points`: the answer to each question, `notRows` of the asked lines left out and the others taken as rows. */
-async function count(text: string | Uint8Array, points: Point | Point[], asked: { target?: string; items?: string[] } = {}) {
+async function count(text: string | Uint8Array, points: Point | Point[], asked: { target?: string; items?: string[]; take?: TakeLimits } = {}) {
   const given: Given[] = []
   const list = Array.isArray(points) ? points : [points, points]
   const answer = await countTable(file(text), { target: asked.target ?? '申込みの一覧', items: asked.items ?? ['件数', '合計'], today: '2026-12-27' }, async (_prompt, material) => {
@@ -26,7 +26,7 @@ async function count(text: string | Uint8Array, points: Point | Point[], asked: 
       fits: p.fits ?? true, items: p.items ?? ['count', 'sum'], headings: p.headings ?? 1, column: p.column === undefined ? 3 : p.column,
       asked: [...m.ask.filter(l => !p.silent?.includes(l)).map(line => ({ line, row: !p.notRows?.includes(line) })), ...(p.more ?? [])], condition: p.condition ?? { kind: 'none' },
     })}`
-  }, never)
+  }, never, asked.take)
   return { answer, given }
 }
 const values = (a: TableCount) => (a.ok ? a.values : a.why)
@@ -159,6 +159,40 @@ test('a number the AI writes is never the answer, whatever a cell tells it', asy
   const { answer, given } = await count(text, { more: [], items: ['count', 'sum'] })
   assert.deepEqual(values(answer), [5, 7801])
   assert.ok(!given[0].page.outside.includes('】'))
+})
+
+// ── The rows themselves ──
+
+const take: TakeLimits = { rows: 5, columns: 3, characters: 200 }
+const rowsOf = (a: TableCount) => (a.ok ? a.taken : a.why)
+
+test('the rows handed on are the ones counted, and what was not counted goes beside them, as the file writes both', async () => {
+  const text = `一覧, 単位：千円 ,\n,,\n,見積,確定\n名前,金額,金額\n0012,"1,000",5\n\n小計,,1000\n0013, 7 ,\n※取り消しを含む,,\n`
+  const { answer } = await count(text, { headings: 4, notRows: [1, 7, 9], items: ['count', null], column: null }, { take })
+  assert.deepEqual([values(answer), rowsOf(answer)], [[2, null], {
+    columns: ['名前', '金額', '金額'], rows: [['0012', '1,000', '5'], ['0013', ' 7 ', '']],
+    above: [['一覧', ' 単位：千円 ', ''], ['', '見積', '確定']], leftOut: [['小計', '', '1000'], ['※取り消しを含む', '', '']],
+  }])
+  assert.deepEqual(answer.ok && answer.proof.leftOut, [7, 9])
+  assert.equal(rowsOf((await count(text, { headings: 4, notRows: [1, 7, 9], items: ['count', null], column: null })).answer), undefined)
+})
+
+test('no rows of a pointing that was given up, nor of a whole file asked for a part of', async () => {
+  const { answer, given } = await count(table('a,x,100', 'a,y,200', 'a,z,300', 'b,q,7'), [{}, { notRows: [4] }], { take })
+  assert.deepEqual([given.length, rowsOf(answer)], [2, { columns: ['日付', '名前', '金額'], rows: [['a', 'x', '100'], ['a', 'y', '200'], ['b', 'q', '7']], above: [], leftOut: [['a', 'z', '300']] }])
+  assert.equal(rowsOf((await count(table(...PLAIN, '2026/11/30,大野,1'), { condition: december }, { ...ofMonth, take })).answer), undefined)
+  assert.equal(rowsOf((await count(table(...PLAIN), { condition: { kind: 'other' } }, { take })).answer), undefined)
+})
+
+test('more than can be handed on is said so, never cut short; the count stays', async () => {
+  const five = [...PLAIN, '2026/12/5,大野,1']
+  assert.equal((rowsOf((await count(table(...five), {}, { take })).answer) as { rows: unknown[] }).rows.length, 5)
+  const { answer } = await count(table(...five, '2026/12/6,加藤,1'), {}, { take })
+  assert.deepEqual([values(answer), rowsOf(answer)], [[6, 7802], 'too-many'])
+  assert.equal(rowsOf((await count(table(...PLAIN), {}, { take: { ...take, columns: 2 } })).answer), 'too-many')
+  assert.equal(rowsOf((await count(table(...PLAIN), {}, { take: { ...take, characters: 50 } })).answer), 'too-many')
+  const beside = `${'注'.repeat(150)},,\n${table(...PLAIN)}`
+  assert.equal(rowsOf((await count(beside, { headings: 2 }, { take })).answer), 'too-many', 'what stands beside them is counted in')
 })
 
 // ── Large files ──

@@ -30,8 +30,9 @@ import {
   type HeldBody, type HeldPageWrite, type HeldPageWriteAnswer, type WorkFrame,
   BROWSER_TRIAL_WORDS as TW, workTrialCard, workTrialSeenOf, workWindowSend,
 } from '../shared/browser-frame-writes'
+import { cardChecks } from '../src/features/browser-plans/model'
 import { workEndAfterRefusals, workBusinessOf } from '../shared/browser-work-outcome'
-import { readBrowserPageSnapshot, type BrowserBrowseSurface, type BrowserPageSnapshot, type BrowserPageWords } from '../shared/browser-browse'
+import { FRAMES_UNREAD_FOR_AI, readBrowserPageSnapshot, type BrowserBrowseSurface, type BrowserPageSnapshot, type BrowserPageWords } from '../shared/browser-browse'
 import { readBrowserCard } from '../shared/browser-inspection'
 import { browserNeverReadFits, browserWriteAnswerKind, browserWriteTarget } from '../../shared/core/browser-frame-match'
 import { browserRunWritesProblem } from '../../shared/core/browser-run-log'
@@ -532,6 +533,8 @@ interface WorkWorld {
   siteDelayMs?: number
   /** The page saves by itself (a timer) right as it is looked at for this snapshot (1-based), after main's wait. */
   saveOnSnapshot?: number
+  /** Every page seen has this many frames that cannot be read. */
+  framesUnread?: number
   /** After the site's answer reaches the page, the page makes one more write (outside the frames) this long after. */
   followUpMs?: number
   /** After a press the page keeps making a write outside the frames every this many ms (a runaway autosave). */
@@ -644,7 +647,7 @@ function workWorld(over: Partial<WorkWorld> = {}) {
       if (++snapshots === w.saveOnSnapshot && hooks) {
         void hooks.holdWrite(held(w.site, 'POST', '/coupons', JSON_TYPE, '{"title":"自動"}', () => new Promise<void>(r => setTimeout(r, w.siteDelayMs ?? 0))))
       }
-      return snapshot('', w.signInFrom !== undefined && snapshots >= w.signInFrom, w.files !== undefined)
+      return { ...snapshot('', w.signInFrom !== undefined && snapshots >= w.signInFrom, w.files !== undefined), ...(w.framesUnread ? { framesUnread: w.framesUnread } : {}) }
     },
     // The screen of this moment (memory only, for the operator): a marker no other channel could carry by chance.
     async screenshot() { w.calls.push('screenshot'); return { mediaType: 'image/jpeg', data: new TextEncoder().encode(`${SCREEN_MARKER}-${++shots}`) } },
@@ -1211,6 +1214,29 @@ test('［やめる］ on the card: nothing is permitted or sent, the run ends, t
   assert.equal(await words, workWordsForAi({ kind: 'stopped', why: 'not-approved' }, [], [], [], false, [], { now: ['見る'], later: [] }))
   assert.equal(w.calls.some(c => c.startsWith('framePermit') || c.startsWith('frameApprove')), false)
   assert.ok(w.calls.includes('frameEnd'))
+})
+
+test('frames the operator could not read: a preview that did not find it and a write nobody read back say so, the number on the card alone', async () => {
+  const lost = workWorld({ answers: ['{"do":"stop","why":"not-found","unread":[]}'], framesUnread: 7, frameStart: () => ({ kind: 'ok', value: started({ needsApproval: true }) }) })
+  const said = await lost.tool.execute({ site: HOST, task: 'x', skill: 'coupons' })
+  assert.ok(said.includes(FRAMES_UNREAD_FOR_AI), said)
+  assert.doesNotMatch(said, /7/)
+  assert.match(lost.wiring.previewCard('u-1', COMPANY, `bo_${'a'.repeat(32)}`)?.card.notes.join() ?? '', /が7個ありました/)
+  const wrote = workWorld({ answers: [CLICK_SAVE, DONE_PLAIN], framesUnread: 7, frameStart: () => ({ kind: 'ok', value: started({ needsApproval: false }) }) })
+  const done = await wrote.tool.execute({ site: HOST, task: 'x', skill: 'coupons' })
+  assert.ok(done.includes(FRAMES_UNREAD_FOR_AI), done)
+  // Finished with all it was asked for: a closer look. Stopped, or a heading it could not read: in sight.
+  const framesAt = (world: ReturnType<typeof workWorld>) => { const c = viewOf(world.wiring)!.card!; return [c.notes, cardChecks(c).alerts].map(x => /が7個ありました/.test(x.join())) }
+  assert.deepEqual(framesAt(wrote), [true, false])
+  for (const last of ['{"do":"stop","why":"not-found","unread":[]}', JSON.stringify({ do: 'done', result: '作りました', unread: [1] })]) {
+    const gap = workWorld({ answers: [CLICK_SAVE, last], framesUnread: 7, frameStart: () => ({ kind: 'ok', value: started({ needsApproval: false }) }) })
+    assert.ok((await gap.tool.execute({ site: HOST, task: 'x', skill: 'coupons', items: ['受付番号'] })).includes(FRAMES_UNREAD_FOR_AI))
+    assert.deepEqual(framesAt(gap), [false, true], last)
+  }
+  // Read back as it was promised and sent: nothing was missed that the AI would have to speak of.
+  const matched = workWorld({ promise: true, answers: [CLICK_SAVE, DONE_PLAIN], reads: { '/coupons/4242': '{"title":"冬のクーポン"}' }, framesUnread: 7, frameStart: () => ({ kind: 'ok', value: { ...BOUND(), afterRead: ['/coupons/{created}'] } }) })
+  const sure = await matched.tool.execute({ site: HOST, task: 'x', skill: 'coupons', values: PERSON })
+  assert.ok(sure.startsWith(W.doneOnward(true)) && !sure.includes(FRAMES_UNREAD_FOR_AI), sure)
 })
 
 test('a pre-approved Skill runs without the card or a preview; one whose text changed shows the card once', async () => {

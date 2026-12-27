@@ -133,6 +133,8 @@ const STOP_NOTICES: Partial<Record<NotificationKind, StopMeaning>> = {
   connection_broken: 'needsAction',
   // What a business begins after a meeting did not begin: ［もう一度］ is on the meeting it opens.
   after_meeting_not_started: 'needsAction',
+  // What arrived from outside did not begin its work, or it stopped: the line says what to look at.
+  step_not_started: 'needsAction',
 }
 
 /** A news row's badge by its notice's kind (a kind this app does not know: 「お知らせ」 — still news, never dropped). */

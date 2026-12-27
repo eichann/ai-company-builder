@@ -118,8 +118,8 @@ function parseStatePoint(where: string, v: YamlValue | undefined, err: (m: strin
   return { type: v.type, state: v.state }
 }
 
-/** The event kinds `when:` will take (design §7), refused until each is opened (`minutes_read` opened in 2c). */
-const WHEN_EVENTS_LATER = ['mail_from_counterpart', 'outside']
+/** The event kinds `when:` will take (design §7), refused until each is opened (`minutes_read` opened in 2c, `outside` next). */
+const WHEN_EVENTS_LATER = ['mail_from_counterpart']
 /** What each time code of `parseTimeTrigger` means to the FDE writing `when`. */
 const WHEN_TIME_PROBLEMS: Record<string, string> = {
   'trigger.at.BAD': 'at は 5 分きざみの "時:分" です（例："08:00"）',
@@ -135,13 +135,14 @@ const WHEN_TIME_PROBLEMS: Record<string, string> = {
  * job (`JobTimeTrigger`, read by its own parser): `{ every: day, at: "08:00", business_days_only: true }`,
  * `{ every: week, weekday: mon, at, business_days_before: 1 }`, `{ every: month, day: 1 | last, at, if_holiday: before }`.
  * The optional words default to false / 0 / as_is. Since 2c also `{ minutes_read: { about: deal } }`: a meeting's minutes
- * first read, about the one open record of `about` (one of the plugin's own `types`) the meeting is linked to. The other
- * events (`mail_from_counterpart`, `outside`) are refused until each is opened.
+ * first read, about the one open record of `about` (one of the plugin's own `types`) the meeting is linked to. And
+ * `{ outside: { event, about, match } }`: an event of the plugin's connector, about the one open record of `about` whose
+ * field `match` holds the event's value of the same name. `mail_from_counterpart` is refused until it is opened.
  */
 function parseWhen(where: string, v: YamlValue | undefined, types: readonly string[], err: (m: string) => void): PluginStepWhen | null {
   if (!isYamlMap(v)) { err(`${where}の when は { every: day, at: "08:00" } の形で書いてください`); return null }
   for (const k of WHEN_EVENTS_LATER) {
-    if (Object.prototype.hasOwnProperty.call(v, k)) { err(`${where}の when「${k}」: このきっかけはまだ使えません。今は時刻（every）と議事録（minutes_read）だけです`); return null }
+    if (Object.prototype.hasOwnProperty.call(v, k)) { err(`${where}の when「${k}」: このきっかけはまだ使えません。今は時刻（every）、議事録（minutes_read）、外の合図（outside）だけです`); return null }
   }
   if (Object.prototype.hasOwnProperty.call(v, 'minutes_read')) {
     let unknown = false
@@ -154,6 +155,18 @@ function parseWhen(where: string, v: YamlValue | undefined, types: readonly stri
       return null
     }
     return { kind: 'event', event: 'minutes_read', about: e.about }
+  }
+  if (Object.prototype.hasOwnProperty.call(v, 'outside')) {
+    let unknown = false
+    unknownKeys(`${where}の when: `, v, ['outside'], m => { unknown = true; err(m) })
+    const e = v.outside
+    if (unknown || !isYamlMap(e)) { if (!unknown) err(`${where}の when は { outside: { event: つなぎ先の知らせ, about: 型, match: 番号の欄 } } の形で書いてください`); return null }
+    unknownKeys(`${where}の when の outside: `, e, ['event', 'about', 'match'], err)
+    const { event, about, match } = e
+    if (typeof event !== 'string' || !ONTOLOGY_NAME_RE.test(event)) err(`${where}の when の outside の event は、つなぎ先の知らせの名前です`)
+    if (typeof about !== 'string' || !types.includes(about)) err(`${where}の when の outside の about は、このプラグインの型（types）の1つです。合図がどの記録のことかを、その型で探します`)
+    if (typeof match !== 'string' || !ONTOLOGY_NAME_RE.test(match)) err(`${where}の when の outside の match は、相手の番号を入れておく欄の名前です。合図にある同じ名前の番号と突き合わせます`)
+    return typeof event === 'string' && typeof about === 'string' && typeof match === 'string' ? { kind: 'outside', event, about, match } : null
   }
   const keys: Record<string, readonly string[]> = {
     day: ['every', 'at', 'business_days_only'], week: ['every', 'weekday', 'at', 'business_days_before'], month: ['every', 'day', 'at', 'if_holiday'],
@@ -374,7 +387,11 @@ function parseSteps(v: YamlValue | undefined, roles: Record<string, PluginRoleDe
     const target = byWhen ? null : parseStatePoint(`${where}の for `, s.for, err)
     const when = byWhen ? parseWhen(where, s.when, types, err) : null
     if (!byWhen && s.missed !== undefined) err(`${where}の missed は when を書いた手順だけに書きます`)
-    const missed = byWhen ? parseMissedWords(where, s.missed, err, when?.kind === 'event') : null
+    // What arrives from outside waits a day and is its record's assignee's: neither is the plugin's to say.
+    const arrival = when?.kind === 'outside'
+    if (arrival && s.missed !== undefined) err(`${where}の missed は、外の合図で始まる手順には書けません（24時間を過ぎたら始めません）`)
+    if (arrival && s.runs_as !== undefined) err(`${where}の runs_as は、外の合図で始まる手順には書けません（動くのは、その記録の担当（assignee）の人の AI です）`)
+    const missed = byWhen && !arrival ? parseMissedWords(where, s.missed, err, when?.kind === 'event') : null
     if (byWhen && s.start !== 'ai_turn') err(`${where}の when は start: ai_turn の手順だけに書けます（人が始める手順のきっかけは、人が押すことです）`)
     if (typeof s.start !== 'string' || !(PLUGIN_STEP_STARTS as readonly string[]).includes(s.start)) err(`${where}の start は ${PLUGIN_STEP_STARTS.join(' / ')} です（AI の番で自動に始める／人が始める）`)
     let procedure: PluginStep['procedure'] | null = null
@@ -426,7 +443,8 @@ function parseSteps(v: YamlValue | undefined, roles: Record<string, PluginRoleDe
       ...(runsAs ? { runsAs } : {}), ...(sends ? { sends } : {}), ...(opensOn ? { opensOn } : {}),
     }
     if (!procedure) continue
-    if (byWhen) { if (when && missed) steps[name] = { ...common, when, missed } }
+    if (when?.kind === 'outside') steps[name] = { ...common, when }
+    else if (byWhen) { if (when && missed) steps[name] = { ...common, when, missed } }
     else if (target) steps[name] = { ...common, for: target }
   }
   if (Object.keys(steps).length > 100) err('steps は100個までです')

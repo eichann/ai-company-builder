@@ -1,0 +1,17 @@
+# Shipping what was ordered: its step starts when the shop says an order was placed.
+id: arrivals-shipping
+label: 見本の発送
+version: 1.0.0
+kind: official
+contract: 3
+types: [parcel, packing_note]
+connector: arrivals-shop >= 1.0.0
+steps:
+  prepare_parcel:
+    label: 発送の準備
+    when: { outside: { event: order_placed, about: parcel, match: order_no } }
+    start: ai_turn
+    procedure: { default: steps/prepare_parcel.md, overridable: true }
+    tools: [records, outbound_draft]
+    actions: [parcel.note_contents]
+    creates: [task, project, decision, packing_note]

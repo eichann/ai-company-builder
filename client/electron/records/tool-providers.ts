@@ -45,7 +45,7 @@ export interface RecordToolProviderDeps {
    */
   jobDelivery?: (conversationId: string) => { connector: string | null } | null
   /** A correction (［AI に直してもらう］) held for a consultation: its `correction_report` (features/ai-turns/correction-runs.ts); null otherwise. */
-  runTools?: (conversationId: string) => ExtraRecordTools | null
+  runTools?: (conversationId: string) => ExtraRecordTools | RecordToolProvider | null
   /** An outside work's run held for this consultation (outside-works.md): the work its two tools reach; null otherwise. */
   outsideWork?: (conversationId: string) => HeldOutsideWork | null
   /** Whether this consultation's record token is bound to an execution run (then drive_put reads only a job's area, else nothing). */
@@ -158,7 +158,7 @@ export function recordToolProviders(deps: RecordToolProviderDeps, turn: RecordTo
   if (report) providers.push(() => Promise.resolve(createJobReportTools(report)))
   // A run's own one tool (［AI に直してもらう］'s report, a plugin step's `ask_person`), only in the consultation main holds it for.
   const ofRun = turn.conversationId ? deps.runTools?.(turn.conversationId) ?? null : null
-  if (ofRun) providers.push(() => Promise.resolve(ofRun))
+  if (ofRun) providers.push(typeof ofRun === 'function' ? ofRun : () => Promise.resolve(ofRun))
   // An `auto` job's run (クラウド実行 Level 2–3): one meeting's note at a time, kept on ACB for whoever continues the run.
   const step = turn.conversationId ? deps.jobStep?.(turn.conversationId) ?? null : null
   if (step) providers.push(() => Promise.resolve(createJobStepTools(step)))
