@@ -75,7 +75,9 @@ test('差し戻し・取り下げ・終わった物を戻す道と、AI が止�
   assert.deepEqual(apply.types[0].states[0].personSteps, ['備品の申請をサイトに入れる'])
   assert.match(visible(flowPage(apply)), /終わったあとでも戻せる：5・6 → 3/)
   // What keeps the state is a name; what every open state has is said once, with who.
-  assert.deepEqual(apply.types[0].states[2].stays, ['まだ待っている', '番号と出した日を直す'])
+  assert.deepEqual(apply.types[0].states[2].stays, ['サイトで状況を見る', 'まだ待っている', '番号と出した日を直す'])
+  // What a look keeps is no turn of the AI's: the request still waits for its owner.
+  assert.equal(apply.types[0].states[2].turn, 'person')
   assert.deepEqual(apply.types[0].always, ['引き継ぐ（申請を引き継げる人）'])
   assert.deepEqual(apply.types[0].unread, ['外のサイトに送れたか分からなくなった時に、だれが確かめるか'])
 })
