@@ -273,8 +273,8 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
     const goesOn = cards.continued(request, input.decision ?? null, input.row !== undefined)
     if (goesOn && 'refused' in goesOn) return refused(goesOn.refused)
     const decided = goesOn && goesOn.question !== null ? { question: goesOn.question, answer: 'proceed' as const } : null
-    const operator = deps.operator()
-    if (!operator) return said(W.noOperator)
+    const agent = deps.operator()
+    if (!agent) return said(W.noOperator)
     // The context is taken before the wait for the window, so a sign-in or setting change meanwhile is seen (Codex review).
     const stillCurrent = deps.context.capture({ companyId, signal: input.signal })
     const found = await deps.openWindow?.(companyId, host, input.signal)
@@ -308,6 +308,9 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
     // The files the person sends: read once here, before anything opens (one that cannot go refuses the request).
     let runFiles: RunAttachments | null = null
     const prepared: PreparedAttach[] = []
+    // The one operator of this piece of work, its preview and its work both.
+    const staying = agent.open?.()
+    const operator = staying ? { ...agent, step: staying.step } : agent
     try {
       const resolved = await operator.resolve(deps.cliPath(), deps.parentEnv())
       if (!resolved.ok) return said(BROWSER_OPERATOR_REFUSED_WORDS[resolved.code])
@@ -860,6 +863,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       clearInterval(watchStop)
       input.signal.removeEventListener('abort', onTurn)
       cut.abort()
+      void staying?.close()
       card?.close()
       busyWindows.delete(windowKey)
       // The stand-ins go with the run (the window has left the page by now: runOperator awaits it).
