@@ -385,12 +385,14 @@ async function operate(o: PageOperation, saw: (page: BrowserPageSnapshot) => voi
       return { kind: 'end', reason: 'bad-answer', end: stopped('operator') }
     }
     // A file that came while the operator thought: its answer is of before it, and is not followed.
-    const news = await o.files?.before(nextStep(answer, page))
+    const next = nextStep(answer, page)
+    const news = await o.files?.before(next)
     if (news) {
       const of = history.at(-1)
       if ('ref' in answer || !of) history.push({ do: answer.do as BrowserBrowseAction['do'], ...('ref' in answer && typeof answer.ref === 'number' ? { ref: answer.ref } : {}), outcome: 'refused', file: news })
       else of.file = news
-      if (round < o.going.steps) continue
+      // An end on the last step stands: what the file gave is the app's to say.
+      if (round < o.going.steps || !(next && 'end' in next)) continue
     }
     if (answer.do === 'plan' || answer.do === 'done' || answer.do === 'stop') {
       o.record.trail.end(answer.do, parsed.reason)

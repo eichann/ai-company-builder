@@ -6,6 +6,7 @@ import type { BrowserDownloadWord } from './browser-receive'
 import { cleanLabel } from './browser-page'
 import type { TableCount, TableProof } from './browser-table-count'
 import type { TableReading } from './browser-table-reading'
+import { saysAnyScale } from './browser-table-cells'
 
 /** Told to the operator beside its action: words that explain themselves. */
 export type BrowserFileWord =
@@ -28,6 +29,10 @@ export const FILE_NOTE = 'サイトの書き出し・ダウンロードのボタ
 
 /** A number of the whole file is never under the heading that was asked for: a later task would take it for the month's. */
 export const fileHeading = (label: string, count: TableCount): string => (count.ok && count.of !== 'asked' ? `${label}（ファイル全体）` : label)
+
+const SCALED = /^[十百千万億兆]+[円個件名人点枚台本冊部回箱]$/
+/** A sum's heading wherever it goes from here, with the scale its number is in (千円): the number alone would be taken for 円. Null: a scale that is in no fixed word, and the sum stays here. */
+export const sumHeading = (label: string, unit: string | null): string | null => (unit === null || !saysAnyScale(unit) ? label : SCALED.test(unit) ? `${label}（単位：${unit}）` : null)
 
 /** Where the app counted, by line and column numbers alone. */
 export function proofLine(p: TableProof, value: 'count' | 'sum'): string {

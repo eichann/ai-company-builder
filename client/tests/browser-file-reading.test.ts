@@ -14,7 +14,7 @@ import { createCarriedValues } from '../electron/features/browser/carried-values
 import { readBrowserInspectionView } from '../shared/browser-inspection'
 import { createFileReading } from '../electron/features/browser/file-reading'
 import { createReceiveStore, type EnclosedOnly } from '../electron/features/browser/receive-file'
-import { readBrowserPageSnapshot, type BrowserBrowseSurface } from '../shared/browser-browse'
+import { BROWSER_BROWSE_LIMITS, readBrowserPageSnapshot, type BrowserBrowseSurface } from '../shared/browser-browse'
 import type { ArrivingFile, BrowserFileDoor } from '../shared/browser-receive'
 
 const HOST = 'op.test', SITE = `https://${HOST}`, SECRET = '青木ひみつ'
@@ -223,4 +223,29 @@ test('only the file asked for: the app asks how many rows by itself', async () =
 test('where a file may not lie on this computer, the reason is told and no number is', async () => {
   const said = await words(await run({ press: hands(CSV), enclosed: false }))
   assert.match(said, /サイトのファイル/); assert.doesNotMatch(said, /1500/)
+})
+
+test('a later one that is not received at all: not the earlier one\'s numbers either', async () => {
+  const excel = Buffer.concat([Buffer.from('504b0304', 'hex'), Buffer.from('xl/workbook.xml')])
+  const said = await words(await run({ press: (door, n) => hands(n === 1 ? CSV : excel)(door, n), answers: [click, click, done] }))
+  assert.match(said, /Excel のファイルでした/); assert.doesNotMatch(said, /1500/)
+})
+
+test('a sum in 千円 never leaves without it: in its heading, or not at all where the scale is in no fixed word', async () => {
+  const csv = CSV.replace('金額', '金額（千円）')
+  assert.ok(csv !== CSV)
+  const said = await words(await run({ press: hands(csv) }))
+  assert.match(said, /合計（単位：千円）[^\n]*1500/); assert.match(said, /件数[^\n]*2/); assert.doesNotMatch(said, /件数（単位/)
+  const byRow = (unit: string) => run({ press: hands(CSV), table: pointing({ condition: { kind: 'other' } }), rows: taken.replace('"unit":"円"', `"unit":"${unit}"`) }).then(words)
+  assert.match(await byRow('百万円'), /合計（単位：百万円）[^\n]*1000/)
+  assert.match(await byRow('円'), /「合計」[^\n]*1000/)
+  const odd = await byRow('千ドル')
+  assert.doesNotMatch(odd, /1000|ドル/); assert.match(odd, /「件数」：1/)
+})
+
+test('a file that came while the operator thought of its last step: the button is not pressed again on the answer from before', async () => {
+  const steps = BROWSER_BROWSE_LIMITS.rounds, look = '{"do":"scroll","to":"down"}'
+  const r = await run({ press: hands(CSV, 300), answers: [...Array<string>(steps - 2).fill(look), click, click] })
+  await r.got
+  assert.deepEqual([r.materials.length, r.presses()], [steps, 1])
 })
