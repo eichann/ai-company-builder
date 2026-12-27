@@ -569,3 +569,10 @@ test('a change resting on nothing says both: no basis, no precedent', async ({ p
   await openPreview(page, 'prepared-set-card', { nobasis: '1' })
   await expect(card(page).getByText('前例：なし')).toBeVisible()
 })
+
+test('one press for all: a long text that goes with the mail stands whole on the card', async ({ page }) => {
+  const state = await openPreview(page, 'prepared-set-card', { case: 'attached' })
+  await expect(page.getByText('確かめること 12')).toBeVisible()
+  await expect(page.getByText('続きは［くわしく］')).toHaveCount(0)
+  expectNoPageErrors(state)
+})

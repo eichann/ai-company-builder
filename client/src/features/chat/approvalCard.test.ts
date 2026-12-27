@@ -2,7 +2,7 @@
 // first words, the line beside the buttons says what is missing, and only a press that finished the request moves a list on.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { answerHint, basisSummary, changeAlerts, foldsRest, hiddenText, mainChange, pressFinished, quotePeek, QUOTE_PEEK_MAX } from './approvalCard'
+import { answerHint, basisSummary, changeAlerts, foldsRest, hasDetails, hiddenText, longTexts, longTextStart, mainChange, pressFinished, quotePeek, QUOTE_PEEK_MAX } from './approvalCard'
 
 test('the folded basis row shows the quote\'s first line, cut where it is long and marked when more follows', () => {
   assert.equal(quotePeek('受講者を 40 名から 60 名に増やしたい'), '受講者を 40 名から 60 名に増やしたい')
@@ -110,4 +110,14 @@ test('the change drawn large: money (also where a rule asks about it), else the 
   assert.equal(mainChange([discount]), discount)
   assert.equal(mainChange([discount, row('memo')]), null)
   assert.equal(mainChange([]), null)
+})
+
+test('a long text added to a record: its first lines, marked as cut, and ［くわしく］ has the rest; a new record keeps its card', () => {
+  assert.equal(longTextStart('一行目\n二行目\n三行目'), null)
+  assert.equal(longTextStart('一行目\n\n二行目\n三行目\n四行目'), '一行目\n二行目\n三行目…')
+  assert.equal(longTextStart('😀'.repeat(121)), `${'😀'.repeat(120)}…`)
+  const view = (recordId: string | null) => ({ recordId, changes: [], create: { title: '', fields: [{ label: '本文', shown: 'あ'.repeat(200) }] }, basis: { meetingId: null, meetingTitle: null, quote: null }, materials: [], precedents: { total: 0, items: [] } }) as unknown as Parameters<typeof hasDetails>[0]
+  assert.equal(longTexts(view('deal-1')).length, 1)
+  assert.equal(hasDetails(view('deal-1')), true)
+  assert.equal(hasDetails(view(null)), false)
 })

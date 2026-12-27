@@ -8,7 +8,7 @@ import { STATE_BOX } from '../../../shared/ui/stateStyles'
 import { nameOf } from '../../../../shared/approvals'
 import type { ApprovalFieldView, ApprovalJoin, ApprovalView, SimilarRecord } from '../../../../../shared/types/approvals'
 import { runCommand, useCommandAvailable } from '../../../shared/commands/commands'
-import { basisSummary, changeAlerts, changeShown, dayText, foldsRest, glanceSplit, joinText, mainChange, quotePeek } from '../approvalCard'
+import { basisSummary, changeAlerts, changeShown, dayText, foldsRest, glanceSplit, joinText, longTexts, longTextStart, mainChange, quotePeek } from '../approvalCard'
 
 /** One change: before → after with, for money, the difference. No percentage: beside a rate (10 → 18) it reads as the value. */
 const changeFact = (c: ApprovalFieldView, large = false): InfoValue => ({ label: c.label, value: <Change {...changeShown(c)} note={c.diffShown} large={large} /> })
@@ -28,6 +28,7 @@ export function ChangeSection({ view, unfolded = false }: { view: ApprovalView; 
   // What a rule speaks of and this request leaves as it is (the amount of an order that needs an OK for its size): the
   // approver decides on it, so it stands in sight like a change.
   const steady = view.glance?.steady ?? []
+  const long = unfolded ? [] : longTexts(view)
   return (
     <section aria-label="何がどう変わるか">
       {alerts.length > 0 && <div role="note" className="mt-3 space-y-1 rounded-control bg-warning-bg px-3 py-2 text-body font-medium text-warning-text">{alerts.map(a => <p key={a}>{a}</p>)}</div>}
@@ -38,8 +39,11 @@ export function ChangeSection({ view, unfolded = false }: { view: ApprovalView; 
         <span className="text-text-muted">ほかに変わる {rest.length} 件：</span>{rest.map(c => `${c.label} → ${quotePeek(changeShown(c).after)}`).join('、')}
       </p>}
       {view.create && <>
-        <KeyValues values={[{ label: `新しく作る${view.similar?.typeLabel ?? 'もの'}`, value: view.create.title }]} />
-        {view.create.fields.length > 0 && <Facts label="作るものの中身" values={view.create.fields.map(f => ({ label: f.label, value: f.shown }))} />}
+        {view.create.title !== '' && <KeyValues values={[{ label: `新しく作る${view.similar?.typeLabel ?? 'もの'}`, value: view.create.title }]} />}
+        {view.create.fields.length > 0 && <Facts label="作るものの中身" values={view.create.fields.map(f => ({
+          label: f.label,
+          value: long.includes(f) ? <>{longTextStart(f.shown)}<span className="block text-small text-text-muted">続きは［くわしく］にあります</span></> : f.shown,
+        }))} />}
       </>}
     </section>
   )
@@ -48,7 +52,9 @@ export function ChangeSection({ view, unfolded = false }: { view: ApprovalView; 
 /** Behind ［くわしく］: the other changes from their values before, then the basis, precedents and similar requests. */
 export function ApprovalDetails({ view, names }: { view: ApprovalView; names: Record<string, string> }) {
   const { rest } = glanceSplit(view.changes, foldsRest(view))
+  const long = longTexts(view)
   return <>
+    {long.length > 0 && <Facts label="長い項目の全文" values={long.map(f => ({ label: f.label, value: f.shown, long: true }))} />}
     {rest.length > 0 && <div><p className="font-strong text-text">ほかに変わる項目</p><Facts label="ほかに変わる項目" values={rest.map(c => changeFact(c))} /></div>}
     <BasisFolds view={view} names={names} />
   </>

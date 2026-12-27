@@ -63,6 +63,18 @@ const createView: ApprovalView = {
   },
   precedents: { total: 0, items: [] }, materials: [],
 }
+// `?kind=attached`: something added to a record (a meeting's note) with a long text (`&body=0`: as a server that names only its title answers).
+const attachedView: ApprovalView = {
+  ...updateView, operation: 'log_meeting', operationLabel: '商談の記録を残す', changes: [],
+  create: {
+    title: '見本商事との打ち合わせ',
+    fields: params.get('body') === '0' ? [] : [
+      { label: '日時', shown: '2026年12月1日 10:00' },
+      { label: '本文', shown: ['導入は来月から。対象は営業部の 20 人。', '値引きは 30% で合意。', '次回は見積書を持っていく。', ...Array.from({ length: 12 }, (_, i) => `確かめること ${i + 1}：研修の日程と会場、参加する人の名簿をいつまでにもらうか。`)].join('\n') },
+    ],
+  },
+  precedents: { total: 0, items: [] }, proposedReason: '商談で決まったため',
+}
 const skillView: ApprovalView = {
   ...updateView, pluginId: '', operation: 'skill.share', operationLabel: 'Skill をみんなで使う', systemLabel: '', recordId: null, recordTitle: null,
   changes: [], basis: { meetingId: null, meetingTitle: null, quote: null }, precedents: { total: 0, items: [] }, materials: [],
@@ -102,7 +114,7 @@ const manualView: ApprovalView = { ...updateView, pluginId: 'customer-ledger', o
 /** Approved, as the server now says, placed or not (`viewerMayPlace` is the server's: shown whenever the card opens). */
 const skillAfter = (v: ApprovalView, placed: boolean): ApprovalView => (v.skill ? { ...v, skill: { ...v.skill, placed, viewerMayPlace: !placed } } : v)
 const firstView = params.get('kind') === 'skill'
-  ? (params.get('opened') === 'unplaced' ? skillAfter({ ...skillView, state: 'approved', viewerMayApprove: false, outcome: { at: '2026-11-05T07:05:00.000Z', by: 'u-abe', onBehalfOf: null, note: 'よい', resultOperationId: null } }, false) : skillView) : params.get('kind') === 'create' ? createView : params.get('kind') === 'ok' ? okView : params.get('kind') === 'hidden' ? hiddenView : params.get('manual') === '1' ? manualView : updateView
+  ? (params.get('opened') === 'unplaced' ? skillAfter({ ...skillView, state: 'approved', viewerMayApprove: false, outcome: { at: '2026-11-05T07:05:00.000Z', by: 'u-abe', onBehalfOf: null, note: 'よい', resultOperationId: null } }, false) : skillView) : params.get('kind') === 'create' ? createView : params.get('kind') === 'attached' ? attachedView : params.get('kind') === 'ok' ? okView : params.get('kind') === 'hidden' ? hiddenView : params.get('manual') === '1' ? manualView : updateView
 // `?change=1`: the second version the server holds after `__acbChangeContent()` — another amount, another hash.
 const changedView: ApprovalView = {
   ...firstView, version: 2, hash: `sha256:${'7d2a'.repeat(16)}`,
