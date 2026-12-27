@@ -10,6 +10,7 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { browserSkillPathOf, parseBrowserSkillPath } from '../../../../shared/core/browser-skill'
 import { BROWSER_SKILL_STEP_FILES, BROWSER_SKILL_STEPS_LIMITS, browserSkillStepsText, type BrowserSkillStepFile, type BrowserSkillStepsText } from '../../../../shared/core/browser-skill-steps'
+import { BROWSER_SKILL_OPERATION_FILE, parseBrowserSkillOperation, type BrowserSkillOperation } from '../../../../shared/core/browser-skill-operation'
 import { isValidSkillName } from '../../../../shared/core/names'
 import type { CompanyFileContent } from '../../../../shared/types/company-files'
 import type { CompanyFilesApi } from '../../company-files/api'
@@ -59,16 +60,42 @@ export async function skillStepsHereOrShared(deps: { validate: (p: string) => st
   const here = await readBrowserSkillSteps(companyRoot, skill, deps.validate)
   const place = placeOf(skill)
   if (here?.kind !== 'none' || !place) return here
-  const files: BrowserSkillStepFile[] = []
-  for (const name of BROWSER_SKILL_STEP_FILES) {
-    try {
-      const got = await deps.files.get(companyId, 'content', { path: `${place.path}/${name}`, limit: BROWSER_SKILL_STEPS_LIMITS.chars }) as Partial<CompanyFileContent> | null
-      const text = wholeText(got)
-      if (text === null) return here
-      files.push({ name, text })
-    } catch (e) {
-      if ((e as { code?: unknown } | null)?.code !== 'NOT_FOUND') return here
-    }
+  return await sharedSteps(deps.files, companyId, place.path) ?? here
+}
+
+/** A Skill's file as the company's shared folder has it; `absent`, or null when it cannot be read whole. */
+async function sharedFile(files: Pick<CompanyFilesApi, 'get'>, companyId: string, folder: string, name: string): Promise<{ text: string } | 'absent' | null> {
+  try {
+    const text = wholeText(await files.get(companyId, 'content', { path: `${folder}/${name}`, limit: BROWSER_SKILL_STEPS_LIMITS.chars }) as Partial<CompanyFileContent> | null)
+    return text === null ? null : { text }
+  } catch (e) {
+    return (e as { code?: unknown } | null)?.code === 'NOT_FOUND' ? 'absent' : null
   }
-  return browserSkillStepsText(files)
+}
+async function sharedSteps(files: Pick<CompanyFilesApi, 'get'>, companyId: string, folder: string): Promise<BrowserSkillStepsText | null> {
+  const found: BrowserSkillStepFile[] = []
+  for (const name of BROWSER_SKILL_STEP_FILES) {
+    const file = await sharedFile(files, companyId, folder, name)
+    if (file === null) return null
+    if (file !== 'absent') found.push({ name, text: file.text })
+  }
+  return browserSkillStepsText(found)
+}
+
+/** What a Skill answers (`operation.yaml`) and how its site is gone through, read once for one run. */
+export interface SkillPart { operation: BrowserSkillOperation; steps: string | null }
+/**
+ * The same from the shared folder alone: what it reads goes into the company's records, so everyone's runs read by one text,
+ * never by a copy somebody changed on their PC. `absent`: no such Skill, or it says no operation; `unread`: it cannot be
+ * read whole (offline, too long); `broken`: its operation does not parse.
+ */
+export async function sharedSkillPart(files: Pick<CompanyFilesApi, 'get'>, companyId: string, skill: string): Promise<SkillPart | 'absent' | 'unread' | 'broken'> {
+  const place = placeOf(skill)
+  if (!place) return 'absent'
+  const file = await sharedFile(files, companyId, place.path, BROWSER_SKILL_OPERATION_FILE)
+  if (file === null || file === 'absent') return file ?? 'unread'
+  const operation = parseBrowserSkillOperation(file.text)
+  if (!operation.ok) return 'broken'
+  const steps = await sharedSteps(files, companyId, place.path)
+  return steps === null || steps.kind === 'too-large' ? 'unread' : { operation: operation.value, steps: steps.kind === 'text' ? steps.text : null }
 }

@@ -639,8 +639,10 @@ export function evidence(line: string, words: string): string {
   return line.slice(from, from + L.evidence).replace(LINK_MARKS, '')
 }
 
+/** A line the AI pointed at and the words on it. */
+export interface PointedPlace { line: PointLine; words: string; plain: boolean }
 /** Where the AI pointed for each item (null: nowhere, twice, or no such line); null when its answer is not in its form at all. `plain`: its word that nothing changes how a number there is read. */
-export function pointedPlaces(text: string, items: number, page: PointPage): Array<{ line: PointLine; words: string; plain: boolean } | null> | null {
+export function pointedPlaces(text: string, items: number, page: PointPage): Array<PointedPlace | null> | null {
   let v: unknown
   try { v = JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1)) } catch { return null }
   const given = (v as { answers?: unknown } | null)?.answers
