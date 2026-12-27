@@ -414,7 +414,9 @@ export function createRunQuestions(deps: RunQuestionDeps) {
         for (const q of runQuestions.toRemind(RUN_QUESTION_REMINDERS)) {
           if (!questionReminderDue({ sentAt: local(companyId, q.sentAt!), remindedAt: q.remindedAt && local(companyId, q.remindedAt) }, now, holidays)) continue
           const wait = runWaits.byId(q.waitId)
-          if (!wait || !waits.holding(companyId, wait)) continue
+          // Nobody to take the answer (its person left, the work is gone or nobody's): nothing is told or counted until there is.
+          const holder = wait && deps.memberOf(companyId, holderOf(companyId, wait) ?? '')
+          if (!wait || !holder || deps.workOf(holder, wait.recordId) === null || !waits.holding(companyId, wait)) continue
           const asked = deps.memberOf(companyId, memberAsked(q.asked) ?? '')
           if (q.reminded < RUN_QUESTION_REMINDERS && asked && shownToAsked(asked, q)) {
             again.set(asked.userId, [...again.get(asked.userId) ?? [], q])

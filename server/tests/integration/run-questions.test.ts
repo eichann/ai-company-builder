@@ -1183,6 +1183,26 @@ describe('a question not answered is told again by ACB', () => {
     expect(Q().noticeOf(mori, 'run_question:2027-01-19:again')).toMatchObject({ questionId: a.q })
   })
 
+  it('nobody on the work’s side to take the answer: neither is told and nothing is counted, until the work is somebody’s again', async () => {
+    const { id, q } = await sent()
+    const gone = [
+      () => { db.prepare("UPDATE memberships SET company_id = 'rq-left' WHERE id = 'm-rq-ito'").run(); return () => db.prepare('UPDATE memberships SET company_id = ? WHERE id = ?').run(CO, 'm-rq-ito') },
+      () => { db.prepare('UPDATE records SET removed_at = ? WHERE id = ?').run(ts(), id); return () => db.prepare('UPDATE records SET removed_at = NULL WHERE id = ?').run(id) },
+      () => { setFields(id, {}); return () => setFields(id, { assignee: ito.userId }) },
+    ]
+    db.pragma('foreign_keys = OFF')
+    try {
+      for (const [i, leave] of gone.entries()) {
+        at('2027-01-19T15:00')
+        const back = leave()
+        try { expect([sweep(), handle.runQuestions.byId(q).reminded], `${i}`).toEqual([0, 0]) } finally { back() }
+      }
+    } finally { db.pragma('foreign_keys = ON') }
+    setFields(id, { assignee: sato.userId })
+    for (const d of ['20T09:00', '21T09:00', '22T09:00', '25T09:00']) { at(`2027-01-${d}`); expect(sweep(), d).toBe(1) }
+    expect([texts(sato), texts(ito)]).toEqual([[LATE], []])
+  })
+
   it('told that no answer came, its person hears what comes after it alone; and the one asked, whose work it is by now, is not told of themselves', async () => {
     const { id, q } = await sent()
     for (const d of ['19T15:00', '20T09:00', '21T09:00', '22T10:00']) { at(`2027-01-${d}`); expect(sweep()).toBe(1) }
