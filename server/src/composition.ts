@@ -1021,7 +1021,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   // lane C ▼
   const pluginsLane = wirePluginsLane({
     conn, companyData: shared.companyData, clock: shared.clock, ids: shared.ids, pluginShelf, agentPolicy, recordEngine, approvals, pluginOperations, runSubjects, actsFor,
-    usesPlugin: (member, pluginId) => pluginUse.uses(member, pluginId),
+    usesPlugin: (member, pluginId) => pluginUse.uses(member, pluginId), prepared: approvals.corrections,
     memberOf: access.memberOf, agentStops, isMember: (companyId, userId) => access.memberOf(companyId, userId) !== null,
     managedFolders: (companyId, userId) => permissionViews.managedFolders(companyId, userId),
     hasCompanyFolder: companyFolders.has,

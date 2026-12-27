@@ -70,12 +70,15 @@ let n = 0
 
 beforeAll(async () => {
   shelfDir = makeTempDir('acb-ons-shelf-')
-  const dir = join(shelfDir, 'sample-thanks@0.1.0')
-  mkdirSync(join(dir, 'types'), { recursive: true })
-  mkdirSync(join(dir, 'steps'))
-  writeFileSync(join(dir, 'plugin.yaml'), PLUGIN)
-  writeFileSync(join(dir, 'types', 'visit.md'), VISIT)
-  writeFileSync(join(dir, 'steps', 'thank.md'), '# お礼\n')
+  // 0.0.8 says the same; 0.0.9 did not move the record yet.
+  for (const [version, text] of [['0.1.0', PLUGIN], ['0.0.8', PLUGIN], ['0.0.9', PLUGIN.replace('    on_sent: thanked\n', '')]]) {
+    const dir = join(shelfDir, `sample-thanks@${version}`)
+    mkdirSync(join(dir, 'types'), { recursive: true })
+    mkdirSync(join(dir, 'steps'))
+    writeFileSync(join(dir, 'plugin.yaml'), text.replace('version: 0.1.0', `version: ${version}`))
+    writeFileSync(join(dir, 'types', 'visit.md'), VISIT)
+    writeFileSync(join(dir, 'steps', 'thank.md'), '# お礼\n')
+  }
   process.env.PLUGINS_DIR = shelfDir
   vi.spyOn(console, 'error').mockImplementation(() => {})
   const dbModule = await import('../../src/db')
@@ -105,9 +108,11 @@ beforeAll(async () => {
   const { systemClock, randomIds } = await import('../../src/adapters/system')
   const { concernedOver } = await import('../helpers/concerned')
   const { createPluginStepService } = await import('../../src/services/plugins/plugin-steps')
+  const { createRunCorrections } = await import('../../src/services/prepared-press')
   const transactions = sqliteTransactions(db)
   steps = createPluginStepService({
     companyData, clock: systemClock, shelf: services.pluginShelf, skillTree: async () => null, actsFor: () => [], stepJobWrites: {} as Json,
+    prepared: createRunCorrections({ companyData, reads: () => true, nowMs: () => Date.now() }),
     act: async (...a: Json[]) => { const r = await services.recordEngine.act(...a); moved.push({ by: a[0].userId, kind: a[1].kind, action: a[3], ok: r.ok }); return r },
   })
   mail = createOutboundMailService({
@@ -266,6 +271,24 @@ describe('a mail the step\'s run prepared went out: its record goes on by itself
     const stopped = vi.spyOn(services.pluginShelf, 'stoppedNow').mockReturnValue(true)
     try { await send(d) } finally { stopped.mockRestore() }
     expect([stateOf(v), moved]).toEqual(['to_thank', []])
+  })
+
+  it('work an earlier version prepared moves only if that version said so too, and never once it is stopped', async () => {
+    const pinned = async (version: string) => {
+      const v = visit()
+      const pin = { source: 'plugin', pluginId: 'sample-thanks', version, fingerprint: services.pluginShelf.find(CO, 'sample-thanks', version).fingerprint }
+      expect(companyData.forCompany(CO).pluginSteps.insertPin({ recordId: v, pluginId: 'sample-thanks', step: 'thank', pin, pinnedAt: T0, updatedAt: T0 })).toBe(true)
+      return { v, d: await draft(run(v)) }
+    }
+    const silent = await pinned('0.0.9')
+    expect(silent.d.afterSent).toBeUndefined()
+    await send(silent.d)
+    const same = await pinned('0.0.8')
+    expect(same.d.afterSent).toMatchObject(MOVE)
+    const stopped = vi.spyOn(services.pluginShelf, 'stoppedNow').mockImplementation((_id: unknown, version: unknown) => version === '0.0.8')
+    try { expect(mail.get(sato, same.d.id).value.draft.afterSent).toBeUndefined() } finally { stopped.mockRestore() }
+    await send(same.d)
+    expect([stateOf(silent.v), stateOf(same.v)]).toEqual(['to_thank', 'thanked'])
   })
 
   it('a change of its fields meanwhile does not hold it', async () => {

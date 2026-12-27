@@ -154,7 +154,7 @@ export const MAIL_WORDS = {
   /** What the mail's sending moves with it; once sent, that it did not (`OutboundMailView.afterSent`). */
   afterSent: (a: MailAfterSent) => (a.state ? `送ると、「${a.record}」を「${a.state}」に進めます。` : `送ると、「${a.record}」の［${a.action}］も一緒に行います。`),
   afterKnownSent: (a: MailAfterSent) => `［送られていた］を押すと、「${a.record}」${a.state ? `を「${a.state}」に進めます` : `の［${a.action}］も一緒に行います`}。`,
-  notMoved: (a: MailAfterSent) => `メールは送れましたが、「${a.record}」はまだ進んでいません。記録の画面で［${a.action}］を押してください。`,
+  notMoved: (a: MailAfterSent) => `メールは送れましたが、「${a.record}」はまだ進んでいません。記録の画面で［${a.action}］を押してください。押せない時は、担当の人に頼んでください。`,
   awaitReplyTitle: '返事を待つと',
   awaitReplyDay: '知らせる日',
   awaitReplyNote: '相手から返事が来たら AI が中身を確かめます。来なければ、その日に AI が催促の下書きを用意します（送るのはあなたです）。',

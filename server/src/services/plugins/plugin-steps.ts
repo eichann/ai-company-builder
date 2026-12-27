@@ -56,7 +56,6 @@ import { PRESS_NEEDS_UI_APP } from '../../../shared/types/plugin-bridge'
 import type { ActorInput } from '../record-engine/types'
 import { requireFullAccess, type Member } from '../access'
 import type { AiTurnCheck } from '../run-subjects'
-import { chainOf, setOfOperations } from '../prepared-press'
 import type { MailAfterSent } from '../../../shared/types/outbound-mail'
 import { ok, refuse, type Outcome, type Refusal } from '../outcome'
 import { parsePluginRunStep, runClaimedIn, stepOf } from '../plugin-operation-checks'
@@ -132,6 +131,8 @@ export interface PluginStepDeps {
   act?: (member: Member, actor: ActorInput, recordId: string, action: string, body: unknown) => Promise<Outcome<unknown>>
   /** Whether that action would pass now, nothing written (the engine's `planAct`): nobody is told to press what would refuse them. */
   wouldAct?: (member: Member, actor: ActorInput, recordId: string, action: string, body: unknown) => Promise<boolean>
+  /** What a run and the runs it corrects prepared (prepared-press.ts `createRunCorrections`): the mail whose going out moves a record (`sentMove`). Absent: none does. */
+  prepared?: { chainOf: (companyId: string, runId: string) => string[]; heldBy: (companyId: string, runId: string) => ReadonlyArray<{ kind: 'approval' | 'mail'; id: string }> }
   /** The member as they are now (role included), null once they left: whose move the clock makes again (`startLate`). */
   memberOf?: (companyId: string, userId: string) => Member | null
   /** The emergency stop in force for the member (`agentStops.policyFor`): while it covers an unattended run, the clock begins and tells nothing. */
@@ -296,6 +297,7 @@ export function createPluginStepService(deps: PluginStepDeps) {
    * The action a mail's going out runs (`on_sent`), or null — the one rule for what its card says before, what the server
    * does then, and whether the card says afterwards that the record stayed:
    * - the mail is the one mail its run prepared (never another draft of that run), and the run is finished;
+   * - the version the work was prepared by names the same action, and neither it nor the installed one is stopped;
    * - the record stands at the step's state, and **came there before that run began** (a corrected set: its first run). Any
    *   move since ends it for good, a move back too, so it runs at most once however often it is asked.
    */
@@ -306,12 +308,19 @@ export function createPluginStepService(deps: PluginStepDeps) {
     const run = runId ? aiRuns.byId(runId) : null
     const recordId = run && run.userId === member.userId && run.state === 'done' ? aiRuns.recordOf(run) : null
     const bound = run && recordId ? parsePluginRunStep(run.step) : null
-    if (!run || !recordId || !bound) return null
+    if (!run || !recordId || !bound || !deps.prepared) return null
     const installed = installedStep(member.companyId, bound.pluginId, bound.step)
     const rec = installed?.step.onSent && !shelf.stoppedNow(bound.pluginId, installed.version) ? readable(member, recordId) : null
     if (!installed?.step.onSent || !rec || !atStep(rec, installed.step)) return null
-    const runs = chainOf(handle, run.id)
-    const mails = new Set(runs.flatMap(id => setOfOperations(aiRuns.operations(id)).items.filter(i => i.kind === 'mail').map(i => i.id)))
+    // Work prepared by an earlier version moves only as that version said too, and never once it is stopped (`pinFor`).
+    const pin = repo(member.companyId).pin(recordId, bound.pluginId, bound.step)?.pin
+    if (pin?.source === 'plugin') {
+      const pinned = shelf.find(member.companyId, pin.pluginId, pin.version)
+      if (!pinned || pinned.fingerprint !== pin.fingerprint || shelf.stoppedNow(pin.pluginId, pin.version)
+        || stepOf(pinned.pkg.manifest, bound.step)?.onSent !== installed.step.onSent) return null
+    }
+    const runs = deps.prepared.chainOf(member.companyId, run.id)
+    const mails = new Set(deps.prepared.heldBy(member.companyId, run.id).filter(i => i.kind === 'mail').map(i => i.id))
     if (!mails.has(messageId) || records.states([...mails]).some(s => s.recordId !== messageId && s.state !== 'discarded')) return null
     const began = aiRuns.byId(runs[runs.length - 1])?.createdAt
     const arrived = records.arrivals([recordId])[0]?.at
