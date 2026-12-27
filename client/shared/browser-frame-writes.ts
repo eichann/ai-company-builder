@@ -667,14 +667,15 @@ const plainField = (o: Record<string, unknown>, k: string): string | null => {
 const sameText = (x: string | null, v: string) => x !== null && browserValueText(x) === browserValueText(v)
 /**
  * Whether such a write may only not show yet, on the same whole answers: some of what was sent reads otherwise, and every
- * such field reads as it did before (for the card's rows: `stillBefore`).
+ * field sent reads as it did before (for the card's rows, and why: `stillBefore`).
  */
 export function readBackStillBefore(sent: Readonly<Record<string, string>> | null, before: string | null, after: string | null): boolean {
   const was = jsonObject(before)
   const now = jsonObject(after)
   if (!sent || !was || !now) return false
-  const off = Object.entries(sent).filter(([k, v]) => !sameText(plainField(now, k), v))
-  return off.length > 0 && off.every(([k]) => { const b = plainField(was, k); return b !== null && sameText(plainField(now, k), b) })
+  const fields = Object.entries(sent)
+  return fields.some(([k, v]) => !sameText(plainField(now, k), v))
+    && fields.every(([k]) => { const b = plainField(was, k); return b !== null && sameText(plainField(now, k), b) })
 }
 /**
  * "Sent is not done": a refused write is known **not saved** only when its own address, read right before it and again

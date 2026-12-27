@@ -125,8 +125,13 @@ export interface BrowserWorkRow extends WriterApplication, Pick<WriterPromise, '
    * right before its write is let go and again before the permit. False: nothing is sent.
    */
   sameAccount(mark: string): boolean
-  /** What became of the run once it got that far (never called: the answer's words say why it did not). */
-  ended(outcome: WorkOutcome<FrameWriteRecord>): void
+  /** Whether what is not seen after the write is waited for (look-again.ts); false: looked for once. */
+  waits: boolean
+  /**
+   * What became of the run once it got that far (never called: the answer's words say why it did not). `inVain`: what it
+   * wrote was looked for to the end and not seen.
+   */
+  ended(outcome: WorkOutcome<FrameWriteRecord>, inVain?: boolean): void
 }
 
 export interface BrowserWorkInput {
@@ -741,7 +746,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         return said(TW.forAi[seen.outcome])
       }
       const held = writer.records()
-      const lookAgain = createLookAgain(current, deps.lookAgainAtMs)
+      const lookAgain = createLookAgain(current, input.row && !input.row.waits ? [] : deps.lookAgainAtMs)
       /**
        * The write ledger's machine check (agent-browser.md "The write ledger across requests"): the write in doubt (the one
        * with a permit; nothing more was permitted after it) read back at its very address — read before it, no other write
@@ -774,6 +779,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       const done = doneRecords.map(r => ({ path: r.path as string, created: r.answerText ? createdIdOf(r.answerText) : null }))
       const reads: AfterReadResult[] = []
       const addresses: Array<string | null> = []
+      let inVain = false
       if (doneRecords.length > 0) {
         for (const p of afterReads) {
           const target = afterReadTarget(p, done)
@@ -789,12 +795,13 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         }
         // All that may still come is looked for together at each time, so a slow one never takes another's looks.
         const open = new Set(addresses.flatMap((a, i) => (a === null ? [] : [i])))
-        await lookAgain(async () => {
+        inVain = await lookAgain(async () => {
           for (const i of [...open]) {
             const now = await readBoth(addresses[i]!)
             // A look without an answer takes nothing back of what an earlier one saw.
             if (now.top) reads[i] = { ...reads[i], after: now.top }
-            if (!now.later && !stillBefore(reads[i])) open.delete(i)
+            // Something else came instead (a login asked for): what it wrote will not show there.
+            if (!now.later && (!now.top || !stillBefore(reads[i]))) open.delete(i)
           }
           return open.size === 0
         })
@@ -803,7 +810,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       // What became of the run, said once (browser-work-outcome.ts): the card (its 催促 too) and the AI's words only read it.
       const outcome = workOutcomeOf({ writes: records, ran: worked, inDoubt: writer.halted() === 'in-doubt', leftUnrecorded: writer.leftUnrecorded(), landed: landed !== undefined, reads, personButtons: workPersonButtons(run.frames) })
       const { end } = outcome
-      input.row?.ended(outcome)
+      input.row?.ended(outcome, inVain)
       const answer = worked.kind === 'answer' ? worked.answer : null
       const checks = answer?.do === 'done' ? answer.checks : []
       // The numbers the site answered for what the run made, of the approved Skill's shape only (gap 20, 12/23).

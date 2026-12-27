@@ -154,15 +154,16 @@ export function compareAfterRead(r: AfterReadResult): { fields: AfterReadField[]
 }
 
 /**
- * Whether what was sent may only not show yet: some of it reads otherwise, and every such field reads as it did before the
- * write. By the fields sent, never the whole text: a page's own time of day moves, and one field may show before another.
+ * Whether what was sent may only not show yet: some of it reads otherwise, and every field sent reads as it did before the
+ * write — once one of them turned into what was sent, the write shows, and the rest is written another way
+ * (a date, an amount) or was not taken. By the fields sent, never the whole text: a page's own time of day moves.
  */
 export function stillBefore(r: AfterReadResult): boolean {
-  const { differs } = compareAfterRead(r)
+  const { fields, differs } = compareAfterRead(r)
   if (differs.length === 0 || r.before === null || r.before === 'created') return false
   const was = new Map(r.before)
-  const now = new Map(r.after ?? [])
-  return differs.every(k => was.has(k) && browserValueText(was.get(k)!) === browserValueText(now.get(k)!))
+  const asBefore = (f: AfterReadField) => was.has(f.label) && browserValueText(was.get(f.label)!) === browserValueText(f.now)
+  return fields.every(f => f.want === null || asBefore(f))
 }
 
 /**

@@ -8,24 +8,27 @@ const NOTICE_MS = 250
 
 /**
  * One clock for a run's looks: however many things are looked for, the last look is 30 seconds after the first one. `look`
- * answers whether there is nothing more to wait for; it looks at once, then at each time still to come while `going`.
+ * answers whether there is nothing more to wait for; it looks at once, then at each time still to come while `going`. Once
+ * the last time has passed no other look begins, however long the site took over the ones before. Answers true when it
+ * looked to the end in vain (false: nothing more to wait for, or stopped).
  */
 export function createLookAgain(going: () => boolean, at: readonly number[] = LOOK_AGAIN_AT_MS) {
   let first: number | null = null
   let next = 0
-  return async (look: () => Promise<boolean>): Promise<void> => {
+  return async (look: () => Promise<boolean>): Promise<boolean> => {
     first ??= performance.now()
-    if (await look()) return
-    while (next < at.length) {
+    if (await look()) return false
+    while (next < at.length && performance.now() < first + at[at.length - 1]) {
       const due = first + at[next]
       for (let left = due - performance.now(); left > 0; left = due - performance.now()) {
-        if (!going()) return
+        if (!going()) return false
         await new Promise(resolve => setTimeout(resolve, Math.min(left, NOTICE_MS)))
       }
-      if (!going()) return
+      if (!going()) return false
       // Taken before the look: what is looked for next has the times still to come, never this one again.
       next++
-      if (await look()) return
+      if (await look()) return false
     }
+    return true
   }
 }

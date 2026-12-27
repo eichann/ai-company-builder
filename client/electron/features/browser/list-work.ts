@@ -110,6 +110,8 @@ export interface BrowserListStart {
 const CAPABILITY = 'list-row'
 /** A press is sent this often when no answer came (the server answers the same press the same). */
 const PRESS_TRIES = 3
+/** After this many rows in a row waited for in vain, the site does not show them at that place: the rest are looked for once each. */
+const IN_VAIN_ROWS = 2
 /** Rows a list may have: the first ones, and as many as one press covers. */
 export const LIST_ROWS_MAX = BROWSER_REQUEST_LIST.firstDone + BROWSER_REQUEST_PRESSES.list.max
 
@@ -128,6 +130,8 @@ interface Live {
   ask: { row: number; sent: ListSent; answer(pressed: boolean | 'skip'): void } | null
   message: string | null
   acting: boolean
+  /** Rows one after another whose write was waited for to the end and not seen. */
+  inVain: number
 }
 
 const flat = (s: string) => s.normalize('NFKC').replace(/\s+/g, ' ').trim()
@@ -241,7 +245,7 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
   let generation = 0
 
   const live = (owner: ListOwner, kept: KeptList, leaving: boolean): Live => {
-    const l: Live = { owner, kept, leaving, driving: null, going: null, key: crypto.randomBytes(32), pressed: new Map(), ask: null, message: null, acting: false }
+    const l: Live = { owner, kept, leaving, driving: null, going: null, key: crypto.randomBytes(32), pressed: new Map(), ask: null, message: null, acting: false, inVain: 0 }
     lists.set(owner.cardId, l)
     return l
   }
@@ -456,7 +460,11 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
             }
             return why
           },
-          ended: (e) => { got.ended = e },
+          waits: l.inVain < IN_VAIN_ROWS,
+          ended: (e, inVain = false) => {
+            got.ended = e
+            if (e.reached) l.inVain = inVain ? l.inVain + 1 : 0
+          },
         },
       })).words
     } catch (e) {
