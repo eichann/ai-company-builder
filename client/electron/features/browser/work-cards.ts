@@ -15,6 +15,7 @@ import { BROWSER_WRITE_CARD_WORDS, type BrowserWriteAsk, type BrowserWriteGetRes
 import type { BrowserInspectionView } from '../../../shared/browser-inspection'
 import { BROWSER_STOP_WORDS, browserStopScreen, trailForCard, type BrowserStopNext, type BrowserStopScreen, type OperatorTrailRecorder } from '../../../shared/browser-operator-trail'
 import type { BrowserWaitingCard } from '../../../shared/browser-waiting-cards'
+import { TARGET_WORDS, type ShownTarget } from '../../../shared/browser-plan-targets'
 import type { WorkValue } from '../../../shared/browser-carried'
 import type { ReminderCard, ReminderCardAct, ReminderChoice } from '../../../shared/reminder-views'
 import type { BrowserFrameDoubt } from '../../../../shared/types/browser-frames'
@@ -45,7 +46,7 @@ export interface WorkRequest {
 }
 
 /** What a run's card starts with; the rest is empty until the run says so. */
-type CardStart = Pick<Entry, 'runId' | 'sentences'> & Partial<Pick<Entry, 'addresses' | 'values' | 'mine' | 'planHash' | 'approvalToken' | 'trails' | 'reminder' | 'noReminder'>> & { phase: 'preparing' | 'ready' | 'running' }
+type CardStart = Pick<Entry, 'runId' | 'sentences'> & Partial<Pick<Entry, 'addresses' | 'values' | 'targets' | 'mine' | 'planHash' | 'approvalToken' | 'trails' | 'reminder' | 'noReminder'>> & { phase: 'preparing' | 'ready' | 'running' }
 
 /** Until when a card waits, and what cuts the wait (the run's stop). */
 interface CardWait { until: number; signal: AbortSignal }
@@ -66,6 +67,8 @@ interface Entry {
   host: string
   phase: BrowserWriteView['phase']
   values: WorkPlanValue[]
+  /** What it writes to, by the site's own name (browser-plan-targets.ts). */
+  targets: ShownTarget[]
   /** The member's own values the work may type (whole), for the card. */
   mine: WorkValue[]
   sentences: string[]
@@ -216,14 +219,14 @@ const ownValueShown = (value: string, mine: ReadonlyArray<{ label: string; value
 }
 
 /** What of a card's state is shown; what it waits with (the approval value, the presses' answers) is not in it. */
-export type WorkCardShown = Pick<Entry, 'host' | 'phase' | 'values' | 'mine' | 'sentences' | 'addresses' | 'planHash' | 'card' | 'readAt' | 'message' | 'result' | 'inDoubt' | 'trails' | 'next' | 'screen' | 'fixDraft' | 'ask' | 'press'>
+export type WorkCardShown = Pick<Entry, 'host' | 'phase' | 'values' | 'targets' | 'mine' | 'sentences' | 'addresses' | 'planHash' | 'card' | 'readAt' | 'message' | 'result' | 'inDoubt' | 'trails' | 'next' | 'screen' | 'fixDraft' | 'ask' | 'press'>
 
 /** The card as the member sees it at the time `at` (ms), with the 催促 as they stand. Pure: the card's owner reads both. */
 export function workCardView(e: WorkCardShown, at: number, reminders: ReminderCard | undefined): BrowserWriteView {
   // A write in doubt: ［済んでいた］［されていなかった］. The one thing on a card that changes by the clock alone.
   const result = e.result && e.inDoubt ? { ...e.result, confirm: doubtAskedAt(e.inDoubt, at) } : e.result
   return {
-    title: CW.title, siteLabel: e.host, phase: e.phase, values: e.values.map((v, i) => ({ name: `v${i + 1}`, label: v.label, value: ownValueShown(v.value, e.mine), needsConfirm: false, confirmed: false })),
+    title: CW.title, siteLabel: e.host, phase: e.phase, values: e.values.map((v, i) => ({ name: `v${i + 1}`, label: v.label, value: ownValueShown(v.value, e.mine), needsConfirm: false, confirmed: false })), ...(e.targets.length > 0 ? { targets: TARGET_WORDS.values(e.targets) } : {}),
     sentences: [...e.sentences], ...(e.addresses?.length ? { addresses: [...e.addresses] } : {}), card: e.card, readAt: e.readAt, contentHash: e.phase === 'ready' ? e.planHash : null, message: e.message,
     result, ...(e.phase === 'ready' ? { cancellable: true } : {}), ...trailOf(e.trails), ...(e.next ? { next: e.next, ...(e.screen ? { screen: e.screen } : {}) } : {}),
     ...(e.ask ? { ask: { does: e.ask.does, address: e.ask.address, items: [...e.ask.items], ...(e.ask.unseen ? { unseen: e.ask.unseen.map(u => ({ ...u })) } : {}) } } : {}), ...(e.fixDraft ? { fixDraft: true as const } : {}),
@@ -387,7 +390,7 @@ export function createWorkCards(deps: WorkCardsDeps) {
   /** A run's card, put up for the member (`runId`'s earlier card, when there was one, is replaced). */
   function open(of: WorkRequest, start: CardStart) {
     const e: Entry = {
-      values: [], mine: [], planHash: null, approvalToken: null, trails: [], ...start,
+      values: [], targets: [], mine: [], planHash: null, approvalToken: null, trails: [], ...start,
       userId: of.userId, companyId: of.companyId, host: of.host, conversationId: of.conversationId,
       card: null, readAt: null, message: null, result: null, decide: null, inDoubt: null, doubtSettled: null, pressing: null, next: null, screen: null,
     }
