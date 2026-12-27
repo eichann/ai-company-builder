@@ -204,12 +204,12 @@ function attempt(repo: Repo, a: Attempt, envs = ROLE_ENVS): void {
 }
 
 /**
- * An intended difference: what git cannot list is refused by the checks of names and of outside repositories too, as by
- * the others. Those sections are the last ones; everything before them still matches. Never applied.
+ * An intended difference: what git cannot list is refused by the checks of keys, of names and of outside repositories
+ * too, as by the others. Those sections are the last ones; everything before them still matches. Never applied.
  */
 function attemptUnlistable(repo: Repo, label: string, stdin: string): void {
   const unable = utf8Bytes('（変更内容を確認できませんでした: refs/heads/main）')
-  const added = (renderReport({ ...emptyFindings(), gitlinks: unable, winpaths: unable }) as Buffer).toString('latin1')
+  const added = (renderReport({ ...emptyFindings(), secrets: `  - ${unable}\n`, gitlinks: unable, winpaths: unable }) as Buffer).toString('latin1')
   for (const { label: role, env } of ROLE_ENVS) {
     const legacy = runHook(legacyHook, repo.bare, stdin, env)
     const next = runHook(newHook, repo.bare, stdin, env)
