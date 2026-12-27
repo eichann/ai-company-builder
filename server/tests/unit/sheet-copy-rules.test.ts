@@ -6,7 +6,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import { mayHaveLeft, sendOutcomeOf } from '../../../shared/core/send-outcome'
-import { fileAudience } from '../../../shared/core/google-relay'
+import { fileAudience, SHEET_NAMES_FIELDS } from '../../../shared/core/google-relay'
 import { DRIVE_OWNER_FIELDS, DRIVE_PERMISSIONS_FIELDS, GOOGLE_SCOPE, driveMetadataCallAllowed } from '../../../shared/core/google'
 import { parseSheets, SHEET_TAB_WARNING, sheetCell, sheetsProblems } from '../../../shared/core/plugin-sheets-declaration'
 import { parsePluginManifest } from '../../../shared/core/plugin-manifest'
@@ -14,6 +14,7 @@ import type { TypeDefinition } from '../../../shared/core/record-types'
 import { createGoogleSheetCells } from '../../src/adapters/google-sheet-cells'
 import type { GoogleClient, GoogleRequest, GoogleResult } from '../../src/services/google-client'
 import type { CompanyDataSource } from '../../src/ports/company-data'
+import { rowsBelow } from '../../src/ports/spreadsheet-cells'
 import type { GoogleRelaySettingsRow } from '../../src/ports/connectors'
 import { coreCallKind, createGoogleRelay, SHEET_UPKEEP_PER_TAB_PER_DAY, type GoogleRelayDeps } from '../../src/services/google-relay'
 import type { AgentStopPolicy } from '../../../shared/types/agent-stop'
@@ -119,7 +120,7 @@ describe('a plugin\'s sheets declaration', () => {
 })
 
 describe('the Google cells', () => {
-  function world(answers: Array<GoogleResult>, stop: AgentStopPolicy | null = null, opts: { settings?: GoogleRelaySettingsRow | null; sheetsOff?: boolean; used?: number } = {}) {
+  function world(answers: Array<GoogleResult>, stop: AgentStopPolicy | null = null, opts: { settings?: GoogleRelaySettingsRow | null; sheetsOff?: boolean; used?: number; sharedDrives?: string[] } = {}) {
     const sent: GoogleRequest[] = []
     const tried: GoogleRequest[] = []
     const google = {
@@ -144,7 +145,7 @@ describe('the Google cells', () => {
       usage: { count: () => used.n, add: () => { used.n++ }, release: () => { used.n-- } },
       upkeep: { count: (_c: string, _u: string, f: string) => upkeep.get(f) ?? 0, add: (_c: string, _u: string, f: string) => { upkeep.set(f, (upkeep.get(f) ?? 0) + 1) }, release: (_c: string, _u: string, f: string) => { upkeep.set(f, (upkeep.get(f) ?? 0) - 1) } },
     } as unknown as GoogleRelayDeps)
-    const cells = createGoogleSheetCells({ call: req => relay.coreCall(req), domainOf: () => D })
+    const cells = createGoogleSheetCells({ call: req => relay.coreCall(req), domainOf: () => D, sharedDrivesOf: () => opts.sharedDrives ?? [] })
     return { sent, tried, policy, used, upkeep, cells, relay }
   }
   const who = { companyId: 'co', userId: 'u', ai: false }
@@ -191,6 +192,57 @@ describe('the Google cells', () => {
     expect(cells.fileOf(`https://evil.example/spreadsheets/d/${FILE}/edit`)).toBeNull()
     expect(cells.fileOf(`http://docs.google.com/spreadsheets/d/${FILE}`)).toBeNull()
     expect(cells.linkOf(FILE, 4242)).toBe(`https://docs.google.com/spreadsheets/d/${FILE}/edit#gid=4242`)
+  })
+
+  const answer = (json: unknown): GoogleResult => ({ ok: true, status: 200, json, text: null })
+  const twoTabs = answer({ properties: { title: '練習の表' }, sheets: [
+    { properties: { title: '一覧', sheetType: 'GRID', gridProperties: { columnCount: 26 } } },
+    { properties: { sheetId: 7, title: 'グラフ', sheetType: 'OBJECT' } },
+    { properties: { sheetId: 9, title: '外のデータ', sheetType: 'DATA_SOURCE', gridProperties: { columnCount: 3 } } },
+    { properties: { sheetId: 8, title: '控え', sheetType: 'GRID', gridProperties: { columnCount: 5 } } },
+  ] })
+  it('says whose file it is, its name and the tabs that hold cells, asking for nothing more', async () => {
+    const w = world([answer({ owners: [{ emailAddress: 'sato@div.example' }] }), twoTabs])
+    expect(await w.cells.about(who, FILE)).toEqual({ ok: true, ownership: 'inside', title: '練習の表', tabs: [{ id: 0, title: '一覧', columns: 26 }, { id: 8, title: '控え', columns: 5 }] })
+    expect(w.sent.map(r => [r.method, r.path])).toEqual([['GET', `/drive/v3/files/${FILE}`], ['GET', `/v4/spreadsheets/${FILE}`]])
+    // The Drive one passes the Google client's own list too, or the client would refuse it.
+    expect(driveMetadataCallAllowed(w.sent[0] as never)).toBe(true)
+  })
+
+  it('a file an outsider holds, one in a drive nobody registered, or one whose owner is not told is never inside', async () => {
+    const of = async (json: unknown, sharedDrives: string[] = []) => ((await world([answer(json), twoTabs], null, { sharedDrives }).cells.about(who, FILE)) as { ownership?: string }).ownership
+    expect(await of({ owners: [{ emailAddress: 'guest@a-corp.example' }] })).toBe('outside')
+    expect(await of({ driveId: 'drive-1' })).toBe('shared-drive')
+    expect(await of({ driveId: 'drive-1' }, ['drive-1'])).toBe('inside')
+    expect(await of({})).not.toBe('inside')
+  })
+
+  it('a refused file is refused before its names are asked for; a bad id or a company stop sends nothing', async () => {
+    const no = world([{ ok: false, kind: 'refused', reason: 'refused', status: 404, googleReason: 'notFound' }])
+    expect(await no.cells.about(who, FILE)).toMatchObject({ ok: false, kind: 'refused' })
+    expect(no.sent).toHaveLength(1)
+    const bad = world([])
+    expect(await bad.cells.about(who, '../x')).toMatchObject({ ok: false, kind: 'not-sent' })
+    const off = world([], null, { sheetsOff: true })
+    expect(await off.cells.about(who, FILE)).toMatchObject({ ok: false, kind: 'not-sent' })
+    expect([...bad.tried, ...off.tried]).toHaveLength(0)
+  })
+
+  it('reads the tab a link opens, or none', () => {
+    const { cells } = world([])
+    const link = `https://docs.google.com/spreadsheets/d/${FILE}/edit`
+    expect(cells.tabOf(`${link}#gid=42`)).toBe(42)
+    expect(cells.tabOf(`${link}?gid=7#gid=7`)).toBe(7)
+    expect(cells.tabOf(link)).toBeNull()
+    expect(cells.tabOf(`${link}#gid=9999999999`)).toBeNull()
+    expect(cells.tabOf(`${link}#gid=1x`)).toBeNull()
+  })
+
+  it('adding below a table names no row and keeps a text a text', async () => {
+    const { sent, cells } = world([])
+    await rowsBelow(cells).addBelow(who, FILE, 9, [[{ text: '=1+1' }], [{ number: 3 }]], () => true)
+    const added = (userEnteredValue: object) => ({ appendCells: { sheetId: 9, rows: [{ values: [{ userEnteredValue }] }], fields: 'userEnteredValue' } })
+    expect(sent.map(r => r.body)).toEqual([{ requests: [added({ stringValue: '=1+1' }), added({ numberValue: 3 })] }])
   })
 
   it('writes one batchUpdate on the tab\'s own id, each cell a typed value, with the caller\'s last check', async () => {
@@ -350,6 +402,34 @@ describe('coreCallKind: the only calls the core makes through the relay', () => 
     expect(coreCallKind({ api: 'sheets', method: 'POST', path: `/v4/spreadsheets/${F}/values:batchGetByDataFilter` })).toBe('read')
     expect(coreCallKind({ api: 'sheets', method: 'POST', path: `/v4/spreadsheets/${F}:batchUpdate`, body: write })).toBe('write')
     expect(coreCallKind({ api: 'sheets', method: 'POST', path: `/v4/spreadsheets/${F}:batchUpdate`, body: addTab() })).toBe('write')
+  })
+  // これを外すと起きる事故：名前だけを読む口から、表の中身や、だれが開けるかまで読めてしまう
+  it('whose file it is and the names of its tabs pass with exactly those fields, and nothing wider', () => {
+    const owner = (query?: Record<string, string>, over: object = {}) => coreCallKind({ api: 'drive', method: 'GET', path: `/drive/v3/files/${F}`, ...(query ? { query } : {}), ...over })
+    const ownerQuery = { fields: DRIVE_OWNER_FIELDS, supportsAllDrives: 'true' }
+    expect(owner(ownerQuery)).toBe('read')
+    expect(owner()).toBeNull()
+    expect(owner({ fields: DRIVE_OWNER_FIELDS })).toBeNull()
+    expect(owner({ ...ownerQuery, supportsAllDrives: 'false' })).toBeNull()
+    expect(owner({ ...ownerQuery, fields: '*' })).toBeNull()
+    expect(owner({ ...ownerQuery, fields: `${DRIVE_OWNER_FIELDS},permissions` })).toBeNull()
+    expect(owner({ ...ownerQuery, alt: 'media' })).toBeNull()
+    expect(owner(ownerQuery, { method: 'PATCH' })).toBeNull()
+    expect(owner(ownerQuery, { method: 'DELETE' })).toBeNull()
+    expect(owner(ownerQuery, { path: `/drive/v3/files/${F}/export` })).toBeNull()
+    expect(owner(ownerQuery, { path: '/drive/v3/files/..' })).toBeNull()
+    const names = (query?: Record<string, string>, over: object = {}) => coreCallKind({ api: 'sheets', method: 'GET', path: `/v4/spreadsheets/${F}`, ...(query ? { query } : {}), ...over })
+    expect(names({ fields: SHEET_NAMES_FIELDS })).toBe('read')
+    expect(names()).toBeNull()
+    expect(names({ fields: '*' })).toBeNull()
+    expect(names({ fields: `${SHEET_NAMES_FIELDS},sheets.data` })).toBeNull()
+    expect(names({ fields: SHEET_NAMES_FIELDS, includeGridData: 'true' })).toBeNull()
+    expect(names({ fields: SHEET_NAMES_FIELDS, ranges: 'A1:Z9' })).toBeNull()
+    expect(names({ fields: SHEET_NAMES_FIELDS }, { path: `/v4/spreadsheets/${F}/values/A1` })).toBeNull()
+    expect(names({ fields: SHEET_NAMES_FIELDS }, { path: '/v4/spreadsheets/..' })).toBeNull()
+    expect(names({ fields: SHEET_NAMES_FIELDS }, { method: 'POST' })).toBeNull()
+    // The fields themselves name no cell: the list above would let a wider constant through.
+    expect(SHEET_NAMES_FIELDS).toBe('properties.title,sheets.properties(sheetId,title,sheetType,gridProperties.columnCount)')
   })
   // ACB's own tab, warned: exactly these two requests on one tab id.
   const addTab = (over: { id?: unknown; guardId?: unknown; warningOnly?: unknown; title?: unknown; description?: unknown; extra?: object; more?: object[]; editors?: boolean } = {}) => ({
