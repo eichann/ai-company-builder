@@ -109,7 +109,7 @@ export function createOperationApprovals(
         if (!account.ok) return accountRefused(account, words(member.companyId, pluginId).accountUnconfirmable)
         return ok({
           payload: { ...head(plugin), accountId: account.accountId, record: null, object: op.object, externalId: null, changes: [], create: { title: given.fields.title as string, properties: given.properties } },
-          approver: approverFor(plugin.manifest, plugin.mapping, operation, {}), folder: place, onBehalfOf, still: () => precheck.now?.() ?? null,
+          approver: approverFor(plugin.manifest, plugin.mapping, operation, {}), onBehalfOf, folder: place, still: () => precheck.now?.() ?? null,
         })
       }
 
@@ -136,7 +136,7 @@ export function createOperationApprovals(
             ...head(plugin), accountId: link.accountId, record: { id: recordId, version: valuesOf(member.companyId, recordId).version }, object: op.object,
             externalId: link.externalId, changes: [], create: { title: typeof given.fields.title === 'string' ? given.fields.title : '', properties: given.properties },
           },
-          approver: approverFor(plugin.manifest, plugin.mapping, operation, {}, [], prepared), folder: place, onBehalfOf, still: () => precheck.now?.() ?? null,
+          approver: approverFor(plugin.manifest, plugin.mapping, operation, {}, [], prepared), onBehalfOf, folder: place, still: () => precheck.now?.() ?? null,
         })
       }
 
@@ -205,7 +205,7 @@ export function createOperationApprovals(
             ...head(plugin), accountId: link.accountId, record: { id: recordId, version: now.version }, object: link.object,
             externalId: link.externalId, changes, create: null,
           },
-          approver: approverFor(plugin.manifest, plugin.mapping, operation, asked, closing, prepared), folder: place, onBehalfOf, still: () => precheck.now?.() ?? null,
+          approver: approverFor(plugin.manifest, plugin.mapping, operation, asked, closing, prepared), onBehalfOf, folder: place, still: () => precheck.now?.() ?? null,
         })
       }), true)
     },
