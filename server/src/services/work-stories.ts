@@ -5,6 +5,9 @@
  *   by the ordinary ways of such a record (record-engine/share.ts). Every way in below goes through `opened`, which asks
  *   first whether this member reads the record: a version or a draft is never answered without it.
  * - A draft is its writer's alone, whoever else is on the list: the store is only ever asked for the caller's own.
+ * - How the work is now is said by the person who does it (`speakerOf`) and nobody else: only they hand over their own words,
+ *   or agree to a proposal. Anyone else on the list proposes, or passes on what is there as it is. Once the speaker has left,
+ *   what is there can still be passed on; whoever wants it otherwise begins a story of their own.
  * - A version never changes (the table refuses it), and making one is a person's press (`handOver`, `propose`, `agree`; no AI
  *   route). One movement, `fix`: the version, who receives it on the list by the ordinary 「招待する」, one やること for whoever
  *   is to look, all or nothing. A proposal never changes how the work is said to be now: agreeing makes the next version of it.
@@ -25,7 +28,7 @@ import type { Transactions } from '../ports/transactions'
 import type { WorkStoryVersionLine } from '../ports/work-stories'
 import type { Member } from './access'
 import { ok, refuse, type Outcome, type Refusal } from './outcome'
-import { listedUserIds } from './record-access'
+import { onList } from './record-access'
 import type { ActorInput, ServiceRecordWriter } from './record-engine'
 
 export const WORK_STORY_TYPE = 'work_story'
@@ -48,8 +51,8 @@ export interface StoryView {
   tasks: Array<{ id: string; version: number }>
 }
 
-/** What a press made. `reused`: the same press again, nothing made. */
-export interface StoryFixed { version: number; task: string; reused?: true }
+/** What a press made. `reused`: it was made before, nothing new. `task` null: whoever proposed it is off the list now, and is told nothing. */
+export interface StoryFixed { version: number; task: string | null; reused?: true }
 
 export interface WorkStoryServiceDeps {
   companyData: CompanyDataSource
@@ -79,8 +82,9 @@ const TASK_TITLE = {
 type Press = keyof typeof TASK_TITLE
 const PERSON = { kind: 'human' } as const
 const REQUEST_ID_RE = /^[A-Za-z0-9_-]{8,64}$/
+const digest = (parts: string[], length: number) => sha256Hex(new TextEncoder().encode(parts.join('\n'))).slice(0, length)
 /** A record's number from the presser's own request id: the same request again finds what it made. */
-const idOf = (type: string, parts: string[], tail = '') => newRecordId(type, sha256Hex(new TextEncoder().encode(parts.join('\n'))).slice(0, 24) + tail)
+const idOf = (type: string, parts: string[], length = 24) => newRecordId(type, digest(parts, length))
 /** The version a やること is about, written at the end of its number (`…v3`; the rest is hexadecimal), so that no guess tells it. */
 const versionOfTask = (task: string): number => Number(/v(\d+)$/.exec(task)?.[1] ?? 0)
 const isPositive = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 1
@@ -116,15 +120,23 @@ export function createWorkStories(deps: WorkStoryServiceDeps) {
     return d.rev === b.rev && hash === b.hash ? ok({ kind, story, hash, base: d.base, fromDraft: d.rev }) : moved()
   }
 
+  /** How the work is now, as it was on screen (`version`, `hash`), to be passed on without a word changed. */
+  function nowSeen(found: Extract<ReturnType<typeof opened>, { ok: true }>, b: Record<string, unknown>): Outcome<Content> {
+    const newest = found.written.versions(found.row.id).filter(v => v.kind === 'now').at(-1)
+    const v = newest && newest.version === b.version && newest.hash === b.hash ? found.written.version(found.row.id, newest.version) : null
+    return v?.story ? ok({ kind: 'now', story: JSON.parse(v.story) as WorkStory, hash: v.hash, base: v.version, fromDraft: null }) : moved()
+  }
+
   /**
    * The one movement under every press: the version, whoever receives it on the list, one やること and the story's link to
-   * it, all or nothing. `to`: who is added (null: whoever is to look, when they do not read it yet).
+   * it, all or nothing. `to`: who is added (null: whoever is to look, when they do not read it yet). `agree` adds nobody:
+   * a proposer taken off the list since is neither put back nor told.
    * The same press again (`requestId`) answers what it made. A press from an older screen (`recordVersion`), or while the
    * switch is off, is refused by the record's own writer, and undone with the rest.
    */
   function fix(
     member: Member, storyId: string, body: unknown, press: Press,
-    say: (found: Extract<ReturnType<typeof opened>, { ok: true }>, b: Record<string, unknown>) => Outcome<{ content: Content; assignee: string; to: { type: string; id: string } | null }>,
+    say: (found: Extract<ReturnType<typeof opened>, { ok: true }>, b: Record<string, unknown>) => Outcome<{ content: Content; assignee: string; to: { type: string; id: string } | null } | { already: number }>,
   ): Outcome<StoryFixed> {
     const found = opened(member, storyId)
     if (!found.ok) return found
@@ -133,16 +145,19 @@ export function createWorkStories(deps: WorkStoryServiceDeps) {
     const b = (typeof body === 'object' && body !== null && !Array.isArray(body) ? body : {}) as Record<string, unknown>
     if (typeof b.requestId !== 'string' || !REQUEST_ID_RE.test(b.requestId)) return refuse('bad-request', 'requestId: 8–64 letters, digits, - or _', { code: 'REQUEST_ID_REQUIRED' })
     const kind: StoryVersionKind = press === 'propose' ? 'proposal' : 'now'
-    const taskOf = (version: number) => idOf('task', [member.companyId, member.userId, row.id, b.requestId as string], `v${version}`)
+    // The number of the press, then of whom it goes to: the same press to someone else is told from the same press again.
+    const pressOf = idOf('task', [member.companyId, member.userId, row.id, b.requestId], 16)
+    const taskOf = (version: number) => `${pressOf}${digest([JSON.stringify([b.assignee ?? null, b.to ?? null])], 8)}v${version}`
     const tasks = tasksOf(member.companyId, row.id)
-    const before = tasks.find(t => t === taskOf(versionOfTask(t)))
+    const before = tasks.find(t => t.startsWith(pressOf))
     if (before !== undefined) {
       const version = versionOfTask(before)
       const made = written.versions(row.id).find(v => v.version === version)
-      return made?.kind === kind && made.hash === b.hash ? ok({ version, task: before, reused: true }) : refuse('conflict', 'requestId: already used for another press', { code: 'REQUEST_ID_USED' })
+      return before === taskOf(version) && made?.kind === kind && made.hash === b.hash ? ok({ version, task: before, reused: true }) : refuse('conflict', 'requestId: already used for another press', { code: 'REQUEST_ID_USED' })
     }
     const said = say(found, b)
     if (!said.ok) return said
+    if ('already' in said.value) return ok({ version: said.value.already, task: null, reused: true })
     const { content, assignee, to } = said.value
     if (assignee === member.userId) return refuse('bad-request', '自分には渡せません。ほかの人を選んでください', { code: 'TO_SELF' })
     const { now, holidays } = deps.companyDay(member.companyId)
@@ -154,10 +169,12 @@ export function createWorkStories(deps: WorkStoryServiceDeps) {
     try {
       return deps.transactions.run(() => {
         const versions = written.versions(row.id)
-        // The same words handed to one more person are the same version, not another.
-        const same = versions.find(v => v.version === content.base && v.kind === kind && v.hash === content.hash)
+        // The same words handed to one more person are the same version, not another: how the work is now, as it is.
+        const newest = versions.filter(v => v.kind === kind).at(-1)
+        const same = newest !== undefined && newest.version === content.base && newest.hash === content.hash ? newest : undefined
         const version = same?.version ?? (versions.at(-1)?.version ?? 0) + 1
-        const task = taskOf(version)
+        const heard = press !== 'agree' || onList(row, assignee)
+        const task = heard ? taskOf(version) : null
         if (!same && !written.addVersion({
           storyId: row.id, version, kind, base: content.base, madeBy: member.userId, madeAt: at, hash: content.hash, story: canonicalJson(content.story),
         })) undo(moved())
@@ -165,17 +182,18 @@ export function createWorkStories(deps: WorkStoryServiceDeps) {
         if (content.fromDraft !== null && !written.saveDraft({ storyId: row.id, userId: member.userId, base: version, story: JSON.stringify(content.story), updatedAt: at }, content.fromDraft)) undo(moved())
         let expectedVersion = b.recordVersion as number
         const add = to ?? { type: 'user', id: assignee }
-        const listed = add.type === 'user' ? listedUserIds(row).includes(add.id) : (row.memberSets ?? []).some(s => s.type === add.type && s.id === add.id)
+        const listed = add.type === 'user' ? !heard || onList(row, add.id) : (row.memberSets ?? []).some(s => s.type === add.type && s.id === add.id)
         if (!listed) {
           const invited = deps.invite(member, PERSON, row.id, { expectedVersion, add: [{ subjectType: add.type, subjectId: add.id }] })
           if (!invited.ok) return undo(invited)
           expectedVersion += 1
         }
         const linked = deps.writer.transition(member.companyId, {
-          recordId: row.id, action: press, expectedVersion, to: null, links: { tasks: [...tasks, task] }, actor, quiet: true,
-          ...(kind === 'now' ? { title: content.story.title } : {}),
+          recordId: row.id, action: press, expectedVersion, to: null, ...(task ? { links: { tasks: [...tasks, task] } } : {}), actor, quiet: true,
+          ...(kind === 'now' && !same ? { title: content.story.title } : {}),
         })
         if (!linked.ok) return undo(linked.reason === 'feature-off' ? off() : linked.reason === 'stale' ? moved() : refuse('bad-request', '渡せませんでした', { code: 'STORY_REFUSED' }))
+        if (task === null) return ok({ version, task })
         // Last: it tells whoever is to look, and nothing after it can undo it.
         const list = records.byIds([row.id])[0]
         const made = deps.writer.create(member.companyId, {
@@ -194,18 +212,25 @@ export function createWorkStories(deps: WorkStoryServiceDeps) {
     }
   }
 
+  /** Who told the work: the record's `assignee`, which no action changes. */
+  const speakerOf = (companyId: string, storyId: string): string =>
+    textOf((JSON.parse(deps.companyData.forCompany(companyId).records.states([storyId])[0]?.fields ?? '{}') as Record<string, unknown>).assignee)
+
   const tasksOf = (companyId: string, storyId: string): string[] =>
     deps.companyData.forCompany(companyId).records.linksFrom([storyId]).flatMap(l => (l.name === 'tasks' && l.targetId !== null ? [l.targetId] : []))
 
   return {
     /**
-     * ［渡す］: `{ requestId, recordVersion, rev, hash, assignee, to?, due? }` — the presser's own draft as it was on screen
-     * becomes how the work is now. `assignee`: who looks at it (the やること's 担当). `to`: a group or a department to hand it
+     * ［渡す］: `{ requestId, recordVersion, hash, rev | version, assignee, to?, due? }`. `rev`: the speaker's own draft as it was on
+     * screen becomes how the work is now. `version`: how the work is now, passed on as it is, by anyone on the list. `assignee`: who looks at it (the やること's 担当). `to`: a group or a department to hand it
      * to, `{ type, id }`, `assignee` one of its people; left out, the assignee alone. The record takes the story's title.
      */
     handOver: (member: Member, storyId: string, body: unknown) => fix(member, storyId, body, 'hand_over', (found, b) => {
-      const content = draftSeen(found, member, b, 'now')
+      const content = b.version === undefined ? draftSeen(found, member, b, 'now') : nowSeen(found, b)
       if (!content.ok) return content
+      if (b.version === undefined && speakerOf(member.companyId, found.row.id) !== member.userId) {
+        return refuse('forbidden', '今の仕事の説明を変えられるのは、話した人だけです。［提案する］で送ってください', { code: 'NOT_SPEAKER' })
+      }
       const to = b.to as { type?: unknown; id?: unknown } | null | undefined
       if (typeof b.assignee !== 'string' || (to && !(['user', 'group', 'department'].includes(textOf(to.type)) && typeof to.id === 'string'))) {
         return refuse('bad-request', 'assignee: who looks at it; to: { type: user | group | department, id }', { code: 'BAD_RECEIVER' })
@@ -220,15 +245,17 @@ export function createWorkStories(deps: WorkStoryServiceDeps) {
       const { base, hash } = content.value
       if (base === null) return refuse('bad-request', '提案は、渡された説明を基に書きます', { code: 'NO_BASE' })
       if (found.written.version(found.row.id, base)?.hash === hash) return refuse('bad-request', '渡された説明から、まだ何も変わっていません', { code: 'NOTHING_CHANGED' })
-      const state = deps.companyData.forCompany(member.companyId).records.states([found.row.id])[0]
-      return ok({ content: content.value, assignee: textOf((JSON.parse(state?.fields ?? '{}') as Record<string, unknown>).assignee), to: null })
+      return ok({ content: content.value, assignee: speakerOf(member.companyId, found.row.id), to: null })
     }),
 
-    /** ［これでお願いする］: `{ requestId, recordVersion, hash, due? }` — the proposal on screen, whole, is how the work is from now on; whoever proposed it hears. */
+    /** ［これでお願いする］: `{ requestId, recordVersion, hash, due? }` — by the speaker alone: the proposal on screen, whole, is how the work is from now on, once; whoever proposed it hears, while on the list. */
     agree: (member: Member, storyId: string, version: number, body: unknown) => fix(member, storyId, body, 'agree', (found, b) => {
       const row = isPositive(version) ? found.written.version(found.row.id, version) : null
       if (!row || row.kind !== 'proposal' || row.story === null) return refuse('not-found', 'この提案は見つかりません', { code: 'STORY_VERSION_NOT_FOUND' })
+      if (speakerOf(member.companyId, found.row.id) !== member.userId) return refuse('forbidden', '［これでお願いする］を押せるのは、話した人だけです', { code: 'NOT_SPEAKER' })
       if (row.hash !== b.hash) return moved()
+      const already = found.written.versions(found.row.id).find(v => v.kind === 'now' && v.base === version && v.hash === row.hash)
+      if (already) return ok({ already: already.version })
       return ok({ content: { kind: 'now', story: JSON.parse(row.story) as WorkStory, hash: row.hash, base: version, fromDraft: null }, assignee: row.madeBy, to: null })
     }),
 

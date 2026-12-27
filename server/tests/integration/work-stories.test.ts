@@ -126,6 +126,12 @@ describe('who sees a 「仕事の説明」', () => {
     expect(code(invite(id, 'mori', [{ subjectType: 'group', subjectId: group.id }]))).toBe('LIST_WIDENING_NOT_ALLOWED')
   })
 
+  it('the people on its list alone: it is not put out to a department or the company', () => {
+    const id = begin()
+    const version = (conn.prepare('SELECT version FROM record_state WHERE record_id = ?').get(id) as { version: number }).version
+    for (const place of [{ place: 'company' }, { folder: '営業部' }]) expect(code(services.recordEngine.share(m('tanaka'), HUMAN, id, { expectedVersion: version, ...place }))).toBe('LIST_ONLY')
+  })
+
   it('nobody of another kind of record by its number', () => {
     const task = ok(services.recordEngine.create(m('tanaka'), HUMAN, { type: 'task', title: '別の記録', personal: true, fields: { assignee: 'tanaka' } }) as never) as { record: { id: string } }
     expect(code(stories().get(m('tanaka'), task.record.id))).toBe('RECORD_NOT_FOUND')
@@ -226,13 +232,13 @@ describe('［渡す］', () => {
     expect(ok(stories().version(m('sato'), id, 1)).story).toEqual(ORDER_NEXT)
     // The record takes the story's title; the やること's stays the same whatever the work.
     expect(ok(stories().get(m('sato'), id))).toMatchObject({ title: ORDER_NEXT.title, versions: [{ version: 1, kind: 'now', madeBy: 'tanaka' }], tasks: [{ id: made.task, version: 1 }], draft: null })
-    const task = taskOf(made.task)
+    const task = taskOf(made.task!)
     expect(task.title).toBe('仕事の説明が届きました')
     expect(JSON.parse(task.fields)).toMatchObject({ assignee: 'sato', requested_by: 'tanaka', next_actor: 'sato', due: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/) })
-    expect(services.recordEngine.history(m('sato'), made.task).ok).toBe(true)
+    expect(services.recordEngine.history(m('sato'), made.task!).ok).toBe(true)
     for (const who of ['owner', 'admin', 'suzuki']) {
       expect(code(stories().get(m(who), id)), who).toBe('RECORD_NOT_FOUND')
-      expect(services.recordEngine.history(m(who), made.task).ok, who).toBe(false)
+      expect(services.recordEngine.history(m(who), made.task!).ok, who).toBe(false)
     }
     // What she writes next is from what she handed over, and nobody sees it.
     expect(ok(stories().get(m('tanaka'), id)).draft).toMatchObject({ base: 1, story: ORDER_NEXT })
@@ -242,12 +248,12 @@ describe('［渡す］', () => {
     const id = begin()
     const to = group('sato', 'suzuki')
     const made = ok(stories().handOver(m('tanaka'), id, { ...seen('tanaka', id), to, assignee: 'sato', due: '2027-01-20' }))
-    expect(JSON.parse(taskOf(made.task).fields)).toMatchObject({ assignee: 'sato', due: '2027-01-20' })
+    expect(JSON.parse(taskOf(made.task!).fields)).toMatchObject({ assignee: 'sato', due: '2027-01-20' })
     expect(stories().version(m('suzuki'), id, 1).ok).toBe(true)
-    const version = (conn.prepare('SELECT version FROM record_state WHERE record_id = ?').get(made.task) as { version: number }).version
-    expect((await services.recordEngine.act(m('sato'), HUMAN, made.task, 'assign', { expectedVersion: version, note: '担当の交代', args: { assignee: 'mori' } })).ok).toBe(false)
-    ok(await services.recordEngine.act(m('sato'), HUMAN, made.task, 'assign', { expectedVersion: version, note: '担当の交代', args: { assignee: 'suzuki' } }) as never)
-    expect(JSON.parse(taskOf(made.task).fields)).toMatchObject({ assignee: 'suzuki' })
+    const version = (conn.prepare('SELECT version FROM record_state WHERE record_id = ?').get(made.task!) as { version: number }).version
+    expect((await services.recordEngine.act(m('sato'), HUMAN, made.task!, 'assign', { expectedVersion: version, note: '担当の交代', args: { assignee: 'mori' } })).ok).toBe(false)
+    ok(await services.recordEngine.act(m('sato'), HUMAN, made.task!, 'assign', { expectedVersion: version, note: '担当の交代', args: { assignee: 'suzuki' } }) as never)
+    expect(JSON.parse(taskOf(made.task!).fields)).toMatchObject({ assignee: 'suzuki' })
   })
 
   it('pressed twice makes one of each; from an older screen, nothing', () => {
@@ -277,19 +283,46 @@ describe('［渡す］', () => {
     expect(JSON.stringify(card.links)).not.toContain(first.task)
   })
 
-  it('the words of another handed on are their version still, and the same press again answers just what it did', () => {
+  it('by anyone else on the list passes on how the work is now, as it is; their own words go only as a proposal', () => {
     const id = begin()
-    ok(stories().handOver(m('tanaka'), id, { ...seen('tanaka', id), assignee: 'sato' }))
-    ok(stories().saveDraft(m('sato'), id, { story: ORDER, rev: 0, base: 1 }))
-    const press = { ...seen('sato', id), assignee: 'suzuki' }
-    const first = ok(stories().handOver(m('sato'), id, press))
-    expect(first.version).toBe(1)
-    // Tanaka's own words change and come back: a later version says the same.
+    const v1 = ok(stories().handOver(m('tanaka'), id, { ...seen('tanaka', id), assignee: 'sato' }))
+    ok(stories().saveDraft(m('sato'), id, { story: ORDER_NEXT, rev: 0, base: 1 }))
+    const { hash } = ok(stories().version(m('sato'), id, 1))
+    const before = rows()
+    const pass = (over: object = {}) => ({ requestId: nextId(), recordVersion: seen('sato', id).recordVersion, version: 1, hash, assignee: 'suzuki', ...over })
+    expect(code(stories().handOver(m('sato'), id, { ...seen('sato', id), assignee: 'suzuki' }))).toBe('NOT_SPEAKER')
+    expect(code(stories().handOver(m('sato'), id, pass({ hash: seen('sato', id).hash })))).toBe('VERSION_CONFLICT')
+    expect(rows()).toEqual(before)
+    const press = pass()
+    const passed = ok(stories().handOver(m('sato'), id, press))
+    expect(passed.version).toBe(v1.version)
+    expect(ok(stories().get(m('suzuki'), id))).toMatchObject({ title: ORDER.title, versions: [{ version: 1, madeBy: 'tanaka' }], tasks: [{ id: passed.task, version: 1 }] })
+    expect(ok(stories().get(m('sato'), id)).draft).toMatchObject({ story: ORDER_NEXT })
+    // The same press again answers just what it did, also once the work has moved on; to someone else it is another press.
     ok(stories().saveDraft(m('tanaka'), id, { story: ORDER_NEXT, rev: 2, base: 1 }))
     ok(stories().handOver(m('tanaka'), id, { ...seen('tanaka', id), assignee: 'sato' }))
-    ok(stories().saveDraft(m('sato'), id, { story: ORDER, rev: 2, base: 2 }))
-    expect(ok(stories().handOver(m('sato'), id, { ...seen('sato', id), assignee: 'suzuki' })).version).toBe(3)
-    expect(ok(stories().handOver(m('sato'), id, press))).toEqual({ ...first, reused: true })
+    expect(ok(stories().handOver(m('sato'), id, press))).toEqual({ ...passed, reused: true })
+    expect(code(stories().handOver(m('sato'), id, { ...press, assignee: 'mori' }))).toBe('REQUEST_ID_USED')
+    expect(code(stories().handOver(m('sato'), id, pass()))).toBe('VERSION_CONFLICT')
+  })
+
+  it('what was said before and is said again is the next version, not the old one', () => {
+    const id = begin()
+    ok(stories().handOver(m('tanaka'), id, { ...seen('tanaka', id), assignee: 'sato' }))
+    ok(stories().saveDraft(m('tanaka'), id, { story: ORDER_NEXT, rev: 2, base: 1 }))
+    ok(stories().handOver(m('tanaka'), id, { ...seen('tanaka', id), assignee: 'sato' }))
+    ok(stories().saveDraft(m('tanaka'), id, { story: ORDER, rev: 4, base: 1 }))
+    expect(ok(stories().handOver(m('tanaka'), id, { ...seen('tanaka', id), assignee: 'sato' })).version).toBe(3)
+    expect(ok(stories().get(m('sato'), id)).title).toBe(ORDER.title)
+  })
+
+  it('to one of a group on the list does not put them on it by name', () => {
+    const id = begin()
+    const to = group('sato', 'suzuki')
+    ok(stories().handOver(m('tanaka'), id, { ...seen('tanaka', id), to, assignee: 'sato' }))
+    ok(stories().handOver(m('tanaka'), id, { ...seen('tanaka', id), assignee: 'suzuki' }))
+    ok(services.groups.setMembers(m('admin'), to.id, { userIds: ['sato'] }) as never)
+    expect(code(stories().get(m('suzuki'), id))).toBe('RECORD_NOT_FOUND')
   })
 
   it('that cannot be done whole leaves nothing: no version, nobody on the list, no notice', () => {
@@ -350,12 +383,12 @@ describe('［提案する］ and ［これでお願いする］', () => {
     const id = handed()
     const proposed = ok(stories().propose(m('sato'), id, seen('sato', id)))
     expect(ok(stories().get(m('tanaka'), id))).toMatchObject({ title: ORDER.title, versions: [{ version: 1, kind: 'now' }, { version: 2, kind: 'proposal', base: 1, madeBy: 'sato' }] })
-    expect(JSON.parse(taskOf(proposed.task).fields)).toMatchObject({ assignee: 'tanaka', requested_by: 'sato' })
+    expect(JSON.parse(taskOf(proposed.task!).fields)).toMatchObject({ assignee: 'tanaka', requested_by: 'sato' })
     const v2 = ok(stories().version(m('tanaka'), id, 2))
     const agreed = ok(stories().agree(m('tanaka'), id, 2, { ...seen('tanaka', id), hash: v2.hash }))
     expect(ok(stories().get(m('sato'), id))).toMatchObject({ title: ORDER_NEXT.title, versions: [{}, {}, { version: 3, kind: 'now', base: 2, madeBy: 'tanaka', hash: v2.hash }] })
     expect(ok(stories().version(m('sato'), id, 1)).story).toEqual(ORDER)
-    expect(JSON.parse(taskOf(agreed.task).fields)).toMatchObject({ assignee: 'sato' })
+    expect(JSON.parse(taskOf(agreed.task!).fields)).toMatchObject({ assignee: 'sato' })
     // What she was writing herself is still there.
     expect(ok(stories().get(m('tanaka'), id)).draft).toMatchObject({ base: 1, story: ORDER })
   })
@@ -368,8 +401,26 @@ describe('［提案する］ and ［これでお願いする］', () => {
     expect(agree('tanaka', 2, { hash: 'sha256:other' })).toBe('VERSION_CONFLICT')
     expect(agree('tanaka', 1)).toBe('STORY_VERSION_NOT_FOUND')
     expect(agree('tanaka', 9)).toBe('STORY_VERSION_NOT_FOUND')
-    expect(agree('sato', 2)).toBe('TO_SELF')
+    expect(agree('sato', 2)).toBe('NOT_SPEAKER')
     expect(rows()).toEqual(before)
+    ok(invite(id, 'tanaka', [user('suzuki')]))
+    expect(agree('suzuki', 2)).toBe('NOT_SPEAKER')
+    expect(conn.prepare('SELECT COUNT(*) AS n FROM work_story_versions').get()).toEqual({ n: 2 })
+  })
+
+  it('agreed to once, it is made once; a proposer taken off the list since is neither put back nor told', () => {
+    const id = handed()
+    ok(stories().propose(m('sato'), id, seen('sato', id)))
+    const { hash } = ok(stories().version(m('tanaka'), id, 2))
+    ok(takeOff(id, 'tanaka', [user('sato')]))
+    const tasks = () => (conn.prepare("SELECT COUNT(*) AS n FROM records WHERE type = 'task'").get() as { n: number }).n
+    const before = tasks()
+    const agree = () => ok(stories().agree(m('tanaka'), id, 2, { ...seen('tanaka', id), hash }))
+    expect(agree()).toEqual({ version: 3, task: null })
+    expect(code(stories().get(m('sato'), id))).toBe('RECORD_NOT_FOUND')
+    expect(tasks()).toBe(before)
+    expect(agree()).toEqual({ version: 3, task: null, reused: true })
+    expect(ok(stories().get(m('tanaka'), id)).versions).toHaveLength(3)
   })
 
   it('a proposal is of a version, and says something new', () => {

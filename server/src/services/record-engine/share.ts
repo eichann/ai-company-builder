@@ -12,7 +12,7 @@ import { RECORD_NOT_FOUND, RECORDS_DISABLED } from '../records'
 import type { EngineContext } from './context'
 import { AUDIENCE_DECIDED, inheritedAudience } from './audience'
 import { listLedgerValue, listSubjects } from './members'
-import { inAudience, listedUserIds, onList, recordReader } from '../record-access'
+import { inAudience, listedUserIds, ON_THEIR_LIST_ONLY, onList, recordReader } from '../record-access'
 import { findPrivateScope, FULL_ACCESS_ROLES } from '../../../shared/core/permissions'
 import type { RecordSetSubject } from '../../ports/records'
 import { ASSIGNEE_CANNOT_READ, OWNER_CANNOT_READ, REVIEWER_CANNOT_READ, bad, conflict, featureOffRefusal, outsideTypeAudience } from './refusals'
@@ -125,6 +125,7 @@ export function sharing(ctx: EngineContext) {
       // readable and members-only means the member is on its list.
       if (row.personalOwner !== member.userId && row.members === null) return conflict('この記録はもうほかの人にも見えています', 'NOT_PERSONAL')
       if (row.audience !== null) return conflict(AUDIENCE_DECIDED.error, AUDIENCE_DECIDED.code)
+      if (ON_THEIR_LIST_ONLY.has(row.type)) return conflict('この種類の記録は、部署や会社には出せません。見せたい人を招待してください', 'LIST_ONLY')
       const def = currentTypes(records).get(row.type)?.definition
       if (!def) return conflict('この記録の型の定義がありません', 'TYPE_UNKNOWN')
       const parsed = bodyOf(body)

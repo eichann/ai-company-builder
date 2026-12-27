@@ -89,6 +89,9 @@ export function audienceUserIds(audience: RecordAudience | null | undefined): st
   return subjectUserIds(audience?.subjects ?? [])
 }
 
+/** Types only ever seen by the people on their list: 「部署に出す」 is not for them (a 「仕事の説明」, owner decision 2026-12-27). */
+export const ON_THEIR_LIST_ONLY: ReadonlySet<string> = new Set(['work_story'])
+
 /**
  * Types whose records are read by the people they concern, not by everyone at their place (records.md "Records
  * read by the people they concern", security review 2026-12-13 #1): an approval request (its requester, approver,
