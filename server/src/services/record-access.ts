@@ -223,9 +223,6 @@ export function primed<T extends RecordAccessRow>(reader: RecordReader, rows: T[
   return rows
 }
 
-const readerOf = (companyId: string, m: { userId: string; role: Role }, scopes: ScopeWithRules[], concerned?: ConcernedReading | typeof BY_PLACE): RecordReader =>
-  recordReader({ companyId, userId: m.userId, role: m.role }, scopes, concerned)
-
 /**
  * Which of these members read the record now — `recordReader` per member, once
  * per call (an owner-only record: its owner alone, a members-only record: the listed among them,
@@ -237,26 +234,10 @@ export function recordReaders(
   concerned?: ConcernedReading | typeof BY_PLACE,
 ): string[] {
   // With an audience or of a concerned type: asked one by one (owner-only and members-only keep their own rule there too).
-  const oneByOne = !!row.audience || row.typeAudience != null || (concerned !== BY_PLACE && asksRule(row.type))
-  if (!oneByOne && row.personalOwner !== null) return members.some(m => m.userId === row.personalOwner) ? [row.personalOwner] : []
-  if (!oneByOne && row.members != null) return members.filter(m => onList(row, m.userId)).map(m => m.userId)
-  return members.filter(m => readerOf(companyId, m, scopes, oneByOne ? concerned : undefined).record(row)).map(m => m.userId)
-}
-
-/**
- * The rows every one of `people` reads, as `recordReaders` would answer for each — asked a person at a time: one reader
- * each, its facts read for all the rows left at once, so many people and many mails do not multiply the queries.
- */
-export function readByEveryone<T extends RecordAccessRow>(
-  companyId: string, rows: readonly T[], people: ReadonlyArray<{ userId: string; role: Role }>, scopes: ScopeWithRules[], concerned?: ConcernedReading,
-): T[] {
-  let left = [...rows]
-  for (const p of people) {
-    if (left.length === 0) break
-    const reader = readerOf(companyId, p, scopes, concerned)
-    left = primed(reader, left).filter(r => reader.record(r))
-  }
-  return left
+  if (row.audience || row.typeAudience != null || (concerned !== BY_PLACE && asksRule(row.type))) return members.filter(m => recordReader({ companyId, userId: m.userId, role: m.role }, scopes, concerned).record(row)).map(m => m.userId)
+  if (row.personalOwner !== null) return members.some(m => m.userId === row.personalOwner) ? [row.personalOwner] : []
+  if (row.members != null) return members.filter(m => onList(row, m.userId)).map(m => m.userId)
+  return members.filter(m => recordReader({ companyId, userId: m.userId, role: m.role }, scopes).record(row)).map(m => m.userId)
 }
 
 /**

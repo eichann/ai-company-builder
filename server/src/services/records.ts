@@ -31,7 +31,7 @@ import type { Member } from './access'
 import { requireFullAccess } from './access'
 import { logError, logId } from '../lib/error-log'
 import { ok, refuse, type Outcome } from './outcome'
-import { keepPrimed, linkAllowed, readByEveryone, recordReader, recordReaders, type KeepRow, type RecordReader, type ConcernedReading } from './record-access'
+import { keepPrimed, linkAllowed, recordReader, recordReaders, type KeepRow, type RecordReader, type ConcernedReading } from './record-access'
 import { MAIL_STUB_FIELDS } from '../../shared/core/mail-visibility'
 import { readableRows, readRow, whoAndWhenOnlySummary } from './readable-row'
 import { createWorkStories, type WorkStoryServiceDeps } from './work-stories'
@@ -102,7 +102,7 @@ export interface RecordServiceDeps {
    */
   roleOf?: (companyId: string, userId: string) => Role | null
   /** Everyone in the company, for `readByAllReadersOf`. Absent → nobody is known, so nothing is read by all. */
-  membersOf?: (companyId: string) => Array<{ userId: string; role: Role }>
+  membersOf?: (companyId: string) => Member[]
   /**
    * The 相手 records the caller is told are one with these (名寄せ, services/identities.ts `sameActor`: their group as the
    * caller sees it — live, readable, tied through readable members only). For `actor` queries; absent → the record alone.
@@ -351,6 +351,21 @@ const CHANGES_SCAN = 2000
 
 /** Records whose field names one record, looked at once: far above what one piece of work gathers. */
 const POINTED_AT_MOST = 2000
+
+/**
+ * The rows every one of `people` reads in full. Asked a person at a time: one reader each, its facts read for all the
+ * rows left at once, so many people and many mails do not multiply the queries.
+ */
+export function readByEveryone(records: Pick<RecordRepository, 'states'>, rows: readonly RecordRow[], people: readonly Member[], scopes: ScopeWithRules[], concerned?: ConcernedReading): RecordRow[] {
+  let left = [...rows]
+  for (const member of people) {
+    if (left.length === 0) break
+    const reader = recordReader(member, scopes, concerned)
+    reader.prime(left)
+    left = readableRows(reader, member, records, left)
+  }
+  return left
+}
 
 export function createRecordService(deps: RecordServiceDeps) {
   const { companyData, clock, indexer } = deps
@@ -655,7 +670,7 @@ export function createRecordService(deps: RecordServiceDeps) {
     const members = deps.membersOf?.(companyId) ?? []
     const readers = new Set(own && others.length > 0 ? recordReaders(companyId, own, members, rules, deps.concerned) : [])
     if (readers.size === 0) return []
-    const all = new Set(readByEveryone(companyId, records.byIds([...others]), members.filter(m => readers.has(m.userId)), rules, deps.concerned).map(r => r.id))
+    const all = new Set(readByEveryone(records, records.byIds([...others]), members.filter(m => readers.has(m.userId)), rules, deps.concerned).map(r => r.id))
     return others.filter(o => all.has(o))
   }
 

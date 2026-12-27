@@ -44,7 +44,7 @@ server/src/services/plugins/plugin-relay-scope.ts member-by-hand=1 record-read-b
 server/src/services/plugins/plugin-roles.ts record-read-boolean=2
 server/src/services/plugins/plugin-steps.ts record-read-boolean=2
 server/src/services/readable-row.ts record-read-boolean=3
-server/src/services/record-access.ts member-by-hand=3 record-read-boolean=3
+server/src/services/record-access.ts member-by-hand=4 record-read-boolean=3
 server/src/services/record-engine/act.ts member-by-hand=2 record-read-boolean=5
 server/src/services/record-engine/bundle-place.ts member-by-hand=1 record-read-boolean=2
 server/src/services/record-engine/context.ts member-by-hand=1 record-read-boolean=2
