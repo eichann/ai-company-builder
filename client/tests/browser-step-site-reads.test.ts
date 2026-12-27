@@ -317,10 +317,12 @@ test('read where the page is written another way than the Skill says: it goes in
 })
 
 test('something else is written beside it: not read — none to write when it is required, the others alone when it is not, and a person looks', async () => {
+  // The company's word is 「出荷」; the page says 「出荷済み」.
+  const only = (y: string) => y.replace('shipped: [出荷済み]', 'shipped: [出荷]')
   const operator = meant('/orders?page=1', ['42', '出荷'], ['42', '2026/12/20'], ['42', '3'])
-  const must = await world('delivery', operator, {})
+  const must = await world('delivery', operator, { operation: only })
   assert.equal(await must.ask(), W.notWhole(['出荷の状態']))
-  const may = await world('delivery', operator, { operation: y => y.replace('kind: choice, required: true', 'kind: choice').replace('出荷日, kind: date', '出荷日, kind: date, required: true') })
+  const may = await world('delivery', operator, { operation: y => only(y).replace('kind: choice, required: true', 'kind: choice').replace('出荷日, kind: date', '出荷日, kind: date, required: true') })
   const words = await may.ask()
   assert.ok(words.includes(W.partly(['出荷の状態'])) && !words.includes('（欄 ship_state に入れる）'), words)
   assert.match(words, /「出荷日」/)
