@@ -94,6 +94,10 @@ export function sqliteAiRunRepository(conn: Database.Database, companyId: string
       return toRuns(conn.prepare(`SELECT ${RUN_COLUMNS} FROM ai_runs WHERE company_id = ? AND subject_kind = ? AND record_id = ? ORDER BY created_at DESC, id DESC LIMIT ?`)
         .all(companyId, subject.kind, subject.id, limit) as RunDbRow[])
     },
+    idsOn(kind, subjectIds) {
+      return (conn.prepare('SELECT id FROM ai_runs WHERE company_id = ? AND subject_kind = ? AND record_id IN (SELECT value FROM json_each(?))')
+        .all(companyId, kind, JSON.stringify(subjectIds)) as Array<{ id: string }>).map(r => r.id)
+    },
     madeSince(subject, atIso) {
       return conn.prepare('SELECT 1 FROM ai_runs WHERE company_id = ? AND subject_kind = ? AND record_id = ? AND created_at >= ? LIMIT 1')
         .get(companyId, subject.kind, subject.id, atIso) !== undefined

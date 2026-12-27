@@ -259,3 +259,22 @@ test('stopped: why, what is left, and ［続ける］ entrusts exactly that', as
   await expect.poll(() => calls(page)).toEqual([expect.stringMatching(/^entrust h\d+$/)])
   await expect(page.locator('[data-reminder="on"]')).toBeVisible()
 })
+
+test('in a consultation the card shows how it stands now, and one press on it stops it', async ({ page }) => {
+  const state = await open(page, { at: 'chat' })
+  const card = page.locator('[data-reminder-card]')
+  await expect(card).toContainText('柏木さんの承認を待っています')
+  // Which of them it is: the conversation around it may speak of several.
+  await expect(card.locator('[data-reminder-about]')).toHaveText('研修の契約')
+  expect(await calls(page)).toEqual([])
+  if (process.env.SCREENSHOTS) await card.screenshot({ path: `${process.env.SCREENSHOTS}/rot-chat-card.png` })
+  await card.getByRole('button', { name: '催促を止める' }).click()
+  await expect(card).toContainText('催促は止まっています')
+  expect(await calls(page)).toEqual(['{"do":"stop","id":"r1"}'])
+  expectNoPageErrors(state)
+})
+
+test('one not to be seen any more says so, and offers nothing', async ({ page }) => {
+  await open(page, { at: 'chat', gone: '1' })
+  await expect(page.locator('[data-reminder-card]')).toHaveText('催促の様子は、いまは見られません。')
+})

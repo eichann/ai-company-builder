@@ -11,7 +11,7 @@
  * - A row in doubt stands everything still until the member answers.
  */
 import { BROWSER_REQUEST_LIST } from '../../shared/core/browser-request'
-import { LIST_WORDS, NO_LIST_EDITS, listAlone, listEdited, listOdds, listTableView, type ListEdits, type ListPerson, type ListRowNow, type ListRowStates, type ListStop, type ListTable } from './browser-list'
+import { LIST_WORDS, NO_LIST_EDITS, listAlone, listEdited, listOdds, listTableView, rowOpen, type ListEdits, type ListPerson, type ListRowNow, type ListRowStates, type ListStop, type ListTable } from './browser-list'
 
 export interface ListRun {
   origin: string
@@ -70,12 +70,12 @@ export const itemOf = (run: ListRun, row: number): string => `row-${row + 1}.${r
 const stateOf = (run: ListRun, row: number) => run.states[row]?.state ?? 'todo'
 
 /** Not sent, and not left out by the member or for a list before it. */
-export const waits = (run: ListRun, row: number): boolean => stateOf(run, row) === 'todo' && run.edits.go[row] !== false
+export const waits = (run: ListRun, row: number): boolean => rowOpen(run.states, run.edits, row)
 
 /** The row to send now, or null: one at a time, never while one is on its way. */
 export function nextRow(run: ListRun): number | null {
   if (Object.values(run.states).some(s => s.state === 'sending' || s.state === 'unknown')) return null
-  if (run.phase === 'running') return run.pressed.find(row => stateOf(run, row) === 'todo') ?? null
+  if (run.phase === 'running') return run.pressed.find(row => waits(run, row)) ?? null
   if (run.phase === 'each') return run.each?.find(row => waits(run, row)) ?? null
   if (run.phase !== 'first') return null
   const table = listEdited(run.table, run.edits)
@@ -104,13 +104,13 @@ const put = (run: ListRun, row: number, now: ListRowNow): ListRowStates => ({ ..
 export const sending = (run: ListRun, row: number): ListRun => (nextRow(run) === row ? { ...run, states: put(run, row, { state: 'sending', ...(run.states[row]?.why ? { why: run.states[row].why } : {}) }) } : run)
 
 /** Where a list that stood still goes on: with its press if it still has one, else before the next one. */
-const phaseOf = (run: ListRun): ListRun['phase'] => (run.pressed.some(row => stateOf(run, row) === 'todo') ? 'running'
+const phaseOf = (run: ListRun): ListRun['phase'] => (run.pressed.some(row => waits(run, row)) ? 'running'
   : run.pressed.length > 0 || (run.each?.length ?? 0) > 0 ? 'each' : run.firstDone >= BROWSER_REQUEST_LIST.firstDone ? 'rest' : 'first')
 
 /** Where the list goes on once a row has its answer. */
 function onward(run: ListRun): ListRun {
   if (run.phase === 'first' && run.firstDone >= BROWSER_REQUEST_LIST.firstDone) run = { ...run, phase: 'rest' }
-  if (run.phase === 'running' && !run.pressed.some(row => stateOf(run, row) === 'todo')) run = { ...run, phase: 'each' }
+  if (run.phase === 'running' && !run.pressed.some(row => waits(run, row))) run = { ...run, phase: 'each' }
   const at = run.phase === 'stopped' ? phaseOf(run) : run.phase
   const open = at === 'running' || (at === 'each' ? run.each ?? [] : [...run.table.rows.keys()]).some(row => waits(run, row))
   return open ? run : { ...run, phase: 'finished', stop: null }

@@ -67,7 +67,7 @@ export const BROWSER_WORDS = {
   /** A run found no window because the app removed the login kept on this PC (`noWindowWords`). */
   loginRemoved: 'この PC に覚えていたサイトのログインは、安全のため消しました（会社の「AI の囲い」の設定が変わったか、囲いのない AI がこの PC で動いたため）。',
   /** An AI turn could not start because a kept login could not be removed first. */
-  keptNotRemoved: 'この PC に覚えていたサイトのログインを消せなかったため、AI を始めませんでした。もう一度お試しください。',
+  keptNotRemoved: 'この PC にあるサイトのログインか、サイトから受け取ったファイルを消せなかったため、AI を始めませんでした。もう一度お試しください。',
   open: '開いてログインする',
   /** The site's window again (it may be behind ACB's): brought to the front, or opened when it was closed. */
   showWindow: 'サイトの窓を開く',

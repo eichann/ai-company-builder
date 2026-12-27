@@ -334,18 +334,23 @@ export type ApprovalAccess = ReturnType<typeof createApprovalAccess>
 export function concernedReadingOf(companyData: CompanyDataSource, approval: Pick<ApprovalAccess, 'reading'>, mail: MailReadingDeps = NARROWEST_MAIL_READING): ConcernedReading {
   const mails = mailReadingOf(companyData, mail)
   return member => {
-    const approvals = approval.reading(member)
-    const mailOf = mails(member)
+    // Each made when a row of its kind is first asked: it opens the company's data, and a check of many people's reading
+    // makes one per person, most of them for ordinary records that ask neither.
+    let approvals: ConcernedCheck | null = null
+    let mailCheck: ReturnType<typeof mails> | null = null
+    const approvalOf = () => (approvals ??= approval.reading(member))
+    const mailOf = () => (mailCheck ??= mails(member))
     return {
       reads: row => {
-        if (row.type === APPROVAL_TYPE) return approvals.reads(row)
-        const r = mailOf.readingOf(row)
+        if (row.type === APPROVAL_TYPE) return approvalOf().reads(row)
+        const r = mailOf().readingOf(row)
         return r === 'full' || r === 'other'
       },
-      stub: row => row.type !== APPROVAL_TYPE && mailOf.readingOf(row) === 'stub',
+      stub: row => row.type !== APPROVAL_TYPE && mailOf().readingOf(row) === 'stub',
       prime: rows => {
-        approvals.prime(rows.filter(r => r.type === APPROVAL_TYPE))
-        mailOf.prime(rows)
+        const asked = rows.filter(r => r.type === APPROVAL_TYPE)
+        if (asked.length > 0) approvalOf().prime(asked)
+        if (asked.length < rows.length) mailOf().prime(rows)
       },
     }
   }

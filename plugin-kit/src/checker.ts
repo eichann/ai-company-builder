@@ -19,6 +19,8 @@
  *                       asks depends on the connector and the company's mapping (info). A step that uses none: nothing.
  * - `step-records`      a step that uses records but does not say what it may do to them when it runs by itself
  *                       (a notice only); an action it says that the AI of such a run cannot take.
+ * - `same-turn`         two steps the AI starts by itself at one type's one state: the record is at both at once, so the one
+ *                       that moves it on ends the other, and the other's question to a person with it (warning).
  * - `role-unassigned`   a role the flow uses that nobody in the sample company holds (approvals and turns
  *                       would wait for nobody); a declared role nothing uses (warning).
  * - `setting-unread`    a declared setting: the core does not apply settings yet (a core gap), and one that
@@ -44,7 +46,7 @@
  * - `open-create`       a field only a role (or a manager) may set by an action, which anyone may give when making the
  *                       record, and a state only they may move it to, in `create_states`: `who` guards changes, not
  *                       creates (warning).
- * - `ai-make-range`     a type the AI may make (`create_who` with `ai`), and when it is still refused (info; ai-make-range.ts).
+ * - `ai-make-range`     a type the AI may make (`create_who` with `ai`, or a step's `creates`), and when it is still refused (info; ai-make-range.ts).
  * - `parent-audience`   a type following a parent whose type says who reads it: the server links nothing to it (server-refusals.ts).
  * - `ui-class`          a class or a token a built screen names and nothing defines (warning; ui-build.ts).
  * - `sheet-words`       a choice copied into a company spreadsheet whose word on screen is another option's word or code:
@@ -81,7 +83,7 @@ import { waitingFindings } from './waiting-states'
 import { writtenBackFindings } from './written-back'
 
 export type Severity = 'error' | 'warning' | 'info'
-export type RuleId = 'package' | 'dead-end' | 'step-records' | 'not-written-back' | 'ai-turn-no-human' | 'role-unassigned' | 'setting-unread' | 'ui-app' | 'ui-op' | 'ui-network' | 'ui-silent' | 'ui-chat' | 'ui-look' | 'ui-names' | 'sample-data' | 'open-create' | 'ai-make-range'
+export type RuleId = 'package' | 'dead-end' | 'step-records' | 'not-written-back' | 'ai-turn-no-human' | 'same-turn' | 'role-unassigned' | 'setting-unread' | 'ui-app' | 'ui-op' | 'ui-network' | 'ui-silent' | 'ui-chat' | 'ui-look' | 'ui-names' | 'sample-data' | 'open-create' | 'ai-make-range'
   | 'sheet-words' | 'seen-number' | 'procedure-tool' | 'ui-build' | 'ui-file' | 'step-name' | 'waits-unannounced' | 'prior-on-action' | 'asked-ai-judges' | 'type-rule' | 'unique' | 'left-out-choice'
   | 'outside-no-approvals' | 'parent-audience' | 'asked-ai-left-out' | 'ui-class'
   /** The demo script plays what today's app does not do yet (info; demo/not-yet-said.ts, by `check` itself). */
@@ -158,7 +160,7 @@ export function checkPackage(pkg: PackageFiles, data: SampleData | null): CheckR
 
   findings.push(...flowFindings(manifest, types))
   findings.push(...waitingFindings(manifest, types))
-  findings.push(...aiMakeFindings(types), ...askedAiFindings(types))
+  findings.push(...aiMakeFindings(types, manifest.steps), ...askedAiFindings(types))
   findings.push(...procedureFindings(manifest, types, pkg.steps))
   findings.push(...writtenBackFindings(manifest, types, pkg.mapping))
   findings.push(...createFindings(types))
@@ -302,6 +304,17 @@ export function flowFindings(manifest: PluginManifest, types: Record<string, Typ
     }
   }
   const all = typesWithCore(types)
+  const turns = Object.entries(manifest.steps).flatMap(([name, s]) => (s.start === 'ai_turn' && s.for ? [{ name, label: s.label, ...s.for }] : []))
+  for (const [i, { type, state }] of turns.entries()) {
+    const steps = turns.filter(x => x.type === type && x.state === state)
+    if (steps.length < 2 || steps[0] !== turns[i]) continue
+    const label = types[type]?.stateLabels?.[state] ?? state
+    out.push({
+      rule: 'same-turn', severity: 'warning', where: `plugin.yaml: steps.${steps.map(s => s.name).join(', ')}`,
+      message: `手順${steps.map(s => `「${s.label}」`).join('と')}は、同じ記録の同じ状態「${label}」で始まります。片方が記録を動かすと、もう片方は途中で終わり、人への質問も取り消されます。`
+        + '並べて進めるなら、子の記録に分けてください。順に進めるなら、状態を分けてください（README「人の答えを待つ間も、ほかを進める」）',
+    })
+  }
   for (const [sname, step] of Object.entries(manifest.steps)) {
     const where = `plugin.yaml: steps.${sname}`
     // The core's one rule: the server refuses such a version at install, and the app would skip the step.

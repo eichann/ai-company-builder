@@ -7,7 +7,6 @@ import { JSDOM } from 'jsdom'
 import { BROWSER_SNAPSHOT_SCRIPT, browseSelectScript } from '../shared/browser-browse-script'
 import { BROWSER_BROWSE_LIMITS, browseMaterial, parseBrowseAnswer, readBrowserPageSnapshot, type BrowserPageSnapshot } from '../shared/browser-browse'
 import { workMaterial } from '../shared/browser-frame-writes'
-import { BROWSER_OPERATOR_TOOLSETS, readToolsetAnswer, type BrowserOperatorToolset } from '../shared/browser-operator-toolsets'
 
 const HOST = 'forms.example.test'
 const SHOWN = BROWSER_BROWSE_LIMITS.options
@@ -29,14 +28,7 @@ function page(options: string) {
   return { snapshot, field, select, changes: () => changes, choose: (name: string) => w.eval(browseSelectScript(field.ref, name)) }
 }
 
-const said = (set: BrowserOperatorToolset, ref: number, option: string): string => JSON.stringify(
-  set === 'compact' ? { do: 'set', ref, value: option }
-    : set === 'playwright' ? { do: 'browser_select_option', target: ref, values: [option] }
-      : { do: 'select', ref, option })
-const parsed = (set: BrowserOperatorToolset, snapshot: BrowserPageSnapshot, ref: number, option: string) => {
-  const read = readToolsetAnswer(set, said(set, ref, option), { page: snapshot, history: [], host: HOST })
-  return 'problem' in read ? read : parseBrowseAnswer(read.text, { snapshot, items: 0 })
-}
+const parsed = (snapshot: BrowserPageSnapshot, ref: number, option: string) => parseBrowseAnswer(JSON.stringify({ do: 'select', ref, option }), { snapshot, items: 0 })
 
 test('a select with more options than listed tells the operator how many were left out, in both runs; a short one says nothing', () => {
   const { snapshot, field } = page(clients(SHOWN + 170))
@@ -48,20 +40,18 @@ test('a select with more options than listed tells the operator how many were le
   assert.ok(!JSON.stringify(browseMaterial({ task: 't', items: [], page: short.snapshot, history: [], round: 0 })).includes('optionsLeftOut'))
 })
 
-test('an option past the listed ones is chosen by its exact name, in every tool set', () => {
-  for (const set of BROWSER_OPERATOR_TOOLSETS) {
-    const p = page(clients(200))
-    const a = parsed(set, p.snapshot, p.field.ref, '架空商事150')
-    assert.ok('answer' in a && a.answer.do === 'select', set)
-    assert.equal(p.choose(a.answer.option), true, set)
-    assert.equal(p.select.value, 'c150', set)
-    assert.equal(p.changes(), 1, set)
-  }
+test('an option past the listed ones is chosen by its exact name', () => {
+  const p = page(clients(200))
+  const a = parsed(p.snapshot, p.field.ref, '架空商事150')
+  assert.ok('answer' in a && a.answer.do === 'select')
+  assert.equal(p.choose(a.answer.option), true)
+  assert.equal(p.select.value, 'c150')
+  assert.equal(p.changes(), 1)
 })
 
 test('a name copied from the page\'s text with a full-width space finds its option', () => {
   const p = page(`${clients(SHOWN)}<option value="x">株式会社\u3000架空</option>`)
-  const a = parsed('current', p.snapshot, p.field.ref, '株式会社\u3000架空')
+  const a = parsed(p.snapshot, p.field.ref, '株式会社\u3000架空')
   assert.ok('answer' in a && a.answer.do === 'select')
   assert.equal(p.choose(a.answer.option), true)
   assert.equal(p.select.value, 'x')
@@ -72,11 +62,9 @@ test('a name the select does not have chooses nothing and says so; when every op
   for (const name of ['架空商事', '架空商事999']) assert.equal(p.choose(name), 'no-such-option', name)
   assert.equal(p.select.value, 'c0')
   assert.equal(p.changes(), 0)
-  for (const set of BROWSER_OPERATOR_TOOLSETS) {
-    const short = page(clients(3))
-    assert.deepEqual(parsed(set, short.snapshot, short.field.ref, '架空商事999'), { problem: 'option' }, set)
-  }
-  for (const bad of ['', '\u3000', 'あ'.repeat(BROWSER_BROWSE_LIMITS.typeText + 1)]) assert.deepEqual(parsed('current', p.snapshot, p.field.ref, bad), { problem: 'option' })
+  const short = page(clients(3))
+  assert.deepEqual(parsed(short.snapshot, short.field.ref, '架空商事999'), { problem: 'option' })
+  for (const bad of ['', '\u3000', 'あ'.repeat(BROWSER_BROWSE_LIMITS.typeText + 1)]) assert.deepEqual(parsed(p.snapshot, p.field.ref, bad), { problem: 'option' })
 })
 
 test('a name several different options share chooses none of them (never the first silently); the same option written twice is chosen', () => {

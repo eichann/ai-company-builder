@@ -96,6 +96,18 @@ describe('reading the picture', () => {
     expect(Object.keys(boxesOf(flow)).sort()).toEqual(['s1', 's2'])
   })
 
+  it('reads the groups, one inside another, and which each box stands in', () => {
+    const { groups, groupOf, boxes } = readFlow('flowchart TD\ns1[受注]\nsubgraph g1["確かめる (二人)"]\ns1 --> s2[見る]\nsubgraph g2[中]\ns3[電話]\nend\ns4[控え]\nend\nsubgraph あとの 仕事\ns2 --> s5[送る]\nend\ns5 --> s6[終わり]')
+    expect([...groups]).toEqual([['g1', { words: '確かめる (二人)', in: null }], ['g2', { words: '中', in: 'g1' }], ['あとの', { words: 'あとの 仕事', in: null }]])
+    expect(Object.fromEntries(groupOf)).toEqual({ s1: 'g1', s2: 'g1', s3: 'g2', s4: 'g1', s5: 'あとの' })
+    expect([...boxes.keys()]).toEqual(['s1', 's2', 's3', 's4', 's5', 's6'])
+  })
+
+  it('reads a group that only lists its boxes, by name', () => {
+    const { groupOf, boxes } = readFlow('flowchart TD\ns1[受注] --> s2[見る]\nsubgraph g[確かめる]\ndirection TB\ns2\nend')
+    expect([Object.fromEntries(groupOf), [...boxes]]).toEqual([{ s2: 'g' }, [['s1', '受注'], ['s2', '見る']]])
+  })
+
   it('reads the words of every form of box, wherever they are written', () => {
     expect(boxesOf('s1 --> s2\ns1["受注<br/>メール"]:::wait\ns2{{"承認（課長）"}}\ns3(["終わり"])\ns4[(台帳)]')).toEqual({ s1: '受注 メール', s2: '承認（課長）', s3: '終わり', s4: '台帳' })
   })
@@ -169,6 +181,23 @@ describe('what changed since the base', () => {
   it('a picture that cannot be read is not told as every box being gone', () => {
     expect(kinds(LUNCH, { ...LUNCH, flow: 'まだ図になっていません' })).toEqual(['picture'])
     expect(kinds({ ...LUNCH, flow: '' }, LUNCH)).toContain('box-added s1')
+  })
+
+  it.each<[string, string, string, string[]]>([
+    ['a box moved to another group', 'subgraph A\ns1[a]\nend\nsubgraph B\ns2[b]\nend', 'subgraph A\nend\nsubgraph B\ns2[b]\ns1[a]\nend', ['picture', 'group A>B s1']],
+    ['a group with another name: once, for all its boxes', 'subgraph g[受付]\ns1[a]\ns2[b]\nend', 'subgraph g[窓口]\ns1[a]\ns2[b]\nend', ['picture', 'group 受付>窓口 s1,s2']],
+    ['a group put around', 's1[a]\ns2[b]', 'subgraph g[受付]\ns1[a]\nend\ns2[b]', ['picture', 'group >受付 s1']],
+    ['a group without a name before the others: theirs are the same', 'subgraph \ns1[a]\nend', 'subgraph \ns3[c]\nend\nsubgraph \ns1[a]\nend', ['picture', 'box-added s3']],
+    ['a box moved between two groups of one name', 'subgraph \ns1[a]\ns2[b]\nend\nsubgraph \ns3[c]\nend', 'subgraph \ns1[a]\nend\nsubgraph \ns3[c]\ns2[b]\nend', ['picture+']],
+    ['the shape of a box alone', 's1[a] --> s2[b]', 's1[a] --> s2{b}', ['picture+']],
+    ['a shape next to a change with a name', 's1[a] --> s2[b]', 's1[c] --> s2{b}', ['picture+', 'box-words s1']],
+    ['the text alone: indented, an empty line, quotes, a semicolon, the lines in another order', 's1[a] --> s2[b]\ns2 --> s3[c]', '\n  s2["b"] --> s3["c"];\n\n  s1["a"]-->s2', ['picture']],
+    ['the way it runs', 's1[a] --> s2[b]', 's1[a] -.-> s2[b]', ['picture+']],
+    ['the lines in another order next to it', 's1[a] --> s2[b]\ns2 --> s3[d]', 's1[c]\ns2[b] --> s3[d]\ns1 --> s2', ['picture', 'box-words s1']],
+  ])('%s', (_, was, now, told) => {
+    const at = (flow: string) => ({ ...LUNCH, notes: [], open: [], flow: `flowchart TD\n${flow}` })
+    expect(compareWithBase(at(was), at(now)).map(c => (
+      c.kind === 'group' ? `group ${c.was}>${c.now} ${c.boxes}` : c.kind === 'picture' ? `picture${c.rest ? '+' : ''}` : 'at' in c ? `${c.kind} ${c.at}` : c.kind))).toEqual(told)
   })
 
   it('title and trouble are told, and explanations written in another order are not a change', () => {

@@ -40,8 +40,8 @@ function world() {
     functions: { 'f.js': 'function compute() { return { ok: true } }' },
     types: new Set(['deal']), fields: new Map([['deal', null]]), creates: new Map(), narrowed: false,
   } as unknown as RecordsGrant
-  const tools = createRecordsTools(deps, { asked: asMember(), who: { kind: 'human' }, member: asMember(), plugin, grantedAgain: async () => plugin })
-  return { tools, wrote }
+  const tools = createRecordsTools(deps, { asked: asMember(), who: { kind: 'human' }, member: asMember(), plugin, memberAgain: asMember, grantedAgain: async () => plugin })
+  return { tools, wrote, deps, plugin }
 }
 
 const COMPUTED = { name: 'pick', answer: { ok: true } }
@@ -60,4 +60,18 @@ describe('業務の関数の答えを待つ間に役割が変わったら、操�
     expect(r).toMatchObject({ ok: false, body: { code: 'PLUGIN_BRIDGE_REFUSED' } })
     expect(wrote).toEqual([])
   })
+})
+
+it('AI の回が読める記録の絞りは、関数が読む前も、待った後の読み直しでも残る', async () => {
+  const { deps, plugin } = world()
+  const near = new Set([RECORD])
+  const kept: Member = { companyId: 'co', userId: 'u-me', role: 'member', recordsWithin: near }
+  const readWith: Array<Member['recordsWithin']> = []
+  const records = { ...deps.records, all: (m: Member) => { readWith.push(m.recordsWithin); return { ok: true, value: { records: [], complete: true } } } }
+  const reading = { ...plugin, manifest: { ...plugin.manifest, compute: { pick: { ...plugin.manifest.compute?.pick, reads: ['deal'] } } } } as unknown as RecordsGrant
+  const tools = createRecordsTools({ ...deps, records } as unknown as RecordsToolsDeps,
+    { asked: kept, who: { kind: 'ai', unattended: true }, member: kept, plugin: reading, memberAgain: () => kept, grantedAgain: async () => reading })
+  expect(await tools.compute.compute.run({ name: 'pick', input: {} })).toMatchObject({ ok: true })
+  expect(readWith.length).toBeGreaterThanOrEqual(2)
+  expect(readWith.every(w => w === near)).toBe(true)
 })

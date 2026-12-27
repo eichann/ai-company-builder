@@ -16,7 +16,7 @@ import type { RecordTokenHolder } from '../services/record-ai-tokens'
 import { noteRequestUser } from '../lib/request-log'
 import { refusal } from './respond'
 
-const { recordAiTokens, aiRuns, pluginRunGate } = services
+const { access, recordAiTokens, aiRuns, pluginRunGate } = services
 
 /** The token's holder, or the refusal (401 without one; 403 `READ_ONLY_TOKEN` for an act route with a read token). */
 export function holderOf(c: Context, needs: 'read' | 'act'): RecordTokenHolder | Response {
@@ -41,7 +41,7 @@ export async function connectorRoleRefusal(c: Context, h: RecordTokenHolder, rol
 }
 
 /** The AI route this request asks, as shared/core/ai-turn-routes.ts lists it, and its path's parameters. */
-const aiRouteOf = (c: Context) => [`${c.req.method} ${c.req.routePath.replace(/^\/api\/records-ai(?=\/)/, '')}`, c.req.param()] as const
+export const aiRouteOf = (c: Context) => [`${c.req.method} ${c.req.routePath.replace(/^\/api\/records-ai(?=\/)/, '')}`, c.req.param()] as const
 
 /**
  * An act route asked by a run of a business plugin's step (nobody there): only what the step may write
@@ -102,6 +102,12 @@ export function recordTokenNow(c: Context, needs: 'read' | 'act'): RecordTokenHo
   if (holder.run) {
     const refused = aiRuns.routeRefusal(holder.member, holder.run.id, ...aiRouteOf(c))
     if (refused) return c.json(refused.body, 403)
+    // A run kept near its record: the member handed on reads no other, whatever service answers.
+    const recordsWithin = aiRuns.recordsWithin(holder.member, holder.run.id)
+    if (recordsWithin) {
+      const member = access.memberOf(holder.member.companyId, holder.member.userId, recordsWithin)
+      return member ? { ...holder, member } : c.json({ error: NOT_IN_STEP.error, code: NOT_IN_STEP.code }, 403)
+    }
   }
   return holder
 }

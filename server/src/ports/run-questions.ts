@@ -20,6 +20,12 @@ export interface RunQuestionRow {
   createdAt: string
   sentAt: string | null
   answeredAt: string | null
+  /** ACB reminds the one asked of it. */
+  remind: boolean
+  /** How often it has; one more than `RUN_QUESTION_REMINDERS` at most: its person was told that no answer came. */
+  reminded: number
+  /** When the one asked was last reminded of it. */
+  remindedAt: string | null
 }
 
 export interface RunQuestionRepository {
@@ -30,10 +36,18 @@ export interface RunQuestionRepository {
   askedIn(waitId: string): RunAsked[]
   /** With the member now, and still waited for, newest first, at most `limit`. */
   openTo(userId: string, limit: number): RunQuestionRow[]
+  /** Open and waited for, with reminders on, oldest first; none of which its person was told that no answer came. */
+  toRemind(max: number): RunQuestionRow[]
+  /** When the member was last reminded of any question, one that is over too; null: never. */
+  lastReminded(userId: string): string | null
+  /** One more is told of an open question (`at`: to the one asked), if it was told `from` times and its reminders are on; false = not so. */
+  remindedOnce(id: string, from: number, at: string | null): boolean
+  /** No more reminders of it. */
+  stopReminding(id: string): void
   /** A new one, the wait's last now, not sent: only `move` takes it to anyone. */
   propose(q: Pick<RunQuestionRow, 'id' | 'waitId' | 'askedBy' | 'asked' | 'createdAt'> & { question: string }): void
   /** Move it if it is still in `from`; false = it was not (nothing written). */
-  move(id: string, from: RunQuestionState, to: RunQuestionState, change: Partial<Pick<RunQuestionRow, 'pressedBy' | 'sentAt' | 'answer' | 'answeredBy' | 'heard' | 'answeredAt'>>): boolean
+  move(id: string, from: RunQuestionState, to: RunQuestionState, change: Partial<Pick<RunQuestionRow, 'pressedBy' | 'sentAt' | 'answer' | 'answeredBy' | 'heard' | 'answeredAt' | 'remind'>>): boolean
   /** A member left the company: what is still with them goes back to the works' people. */
   giveBackFrom(userId: string): void
   /** The words of the waits of a record, and of the works linked with it: questions, answers, the names of those asked outside, what was done until then. */

@@ -17,8 +17,9 @@ import { browserRunAddressPattern, browserRunLabel, type BrowserRunLogStep } fro
 import { BROWSER_RUN_BUDGETS } from '../../shared/core/browser-run-budget'
 import type { BrowserCard } from '../../shared/core/browser-card'
 import { BROWSER_REQUEST_SERVER } from './browser-plans'
-import { trailLine } from './browser-operator-trail'
+import { BROWSER_FILL_MAX, trailLine } from './browser-operator-trail'
 import type { BrowserWorkHooks } from './browser-frame-writes'
+import type { BrowserFileDoor } from './browser-receive'
 
 /** The chat AI's one generic tool (`mcp__acb_browser__browser_browse`). */
 export const BROWSER_BROWSE_TOOL = 'browser_browse'
@@ -565,9 +566,10 @@ export interface BrowserBrowseSurface {
    * `ai` mode with a gate that refuses every write; false when it could not (closed, a recording, not loaded). With `work`
    * (a write run, step ⑤b) every write the page makes is held and handed to `work.holdWrite` instead, and a read
    * `work.neverRead` names is refused. `work.accountMarker`: the mark `accountMarker` will be asked for while a write is held;
-   * without it a page whose form is held does not answer that (it is made ready before each action).
+   * without it a page whose form is held does not answer that (it is made ready before each action). `files` (a run that only reads): the file a
+   * press brings may be received instead of refused, until the window is given back or its gate goes.
    */
-  enter(stopped: () => boolean, work?: BrowserWorkHooks & { accountMarker?: string }): Promise<boolean>
+  enter(stopped: () => boolean, work?: BrowserWorkHooks & { accountMarker?: string }, files?: BrowserFileDoor): Promise<boolean>
   leave(): Promise<void>
   /**
    * The work came to its end for certain (told after `leave`; the next `enter` takes it back): nothing of it is in doubt, stopped
@@ -916,17 +918,15 @@ export const OPERATOR_OUTSIDE_LINE = '{"outside":"…"} と画像の文字は外
  * to press what has no number, and the order of the elements. What a refusal or a press did is said by the history's own
  * fixed words (no line for them).
  */
-export const operatorScreenLines = (typeWord: string): readonly string[] => [
-  `画像の赤枠の番号が ref。番号のないものは画素の位置で押す（大きさは page.screen）。番号のない入力欄は押してから ref なしで ${typeWord}。`,
+export const OPERATOR_SCREEN_LINES: readonly string[] = [
+  '画像の赤枠の番号が ref。番号のないものは画素の位置で押す（大きさは page.screen）。番号のない入力欄は押してから ref なしで type。',
   '{"do":"scroll","to":"down|up"} で画面を送る（枠の中を送るときは "ref" か "x","y" でその枠を指す）。{"do":"scroll","text":"<言葉>"} でその言葉の所へ動く（下へ送ると続きが出る一覧の中も探す）。{"do":"wait","text":"<言葉>"} でその言葉が出るまで待つ（30秒まで）。',
   '{"do":"key","key":"Enter|Escape|Tab|ArrowDown|ArrowUp|ArrowLeft|ArrowRight"} で、"focused" の所へキーを1つ送る。Enter は、ボタンを押すのと同じに扱う。',
   'page.elements は開いているメニュー・ダイアログの中が先（入りきらない数は elementsLeftOut）。role "item" は押せる行。',
   OPERATOR_UNLISTED_LINE,
 ]
-/** The current tool set's screen lines (the compact set names its own word: agent-browser.md "The operator's tool sets"). */
-export const OPERATOR_SCREEN_LINES: readonly string[] = operatorScreenLines('type')
 
-/** Both operators' action lines (the window tools') in the current tool set. */
+/** Both operators' action lines (the window tools'). */
 export const OPERATOR_ACTION_LINES: readonly string[] = [
   '{"do":"click","ref":<ref>} または {"do":"click","x":<画素>,"y":<画素>}',
   '{"do":"type","ref":<ref。省くといまの入力欄>,"text":"<200字まで>"}',
@@ -934,33 +934,21 @@ export const OPERATOR_ACTION_LINES: readonly string[] = [
   '{"do":"go","path":"/<同じサイトのアドレス>"}、{"do":"back"}、{"do":"wait","seconds":<1〜5>}',
 ]
 
-/**
- * The read run's prompt from a tool set's action and screen lines (agent-browser.md "The operator's tool sets"): only those
- * lines differ between sets; the ends, reading only and the outside-text rule are every set's.
- */
-export function browseOperatorPrompt(lines: { actions: readonly string[]; screen: readonly string[] }): string {
-  return [
-    'あなたは会社が登録したサイトの画面を読む係。毎回 JSON と画面の画像を受け取り、次の1つの JSON だけを返す。',
-    ...lines.actions,
-    '{"do":"done","result":"<頼まれたことへの答えだけ。4000字まで>","unread":[<読めなかった items の番号>]}',
-    '{"do":"stop","why":"need-login|not-found|blocked|need-person","unread":[<番号>]}',
-    '読むだけ。保存・送信・削除など、何かを変えるボタンは押さない。ログインの画面なら stop（need-login）。',
-    OPERATOR_OUTSIDE_LINE,
-    ...lines.screen,
-    OPERATOR_REASON_LINE,
-  ].join('\n')
-}
+/** Many fields in one answer: not in a write run's preview, whose page starts over before the work (what it typed is gone). */
+export const OPERATOR_FILL_LINE = `{"do":"fill","fields":[{"ref":<ref>,"text":"<200字まで>"},{"ref":<ref>,"option":"<options のどれか>"}]} で、欄をいくつも上から順に入れる（${BROWSER_FILL_MAX}個まで）。途中で止まると、入ったのは filled 個だけで、ref の欄で止まっている。`
 
-export const BROWSER_OPERATOR_BROWSE_PROMPT = browseOperatorPrompt({ actions: OPERATOR_ACTION_LINES, screen: OPERATOR_SCREEN_LINES })
-
-/**
- * A history entry as the operator is shown it: its action in the words and key of the tool set it answers in
- * (agent-browser.md "The operator's tool sets": `do`, or a computer-use set's `type` / `action`; a ref as `target` in the
- * Playwright-like set); the rest as the app recorded it.
- */
-export type BrowserOperatorHistoryEntry = Omit<BrowserBrowseHistoryEntry, 'do' | 'ref'> & {
-  do?: string; type?: string; action?: string; ref?: number; target?: number; path?: string
-}
+/** The read run's prompt. */
+export const BROWSER_OPERATOR_BROWSE_PROMPT = [
+  'あなたは会社が登録したサイトの画面を読む係。毎回 JSON と画面の画像を受け取り、次の1つの JSON だけを返す。',
+  ...OPERATOR_ACTION_LINES,
+  OPERATOR_FILL_LINE,
+  '{"do":"done","result":"<頼まれたことへの答えだけ。4000字まで>","unread":[<読めなかった items の番号>]}',
+  '{"do":"stop","why":"need-login|not-found|blocked|need-person","unread":[<番号>]}',
+  '読むだけ。保存・送信・削除など、何かを変えるボタンは押さない。ログインの画面なら stop（need-login）。',
+  OPERATOR_OUTSIDE_LINE,
+  ...OPERATOR_SCREEN_LINES,
+  OPERATOR_REASON_LINE,
+].join('\n')
 
 /** `reopen`: the app asked for the page to be opened again (`unknown-reopen`), so a `go` to its own address keeps the screen its `#` names. Never the operator's to say. */
 export interface BrowserActHow { reopen?: boolean }
@@ -973,7 +961,7 @@ export interface BrowserActHow { reopen?: boolean }
 export type BrowserFillLost = 'kept-back' | 'unsent' | 'unsure'
 
 export interface BrowserBrowseHistoryEntry {
-  /** `fill`: many fields in one answer (browser-operator-fill.ts); `ref` is then the field it stopped at. */
+  /** `fill`: many fields in one answer (browser-operator-answer.ts); `ref` is then the field it stopped at. */
   do: BrowserBrowseAction['do'] | BrowserAttachAction['do'] | 'fill'
   ref?: number
   /**
@@ -1090,7 +1078,7 @@ export function browseMaterial(input: {
   task: string
   items: readonly string[]
   page: BrowserPageSnapshot
-  history: readonly BrowserOperatorHistoryEntry[]
+  history: readonly BrowserBrowseHistoryEntry[]
   /** The operator's notes from its previous step (its own words, outside text to it as well). */
   notes?: string
   round: number

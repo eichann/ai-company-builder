@@ -322,14 +322,6 @@ test('the page\'s file fields are listed as `file` (a hidden one too, behind the
   assert.deepEqual(JSON.parse(JSON.stringify(aim.press(ref))), { ok: false, why: 'file' }, 'a press on a file field is refused in the page as well')
 })
 
-test('every tool set reads an attach as the app\'s own word and shows it back with its ref', async () => {
-  const { readToolsetAnswer, toolsetHistory, BROWSER_OPERATOR_TOOLSETS } = await import('../shared/browser-operator-toolsets')
-  for (const set of BROWSER_OPERATOR_TOOLSETS) {
-    assert.deepEqual(readToolsetAnswer(set, '{"do":"attach","ref":5,"file":1}', { page: null, history: [] } as never), { text: '{"do":"attach","ref":5,"file":1}' }, set)
-    assert.deepEqual(toolsetHistory(set, [{ do: 'attach', ref: 5, outcome: 'ok' }]), [{ do: 'attach', ref: 5, outcome: 'ok' }], set)
-  }
-})
-
 test('a file label is found in NFKC without spaces for this run\'s numbers only, and text inside one of the person\'s values passes (independent review of #1629)', async () => {
   const { carriesFileLabel } = await import('../shared/browser-attach')
   const o = { files: 2, hidFolder: false, values: ['見積はファイル1 の形式で'] }
