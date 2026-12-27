@@ -22,7 +22,7 @@ import { createRecordTools } from '../electron/records/tools'
 import { createRecordsApi } from '../electron/records/api'
 import type { PreviewOperator } from '../electron/features/browser/preview'
 import { BROWSER_BROWSE_WORDS } from '../shared/browser-browse'
-import { askedLines, CARRIED_WORDS, splitCarriedNote, withCarriedValues } from '../shared/browser-carried'
+import { askedLines, carriedToRecord, CARRIED_WORDS, splitCarriedNote, withCarriedValues } from '../shared/browser-carried'
 import { readCarriedRecordedCard } from '../shared/carried-recorded-card'
 import type { AppCardPart } from '../shared/app-card'
 import { pointPage, type PointPage } from '../shared/browser-point'
@@ -440,4 +440,21 @@ test('a scale right after the number, and the year right before a day, are not l
   const read = (item: string, text: string, words: string, means?: string) => readPart(JSON.stringify({ answers: [{ item: 1, line: 2, words, altered: false, ...(means ? { means } : {}) }] }), op, [item], page('T-1', text), 'T-1')![0]
   assert.deepEqual(['3万点', '88%', '88点'].map((t, i) => read('points', t, i === 0 ? '3' : '88').value.kind), ['unsure', 'unsure', 'number'])
   assert.deepEqual(['2025年12月20日', '2026年12月20日'].map(t => read('passed_on', t, '12月20日', '2026-12-20').value.kind), ['unsure', 'date'])
+})
+
+test('what is told of a value is what stands there as a whole: the company\'s word around the pointed part, a longer word, another column\'s number, a number where words were asked for', () => {
+  const op = operationOf(MADE_SITES.orders)
+  const read = (item: string, p: PointPage, words: string, as = op) => readPart(JSON.stringify({ answers: [{ item: 1, line: 2, words, altered: false, means: 'shipped' }] }), as, [item], p, '42')![0]
+  assert.deepEqual([['未出荷', '出荷'], ['出荷', '出荷'], ['unshipped', 'shipped'], ['shipped', 'shipped']].map(([there, words]) => read('ship_state', page('注文 42', there), words).value.kind), ['unsure', 'choice', 'unsure', 'choice'])
+  // 42 pieces of another order is no second order 42.
+  assert.equal(read('ship_state', page(['番号', '配送', '数'], ['42', 'お届け中', '5'], ['7', 'お届け中', '42']), 'お届け中').value.kind, 'choice')
+  const free = { ...op, gives: { note: { label: '棚', kind: 'text' as const, required: true, heading: [], options: null } } }
+  assert.deepEqual(read('note', page(['注文番号', '42'], ['棚', '88']), '88', free).value, { kind: 'text', value: '88' })
+  assert.deepEqual(read('note', page('注文 42', '置いた所は 88 番'), '88', free).value, { kind: 'text', value: '88' })
+})
+
+test('a person asked before it is recorded is told that it is the AI\'s reading', () => {
+  const value = { number: 1, label: '状態', kind: 'date' as const, text: '2026-12-20', from: { site: 'a.example.test', at: '2026-12-27T00:00:00.000Z', line: 'x' } }
+  const [ai, app] = [{ ...value, byAi: true as const }, value].map(v => carriedToRecord([{ label: '出荷日', value: v }]))
+  assert.deepEqual([ai.includes('AI の読み'), app.includes('AI の読み')], [true, false])
 })
