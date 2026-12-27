@@ -25,6 +25,7 @@ import type { BrowserFrameView } from '../../shared/types/browser-frames'
 import { compareAfterRead, workMayAskAgain, type AfterReadResult, type WorkEnd, type WorkStopReason } from './browser-work-outcome'
 import type { BrowserWriteOutcome, BrowserWriteSteps } from './browser-runner'
 import type { HeldPart } from './browser-attach'
+import type { EnteredField } from './browser-entered'
 import { pressValueShowable } from './shown-value'
 import { said } from './browser-point'
 import { BROWSER_WORDS } from './browser-operation'
@@ -109,6 +110,8 @@ export interface HeldWritePage {
    * the operator last looked at that same page. Null: neither is known.
    */
   headings(): Promise<ReadonlyMap<string, BrowserFieldHeading> | null>
+  /** What the AI's actions entered in the run's pages so far, this one's as it stands now (browser-entered.ts). */
+  entered?(): Promise<EnteredField[]>
   /** Its window is open while the operator is shown another one: the page shown says nothing of this write. */
   behind(): boolean
   /** Its window is gone: what the site did with the write can be told from no page of it. */

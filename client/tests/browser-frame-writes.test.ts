@@ -39,6 +39,7 @@ import { browserRunWritesProblem } from '../../shared/core/browser-run-log'
 import { browserSkillDeclarationFrom } from '../../shared/core/browser-skill'
 import { browserSkillStepsText } from '../../shared/core/browser-skill-steps'
 import { BROWSER_SKILL_DRAFT_WORDS } from '../../shared/core/browser-skill-draft'
+import type { EnteredField } from '../shared/browser-entered'
 import { browserPromiseState } from '../../shared/core/browser-run-promise'
 import { BROWSER_FRAME_RUN_TIMES, BROWSER_RUN_BUDGETS } from '../../shared/core/browser-run-budget'
 import { createFrameWriter, type AfterSendLook, type FrameWritesApi } from '../electron/features/browser/frame-writes'
@@ -2337,6 +2338,54 @@ test('not in the promise yet is asked once on the card while the page waits: ［
   assert.equal(allow.w.site.requests.length, 1)
   // The wait was the card's: the write was never given up as unknown.
   assert.equal(allow.w.calls.some(c => c.startsWith('frameReport unknown')), false)
+})
+
+/** A one-off run on the card's plan, whose page says these were entered, begun and approved. */
+async function oneOff(over: Partial<WorkWorld>, entered: EnteredField[], values = PERSON) {
+  const t = workWorld({ promise: true, answers: [PLAN, CLICK_SAVE, DONE_PLAIN], heldPage: { entered: async () => entered }, ...over })
+  const done = t.tool.execute({ site: HOST, task: 'クーポンを作って', values })
+  for (let i = 0; i < 50 && t.cards.length === 0; i++) await new Promise(resolve => setTimeout(resolve, 5))
+  await t.wiring.approve(COMPANY, FRAME_RUN, PLAN_HASH)
+  return { ...t, done }
+}
+const enteredField = (over: Partial<EnteredField> = {}): EnteredField => ({ key: 'title', name: 'title', heading: '名前', how: 'typed', value: '冬のクーポン', words: '冬のクーポン', here: true, ...over })
+
+test('a one-off request: a value the AI entered as given goes without a question; another waits for the person once, beside the one they saw', async () => {
+  const same = await oneOff({}, [enteredField()])
+  await same.done
+  assert.deepEqual([same.w.site.requests.length, viewOf(same.wiring)?.ask], [1, undefined])
+
+  const other = [enteredField({ value: '夏のクーポン', words: '夏のクーポン' })]
+  const body = '{"title":"夏のクーポン"}'
+  for (const yes of [false, true]) {
+    const t = await oneOff({ saveBody: body }, other, [])
+    const asked = await untilPromiseAsk(t.wiring)
+    assert.deepEqual(asked?.ask?.unseen, [{ label: '名前', shown: '冬のクーポン 88123', value: '夏のクーポン' }])
+    assert.deepEqual([asked?.ask?.items, t.w.site.requests.length, t.w.calls.includes('framePermit')], [[], 0, false])
+    t.wiring.allow(COMPANY, FRAME_RUN, yes)
+    await t.done
+    assert.equal(t.w.site.requests.length, yes ? 1 : 0)
+    // The app's own question: the server is told nothing of it, and the operator and the material no value.
+    assert.equal(t.w.calls.includes('framePromiseAdd'), false)
+    assert.equal(JSON.stringify([t.w.promises, t.w.checks]).includes('夏のクーポン'), false)
+  }
+  const again = await oneOff({ saveBody: body, answers: [PLAN, CLICK_SAVE, CLICK_SAVE, DONE_PLAIN], frameStart: () => ({ kind: 'ok', value: { ...started({ needsApproval: true, adhoc: true }), frames: [{ frame: 1, method: 'POST', path: '/coupons', fields: {}, max: 2, used: 0, left: 2 }] } }) }, other)
+  assert.ok(await untilPromiseAsk(again.wiring))
+  again.wiring.allow(COMPANY, FRAME_RUN, true)
+  await again.done
+  assert.equal(again.w.site.requests.length, 2, 'the same value again is not asked again')
+})
+
+test('what cannot be shown as it is, is not asked about and not sent; a Skill\'s run compares nothing; a page that cannot say goes on', async () => {
+  const hidden = await oneOff({ saveBody: '{"title":"夏\\u202e"}' }, [enteredField({ value: '夏\u202e', words: '夏\u202e' })])
+  await hidden.done
+  assert.deepEqual([hidden.w.site.requests.length, hidden.w.calls.includes('framePermit')], [0, false])
+  const skill = workWorld({ promise: true, answers: [CLICK_SAVE, DONE_PLAIN], frameStart: () => ({ kind: 'ok', value: BOUND() }), heldPage: { entered: async () => [enteredField({ name: 'memo', key: 'memo', heading: 'メモ', value: 'x', words: 'x' })] }, saveBody: '{"title":"冬のクーポン","memo":"x"}' })
+  await skill.tool.execute({ site: HOST, task: 'いつものクーポン', skill: 'coupons', values: PERSON })
+  assert.equal(skill.w.site.requests.length, 1)
+  const silent = await oneOff({ heldPage: { entered: () => Promise.reject(new Error('gone')) } }, [])
+  await silent.done
+  assert.equal(silent.w.site.requests.length, 1)
 })
 
 test('targets: an open segment this run made, or one the person allowed, goes without a question; another is asked', async () => {
