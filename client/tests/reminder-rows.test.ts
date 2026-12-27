@@ -27,7 +27,7 @@ async function list(own: TasksDeps['ownReminders'], o: { fields?: object } = {})
   assert.ok(r.success)
   return r.data.items
 }
-const of = (member: string) => async () => ({ member, rows: new Map([['request-00001', ROW]]) })
+const of = (member: string) => async () => ({ member, items: [{ recordId: 'request-00001', title: '申請', row: ROW }] })
 
 test('the member’s own 催促 stands on its record’s row, and moves no row', async () => {
   const plain = await list(undefined), items = await list(of(ME))
