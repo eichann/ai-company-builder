@@ -54,7 +54,7 @@ import type { LedgerEntry } from '../../../shared/core/record-ledger'
 import type { AiRunRow } from '../../ports/ai-runs'
 import type { Clock } from '../../ports/clock'
 import type { CompanyDataSource } from '../../ports/company-data'
-import type { RecordAccessRow, RecordArrivalRow, RecordRow } from '../../ports/records'
+import type { RecordAccessRow, RecordArrivalRow, RecordRepository, RecordRow } from '../../ports/records'
 import { PRESS_NEEDS_UI_APP } from '../../../shared/types/plugin-bridge'
 import type { ActorInput } from '../record-engine/types'
 import { requireFullAccess, type Member } from '../access'
@@ -101,6 +101,13 @@ export function pressedBy(member: Member, arrival: RecordArrivalRow | undefined,
   if (arrival.actorKind !== 'human' || arrival.siteRunId !== null) return false
   return arrival.via === null || (uiAppOf(arrival.via.plugin, arrival.via.version) ?? 1) >= PRESS_NEEDS_UI_APP
 }
+/** What an action that takes a record of the type to a state is called, and that state, as the type stands now; null: no such action, or one that moves nothing. */
+export function movingAction(records: RecordRepository, type: string, name: string): { label: string; to: string | null } | null {
+  const def = currentTypes(records).get(type)?.definition
+  const action = def && Object.prototype.hasOwnProperty.call(def.actions, name) ? def.actions[name] : null
+  return def && action && action.to !== null ? { label: action.label, to: def.stateLabels?.[action.to] ?? null } : null
+}
+
 /** A やること put away: what it carried is not shown as made. */
 const REMOVED_TASK_STATES: readonly string[] = ['cancelled', 'dismissed']
 /** A やること in these states waits for nobody: no 「続きをする」. */
@@ -341,10 +348,8 @@ export function createPluginStepService(deps: PluginStepDeps) {
     const rec = readable(member, recordId)
     const arrival = records.arrivals([recordId])[0]
     if (!rec || !atStep(rec, said.step) || !arrival || !sameWait(arrival)) return null
-    const def = currentTypes(records).get(rec.row.type)?.definition
-    const action = def && Object.prototype.hasOwnProperty.call(def.actions, said.action) ? def.actions[said.action] : null
-    if (!def || !action || action.to === null) return null
-    return { recordId, version: rec.version, title: rec.row.title, action: said.action, label: action.label, to: def.stateLabels?.[action.to] ?? null }
+    const move = movingAction(records, rec.row.type, said.action)
+    return move && { recordId, version: rec.version, title: rec.row.title, action: said.action, ...move }
   }
   type StandingMove = NonNullable<ReturnType<typeof moveStanding>>
   /** Take it, as the person (`note`: what the record's history says): the button they would have pressed next, with that button's rules. Never throws; not taken: why. */

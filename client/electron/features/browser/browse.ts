@@ -200,6 +200,8 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
         refusal = going
         return { reason: going.kind === 'no-answer' ? 'no-answer' as const : 'refused' as const, why: 'server-refused' as const }
       }
+      // Two things on the site have the record's number: by the operator where it stops, by the app on the page it ended on.
+      let twice = false
       // The same window, its every page handed on as the operator sees it.
       const watched = !look ? win : Object.assign(Object.create(win) as typeof win, {
         async snapshot() { const page = await win.snapshot(); if (page) look.page(page); return page },
@@ -213,6 +215,7 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
           read: (text, page) => {
             const parsed = parseBrowseAnswer(text, { snapshot: page, items: items.length })
             if ('problem' in parsed) return parsed
+            if (part && parsed.answer.do === 'stop') twice = parsed.answer.twice === true
             const answer: WorkAnswer = parsed.answer.do === 'done' ? { ...parsed.answer, checks: [], comparedName: null }
               : parsed.answer.do === 'stop' ? { ...parsed.answer, question: null } : parsed.answer
             return { ...parsed, answer }
@@ -261,6 +264,7 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
         win, task: input.task, answers, operator, cli: resolved.cli, parentEnv, signal: cut.signal, renew, current, timeLeft: () => deadline - now(),
         none: why => (deps.log ?? safeLog).info('[browser] page not read for the person', { run: logId(runId), why: logCode(why) }),
       }) : null
+      twice ||= !!part && read.some(r => r.twice)
       // Kept for this member only, in memory: the card is the one place what the operator read is shown.
       if (deps.userId() !== userId) { outcome = 'stopped'; reason = 'context-changed'; return refused(W.interrupted) }
       const carried = deps.carried?.keep({ userId, companyId, conversationId: input.conversationId }, host, labels, read, part ? asked.map(i => part.gives[i]) : []) ?? []
@@ -271,13 +275,13 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
       const k = key(userId, companyId, runId)
       const readAt = new Date(now()).toISOString()
       const view = (values: typeof carried, seen: typeof reading): BrowserInspectionView => ({
-        card: browseCard({ host, items, outcome: end, unread, carried: values, reading: !!seen, ...(got.framesUnread ? { framesUnread: got.framesUnread } : {}) }),
+        card: browseCard({ host, items, outcome: end, unread, carried: values, reading: !!seen, twice, ...(got.framesUnread ? { framesUnread: got.framesUnread } : {}) }),
         readAt, siteLabel: host, trail: [trail.view()], ...(seen ? { reading: { ...seen, ...(seen.answer === null && end.kind === 'done' && end.result.trim() !== '' ? { soFar: end.result } : {}) } } : {}),
       })
       keep(k, view(carried, reading))
       // The card's copy of the values goes when they do, and the reading with them; the rest of the card stays.
       if (carried.length > 0 || reading) deps.carried?.whenGone(() => { if (cards.has(k)) cards.set(k, view([], null)) })
-      return { kind: 'card', runId, words: [browseWordsForAi(end.kind === 'done' ? { kind: 'done' } : end, items, unread), !got.framesUnread ? '' : readAllAsked(end.kind === 'done', items, unread) ? FRAMES_UNREAD_ALL_READ_FOR_AI : FRAMES_UNREAD_FOR_AI, carriedWordsForAi(carried, missing), readingWordsForAi(reading, answers.length > 0)].filter(w => w !== '').join('\n') }
+      return { kind: 'card', runId, words: [browseWordsForAi(end.kind === 'done' ? { kind: 'done' } : end, items, unread, twice), !got.framesUnread ? '' : readAllAsked(end.kind === 'done', items, unread) ? FRAMES_UNREAD_ALL_READ_FOR_AI : FRAMES_UNREAD_FOR_AI, carriedWordsForAi(carried, missing), readingWordsForAi(reading, answers.length > 0)].filter(w => w !== '').join('\n') }
     } finally {
       clearTimeout(timer)
       clearInterval(watchStop)

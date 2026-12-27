@@ -65,7 +65,7 @@ import { ok, refuse, type Outcome, type Refusal } from './outcome'
 import type { ActivePlugin } from './plugins'
 import { BY_PLACE, readsRecordNow, recordReader } from './record-access'
 import type { ConcernedReading } from './record-access'
-import { nobodyElseText, ownOkText } from '../../shared/core/ok-askers'
+import { askersNamed, nobodyElseText, ownOkText } from '../../shared/core/ok-askers'
 import { askersOfPayload, concernedReadingOf, createApprovalAccess, createSourceOf, roleOfSpec, storedApprover, type Standing, type ApprovalAccess, type ApprovalFacts, type ApprovalRoleHolders } from './approval-access'
 import { actorGone, audienceOfSources, credentialGone, type ActorInput, type ServiceRecordWriter, type ServiceWriteFailed } from './record-engine'
 import { currentTypes, ensureCoreTypes } from './record-index'
@@ -167,7 +167,7 @@ export interface ApprovalOperations {
   run(member: Member, actor: ActorInput, pluginId: string, recordId: string, operation: string, body: unknown): Promise<Outcome<unknown>>
   createRecord(member: Member, actor: ActorInput, pluginId: string, operation: string, body: unknown): Promise<Outcome<unknown>>
   prepareApproval(member: Member, actor: ActorInput, pluginId: string, recordId: string | null, operation: string, input: unknown):
-    Promise<Outcome<{ payload: PluginApprovalPayload; approver: ApproverSpec; folder: string | null; onBehalfOf: string | null; still: () => string | null }>>
+    Promise<Outcome<{ payload: PluginApprovalPayload; approver: ApproverSpec; folder: string | null; standsInFor: readonly string[]; still: () => string | null }>>
   /** The audience a record the plugin makes is in now (records.md "Audiences"); null = none. */
   newRecordAudience(companyId: string, pluginId: string): RecordAudience | null
   executeApproved(approver: Member, requestedFor: { userId: string; onBehalfOf: string | null; actorKind: 'human' | 'ai'; conversationId: string | null; source?: string | null; approvalId?: string | null; reason?: string | null },
@@ -813,7 +813,7 @@ export function createApprovalService(deps: ApprovalDeps) {
       const written = Object.fromEntries(payload.changes.map(c => [c.property, c.rawAfter]))
       views = (pkg ? writeViews(pkg, plugin!.mapping, payload.object, asked, written) : [asked]).map(v => ({ ...before, ...v }) as Record<string, LedgerValue>)
     } else if (payload.create && pkg) {
-      views = [externalToAcb(pkg, plugin!.mapping, payload.object, payload.create.properties).values as Record<string, LedgerValue>]
+      views = [createdValues(plugin, payload)]
     } else {
       return []
     }
@@ -821,6 +821,10 @@ export function createApprovalService(deps: ApprovalDeps) {
     for (const v of views) for (const o of okNeededBy(def, before, v)) out.set(o.rule, o)
     return [...out.values()]
   }
+
+  /** What a create puts in the record it makes, in ACB's words (none for a change, or without the plugin). */
+  const createdValues = (plugin: ActivePlugin | null, p: PluginApprovalPayload): Record<string, LedgerValue> => (plugin && p.create
+    ? externalToAcb({ manifest: plugin.manifest, types: plugin.types }, plugin.mapping, p.object, p.create.properties).values as Record<string, LedgerValue> : {})
 
   /** What a plugin request records as its rules (`PluginApprovalPayload.rules`): each needed rule with the rule as written. */
   function rulesAsked(handle: CompanyData, def: TypeDefinition, plugin: ActivePlugin | null, payload: PluginApprovalPayload): NonNullable<PluginApprovalPayload['rules']> {
@@ -1145,12 +1149,14 @@ export function createApprovalService(deps: ApprovalDeps) {
       // prepareApproval refuses it (ACB_STOPPED), as the AI's token does as a whole.
       const prepared = await operations.prepareApproval(member, actor, pluginId, recordId, operation, body)
       if (!prepared.ok) return prepared
-      const { approver, folder, onBehalfOf, still } = prepared.value
+      const { approver, folder, standsInFor: [onBehalfOf = null, ...alsoFor], still } = prepared.value
       const handle = companyData.forCompany(member.companyId)
       const plugin = await deps.plugin(member.companyId, pluginId).catch(() => null)
       // The `ok_by` rules its write needs, as written now: a different set at the press or the send makes it stale.
       const typeDef = typeOf(handle, prepared.value.payload.record?.id ?? null, plugin, prepared.value.payload.object)
-      const payload: PluginApprovalPayload = typeDef ? { ...prepared.value.payload, rules: rulesAsked(handle, typeDef, plugin, prepared.value.payload) } : prepared.value.payload
+      const asked: PluginApprovalPayload = typeDef ? { ...prepared.value.payload, rules: rulesAsked(handle, typeDef, plugin, prepared.value.payload) } : prepared.value.payload
+      const askers = notAskersOk(asked) ? [...new Set([...alsoFor, ...(asked.record === null ? askersNamed(createdValues(plugin, asked)) : [])])] : []
+      const payload: PluginApprovalPayload = askers.length > 0 ? { ...asked, askers } : asked
       // `other:` (no asker's own press): the one asked is one whose press those rules take. Without it, as the company's rule says.
       const rule = notAskersOk(payload) ? okApproverWith(approver, (payload.rules ?? []).map(r => r.by)) : approver
       // The basis must be a meeting record the requester may read (else it would point at what they cannot see).

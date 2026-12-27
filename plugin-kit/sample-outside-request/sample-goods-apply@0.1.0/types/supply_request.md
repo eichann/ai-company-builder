@@ -3,6 +3,10 @@ label: 備品の購入申請
 version: 1
 storage: server
 implements: [work]
+# 社内の OK: 仕事ごとに変える所（要らない仕事は、この rules と plugin.yaml の approver を消す）。other: は、頼んだ本人の OK を数えない印
+rules:
+  big_needs_ok:     { when: { amount: { gte: 100000 } }, ok_by: "other:role:approver", say: 10万円以上は、購入の承認者の OK が要ります }
+  sent_with_amount: { when: { applied_on: { gte: "2000-01-01" } }, need: { amount: { filled: true } }, say: 出す前に、金額を入れてください }
 fields:
   title:          { label: 買う物, kind: text, source: file }
   # 申請の中身: 仕事ごとに変える所（ui/words.js の contents・plugin.yaml の create・steps/apply.md も同じ欄にする）

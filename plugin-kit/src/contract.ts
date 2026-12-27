@@ -82,10 +82,10 @@ export { jobStepCeiling } from '../../shared/core/plugin-step-jobs'
 export { CONNECTOR_ROLES } from '../../shared/core/connector-roles'
 export type { JobStepEvent } from '../../shared/core/triggers'
 
-import { BRIDGE_LOCAL_OPS as LOCAL } from '../../client/shared/plugin-bridge-ops'
+import { APP_OP_NEEDS_PRESS } from '../../client/shared/plugin-bridge-ops'
 import { PLUGIN_BRIDGE_OPS as SERVER } from '../../shared/types/plugin-bridge'
-/** Every op a screen may call: the server's, and the app's own. */
-export const BRIDGE_OPS: readonly string[] = [...SERVER, ...LOCAL]
+/** Every op a screen may call: the server's, and every one the app answers itself (its own, and a run's it holds, `runs.open` among them). */
+export const BRIDGE_OPS: readonly string[] = [...new Set<string>([...SERVER, ...Object.keys(APP_OP_NEEDS_PRESS)])]
 export {
   RUN_EVENTS_VERSION, RUN_EVENT_KINDS, RUN_EVENT_ENVELOPE, RUN_OPS, CONFIRM_ACTIONS, mayWrite, parseRunEvent, parseRunOpArgs, runEventForScreen, runEventKindSpec, runEventKindsFor, runEventsContract, runEventsProblems,
 } from '../../shared/core/run-events'

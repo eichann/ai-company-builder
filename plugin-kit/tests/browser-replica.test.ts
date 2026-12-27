@@ -11,7 +11,7 @@ import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
-import { buildReplica, replicaPageProblem } from '../src/browser/replica'
+import { buildReplica, heldCard, replicaPageProblem } from '../src/browser/replica'
 import { readSiteShape, siteExpired, siteWords, type SiteSendPage, type SiteShape } from '../src/browser/site'
 import { tryBrowserStep } from '../src/browser/try'
 
@@ -57,10 +57,24 @@ test('a page whose send fits no write target, or carries a field the card cannot
   assert.ok(!extra.ok && /cc/.test(extra.problems.join()))
 })
 
+test('a `show: all` send with nothing the card can show as it is has no card, as the app sends none', () => {
+  const frame = { method: 'POST' as const, path: '/requests/{n}', query: null, fields: {}, max: 1, confirm: 'person' as const, showAll: true as const }
+  const page = { submit: { method: 'POST' as const, path: '/requests/42', label: '送る' }, fields: [{ name: 'to', label: '宛先', kind: 'text' as const }] }
+  assert.deepEqual(heldCard(frame, new Map([['to', '見本商事']]), page)?.lines.map(l => l.value), ['42', '見本商事'], 'which record it writes to, too')
+  assert.deepEqual(heldCard(frame, new Map([['to', '見本商事']]), page)?.lines.slice(1), [{ heading: '宛先', value: '見本商事' }])
+  assert.equal(heldCard(frame, new Map([['to', '見本\u202E商事']]), page), null)
+  assert.equal(heldCard({ ...frame, path: '/requests' }, new Map(), { ...page, submit: { ...page.submit, path: '/requests' } }), null)
+})
+
 test('a built page with a password field, a form action or an outside address is caught', () => {
   assert.ok(replicaPageProblem('<input type="password">', 'a.acb-twin.test'))
   assert.ok(replicaPageProblem('<form action="/x">', 'a.acb-twin.test'))
   assert.ok(replicaPageProblem('<img src="https://cdn.example.com/x.png">', 'a.acb-twin.test'))
+  // The page's own script is named by a hash, and one in some 140 holds `//`: a right page is not refused for it, and an address beside it still is.
+  const hashed = `<meta content="script-src 'sha256-33rE+CrFg0ARcPAv6bA0QnIRCWfngNx2QCy7x5//J6Q='">`
+  assert.equal(replicaPageProblem(hashed, 'a.acb-twin.test'), null)
+  assert.ok(replicaPageProblem(`${hashed}<img src="//cdn.example.com/x.png">`, 'a.acb-twin.test'))
+  assert.ok(replicaPageProblem(`<meta content="img-src 'sha256-//cdn.example.com'">`, 'a.acb-twin.test'))
 })
 
 const today = '2026-12-22'
@@ -77,6 +91,10 @@ test('try: through the shared sign-in entry, the card shows every field, and onl
   assert.equal(notPressed.ok, false)
   assert.deepEqual(notPressed.numbers, [])
   assert.match(notPressed.log.join(), /［申請する］を押していないので、送っていません/)
+  // `show: all` (a form of many fields): every field the send carries, the Skill's fixed one too, as the app's own card has them.
+  const all = await tryBrowserStep({ site: noFile(), skillText: SKILL.replace(/    body:[\s\S]*?承認経路 }\n/, '    show: all\n'), values: VALUES, press: true, today })
+  assert.ok(all.ok, all.log.join('\n'))
+  assert.deepEqual(all.cards, [{ page: '稟議を申請する', lines: [{ heading: '件名', value: VALUES['件名'] }, { heading: '金額', value: VALUES['金額'].replace(/\D/g, '') }, { heading: '承認経路', value: '部長まで' }, { heading: 'kind', value: 'ringi' }], fixed: 0 }])
   // A target that names its own button is told with that button, as the person's card names it.
   const named = await tryBrowserStep({ site: noFile(), skillText: SKILL.replace('confirm: person', 'confirm: person\n    button: 登録する'), values: VALUES, press: true, today })
   assert.ok(named.ok, named.log.join('\n'))

@@ -11,7 +11,6 @@ import type { PluginAiCall, PluginAiCompute, PluginAiField, PluginAiOperation, P
 import { RECORD_ID_RE } from '../../../shared/core/records'
 import { readableRows } from '../readable-row'
 import { recordReader } from '../record-access'
-import { currentTypes } from '../record-index'
 import type { Member } from '../access'
 import { stepAllowsCall, stepAllowsConnectorRole, stepAllowsOperation } from '../../../shared/core/plugin-step-connector'
 import { stepMayCompute, stepRunMayWrite, type StepRunWrite } from '../../../shared/core/plugin-step-runs'
@@ -23,6 +22,7 @@ import type { Clock } from '../../ports/clock'
 import type { PluginServiceDeps } from './plugin-service-common'
 import type { PluginShelf } from './plugin-shelf'
 import type { PluginStepOf } from './plugin-step-jobs'
+import { movingAction } from './plugin-steps'
 
 /**
  * The connector-role half of the business × operation gate (plan C4,
@@ -146,10 +146,7 @@ export function createPluginRunGate(deps: Pick<PluginServiceDeps, 'companyData' 
       const runId = token.runId ?? runClaimedIn(companyData.forCompany(member.companyId), member.userId, token.conversationId, clock.nowMs())
       const at = await stepNow(member, { runId, conversationId: runId === null ? token.conversationId : null })
       const held = write.kind === 'action' && write.recordId ? await movedByResult(member, token, write.recordId) : null
-      if (held && write.kind === 'action') {
-        const actions = currentTypes(held.records).get(typeOf(member, write.recordId) ?? '')?.definition.actions ?? {}
-        if (Object.prototype.hasOwnProperty.call(actions, write.action) && actions[write.action].to !== null) return movesByResult()
-      }
+      if (held && write.kind === 'action' && movingAction(held.records, typeOf(member, write.recordId) ?? '', write.action)) return movesByResult()
       if (at === null || runId === null) return null
       // A route that answers for itself (a plugin's create, a Drive put) is never a `when` step's — a timed one's or an
       // arrival's: nobody is there to see it.
