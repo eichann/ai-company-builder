@@ -54,3 +54,15 @@ for (const { name, dir, data, step, may, first, never } of WORKS) {
     assert.ok(row('none')?.items?.includes('sites'))
   })
 }
+
+test('文の欄を書く操作は、動かす前に check が言う。日付・選ぶ欄だけなら言わない', () => {
+  const said = (dir: string, data: string) => checkFolder(dir, data).findings.filter(f => f.rule === 'reply-words').map(f => f.message)
+  for (const { dir, data } of WORKS) assert.deepEqual(said(dir, data), [])
+  const dir = join(root, 'words', 'reply-entries@1.0.0')
+  cpSync(join(root, 'reply-entries@1.0.0'), dir, { recursive: true })
+  const type = join(dir, 'types/entry.md')
+  writeFileSync(type, readFileSync(type, 'utf8').replace('args: { missing: choice } }', 'args: { missing: choice, purpose: text }, note: required }'))
+  const [message, ...more] = said(dir, entries)
+  assert.deepEqual(more, [])
+  assert.match(message, /「足りない書類を書く」は「目的・メモ」に文を書きます.*返事の下書きに書かせてください/)
+})

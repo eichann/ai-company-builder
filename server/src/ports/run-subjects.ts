@@ -91,6 +91,9 @@ export interface RunSubjectRun {
 
 export type RunSubjectAnswer<Refused> = { ok: true; value: RunSubjectResolution } | Refused
 
+/** An action on a record, as the run's write is about to do it: the labels of what it writes in free words (none: figures, days, choices). */
+export interface RunWriting { recordId: string; words: readonly string[] }
+
 /**
  * `Refused` is the service layer's refusal (services/outcome.ts `Refusal`): the API's answer,
  * passed through by the run service unchanged.
@@ -145,9 +148,10 @@ export interface RunSubjects<Refused> {
   recordsWithin?(member: RunSubjectMember, run: RunSubjectLiveRun): ReadonlySet<string> | null
   /**
    * Inside the transaction of a write the run makes, right before it (`writeFence`): the subject's refusal when the run may
-   * not write now — what it began from no longer holds. Reads only: a refusal rolls the write back. Absent: nothing to ask.
+   * not write now — what it began from no longer holds, or it may not write that there (`writing`). Reads only: a refusal
+   * rolls the write back. Absent: nothing to ask.
    */
-  writeRefusal?(member: RunSubjectMember, run: RunSubjectLiveRun): Refused | null
+  writeRefusal?(member: RunSubjectMember, run: RunSubjectLiveRun, writing?: RunWriting): Refused | null
   /**
    * A renew of the run (its lease, every minute while the AI works): a refusal the renew answers instead (stage 4b-1: a PC
    * event job's run whose conditions failed — the subject ends the run itself first). Absent / null: renewed as before.

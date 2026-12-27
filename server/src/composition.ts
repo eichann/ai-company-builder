@@ -657,7 +657,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     // 「AI に完了を頼めるようにする」: the member's own switch (records.md "The AI at the member's request").
     aiAskedOn: (companyId, userId) => workSwitches.isOn(companyId, userId, 'aiCompletes'),
     // The execution run's fence at the write (records.md "Execution runs"; built below, called only after construction).
-    runFence: (member, run) => aiRuns.writeFence(member, run),
+    runFence: (member, run, writing) => aiRuns.writeFence(member, run, writing),
     // 全社 is a choice: nothing given is refused once every active member's app names 全社 explicitly (records.md);
     // never while no released app does (the cutoff unset), whoever is active.
     placeRequired: companyId => explicitPlaceClientCutoff() !== null && clientActivity.activeMembersSupport(companyId, v => sendsExplicitPlace(v)),
@@ -1038,7 +1038,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     hasCompanyFolder: companyFolders.has,
     switchStops: stepSwitchStops,
     arrivals: {
-      ids: shared.ids, transactions: shared.transactions, oneStepFrom: records.oneStepFrom, readByAllReaders: records.readByAllReaders, claimRun: aiRuns.claimArrival,
+      ids: shared.ids, transactions: shared.transactions, oneStepFrom: records.oneStepFrom, readByAllReaders: records.readByAllReaders, readersOf: records.readersOf, claimRun: aiRuns.claimArrival,
       runsByItself: (companyId, userId, stepKey) => autoRunOf(companyId, userId) === 'on' && !stepSwitchStops(companyId, userId, stepKey),
       tell: (companyId, notices) => { notifications.tellStepNotStarted(companyId, notices) },
       ourNumber: (sendId, from) => outboundMail.numberOf(sendId, from),

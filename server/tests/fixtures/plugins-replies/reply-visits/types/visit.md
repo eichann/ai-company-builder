@@ -14,7 +14,7 @@ states: [asking, fixed]
 initial: asking
 final: [fixed]
 actions:
-  note_day: { label: 希望の日を書く, who: [assignee, ai], args: { wished_on: date, wished_memo: text } }
+  note_day: { label: 希望の日を書く, who: [assignee, ai], args: { wished_on: date, wished_memo: text }, optional: [wished_memo] }
   fix:      { label: 日を決めた, from: [asking], to: fixed, who: [assignee] }
 ---
 # 訪問

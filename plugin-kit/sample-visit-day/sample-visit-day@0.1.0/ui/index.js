@@ -1,5 +1,5 @@
 // acb-kit ops: me.person, records.query, records.act, ui.open
-// 訪問の日のタブ: 決める番の訪問を1件大きく出し、ほかは1行ずつ。返信に書いてあった事は AI が書き、担当が日を決める。
+// 訪問の日のタブ: 決める番の訪問を1件大きく出し、ほかは1行ずつ。返信の答えは AI が選び、担当が日を決める。返信の文は、担当が記録から読む。
 const { el, draw, ask: askFirst, card, rows } = window.acbUi
 const { errorText } = window.acbParts
 const MOST = 200 // 1回に読める数
@@ -20,6 +20,7 @@ const dayText = d => (d ? new Date(`${d}T00:00`).toLocaleDateString('ja-JP', { m
 const at = r => (r.state === 'fixed' ? 'fixed' : r.state === 'dropped' ? 'dropped' : r.fields.wished_on ? 'wished' : r.fields.answer ? 'unclear' : 'waiting')
 const NEXT = { wished: '日を決める', unclear: '返信を確かめる', waiting: '返信を待っています', fixed: '決まった', dropped: '取りやめた' }
 const ORDER = Object.keys(NEXT)
+const SAID = { one_day: '希望の日が1つ', several: '候補が2つ以上', no_day: '日は書いていなかった' }
 
 async function another(r) {
   const day = el('input', { type: 'date', class: 'acb-ui-input', 'aria-label': '訪問の日' })
@@ -30,13 +31,13 @@ function one(r, me) {
   const mine = r.fields.assignee === me
   const s = at(r)
   const open = r.state === 'asking' && mine
-  const lines = (r.fields.answer || '').split('\n')
+  const said = [SAID[r.fields.answer], r.fields.terms ? '日のほかにも書いてあります。返信を読んでから決めてください' : ''].filter(Boolean).join('。')
   return card({
     key: `${r.id}-${r.version}`, record: r.id, where: r.title,
-    title: { wished: mine ? '希望の日を確かめて、決める番です' : '担当の人の番です', unclear: '返信に日がありませんでした', waiting: '返信を待っています', fixed: '決まりました', dropped: '取りやめました' }[s],
+    title: { wished: mine ? '希望の日を確かめて、決める番です' : '担当の人の番です', unclear: r.fields.answer === 'several' ? '返信に候補が2つ以上ありました' : '返信に日がありませんでした', waiting: '返信を待っています', fixed: '決まりました', dropped: '取りやめました' }[s],
     state: { wished: mine ? 'ask' : 'awaiting', unclear: mine ? 'ask' : 'awaiting', waiting: 'awaiting', fixed: 'done', dropped: 'done' }[s],
     keyValues: s === 'fixed' ? [{ label: '決めた日', value: dayText(r.fields.day) }] : s === 'wished' ? [{ label: '希望の日', value: dayText(r.fields.wished_on) }] : [{ label: '訪問の目的', value: r.fields.purpose || 'まだ書いていません' }],
-    values: r.fields.answer && s !== 'fixed' ? [{ label: '返信に書いてあった事', value: lines.join('\n'), long: true }] : [],
+    values: said && s !== 'fixed' ? [{ label: '返信の答え', value: said, long: true }] : [],
     primary: open && s === 'wished' ? { label: 'この日に決める', onclick: pressed(() => act(r, 'fix', { day: r.fields.wished_on })) } : null,
     others: [...(open ? [{ label: '別の日に決める', onclick: pressed(() => another(r)) }] : []), { label: '記録を開く', onclick: pressed(() => ask('ui.open', { target: 'record', recordId: r.id })) }],
     more: [],

@@ -39,7 +39,7 @@ import { ok, refuse, type Outcome, type Refusal } from '../outcome'
 import { parsePluginRunStep } from '../plugin-operation-checks'
 import { PLUGINS_FORBIDDEN } from './plugin-service-common'
 import type { PluginShelf } from './plugin-shelf'
-import { REPLY, alsoCame, answered, judgeReply, mailRouteAllowed, parseReplySource, replySource, wentTo } from './step-reply'
+import { REPLY, wordsToOthers, alsoCame, answered, judgeReply, mailRouteAllowed, parseReplySource, replySource, wentTo } from './step-reply'
 import { belongingTo, enteredAt, judgeSettled, settledSource, type Belonging, type SettledVerdict } from './step-settled'
 
 /** How many of a step's arrivals one person's AI starts in a company day; the rest wait. */
@@ -170,6 +170,8 @@ export interface StepArrivalDeps {
   oneStepFrom: (member: Member, recordId: string, types: readonly string[]) => ReadonlySet<string>
   /** Of these records, the ones everyone who reads the first reads too, for several asked in one breath (services/records.ts). */
   readByAllReaders: (companyId: string) => (recordId: string, others: readonly string[]) => string[]
+  /** Everyone who reads the record now (services/records.ts). */
+  readersOf: (companyId: string, recordId: string) => string[]
   /** services/ai-runs.ts `claimArrival`. */
   claimRun: (member: Member, asked: { arrivalId: string; step: string; deviceId: unknown; conversationId: unknown }, appBuild: string | null) => Promise<Outcome<{ run: AiRunView; created: boolean }>>
   /** The number ACB gives a mail it sends (services/mail/sent-numbers.ts). */
@@ -617,7 +619,14 @@ export function createStepArrivals(deps: StepArrivalDeps) {
       const row = rowOf(member.companyId, run.subject.id)
       return row?.recordId ? near(member as Member, row, row.recordId, found?.rowId === row.id ? found.matches : undefined) : new Set()
     },
-    writeRefusal: (member, run) => (runStands(member as Member, run, false) ? null : notInStep('write')),
+    writeRefusal(member, run, writing) {
+      const stands = runStands(member as Member, run, false)
+      if (!stands) return notInStep('write')
+      // The answer came to its person alone: what it says in words goes on no record another reads.
+      if (stands.row.kind !== REPLY || !writing || writing.words.length === 0) return null
+      const readers = deps.readersOf(member.companyId, writing.recordId)
+      return readers.length === 1 && readers[0] === member.userId ? null : refuse('forbidden', wordsToOthers(writing.words), { code: 'WORDS_TO_OTHERS' })
+    },
     renewRefusal: (member, run) => (runStands(member as Member, run, true) ? null : notNow()),
     hides(member, run) {
       const row = rowOf(member.companyId, run.subject.id)

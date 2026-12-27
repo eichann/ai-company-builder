@@ -6,6 +6,7 @@
  * - **The answer to one mail of one's own, nothing else of the mailbox**: it names the number of a mail its reader sent from
  *   ACB, came to that same person's mailbox, and is from an address that mail went to. A subject or a name decides nothing.
  * - **The record is the one the mail was sent about** (its まとまり): one mail has one, so none is ever guessed.
+ * - **Its words stay with its reader**: on a record others read, its run writes days, figures and choices, never a sentence.
  * - **What it says is data**: anyone may write anything in it, so its run writes words on the record and makes a draft; the
  *   draft's reader is among those the first mail went to, and a person sends it.
  * - **One mail is read only while it is all they said**: another waiting in the same exchange ends it, before its run and in it.
@@ -113,6 +114,10 @@ export function judgeReply(f: ReplyFacts): ReplyVerdict {
   if (!f.started && f.takenUp) return end('TAKEN_UP')
   return f.late ? end('TOO_LATE') : { kind: 'turn', assignee: f.assignee }
 }
+
+/** Told to the AI that would write an answer's words where others read them: nothing was written, and where they may go. */
+export const wordsToOthers = (labels: readonly string[]): string =>
+  `この記録はほかの人も読むので、「${labels.join('・')}」に文は書けません。まだ何も書いていません。日付・数・選ぶ欄・はい/いいえ だけを入れて、もう一度実行してください（それを入れる操作がなければ、記録には書かずに進めてください）。文は返事の下書きか、最後の報告に書いてください`
 
 /** The routes such a run writes a mail by. A draft is read or changed only when the step made it for this record. */
 const DRAFT_ROUTES: readonly string[] = ['POST /outbound', 'POST /outbound-recipients']

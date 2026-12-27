@@ -15,6 +15,7 @@
  *                       back (no `plugin_operations`, or a `when:` step): ACB and the outside service then disagree (info;
  *                       written-back.ts).
  * - `step-name`         a step whose run name (`<plugin id>__<step>`) is too long (shared/core `stepRunNameProblems`): ACB refuses the version.
+ * - `reply-words` a step an answer starts, with an action that writes a sentence: the server refuses it where others read the record;
  * - `outside-no-approvals` a step the AI runs by itself, without `approvals`, whose AI may use an operation of the
  *                       connector: one that moves money always asks, and the run cannot use it (warning); what else
  *                       asks depends on the connector and the company's mapping (info). A step that uses none: nothing.
@@ -64,7 +65,7 @@
  * - `sample-data`       the sample company itself (unknown people, roles, settings, states).
  */
 import {
-  APP_UI_VERSION, PRESS_NEEDS_UI_APP, isSettledStep, BRIDGE_OPS, RUN_OPS, TYPE_LAYER_WORDS, carriesPluginId, stepRunNameProblems, aiTurnStates, bridgeVersionOf, roleOfWho, sheetCell, validatePluginPackage, reaches, handedTypes,
+  APP_UI_VERSION, PRESS_NEEDS_UI_APP, isReplyStep, isSettledStep, holdsWords, BRIDGE_OPS, RUN_OPS, TYPE_LAYER_WORDS, carriesPluginId, stepRunNameProblems, aiTurnStates, bridgeVersionOf, roleOfWho, sheetCell, validatePluginPackage, reaches, handedTypes,
   type ActionDef, type PluginManifest, type TypeDefinition,
 } from './contract'
 import { basename, posix } from 'node:path'
@@ -85,7 +86,7 @@ import { writtenBackFindings } from './written-back'
 export type Severity = 'error' | 'warning' | 'info'
 export type RuleId = 'package' | 'dead-end' | 'step-records' | 'not-written-back' | 'ai-turn-no-human' | 'same-turn' | 'role-unassigned' | 'setting-unread' | 'ui-app' | 'ui-op' | 'ui-network' | 'ui-silent' | 'ui-chat' | 'ui-look' | 'ui-names' | 'sample-data' | 'open-create' | 'ai-make-range'
   | 'sheet-words' | 'seen-number' | 'procedure-tool' | 'ui-build' | 'ui-file' | 'step-name' | 'waits-unannounced' | 'prior-on-action' | 'asked-ai-judges' | 'type-rule' | 'unique' | 'left-out-choice'
-  | 'outside-no-approvals' | 'parent-audience' | 'asked-ai-left-out' | 'ui-class'
+  | 'outside-no-approvals' | 'parent-audience' | 'asked-ai-left-out' | 'ui-class' | 'reply-words'
   /** The demo script plays what today's app does not do yet (info; demo/not-yet-said.ts, by `check` itself). */
   | 'demo-not-yet'
   /** A problem of the plugin repository's waiver file (waivers.ts). */
@@ -328,6 +329,18 @@ export function flowFindings(manifest: PluginManifest, types: Record<string, Typ
       // Its assignee's AI may not come (turned off, a PC that is not opened): they are told that they can go on themselves.
       if (!(step.actions ?? []).some(n => { const a = parent.actions[n.slice(about.length + 1)]; return a && byAPerson(a) })) {
         out.push({ rule: 'dead-end', severity: 'warning', where, message: `手順「${step.label}」の結果を書く操作は AI だけのものなので、AI が始められない時（自動を切っている・PC を開かない）に、担当が自分で進められません。actions の操作の who に assignee を足してください` })
+      }
+    }
+    // Only the record tells who reads it, so the server decides at the write; here its maker hears of it before anything runs.
+    if (isReplyStep(step)) {
+      const def = types[step.when.about]
+      for (const n of step.actions ?? []) {
+        const a = def?.actions[n.slice(step.when.about.length + 1)]
+        if (!a) continue
+        const words = [...Object.entries(a.args).filter(([, kind]) => holdsWords(kind)).map(([f]) => def.fields[f]?.label ?? f), ...(a.note === 'required' ? ['メモ'] : [])]
+        if (words.length > 0) {
+          out.push({ rule: 'reply-words', severity: 'warning', where, message: `手順「${step.label}」の操作「${a.label}」は「${words.join('・')}」に文を書きます。返信は送った本人だけに届いた物なので、ほかの人も読む記録には、この手順の AI は文を書けません（書こうとすると断られます）。日付・数・選ぶ欄・はい/いいえ にして、文は返事の下書きに書かせてください。本人だけの記録で使うなら、文の欄を optional にしてください` })
+        }
       }
     }
     // The core's one rule: the server refuses such a version at install, and the app would skip the step.

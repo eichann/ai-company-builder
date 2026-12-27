@@ -1,3 +1,4 @@
+import type { RunWriting } from '../../ports/run-subjects'
 import type { NoticesTogether } from '../../ports/notifications'
 import type { ConcernedReading } from '../record-access'
 import type { LedgerEntry, LedgerValue, LedgerVia } from '../../../shared/core/record-ledger'
@@ -149,7 +150,7 @@ export interface RecordEngineDeps {
    * inside the write's transaction for an AI actor bound to a run (`runId` + `runGeneration`), so a stop, a re-claim
    * or a lease that ran out during the request's awaits writes nothing. Absent → not asked.
    */
-  runFence?: (member: Member, run: { id: string; generation: number }) => Refusal | null
+  runFence?: (member: Member, run: { id: string; generation: number }, writing?: RunWriting) => Refusal | null
   /**
    * The audience (範囲, records.md "Audiences") every record of this type is in now, whoever decides it — the engine
    * is not told who; null = none. Asked in the write itself. Absent → none.

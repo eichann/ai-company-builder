@@ -38,7 +38,7 @@ describe('as declared', () => {
   })
 
   const WHEN = '{ mail_reply: { about: entry, personal_info: not_used } }'
-  const ACTION = 'args: { missing: text } }'
+  const ACTION = 'args: { missing: choice } }'
   for (const [what, edit, said] of [
     ['another shape', ['plugin', WHEN, '{ mail_reply: entry }'], 'の形で書いてください'],
     ['a word it does not know', ['plugin', 'personal_info: not_used }', 'personal_info: not_used, from: anyone }'], 'from'],
@@ -53,8 +53,8 @@ describe('as declared', () => {
     ['a write elsewhere', ['plugin', 'actions: [entry.note_missing]', 'actions: [task.complete]'], 'はじまりの記録（entry）だけです'],
     ['another tool', ['plugin', 'outbound_draft]', 'outbound_draft, approvals]'], 'tools は records と outbound_draft だけです'],
     ['the record moved on', ['plugin', 'entry.note_missing', 'entry.accept'], '記録の状態を動かします'],
-    ['a person written', ['entry', ACTION, 'args: { missing: text, helper: person } }'], '「helper」'],
-    ['money written', ['entry', ACTION, 'args: { missing: text, fee: number } }'], '「fee」'],
+    ['a person written', ['entry', ACTION, 'args: { missing: choice, helper: person } }'], '「helper」'],
+    ['money written', ['entry', ACTION, 'args: { missing: choice, fee: number } }'], '「fee」'],
   ] as Array<[string, Edit, string]>) it(`${what}: refused`, () => expect(errors(edit)).toContain(said))
 })
 

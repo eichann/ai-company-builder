@@ -8,7 +8,7 @@
   ],
   "records": [
     { "id": "visit-000001", "type": "visit", "title": "見本ホール", "state": "asking", "fields": { "assignee": "u-mori", "purpose": "会場の下見" } },
-    { "id": "visit-000002", "type": "visit", "title": "見本スタジオ", "state": "asking", "fields": { "assignee": "u-mori", "purpose": "機材の確認", "answer": "日は書いていなかった。担当者が休みで、来週また連絡するとのこと" } }
+    { "id": "visit-000002", "type": "visit", "title": "見本スタジオ", "state": "asking", "fields": { "assignee": "u-mori", "purpose": "機材の確認", "answer": "no_day", "terms": true } }
   ],
   "real": { "audience": ["u-mori", "u-ueda"] }
 }

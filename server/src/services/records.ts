@@ -680,9 +680,17 @@ export function createRecordService(deps: RecordServiceDeps) {
     }
   }
 
+  /** Everyone who reads the record now. */
+  function readersOf(companyId: string, id: string): string[] {
+    const { records, scopes } = deps.companyData.forCompany(companyId)
+    const own = records.byIds([id])[0]
+    return own ? recordReaders(companyId, own, deps.membersOf?.(companyId) ?? [], scopes.listWithRules(), deps.concerned) : []
+  }
+
   return {
     readByAllReadersOf,
     readByAllReaders,
+    readersOf,
 
     /**
      * The record `id` and those one step from it that the member is shown: linked either way, or pointed at by a field — its

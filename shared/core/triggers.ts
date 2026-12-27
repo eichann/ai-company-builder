@@ -146,7 +146,7 @@ export type PluginStepWhen = PluginStepJobWhen | PluginStepArrivalWhen
 export const STEP_ARRIVAL_WAIT_MS = 24 * 3_600_000
 
 /** The first app version whose AI takes a turn an answer to a mail started. Until a member's app does, such an answer is an ordinary message to them. */
-export const MAIL_REPLY_APP_VERSION = '0.12.0'
+export const MAIL_REPLY_APP_VERSION = '0.13.0'
 
 /**
  * How long a step's time occurrence waits for the responsible person's PC by default (design §4, owner decision 2026-12-22):

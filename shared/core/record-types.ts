@@ -32,6 +32,9 @@ export const ONTOLOGY_NAME_RE = /^[a-z][a-z0-9_]{0,39}$/
 
 export const FIELD_KINDS = ['text', 'long_text', 'number', 'date', 'datetime', 'boolean', 'person', 'choice', 'record', 'tags'] as const
 export type FieldKind = typeof FIELD_KINDS[number]
+/** Kinds that hold no words of anyone's: one of a declared list, a figure, a day, a person or a record. Any other may hold a sentence. */
+const WORDLESS_KINDS: readonly FieldKind[] = ['number', 'date', 'datetime', 'boolean', 'choice', 'person', 'record']
+export const holdsWords = (kind: FieldKind | undefined): boolean => kind === undefined || !WORDLESS_KINDS.includes(kind)
 
 /**
  * Kind `tags` (owner decision 2026-11-01, 「何個も値を持てる項目」): a list of

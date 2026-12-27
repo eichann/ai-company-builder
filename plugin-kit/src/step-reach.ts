@@ -208,7 +208,7 @@ function unattendedRows(w: World, name: string, declared: PluginStep, start: Exc
   // What a run reads: one place, so that a rule that narrows it in shared/core changes this line and nothing else.
   if (outside && records) rows.push({ id: 'records.other', start, about: '読む', mark: 'refused', text: '届いた合図、その番号を持つ記録とそれに直接つながった記録、この手順が前に作った物だけ。どれも、始まりの記録を見られる人の全員が見られる物に限ります（担当だけが見られる記録や、本人だけのメールは読めません）。ほかの記録は、探しても見つかりません', proof: ['outsideReads', 'outsideNear', 'outsideReaders'] })
   else if (settled && records) rows.push({ id: 'records.other', start, about: '読む', mark: 'refused', text: '始まりの記録と、それに属する記録だけ。属する記録のうち、始まりの記録を見られる人の全員が見られるわけではない物が1つでもあれば、始まりません。ほかの記録は、探しても見つかりません', proof: ['settledRun', 'settledReaders'] })
-  else if (reply && records) rows.push({ id: 'records.other', start, about: '読む', mark: 'refused', text: '届いた返信1通と、それが答えているメール、始まりの記録とそれに直接つながった記録、この手順が前に作った物だけ。ほかのメールと記録は、探しても見つかりません', proof: ['replyReads'] }, { id: 'records.seen', start, about: '書く', mark: 'asked', text: '記録に書いた返信の中身は、その記録を見られる人の全員が読めます' })
+  else if (reply && records) rows.push({ id: 'records.other', start, about: '読む', mark: 'refused', text: '届いた返信1通と、それが答えているメール、始まりの記録とそれに直接つながった記録、この手順が前に作った物だけ。ほかのメールと記録は、探しても見つかりません', proof: ['replyReads'] }, { id: 'records.seen', start, about: '書く', mark: 'asked', text: '記録に書いた値は、その記録を見られる人の全員が読めます（日付・数・選ぶ欄・はい/いいえ だけ。文を書けるのは、本人だけが読む記録だけで、ほかは ACB が断ります）' })
   else if (records) {
     rows.push({ id: 'records.unreadable', start, about: '読む', mark: 'refused', text: '担当の人が見られない記録は、読めません', proof: ['unreadable'] })
     rows.push({ id: 'records.other', start, about: '読む', mark: 'asked', text: '担当の人が見られる記録は、ほかの仕事の物も読めます（この1件だけには絞られません）' })

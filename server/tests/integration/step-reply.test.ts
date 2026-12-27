@@ -43,8 +43,8 @@ const HOUR = 3_600_000
 const START = Date.UTC(2026, 11, 1, 1, 0, 0)
 const WORDS = '来週の水曜なら大丈夫です'
 
-const VISIT = { plugin: 'reply-visits', step: 'read_day', type: 'visit', write: 'note_day', args: { wished_on: '2026-12-16', wished_memo: '水曜の午後' }, over: 'fix' }
-const ENTRY = { plugin: 'reply-entries', step: 'answer', type: 'entry', write: 'note_missing', args: { missing: '推薦状' }, over: 'accept' }
+const VISIT = { plugin: 'reply-visits', step: 'read_day', type: 'visit', write: 'note_day', args: { wished_on: '2026-12-16' }, over: 'fix' }
+const ENTRY = { plugin: 'reply-entries', step: 'answer', type: 'entry', write: 'note_missing', args: { missing: 'letter' }, over: 'accept' }
 type Case = { plugin: string; step: string; type: string; write: string; args: Json; over: string }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -71,8 +71,9 @@ async function good(user: string, method: string, path: string, body?: unknown):
 const versionOf = (id: string) => (db.prepare('SELECT version FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, id) as Json).version as number
 const stateOf = (id: string) => (db.prepare('SELECT state FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, id) as Json).state as string
 const fieldsOf = (id: string) => JSON.parse((db.prepare('SELECT fields FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, id) as Json).fields) as Json
-const recordOf = async (type: string, assignee: string | null = sato.userId) => {
-  const r = await services.recordEngine.create(owner, { kind: 'human' }, { type, title: `見本 ${++n}`, fields: { ...(assignee ? { assignee } : {}) } })
+/** `alone`: as a step that begins by itself opens one — its person's, nobody else's to read. */
+const recordOf = async (type: string, assignee: string | null = sato.userId, alone = false) => {
+  const r = await services.recordEngine.create(alone ? sato : owner, { kind: 'human' }, { type, title: `見本 ${++n}`, fields: { ...(assignee ? { assignee } : {}) } }, alone ? { alone: true } : undefined)
   expect(r.ok, JSON.stringify(r)).toBe(true)
   return r.value.record.id as string
 }
@@ -246,7 +247,7 @@ describe('what is not such an answer', () => {
     }
     appIs(MAIL_REPLY_APP_VERSION, tanaka.userId)
     expect([await says(sato.userId), await says(tanaka.userId)]).toEqual([true, undefined])
-    appIs('0.11.0')
+    appIs('0.12.0')
     expect(await says(sato.userId)).toBeUndefined()
   })
 
@@ -284,7 +285,7 @@ describe('what is not such an answer', () => {
     })
     await poll()
     const b = await answeredOnce(VISIT)
-    appIs('0.11.0')
+    appIs('0.12.0')
     expect(await theirAi(b.message)).toBe(201)
     appIs(MAIL_REPLY_APP_VERSION)
     expect(await repliesOf()).toEqual([])
@@ -366,7 +367,7 @@ describe('the member\'s own AI', () => {
     const listed = async () => JSON.stringify(await good(sato.userId, 'GET', '/records/ai-turn')).includes(message)
     expect(await listed()).toBe(false)
     // An app that does not know it, the step switched off, the plugin off, a day later: each gives it back.
-    appIs('0.11.0')
+    appIs('0.12.0')
     expect(await listed()).toBe(true)
     appIs(MAIL_REPLY_APP_VERSION)
     expect((await services.plugins.setEnabled(owner, VISIT.plugin, { enabled: false })).ok).toBe(true)
@@ -469,6 +470,30 @@ describe('while its run is at work', () => {
     expect((await b.ai('POST', '/records', { type: 'task', title: 'x', fields: {} })).status).toBeGreaterThanOrEqual(400)
     expect((await b.ai('GET', `/item/${other}`)).status).toBeGreaterThanOrEqual(400)
     expect((await write(record, ENTRY.write, ENTRY.args)).status).toBe(200)
+  })
+
+  it('its words go on no record another reads: it is told where they may go, and goes on without them; on its person\'s own record they are written', async () => {
+    const words = '水曜の午後。実は入院していて'
+    const { record } = await answeredOnce(VISIT)
+    const b = await begin()
+    const write = (id: string, body: Json) => b.ai('POST', `/item/${id}/actions/${VISIT.write}`, { expectedVersion: versionOf(id), ...body })
+    for (const body of [{ args: { ...VISIT.args, wished_memo: words } }, { args: VISIT.args, note: words }]) {
+      const was = versionOf(record)
+      const refused = await write(record, body)
+      expect([refused.status, refused.body.code]).toEqual([403, 'WORDS_TO_OTHERS'])
+      expect(refused.body.error).toMatch(body.note ? /「メモ」.*まだ何も書いていません.*返事の下書きか、最後の報告/ : /「希望のメモ」.*まだ何も書いていません.*返事の下書きか、最後の報告/)
+      expect(refused.body.error).not.toContain('入院')
+      expect([versionOf(record), fieldsOf(record).wished_on]).toEqual([was, undefined])
+    }
+    expect((await write(record, { args: VISIT.args })).status).toBe(200)
+    expect([(await b.finish()).status, fieldsOf(record).wished_on, waits()]).toEqual([200, VISIT.args.wished_on, [[record, 'done', null]]])
+
+    const own = await recordOf(VISIT.type, sato.userId, true)
+    await comes([(await mailed(own)).number])
+    const alone = await begin()
+    const wrote = await alone.ai('POST', `/item/${own}/actions/${VISIT.write}`, { expectedVersion: versionOf(own), args: { ...VISIT.args, wished_memo: words } })
+    expect([wrote.status, fieldsOf(own).wished_memo], JSON.stringify(wrote.body)).toEqual([200, words])
+    expect((await alone.finish()).status).toBe(200)
   })
 
   it('a person did it themselves: it does not begin over that, nor write over it', async () => {
