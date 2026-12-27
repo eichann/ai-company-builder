@@ -959,7 +959,7 @@ test('which rows are there already, when the operator gave up on the way: what i
       const got = await wireAlreadyThere(wiring.browse)({ companyId: COMPANY, conversationId: null, site: HOST, task: '登録する', table: { columns: ['名前'], rows: [['a']] }, signal: new AbortController().signal })
       const whole = i === 3
       if (there.length === 0 && !whole) assert.equal(got, null, end)
-      else assert.deepEqual([Object.keys(got?.there ?? {}), got?.all], [there.length ? ['0'] : [], whole], end)
+      else assert.deepEqual([Object.keys(got?.seen.there ?? {}), got?.seen.all], [there.length ? ['0'] : [], whole], end)
     }
   }
 })

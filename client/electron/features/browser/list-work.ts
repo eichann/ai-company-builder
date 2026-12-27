@@ -565,7 +565,8 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
     l.looking = null
     const after = l.kept.run
     if (cut.signal.aborted || after.phase === 'stopped' || lists.get(l.owner.cardId) !== l) return
-    if (!got) { set(l, after, { look: { state: 'not-seen' } }); return }
+    // What was seen on an earlier day is not what was there before today's rows.
+    if (!got) { l.before = null; set(l, after, { look: { state: 'not-seen' } }); return }
     const { there, pages, all, upTo } = got.seen
     l.before = { looked: got, gone: new Set(Object.keys(after.states).map(Number).filter(row => after.states[row].state !== 'todo')) }
     // Seen another day and not now: what was put right of it stays so.

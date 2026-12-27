@@ -16,7 +16,7 @@ test('the copies: each page once, in order, its lines numbered as the AI is give
 })
 
 test('a row is there only on a line of the copies, which the card shows; anything else and nothing of the answer is used', () => {
-  assert.deepEqual(readAlreadyThere(say({ there: [{ row: 2, line: 7 }] }), 2, TWO, true), { there: { 1: '机 B | 倉庫' }, pages: 2, all: true, upTo: '2件中2件まで' })
+  assert.deepEqual(readAlreadyThere(say({ there: [{ row: 2, line: 7 }] }), 2, TWO, true)?.seen, { there: { 1: '机 B | 倉庫' }, pages: 2, all: true, upTo: '2件中2件まで' })
   for (const there of [[{ row: 1, line: 99 }], [{ row: 1 }], [{ row: 1, line: null }], [{ row: 1, line: 5 }], [{ row: 3, line: 7 }], [{ row: 0, line: 7 }], [null], 'x']) {
     assert.equal(readAlreadyThere(say({ there }), 2, TWO, true), null, JSON.stringify(there))
   }
@@ -24,7 +24,7 @@ test('a row is there only on a line of the copies, which the card shows; anythin
 })
 
 test('seen to the end only when the AI, the operator and the copies all say so; and never that a row is not there', () => {
-  const all = (seen = TWO, whole = true, v = {}) => readAlreadyThere(say(v), 2, seen, whole)?.all
+  const all = (seen = TWO, whole = true, v = {}) => readAlreadyThere(say(v), 2, seen, whole)?.seen.all
   const cut = seenPages()
   cut.add('一覧', true)
   const long = seenPages()

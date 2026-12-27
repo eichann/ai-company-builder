@@ -14,7 +14,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { createBrowserListStore, type BrowserListStore } from '../electron/features/browser/list-store'
 import { type BrowserListsDeps, LIST_ROWS_MAX, wireBrowserLists, type KeptList } from '../electron/features/browser/list-work'
-import { ALREADY_THERE_WORDS, type AlreadyThere } from '../shared/browser-already-there'
+import { ALREADY_THERE_WORDS, seenPages, type AlreadyThere, type LookedThere } from '../shared/browser-already-there'
 import { startListFromFile } from '../electron/features/browser/list-ipc'
 import { createRunAttachments } from '../electron/features/browser/attach-files'
 import { createBrowserWorkTool } from '../electron/browser-request/inspect-tool'
@@ -106,7 +106,8 @@ interface Over {
   /** What the n-th run wrote was looked for to the end and not seen. */
   inVain?: (n: number) => boolean
 }
-const NONE_THERE: AlreadyThere = { there: {}, pages: 1, all: true, upTo: '' }
+const looked = (seen: AlreadyThere): LookedThere => ({ seen, copy: { lines: [], opened: new Set(), at: {} } })
+const NONE_THERE = looked({ there: {}, pages: 1, all: true, upTo: '' })
 
 /** The server's applications as far as a list needs them (its own rules are tested in the server). */
 function world(subject: Subject, over: Over = {}) {
@@ -1383,11 +1384,11 @@ describe('a word from a card that had not heard', () => {
 
 describe('rows that are at the site already', () => {
   const LINE = 'no line of the table'
-  const seen = (there: Record<number, string>, more: Partial<AlreadyThere> = {}): AlreadyThere => ({ there, pages: 2, all: true, upTo: '40件中40件まで', ...more })
+  const seen = (there: Record<number, string>, more: Partial<AlreadyThere> = {}): LookedThere => looked({ there, pages: 2, all: true, upTo: '40件中40件まで', ...more })
   /** A look that answers when told to. */
   const held = () => {
-    const asked: Array<Parameters<BrowserListsDeps['look']>[0] & { answer(a: AlreadyThere | null): void }> = []
-    return { asked, look: (i: Parameters<BrowserListsDeps['look']>[0]) => new Promise<AlreadyThere | null>((answer) => { asked.push({ ...i, answer }); i.signal.addEventListener('abort', () => answer(null)) }) }
+    const asked: Array<Parameters<BrowserListsDeps['look']>[0] & { answer(a: LookedThere | null): void }> = []
+    return { asked, look: (i: Parameters<BrowserListsDeps['look']>[0]) => new Promise<LookedThere | null>((answer) => { asked.push({ ...i, answer }); i.signal.addEventListener('abort', () => answer(null)) }) }
   }
 
   for (const [name, subject] of [['a register of furniture', FURNITURE], ['bookings of a room', LECTURES]] as const) {
@@ -1520,7 +1521,7 @@ describe('rows that are at the site already', () => {
         assert.deepEqual([w.view().phase, w.site.length, w.view().message, w.view().look?.state], ['rest', sent, ALREADY_THERE_WORDS.lookedAnew, answer ? 'seen' : 'not-seen'])
         await w.pressRest()
         await w.until(x => x.phase === 'finished')
-        assert.deepEqual([w.site.length, h.asked.length], [sent + left - (answer ? 1 : 0), 2])
+        assert.deepEqual([w.site.length, h.asked.filter(a => !a.after).length], [sent + left - (answer ? 1 : 0), 2])
       })
     }
     it('［ここで止める］ ends that look too, and nothing goes', async () => {
@@ -1546,5 +1547,133 @@ describe('rows that are at the site already', () => {
     said.push(w.lists().start({ companyId: COMPANY, conversationId: 'c-1', companyRoot: null, site: FURNITURE.site, skill: 'sample', task: '見本を登録する', said: [], table: FURNITURE.table, columns: FURNITURE.columns, still: () => true, onCard: () => {} }))
     assert.deepEqual(said.map(s => [s.words.length > 0, /no line of the table|40件/.test(JSON.stringify(s))]), [[true, false], [true, false]])
     assert.equal(said[1].words, T.unfinished)
+  })
+})
+
+describe('looked for on the site once the rows went', () => {
+  /** The site's list, as a look copies it: what it has now, each row's line pointed at. */
+  const list = (cells: ReadonlyArray<readonly string[]>, table: { rows: ReadonlyArray<readonly string[]> }, more: Partial<AlreadyThere> = {}): LookedThere => {
+    const s = seenPages()
+    s.add(['一覧', ...cells.map(c => c.join('\t'))].join('\n'), false, true)
+    const all = s.all()
+    const at = Object.fromEntries(table.rows.flatMap((r, i) => { const n = all.lines.findIndex(l => l.startsWith(`${r[0]} | `)); return n < 0 ? [] : [[i, n]] }))
+    return { seen: { there: Object.fromEntries(Object.entries(at).map(([i, n]) => [i, all.lines[n]])), pages: 1, all: true, upTo: '', ...more }, copy: { ...all, at } }
+  }
+  const UNSEEN = { kind: 'done', business: 'unconfirmed' } as const
+  type Ask = Parameters<BrowserListsDeps['look']>[0]
+  /** A site that shows its data on pages only: a look before, one after, and what the second is asked. */
+  function shown(subject: Subject, after: (ask: Ask, w: ReturnType<typeof world>) => LookedThere | null | Promise<LookedThere | null>, over: Over = {}) {
+    const asks: Ask[] = []
+    const w: ReturnType<typeof world> = world(subject, { end: () => UNSEEN, ...over, look: async (ask) => { if (!ask.after) return list([], ask.table); asks.push(ask); return after(ask, w) } })
+    return { w, asks }
+  }
+  /** What the site has: the values that reached it, by the subject's columns. */
+  const held = (w: ReturnType<typeof world>, subject: Subject) => w.site.map(s => subject.columns.map(c => s[Object.entries(subject.bind).find(([, l]) => l === c.label)![0]]))
+  /** Its table as the list has it, in the order of its columns. */
+  const is = (v: BrowserListView) => listTableView(v.table, v.edits, v.states).rows.map(r => r.is)
+  /** Another world in the same test: nothing of this one is left. */
+  const gone = async (w: ReturnType<typeof world>) => { w.lists().clear(); await new Promise(r => setTimeout(r, 20)); fs.rmSync(dir, { recursive: true, force: true }) }
+  const through = async (w: ReturnType<typeof world>) => { await w.toRest(); await w.pressRest(); return w.until(v => (v.phase === 'finished' || v.phase === 'stopped') && !v.checking) }
+
+  for (const [name, subject] of [['a register of furniture', FURNITURE], ['bookings of a room', LECTURES]] as const) {
+    /** The site's columns in the order the list keeps them (the file's). */
+    const ordered: Subject = { ...subject, columns: [...subject.columns].sort((a, b) => subject.table.columns.indexOf(a.column) - subject.table.columns.indexOf(b.column)) }
+    it(`${name}: looked at once after the last row, every row seen there is in, and the card names what was seen`, async () => {
+      const { w, asks } = shown(subject, (ask, at) => list(held(at, ordered), ask.table))
+      const v = await through(w)
+      assert.deepEqual([asks.length, is(v)], [1, subject.table.rows.map(() => 'done')])
+      assert.deepEqual(Object.values(v.states).map(s => s.page?.saw), subject.table.rows.map(() => ordered.columns.map(c => c.column)))
+      assert.equal(w.site.length, subject.table.rows.length)
+      // Kept so, and nothing of the site's page with it.
+      assert.deepEqual(Object.values(w.onDisk()!.run.states).map(s => s.page?.saw.length), subject.table.rows.map(() => 3))
+      assert.equal(JSON.stringify(w.onDisk()).includes('一覧'), false)
+    })
+    it(`${name}: a row that is not on it, or shows another value, stays "sent, not known to be in"`, async () => {
+      const { w } = shown(subject, (ask, at) => list(held(at, ordered).flatMap((c, i) => (i === 0 ? [] : i === 1 ? [[c[0], c[1], '別の値']] : [c])), ask.table))
+      const v = await through(w)
+      assert.equal(is(v).filter(x => x === 'unknown').length, 2)
+      assert.equal(is(v).filter(x => x === 'done').length, subject.table.rows.length - 2)
+    })
+  }
+
+  it('what was read back as another value stays so, whatever the page shows; the row in doubt too', async () => {
+    const { w, asks } = shown(FURNITURE, (ask, at) => list(held(at, FURNITURE), ask.table), { end: n => (n === 3 ? { kind: 'done', business: 'differs' } : UNSEEN) })
+    const v = await through(w)
+    assert.deepEqual([v.phase, asks.length, is(v).filter(x => x === 'done').length, is(v).filter(x => x === 'person').length], ['stopped', 1, 2, 1])
+    await gone(w)
+    const lost = shown(FURNITURE, (ask, at) => list(held(at, FURNITURE), ask.table), { site: n => (n === 3 ? null : 200) })
+    const x = await through(lost.w)
+    assert.deepEqual([x.stop?.kind, is(x).filter(i => i === 'done').length, is(x).filter(i => i === 'unknown').length], ['unknown', 2, 1])
+  })
+
+  it('not looked at where the site was not seen to its end before, nor after the member\'s own stop', async () => {
+    const asks: Ask[] = []
+    const w = world(FURNITURE, { end: () => UNSEEN, look: async (ask) => { if (ask.after) asks.push(ask); return list([], ask.table, { all: false }) } })
+    await through(w)
+    await gone(w)
+    const { w: mine, asks: more } = shown(FURNITURE, ask => list([], ask.table))
+    mine.start()
+    await mine.first()
+    await mine.until(v => !!v.first?.places)
+    await mine.act({ do: 'pause' })
+    await mine.until(v => v.phase === 'stopped')
+    await new Promise(r => setTimeout(r, 20))
+    assert.deepEqual([asks.length, more.length], [0, 0])
+  })
+
+  it('looked for once: not seen, no row is looked for again when the list goes on', async () => {
+    const { w, asks } = shown(FURNITURE, () => null, { site: n => (n === 3 ? 422 : 200), unchanged: true })
+    await through(w)
+    assert.equal(asks.length, 1)
+    await w.act({ do: 'go-on' })
+    await w.until(v => !v.checking)
+    await new Promise(r => setTimeout(r, 20))
+    assert.equal(asks.length, 1)
+  })
+
+  it('under the account the list began with, where the Skill has a marker: another one, and nothing is said', async () => {
+    for (const mark of ['mark-a', 'mark-b']) {
+      const { w, asks } = shown(FURNITURE, (ask, at) => (ask.account!.same(mark) ? list(held(at, FURNITURE), ask.table) : null), { account: () => 'mark-a', run: { accountMarker: 'acct-id' } })
+      const v = await through(w)
+      assert.deepEqual([asks[0].account?.marker, is(v).every(i => i === (mark === 'mark-a' ? 'done' : 'unknown'))], ['acct-id', true])
+      await gone(w)
+    }
+  })
+
+  it('it never holds the member up: anything they ask for ends it, and their rows go', async () => {
+    let ended = 0
+    const never = (ask: Ask) => new Promise<null>((answer) => { ask.signal.addEventListener('abort', () => { ended++; answer(null) }) })
+    const { w } = shown(FURNITURE, never, { site: n => (n === 3 ? 422 : 200), unchanged: true })
+    await w.toRest()
+    await w.pressRest()
+    await w.until(v => v.checking === true)
+    assert.equal(w.view().phase, 'finished')
+    await w.act({ do: 'go-on' })
+    assert.equal(ended, 1)
+    assert.notEqual(w.view().phase, 'finished')
+    // Another list at the same site is begun too.
+    const other = shown(LECTURES, never)
+    await other.w.toRest()
+    await other.w.pressRest()
+    await other.w.until(v => v.checking === true)
+    assert.equal(other.w.start({ table: { ...LECTURES.table, rows: [['11:00', '2027-03-01', '見本 四郎']] } }).words, T.started(1))
+    await other.w.until(v => !!v.first?.places)
+    assert.equal(ended, 2)
+  })
+
+  it('the app opened again: what the site showed before is gone, so nothing is said from the page', async () => {
+    const { w, asks } = shown(FURNITURE, ask => list([], ask.table))
+    w.start()
+    await w.first()
+    await w.until(v => !!v.first?.places)
+    w.lists().clear()
+    await new Promise(r => setTimeout(r, 20))
+    w.reopen()
+    await w.act({ do: 'go-on' })
+    await w.first()
+    await w.until(v => v.phase === 'rest')
+    await w.pressRest()
+    await w.until(v => v.phase === 'finished' && !v.checking)
+    assert.equal(asks.length, 0)
   })
 })
