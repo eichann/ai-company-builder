@@ -50,7 +50,7 @@ import { heldAt, nextRun } from '../../shared/core/ai-run-machine'
 import { eventShown, shownSlot } from './job-events'
 import { madeBefore } from './job-retry'
 import { isSetWatchOccurrence, setWatchAppLock, setWatchMakesTask, setWatchTaskInput } from './job-set-watch'
-import { isStepEventDefinition, stepEventAppLock } from './job-step-events'
+import { isStepEventDefinition, stepAppLocks } from './job-step-events'
 import type { JobService } from './jobs'
 import { notInStep } from './not-in-step'
 import { ok, refuse, type Outcome, type Refusal } from './outcome'
@@ -191,6 +191,9 @@ export function createJobRuns(deps: JobRunDeps) {
     if (!event && occ.dueSlot.startsWith('ev:')) return null
     return { handle, occ, job, version, definition, event, setWatch: event && isSetWatchOccurrence(occ, definition) }
   }
+
+  /** The locks an app names, every one, to be listed or handed this definition's turn (none: any app that runs its check). */
+  const appLocks = (definition: JobDefinition): string[] => [...[setWatchAppLock(definition)].filter(l => l !== null), ...stepAppLocks(definition)]
 
   /** Whether the member may see the occurrence at all (⑥): an event one only while they read its record now. */
   const seen = (member: RunSubjectMember, f: Found): boolean => !f.event || eventShown(f.handle, member, f.occ)
@@ -545,8 +548,7 @@ export function createJobRuns(deps: JobRunDeps) {
       // An app that cannot run this check never claims it (B PR 5a-2); nothing is written for it.
       if (!subject.checks?.includes(f.definition.check.kind)) return CHECK_NOT_SUPPORTED()
       // The set watch's second line (4b-4 A3): only an app that names its lock (one of PR5 would run it with the first line's words).
-      const lock = setWatchAppLock(f.definition) ?? stepEventAppLock(f.definition)
-      if (lock !== null && !subject.checks.includes(lock)) return CHECK_NOT_SUPPORTED()
+      if (!appLocks(f.definition).every(lock => subject.checks?.includes(lock))) return CHECK_NOT_SUPPORTED()
       const found = whyNot(f, clock.nowMs())
       if (found?.why === 'GONE') return GONE()
       if (found) {
@@ -881,8 +883,7 @@ export function createJobRuns(deps: JobRunDeps) {
         // A timed plugin step's: only to an app that runs one (`plugin_step`), so a released app is never shown it.
         if (f.definition.check.kind === JOB_STEP_CHECK_KIND && !checks.includes(JOB_STEP_CHECK_KIND)) continue
         // The second line's lock (4b-4 A3): never handed to an app that does not know that line.
-        const lock = setWatchAppLock(f.definition) ?? stepEventAppLock(f.definition)
-        if (lock !== null && !checks.includes(lock)) continue
+        if (!appLocks(f.definition).every(lock => checks.includes(lock))) continue
         // A running one only while its run may be claimed again (lease over, given back, retried later) — and never while the
         // cloud continues it (Level 2–3).
         if (f.occ.state === 'running') {

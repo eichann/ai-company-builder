@@ -113,6 +113,7 @@ function startSite() {
         let name = '?'
         try { name = String(JSON.parse(body).name) } catch { name = new URLSearchParams(body).get('name') ?? '?' }
         hits.push({ name, by: req.headers['sec-fetch-mode'] === 'no-cors' ? 'copy' : 'page' })
+        if (req.url === '/save' && req.headers['content-type']?.startsWith('application/x-www-form')) { res.writeHead(303, { location: `/p/after?${name}` }); res.end(); return }
         if (req.url === '/save') { res.writeHead(201, { 'content-type': 'application/json' }); res.end('{}'); return }
       } else {
         if (req.url === '/p/shared.js') { res.writeHead(200, { 'content-type': 'text/javascript' }); res.end(SHARED); return }
@@ -178,7 +179,7 @@ function hooks(kind: 'preview' | 'work'): BrowserWorkHooks {
       async frameReport() { return { kind: 'ok', value: {} } },
     },
   })
-  return { holdWrite: kind === 'work' ? held => writer.hold(held) : async () => ({ kind: 'fail' }), neverRead: () => false }
+  return { holdWrite: kind === 'work' ? held => writer.hold(held) : async () => ({ kind: 'fail' }), neverRead: () => false, ...(kind === 'work' ? { confirmed: () => {} } : {}) }
 }
 
 const ADDRESSES: Array<[at: string, move?: string]> = [
@@ -215,6 +216,37 @@ async function leaving(at: string, move: string | undefined, act: (id: string) =
   const personSaves = await o.js(`save('${o.id}-person')`)
   o.win.close()
   return { ...out, personSaves, after: o.got().slice(during.length) }
+}
+
+/**
+ * The AI's use ends at an address other than the one it began at: how often the site was asked for that address, by the time
+ * the person has the window back and by the time the AI has it once more, where the window is, and whether 「戻る」 holds it.
+ */
+async function movedTo(how: 'link' | 'link, then a save' | 'link, then a move within it' | 'a save that leads on' | 'a save that leads on, then a link' | 'form' | 'go', run: 'read' | 'preview' | 'work') {
+  const o = await open('/p/a')
+  const work = () => (run === 'read' ? undefined : hooks(run))
+  await o.win.browse.enter(() => false, work())
+  const link = (to: string) => `const a = document.createElement('a'); a.href = '${to}'; document.body.append(a); a.click()`
+  const to = how === 'form' ? `/p/after?${o.id}-form` : `/p/moved?${o.id}`
+  const pressed = how === 'go' ? (await o.win.browse.act({ do: 'go', path: to }, new AbortController().signal)).outcome
+    : how.startsWith('a save') ? await o.press(`save('${o.id}-approved').then(status => { if (status === 201) location.href = '${how === 'a save that leads on' ? to : `/p/saved?${o.id}`}' })`)
+    : await o.press(how === 'form' ? `form('${o.id}-form', '/save')` : link(to))
+  if (how === 'a save that leads on, then a link') { await wait(500); await o.press(link(to)) }
+  if (how === 'link, then a save') await o.press(`save('${o.id}-approved')`)
+  if (how === 'link, then a move within it') await o.press(`history.pushState({}, '', '/p/within?${o.id}')`)
+  await wait(500)
+  const asked = () => pages.filter(p => p.path === to).length
+  const at = o.url()
+  const during = asked()
+  await o.win.browse.leave()
+  const back = { url: o.url(), asked: asked() }
+  const behind = entries(o).includes(at)
+  await o.win.browse.enter(() => false, work())
+  const again = asked()
+  await o.win.browse.leave()
+  o.win.close()
+  const place = (url: string) => new URL(url).pathname
+  return { how, run, pressed, at: place(at), during, back: { ...back, url: place(back.url) }, behind, again }
 }
 
 /** A page's own question: the person gets its box (here told, not shown) whenever the window is theirs; the AI's is answered without one. */
@@ -417,6 +449,12 @@ app.whenReady().then(async () => {
       out.push(await leaving('/p/a#sec', undefined, id => `${later(id)}; onbeforeunload = e => { e.preventDefault(); e.returnValue = '' }`))
       out.push(await leaving('/p/a#sec', undefined, id => `untilSaved('${id}-again')`, 'preview'))
       out.push(await leaving('/p/a#sec', undefined, id => `save('${id}-approved'); ${later(id)}`, 'work'))
+      return out
+    },
+    movedTo: async () => {
+      const out: unknown[] = []
+      for (const how of ['link', 'go', 'a save that leads on, then a link', 'a save that leads on', 'link, then a save', 'link, then a move within it', 'form'] as const) out.push(await movedTo(how, 'work'))
+      for (const run of ['read', 'preview'] as const) out.push(await movedTo('link', run))
       return out
     },
     forms: async () => [await formAnswer(''), await formAnswer('#x')],

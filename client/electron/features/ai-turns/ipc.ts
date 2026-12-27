@@ -12,6 +12,7 @@
 //   aiTurns:jobHandOver     ［クラウドで続ける］: hand one to the member's own cloud runner (any window of the app: the member's press)
 // Only the main window runs AI turns: other windows are refused.
 
+import { MAX_STEP_SITE_READS } from '../../../../shared/core/step-site-reads'
 import type { IpcRegistrar } from '../../ipc/registrar'
 import type { PathGuard } from '../ports'
 import type { AiTurnClaims } from './claims'
@@ -29,7 +30,7 @@ export function registerAiTurnsIpc(ipc: IpcRegistrar, deps: { claims: AiTurnClai
   ipc.handle('aiTurns:settings', (_event, companyId) => claims.settings(str(companyId) ? companyId : ''))
   ipc.handle('aiTurns:stopConfirmed', (event, companyId) =>
     isMainWindow(event.sender.id) && str(companyId) ? claims.stopPolicyConfirmed(companyId) : false)
-  ipc.handle('aiTurns:claim', (event, companyId, recordId, expectedVersion, conversationId, companyRoot, correction) => {
+  ipc.handle('aiTurns:claim', (event, companyId, recordId, expectedVersion, conversationId, companyRoot, correction, siteWindows) => {
     // The company folder: where a company Skill pinned as a plugin step's procedure is read (plugin-steps.md).
     let root: string | null = null
     if (companyRoot !== undefined && companyRoot !== null) {
@@ -38,7 +39,8 @@ export function registerAiTurnsIpc(ipc: IpcRegistrar, deps: { claims: AiTurnClai
     if (!isMainWindow(event.sender.id) || !str(companyId) || !str(recordId) || typeof expectedVersion !== 'number' || !str(conversationId)) {
       return { claimed: false, reason: 'not-allowed' } as const
     }
-    return claims.claim(companyId, recordId, expectedVersion, conversationId, root, isCorrection(correction) ? { words: correction.words, run: correction.run } : null)
+    return claims.claim(companyId, recordId, expectedVersion, conversationId, root, isCorrection(correction) ? { words: correction.words, run: correction.run } : null,
+      Array.isArray(siteWindows) ? siteWindows.filter(str).slice(0, MAX_STEP_SITE_READS) : [])
   })
   ipc.handle('aiTurns:stopCorrection', (_event, companyId, key, runId) =>
     str(companyId) && str(key) && (runId === null || str(runId)) ? claims.stopCorrection(companyId, key, runId) : { ok: false as const, error: '入力が正しくありません。' })

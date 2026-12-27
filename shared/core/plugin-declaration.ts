@@ -15,7 +15,8 @@ import type { PluginHands } from './plugin-hands-declaration'
 import type { PluginCompute } from './plugin-compute-declaration'
 import type { PluginSheet } from './plugin-sheets-declaration'
 import type { PluginDocument } from './plugin-documents-declaration'
-import type { JobMissed, PluginStepArrivalWhen, PluginStepJobWhen } from './triggers'
+import type { StepSiteRead } from './step-site-reads'
+import type { JobMissed, PluginStepArrivalWhen, PluginStepJobWhen, PluginStepOutsideWhen, PluginStepSettledWhen } from './triggers'
 
 /**
  * Who may run a plugin operation, besides the record type's person fields
@@ -611,7 +612,7 @@ export type PluginStep = PluginStepCommon & (
    * responsible person, an occurrence missed by `missed` at most (its default `STEP_TIME_MISSED_DEFAULT`, filled in when read).
    */
   | { for?: undefined; when: PluginStepJobWhen; missed: JobMissed }
-  /** Started by what arrives from outside for a record: run for the record's `assignee`, within `STEP_ARRIVAL_WAIT_MS`. */
+  /** Started by what happens for a record (an outside signal, within `STEP_ARRIVAL_WAIT_MS`; all that belongs to it over): run for the record's `assignee`. */
   | { for?: undefined; when: PluginStepArrivalWhen; missed?: undefined }
 )
 
@@ -645,10 +646,20 @@ export function isTriggeredStep(step: PluginStep): step is TriggeredStep {
   return step.when?.kind === 'time' || step.when?.kind === 'event'
 }
 
-/** Whether a step starts by what arrives from outside for a record (services/plugins/step-arrivals.ts): no job is made of it. */
+/** Whether a step starts by what happens for one record, its assignee's turn (services/plugins/step-arrivals.ts): no job is made of it. */
 export type ArrivalStep = PluginStep & { when: PluginStepArrivalWhen }
 export function isArrivalStep(step: PluginStep): step is ArrivalStep {
+  return isOutsideStep(step) || isSettledStep(step)
+}
+/** …by what a connector's event says. */
+export type OutsideStep = ArrivalStep & { when: PluginStepOutsideWhen }
+export function isOutsideStep(step: PluginStep): step is OutsideStep {
   return step.when?.kind === 'outside'
+}
+/** …once every record that belongs to it is over. */
+export type SettledStep = ArrivalStep & { when: PluginStepSettledWhen }
+export function isSettledStep(step: PluginStep): step is SettledStep {
+  return step.when?.kind === 'all_settled'
 }
 
 /**
@@ -716,6 +727,8 @@ export interface PluginStepCommon {
    * Skill's `browser.yaml` says the site and its writes; absent = the step names none.
    */
   browserSkills?: string[]
+  /** What a run of the step reads on a site with nobody there (`site_reads`, a `when` step's only: step-site-reads.ts). Absent = nothing. */
+  siteReads?: StepSiteRead[]
   /** `opens_on` (a `for` step with `start: ai_turn` only): what makes the step's record by itself. Absent = nothing does. */
   opensOn?: PluginStepOpening
   /**

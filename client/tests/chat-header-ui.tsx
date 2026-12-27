@@ -60,6 +60,7 @@ import { useTabArrangement } from '../src/features/editor/hooks/useTabArrangemen
 //                  ?autoturn=waits: the AI ends to wait for a person's answer; __acbChat.aiTurns.answered() brings it back
 //                  ?autoturn=came-back: this app handed over the turn before the answer; the answer's own is in the queue
 //                  ?autoturn=later: main answers 「not yet」 (a job's place not synced) with retryAfterMs
+//                  ?autoturn=site-window / site-login: a timed step held up at a site, until the member's press
 //   ?topic=1       with ?history=edit: the restored conversation is about a readable やること (the topic chip
 //                  with ×; taking it off is recorded in __acbChat.patches)
 //   ?tabs=1        the middle's tab bar beside the chat: a やること, a 案件 and a file tab, to drag onto the
@@ -314,7 +315,7 @@ const MEETING_ITEM: TaskListItem = {
   id: MINUTES_NOTICE.id, type: 'meeting', typeLabel: '会議', title: MINUTES_NOTICE.title, state: 'received', stateLabel: '届いた', version: 1,
   due: null, tags: [], turn: 'ai', waitingFor: null, personal: false, own: false, actingFor: null, bundle: null, finishedAt: null,
 }
-const aiTurns = { claims: [] as Array<[string, string, number, string]>, settled: [] as string[], retried: [] as string[], order: [] as string[], deleted: [] as string[], answered: () => {} }
+const aiTurns = { claims: [] as Array<[string, string, number, string]>, settled: [] as string[], retried: [] as string[], order: [] as string[], deleted: [] as string[], answered: () => {}, /** The windows the member let each claim use, and the sites opened for them to log in. */ windows: [] as string[][], opened: [] as string[] }
 let waitsForAnswer = autoTurn === 'waits'
 // Consultations main starts behind the shown one (main's hidden-starts.ts): __acbChat.startHidden(startId) asks; a start
 // id beginning with `refused` is refused at its claim. Claims and the statuses told back are recorded in __acbChat.hidden.
@@ -348,12 +349,18 @@ installElectronAPI({
     return true
   },
   getAiTurnStopConfirmed: async () => true,
-  claimAiTurn: async (companyId, recordId, version, conversationId) => {
+  claimAiTurn: async (companyId, recordId, version, conversationId, _root, _correction, siteWindows = []) => {
+    aiTurns.windows.push(siteWindows)
     aiTurns.claims.push([companyId, recordId, version, conversationId])
     aiTurns.order.push('claim')
     if (autoTurn === 'later') return { claimed: false, reason: 'unavailable', retryAfterMs: 30_000 }
+    // As main answers: the login first, then the window they logged in at, until they let the run start despite it.
+    if (autoTurn?.startsWith('site-') && siteWindows.length === 0) {
+      return { claimed: false, reason: 'unavailable', retryAfterMs: 600_000, waits: { host: 'orders.example.test', for: autoTurn === 'site-login' && aiTurns.opened.length === 0 ? 'login' : 'window' } }
+    }
     return autoTurn === 'taken' || (waitsForAnswer && aiTurns.settled.length > 0) ? { claimed: false, reason: 'taken' } : { claimed: true, version: version + 1 }
   },
+  openBrowserSite: async (_companyId, host) => { aiTurns.opened.push(host); return { ok: true } },
   settleAiTurn: async (_companyId, recordId) => { aiTurns.settled.push(recordId); return { outcome: autoTurn === 'fail' ? 'failed' : waitsForAnswer ? 'waits' : 'done' } },
   retryAiTurn: async (_companyId, recordId) => {
     // The server takes a moment: the claim must still come after its answer.
