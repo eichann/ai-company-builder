@@ -144,8 +144,8 @@ function connectorRows(w: World, name: string, step: PluginStep, start: ReachSta
 /** The core connectors' roles (mail, calendar…) the step may use. */
 function roleRows(step: PluginStep, start: ReachStart): ReachRow[] {
   if (step.connectorRoles.length === 0) return []
-  // One word for each job, however many of its operations are written.
-  const words = [...new Set(step.connectorRoles.map(r => r.split('.')[0]))].map(n => (has(CONNECTOR_ROLES, n)
+  // The same word for each operation of one job, so that it is said once (`quoted`).
+  const words = step.connectorRoles.map(r => r.split('.')[0]).map(n => (has(CONNECTOR_ROLES, n)
     ? CONNECTOR_ROLES[n as keyof typeof CONNECTOR_ROLES].label + (step.connectorRoles.filter(r => r.split('.')[0] === n).every(connectorRoleOnlyReads) ? '（読むだけ）' : '') : n))
   return [{ id: 'connector.roles', start, about: 'つなぎ先', mark: 'refused', text: `ACB のメールや予定などの道具は${quoted(words)}だけ`, items: step.connectorRoles, proof: [start === 'person' ? 'personStep' : BY_START[start].roles] }]
 }
