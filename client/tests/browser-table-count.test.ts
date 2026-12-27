@@ -97,6 +97,10 @@ test('brackets are a minus only when the AI says so, shown the rows that have th
   const wide = (i: number) => `2026/12/1,${i},${i === 100 ? '(5)' : 7},${Array(12).fill(`${i}${'長'.repeat(58)}`).join(',')}`
   const full = await count(`日付,名前,金額,${Array.from({ length: 12 }, (_, i) => `列${i}`).join(',')}\n${Array.from({ length: 200 }, (_, i) => wide(i)).join('\n')}`, { brackets: 'minus' })
   assert.match(full.given[1].page.outside, /^102: .*\(5\)/m, 'and where not every line has room')
+  const heavy = Array.from({ length: 30 }, (_, i) => `2026/12/1,${i},${i < 20 ? '(5)' : 7},${Array(45).fill('長'.repeat(58)).join(',')}`)
+  assert.equal(values((await count(`日付,名前,金額,${Array.from({ length: 45 }, (_, i) => `列${i}`).join(',')}\n${heavy.join('\n')}`, { brackets: 'minus' })).answer), 'too-many-odd-lines', 'not all of them have room')
+  const columns = '名前,金額,税\na,(1),(10)\nb,2,20\nc,3,30'
+  assert.equal(values((await count(columns, [{ column: 2 }, { column: 3, brackets: 'minus' }])).answer), 'cells-not-numbers', 'said of another column')
   assert.deepEqual((await count(two, { items: ['count', null], column: null })).given.length, 1, 'no sum, no question')
 })
 

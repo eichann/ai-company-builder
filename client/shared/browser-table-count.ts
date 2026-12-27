@@ -152,7 +152,7 @@ export function readPointing(text: string, items: number, ask: readonly number[]
   return condition && { fits: v.fits, items: takes, headings: v.headings, column, rows, leaveOut, condition, minus: v.brackets === 'minus' }
 }
 
-/** All the AI is given; null when the lines it must answer for do not fit. */
+/** All the AI is given; null when the lines it must answer for, or judge by, do not fit. */
 function material(asked: { target: string; items: readonly string[]; today: string }, survey: TableSurvey, ask: readonly number[], lines: ReadonlyMap<number, readonly string[]>, again?: { text: string } & Omit<Again, 'ask'>): unknown {
   let left = L.shown
   const shown = new Map<number, string>()
@@ -166,7 +166,7 @@ function material(asked: { target: string; items: readonly string[]; today: stri
   }
   const order = [...lines.keys()].sort((a, b) => a - b)
   for (const line of [...order.slice(0, 10), ...ask, ...(again?.notNumbers ?? []), ...(again?.brackets ?? []), ...order]) show(line)
-  if (!ask.every(line => shown.has(line))) return null
+  if (![...ask, ...(again?.brackets ?? [])].every(line => shown.has(line))) return null
   return {
     target: outsideValue(asked.target),
     items: asked.items.map(outsideValue),
@@ -393,7 +393,7 @@ export async function countTable(source: CsvSource, asked: { target: string; ite
     const survey = await surveyTable(source, signal)
     if (!survey) return no('too-many-odd-lines')
     let lines = survey.odd
-    let again: { text: string } & Omit<Again, 'ask'> | undefined
+    let again: { text: string; column: number | null } & Omit<Again, 'ask'> | undefined
     for (let turn = 0; turn < 2; turn++) {
       const wanted = new Set([...lines, ...(again?.notNumbers ?? []), ...(again?.brackets ?? [])])
       const held = new Map<number, string[]>()
@@ -410,13 +410,13 @@ export async function countTable(source: CsvSource, asked: { target: string; ite
       if (!p || p.items.every(t => t === null)) return no('not-pointed')
       if (!p.fits) return no('another-table')
       if (p.condition.kind === 'none' && TIME_SAID.test([asked.target, ...asked.items].join('\n').normalize('NFKC'))) p.condition = { kind: 'other' }
-      // Said without having been shown them, it says nothing.
-      if (!again?.brackets.length) p.minus = false
+      // Said without having been shown them, or now of another column, it says nothing.
+      if (!again?.brackets.length || p.column !== again.column) p.minus = false
       const counted = await countBy(source, survey, p, signal, take)
       if (!('again' in counted)) return counted
       if (turn === 1) return no(counted.again.notNumbers.length + counted.again.brackets.length > 0 ? 'cells-not-numbers' : 'not-pointed')
       lines = [...new Set([...lines, ...counted.again.ask])].sort((a, b) => a - b)
-      again = { text: text!, notNumbers: counted.again.notNumbers, brackets: counted.again.brackets }
+      again = { text: text!, column: p.column, notNumbers: counted.again.notNumbers, brackets: counted.again.brackets }
     }
     return no('not-pointed')
   } catch (e) {
