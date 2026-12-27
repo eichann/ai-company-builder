@@ -3,10 +3,11 @@
  * files and the place of its mapping) and what runs for a business plugin
  * (`combineUse`: its use of one connector version, combined).
  */
+import { BROWSER_RESULT_LABELS } from './browser-result'
 import { coreTypeDefinitions } from './core-types'
 import {
-  PLUGIN_ACTORS, PLUGIN_CONTRACT_V2, automaticForPerson, comparePluginVersions, isArrivalStep, priorFieldWriters, roleOfWho,
-  type OperationUse, type PluginCall, type PluginEvent, type PluginWork, type PluginManifest, type PluginStatePoint, type PluginStepOpening, type PluginObject, type PluginOperation, type PluginPackage, type PluginParsed,
+  PLUGIN_ACTORS, PLUGIN_CONTRACT_V2, automaticForPerson, comparePluginVersions, isArrivalStep, priorFieldWriters, roleOfWho, STEP_MOVING_RESULTS,
+  type OperationUse, type PluginCall, type PluginEvent, type PluginWork, type PluginManifest, type PluginStatePoint, type PluginStepOnResult, type PluginStepOpening, type PluginObject, type PluginOperation, type PluginPackage, type PluginParsed,
   type SimilarRule,
 } from './plugin-declaration'
 import { MEETING_TYPE } from './minutes'
@@ -178,12 +179,11 @@ function openingProblems(name: string, at: PluginStatePoint, opens: PluginStepOp
 }
 
 /**
- * `on_sent`: the action must be one the person could press then and there with nothing to fill in — of the plugin's own type
- * (a core やること is finished by the core), from the step's state to another, on a screen, by a person, with no words, value
- * or approval asked. And the step's AI may move the record nowhere itself: "sent" would stand there before anything went.
+ * An action the server takes for a person when something ended (`on_sent`, `on_result`): one they could press then and there
+ * with nothing to fill in — of the plugin's own type (a core やること is finished by the core), from the step's state to
+ * another, on a screen, by a person, with no words, value or approval asked, and not their decision.
  */
-function onSentProblems(name: string, at: PluginStatePoint, actionName: string, aiActions: readonly string[] | undefined, owned: Record<string, TypeDefinition>): string[] {
-  const where = `手順「${name}」の on_sent「${actionName}」`
+function movingActionProblems(where: string, at: PluginStatePoint, actionName: string, owned: Record<string, TypeDefinition>): string[] {
   const t = own(owned, at.type)
   if (!t) return [`${where}: 型「${at.type}」は、このプラグインの types の型ではありません`]
   const a = own(t.actions, actionName)
@@ -196,10 +196,38 @@ function onSentProblems(name: string, at: PluginStatePoint, actionName: string, 
   if (a.note === 'required' || Object.keys(a.args).length > 0) errors.push(`${where}: ひとことのメモや値が要る操作は書けません。人が画面で押す操作のままにしてください`)
   if (a.approval === 'prior') errors.push(`${where}: 承認が要る操作は書けません`)
   if (a.decision) errors.push(`${where}: 人が決めた事として残る操作（decision: true）は書けません。人が画面で押す操作のままにしてください`)
-  const mine = Object.entries(t.actions).filter(([n]) => !aiActions || aiActions.includes(`${at.type}.${n}`))
+  return errors
+}
+
+/** `on_sent`: such an action, and the step's AI may move the record nowhere itself: "sent" would stand there before anything went. */
+function onSentProblems(name: string, at: PluginStatePoint, actionName: string, aiActions: readonly string[] | undefined, owned: Record<string, TypeDefinition>): string[] {
+  const where = `手順「${name}」の on_sent「${actionName}」`
+  const errors = movingActionProblems(where, at, actionName, owned)
+  const mine = Object.entries(own(owned, at.type)?.actions ?? {}).filter(([n]) => !aiActions || aiActions.includes(`${at.type}.${n}`))
   const moves = mine.filter(([, x]) => x.to !== null && x.who.includes('ai') && reaches(x, { from: 'run', by: 'ai' })).map(([n]) => n)
   if (moves.length > 0) errors.push(`${where}: この手順の AI が、送る前に自分で記録を動かせます（${moves.join('・')}）。actions に、それ以外の操作だけを書いてください（無ければ []）`)
   return errors
+}
+
+/**
+ * `on_result`: such an action for each result. All but `done` lead to a state where a person looks next: not one an AI's step
+ * begins from by itself, and not an end nobody would open again. (Automatic work a company set up on a state may still begin
+ * there, as after a person's own press: it is not in the package.)
+ */
+function onResultProblems(name: string, at: PluginStatePoint, onResult: PluginStepOnResult, steps: PluginManifest['steps'], owned: Record<string, TypeDefinition>): string[] {
+  const t = own(owned, at.type)
+  return STEP_MOVING_RESULTS.flatMap(result => {
+    const actionName = onResult[result]
+    if (actionName === undefined) return []
+    const where = `手順「${name}」の on_result「${result}: ${actionName}」`
+    const errors = movingActionProblems(where, at, actionName, owned)
+    const to = t && own(t.actions, actionName)?.to
+    if (result === 'done' || !t || !to) return errors
+    if (t.final.includes(to)) errors.push(`${where}: 「${BROWSER_RESULT_LABELS[result]}」の時は、終わりの状態「${to}」へは進められません。人が確かめる状態へ進めてください`)
+    const next = Object.entries(steps).find(([, s]) => s.start === 'ai_turn' && s.for?.type === at.type && s.for.state === to)
+    if (next) errors.push(`${where}: 「${BROWSER_RESULT_LABELS[result]}」の時に進めた先「${to}」で、AI の手順「${next[0]}」が自動で始まります。人が確かめる状態へ進めてください`)
+    return errors
+  })
 }
 
 /**
@@ -246,6 +274,7 @@ function flowProblems(manifest: PluginManifest, owned: Record<string, TypeDefini
     if (step.for) point(`手順「${name}」`, step.for)
     if (step.for && step.opensOn) errors.push(...openingProblems(name, step.for, step.opensOn, owned))
     if (step.for && step.onSent) errors.push(...onSentProblems(name, step.for, step.onSent, step.actions, owned))
+    if (step.for && step.onResult) errors.push(...onResultProblems(name, step.for, step.onResult, manifest.steps, owned))
     if (isArrivalStep(step)) errors.push(...arrivalProblems(name, step.when, owned, !!manifest.uses))
     for (const a of step.actions ?? []) {
       const [type, action] = a.split('.')
