@@ -103,6 +103,8 @@ export interface BrowserBrowseElement {
   ref: number
   role: BrowserElementRole
   name: string
+  /** The row's words, when another shown element has the same name (page text: the operator only, never the run log). */
+  row?: string
   /** A link's path when it stays on the domain. */
   path?: string
   /** Where a form's button sends (`POST`), when it stays on the domain (without a query: it may carry a key of the form's); `as`: its `_method`, when a plan can name it. */
@@ -673,6 +675,8 @@ export function readBrowserPageSnapshot(text: unknown, host: string): BrowserPag
     if (!isMap(e) || !Number.isSafeInteger(e.ref) || (e.ref as number) < 0) continue
     const role = (BROWSER_ELEMENT_ROLES as readonly unknown[]).includes(e.role) ? e.role as BrowserElementRole : 'other'
     const el: BrowserBrowseElement = { ref: e.ref as number, role, name: oneLine(e.name, L.name), logLabel: oneLine(e.logLabel, L.name) }
+    const row = oneLine(e.row, L.name)
+    if (row) el.row = row
     const path = sameDomainPath(e.href, host)
     if (role === 'link' && path) el.path = path
     const to = role === 'button' && isMap(e.sends) ? sameDomainPath(e.sends.href, host) : null
@@ -1066,6 +1070,7 @@ export function pageMaterial(p: BrowserPageSnapshot): unknown {
     ...(p.textBefore || p.textAfter ? { textLeftOut: textLeftOutWords(p) } : {}),
     elements: p.elements.map(e => ({
       ref: e.ref, role: e.role, name: o(e.name),
+      ...(e.row !== undefined ? { row: o(e.row) } : {}),
       ...(e.path !== undefined ? { path: o(e.path) } : {}),
       ...(e.sends ? { sendsTo: { method: 'POST', path: o(e.sends.path), ...(e.sends.as ? { _method: e.sends.as } : {}) } } : {}),
       ...(e.value !== undefined ? { value: o(e.value) } : {}),

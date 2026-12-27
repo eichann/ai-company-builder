@@ -392,9 +392,18 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
   const seen = new Map()
   // How many listed elements share a role and a name: one with no context words and a twin cannot be told apart from it.
   const twins = new Map()
+  // Every shown element with the same name (whatever its role, and whether it can be used now): those are the ones the
+  // operator needs a row's words for. An empty name is no name.
+  const names = new Map()
+  for (const e of elements) if (e.name) names.set(e.name, (names.get(e.name) || 0) + 1)
   for (let i = 0; i < chosen.length; i++) {
-    const el = chosen[i].el, was = { role: elements[i].role, name: elements[i].name, ctx: ctxKey(el) }
+    const el = chosen[i].el, context = contextOf(el)
+    const was = { role: elements[i].role, name: elements[i].name, ctx: context ? hashOf(textOf(context)) : null }
     seen.set(el, was)
+    if ((names.get(elements[i].name) || 0) > 1 && context) {
+      const row = clean(textOf(context))
+      if (row) elements[i].row = row
+    }
     elements[i].ref = numberOf(el, was)
     refs[elements[i].ref] = el
     if (elements[i].disabled) continue
