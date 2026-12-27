@@ -213,7 +213,8 @@ function loginHtml(site: SiteShape): string {
 export function replicaPageProblem(html: string, host: string): string | null {
   if (/type\s*=\s*["']?password/i.test(html)) return 'パスワードの欄があります。'
   if (/<form[^>]*\saction\s*=/i.test(html)) return '送り先（form action）を持つ form があります。'
-  const outside = [...html.matchAll(/(?:https?:)?\/\/([a-z0-9.-]+)/gi)].map(m => m[1].toLowerCase()).filter(h => h !== host)
+  // The page's own script is named by its hash, whose letters may hold `//` (about one page in 140): no address stands in one.
+  const outside = [...html.replace(/'sha256-[A-Za-z0-9+/]{43}='/g, '').matchAll(/(?:https?:)?\/\/([a-z0-9.-]+)/gi)].map(m => m[1].toLowerCase()).filter(h => h !== host)
   if (outside.length > 0) return 'ほかのサイトのアドレスがあります。'
   return null
 }
