@@ -31,7 +31,6 @@ const SECTIONS: Array<[string, string]> = [
   ['同期しないファイル', '同期しないファイル'],
   ['API キー・環境変数（この PC）', 'API キー・環境変数（この PC）'],
   ['AIに渡す環境変数', 'AIに渡す環境変数'],
-  ['ブラウザ操作の道具（開発者向け）', 'ブラウザ操作の道具（開発者向け）'],
 ]
 
 test('every section is reached from the left list; 詳しい設定 is folded until opened', async ({ page }) => {

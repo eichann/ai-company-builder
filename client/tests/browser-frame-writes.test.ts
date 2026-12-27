@@ -28,7 +28,7 @@ import {
   workPlanAddresses, workPlanSentences, workWordsShown, BROWSER_WORK_CARD_WORDS as CW, WORK_NOT_PRESSED_WHILE_SENDING, WORK_PERSON_SENDS, WORK_LABEL_NOT_TYPED, WORK_PREVIEW_FILES, WORK_VALUE_NOT_TYPED, BROWSER_WORK_WORDS as W, afterReadAddress, beforeReadAddress, createdIdOf, frameRequestFor, parseWorkAnswer, readBackUnchanged,
   WORK_WRITE_SENDING, WORK_WRITE_SENDING_WORDS, WORK_WRITE_WHY_WORDS, WORK_WRITE_WORDS, workPersonPressed, pickFrame, readBackLanded, readHeldWrite, sentBodyWhole, sentFields, workMaterial, workFrameOf, workRefusedWriteLine, workResultCard, workRetrySentence, workStopNext, workWordsForAi, 
   type HeldBody, type HeldPageWrite, type HeldPageWriteAnswer, type WorkFrame,
-  BROWSER_TRIAL_WORDS as TW, workTrialCard, workTrialSeenOf, workWindowSend,
+  BROWSER_TRIAL_WORDS as TW, SENT_EMPTY_FOR_AI, workTrialCard, workTrialSeenOf, workWindowSend,
 } from '../shared/browser-frame-writes'
 import { cardChecks } from '../src/features/browser-plans/model'
 import { workEndAfterRefusals, workBusinessOf } from '../shared/browser-work-outcome'
@@ -51,7 +51,6 @@ import type { BrowserLinesAnswer } from '../electron/features/browser/lines-api'
 import type { PreviewOperator } from '../electron/features/browser/preview'
 import type { BrowserWriteSteps } from '../shared/browser-runner'
 import { BROWSER_WRITE_CARD_WORDS, readBrowserWriteView, type BrowserWriteView } from '../shared/browser-line-writes'
-import { BROWSER_OPERATOR_TOOLSETS, type BrowserOperatorToolset } from '../shared/browser-operator-toolsets'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
 import { BROWSER_STOP_WORDS, draftFixMessage, readFixDraft } from '../shared/browser-operator-trail'
 import type { AttachRefusal, PreparedAttach, RunAttachments } from '../electron/features/browser/attach-files'
@@ -596,8 +595,6 @@ interface WorkWorld {
   /** This PC's tool set (absent: main hands none, so `current`), and the set each operator step was started with. */
   /** Claude Code cannot be started on this computer, and why. */
   refusedCli?: BrowserOperatorRefusal
-  toolset?: BrowserOperatorToolset
-  toolsets: Array<string | null>
   /** The server's answer to a 事前テスト's check (default: would_permit, no card). */
   trialCheck?: () => BrowserLinesAnswer
   /** The site's own confirm window on each press (its text), and whether the run let the window say OK. */
@@ -624,7 +621,7 @@ const SCREEN_MARKER = 'ACB-SCREEN-4b9d'
 
 function workWorld(over: Partial<WorkWorld> = {}) {
   const w: WorkWorld = {
-    calls: [], typed: [], answers: [], site: { requests: [], answer: ok201 }, reads: {}, images: [], materials: [], continues: 0, promises: [], checks: [], applications: [], toolsets: [],
+    calls: [], typed: [], answers: [], site: { requests: [], answer: ok201 }, reads: {}, images: [], materials: [], continues: 0, promises: [], checks: [], applications: [],
     frameStart: body => ({ kind: 'ok', value: started({ needsApproval: true, adhoc: 'plan' in (body as object) }) }),
     runStart: () => ({ kind: 'ok', value: { runId: `bo_${'a'.repeat(32)}`, leaseMs: 120_000 } }),
     runFinish: async () => ({ kind: 'ok', value: {} }),
@@ -743,7 +740,6 @@ function workWorld(over: Partial<WorkWorld> = {}) {
     async resolve() { return w.refusedCli ? { ok: false, code: w.refusedCli } : { ok: true, cli: { path: '/bin/claude', pathDirs: [] } } },
     async step(job) {
       w.calls.push(`step ${job.prompt}`)
-      w.toolsets.push(job.toolset ?? null)
       w.images.push(job.image ? new TextDecoder().decode(job.image.data) : null)
       w.materials.push(job.material)
       await w.onStep?.(job.prompt)
@@ -761,7 +757,6 @@ function workWorld(over: Partial<WorkWorld> = {}) {
     writeStartMs: w.writeStartMs ?? 20,
     pressGapMs: w.pressGapMs ?? 50,
     ...(w.now ? { now: w.now } : {}),
-    ...(w.toolset ? { toolset: () => w.toolset! } : {}),
     ...(w.onWaiting ? { onWaiting: w.onWaiting } : {}),
     ...(w.carried ? { carried: w.carried } : {}), ...(w.reminders ? { reminders: w.reminders } : {}),
     ...(w.attachments ? { attachments: w.attachments } : {}),
@@ -1239,6 +1234,23 @@ test('frames the operator could not read: a preview that did not find it and a w
   assert.ok(sure.startsWith(W.doneOnward(true)) && !sure.includes(FRAMES_UNREAD_FOR_AI), sure)
 })
 
+test('a given value a send left empty: its name on the finished card alone, and fixed words to the consultation AI; nothing of it when all went in', async () => {
+  const run = async (body: string) => {
+    const t = workWorld({
+      answers: [CLICK_SAVE, DONE_PLAIN], saveBody: body, heldPage: { headings: async () => new Map([['memo', { heading: '秘密の備考', secret: false }]]) },
+      frameStart: () => ({ kind: 'ok', value: started({ needsApproval: false }) }),
+    })
+    const said = await t.tool.execute({ site: HOST, task: 'x', skill: 'coupons', values: [{ label: '名前', value: '冬のクーポン' }, { label: '秘密の備考', value: '急ぎ' }] })
+    assert.equal(t.w.site.requests.length, 1)
+    return { said, alerts: cardChecks(viewOf(t.wiring)!.card!).alerts.join() }
+  }
+  const empty = await run('{"title":"冬のクーポン","memo":""}')
+  assert.ok(empty.said.includes(SENT_EMPTY_FOR_AI) && !empty.said.includes('秘密の備考'), empty.said)
+  assert.equal(empty.alerts, `${CW.sentEmpty}（秘密の備考）`)
+  const full = await run('{"title":"冬のクーポン","memo":"急ぎ"}')
+  assert.deepEqual([full.said.includes(SENT_EMPTY_FOR_AI), full.alerts], [false, ''])
+})
+
 test('a pre-approved Skill runs without the card or a preview; one whose text changed shows the card once', async () => {
   const pre = workWorld({ answers: [CLICK_SAVE, DONE_PLAIN], frameStart: () => ({ kind: 'ok', value: started({ needsApproval: false }) }) })
   const said = await pre.tool.execute({ site: HOST, task: 'いつものクーポン', skill: 'coupons' })
@@ -1381,43 +1393,16 @@ test('a page write outside the plan during the work is refused; the after-read c
   assert.equal(card.sections.find(s => s.heading === CW.writes)?.rows.length, 2)
 })
 
-test('every tool set: the same write task makes the same actions and the same one write within the frame; a write outside the frames is refused; a slip is asked again once in the set\'s own words (agent-browser.md "The operator\'s tool sets")', async () => {
-  // Each set presses the name field, types into it without naming it, goes back, slips once with another set's word, presses
-  // 自動保存 (a write outside every frame) and 保存. The sets that type into "the field pressed just before" first slip by
-  // typing before any press: asked again with their words, nothing typed.
-  const answers: Record<BrowserOperatorToolset, string[]> = {
-    current: ['{"do":"click","ref":3}', '{"do":"type","text":"冬のクーポン"}', '{"do":"back"}', '{"do":"set","ref":3,"value":"x"}', '{"do":"click","ref":2}', CLICK_SAVE, DONE_PLAIN],
-    get bulk() { return this.current },
-    compact: ['{"do":"click","ref":3}', '{"do":"set","value":"冬のクーポン"}', '{"do":"go","path":"back"}', '{"do":"type","ref":3,"text":"x"}', '{"do":"click","ref":2}', CLICK_SAVE, DONE_PLAIN],
-    playwright: [
-      '{"do":"browser_type","text":"冬のクーポン"}', '{"do":"browser_click","target":3,"element":"名前"}', '{"do":"browser_type","text":"冬のクーポン"}', '{"do":"browser_navigate_back"}',
-      '{"do":"click","ref":2}', '{"do":"browser_click","target":2}', '{"do":"browser_click","target":1,"element":"保存"}', DONE_PLAIN,
-    ],
-    openai: [
-      '{"type":"type","text":"冬のクーポン"}', '{"do":"click","ref":3}', '{"type":"type","text":"冬のクーポン"}', '{"do":"back"}',
-      '{"do":"wait","seconds":1}', '{"do":"click","ref":2}', CLICK_SAVE, DONE_PLAIN,
-    ],
-    anthropic: [
-      '{"action":"type","text":"冬のクーポン"}', '{"do":"click","ref":3}', '{"action":"type","text":"冬のクーポン"}', '{"do":"back"}',
-      '{"type":"type","text":"x"}', '{"do":"click","ref":2}', CLICK_SAVE, DONE_PLAIN,
-    ],
-  }
-  const runs = []
-  for (const toolset of BROWSER_OPERATOR_TOOLSETS) {
-    const { w, tool } = workWorld({ toolset, answers: answers[toolset], frameStart: () => ({ kind: 'ok', value: started({ needsApproval: false }) }) })
-    const said = await tool.execute({ site: HOST, task: 'x', skill: 'coupons', items: [] })
-    assert.deepEqual(w.toolsets, Array(answers[toolset].length).fill(toolset), toolset)
-    // Each slip was asked again once, in the words of the set (never acted on).
-    const retries = w.materials.map(m => (m as { retry?: unknown }).retry).filter(r => typeof r === 'string')
-    const focus = toolset === 'current' || toolset === 'bulk' || toolset === 'compact' ? [] : [workRetrySentence('focus', toolset)]
-    assert.deepEqual(retries, [...focus, workRetrySentence('shape', toolset)], toolset)
-    runs.push({ said, sent: w.site.requests.map(r => r.split(' ').slice(0, 2).join(' ')), acts: w.calls.filter(c => c.startsWith('act ') || c === 'framePermit') })
-  }
-  assert.deepEqual(runs[0].sent, ['POST /coupons'], 'the autosave outside the frames never reached the site')
-  for (const r of runs.slice(1)) assert.deepEqual(r, runs[0])
-  assert.deepEqual(runs[0].acts, ['act click', 'act type', 'act back', 'act click', 'act click', 'framePermit'])
-  // The re-ask names the set's own keys.
-  assert.notEqual(workRetrySentence('focus', 'openai'), workRetrySentence('focus', 'playwright'))
+test('a write task presses a field, types into it without naming it, goes back and saves: one write within the frame; a write outside the frames is refused; a slip is asked again once and never acted on', async () => {
+  const { w, tool } = workWorld({
+    // The fourth answer slips (another tool's word); then 自動保存 (a write outside every frame) and 保存.
+    answers: ['{"do":"click","ref":3}', '{"do":"type","text":"冬のクーポン"}', '{"do":"back"}', '{"do":"set","ref":3,"value":"x"}', '{"do":"click","ref":2}', CLICK_SAVE, DONE_PLAIN],
+    frameStart: () => ({ kind: 'ok', value: started({ needsApproval: false }) }),
+  })
+  await tool.execute({ site: HOST, task: 'x', skill: 'coupons', items: [] })
+  assert.deepEqual(w.materials.map(m => (m as { retry?: unknown }).retry).filter(r => typeof r === 'string'), [workRetrySentence('shape')])
+  assert.deepEqual(w.site.requests.map(r => r.split(' ').slice(0, 2).join(' ')), ['POST /coupons'], 'the autosave outside the frames never reached the site')
+  assert.deepEqual(w.calls.filter(c => c.startsWith('act ') || c === 'framePermit'), ['act click', 'act type', 'act back', 'act click', 'act click', 'framePermit'])
 })
 
 test('the incident of 2026-11-27: a write outside the frames, then the operator stuck → the AI and the card say the write did not fit, and the line names its address', async () => {
