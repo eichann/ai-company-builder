@@ -82,7 +82,7 @@ export function createRecordRunSubjects(deps: RecordRunSubjectDeps) {
       return pluginSteps.claimRefusal(member, run.subject.id, run.step)
     },
 
-    endsHere: (member, run) => run.subject.kind === 'record' && pluginSteps?.isPluginStep(run.step) === true && pluginSteps.endsHere(member, { id: run.id, recordId: run.subject.id, step: run.step }),
+    endsHere: (member, run) => pluginSteps?.isPluginStep(run.step) === true && pluginSteps.endsHere(member, { id: run.id, recordId: run.subject.id, step: run.step }),
 
     afterDone(member, run: RunSubjectRun) {
       if (run.subject.kind !== 'record') return
