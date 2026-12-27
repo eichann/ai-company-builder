@@ -396,6 +396,8 @@ export function createWorkCards(deps: WorkCardsDeps) {
     }
     if (of.signIn === signIn) keep(e)
     return {
+      /** Lines for its closer look, beside the addresses. */
+      detail(lines: readonly string[]) { if (lines.length > 0) e.addresses = [...new Set([...(e.addresses ?? []), ...lines])].slice(0, 30) },
       /** The labels of the buttons on it now (what the consultation AI is told stands there). */
       buttons: (): WorkCardButtons => workCardButtons(viewOf(e)),
       /** The run stopped before its work: the headline says why, once. */

@@ -2444,7 +2444,7 @@ test('a one-off request: a hidden field that is not as in the preview is asked a
     const unsure = JSON.stringify(viewOf(t.wiring)).includes(CW.carriedUnknown)
     const asked = await Promise.race([t.done.then(() => null), untilPromiseAsk(t.wiring)])
     if (asked) { t.wiring.allow(COMPANY, FRAME_RUN, yes); await t.done }
-    return { unsure, asked: asked?.ask?.items ?? null, sent: t.w.site.requests.length, told: JSON.stringify([t.w.promises, t.w.checks, t.w.materials]) }
+    return { unsure, asked: asked?.ask?.items ?? null, sent: t.w.site.requests.length, told: JSON.stringify([t.w.promises, t.w.checks, t.w.materials]), details: viewOf(t.wiring)?.addresses?.filter(a => a.startsWith('画面に出て')) }
   }
   const four = { path: '/coupons', carries: [['ticket_id', ['T-4']]] as Array<[string, string[]]> }
   const same = await run('T-4', true, four)
@@ -2455,6 +2455,8 @@ test('a one-off request: a hidden field that is not as in the preview is asked a
     for (const value of ['T-4', 'T-7']) assert.equal(other.told.includes(value), false, 'no value goes to the server or the operator')
   }
   assert.deepEqual((await run('T-7', true, four, { varies: ['ticket_id'] })).asked, null)
+  // The same said with the write it is of.
+  assert.deepEqual((await run('T-7', true, four, { writes: JSON.parse(PLAN).writes.map((w: object) => ({ ...w, varies: ['ticket_id'] })) })).asked, null)
   // The answer stands for the same value again.
   const again = await oneOff({
     saveBody: '{"title":"冬のクーポン","ticket_id":"T-7"}', sends: four, answers: [PLAN, CLICK_SAVE, CLICK_SAVE, DONE_PLAIN],
@@ -2465,6 +2467,12 @@ test('a one-off request: a hidden field that is not as in the preview is asked a
   await Promise.race([again.done, new Promise(resolve => setTimeout(resolve, 5000))])
   assert.equal(again.w.site.requests.length, 2)
   assert.equal((await run('T-7', true, undefined)).unsure, true)
+  // One the page put in at the send: not asked about, said on the card behind ［くわしく］ once it left.
+  const late = await run('T-7', true, { path: '/coupons', carries: [['kind', ['1']]], shows: ['title'] }, { varies: ['kind'] })
+  // One it had hidden and empty is asked about.
+  assert.notEqual((await run('T-7', true, { path: '/coupons', carries: [['ticket_id', ['']]], shows: ['title'] })).asked, null)
+  assert.deepEqual([late.asked, late.sent, late.details], [null, 1, [CW.sentUnseen('ticket_id', 'T-7')]])
+  assert.equal(late.told.includes('T-7'), false)
 })
 
 test('a one-off request: what the card showed it writes to is not asked about again; another number, or the same one of another address, is', async () => {

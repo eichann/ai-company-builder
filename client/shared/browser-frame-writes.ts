@@ -860,14 +860,17 @@ export function parseWorkAnswer(text: string, ctx: { snapshot: BrowserPageSnapsh
       values.push({ label, value, ...(value !== x.value ? { shortened: true as const } : {}) })
     }
     let writes: AdhocPlanWrite[] | null = null
+    // Said with the write it is of as often as beside the writes: read from both, and never part of a write itself.
+    const variesIn: unknown[] = [v.varies]
     if (ctx.adhoc) {
-      const parsed = browserSkillDeclarationFrom({ domain: ctx.domain, writes: v.writes })
+      const bare = Array.isArray(v.writes) ? v.writes.map((w) => { if (!isMap(w)) return w; const { varies, ...rest } = w; variesIn.push(varies); return rest }) : v.writes
+      const parsed = browserSkillDeclarationFrom({ domain: ctx.domain, writes: bare })
       if (!parsed.ok || browserAdhocWritesProblem(parsed.declaration.writes)) return { problem: 'plan-writes' }
       writes = parsed.declaration.writes.map(w => ({ method: w.method, path: w.path, ...(w.query !== null ? { query: w.query } : {}), max: w.max, fields: { ...w.fields } }))
     } else if (v.writes !== undefined && v.writes !== null) return { problem: 'plan-writes' }
     const targets = planTargetsOf(v.targets)
     // Lenient on the safe side: a field that is not taken as varying is compared (browser-form-sends.ts).
-    const varies = Array.isArray(v.varies) ? v.varies.filter((n): n is string => typeof n === 'string') : []
+    const varies = variesIn.flatMap(l => (Array.isArray(l) ? l : [])).filter((n): n is string => typeof n === 'string')
     return withNotes({ do: 'plan', summary, affects, values, writes, unread, ...(targets.length > 0 ? { targets } : {}), ...(varies.length > 0 ? { varies } : {}) })
   }
   if (v.do === 'done') {
@@ -1541,6 +1544,8 @@ export const BROWSER_WORK_CARD_WORDS = {
   askTarget: (segment: string) => `${/^\d+$/.test(segment) ? `番号 ${segment} の物` : `「${segment}」`}に書きます。この書き込みの相手としては、まだお見せしていません`,
   /** What the form sends unseen is not what it was in the preview: the names are the page's own (browser-form-sends.ts). */
   askCarried: (c: CarriedElsewhere) => `画面に出ていない項目「${c.name}」が、下見の時と違います${c.brief ? `（下見「${c.was}」、今「${c.now}」）` : ''}。下見とは別の物に書くかもしれません`,
+  /** A field a write sent that no form of the preview showed or held (browser-form-sends.ts `late`): behind ［くわしく］. */
+  sentUnseen: (name: string, value: string) => `画面に出ていない項目も送りました：${name}＝${value}`,
   /** The plan's card: the app has nothing to compare what is written to with. */
   carriedUnknown: 'どの件に書くかは、アプリでは確かめられていません',
   askValue: (name: string, value: string) => `項目「${name}」に「${value}」を入れます（この作業で約束した値がありません）`,

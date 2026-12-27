@@ -321,7 +321,7 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
       else shows.add(attrOf(i, 'name'))
     }
     const unshown = [...carries].filter(([n, v]) => n && n !== '_method' && !shows.has(n) && n.length <= ${BROWSER_FORM_CARRIES.name} && v.join('').length <= ${BROWSER_FORM_CARRIES.value}).slice(0, ${BROWSER_FORM_CARRIES.fields})
-    try { return { href: new URL(said('formaction', 'action') || location.href, document.baseURI).href, as: as.map(i => i.value), carries: unshown } } catch { return undefined }
+    try { return { href: new URL(said('formaction', 'action') || location.href, document.baseURI).href, as: as.map(i => i.value), carries: unshown, shows: [...shows].slice(0, ${BROWSER_FORM_CARRIES.fields}) } } catch { return undefined }
   }
   const elements = []
   for (const c of chosen) {

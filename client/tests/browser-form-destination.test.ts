@@ -157,6 +157,19 @@ test('a write whose hidden field is not as the preview held it is found; one tha
   assert.deepEqual(forms.elsewhere(shapeSent(answers('7').replace('/tickets/reply', '/tickets/close')), ['visit']), [])
 })
 
+test('what a page\'s program puts in at the send is told with its value; what the preview showed or held, a token and an empty one are not', () => {
+  const forms = createFormSends()
+  const empty = answers('').replace('/tickets/reply', '/tickets/late')
+  forms.saw(shown(empty).page)
+  const shape = shapeSent(empty)
+  const late = (more: Array<[string, string]>, path = shape.path) => forms.late({ ...shape, path, fields: new Map([...shape.fields, ...more.map(([k, v]) => [k, [v]] as [string, string[]])]) })
+  assert.deepEqual(late([]), [])
+  assert.deepEqual(late([['ticket_id', '7'], ['target', 'x'.repeat(90)], ['body', '書いた文'], ['visit', 'k-9'], ['csrf_token', 's-9'], ['api_key', 's-9'], ['blank', '']]),
+    [`画面に出ていない項目も送りました：target＝${'x'.repeat(80)}…`])
+  // No form of it was seen: the card has said already that it is not known.
+  assert.deepEqual(late([['ticket_id', '7']], '/tickets/other'), [])
+})
+
 test('the card says it is not known which item is written to: no form seen for an address that does not say it, or forms that held different ones', () => {
   const forms = createFormSends()
   assert.deepEqual([forms.unsure([REPLY], []), forms.unsure([{ ...REPLY, path: '/tickets/{n}/reply' }], [])], [true, false])

@@ -689,7 +689,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         ...(input.row ? { application: (row => () => row)(input.row) } : {}),
         given: input.values ?? [],
         // One-off only: a procedure's number is given as a value and entered as one, and it says itself where it writes.
-        ...(run.source === 'adhoc' ? { carried: (shape: HeldWriteShape) => forms.elsewhere(shape, plan?.varies ?? []), targets: { shown: new Set(targets.map(t => t.frame)), values: input.values ?? [] } } : {}),
+        ...(run.source === 'adhoc' ? { carried: (shape: HeldWriteShape) => forms.elsewhere(shape, plan?.varies ?? []), left: (shape: HeldWriteShape) => up.detail(forms.late(shape)), targets: { shown: new Set(targets.map(t => t.frame)), values: input.values ?? [] } } : {}),
         known: [...(input.values ?? []), ...(plan ? workPlanPromiseValues(plan.values, input.values ?? []) : [])],
         ...(run.source === 'adhoc' && !trial ? {
           comparesEntered: (n: { fields: number; entered: number; asked: number }) => (deps.log ?? safeLog).info('[browser] a one-off write compared with what was shown', {

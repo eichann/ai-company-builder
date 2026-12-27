@@ -114,6 +114,8 @@ export interface BrowserBrowseElement {
     path: string; query?: string; as?: string; cannotPlan?: true
     /** What the form sends that the page does not show, by name (never a secret's): the operator is told the names, the values stay with the app (browser-form-sends.ts). */
     carries?: Array<[name: string, values: string[]]>
+    /** The names of the fields it shows: with the app too. */
+    shows?: string[]
   }
   /** A text field's current value (never a password's). */
   value?: string
@@ -689,7 +691,7 @@ export function readBrowserPageSnapshot(text: unknown, host: string): BrowserPag
       const named = { query: query !== '' && browserSkillQueryProblem(query) === null && !browserSkillQueryHasPlaceholder(query), as: as.length === 1 && /^(PUT|PATCH|DELETE)$/.test(as[0]) }
       const cannot = (to !== at && !named.query) || (as.length > 0 && !named.as)
       const carries = (Array.isArray(e.sends.carries) ? e.sends.carries : []).filter((c): c is [string, string[]] => Array.isArray(c) && typeof c[0] === 'string' && !isSecretFieldName(c[0]) && Array.isArray(c[1]) && c[1].every(v => typeof v === 'string'))
-      el.sends = { path: at, ...(named.query ? { query } : {}), ...(named.as ? { as: as[0] } : {}), ...(cannot ? { cannotPlan: true } : {}), ...(carries.length > 0 ? { carries } : {}) }
+      el.sends = { path: at, ...(named.query ? { query } : {}), ...(named.as ? { as: as[0] } : {}), ...(cannot ? { cannotPlan: true } : {}), ...(carries.length > 0 ? { carries } : {}), ...(Array.isArray(e.sends.shows) && e.sends.shows.length > 0 ? { shows: e.sends.shows.map(String) } : {}) }
     }
     if (role !== 'password' && typeof e.value === 'string' && e.value !== '') el.value = oneLine(e.value, L.name)
     if (role === 'select' && Array.isArray(e.options)) {

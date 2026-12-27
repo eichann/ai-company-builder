@@ -10,7 +10,9 @@
 import { browserOverrideMethod } from '../../shared/core/browser-skill'
 import { browserFrameMismatch } from '../../shared/core/browser-frame-match'
 import type { BrowserBrowseElement, BrowserPageSnapshot } from './browser-browse'
-import type { AdhocPlanWrite, HeldWriteShape } from './browser-frame-writes'
+import { browserPromiseImplicitField } from '../../shared/core/browser-run-promise'
+import { isSecretFieldName } from '../../shared/core/browser-recording'
+import { BROWSER_WORK_CARD_WORDS, pressValueShowable, type AdhocPlanWrite, type HeldWriteShape } from './browser-frame-writes'
 
 type FormSend = NonNullable<BrowserBrowseElement['sends']>
 /** A hidden field sent with another value than any the preview saw. `brief`: short enough for the card to say both. */
@@ -18,6 +20,8 @@ export interface CarriedElsewhere { name: string; was: string; now: string; brie
 type PlannedWrite = Pick<AdhocPlanWrite, 'method' | 'path' | 'max' | 'fields'> & { query?: string | null }
 
 const BRIEF_MAX = 40
+const LATE_MAX = 10
+const cut = (text: string, max: number) => (text.length > max ? `${text.slice(0, max)}…` : text)
 const OPEN_PART_RE = /\{[^}]*\}/
 
 export function createFormSends() {
@@ -28,6 +32,11 @@ export function createFormSends() {
   /** A value as it is compared: a form sends its line breaks as CRLF, whatever the page holds. */
   const said = (values: readonly string[]) => values.map(v => v.replace(/\r\n?/g, '\n')).join('\n')
   const compared = (s: FormSend, varies: readonly string[]) => (s.carries ?? []).filter(([name]) => !varies.includes(name)).map(([name, values]) => [name, said(values)] as const)
+  const formsOf = (shape: HeldWriteShape) => {
+    const as = shape.fields.get('_method')?.[0]
+    const to: PlannedWrite = { method: 'POST', path: shape.path, query: shape.query, max: 1, fields: as !== undefined ? { _method: browserOverrideMethod(as) } : {} }
+    return [...seen.values()].filter(s => meets(to, s, true))
+  }
   return {
     saw(page: Pick<BrowserPageSnapshot, 'elements'>): void {
       for (const { sends } of page.elements) if (sends) seen.set(JSON.stringify(sends), sends)
@@ -50,13 +59,26 @@ export function createFormSends() {
     },
     /** The hidden fields of a write about to be sent that are not as one of the preview's forms for that address held them, all together (the nearest one's differences). */
     elsewhere(shape: HeldWriteShape, varies: readonly string[]): CarriedElsewhere[] {
-      const as = shape.fields.get('_method')?.[0]
-      const to: PlannedWrite = { method: 'POST', path: shape.path, query: shape.query, max: 1, fields: as !== undefined ? { _method: browserOverrideMethod(as) } : {} }
-      const differs = [...seen.values()].filter(s => meets(to, s, true)).map(form => compared(form, varies).flatMap(([name, was]) => {
+      const differs = formsOf(shape).map(form => compared(form, varies).flatMap(([name, was]) => {
         const sent = shape.fields.get(name), now = said(sent ?? [])
         return sent && now !== was ? [{ name, was, now, brief: was.length <= BRIEF_MAX && now.length <= BRIEF_MAX }] : []
       }))
       return differs.sort((a, b) => a.length - b.length)[0] ?? []
+    },
+    /**
+     * What a write sent that the preview could not see: a field its form there did not have, put in at the send by the page's
+     * program (one it had hidden, empty or not, is asked about: `elsewhere`). For the card's closer look alone, and nothing is
+     * asked: a token's value is not told.
+     */
+    late(shape: HeldWriteShape): string[] {
+      const forms = formsOf(shape)
+      if (forms.length === 0) return []
+      return [...shape.fields].flatMap(([name, sent]) => {
+        const value = sent.filter(v => v !== '').join('、')
+        const known = forms.some(f => f.shows?.includes(name) || f.carries?.some(([n]) => n === name))
+        if (value === '' || known || browserPromiseImplicitField(name) || isSecretFieldName(name) || !pressValueShowable(name + value)) return []
+        return [BROWSER_WORK_CARD_WORDS.sentUnseen(cut(name, 80), cut(value, 80))]
+      }).slice(0, LATE_MAX)
     },
   }
 }

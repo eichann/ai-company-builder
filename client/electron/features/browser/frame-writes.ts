@@ -200,6 +200,8 @@ export interface FrameWriterDeps {
   known?: ReadonlyArray<{ label: string; value: string }>
   /** The hidden fields of a write that are not as in the preview (browser-form-sends.ts): asked about before it leaves. */
   carried?: (shape: HeldWriteShape) => CarriedElsewhere[]
+  /** Told of each write that left, whatever the site answers. */
+  left?: (shape: HeldWriteShape) => void
   /** What may name an item written to: whether the plan's card showed any, and the values that may say one (absent: the promise alone). */
   targets?: { shown: ReadonlySet<number>; values: ReadonlyArray<{ label: string; value: string }> }
   /** The person's own of them: one sent empty is named afterwards (`sentEmpty`). A value only seen in the preview is not: emptying it may be the task. */
@@ -678,6 +680,7 @@ export function createFrameWriter(deps: FrameWriterDeps) {
       else keep({ line, outcome: 'not-sent', status: null, sent: null, path: null, answerText: null, why: permitted ? 'stopped-before-send' : 'no-permit' }, 'not-sent')
       return fail
     }
+    deps.left?.(shape)
     const write = (permitted as BrowserFramePermit | null)?.write ?? 0
     const ids = { write: permitted ? write : null, permittedAt: (permitted as BrowserFramePermit | null)?.permittedAt ?? null }
     const answer = outcome.answer
