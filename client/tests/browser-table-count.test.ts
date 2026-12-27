@@ -12,8 +12,8 @@ import type { CsvSource } from '../shared/browser-csv'
 const never = new AbortController().signal
 const file = (text: string | Uint8Array): CsvSource => async function* () { yield Buffer.from(text as string) }
 
-interface Point { fits?: boolean; items?: unknown[]; headings?: number; column?: number | null; notRows?: number[]; /** Asked lines not answered. */ silent?: number[]; more?: unknown[]; condition?: unknown }
-interface Given { target: { outside: string }; page: { outside: string }; ask: number[]; again?: { notNumbers: number[] } }
+interface Point { fits?: boolean; items?: unknown[]; headings?: number; column?: number | null; notRows?: number[]; /** Asked lines not answered. */ silent?: number[]; more?: unknown[]; condition?: unknown; brackets?: unknown }
+interface Given { target: { outside: string }; page: { outside: string }; ask: number[]; again?: { notNumbers: number[]; brackets?: number[] } }
 
 /** `points`: the answer to each question, `notRows` of the asked lines left out and the others taken as rows. */
 async function count(text: string | Uint8Array, points: Point | Point[], asked: { target?: string; items?: string[]; take?: TakeLimits } = {}) {
@@ -25,7 +25,7 @@ async function count(text: string | Uint8Array, points: Point | Point[], asked: 
     given.push(m)
     return `はい。${JSON.stringify({
       fits: p.fits ?? true, items: p.items ?? ['count', 'sum'], headings: p.headings ?? 1, column: p.column === undefined ? 3 : p.column,
-      asked: [...m.ask.filter(l => !p.silent?.includes(l)).map(line => ({ line, row: !p.notRows?.includes(line) })), ...(p.more ?? [])], condition: p.condition ?? { kind: 'none' },
+      asked: [...m.ask.filter(l => !p.silent?.includes(l)).map(line => ({ line, row: !p.notRows?.includes(line) })), ...(p.more ?? [])], condition: p.condition ?? { kind: 'none' }, brackets: p.brackets,
     })}`
   }, never, asked.take)
   return { answer, given }
@@ -72,7 +72,7 @@ test('a name that holds 計 is a row like any other', async () => {
 
 test('money given back is taken off, however it is written', async () => {
   for (const back of ['"-1,200"', '"(1,200)"', '"（1,200）"', '"▲1,200"', '"△ 1,200"', '"¥▲1,200"', '"(¥1,200)"', '"△1,200円"', '（１，２００円）'.replace('，', '')]) {
-    assert.deepEqual(values((await count(table(...PLAIN, `2026/12/5,大野,${back}`), {})).answer), [5, 6600], back)
+    assert.deepEqual(values((await count(table(...PLAIN, `2026/12/5,大野,${back}`), { brackets: 'minus' })).answer), [5, 6600], back)
   }
 })
 
@@ -85,11 +85,23 @@ test('what is no number for certain gives no sum, and cannot be left out to get 
   }
 })
 
-test('brackets are taken off and told of; in a file that writes its minus otherwise they are something else', async () => {
-  const bracket = '2026/12/5,大野,(1200)'
-  for (const minus of ['-5', '△5']) assert.equal(values((await count(table(...PLAIN, bracket, `2026/12/6,加藤,${minus}`), {})).answer), 'cells-not-numbers', minus)
-  const { answer } = await count(table(...PLAIN, bracket, '2026/12/6,加藤,（100）'), {})
-  assert.deepEqual(answer.ok && [answer.values, answer.proof.brackets], [[6, 6500], 2])
+test('brackets are a minus only when the AI says so, shown the rows that have them; else there is no sum', async () => {
+  const bracket = '2026/12/5,大野,(1200)', two = table(...PLAIN, bracket, '2026/12/6,加藤,（100）')
+  const { answer, given } = await count(two, [{}, { brackets: 'minus' }])
+  assert.deepEqual(answer.ok && [answer.values, answer.proof.brackets, given.map(g => g.again?.brackets)], [[6, 6500], 2, [undefined, [6, 7]]])
+  // The table of the trial that was added up wrongly: 「※（ ）は内数」.
+  const part = `※（ ）は内数,,\n${two}`
+  for (const brackets of [null, undefined, 'part', true]) assert.equal(values((await count(part, [{ headings: 2, brackets: 'minus' }, { headings: 2, brackets }])).answer), 'cells-not-numbers', `${brackets}: said before the rows were shown is not said`)
+  const far = await count(table(...Array.from({ length: 200 }, (_, i) => `2026/12/1,${i},${i === 100 ? '(5)' : 7}`)), { brackets: 'minus' })
+  assert.match(far.given[1].page.outside, /^102: .*\(5\)$/m, 'a row in the middle is shown too')
+  const wide = (i: number) => `2026/12/1,${i},${i === 100 ? '(5)' : 7},${Array(12).fill(`${i}${'長'.repeat(58)}`).join(',')}`
+  const full = await count(`日付,名前,金額,${Array.from({ length: 12 }, (_, i) => `列${i}`).join(',')}\n${Array.from({ length: 200 }, (_, i) => wide(i)).join('\n')}`, { brackets: 'minus' })
+  assert.match(full.given[1].page.outside, /^102: .*\(5\)/m, 'and where not every line has room')
+  assert.deepEqual((await count(two, { items: ['count', null], column: null })).given.length, 1, 'no sum, no question')
+})
+
+test('in a file that writes its minus otherwise brackets are something else, whatever the AI says', async () => {
+  for (const minus of ['-5', '△5']) assert.equal(values((await count(table(...PLAIN, '2026/12/5,大野,(1200)', `2026/12/6,加藤,${minus}`), { brackets: 'minus' })).answer), 'cells-not-numbers', minus)
 })
 
 test('numbers as they are written: commas, 円, full-width, decimals', async () => {
