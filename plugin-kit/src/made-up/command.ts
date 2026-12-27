@@ -13,7 +13,7 @@ import { checkFolder } from '../checker'
 import { inOrder, onThisPc, runsThis } from '../look/judges'
 import { decisionsOf } from './decisions'
 import { placeDecisions, writtenRules, type Ask, type Texts } from './find'
-import { madeUpPage, shownLines } from './page'
+import { madeUpPage, sectionsOf } from './page'
 
 /** Each of the two questions: 40-100 seconds in the trial. */
 const LONGEST_MS = 300_000
@@ -46,7 +46,7 @@ export async function madeUpCommand(dir: string, from: readonly string[], report
     const file = out ?? join('.acb-kit', 'made-up', `${basename(resolve(dir)).replace('@', '-')}.html`)
     mkdirSync(dirname(resolve(file)), { recursive: true })
     writeFileSync(file, madeUpPage(page))
-    const lines = shownLines(page)
+    const lines = sectionsOf(page).flatMap(s => [...s.waits, ...s.lines])
     console.log(`AI が決めた事 ${lines.length}件: ${file}（開くだけで見られます）`)
     for (const l of lines) console.log(`- ${l.text}`)
     return 0

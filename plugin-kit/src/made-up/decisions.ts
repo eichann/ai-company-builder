@@ -23,6 +23,8 @@ export interface Decision {
   /** What the words it comes from must hold: the number with its unit, and one of the people told. */
   number?: { value: number; unit: '日' | '時' | '円' }
   people: string[]
+  /** Someone told after a while: where it stands still, how long, who. */
+  wait?: { state: string; long: string; told: string }
   /** Told only when the AI has stopped. */
   aiStopped: boolean
 }
@@ -57,7 +59,7 @@ export function decisionsOf(manifest: PluginManifest, types: Readonly<Record<str
       const told = uniq(w.notify.map(word)).join('・')
       out.push({
         kind: 'time', text: `「${state(w.state)}」で${long}たつと、${told}に知らせます`, detail: `「${t.label}」の知らせ「${w.say}」${hours !== null ? '。時間は、働く時間だけを数えます' : ''}`,
-        group: `wait|${told}`, part: `「${state(w.state)}」${long}`,
+        group: `wait|${t.name}|${w.state}|${long}|${told}`, part: '', wait: { state: state(w.state), long, told },
         number: hours !== null ? { value: hours, unit: '時' } : { value: days as number, unit: '日' },
         // The one whose work it is, is never named by the person: 「私に」.
         people: w.notify.filter(n => n !== 'assignee').map(word), aiStopped: aiTurnStates(t).has(w.state),
@@ -113,16 +115,14 @@ export function decisionsOf(manifest: PluginManifest, types: Readonly<Record<str
   return DECISION_KINDS.flatMap(k => out.filter(d => d.kind === k))
 }
 
-/** Lines alike as one, with every number still in it: the longest wait is not to hide in 「6か所」. */
-export function joined(list: readonly Decision[]): Array<{ kind: DecisionKind; text: string; details: string[] }> {
+/** Lines alike as one. */
+export function joined(list: readonly Decision[]): Array<{ text: string; details: string[] }> {
   const groups = new Map<string, Decision[]>()
   for (const d of list) groups.set(d.group, [...(groups.get(d.group) ?? []), d])
   return [...groups.values()].map(g => {
     const [first] = g
     const parts = uniq(g.map(d => d.part)).join('')
-    const text = g.length === 1 || first.part === '' ? first.text
-      : first.group.startsWith('wait|') ? `止まったままだと、${first.group.slice(5)}に知らせます：${uniq(g.map(d => d.part)).join('、')}`
-        : first.text.replace(first.part, () => parts)
-    return { kind: first.kind, text, details: uniq(g.map(d => d.detail)) }
+    const text = first.part === '' ? first.text : first.text.replace(first.part, () => parts)
+    return { text, details: uniq(g.map(d => d.detail)) }
   })
 }

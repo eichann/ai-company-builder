@@ -8,7 +8,7 @@ import { SAMPLE_DIR } from '../src/create'
 import { madeUpCommand } from '../src/made-up/command'
 import { decisionsOf, joined, type Decision } from '../src/made-up/decisions'
 import { placeDecisions, saysNumber, writtenRules, type Ask } from '../src/made-up/find'
-import { madeUpPage, shownLines } from '../src/made-up/page'
+import { madeUpPage, sectionsOf } from '../src/made-up/page'
 import { parseTypeFile } from '../../shared/core/record-types'
 import { checkFolder } from '../src/checker'
 
@@ -79,12 +79,13 @@ test('日数・金額・見る人・押す人を宣言から全部出し、ふ�
   assert.deepEqual(all.filter(d => d.aiStopped).map(d => d.text), ['「読み取り」で4時間たつと、担当に知らせます'])
 })
 
-test('同じ相手への知らせは1行に束ね、どこで何日かは全部その行に残る', () => {
-  const lines = shownLines({ title: '手配', placed: none(all), written: [{ say: '早い順に当てる', where: '希望日が早い順' }] })
-  assert.equal(lines.some(l => l.text === '止まったままだと、担当に知らせます：「届くのを待つ」5営業日、「承認待ち」15営業日'), true)
-  // The written rule changes what comes out: before the days, after who may.
-  assert.equal(lines.findIndex(l => l.text === '早い順に当てる') < lines.findIndex(l => l.text.includes('営業日')), true)
-  assert.equal(lines.some(l => l.text.includes('読み取り')), false, 'an AI that stopped is only a number to open')
+test('見出しごとに分け、無い見出しは出さない。知らせは「どこで・どのくらいで・だれに」が1件ずつ残る', () => {
+  const written = [{ say: '早い順に当てる', where: '希望日が早い順' }]
+  const sections = sectionsOf({ title: '手配', placed: none(all), written })
+  assert.deepEqual(sections.map(s => [s.head, s.lines.length]), [['お金', 1], ['見る人', 2], ['押す人', 4], ['手順の決まり', 1], ['知らせる時・始める時', 0]])
+  // The one for an AI that stopped is only a number to open.
+  assert.deepEqual(sections.at(-1)!.waits.map(d => Object.values(d.wait!)), [['承認待ち', '1営業日', '承認する課長'], ['届くのを待つ', '5営業日', '担当'], ['承認待ち', '15営業日', '担当']])
+  assert.deepEqual(sectionsOf({ title: '手配', placed: [], written }).map(s => s.head), ['手順の決まり'])
   const alike = joined(decisionsOf(manifest, { a: RULE, b: { ...RULE, name: 'b', label: '仕入れ先' } }).filter(d => d.kind === 'see'))
   assert.deepEqual(alike.map(l => l.text), ['「手配の決まり」「仕入れ先」は、見る人を絞っていません'])
 })
@@ -150,9 +151,10 @@ test('ページ: すぐ見えるのは元の言葉が無い物だけ。元の言
   const html = madeUpPage({ title: '手配', written: [], placed: all.map((decision, i) => (i === 0 ? { decision, from: 'source', quote: '<b>10万円</b>以上' } : { decision, from: 'none', quote: null })) })
   assert.match(html, /<summary>元の言葉があった物 1件<\/summary>/)
   assert.match(html, /&lt;b&gt;10万円/)
-  const atOnce = html.replace(/<style>[\s\S]*?<\/style>/, '').replace(/<div class="in">[\s\S]*?<\/div>|<details class="more">[\s\S]*?<\/details>/g, '')
+  const atOnce = html.replace(/<style>[\s\S]*?<\/style>/, '').replace(/<div class="in">[\s\S]*?<\/div>|<details class="(?:more|all)">[\s\S]*?<\/details>/g, '')
   assert.doesNotMatch(atOnce, /10万円|100,000|[a-z]+_[a-z]+|undefined|null/)
-  assert.match(atOnce, /「届くのを待つ」5営業日.*いつにするかは AI が決めました/)
+  assert.match(atOnce, /<h2>知らせる時・始める時<\/h2>.*<td>届くのを待つ<\/td><td>5営業日<\/td><td>担当<\/td>/)
+  assert.doesNotMatch(atOnce, /お金|手順の決まり<|読み取り/)
   assert.doesNotMatch(html, /<script|<details[^>]* open/)
 })
 
