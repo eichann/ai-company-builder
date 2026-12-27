@@ -36,7 +36,8 @@ export function readHeader(text: string): PartHeader | null {
   return { name: m[1], version: m[2] ?? null, needs, sha: m[4] ?? null, body: lf(text).slice(m[0].length) }
 }
 
-function kitText(file: string): string {
+/** A part's text as the kit has it (the tokens: the app's own). */
+export function kitText(file: string): string {
   if (file !== 'acb-tokens.css') return readFileSync(join(FROM, file), 'utf8')
   const tokens = ['primitives.css', 'theme.css'].map(f => readFileSync(join(REPO, 'shared', 'design-tokens', f), 'utf8')).join('\n')
   return `/* The app's design tokens (copied by acb-kit from shared/design-tokens; do not edit here). */\n${tokens}`
