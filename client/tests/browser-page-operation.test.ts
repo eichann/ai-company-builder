@@ -670,11 +670,11 @@ test('a page that saves each field on its own: a save kept back is told as not s
       async send(steps) { const s = await save(50).send(steps); if (s.sent) saved.set(ref, text); return s } }) }, 60)
     return same()
   }
-  const run = async (answers: string[]) => {
+  const run = async (answers: string[], left = 20) => {
     saved.clear()
     return filled({
       answers: [...answers, DONE], fields: 4, writeStartMs: 150, pressGapMs: 300, on: (_c, x) => { hooks = x.hooks },
-      frames: [{ frame: 1, method: 'PATCH', path: '/items/7', fields: {}, max: 20, used: 0, left: 20 }], act: async a => { await new Promise(r => setTimeout(r, 40)); return type(a) },
+      frames: [{ frame: 1, method: 'PATCH', path: '/items/7', fields: {}, max: left, used: 0, left }], act: async a => { await new Promise(r => setTimeout(r, 40)); return type(a) },
     })
   }
   const first = await run([FILL(fields(4))])
@@ -684,6 +684,9 @@ test('a page that saves each field on its own: a save kept back is told as not s
   const { writes } = first.jobs[1].material as { writes: Array<{ state?: string; outcome?: string }> }
   assert.match(JSON.stringify(writes), /保存されていません/)
   assert.deepEqual((trailOf(first)?.[0] as { fill: { names: string[] } }).fill.names.length, entry.filled)
+  // The same when the first save took the only unit.
+  const once = await run([FILL(fields(4)), FILL(fields(4))], 1)
+  assert.deepEqual([saved.size, once.told(1)[0].filled, once.told(2)[1].outcome, (trailOf(once)?.[0] as { fill: unknown }).fill], [1, 0, 'refused', { names: [], of: 4, last: 'unsaved' }])
   // Filling again would only lose saves again: refused, by singles all of it is saved.
   const whole = await run([FILL(fields(4)), FILL(fields(4)), ...fields(4).map(f => JSON.stringify({ do: 'type', ...f }))])
   assert.equal(whole.told(2)[1].outcome, 'refused')

@@ -253,7 +253,7 @@ export function createFrameWriter(deps: FrameWriterDeps) {
   let leftUnrecorded = false
   /** `abandon` ran: what was held is kept as unknown and the run is over (the end of the run need not wait again). */
   let gaveUp = false
-  /** A second write of one `fill` to the same frame was kept back in this run (`fill-once`). */
+  /** A save the page made of a `fill` did not leave in this run: a second one to the same frame (`fill-once`), or no unit left. */
   let fillKeptBack = false
   /** What this run made, by the frame that made it: only ids the server recorded (the same answers its permits read). */
   const made = new Map<number, Set<string>>()
@@ -361,6 +361,8 @@ export function createFrameWriter(deps: FrameWriterDeps) {
     }
     if ('mismatch' in picked) {
       const why: WorkWriteWhy = picked.mismatch === 'used-up' ? 'used-up' : picked.mismatch === 'made' ? 'not-made-here' : 'outside-frames'
+      // A save of a `fill`'s fields that found no unit left is as lost as one kept back below.
+      if (h.ofFill && why === 'used-up') fillKeptBack = true
       keep({ line: workRefusedWriteLine(shape.method, held.url, deps.host, picked.differs), outcome: 'refused', status: null, sent: null, path: null, answerText: null, why }, 'refused')
       return fail
     }
