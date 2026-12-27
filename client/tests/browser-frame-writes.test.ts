@@ -1305,6 +1305,43 @@ test('the number a site answered to a write goes on to the next site by its refe
   }
 })
 
+test('what the operator is handed: a carried value and what the preview read are marked as outside text with their letters unchanged, the person\'s own value (in the plan too) and the plan\'s sentence as written', () => {
+  const material = workMaterial({
+    phase: 'work', request: 't', person: { said: ['【急】'], values: [{ label: '件名', value: '【秋】会' }, { label: 'メモ', value: '【見本】の部屋', outside: true }] }, skill: false, items: [], steps: null,
+    plan: { summary: '【登録】する', affects: 'なし', values: [{ label: '空き', value: '【空】あり' }, { label: '名', value: '<<値1>>' }, { label: '同じ', value: '【秋】会' }, { label: '言葉', value: '【急】' }, { label: '運んだ', value: '【見本】の部屋' }, { label: '混ざり', value: '備考：<<値1>>' }, { label: '無い番号', value: '<<値9>>' }] }, frames: null, page: snapshot(), history: [], writes: [], notes: '', round: 1, rounds: 20,
+  }) as { person: unknown; plan: unknown }
+  assert.deepEqual(material.person, { said: ['【急】'], values: [{ number: 1, label: '件名', value: '【秋】会' }, { number: 2, label: 'メモ', value: { outside: '【見本】の部屋' } }] })
+  assert.deepEqual(material.plan, { summary: '【登録】する', affects: 'なし', values: [{ label: '空き', value: { outside: '【空】あり' } }, { label: '名', value: '<<値1>>' }, { label: '同じ', value: '【秋】会' }, { label: '言葉', value: '【急】' }, { label: '運んだ', value: { outside: '【見本】の部屋' } }, { label: '混ざり', value: { outside: '備考：<<値1>>' } }, { label: '無い番号', value: { outside: '<<値9>>' } }] })
+})
+
+test('the mark is on what the operator reads alone: a write is held to the carried value and the preview\'s as they are, on the press card and in the permit\'s check', async () => {
+  const plan = JSON.stringify({ do: 'plan', summary: '登録します', affects: '', values: [{ label: '部屋', value: '【西】201' }], writes: [{ method: 'POST', path: '/coupons', max: 1 }], unread: [] })
+  const world = workWorld({
+    promise: true, press: true, answers: [plan, CLICK_SAVE, DONE_PLAIN], saveBody: JSON.stringify({ title: '【秋】の部', room: '【西】201' }),
+    frameStart: b => ((b as { press?: number }).press === 1
+      ? { kind: 'ok', value: { ...started({ needsApproval: true, adhoc: true }), frames: [{ frame: 1, method: 'POST', path: '/coupons', fields: {}, max: 1, used: 0, left: 1, confirm: 'person', showAll: true }] } }
+      : { kind: 'refused', code: 'BROWSER_SKILL_DRAFT_PERSON_SENDS' }),
+  })
+  const words = world.wiring.work({
+    companyId: COMPANY, conversationId: 'conv-1', companyRoot: null, site: HOST, task: '登録して', skill: null, items: [],
+    values: [{ label: '件名', value: '【秋】の部', from: { site: 'list.example.test', at: '2026-12-27T01:00:00.000Z', line: '件名 | 【秋】の部' } }],
+    signal: new AbortController().signal, onCard: id => world.cards.push(id),
+  })
+  for (let i = 0; i < 400 && world.cards.length === 0; i++) await new Promise(resolve => setTimeout(resolve, 5))
+  await world.wiring.approve(COMPANY, FRAME_RUN, PLAN_HASH)
+  let view: BrowserWriteView | undefined
+  for (let i = 0; i < 400 && !view?.press; i++) { view = viewOf(world.wiring); await new Promise(resolve => setTimeout(resolve, 5)) }
+  await world.wiring.press(COMPANY, FRAME_RUN, view?.press?.seq ?? 0, true)
+  await words
+  const read = world.w.materials.at(-1) as { person: { values: unknown }; plan: { values: unknown } }
+  assert.deepEqual([read.person.values, read.plan.values], [[{ number: 1, label: '件名', value: { outside: '【秋】の部' } }], [{ label: '部屋', value: { outside: '【西】201' } }]])
+  assert.deepEqual(view?.press?.items, [{ label: '件名（サイトの欄：title）', value: '【秋】の部', byAi: false }, { label: '部屋（サイトの欄：room）', value: '【西】201', byAi: false }])
+  const promised = (world.w.promises[0] as { values: Array<{ digest: string }> }).values.map(v => v.digest)
+  const { fields } = world.w.checks[0] as { fields: Record<string, string> }
+  assert.deepEqual([fields.title, fields.room], promised)
+  assert.equal(world.w.site.requests.length, 1)
+})
+
 test('a value carried from another site: the card names where it was read before ［任せる］, the operator types it, the consultation AI is told nothing of it', async () => {
   const carried = createCarriedValues({ first: 1 })
   carried.keep({ userId: 'u-1', companyId: COMPANY, conversationId: 'conv-1' }, 'keihi.example.test', ['申請番号'], [{ value: { kind: 'code', value: '0012' }, line: '申請番号 | 0012' }])
@@ -1327,6 +1364,9 @@ test('a value carried from another site: the card names where it was read before
   await world.wiring.approve(COMPANY, FRAME_RUN, PLAN_HASH)
   assert.doesNotMatch((await words).words, /0012|申請番号/)
   assert.deepEqual(world.w.typed, ['0012'])
+  // The operator hears (the preview and the work) which value came from elsewhere; the person's own stays their word.
+  const told = (m: unknown) => (m as { person: { values: unknown } }).person.values
+  for (const m of world.w.materials) assert.deepEqual(told(m), [{ number: 1, label: '名前', value: { outside: '0012' } }, { number: 2, label: '件名', value: '見本' }])
 
   // A Skill that writes with no card first: stopped before the operator, the words saying how to go on.
   const pre = workWorld({ answers: [CLICK_SAVE, DONE_PLAIN], frameStart: () => ({ kind: 'ok', value: started({ needsApproval: false }) }) })
