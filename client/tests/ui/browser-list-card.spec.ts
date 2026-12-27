@@ -164,6 +164,15 @@ test('finished: what is not in is listed with why, put right in the table, and a
   expect(await calls(page)).toEqual(['go on'])
 })
 
+test('the table\'s words taken for a choice of the site\'s: every pair in sight on the first row\'s card and before the one press, with nothing opened', async ({ page }) => {
+  await openPreview(page, 'browser-list-card', q({ at: 'live', chosen: '1' }))
+  const said = page.getByText('表の言葉を、サイトの候補に合わせました。種類：仕入 → 仕入先、種類：外注 → 外注先')
+  await expect(said).toBeVisible()
+  await page.getByRole('button', { name: 'この1件を入れる' }).click()
+  await expect(page.getByRole('button', { name: '45件を入れる' })).toBeVisible()
+  await expect(said).toBeVisible()
+})
+
 test('a first row: what goes where, which column it came from, and its own press; then the table, with one press for exactly what it shows', async ({ page }) => {
   const state = await openPreview(page, 'browser-list-card', q({ at: 'live' }))
   await expect(page.getByText('1件目を入れます（50 件のうち）')).toBeVisible()

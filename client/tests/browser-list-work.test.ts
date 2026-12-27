@@ -176,7 +176,7 @@ function world(subject: Subject, over: Over = {}) {
       return { words: 'x' }
     } finally { running-- }
   }
-  const wire = () => wireBrowserLists({ server: () => 's', userId: () => 'u-1', work, api: server.requestsApi as never, store, log: { warn: () => {} } })
+  const wire = () => wireBrowserLists({ match: async () => null, server: () => 's', userId: () => 'u-1', work, api: server.requestsApi as never, store, log: { warn: () => {} } })
   let lists = wire()
   open.push(() => lists.clear())
   let card = ''
@@ -920,7 +920,7 @@ describe('a table still being read is begun only for the member who asked, while
     it(`${how}: ${begun ? 'begun' : 'no card, no run, nothing kept'}`, async () => {
       let [user, server]: [string | null, string] = ['u-1', 's']
       const [cards, ran, kept]: [string[], number[], unknown[]] = [[], [], []]
-      const wired = wireBrowserLists({
+      const wired = wireBrowserLists({ match: async () => null,
         server: () => server, userId: () => user, api: {} as never, log: { warn: () => {} }, work: async () => { ran.push(1); return { words: 'x' } },
         store: { save: (o: unknown) => { kept.push(o); return true }, all: () => [], tidy: () => {}, shown: () => {} } as never,
       })

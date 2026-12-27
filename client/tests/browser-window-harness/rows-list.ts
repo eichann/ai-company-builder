@@ -24,7 +24,7 @@ import type { Sites } from './sites'
 const STUCK_MS = 90_000
 const COMPANY = 'company-1'
 
-export interface ListSubject { page: string; bind: Record<string, string>; csv: string; columns: Array<{ column: string; label: string }>; submit: string; done: string; more: string }
+export interface ListSubject { page: string; bind: Record<string, string>; csv: string; columns: Array<{ column: string; label: string }>; submit: string; done: string; more: string; /** The Skill names no field: every one of them is on the card. */ showAll?: true }
 export const LIST_SUBJECTS: Record<'goods' | 'seats', ListSubject> = {
   goods: {
     page: '/rows/goods', bind: { nm: '品物の名前', plc: '置き場所', amt: '金額' }, submit: '登録', done: '登録しました', more: 'もう1件',
@@ -51,8 +51,12 @@ export async function openRowsList(o: {
   csv?: string
   /** The name of the page's `<meta>` that says whose account it is, where the Skill has one. */
   marker?: string
+  /** The AI that says which of a site's choices a table's words mean. */
+  match?: Parameters<typeof wireBrowserLists>[0]['match']
+  /** The words the operator chooses for a value, where the table says it another way. */
+  choose?: (value: string) => string
 }) {
-  const { shell, sites, subject } = o
+  const { shell, sites, subject, choose = v => v } = o
   // A window of its own: what goes wrong with one page never reaches the other.
   const win = shell.open({ partition: browserPartition(`user-${o.name}`, COMPANY, 'op.test'), site: { host: 'op.test', level: 'write', assetHosts: [] }, openedBy: 'ai', onClosed: () => {} })
   await win.whenLoaded!(new AbortController().signal)
@@ -76,7 +80,7 @@ export async function openRowsList(o: {
       return ok({
         runId: `bf_${String(runs).padStart(32, subject.submit === '登録' ? '0' : '1')}`, state: 'open', endReason: null, host: 'op.test', source: 'skill', skill: 'rows', planHash: `sha256:${'e'.repeat(64)}`,
         needsApproval: false, approval: 'pre_approved', createdAt: '', expiresAt: new Date(Date.now() + 3_600_000).toISOString(), endedAt: null,
-        frames: [{ frame: 1, method: 'POST', path: subject.page, query: null, fields: {}, max: 1, used: 0, left: 1, bind: subject.bind }], writes: [],
+        frames: [{ frame: 1, method: 'POST', path: subject.page, query: null, fields: {}, max: 1, used: 0, left: 1, ...(subject.showAll ? { confirm: 'person', listed: true, showAll: true } : { bind: subject.bind }) }], writes: [],
         approvalToken: null, afterRead: [], neverRead: [], ...(o.marker ? { accountMarker: o.marker } : {}),
       })
     },
@@ -102,10 +106,12 @@ export async function openRowsList(o: {
       if (through && el(subject.more)) return say({ do: 'click', ref: el(subject.more)!.ref })
       const next = m.person.values.find(v => !filled.has(v.label))
       if (next) {
-        const field = el(next.label)
+        // A choice made with buttons is there by its own words.
+        const field = el(next.label) ?? m.page.elements.find(e => e.role === 'radio' && e.name.outside === choose(next.value))
         if (!field) return say({ do: 'stop', why: 'blocked', unread: [] })
         filled.add(next.label)
-        return say(field.role === 'select' ? { do: 'select', ref: field.ref, option: next.value } : { do: 'type', ref: field.ref, text: next.value })
+        if (field.role === 'radio') return say({ do: 'click', ref: field.ref })
+        return say(field.role === 'select' ? { do: 'select', ref: field.ref, option: choose(next.value) } : { do: 'type', ref: field.ref, text: next.value })
       }
       sent = true
       return say({ do: 'click', ref: el(subject.submit)?.ref })
@@ -123,6 +129,7 @@ export async function openRowsList(o: {
     })
     let working: Promise<unknown> = Promise.resolve()
     const lists = wireBrowserLists({
+      match: o.match ?? (async () => null),
       changed: () => moved(),
       server: () => 's', userId: () => 'u-1', api: api as never,
       work: async (input) => { const run = works.work(input); working = run.catch(() => {}); const r = await run; words.push(r.words); return r },
@@ -145,6 +152,8 @@ export async function openRowsList(o: {
       const tool = createBrowserWorkTool(async () => ({ words: 'not a list' }), ['op.test'], i => list({ ...i, signal: new AbortController().signal, companyId: COMPANY, conversationId: null, companyRoot: path.join(root, 'company'), onCard: (id) => { card = id } }))
       return tool.execute({ site: 'op.test', task: '一覧を入れる', skill: 'rows', list: { file: '表/一覧.csv', columns: subject.columns } })
     },
+    /** The file with another table, for the next `start`. */
+    write: (csv: string) => fs.writeFileSync(path.join(root, 'company', '表', '一覧.csv'), csv),
     /** The app closed and opened again, as far as its parts go; `kept`: on another PC, which has nothing of it. */
     async reopen(kept = 'kept') {
       wired.lists.clear()
@@ -169,7 +178,11 @@ export async function openRowsList(o: {
           if (!v.busy && v.first?.places) {
             on.first?.(v)
             await act({ do: 'first', row: v.first.row, pressed: true })
-          } else if (!v.busy && v.phase === 'rest') await act({ do: 'press', edits: v.edits })
+          } else if (!v.busy && v.phase === 'rest') {
+            // The press comes from the card: after the list has said it waits for it.
+            await new Promise<void>(resolve => setImmediate(resolve))
+            await act({ do: 'press', edits: v.edits })
+          }
           await next
         } finally {
           clearTimeout(timer)

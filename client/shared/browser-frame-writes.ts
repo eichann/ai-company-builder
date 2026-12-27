@@ -25,6 +25,7 @@ import type { BrowserFrameView } from '../../shared/types/browser-frames'
 import { compareAfterRead, workMayAskAgain, type AfterReadResult, type WorkEnd, type WorkStopReason } from './browser-work-outcome'
 import type { BrowserWriteOutcome, BrowserWriteSteps } from './browser-runner'
 import type { HeldPart } from './browser-attach'
+import type { PageChoices } from './browser-choices'
 import type { EnteredField } from './browser-entered'
 import { pressValueShowable } from './shown-value'
 import { said } from './browser-point'
@@ -112,6 +113,8 @@ export interface HeldWritePage {
   headings(): Promise<ReadonlyMap<string, BrowserFieldHeading> | null>
   /** What the AI's actions entered in the run's pages so far, this one's as it stands now (browser-entered.ts). */
   entered?(): Promise<EnteredField[]>
+  /** What its fields one chooses from offer now, a field it no longer has as the run last saw it (browser-choices.ts). Null: it had some, and does not answer. */
+  choices?(): Promise<PageChoices | null>
   /** Its window is open while the operator is shown another one: the page shown says nothing of this write. */
   behind(): boolean
   /** Its window is gone: what the site did with the write can be told from no page of it. */
@@ -1102,6 +1105,7 @@ export const WORK_WRITE_WHY_WORDS = {
   'not-all-shown': '人が ACB で押して送る書き込みに、元の画面で確かめられず、カードで見せられない欄がありました（送っていません）',
   'other-account': 'サイトに入っている人が、作業を始めたときと違いました（送っていません）',
   'account-unread': 'サイトにだれが入っているか、読み取れませんでした（送っていません）',
+  'choices-differ': '選ぶ欄の言葉と送る値を、送る直前にもう一度確かめられませんでした（送っていません）',
   'fill-once': 'まとめて入力の間に、同じ送り先への2つ目の書き込みが出たので、送っていません。その分はサイトに保存されていません。欄を1つずつ入れ直してください',
   trial: '事前テストなので、送る直前で止めました（送っていません）。作業はここで終わりです',
 } as const

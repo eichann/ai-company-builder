@@ -31,6 +31,8 @@ export interface BrowserListView {
   busy: boolean
   /** Columns rewritten the way the site writes a number or a day: one cell before and after. */
   respelled?: Array<{ column: string; from: string; to: string }>
+  /** The table's words the AI took for a choice of the site's (「初級」 → 「初級講座」): shown before anything leaves. */
+  chosen?: Array<{ column: string; from: string; to: string }>
   /** What every row carries that no heading of the table shows: the column it repeats, or its one value. */
   beside?: Array<{ name: string; column: string } | { name: string; value: string }>
   /** The file the table came from, by its company path; `byAi`: the AI made it in this consultation. Absent: a list kept before this. */

@@ -396,6 +396,10 @@ export const LIST_WORDS = Object.freeze({
   notKept: 'まとめて任せるには、どこまで入れたかをこの PC に残す必要がありますが、この PC では安全に残せません。',
   openPlace: (name: string) => `サイトに入る「${name}」の値が、表のどの列から来るか分かりません。`,
   heldOther: (name: string) => `「${name}」に、表と違う値が入っていました`,
+  /** A cell that is no choice of the site's field, with what can be chosen there. */
+  noChoice: ({ name, cell, why, offers }: { name: string; cell: string; why: 'none' | 'twice'; offers: readonly string[] }) =>
+    (why === 'twice' ? `サイトの「${name}」では、「${cell}」がどの候補のことか1つに決まりません。` : `サイトの「${name}」に、「${cell || '（空）'}」はありません。選べるのは、${offers.slice(0, 8).map(o => `「${o}」`).join('')}${offers.length > 8 ? `など ${offers.length} 個` : ''}です。`),
+  choiceTwice: (name: string) => `サイトの「${name}」は、同じ言葉か同じ値の候補が2つあり、どれを入れるか1つに決まりません。`,
   badValue: '送る前に見せられない文字か、長すぎる値があります',
   first: (n: number, all: number, v: ListVerb) => `${n}件目を${v.goes}（${all} 件のうち）`,
   firstWorking: 'AI がサイトに入れています。送る前に止めて、ここでお見せします。',
@@ -404,6 +408,8 @@ export const LIST_WORDS = Object.freeze({
   firstNoColumn: '表にない値',
   firstPress: (verb: string) => `この1件を${verb}`,
   beside: (places: ReadonlyArray<{ name: string } & ({ column: string } | { value: string })>, past: boolean) => `どの行にも、次も${past ? '入れました' : '入ります'}：${places.map(p => ('column' in p ? `${p.name}（「${p.column}」と同じ値）` : `${p.name}「${p.value || '（空）'}」`)).join('・')}`,
+  /** Always in sight, never behind [くわしく]: another word than the table's. */
+  chosen: (pairs: ReadonlyArray<{ column: string; from: string; to: string }>) => `表の言葉を、サイトの候補に合わせました。${pairs.map(p => `${p.column}：${p.from} → ${p.to}`).join('、')}`,
   respelled: (columns: ReadonlyArray<{ column: string; from: string; to: string }>) => `${columns.map(c => `${c.column}（${c.from} → ${c.to}）`).join('・')}は、サイトの書き方で入れます。`,
   leftOut: (columns: readonly string[]) => `ファイルの${columns.map(c => `「${c}」`).join('・')}の列は、サイトに入れません。`,
   again: '残りをもう一度確かめる',

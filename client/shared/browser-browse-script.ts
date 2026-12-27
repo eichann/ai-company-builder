@@ -317,7 +317,7 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
       if (role === 'link') item.href = el.href
       if (role === 'textbox') item.value = clean(el.isContentEditable ? el.innerText : el.value)
       if (role === 'select') {
-        item.options = Array.from(el.options).slice(0, MAX_OPTIONS).map(o => clean(o.text))
+        item.options = Array.from(el.options).slice(0, MAX_OPTIONS).map(o => clean(o.label))
         item.optionsLeftOut = Math.max(0, el.options.length - MAX_OPTIONS)
       }
       if (role === 'checkbox' || role === 'radio') { const on = stateOf(el); if (on !== undefined) item.checked = on }
@@ -573,7 +573,7 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
   const fieldsNow = list => list.map(ref => {
     const el = refs[ref]
     if (!el || !el.isConnected || roleOf(el) === 'password') return null
-    if (el.tagName.toLowerCase() === 'select') return el.selectedOptions.length === 1 ? String(el.selectedOptions[0].text).replace(/\\s+/g, ' ').trim() : ''
+    if (el.tagName.toLowerCase() === 'select') return el.selectedOptions.length === 1 ? String(el.selectedOptions[0].label).replace(/\\s+/g, ' ').trim() : ''
     return String(el.isContentEditable ? el.innerText : el.value)
   })
   // A listed tick box, radio or option's state now (after a press): its role and state, null when gone or the page does not say.
@@ -831,7 +831,7 @@ export function browseSelectScript(ref: number, option: string): string {
   if (el.tagName.toLowerCase() !== 'select') return null
   if (el.matches(':disabled')) return 'disabled'
   const want = ${JSON.stringify(option)}
-  const found = Array.from(el.options).filter(o => String(o.text).replace(/\\s+/g, ' ').trim() === want)
+  const found = Array.from(el.options).filter(o => String(o.label).replace(/\\s+/g, ' ').trim() === want)
   if (found.length === 0) return 'no-such-option'
   if (found.some(o => o.value !== found[0].value)) return 'several-options'
   el.value = found[0].value

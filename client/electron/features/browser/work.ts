@@ -62,6 +62,7 @@ import type { BrowserFramesApi, BrowserLinesAnswer, BrowserRunsApi } from './lin
 import { sendEnd } from './pending-ends'
 import { logAmount, logId, safeLog } from '../../app-log'
 import type { PreviewOperator } from './preview'
+import type { PageChoices } from '../../../shared/browser-choices'
 import { CARRIED_WORDS, carriedUnseen, carriedWordsForAi, type WorkValue } from '../../../shared/browser-carried'
 import type { Pointed } from '../../../shared/browser-point'
 import { createOperatorRuns, lookAfterSend, type OperatorDeps, type WorkAttach } from './work-operator'
@@ -118,7 +119,9 @@ export interface BrowserWorkRow extends WriterApplication, Pick<WriterPromise, '
    */
   sameAccount(mark: string): boolean
   /** What became of the run once it got that far (never called: the answer's words say why it did not). */
-  ended(outcome: WorkOutcome<FrameWriteRecord>): void
+  ended(outcome: WorkOutcome<FrameWriteRecord>, choices?: PageChoices): void
+  /** What the site is sent for a value chosen by its words, by field (browser-choices.ts). */
+  sentFor?: Readonly<Record<string, string>>
 }
 
 export interface BrowserWorkInput {
@@ -547,7 +550,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       const digest = (v: string) => `hmac:${createHmac('sha256', runKey).update(browserPromiseValueKey(v), 'utf8').digest('hex')}`
       const built = buildBrowserRunPromise({
         // A plan exists only from a preview, which runs only for a run with a card: a pre-approved run promises nothing read.
-        frames: workFrames(run.frames), person: input.values ?? [], preview: plan ? workPlanPromiseValues(plan.values, input.values ?? []) : null, decisions: decided ? ['proceed'] : [], digest,
+        frames: workFrames(run.frames), person: input.values ?? [], preview: plan ? workPlanPromiseValues(plan.values, input.values ?? []) : null, decisions: decided ? ['proceed'] : [], digest, ...(input.row?.sentFor ? { sentFor: input.row.sentFor } : {}),
       })
       let promised: BrowserRunPromiseInput | null = null
       const actions = { n: 0, fill: false }
@@ -774,7 +777,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       // What became of the run, said once (browser-work-outcome.ts): the card (its 催促 too) and the AI's words only read it.
       const outcome = workOutcomeOf({ writes: records, ran: worked, inDoubt: writer.halted() === 'in-doubt', leftUnrecorded: writer.leftUnrecorded(), landed: landed !== undefined, reads, personButtons: workPersonButtons(run.frames) })
       const { end } = outcome
-      input.row?.ended(outcome)
+      input.row?.ended(outcome, win.choices?.())
       const answer = worked.kind === 'answer' ? worked.answer : null
       const checks = answer?.do === 'done' ? answer.checks : []
       // The numbers the site answered for what the run made, of the approved Skill's shape only (gap 20, 12/23).

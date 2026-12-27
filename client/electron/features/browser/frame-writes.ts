@@ -37,6 +37,7 @@ import type { BrowserRunWriteOutcome, BrowserRunWriteStep } from '../../../../sh
 import { browserWriteAnswerKind, browserWriteTarget } from '../../../../shared/core/browser-frame-match'
 import type { BrowserFramePermit, BrowserFramePermitRequest } from '../../../../shared/types/browser-frames'
 import type { BrowserLinesAnswer } from './lines-api'
+import { choicesAgree, type PageChoices } from '../../../shared/browser-choices'
 import { unseenFields } from '../../../shared/browser-entered'
 import type { BrowserWriteAsk } from '../../../shared/browser-line-writes'
 import { browserHeldWriteFingerprint } from '../../../../shared/core/browser-press'
@@ -92,9 +93,9 @@ export interface WriterPress {
  */
 export interface WriterApplication {
   /** `headings`: the page's names of its fields, for a write nobody declared the fields of (`showAll`). */
-  let(q: { frame: WorkFrame; shape: HeldWriteShape; line: string; headings?: ReadonlyMap<string, BrowserFieldHeading> }): Promise<{ id: string; part: string } | { why: WorkWriteWhy }>
+  let(q: { frame: WorkFrame; shape: HeldWriteShape; line: string; headings?: ReadonlyMap<string, BrowserFieldHeading>; choices?: PageChoices }): Promise<{ id: string; part: string } | { why: WorkWriteWhy }>
   /** Told of a write already refused because it broke the run's promise; it changes nothing about the refusal. */
-  broke?(q: { frame: WorkFrame; shape: HeldWriteShape }): void
+  broke?(q: { frame: WorkFrame; shape: HeldWriteShape; choices?: PageChoices }): void
 }
 
 /**
@@ -115,6 +116,9 @@ function heldFingerprint(held: HeldPageWrite, sha256Hex: (d: Uint8Array) => stri
     return browserHeldWriteFingerprint({ method: held.method, address, contentType: held.contentType, body }, sha256Hex)
   } catch { return null }
 }
+
+/** What the page of a held write offers to choose from; a page that is not known offers nothing. */
+const choicesOf = async (page: HeldPageWrite['page']): Promise<PageChoices | null> => (page?.choices ? page.choices().catch(() => null) : new Map())
 
 /** A `Location` as an absolute address, read against the address the write went to (unreadable: as given, which is then away). */
 const absoluteFrom = (location: string, base: string): string => {
@@ -448,7 +452,8 @@ export function createFrameWriter(deps: FrameWriterDeps) {
       let verdict = verdictNow()
       if (verdict.kind === 'broken') {
         keep({ line: workBrokenWriteLine(line, frame, verdict, Object.keys(c.fields)), outcome: 'refused', status: null, sent: null, path: null, answerText: null, why: 'outside-promise' }, 'refused')
-        deps.application?.()?.broke?.({ frame, shape })
+        const holder = deps.application?.()
+        if (holder?.broke) holder.broke({ frame, shape, choices: await choicesOf(held.page) ?? undefined })
         return fail
       }
       // Every field of a write they send themselves is on its card already.
@@ -569,11 +574,13 @@ export function createFrameWriter(deps: FrameWriterDeps) {
     }
     // A run for one application: only a write the application's holder lets go, named in the permit.
     let application: { id: string; page: number; part: string } | undefined
+    let choices: PageChoices | null = null
     if (holder) {
       h.asking = true
       asking++
+      choices = await choicesOf(held.page)
       // Without the promise nothing checked what it holds; and it is the member's one press, never a second one here.
-      const answer = check && !pressRef ? await holder.let({ frame, shape, line, ...(headings ? { headings } : {}) }).catch(() => ({ why: 'no-permit' as const })) : { why: 'no-permit' as const }
+      const answer = check && !pressRef ? await holder.let({ frame, shape, line, ...(headings ? { headings } : {}), ...(choices ? { choices } : {}) }).catch(() => ({ why: 'no-permit' as const })) : { why: 'no-permit' as const }
       asking--
       askEnded = performance.now()
       h.asking = false
@@ -601,6 +608,8 @@ export function createFrameWriter(deps: FrameWriterDeps) {
     let permit: BrowserFramePermit | null = null
     /** The account kept it back inside `ready`, before any permit. */
     let keptBack: AccountStop | null = null
+    /** The words and values of its choices were not the same any more, or did not answer. */
+    let choicesDiffer = false
     let askedMono = 0
     let askedWall = 0
     const outcome = await held.send({
@@ -629,7 +638,11 @@ export function createFrameWriter(deps: FrameWriterDeps) {
         h.permittedAt = typeof a.value.permittedAt === 'string' ? a.value.permittedAt : null
         // The unit is the server's now (never given back, also when this write is not sent).
         frame.left = Math.max(0, frame.left - 1)
-        return true
+        if (application) {
+          const now = await choicesOf(held.page)
+          choicesDiffer = !choices || !now || !choicesAgree(shape.fields, choices, now)
+        }
+        return !choicesDiffer
       },
       // The last check, synchronously right before the request leaves: the permit still fresh on both clocks, the run going.
       beforeSend: () => {
@@ -654,7 +667,7 @@ export function createFrameWriter(deps: FrameWriterDeps) {
       if (permitted && !(await report(permitted.write, 'not_sent', 'permit-late'))) halt('in-doubt')
       const why = keptBack as AccountStop | null
       if (why) keep({ line, outcome: 'refused', status: null, sent: null, path: null, answerText: null, why }, 'refused')
-      else keep({ line, outcome: 'not-sent', status: null, sent: null, path: null, answerText: null, why: permitted ? 'stopped-before-send' : 'no-permit' }, 'not-sent')
+      else keep({ line, outcome: 'not-sent', status: null, sent: null, path: null, answerText: null, why: choicesDiffer ? 'choices-differ' : permitted ? 'stopped-before-send' : 'no-permit' }, 'not-sent')
       return fail
     }
     const write = (permitted as BrowserFramePermit | null)?.write ?? 0

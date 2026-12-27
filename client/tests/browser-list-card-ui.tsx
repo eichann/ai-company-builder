@@ -78,7 +78,7 @@ const phase: BrowserListView['phase'] = at === 'first' ? 'first' : at === 'befor
 
 /** Main's half stood in for: the first row waits for its press, then the rest; a login stop goes on when the window comes back. */
 let live: BrowserListView = {
-  title: TRAINING ? '研修の席を予約する' : '取引先を登録する', siteLabel: 'daicho.example.test', verb: '入れる', table, edits: NO_LIST_EDITS, states: { 0: { state: 'sending' } }, phase: 'first', busy: false, file: { path: '取引先/一覧.csv', byAi: true }, leftOut: ['メモ'], respelled: [{ column: '年間見込み', from: '1,200', to: '1200' }],
+  title: TRAINING ? '研修の席を予約する' : '取引先を登録する', siteLabel: 'daicho.example.test', verb: '入れる', table, edits: NO_LIST_EDITS, states: { 0: { state: 'sending' } }, phase: 'first', busy: false, file: { path: '取引先/一覧.csv', byAi: true }, leftOut: ['メモ'], respelled: [{ column: '年間見込み', from: '1,200', to: '1200' }], ...(params.get('chosen') === '1' ? { chosen: [{ column: '種類', from: '仕入', to: '仕入先' }, { column: '種類', from: '外注', to: '外注先' }] } : {}),
   first: { row: 0, nth: 1, places: [...table.columns.map((c, i) => ({ column: c, name: c, value: table.rows[0][i] })), { column: null, name: 'status', value: 'open' }] },
 }
 if (at.startsWith('live-login')) live = { ...live, first: undefined, phase: 'stopped', stop: { kind: 'login', row: 22 }, ...(at === 'live-login' ? { accountUnchecked: true as const } : {}), states }

@@ -162,7 +162,7 @@ const PHASE_STATE: Record<BrowserListView['phase'], InfoCardState> = { first: 'a
  * each row stands, in words; a stop says which row, why, and what to do.
  * Draws what it is given: the rules are shared/browser-list.ts, what may be sent is the server's.
  */
-export const BrowserListCard = memo(function BrowserListCard({ title, siteLabel, verb, table, edits, states, phase, person, ended, stop, first, accountUnchecked, cameBack = false, beside = [], respelled = [], leftOut = [], file, leaving, message, busy = false, onFirst, onSkip, onTakeBefore, onEdits, onPress, onCancel, onPause, onAnswer, onOpenSite, onGoOn, onOpenFile }: BrowserListCardProps) {
+export const BrowserListCard = memo(function BrowserListCard({ title, siteLabel, verb, table, edits, states, phase, person, ended, stop, first, accountUnchecked, cameBack = false, beside = [], respelled = [], chosen = [], leftOut = [], file, leaving, message, busy = false, onFirst, onSkip, onTakeBefore, onEdits, onPress, onCancel, onPause, onAnswer, onOpenSite, onGoOn, onOpenFile }: BrowserListCardProps) {
   // A first row held for the member's press has gone nowhere yet, whatever the run calls it.
   const view = listTableView(table, edits, first?.places ? { ...states, [first.row]: { state: 'todo' } } : states, person)
   const v = listVerb(verb)
@@ -208,6 +208,7 @@ export const BrowserListCard = memo(function BrowserListCard({ title, siteLabel,
     ...(ownCard?.why ? [ownCard.why] : []), ...(person?.byAi && (choosing || ownCard) ? [W.madeByAi] : []), ...(ownCard && atOnce !== null && ownCard.of === undefined ? [atOnce] : []),
     // The first rows say what the others will be like, so theirs are looked at with whatever is odd about them.
     ...(ownCard ? whyAlone(view.rows[ownCard.row]).filter(why => ownCard.of !== undefined || why !== W.otherShape) : []), ...(choosing && byYou.length > 0 ? [W.seenByYou(byYou)] : []), ...(choosing && tooMany ? [W.tooMany] : []),
+    ...(chosen.length > 0 && (ownCard || choosing) ? [W.chosen(chosen)] : []),
   ]
   const more = [
     ...(ownCard && ownCard.of === undefined ? [W.firstNote] : []), ...(phase === 'running' ? [W.runningNote] : []), ...(choosing ? [W.sameOnly, W.editNote] : []),

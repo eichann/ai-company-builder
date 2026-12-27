@@ -930,6 +930,7 @@ export function createBrowserWindowShell(options: {
           await settle(signal, false, operated())
         },
         pageClean,
+        choices: pages.choices,
         inSiteWindow: () => operated() !== first,
         signingIn,
         closed,

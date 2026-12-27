@@ -12,6 +12,7 @@
  * Pure: main's loop (electron/features/browser/browse.ts), the shell's window (electron/browser-window.ts), the tool
  * (electron/browser-request/inspect-tool.ts) and tests import it. No site word: everything here is every company's.
  */
+import type { PageChoices } from './browser-choices'
 import { outsideValue, type OutsideValue } from '../../shared/core/outside-text'
 import { browserRunAddressPattern, browserRunLabel, type BrowserRunLogStep } from '../../shared/core/browser-run-log'
 import { BROWSER_RUN_BUDGETS } from '../../shared/core/browser-run-budget'
@@ -630,6 +631,8 @@ export interface BrowserBrowseSurface {
   accountMarker?(meta: string): Promise<string | null>
   /** No frame the write gate does not see (as a run's `pageClean`). */
   pageClean(): boolean
+  /** What the pages' fields one chooses from offered in the last write run (browser-choices.ts); memory only. Absent: not known. */
+  choices?(): PageChoices
   /** The operator is shown a window the site opened, not the window's own page: it goes with the operator's use, a login in it too. */
   inSiteWindow?(): boolean
   /** On a company account screen or moving there (as a run's `signingIn`): `enter` then refuses. */
