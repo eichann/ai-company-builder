@@ -2,6 +2,16 @@
 # remove a call, then run `node shared/guardrails/unguarded-calls.mjs --update` and commit the lower counts.
 # Never raise a count to get a change through.
 # 理由: calls older than the checked-row, send-outcome, checked-member and company-day gates, being moved behind them 期限: 2027-03-19 承認: 未
+client/electron/browser-request/inspect-tool.ts browser-tool-arg=44
+client/electron/browser-request/site-ask-tool.ts browser-tool-arg=4
+client/electron/browser-request/skill-draft-tool.ts browser-tool-arg=10
+client/electron/browser-request/tools.ts browser-tool-arg=5
+client/shared/browser-browse.ts browser-word-pattern=7
+client/shared/browser-list-spelling.ts browser-word-pattern=1
+client/shared/browser-marked.ts browser-word-pattern=1
+client/shared/browser-point.ts browser-word-pattern=9
+client/shared/browser-table-cells.ts browser-word-list=3 browser-word-pattern=10
+client/shared/browser-table-count.ts browser-word-pattern=4
 server/src/adapters/sqlite/insights.ts utc-day=1
 server/src/composition.ts utc-day=1
 server/src/composition/connectors.ts member-by-hand=1

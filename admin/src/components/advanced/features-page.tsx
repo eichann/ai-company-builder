@@ -27,7 +27,7 @@ import { recordUseOf, recordUsesOf } from '../../../../shared/core/record-use'
  * Two stores answer it and nothing new is stored, and the server writes both of one choice together (`PUT …/record-use`): whether the company *can* use the kind is its feature (`features`, 使わない =
  * off), and what a member who never chose *sees* is the company's 最初の値 of 「使う記録」 (`record-switch-defaults`).
  * A member's own choice always wins over the 最初の値, so a change asks first and says how many screens it changes
- * (the members who never chose: the server's `following`). Features without a record switch (「会議のあとの更新案」)
+ * (the members who never chose: the server's `following`). Features without a record switch (「会議のあとの更新案」, 「仕事の説明」)
  * keep their on / off switch. Who may change them is the server's answer (`canEdit`); anyone else reads only.
  */
 
@@ -85,9 +85,8 @@ export function FeaturesPage() {
   const f = features.data ?? null
   const d = defaults.data ?? null
   const canEdit = !!f?.canEdit && !!d?.canEdit
-  // Features with no kind of record of their own keep their switch (today: 会議のあとの更新案). Not 仕事の説明 yet: no app
-  // screen has it, so its switch would turn on nothing anyone can use.
-  const ownSwitch = (Object.keys(FEATURE_WORDS) as FeatureId[]).filter((id) => id !== 'workStories' && !Object.values(RECORD_SWITCH_FEATURE).includes(id))
+  // Features a member chooses nothing about keep their switch: 会議のあとの更新案, and 仕事の説明 (in no menu: it begins in a consultation).
+  const ownSwitch = (Object.keys(FEATURE_WORDS) as FeatureId[]).filter((id) => !Object.values(RECORD_SWITCH_FEATURE).includes(id))
 
   const apply = async ({ which, to }: Asking) => {
     setBusy(which)

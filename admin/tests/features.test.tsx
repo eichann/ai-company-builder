@@ -171,17 +171,18 @@ describe('使う機能', () => {
     ])
   })
 
-  it('a feature with no kind of record: on at once, off after asking', async () => {
+  it.each(['afterMeeting', 'workStories'] as const)('a feature with no menu of its own (%s): off at first, on at once, off after asking', async (feature) => {
     const calls = stubApi(ownerCapabilities, featuresOf(), defaultsOf())
     renderInCompany(<FeaturesSettingsPage />)
-    const toggle = await screen.findByRole('switch', { name: FEATURE_WORDS.afterMeeting.name })
+    const toggle = await screen.findByRole('switch', { name: FEATURE_WORDS[feature].name })
+    expect(toggle).toHaveAttribute('aria-checked', 'false')
     await userEvent.click(toggle)
     await waitFor(() => expect(toggle).toHaveAttribute('aria-checked', 'true'))
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     await userEvent.click(toggle)
     await userEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'オフにする' }))
     await waitFor(() => expect(toggle).toHaveAttribute('aria-checked', 'false'))
-    expect(puts(calls)).toEqual([['features', { feature: 'afterMeeting', on: true }], ['features', { feature: 'afterMeeting', on: false }]])
+    expect(puts(calls)).toEqual([['features', { feature, on: true }], ['features', { feature, on: false }]])
   })
 
   it('someone the server does not let change them reads them only and sends nothing', async () => {
