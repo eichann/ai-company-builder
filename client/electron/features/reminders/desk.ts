@@ -20,9 +20,10 @@ import { companyToday } from '../../../../shared/core/company-day'
 import type { BrowserPageWords } from '../../../shared/browser-browse'
 import { pointPage } from '../../../shared/browser-point'
 import { readSeenRoute } from '../../../shared/browser-seen-route'
-import type { ReminderCard, ReminderChange, ReminderChoice, ReminderNeed, ReminderOnRecord } from '../../../shared/reminder-views'
+import { waitingOnSite } from '../../../shared/seen-on-site'
+import type { ReminderCard, ReminderChange, ReminderChoice, ReminderNeed, ReminderOnRecord, ReminderRow } from '../../../shared/reminder-views'
 import type { Answered, RemindersHttp } from './api'
-import { DEFAULT_TEXTS, DEFAULT_WAIT_HOURS, changedPlan, firstTimes, offerOf, onRecordOf, planAgain, planSteps, stepsOnPage, type Preview, type ReadStep, type ReminderAskInput, type ReminderPlan, type ReminderView } from './plan'
+import { DEFAULT_TEXTS, DEFAULT_WAIT_HOURS, changedPlan, firstTimes, offerOf, onRecordOf, planAgain, rowOf, shownOf, planSteps, stepsOnPage, type Preview, type ReadStep, type ReminderAskInput, type ReminderPlan, type ReminderView } from './plan'
 
 export const REMINDER_DESK_WORDS = {
   // To the AI, before anything is opened.
@@ -78,7 +79,7 @@ const GOES_ON: ReadonlySet<string> = new Set(['person', 'not_found', 'unsure_sen
 
 /** The field that says the record's thing still waits. Of two, which may answer differently, neither (as the look itself decides). */
 const waitsOn = (fields: Readonly<Record<string, { seenOnSite?: SeenOnSite }>>): SeenOnSite | null => {
-  const all = Object.values(fields).flatMap(f => (f.seenOnSite && Object.values(f.seenOnSite.means ?? {}).includes('waiting') ? [f.seenOnSite] : []))
+  const all = waitingOnSite(fields)
   return all.length === 1 ? all[0] : null
 }
 
@@ -273,7 +274,7 @@ export function createReminderDesk(deps: ReminderDeskDeps) {
       return {
         card() {
           if (!mine() || declined) return undefined
-          if (on) { const reminder = onRecordOf(on, { via: deps.service.name, again: null }); return reminder ? { is: 'on', reminder } : undefined }
+          if (on) { const reminder = onRecordOf(on, { via: deps.service.name, now: now(), again: null }); return reminder ? { is: 'on', reminder } : undefined }
           if (here) {
             const offer = offerOf(here.preview, { via: deps.service.name, on: ofAi !== 'unread' && !turnedOff.has(box), members, ownTexts: ask.texts === null, namesNoOne })
             if (ofAi === 'unread') return { is: 'offer', offer: { ...offer, notSeen: REMINDER_DESK_WORDS.notSeen } }
@@ -346,10 +347,7 @@ export function createReminderDesk(deps: ReminderDeskDeps) {
     async onRecord(companyId: string, recordId: string): Promise<ReminderOnRecord[]> {
       const me = deps.userId()
       const all = (await list(companyId))?.filter(v => v.recordId === recordId) ?? []
-      const going = all.filter(v => v.endedAt === null)
-      const last = [...all].sort((a, b) => (b.endedAt ?? '').localeCompare(a.endedAt ?? ''))[0]
-      const shown = going.length > 0 ? going : last ? [last] : []
-      return (await Promise.all(shown.map(async v => {
+      return (await Promise.all(shownOf(all).map(async v => {
         const key = `${me}/${companyId}/${recordId}`
         let more = null
         if (me && v.endedAt !== null && v.content && v.endReason !== null && GOES_ON.has(v.endReason)) {
@@ -364,8 +362,20 @@ export function createReminderDesk(deps: ReminderDeskDeps) {
           const o = again.get(key)
           if (o && everybody) more = offerOf(o.preview, { via: deps.service.name, on: true, members: othersOf(everybody, me), ownTexts: true, namesNoOne: !(await turnRead(companyId, recordId)) })
         }
-        return onRecordOf(v, { via: deps.service.name, again: more })
+        return onRecordOf(v, { via: deps.service.name, now: now(), again: more })
       }))).flatMap(v => v ?? [])
+    },
+    /** The same, as one line on each record's row of the task list, and whose they are. Null: not known now. */
+    async rows(companyId: string): Promise<{ member: string; rows: ReadonlyMap<string, ReminderRow> } | null> {
+      const member = deps.userId()
+      const all = await list(companyId)
+      if (!member || !all) return null
+      const rows = new Map<string, ReminderRow>()
+      for (const recordId of new Set(all.map(v => v.recordId))) {
+        const row = rowOf(shownOf(all.filter(v => v.recordId === recordId))[0], now())
+        if (row) rows.set(recordId, row)
+      }
+      return { member, rows }
     },
     /** ［続ける］ on a record: what stood there, and nothing else. */
     async entrustAgain(companyId: string, recordId: string, hash: string): Promise<string | null> {

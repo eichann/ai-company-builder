@@ -63,6 +63,7 @@ const changed = (o: ReminderOffer, change: ReminderChange): ReminderOffer => off
     : { ...s, people: s.people.map((p, k) => (k === change.person ? { ...p, name: MEMBERS.find(m => m.id === change.member)?.name ?? null } : p)) })) : o.steps,
 })
 const onRecord = (o: ReminderOffer, more: Partial<ReminderOnRecord> = {}): ReminderOnRecord => ({
+  next: (more.rounds ?? o.times.map(t => ({ ...t, over: false }))).find(r => !r.over) ?? null,
   id: 'r1', via: VIA, steps: STEPS, turn: null, rounds: o.times.map(t => ({ ...t, over: false, why: null, sends: [] })), letters: o.letters, answered: [], notes: [], looked: null, ended: null, again: null, ...more,
 })
 const REFUSED = '文が長すぎます。短くしてください。'
