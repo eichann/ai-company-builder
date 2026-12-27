@@ -7,6 +7,7 @@
 client/shared/browser-access.ts | 下：使ってよいサイトを頼む・許可する
 client/shared/browser-attach.ts | 下：サイトへ送るファイルの照合と、限られたフォルダの名前を隠すこと
 client/shared/browser-device.ts | 下：この PC の登録（許可）
+client/shared/browser-entered.ts | 下：送る中身と、本人が見た・言った値の照合
 client/shared/browser-line-writes.ts | 下：送る中身の照合と承認のカード
 client/shared/browser-list-places.ts | 下：表の行と、送る中身の照合
 client/shared/browser-runner.ts | 下：承認された計画と、送る中身の照合
