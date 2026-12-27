@@ -169,6 +169,7 @@ test('the same amount or date before the send counts as the same however it is d
     ['合計', '前回 1,200 円', '1200 円', null], ['合計', '前回 11,200 円', '1200 円', 1200],
     ['受付日', '前回 2026年3月5日', '2026-03-05', null], ['受付日', '前回 2026年3月15日', '2026-03-05', '2026-03-05'],
     ['届け先', '前回（株）みほん', '（株）みほん', null], ['届け先', '前回（株）みほ', '（株）みほん', '（株）みほん'],
+    ['届け先', '前回 株式会社‹みほん›', '株式会社みほん', null], ['届け先', '前回 ‹みほん商店›‹編集›', 'みほん商店', null],
   ] as const) {
     const w = world({ steps: [answer(1, line)], pages: [LIST], sends: [[[[before]], [[line]]]], labels: [label], notHere: [0] })
     assert.deepEqual(texts(await w.run()), [value], `${before} / ${line}`)

@@ -30,10 +30,21 @@ test('only a plain number, a whole date and an identifier of letters and digits 
   for (const words of ['1.10', '$1,200', '1,200千円', '▲1,200', '(1,200)', '2026/02/30', '2026/12/24 10:12', '第1042号室']) assert.equal(pointed(`値\t${words}`, words).kind, 'text', words)
 })
 
+test('the line the person checks a value against holds the whole of it, however long and wherever it stands', () => {
+  const words = 'みほん '.repeat(37).trim()
+  for (const [before, after] of [[0, 0], [150, 150], [150, 0], [0, 150]]) {
+    const got = point({ item: 1, line: 1, words, altered: false }, page(`${'前'.repeat(before)} ‹${words}› ${'後'.repeat(after)}`))
+    assert.equal((got.value as { value: string }).value, words)
+    assert.ok(got.line!.includes(words) && got.line!.length <= 200, `${before} / ${after}`)
+  }
+})
+
 test('never the middle of something longer, nor two places at once, nor more than the person is shown', () => {
   for (const [line, words] of [['R-1042', '1042'], ['R-1042', 'R'], ['営業-1042', '1042'], ['1,200', '200'], ['1,200', '1'], ['8.55', '8.5'], ['-300', '300'], ['2026/12/24', '12/24'], ['a.b@example.test', 'example.test'], ['1200①', '1200'], ['x'.repeat(300), 'x'.repeat(300)], ['合計', ''], ['合計', '小計'], ['見本 花子\t営業', '見本 花子 | 営業']]) assert.deepEqual(pointed(line, words), UNSURE, `${line} / ${words}`)
   // Once in the middle and once by itself: it stands there.
   assert.deepEqual(pointed('KB-9\tC\t9', '9'), { kind: 'number', value: 9 })
+  // Drawn in two ways: the one that stands by itself is taken, not the middle of the other.
+  assert.deepEqual(pointed('ＸＡＢ C\tAB C', 'AB C'), { kind: 'text', value: 'AB C' })
 })
 
 /** Cells of a file: a number, a code, or null for unsure. */

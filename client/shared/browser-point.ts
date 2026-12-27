@@ -342,7 +342,8 @@ function readMarks(v: unknown, lines: number): PageMarks | null {
 export const said = (s: string): string => outsideValue(s.replace(/[^\p{No}\p{Nl}\p{So}]+/gu, run => run.normalize('NFKC')).replace(/[\u2010-\u2015\u2212]/g, '-')).outside.replace(/\s+/g, ' ').trim()
 
 export const CELLS = ' | '
-const LINK_MARKS = /[‹›]/g
+/** The marks a link's words are shown between. */
+export const LINK_MARKS = /[‹›]/g
 /** A line as the AI is shown it and as its answer is checked; `cells`: a table row's, else null; `at`: its place in `BrowserPageWords.lines`. */
 export interface PointLine { text: string; cells: string[] | null; at: number; /** `text` before it was put in one form to be compared. */ raw: string }
 /** `truncated`: more was there than is held. `marks`: `BrowserPageWords.marks`, with these lines' own places; never the AI's. */
@@ -518,16 +519,21 @@ function standsWhole(line: string, at: Span): boolean {
   return !within && !(line[at.from - 1] === '-' && alnum.test(line[at.from])) && !(line[at.to] === '-' && alnum.test(line[at.to - 1]))
 }
 
-/** The part of `raw` that reads as `words`, letter for letter as it is there; null: not found again. */
+/** The part of `raw` that reads as `words` and stands there whole, letter for letter as it is there; null: not found again. */
 function rawWords(raw: string, words: string): string | null {
   // A letter with what is written onto it (ｶﾞ, か and its mark), which is one in the compared form.
   const bits = raw.match(/[\s\S][\p{M}\uFF9E\uFF9F]*/gu) ?? []
+  const beside = (from: number, to?: number) => bits.slice(from, to).join('').split(/(\s+)/).map(t => (/^\s/.test(t) ? ' ' : said(t))).join('')
   for (let i = 0; i < bits.length; i++) {
     let part = ''
     for (let k = i; k < bits.length; k++) {
       part += bits[k]
       const is = said(part)
-      if (is === words && part.trim() === part) return part
+      if (is === words && part.trim() === part) {
+        const before = beside(0, i)
+        if (standsWhole(before + words + beside(k + 1), { from: before.length, to: before.length + words.length })) return part
+        break
+      }
       if (!words.startsWith(is)) break
     }
   }
@@ -582,8 +588,10 @@ export interface Pointed { value: PointValue; line: string | null }
 
 /** The line as evidence: whole, or the part around the pointed words. */
 export function evidence(line: string, words: string): string {
-  const from = Math.max(0, Math.min(line.indexOf(said(words)) - L.evidence / 2, line.length - L.evidence))
-  return line.slice(from, from + L.evidence).replace(LINK_MARKS, '')
+  const [text, own] = [line, said(words)].map(t => t.replace(LINK_MARKS, ''))
+  const beside = Math.max(0, Math.floor((L.evidence - own.length) / 2))
+  const from = Math.max(0, Math.min(text.indexOf(own) - beside, text.length - L.evidence))
+  return text.slice(from, from + L.evidence)
 }
 
 /** Where the AI pointed for each item (null: nowhere, twice, or no such line); null when its answer is not in its form at all. `plain`: its word that nothing changes how a number there is read. */
