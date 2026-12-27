@@ -4,10 +4,9 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { choiceSaid, pointMaterial, pointPage, readBrowserPageWords, readCell, readPointed } from '../shared/browser-point'
+import { choiceSaid, pointMaterial, pointPage, readBrowserPageWords, readPointed, wholeDay, wholeNumber } from '../shared/browser-point'
 
 const UNSURE = { kind: 'unsure' }
-type Kind = 'number' | 'date' | 'any'
 /** A page of side-by-side lines (tab between places), or of table rows. */
 const page = (text: string, row = false, truncated = false) => pointPage({ lines: text.split('\n').map(l => ({ row, places: l.split('\t') })), truncated })
 const point = (at: unknown, on: ReturnType<typeof page>) => readPointed(JSON.stringify({ answers: [at] }), 1, on)![0]
@@ -52,64 +51,14 @@ test('never the middle of something longer, nor two places at once, nor more tha
   assert.deepEqual(pointed('ＸＡＢ C\tAB C', 'AB C'), { kind: 'text', value: 'AB C' })
 })
 
-/** Cells of a file: a number, a code, or null for unsure. */
-const read = (kind: Kind, cell: string) => readCell({ kind }, cell)
-const expectAll = (cells: ReadonlyArray<readonly [string, number | string | null]>) => {
-  for (const [cell, value] of cells) {
-    const want = value === null ? UNSURE : typeof value === 'number' ? { kind: 'number', value } : { kind: 'code', value }
-    assert.deepEqual(read('any', cell), want, cell)
-    if (typeof value !== 'string') assert.deepEqual(read('number', cell), want, `${cell} (number)`)
-  }
-}
-
-test('a number has its sign: a plain minus, with its currency and a space or not; ▲, brackets and a minus nobody can be sure of give nothing', () => {
-  expectAll([
-    ['-300', -300], ['差額 -300', -300], ['差額：-300円', -300], ['-¥1,200', -1200], ['-￥1,200', -1200], ['- 1,200', -1200], ['¥-1,200', -1200], ['−$1,200.50', -1200.5], ['差額 －￥１，２００', -1200], ['残高: - 1,200円', -1200], ['¥ 1,200', 1200], ['合計 ¥-1,200', -1200], ['-0', 0],
-    ['▲1,200', null], ['▲¥1,200', null], ['▲ 1,200', null], ['△ 1,200', null], ['(1,200)', null], ['(¥1,200)', null], ['（1,200円）', null], ['1,200-', null], ['--5', null], ['+5', null], ['±5', null], ['気温 マイナス 5', null], ['-¥-5', null], ['差額 - 300', null], ['100 -200', null],
-  ])
+test('a cell of a file is a number only when it is the whole of it, with its sign, currency and counter', () => {
+  for (const [cell, value] of [['1,200', 1200], ['¥1,200', 1200], ['１，２００円', 1200], ['48件', 48], ['-300', -300], ['-¥1,200', -1200], ['¥-1,200', -1200], ['−1,200', -1200], ['12.50', 12.5], ['0.125', 0.125], ['-0', 0]] as const) assert.equal(wholeNumber(cell), value, cell)
+  for (const cell of ['1,200円（税込）', '取消 1,200円', '合計 1,200', '▲1,200', '(1,200)', '1,200-', '+5', '0012', '1.200', '1.200,00', '12,00', '1 200', '1,200千円', '8.5%', '12kg', '1/2', '1½', '1200①', '10²', '100 -200', '12345678901234567890', '1234567890.123456789', '']) assert.equal(wholeNumber(cell), null, cell)
 })
 
-test('a number is taken only when all beside it is explained: a scale, a share, a range, a part or a word nobody listed gives nothing', () => {
-  expectAll([
-    ['合計 １，２００円', 1200], ['合計：1,200円', 1200], ['1,200円（税込）', 1200], ['残り：48個', 48], ['参加 12 名', 12], ['受付番号は 1042 です。', 1042], ['0.125', 0.125],
-    ['1,200千円', null], ['1,200 千円', null], ['1,200百万円', null], ['約 120万円', null], ['1万2000円', null], ['1億 2,000万円', null], ['8.5%', null], ['8.5 ％', null], ['8.5㌫', null], ['3割', null], ['12kg', '12kg'], ['5㎏', null], ['1,200円/月', null], ['1,200円以上', null], ['約1,200円', null], ['3件中1件', null],
-    ['100〜200円', null], ['100 ~ 200', null], ['100 - 200', null], ['100円 〜 200円', null], ['800→1,200円', null], ['3×4', null], ['1/2', null], ['1½', null], ['1200①', null], ['10²', null], ['1200¹', null],
-    ['1.200', null], ['1.200,00', null], ['1 200 000円', null], ["1'200", null], ['1、200', null], ['12,00', null], ['12月24日', null], ['10:12', null], ['1234567890.123456789', null],
-  ])
-})
-
-test('an identifier is the whole of what is written: words of another kind on it, or the rest of a longer one, give nothing, never a number or a part', () => {
-  expectAll([
-    ['営業-1042', null], ['営業−1042', null], ['稟議1042', null], ['稟議0042', null], ['稟議R-1042', null], ['第1042', null], ['第1042号室', null], ['営業第1042号', null], ['1042号室', null], ['R-1042改', null], ['R-1042①', null], ['Nano.1042', null], ['05月', null], ['部材A-7', null], ['03 1234 5678', null], ['(03)1234-5678', null], ['(03) 1234-5678', null], ['03 - 1234 - 5678', null], ['R-1042:01', null],
-    ['申請番号1042', null], ['部屋 1042', 1042], ['No.1042', 1042], ['№1042', 1042], ['受付 No.0012', '0012'], ['第1042号', 1042], ['残高¥1,200', 1200], ['税込1,200円', 1200], ['A$1,200', null], ['残高-¥1,200', null], ['#1042', 1042], ['申請しました（R-1042）', 'R-1042'], ['R-1042 - 教材の購入', 'R-1042'], ['【重要】KB-20-A7', 'KB-20-A7'],
-  ])
-})
-
-test('a date is no part of an identifier', () => {
-  for (const line of ['R-2026-12-24', '2026-12-24-001', '営業2026-12-24', '2026/12/24/5']) for (const kind of ['date', 'any'] as const) assert.notEqual(read(kind, line).kind, 'date', line)
-  for (const line of ['申請日2026年12月24日まで', '日 2026-12-24', '2026-12-24T10:12', '2026/12/24 10:12', '期限（2026/12/24）']) assert.deepEqual(read('date', line), { kind: 'date', value: '2026-12-24' }, line)
-})
-
-test('an identifier keeps every letter and digit, a leading zero and a long run of digits included; it is never a number', () => {
-  for (const [line, value] of [
-    ['取引先コード 0012', '0012'], ['伝票 12345678901234567890', '12345678901234567890'], ['申請番号：Ｒ－１０４２', 'R-1042'], ['ACME_2026-007（控え）', 'ACME_2026-007'], ['ID:R-1042', 'R-1042'], ['申請番号 ‹R-1042›', 'R-1042'],
-  ]) assert.deepEqual(read('any', line), { kind: 'code', value }, line)
-  // Digits a number holds as they are stay a number: the two cannot be told apart.
-  assert.deepEqual(read('any', '申請番号 1042'), { kind: 'number', value: 1042 })
-  assert.deepEqual(read('any', '申請日 2026-12-24'), { kind: 'date', value: '2026-12-24' })
-})
-
-test('words, addresses, times and parts of something longer are no identifier', () => {
-  for (const line of [
-    '株式会社みほん', 'approved', 'https://evil.example/R-1042', 'a1@mail.example', '10:12', '05月', '1万2000', '▲0012', 'x'.repeat(30) + '-1042', '12/24', '1,200-1,500',
-  ]) assert.deepEqual(read('any', line), UNSURE, line)
-  // Two in one cell: neither.
-  assert.deepEqual(read('any', 'R-1042 R-1043'), UNSURE)
-})
-
-test('a date needs its year; it is never guessed', () => {
-  assert.deepEqual(read('date', '2026年12月4日（金）'), { kind: 'date', value: '2026-12-04' })
-  for (const line of ['12/24 10:12', '2026/02/30']) assert.deepEqual(read('date', line), UNSURE, line)
+test('a cell of a file is a day only when it is the whole of it, its weekday and time aside, and has its year', () => {
+  for (const cell of ['2026-12-04', '2026/12/4', '2026年12月4日（金）', '2026/12/04 10:12', '2026-12-04T10:12:00', '2026-12-04T10:12:00.000']) assert.equal(wholeDay(cell), '2026-12-04', cell)
+  for (const cell of ['12/24', '2026/02/30', '2026/12/24〜2026/12/26', '2026-12-24-001', 'R-2026-12-24', '2026/12/24 取消', '期限 2026/12/24', '(木)2026/12/24(木)', '2026-12-24T23:00:00Z']) assert.equal(wholeDay(cell), null, cell)
 })
 
 test('a choice is the whole of its cell, but for when it was and the marks around it', () => {

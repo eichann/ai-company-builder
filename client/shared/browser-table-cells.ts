@@ -1,27 +1,42 @@
 /**
- * What a cell of a file says, by itself, in the ways tables of companies in Japan write it: money given back （1,200） △1,200
- * ▲1,200, a day of an era 令和8年12月27日 R8.12.27, a unit of scale 単位：千円. Only for a cell of a file: on a page the same
- * marks also say up, down and sorted (browser-point.ts). What can be read in two ways is not read. Pure.
+ * What a cell of a file says, by itself, in the ways tables of companies in Japan write it: a plain amount, ▲1,200, a day of
+ * an era 令和8年12月27日 R8.12.27, a unit of scale 単位：千円. Only for a cell of a file: on a page the same marks also say up,
+ * down and sorted (browser-point.ts). A number with any word or mark beside it (1,200円（税込）, 取消 1,200円, (1,200)) is not
+ * read here: what is to be done with it is an AI's to say, by the form it is written in (`cellShape`). Pure.
  */
-import { readCell, said, saysScale } from './browser-point'
+import { numberOf, said, saysScale, wholeDay, wholeNumber } from './browser-point'
 
-/** `by`: how a value below nothing is written; brackets also say 内数 (a part of the row above), so whoever adds them up tells how many there were. */
-export interface CellNumber { value: number; by: 'plain' | 'sign' | 'brackets' }
+const TRIANGLE = /^¥? ?[△▲] ?(?=[¥\d])/
 
-const plain = (text: string): number | null => { const n = readCell({ label: '', kind: 'number' }, text); return n.kind === 'number' ? n.value : null }
-/** No other sign beside it: △-1,200 and -(1,200) say nothing sure. */
-const BRACKETS = /^¥? ?\(( ?¥? ?\d[\d,.]*(?: ?円)? ?)\)(?: ?円)?$/
-const TRIANGLE = /^¥? ?[△▲] ?(¥? ?\d[\d,.]*(?: ?円)?)$/
-
-export function cellNumber(cell: string): CellNumber | null {
+/** The number the whole cell is; `signed`: it has a minus or ▲. */
+export function cellNumber(cell: string): { value: number; signed: boolean } | null {
   const text = said(cell)
-  // Half of a pair (1,200) or another pair of brackets may be a minus somebody meant.
-  const value = /^[〔「『‹[]|^[^(]*\)/.test(text) ? null : plain(cell)
-  if (value !== null) return { value, by: value < 0 ? 'sign' : 'plain' }
-  const inner = BRACKETS.exec(text) ?? TRIANGLE.exec(text)
-  const size = inner && plain(inner[1].trim())
-  return size === null ? null : { value: -size || 0, by: BRACKETS.test(text) ? 'brackets' : 'sign' }
+  const size = text.replace(TRIANGLE, '')
+  const value = wholeNumber(size)
+  // △-1,200 says nothing sure.
+  if (value === null || (size !== text && value < 0)) return null
+  return size === text ? { value, signed: value < 0 } : { value: -value || 0, signed: true }
 }
+
+/** How a cell that is no plain number is written: its number as N. `number`: that number, without a sign; null: none, or one no sum may take as it is (a scale: 1.2万, 12%). */
+export interface CellShape { shape: string; number: number | null }
+/** Null: more than one number, one that cannot be read for certain, or letters on it (A1200): nobody can say what to do with it. */
+export function cellShape(cell: string): CellShape | null {
+  const text = said(cell)
+  const runs = [...text.matchAll(/\p{N}+(?:[.,]\p{N}+)*/gu)]
+  if (text === '' || runs.length > 1) return null
+  if (runs.length === 0) return { shape: text, number: null }
+  const [run] = runs
+  const number = numberOf(run[0])
+  if (number === null || /\p{Script=Latin}-?$/u.test(text.slice(0, run.index))) return null
+  const after = text.slice(run.index + run[0].length)
+  const shape = `${text.slice(0, run.index)}N${after}`
+  return { shape, number: saysScale(shape) || /^ ?[十百千万億兆割分厘%‰]/.test(after) ? null : number }
+}
+/** A minus of some kind is right before the number (取消 -N円, ▼N): adding it might mean either. */
+export const saysMinus = (shape: string): boolean => /[-△▲▽▼] ?(?:\p{Sc} ?)?\(?(?:\p{Sc} ?)?N/u.test(shape)
+/** An amount by the look of it: with a currency or in brackets. */
+export const saysAmount = (cell: string): boolean => { const s = cellShape(cell); return s !== null && s.number !== null && /\p{Sc}|N ?円|^\(N\)$/u.test(s.shape) }
 
 /** Each era by its first and last day: a year past its end (平成32年) is not read. */
 const ERAS = [
@@ -37,8 +52,8 @@ export function cellDay(cell: string): string | null {
   const era = ERA_DAY.exec(text)
   const of = era && ERAS.find(e => e.names.includes(era[1].toUpperCase()))
   const written = era && of ? `${Number(of.from.slice(0, 4)) - 1 + (era[2] === '元' ? 1 : Number(era[2]))}-${era[3]}-${era[4]}${text.slice(era[0].length).replace(/^ ?日/, ' ')}` : text
-  const read = readCell({ label: '', kind: 'date' }, written)
-  return read.kind !== 'date' || (of && (read.value < of.from || read.value > of.to)) ? null : read.value
+  const day = wholeDay(written)
+  return day === null || (of && (day < of.from || day > of.to)) ? null : day
 }
 
 /** A scale in a heading or a line beside the rows, also of what nobody listed (単位：千株). */
