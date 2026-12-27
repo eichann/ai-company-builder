@@ -8,8 +8,8 @@ import { createHash } from 'node:crypto'
 import { KINDS, isKind, readStandard, type Kind } from './standard'
 
 export interface Finding { kind: Kind; where: string; fix: string }
-/** One question about one picture (PNG), answered before `until` (ms) → the JSON object it answered. Throws when there is no answer to read. */
-export type AskAi = (question: { model: string; text: string; schema: object; png: Buffer; until?: number }) => Promise<Record<string, unknown>>
+/** One question, about one picture (PNG) or none, answered before `until` (ms) and within `longestMs` → the JSON object it answered. Throws when there is no answer to read. */
+export type AskAi = (question: { model: string; text: string; schema: object; png?: Buffer; until?: number; longestMs?: number }) => Promise<Record<string, unknown>>
 export interface Judge {
   id: string
   /** What a person calls it. */
