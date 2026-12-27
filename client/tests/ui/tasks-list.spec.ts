@@ -440,3 +440,11 @@ test('a 来た連絡 of the member\'s own the AI stopped on is ended on its row 
   await own.getByRole('button', { name: '対応済みにする' }).click()
   await expect(page.locator('#acted')).toHaveText(/interaction-st01:handle@/)
 })
+
+for (const newInbox of ['', '1']) test(`a request’s row says how the member’s own 催促 stands${newInbox && ', in the one-line rows too'}`, async ({ page }) => {
+  const state = await openPreview(page, 'tasks-list', { reminder: '1', ...(newInbox ? { newInbox } : {}) })
+  const row = page.getByTestId('task-row').filter({ hasText: '会議室のモニター' })
+  await expect(row).toContainText('柏木さんの承認を待っています・次の催促は 明日 10:00〜17:00')
+  if (process.env.SCREENSHOTS) await page.getByRole('region', { name: 'やることの一覧' }).screenshot({ path: `${process.env.SCREENSHOTS}/rot-list-reminder${newInbox}.png` })
+  expectNoPageErrors(state)
+})

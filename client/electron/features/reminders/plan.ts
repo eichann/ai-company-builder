@@ -4,7 +4,7 @@
 import { addBusinessDays, isBusinessDay } from '../../../../shared/core/business-days'
 import { REMINDER_LIMITS as L, remindedIn, remindedOf, renderedReminders, reminderHoldWords, reminderNoticeText, type ReminderEndReason, type ReminderTime } from '../../../../shared/core/entrusted-reminders'
 import type { SeenRouteStep } from '../../../shared/browser-seen-route'
-import type { ReminderChange, ReminderOffer, ReminderOnRecord, ReminderSendState, ReminderStepShown } from '../../../shared/reminder-views'
+import { mayStillGo, type ReminderChange, type ReminderOffer, type ReminderOnRecord, type ReminderRow, type ReminderSendState, type ReminderStepShown } from '../../../shared/reminder-views'
 
 /** The plan as the server takes it (`POST …/entrusted-reminders-preview`). */
 export interface PlanStep { number: number | null; name: string; asks: 'all' | 'one' | 'nobody'; chosen: string | null; people: Array<{ member: string | null; seenAs: string }> }
@@ -153,8 +153,29 @@ export function localOf(iso: string, timeZone: string): string {
   return `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}`
 }
 
+/** Of one record's: what goes on, else the last that ended. */
+export function shownOf(all: readonly ReminderView[]): ReminderView[] {
+  const going = all.filter(v => v.endedAt === null)
+  return going.length > 0 ? going : [...all].sort((a, b) => (b.endedAt ?? '').localeCompare(a.endedAt ?? '')).slice(0, 1)
+}
+
+/** Every text went to this person in this step, or may have. */
+const hadAll = (v: ReminderView, p: { step: number; member: string }, texts: number): boolean =>
+  v.rounds.flatMap(r => r.sends).filter(s => s.step === p.step && s.to === p.member && s.state !== 'not_sent').length >= texts
+
+/**
+ * The next time one may go, as the server would judge it (`judgePerson`): not a round that is held for good, nor one over before
+ * anybody whose turn it is has had it long enough. The first step waits for nothing: its times were chosen for it.
+ */
+function nextOf(v: ReminderView, c: ShownContent, now: number): ReminderTime | null {
+  const left = v.people.filter(p => p.turnSince !== null && p.quiet === null && !hadAll(v, p, c.texts.length))
+  const next = v.rounds.find(r => r.state === 'waiting' && r.sends.length === 0 && mayStillGo(r.reason) && Date.parse(r.until) > now
+    && (left.length === 0 || left.some(p => p.step === 0 || Date.parse(p.turnSince!) + c.waitHours * 3_600_000 < Date.parse(r.until))))
+  return next ? { from: localOf(next.from, c.timeZone), until: localOf(next.until, c.timeZone) } : null
+}
+
 /** One entrusted reminder as its record shows it; null: its content is not this member's to read any more. */
-export function onRecordOf(v: ReminderView, o: { via: string; again: ReminderOffer | null }): ReminderOnRecord | null {
+export function onRecordOf(v: ReminderView, o: { via: string; now: number; again: ReminderOffer | null }): ReminderOnRecord | null {
   const c = v.content
   if (!c) return null
   const name = (member: string) => c.people.find(p => p.member === member)?.name ?? '相手の1人'
@@ -162,12 +183,11 @@ export function onRecordOf(v: ReminderView, o: { via: string; again: ReminderOff
   const now = v.people.filter(p => p.turnSince !== null)
   const turnAt = now.length > 0 ? Math.min(...now.map(p => p.step)) : null
   const sends = v.rounds.flatMap(r => r.sends)
-  const reached = (p: { step: number; member: string }) => sends.filter(s => s.step === p.step && s.to === p.member && s.state !== 'not_sent').length
   const never = [...new Set(remindedOf(c.steps).map(p => p.member))].filter(m => !sends.some(s => s.to === m && s.state !== 'not_sent'))
   const notes = v.endedAt === null
     ? [
       ...(v.subject === null ? ['この記録に番号が入ると、催促が始まります。まだ送りません。'] : []),
-      ...now.filter(p => p.quiet === null && reached(p) >= c.texts.length).map(p => `${name(p.member)}さんへの催促は、決めた数を送り終えました。これ以上は送りません。`),
+      ...now.filter(p => p.quiet === null && hadAll(v, p, c.texts.length)).map(p => `${name(p.member)}さんへの催促は、決めた数を送り終えました。これ以上は送りません。`),
       ...v.people.filter(p => p.quiet?.why === 'unsure_sent').map(p => `${name(p.member)}さんに届いたか分からないので、続きを止めました。やりとりを確かめてください。`),
     ]
     : v.endReason === 'rounds_over' && never.length > 0 ? [`${never.map(m => `${name(m)}さん`).join('・')}には、1通も送っていません。`] : []
@@ -178,10 +198,24 @@ export function onRecordOf(v: ReminderView, o: { via: string; again: ReminderOff
       from: localOf(r.from, c.timeZone), until: localOf(r.until, c.timeZone), over: r.state === 'over', why: r.reason === null ? null : reminderHoldWords(r.reason),
       sends: r.sends.map(s => ({ to: name(s.to), state: s.state, why: s.state === 'not_sent' ? '送れなかったため' : null })),
     })),
+    next: v.endedAt === null ? nextOf(v, c, o.now) : null,
     letters: lettersOf(c, renderedReminders({ ...c, people: c.people.map(p => ({ ...p, destination: '' })), watched: {} })),
     answered: [...new Set(v.people.filter(p => p.quiet?.why === 'replied').map(p => name(p.member)))],
     looked: v.lastLookAt === null ? null : localOf(v.lastLookAt, c.timeZone), notes,
     ended: v.endedAt === null ? null : reminderNoticeText({ of: 'end', why: (v.endReason ?? 'person') as ReminderEndReason, ...(v.endSaid === null ? {} : { said: v.endSaid }) }, null),
     again: o.again,
+  }
+}
+
+/** On the record's row of the task list. Null: the member stopped it themselves, or its content is gone. */
+export function rowOf(v: ReminderView, now: number): ReminderRow | null {
+  const c = v.content, r = onRecordOf(v, { via: '', now, again: null })
+  if (!c || !r || (v.endedAt !== null && (v.endReason ?? 'person') === 'person')) return null
+  if (r.ended !== null) return { is: 'ended', why: r.ended }
+  if (v.subject === null) return { is: 'before_number' }
+  const asked = v.people.filter(p => p.turnSince !== null)
+  return {
+    is: 'going', steps: r.steps, turn: r.turn, next: r.next,
+    enough: asked.length > 0 && asked.every(p => p.quiet !== null || hadAll(v, p, c.texts.length)),
   }
 }

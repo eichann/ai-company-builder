@@ -21,7 +21,7 @@
  * `target`) types into the field pressed just before — only when the last press (typing and waits aside) reached a text
  * field; otherwise the answer is refused (`focus`) and never guessed. The ends (done, stop, plan) are every set's.
  *
- * Pure; knows no site. The setting itself is this PC's (`config.json` `browserOperatorToolset`, default `current`).
+ * Pure; knows no site. The setting itself is this PC's (`config.json` `browserOperatorToolset`; not chosen: `DEFAULT_BROWSER_OPERATOR_TOOLSET`).
  */
 import {
   OPERATOR_ACTION_LINES, OPERATOR_MEMO_KEYS, OPERATOR_SCREEN_LINES, browseOperatorPrompt, operatorScreenLines,
