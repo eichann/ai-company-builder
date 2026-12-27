@@ -16,7 +16,7 @@ export const ownOkText = (names: readonly string[]): string =>
 const ASKER_FIELDS = ['assignee', 'requested_by'] as const
 
 /** What the ledger is read for: an entry's people, the state it moved to and what it changed. */
-export type AskerEntry = Pick<LedgerEntry, 'version' | 'fromState' | 'toState' | 'actorId' | 'onBehalfOf' | 'changes'>
+export type AskerEntry = Pick<LedgerEntry, 'version' | 'fromState' | 'toState' | 'actorId' | 'onBehalfOf' | 'changes' | 'reversesVersion'>
 
 export interface AskedWrite {
   /** The values the write would leave: whoever it puts in as assignee or asker counts too. */
@@ -29,8 +29,8 @@ export interface AskedWrite {
 
 /**
  * The people whose OK of this write is no other person's: who made the record, everyone who is, was or would become its
- * assignee or `requested_by`, who asked, and — when the write moves the state — who brought it to the state it is in;
- * of a delegate's act, both. `ledger`: reads the record's whole ledger, oldest first (at each ask, in the write's own
+ * assignee or `requested_by`, who asked, and — when the write moves the state — who brought it to the state it is in
+ * (an undo back to it brings nobody new: the one who had is still it); of a delegate's act, both. `ledger`: reads the record's whole ledger, oldest first (at each ask, in the write's own
  * transaction); null for a record not made yet. One that cannot be read whole answers null.
  */
 export function askersOf(ledger: (() => readonly AskerEntry[]) | null, write: AskedWrite): ReadonlySet<string> | null {
@@ -45,6 +45,9 @@ export function askersOf(ledger: (() => readonly AskerEntry[]) | null, write: As
   const by = (e: AskerEntry | undefined) => { add(e?.actorId); add(e?.onBehalfOf) }
   by(history[0])
   for (const e of history) for (const c of e.changes) if ((ASKER_FIELDS as readonly string[]).includes(c.field)) { add(c.before); add(c.after) }
-  if (write.moves) by([...history].reverse().find(e => e.toState !== null && e.toState !== e.fromState))
+  if (write.moves) {
+    const moved = [...history].reverse().filter(e => e.toState !== null && e.toState !== e.fromState)
+    by(moved.find(e => e.toState === moved[0].toState && e.reversesVersion === null))
+  }
   return out
 }

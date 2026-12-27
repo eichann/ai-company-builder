@@ -187,6 +187,15 @@ export function okApprover(bys: readonly string[]): ApproverSpec {
   return by === 'admin' || by === 'dept_manager' || by.startsWith('role:') ? by as ApproverSpec : 'admin'
 }
 
+/**
+ * Whom to ask for a write whose company rule names `asked` and whose `ok_by` rules need `bys`: someone who may say both,
+ * else an owner / admin — never one whose press the rules would refuse.
+ */
+export function okApproverWith(asked: ApproverSpec, bys: readonly string[]): ApproverSpec {
+  const ok = okApprover(bys)
+  return stricterApprover(asked, ok) === ok ? ok : 'admin'
+}
+
 /** Whether the OK asked is one the asker may not give (`other:` on any of the request's rules). */
 export const notAskersOk = (p: ApprovalPayload | null | undefined): boolean =>
   (isRecordActionPayload(p) || isPluginOperationPayload(p)) && (p.rules ?? []).some(r => readOkBy(r.by).notAsker)

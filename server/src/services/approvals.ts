@@ -32,7 +32,7 @@
  * Anyone else gets the same 404 as a request that does not exist.
  */
 import {
-  APPROVER_LABELS, SKILL_PLACED_ACTION, SKILL_SHARE_OPERATION, approvalPayloadCanonical, isPluginOperationPayload, isRecordActionPayload, notAskersOk, okApprover, skillShareDestination, skillSharePayload, skillShareText, approvalReasonProblem, isSkillSharePayload, skillShareApproverRule,
+  APPROVER_LABELS, SKILL_PLACED_ACTION, SKILL_SHARE_OPERATION, approvalPayloadCanonical, isPluginOperationPayload, isRecordActionPayload, notAskersOk, okApprover, okApproverWith, skillShareDestination, skillSharePayload, skillShareText, approvalReasonProblem, isSkillSharePayload, skillShareApproverRule,
   type ApprovalPayload, type ApproverSpec, type FixedFile, type PluginApprovalPayload, type RecordActionApprovalPayload, type SkillShareApprovalPayload,
   isDraftReason,
 } from '../../shared/core/approvals'
@@ -167,10 +167,10 @@ export interface ApprovalOperations {
   run(member: Member, actor: ActorInput, pluginId: string, recordId: string, operation: string, body: unknown): Promise<Outcome<unknown>>
   createRecord(member: Member, actor: ActorInput, pluginId: string, operation: string, body: unknown): Promise<Outcome<unknown>>
   prepareApproval(member: Member, actor: ActorInput, pluginId: string, recordId: string | null, operation: string, input: unknown):
-    Promise<Outcome<{ payload: PluginApprovalPayload; approver: ApproverSpec; folder: string | null; still: () => string | null }>>
+    Promise<Outcome<{ payload: PluginApprovalPayload; approver: ApproverSpec; folder: string | null; onBehalfOf: string | null; still: () => string | null }>>
   /** The audience a record the plugin makes is in now (records.md "Audiences"); null = none. */
   newRecordAudience(companyId: string, pluginId: string): RecordAudience | null
-  executeApproved(approver: Member, requestedFor: { userId: string; actorKind: 'human' | 'ai'; conversationId: string | null; source?: string | null; approvalId?: string | null; reason?: string | null },
+  executeApproved(approver: Member, requestedFor: { userId: string; onBehalfOf: string | null; actorKind: 'human' | 'ai'; conversationId: string | null; source?: string | null; approvalId?: string | null; reason?: string | null },
     payload: PluginApprovalPayload, reason: string, approverNow?: () => boolean, approvedOnBehalfOf?: string | null, rulesAsAsked?: () => boolean, newLinks?: () => Record<string, string[]>): Promise<Outcome<PluginOperationRecordView>>
   similarRecords(member: Member, pluginId: string, operation: string, input: { title: string; meetingId: string | null }): Promise<Outcome<SimilarRecords>>
 }
@@ -1145,12 +1145,14 @@ export function createApprovalService(deps: ApprovalDeps) {
       // prepareApproval refuses it (ACB_STOPPED), as the AI's token does as a whole.
       const prepared = await operations.prepareApproval(member, actor, pluginId, recordId, operation, body)
       if (!prepared.ok) return prepared
-      const { approver: rule, folder, still } = prepared.value
+      const { approver, folder, onBehalfOf, still } = prepared.value
       const handle = companyData.forCompany(member.companyId)
       const plugin = await deps.plugin(member.companyId, pluginId).catch(() => null)
       // The `ok_by` rules its write needs, as written now: a different set at the press or the send makes it stale.
       const typeDef = typeOf(handle, prepared.value.payload.record?.id ?? null, plugin, prepared.value.payload.object)
       const payload: PluginApprovalPayload = typeDef ? { ...prepared.value.payload, rules: rulesAsked(handle, typeDef, plugin, prepared.value.payload) } : prepared.value.payload
+      // `other:` (no asker's own press): the one asked is one whose press those rules take. Without it, as the company's rule says.
+      const rule = notAskersOk(payload) ? okApproverWith(approver, (payload.rules ?? []).map(r => r.by)) : approver
       // The basis must be a meeting record the requester may read (else it would point at what they cannot see).
       const meetingId = payload.basis.meetingId
       let linkMeeting = false
@@ -1186,7 +1188,7 @@ export function createApprovalService(deps: ApprovalDeps) {
       const def = typeDef
       return fileRequest(member, actor, {
         canonical, rule, place, audienceNow, work: { pluginId, bundle: workBundle }, opName, proposed,
-        notAskers: notAskersOk(payload) ? { payload, onBehalfOf: null } : null,
+        notAskers: notAskersOk(payload) ? { payload, onBehalfOf } : null,
         title: titleOf(payload, def, plugin?.manifest.operations[operation]?.label ?? operation),
         links: { ...(payload.record && isBundle ? { bundle: [payload.record.id] } : {}), ...(meetingId && linkMeeting ? { meeting: [meetingId] } : {}) },
         // The operation's own precheck (`still`: the role and the operation's `who`, the record, the installs).
@@ -1622,7 +1624,7 @@ export function createApprovalService(deps: ApprovalDeps) {
         }
         const { first } = requestOrigin(handle, a.row.id)
         const requestedFor = {
-          userId: a.requestedBy, actorKind: first?.actorKind === 'ai' ? 'ai' as const : 'human' as const,
+          userId: a.requestedBy, onBehalfOf: first?.onBehalfOf ?? null, actorKind: first?.actorKind === 'ai' ? 'ai' as const : 'human' as const,
           conversationId: first?.conversationId ?? null, source: first?.actorSource ?? null,
           // The operation it starts keeps this approval's id: at most one per approval, also after a crash.
           approvalId: a.row.id,

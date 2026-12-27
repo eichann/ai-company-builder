@@ -21,8 +21,8 @@ function world() {
   } as never)
   // u-delegate stands in for the absent manager: holds the role for the operation's `who`, never for the manager's own OK.
   // The company's own assignment (no record: a create) names u-manager too.
-  checks.useRoles((_c, pluginId, recordId, role, userId, direct) => pluginId === 'p' && (recordId === 'deal-1' || recordId === null) && role === 'sales_manager'
-    && (userId === 'u-manager' || (userId === 'u-delegate' && direct !== true)))
+  checks.useRoles((_c, pluginId, recordId, role, userId) => pluginId === 'p' && (recordId === 'deal-1' || recordId === null) && role === 'sales_manager'
+    && (userId === 'u-manager' || userId === 'u-delegate') ? 'u-manager' : null)
   const plugin = {
     pluginId: 'p',
     manifest: { objects: { deal: { recordType: 'deal' } }, roles: { sales_manager: { label: '営業の責任者' } } },

@@ -18,6 +18,8 @@ import type { PluginOperationRow } from '../../ports/plugins'
  */
 export interface RequestedFor {
   userId: string
+  /** The absent member they stood in for when they asked. */
+  onBehalfOf: string | null
   actorKind: 'human' | 'ai'
   conversationId: string | null
   source?: string | null
@@ -73,7 +75,7 @@ export function createOperationApprovals(
      */
     async prepareApproval(
       member: Member, actor: OperationActor, pluginId: string, recordId: string | null, operation: string, input: unknown,
-    ): Promise<Outcome<{ payload: PluginApprovalPayload; approver: ApproverSpec; folder: string | null; still: () => string | null }>> {
+    ): Promise<Outcome<{ payload: PluginApprovalPayload; approver: ApproverSpec; folder: string | null; onBehalfOf: string | null; still: () => string | null }>> {
       // Inside a step's run a request needs the step's `approvals` (C4) — except what asks only because of who
       // writes (`WriteWhen`): that is the AI's own way to write, prepared for its person, so it never needs them.
       const gate = () => checks.approvalStepRefusal(member, actor, pluginId)
@@ -92,7 +94,7 @@ export function createOperationApprovals(
         if (refused) return refused
         const c = await checks.newRecordChecks(member, actor, pluginId, operation)
         if (c.refusal) return c.refusal
-        const { plugin, op, place } = c
+        const { plugin, op, place, onBehalfOf } = c
         const given = recordInput(plugin, op, b)
         if (!given.ok) return refuse('bad-request', given.error, { code: given.code ?? 'BAD_VALUE', ...(given.errors ? { errors: given.errors } : {}) })
         const noted = noteOf(b, op, actor)
@@ -107,13 +109,13 @@ export function createOperationApprovals(
         if (!account.ok) return accountRefused(account, words(member.companyId, pluginId).accountUnconfirmable)
         return ok({
           payload: { ...head(plugin), accountId: account.accountId, record: null, object: op.object, externalId: null, changes: [], create: { title: given.fields.title as string, properties: given.properties } },
-          approver: approverFor(plugin.manifest, plugin.mapping, operation, {}), folder: place, still: () => precheck.now?.() ?? null,
+          approver: approverFor(plugin.manifest, plugin.mapping, operation, {}), folder: place, onBehalfOf, still: () => precheck.now?.() ?? null,
         })
       }
 
       const c = await checks.recordChecks(member, actor, pluginId, recordId, operation)
       if (c.refusal) return c.refusal
-      const { plugin, op, link, place } = c
+      const { plugin, op, link, place, onBehalfOf } = c
       if (op.kind === 'read') return refuse('bad-request', '読む操作に承認は要りません', { code: 'APPROVAL_NOT_NEEDED' })
       const noted = noteOf(b, op, actor)
       if (!noted.ok) return noted.refusal
@@ -134,7 +136,7 @@ export function createOperationApprovals(
             ...head(plugin), accountId: link.accountId, record: { id: recordId, version: valuesOf(member.companyId, recordId).version }, object: op.object,
             externalId: link.externalId, changes: [], create: { title: typeof given.fields.title === 'string' ? given.fields.title : '', properties: given.properties },
           },
-          approver: approverFor(plugin.manifest, plugin.mapping, operation, {}, [], prepared), folder: place, still: () => precheck.now?.() ?? null,
+          approver: approverFor(plugin.manifest, plugin.mapping, operation, {}, [], prepared), folder: place, onBehalfOf, still: () => precheck.now?.() ?? null,
         })
       }
 
@@ -203,7 +205,7 @@ export function createOperationApprovals(
             ...head(plugin), accountId: link.accountId, record: { id: recordId, version: now.version }, object: link.object,
             externalId: link.externalId, changes, create: null,
           },
-          approver: approverFor(plugin.manifest, plugin.mapping, operation, asked, closing, prepared), folder: place, still: () => precheck.now?.() ?? null,
+          approver: approverFor(plugin.manifest, plugin.mapping, operation, asked, closing, prepared), folder: place, onBehalfOf, still: () => precheck.now?.() ?? null,
         })
       }), true)
     },
@@ -293,7 +295,7 @@ export function createOperationApprovals(
       // pressed with, and only while they still have it at each ask (also right before the request leaves); never a
       // delegate's, who approves for an absent approver.
       const approverWrites = (place: string) => (approvedOnBehalfOf === null && deps.roleOf(companyId, approver.userId) === approver.role
-        ? { member: approver, actor: { kind: 'human' as const }, place, askedBy: [requestedFor.userId] } : undefined)
+        ? { member: approver, actor: { kind: 'human' as const }, place, askedBy: [requestedFor.userId, requestedFor.onBehalfOf] } : undefined)
       const actor: OperationActor = {
         kind: requestedFor.actorKind === 'ai' ? 'ai' : 'human', conversationId: requestedFor.conversationId,
         ...(requestedFor.actorKind === 'ai' ? { source: requestedFor.source ?? undefined } : {}),

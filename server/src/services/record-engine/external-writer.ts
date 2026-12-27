@@ -22,8 +22,8 @@ export interface WriteAuthor {
   member: { companyId: string; userId: string; role: string }
   actor: { kind: string; via?: unknown }
   place: string
-  /** Who asked for the write besides the writer, whose own OK an `other:` rule never takes: the requester of an approved one. */
-  askedBy: readonly string[]
+  /** Who asked for the write besides the writer, whose own OK an `other:` rule never takes: the requester of an approved one, and whom they stood in for. */
+  askedBy: readonly (string | null)[]
   managedFolders(companyId: string, userId: string): string[]
   holdsOnRecord: RoleHolders['holdsOnRecord']
   /** A create (no record yet): whether they hold the role in the company's assignment. */

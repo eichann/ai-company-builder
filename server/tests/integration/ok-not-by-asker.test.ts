@@ -174,6 +174,16 @@ describe('the asker\'s own OK does not count, wherever it is given; another appr
     })
   }
 
+  it('OK の後に「元に戻す」で前の状態に戻っても、本人は入れ替わらない（戻した人でなく、進めた人）', async () => {
+    const id = await make(seller)
+    await done(act(hara, id, 'to_check'))
+    const okd = await done(act(noda, id, 'give_ok', { discount: 20 }))
+    await done(services.recordEngine.undo(noda, { kind: 'human' }, id, { version: okd.entry.version, expectedVersion: stateOf(id).version }))
+    expect(stateOf(id).state).toBe('checking')
+    expect(await act(hara, id, 'give_ok', { discount: 20 })).toMatchObject(refusedOk)
+    await done(act(noda, id, 'give_ok', { discount: 20 }))
+  })
+
   it('その書き込みで担当に入る人（自分を担当にしながら）も、本人', async () => {
     const id = await make(seller)
     expect(await act(hara, id, 'take_over', { assignee: hara.userId, discount: 20 })).toMatchObject(refusedOk)
