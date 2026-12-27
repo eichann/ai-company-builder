@@ -28,7 +28,7 @@ export type ListRowState = 'todo' | 'sending' | 'done' | 'refused' | 'not-sent' 
  * `unseen`: a `done` row the site took, and nothing read afterwards showed it there (said so, never 「入りました」);
  * `before`: a `todo` row an earlier list sent already.
  */
-export interface ListRowNow { state: ListRowState; why?: string; byPerson?: true; unseen?: true; before?: true }
+export interface ListRowNow { state: ListRowState; why?: string; byPerson?: true; unseen?: true; before?: true; /** Goes on a card of its own after the press: what the site offers for it is to be seen on its own page. */ own?: true }
 export type ListRowStates = Readonly<Record<number, ListRowNow>>
 
 /** Why a row looks unlike the others; `column` is the cell to look at. */
@@ -249,7 +249,7 @@ export function listTableView(table: ListTable, edits: ListEdits, states: ListRo
     const state = states[row]?.state ?? 'todo'
     // An odd row waits for the member's word (its own card, in a list of the person's own); one put right in place is odd no more, and goes by itself.
     const goes = rowOpen(states, edits, row) && (edits.go[row] === true || alone !== null || mine.length === 0)
-    return { row, state, alone: alone?.get(row) ?? null, before: state === 'todo' && states[row]?.before === true, unseen: state === 'done' && states[row]?.unseen === true, why: states[row]?.why ?? null, odds: mine, goes, cells: cells.map((text, c) => ({ text, odd: mine.some(o => o.column === c), edited: text !== table.rows[row][c] })) }
+    return { row, state, alone: alone?.get(row) ?? (state === 'todo' && states[row]?.own ? [] : null), before: state === 'todo' && states[row]?.before === true, unseen: state === 'done' && states[row]?.unseen === true, why: states[row]?.why ?? null, odds: mine, goes, cells: cells.map((text, c) => ({ text, odd: mine.some(o => o.column === c), edited: text !== table.rows[row][c] })) }
   })
   const going = rows.filter(r => r.goes && r.alone === null)
   // Of the person's own list only what the Skill names an amount is added up, and only when every value is one.
@@ -356,6 +356,7 @@ export const LIST_WORDS = Object.freeze({
   changedSince: '表が、相談を始めた後に変わっています。表を開いて中身を確かめてから、新しい相談で付けると、まとめて押せます。',
   otherShape: '最初の2件と、値のある欄が違います',
   alone: (n: number) => `次の ${n} 件は、あとで1件ずつ確かめます`,
+  oddAndAlone: (v: ListVerb) => `選ばなければ${v.never}。「あとで1件ずつ」の行は、まとめては送らず、1件ずつカードを出します。`,
   aloneNote: 'まとめては送りません。1件ずつカードを出すので、中身を見て押してください。',
   eachPress: (n: number) => `${n}件を1件ずつ確かめる`,
   eachOne: (n: number, of: number) => `1件ずつ確かめる行です（${n}／${of} 件）`,
@@ -399,6 +400,11 @@ export const LIST_WORDS = Object.freeze({
   /** A cell that is no choice of the site's field, with what can be chosen there. */
   noChoice: ({ name, cell, why, offers }: { name: string; cell: string; why: 'none' | 'twice'; offers: readonly string[] }) =>
     (why === 'twice' ? `サイトの「${name}」では、「${cell}」がどの候補のことか1つに決まりません。` : `サイトの「${name}」に、「${cell || '（空）'}」はありません。選べるのは、${offers.slice(0, 8).map(o => `「${o}」`).join('')}${offers.length > 8 ? `など ${offers.length} 個` : ''}です。`),
+  /** A row whose cell the pages seen so far did not offer: another page, or a later one, may. */
+  ownPage: ({ name, cell, offers }: { name: string; cell: string; offers: readonly string[] }) =>
+    `最初に見た画面の「${name}」に、「${cell || '（空）'}」はありませんでした（あったのは、${offers.slice(0, 8).map(o => `「${o}」`).join('')}${offers.length > 8 ? `など ${offers.length} 個` : ''}）。1件ずつ、その時の画面で確かめます。`,
+  /** The first rows were not offered the same: what the others will be offered is not known. */
+  ownOffers: (name: string) => `サイトの「${name}」は、選べる物が行によって変わります。1件ずつ、その時の画面で確かめます。`,
   choiceTwice: (name: string) => `サイトの「${name}」は、同じ言葉か同じ値の候補が2つあり、どれを入れるか1つに決まりません。`,
   badValue: '送る前に見せられない文字か、長すぎる値があります',
   first: (n: number, all: number, v: ListVerb) => `${n}件目を${v.goes}（${all} 件のうち）`,
@@ -409,7 +415,9 @@ export const LIST_WORDS = Object.freeze({
   firstPress: (verb: string) => `この1件を${verb}`,
   beside: (places: ReadonlyArray<{ name: string } & ({ column: string } | { value: string })>, past: boolean) => `どの行にも、次も${past ? '入れました' : '入ります'}：${places.map(p => ('column' in p ? `${p.name}（「${p.column}」と同じ値）` : `${p.name}「${p.value || '（空）'}」`)).join('・')}`,
   /** Always in sight, never behind [くわしく]: another word than the table's. */
-  chosen: (pairs: ReadonlyArray<{ column: string; from: string; to: string }>) => `表の言葉を、サイトの候補に合わせました。${pairs.map(p => `${p.column}：${p.from} → ${p.to}`).join('、')}`,
+  chosen: '表の言葉を、サイトの候補に合わせました。',
+  chosenPair: (p: { column: string; from: string; to: string }) => `${p.column}：${p.from} → ${p.to}`,
+  chosenUnseen: 'まだ送っていません。サイトの候補に合わせた言葉を、最後まで見てから、もう一度押してください。',
   respelled: (columns: ReadonlyArray<{ column: string; from: string; to: string }>) => `${columns.map(c => `${c.column}（${c.from} → ${c.to}）`).join('・')}は、サイトの書き方で入れます。`,
   leftOut: (columns: readonly string[]) => `ファイルの${columns.map(c => `「${c}」`).join('・')}の列は、サイトに入れません。`,
   again: '残りをもう一度確かめる',

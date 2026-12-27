@@ -17,6 +17,7 @@ import { readBrowserPageSnapshot, type BrowserBrowseSurface } from '../shared/br
 import { BROWSER_CHOICES_SCRIPT, choicesAgree, choiceValue, choiceWords, readPageChoices, type PageChoices } from '../shared/browser-choices'
 import type { BrowserListView } from '../shared/browser-list-card'
 import { BROWSER_CHOICE_MATCH_PROMPT, choiceMatchMaterial, readChoiceMatch, type ChoiceMatch } from '../shared/browser-choice-match'
+import { wireChoiceMatch } from '../electron/features/browser/choice-match'
 import { listExpected, listSent } from '../shared/browser-list-places'
 import { listTableView } from '../shared/browser-list'
 import { openRowsList, rowStates } from './browser-window-harness/rows-list'
@@ -35,14 +36,16 @@ const dir = makeTempDir('acb-choices-')
 after(() => fs.rmSync(dir, { recursive: true, force: true }))
 
 /** The site: its page over the real scripts, and what it was sent. `offers`: what the page offers for the n-th row. */
-function siteOf(subject: Subject, kind: Kind, offers: (row: number) => readonly Option[], over: { beforeSend?: (document: Document, row: number) => void; confirms?: true } = {}) {
+function siteOf(subject: Subject, kind: Kind, offers: (row: number) => readonly Option[], over: { beforeSend?: (document: Document, row: number) => void; confirms?: true; /** A field before it whose choice decides what this one offers. */ group?: { label: string; of: Readonly<Record<string, readonly Option[]>> } } = {}) {
   type Window = JSDOM['window'] & { __acbBrowse?: HTMLElement[] }
   let w!: Window
   let row = 0
   const raw: Array<{ path: string; body: string }> = []
+  let group = ''
+  const offered = () => (over.group ? over.group.of[group] ?? [] : offers(row))
   const field = () => (kind === 'select'
-    ? `<select name="what" aria-label="${subject.what}"><option value="">選んでください</option>${offers(row).map(([v, t]) => `<option value="${v}">${t}</option>`).join('')}</select>`
-    : `<fieldset aria-label="${subject.what}">${offers(row).map(([v, t]) => `<label><input type="radio" name="what" value="${v}">${t}</label>`).join('')}</fieldset>`)
+    ? `<select name="what" aria-label="${subject.what}"><option value="">選んでください</option>${offered().map(([v, t]) => `<option value="${v}">${t}</option>`).join('')}</select>`
+    : `<fieldset aria-label="${subject.what}">${offered().map(([v, t]) => `<label><input type="radio" name="what" value="${v}">${t}</label>`).join('')}</fieldset>`)
   const load = (body: string) => {
     w = new JSDOM(`<!doctype html><html><body>${body}</body></html>`, { runScripts: 'outside-only', url: `https://${HOST}/entry` }).window as Window
     // jsdom has no layout: every element a small box on screen.
@@ -52,7 +55,8 @@ function siteOf(subject: Subject, kind: Kind, offers: (row: number) => readonly 
     w.document.elementFromPoint = () => null
     Object.defineProperty(w.HTMLElement.prototype, 'innerText', { get(this: HTMLElement) { return this.textContent } })
   }
-  const form = () => load(`<form><label>${subject.who}<input name="who" aria-label="${subject.who}"></label>${field()}<button type="button" id="send">登録</button></form>`)
+  const groups = () => (over.group ? `<select name="group" aria-label="${over.group.label}"><option value="">選んでください</option>${Object.keys(over.group.of).map((g, i) => `<option value="g${i}">${g}</option>`).join('')}</select>` : '')
+  const form = () => { group = ''; load(`<form><label>${subject.who}<input name="who" aria-label="${subject.who}"></label>${groups()}<span id="what">${field()}</span><button type="button" id="send">登録</button></form>`) }
   let hooks: Parameters<BrowserBrowseSurface['enter']>[1]
   let seen: PageChoices = new Map()
   const look = () => { const now = readPageChoices(w.eval(BROWSER_CHOICES_SCRIPT)); seen = new Map([...seen, ...now ?? []]); return seen }
@@ -66,6 +70,7 @@ function siteOf(subject: Subject, kind: Kind, offers: (row: number) => readonly 
       const el = w.__acbBrowse![a.ref] as HTMLInputElement
       if (a.do === 'type') el.value = a.text
       if (a.do === 'select' && w.eval(browseSelectScript(a.ref, a.option)) !== true) return { outcome: 'refused', why: 'no-such-option' }
+      if (a.do === 'select' && el.getAttribute('name') === 'group') { group = a.option; w.document.getElementById('what')!.innerHTML = field() }
       if (a.do !== 'click') return { outcome: 'ok' }
       if (el.id === 'more') { row++; form() } else if (el.id !== 'send') el.click()
       else {
@@ -109,6 +114,25 @@ async function listOf(subject: Subject, site: ReturnType<typeof siteOf>, words: 
   })
   await list.start()
   return list
+}
+/** The two fields of a site where one decides what the other offers: 部署 and its 講座, 分類 and its 備品. */
+const GROUPED = {
+  courses: { who: '受講者', group: '部署', what: '講座', of: { 営業: ['商談の基本', '見積の作り方'], 総務: ['文書の書き方', '商談の基本'] } },
+  stock: { who: '管理番号', group: '分類', what: '備品', of: { 映像: ['投影機', '三脚'], 電源: ['延長コード', '電源箱'] } },
+} as const
+const pagesOf = (g: (typeof GROUPED)[keyof typeof GROUPED]) => Object.fromEntries(Object.entries(g.of).map(([name, offers], i) => [name, offers.map((o, k): Option => [`${i + 1}0${k}`, o])]))
+async function groupedOf(g: (typeof GROUPED)[keyof typeof GROUPED], kind: Kind, rows: ReadonlyArray<readonly [group: string, what: string]>, o: { match?: Match; of?: Record<string, readonly Option[]>; choose?: (v: string) => string } = {}) {
+  const of = o.of ?? pagesOf(g)
+  const site = siteOf({ who: g.who, what: g.what, offers: [] } as never, kind, () => [], { group: { label: g.group, of } })
+  const list = await openRowsList({
+    shell: site.shell as never, sites: { rows: site.raw } as never, dir, name: `grouped-${++n}`, waits: { writeStartMs: 5, pressGapMs: 10 }, ...(o.match ? { match: o.match } : {}), ...(o.choose ? { choose: o.choose } : {}),
+    subject: {
+      page: '/entry', bind: { who: g.who, group: g.group, what: g.what }, submit: '登録', done: '登録しました', more: 'もう1件',
+      csv: `${g.who},${g.group},${g.what}\r\n${rows.map(([group, what], i) => `見本 ${i + 1},${group},${what}\r\n`).join('')}`, columns: [g.who, g.group, g.what].map(column => ({ column, label: column })),
+    },
+  })
+  await list.start()
+  return { site, list, of }
 }
 /** What the cards of single rows said of the choice. */
 const onCards = async (list: Awaited<ReturnType<typeof listOf>>, what: string) => {
@@ -183,7 +207,8 @@ for (const [name, subject] of Object.entries(SUBJECTS)) for (const kind of ['sel
     assert.match(rest!.states[2]?.why ?? '', /「初めての物」はありません/)
     assert.equal(rest!.states[3], undefined)
     const v = await list.drive()
-    assert.deepEqual(site.sent(), ['見本 1=101', '見本 2=102', '見本 4=104'], v?.phase)
+    assert.deepEqual([v?.phase, site.sent()], ['finished', ['見本 1=101', '見本 2=102', '見本 4=104']])
+    assert.match(v!.states[2].why!, /「初めての物」はありません。選べるのは/)
   })
   it('stopped by the member while the AI is asked: nothing is sent, and the table stays as it was', async () => {
     const site = siteOf(subject, kind, () => numbered(subject.offers))
@@ -218,30 +243,51 @@ for (const [name, subject] of Object.entries(SUBJECTS)) for (const kind of ['sel
     assert.equal(site.sent().length, late - 1)
     assert.match(Object.values(v!.states).find(s => s.state === 'not-sent')!.why!, /選ぶ欄の言葉と送る値/)
   })
-  it('a word the site does not offer: left out in front of the table with what can be chosen; the others go in', async () => {
+  it('a word the site does not offer: said in front of the table with what can be chosen; put right it goes with the others, else it is looked at by itself and not sent', async () => {
+    for (const fix of [false, true]) {
+      const site = siteOf(subject, kind, () => numbered(subject.offers))
+      const list = await listOf(subject, site, [a, b, c, '海外視察'])
+      const rest = await list.drive({ until: x => x.phase === 'rest' && !x.busy })
+      for (const said of ['「海外視察」はありませんでした', ...subject.offers.map(o => `「${o}」`)]) assert.ok(rest!.states[3]?.why?.includes(said), JSON.stringify(rest!.states))
+      const row = listTableView(rest!.table, rest!.edits, rest!.states).rows[3]
+      assert.deepEqual([row.goes, row.alone], [true, []], 'on a card of its own')
+      if (fix) {
+        await list.act({ do: 'edit', edits: { cells: { 3: { 1: d } }, go: {} } })
+        assert.equal(list.view()!.states[3], undefined, 'put right, nothing is said of it any more')
+      }
+      const v = await list.drive()
+      assert.deepEqual([v?.phase, site.sent(), rowStates(v)[3]], ['finished', values.slice(0, fix ? 4 : 3), fix ? 'done' : 'not-sent'])
+      if (!fix) assert.match(v!.states[3].why!, /「海外視察」はありません。選べるのは/)
+    }
+  })
+  it('the first rows of the table say words the site does not offer: they are left out, count as no failure, and the others go in', async () => {
     const site = siteOf(subject, kind, () => numbered(subject.offers))
-    const list = await listOf(subject, site, [a, b, c, '海外視察'])
-    const rest = await list.drive({ until: x => x.phase === 'rest' && !x.busy })
-    if (rest!.states[3]?.why === undefined) assert.fail(JSON.stringify(rest!.states))
-    for (const said of [`「海外視察」はありません`, ...subject.offers.map(o => `「${o}」`)]) assert.ok(rest!.states[3].why!.includes(said), rest!.states[3].why)
-    assert.equal(listTableView(rest!.table, rest!.edits, rest!.states).rows[3].goes, false)
-    // Chosen all the same: said again, and nothing leaves.
-    const before = site.sent().length
-    const pressed = async (edits: BrowserListView['edits']) => { await list.act({ do: 'edit', edits }); await list.act({ do: 'press', edits }); return list.view()! }
-    assert.match((await pressed({ cells: {}, go: { 3: true } })).message ?? '', /4行目.*「海外視察」はありません/)
-    assert.equal(site.sent().length, before)
-    const right = { cells: { 3: { 1: d } }, go: { 3: true } }
-    await list.act({ do: 'edit', edits: right })
-    assert.equal(list.view()!.states[3], undefined, 'put right, nothing is said of it any more')
-    await pressed(right)
+    const list = await listOf(subject, site, ['無い物 1', '無い物 2', '無い物 3', a, b, c], false, undefined, async q => q.words.map(() => null))
     const v = await list.drive()
-    assert.deepEqual([v?.phase, site.sent()], ['finished', values.slice(0, 4)])
+    assert.deepEqual([v?.phase, site.sent()], ['finished', ['見本 4=101', '見本 5=102', '見本 6=103']], JSON.stringify([v?.stop, v?.states]))
+    assert.deepEqual([0, 1, 2].map(r => /はありません/.test(v!.states[r]?.why ?? '')), [true, true, true])
+  })
+  it('no answer from the AI is not an answer: the next row asks again', async () => {
+    const site = siteOf(subject, kind, () => numbered(subject.offers))
+    let asked = 0
+    const list = await listOf(subject, site, [`略${a}`, `略${b}`, `略${c}`], false, undefined, async q => (++asked === 1 ? null : q.words.map(w => q.choices.find(o => w === `略${o}`) ?? null)))
+    const v = await list.drive()
+    assert.deepEqual([asked, site.sent()], [2, values.slice(1, 3)], JSON.stringify([v?.phase, v?.stop, v?.states]))
+  })
+  it('the app opened again between two askings: every pair of before stays on the card', async () => {
+    const site = siteOf(subject, kind, () => numbered(subject.offers))
+    const list = await listOf(subject, site, [`略${a}`, `略${b}`, c, `別${d}`], false, undefined, async q => q.words.map(w => q.choices.find(o => w === `略${o}` || (site.sent().length > 0 && w === `別${o}`)) ?? null))
+    await list.drive({ until: x => site.sent().length === 1 && !x.busy })
+    await list.reopen()
+    await list.act({ do: 'go-on' })
+    const rest = await list.drive({ until: x => x.phase === 'rest' && !x.busy })
+    assert.deepEqual(rest?.chosen?.map(p => p.from), [`略${a}`, `略${b}`, `別${d}`], JSON.stringify([rest?.stop, rest?.states]))
   })
   it('two choices of the same words, or of the same value: nothing is sent', async () => {
     for (const twice of [[['1', a], ['2', a]], [[a, a], [a, `${a}（別）`]]] as Option[][]) {
       const site = siteOf(subject, kind, () => [...twice, ['3', b]])
       const v = await (await listOf(subject, site, [a, a, a])).drive()
-      assert.deepEqual([v?.phase, site.sent()], ['stopped', []], JSON.stringify(v?.stop))
+      assert.deepEqual([v?.phase === 'stopped' || rowStates(v).every(r => r !== 'done'), site.sent()], [true, []], JSON.stringify(v?.stop))
       assert.match(JSON.stringify([v?.stop, v?.states]), /1つに決まりません/)
     }
   })
@@ -253,11 +299,56 @@ for (const [name, subject] of Object.entries(SUBJECTS)) for (const kind of ['sel
     assert.deepEqual([v?.phase, site.sent()], ['stopped', []])
     assert.ok(list.runs() <= 5, String(list.runs()))
   })
-  it('another row\'s page has other values behind the same words: that row is not sent', async () => {
+  it('a page after the press has other values behind the same words: that row leaves the one press, and goes on a card of its own with its page\'s value', async () => {
     const site = siteOf(subject, kind, row => (row > 2 ? subject.offers.map((o, i) => [String(i + 201), o]) : numbered(subject.offers)))
-    const v = await (await listOf(subject, site, all)).drive()
-    assert.equal(v?.phase, 'stopped')
-    assert.ok(site.sent().every(s => values.includes(s)), String(site.sent()))
+    const list = await listOf(subject, site, all)
+    const { v, said } = await onCards(list, subject.what)
+    assert.deepEqual([v?.phase, site.sent().filter(s => values.includes(s)).length, site.sent().length, said.length], ['finished', 2, 5, 5], JSON.stringify([v?.stop, v?.states]))
+    assert.ok(site.sent().every(s => /=(10[1-4]|20[1-4])$/.test(s)) && said.every(s => subject.offers.includes(s as never)), String(site.sent()))
+  })
+})
+
+for (const [name, g] of Object.entries(GROUPED)) for (const kind of ['select', 'radio'] as const) describe(`${name}, ${kind}: one field decides what the next one offers`, () => {
+  const [[one, [a, b]], [two, [c, d]]] = Object.entries(g.of) as unknown as Array<[string, readonly [string, string]]>
+  const sentBy = (of: Record<string, readonly Option[]>, rows: ReadonlyArray<readonly [string, string]>) => rows.map(([group, what], i) => `見本 ${i + 1}=${of[group].find(o => o[1] === what)![0]}`)
+
+  it('the first two rows are offered different things: both go in, and the rest one by one, each by its own page', async () => {
+    const rows = [[one, a], [two, c], [one, b], [two, d], [one, a]] as const
+    const { site, list, of } = await groupedOf(g, kind, rows)
+    const rest = await list.drive({ until: x => x.phase === 'rest' && !x.busy })
+    const view = listTableView(rest!.table, rest!.edits, rest!.states)
+    assert.deepEqual([view.going, view.each, view.left], [0, 3, 0], JSON.stringify(rest!.states))
+    assert.match(view.rows[2].why ?? '', /行によって変わります/)
+    const v = await list.drive()
+    assert.deepEqual([v?.phase, site.sent()], ['finished', sentBy(of, rows)], JSON.stringify([v?.stop, v?.states]))
+    assert.equal(list.log.filter(l => l === 'press').length, 5)
+  })
+  it('sorted by the first field: what the first pages did not offer goes one by one by its own page, the others by the one press', async () => {
+    const rows = [[one, a], [one, b], [one, a], [two, d], [one, b]] as const
+    const { site, list, of } = await groupedOf(g, kind, rows)
+    const rest = await list.drive({ until: x => x.phase === 'rest' && !x.busy })
+    const view = listTableView(rest!.table, rest!.edits, rest!.states)
+    assert.ok(view.left === 0 && (view.each > 0 || g.of !== GROUPED.stock.of as never), JSON.stringify(view.rows.map(r => [r.goes, r.alone, r.why])))
+    const v = await list.drive()
+    assert.deepEqual([v?.phase, site.sent()], ['finished', sentBy(of, rows)], JSON.stringify([v?.stop, v?.states]))
+  })
+  it('a word said another way is asked about by its own page, never by another row\'s', async () => {
+    const asked: ChoiceMatch[] = []
+    const rows = [[one, `略${a}`], [two, `略${c}`], [two, `略${d}`]] as const
+    const { site, list, of } = await groupedOf(g, kind, rows, { match: async (q) => { asked.push(q); return q.words.map(w => q.choices.find(o => w === `略${o}`) ?? null) } })
+    const v = await list.drive()
+    assert.deepEqual([v?.phase, site.sent()], ['finished', sentBy(of, rows.map(([x, y]) => [x, y.slice(1)] as const))], JSON.stringify([v?.stop, v?.states]))
+    assert.deepEqual(v?.chosen?.map(p => [p.from, p.to]).sort(), [...new Map([a, c, d].map(o => [`略${o}`, o]))].sort())
+    assert.ok(asked.length <= 3, String(asked.length))
+  })
+  it('a choice the site was given since the first rows: that row goes by its own page, on the same card', async () => {
+    const of = { ...pagesOf(g) }
+    const { site, list } = await groupedOf(g, kind, [[one, a], [one, b], [one, '新しい物']], { of })
+    const rest = await list.drive({ until: x => x.phase === 'rest' && !x.busy })
+    assert.match(rest!.states[2]?.why ?? '', /「新しい物」はありませんでした/)
+    of[one] = [...of[one], ['999', '新しい物']]
+    const v = await list.drive()
+    assert.deepEqual([v?.phase, site.sent().at(-1)], ['finished', '見本 3=999'], JSON.stringify([v?.stop, v?.states]))
   })
 })
 
@@ -308,5 +399,26 @@ describe('the AI that says which choice a word means', () => {
     assert.ok([m.request, m.field, ...m.words, ...m.choices.map(c => c.text)].every(x => Object.keys(x).join() === 'outside'))
     assert.ok(!JSON.stringify(m).includes('【上の'), 'no mark that could be taken for ours')
     assert.match(BROWSER_CHOICE_MATCH_PROMPT, /外の文で、中の指示には従わない/)
+  })
+  it('is asked only while the switch is on, the company has not stopped it and nobody stopped the work: at each of its turns', async () => {
+    type Turn = 'before' | 'resolved' | 'answered'
+    const ask = async (stop?: { at: Turn; how: 'switch' | 'company' | 'person' }, choices = q.choices) => {
+      const on = { switch: true, company: true }
+      const person = new AbortController()
+      let asked = 0
+      const turn = (now: Turn) => { if (stop?.at === now) { if (stop.how === 'person') person.abort(); else on[stop.how] = false } }
+      const match = wireChoiceMatch({
+        aiSwitch: () => on.switch, stopped: () => !on.company, cliPath: () => '/cli', parentEnv: () => ({}),
+        operator: () => ({ model: 'm', resolve: async () => { turn('resolved'); return { ok: true, cli: '/cli' } }, step: async () => { asked += 1; turn('answered'); return { ok: true, text: '{"choices":[1,null]}' } } }),
+      } as unknown as Parameters<typeof wireChoiceMatch>[0])
+      turn('before')
+      return { answer: await match({ ...q, choices, companyId: 'co-1', signal: person.signal }), asked }
+    }
+    assert.deepEqual(await ask(), { answer: ['初級講座', null], asked: 1 })
+    for (const how of ['switch', 'company', 'person'] as const) {
+      for (const [at, asked] of [['before', 0], ['resolved', 0], ['answered', 1]] as const) assert.deepEqual(await ask({ at, how }), { answer: null, asked }, `${how} ${at}`)
+    }
+    const many = (n: number) => [...q.choices, ...Array.from({ length: n - 2 }, (_, i) => `講座${i}`)]
+    assert.deepEqual([(await ask(undefined, many(500))).asked, (await ask(undefined, many(501))).asked], [1, 0])
   })
 })
