@@ -44,8 +44,8 @@ export interface StoryView {
   draft: StoryDraft | null
   /** The record's, moved by every change of it: a press says which one was on screen. */
   recordVersion: number
-  /** The やること its hand-overs made, only those the caller reads. */
-  tasks: string[]
+  /** The やること its hand-overs made, each with the version it is about; only those the caller reads. */
+  tasks: Array<{ id: string; version: number }>
 }
 
 /** What a press made. `reused`: the same press again, nothing made. */
@@ -80,7 +80,9 @@ type Press = keyof typeof TASK_TITLE
 const PERSON = { kind: 'human' } as const
 const REQUEST_ID_RE = /^[A-Za-z0-9_-]{8,64}$/
 /** A record's number from the presser's own request id: the same request again finds what it made. */
-const idOf = (type: string, parts: string[]) => newRecordId(type, sha256Hex(new TextEncoder().encode(parts.join('\n'))).slice(0, 24))
+const idOf = (type: string, parts: string[], tail = '') => newRecordId(type, sha256Hex(new TextEncoder().encode(parts.join('\n'))).slice(0, 24) + tail)
+/** The version a やること is about, written at the end of its number (`…v3`; the rest is hexadecimal), so that no guess tells it. */
+const versionOfTask = (task: string): number => Number(/v(\d+)$/.exec(task)?.[1] ?? 0)
 const isPositive = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 1
 const textOf = (v: unknown): string => (typeof v === 'string' ? v : '')
 const moved = () => refuse('conflict', '画面を開いた後に、この説明が変わりました。もう一度見てから押してください', { code: 'VERSION_CONFLICT' })
@@ -131,11 +133,13 @@ export function createWorkStories(deps: WorkStoryServiceDeps) {
     const b = (typeof body === 'object' && body !== null && !Array.isArray(body) ? body : {}) as Record<string, unknown>
     if (typeof b.requestId !== 'string' || !REQUEST_ID_RE.test(b.requestId)) return refuse('bad-request', 'requestId: 8–64 letters, digits, - or _', { code: 'REQUEST_ID_REQUIRED' })
     const kind: StoryVersionKind = press === 'propose' ? 'proposal' : 'now'
-    const task = idOf('task', [member.companyId, member.userId, row.id, b.requestId])
+    const taskOf = (version: number) => idOf('task', [member.companyId, member.userId, row.id, b.requestId as string], `v${version}`)
     const tasks = tasksOf(member.companyId, row.id)
-    if (tasks.includes(task)) {
-      const made = written.versions(row.id).filter(v => v.madeBy === member.userId && v.kind === kind && v.hash === b.hash).at(-1)
-      return made ? ok({ version: made.version, task, reused: true }) : refuse('conflict', 'requestId: already used for another press', { code: 'REQUEST_ID_USED' })
+    const before = tasks.find(t => t === taskOf(versionOfTask(t)))
+    if (before !== undefined) {
+      const version = versionOfTask(before)
+      const made = written.versions(row.id).find(v => v.version === version)
+      return made?.kind === kind && made.hash === b.hash ? ok({ version, task: before, reused: true }) : refuse('conflict', 'requestId: already used for another press', { code: 'REQUEST_ID_USED' })
     }
     const said = say(found, b)
     if (!said.ok) return said
@@ -153,6 +157,7 @@ export function createWorkStories(deps: WorkStoryServiceDeps) {
         // The same words handed to one more person are the same version, not another.
         const same = versions.find(v => v.version === content.base && v.kind === kind && v.hash === content.hash)
         const version = same?.version ?? (versions.at(-1)?.version ?? 0) + 1
+        const task = taskOf(version)
         if (!same && !written.addVersion({
           storyId: row.id, version, kind, base: content.base, madeBy: member.userId, madeAt: at, hash: content.hash, story: canonicalJson(content.story),
         })) undo(moved())
@@ -286,7 +291,7 @@ export function createWorkStories(deps: WorkStoryServiceDeps) {
         versions: written.versions(row.id).map(lineOf),
         draft: d && story && { rev: d.rev, hash: hashCanonical(canonicalJson(story)), base: d.base, story, updatedAt: d.updatedAt },
         recordVersion: deps.companyData.forCompany(member.companyId).records.states([row.id])[0]?.version ?? 0,
-        tasks: tasksOf(member.companyId, row.id).filter(id => deps.opened(member, id, 'task').ok),
+        tasks: tasksOf(member.companyId, row.id).filter(id => deps.opened(member, id, 'task').ok).map(id => ({ id, version: versionOfTask(id) })),
       })
     },
 

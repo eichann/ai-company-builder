@@ -84,7 +84,7 @@ export const KNOWN_ENTRANCES: { readonly [K in EntranceKind]: Readonly<Record<st
     'tomari.ts tomariRoute': { endpoints: ['GET /tomari-counts', 'POST /me/tomari-counts'] },
     'viewers.ts viewersRoute': { endpoints: ['POST /viewers', 'POST /viewers/can-open'] },
     'webhooks.ts webhookEndpointsRoute': { endpoints: ['GET /webhook-endpoints', 'POST /webhook-endpoints', 'POST /webhook-endpoints/:endpointId/revoke', 'POST /webhook-endpoints/:endpointId/secret', 'PUT /webhook-endpoints/:endpointId/enabled'] },
-    'work-stories.ts workStoriesRoute': { why: "「仕事の説明」 on the person's own screens; it holds no business content of a plugin", endpoints: ['GET /work-stories/:storyId', 'GET /work-stories/:storyId/versions/:version'] },
+    'work-stories.ts workStoriesRoute': { why: "「仕事の説明」 on the person's own screens; it holds no business content of a plugin. Handing over, proposing, agreeing and clearing away are a person's own press, never the AI's", endpoints: ['GET /work-stories/:storyId', 'GET /work-stories/:storyId/versions/:version', 'POST /work-stories/:storyId/discard-draft', 'POST /work-stories/:storyId/hand-over', 'POST /work-stories/:storyId/propose', 'POST /work-stories/:storyId/versions/:version/agree'] },
     'works.ts worksRoute': { endpoints: ['GET /me/work-start', 'GET /me/works', 'GET /me/works/:workId', 'POST /me/work-withdraw', 'POST /me/works', 'POST /me/works/:workId/confirm', 'POST /me/works/:workId/drop', 'POST /me/works/:workId/stop'] },
     'writing-samples.ts writingSamplesRoute': { endpoints: ['GET /me/writing-sources', 'GET /me/writing-sources/:connectorId/history', 'GET /me/writing-sources/:connectorId/samples', 'PUT /me/writing-history'] },
   },

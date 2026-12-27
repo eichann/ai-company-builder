@@ -225,7 +225,7 @@ describe('［渡す］', () => {
     expect(made.version).toBe(1)
     expect(ok(stories().version(m('sato'), id, 1)).story).toEqual(ORDER_NEXT)
     // The record takes the story's title; the やること's stays the same whatever the work.
-    expect(ok(stories().get(m('sato'), id))).toMatchObject({ title: ORDER_NEXT.title, versions: [{ version: 1, kind: 'now', madeBy: 'tanaka' }], tasks: [made.task], draft: null })
+    expect(ok(stories().get(m('sato'), id))).toMatchObject({ title: ORDER_NEXT.title, versions: [{ version: 1, kind: 'now', madeBy: 'tanaka' }], tasks: [{ id: made.task, version: 1 }], draft: null })
     const task = taskOf(made.task)
     expect(task.title).toBe('仕事の説明が届きました')
     expect(JSON.parse(task.fields)).toMatchObject({ assignee: 'sato', requested_by: 'tanaka', next_actor: 'sato', due: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/) })
@@ -269,12 +269,27 @@ describe('［渡す］', () => {
     const first = ok(stories().handOver(m('tanaka'), id, { ...seen('tanaka', id), assignee: 'sato' }))
     const second = ok(stories().handOver(m('tanaka'), id, { ...seen('tanaka', id), assignee: 'suzuki' }))
     expect([second.version, second.task === first.task]).toEqual([1, false])
-    expect(ok(stories().get(m('tanaka'), id)).tasks).toEqual([first.task, second.task])
+    expect(ok(stories().get(m('tanaka'), id)).tasks).toEqual([{ id: first.task, version: 1 }, { id: second.task, version: 1 }])
     // One who does not read the first やること is not told there is one, by its number neither.
-    expect(ok(stories().get(m('suzuki'), id)).tasks).toEqual([second.task])
+    expect(ok(stories().get(m('suzuki'), id)).tasks).toEqual([{ id: second.task, version: 1 }])
     const card = ok(await services.records.get(m('suzuki'), id) as never) as { links: Array<{ record?: { id: string } }> }
     expect(JSON.stringify(card.links)).toContain(second.task)
     expect(JSON.stringify(card.links)).not.toContain(first.task)
+  })
+
+  it('the words of another handed on are their version still, and the same press again answers just what it did', () => {
+    const id = begin()
+    ok(stories().handOver(m('tanaka'), id, { ...seen('tanaka', id), assignee: 'sato' }))
+    ok(stories().saveDraft(m('sato'), id, { story: ORDER, rev: 0, base: 1 }))
+    const press = { ...seen('sato', id), assignee: 'suzuki' }
+    const first = ok(stories().handOver(m('sato'), id, press))
+    expect(first.version).toBe(1)
+    // Tanaka's own words change and come back: a later version says the same.
+    ok(stories().saveDraft(m('tanaka'), id, { story: ORDER_NEXT, rev: 2, base: 1 }))
+    ok(stories().handOver(m('tanaka'), id, { ...seen('tanaka', id), assignee: 'sato' }))
+    ok(stories().saveDraft(m('sato'), id, { story: ORDER, rev: 2, base: 2 }))
+    expect(ok(stories().handOver(m('sato'), id, { ...seen('sato', id), assignee: 'suzuki' })).version).toBe(3)
+    expect(ok(stories().handOver(m('sato'), id, press))).toEqual({ ...first, reused: true })
   })
 
   it('that cannot be done whole leaves nothing: no version, nobody on the list, no notice', () => {
