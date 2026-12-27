@@ -134,6 +134,42 @@ test('a value changed since the AI prepared it is not written over, and the mail
   assert.equal(p.sets.mail(mail.id)!.state, 'sent')
 })
 
+test('a value the person already put there themselves leaves nothing to do, as in the app: done, never said to be sent', async () => {
+  const d = salesDemo(place())
+  // The mail does not wait for the change here, so the outcome is the change's own.
+  d.change('sample-corporate-sales@0.1.0/plugin.yaml', t => t.replace('kind: mail, optional: true', 'kind: mail, optional: true, rests_on: []'))
+  const press = async (by: string, fields: Record<string, string>, approvedBy?: string) => {
+    const p = played(d)
+    p.open()
+    const member = p.world.memberOf(by)!
+    const wrote = await p.world.runUpdate(member, { kind: 'human', via: { plugin: p.world.manifest.id, version: '0.1.0' } }, p.world.manifest.id, p.record, 'update_deal', { expectedVersion: 1, fields }, approvedBy ? { approvedBy } : {})
+    assert.equal(wrote.ok, true, JSON.stringify(wrote))
+    const { runId, input } = p.seen()
+    const r = await p.sets.press(runId, input)
+    if (!r.ok) throw new Error(r.error)
+    return [r.press.outcome, r.press.slots[0].state, r.press.slots[0].overtaken ?? null]
+  }
+  // The very values, by anyone; the presser's own other value; one field left over; someone else's other value.
+  assert.deepEqual(await press('u-ogawa', { confidence: 'a', next_step: '見積もりを送る' }), ['done', 'not-sent', { mine: [], same: ['確度', '次のアクション'], left: [] }])
+  assert.deepEqual(await press('u-tamura', { confidence: 'c', next_step: '電話する' }), ['done', 'not-sent', { mine: ['確度', '次のアクション'], same: [], left: [] }])
+  assert.deepEqual((await press('u-ogawa', { confidence: 'c', next_step: '電話する' }, 'u-tamura'))[0], 'done', 'they gave the OK to it')
+  assert.deepEqual(await press('u-tamura', { confidence: 'c' }), ['stopped', 'not-sent', { mine: ['確度'], same: [], left: ['次のアクション'] }])
+  assert.deepEqual(await press('u-ogawa', { confidence: 'c' }), ['stopped', 'not-sent', null])
+})
+
+test('a rule of the type that needs an OK is given it only by who pressed, when the rule names them', async () => {
+  const d = salesDemo(place())
+  d.change('sample-corporate-sales@0.1.0/types/deal.md', t => t.replace('actions:\n', 'rules:\n  sure_is_seen: { when: { confidence: a }, ok_by: role:sales_manager, say: 確度が高い案件は、責任者が確かめます }\nactions:\n'))
+  const code = async (approvedBy?: string) => {
+    const { world } = played(d)
+    const r = await world.runUpdate(world.memberOf('u-tamura')!, { kind: 'human' }, world.manifest.id, 'deal-000002', 'update_deal', { expectedVersion: 1, fields: { confidence: 'a' } }, approvedBy ? { approvedBy } : {})
+    return r.ok ? 'written' : r.body.code
+  }
+  const refused = await code()
+  assert.notEqual(refused, 'written')
+  assert.deepEqual([await code('u-tamura'), await code('u-ogawa'), await code('u-ishii')], [refused, 'written', 'written'])
+})
+
 test('what the plugin does not declare is refused in words, before the demo is written', () => {
   const d = salesDemo(place())
   assert.match(problems(d, 'step: after_meeting', 'step: reflect_meeting'), /まとめて送る物（sends）がありません（sends のある手順：after_meeting）/)
