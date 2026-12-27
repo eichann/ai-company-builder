@@ -14,7 +14,7 @@
 import { readFileSync, readdirSync } from 'fs'
 import { join } from 'path'
 import { describe, expect, it } from 'vitest'
-import { isStateStep, validatePluginPackage, type PluginPackage } from '../../../shared/core/plugins'
+import { combineUse, isArrivalStep, isStateStep, isTriggeredStep, parsePluginManifest, validatePluginPackage, type PluginPackage } from '../../../shared/core/plugins'
 import {
   JOB_EVENT_CHECK_KINDS, JOB_PC_CHECK_KINDS, JOB_SET_CHECK_KIND, JOB_STEP_CHECK_KIND, jobConsentCanonical, parseJobDefinition, type JobDefinition,
 } from '../../../shared/core/jobs'
@@ -254,5 +254,73 @@ describe('the ceiling of a timed step\'s run (jobStepCeiling)', () => {
     const c = jobStepCeiling(installed, { tools: ['records'], actions: ['task.set_due'], creates: ['task'] })
     expect(c).toMatchObject({ tools: ['records'], actions: ['task.set_due'], creates: ['task'], connectorRoles: [] })
     expect(jobStepCeiling(installed, { tools: ['records'], actions: [], creates: [] })).toMatchObject({ actions: [], creates: [] })
+  })
+})
+
+describe('a step started by an outside signal (when: { outside: { event, about, match } })', () => {
+  const when = 'when: { every: day, at: "08:00", business_days_only: true }'
+  const outside = (words: string) => swap(when, `when: { outside: { ${words} } }`)
+  const SIGNAL = outside('event: mail_arrived, about: deal, match: thread_ref')
+  /** sample-flow whose deal keeps the outside's number, as the step needs it. */
+  const DEAL = FLOW.types.deal
+  const withNumber = DEAL.replace('fields:\n', 'fields:\n  thread_ref: { kind: text, label: 問い合わせの番号 }\n')
+  const typesWith = (deal: string, lines: string) => validatePluginPackage({ ...FLOW, types: { ...FLOW.types, deal },
+    manifest: FLOW.manifest.replace('connector: sample-hub >= 0.1.0', 'connector: sample-inbox >= 1.0.0')
+      .replace('\nui:', `  morning_follow_up:\n${lines.split('\n').map(l => `    ${l}`).join('\n')}\n\nui:`) })
+  const wrong = (r: ReturnType<typeof typesWith>) => (r.ok ? '' : r.errors.join('\n'))
+  const connector = (() => {
+    const r = parsePluginManifest(readFileSync(join(DIR, '../sample-inbox/plugin.yaml'), 'utf8'))
+    if (!r.ok) throw new Error(r.errors.join('\n'))
+    return r.value
+  })()
+
+  it('is its own kind: no job is made of it, and it is no record\'s step', () => {
+    const r = typesWith(withNumber, SIGNAL)
+    if (!r.ok) throw new Error(r.errors.join('\n'))
+    const step = r.value.manifest.steps.morning_follow_up
+    expect(step.when).toEqual({ kind: 'outside', event: 'mail_arrived', about: 'deal', match: 'thread_ref' })
+    expect([isArrivalStep(step), isTriggeredStep(step), isStateStep(step)]).toEqual([true, false, false])
+    expect('missed' in step).toBe(false)
+    expect(triggeredStepJob({ pluginId: 'sample-flow', stepName: 'morning_follow_up', step, procedure: { source: 'plugin', fingerprint: 'b'.repeat(64) }, actingUser: 'u-sales' }))
+      .toEqual({ ok: false, problems: ['step.NOT_TRIGGERED'] })
+  })
+
+  it('needs its record to be somebody\'s and to keep the number in a text field', () => {
+    expect(wrong(typesWith(DEAL, SIGNAL))).toMatch(/文字の欄「thread_ref」（kind: text, source: server）がありません/)
+    expect(wrong(typesWith(withNumber.replace('thread_ref: { kind: text,', 'thread_ref: { kind: number,'), SIGNAL))).toMatch(/文字の欄「thread_ref」/)
+    // A text kept in the record's file is not where the server looks it up.
+    expect(wrong(typesWith(withNumber.replace('thread_ref: { kind: text,', 'thread_ref: { kind: text, source: file,'), SIGNAL))).toMatch(/文字の欄「thread_ref」/)
+    expect(errorsOf(outside('event: mail_arrived, about: project, match: thread_ref'))).toMatch(/about は、このプラグインの型（types）の1つ/)
+  })
+
+  it('is a use of the connector by itself: nothing else of it has to be named; naming one for nothing is refused', () => {
+    const dir = join(DIR, '../../plugins-arrivals/arrivals-shipping')
+    const manifest = readFileSync(join(dir, 'plugin.yaml'), 'utf8')
+    expect(parsePluginManifest(manifest)).toMatchObject({ ok: true, value: { uses: { operations: {}, objects: {} } } })
+    const unused = parsePluginManifest(manifest.replace('when: { outside: { event: order_placed, about: parcel, match: order_no } }', 'when: { every: day, at: "08:00" }'))
+    expect(unused.ok ? '' : unused.errors.join('\n')).toMatch(/connector を書いたら/)
+  })
+
+  it('says neither who runs it nor how long it waits, takes no other word, and nothing that goes outside', () => {
+    expect(errorsOf(`${SIGNAL}\nmissed: skip`)).toMatch(/missed は、外の合図で始まる手順には書けません/)
+    expect(errorsOf(`${SIGNAL}\nruns_as: { from: assignee }`)).toMatch(/runs_as は、外の合図で始まる手順には書けません/)
+    expect(errorsOf(outside('event: mail_arrived, about: deal, match: thread_ref, state: open'))).toMatch(/知らない項目「state」/)
+    expect(errorsOf(outside('event: mail_arrived, about: deal'))).toMatch(/match は、相手の番号を入れておく欄/)
+    expect(errorsOf(swap(when, 'when: { outside: mail_arrived }'))).toMatch(/outside: \{ event: つなぎ先の知らせ/)
+    expect(errorsOf(SIGNAL.replace('tools: [records, outbound_draft]', 'tools: [records, plugin_operations]'))).toMatch(/「plugin_operations」: when の手順には書けません/)
+  })
+
+  it('the connector has to say that event, always with the number as an id', () => {
+    const said = (words: string) => {
+      const r = typesWith(withNumber.replace('  thread_ref:', '  queue: { kind: text, label: 窓口 }\n  message_ref: { kind: text, label: 番号 }\n  thread_ref:'), outside(words))
+      if (!r.ok) throw new Error(r.errors.join('\n'))
+      const used = combineUse(r.value, connector)
+      return used.ok ? '' : used.errors.filter(e => e.includes('outside')).join('\n')
+    }
+    expect(said('event: mail_arrived, about: deal, match: thread_ref')).toBe('')
+    expect(said('event: never_said, about: deal, match: thread_ref')).toMatch(/知らせ「never_said」は「見本の受信箱」1\.0\.0 にありません/)
+    // Not always there, and not a number at all.
+    expect(said('event: mail_arrived, about: deal, match: message_ref')).toMatch(/必須の番号の項目/)
+    expect(said('event: mail_arrived, about: deal, match: queue')).toMatch(/必須の番号の項目/)
   })
 })

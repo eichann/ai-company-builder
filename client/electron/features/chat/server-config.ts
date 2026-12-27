@@ -134,7 +134,7 @@ export interface ChatServerConfigDeps {
   /** An `auto` job's run held for this consultation (クラウド実行 Level 2–3): its `job_step`; null otherwise. */
   jobStep?: (conversationId: string) => ((input: { meetingId: string; note: string }) => Promise<string | null>) | null
   /** The one tool of a run held for a consultation: a correction's `correction_report`, a plugin step's `ask_person` (features/ai-turns/); null otherwise. */
-  runTools?: (conversationId: string) => ExtraRecordTools | null
+  runTools?: RecordToolProviderDeps['runTools']
   /** An outside work's run held for a consultation (outside-work-runs.ts): the work its two tools reach; null otherwise. */
   outsideWork?: (conversationId: string) => HeldOutsideWork | null
   /** A scheduled job's run held for a consultation: where it may write (its deliverable area); null otherwise. */

@@ -135,6 +135,20 @@ test('時刻と議事録で始まる手順: 何で始まるかと、その会議
   assert.deepEqual([event.start, row(event, 'minutes')?.mark], ['event', 'refused'])
 })
 
+test('外の合図で始まる手順: 読めるのは合図とその記録1件だけ。下書きは、道具に書いても使えない', () => {
+  const [outside] = withSteps(`  look:
+    label: 届いたら見る
+    when: { outside: { event: order_placed, about: purchase, match: title } }
+    start: ai_turn
+    procedure: { default: steps/draft-order.md }
+    tools: [records, outbound_draft]
+    actions: [purchase.save_text]
+    creates: [task]`)
+  assert.deepEqual([outside.start, row(outside, 'records.other')?.mark, row(outside, 'records.unreadable')], ['outside', 'refused', undefined])
+  assert.deepEqual([row(outside, 'mail'), row(outside, 'records.creates')?.items], [undefined, ['task']])
+  assert.deepEqual(row(outside, 'none')?.items, ['mail', 'connector', 'web', 'sites', 'files', 'shell'])
+})
+
 test('人の手順: 道具が増えれば、絞られない物として言う', () => {
   const [, auto] = withSteps(`  look:
     label: 調べる
