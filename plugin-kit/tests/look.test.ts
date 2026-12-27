@@ -161,7 +161,7 @@ test('全体の時間が過ぎたら、残りの枚数を「確かめていま�
   const until = Date.now() + 1500
   const saved: LookRecord[] = []
   // Quick on the first picture; then it answers only when it is told that the time is over.
-  const slow: Judge = { ...j, ask: q => (q.png.toString() === 'a' ? j.ask(q) : new Promise((_, no) => setTimeout(() => no(new Error('時間内に答えませんでした')), q.until! - Date.now() + 5))) }
+  const slow: Judge = { ...j, ask: q => (q.png!.toString() === 'a' ? j.ask(q) : new Promise((_, no) => setTimeout(() => no(new Error('時間内に答えませんでした')), q.until! - Date.now() + 5))) }
   const r = await look('p@0.1.0', ['a', 'b', 'c', 'd'].map(w => picture(w)), [slow, slow], NONE, { until, save: x => saved.push(x) })
   assert.match(r.lines.join('\n'), /確かめていません（4枚のうち、残り 3枚。時間切れです）/)
   assert.match(r.lines.join('\n'), /一番大事な値/)
@@ -174,8 +174,8 @@ test('指摘は、1枚見るごとにその場で出す。機械が見つけた�
   let then: string[] = []
   // What is out when the second picture is asked about is what a look stopped there leaves.
   const slow: Judge = { ...j, ask: async q => {
-    if (q.png.toString() !== 'a') for (let n = 0; n < 100 && !lines.some(l => l.includes('一番大事な値')); n++) await new Promise(ok => setTimeout(ok, 10))
-    if (q.png.toString() !== 'a' && then.length === 0) then = [...lines]
+    if (q.png!.toString() !== 'a') for (let n = 0; n < 100 && !lines.some(l => l.includes('一番大事な値')); n++) await new Promise(ok => setTimeout(ok, 10))
+    if (q.png!.toString() !== 'a' && then.length === 0) then = [...lines]
     return j.ask(q)
   } }
   const before: LookRecord = { ...NONE, plugins: { 'p@0.1.0': { fixes: 2, seen: {} } } }

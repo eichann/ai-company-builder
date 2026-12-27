@@ -16,6 +16,9 @@ import type { SkillShelfMark, SkillShelfRequestInfo } from '../../../shared/skil
 import type { PathGuard } from '../ports'
 import { readLocalPrivateSkills, removeSharedLines, setLocalPrivateSkill } from '../../sync/local-ignores'
 import { logError } from '../../app-log'
+import { readTextFile } from '../../text-file'
+import { isNotText } from '../../../shared/file-text'
+import { SKILL_MD_NOT_TEXT } from '../../../shared/skill-frontmatter'
 
 // Skills listing handler
 interface SkillInfo {
@@ -395,7 +398,10 @@ export function registerSkillsIpc(ipc: IpcRegistrar, { paths, isShared, skillRef
       const refused = await skillRefusal(skillMdPath)
       if (refused) return { success: false, error: refused, code: 'refused' as const }
 
-      let content = fs.readFileSync(skillMdPath, 'utf-8')
+      // Read as text and written back: only what goes back to the same bytes (text-file.ts).
+      let content = await readTextFile(skillMdPath)
+      if (content === null) return { success: false, error: 'SKILL.md not found' }
+      if (isNotText(content)) return { success: false, error: SKILL_MD_NOT_TEXT, code: 'refused' as const }
       const frontmatterMatch = content.match(/^(---\n)([\s\S]*?)\n(---)/)
       if (!frontmatterMatch) {
         return { success: false, error: 'No frontmatter found' }
