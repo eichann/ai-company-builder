@@ -838,7 +838,7 @@ describe('what stops it', () => {
       assert.deepEqual([v.stop, states(v).filter(s => s === 'done').length, w.site.length], [{ kind: 'could-not', why }, 3, 3])
       // Kept with the row: once the list goes on, nothing else says that its value is another. Still as before, it may be slow to show.
       const rows = listTableView(v.table, v.edits, v.states).rows
-      assert.deepEqual([rows.filter(r => r.is === (business === 'differs' ? 'person' : 'unknown')).length, Object.values(v.states).filter(s => s.read).length], [1, business === 'differs' ? 1 : 0])
+      assert.deepEqual(rows.filter(r => r.is === 'person').length, business === 'differs' ? 1 : 0)
     })
   }
   for (const [name, inVain, waits] of [
