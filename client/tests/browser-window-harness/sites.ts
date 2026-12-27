@@ -313,6 +313,10 @@ const ROWS_SEATS_PAGE = `<!doctype html><meta charset="utf-8"><title>席</title>
   $('more').addEventListener('click', () => { $('said').textContent = ''; $('more').hidden = true; $('day').value = ''; $('who').value = '' })
 </script>`
 
+/** A table of rows to read (./one-row.ts): the one an order stands in, and the ones the goods' form has taken. */
+const ROWS_TABLE_PAGE = (rows: ReadonlyArray<readonly string[]>) => `<!doctype html><meta charset="utf-8"><title>一覧</title>
+<table><tr><th>品番</th><th>置き場所</th><th>金額</th></tr>${rows.map(r => `<tr>${r.map(c => `<td>${c}</td>`).join('')}</tr>`).join('')}</table>`
+
 const ROWS_LOGIN_PAGE = `<!doctype html><meta charset="utf-8"><title>ログイン</title><p>ログインしてください</p><label for="pw">パスワード</label><input id="pw" type="password"><button>ログイン</button>`
 
 const RECORDING_PAGE = `<!doctype html><meta charset="utf-8"><title>orders</title>
@@ -566,6 +570,12 @@ export async function startSites(certDir: string, ports: { site: number; evil: n
         res.setHeader('content-type', json ? 'application/json' : 'text/html; charset=utf-8')
         const page = url === '/rows/seats' ? ROWS_SEATS_PAGE : ROWS_GOODS_PAGE(post ? '登録しました' : '')
         res.end(json ? '{"ok":true}' : page.replace('<title>', `<meta name="rows-account" content="${way.account}"><title>`))
+        return
+      }
+      if (host === 'op.test' && (url === '/rows/orders' || url === '/rows/kept')) {
+        const kept = state.rows.filter(r => r.path === '/rows/goods').map(r => new URLSearchParams(r.body)).map(f => ['nm', 'plc', 'amt'].map(k => f.get(k) ?? ''))
+        res.setHeader('content-type', 'text/html; charset=utf-8')
+        res.end(ROWS_TABLE_PAGE(url === '/rows/kept' ? kept : [['R-1042', '会議室', '12000']]))
         return
       }
       if (host === 'op.test' && url.startsWith('/rows/login/')) {

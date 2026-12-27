@@ -86,7 +86,7 @@ export interface OperatorRun {
   files?: readonly string[]
   typesLabel?: PageTask['typesLabel']
   log?: BrowserRunLogStep[]
-  actions?: { n: number }
+  actions?: { n: number; fill: boolean }
   trail: OperatorTrailRecorder
   /** Set to whether the server took the run's finish (its log and the lock released), awaited before returning. */
   finished?: { ok: boolean }
@@ -274,11 +274,16 @@ export function createOperatorRuns(deps: OperatorDeps) {
       }
       if (o.onEntered) await o.onEntered().catch(() => {})
       const parentEnv = deps.parentEnv()
+      const prompt = o.phase === 'preview' ? 'work-preview' : 'work'
+      const mayGoOn = async (...wait: [{ wait: true }] | []) => {
+        const a = await deps.api.runContinue(o.companyId, browseRunId, ...wait)
+        return a.kind === 'ok' ? null : { reason: a.kind === 'no-answer' ? 'no-answer' as const : 'refused' as const, why: continueStop(a) }
+      }
       const got = await operatePage({
         win: o.win,
         operator: {
-          toolset: o.toolset,
-          ask: turn => o.operator.step({ cli: o.cli, model: o.operator.model, parentEnv, prompt: o.phase === 'preview' ? 'work-preview' : 'work', toolset: o.toolset, ...turn }),
+          toolset: o.toolset, prompt,
+          ask: turn => o.operator.step({ cli: o.cli, model: o.operator.model, parentEnv, prompt, toolset: o.toolset, ...turn }),
         },
         task: {
           host: o.host, items: o.items.length, values: o.person.values,
@@ -302,14 +307,12 @@ export function createOperatorRuns(deps: OperatorDeps) {
               if (!afterSend && await afterSendLook(o.win, undefined, async () => page) === 'page') await o.sentPages?.looked(false)
             }
           },
-          acting: n => { if (o.actions) o.actions.n = n },
+          acting: (n, fill) => { if (o.actions) { o.actions.n = n; o.actions.fill = fill === true } },
+          fillLost: () => writer.fillLost(),
         } : NO_PAGE_WRITES,
         going: {
           current: o.current, whyNot: o.whyNot, steps: budget.steps, timeLeft: () => deadline - now(), signal: o.cut.signal, ...(deps.againMs ? { againMs: deps.againMs } : {}),
-          nextStep: async () => {
-            const a = await deps.api.runContinue(o.companyId, browseRunId)
-            return a.kind === 'ok' ? null : { reason: a.kind === 'no-answer' ? 'no-answer' : 'refused', why: continueStop(a) }
-          },
+          nextStep: () => mayGoOn(), nextField: () => mayGoOn({ wait: true }),
         },
         record: { trail: o.trail, log },
       })
@@ -337,6 +340,8 @@ export function createOperatorRuns(deps: OperatorDeps) {
       if (writer) {
         writer.close()
         if (!writer.gaveUp()) await idleOrGiveUp(writer)
+        const lost = writer.fillLost()
+        if (lost) o.trail.fillLost(lost)
         // Sent by the run's last step: the page after it is looked at once more, unless the run was stopped.
         if (writer.unlooked()) {
           if (o.current()) await o.win.settled?.(o.cut.signal).catch(() => {})

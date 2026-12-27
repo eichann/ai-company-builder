@@ -556,7 +556,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         frames: workFrames(run.frames), person: input.values ?? [], preview: plan ? workPlanPromiseValues(plan.values, input.values ?? []) : null, decisions: decided ? ['proceed'] : [], digest,
       })
       let promised: BrowserRunPromiseInput | null = null
-      const actions = { n: 0 }
+      const actions = { n: 0, fill: false }
       /** When the work's operator run stops operating (its deadline, set once it started). */
       const workUntil = { at: Number.POSITIVE_INFINITY }
       const added: BrowserRunPromiseAddition[] = []
@@ -651,7 +651,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       const sentPages = deps.carried && input.conversationId && !trial && input.items.length > 0 ? createSentPages(win) : null
       const writer = createFrameWriter({
         companyId, runId: run.runId, host, frames: workFrames(run.frames), api: deps.api,
-        going: current, stepsSoFar: () => workLog.length, actionsSoFar: () => actions.n, now, ...(deps.monoMs ? { monoMs: deps.monoMs } : {}),
+        going: current, stepsSoFar: () => workLog.length, actionsSoFar: () => actions.n, lastWasFill: () => actions.fill, now, ...(deps.monoMs ? { monoMs: deps.monoMs } : {}),
         lookedAfter: from => lookAfterSend(win, from, () => win.snapshot(), sentPages),
         // A pattern after-read address the held write fits is read right before it (its "before").
         readBefore: async (heldPath) => {

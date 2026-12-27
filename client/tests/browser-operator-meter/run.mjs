@@ -19,6 +19,9 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+// Left out, never '': on Windows an empty one still starts Electron as plain Node.
+delete process.env.ELECTRON_RUN_AS_NODE
+
 const here = path.dirname(fileURLToPath(import.meta.url))
 const client = path.resolve(here, '../..')
 const flag = (name) => process.argv.includes(`--${name}`)
@@ -50,10 +53,10 @@ async function runElectron(dir, out) {
   const child = spawn(electron, [path.join(here, 'meter.ts')], {
     cwd: client, stdio: ['ignore', 'ignore', 'pipe'],
     env: {
-      ...process.env, ELECTRON_RUN_AS_NODE: '', NODE_OPTIONS: '--import tsx',
+      ...process.env, NODE_OPTIONS: '--import tsx',
       METER_DIR: dir, METER_PORT: String(await freePort()), METER_OUT: out, METER_MODE: ai ? 'ai' : 'script',
       METER_TASKS: arg('tasks', ''), METER_TIMES: arg('times', '1'), METER_KEEP: flag('keep') ? '1' : '', METER_SHOWN: flag('shown') ? '1' : '',
-      METER_CLI: ai ? arg('cli') ?? execFileSync('which', ['claude']).toString().trim() : '',
+      METER_CLI: ai ? arg('cli') ?? execFileSync(process.platform === 'win32' ? 'where' : 'which', ['claude']).toString().split('\n')[0].trim() : '',
     },
   })
   let err = ''

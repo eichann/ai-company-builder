@@ -17,6 +17,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { makeTempDir, stopWithTempDirs } from '../../shared/testing/temp-dirs'
+import { electronEnv } from './electron-env'
 import { electronPath, skip } from './real-electron'
 import type { Config } from './frame-leak-harness/main'
 
@@ -138,7 +139,7 @@ async function runHarness(blinkSettings: boolean, places: string[], watchMs: num
   const output = await new Promise<string>((resolve, reject) => {
     const child = spawn(electron, [path.join(clientDir, 'tests/frame-leak-harness/main.ts')], {
       cwd: clientDir,
-      env: { ...process.env, ELECTRON_RUN_AS_NODE: '', NODE_OPTIONS: '--import tsx', FRAME_LEAK_DIR: dir, FRAME_LEAK_CONFIG: JSON.stringify(config) },
+      env: electronEnv({ FRAME_LEAK_DIR: dir, FRAME_LEAK_CONFIG: JSON.stringify(config) }),
       stdio: ['ignore', 'pipe', 'pipe'],
     })
     stopWithTempDirs(child)
