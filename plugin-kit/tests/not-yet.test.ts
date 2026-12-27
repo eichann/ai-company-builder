@@ -12,7 +12,8 @@ import { checkFolder } from '../src/checker'
 
 const KIT = join(import.meta.dirname, '..')
 const NAME = 'sample-voices@0.1.0'
-const section = readFileSync(join(KIT, 'README.md'), 'utf8').split('\n## ').find(s => s.startsWith('今できない事\n'))!
+const readText = (path: string) => readFileSync(path, 'utf8').replaceAll('\r\n', '\n')
+const section = readText(join(KIT, 'README.md')).split('\n## ').find(s => s.startsWith('今できない事\n'))!
 const LINES = [...section.matchAll(/^\| ([a-z-]+) \|/gm)].map(m => m[1])
 
 const roots: string[] = []
@@ -25,7 +26,7 @@ function stopped(file: string, from: string, to: string): string[] {
   const dir = join(root, NAME)
   cpSync(join(KIT, 'sample-flow', NAME), dir, { recursive: true })
   const path = join(dir, file)
-  const text = readFileSync(path, 'utf8')
+  const text = readText(path)
   assert.equal(text.split(from).length, 2, `${file}: ${from}`)
   writeFileSync(path, text.replace(from, () => to))
   return checkFolder(dir).findings.filter(f => f.severity === 'error').map(f => f.message)
