@@ -23,6 +23,8 @@ const claudeConfig: ClaudeConnectionConfig = {
 const text = async () => '{}'
 const spec = (name: string) => ({ name, description: name, schema: z.object({}), readOnly: true })
 
+const BROWSER_TOOL_IDS = ['request', 'inspect', 'site_ask'].map(name => `mcp__acb_browser__browser_${name}`)
+
 function optionsOf(unattended: boolean) {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let options: any
@@ -34,6 +36,10 @@ function optionsOf(unattended: boolean) {
     companyFiles: { execute: text },
     review: { execute: text },
     webResearch: { execute: text },
+    browserRequest: { description: 'd', execute: text },
+    browserInspect: { description: 'd', execute: text },
+    browserSiteAsk: { description: 'd', execute: text },
+    browserStandIn: { description: 'd', execute: text },
     records: { specs: [spec('minutes_read'), spec('records_create')], execute: text, close: async () => {}, instructions: '' },
     askUser: async () => ({ answers: {} }) as never,
     ...(unattended ? { unattended: { builtinTools: aiTurnStepDefinition('minutes-reading').tools.builtinTools } } : {}),
@@ -56,6 +62,7 @@ test('an unattended run loads none of the member\'s settings, MCP servers, hooks
   // Anything else is refused, never asked (nobody is watching), even in bypass mode.
   const answer = await o.canUseTool('Bash', { command: 'curl https://example.com' }, { toolUseID: 't1' })
   assert.equal(answer.behavior, 'deny')
+  for (const id of BROWSER_TOOL_IDS) assert.equal((await o.canUseTool(id, {}, { toolUseID: 't1' })).behavior, 'deny', id)
 })
 
 test('a member\'s own consultation keeps its settings, MCP servers and tools', () => {
@@ -64,6 +71,7 @@ test('a member\'s own consultation keeps its settings, MCP servers and tools', (
   assert.equal(o.strictMcpConfig, undefined)
   assert.equal(o.tools, undefined)
   assert.ok(Object.keys(o.mcpServers).length > 1)
+  for (const id of BROWSER_TOOL_IDS) assert.ok(o.allowedTools.includes(id), id)
 })
 
 test('a set watch\'s run may read its pinned Skill copy outside the working folder, and an ordinary run gets no such folder', () => {
