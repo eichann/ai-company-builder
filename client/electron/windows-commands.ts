@@ -8,6 +8,7 @@
  *
  * Pure: words alone, nothing is run or looked up.
  */
+import { belowDrive } from '../shared/pc-path'
 
 /** A shell that runs what it is given as its own commands. */
 const SHELLS = ['powershell', 'pwsh', 'cmd', 'wsl']
@@ -67,7 +68,7 @@ const WORDS_RE = new RegExp(String.raw`^\s*(?:${WORD}(?:\s+${WORD})*)?\s*$`)
 /** A word as one spelling only: no doubled or dotted step, no dot or space at a name's end, no colon but a drive's. */
 function isPlainWord(word: string): boolean {
   const said = word.replace(/^(["'])(.*)\1$/s, '$2')
-  const path = said.replace(/^\.[\\/]|^[A-Za-z]:(?=[\\/])/, '')
+  const path = belowDrive(said).replace(/^\.[\\/]/, '')
   return !/:|[^\\/][\\/]{2}|[. ](?=[\\/]|$)/.test(path)
 }
 

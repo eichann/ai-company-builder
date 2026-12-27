@@ -40,6 +40,11 @@ export function isWrittenFromTop(written: string): boolean {
   return written.startsWith('/') || written.startsWith('\\') || DRIVE.test(written)
 }
 
+/** `written` below its drive (`\\a` of `C:\\a`), or as it is when it names none; `C:a` has no top and stays. */
+export function belowDrive(written: string): string {
+  return DRIVE.test(written) ? written.slice(2) : written
+}
+
 const isHome = (written: string) => /^~([\\/]|$)/.test(written)
 
 /** Whether `written` says its own place, whatever folder it is used in (a drive, `/`, a share, home). */
