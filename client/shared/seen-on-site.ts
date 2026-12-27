@@ -8,7 +8,7 @@ import type { BrowserLookWhy } from './browser-look'
 import type { SeenRead, SeenUnsure } from './browser-seen-state'
 import { carriedTime } from './browser-carried'
 import type { FieldDef, TypeDefinition } from '../../shared/core/record-types'
-import type { SeenMeaning } from '../../shared/core/seen-on-site'
+import type { SeenMeaning, SeenOnSite } from '../../shared/core/seen-on-site'
 import type { RecordSummary } from '../../shared/types/records'
 
 export type SeenWhyNot =
@@ -56,6 +56,10 @@ export interface SiteStateRow { field: string; label: string; value: string | nu
 
 const own = <T>(o: Record<string, T>, k: string): T | undefined => (Object.prototype.hasOwnProperty.call(o, k) ? o[k] : undefined)
 const filled = (v: unknown) => typeof v === 'string' && v.trim() !== ''
+
+/** The states of a type that say its thing still waits for somebody on a site: what a 催促 can be entrusted for. */
+export const waitingOnSite = (fields: Readonly<Record<string, { seenOnSite?: SeenOnSite }>> | undefined): SeenOnSite[] =>
+  Object.values(fields ?? {}).flatMap(f => (f.seenOnSite && Object.values(f.seenOnSite.means ?? {}).includes('waiting') ? [f.seenOnSite] : []))
 
 /** The rows of a record's card: only where a look could be made now (its number, a page or a list to find it on, its state). */
 export function siteStateRows(record: Pick<RecordSummary, 'fields' | 'state'>, def: Pick<TypeDefinition, 'fields' | 'actions'> | undefined): SiteStateRow[] {
