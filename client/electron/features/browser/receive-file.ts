@@ -64,15 +64,19 @@ export function createReceiveStore(deps: { root: string; enclosed: EnclosedOnly;
   /** Where the browser engine writes the start of any download, before its place is known. */
   const first = path.join(deps.root, 'first')
   let usable = false
+  /** Where the folder really is, as the app made it. */
+  let real = ''
   /** The one there is, until it is seen to be gone; `done`: nobody needs it any more. */
   let held: { folder: string; done: boolean; unsafe: AbortController } | null = null
   if (deps.mine) try {
     fs.rmSync(deps.root, { recursive: true, force: true })
     fs.mkdirSync(first, { recursive: true, mode: 0o700 })
+    real = fs.realpathSync(deps.root)
     usable = true
   } catch {
     (deps.log ?? safeLog).warn('[browser] the folder for received files could not be emptied; none is received until the next start')
   }
+  const inItsPlace = () => { try { return fs.realpathSync(deps.root) === real } catch { return false } }
   const freeBytes = () => { try { return free(deps.root) } catch { return 0 } }
   /** That one goes, and no other (a later one may be there by now); false: something still has it open. */
   const clear = (one: { folder: string; done: boolean }): boolean => {
@@ -116,7 +120,7 @@ export function createReceiveStore(deps: { root: string; enclosed: EnclosedOnly;
     place(companyId: string): { file: string; unsafe: AbortSignal; look(): void; remove(): Promise<void> } | { why: BrowserDownloadWord } {
       if (!deps.enclosed.mayHold(companyId)) return { why: 'not-safe-on-this-computer' }
       if (held?.done) clear(held)
-      if (!usable || held) return { why: 'cannot-receive-now' }
+      if (!usable || held || !inItsPlace()) return { why: 'cannot-receive-now' }
       if (freeBytes() < L.bytes + L.freeToStart) return { why: 'no-space-on-this-computer' }
       const one = { folder: path.join(deps.root, randomUUID()), done: false, unsafe: new AbortController() }
       try { fs.mkdirSync(one.folder, { mode: 0o700 }) } catch { return { why: 'cannot-receive-now' } }

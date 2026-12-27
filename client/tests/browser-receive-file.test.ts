@@ -512,9 +512,10 @@ void test('a link put in the folder\'s place goes itself, never what it points t
   fs.writeFileSync(path.join(other, 'theirs'), 'x')
   const root = path.join(makeTempDir('acb-receive-'), 'received')
   const pc = enclosedPc()
-  createReceiveStore({ root, mine: true, enclosed: pc })
+  const store = createReceiveStore({ root, mine: true, enclosed: pc })
   fs.rmSync(root, { recursive: true })
   fs.symlinkSync(other, root)
+  assert.deepEqual(store.place('c1'), { why: 'cannot-receive-now' }, 'and nothing is received through it')
   assert.equal(await pc.before[0](), true)
   assert.deepEqual([fs.readdirSync(other), fs.existsSync(root)], [['theirs'], false])
 
