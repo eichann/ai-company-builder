@@ -282,20 +282,6 @@
       ]
     }
   ],
-  "tests/ipc-sign-out-stops-ai.test.ts": [
-    {
-      "kind": "test",
-      "why": "its stand-in for Claude Code is a shell script",
-      "tests": [
-        "a reply stopped by the sign-out is saved with the words that say why, and is there when the same person comes back",
-        "a server that does not answer the sign-out does not keep the AI at work meanwhile",
-        "another person signed in without a sign-out first: the AI of the person before stops",
-        "signing out stops every AI at work, though the page that asked stays open, and the reply says why",
-        "the page is gone (closed, reloaded or crashed: its connection ends): its AI stops",
-        "the same person's AI works on: their sign-in is confirmed again, the server ended it, or the server is not reached"
-      ]
-    }
-  ],
   "tests/ipc-skill-asks.test.ts": [
     {
       "kind": "test",

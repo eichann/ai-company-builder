@@ -24,4 +24,5 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
     setTimeout(() => process.exit(0), 20_000)
     setInterval(() => fs.appendFileSync(path.join(process.cwd(), `ai-${process.pid}.txt`), 'x\n'), 40)
   }
-})
+// Whether it may use a tool is asked of the app and answered here: once this is closed, nothing new is let through.
+}).on('close', () => { if (working) fs.writeFileSync(path.join(process.cwd(), `closed-${process.pid}`), '') })
