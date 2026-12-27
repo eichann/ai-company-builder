@@ -30,7 +30,8 @@ export interface StepSiteRead {
   gives?: Fields
 }
 
-export const MAX_STEP_SITE_READS = 5
+/** Loose on purpose: an app or a server that knows less refuses the whole plugin, so it can not be raised later. */
+export const MAX_STEP_SITE_READS = 20
 const FIELDS_MAX = 20
 const KEYS = ['skill', 'site', 'record', 'takes', 'gives']
 
@@ -60,13 +61,13 @@ function readOne(v: unknown): StepSiteRead | null {
   return { skill: o.skill, site: o.site, record: o.record, takes, ...(gives ? { gives } : {}) }
 }
 
-/** The list in its exact form; null: not one. One entry per Skill, so a Skill's name says the whole entry. */
+/** The list in its exact form; null: not one. One entry per Skill and type of record: the two the AI names say the whole entry. */
 export function readStepSiteReads(v: unknown): StepSiteRead[] | null {
   if (!Array.isArray(v) || v.length === 0 || v.length > MAX_STEP_SITE_READS) return null
   const out: StepSiteRead[] = []
   for (const item of v) {
     const one = readOne(item)
-    if (!one || out.some(o => o.skill === one.skill)) return null
+    if (!one || out.some(o => o.skill === one.skill && o.record === one.record)) return null
     out.push(one)
   }
   return out
@@ -90,8 +91,9 @@ export function siteReadAsked(reads: readonly StepSiteRead[], args: unknown): { 
   if (typeof args !== 'object' || args === null || Array.isArray(args)) return null
   const a = args as Record<string, unknown>
   if (Object.keys(a).some(k => k !== 'skill' && k !== 'record') || typeof a.record !== 'string' || !RECORD_ID_RE.test(a.record)) return null
-  const read = reads.find(r => r.skill === a.skill)
-  return read && a.record.slice(0, a.record.lastIndexOf('-')) === read.record ? { read, recordId: a.record } : null
+  const type = a.record.slice(0, a.record.lastIndexOf('-'))
+  const read = reads.find(r => r.skill === a.skill && r.record === type)
+  return read ? { read, recordId: a.record } : null
 }
 
 /**

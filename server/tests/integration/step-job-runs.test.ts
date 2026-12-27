@@ -90,7 +90,7 @@ ${withMorning ? `  morning:
     actions: []
     creates: []
     site_reads:
-      - { skill: delivery-check, site: supplier.example.com, record: deal, takes: { code: order_no } }
+      - { skill: delivery-check, site: supplier.example.com, record: deal, takes: { code: title } }
 ` : ''}${COMPUTE}`
 
 async function call(user: string, method: string, path: string, body?: unknown) {
@@ -162,6 +162,9 @@ describe('a step that reads a site with nobody there', () => {
   it('is listed and claimed only by an app that names plugin_step_site beside plugin_step; its turn says what it may read', async () => {
     const jobId = (await call('sr-owner', 'PUT', '/plugins/sample-sales/step-jobs/site_look', { userId: 'sr-alice' })).body.data.jobId
     expect((await services.jobs.accept(alice, jobId, { version: 1 }, JOB_READS, true)).ok).toBe(true)
+    // What the fields are called, beside the definition that holds their machine names: the person reads it before accepting.
+    const seen = services.jobs.get(alice, jobId, JOB_READS)
+    expect(seen.value.versions[0].fieldNames, JSON.stringify(seen)).toEqual({ 'deal.title': '件名' })
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(nextMorning())
     await services.jobOccurrences.makeOccurrences(CO)
@@ -173,7 +176,7 @@ describe('a step that reads a site with nobody there', () => {
     expect(await listed('plugin_step,plugin_step_event')).toEqual([])
     expect((await claim(['plugin_step', 'plugin_step_event'])).body.code).toBe('JOB_CHECK_NOT_SUPPORTED')
     const turns = await listed('plugin_step,plugin_step_site')
-    expect(turns.map((t: Json) => [t.occurrenceId, t.step.siteReads])).toEqual([[occurrenceId, [{ skill: 'delivery-check', site: 'supplier.example.com', record: 'deal', takes: { code: 'order_no' } }]]])
+    expect(turns.map((t: Json) => [t.occurrenceId, t.step.siteReads])).toEqual([[occurrenceId, [{ skill: 'delivery-check', site: 'supplier.example.com', record: 'deal', takes: { code: 'title' } }]]])
     expect((await claim(['plugin_step', 'plugin_step_site'])).status).toBe(201)
     await call('sr-owner', 'DELETE', '/plugins/sample-sales/step-jobs/site_look')
   })

@@ -126,3 +126,20 @@ test('an end the server hears only on a later try: waited for from then — unle
     assert.equal(w.told.length, told)
   }
 })
+
+test('what became of a stop: waiting, then told once the server answered; never told when the wait ran out', async () => {
+  const { w, waits, stop, pass } = world()
+  await stop()
+  assert.equal(waits.settled('bo_1'), 'waiting')
+  w.answer = { kind: 'no-answer' }
+  await pass(5)
+  assert.equal(waits.settled('bo_1'), 'waiting', 'asked, and not heard')
+  w.answer = { kind: 'ok', value: { told: true } }
+  await pass(1)
+  assert.equal(waits.settled('bo_1'), 'told')
+  const out = world()
+  await out.stop()
+  out.w.at += 31 * MIN
+  await out.pass(1)
+  assert.equal(out.waits.settled('bo_1'), 'no')
+})

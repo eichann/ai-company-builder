@@ -148,7 +148,7 @@ const policy = (browser: unknown): AgentPolicy =>
   ({ version: 'v', sandbox: { mode: 'enforce', allowedDomains: [], deniedReadPaths: [], onUnavailable: 'record-only', source: 'company' }, ...(browser ? { browser } : {}) }) as AgentPolicy
 const on = (sites: BrowserSiteSetting[] = [site]) => ({ mode: 'on', sites, source: 'company' })
 
-function world(options: { clearFails?: boolean; slow?: boolean; developerAssetHosts?: boolean; record?: NonNullable<ReturnType<BrowserShell['open']>['record']>; look?: () => Promise<'need-login' | null>; leftOver?: () => boolean; person?: () => boolean } = {}) {
+function world(options: { clearFails?: boolean; slow?: boolean; developerAssetHosts?: boolean; record?: NonNullable<ReturnType<BrowserShell['open']>['record']>; look?: () => Promise<'need-login' | null>; leftOver?: () => boolean; person?: (since?: number) => boolean } = {}) {
   const opened: Array<BrowserWindowSpec & { closed: boolean; site: BrowserSiteSetting; close: () => void }> = []
   const loaded: string[] = []
   const fronted: string[] = []
@@ -599,4 +599,26 @@ test('only the main window\'s own page may list, open or clear; an opened window
   await handlers.get('browser:open')!(from(1), 'c2', site.host)
   assert.deepEqual(asked, [`open ${site.host}`])
   assert.deepEqual(watched, ['c2'], 'a window opened without the settings page still hears policy changes')
+})
+
+test('a site that asked a run with nobody there for its login: no such run begins there until the person came to its window', async () => {
+  const signal = new AbortController().signal
+  let touchedAt = 0
+  const w = world({ person: since => (since === undefined ? false : touchedAt >= since), leftOver: () => true })
+  w.browser.policyAnswered('c1', policy(on()))
+  w.browser.open('c1', site.host)
+  const met = async () => { await w.browser.windowForRun('c1', site.host, signal); w.browser.loginMet('c1', site.host); w.browser.letGo('c1', site.host) }
+  await met()
+  assert.equal(w.browser.siteForRun('c1', site.host), 'need-login', 'though its login is held here')
+  await w.browser.windowForRun('c1', site.host, signal)
+  assert.equal(w.browser.siteForRun('c1', site.host), 'need-login', 'a window an AI opens is nobody logging in')
+  // They came to the window the AI opened (and closed it), or opened it themselves.
+  touchedAt = Date.now() + 1_000
+  w.opened.at(-1)!.close()
+  assert.equal(w.browser.siteForRun('c1', site.host), 'free')
+  touchedAt = 0
+  await met()
+  assert.equal(w.browser.siteForRun('c1', site.host), 'need-login')
+  w.browser.open('c1', site.host)
+  assert.equal(w.browser.siteForRun('c1', site.host), 'free')
 })

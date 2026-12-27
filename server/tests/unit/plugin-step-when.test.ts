@@ -20,7 +20,7 @@ import {
 } from '../../../shared/core/jobs'
 import { jobStepLines } from '../../../shared/core/job-words'
 import { jobStepCeiling, triggeredStepJob } from '../../../shared/core/plugin-step-jobs'
-import { siteReadAsked, siteReadHolds } from '../../../shared/core/step-site-reads'
+import { readStepSiteReads, siteReadAsked, siteReadHolds } from '../../../shared/core/step-site-reads'
 import { stepMayCompute, stepRunMayWrite } from '../../../shared/core/plugin-step-runs'
 
 const DIR = join(__dirname, '../fixtures/plugins/sample-flow')
@@ -269,7 +269,7 @@ describe('what a run with nobody there reads on a site (site_reads)', () => {
     expect(errorsOf(`${MORNING}\nbrowser_skills: [delivery-check]`)).toMatch(/browser_skills は、start: person の手順だけ/)
   })
 
-  it('names one site and all that leaves for it, and takes no words or address, no Skill twice and no field twice', () => {
+  it('names one site and all that leaves for it, and takes no words or address, no Skill twice for a type and no field twice', () => {
     for (const bad of [
       '- { skill: a-b, record: deal, takes: { code: phone } }', '- { skill: a-b, site: https://a.example.com/x, record: deal, takes: { code: phone } }',
       '- { skill: a-b, site: a.example.com, record: deal }', '- { skill: a-b, site: a.example.com, record: deal, takes: { code: phone }, task: 全部読む }', '- { skill: ../x, site: a.example.com, record: deal, takes: { code: phone } }',
@@ -284,7 +284,7 @@ describe('what a run with nobody there reads on a site (site_reads)', () => {
     expect(jobOf(MORNING).run).not.toHaveProperty('siteReads')
     const { definition, run } = jobOf(NAMED)
     expect(parseJobDefinition(JSON.parse(JSON.stringify(definition)))).toEqual({ ok: true, definition })
-    expect(jobStepLines(run, definition.grant.limits).filter(l => l.startsWith('サイト'))).toEqual(['supplier', 'courses'].map(s => `サイトを見る（読むだけ）：${s}.example.com（あなたのログインを使います。サイトに渡すのは、記録の1つの欄だけ）`))
+    expect(jobStepLines(run, definition.grant.limits).filter(l => l.startsWith('サイト'))).toEqual(['supplier', 'courses'].map(s => `サイトを見る（読むだけ）：${s}.example.com（会社の Skill「${s === 'supplier' ? 'delivery-check' : 'applicants-count'}」の調べ方で、あなたのログインを使います）`))
     expect(jobStepLines(jobOf(MORNING).run, definition.grant.limits).join('\n')).not.toMatch(/サイト/)
     const consents = [MORNING, NAMED, NAMED.replace('code: order_no', 'code: phone'), NAMED.replace('supplier.', 'other.'), NAMED.replace('code: order_no', 'code: order_no, name: customer')].map(l => jobConsentCanonical(jobOf(l).definition))
     expect(new Set(consents).size).toBe(5)
@@ -325,6 +325,15 @@ describe('what a run with nobody there reads on a site (site_reads)', () => {
       { skill: 'delivery-check', record, takes: { code: 'phone' } }, { skill: 'delivery-check', record, site: 'shop.example.com' }, { skill: 'delivery-check', record, task: '電話番号で探して' },
       { skill: 'other', record }, { skill: 'delivery-check', record: 'customer-3f2a9c0b' }, { skill: 'delivery-check' }, null, 'delivery-check',
     ]) expect(siteReadAsked(reads, bad), JSON.stringify(bad)).toBeNull()
+  })
+
+  it('may use one Skill for two types of record: the record says which, and each hands over its own fields', () => {
+    const reads = readStepSiteReads([
+      { skill: 'address-check', site: 'post.example.com', record: 'deal', takes: { code: 'zip' } }, { skill: 'address-check', site: 'post.example.com', record: 'customer', takes: { code: 'home_zip' } },
+    ])!
+    expect(siteReadAsked(reads, { skill: 'address-check', record: 'customer-3f2a9c0b' })?.read).toEqual(reads[1])
+    expect(siteReadAsked(reads, { skill: 'address-check', record: 'deal-3f2a9c0b' })?.read).toEqual(reads[0])
+    expect(siteReadAsked(reads, { skill: 'address-check', record: 'task-3f2a9c0b' })).toBeNull()
   })
 })
 

@@ -4,15 +4,18 @@
  * sites that share nothing.
  *
  * - the AI gives a Skill and a record, nothing else; the Skill as it is now must still be what was accepted;
- * - a site the person has open is not begun on, one they come to is let go of, and neither is gone back to in the run;
- * - no login costs no run, and is told once; a required value that was not read leaves none to write.
+ * - asked for several at once, they are read one after another, and only a window a read opened is closed after it;
+ * - a site the person has open is not begun on unless they pressed to let the run use it, one they come to is let go of, and
+ *   neither is gone back to in the run;
+ * - no login costs no run, and is told until the telling arrived; a required value that was not read leaves none to write;
+ * - what was asked for and not read is known when the run ends (`left`).
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createBrowserContext } from '../electron/features/browser/context'
 import { createCarriedValues } from '../electron/features/browser/carried-values'
 import type { PreviewOperator } from '../electron/features/browser/preview'
-import { createStepSiteReads, SITE_READ_AGAIN_MS, SITE_READ_WORDS as W } from '../electron/features/browser/step-site-reads'
+import { createStepSiteReads, SITE_READ_AGAIN_MS, SITE_READS_PER_RUN, SITE_READ_WORDS as W, SITE_WINDOW_AGAIN_MS } from '../electron/features/browser/step-site-reads'
 import { createRecordsApi } from '../electron/records/api'
 import { createRecordTools } from '../electron/records/tools'
 import type { StepSiteRead } from '../../shared/core/step-site-reads'
@@ -50,12 +53,12 @@ const COMPANY = 'company-1', CONVERSATION = 'conv-run-1'
 type Way = 'free' | 'window-open' | 'need-login' | 'not-listed'
 
 /** Everything but the site's window, the server and the AI is the app's own. */
-async function world(type: keyof typeof TYPES, answers: (string | ((page: PointPage) => string))[], over: { key?: string; operation?: (yaml: string) => string; signedOut?: boolean; recordType?: string; onStep?: (w: { person: boolean }) => void } = {}) {
+async function world(type: keyof typeof TYPES, answers: (string | ((page: PointPage) => string))[], over: { key?: string; operation?: (yaml: string) => string; signedOut?: boolean; lent?: boolean; recordType?: string; onStep?: (w: { person: boolean }) => void } = {}) {
   const made = MADE_SITES[type === 'delivery' ? 'orders' : 'papers']
   const read = READS[type]
   const id = `${type}-abcdef12`
   const { surface } = madeWindow(made, over.signedOut)
-  const now = { way: 'free' as Way, person: false, pc: true, on: true, agent: true, closed: 0, opened: 0 }
+  const now = { way: 'free' as Way, person: false, pc: true, on: true, agent: true, closed: 0, opened: 0, /** The window is there (the person's, or one a read opened). */ there: false, told: 'waiting' as 'waiting' | 'told' | 'no', met: 0, since: undefined as number | undefined }
   const materials: unknown[] = [], runs: string[] = [], ends: Array<{ outcome: string; reason?: string }> = [], tokens: string[] = [], writes: Array<Record<string, unknown>> = []
   const record = { id, type: over.recordType ?? type, version: 4, fields: { [Object.values(read.takes)[0]]: over.key ?? made.cases[0].key }, state: 'open' }
   const fetch = (async (url: string, init: RequestInit) => {
@@ -85,23 +88,33 @@ async function world(type: keyof typeof TYPES, answers: (string | ((page: PointP
   const reads = createStepSiteReads({
     browse: {
       aiSwitch: () => now.on, userId: () => 'u-1', context: createBrowserContext({ userId: () => 'u-1', aiSwitch: () => true }), stopped: () => false, busyWindows, carried,
-      window: () => surface, openWindow: async () => { now.opened++; return { kind: 'opened' } }, registered: (_c, host) => host === made.host, operator: () => (now.agent ? operator : null), cliPath: () => '/bin/claude', parentEnv: () => ({}),
+      window: () => surface, openWindow: async () => {
+        if (now.there) return { kind: 'open' }
+        now.opened++; now.there = true
+        return { kind: 'opened' }
+      }, registered: (_c, host) => host === made.host, operator: () => (now.agent ? operator : null), cliPath: () => '/bin/claude', parentEnv: () => ({}),
       api: {
         async runStart(_c, { host }) { runs.push(host); return { kind: 'ok', value: { runId: `bo_${'a'.repeat(32)}`, leaseMs: 120_000 } } },
         async runContinue() { return { kind: 'ok', value: { leaseMs: 120_000 } } }, async runFinish(_c, _id, body) { ends.push(body); return { kind: 'ok', value: {} } },
       },
     },
-    windows: { siteForRun: () => now.way, personAt: () => now.person, letGo: () => { now.closed++ } },
+    // As the controller answers: a window that is there and was not left by finished work is in use.
+    windows: {
+      siteForRun: () => (now.there ? 'window-open' : now.way), personAt: (_c, _h, since) => { now.since = since; return now.person },
+      letGo: () => { now.closed++; now.there = false }, loginMet: () => { now.met++ },
+    },
+    loginWaits: { settled: () => now.told },
     pcUsable: async () => now.pc, agent: () => 'claude-code', skill: async (_c, name) => (name === read.skill ? { operation: operation.value, steps: made.steps } : 'absent'),
   })
   const records = createRecordsApi({ baseUrl: () => 'https://acb.example.jp', cookies: () => ['better-auth.session_token=SECRET.sig'], fetch })
   const access = await records.openTurn(COMPANY, { conversationId: CONVERSATION, agent: 'claude-code', scope: 'act' })
+  const site = reads.toolOf({ companyId: COMPANY, conversationId: CONVERSATION, reads: [read], ...(over.lent ? { lent: new Set([made.host]) } : {}) })
   const tools = (await createRecordTools(access!, new AbortController().signal, {
-    companyId: COMPANY, conversationId: CONVERSATION, toolProviders: [reads.toolOf({ companyId: COMPANY, conversationId: CONVERSATION, reads: [read] })],
+    companyId: COMPANY, conversationId: CONVERSATION, toolProviders: [site.tool],
     carriedValue: n => carried.find({ userId: 'u-1', companyId: COMPANY, conversationId: CONVERSATION }, n),
   }))!
   return {
-    now, reads, read, materials, runs, ends, tokens, writes, busyWindows,
+    now, reads, read, id, left: site.left, materials, runs, ends, tokens, writes, busyWindows,
     ask: (args: Record<string, unknown> = { skill: read.skill, record: id }) => tools.execute('site_read', args),
     put: async (args: Record<string, unknown>) => (JSON.parse(await tools.execute(`${type}__note_result`, { id, expectedVersion: 4, ...args })) as { error?: string }).error,
   }
@@ -192,34 +205,102 @@ test('signed out on the way: said, ended as a login that is needed (which the pe
   assert.equal(w.runs.length, 1)
 })
 
-test('as many reads as one reply of a consultation may ask for, and a call that opens nothing is none of them', async () => {
-  const w = await world('delivery', [...ORDER, ...ORDER, ...ORDER, ...ORDER])
+test('a run reads so many records at most, and a call that opens nothing is none of them', async () => {
+  const w = await world('delivery', Array.from({ length: SITE_READS_PER_RUN }, () => ORDER).flat())
   await w.ask({ skill: 'ship-check' })
-  for (let i = 0; i < 3; i++) assert.match(await w.ask(), /読んだ値/)
+  for (let i = 0; i < SITE_READS_PER_RUN; i++) assert.match(await w.ask(), /読んだ値/)
   assert.equal(await w.ask(), W.tooMany)
-  assert.equal(w.runs.length, 3)
+  assert.equal(w.runs.length, SITE_READS_PER_RUN)
 })
 
 test('before the run is taken: free = now; in use, held by another run or off the list = later, and nothing is opened', async () => {
   const w = await world('delivery', [])
   assert.equal(await w.reads.wait(COMPANY, [w.read]), null)
-  for (const way of ['window-open', 'not-listed'] as const) { w.now.way = way; assert.equal(await w.reads.wait(COMPANY, [w.read]), SITE_READ_AGAIN_MS, way) }
+  const host = 'orders.example.test'
+  // Which site, and what the person could do about it.
+  w.now.way = 'window-open'
+  assert.deepEqual(await w.reads.wait(COMPANY, [w.read]), { retryAfterMs: SITE_WINDOW_AGAIN_MS, waits: { host, for: 'window' } })
+  assert.equal(await w.reads.wait(COMPANY, [w.read], new Set([host])), null, 'they pressed to let this run use it')
+  assert.ok(await w.reads.wait(COMPANY, [w.read], new Set(['training.example.test'])), 'another site\'s press is not this one\'s')
+  w.now.way = 'not-listed'
+  assert.deepEqual(await w.reads.wait(COMPANY, [w.read], new Set([host])), { retryAfterMs: SITE_READ_AGAIN_MS, waits: { host, for: 'not-listed' } })
   w.now.way = 'free'
-  w.busyWindows.add(`${COMPANY}\0orders.example.test`)
-  assert.equal(await w.reads.wait(COMPANY, [w.read]), SITE_READ_AGAIN_MS)
+  w.busyWindows.add(`${COMPANY}\0${host}`)
+  assert.deepEqual(await w.reads.wait(COMPANY, [w.read]), { retryAfterMs: SITE_WINDOW_AGAIN_MS })
+  w.now.way = 'window-open'
+  assert.deepEqual(await w.reads.wait(COMPANY, [w.read], new Set([host])), { retryAfterMs: SITE_WINDOW_AGAIN_MS }, 'an AI at work there: not the person\'s to give')
   assert.deepEqual([w.runs, w.now.opened], [[], 0])
 })
 
-test('no login: later, and the person is told once until it is there again', async () => {
+test('no login: later, and the person is told until the telling arrived — then not again until the login is there', async () => {
   const w = await world('delivery', [])
   w.now.way = 'need-login'
-  for (let i = 0; i < 3; i++) assert.equal(await w.reads.wait(COMPANY, [w.read]), SITE_READ_AGAIN_MS)
+  const waiting = { retryAfterMs: SITE_READ_AGAIN_MS, waits: { host: 'orders.example.test', for: 'login' } }
+  for (const told of ['waiting', 'told', 'told'] as const) { w.now.told = told; assert.deepEqual(await w.reads.wait(COMPANY, [w.read]), waiting) }
   assert.deepEqual(w.ends.map(e => [e.outcome, e.reason]), [['stopped', 'need-login']])
   w.now.way = 'free'
   assert.equal(await w.reads.wait(COMPANY, [w.read]), null)
   w.now.way = 'need-login'
   await w.reads.wait(COMPANY, [w.read])
   assert.equal(w.ends.length, 2)
+  // It never arrived (nobody was asked, or the server was not reached): told anew.
+  w.now.told = 'no'
+  await w.reads.wait(COMPANY, [w.read])
+  assert.equal(w.ends.length, 3)
+})
+
+test('asked for several at once: one after another, each read whole, and the window each opened is closed after it', async () => {
+  for (const [n, apart] of [[2, 0], [3, 0], [2, 60]] as const) {
+    const w = await world('delivery', Array.from({ length: n }, () => ORDER).flat())
+    const said = await Promise.all(Array.from({ length: n }, async (_, i) => { await new Promise(r => setTimeout(r, i * apart)); return w.ask() }))
+    for (const words of said) assert.match(words, /<<読んだ値\d+>>「出荷日」/, `${n} / ${apart}: ${words}`)
+    assert.deepEqual([w.runs.length, w.now.opened, w.now.closed, w.left()], [n, n, n, null])
+  }
+})
+
+test('a consultation\'s AI works in the site\'s window: said as what it is, its window is not closed, and it is read once that ended', async () => {
+  const w = await world('delivery', ORDER)
+  w.now.there = true
+  w.busyWindows.add(`${COMPANY}\0orders.example.test`)
+  assert.equal(await w.ask(), W.busy)
+  assert.deepEqual([w.runs, w.now.closed, w.left()], [[], 0, 'unread'])
+  w.busyWindows.clear()
+  w.now.there = false
+  assert.match(await w.ask(), /読んだ値/)
+  assert.equal(w.left(), null)
+})
+
+test('the person\'s window they let the run use: read in it, never closed, and theirs again when they come to it', async () => {
+  const w = await world('delivery', ORDER, { lent: true })
+  w.now.there = true
+  const before = Date.now()
+  assert.match(await w.ask(), /読んだ値/)
+  assert.deepEqual([w.now.opened, w.now.closed, w.now.there], [0, 0, true])
+  assert.ok(w.now.since !== undefined && w.now.since <= before, 'what counts is what they did from the press on')
+  const came = await world('delivery', ORDER, { lent: true, onStep: now => { now.person = true } })
+  came.now.there = true
+  assert.equal(await came.ask(), W.personHere)
+  assert.equal(came.now.closed, 0)
+})
+
+test('what the run asked for and did not read is known at its end: a login that is gone by its name, anything else as not read', async () => {
+  const none = await world('delivery', [])
+  assert.equal(none.left(), null)
+  await none.ask({ skill: 'ship-check' })
+  assert.equal(none.left(), null, 'a call of another shape asked for no record')
+  const out = await world('delivery', [], { signedOut: true })
+  await out.ask()
+  assert.deepEqual([out.left(), out.now.met], ['signed-out', 1])
+  const lacks = await world('delivery', [go('/orders?page=1'), DONE, points(['5009', '保留中'], null, ['5009', '5'])], { key: '5009' })
+  await lacks.ask()
+  assert.deepEqual([lacks.left(), lacks.now.met], ['unread', 0])
+})
+
+test('a value it could do without was not read: the others go in, and which field to leave is said', async () => {
+  const w = await world('delivery', [go('/orders?page=1'), DONE, points(['42', '出荷済み'], ['42', '2026/12/20'], null)])
+  const words = await w.ask()
+  assert.ok(words.endsWith(W.partly(['個数'])), words)
+  assert.equal(w.left(), null)
 })
 
 test('only a PC and an AI that can read a site take such a step', async () => {

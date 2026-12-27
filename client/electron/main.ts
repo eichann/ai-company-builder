@@ -1210,7 +1210,7 @@ const browserBrowseDeps = {
 const browserBrowses = wireBrowserBrowse(browserBrowseDeps)
 const pcAsked = createFreshBeforeTurn({ on: browserDevice.enabledFor, hasKey: () => browserDeviceKey.header() !== null, ask: companyId => browserDevice.view(companyId) })
 stepSiteReads = createStepSiteReads({
-  browse: browserBrowseDeps, windows: browser, agent: () => config.authMode(),
+  browse: browserBrowseDeps, windows: browser, loginWaits: browserLoginWaits, agent: () => config.authMode(),
   pcUsable: async companyId => { await pcAsked(companyId); return browserDevice.enabledFor(companyId) },
   skill: (companyId, skill) => sharedSkillPart(companyFilesApi, companyId, skill),
 })
