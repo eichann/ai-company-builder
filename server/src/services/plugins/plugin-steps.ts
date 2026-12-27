@@ -225,23 +225,27 @@ export function createPluginStepService(deps: PluginStepDeps) {
     return step ? { manifest: m, version: install.version, fingerprint: found.fingerprint, step } : null
   }
 
+  /** Of these, the records the member may read now. */
+  function rowsRead(member: Member, recordIds: readonly string[]): RecordRow[] {
+    const handle = companyData.forCompany(member.companyId)
+    const reader = recordReader(member, handle.scopes.listWithRules())
+    return handle.records.byIds([...recordIds]).filter(r => r.removedAt === null && reader.record(r))
+  }
+
   /** A record the member may read, with its state now; null when not (unreadable = missing). */
   function readable(member: Member, recordId: string): { row: RecordRow; state: string; fields: Record<string, unknown>; version: number } | null {
     if (typeof recordId !== 'string' || !RECORD_ID_RE.test(recordId)) return null
     const handle = companyData.forCompany(member.companyId)
-    const row = handle.records.byIds([recordId])[0]
-    if (!row || row.removedAt !== null || !recordReader(member, handle.scopes.listWithRules()).record(row)) return null
+    const [row] = rowsRead(member, [recordId])
+    if (!row) return null
     const s = handle.records.states([recordId])[0]
     return { row, state: s?.state ?? '', fields: parseFields(s?.fields), version: s?.version ?? 0 }
   }
 
   /** Whether the member may read every one of these now: `readable`, asked of many at once. */
   function readsAll(member: Member, recordIds: readonly string[]): boolean {
-    const handle = companyData.forCompany(member.companyId)
     const ids = [...new Set(recordIds)]
-    const reader = recordReader(member, handle.scopes.listWithRules())
-    const rows = ids.every(id => RECORD_ID_RE.test(id)) ? handle.records.byIds(ids) : []
-    return rows.length === ids.length && rows.every(r => r.removedAt === null && reader.record(r))
+    return ids.every(id => RECORD_ID_RE.test(id)) && rowsRead(member, ids).length === ids.length
   }
 
   /** The company's setting of a step (absent: the button, the folder from the label). */
