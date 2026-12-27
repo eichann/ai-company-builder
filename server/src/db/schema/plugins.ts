@@ -121,7 +121,8 @@ export const pluginSchema = `
 
     -- How far the outside system's changes of an object have been read into ACB (plugin-list-read.ts): one row
     -- per object of a business plugin's connection and outside account. through is the outside system's own time
-    -- of the newest change read (null: it had none), moved on only by a read that reached its end.
+    -- of the newest change read (null: it had none), moved on only by a read that reached its end. left_out: the
+    -- outside ids (JSON) of what was read but could not be made a record for now, asked for again by id.
     CREATE TABLE IF NOT EXISTS plugin_read_marks (
       company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
       plugin_id TEXT NOT NULL,
@@ -130,6 +131,7 @@ export const pluginSchema = `
       object TEXT NOT NULL,
       through TEXT,
       read_at TEXT NOT NULL,
+      left_out TEXT NOT NULL DEFAULT '[]',
       PRIMARY KEY (company_id, plugin_id, connection_id, account_id, object),
       FOREIGN KEY (company_id, plugin_id) REFERENCES plugin_installs(company_id, plugin_id)
     );
@@ -303,6 +305,13 @@ export function migratePluginInstallKeyReference(conn: Database.Database): void 
   } finally {
     if (fk) conn.pragma('foreign_keys = ON')
   }
+}
+
+/** plugin_read_marks.left_out, on a table made before it. A server from before it goes on: it names its columns. Idempotent. */
+export function migratePluginLeftOut(conn: Database.Database): void {
+  const columns = conn.pragma('table_info(plugin_read_marks)') as Array<{ name: string }>
+  if (columns.length === 0 || columns.some(c => c.name === 'left_out')) return
+  conn.exec("ALTER TABLE plugin_read_marks ADD COLUMN left_out TEXT NOT NULL DEFAULT '[]'")
 }
 
 /**

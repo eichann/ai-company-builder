@@ -210,11 +210,11 @@ export function createPluginImportService(deps: PluginImportDeps) {
 
   /**
    * Translate one outside object and hand it to the engine; remember the
-   * link. Returns what happened, or null when it could not be applied.
+   * link. Returns what happened, or null when it could not be applied. `leftOut`: told when that is only for now.
    */
   function applyOne(
     companyId: string, plugin: ActivePlugin, accountId: string, object: string,
-    item: { id: string; properties: ExternalProperties }, links: Record<string, string[]>, report: ImportObjectReport | null, together: NoticesTogether | null,
+    item: { id: string; properties: ExternalProperties }, links: Record<string, string[]>, report: ImportObjectReport | null, together: NoticesTogether | null, leftOut?: () => void,
   ): { recordId: string; created: boolean; changed: boolean } | null {
     const pkg = { manifest: plugin.manifest, types: plugin.types }
     const { values, problems } = externalToAcb(pkg, plugin.mapping, object, item.properties)
@@ -255,6 +255,7 @@ export function createPluginImportService(deps: PluginImportDeps) {
       return r
     })
     if (!result.ok) {
+      if (result.reason === 'duplicate') leftOut?.()
       // The same deal and month as a record already here (the type's `unique`): this one is skipped, the run goes on.
       if (result.reason === 'duplicate' && report) report.problems[DUPLICATE_SKIPPED] = (report.problems[DUPLICATE_SKIPPED] ?? 0) + 1
       return null
@@ -291,6 +292,39 @@ export function createPluginImportService(deps: PluginImportDeps) {
     if (stillWrites(precheck)) return { left: 'not-read' }
     const applied = applyOne(companyId, plugin, accountId, object, full, {}, null, null)
     return applied ? { recordId: applied.recordId } : { left: 'not-taken' }
+  }
+
+  /**
+   * What an earlier read could not make a record of, asked for again by id (plugin-list-read.ts), as the import takes it:
+   * in full, only in a pipeline it reads. Those that need not be asked for again. Ends where the outside cannot be read for now.
+   */
+  async function readLeftOut(
+    companyId: string, plugin: ActivePlugin, accountId: string, object: string, ids: readonly string[], precheck: Precheck,
+    deadline: number, cache: ReadCache, together: NoticesTogether,
+  ): Promise<Set<string>> {
+    const settled = new Set<string>()
+    const rule = plugin.mapping.objects[object]
+    const { pipelines } = rule.import
+    const associations = Object.values(rule.links).map(l => l.fromAssociation)
+    const query = wire.getQuery({ properties: [...new Set([...propertiesOf(plugin, object), ...(pipelines.length > 0 ? [wire.pipeline] : [])])], ...(associations.length > 0 ? { associations } : {}) })
+    if (!plugin.manifest.objects[object]?.endpoints.get) return settled
+    for (const id of ids) {
+      if (clock.nowMs() > deadline) break
+      const got = await connector.call(companyId, plugin, { endpoint: 'get', object, id, behind: true, query }, precheck)
+      if (!got.ok && notForNow(got)) break
+      const full = got.ok ? objectOf(got.body) : null
+      // Gone, merged into another, or moved to a pipeline that is not this business's.
+      if (isGone(got) || (full && (full.id !== id || (pipelines.length > 0 && !pipelines.includes(String(full.properties[wire.pipeline] ?? '')))))) { settled.add(id); continue }
+      if (!full) continue
+      const pass = newPass({ sinceMs: null, taken: () => false })
+      const links = await linkedRecords(companyId, plugin, accountId, object, full.associations, precheck, cache, null, pass, together)
+      if (pass.held !== null) break
+      let left = false
+      if (stillWrites(precheck)) break
+      applyOne(companyId, plugin, accountId, object, full, links, null, together, () => { left = true })
+      if (!left) settled.add(id)
+    }
+    return settled
   }
 
   /** Records for the associated objects of `item` (their own get, mapped like any object), by link name. */
@@ -424,8 +458,9 @@ export function createPluginImportService(deps: PluginImportDeps) {
         // the person demoted, the plugin turned off or its connection renewed meanwhile → the run stops, nothing applied.
         const stop = stillWrites(precheck)
         if (stop) return { report, stop: { status: 'stopped', reason: stop } }
-        const done = applyOne(companyId, plugin, accountId, object, read, links, report, together)
-        if (pass.whole) changed?.take(item.id, modified)
+        let leftOut = false
+        const done = applyOne(companyId, plugin, accountId, object, read, links, report, together, () => { leftOut = true })
+        pass.took(item.id, modified, { whole: pass.whole, leftOut })
         if (!done) { report.problems['反映できませんでした'] = (report.problems['反映できませんでした'] ?? 0) + 1; continue }
         if (done.created) report.created++
         else if (done.changed) report.updated++
@@ -446,7 +481,7 @@ export function createPluginImportService(deps: PluginImportDeps) {
   const lists = createListReads({
     companyData, clock, plugins, readsSome: deps.readsSome, keyStamp: deps.keyStamp, tellTogether: deps.tellTogether, running,
     steps: {
-      precheckFor, verifyAccount,
+      precheckFor, verifyAccount, readLeftOut,
       async readObject(companyId, plugin, accountId, object, precheck, deadline, cache, pass, together) {
         const { report, stop } = await importObject(companyId, plugin, accountId, object, precheck, deadline, cache, pass, together)
         return { truncated: report.truncated, stopped: stop?.reason ?? null }
@@ -497,7 +532,7 @@ export function createPluginImportService(deps: PluginImportDeps) {
             await deps.tellTogether(companyId, async together => {
               for (const object of Object.keys(plugin.mapping.objects)) {
                 if (!plugin.manifest.objects[object]?.endpoints.search) continue
-                const pass = newPass(null)
+                const pass = lists.passOver(companyId, plugin, object, null)
                 const { report: r, stop } = await importObject(companyId, plugin, account.accountId, object, precheck, deadline, cache, pass, together)
                 report.objects[object] = r
                 if (stop) { report.status = stop.status; report.reason = stop.reason; break }
