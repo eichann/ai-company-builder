@@ -288,8 +288,14 @@ describe('what the server holds of the work must bear the result out', () => {
     const before = work(conv, [...writes])
     if (writes[0] === 'refused') framesOf().insertRefusalCheck(before, 1, later())
     expect(await tell(conv, before, first)).toBeNull()
-    if (answer) said(before, answer)
-    expect(await tell(conv, work(conv, ['done']), DONE)).toMatchObject({ moved: true })
+    const second = work(conv, ['done'])
+    if (answer) {
+      // The first's own write is still in doubt: the second, sure as it is, does not go on over it.
+      expect(await tell(conv, second, DONE)).toBeNull()
+      expect(stateOf(id)).toBe('to_register')
+      said(before, answer)
+    }
+    expect(await tell(conv, second, DONE)).toMatchObject({ moved: true })
     expect(stateOf(id)).toBe('registered')
   })
 
