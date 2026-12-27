@@ -11,7 +11,7 @@
  * - only words a person has read change hands with the work;
  * - over HTTP, by a signed-in person's session alone, and to everyone else the question does not exist.
  */
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mkdirSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { pluginTurnCandidate } from '../../../client/shared/ai-turn-steps/plugin'
@@ -527,7 +527,7 @@ describe('one work, one wait, one person', () => {
     expect(handle.runWaits.ofRun(t.run.id)).toEqual([])
     expect(runState(t.run.id)).toBe('running')
     // A new way in to a wait is looked at here: only `enter` acts for the holder.
-    expect(Object.keys(services.aiRuns.waits).sort()).toEqual(['cancel', 'enter', 'goOn', 'hasGoneOn', 'left', 'passOn', 'standing', 'workMoved'])
+    expect(Object.keys(services.aiRuns.waits).sort()).toEqual(['cancel', 'enter', 'goOn', 'hasGoneOn', 'holding', 'left', 'passOn', 'standing', 'workMoved'])
   })
 
   it('not over an outside operation whose result nobody knows, not while the AI is stopped, not from a core step', async () => {
@@ -1049,6 +1049,147 @@ describe('whose turn it is, is told', () => {
       Q().takeBack(ito, HAND, q)
       expect(of(sato, q)).toEqual([])
     } finally { back() }
+  })
+})
+
+/**
+ * ACB's own reminders (owner decision 2026-12-27), in the company's time: once a business day, three times a question, then
+ * its person; never of what is over, stopped, or not theirs to see.
+ */
+describe('a question not answered is told again by ACB', () => {
+  afterEach(() => { vi.useRealTimers() })
+  /** The company's time (Japan). 2027-01-18 is a Monday. */
+  const at = (local: string) => { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date(`${local}:00+09:00`)) }
+  const sweep = (): number => Q().remind(CO)
+  const texts = (m: Json) => services.notifications.list(m).value.items.filter((i: Json) => i.kind === 'run_question').map((i: Json) => i.text)
+  const REMINDED = 'rq-itoさんの AI からの質問が、返事を待っています', LATE = 'rq-moriさんから、AI の質問への返事がまだありません'
+  /** Sent on Monday at 15:00 from a card that says so. */
+  async function sent(id = visit(), seen: Json = { reminders: true }, to: Json = mori) {
+    at('2027-01-18T15:00')
+    const t = await turn(ito, id)
+    const q = t.ask(to).value.id as string
+    expect(press(ito, q, { to: { member: to.userId }, ...seen })).toMatchObject({ ok: true })
+    return { id, q, t }
+  }
+  const view = (q: string) => (Q().waitedBy(ito) as Json[]).find(w => w.id === q)
+  beforeEach(() => { db.prepare("UPDATE run_waits SET state = 'cancelled', ended_at = ? WHERE state = 'waiting'").run(ts()); db.prepare("DELETE FROM notifications WHERE kind = 'run_question'").run(); db.prepare('UPDATE run_questions SET reminded_at = NULL').run() })
+
+  it('one business day after it was sent, then each business day from the morning, three times; then its person, once', async () => {
+    const { q } = await sent()
+    expect(view(q).reminders).toBe('on')
+    const told: Array<[string, number]> = []
+    for (const t of ['2027-01-18T17:00', '2027-01-19T14:59', '2027-01-19T15:00', '2027-01-19T15:05', '2027-01-20T08:59', '2027-01-20T09:00', '2027-01-20T17:00', '2027-01-21T09:00', '2027-01-21T12:00']) { at(t); told.push([t.slice(5), sweep()]) }
+    expect(told.filter(([, n]) => n > 0)).toEqual([['01-19T15:00', 1], ['01-20T09:00', 1], ['01-21T09:00', 1]])
+    // One line, in ACB's name: the first notice and the reminders before it give way to the newest.
+    expect([texts(mori), texts(ito)]).toEqual([[REMINDED], []])
+    at('2027-01-22T09:00'); expect([sweep(), sweep()]).toEqual([1, 0])
+    expect([texts(mori), texts(ito), view(q).reminders]).toEqual([[REMINDED], [LATE], 'unanswered'])
+    at('2027-01-25T09:00'); expect(sweep()).toBe(0)
+    // The one asked may still answer, and the work goes on.
+    expect(Q().answer(mori, HAND, q, { text: '入口' })).toEqual({ ok: true, value: { used: true } })
+    expect([texts(mori), texts(ito)]).toEqual([[], []])
+  })
+
+  it('not on a weekend or in the evening, and days the server was down are not made up for', async () => {
+    const { q } = await sent()
+    for (const t of ['2027-01-19T18:00', '2027-01-23T12:00', '2027-01-24T12:00']) { at(t); expect(sweep(), t).toBe(0) }
+    at('2027-01-25T10:00'); expect([sweep(), sweep()]).toEqual([1, 0])
+    expect(handle.runQuestions.byId(q).reminded).toBe(1)
+  })
+
+  it('several questions are one notice a day, also when the first told is over or another falls due later that day', async () => {
+    const a = await sent(), b = await sent()
+    at('2027-01-19T15:00'); expect(sweep()).toBe(1)
+    expect(texts(mori)).toEqual(['AI からの質問が2件、返事を待っています'])
+    // Another, sent an hour later, is due the same afternoon: the next business day, with the rest.
+    db.prepare('UPDATE run_questions SET sent_at = ? WHERE id = ?').run('2027-01-18T07:00:00.000Z', b.q)
+    db.prepare('UPDATE run_questions SET reminded = 0, reminded_at = NULL WHERE id = ?').run(b.q)
+    Q().answer(mori, HAND, a.q, { text: '入口' })
+    at('2027-01-19T16:30'); expect(sweep()).toBe(0)
+    at('2027-01-20T09:00'); expect(sweep()).toBe(1)
+    expect(texts(mori)).toEqual([REMINDED])
+    expect(handle.runQuestions.byId(b.q).reminded).toBe(1)
+  })
+
+  it('answered, handed back, taken back, moved on or erased: nothing more, to nobody', async () => {
+    const ends: Array<(x: Json) => unknown> = [
+      x => Q().answer(mori, HAND, x.q, { text: '入口' }), x => Q().handBack(mori, HAND, x.q, 'unknown'), x => Q().takeBack(ito, HAND, x.q), x => Q().answerSelf(ito, HAND, x.q, { text: '入口' }),
+      async (x) => { expect(await services.recordEngine.act(ito, HAND, x.id, 'park', { expectedVersion: handle.records.states([x.id])[0].version })).toMatchObject({ ok: true }) },
+      x => handle.runQuestions.eraseWordsAbout(x.id),
+    ]
+    for (const [i, end] of ends.entries()) {
+      const x = await sent()
+      at('2027-01-19T15:00'); expect(sweep(), `${i}`).toBe(1)
+      db.prepare("UPDATE run_questions SET reminded_at = '2027-01-18T07:00:00.000Z' WHERE id = ?").run(x.q)
+      await end(x)
+      expect(texts(mori), `${i}`).toEqual([])
+      at('2027-01-20T09:00')
+      // Erased words cannot be shown: it is its person's at once, and only theirs.
+      expect(sweep(), `${i}`).toBe(i === 5 ? 1 : 0)
+      expect(texts(mori), `${i}`).toEqual([])
+      db.prepare("UPDATE run_waits SET state = 'cancelled', ended_at = ? WHERE state = 'waiting'").run(ts())
+      db.prepare('UPDATE run_questions SET reminded_at = NULL').run()
+    }
+  })
+
+  it('not to one it is closed to since: its person hears that no answer came, not why', async () => {
+    const question = '「特別な相談」はもう終わりましたか？'
+    for (const m of [ito, mori]) db.prepare("INSERT INTO scope_rules (id, scope_id, subject_type, subject_id, can_read, created_at) VALUES (?, 'rq-priv', 'user', ?, 1, ?)").run(`rq-n-${m.userId}`, m.userId, ts())
+    try {
+      at('2027-01-18T15:00')
+      const q = (await turn(ito, visit())).ask(mori, { question }).value.id
+      expect(press(ito, q, { question, reminders: true })).toMatchObject({ ok: true })
+      db.prepare("DELETE FROM scope_rules WHERE id = 'rq-n-rq-mori'").run()
+      at('2027-01-19T15:00'); expect([sweep(), sweep()]).toEqual([1, 0])
+      expect([texts(mori), texts(ito)]).toEqual([[], [LATE]])
+    } finally { db.prepare("DELETE FROM scope_rules WHERE id LIKE 'rq-n-%'").run() }
+  })
+
+  it('only of one sent from a card that said so, and until its person stops it — by hand, theirs alone', async () => {
+    const quiet = await sent(visit(), {})
+    expect(view(quiet.q).reminders).toBe('none')
+    at('2027-01-19T15:00'); expect(sweep()).toBe(0)
+    const { q } = await sent()
+    expect(Q().stopReminders(ito, { kind: 'ai' }, q)).toMatchObject({ ok: false, body: { code: 'NOT_ALLOWED' } })
+    for (const m of [mori, sato, boss]) expect(Q().stopReminders(m, HAND, q)).toMatchObject({ ok: false, body: { code: 'QUESTION_NOT_FOUND' } })
+    expect(Q().stopReminders(ito, HAND, q)).toMatchObject({ ok: true })
+    expect(view(q)).toMatchObject({ reminders: 'none', state: 'open' })
+    for (const d of ['19', '20', '21', '22', '25']) { at(`2027-01-${d}T15:00`); expect(sweep()).toBe(0) }
+    expect([texts(ito), askedOf(mori).includes(q)]).toEqual([[], true])
+  })
+
+  it('another asked from a card that said so is reminded; whoever stands in for its person hears too that no answer came', async () => {
+    const { q } = await sent()
+    Q().handBack(mori, HAND, q, 'unknown')
+    expect(view(q).reminders).toBe('offered')
+    const next = another(ito, q, sato, { reminders: true }).value.id
+    for (const d of ['19T15:00', '20T09:00', '21T09:00']) { at(`2027-01-${d}`); expect(sweep()).toBe(1) }
+    expect([texts(sato), texts(mori)]).toEqual([[REMINDED], []])
+    at('2027-01-22T09:00')
+    const back = away(ito, boss)
+    try {
+      expect(sweep()).toBe(2)
+      expect([texts(ito), texts(boss)]).toEqual([['rq-satoさんから、AI の質問への返事がまだありません'], ['rq-satoさんから、AI の質問への返事がまだありません']])
+      expect(Q().noticeOf(sato, `run_question:${next}:late`)).toBeNull()
+    } finally { back() }
+  })
+
+  it('told that no answer came, its person hears what comes after it alone; and the one asked, whose work it is by now, is not told of themselves', async () => {
+    const { id, q } = await sent()
+    for (const d of ['19T15:00', '20T09:00', '21T09:00', '22T09:00']) { at(`2027-01-${d}`); expect(sweep()).toBe(1) }
+    setFields(id, { assignee: mori.userId })
+    expect(Q().noticeOf(mori, `run_question:${q}:late`)).toBeNull()
+    setFields(id, { assignee: ito.userId })
+    expect(texts(ito)).toEqual([LATE])
+    Q().handBack(mori, HAND, q, 'unknown')
+    expect(texts(ito)).toEqual(['AI の質問は、rq-moriさんには分からないとのことです'])
+  })
+
+  it('a wait an older server’s 「もう一度」 went past is told of no more', async () => {
+    const { q, t } = await sent()
+    db.prepare("UPDATE ai_runs SET state = 'open', failure_class = NULL, failure_code = NULL WHERE id = ?").run(t.run.id)
+    at('2027-01-19T15:00'); expect(sweep()).toBe(0)
+    expect(handle.runQuestions.byId(q).reminded).toBe(0)
   })
 })
 
