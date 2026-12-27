@@ -200,6 +200,7 @@
       "kind": "not-needed",
       "why": "how a Mac starts a program; Windows' way: host-process-windows.test.ts",
       "tests": [
+        "a Mac's program told to stop is left to whoever runs it (the Agent SDK ends it after the same 2 s)",
         "a descriptor left open in the app is closed in the child, the standard three stay",
         "a start names the user it already is: that makes Node fork instead of posix_spawn, which fails under Electron (EBADF)",
         "arguments and the program's path reach the child exactly: none is read by the shell",
