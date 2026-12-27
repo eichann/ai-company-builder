@@ -1601,6 +1601,16 @@ describe('looked for on the site once the rows went', () => {
       assert.deepEqual(Object.values(w.onDisk()!.run.states).map(s => s.page?.saw.length), subject.table.rows.map(() => 3))
       assert.equal(JSON.stringify(w.onDisk()).includes('一覧'), false)
     })
+    it(`${name}: under the site's own heading for a column one row shows another value: that one is not said to be in`, async () => {
+      const own = ordered.columns.map(c => c.label)
+      const { w } = shown(subject, (ask, at) => list([own, ...held(at, ordered).map((c, i) => (i === 1 ? [c[0], c[1], 'ほかの値'] : c))], ask.table))
+      const v = await through(w)
+      assert.deepEqual([is(v).filter(x => x === 'unknown').length, is(v).filter(x => x === 'done').length], [1, subject.table.rows.length - 1])
+      // One row alone, where no other row shows what the list has: only the heading says that it is another.
+      await gone(w)
+      const one = shown(subject, (ask, at) => list([own, ...held(at, ordered).map(c => [c[0], c[1], 'ほかの値'])], ask.table))
+      assert.ok(is(await through(one.w)).every(x => x === 'unknown'))
+    })
     it(`${name}: a row that is not on it, or shows another value, stays "sent, not known to be in"`, async () => {
       const { w } = shown(subject, (ask, at) => list(held(at, ordered).flatMap((c, i) => (i === 0 ? [] : i === 1 ? [[c[0], c[1], '別の値']] : [c])), ask.table))
       const v = await through(w)

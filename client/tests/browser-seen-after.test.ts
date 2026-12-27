@@ -138,6 +138,22 @@ for (const { name, columns, rows } of SUBJECTS) {
       assert.deepEqual(at([columns[1], columns[0], 'x'], [sent[0], sent[1], 'y']), {})
     })
 
+    it('the number alone is not the thing sent, though only one value was sent with it', () => {
+      const one = (cells: readonly string[]) => Object.keys(rowsSeenAfter({ columns, rows: [[rows[0][0], '', '']], targets: [0], given: { 0: 'R-0042' }, before: empty, after: look([page([cells])], { 0: cells[0] }) })).length
+      assert.deepEqual([one(['x', 'R-0042']), one([rows[0][0], 'R-0042'])], [0, 1])
+    })
+
+    it('a value under the heading of a column that was sent empty is that one\'s, never the second value of this one', () => {
+      const at = (head: readonly string[]) => Object.keys(rowsSeenAfter({ columns, rows: [[rows[0][0], '3', '']], targets: [0], before: empty, after: look([page([head, [rows[0][0], '3']])], { 0: rows[0][0] }) })).length
+      assert.deepEqual([at([columns[0], columns[2]]), at([columns[0], columns[1]])], [0, 1])
+    })
+
+    it('the same values stood there before, though under other headings: still not said to be new', () => {
+      const before = look([page([[columns[1], columns[0], columns[2]], rows[0]])])
+      const alone = (was: LookedThere) => Object.keys(rowsSeenAfter({ columns, rows: [rows[0]], targets: [0], before: was, after: look([page([columns, rows[0]])], { 0: rows[0][0] }) })).length
+      assert.deepEqual([alone(before), alone(empty)], [0, 1])
+    })
+
     it('a day written another way under its heading is the same day; another day is not', () => {
       const [a, , c] = columns
       const at = (day: string) => said(rowsSeenAfter({ columns: [a, '期限', c], rows: [[rows[0][0], '2027-02-01', '5']], targets: [0], before: empty, after: look([page([[a, '期限', c], [rows[0][0], day, '5']])], { 0: rows[0][0] }) }))
