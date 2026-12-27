@@ -38,6 +38,8 @@ export type BrowserDownloadWord =
   | 'person-used-the-window' | 'something-else-done-before-it-was-received'
   // How it went.
   | 'broken-off' | 'too-slow' | 'stopped' | 'too-many-in-this-run' | 'no-space-on-this-computer' | 'cannot-receive-now'
+  // Nothing keeps a file from the AI's own commands here.
+  | 'not-safe-on-this-computer'
 
 /** What of Electron's `DownloadItem` is used. */
 export interface ArrivingFile {

@@ -45,23 +45,38 @@ export function shownName(name: string): string {
 }
 
 /**
+ * Where a site's file may lie on this computer: the rule a kept login has (kept-logins.ts), asked of the one who owns it
+ * (the browser controller). A store cannot be made without it.
+ */
+export interface EnclosedOnly {
+  /** The company's AI is enclosed for this member, the computer can do it, and no AI turn ran without it since the app started. */
+  mayHold(companyId: string): boolean
+  /** An AI turn counts as enclosed only when `place` is out of its reach too. `empty`: called before one that is not; false = something is left, and the turn does not start. */
+  beforeUnenclosed(place: string, empty: () => Promise<boolean>): void
+}
+
+/**
  * The app's own folder for them, one for the whole app: emptied as the app starts (one cut short leaves its file), and
  * holding one file at a time. When it could not be emptied, nothing is received until the next start.
  */
-export function createReceiveStore(deps: { root: string; /** False: another copy of the app is running, and the folder is its. */ mine: boolean; free?: (at: string) => number; log?: Pick<SafeLog, 'warn'> }) {
+export function createReceiveStore(deps: { root: string; enclosed: EnclosedOnly; /** False: another copy of the app is running, and the folder is its. */ mine: boolean; free?: (at: string) => number; log?: Pick<SafeLog, 'warn'> }) {
   const free = deps.free ?? ((at: string) => { const s = fs.statfsSync(at); return s.bavail * s.bsize })
   /** Where the browser engine writes the start of any download, before its place is known. */
   const first = path.join(deps.root, 'first')
   let usable = false
+  /** Where the folder really is, as the app made it. */
+  let real = ''
   /** The one there is, until it is seen to be gone; `done`: nobody needs it any more. */
-  let held: { folder: string; done: boolean } | null = null
+  let held: { folder: string; done: boolean; unsafe: AbortController } | null = null
   if (deps.mine) try {
     fs.rmSync(deps.root, { recursive: true, force: true })
     fs.mkdirSync(first, { recursive: true, mode: 0o700 })
+    real = fs.realpathSync(deps.root)
     usable = true
   } catch {
     (deps.log ?? safeLog).warn('[browser] the folder for received files could not be emptied; none is received until the next start')
   }
+  const inItsPlace = () => { try { return fs.realpathSync(deps.root) === real } catch { return false } }
   const freeBytes = () => { try { return free(deps.root) } catch { return 0 } }
   /** That one goes, and no other (a later one may be there by now); false: something still has it open. */
   const clear = (one: { folder: string; done: boolean }): boolean => {
@@ -70,19 +85,52 @@ export function createReceiveStore(deps: { root: string; /** False: another copy
     if (held === one) held = null
     return true
   }
+  /**
+   * What lies here: a file on its way, or one an earlier run left. `first` only when it could not be emptied at the start:
+   * otherwise it holds nothing but what the engine is at this moment starting, for any window (the person's own save too).
+   * A link in the folder's place (another program's) goes itself, never what it points to.
+   */
+  const left = (): string[] => {
+    try {
+      if (fs.lstatSync(deps.root).isSymbolicLink()) { usable = false; fs.unlinkSync(deps.root); return [] }
+      return fs.readdirSync(deps.root).filter(name => !usable || name !== 'first')
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException)?.code
+      if (code === 'ENOENT' || code === 'ENOTDIR') return []
+      throw error
+    }
+  }
+  // Another copy's folder is that one's to empty.
+  if (deps.mine) deps.enclosed.beforeUnenclosed(deps.root, async () => {
+    held?.unsafe.abort()
+    for (const until = performance.now() + DONE_MS; ; await new Promise(resolve => setTimeout(resolve, WATCH_MS))) {
+      try {
+        for (const name of left()) fs.rmSync(path.join(deps.root, name), { recursive: true, force: true })
+        if (held) clear(held)
+        if (left().length === 0) return true
+      } catch { /* still open somewhere: tried again */ }
+      if (performance.now() > until) return false
+    }
+  })
   return {
     /** Null: not usable, so downloads are left to start where they always did. */
     first: usable ? first : null,
     freeBytes,
-    /** A new folder for one file, or why there is none. `remove`: that one goes, tried a while longer when another program (Windows' own check) has it open. */
-    place(): { file: string; remove(): Promise<void> } | { why: BrowserDownloadWord } {
+    /** A new folder for one file of that company's, or why there is none. `unsafe`: it may lie here no longer (`look`: asked now). `remove`: that one goes, tried a while longer when another program (Windows' own check) has it open. */
+    place(companyId: string): { file: string; unsafe: AbortSignal; look(): void; remove(): Promise<void> } | { why: BrowserDownloadWord } {
+      if (!deps.enclosed.mayHold(companyId)) return { why: 'not-safe-on-this-computer' }
       if (held?.done) clear(held)
-      if (!usable || held) return { why: 'cannot-receive-now' }
+      if (!usable || held || !inItsPlace()) return { why: 'cannot-receive-now' }
       if (freeBytes() < L.bytes + L.freeToStart) return { why: 'no-space-on-this-computer' }
-      const one = { folder: path.join(deps.root, randomUUID()), done: false }
+      const one = { folder: path.join(deps.root, randomUUID()), done: false, unsafe: new AbortController() }
       try { fs.mkdirSync(one.folder, { mode: 0o700 }) } catch { return { why: 'cannot-receive-now' } }
       held = one
+      const look = () => { if (!deps.enclosed.mayHold(companyId)) one.unsafe.abort() }
+      const watch = setInterval(() => { if (one.done) clearInterval(watch); else look() }, WATCH_MS)
+      watch.unref()
       return {
+        unsafe: one.unsafe.signal,
+        look,
         // No ending: nothing opens it by a double click.
         file: path.join(one.folder, 'file'),
         async remove() { for (let i = 0; i < 20 && !clear(one); i++) await new Promise(resolve => setTimeout(resolve, WATCH_MS)) },
@@ -122,6 +170,8 @@ interface Press {
 interface Arrival {
   name: string
   file: string
+  /** Ends it when it may not lie there now. */
+  lookSafe(): void
   remove(): Promise<void>
   end(why: BrowserDownloadWord): void
   /** Null: whole and closed on the disk. */
@@ -140,6 +190,8 @@ const BRINGS_FILE = new Set(['mainFrame', 'subFrame', 'other'])
 /** One run's. `accepts`: what it can read; `current`: it may still go on; `timeLeft`: its own, in milliseconds. */
 export function createFileReceiver(deps: {
   store: ReceiveStore
+  /** Whose run it is. */
+  companyId: string
   accepts: readonly ReadableFileKind[]
   /** Reads it; false when it is not what the reader can read. `signal`: the run or its window is over. */
   use: (file: ReceivedFile, signal: AbortSignal) => Promise<boolean>
@@ -183,7 +235,7 @@ export function createFileReceiver(deps: {
     return received >= L.perRun ? 'too-many-in-this-run' : null
   }
 
-  function arrive(item: ArrivingFile, { file, remove }: { file: string; remove(): Promise<void> }): Arrival {
+  function arrive(item: ArrivingFile, { file, unsafe, look: lookSafe, remove }: { file: string; unsafe: AbortSignal; look(): void; remove(): Promise<void> }): Arrival {
     item.setSavePath(file)
     const from = now()
     const wholeMs = Math.min(L.wholeMs, deps.timeLeft() - L.spareMs)
@@ -203,7 +255,7 @@ export function createFileReceiver(deps: {
     }
     let timer: ReturnType<typeof setInterval> | undefined
     const one: Arrival = {
-      name: shownName(item.getFilename()), file, remove, cut, ended: endedAs, why: null,
+      name: shownName(item.getFilename()), file, lookSafe, remove, cut, ended: endedAs, why: null,
       end(why) {
         if (one.why) return
         one.why = why
@@ -222,6 +274,7 @@ export function createFileReceiver(deps: {
       if (why) one.end(why)
       else if (ticks % 10 === 0 && store.freeBytes() < L.freeToGoOn) one.end('no-space-on-this-computer')
     }, WATCH_MS)
+    unsafe.addEventListener('abort', () => one.end('not-safe-on-this-computer'), { once: true })
     // Broken off, the engine keeps it for another try and never says that it is done.
     item.on('updated', (_event, state) => { if (state === 'interrupted') one.end('broken-off') })
     item.once('done', (_event, state) => {
@@ -278,7 +331,7 @@ export function createFileReceiver(deps: {
       const start = withoutFragment(item.getURLChain()[0] ?? '')
       for (const [id, w] of waiting) if (w.url === start) waiting.delete(id)
       if (why) { word = why; return false }
-      const place = store.place()
+      const place = store.place(deps.companyId)
       if ('why' in place) { word = place.why; return false }
       try { arrival = arrive(item, place) } catch { void place.remove(); word = 'cannot-receive-now'; return false }
       word = null
@@ -307,6 +360,8 @@ export function createFileReceiver(deps: {
       const kind = fileKind(Buffer.concat(head))
       const readable = deps.accepts.find(k => k === kind)
       if (!readable) return kind === 'excel' ? 'excel-not-readable' : kind === 'pdf' ? 'pdf-not-readable' : 'kind-not-readable'
+      one.lookSafe()
+      if (one.why) return one.why
       received++
       const used = await deps.use({ kind: readable, name: one.name, bytes: fs.statSync(one.file).size, read: () => read() }, one.cut.signal)
       return one.why ?? (used ? 'file-received' : 'kind-not-readable')

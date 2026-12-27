@@ -1037,12 +1037,6 @@ const lstep = lstepConnector()
 // leaves none behind); the window puts nothing but a stand-in from here into a page.
 const browserStandInRoot = () => path.join(userDataDir(), 'browser-attach')
 try { fs.rmSync(browserStandInRoot(), { recursive: true, force: true }) } catch { /* emptied at the next start */ }
-// The one file at a time a site hands out to a run lies here while it arrives and is read (receive-file.ts): emptied as the app starts.
-const personsDownloads = app.getPath('downloads')
-const receiveStore = createReceiveStore({ root: path.join(userDataDir(), 'browser-received'), mine: hasInstanceLock })
-if (receiveStore.first) startDownloadsIn(receiveStore.first)
-lifecycle.willQuit(() => receiveStore.clear())
-onSignOut.forget(() => receiveStore.clear())
 const browserShell = createBrowserWindowShell({
   standInRoot: browserStandInRoot, appWindow: mainWindowHost.window,
   notify: (title, words) => desktopShell.notify(title, words, () => mainWindowHost.focus()),
@@ -1076,6 +1070,13 @@ const browser = createBrowserController({
   // What a window refused that the company's 「詳しい設定」 could add, for an owner / admin to decide (never added by itself).
   reportBlocked: createBrowserBlockedHttp({ baseUrl: getServerApiUrl, cookies: session.cookies }),
 })
+// The one file at a time a site hands out to a run lies here while it arrives and is read (receive-file.ts): emptied as the app starts.
+// In the app's data folder like the kept logins, so what keeps an AI turn from reading those keeps it from reading this.
+const personsDownloads = app.getPath('downloads')
+const receiveStore = createReceiveStore({ root: path.join(userDataDir(), 'browser-received'), enclosed: browser.enclosedOnly, mine: hasInstanceLock })
+if (receiveStore.first) startDownloadsIn(receiveStore.first)
+lifecycle.willQuit(() => receiveStore.clear())
+onSignOut.forget(() => receiveStore.clear())
 // This account's site logins (「ブラウザ操作」).
 onSignOut.forget(() => browser.signedOut())
 agentControl.policy.onPolicy((companyId, policy) => browser.policyAnswered(companyId, policy))
