@@ -151,6 +151,9 @@ function PressRows({ label, disabled = false, onPress, showMore }: { label: stri
   </>
 }
 
+/** How many rows stand open in a list of them; of more than `most`, the first few, the others one press away. */
+const OPEN = { most: 3, first: 2, ended: 10 }
+
 /** The rows seen at the site already, each with the site's own line; how far it was seen is always said. `onTake`: absent while a row is up. */
 function SeenThere({ rows, any, changed, look, name, busy, onTake }: { rows: readonly ListRowView[]; any: boolean; changed: number; look: Extract<ListLook, { state: 'seen' }>; name: (row: number) => string; busy: boolean; onTake?: (row: number) => void }) {
   const [open, setOpen] = useState(false)
@@ -177,9 +180,6 @@ function SeenThere({ rows, any, changed, look, name, busy, onTake }: { rows: rea
     </div>
   )
 }
-
-/** How many rows stand open in a list of them; of more than `most`, the first few, the others one press away. */
-const OPEN = { most: 3, first: 2, ended: 10 }
 
 /** What each part of a list is about to the member. */
 const PHASE_STATE: Record<BrowserListView['phase'], InfoCardState> = { first: 'ask', rest: 'ask', running: 'running', each: 'ask', stopped: 'attention', finished: 'done' }
