@@ -418,7 +418,7 @@ describe('from the AI\'s turn to the press, as the app has it', () => {
     at.claims.turnEnded(conversationId, null)
     await at.claims.settle(CO, key)
     expect(runOf(v)).toMatchObject({ revises: first.runId, state: 'retry_later', failureCode: 'UNFINISHED' })
-    expect(await send(d)).toMatchObject({ ok: false, body: { code: expect.stringMatching(/^(BEING_CORRECTED|CORRECTION_HALTED)$/) } })
+    expect(await send(d)).toMatchObject({ ok: false, body: { code: 'BEING_CORRECTED', error: expect.stringContaining('直しが途中で止まっている') } })
     expect([mail.get(sato, d.id).value.draft.state, stateOf(v)]).toEqual(['draft', 'to_thank'])
   })
 })
