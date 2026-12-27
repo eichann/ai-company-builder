@@ -73,7 +73,7 @@ import { connectorFindings } from './connector-use'
 import { leftOutChoices, versionBefore } from './left-out-choices'
 import { fingerprintOf, readPackageFolder, type PackageFiles } from './package-files'
 import { procedureFindings } from './procedure-tools'
-import { redPresses } from './screen-look'
+import { carriedByHand, redPresses } from './screen-look'
 import { loadSampleData, sampleDataProblems, typesWithCore, type SampleData } from './sample-data'
 import { serverRefusalFindings } from './server-refusals'
 import { emptyGuards, unreachableNeeds } from './type-rules'
@@ -84,7 +84,7 @@ import { writtenBackFindings } from './written-back'
 export type Severity = 'error' | 'warning' | 'info'
 export type RuleId = 'package' | 'dead-end' | 'step-records' | 'not-written-back' | 'ai-turn-no-human' | 'same-turn' | 'role-unassigned' | 'setting-unread' | 'ui-app' | 'ui-op' | 'ui-network' | 'ui-silent' | 'ui-chat' | 'ui-look' | 'ui-names' | 'sample-data' | 'open-create' | 'ai-make-range'
   | 'sheet-words' | 'seen-number' | 'procedure-tool' | 'ui-build' | 'ui-file' | 'step-name' | 'waits-unannounced' | 'prior-on-action' | 'asked-ai-judges' | 'type-rule' | 'unique' | 'left-out-choice'
-  | 'outside-no-approvals' | 'parent-audience' | 'asked-ai-left-out' | 'ui-class'
+  | 'outside-no-approvals' | 'parent-audience' | 'asked-ai-left-out' | 'ui-class' | 'by-hand'
   /** The demo script plays what today's app does not do yet (info; demo/not-yet-said.ts, by `check` itself). */
   | 'demo-not-yet'
   /** A problem of the plugin repository's waiver file (waivers.ts). */
@@ -634,6 +634,7 @@ export function uiFindings(manifest: PluginManifest, types: Record<string, TypeD
   const creatable = new Set([...handedTypes(manifest, 'bridge')].flatMap(([type, h]) => (h.create ? [type] : [])))
   /** Once each, however many pages load the script. */
   const clashes = new Map<string, NameClash>()
+  const byHand: Array<{ where: string; words: string }> = []
   for (const f of pkg.files) {
     if (!f.path.startsWith('ui/')) continue
     const isScript = /\.(?:js|mjs)$/.test(f.path)
@@ -644,6 +645,9 @@ export function uiFindings(manifest: PluginManifest, types: Record<string, TypeD
     // Outside addresses: the frame may load only its own package's files.
     for (const m of text.matchAll(/(?:src|href|action)\s*=\s*["']\s*(?:https?:)?\/\/[^"']+|url\(\s*["']?(?:https?:)?\/\/[^)]+\)|@import\s+["']?(?:https?:)?\/\//gi)) {
       out.push({ rule: 'ui-network', severity: 'error', where: `${f.path}:${lineOf(m.index ?? 0)}`, message: `外の場所を読み込もうとしています（${m[0].slice(0, 80)}）。画面は自分の包みのファイルしか読めません` })
+    }
+    if (!f.path.startsWith('ui/acb/') && f.path !== 'ui/acb-bridge.js' && !f.path.endsWith('.css')) {
+      for (const h of carriedByHand(isScript ? withoutComments(text) : text.replace(/<!--[\s\S]*?-->/g, m => m.replace(/[^\n]/g, ' ')), isScript)) byHand.push({ where: `${f.path}:${lineOf(h.at)}`, words: h.words })
     }
     // Consulting the AI is ACB's own chat (とまり, the consultation panel), never a panel of the screen (owner 12/21).
     if (f.path !== 'ui/acb-bridge.js') {
@@ -739,6 +743,10 @@ export function uiFindings(manifest: PluginManifest, types: Record<string, TypeD
   for (const c of clashes.values()) {
     const whose = c.with === 'window' ? 'ブラウザが使っている決まった名前なので、画面の一番外側では作れません' : '同じページが先に読むファイルが、一番外側でもう作っています'
     out.push({ rule: 'ui-names', severity: 'error', where: `${c.path}:${c.line}`, message: `「${c.name}」は、${whose}。このファイルは1行も動かず、画面は白いままになります。別の名前にしてください（関数の中で作るのは構いません）` })
+  }
+  if (byHand.length > 0) {
+    const more = byHand.length > 1 ? ` ほか${byHand.length - 1}か所` : ''
+    out.push({ rule: 'by-hand', severity: 'info', where: byHand[0].where, message: `人が写すだけの手が残っているようです（「${byHand[0].words.slice(0, 40)}」${more}）。AI が読む・記録から渡す形にできないかを見てください（README の「人の押しを減らす形」）。できない時は、残す理由を報告に1行書きます` })
   }
   return out
 }
