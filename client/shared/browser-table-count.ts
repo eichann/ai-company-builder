@@ -308,7 +308,7 @@ async function countBy(source: CsvSource, survey: TableSurvey, p: TablePointing,
   const number = readOnce(cellNumber), shape = readOnce(cellShape), date = readOnce(cellDay)
   let line = 0, above = 0, first = 0, last = 0, rows = 0, emptyCells = 0, emptyLines = 0
   let inPeriod = true
-  let firstDay: string | null = null, lastDay: string | null = null
+  let firstDay = '', lastDay = ''
   let sameNamed: number[] = []
   let signs = false
   const units = new Set<string>()
@@ -376,7 +376,7 @@ async function countBy(source: CsvSource, survey: TableSurvey, p: TablePointing,
     first ||= line
     last = line
     keep(cells, 'rows')
-    if (onDay) { const d = date(cells[onDay.column - 1]); inPeriod &&= d !== null && d >= onDay.from && d <= onDay.to; if (d) [firstDay, lastDay] = [firstDay && firstDay < d ? firstDay : d, lastDay && lastDay > d ? lastDay : d] }
+    if (onDay) { const d = date(cells[onDay.column - 1]); inPeriod &&= d !== null && d >= onDay.from && d <= onDay.to; if (d) { if (firstDay === '' || d < firstDay) firstDay = d; if (d > lastDay) lastDay = d } }
     if (at === null) continue
     if (cells.some(unitInRow)) return no('scale-written')
     if (empty(cells[at])) { emptyCells++; continue }
@@ -432,7 +432,7 @@ async function countBy(source: CsvSource, survey: TableSurvey, p: TablePointing,
     of,
     proof: {
       headings: p.headings, column: at === null ? null : at + 1, first, last, leftOut, emptyCells, emptyLines, notAdded,
-      days: onDay && firstDay && lastDay ? { column: onDay.column, from: firstDay, to: lastDay } : null,
+      days: onDay && firstDay !== '' ? { column: onDay.column, from: firstDay, to: lastDay } : null,
       sameNamed,
     },
   }
