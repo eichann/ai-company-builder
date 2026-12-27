@@ -31,17 +31,19 @@ export function parseReplySource(sourceId: string): ReplySource | null {
 }
 
 const OUR_NUMBER = /^<acb\.([A-Za-z0-9.-]{1,64})@/
-/** The mail ACB sent that a message answers: the last one it names (a conversation names every mail before it, oldest first). */
+/**
+ * The mail ACB sent that a message answers: the last one it names is the one it was written to (a conversation names every
+ * mail before it, oldest first). One written to a mail that did not go out from ACB answers that one, whatever came before.
+ */
 export function sendAnswered(handle: CompanyData, references: readonly string[], ourNumber: (sendId: string, from: string) => string): OutboundSendRow | null {
-  for (const ref of [...references].reverse()) {
-    const byOurs = handle.outbound.send(OUR_NUMBER.exec(ref)?.[1] ?? '')
-    const from = byOurs && handle.outbound.mail(byOurs.messageId)?.fromEmail
-    // A number that only looks like ours names no mail of ours.
-    if (byOurs && from && ref === ourNumber(byOurs.id, from)) return byOurs
-    const numbered = handle.outbound.sendsNumbered([ref])[0]
-    if (numbered) return handle.outbound.send(numbered.id)
-  }
-  return null
+  const ref = references.at(-1)
+  if (ref === undefined) return null
+  const byOurs = handle.outbound.send(OUR_NUMBER.exec(ref)?.[1] ?? '')
+  const from = byOurs && handle.outbound.mail(byOurs.messageId)?.fromEmail
+  // A number that only looks like ours names no mail of ours.
+  if (byOurs && from && ref === ourNumber(byOurs.id, from)) return byOurs
+  const numbered = handle.outbound.sendsNumbered([ref])[0]
+  return numbered ? handle.outbound.send(numbered.id) : null
 }
 
 /** Those a send went to (To and Cc), as compared. */

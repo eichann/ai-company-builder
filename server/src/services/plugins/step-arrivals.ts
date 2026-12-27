@@ -311,6 +311,8 @@ export function createStepArrivals(deps: StepArrivalDeps) {
     const state = at && at.removedAt === null ? handle.records.states([at.id])[0] : undefined
     const assignee = fieldsOf(state?.fields).assignee
     const ledger = state ? handle.records.ledger(state.recordId) : []
+    // The mailbox is read now and then: its person may have read the answer there, and acted on it, before ACB did.
+    const cameAt = row.occurredAt < row.receivedAt ? row.occurredAt : row.receivedAt
     const v = judgeReply({
       listens: !!s && onReply(s) && at?.type === s.about.name,
       sent: send?.outcome === 'sent' && interactionId !== null && handle.outbound.mail(send.messageId)?.bundleId === recordId,
@@ -318,7 +320,7 @@ export function createStepArrivals(deps: StepArrivalDeps) {
       assignee: typeof assignee === 'string' && assignee !== '' ? assignee : null, sentBy: send?.by ?? null,
       answered: interactionId !== null && handle.inbox.messagesOf(interactionId).some(m => m.direction === 'out' && m.occurredAt > row.occurredAt),
       takenUp: run === null && interactionId !== null && takenUp(handle, interactionId, row.receivedAt),
-      byHand: doneByHand(ledger, Math.max(0, ...ledger.filter(e => e.at < row.receivedAt).map(e => e.version)), s?.step.actions ?? []),
+      byHand: doneByHand(ledger, Math.max(0, ...ledger.filter(e => e.at < cameAt).map(e => e.version)), s?.step.actions ?? []),
       started: run && { userId: run.userId }, late: isLate(row),
     })
     return { verdict: v.kind === 'turn' ? { ...v, recordId: recordId as string } : v, matches: [] }
@@ -590,7 +592,9 @@ export function createStepArrivals(deps: StepArrivalDeps) {
       const step = row.recordId ? deps.stepToCorrect(member as Member, row.recordId, run.step) : null
       if (!step || !row.recordId || !jobStepRouteAllowed(step, route)) return notInStep()
       const recordId = row.recordId
-      return reaches(route, params, recordId, () => near(member as Member, row, recordId, matches), row.kind === SETTLED || row.kind === REPLY ? row.kind : OUTSIDE, () => draftsFor(member as Member, row, recordId)) ? null : refuse('forbidden', NEAR_RECORDS_ONLY.error, { code: NEAR_RECORDS_ONLY.code })
+      return reaches(route, params, recordId, () => near(member as Member, row, recordId, matches), row.kind === SETTLED || row.kind === REPLY ? row.kind : OUTSIDE,
+        // An answer's draft is the reply to that answer: the one an earlier answer had is not this run's to change.
+        () => draftsFor(member as Member, row, recordId, row.kind === REPLY ? companyData.forCompany(member.companyId).aiRuns.idsOn('step-arrival', [row.id]) : undefined)) ? null : refuse('forbidden', NEAR_RECORDS_ONLY.error, { code: NEAR_RECORDS_ONLY.code })
     },
     recordsWithin(member, run) {
       const row = rowOf(member.companyId, run.subject.id)
@@ -653,7 +657,14 @@ export function createStepArrivals(deps: StepArrivalDeps) {
       if (!found || !s || found.send.startedAt < since(companyId, s)) return
       const row = { id: deps.ids.newId(), pluginId: s.pluginId, step: s.name, kind: REPLY, sourceId: replySource({ sendId: found.send.id, sourceRef: msg.sourceRef, messageId: msg.messageId }), occurredAt: msg.occurredAt, receivedAt: clock.now() }
       if (isLate({ ...row, recordId: null, state: 'waiting', reason: null, endedAt: null })) return
-      transactions.run(() => { if (handle.stepArrivals.take(row)) handle.stepArrivals.about(row.id, found.recordId) })
+      transactions.run(() => {
+        // The same answer again under another name of the mailbox (forwarded to itself, delivered twice).
+        const again = handle.stepArrivals.ofRecord(row, found.recordId, ARRIVALS_LOOKED_BACK).some(id => {
+          const was = parseReplySource(handle.stepArrivals.byId(id)?.sourceId ?? '')
+          return was?.sendId === found.send.id && was.messageId === msg.messageId
+        })
+        if (!again && handle.stepArrivals.take(row)) handle.stepArrivals.about(row.id, found.recordId)
+      })
     },
 
     /**

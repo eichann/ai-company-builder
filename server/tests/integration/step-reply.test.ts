@@ -137,7 +137,7 @@ beforeAll(async () => {
   const shelfDir = makeTempDir('acb-sr-shelf-')
   for (const id of readdirSync(FIXTURES)) cpSync(join(FIXTURES, id), join(shelfDir, `${id}@1.0.0`), { recursive: true })
   ;({ google, stop: stopGoogle } = await startPracticeGoogle({ publicUrl: PUBLIC, clients: [{ clientId: CLIENT_ID, clientSecret: SECRET }], env: { PLUGINS_DIR: shelfDir }, fake: { now: () => Date.now() } as Json,
-    around: async (req, answer) => { const r = await answer(); if (whileRead && /\/messages\/[^/?]+\?.*format=full/.test(req.url)) { whileRead(); whileRead = null } return otherMail && /\/messages\//.test(req.url) ? new Response((await r.text()).replaceAll('<srmail', '<other'), r) : r } }))
+    around: async (req, answer) => { const r = await answer(); if (whileRead && /\/(messages|threads)\/[^/?]+/.test(req.url)) { whileRead(); whileRead = null } return otherMail && /\/messages\//.test(req.url) ? new Response((await r.text()).replaceAll('<srmail', '<other'), r) : r } }))
   for (const level of ['log', 'warn', 'error', 'info'] as const) vi.spyOn(console, level).mockImplementation((...a: unknown[]) => { logged.push(a.map(String).join(' ')) })
   const dbModule = await import('../../src/db')
   dbModule.initDatabase()
@@ -205,6 +205,8 @@ describe('what is not such an answer', () => {
     await comes([number], { headers: { 'Auto-Submitted': 'auto-replied' } })
     await comes([number], { headers: { 'List-Id': '<news.outside.example>', 'List-Unsubscribe': '<mailto:off@outside.example>' } })
     await comes(['<acb.not-a-send@div.example>'])
+    // Written to a mail the person sent from elsewhere, in the exchange one from ACB began.
+    await comes([number, '<not-from-acb@div.example>'])
     // A number made up around a send that is real.
     await comes([number.replace(/@.*>/, '@else.example>')])
     expect(rows()).toEqual([])
@@ -232,6 +234,12 @@ describe('what is not such an answer', () => {
     expect([await says(sato.userId), await says(tanaka.userId)]).toEqual([true, undefined])
     appIs('0.11.0')
     expect(await says(sato.userId)).toBeUndefined()
+  })
+
+  it('the same answer under another name of the mailbox: once', async () => {
+    const { number } = await mailed(await recordOf(VISIT.type))
+    for (let i = 0; i < 2; i++) await comes([number], { headers: { 'Message-ID': '<same-answer@outside.example>' } })
+    expect(rows().length).toBe(1)
   })
 
   it('a mail sent before the business had the step: its answer starts nothing', async () => {
@@ -330,6 +338,30 @@ describe('its draft', () => {
     expect(sent.outcome).toBe('sent')
     expect(/^In-Reply-To:\s*(\S+)/im.exec(google.sent.at(-1)!.raw)![1]).toBe(`<${came}@outside.example>`)
   })
+
+  it('one for one answer, though its AI asks twice at once; and the one an earlier answer had is not the next run\'s', async () => {
+    const { mail } = await answeredOnce(ENTRY)
+    const b = await begin()
+    const [to] = (await b.ai('POST', '/outbound-recipients', {})).body.data.recipients
+    const drafts = () => (db.prepare("SELECT COUNT(*) AS n FROM records WHERE company_id = ? AND type = 'outbound_message'").get(CO) as Json).n as number
+    const was = drafts()
+    const both = await Promise.all([1, 2].map(() => b.ai('POST', '/outbound', { toRefs: [to.ref], subject: 'Re: お伺い', body: 'お送りください。' })))
+    expect(drafts() - was, JSON.stringify(both.map(x => x.body))).toBe(1)
+    const made = both.find(x => x.body.data)!.body.data.draft
+    await b.finish()
+    await comes([mail.number])
+    const next = await begin()
+    expect((await next.ai('GET', `/outbound/${made.id}`)).status).toBeGreaterThanOrEqual(400)
+    expect((await next.ai('PUT', `/outbound/${made.id}`, { expectedVersion: made.version, body: '別の返事' })).status).toBeGreaterThanOrEqual(400)
+  })
+
+  it('the record another\'s while its readers are looked up: none is offered', async () => {
+    const { record } = await answeredOnce(ENTRY)
+    const b = await begin()
+    whileRead = () => { db.prepare("UPDATE record_state SET fields = json_set(fields, '$.assignee', ?) WHERE company_id = ? AND record_id = ?").run(tanaka.userId, CO, record) }
+    const asked = await b.ai('POST', '/outbound-recipients', {})
+    expect([asked.body.data, whileRead], JSON.stringify(asked.body)).toEqual([undefined, null])
+  })
 })
 
 describe('while its run is at work', () => {
@@ -361,6 +393,15 @@ describe('while its run is at work', () => {
     const a = await answeredOnce(VISIT)
     later()
     await byHand(a.record)
+    expect(await repliesOf()).toEqual([])
+    // Read in their mailbox and acted on before ACB looked there.
+    const e = await recordOf(VISIT.type)
+    const { number } = await mailed(e)
+    later()
+    const cameAt = ts()
+    later()
+    await byHand(e)
+    await comes([number], { receivedAt: cameAt })
     expect(await repliesOf()).toEqual([])
     const c = await answeredOnce(VISIT)
     const b = await begin()

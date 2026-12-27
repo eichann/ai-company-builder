@@ -332,6 +332,8 @@ export interface ReplySent {
 /** What the AI is told when it drafted again the one mail of its run (`runsOwnDraft`). */
 const RUN_DRAFT_REVISED_NOTE =
   'この手順のメールは1通です。前に作った下書きを、今回の内容に直しました（新しくは作っていません）。 / This step sends one mail: your earlier draft was revised to this content; nothing new was made.'
+const RUN_DRAFT_THERE_TEXT =
+  'この手順のメールは1通です。下書きはもう1つ作ってあるので、新しくは作っていません。 / This step sends one mail and its draft is there already: nothing new was made.'
 const RUN_DRAFT_KEPT_TEXT =
   'この手順のメールは1通です。前の下書きは本人が直しているので、そのまま残しました（上書きも、ファイルを付けることも、新しく作ることもしていません）。このメールはこれで用意できています。作り直さず、残りの作業を続けて終えてください。 / This step sends one mail and its draft was edited by the person: it was kept as it is; nothing was written over, attached or made. The mail is ready as it is: do not make it again; go on with the rest of the work and finish it.'
 /** …when its draft was edited by the person: their words are theirs. */
@@ -2349,6 +2351,8 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
           return answer.ok ? ok({ ...answer.value, reused: true as const, note: MEETING_OUTPUT_REUSED_NOTE }) : answer
         }
       }
+      // Two calls of such a run at once: both found no draft before they waited; here, in the stretch that writes, the second finds it.
+      if (bound && actor.runId && handle.records.madeByRuns([actor.runId], 20).some(id => ownDraft(member, id)?.state === 'draft')) return refuse('conflict', RUN_DRAFT_THERE_TEXT, { code: 'RUN_DRAFT_KEPT' })
       const messageId = `outbound_message-${deps.ids.newToken().slice(0, 16)}`
       const at = deps.clock.now()
       // The content (its hash goes into the record), the record and the rows: all or nothing.
