@@ -34,10 +34,17 @@ export type CarriedFrom = SiteFrom | CalcFrom
 /** The computation a value answers, as the server asks to have it back when it puts the value into a record (`computed` on the AI's writes). */
 export interface ComputedCall { plugin: string; name: string; input: Record<string, unknown>; answer: Record<string, unknown> }
 export interface CarriedValue<F extends CarriedFrom = CarriedFrom> {
-  number: number; label: string; kind: 'number' | 'date' | 'code' | 'text'; text: string; from: F
+  number: number; label: string; kind: 'number' | 'date' | 'code' | 'text' | 'choice'; text: string; from: F
+  /** Read for one record by a company's Skill (features/browser/part.ts): it goes into that record as it was then, into that field, and into no other. */
+  own?: OwnPlace
+  /** The record's field and what stood in it, by which the thing was looked up on the site: for the person's card alone. */
+  asked?: { field: string; value: string }
+  /** A choice in the site's words, for the person (`text` is the company's own id of it). */
+  shown?: string
   /** A computed value a record may take (`output`: its name in the answer); absent: read off a site, or the server does not take it. */
   record?: { call: ComputedCall; output: string }
 }
+export interface OwnPlace { record: string; version: number; field: string }
 /** How long what was read off a site is kept, in main and on every card that shows it. */
 export const CARRIED_MS = 2 * 60 * 60_000
 
@@ -130,6 +137,13 @@ export const CARRIED_WORDS = {
   recorded: (label: string, value: string | null, site: string, when: string) => `「${label}」${value === null ? '' : `の「${value}」`}は、アプリが ${site} で ${when} に読んで、記録に入れた値です`,
   /** The same of a computed one (`calc`: the function's label; null: the reader does not use its plugin). */
   recordedCalc: (label: string, value: string | null, calc: string | null) => `「${label}」${value === null ? '' : `の「${value}」`}は、${calc === null ? '計算' : `計算「${calc}」`}の答えです`,
+  /** A value read for one record, named anywhere else. */
+  ownIntro: '次の値は、アプリがサイトから、この記録のために読みました。同じ記録の操作を1回だけ呼び、それぞれの欄に <<読んだ値N>> とだけ書いてください（expectedVersion は下の version のまま。アプリが元の値を入れます）。値を自分で書き写さないでください。',
+  lookedUp: (label: string, value: string) => `調べた${/\p{N}/u.test(value) ? '番号' : '物'}：${label}＝${value}`,
+  ownLine: (field: string) => `欄 ${field} に入れる`,
+  ownOther: (own: OwnPlace) => `この読んだ値は、記録 ${own.record}（version ${own.version}）の欄 ${own.field} のために読んだ物です。ほかの記録・ほかの欄には入れられません。記録が変わっていたら、もう一度読んでから入れてください。何も残していません。`,
+  ownKind: (label: string) => `「${label}」の欄は、読んだ値と種類か選択肢が違うので入れられません。値を自分で書かず、欄の作りが合っていないことをユーザーに伝えてください。何も残していません。`,
+  choiceToSite: '読んだ値のうち、会社が決めた選択肢は、サイトには入れられません（記録の欄だけに使えます）。サイトには何も書いていません。',
   /** Beside a question before the write: what would go in, that the AI only named. */
   willRecord: (label: string, value: string, from: string) => `「${label}」に入る値：${value}（${from}）`,
   /** A Skill that writes with no card to look at first, given a carried value: what the person can do next. */
@@ -160,8 +174,12 @@ export const computedTimes = (values: readonly WorkValue[], readAt: (iso: string
 
 /** What the consultation AI is told of the values just read, and of the asked headings (`missing`) no value was read for; '' for neither. */
 export function carriedWordsForAi(values: readonly CarriedValue[], missing: readonly string[] = []): string {
+  const said = (v: CarriedValue) => `・${refOf(v)}「${v.label}」：${v.kind === 'code' || v.kind === 'text' ? CARRIED_WORDS[v.kind] : v.text}`
+  const free = values.filter(v => !v.own)
+  const own = values.filter(v => v.own)
   return [
-    ...(values.length > 0 ? [CARRIED_WORDS.intro, ...values.map(v => `・${refOf(v)}「${v.label}」：${v.kind === 'code' || v.kind === 'text' ? CARRIED_WORDS[v.kind] : v.text}`)] : []),
+    ...(free.length > 0 ? [CARRIED_WORDS.intro, ...free.map(said)] : []),
+    ...(own.length > 0 ? [CARRIED_WORDS.ownIntro, `id: ${own[0].own!.record}、version: ${own[0].own!.version}`, ...own.map(v => `${said(v)}（${CARRIED_WORDS.ownLine(v.own!.field)}）`)] : []),
     ...(missing.length > 0 ? [CARRIED_WORDS.missing(missing)] : []),
   ].join('\n')
 }
@@ -250,13 +268,14 @@ export function withCarriedValues(
     if (!m) return { refused: CARRIED_WORDS.misplaced }
     const carried = named(m, find)
     if (!carried) return { refused: (m[1] === HEADS.calc ? CARRIED_WORDS.calcGone : CARRIED_WORDS.gone)(Number(m[2])) }
+    if (carried.kind === 'choice') return { refused: CARRIED_WORDS.choiceToSite }
     values.push({ label: v.label, value: carried.text, from: { ...carried.from } })
   }
   return { values }
 }
 
 /** A value the app put into a record, or the server for it: the field's own label, and what was read or answered. */
-export interface RecordedCarried { label: string; value: CarriedValue; /** Of a computed one: the field the server was asked to put it into. */ field?: string }
+export interface RecordedCarried { label: string; value: CarriedValue; /** By which field of the record it was looked up, by that field's name. */ asked?: { label: string; value: string }; /** A choice by the field's own name of it. */ shown?: string; /** Of a computed one: the field the server was asked to put it into. */ field?: string }
 interface NotedCarried { label: string; value: { from: Pick<SiteFrom, 'site' | 'at'> } }
 
 /**
@@ -291,9 +310,15 @@ export const carriedMisuse = (input: unknown): string | null =>
 export interface CarriedPlaces {
   /** The input's keys that take a value read off a site (the record type's own text arguments), with their labels. */
   site: Readonly<Record<string, string>>
+  /** The field an input's key fills, where the input names a record and its version: what a value read for that record (`own`) may go into. */
+  /** A field of that record by its own name. */
+  named?: (field: string) => string
+  own?: (key: string) => { field: string; label: string; kind: string; options: readonly string[]; optionLabels?: Readonly<Record<string, string>> } | null
   /** The fields a computed answer may go into (`number`: it holds a number): the input's own (an action's arguments) or those under `in` (a create's `fields`). */
   computed?: { in?: string; field: (key: string) => { field: string; label: string; number: boolean } | null }
 }
+/** The kind of field each kind of value read for a record goes into: as it is, never turned into another. */
+const OWN_KINDS: Readonly<Record<CarriedValue['kind'], string>> = { number: 'number', date: 'date', choice: 'choice', code: 'text', text: 'text' }
 /** What a write asks the server to put in itself: the computation again, and which value of it goes into which field. */
 export type ComputedWrite = ComputedCall & { fields: Record<string, string> }
 
@@ -307,13 +332,27 @@ export function recordInputWithCarried(
 ): { input: Record<string, unknown>; carried: RecordedCarried[]; computed?: ComputedWrite } | { refused: string } {
   const out = { ...input }
   const carried: RecordedCarried[] = []
-  const sited: Array<{ label: string; value: CarriedValue<SiteFrom> }> = []
+  const sited: Array<{ label: string; value: CarriedValue<SiteFrom>; shown?: string; asked?: { label: string; value: string } }> = []
+  for (const [key, v] of places.own ? Object.entries(input) : []) {
+    const m = typeof v === 'string' ? REF_RE.exec(v.trim()) : null
+    const at = m && m[1] === HEADS.site ? places.own!(key) : null
+    const value = m && at ? named(m, find) : null
+    if (m && at && !value) return { refused: CARRIED_WORDS.recordGone(Number(m[2])) }
+    if (!value?.own || 'calc' in value.from) continue
+    const { own } = value
+    if (input.id !== own.record || input.expectedVersion !== own.version || at!.field !== own.field) return { refused: CARRIED_WORDS.ownOther(own) }
+    if (at!.kind !== OWN_KINDS[value.kind] || (value.kind === 'choice' && !at!.options.includes(value.text))) return { refused: CARRIED_WORDS.ownKind(at!.label) }
+    out[key] = value.kind === 'number' ? Number(value.text) : value.text
+    sited.push({ label: at!.label, value: { ...value, from: value.from }, ...(value.asked ? { asked: { label: places.named?.(value.asked.field) ?? value.asked.field, value: value.asked.value } } : {}), ...(value.kind === 'choice' ? { shown: at!.optionLabels?.[value.text] ?? value.shown ?? value.text } : {}) })
+  }
   for (const [f, label] of Object.entries(places.site)) {
-    const v = input[f]
+    const v = out[f]
     const m = typeof v === 'string' ? REF_RE.exec(v.trim()) : null
     if (!m || m[1] === HEADS.calc) continue
     const value = named(m, find)
     if (!value || 'calc' in value.from) return { refused: CARRIED_WORDS.recordGone(Number(m[2])) }
+    // Put in above, or not of this place.
+    if (value.own) return { refused: CARRIED_WORDS.ownOther(value.own) }
     out[f] = value.text
     sited.push({ label, value: { ...value, from: value.from } })
   }
@@ -349,9 +388,13 @@ export function recordInputWithCarried(
   return { input: out, carried, ...(computed ? { computed } : {}) }
 }
 
+/** By what the values were looked up on the site, a line for each such field: seen by the person, who alone can tell that it is the wrong one. */
+export const askedLines = (of: ReadonlyArray<{ asked?: { label: string; value: string } }>): string[] =>
+  [...new Set(of.flatMap(({ asked }) => (asked ? [CARRIED_WORDS.lookedUp(asked.label, asked.value)] : [])))]
+
 /** The values a write names by their numbers, for a person asked before it runs: which field, the value, where from; '' for none. */
 export const carriedToRecord = (carried: readonly RecordedCarried[]): string =>
-  carried.map(({ label, value }) => CARRIED_WORDS.willRecord(label, value.text, CARRIED_WORDS.cardFrom(value.from, carriedTime(value.from.at)))).join('\n')
+  [...carried.map(({ label, value, shown }) => CARRIED_WORDS.willRecord(label, shown ?? value.text, CARRIED_WORDS.cardFrom(value.from, carriedTime(value.from.at)))), ...askedLines(carried)].join('\n')
 
 /** A run that would send a carried value with no card for the person to see first (a pre-approved Skill none of whose writes waits for a press). */
 export const carriedUnseen = (values: readonly WorkValue[] | undefined, run: { needsApproval: boolean; trial?: boolean; frames: ReadonlyArray<{ confirm?: 'person' }> }): boolean =>
