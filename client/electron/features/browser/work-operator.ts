@@ -308,7 +308,7 @@ export function createOperatorRuns(deps: OperatorDeps) {
             }
           },
           acting: (n, fill) => { if (o.actions) { o.actions.n = n; o.actions.fill = fill === true } },
-          fillKeptBack: () => writer.fillKeptBack(),
+          fillLost: () => writer.fillLost(),
         } : NO_PAGE_WRITES,
         going: {
           current: o.current, whyNot: o.whyNot, steps: budget.steps, timeLeft: () => deadline - now(), signal: o.cut.signal, ...(deps.againMs ? { againMs: deps.againMs } : {}),
@@ -340,7 +340,8 @@ export function createOperatorRuns(deps: OperatorDeps) {
       if (writer) {
         writer.close()
         if (!writer.gaveUp()) await idleOrGiveUp(writer)
-        if (writer.fillKeptBack()) o.trail.fillUnsaved()
+        const lost = writer.fillLost()
+        if (lost) o.trail.fillLost(lost)
         // Sent by the run's last step: the page after it is looked at once more, unless the run was stopped.
         if (writer.unlooked()) {
           if (o.current()) await o.win.settled?.(o.cut.signal).catch(() => {})

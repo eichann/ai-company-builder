@@ -8,7 +8,7 @@
 // approval, the company's settings. `client/tests/architecture-boundaries.test.ts` keeps it so.
 import {
   BROWSER_BROWSE_LIMITS as BL, aimedAction, browseHistoryEntry, browserAllUnread, browserPageAsksSignIn, browseLogStep, fieldNow, pageWithScreen, typedIn,
-  type BrowserActResult, type BrowserBrowseAction, type BrowserBrowseHistoryEntry, type BrowserBrowseSurface, type BrowserOperatorImage, type BrowserPageSnapshot, type BrowserTypedNow,
+  type BrowserFillLost, type BrowserBrowseAction, type BrowserBrowseHistoryEntry, type BrowserBrowseSurface, type BrowserOperatorImage, type BrowserPageSnapshot, type BrowserTypedNow,
 } from '../../../shared/browser-browse'
 import { workRetrySentence, workValueNamed, type WorkAnswer } from '../../../shared/browser-frame-writes'
 import type { WorkEnd, WorkStopReason, WriterHalt } from '../../../shared/browser-work-outcome'
@@ -82,12 +82,12 @@ export interface PageWrites {
   /** The operator's action number `n` (its history's numbering) is about to be done, so a held write says which one it followed. */
   /** `fill`: it puts in many fields. */
   acting(n: number, fill?: true): void
-  /** A write the page made of such an action did not reach the site, so what it entered may not all be there; so for the rest of the run. */
-  fillKeptBack(): boolean
+  /** A write the page made of such an action is not known to be with the site, so what it entered may not all be there; so for the rest of the run. */
+  fillLost(): BrowserFillLost | null
 }
 
 /** A task whose page writes nothing (reading, the preview: every write is refused), so there is none to wait for. */
-export const NO_PAGE_WRITES: PageWrites = { settle: async () => true, halted: () => null, sending: () => 0, heldCount: () => 0, cameLate: async () => false, look: () => async () => {}, acting: () => {}, fillKeptBack: () => false }
+export const NO_PAGE_WRITES: PageWrites = { settle: async () => true, halted: () => null, sending: () => 0, heldCount: () => 0, cameLate: async () => false, look: () => async () => {}, acting: () => {}, fillLost: () => null }
 
 /** How often in a row the operator is asked again after no answer (its service busy, its time out), and the wait before each. */
 const OPERATOR_AGAIN_MS = [1_000, 3_000] as const
@@ -216,7 +216,7 @@ export async function operatePage(o: PageOperation): Promise<PageOperationEnd> {
       if ('why' in p) { history.push({ do: 'fill', ref: f.ref, outcome: 'refused', why: p.why, filled: 0, of }); return }
       actions.push(p.action)
     }
-    if (o.writes.fillKeptBack()) { history.push({ do: 'fill', outcome: 'refused', why: 'one-by-one', filled: 0, of }); return }
+    if (o.writes.fillLost()) { history.push({ do: 'fill', outcome: 'refused', why: 'one-by-one', filled: 0, of }); return }
     if (await writeFirst()) { history.push({ do: 'fill', outcome: 'refused', why: 'sending', filled: 0, of }); return }
     o.writes.acting(history.length + 1, true)
     const since = o.writes.heldCount()
@@ -280,35 +280,15 @@ export async function operatePage(o: PageOperation): Promise<PageOperationEnd> {
       })
     }
   }
+  /** Whether the page's field already holds what the action puts in. */
   const holds = async (field: BrowserFillField) => typedIn(fieldNow(field, (await o.win.fieldsNow?.([field.ref]).catch(() => null))?.[0] ?? null))
-  /**
-   * After a `fill` whose save was lost: the text is still in the field, and a page that compares does not hear the same text
-   * typed again, so it would never save it. Where no write follows the typing, the field is emptied and typed into once
-   * more. Each waits for its write as two typings of the operator's would, so a page still without its item's number makes
-   * one item.
-   */
-  async function typedAnew(action: BrowserFillField & { do: 'type' }, first: BrowserActResult): Promise<BrowserActResult> {
-    let press = lastPress ?? { since: o.writes.heldCount(), at: performance.now() }
-    const wrote = async () => o.writes.heldCount() !== press.since || o.writes.cameLate(press.since, press.at)
-    if (await wrote()) return first
-    lastPress = press = { since: o.writes.heldCount(), at: performance.now() }
-    const emptied = await o.win.act({ ...action, text: '' }, o.going.signal)
-    if (emptied.outcome !== 'ok') return first
-    await o.writes.settle(true)
-    if (await wrote()) await o.writes.settle(true)
-    refusedBetween = await o.going.nextField()
-    const goesOn = !refusedBetween && o.going.current() && o.going.timeLeft() > 0 && !o.writes.halted() && o.win.pageClean() && !emptied.dialogs && !emptied.appStopped && !emptied.window
-    if (!goesOn) return { ...emptied, typed: { result: 'value-empty' } }
-    lastPress = { since: o.writes.heldCount(), at: performance.now() }
-    return o.win.act(action, o.going.signal)
-  }
   for (let round = 1; round <= o.going.steps; round++) {
     // The page's writes are decided before the operator sees the page again, so its material never shows a frame's unit
     // taken without the write's result (incident 2026-11-27: the operator could not tell whether its press was sent).
     await o.writes.settle(acted)
     acted = false
     // Which of its fields the lost save was of is not known: none of them is told as in.
-    if (lastFill && o.writes.fillKeptBack()) Object.assign(lastFill, { outcome: 'stopped', filled: 0, gone: undefined, unsure: undefined, changed: undefined })
+    if (lastFill && o.writes.fillLost()) Object.assign(lastFill, { outcome: 'stopped', filled: 0, gone: undefined, unsure: undefined, changed: undefined })
     // A write that may have been sent without an answer: nothing more in this run.
     if (o.writes.halted()) return writesHalted()
     if (!o.going.current()) return { kind: 'end', reason: 'context-changed', end: stopped(o.going.whyNot()) }
@@ -420,11 +400,19 @@ export async function operatePage(o: PageOperation): Promise<PageOperationEnd> {
       o.writes.acting(history.length + 1)
       lastPress = { since: o.writes.heldCount(), at: performance.now() }
     }
-    const held = action.do === 'type' && 'ref' in action && action.text !== '' && o.writes.fillKeptBack() && await holds(action)
-    const first = await o.win.act(action, o.going.signal)
-    const done = held && first.outcome === 'ok' ? await typedAnew(action, first) : first
+    // After a `fill` with a lost write, the same value put again into a field that holds it and no write after it: a page that
+    // compares did not hear it, and one saved by a button would not write either. A field is never emptied to be heard
+    // (the page could save the empty value and nothing after it); what is known is told.
+    const lost = o.writes.fillLost()
+    const again = lost !== null && (action.do === 'type' || action.do === 'select') && 'ref' in action && await holds(action as BrowserFillField)
+    const done = await o.win.act(action, o.going.signal)
     acted = mayWrite
-    history.push(browseHistoryEntry(action, done))
+    const entry = browseHistoryEntry(action, done)
+    if (again && done.outcome === 'ok' && !(await writeFirst()) && lastPress !== null && o.writes.heldCount() === lastPress.since) {
+      Object.assign(entry, { outcome: 'stopped', saved: lost === 'kept-back' ? 'unknown-reopen' : 'unknown' })
+      o.record.trail.saveUnknown()
+    }
+    history.push(entry)
   }
   return { kind: 'end', reason: 'rounds', end: stopped('rounds') }
 }

@@ -118,6 +118,7 @@ for (const stop of ['decide', 'work'] as const) {
     await expect(row).toContainText('入れた欄：会社名、金額、名前のない欄')
     await expect(row).toContainText('入れた後に、消えたか変わった欄：住所')
     await expect(row).toContainText('入ったか確かめられなかった欄：電話')
+    await expect(card.locator('li', { hasText: '「電話」' })).toContainText('この時、画面には値がありましたが、サイトに保存されたかは分かりませんでした')
     await expect(card.locator('[data-trail-stop]')).toHaveCount(0)
     await expect(card).not.toContainText('サイトから読み取った情報')
     await expect(card).not.toContainText('読み取れませんでした')

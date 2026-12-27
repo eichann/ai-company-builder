@@ -755,7 +755,7 @@ export function createBrowserWindowShell(options: {
               // date put nothing in, and say so (never typed as they are, which would leave it empty unseen).
               const dateKind = readBrowserDateKind(await at.ask(BROWSE_DATE_KIND_SCRIPT))
               if (dateKind) {
-                const value = action.text === '' ? '' : dateFieldValue(dateKind, action.text)
+                const value = dateFieldValue(dateKind, action.text)
                 if (value === null) return result({ outcome: 'ok', typed: { result: 'date-not-understood' } })
                 const put = await at.ask(browsePutDateScript(value))
                 if (put !== true) return unsure(put)

@@ -80,6 +80,7 @@ async function scenario(at: string, value: (name: string) => string, once = true
   let ms = 0
   let fills = 0
   let done = 0
+  let heard: string | null = null
   const end = await operatePage({
     win: win.browse,
     operator: {
@@ -87,9 +88,11 @@ async function scenario(at: string, value: (name: string) => string, once = true
       async ask(turn) {
         told.push(turn.material as never)
         fills = told.length - 1
-        // A fill whose save was lost: each of its fields typed again by itself.
+        // A fill whose save was lost: each of its fields typed again by itself, the page opened again, and each once more.
         if (lost && fills > 0) {
-          const field = page!.elements.filter(e => e.role === 'textbox')[fills - 1]
+          const boxes = page!.elements.filter(e => e.role === 'textbox')
+          if (fills === boxes.length + 1) { heard = String(await win.webContents.executeJavaScript(`document.getElementById('sum').textContent`)); return { ok: true, text: JSON.stringify({ do: 'go', path: at }) } }
+          const field = boxes[fills <= boxes.length ? fills - 1 : fills - boxes.length - 2]
           return { ok: true, text: field ? JSON.stringify({ do: 'type', ref: field.ref, text: value(field.name) }) : '{"do":"done","result":"入れました","unread":[]}' }
         }
         // What went in is not asked for again: only the rest of the fields.
@@ -107,7 +110,7 @@ async function scenario(at: string, value: (name: string) => string, once = true
       material: turn => { page = turn.page; return { history: turn.history, retry: turn.retry } },
       read: (text, snapshot) => parseWorkAnswer(text, { snapshot, items: 0, phase: 'work', adhoc: false, domain: 'op.test', files: 0 }),
     },
-    writes: { settle: async () => true, halted: () => null, sending: () => 0, heldCount: () => held, cameLate: async () => false, look: () => async () => {}, acting: () => {}, fillKeptBack: () => lost && told.length > 1 },
+    writes: { settle: async () => true, halted: () => null, sending: () => 0, heldCount: () => held, cameLate: async () => false, look: () => async () => {}, acting: () => {}, fillLost: () => (lost && told.length > 1 ? 'kept-back' : null) },
     going: { current: () => true, whyNot: () => 'timeout', nextStep: async () => null, nextField: async () => null, steps: 20, timeLeft: () => 100_000, signal: new AbortController().signal },
     record: { trail, log: log as never },
   })
@@ -115,7 +118,7 @@ async function scenario(at: string, value: (name: string) => string, once = true
   const totals = await win.webContents.executeJavaScript(`document.getElementById('sum')?.textContent ?? null`)
   await win.browse.leave()
   win.close()
-  return { entered, end: end.kind, history: told.length > 1 ? told.at(-1)!.history : null, values, totals, held, saved, ms, fills, logged: log.length, trail: trail.view().steps }
+  return { entered, end: end.kind, history: told.length > 1 ? told.at(-1)!.history : null, values, totals, heard, held, saved, ms, fills, logged: log.length, trail: trail.view().steps }
 }
 
 app.on('window-all-closed', () => {})

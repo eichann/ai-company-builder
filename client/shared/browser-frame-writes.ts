@@ -1036,8 +1036,13 @@ export const workValueQuestion = (values: ReadonlyArray<{ label: string; value: 
   `次の値に、限られた人だけが見られるフォルダの名前が入っています。このままサイトに入れてよいですか？\n${values.map(v => `・${v.label}：${v.value.replace(/\r?\n/g, '↵')}`).join('\n')}`
 
 export const WORK_LABEL_NOT_TYPED = 'しませんでした：ファイルの呼び名（ファイル1（…）など）や「限られたフォルダ」は、サイトに入力することも、行き先のアドレスに入れることもできません。入力するのは values の値か、ページに合わせた文字だけです。ファイルの名前を入力しないと進めないときは、stop で理由を書いてください。'
-/** A `fill` after one whose save did not reach the site: it would lose saves again. */
-export const WORK_FILL_NO_MORE = '入れていません。前にまとめて入れた時、サイトに保存されない欄がありました。1つずつ入れてください'
+/** A `fill` after one with a write not known to be with the site: it would lose saves again. */
+export const WORK_FILL_NO_MORE = '入れていません。前にまとめて入れた時、サイトに保存されたか確かめられない欄がありました。1つずつ入れてください'
+/** `BrowserBrowseHistoryEntry.saved`. Never 「入った」. A new item's empty form opened again would make a second item. */
+export const WORK_SAVE_UNKNOWN: Readonly<Record<'unknown' | 'unknown-reopen', string>> = {
+  unknown: '画面には値がありますが、サイトに保存されたかは分かりません',
+  'unknown-reopen': '画面には値がありますが、サイトに保存されたかは分かりません。この画面は、欄に入れるたびに保存する作りです。同じ値を入れ直しても保存されません。ページを開き直し（go）、空の欄と違う値の欄だけを1つずつ入れてください。前の保存で新しい物がもうできていたら、新しく作る画面でなく、その物の画面を開いてください（作る画面で入れ直すと2つできます）。その物の画面が見つからなければ、入れずに stop で理由を書いてください',
+}
 /** An action the app did not do because a held write was being sent (it could have made a second write). */
 export const WORK_NOT_PRESSED_WHILE_SENDING = '送っている途中なので押していません'
 export type WorkWriteState = BrowserRunWriteOutcome | typeof WORK_WRITE_SENDING
@@ -1143,7 +1148,7 @@ export function workMaterial(input: {
     page: pageMaterial(input.page),
     history: input.history.map((h, i) => (h.why === 'sending' || h.why === 'label' || h.why === 'no-value' || h.why === 'value-mixed' || h.why === 'one-by-one'
       ? { number: i + 1, do: h.do, ...(h.ref !== undefined ? { ref: h.ref } : {}), outcome: h.outcome, result: h.why === 'label' ? WORK_LABEL_NOT_TYPED : h.why === 'sending' ? WORK_NOT_PRESSED_WHILE_SENDING : h.why === 'one-by-one' ? WORK_FILL_NO_MORE : WORK_VALUE_NOT_TYPED[h.why] }
-      : { number: i + 1, ...h })),
+      : { number: i + 1, ...h, ...(h.saved ? { saved: WORK_SAVE_UNKNOWN[h.saved] } : {}) })),
     writes: input.writes.map((w, i) => ({
       number: i + 1, frame: w.frame, afterAction: w.afterAction,
       ...(w.pressed ? { person: workPersonPressed(w.pressed) } : {}),

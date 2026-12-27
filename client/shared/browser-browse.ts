@@ -959,6 +959,13 @@ export type BrowserOperatorHistoryEntry = Omit<BrowserBrowseHistoryEntry, 'do' |
   do?: string; type?: string; action?: string; ref?: number; target?: number; path?: string
 }
 
+/**
+ * What is known of a write a `fill`'s fields made that is not known to be with the site: `kept-back`, one to a target of the
+ * plan the app did not send because the fill had sent one; `unsent`, another one of the plan's that did not leave; `unsure`,
+ * one that may have nothing to do with the fields.
+ */
+export type BrowserFillLost = 'kept-back' | 'unsent' | 'unsure'
+
 export interface BrowserBrowseHistoryEntry {
   /** `fill`: many fields in one answer (browser-operator-fill.ts); `ref` is then the field it stopped at. */
   do: BrowserBrowseAction['do'] | BrowserAttachAction['do'] | 'fill'
@@ -967,7 +974,7 @@ export interface BrowserBrowseHistoryEntry {
    * `refused`: an action the window's check before acting refused (`why`), nothing done; or, in a write run, an action the
    * app did not do while a held write was being sent (`sending`: it could have made a second write).
    */
-  /** `stopped`: a `fill` that did not go on after what this entry says. `failed` there: whether the field `ref` is in is not known. */
+  /** `stopped`: a `fill` that did not go on after what this entry says, or a value whose save is not known (`saved`). `failed` there: whether the field `ref` is in is not known. */
   outcome: 'ok' | 'failed' | 'refused' | 'stopped'
   /** A `fill`: how many fields are known to be in, of how many; and those the site keeps in another form than typed. */
   filled?: number
@@ -976,7 +983,9 @@ export interface BrowserBrowseHistoryEntry {
   /** Those of a `fill` that were in and, read once more at its end, hold something else or nothing (`gone`), or could not be read (`unsure`), by ref; not in `filled`. */
   gone?: number[]
   unsure?: number[]
-  /** `one-by-one`: a `fill` after one whose save did not reach the site: nothing entered. */
+  /** A value put again into a field that held it, after a `fill` with a lost write, and no write followed: whether the site has it is not known (`unknown-reopen`: this page saves as it is filled). */
+  saved?: 'unknown' | 'unknown-reopen'
+  /** `one-by-one`: a `fill` after one with a write not known to be with the site: nothing entered. */
   /** `label`: typing that held a file's label (`attachOperatorLabel`): what reaches the site is only what the person asked. */
   /** `no-value` / `value-mixed`: a write run's `<<値N>>` named no value of the person's, or stood among other text (nothing typed). */
   why?: BrowserAimRefusal | 'sending' | 'label' | 'no-value' | 'value-mixed' | 'one-by-one'

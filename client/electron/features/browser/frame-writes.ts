@@ -30,7 +30,7 @@ import {
   BROWSER_WORK_CARD_WORDS as CW, createdIdOf, pickFrame, pressCardItems, pressHidesValue, pressValueShowable, pressWithEarlier, type PressCardItem, promiseCheckOf, readHeldWrite, sentBodyWhole, sentFields, workBrokenWriteLine, workRefusedWriteLine, workWaitingLine, workWriteLogStep, workWriteLine,
   type HeldBody, type HeldPageWrite, type HeldPageWriteAnswer, type HeldWritePage, type HeldWriteShape, type WorkFrame, type WorkWriteSeen, type WorkWriteWhy,
 } from '../../../shared/browser-frame-writes'
-import type { BrowserFieldHeading } from '../../../shared/browser-browse'
+import type { BrowserFieldHeading, BrowserFillLost } from '../../../shared/browser-browse'
 import { browserPathSegments, browserPromiseVerdict, browserValueText, type BrowserPermitCheck, type BrowserPromiseState, type BrowserRunPromiseAddition } from '../../../../shared/core/browser-run-promise'
 import { browserMadeFrom } from '../../../../shared/core/browser-skill'
 import type { BrowserRunWriteOutcome, BrowserRunWriteStep } from '../../../../shared/core/browser-run-log'
@@ -255,8 +255,8 @@ export function createFrameWriter(deps: FrameWriterDeps) {
   let leftUnrecorded = false
   /** `abandon` ran: what was held is kept as unknown and the run is over (the end of the run need not wait again). */
   let gaveUp = false
-  /** A write the page made of a `fill` is not known to be with the site, whatever the reason. */
-  let fillKeptBack = false
+  /** A write the page made of a `fill` is not known to be with the site, whatever the reason: the surest word of them. */
+  let fillLost: BrowserFillLost | null = null
   /** The writes of a `fill` that left. */
   const leftOfFill: Held[] = []
   /** What this run made, by the frame that made it: only ids the server recorded (the same answers its permits read). */
@@ -303,7 +303,11 @@ export function createFrameWriter(deps: FrameWriterDeps) {
     if (h.recorded) return
     h.recorded = true
     if (h.ofFill && outcome !== 'refused' && outcome !== 'not-sent') leftOfFill.push(h)
-    if (h.ofFill && outcome !== 'done') fillKeptBack = true
+    if (h.ofFill && outcome !== 'done') {
+      // One that fits a frame is a save the plan is about; any other may have nothing to do with the fields.
+      const why = r.why === 'fill-once' ? 'kept-back' : r.why === 'used-up' || (h.frame !== null && (outcome === 'refused' || outcome === 'not-sent')) ? 'unsent' : 'unsure'
+      if (fillLost !== 'kept-back' && (fillLost !== 'unsent' || why === 'kept-back')) fillLost = why
+    }
     // In the order the page made them: a send told after its page was looked at stands before the writes that followed it.
     const at = keptNth.filter(n => n < h.nth).length
     keptNth.splice(at, 0, h.nth)
@@ -754,7 +758,7 @@ export function createFrameWriter(deps: FrameWriterDeps) {
       ...[...pending, ...(unseen && unseenHeld ? [unseenHeld] : [])].map(h => ({ state: 'sending' as const, frame: h.frame, afterAction: h.afterAction, why: null, ...(h.pressed ? { pressed: h.pressed } : {}) })),
     ],
     gaveUp: () => gaveUp,
-    fillKeptBack: () => fillKeptBack,
+    fillLost: () => fillLost,
     /** The window lost the page while a write of it may have gone out that is in no record here. */
     leftUnrecorded: () => leftUnrecorded,
     /** Why nothing more is sent in this run, or null. The account's word only while everything on record was kept back before it left. */

@@ -279,11 +279,15 @@ test('the renderer takes a trail only in its shape and caps: past a cap or with 
   assert.equal(W.fill({ names, of: 3, gone: ['住所'] }, null), '3個のうち、入っているのを確かめたのは2個です')
   assert.equal(W.fill({ names: [], of: 3, unsure: ['会社名'] }, '部署'), '3個のうち、入っているのを確かめたのは0個です。「部署」で止まりました')
   assert.equal(W.fill({ names: [], of: 3, last: 'unsaved' }, null), 'まとめて入れた時は、サイトに保存されない欄がありました')
+  assert.equal(W.fill({ names: [], of: 3, last: 'unsure' }, null), 'まとめて入れた時は、サイトに保存されたか確かめられませんでした')
   for (const fill of [{ names, of: 3, gone: ['住所'] }, { names: [], of: 3, gone: ['住所'], unsure: names }, { names: [], of: 3, last: 'unsaved' as const }]) {
     const run = [{ ...good[0], steps: [{ ...row, fill }] }]
     assert.deepEqual(readBrowserOperatorTrail(run), run)
   }
+  const again = [{ ...good[0], steps: [{ ...good[0].steps[0], saveUnknown: true }] }]
+  assert.deepEqual(readBrowserOperatorTrail(again), again)
   const bad: unknown[] = [
+    [{ ...good[0], steps: [{ ...good[0].steps[0], saveUnknown: 'x' }] }],
     [{ ...good[0], steps: [{ ...row, fill: undefined }] }], [{ ...good[0], steps: [{ ...row, fill: { names: ['a', 'b'], of: 1 } }] }], [{ ...good[0], steps: [{ ...row, fill: { names: Array(41).fill('a'), of: 41 } }] }],
     [{ ...good[0], steps: [{ ...row, fill: { names: ['a\nb'], of: 2 } }] }], [{ ...good[0], steps: [{ ...row, fill: { names: ['a'], of: 2, otherForm: 2 } }] }],
     [{ ...good[0], steps: [{ ...row, fill: { names: ['a'], of: 2, last: 'gone' } }] }], [{ ...good[0], steps: [{ ...row, fill: { names: ['a'], of: 2, gone: ['b'], unsure: ['c'] } }] }], [{ ...good[0], steps: [{ ...row, fill: { names: ['a'], of: 2, gone: ['b\nc'] } }] }], [{ ...good[0], steps: [{ ...row, action: 'click' }] }],
