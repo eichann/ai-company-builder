@@ -102,6 +102,9 @@ export function recordTokenNow(c: Context, needs: 'read' | 'act'): RecordTokenHo
   if (holder.run) {
     const refused = aiRuns.routeRefusal(holder.member, holder.run.id, ...aiRouteOf(c))
     if (refused) return c.json(refused.body, 403)
+    // A run kept near its record: the member handed on reads no other, whatever service answers.
+    const recordsWithin = aiRuns.recordsWithin(holder.member, holder.run.id)
+    if (recordsWithin) return { ...holder, member: { ...holder.member, recordsWithin } }
   }
   return holder
 }

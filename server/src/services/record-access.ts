@@ -32,7 +32,8 @@
 import {
   canReadPrivateScope, findPrivateScope, FULL_ACCESS_ROLES, listIncludes, resolveAccess, type ListSubject, type PermissionRepository, type ScopeWithRules,
 } from '../../shared/core/permissions'
-import type { RecordAccessRow, RecordAudience } from '../ports/records'
+import type { TypeDefinition } from '../../shared/core/record-types'
+import type { RecordAccessRow, RecordAudience, RecordRepository } from '../ports/records'
 
 type ListedRow = Pick<RecordAccessRow, 'members' | 'memberSets'>
 
@@ -192,11 +193,13 @@ export function recordReader(member: Member, scopes: ScopeWithRules[], concerned
   // A 「やりとり」 may be a sent mail's (`MAIL_RECEIPT_TYPE`, outbound-mail.md "Who reads a sent mail"): asked of the
   // rule like the concerned types, so a road without it reads no interaction at all (default deny, not by place).
   const asks = (r: RecordAccessRow): boolean => asksRule(r.type)
+  // No id: a place asked about, not a record.
+  const near = (r: RecordAccessRow): boolean => member.recordsWithin === undefined || r.id === '' || member.recordsWithin.has(r.id)
   return {
     member: { companyId: member.companyId, userId: member.userId, role: member.role },
     placeOnly: concerned === BY_PLACE,
-    record: r => withinAudiences(r, member) && byPlace(r) && (concerns === null || !asks(r) || concerns.reads(r)),
-    stub: r => concerns !== null && !!concerns.stub && asks(r) && withinAudiences(r, member) && byPlace(r) && !concerns.reads(r) && concerns.stub(r),
+    record: r => near(r) && withinAudiences(r, member) && byPlace(r) && (concerns === null || !asks(r) || concerns.reads(r)),
+    stub: r => near(r) && concerns !== null && !!concerns.stub && asks(r) && withinAudiences(r, member) && byPlace(r) && !concerns.reads(r) && concerns.stub(r),
     prime: rows => {
       if (concerns === null) return
       const of = rows.filter(asks)
@@ -259,6 +262,29 @@ export function readsRecordNow(
   const row = handle.records.byIds([recordId])[0]
   return !!row && row.removedAt === null && recordReader({ ...member, role }, handle.scopes.listWithRules(), concerned).record(row)
 }
+
+/**
+ * The record `id` and those one step from it that `reader` is shown: linked either way, or pointed at by a field — its
+ * own, or one of `types`' (a quote that names its deal holds no link). Read anew at each call: a link taken off, or a
+ * record no longer readable, is out at the next one. Two steps away is never in.
+ */
+export function recordsOneStepFrom(
+  records: Pick<RecordRepository, 'byIds' | 'linksFrom' | 'linksTo' | 'states' | 'candidates'>,
+  reader: Pick<RecordReader, 'record' | 'stub'>, id: string, types: readonly TypeDefinition[],
+): ReadonlySet<string> {
+  const own = records.byIds([id])[0]
+  if (!own || own.removedAt !== null || !reader.record(own)) return new Set()
+  const pointing = (t: TypeDefinition) => Object.entries(t.fields).filter(([, f]) => f.kind === 'record').map(([name]) => name)
+  const linkedFrom = records.linksFrom([id]).flatMap(l => (l.targetId === null ? [] : [l.targetId]))
+  const ownType = types.find(t => t.name === own.type)
+  const fields = ownType ? parsedFields(records.states([id])[0]?.fields) : {}
+  const named = ownType ? pointing(ownType).map(name => fields[name]).filter((v): v is string => typeof v === 'string' && v !== '') : []
+  const back = types.flatMap(t => pointing(t).flatMap(name => records.candidates({ types: [t.name], fields: [{ name, values: [id] }] }, POINTED_AT_MOST).map(r => r.id)))
+  const near = records.byIds([...new Set([...linkedFrom, ...records.linksTo([id]).map(l => l.sourceId), ...named, ...back])])
+  return new Set([id, ...near.filter(r => r.removedAt === null && (linkAllowed(own, r) || linkAllowed(r, own)) && (reader.record(r) || reader.stub(r))).map(r => r.id)])
+}
+const POINTED_AT_MOST = 2000
+const parsedFields = (raw: string | undefined): Record<string, unknown> => { try { return raw ? JSON.parse(raw) as Record<string, unknown> : {} } catch { return {} } }
 
 /** May a link from `source` to `target` be shown or followed at all (for anyone)? */
 export function linkAllowed(source: { scopeId: string | null }, target: { scopeId: string | null }): boolean {

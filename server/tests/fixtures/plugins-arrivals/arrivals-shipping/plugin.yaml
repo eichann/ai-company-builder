@@ -4,7 +4,7 @@ label: 見本の発送
 version: 1.0.0
 kind: official
 contract: 3
-types: [parcel]
+types: [parcel, addressee, slip]
 connector: arrivals-shop >= 1.0.0
 steps:
   prepare_parcel:
@@ -13,5 +13,5 @@ steps:
     start: ai_turn
     procedure: { default: steps/prepare_parcel.md, overridable: true }
     tools: [records]
-    actions: [parcel.note_contents]
+    actions: [parcel.note_contents, parcel.pack_with]
     creates: [task]

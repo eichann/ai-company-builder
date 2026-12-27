@@ -508,6 +508,8 @@ export function acting(ctx: EngineContext) {
         }
         const v = checkValue({ ...def.fields[name], kind }, rawArgs[name], isMember)
         if (v !== null && typeof v === 'object') return bad(`${name}: ${v.error}`, 'BAD_VALUE')
+        // A run kept near its record cannot bring another near by pointing a field at it.
+        if (kind === 'record' && member.recordsWithin && !member.recordsWithin.has(v as string)) return bad(`${name}: この仕事で読める記録の id で入れてください`, 'BAD_VALUE')
         args[name] = v
       }
 

@@ -50,7 +50,7 @@ test('listed after the steps records wait at, one turn of a record at a time; a 
   assert.deepEqual(parseStepArrivals({ turns: [] }), [])
 })
 
-test('claimed through its own door; its AI reads what arrived and its own record, with what the step declares, and searches nothing', async () => {
+test('claimed through its own door; its AI reads what arrived and the company's records as the server lets it, with what the step declares', async () => {
   const w = world({ turns: [], arrivals: [arrival('a-1')] })
   await w.claims.pluginTurns('acme')
   const claimed = await w.claims.claim('acme', PARCEL, 1, CONV)
@@ -58,7 +58,7 @@ test('claimed through its own door; its AI reads what arrived and its own record
   assert.deepEqual(w.sent.filter(s => s.at.startsWith('POST')).map(s => [s.at, s.body]), [[`POST ${BASE}/step-arrival-claims`, { arrivalId: 'a-1', deviceId: 'device-arrival-1', conversationId: CONV }]])
   const may = w.claims.pluginStepTools(CONV, 'sample-shipping__prepare_parcel')
   assert.deepEqual([ARRIVAL_READ_TOOL, 'records_get', 'parcel__note_contents', 'records_create', 'records_query', 'parcel__send', 'mail_draft_create', 'ask_person'].map(n => may?.allowsRecordTool(n)),
-    [true, true, true, true, false, false, false, false])
+    [true, true, true, true, true, false, false, false])
   assert.deepEqual(may?.builtinTools, [])
 
   const asked: string[] = []

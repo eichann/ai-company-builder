@@ -19,6 +19,8 @@ export interface Member {
   companyId: string
   userId: string
   role: Role
+  /** Set for an AI's run kept near its record: of what the member reads, only these (record-access.ts `recordReader`). Absent: all of it. */
+  recordsWithin?: ReadonlySet<string>
 }
 
 export const NOT_MEMBER_ERROR = 'Company not found or access denied'

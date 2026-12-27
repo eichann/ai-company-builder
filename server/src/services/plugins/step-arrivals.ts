@@ -15,6 +15,7 @@ import { AI_TURN_BASE_ROUTES, pluginStepWrite } from '../../../shared/core/ai-tu
 import { DEFAULT_COMPANY_TIME_ZONE, companyNow, companyTimeMs } from '../../../shared/core/calendar'
 import { jobStepRouteAllowed } from '../../../shared/core/jobs'
 import { isArrivalStep, type ArrivalStep, type PluginManifest, type PluginStepProcedurePin } from '../../../shared/core/plugins'
+import { recordReachOf } from '../../../shared/core/plugin-step-runs'
 import type { TypeDefinition } from '../../../shared/core/record-types'
 import { STEP_ARRIVAL_WAIT_MS } from '../../../shared/core/triggers'
 import type { AiRunView } from '../../../shared/types/ai-runs'
@@ -30,6 +31,8 @@ import { requireFullAccess, type Member } from '../access'
 import { notInStep } from '../not-in-step'
 import { ok, refuse, type Outcome, type Refusal } from '../outcome'
 import { parsePluginRunStep } from '../plugin-operation-checks'
+import { recordReader, recordsOneStepFrom, type ConcernedReading } from '../record-access'
+import { currentTypes } from '../record-index'
 import { PLUGINS_FORBIDDEN } from './plugin-service-common'
 import type { PluginShelf } from './plugin-shelf'
 
@@ -46,7 +49,7 @@ const NOTICE_KIND = 'step_not_started'
 
 const NOT_FOUND = { error: 'この知らせから始まる仕事はありません', code: 'ARRIVAL_NOT_FOUND' }
 /** What such a run's AI is told when it reaches for another record: never whether there is one. */
-const OWN_RECORD_ONLY = { error: 'この仕事では、はじまりの記録だけを読めます。見つからない事は、推測で埋めずに「見つからなかった」と書いてください', code: 'NOT_IN_STEP' }
+const NEAR_RECORDS_ONLY = { error: 'この仕事では、はじまりの記録と、それにつながった記録だけを読めます。見つからない事は、推測で埋めずに「見つからなかった」と書いてください', code: 'NOT_IN_STEP' }
 const NOT_NOW = { error: 'この知らせから始まる仕事は、いまは進められません', code: 'ARRIVAL_NOT_NOW' }
 
 /** Why an arrival never started, or stopped. Stored: words are added, never changed. */
@@ -89,12 +92,14 @@ export function judgeArrival(f: ArrivalFacts): ArrivalVerdict {
 }
 
 /**
- * What a run started from outside may reach: text from outside steers it, so of the company's records its own alone — no
- * search, no list, no other record's id — and what it writes there its step's gate decides again.
+ * What a run started from outside may reach: text from outside steers it, so of the company's records it reads those
+ * `near` its own (what a search finds is kept to them by `recordsWithin`), and it writes on its own alone, as its step's
+ * gate decides again.
  */
-function reaches(route: string, params: Readonly<Record<string, string | undefined>>, ownRecordId: string): boolean {
+function reaches(route: string, params: Readonly<Record<string, string | undefined>>, ownRecordId: string, near: () => ReadonlySet<string>): boolean {
+  if (route === 'GET /item/:recordId' || route === 'GET /item/:recordId/history') return params.recordId !== undefined && near().has(params.recordId)
   if (params.recordId !== undefined && params.recordId !== ownRecordId) return false
-  if (route === 'GET /item/:recordId' || route === 'GET /item/:recordId/history' || route === 'POST /item') return true
+  if (route === 'POST /item' || route === 'POST /query') return true
   return ['action', 'create', 'files'].includes(pluginStepWrite(route, params)?.kind ?? '')
 }
 
@@ -119,6 +124,8 @@ export interface StepArrivalDeps {
   memberOf: (companyId: string, userId: string) => Member | null
   /** The company and the member let the AI go on by itself, this step included. */
   runsByItself: (companyId: string, userId: string, runStep: string) => boolean
+  /** Who reads the records of the people they concern (services/approval-access.ts). */
+  concerned: ConcernedReading
   /** services/ai-runs.ts `claimArrival`. */
   claimRun: (member: Member, asked: { arrivalId: string; step: string; deviceId: unknown; conversationId: unknown }, appBuild: string | null) => Promise<Outcome<{ run: AiRunView; created: boolean }>>
   /** The notices (services/notifications.ts), each under its key: `noticeText` says what one says. */
@@ -258,6 +265,16 @@ export function createStepArrivals(deps: StepArrivalDeps) {
     return isTheirs(member, row, ends ? settleNow(member.companyId, row) : now(member.companyId, row).verdict) ? row : null
   }
 
+  /** What such a run reads: its record and those one step from it, the fields of its business's own types counted. */
+  function near(member: Member, row: StepArrivalRow, recordId: string): ReadonlySet<string> {
+    const handle = companyData.forCompany(member.companyId)
+    const at = deps.arrivalSteps(member.companyId).find(s => s.pluginId === row.pluginId && s.name === row.step)
+    if (!at) return new Set()
+    if (recordReachOf(at.step) !== 'one-step') return new Set([recordId])
+    const own = new Set(at.manifest.types)
+    return recordsOneStepFrom(handle.records, recordReader(member, handle.scopes.listWithRules(), deps.concerned), recordId, [...currentTypes(handle.records)].flatMap(([name, t]) => (own.has(name) ? [t.definition] : [])))
+  }
+
   const runSubjects: RunSubjects<Refusal> = {
     async resolve(member, subject, step) {
       const row = rowOf(member.companyId, subject.id)
@@ -285,7 +302,12 @@ export function createStepArrivals(deps: StepArrivalDeps) {
       if ((AI_TURN_BASE_ROUTES as readonly string[]).includes(route) || route === 'GET /arrival') return null
       const step = row.recordId ? deps.stepToCorrect(member as Member, row.recordId, run.step) : null
       if (!step || !row.recordId || !jobStepRouteAllowed(step, route)) return notInStep()
-      return reaches(route, params, row.recordId) ? null : refuse('forbidden', OWN_RECORD_ONLY.error, { code: OWN_RECORD_ONLY.code })
+      const recordId = row.recordId
+      return reaches(route, params, recordId, () => near(member as Member, row, recordId)) ? null : refuse('forbidden', NEAR_RECORDS_ONLY.error, { code: NEAR_RECORDS_ONLY.code })
+    },
+    recordsWithin(member, run) {
+      const row = rowOf(member.companyId, run.subject.id)
+      return row?.recordId ? near(member as Member, row, row.recordId) : new Set()
     },
     writeRefusal: (member, run) => (runStands(member as Member, run, false) ? null : notInStep('write')),
     renewRefusal: (member, run) => (runStands(member as Member, run, true) ? null : notNow()),
