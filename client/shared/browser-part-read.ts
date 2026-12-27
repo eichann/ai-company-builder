@@ -7,7 +7,7 @@
  * A heading left out of the declaration is the item's own label. No site word and no business word here. Pure.
  */
 import type { BrowserSkillOperation, OperationGives } from '../../shared/core/browser-skill-operation'
-import { aroundOf, choiceSaid, pointedPlaces, readCell, said, saysScale, type Pointed, type PointedPlace, type PointItem, type PointPage, type PointValue } from './browser-point'
+import { aroundOf, choiceSaid, pointedPlaces, said, saysScale, wholeCode, wholeDay, wholeNumber, type Pointed, type PointedPlace, type PointItem, type PointPage, type PointValue } from './browser-point'
 import { readOwn, seenItem, type SeenUnsure } from './browser-seen-state'
 
 /** `why`: null where a value was read. `altered`: the AI saw words that change how the number is read (千円). */
@@ -22,16 +22,12 @@ export function partItem(g: OperationGives): PointItem {
   return { label, kind: kind === 'code' ? 'any' : kind }
 }
 
-/** What one cell comes to as the declared kind (never a choice), as its JSON (`readOwn` compares texts), or null. */
+/** What one cell is the whole of as the declared kind (never a choice), as its JSON (`readOwn` compares texts), or null: with any word beside it (取消 1,200円) it is unread. */
 function cellValue(g: OperationGives, text: string): string | null {
-  if (g.kind === 'code') {
-    const v = readCell({ label: '', kind: 'any' }, text)
-    const digits = /^[‹『「〔]?(\d+)[›』」〕]?$/.exec(said(text))?.[1]
-    return v.kind === 'code' ? JSON.stringify(v) : v.kind === 'number' && digits !== undefined ? JSON.stringify({ kind: 'code', value: digits }) : null
-  }
-  if (g.kind === 'choice') return null
-  const v = readCell({ label: '', kind: g.kind }, text)
-  return v.kind === g.kind ? JSON.stringify(v) : null
+  if (g.kind === 'number') { const value = wholeNumber(text); return value === null ? null : JSON.stringify({ kind: 'number', value }) }
+  if (g.kind === 'date') { const value = wholeDay(text); return value === null ? null : JSON.stringify({ kind: 'date', value }) }
+  const value = g.kind === 'code' ? wholeCode(text) : null
+  return value === null ? null : JSON.stringify({ kind: 'code', value })
 }
 
 /** A mark of less than nothing in a place of its own right before the number's (▲ | 1,200). A lone - is not one: it says an empty place as often, and is the AI's to tell. */

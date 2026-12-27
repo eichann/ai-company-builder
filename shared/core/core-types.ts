@@ -558,9 +558,9 @@ export const SERVICE_OWNED_TYPES: readonly string[] = ['meeting', 'approval', 'o
  * Of those, the types whose state only those services change: no action or
  * undo through the generic routes, even if a company's own definition adds
  * one (approving checks a content hash and runs an operation; sending reaches
- * outside).
+ * outside; a 「仕事の説明」 handed over keeps its version, so its title does not go back alone).
  */
-export const SERVICE_STATE_TYPES: readonly string[] = ['approval', 'outbound_message']
+export const SERVICE_STATE_TYPES: readonly string[] = ['approval', 'outbound_message', 'work_story']
 
 /**
  * Types the service writer may also create, besides the service-owned ones:
