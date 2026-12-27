@@ -31,9 +31,10 @@ export function facilityApply(into: string): { dir: string; data: string; type: 
     writeFileSync(path, text)
   }
   const names: Array<[RegExp, string]> = [[/sample-goods-apply/g, 'sample-room-apply'], [/supply_request/g, 'facility_use']]
-  swap(join(dir, 'plugin.yaml'), ...names, [/備品の購入申請/g, '施設の利用申込み'], [/備品の申請/g, '施設の利用申込み'], ['goods-apply-form', 'room-apply-form'], ['amount, place, reason]', 'use_on, headcount, purpose]'])
+  swap(join(dir, 'plugin.yaml'), ...names, [/備品の購入申請/g, '施設の利用申込み'], [/備品の申請/g, '施設の利用申込み'], ['購入の承認者', '施設の責任者'], ['高い買い物', '人数の多い利用'], ['goods-apply-form', 'room-apply-form'], ['amount, place, reason]', 'use_on, headcount, purpose]'])
   swap(join(dir, 'types', 'facility_use.md'),
     [/備品の購入申請/g, '施設の利用申込み'], ['label: 買う物', 'label: 使う施設'],
+    ['{ amount: { gte: 100000 } }', '{ headcount: { gte: 50 } }'], ['10万円以上は、購入の承認者', '50人以上は、施設の責任者'], ['sent_with_amount', 'sent_with_headcount'], ['{ amount: { filled: true } }', '{ headcount: { filled: true } }'], ['金額を入れて', '人数を入れて'],
     [/  amount: .*\n  place: .*\n  reason: .*\n/, '  use_on:         { label: 使う日, kind: date, source: server }\n  headcount:      { label: 人数, kind: number, source: server }\n  purpose:        { label: 使う目的, kind: long_text, source: server }\n'],
     [/words: \{ waiting: .*\n      state_heading: .*\n      key_heading: .*\n      lists: .*\n/, `words: { waiting: [審査しています], approved: [利用できます], returned: [直してください], withdrawn: [とりやめ] }
       state_heading: [受付の様子]

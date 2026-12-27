@@ -137,7 +137,7 @@ export interface FrameWriteRecord {
   /** `sent` is the whole of what the write said (`sentBodyWhole`): only then may the write ledger's read-back speak for it. */
   sentWhole?: boolean
   path: string | null
-  /** What an answered write changed, as the server's ledger keys it: the very request its permit was asked for. */
+  /** What an answered write changed, as the server's ledger keys it: the very request its permit was asked for. One kept back for its values: what it would have. */
   target?: ReturnType<typeof browserWriteTarget>
   /** The site's answer as text, when it answered with success (what `{created}` is read from). */
   answerText: string | null
@@ -451,7 +451,7 @@ export function createFrameWriter(deps: FrameWriterDeps) {
       const verdictNow = () => browserPromiseVerdict({ frameIdx: frame.frame, frame, path: shape.path, check: c, promise: promise.state(), made: madeAll })
       let verdict = verdictNow()
       if (verdict.kind === 'broken') {
-        keep({ line: workBrokenWriteLine(line, frame, verdict, Object.keys(c.fields)), outcome: 'refused', status: null, sent: null, path: null, answerText: null, why: 'outside-promise' }, 'refused')
+        keep({ line: workBrokenWriteLine(line, frame, verdict, Object.keys(c.fields)), outcome: 'refused', status: null, sent: null, path: null, target: browserWriteTarget(request), answerText: null, why: 'outside-promise' }, 'refused')
         const holder = deps.application?.()
         if (holder?.broke) holder.broke({ frame, shape, choices: await choicesOf(held.page) ?? undefined })
         return fail
@@ -587,7 +587,7 @@ export function createFrameWriter(deps: FrameWriterDeps) {
       if ('id' in answer) application = { id: answer.id, page: 1, part: answer.part }
       if (!application || closed || halted || over || !deps.going()) {
         const why = 'why' in answer ? answer.why : 'run-over'
-        keep({ line, outcome: 'why' in answer ? 'refused' : 'not-sent', status: null, sent: null, path: null, answerText: null, why }, 'why' in answer ? 'refused' : 'not-sent')
+        keep({ line, outcome: 'why' in answer ? 'refused' : 'not-sent', status: null, sent: null, path: null, target: browserWriteTarget(request), answerText: null, why }, 'why' in answer ? 'refused' : 'not-sent')
         return fail
       }
     }

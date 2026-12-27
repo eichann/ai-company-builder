@@ -11,8 +11,8 @@ import { BrowserWindow, net as electronNet, session, type Session, type WebConte
 import type { BrowserSiteSetting } from '../../shared/core/browser-operation'
 import type { BrowserBlockedLoad } from '../../shared/core/browser-blocked-hosts'
 import {
-  BROWSER_WORDS, blockedLoadOf, navigationAllowed, browserProxyScript, createBlockedCollector, browserReadPartition, browserWritePartition, browserResponseHeaders, createRefusalTally, decideWindowRequest,
-  frameSeenByPageGate, hostForLog, isReadMethod, onSignInHost, proxyHelperHosts, proxyLetsSockets, windowNavigationAllowed,
+  BROWSER_WORDS, blockedLoadOf, browserProxyScript, createBlockedCollector, browserReadPartition, browserWritePartition, browserResponseHeaders, createRefusalTally, decideWindowRequest,
+  frameSeenByPageGate, hostForLog, isReadMethod, navigationAllowed, onSignInHost, proxyHelperHosts, proxyLetsSockets, windowNavigationAllowed,
   type BrowserWindowMode, type BrowserWindowState,
 } from '../shared/browser-operation'
 import type { ArrivingFile, BrowserFileDoor } from '../shared/browser-receive'
@@ -431,7 +431,8 @@ export function createSiteGuards(log: Pick<Console, 'warn'>) {
       async guard(allow: (request: BrowserSessionRequest) => boolean) {
         ses.webRequest.onBeforeRequest((details, callback) => {
           let ok = false
-          try { ok = allow({ method: details.method, url: details.url, body: uploadBody(details.uploadData) }) === true } catch { ok = false }
+          // Whatever the asker allows, never outside the site and its limit.
+          try { ok = !!state.site && navigationAllowed(state.site, details.url, true) && allow({ method: details.method, url: details.url, body: uploadBody(details.uploadData) }) === true } catch { ok = false }
           if (!ok) refuse(state, hostForLog(details.url), label)
           callback({ cancel: !ok })
         })
@@ -489,6 +490,13 @@ export function createSiteGuards(log: Pick<Console, 'warn'>) {
       if (event.isMainFrame && state.mode === 'human') {
         signIn.refused(onSignInHost(state.signIns, contents.getURL()) ? BROWSER_WORDS.signInOff : BROWSER_WORDS.redirectOff)
       }
+    })
+    // A page may write any address of its host in the bar without a request (the History API). While the AI operates, one
+    // outside the site's limit ends the window: nothing it shows is taken for a page of the limit.
+    contents.on('did-navigate-in-page', (_event, url, isMainFrame) => {
+      if (!isMainFrame || state.mode !== 'ai' || !state.site?.within || navigationAllowed(state.site, url, true)) return
+      refuse(state, hostForLog(url), 'outside-limit')
+      contents.close()
     })
     // No bypass of a certificate the system does not trust.
     contents.on('certificate-error', (event, url, _error, _certificate, callback) => {

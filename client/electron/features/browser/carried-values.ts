@@ -1,7 +1,7 @@
 // The values read off sites, held for the consultation that read them until it uses them (shared/browser-carried.ts): main's
 // memory only, by member × company × consultation, for two hours — then deleted, not only refused. Numbers start at the app's start in milliseconds (far more than are ever read) and go up for every
 // consultation alike, so one still written in an old chat never names another value, a restart or a sign-out included; without a consultation nothing is held or found.
-import { CARRIED_MS, carriedText, withCarriedValues, type CalcAnswer, type CalcFrom, type CarriedValue, type SiteFrom } from '../../../shared/browser-carried'
+import { CARRIED_MS, carriedText, withCarriedValues, type CalcAnswer, type CalcFrom, type CarriedValue, type OwnPlace, type SiteFrom } from '../../../shared/browser-carried'
 import type { WorkAnswered } from '../../../shared/browser-frame-writes'
 import { said, type Pointed } from '../../../shared/browser-point'
 import { pressValueShowable } from '../../../shared/shown-value'
@@ -71,13 +71,14 @@ export function createCarriedValues({ now = Date.now, first = now(), every = (fn
   const key = (s: CarriedScope) => (s.conversationId ? JSON.stringify([s.userId, s.companyId, s.conversationId]) : null)
   return {
     /** Keeps what was read under `labels`; answers the ones that can be carried, each with its number. */
-    keep(scope: CarriedScope, site: string, labels: readonly string[], read: readonly Pointed[]): Array<CarriedValue<SiteFrom>> {
+    keep(scope: CarriedScope, site: string, labels: readonly string[], read: readonly Pointed[], own: ReadonlyArray<{ own: OwnPlace; asked?: CarriedValue['asked']; shown: (choice: string) => string }> = []): Array<CarriedValue<SiteFrom>> {
       const k = key(scope)
       if (k === null) return []
       const at = new Date(now()).toISOString()
       const added = read.flatMap((r, i): Array<CarriedValue<SiteFrom>> => {
-        const v = carriedText(r.value)
-        return v && r.line !== null && pressValueShowable(v.text) && !isSecret(labels[i], r.around ?? { line: r.line, over: [] }, v.text) ? [{ number: next++, label: labels[i], ...v, from: { site, at, line: r.line } }] : []
+        // A choice's id means something only to the record it was read for.
+        const v = own[i] && r.value.kind === 'choice' ? { kind: 'choice' as const, text: r.value.value, shown: own[i].shown(r.value.value) } : carriedText(r.value)
+        return v && r.line !== null && pressValueShowable(v.text) && !isSecret(labels[i], r.around ?? { line: r.line, over: [] }, v.text) ? [{ number: next++, label: labels[i], ...v, ...(own[i] ? { own: own[i].own, ...(own[i].asked ? { asked: own[i].asked } : {}) } : {}), from: { site, at, line: r.line } }] : []
       })
       add(k, added)
       return added

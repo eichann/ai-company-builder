@@ -112,9 +112,9 @@ beforeAll(async () => {
   putSampleHub(shelfDir)
   // The business plugin as contract 2 with a declared role, and a deal action only the role (or the assignee) may do.
   const manifest = join(shelfDir, 'sample-sales@0.1.0', 'plugin.yaml')
-  // update_deal is the role's too (so a delegate may run it: the ok_by test at the end).
+  // update_deal is the role's too (so a delegate may run it: the ok_by tests at the end), named first: one's own right counts before it.
   writeFileSync(manifest, readFileSync(manifest, 'utf8').replace('contract: 1', 'contract: 2')
-    .replace('who: [assignee, dept_manager, admin, ai]', 'who: [assignee, dept_manager, admin, role:sales_manager, ai]') + '\nroles:\n  sales_manager: { label: 営業の責任者 }\n')
+    .replace('who: [assignee, dept_manager, admin, ai]', 'who: [role:sales_manager, assignee, dept_manager, admin, ai]') + '\nroles:\n  sales_manager: { label: 営業の責任者 }\n  deal_maker: { label: 案件を作る人 }\n')
   const deal = join(shelfDir, 'sample-sales@0.1.0', 'types', 'deal.md')
   writeFileSync(deal, readFileSync(deal, 'utf8').replace('final: [won, lost]\n', 'final: [won, lost]\nactions:\n  close_won: { label: 受注にする, from: [open], to: won, who: [role:sales_manager], note: optional }\n'))
   Object.assign(process.env, {
@@ -178,7 +178,7 @@ describe('the company assigns a declared role (owner / admin)', () => {
     const view = await call({ user: 'ro-admin', method: 'GET', path: P })
     expect(view.status).toBe(200)
     // Starting value (管理画面の見直し 2-4): the 部署の管理役 of the department the first mapping names (営業部: ro-boss).
-    expect(view.body.data.roles).toEqual([{ name: 'sales_manager', label: '営業の責任者', description: null, userIds: ['ro-boss'] }])
+    expect(view.body.data.roles).toEqual([{ name: 'sales_manager', label: '営業の責任者', description: null, userIds: ['ro-boss'] }, { name: 'deal_maker', label: '案件を作る人', description: null, userIds: ['ro-boss'] }])
     expect((await call({ user: 'ro-member', method: 'PUT', path: `${P}/sales_manager`, body: { userIds: ['ro-member'] } })).status).toBe(403)
     expect((await call({ user: 'ro-admin', method: 'PUT', path: `${P}/sales_manager`, body: { userIds: ['ro-x'] } })).body.code).toBe('ROLE_HOLDERS_INVALID')
     expect((await call({ user: 'ro-admin', method: 'PUT', path: `${P}/no_such_role`, body: { userIds: [] } })).status).toBe(404)
@@ -603,5 +603,145 @@ describe('a create of a record whose type needs a role\'s OK: the press of one h
       store(row.definition)
       expect((await services.plugins.saveMapping(owner, 'sample-sales', { text: MAPPING, acknowledgeAuto: ACK })).ok).toBe(true)
     }
+  })
+})
+
+describe('an outside write whose rule takes no asker\'s own OK (ok_by: other:role:…)', () => {
+  /** The deal type with `rule`, and a mapping that writes the stage (a new deal needs one), while `run` runs. */
+  async function withRule(rule: string, run: () => Promise<void>) {
+    const { parseTypeFile } = await import('../../../shared/core/record-types')
+    const row = db.prepare("SELECT version, definition FROM record_types WHERE company_id = ? AND name = 'deal' ORDER BY version DESC LIMIT 1").get(CO) as Json
+    const store = (definition: string) => db.prepare("UPDATE record_types SET definition = ? WHERE company_id = ? AND name = 'deal' AND version = ?").run(definition, CO, row.version)
+    const parsed = parseTypeFile('deal', readFileSync(join(shelfDir, 'sample-sales@0.1.0', 'types', 'deal.md'), 'utf8').replace('states: [open', `rules:\n  not_own: ${rule}\nstates: [open`), { rules: true })
+    if (!parsed.ok) throw new Error(parsed.errors.join())
+    const text = MAPPING.replace('    amount:     { from: amount, write: true }\n', '    amount:     { from: amount, write: true }\n    stage:      { from: dealstage, write: true, values: { appointmentscheduled: first_meeting, qualifiedtobuy: proposal } }\n')
+    const mapped = await services.plugins.saveMapping(owner, 'sample-sales', { text, acknowledgeAuto: ACK })
+    expect(mapped.ok, JSON.stringify(mapped)).toBe(true)
+    try {
+      store(JSON.stringify({ ...JSON.parse(row.definition), rules: parsed.definition.rules }))
+      await run()
+    } finally {
+      store(row.definition)
+      expect((await services.plugins.saveMapping(owner, 'sample-sales', { text: MAPPING, acknowledgeAuto: ACK })).ok).toBe(true)
+      db.prepare('DELETE FROM member_absences WHERE company_id = ?').run(CO)
+      expect((await call({ user: 'ro-owner', method: 'PUT', path: `${P}/sales_manager`, body: { userIds: ['ro-lead'] } })).status).toBe(200)
+    }
+  }
+  const holders = async (...userIds: string[]) => expect((await call({ user: 'ro-owner', method: 'PUT', path: `${P}/sales_manager`, body: { userIds } })).status).toBe(200)
+  const away = (userId: string, delegateId: string, besides = false) => {
+    if (!besides) db.prepare('DELETE FROM member_absences WHERE company_id = ?').run(CO)
+    const today = services.absences.view(owner, userId).value.today as string
+    expect(services.absences.create(owner, { userId, from: today, until: today, delegateId }).ok).toBe(true)
+  }
+  const amountOf = (externalId: string) => fake.deal(externalId)!.properties.amount
+  async function asksAmount(userId: string, amount: number) {
+    const id = recordOf('1000000002')
+    await call({ user: 'ro-member', method: 'POST', path: `/api/companies/${CO}/plugins/sample-sales/records/${id}/operations/refresh_deal`, body: {} })
+    return services.approvals.request(m(userId), { kind: 'human' }, 'sample-sales', id, 'update_deal', { expectedVersion: versionOf(id), fields: { amount } })
+  }
+
+  it('asked by the delegate of an absent holder: neither of the two may approve it, another holder may', async () => {
+    await withRule('{ when: { amount: { gte: 1 } }, ok_by: other:role:sales_manager, say: 金額には頼んだ本人のほかの責任者の OK が要ります }', async () => {
+      await holders('ro-lead', 'ro-lead2')
+      away('ro-lead', 'ro-cover')
+      const asked = await asksAmount('ro-cover', 1410000)
+      expect(asked.ok, JSON.stringify(asked)).toBe(true)
+      expect(asked.value.approval.approver).toBe('ro-lead2')
+      expect(await approve('ro-lead', asked.value.approval)).toMatchObject({ status: 403, body: { code: 'NOT_APPROVER' } })
+      expect(amountOf('1000000002')).not.toBe('1410000')
+      // The one they stood in for is kept with the request: the send asks the same, whoever let the press through.
+      const prepared = await services.pluginOperations.prepareApproval(m('ro-cover'), { kind: 'human' }, 'sample-sales', recordOf('1000000002'), 'update_deal', { expectedVersion: versionOf(recordOf('1000000002')), fields: { amount: 1410000 } })
+      expect(prepared).toMatchObject({ ok: true, value: { standsInFor: ['ro-lead'] } })
+      expect(await services.pluginOperations.executeApproved(m('ro-lead'), { userId: 'ro-cover', onBehalfOf: prepared.value.standsInFor[0], actorKind: 'human', conversationId: null }, prepared.value.payload, '確かめた'))
+        .toMatchObject({ ok: false, body: { code: 'RULE_NOT_MET' } })
+      expect((await approve('ro-lead2', asked.value.approval)).status).toBe(200)
+      expect(amountOf('1000000002')).toBe('1410000')
+      // In their own right (they hold it too): nobody was stood in for, and the absent one's OK is another person's.
+      await holders('ro-lead', 'ro-cover')
+      const own = await asksAmount('ro-cover', 1420000)
+      expect(own.ok, JSON.stringify(own)).toBe(true)
+      expect((await approve('ro-lead', own.value.approval)).status).toBe(200)
+      // So too when it is another of `who` they are in their own right (the deal's assignee), while they cover the holder.
+      await holders('ro-lead')
+      away('ro-lead', 'ro-member')
+      const assignee = await asksAmount('ro-member', 1440000)
+      expect(assignee.ok, JSON.stringify(assignee)).toBe(true)
+      expect((await approve('ro-lead', assignee.value.approval)).status).toBe(200)
+    })
+  })
+
+  it('nobody is left to say the OK: refused when asked, saying whom to turn to', async () => {
+    await withRule('{ when: { amount: { gte: 1 } }, ok_by: other:role:sales_manager, say: 金額には頼んだ本人のほかの責任者の OK が要ります }', async () => {
+      away('ro-lead', 'ro-cover')
+      const full = db.prepare("SELECT id, role FROM memberships WHERE company_id = ? AND role IN ('owner', 'admin')").all(CO) as Json[]
+      const setRole = db.prepare('UPDATE memberships SET role = ? WHERE id = ?')
+      full.forEach(f => setRole.run('member', f.id))
+      try {
+        expect(await asksAmount('ro-cover', 1430000)).toMatchObject({ ok: false, body: { code: 'NO_APPROVER', error: 'この件の担当や頼んだ人のほかに、営業の責任者がいません。管理者に、もう1人決めてもらってください。' } })
+      } finally { full.forEach(f => setRole.run(f.role, f.id)) }
+    })
+  })
+
+  it('a create goes to one whose press the rule takes, not to the department\'s manager; a rule without other: as before', async () => {
+    const ask = (title: string) => services.approvals.request(m('ro-member'), { kind: 'human' }, 'sample-sales', null, 'create_deal', { title, fields: { confidence: 'a', stage: 'proposal' } })
+    const rule = (by: string) => `{ when: { confidence: a }, ok_by: ${by}, say: 確度 A には責任者の OK が要ります }`
+    await withRule(rule('role:sales_manager'), async () => {
+      expect((await ask('見本の取引（今までどおり）')).value.approval).toMatchObject({ approver: 'ro-member', approverRule: 'self' })
+    })
+    await withRule(rule('other:role:sales_manager'), async () => {
+      const asked = await ask('見本の取引（本人のほか）')
+      expect(asked.ok, JSON.stringify(asked)).toBe(true)
+      expect(asked.value.approval).toMatchObject({ approver: 'ro-lead', approverRole: 'sales_manager' })
+      const pressed = await approve('ro-lead', asked.value.approval)
+      expect(pressed.status, JSON.stringify(pressed.body)).toBe(200)
+    })
+  })
+
+  it('whom a new record is for is an asker too: another is asked, and their own press is refused', async () => {
+    await withRule('{ when: { confidence: a }, ok_by: other:role:sales_manager, say: 確度 A には責任者の OK が要ります }', async () => {
+      await holders('ro-lead', 'ro-lead2')
+      const text = (db.prepare("SELECT text FROM plugin_mappings WHERE company_id = ? AND plugin_id = 'sample-sales' ORDER BY version DESC LIMIT 1").get(CO) as Json).text as string
+      const mapped = await services.plugins.saveMapping(owner, 'sample-sales', {
+        text: text.replace('hubspot_owner_id, write: false', 'hubspot_owner_id, write: true').replace('"75123001": ro-member', '"75123001": ro-member\n    "75123002": ro-lead'), acknowledgeAuto: [...ACK, 'assignee'],
+      })
+      expect(mapped.ok, JSON.stringify(mapped)).toBe(true)
+      const asked = await services.approvals.request(m('ro-member'), { kind: 'human' }, 'sample-sales', null, 'create_deal', { title: '見本の取引（担当つき）', fields: { confidence: 'a', stage: 'proposal', assignee: 'ro-lead' } })
+      expect(asked.ok, JSON.stringify(asked)).toBe(true)
+      expect(asked.value.approval.approver).toBe('ro-lead2')
+      expect(await approve('ro-lead', asked.value.approval)).toMatchObject({ status: 403, body: { code: 'NOT_APPROVER' } })
+    })
+  })
+
+  it('asked for two absent members at once (one role runs the create, another makes the type): neither may approve it', async () => {
+    await withRule('{ when: { confidence: a }, ok_by: other:role:sales_manager, say: 確度 A には責任者の OK が要ります }', async () => {
+      await holders('ro-lead', 'ro-lead2')
+      const makers = (userIds: string[]) => call({ user: 'ro-owner', method: 'PUT', path: `${P}/deal_maker`, body: { userIds } })
+      expect((await makers(['ro-lead2'])).status).toBe(200)
+      away('ro-lead', 'ro-cover')
+      away('ro-lead2', 'ro-cover', true)
+      const real = services.plugins.active.bind(services.plugins)
+      const spy = vi.spyOn(services.plugins, 'active').mockImplementation(async (...args: Json[]) => {
+        const r = await (real as Json)(...args)
+        if (!r.ok) return r
+        const { manifest, types } = r.plugin
+        return { ok: true, plugin: { ...r.plugin, types: { ...types, deal: { ...types.deal, createWho: ['role:deal_maker'] } },
+          manifest: { ...manifest, operations: { ...manifest.operations, create_deal: { ...manifest.operations.create_deal, who: ['role:sales_manager'] } } } } }
+      })
+      try {
+        const asked = await services.approvals.request(m('ro-cover'), { kind: 'human' }, 'sample-sales', null, 'create_deal', { title: '見本の取引（2人の代わり）', fields: { confidence: 'a', stage: 'proposal' } })
+        expect(asked.ok, JSON.stringify(asked)).toBe(true)
+        expect(['ro-lead', 'ro-lead2', 'ro-cover']).not.toContain(asked.value.approval.approver)
+        for (const u of ['ro-lead', 'ro-lead2']) expect(await approve(u, asked.value.approval)).toMatchObject({ status: 403, body: { code: 'NOT_APPROVER' } })
+        // The send asks the same of the request's content, whoever let the press through.
+        const prepared = await services.pluginOperations.prepareApproval(m('ro-cover'), { kind: 'human' }, 'sample-sales', null, 'create_deal', { title: '見本の取引（2人の代わり・送る時）', fields: { confidence: 'a', stage: 'proposal' } })
+        expect(prepared).toMatchObject({ ok: true, value: { standsInFor: ['ro-lead', 'ro-lead2'] } })
+        const [onBehalfOf, ...askers] = prepared.value.standsInFor
+        expect(await services.pluginOperations.executeApproved(m('ro-lead2'), { userId: 'ro-cover', onBehalfOf, actorKind: 'human', conversationId: null }, { ...prepared.value.payload, askers }, '確かめた'))
+          .toMatchObject({ ok: false, body: { code: 'RULE_NOT_MET' } })
+      } finally {
+        spy.mockRestore()
+        await makers([])
+      }
+    })
   })
 })

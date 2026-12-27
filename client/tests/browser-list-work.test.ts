@@ -13,7 +13,8 @@ import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { createBrowserListStore, type BrowserListStore } from '../electron/features/browser/list-store'
-import { LIST_ROWS_MAX, wireBrowserLists, type KeptList } from '../electron/features/browser/list-work'
+import { type BrowserListsDeps, LIST_ROWS_MAX, wireBrowserLists, type KeptList } from '../electron/features/browser/list-work'
+import { ALREADY_THERE_WORDS, type AlreadyThere } from '../shared/browser-already-there'
 import { startListFromFile } from '../electron/features/browser/list-ipc'
 import { createRunAttachments } from '../electron/features/browser/attach-files'
 import { createBrowserWorkTool } from '../electron/browser-request/inspect-tool'
@@ -26,7 +27,7 @@ import type { BrowserFrameRunStart } from '../../shared/types/browser-frames'
 import { workFrameOf, type HeldPageWrite } from '../shared/browser-frame-writes'
 import { workOutcomeOf, type WorkEnd } from '../shared/browser-work-outcome'
 import { BROWSER_LIST_TOOL_WORDS as T, type BrowserListView } from '../shared/browser-list-card'
-import { LIST_WORDS as W, listStateWords, listStopWords, listTableView } from '../shared/browser-list'
+import { LIST_WORDS as W, listCountsWords, listStateWords, listStopWords, listTableView } from '../shared/browser-list'
 import { rowsBesideCopy } from '../shared/own-rows'
 import { browserPromiseState } from '../../shared/core/browser-run-promise'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
@@ -79,6 +80,8 @@ interface Over {
   outside?: (n: number) => boolean
   /** The n-th run's window lost the page after its write: another may have left with no record. */
   strays?: (n: number) => boolean
+  /** How many of its values reading a row back shows (none said: all). */
+  shows?: (n: number) => number
   /** The n-th run's page tried once more and was lost while the app held that write: it has no number at the server. */
   heldAsLost?: (n: number) => boolean
   /** The n-th run is lost right after its write, its end told to nobody. */
@@ -99,7 +102,13 @@ interface Over {
   late?: (n: number) => boolean
   recorded?: string
   older?: true
+  /** What is seen at the site before the first row (absent: seen to the end, none of the rows). */
+  look?: BrowserListsDeps['look']
+  now?: () => number
+  /** What the n-th run wrote was looked for to the end and not seen. */
+  inVain?: (n: number) => boolean
 }
+const NONE_THERE: AlreadyThere = { there: {}, pages: 1, all: true, upTo: '' }
 
 /** The server's applications as far as a list needs them (its own rules are tested in the server). */
 function world(subject: Subject, over: Over = {}) {
@@ -107,6 +116,7 @@ function world(subject: Subject, over: Over = {}) {
   const log: string[] = []
   const site: Array<Record<string, string>> = []
   let runs = 0
+  const waited: boolean[] = []
   const real = createBrowserListStore<KeptList>({ box: over.box ?? box, dir: () => at })
   const store: BrowserListStore<KeptList> = { ...real, save: (o, k) => (over.save && !over.save(k) ? false : real.save(o, k)) }
   const onDisk = () => real.all({ server: 's', userId: 'u-1', companyId: COMPANY })[0]?.kept
@@ -119,6 +129,7 @@ function world(subject: Subject, over: Over = {}) {
   let running = 0
   const work = async (input: BrowserWorkInput): Promise<{ words: string }> => {
     const n = ++runs
+    waited.push(input.row!.waits)
     assert.equal(++running, 1, 'one row at a time')
     try {
       const run = {
@@ -172,11 +183,13 @@ function world(subject: Subject, over: Over = {}) {
       // As the page's loop ends once the writer sends nothing more (page-operation.ts).
       const halted = writer.halted()
       const ran = chosen ? { kind: 'end', end: chosen } as const : halted ? { kind: 'end', end: halted === 'in-doubt' ? { kind: 'unknown' } : { kind: 'stopped', why: halted } } as const : { kind: 'answer', answer: { do: 'done' } } as const
-      input.row!.ended(workOutcomeOf({ writes: records, ran, inDoubt: writer.halted() === 'in-doubt', leftUnrecorded: over.strays?.(n) ?? false, landed: false, reads: [], personButtons: [] }))
+      // Read back as it was sent, whole.
+      const reads = chosen?.kind === 'done' && chosen.business === 'matched' ? records.filter(r => r.outcome === 'done').map((r, from) => ({ pattern: r.path!, before: null, after: Object.entries(r.sent ?? {}).slice(0, over.shows?.(n)), sent: r.sent, from })) : []
+      input.row!.ended(workOutcomeOf({ writes: records, ran, inDoubt: writer.halted() === 'in-doubt', leftUnrecorded: over.strays?.(n) ?? false, landed: false, reads, personButtons: [] }), over.inVain?.(n))
       return { words: 'x' }
     } finally { running-- }
   }
-  const wire = () => wireBrowserLists({ match: async () => null, server: () => 's', userId: () => 'u-1', work, api: server.requestsApi as never, store, log: { warn: () => {} } })
+  const wire = () => wireBrowserLists({ match: async () => null, server: () => 's', userId: () => 'u-1', work, look: over.look ?? (async () => NONE_THERE), api: server.requestsApi as never, store, log: { warn: () => {} }, ...(over.now ? { now: over.now } : {}) })
   let lists = wire()
   open.push(() => lists.clear())
   let card = ''
@@ -191,7 +204,7 @@ function world(subject: Subject, over: Over = {}) {
   const first = async () => { const v = await until(x => !!x.first?.places || x.phase === 'stopped'); assert.ok(v.first?.places, JSON.stringify(v.stop)); await act({ do: 'first', row: v.first.row, pressed: true }); await until(x => x.first?.row !== v.first?.row || x.phase !== 'first'); return v.first }
   const toRest = async () => { start(); await first(); await first(); return until(v => v.phase !== 'first') }
   const pressRest = () => act({ do: 'press', edits: view().edits })
-  return { start, view, until, act, first, toRest, pressRest, log, site, runs: () => runs, requests, onDisk, reopen: () => { lists = wire() }, lists: () => lists, card: () => card, onCard: (id: string) => { card = id } }
+  return { start, view, until, act, first, toRest, pressRest, log, site, waited, runs: () => runs, requests, onDisk, reopen: () => { lists = wire() }, lists: () => lists, card: () => card, onCard: (id: string) => { card = id } }
 }
 
 const states = (v: BrowserListView) => v.table.rows.map((_, i) => v.states[i]?.state ?? 'todo')
@@ -395,7 +408,7 @@ describe('what may leave', () => {
     const v = await w.until(x => x.phase === 'stopped')
     assert.equal(w.site.length, 2)
     assert.equal(v.stop?.kind, 'could-not')
-    assert.match(listStopWords(v.stop!, String).note, /「kind」に、表と違う値/)
+    assert.match(listStopWords(v.stop!, String, '').note, /「kind」に、表と違う値/)
   })
   it('a password the page puts in by itself is said to be there, and not shown, on every card', async () => {
     const w = world({ ...FURNITURE, page: () => ({ passwd: 'himitsu-1', meta: '{"token":"himitsu-2","v":1}' }) })
@@ -419,7 +432,7 @@ describe('what may leave', () => {
     const w = world({ ...FURNITURE, page: () => ({ seq: `no-${++n}` }) })
     const v = await w.toRest()
     assert.equal(v.stop?.kind, 'each')
-    assert.match(listStopWords(v.stop!, String).note, /「seq」/)
+    assert.match(listStopWords(v.stop!, String, '').note, /「seq」/)
     await w.act({ do: 'go-on' })
     assert.equal(w.view().phase, 'stopped')
   })
@@ -700,9 +713,9 @@ describe('what stops it', () => {
         await w.pressRest()
         const v = await w.until(x => x.phase === 'stopped' || x.phase === 'finished')
         // The last row, once let go, leaves nothing to stand still for: the row says why itself.
-        if (v.phase === 'finished') assert.match(v.states[3].why ?? '', /サイトに(入っている人が|だれが入っているか)/)
+        if (v.phase === 'finished') { assert.match(v.states[3].why ?? '', /サイトに(入っている人が|だれが入っているか)/); assert.equal(v.states[3].wait, why === T.accountChanged ? 'sign_in' : undefined) }
         else {
-          assert.deepEqual(v.stop, { kind: 'could-not', why, openSite: true })
+          assert.deepEqual(v.stop, { kind: 'could-not', why, openSite: true, ...(why === T.accountChanged ? { wait: 'sign_in' } : {}) })
           // The site is one press away, and that is all: asked for again, it is still this list that goes on.
           assert.equal(w.lists().start({ companyId: COMPANY, conversationId: 'c-1', companyRoot: null, site: subject.site, skill: 'sample', task: '見本を登録する', said: [], table: subject.table, columns: subject.columns, still: () => true, onCard: () => {} }).words, T.unfinished)
         }
@@ -794,7 +807,7 @@ describe('what stops it', () => {
     }
     const [none, some] = [await stoppedAt(1), await stoppedAt(4)]
     assert.deepEqual([none.accountUnchecked, some.accountUnchecked], [undefined, true])
-    const note = (v: BrowserListView) => listStopWords(v.stop!, String, v.accountUnchecked).note
+    const note = (v: BrowserListView) => listStopWords(v.stop!, String, '', v.accountUnchecked).note
     assert.deepEqual([note(none).includes(W.sameLogin), note(some).includes(W.sameLogin)], [false, true])
   })
   it('the AI stopped by someone with the say: it stands still at once, and the row waits as it was', async () => {
@@ -820,13 +833,31 @@ describe('what stops it', () => {
     await w.until(x => x.phase === 'finished')
     assert.deepEqual(w.site.map(s => s.kind), ['desk', 'desk', 'desk2', 'desk2', 'desk2', 'desk2'])
   })
-  it('the site shows something else than was sent: that row is in, the rest waits', async () => {
-    const w = world(FURNITURE, { end: n => (n === 3 ? { kind: 'done', business: 'differs' } : null) })
-    await w.toRest()
-    await w.pressRest()
-    const v = await w.until(x => x.phase === 'stopped')
-    assert.deepEqual([v.stop?.kind, states(v).filter(s => s === 'done').length], ['could-not', 3])
-  })
+  for (const [business, why] of [['differs', T.differs(2)], ['still-before', T.stillBefore(2)]] as const) {
+    it(`read back as ${business}: the site took that row, and the rest waits`, async () => {
+      const w = world(FURNITURE, { end: n => (n === 3 ? { kind: 'done', business } : null) })
+      await w.toRest()
+      await w.pressRest()
+      const v = await w.until(x => x.phase === 'stopped')
+      assert.deepEqual([v.stop, states(v).filter(s => s === 'done').length, w.site.length], [{ kind: 'could-not', why }, 3, 3])
+      // Kept with the row: once the list goes on, nothing else says that its value is another. Still as before, it may be slow to show.
+      const rows = listTableView(v.table, v.edits, v.states).rows
+      assert.deepEqual(rows.filter(r => r.is === 'person').length, business === 'differs' ? 1 : 0)
+    })
+  }
+  for (const [name, inVain, waits] of [
+    ['every row looked for in vain: after two of them the rest are looked for once each', () => true, [true, true, false, false, false, false]],
+    ['two in vain, but not one after the other: each is waited for', (n: number) => n % 2 === 1, [true, true, true, true, true, true]],
+    ['one seen after them: the next is waited for again', (n: number) => n !== 3, [true, true, false, true, true, false]],
+  ] as const) {
+    it(name, async () => {
+      const w = world(FURNITURE, { inVain })
+      await w.toRest()
+      await w.pressRest()
+      await w.until(x => x.phase === 'finished')
+      assert.deepEqual(w.waited, waits)
+    })
+  }
   for (const [how, answer] of [['in', 200], ['refused by the site', 422]] as const) {
     it(`the row is ${how}, and the login was out after it: it is never told as not sent, and the login goes on with the others`, async () => {
       const w = world(FURNITURE, { account: () => 'mark-a', unchanged: true, site: n => (n === 3 ? answer : 200), after: n => (n === 3 ? { kind: 'stopped', why: 'need-login' } : null) })
@@ -834,8 +865,8 @@ describe('what stops it', () => {
       await w.pressRest()
       const v = await w.until(x => x.phase === 'stopped' || x.phase === 'finished')
       assert.deepEqual([v.stop, w.site.length, states(v)[2]], [{ kind: 'login' }, 3, answer === 200 ? 'done' : 'refused'])
-      assert.deepEqual(listStopWords(v.stop!, W.rowName, v.accountUnchecked), { headline: 'サイトのログインが切れたので、止まっています', note: '残りの行は、まだ送っていません。ログインすると、残りから続けます。' })
-      assert.equal(listStopWords(v.stop!, W.rowName, true).note, `残りの行は、まだ送っていません。${W.sameLogin}`)
+      assert.deepEqual(listStopWords(v.stop!, W.rowName, '3件', v.accountUnchecked), { headline: '3件。ログインが要ります', note: '残りの行は、まだ送っていません。ログインすると、残りから続けます。' })
+      assert.equal(listStopWords(v.stop!, W.rowName, '', true).note, `残りの行は、まだ送っていません。${W.sameLogin}`)
       await w.act({ do: 'go-on' })
       await w.until(x => x.phase === 'finished')
       assert.equal(w.site.length, 6)
@@ -921,7 +952,7 @@ describe('a table still being read is begun only for the member who asked, while
       let [user, server]: [string | null, string] = ['u-1', 's']
       const [cards, ran, kept]: [string[], number[], unknown[]] = [[], [], []]
       const wired = wireBrowserLists({ match: async () => null,
-        server: () => server, userId: () => user, api: {} as never, log: { warn: () => {} }, work: async () => { ran.push(1); return { words: 'x' } },
+        server: () => server, userId: () => user, api: {} as never, log: { warn: () => {} }, look: async () => NONE_THERE, work: async () => { ran.push(1); return { words: 'x' } },
         store: { save: (o: unknown) => { kept.push(o); return true }, all: () => [], tidy: () => {}, shown: () => {} } as never,
       })
       open.push(() => wired.clear())
@@ -935,6 +966,8 @@ describe('a table still being read is begun only for the member who asked, while
         } }),
       })
       const said = await list({ companyId: COMPANY, conversationId: 'c-1', companyRoot: null, site: FURNITURE.site, skill: 'sample', task: '見本を登録する', said: [], file: '表/机.csv', columns: FURNITURE.columns, signal: cut.signal, onCard: id => cards.push(id) })
+      // The site is looked at first: the row's run comes right after.
+      await new Promise(resolve => setTimeout(resolve, 5))
       assert.deepEqual([said.notStarted !== true, cards.length > 0, kept.length > 0, ran.length > 0], [begun, begun, begun, begun])
     })
   }
@@ -951,6 +984,8 @@ describe('the same rows asked for again', () => {
   for (const [name, subject] of [['a register of furniture', FURNITURE], ['bookings of a room', LECTURES]] as const) {
     /** Rows like the subject's own, and none of them. */
     const others = (n: number) => subject.table.rows.slice(0, n).map(r => r.map(c => c.replace(/\d(?=\D*$)|郎$|子$/, d => (/\d/.test(d) ? String((Number(d) + 5) % 10) : '美'))))
+    /** The page puts nothing of its own beside the table. */
+    const plain: Subject = { ...subject, page: () => ({ ...subject.fields }) }
     const notChosen = (v: BrowserListView) => listTableView(v.table, v.edits, v.states).rows.filter(r => r.before).map(r => [r.goes, r.why])
     it(`${name}: a list that still goes on is never begun a second time, also after the app was opened again`, async () => {
       const w = world(subject)
@@ -966,6 +1001,66 @@ describe('the same rows asked for again', () => {
       assert.deepEqual([w.card(), w.site.length], [card, 1])
       // Other rows are not it.
       assert.equal(w.start({ table: { ...subject.table, rows: others(4) } }).words, T.started(4))
+    })
+    it(`${name}: a row read back with one of its values is not said to be in; with two together it is`, async () => {
+      const w = world(plain, { end: () => ({ kind: 'done', business: 'matched' }), shows: n => (n % 2 ? 1 : 2) })
+      await w.toRest()
+      await w.pressRest()
+      const v = await w.until(x => x.phase === 'finished')
+      assert.deepEqual(listTableView(v.table, v.edits, v.states).rows.map(r => r.is), subject.table.rows.map((_, i) => (i % 2 ? 'done' : 'unknown')))
+    })
+    it(`${name}: of the rows sent before, those read back as in are there; the others may be, and are never said to be`, async () => {
+      const w = world(plain, { end: n => (n % 2 ? { kind: 'done', business: 'matched' } : { kind: 'done', business: 'unconfirmed' }) })
+      await w.toRest()
+      await w.pressRest()
+      const was = (await w.until(v => v.phase === 'finished')).states
+      w.start()
+      const v = await w.until(x => x.phase === 'finished')
+      const now = listTableView(v.table, v.edits, v.states).rows.map(r => r.is)
+      assert.deepEqual(now, subject.table.rows.map((_, i) => (was[i].unseen ? 'unknown' : 'already')))
+      assert.equal(new Set(now).size, 2)
+    })
+    it(`${name}: a column more, or one less, than went before: the rows stay out, and none is said to be in`, async () => {
+      const w = world(plain, { end: () => ({ kind: 'done', business: 'matched' }) })
+      await w.toRest()
+      await w.pressRest()
+      await w.until(v => v.phase === 'finished')
+      // The very same columns: there.
+      await new Promise(r => setTimeout(r, 20))
+      assert.equal(w.start().words, T.started(subject.table.rows.length))
+      const same = await w.until(x => x.phase === 'finished')
+      assert.ok(listTableView(same.table, same.edits, same.states).rows.every(r => r.is === 'already'))
+      const more = { table: { columns: [...subject.table.columns, '備考欄'], rows: subject.table.rows.map(r => [...r, 'x']) }, columns: [...subject.columns, { column: '備考欄', label: '備考欄' }] }
+      for (const other of [more, { columns: subject.columns.slice(1) }]) {
+        // The list before it gives the site back first.
+        await new Promise(r => setTimeout(r, 20))
+        assert.equal(w.start(other).words, T.started(subject.table.rows.length))
+        const v = await w.until(x => x.phase === 'finished')
+        const now = listTableView(v.table, v.edits, v.states).rows
+        assert.ok(now.every(r => r.is === 'unknown' && !r.goes), JSON.stringify(now.map(r => r.is)))
+      }
+    })
+    it(`${name}: the page put a value of its own beside the table: whatever was read back, none of the rows is said to be in`, async () => {
+      const w = world(subject, { end: () => ({ kind: 'done', business: 'matched' }) })
+      await w.toRest()
+      await w.pressRest()
+      await w.until(v => v.phase === 'finished')
+      await new Promise(r => setTimeout(r, 20))
+      w.start()
+      const v = await w.until(x => x.phase === 'finished')
+      assert.ok(listTableView(v.table, v.edits, v.states).rows.every(r => r.is === 'unknown'))
+    })
+    it(`${name}: a table with the same row twice, of which one was sent: one of the two is said to be in`, async () => {
+      const w = world(plain, { end: () => ({ kind: 'done', business: 'matched' }) })
+      const two = { ...subject.table, rows: subject.table.rows.slice(0, 2) }
+      w.start({ table: two })
+      await w.first()
+      await w.first()
+      await w.until(v => v.phase === 'finished')
+      await new Promise(r => setTimeout(r, 20))
+      w.start({ table: { ...two, rows: [...two.rows, two.rows[0]] } })
+      const v = await w.until(x => x.phase === 'finished')
+      assert.deepEqual(listTableView(v.table, v.edits, v.states).rows.map(r => r.is), ['already', 'already', 'unknown'])
     })
     for (const added of [1, 2]) {
       it(`${name}: ${added} row(s) added to a table that is through: only those go, and it is through again, day after day`, async () => {
@@ -1163,10 +1258,41 @@ describe('a write that is the person\'s own to send', () => {
     await w.first()
     const v = await w.until(x => x.phase === 'stopped')
     assert.deepEqual(v.stop, { kind: 'each', why: T.notBound('取得額') })
+    assert.deepEqual(listTableView(v.table, v.edits, v.states).rows.map(r => r.is).filter(is => is !== 'not_yet'), ['unknown', 'unknown'])
+  })
+  it('…nor is a row of it said to be in, in a table that ends before any press for the rest', async () => {
+    const { frames: [f] } = frameOf(FURNITURE, { listed: true, showAll: true }) as unknown as { frames: [Record<string, unknown>] }
+    delete f.bind
+    const table = { ...FURNITURE.table, rows: FURNITURE.table.rows.slice(0, 2) }
+    for (const missed of [true, false]) {
+      const w = world(FURNITURE, { run: { frames: [f] } as never, headings: () => new Map() as never, end: () => ({ kind: 'done', business: 'matched' }), ...(missed ? { hand: () => ({ amt: '' }) } : {}) })
+      w.start({ table, given: pasted(table) })
+      await w.first()
+      await w.first()
+      const v = await w.until(x => x.phase === 'finished')
+      assert.deepEqual(listTableView(v.table, v.edits, v.states).rows.map(r => r.is), missed ? ['unknown', 'unknown'] : ['done', 'done'])
+      w.lists().clear()
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
   })
 })
 
 describe('what became of a row', () => {
+  it('a list an older app kept, stopped at an earlier write in doubt: that is still said', async () => {
+    const w = world(FURNITURE)
+    w.start()
+    await w.first()
+    await w.until(x => !!x.first?.places)
+    await w.act({ do: 'pause' })
+    const card = w.card()
+    const kept = w.onDisk()!
+    w.lists().clear()
+    const store = createBrowserListStore<KeptList>({ box, dir: () => path.join(dir, 'lists') })
+    store.save({ server: 's', userId: 'u-1', companyId: COMPANY, cardId: card }, { ...kept, run: { ...kept.run, stop: { kind: 'could-not', why: T.inDoubt } } })
+    w.reopen()
+    const { stop } = w.view()
+    assert.deepEqual(stop, { kind: 'could-not', why: T.inDoubt, wait: 'unknown_write' })
+  })
   it('only a row read on the site afterwards is in; one the site took is sent, and said to be no more than that', async () => {
     const w = world(FURNITURE, { end: n => (n % 2 ? { kind: 'done', business: 'matched' } : { kind: 'done', business: 'unconfirmed' }) })
     await w.toRest()
@@ -1174,7 +1300,7 @@ describe('what became of a row', () => {
     const v = await w.until(x => x.phase === 'finished')
     const rows = listTableView(v.table, v.edits, v.states).rows
     assert.deepEqual(rows.map(r => listStateWords(r)).sort(), [...Array(3).fill('入りました'), ...Array(3).fill('送りました（入ったかは未確認）')])
-    assert.equal(W.counts(rows), '入りました 3 件・送りました（入ったかは未確認） 3 件')
+    assert.equal(listCountsWords(rows), '入りました 3 件・送りました（入ったかは未確認） 3 件')
   })
 })
 
@@ -1263,5 +1389,173 @@ describe('a word from a card that had not heard', () => {
     await w.act({ do: 'press', edits: { cells: {}, go: {} } })
     await w.until(v => v.phase === 'finished' || v.phase === 'each')
     assert.equal(new Set(w.site.map(x => JSON.stringify(x))).size, w.site.length)
+  })
+})
+
+describe('rows that are at the site already', () => {
+  const LINE = 'no line of the table'
+  const seen = (there: Record<number, string>, more: Partial<AlreadyThere> = {}): AlreadyThere => ({ there, pages: 2, all: true, upTo: '40件中40件まで', ...more })
+  /** A look that answers when told to. */
+  const held = () => {
+    const asked: Array<Parameters<BrowserListsDeps['look']>[0] & { answer(a: AlreadyThere | null): void }> = []
+    return { asked, look: (i: Parameters<BrowserListsDeps['look']>[0]) => new Promise<AlreadyThere | null>((answer) => { asked.push({ ...i, answer }); i.signal.addEventListener('abort', () => answer(null)) }) }
+  }
+
+  for (const [name, subject] of [['a register of furniture', FURNITURE], ['bookings of a room', LECTURES]] as const) {
+    it(`${name}: they stay out of the first rows and of the press, on the card with the site's own line, and only a row the member chose goes, on a card of its own`, async () => {
+      const w = world(subject, { look: async () => seen({ 0: LINE, 3: LINE }) })
+      w.start()
+      const row = async () => (await w.until(v => !!v.first?.places)).first!.row
+      const own = [await row()]
+      await w.first()
+      own.push(await row())
+      await w.first()
+      assert.ok(!own.includes(0) && !own.includes(3), `${own}`)
+      const rest = await w.until(v => v.phase === 'rest' || v.phase === 'finished')
+      const last = subject.table.rows.length
+      if (rest.phase === 'rest') await w.pressRest()
+      let v = await w.until(x => x.phase === 'finished')
+      assert.equal(w.site.length, last - 2)
+      assert.deepEqual([states(v)[0], states(v)[3], v.states[0].there, v.look?.state], ['todo', 'todo', { line: LINE }, 'seen'])
+      // Gone on with, and pressed for in general, they still stay.
+      await w.act({ do: 'go-on' })
+      v = await w.until(x => x.phase === 'rest')
+      await w.pressRest()
+      assert.deepEqual([w.view().phase, w.site.length], ['rest', last - 2])
+      await w.act({ do: 'edit', edits: { cells: { ...v.edits.cells, 0: { 1: 'x' } }, go: { ...v.edits.go, 0: false, 3: true } } })
+      const { look } = w.view()
+      assert.deepEqual(look?.state === 'seen' && Object.keys(look.changed), ['0'])
+      await w.pressRest()
+      v = await w.until(x => !!x.first?.places)
+      assert.deepEqual([v.first?.row, w.site.length], [3, last - 2])
+      await w.first()
+      v = await w.until(x => x.phase === 'finished')
+      assert.deepEqual([w.site.length, states(v)[0], states(v)[3]], [last - 1, 'todo', 'done'])
+    })
+  }
+
+  it('all of them there: nothing is filled in or sent, and the list is through', async () => {
+    const w = world(FURNITURE, { look: async i => seen(Object.fromEntries(i.table.rows.map((_, r) => [r, LINE]))) })
+    w.start()
+    const v = await w.until(x => x.phase === 'finished')
+    assert.deepEqual([w.runs(), w.site.length, Object.keys(v.states).length], [0, 0, FURNITURE.table.rows.length])
+  })
+
+  it('the card is there at once and no row is filled in before the look is over; values may be put right meanwhile, no row chosen', async () => {
+    const h = held()
+    const w = world(FURNITURE, { look: h.look })
+    w.start()
+    let v = w.view()
+    assert.deepEqual([v.look, v.phase, v.busy, w.runs()], [{ state: 'looking' }, 'first', false, 0])
+    const was = FURNITURE.table.rows[1][1]
+    await w.act({ do: 'edit', edits: { cells: {}, go: { 0: true } } })
+    assert.deepEqual([w.view().edits.go, w.view().message !== undefined], [{}, true])
+    await w.act({ do: 'edit', edits: { cells: { 1: { 1: `${was} 2` }, 2: { 1: `${was} 3` } }, go: {} } })
+    assert.equal(w.view().edits.cells[1][1], `${was} 2`)
+    h.asked[0].answer(seen({ 0: LINE, 1: LINE }))
+    v = await w.until(x => !!x.first?.places)
+    // What was looked for is the value from before: the row is the member's to look at on its own card.
+    assert.deepEqual([v.states[0].there, v.states[1].there], [{ line: LINE }, { line: LINE, fixed: true }])
+    // A row not found by its values from before may well be there by the new ones: which rows those are is kept for the card.
+    assert.deepEqual(v.look?.state === 'seen' && Object.keys(v.look.changed), ['1', '2'])
+    await w.act({ do: 'pause' })
+  })
+
+  it('could not see: said, and the list goes on as ever; stopped before anything went in, it is looked at again', async () => {
+    const h = held()
+    const w = world(FURNITURE, { look: h.look })
+    w.start()
+    h.asked[0].answer(null)
+    let v = await w.until(x => !!x.first?.places)
+    assert.deepEqual(v.look, { state: 'not-seen' })
+    await w.act({ do: 'pause' })
+    await w.until(x => x.phase === 'stopped')
+    void w.act({ do: 'go-on' })
+    await w.until(() => h.asked.length === 2)
+    h.asked[1].answer(seen({}))
+    v = await w.until(x => !!x.first?.places)
+    assert.equal(v.look?.state, 'seen')
+    await w.act({ do: 'pause' })
+  })
+
+  it('stopped while it looks: the look ends, nothing goes; going on looks from the start', async () => {
+    const h = held()
+    const w = world(FURNITURE, { look: h.look })
+    w.start()
+    await w.act({ do: 'pause' })
+    assert.deepEqual([h.asked[0].signal.aborted, w.view().phase, w.view().look, w.runs()], [true, 'stopped', { state: 'looking' }, 0])
+    void w.act({ do: 'go-on' })
+    await w.until(() => h.asked.length === 2)
+    h.asked[1].answer(seen({ 0: LINE }))
+    const v = await w.until(x => !!x.first?.places)
+    assert.notEqual(v.first!.row, 0)
+    await w.act({ do: 'pause' })
+  })
+
+  describe('pressed on another day', () => {
+    const DAY = 24 * 60 * 60 * 1000
+    /** At the table before the one press, a day after the site was looked at; what the next look says is told with `answer`. */
+    const nextDay = async () => {
+      let day = 0
+      const h = held()
+      const w = world(FURNITURE, { look: h.look, now: () => Date.now() + day * DAY })
+      w.start()
+      h.asked[0].answer(seen({}))
+      await w.first()
+      await w.first()
+      await w.until(v => v.phase === 'rest')
+      day = 1
+      return { w, h, sent: w.site.length, left: FURNITURE.table.rows.length - w.site.length }
+    }
+    it('the site is looked at first: nothing new there, and the same press sends', async () => {
+      const { w, h, sent, left } = await nextDay()
+      const pressed = w.pressRest()
+      await new Promise(r => setTimeout(r, 5))
+      assert.deepEqual([w.view().look, w.site.length], [{ state: 'looking' }, sent])
+      // Those this list sent itself are there because of it.
+      const mine = states(w.view()).flatMap((s, row) => (s === 'done' ? [[row, LINE]] : []))
+      assert.equal(mine.length, sent)
+      h.asked[1].answer(seen(Object.fromEntries(mine)))
+      await pressed
+      const v = await w.until(x => x.phase === 'finished')
+      assert.deepEqual([w.site.length, states(v).filter(s => s === 'done').length], [sent + left, sent + left])
+    })
+    for (const answer of ['there', null] as const) {
+      it(`${answer ? 'a row there now' : 'no look at all'}: nothing goes, it is said, and the next press goes on`, async () => {
+        const { w, h, sent, left } = await nextDay()
+        const row = states(w.view()).lastIndexOf('todo')
+        const pressed = w.pressRest()
+        await new Promise(r => setTimeout(r, 5))
+        h.asked[1].answer(answer && seen({ [row]: LINE }))
+        await pressed
+        assert.deepEqual([w.view().phase, w.site.length, w.view().message, w.view().look?.state], ['rest', sent, ALREADY_THERE_WORDS.lookedAnew, answer ? 'seen' : 'not-seen'])
+        await w.pressRest()
+        await w.until(x => x.phase === 'finished')
+        assert.deepEqual([w.site.length, h.asked.length], [sent + left - (answer ? 1 : 0), 2])
+      })
+    }
+    it('［ここで止める］ ends that look too, and nothing goes', async () => {
+      const { w, h, sent } = await nextDay()
+      const pressed = w.pressRest()
+      await new Promise(r => setTimeout(r, 5))
+      await w.act({ do: 'pause' })
+      await pressed
+      assert.deepEqual([h.asked[1].signal.aborted, w.view().phase, w.site.length], [true, 'stopped', sent])
+    })
+  })
+
+  it('no line of the site, nor how far it was seen, is in what the AI hears: not when it asks, nor asking again once it was seen', async () => {
+    const w = world(FURNITURE, { look: async () => seen({ 0: LINE }) })
+    const said = [w.start()]
+    const v = await w.until(x => !!x.first?.places)
+    assert.equal(v.states[0].there?.line, LINE)
+    // One row in and the app opened again: the same list is said to go on already.
+    await w.first()
+    await w.until(x => !!x.first?.places)
+    w.lists().clear()
+    w.reopen()
+    said.push(w.lists().start({ companyId: COMPANY, conversationId: 'c-1', companyRoot: null, site: FURNITURE.site, skill: 'sample', task: '見本を登録する', said: [], table: FURNITURE.table, columns: FURNITURE.columns, still: () => true, onCard: () => {} }))
+    assert.deepEqual(said.map(s => [s.words.length > 0, /no line of the table|40件/.test(JSON.stringify(s))]), [[true, false], [true, false]])
+    assert.equal(said[1].words, T.unfinished)
   })
 })

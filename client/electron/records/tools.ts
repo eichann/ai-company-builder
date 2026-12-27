@@ -777,9 +777,9 @@ const argKey = (arg: string): string => (ACTION_TOOL_KEYS.has(arg) ? `${arg}_val
  * (the server refuses them anyway) — and a feature's own tools (decisions_record,
  * minutes_propose_bundle) are offered only while it is on, whatever types exist.
  */
-export function actionToolSpecs(types: TypeDefinition[], place: { department?: string | null; askedTurn?: boolean; tools?: RecordTurnTools; meetingFindings?: boolean; /** The server puts a 業務の関数's answer into a record itself. */ computed?: boolean } = {}, features: CompanyFeatures = DEFAULT_FEATURES, retired: TypeRetirements = {}): RecordToolSpec[] {
+export function actionToolSpecs(types: TypeDefinition[], place: { department?: string | null; askedTurn?: boolean; tools?: RecordTurnTools; meetingFindings?: boolean; /** A value read off a site may be named (`carriedValue`). */ read?: boolean; /** The server puts a 業務の関数's answer into a record itself. */ computed?: boolean } = {}, features: CompanyFeatures = DEFAULT_FEATURES, retired: TypeRetirements = {}): RecordToolSpec[] {
   const specs: RecordToolSpec[] = []
-  const valueSchema = (kind: FieldKind, options?: string[]) => (place.computed ? orComputed(kind, kindSchema(kind, options)) : kindSchema(kind, options))
+  const valueSchema = (kind: FieldKind, options?: string[]) => (place.computed || place.read ? orComputed(kind, kindSchema(kind, options)) : kindSchema(kind, options))
   const othersInRecords = place.tools?.othersInRecords !== false
   const actionsAtRequest = place.tools?.actionsAtRequest !== false
   // 「見るだけ」: a feature that is off, or a type a migration keeps so (records.md "Retired types").
@@ -919,6 +919,8 @@ export function actionToolSpecs(types: TypeDefinition[], place: { department?: s
           return {
             site: Object.fromEntries(args.filter(([, kind]) => kind === 'text').map(([arg]) => [argKey(arg), fieldLabel(t, arg)])),
             computed: { field: key => { const at = args.find(([arg, kind]) => argKey(arg) === key && COMPUTED_KINDS.has(kind)); return at ? { field: at[0], label: fieldLabel(t, at[0]), number: at[1] === 'number' } : null } },
+            named: field => fieldLabel(t, field),
+            own: key => { const at = args.find(([arg]) => argKey(arg) === key); const f = at && t.fields[at[0]]; return f ? { field: at[0], label: fieldLabel(t, at[0]), kind: at[1], options: f.options ?? [], ...(f.optionLabels ? { optionLabels: f.optionLabels } : {}) } : null },
           }
         },
         ...(ALWAYS_LOADED_ACTION_TYPES.includes(t.name) ? {} : { onDemand: true }),
@@ -1276,6 +1278,9 @@ export interface RecordTools {
   readScreenRecord(recordId: string): Promise<{ fields: string[] } | null>
 }
 
+/** Something of the app's own put in front of `records_my_turn`'s answer, for a turn as it begins; null = not offered in this one. */
+export type MyTurnBeside = (access: RecordTurnAccess) => { /** Said to the AI. */ instructions: string; read(): Promise<Record<string, unknown>> } | null
+
 /**
  * The record tools for one turn, or null when the company map is off (or
  * unreachable). `actions`: whether this agent may change state (registry
@@ -1334,6 +1339,8 @@ export interface RecordToolsOptions {
   keepAnswers?: KeepAnswers
   /** This turn can write on a site, so an answer may go there too. */
   answersToSites?: boolean
+  /** What stands in front of `records_my_turn`'s answer in the member's own turn (features/inbox/decide-for-ai.ts); absent = its records alone. */
+  myTurnBeside?: MyTurnBeside
   /** Card ids (default: random). */
   newId?: () => string
   now?: () => Date
@@ -1388,7 +1395,7 @@ export async function createRecordTools(access: RecordTurnAccess, signal?: Abort
   // A feature's tools follow the feature, not whether its type exists (the types stay installed).
   const specs: RecordToolSpec[] = [
     ...LOOKUPS, ...(types.some(t => t.name === 'meeting') ? [minutesReadTool(features)] : []), ...(types.some(t => t.name === 'approval') ? APPROVAL_LOOKUPS : []),
-    ...(access.scope === 'act' ? actionToolSpecs(types, { department: options.department, askedTurn, tools: options.tools, meetingFindings, computed: plugins.plugins.some(p => p.computes?.some(c => c.intoRecords === true)) }, features, retired) : []), ...pluginToolSpecs(plugins, access.scope === 'act'), ...pluginCallToolSpecs(plugins), ...pluginComputeToolSpecs(plugins), ...mail,
+    ...(access.scope === 'act' ? actionToolSpecs(types, { department: options.department, askedTurn, tools: options.tools, meetingFindings, computed: plugins.plugins.some(p => p.computes?.some(c => c.intoRecords === true)), read: options.carriedValue !== undefined }, features, retired) : []), ...pluginToolSpecs(plugins, access.scope === 'act'), ...pluginCallToolSpecs(plugins), ...pluginComputeToolSpecs(plugins), ...mail,
     ...(offersJobProposals ? jobProposalToolSpecs() : []),
     // 「部署に出す」 widens who sees it and is never taken back: the AI only proposes it, in a turn the member started.
     ...(askedTurn && options.onAppCard && options.companyId ? [SHARE_PROPOSAL_TOOL] : []),
@@ -1440,10 +1447,12 @@ export async function createRecordTools(access: RecordTurnAccess, signal?: Abort
       error: 'quote の文が議事録に見つかりません。議事録の文を、言い換えずにそのまま写してください（6〜300字）。 / The quote is not in the minutes: copy the minutes text exactly.',
     }
   }
+  const myTurn = options.myTurnBeside?.(access) ?? null
   return {
     specs: [...specs, ...extraSpecs],
     instructions: recordsInstructions(features) + onlyWhenAskedInstructions(onlyWhenAsked) + (offersJobProposals ? JOB_PROPOSAL_INSTRUCTIONS : '')
       + (askedTurn && specs.some(s => s.askedCard) ? AI_ASKED_INSTRUCTIONS : '')
+      + (myTurn?.instructions ?? '')
       + (specs.some(s => s.settleProposal) ? SETTLE_PROPOSAL_INSTRUCTIONS : '')
       + (specs.some(s => s.bundleProposal) ? BUNDLE_PROPOSAL_INSTRUCTIONS : '') + extraInstructions,
     close: () => access.close(),
@@ -1574,7 +1583,9 @@ export async function createRecordTools(access: RecordTurnAccess, signal?: Abort
         if (spec.format) return spec.format(answer, parsed.data, { minutesChars: options.largeContext ? MINUTES_READ_CHARS_LARGE : MINUTES_READ_CHARS_STANDARD }) + told
         // A record's title, summary and text fields may be outside text, in a look-up's answer and in an action's own alike (record-outside.ts).
         const shown = markRecordOutside(answer, fieldKindOf)
-        const out = JSON.stringify(shown)
+        // In front, so that a long list is cut behind it. After the server's answer: the token may have been renewed by it.
+        const beside = spec.name === 'records_my_turn' ? await myTurn?.read() : undefined
+        const out = JSON.stringify(beside ? { ...beside, ...(shown as object) } : shown)
         return out.length > MAX_OUTPUT ? `${out.slice(0, MAX_OUTPUT)}…（長いため切り詰めました / truncated）` : out
       } catch (error) {
         if (error instanceof RecordsApiError && spec.name === JOB_PROPOSAL_PLACES_TOOL) return JSON.stringify(jobProposalRefusalForAi(error.code, error.message))
@@ -1915,7 +1926,7 @@ function refusalForAi(error: RecordsApiError): { error: string; code: string; ve
 function recordedItems(recorded: readonly RecordedCarried[]): Pick<CarriedRecordedCard, 'items' | 'computed'> {
   const computed = recorded.flatMap(({ label, value: { text, from } }) => ('calc' in from ? [{ label, value: text.length > 200 ? `${text.slice(0, 199)}…` : text, calc: from.calc }] : []))
   return {
-    items: recorded.flatMap(({ label, value: { text, from } }) => ('calc' in from ? [] : [{ label, value: text, site: from.site, at: from.at }])),
+    items: recorded.flatMap(({ label, shown, asked, value: { text, from } }) => ('calc' in from ? [] : [{ label, value: shown ?? text, site: from.site, at: from.at, ...(asked ? { asked } : {}) }])),
     ...(computed.length > 0 ? { computed } : {}),
   }
 }

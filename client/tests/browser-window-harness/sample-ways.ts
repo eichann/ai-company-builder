@@ -21,6 +21,8 @@ export interface SampleList {
   cutAt(row: number, saved: boolean): void
   signOutAfter(row: number): void
   signIn(as: 'same' | 'other'): void
+  /** The site has what it took at an address of its own only this long after; `never`: that row never shows. */
+  showsAfter(ms: number, never?: number): void
 }
 
 const count = (v: BrowserListView | null, state: string) => Object.values(v?.states ?? {}).filter(s => s.state === state).length
@@ -41,8 +43,18 @@ async function toTheEnd(l: SampleList): Promise<BrowserListView | null> {
 
 /** The third row: the first two have their own presses, the one press for the rest is given. */
 const THIRD = 3
+/** How late the slow site shows what it took. */
+const SLOW_MS = 2_500
 
 export const SAMPLE_WAYS: Readonly<Record<string, (l: SampleList, rows: number) => Promise<StageRun>>> = {
+  '9': async (l, rows) => {
+    // Later than the first look and the one a second after it. The last row never shows: it is not known, and not sent again.
+    l.showsAfter(SLOW_MS, rows)
+    await l.start()
+    const end = await l.drive()
+    const unseen = Object.entries(end?.states ?? {}).filter(([, s]) => s.unseen).map(([row]) => Number(row) + 1)
+    return run(end?.phase === 'finished' && count(end, 'done') === rows && JSON.stringify(unseen) === JSON.stringify([rows]) && eachOnce(l, rows) && l.presses() === 3, l, { unseen })
+  },
   '11': async (l, rows) => {
     await l.start()
     await l.drive({ until: v => v.phase === 'running' && count(v, 'done') >= 2 })

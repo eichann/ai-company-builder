@@ -126,6 +126,7 @@ import { createSeenOnSite } from './features/browser/seen'
 import { createConfirmedPlaces } from './features/browser/seen-confirmed'
 import { registerSeenOnSiteIpc } from './features/browser/seen-ipc'
 import { createReminderLooks, entrustedReminderOf, reminderLooksHttp } from './features/browser/reminder-looks'
+import { decideForAi } from './features/inbox/decide-for-ai'
 import { createDecideWatch } from './features/inbox/decide-watch'
 import type { DesktopTarget } from '../shared/notifications-app'
 import { createDecideReads } from './services/decide-reads'
@@ -196,6 +197,7 @@ import { createCompanySkill, registerCompanySkillIpc } from './features/browser/
 import { createShowExample, registerShowExampleIpc } from './features/browser/show/example'
 import { createBrowserAccess, fileAskedCards, registerBrowserAccessIpc } from './features/browser/access'
 import { createRunQuestionsHttp, registerRunQuestionsIpc } from './features/run-questions/ipc'
+import { createWorkStoryHttp, registerWorkStoryIpc } from './features/work-stories/ipc'
 import { HELD_SEND_WORDS } from '../shared/browser-show/example-card'
 import { lstepConnector } from '../connectors/lstep'
 import { lstepReadLines } from '../connector-maps/lstep'
@@ -203,6 +205,7 @@ import { LINES as LSTEP_LINES } from '../browser-lines/lstep'
 import { wireBrowserInspections } from './features/browser/inspect'
 import { wireBrowserWriteLines } from './features/browser/write-lines'
 import { wireBrowserBrowse } from './features/browser/browse'
+import { wireAlreadyThere } from './features/browser/already-there'
 import { readCsvTable } from '../shared/browser-csv'
 import { wireBrowserWork } from './features/browser/work'
 import { createReceiveStore } from './features/browser/receive-file'
@@ -216,7 +219,8 @@ import { createMemberGiven } from './features/browser/member-given'
 import { createBrowserListStore } from './features/browser/list-store'
 import { wireChoiceMatch } from './features/browser/choice-match'
 import { wireBrowserLists, type KeptList } from './features/browser/list-work'
-import { skillStepsHereOrShared } from './features/browser/skill-steps'
+import { createOpenPart } from './features/browser/part'
+import { sharedSkillPart, skillStepsHereOrShared } from './features/browser/skill-steps'
 import { createBrowserLinesHttp } from './features/browser/lines-api'
 import { createBrowserBlockedHttp } from './features/browser/blocked-api'
 import { createBrowserRunRecords } from './features/browser/run-records'
@@ -1144,12 +1148,17 @@ registerBrowserAccessIpc(ipc, {
   access: browserAccess, fromMainWindow: event => isMainFrameSender(event, id => mainWindowHost.isWindow(id)),
   showsConsultation: (event, companyId, conversationId) => chatWindows.showsConsultation(event, companyId, conversationId),
 })
+// Whichever 受け箱 the member has, what they pressed is gone from it, the やること list and the notices at once.
+const recordPressed = (companyId: string) => {
+  notices.signal(companyId, true)
+  appWindow.send('records:changed', { companyId })
+}
+registerWorkStoryIpc(ipc, {
+  ...createWorkStoryHttp({ baseUrl: getServerApiUrl, cookies: session.cookies, userId: session.userId, pressed: recordPressed }),
+  fromMainWindow: event => isMainFrameSender(event, id => mainWindowHost.isWindow(id)),
+})
 registerRunQuestionsIpc(ipc, {
-  // Whichever 受け箱 the member has, what they pressed is gone from it, the やること list and the notices at once.
-  ...createRunQuestionsHttp({ baseUrl: getServerApiUrl, cookies: session.cookies, pressed: companyId => {
-    notices.signal(companyId, true)
-    appWindow.send('records:changed', { companyId })
-  } }),
+  ...createRunQuestionsHttp({ baseUrl: getServerApiUrl, cookies: session.cookies, pressed: recordPressed }),
   fromMainWindow: event => isMainFrameSender(event, id => mainWindowHost.isWindow(id)),
 })
 const browserPlans = wireBrowserPlans(ipc, {
@@ -1187,6 +1196,7 @@ const browserLoginWaits = createLoginWaits({ userId: session.userId, person: per
 onSignOut.forget(() => browserLoginWaits.clear())
 const browserBrowses = wireBrowserBrowse({
   carried: browserCarried,
+  part: createOpenPart({ records: recordsApi, agent: () => config.authMode(), skill: (companyId, skill) => sharedSkillPart(companyFilesApi, companyId, skill) }),
   aiSwitch: browserAiSwitch,
   userId: session.userId,
   context: browserPlans.context,
@@ -1322,6 +1332,7 @@ const browserLists = wireBrowserLists({
   server: getServerApiUrl,
   userId: session.userId,
   work: input => browserWorks.work(input),
+  look: wireAlreadyThere(browserBrowses.browse),
   api: browserRunsHttp,
   store: browserListStore,
   match: wireChoiceMatch({
@@ -1767,6 +1778,7 @@ app.whenReady().then(async () => {
       brokerTokens,
       drivePicking,
       reminders: { items: companyId => reminderDesk.items(companyId), userId: session.userId },
+      myTurnBeside: companyId => decideForAi(companyId, { decide: decideReads.decide, notices: notices.refreshNow, userId: session.userId }),
       writingStyle: companyId => writingStyles.forTurn(companyId),
       paths: allowedRoots,
       // Where each turn works: a registered root that is this account's folder of the company (features/chat/place.ts).
