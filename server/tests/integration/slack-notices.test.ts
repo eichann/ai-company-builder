@@ -253,7 +253,7 @@ waits:
     }
     const turns = Array.from({ length: 21 }, (_, i) => {
       const { id } = ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title: `仕事${i}`, fields: { assignee: 'u-bob' } })).record
-      conn.prepare("UPDATE record_state SET fields = json_set(fields, '$.assignee', ?1, '$.next_actor', ?1) WHERE company_id = 'c1' AND record_id = ?2").run(`turn${i}`, id)
+      conn.prepare("UPDATE record_state SET fields = json_set(fields, '$.assignee', ?, '$.next_actor', ?) WHERE company_id = 'c1' AND record_id = ?").run(`turn${i}`, `turn${i}`, id)
       return row(`turn${i}`, id)
     })
     await own.deliver('c1', [waits('wait-first'), ...turns, waits('wait-last')])
@@ -402,6 +402,15 @@ describe('many brought in by one run (an import)', () => {
       bring('い', 'u-alice', together)
     })
     expect((await texts()).filter(t => t[0] === 'D0TWO').map(t => t[1])).toEqual([noticeDmText('あ', false), noticeDmText('い', false)])
+  })
+
+  it('a later notice that told nobody outside of a turn takes nothing from theirs', async () => {
+    await notices.tellTogether('c1', async together => {
+      const recordId = bring('あ', 'u-alice', together)
+      source.forCompany('c1').notifications.insert(['due_tomorrow', 'state_waiting'].map(kind => (
+        { id: kind, userId: 'u-alice', kind, recordId, recordVersion: 2, action: '', actorId: null, actorKind: null, dedupeKey: kind, createdAt: TS, readAt: null })))
+    })
+    expect(await texts()).toEqual([['D0TWO', noticeDmText('あ', false)]])
   })
 
   it('what each member reads is asked once for each of them, however many records they have', async () => {

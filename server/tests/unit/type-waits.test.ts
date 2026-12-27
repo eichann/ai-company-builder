@@ -337,6 +337,14 @@ it('told one after another: each message is made right before it goes, of what s
   expect(sent).toEqual([order[0]])
 })
 
+it('a later notice about the record does not stand in for its passed wait', async () => {
+  const id = await applied('ひとつ', 'u-sakura')
+  at('2026-12-28T12:00'); expect(sweep()).toBe(1)
+  source.forCompany(CO).notifications.insert([{ ...outside[0], id: 'later', kind: 'changed', recordId: id, recordVersion: 9, dedupeKey: null }])
+  const slack = createSlackNotices({ companyData: source, sendNoticeDm: async () => ({ ok: true, json: {} }) as never, pause: async () => {} })
+  expect(await slack.deliver(CO, outside, how)).toBe(1)
+})
+
 describe('who is told', () => {
   it('only a person who reads the record now', async () => {
     const id = make('supplies', '本人だけの申請', { requested_by: 'u-sakura', assignee: 'u-kashiwa' })
