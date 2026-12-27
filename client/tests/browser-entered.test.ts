@@ -179,10 +179,39 @@ test('a tick with no words of its own is told by its row, and is theirs when the
   assert.deepEqual(said(p.unseen(p.form(), [{ label: '番号', value: 'A-1041' }])), [['数', null, '7'], [UNSEEN_WORDS.unnamed, null, '8']])
 })
 
+const ROWS = (heads: string[], rows: string[][], more = '') => `<form>${more}<table><tr><th></th>${heads.map(h => `<th>${h}</th>`).join('')}</tr>
+  ${rows.map((r, i) => `<tr><td><input type="checkbox" name="ids[]" value="${900 + i}" data-n="${i + 1}"></td>${r.map(c => `<td>${c}</td>`).join('')}</tr>`).join('')}</table></form>`
+/** How many rows are asked about when each is ticked alone. */
+const asked = (html: string, known: Known, before: (p: ReturnType<typeof page>) => void = () => {}) =>
+  Array.from({ length: html.split('ids[]').length - 1 }, (_, i) => { const p = page(html); before(p); p.press(i + 1); return p.unseen(p.form(), known).length })
+
+test('of rows that share a value of theirs, only the one all their values tell is theirs; a value the list does not hold says nothing', () => {
+  const sales = [['見本商事', '10月'], ['見本商事', '11月'], ['架空商店', '10月']]
+  const known = [{ label: '会社', value: '見本商事' }, { label: '月', value: '10月' }, { label: '理由', value: '入力の誤り' }]
+  assert.deepEqual(asked(ROWS(['会社', '月'], sales), known), [0, 1, 1])
+  assert.deepEqual(asked(ROWS(['取引先', '対象'], sales), known), [0, 1, 1], 'columns called something else')
+  assert.deepEqual(asked(ROWS(['会社', '月'], [['見本商事', '11月'], ['見本商事', '12月']]), known), [1, 1], 'no row of that month at all')
+  assert.deepEqual(asked(ROWS(['No.', '品名', '数量'], [['3', '机', '5'], ['4', '机', '3']]), [{ label: '品名', value: '机' }, { label: '数量', value: '3' }]), [1, 0], 'a number of another column')
+  assert.deepEqual(asked(ROWS(['会社', '月'], sales), [...known, { label: '月', value: '11月' }]), [0, 0, 1], 'two values under one name')
+  assert.deepEqual(asked(ROWS(['会社', '月'], sales).replaceAll('type="checkbox"', 'type="checkbox" checked'), known), [0, 1, 1], 'taken off')
+  const list = `<form><ul>${sales.map((r, i) => `<li><input type="checkbox" name="ids[]" value="${i}" data-n="${i + 1}"> ${r.join(' ')}</li>`).join('')}</ul></form>`
+  assert.deepEqual(asked(list, known), [0, 1, 1], 'a list that is no table')
+})
+
+test('the right row is not asked about for what is yet to be entered: a cell to fill in, a value set for the ticked rows, a sum below, a number written another way', () => {
+  const fill = ROWS(['No.', '品名', '数量'], [['3', '椅子', ''], ['4', '机', '<input name="q" data-n="9"> 個']])
+  assert.deepEqual(asked(fill, [{ label: '品名', value: '机' }, { label: '数量', value: '3' }]), [1, 0])
+  const states = ROWS(['会社', '状態'], [['見本商事', '未対応'], ['架空商店', '回答済み']], '<label>状態<select name="to" data-n="9"><option></option><option>回答済み</option></select></label>')
+  assert.deepEqual(asked(states, [{ label: '会社', value: '見本商事' }, { label: '状態', value: '回答済み' }], p => p.choose(9, '回答済み'))[0], 0)
+  const sums = ROWS(['会社', '金額'], [['見本商事', '1,200円']]).replace('</table>', '<tfoot><tr><td></td><td>計</td><td>5000</td></tr></tfoot></table>')
+  assert.deepEqual(asked(sums, [{ label: '会社', value: '見本商事' }, { label: '予算', value: '5000' }, { label: '並べる順', value: '金額' }]), [0])
+  assert.deepEqual(asked(ROWS(['会社', '金額'], [['見本商事', '1,200円'], ['見本商事', '1200']]), [{ label: '会社', value: '見本商事' }, { label: '請求', value: '1200' }]), [0, 0])
+})
+
 test('one value written another way is the same; another value, and a number with zeros before it, is not', () => {
   const one = (typed: string, given: string) => { const p = page('<form><label>値<input name="v" data-n="1"></label></form>'); p.type(1, typed); return p.unseen(p.form(), [{ label: '値', value: given }]).length }
-  for (const [a, b] of [['120,000', '120000'], ['¥120,000', '120000円'], ['１２０００', '12000'], ['2027/1/5', '2027年1月5日（火）'], ['9:00', '9時'], ['ｶﾌﾞ見本', 'カブ見本']]) assert.equal(one(a, b), 0, `${a} ${b}`)
-  for (const [a, b] of [['0012', '12'], ['1200', '12000'], ['2027/1/5', '2027/1/6'], ['-5', '5'], ['1.5', '15']]) assert.equal(one(a, b), 1, `${a} ${b}`)
+  for (const [a, b] of [['120,000', '120000'], ['¥120,000', '120000円'], ['１２０００', '12000'], ['2027/1/5', '2027年1月5日（火）'], ['9:00', '9時'], ['2027.1.5', '2027.01.05'], ['ｶﾌﾞ見本', 'カブ見本']]) assert.equal(one(a, b), 0, `${a} ${b}`)
+  for (const [a, b] of [['0012', '12'], ['1200', '12000'], ['2027/1/5', '2027/1/6'], ['-5', '5'], ['1.5', '15'], ['1234.05', '1234.5']]) assert.equal(one(a, b), 1, `${a} ${b}`)
 })
 
 test('the values of a body are looked at however deep they stand, under their own names', () => {

@@ -38,6 +38,8 @@ export interface EnteredField {
   words: string
   /** A tick with no words of its own: the words of the row it stands in. */
   row?: string
+  /** Beside `row`: that row cell by cell (null: a cell with a field in it), its columns' headings, and the list's other rows. */
+  list?: { cells: Array<string | null>; heads: string[]; others: string[][] }
   /** On the very page that was asked, and still there. */
   here: boolean
 }
@@ -77,6 +79,23 @@ export const BROWSER_ENTERED_SCRIPT = `(() => {
   }
   const label = el => own(el) || (tick(el) ? '' : inTable(el) || clean(el.getAttribute('placeholder')) || clean(el.getAttribute('title')))
   const rowOf = el => { const r = el.closest('tr, li, [role=row]'); return r ? Array.from(r.cells || [r]).map(said).filter(Boolean).join(' ').slice(0, 200) : '' }
+  const rows = 'tr, li, [role=row]'
+  const cellsOf = r => { const c = r.cells ? Array.from(r.cells) : Array.from(r.querySelectorAll('[role=cell], [role=gridcell], [role=rowheader]')); return c.length ? c : [r] }
+  const headsOf = r => Array.from(r.cells || r.querySelectorAll('[role=columnheader]')).map(said)
+  const lists = new Map()
+  const listOf = el => {
+    const r = el.closest(rows), whole = r && (r.closest('table, [role=grid], [role=table]') || r.parentElement)
+    if (!whole) return null
+    if (!lists.has(whole)) {
+      const all = Array.from(whole.querySelectorAll(rows)), top = all[0]
+      // A row of headings or of sums is none of the list's.
+      const told = all.filter(o => !o.closest('thead, tfoot') && !(o.cells ? o.cells.length && !o.querySelector('td') : o.querySelector('[role=columnheader]')))
+      lists.set(whole, { top, heads: top ? headsOf(top) : [], told: told.map(o => [o, cellsOf(o).map(said)]) })
+    }
+    const { top, heads, told } = lists.get(whole)
+    return { cells: cellsOf(r).map(c => (c !== r && c.querySelector('input:not([type=hidden]):not([type=checkbox]):not([type=radio]), select, textarea') ? null : said(c))), heads: top === r ? [] : heads,
+      others: told.filter(([o]) => o !== r && !o.contains(r) && !r.contains(o)).map(([, c]) => c) }
+  }
   const chosen = el => (el.tagName === 'SELECT' && el.selectedOptions[0] ? clean(el.selectedOptions[0].textContent) : String(el.value))
   const group = el => { const g = el.closest('fieldset, [role=radiogroup], [role=group]'); return g ? clean(g.getAttribute('aria-label')) || clean((g.querySelector('legend') || {}).textContent) : '' }
   const got = new Map(), first = new Map()
@@ -106,11 +125,12 @@ export const BROWSER_ENTERED_SCRIPT = `(() => {
     }
     keep(all)
     if (got.size === 0) return []
+    lists.clear()
     // Which one of those alike it is, counted once over the page.
     const seen = new Map(), at = new Map()
     for (const el of all) { const k = nameOf(el) + '\\n' + label(el), n = seen.get(k) || 0; seen.set(k, n + 1); at.set(el, k + '\\n' + n) }
     return Array.from(got, ([el, g]) => ({
-      ...g, name: nameOf(el), heading: (tick(el) && group(el)) || label(el), here: el.isConnected, ...(tick(el) && !label(el) ? { row: rowOf(el) } : {}),
+      ...g, name: nameOf(el), heading: (tick(el) && group(el)) || label(el), here: el.isConnected, ...(tick(el) && !label(el) ? { row: rowOf(el), ...(el.isConnected && listOf(el) ? { list: listOf(el) } : {}) } : {}),
       key: at.get(el) || [nameOf(el), label(el), -1].join('\\n'),
     }))
   }
@@ -136,8 +156,10 @@ export const browserEnteringScript = (action: EnteringAction): string =>
 
 const isMap = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
 const parsed = (v: unknown): unknown => { try { return typeof v === 'string' ? JSON.parse(v) : null } catch { return null } }
+const texts = (v: unknown): v is string[] => Array.isArray(v) && v.every(x => typeof x === 'string')
+const isList = (v: unknown) => isMap(v) && Array.isArray(v.cells) && v.cells.every(c => c === null || typeof c === 'string') && texts(v.heads) && Array.isArray(v.others) && v.others.every(texts)
 const fieldsOf = (v: unknown): EnteredField[] | null => (Array.isArray(v) && v.every(f => isMap(f)
-  && ['key', 'name', 'heading', 'value', 'words'].every(k => typeof f[k] === 'string') && typeof f.here === 'boolean' && (f.row === undefined || typeof f.row === 'string') && (HOWS as readonly unknown[]).includes(f.how)) ? v as EnteredField[] : null)
+  && ['key', 'name', 'heading', 'value', 'words'].every(k => typeof f[k] === 'string') && typeof f.here === 'boolean' && (f.row === undefined || typeof f.row === 'string') && (f.list === undefined || isList(f.list)) && (HOWS as readonly unknown[]).includes(f.how)) ? v as EnteredField[] : null)
 export const readBrowserEntered = (v: unknown): EnteredField[] | null => fieldsOf(parsed(v))
 export function readBrowserEntering(v: unknown): { fields: EnteredField[]; words: string } | null {
   const p = parsed(v)
@@ -203,6 +225,8 @@ function sentUnder(shape: Pick<HeldWriteShape, 'fields' | 'nested'>): Map<string
 /** The same value, perhaps written another way: as `sameButForm` says, or the same whole day, month or time. */
 function sameValue(a: string, b: string): boolean {
   if (browserPromiseValueKey(a) === browserPromiseValueKey(b) || sameButForm(a, b)) return true
+  // 1234.05 and 1234.5 are two numbers, never a month.
+  if ([a, b].every(s => /^\s*[\d,]*\.?\d+\s*$/.test(s))) return false
   const [x, y] = [a, b].map(s => s.replace(/\s*[（(][日月火水木金土](?:曜日?)?[）)]\s*/g, ' ').trim())
   return BROWSER_DATE_KINDS.some(kind => { const d = dateFieldValue(kind, x); return d !== null && d === dateFieldValue(kind, y) })
 }
@@ -216,6 +240,27 @@ const inRow = (row: string, value: string): boolean => {
     if (!(edge(v[0]) && edge(r[i - 1])) && !(edge(v.at(-1)) && edge(r[i + v.length]))) return true
   }
   return false
+}
+
+/**
+ * A ticked row is one the person was shown: a value of theirs stands in it, and none of theirs tells of another row — under
+ * a column of a value's own name, this row's cell is that value (or one of those under that name); without such a column,
+ * a value the list's other rows hold is in this one too. A value the list does not hold (a reason) says nothing of rows,
+ * nor do a cell to be filled in and a value the write itself sets (`sets`: 「状態：回答済み」 chosen for the ticked rows —
+ * the right one holds another yet).
+ */
+function theirRow(e: EnteredField, known: ReadonlyArray<{ label: string; value: string }>, sets: (k: { label: string; value: string }) => boolean): boolean {
+  if (e.row === undefined || !known.some(k => inRow(e.row!, k.value))) return false
+  if (!e.list) return true
+  const { cells, heads, others } = e.list
+  const holds = (row: ReadonlyArray<string | null>, v: string) => row.some(c => c !== null && c !== '' && (sameValue(c, v) || inRow(c, v))) || inRow(row.filter(c => c !== null).join(' '), v)
+  const under = new Map<string, string[]>()
+  for (const k of known.filter(k => !sets(k))) { const l = browserPromiseLabelKey(k.label); under.set(l, [...(under.get(l) ?? []), k.value]) }
+  return [...under].every(([label, values]) => {
+    const at = label === '' ? -1 : heads.findIndex(h => browserPromiseLabelKey(h) === label)
+    if (at >= 0 && at < cells.length) return !cells[at] || values.some(v => holds([cells[at]], v))
+    return values.some(v => holds(cells, v)) || !values.some(v => others.some(o => holds(o, v)))
+  })
 }
 
 /**
@@ -252,6 +297,7 @@ export function unseenFields(input: {
     const is = (words: readonly string[]) => said.some(v => words.includes(v))
     return e.words === '' ? null : is(TICK_WORDS.on) ? 'ticked' : is(TICK_WORDS.off) ? 'unticked' : null
   }
+  const sets = (k: { label: string; value: string }) => input.entered.some(o => !isTick(o) && itself(o) && browserPromiseLabelKey(o.heading) === browserPromiseLabelKey(k.label) && holds(o, k.value))
   return input.entered.flatMap((e) => {
     if (Object.prototype.hasOwnProperty.call(input.fixed, e.name)) return []
     const byValue = !isTick(e) && sent.some(v => v !== '' && holds(e, v)) && !input.entered.some(o => o !== e && itself(o) && sameValue(o.value, e.value))
@@ -268,9 +314,9 @@ export function unseenFields(input: {
       // What is behind a choice (1, 101) is a value of theirs only under its own heading: it may be any other value's number.
       (((e.how !== 'chosen' && e.how !== 'ticked') || strict) && sameValue(k.value, e.value))
       // Under its own heading what was typed is not enough: the field may hold something else by now.
-      || (!(strict && e.how === 'typed') && sameValue(k.value, e.words)) || (e.row !== undefined && inRow(e.row, k.value)))
+      || (!(strict && e.how === 'typed') && sameValue(k.value, e.words))) || (e.how === 'ticked' && theirRow(e, known, sets))
     if (byWords) return []
-    if (e.how === 'unticked' && told === null && e.row !== undefined && known.some(k => inRow(e.row!, k.value))) return []
+    if (e.how === 'unticked' && told === null && theirRow(e, known, sets)) return []
     const id = `${e.key}\n${e.how}\n${e.words}\n${e.value}`
     if (input.settled.has(id)) return []
     const shown = isTick(e) ? (told === null ? (titled.length === 1 && e.how === 'ticked' ? titled[0].value : null) : TICK_WORDS[told === 'ticked' ? 'on' : 'off'][0]) : titled.length === 1 ? titled[0].value : null
