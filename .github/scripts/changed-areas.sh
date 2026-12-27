@@ -83,6 +83,7 @@ CLIENT=(
   client/ shared/ server/src/lib/ server/package.json admin/src/lib/
   manual/ admin/src/app/invite/
   .github/scripts/client-tests.mjs
+  client/tests/browser-row-words.test.ts
 )
 # Client tests that stay on macOS (.github/scripts/client-tests.mjs, list
 # MACOS) and the two Swift tests: the POSIX spawn wrappers, the recursive

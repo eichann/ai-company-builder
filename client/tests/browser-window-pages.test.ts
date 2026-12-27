@@ -6,6 +6,7 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { JSDOM } from 'jsdom'
 import fs from 'node:fs'
 import path from 'node:path'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
@@ -13,6 +14,7 @@ import { withoutComments } from '../../shared/testing/module-imports'
 import type * as Fake from './browser-window-fake/electron'
 import { engine, newPartition, opened, operated, until } from './browser-window-fake/window'
 import { BROWSE_CLICKED_SCRIPT, BROWSE_DATE_KIND_SCRIPT, BROWSER_FIELD_HEADINGS_SCRIPT, BROWSER_SNAPSHOT_SCRIPT, browseAimScript, browseFileFieldScript, browseFileHeldScript, browseFocusScript, browsePointScript, browsePutDateScript, browseScrollScript, browseSelectScript } from '../shared/browser-browse-script'
+import type { BrowserPageSnapshot } from '../shared/browser-browse'
 import { BROWSER_POINT_SCRIPT, browserPointMarkScript } from '../shared/browser-point'
 import { browserAccountMarkerScript } from '../shared/browser-browse'
 import { BROWSER_ENTERED_TOOK_SCRIPT, browserEnteredFromScript, browserEnteringScript, type EnteredField } from '../shared/browser-entered'
@@ -32,7 +34,10 @@ function page(contents: Fake.FakeContents, path: string, more: { point?: unknown
     [BROWSE_CLICKED_SCRIPT]: { el: { role: 'button', name: '保存' } },
     [BROWSER_FIELD_HEADINGS_SCRIPT]: [['title', more.heading ?? '件名', false]],
   }
-  contents.world = code => (code === browseFocusScript(1) ? true : code in answers ? JSON.stringify(answers[code]) : null)
+  contents.world = asked => {
+    const code = asked.endsWith(BROWSER_SNAPSHOT_SCRIPT) ? BROWSER_SNAPSHOT_SCRIPT : asked
+    return code === browseFocusScript(1) ? true : code in answers ? JSON.stringify(answers[code]) : null
+  }
 }
 const kinds = (contents: Fake.FakeContents) => contents.inputs.map(i => i.type)
 /** The site's second window, there with its page. */
@@ -285,7 +290,7 @@ function meanwhile(contents: Fake.FakeContents, { last, date }: { last: string |
   contents.world = async code => {
     ran.push(code)
     const answer = date && code === BROWSE_DATE_KIND_SCRIPT ? JSON.stringify('date') : code === browsePutDateScript('2026-12-26') ? true : world(code)
-    if (code === last) await at()
+    if (last !== null && code.endsWith(last)) await at()
     return answer
   }
   return ran
@@ -500,6 +505,66 @@ void test('the page goes on to another while it is drawn or read: no picture of 
   meanwhile(w.contents, { last: BROWSER_SNAPSHOT_SCRIPT }, () => { if (changes-- > 0) { page(w.contents, '/later'); w.contents.emit('did-navigate', {}, 'https://op.test/later') } })
   assert.equal((await browse.snapshot())?.address, '/later')
   assert.equal((await browse.act({ do: 'click', ref: 1 }, go())).outcome, 'ok')
+  w.window.close()
+})
+
+/** A page of real HTML, asked with the app's own scripts. jsdom has no layout: each button is as high as it comes, all on the screen. */
+function realPage(contents: Fake.FakeContents, body: string, path = '/list') {
+  const w = new JSDOM(`<!doctype html><body>${body}`, { runScripts: 'outside-only', url: `https://op.test${path}` }).window
+  w.Element.prototype.getClientRects = () => [{}] as unknown as DOMRectList
+  w.Element.prototype.getBoundingClientRect = function () {
+    const top = 10 + 20 * [...w.document.querySelectorAll('button')].indexOf(this as HTMLButtonElement)
+    return { x: 10, y: top, left: 10, top, right: 30, bottom: top + 10, width: 20, height: 10 } as DOMRect
+  }
+  w.document.elementFromPoint = (_x, y) => w.document.querySelectorAll('button')[Math.floor((y - 10) / 20)] ?? null
+  w.Element.prototype.scrollIntoView = () => {}
+  w.requestAnimationFrame = f => { setTimeout(f); return 0 }
+  w.Range.prototype.getClientRects = () => [] as unknown as DOMRectList
+  Object.defineProperty(w.HTMLElement.prototype, 'innerText', { get(this: HTMLElement) { return this.textContent } })
+  contents.world = code => w.eval(code)
+  return w.document
+}
+const row = (who: string) => `<li>${who} <button>編集</button></li>`
+const refsOf = (page: BrowserPageSnapshot | null) => page!.elements.map(e => e.ref)
+
+void test('a number stays its element\'s and is given to no other: what an earlier screen called 編集 of A never becomes 編集 of B', async () => {
+  const w = await operated()
+  const { browse } = w.window
+  const doc = realPage(w.contents, `<ul>${row('A')}${row('B')}</ul>`)
+  const [a, b] = refsOf(await browse.snapshot())
+  // A row more, above the others: they keep their numbers, and it has one of its own.
+  doc.querySelector('ul')!.insertAdjacentHTML('afterbegin', row('N'))
+  const [n, ...kept] = refsOf(await browse.snapshot())
+  assert.deepEqual([kept, [a, b].includes(n)], [[a, b], false])
+  // The list scrolled, its rows used again for others: the same buttons, now another person's.
+  const texts = [...doc.querySelectorAll('li')].map(li => li.firstChild!)
+  texts.forEach((t, i) => { t.nodeValue = `${'BCD'[i]} ` })
+  const now = refsOf(await browse.snapshot())
+  assert.deepEqual(now.filter(r => [n, a, b].includes(r)), [])
+  for (const old of [n, a, b]) {
+    const r = await browse.act({ do: 'click', ref: old }, go())
+    assert.deepEqual([r.outcome, r.why], ['refused', 'moved'])
+  }
+  assert.deepEqual(kinds(w.contents), [])
+  assert.equal((await browse.act({ do: 'click', ref: now[0] }, go())).outcome, 'ok')
+  w.window.close()
+})
+
+void test('a number of one page is no element\'s of the next, nor of the window the site opens beside it, nor of the first one again', async () => {
+  const w = await operated()
+  const { browse } = w.window
+  realPage(w.contents, `<ul>${row('A')}${row('B')}</ul>`)
+  const given = refsOf(await browse.snapshot())
+  realPage(w.contents, `<ul>${row('A')}${row('B')}</ul>`, '/next')
+  w.contents.emit('did-navigate', {}, 'https://op.test/next')
+  const next = refsOf(await browse.snapshot())
+  const s = await withSecond(w)
+  realPage(s.contents, `<ul>${row('A')}</ul>`, '/pick')
+  const beside = refsOf(await browse.snapshot())
+  const all = [...given, ...next, ...beside]
+  assert.deepEqual([all.length, new Set(all).size], [5, 5])
+  const r = await browse.act({ do: 'click', ref: given[0] }, go())
+  assert.deepEqual([r.outcome, r.why, kinds(s.contents)], ['refused', 'moved', []])
   w.window.close()
 })
 
