@@ -12,7 +12,7 @@ import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
-import { goLiveList, isSampleHost, skillNameOf } from '../src/go-live'
+import { goLiveList, isSampleHost } from '../src/go-live'
 
 const SAMPLE = join(dirname(fileURLToPath(import.meta.url)), '..', 'sample')
 const MANIFEST = readFileSync(join(SAMPLE, 'sample-corporate-sales@0.1.0', 'plugin.yaml'), 'utf8')
@@ -61,7 +61,6 @@ test('a broken browser.yaml or a connector\'s own folder gives problems, no list
   assert.equal(goLiveList(MANIFEST, [{ name: 'x', text: 'domain: [' }]).ok, false)
   const connector = goLiveList(readFileSync(join(SAMPLE, 'connectors', 'sample-hub@0.1.0', 'plugin.yaml'), 'utf8'), [])
   assert.ok(!connector.ok && /つなぎ先のプラグインではなく/.test(connector.problems.join()))
-  assert.equal(skillNameOf('.claude/skills/ringi/browser.yaml'), 'ringi')
 })
 
 test('a deletion by a fixed method override needs the level 「消してよい」 too', () => {

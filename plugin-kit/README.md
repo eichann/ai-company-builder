@@ -210,6 +210,42 @@ node ../core/plugin-kit/bin/acb-kit.mjs create <id> --with <連携の id> --labe
 - `create --with` は、その連携を `connectors/` に写し、見本の会社もその写しにつなぎます。連携に無い操作は、`check` が止め、練習用の会社でも使えません。
 - 鍵の値は、この一覧にも写しにもありません（宣言だけです）。
 
+### ブラウザの手順（会社の Skill）を選ぶ
+
+`connectors` は、会社の Skill のうちブラウザで働く手順も並べます。同じサイトの同じ調べ物を、業務ごとに作り直さないためです。
+
+```bash
+node ../core/plugin-kit/bin/acb-kit.mjs connectors --skills <会社のフォルダ>              # 一覧
+node ../core/plugin-kit/bin/acb-kit.mjs connectors <手順の名前> --skills <会社のフォルダ>  # 渡す物・返る物・承認・使っている業務（--json もあります）
+node ../core/plugin-kit/bin/acb-kit.mjs connectors <手順の名前> --skills <会社のフォルダ> --before <前の手順のフォルダ>  # 直した後、使っている業務が動かなくならないか
+```
+
+- 使っている業務は、いまのフォルダの版のフォルダから数えます。ほかの所の業務は `--plugins <フォルダ>` で見ます。どこを見たかも出ます。
+- 会社で承認されているか、使う人に許可があるかは、ファイルからは分からないので「分かりません」と出します。
+- 新しく作る前に、近い物を開いて、どこが違って使えないのかを人に言います。
+
+渡す物と返る物は、Skill のフォルダの `operation.yaml` に書きます（`SKILL.md` の隣）。
+
+```yaml
+contract: 0          # 試しの形。変わることがあります
+label: 出荷の状況を調べる
+about: 注文番号の1件について、出荷の状態と出荷日を答える
+effect: read         # read（読むだけ）か write（サイトを変える）
+site: sales.example.com
+takes:
+  order_no: { label: 注文番号, kind: code, key: true, heading: [注文番号] }
+gives:
+  state: { label: 出荷の状態, kind: choice, required: true, heading: [出荷状況], options: { waiting: [未出荷, 準備中], shipped: [出荷済み] } }
+  shipped_on: { label: 出荷日, kind: date }
+```
+
+- 1つの Skill は、業務の1つの問いか、1つの変更です。調べる手順と送る手順は分けます。画面の押し方・アドレス・権限は書けません。たどり方は `SKILL.md` に書きます。
+- `takes` の `kind` は `code`（番号。先頭の0も残す）・`text`・`number`・`date`。`read` には、どの1件かを決める `key: true` が1つ要ります。
+- `gives` の `kind` は `code`・`number`・`date`・`choice`。`choice` の言葉と `heading` は、サイトに書いてあるとおりに写します。必ず要る物に `required: true` を付けます。
+- `write` は、隣の `browser.yaml` が要ります。`site` は書かず、`takes` の `label` は `bind`・`show` の見出しと、`gives` の `label` は `receipt` の見出しと同じにします。
+- 直す時：見出し・言葉の追加・たどり方の直しは、使っている業務をそのまま動かせます。返る物や選択肢を消す・種類を変える・省けない項目を足す時は、別の名前の Skill にします。
+- この説明は何の許可にもなりません。今の ACB のアプリはまだ読まないので、どの欄を渡し、どの欄に残すかは手順書に書きます。
+
 ## 書ける項目の一覧（reference）
 
 `plugin.yaml`・型・受け入れのケース・見本の会社に書ける項目と意味、手順の AI の道具は、コマンドが出します。
