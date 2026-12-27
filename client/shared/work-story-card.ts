@@ -135,10 +135,10 @@ export const STORY_WORDS = {
   toAll: '見られる人みんなに見えます。取り消せません。',
   /** `what`: 書きかけ or 提案. */
   behind: (what: string, version: number, press: StoryChoice['press']) =>
-    `この${what}には、今の仕事（${version}版）で変わった所が入っていません。${press === null ? '' : press === 'propose' ? '相手がこの提案でお願いすると、置き換わります。' : press === 'agree' ? 'お願いすると、置き換わります。' : '渡すと、置き換わります。'}`,
+    `この${what}は、今の仕事（${version}版）が変わる前の版から書いたものです。変わった所が入っていないことがあります。${press === null ? '' : press === 'propose' ? '相手がこの提案でお願いすると、置き換わります。' : press === 'agree' ? 'お願いすると、置き換わります。' : '渡すと、置き換わります。'}`,
   seeNow: '今の仕事を見る',
   earlier: '前の版と提案も、相手に見えます。',
-  agreeing: '押すと、この中身が今の仕事の説明になります。違う所は、右の相談でそのまま言えます。',
+  agreeing: '押すと、この中身が今の仕事の説明になります。',
   to: '渡す相手',
   looks: '見る担当',
   choose: '選んでください',

@@ -82,7 +82,7 @@ test('answered, a press is over: the same to the same person later is another on
 test('a draft from before the work changed says what it lacks, beside no comparison, and leads to the work now and back', async ({ page }) => {
   await openPreview(page, 'story-card', { at: 'behind' })
   const line = page.locator('[data-story-behind]')
-  await expect(line).toContainText('この書きかけには、今の仕事（2版）で変わった所が入っていません。渡すと、置き換わります。')
+  await expect(line).toContainText('この書きかけは、今の仕事（2版）が変わる前の版から書いたものです。変わった所が入っていないことがあります。渡すと、置き換わります。')
   await expect(page.locator('canvas')).toHaveCount(1)
   await line.getByRole('button', { name: '今の仕事を見る' }).click()
   await expect(shown(page)).toContainText('2版・今の仕事')

@@ -45,7 +45,7 @@ void test('what was not written from how the work is now says so, and is not com
   const proposal = [line(1, 'now', SPEAKER, 'done'), line(2, 'proposal', MAKER, 'proposed', 1)]
   assert.deepEqual(chooseStory(viewOf({ versions: proposal, draft: draftOf('talking', 2) }), MAKER), { version: null, against: 1, press: 'propose' })
   assert.deepEqual(chooseStory(viewOf({ versions: [...proposal, line(3, 'now', SPEAKER, 'proposed', 2)], draft: draftOf('talking', 2) }), MAKER), { version: null, against: 3, press: 'propose' })
-  for (const press of ['handOver', 'propose', 'agree'] as const) assert.match(W.behind(W.draftSide, 3, press), /（3版）で変わった所が入っていません。.*置き換わります/)
+  for (const press of ['handOver', 'propose', 'agree'] as const) assert.match(W.behind(W.draftSide, 3, press), /（3版）が変わる前の版から書いたものです。.*置き換わります/)
 })
 
 void test('of two proposals from the same version, the second does not have what the first made of the work', () => {
