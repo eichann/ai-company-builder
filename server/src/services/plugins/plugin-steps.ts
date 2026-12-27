@@ -56,6 +56,8 @@ import { PRESS_NEEDS_UI_APP } from '../../../shared/types/plugin-bridge'
 import type { ActorInput } from '../record-engine/types'
 import { requireFullAccess, type Member } from '../access'
 import type { AiTurnCheck } from '../run-subjects'
+import { chainOf, setOfOperations } from '../prepared-press'
+import type { MailAfterSent } from '../../../shared/types/outbound-mail'
 import { ok, refuse, type Outcome, type Refusal } from '../outcome'
 import { parsePluginRunStep, runClaimedIn, stepOf } from '../plugin-operation-checks'
 import { PLUGIN_NOT_FOUND, PLUGINS_FORBIDDEN } from './plugin-service-common'
@@ -159,6 +161,9 @@ export interface StepPress { runId: string | null; pluginId?: string; recordId?:
  * stays read, minutes.md "A まとまり chosen later").
  */
 const MEETING_READ_ACTIONS: readonly string[] = ['finish_reading', MEETING_BUNDLE_LINKED_ACTION]
+
+/** What the record's history says of a move a mail's going out made (`on_sent`). */
+const SENT_MOVE_NOTE = 'メールを送ったので進めました'
 
 /** Older than this, what did not begin is no longer offered: the まとまり has gone on by hand. */
 const NOT_STARTED_DAYS = 14
@@ -287,6 +292,35 @@ export function createPluginStepService(deps: PluginStepDeps) {
   /** The app version a plugin's screens ask for, by plugin and version (`pressedBy`). */
   const uiAppIn = (companyId: string) => (pluginId: string, version: string) => shelf.find(companyId, pluginId, version)?.pkg.manifest.ui?.app
   const atStep = (rec: { row: RecordRow; state: string }, step: PluginStep) => step.for !== undefined && rec.row.type === step.for.type && rec.state === step.for.state
+  /**
+   * The action a mail's going out runs (`on_sent`), or null — the one rule for what its card says before, what the server
+   * does then, and whether the card says afterwards that the record stayed:
+   * - the mail is the one mail its run prepared (never another draft of that run), and the run is finished;
+   * - the record stands at the step's state, and **came there before that run began** (a corrected set: its first run). Any
+   *   move since ends it for good, a move back too, so it runs at most once however often it is asked.
+   */
+  function sentMove(member: Member, messageId: string) {
+    const handle = companyData.forCompany(member.companyId)
+    const { aiRuns, records } = handle
+    const runId = records.ledger(messageId)[0]?.runId
+    const run = runId ? aiRuns.byId(runId) : null
+    const recordId = run && run.userId === member.userId && run.state === 'done' ? aiRuns.recordOf(run) : null
+    const bound = run && recordId ? parsePluginRunStep(run.step) : null
+    if (!run || !recordId || !bound) return null
+    const installed = installedStep(member.companyId, bound.pluginId, bound.step)
+    const rec = installed?.step.onSent && !shelf.stoppedNow(bound.pluginId, installed.version) ? readable(member, recordId) : null
+    if (!installed?.step.onSent || !rec || !atStep(rec, installed.step)) return null
+    const runs = chainOf(handle, run.id)
+    const mails = new Set(runs.flatMap(id => setOfOperations(aiRuns.operations(id)).items.filter(i => i.kind === 'mail').map(i => i.id)))
+    if (!mails.has(messageId) || records.states([...mails]).some(s => s.recordId !== messageId && s.state !== 'discarded')) return null
+    const began = aiRuns.byId(runs[runs.length - 1])?.createdAt
+    const arrived = records.arrivals([recordId])[0]?.at
+    if (!began || !arrived || arrived > began) return null
+    const def = currentTypes(records).get(rec.row.type)?.definition
+    const action = def && Object.prototype.hasOwnProperty.call(def.actions, installed.step.onSent) ? def.actions[installed.step.onSent] : null
+    if (!def || !action || action.to === null) return null
+    return { recordId, version: rec.version, title: rec.row.title, action: installed.step.onSent, label: action.label, to: def.stateLabels?.[action.to] ?? null }
+  }
   const turnPeople = (member: Member) => [member.userId, ...deps.actsFor(member.companyId, member.userId)]
   const isMine = (member: Member, fields: Record<string, unknown>) => {
     const ids = turnPeople(member)
@@ -870,6 +904,29 @@ export function createPluginStepService(deps: PluginStepDeps) {
         if (!placed.ok) failed = placed.kind
       } catch { failed = 'error' }
       if (failed) logError('plugins', "a record that began by itself stays its person's alone", undefined, { companyId: logId(member.companyId), reason: logCode(failed) })
+    },
+
+    /** What sending this mail moves (`on_sent`), as its card says it; null: nothing. */
+    afterSent(member: Member, messageId: string): MailAfterSent | null {
+      const m = sentMove(member, messageId)
+      return m && { record: m.title, action: m.label, state: m.to }
+    },
+
+    /**
+     * The mail went out: the step's `on_sent` action, as the person who sent it — the button they would have pressed next,
+     * with that button's rules (`who`, the state, the version) and its meaning in the history. Never throws and never tried
+     * again by itself: refused or cut off, the record stays, and the mail's card says so (`afterSent` of a sent mail).
+     */
+    async moveSent(member: Member, messageId: string): Promise<void> {
+      if (companyData.forCompany(member.companyId).records.states([messageId])[0]?.state !== 'sent') return
+      const m = sentMove(member, messageId)
+      if (!m || !deps.act) return
+      let failed: string | null = null
+      try {
+        const done = await deps.act(member, { kind: 'human' }, m.recordId, m.action, { expectedVersion: m.version, note: SENT_MOVE_NOTE })
+        if (!done.ok) failed = done.kind
+      } catch { failed = 'error' }
+      if (failed) logError('plugins', 'a mail went out and its record did not move', undefined, { companyId: logId(member.companyId), reason: logCode(failed) })
     },
 
     /** The pin a claim of `<pluginId>__<step>` runs with (pinned now when it is the work's first run). */

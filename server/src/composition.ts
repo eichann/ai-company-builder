@@ -834,6 +834,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     },
     reviewDoneAwaited: (companyId, userId) => jobs.awaitsReviewDone(companyId, userId),
     sentOfRun: (member, runId) => pluginsLane.pluginSteps.pressed(member, { runId }),
+    onSent: { tells: (member, id) => pluginsLane.pluginSteps.afterSent(member, id), moves: (member, id) => pluginsLane.pluginSteps.moveSent(member, id) },
   })
 
   const records = createRecordService({

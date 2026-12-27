@@ -242,6 +242,12 @@ const ALREADY_DECIDED = {
 } as const
 /** How many corrections, one of another, are followed back (each is a person's press). */
 const CHAIN_MAX = 50
+/** The run, then the run it corrects, and so on. */
+export function chainOf(handle: Pick<CompanyData, 'aiRuns'>, runId: string): string[] {
+  const ids: string[] = []
+  for (let id: string | null | undefined = runId; id && ids.length < CHAIN_MAX; id = handle.aiRuns.byId(id)?.revises) ids.push(id)
+  return ids
+}
 
 /** What the approval's machine may still withdraw: the request a correction's own takes the place of. */
 export interface ReplacedRequest { id: string; state: 'pending' | 'sent_back'; version: number }
@@ -258,12 +264,6 @@ export interface ReplacedRequest { id: string; state: 'pending' | 'sent_back'; v
  * A run holds what it made and, through `revises`, what the runs before it made (`heldBy`, its own first).
  */
 export function createRunCorrections(deps: { companyData: CompanyDataSource; reads: (member: Member, row: RecordRow) => boolean; nowMs: () => number }) {
-  /** The run, then the run it corrects, and so on. */
-  function chainOf(handle: CompanyData, runId: string): string[] {
-    const ids: string[] = []
-    for (let id: string | null | undefined = runId; id && ids.length < CHAIN_MAX; id = handle.aiRuns.byId(id)?.revises) ids.push(id)
-    return ids
-  }
   /** Everything the run's set may hold: what it made, then what each run it corrects made; each once. */
   function heldBy(handle: CompanyData, runId: string): SetItem[] {
     const items = chainOf(handle, runId).flatMap(id => setOfOperations(handle.aiRuns.operations(id)).items)
