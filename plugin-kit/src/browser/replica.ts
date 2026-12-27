@@ -18,7 +18,7 @@ import { createHash } from 'node:crypto'
 import { browserFrameMismatch, browserNeverReadFits } from '../../../shared/core/browser-frame-match'
 import { browserPromiseImplicitField, browserPromiseLabelKey } from '../../../shared/core/browser-run-promise'
 import { BROWSER_CONFIRM_BUTTON_DEFAULT, browserConfirmUnexplained, parseBrowserSkillDeclaration, BROWSER_SKILL_PROBLEM_WORDS, type BrowserSkillDeclaration, type BrowserSkillWrite } from '../../../shared/core/browser-skill'
-import type { SiteFieldKind, SiteReadPage, SiteSendPage, SiteShape } from './site'
+import { TABLE_MAX, type SiteFieldKind, type SiteReadPage, type SiteSendPage, type SiteShape, type SiteShow, type SiteValues } from './site'
 
 export interface ReplicaPage {
   /** The page's path on the twin host. */
@@ -56,18 +56,30 @@ export function frameOfPage(declaration: Pick<BrowserSkillDeclaration, 'writes'>
 }
 
 /** A heading → its made-up value, as the run's promise looks one up (widths, spaces and letter case folded). */
-export function valueFinder(values: Readonly<Record<string, string>>): (label: string) => string | undefined {
+export function valueFinder<V>(values: Readonly<Record<string, V>>): (label: string) => V | undefined {
   const byKey = new Map(Object.entries(values).map(([k, v]) => [browserPromiseLabelKey(k), v]))
   return label => byKey.get(browserPromiseLabelKey(label))
 }
 
+/** A table's headings and rows from its value, or what is wrong with it (plain words). With `across`, the value's first row is every heading. */
+export function tableOf(show: SiteShow, value: string | string[][] | undefined): { heads: string[]; rows: string[][] } | string {
+  const fixed = show.columns ?? []
+  if (!Array.isArray(value) || !value.every(r => Array.isArray(r) && r.every(c => typeof c === 'string' || typeof c === 'number'))) return `「${show.label}」は表なので、値は行の並び [[…], […]] で書いてください`
+  const lines = value.map(r => r.map(String))
+  const [heads, rows] = show.across ? [lines[0] ?? [], lines.slice(1)] : [fixed, lines]
+  if (fixed.some((h, i) => heads[i] !== h) || heads.length > TABLE_MAX.columns || (show.across && heads.length === fixed.length)) return `「${show.label}」の値の最初の行は、見出しを ${TABLE_MAX.columns} 個まで並べてください（左から ${fixed.join('・')}、続けて変わる見出し）`
+  if (rows.length > TABLE_MAX.rows) return `「${show.label}」の行は ${TABLE_MAX.rows} 行までです`
+  const off = rows.findIndex(r => r.length !== heads.length)
+  return off < 0 ? { heads, rows } : `「${show.label}」の ${off + 1} 行目は、値の数（${rows[off].length}）が見出しの数（${heads.length}）と違います`
+}
+
 export interface PageFill { name: string; label: string; kind: SiteFieldKind; value: string }
 /** What is entered on a page, in its order: each field with a value under the target's heading, else the field's own label. */
-export function pageFills(page: SiteSendPage, frame: BrowserSkillWrite | undefined, values: Readonly<Record<string, string>>): PageFill[] {
+export function pageFills(page: SiteSendPage, frame: BrowserSkillWrite | undefined, values: SiteValues): PageFill[] {
   const find = valueFinder(values)
   return page.fields.filter(f => f.kind !== 'file').flatMap(f => {
     const value = find(frame?.bind?.[f.name] ?? frame?.show?.[f.name] ?? f.label) ?? find(f.label)
-    return value === undefined ? [] : [{ name: f.name, label: f.label, kind: f.kind, value }]
+    return typeof value !== 'string' ? [] : [{ name: f.name, label: f.label, kind: f.kind, value }]
   })
 }
 
@@ -91,7 +103,7 @@ export function heldCard(frame: BrowserSkillWrite, sent: ReadonlyMap<string, str
  * The pages, checked against the Skill's declaration (`browser.yaml`'s text; null: the folder has none, which only a
  * sample whose every page is read may say). `values`: what the read pages show, by heading.
  */
-export function buildReplica(site: SiteShape, skillText: string | null, values: Readonly<Record<string, string>> = {}): ReplicaBuild {
+export function buildReplica(site: SiteShape, skillText: string | null, values: SiteValues = {}): ReplicaBuild {
   if (skillText === null && site.pages.some(p => p.kind === 'send')) return { ok: false, problems: ['送るページがあるので、browser.yaml が要ります（読むだけのページだけの見本なら要りません）。'] }
   const parsed = skillText === null ? null : parseBrowserSkillDeclaration(skillText)
   if (parsed && !parsed.ok) return { ok: false, problems: [`browser.yaml：${BROWSER_SKILL_PROBLEM_WORDS[parsed.problem]}`] }
@@ -117,8 +129,13 @@ export function buildReplica(site: SiteShape, skillText: string | null, values: 
     if (clash.length > 0) problems.push(`「${page.title}」の ${clash.join('・')} は、browser.yaml の決まった項目と同じ名前です（見本では決まった値で送られてしまうので、名前を変えてください）。`)
     sends.push({ page: page.path, frame, confirm: w.confirm === 'person' })
   }
-  if (problems.length > 0) return { ok: false, problems }
+  // A table's value fits its headings, and only a table has rows: a value in the wrong shape is never drawn as if it were nothing.
   const find = valueFinder(values)
+  const tables = site.pages.flatMap(p => p.kind === 'read' ? p.shows.filter(x => x.columns) : [])
+  for (const t of tables) { const value = find(t.label), table = value === undefined ? null : tableOf(t, value); if (typeof table === 'string') problems.push(`${table}。`) }
+  const isTable = valueFinder(Object.fromEntries(tables.map(t => [t.label, true])))
+  for (const [k, v] of Object.entries(values)) if (typeof v === 'object' && !isTable(k)) problems.push(`「${k}」は表ではないので、行の並びは書けません（site.yaml の shows に columns を書くと表になります）。`)
+  if (problems.length > 0) return { ok: false, problems }
   const pages: ReplicaPage[] = site.pages.map(p => ({ path: p.path, html: p.kind === 'read' ? readHtml(site, p, find) : pageHtml(site, p, declaration.writes[(frameOfPage(declaration, p) as number) - 1]) }))
   if (site.login === 'shared') pages.unshift({ path: '/', html: loginHtml(site) })
   const notYet = site.pages.flatMap(p => p.kind === 'read' ? [] : p.fields.filter(f => f.kind === 'file').map(f => `「${p.title}」の「${f.label}」：ファイルを添付して送る所は、見本の画面では確かめられません（欄の形だけ見せます）。本物のアプリの事前テストで確かめます。`))
@@ -134,12 +151,16 @@ input,select,textarea{width:100%;box-sizing:border-box;padding:8px;border:1px so
 button{margin-top:20px;padding:10px 20px;border:0;border-radius:6px;background:#444;color:#fff;font:inherit;cursor:pointer}
 .note{font-size:12px;color:#777}dl{margin:0}dl div{display:flex;gap:16px;padding:10px 0;border-top:1px solid #eee}dt{width:9em;flex:none;color:#555;font-size:13px}dd{margin:0}`
 
+/** Only on a page with a table: the others stay as they were. */
+const TABLE_STYLE = `main{max-width:860px}dl div:has(table){display:block}dl dd:has(table){margin-top:8px;overflow-x:auto}
+table{border-collapse:collapse;font-size:13px}th,td{border:1px solid #ddd;padding:6px 10px;text-align:left;white-space:nowrap}th{background:#f6f6f4;font-weight:600}`
+
 /** One page's document: its own CSP, the one script allowed by its hash. */
-function documentOf(title: string, body: string, script: string): string {
+function documentOf(title: string, body: string, script: string, more = ''): string {
   const hash = createHash('sha256').update(script, 'utf8').digest('base64')
   const csp = `default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-${hash}'; connect-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors *`
   return `<!DOCTYPE html><html lang="ja"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}">`
-    + `<title>${esc(title)}</title><style>${STYLE}</style></head><body><main>${body}</main>${script ? `<script>${script}</script>` : ''}</body></html>`
+    + `<title>${esc(title)}</title><style>${STYLE}${more}</style></head><body><main>${body}</main>${script ? `<script>${script}</script>` : ''}</body></html>`
 }
 
 function fieldHtml(f: SiteSendPage['fields'][number]): string {
@@ -152,8 +173,17 @@ function fieldHtml(f: SiteSendPage['fields'][number]): string {
 }
 
 /** A page that is only read: each heading with its made-up value (「—」 when none was given). No form, no button. */
-function readHtml(site: SiteShape, page: SiteReadPage, find: (label: string) => string | undefined): string {
-  return documentOf(`${page.title} - ${site.label}`, `<h1>${esc(page.title)}</h1><dl>${page.shows.map(x => `<div><dt>${esc(x.label)}</dt><dd data-shows="${esc(x.name)}">${esc(find(x.label) ?? '—')}</dd></div>`).join('')}</dl>`, '')
+function readHtml(site: SiteShape, page: SiteReadPage, find: (label: string) => string | string[][] | undefined): string {
+  const lines = page.shows.map(x => `<div><dt>${esc(x.label)}</dt><dd data-shows="${esc(x.name)}">${x.columns ? tableHtml(x, find(x.label)) : esc(String(find(x.label) ?? '—'))}</dd></div>`)
+  return documentOf(`${page.title} - ${site.label}`, `<h1>${esc(page.title)}</h1><dl>${lines.join('')}</dl>`, '', page.shows.some(x => x.columns) ? TABLE_STYLE : '')
+}
+
+/** A table: its headings alone when no value was given. */
+function tableHtml(show: SiteShow, value: string | string[][] | undefined): string {
+  const table = tableOf(show, value)
+  const { heads, rows } = typeof table === 'string' ? { heads: show.columns ?? [], rows: [] } : table
+  const row = (cells: string[], tag: 'th' | 'td') => `<tr>${cells.map(c => `<${tag}>${esc(c)}</${tag}>`).join('')}</tr>`
+  return `<table>${row(heads, 'th')}${rows.map(r => row(r, 'td')).join('')}</table>`
 }
 
 function pageHtml(site: SiteShape, page: SiteSendPage, frame: BrowserSkillWrite): string {

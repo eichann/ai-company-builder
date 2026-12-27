@@ -176,3 +176,57 @@ test('try: a second, unlike sample passes by its declaration alone — read firs
   assert.equal(missing.ok, false)
   assert.match(missing.log.join(), /「残りの席」の値が値のファイルにありません/)
 })
+
+// ── A table of rows: two unlike fictional sites by their declarations alone ──
+const TABLES = {
+  orders: {
+    site: 'label: 発注の管理\nhost: orders.acb-twin.test\nfrom: hearing\npages:\n  - path: /orders\n    title: 発注の一覧\n    shows:\n      - { name: orders, label: 発注の一覧, columns: [発注番号, 品名, 状況] }\n      - { name: note, label: お知らせ }\n',
+    values: { 発注の一覧: [['P-101', '机 <2台>', '一部入荷'], ['P-102', '椅子', '発注済み']], お知らせ: '月末は 15 時まで' },
+    read: '発注番号 | 品名 | 状況\nP-101 | 机 <2台> | 一部入荷\nP-102 | 椅子 | 発注済み',
+  },
+  rooms: {
+    site: 'label: 施設の予約\nhost: rooms.acb-twin.test\nfrom: hearing\npages:\n  - path: /rooms\n    title: 空き状況\n    shows: [{ name: free, label: 空きの表, columns: [部屋], across: true }]\n',
+    values: { 空きの表: [['部屋', '2月12日', '2月13日'], ['和室', '○', '休'], ['音楽室', '△', '×']] },
+    read: '部屋 | 2月12日 | 2月13日\n和室 | ○ | 休\n音楽室 | △ | ×',
+  },
+}
+const tableSite = (name: keyof typeof TABLES) => { const r = readSiteShape(TABLES[name].site); assert.ok(r.ok, r.ok ? '' : r.problems.join('\n')); return r.site }
+
+test('try: a table of rows and a table of rooms by day are both read by declaration alone', { timeout: 60_000 }, async () => {
+  for (const name of ['orders', 'rooms'] as const) {
+    const { values, read } = TABLES[name]
+    const t = await tryBrowserStep({ site: tableSite(name), skillText: null, values, press: false, today })
+    assert.ok(t.ok, t.log.join('\n'))
+    assert.equal(t.reads[0].lines[0].value, read)
+    const missing = await tryBrowserStep({ site: tableSite(name), skillText: null, values: {}, press: false, today })
+    assert.ok(!missing.ok && /の値が値のファイルにありません/.test(missing.log.join()))
+  }
+})
+
+test('a table\'s headings are in the words the FDE looks through; its rows are values and never in site.yaml', () => {
+  assert.ok(['発注番号', '品名', '状況'].every(w => siteWords(tableSite('orders')).includes(w)))
+  const { site: text } = TABLES.orders
+  for (const [from, to] of [['状況]', '状況], rows: [[a, b, c]]'], ['[発注番号, 品名, 状況]', '[]'], ['[発注番号, 品名, 状況]', '[状況, 状況]'], [', columns: [発注番号, 品名, 状況]', ', across: true'], ['状況]', '状況], across: 日付']]) {
+    assert.match(problemsOf(text.replace(from, to)).join(), /shows/, to)
+  }
+  assert.match(problemsOf(text.replace('品名', '合言葉')).join(), /合言葉は出しません/)
+})
+
+test('a value that does not fit its table is refused in words, never drawn as if it were empty', () => {
+  const told = (name: keyof typeof TABLES, values: Record<string, string | string[][]>) => { const b = buildReplica(tableSite(name), null, values); return b.ok ? '' : b.problems.join('\n') }
+  assert.match(told('orders', { 発注の一覧: [['P-101', '机']] }), /1 行目は、値の数（2）が見出しの数（3）と違います/)
+  assert.match(told('orders', { 発注の一覧: 'P-101' }), /表なので、値は行の並び/)
+  assert.match(told('orders', { お知らせ: [['a']] }), /「お知らせ」は表ではない/)
+  assert.match(told('orders', { 発注の一覧: Array.from({ length: 21 }, () => ['a', 'b', 'c']) }), /20 行まで/)
+  assert.match(told('rooms', { 空きの表: [['会場', '2月12日'], ['和室', '○']] }), /左から 部屋/)
+  assert.match(told('rooms', { 空きの表: [['部屋'], ['和室']] }), /続けて変わる見出し/)
+})
+
+test('a page without a table is drawn exactly as before tables came', () => {
+  const r = readSiteShape(SEATS)
+  assert.ok(r.ok)
+  const b = buildReplica(r.site, null, { 残りの席: '4' })
+  assert.ok(b.ok)
+  assert.match(b.pages[0].html, /<main><h1>空き<\/h1><dl><div><dt>残りの席<\/dt><dd data-shows="seats">4<\/dd><\/div><\/dl><\/main>/)
+  assert.doesNotMatch(b.pages[0].html, /table|860px/)
+})

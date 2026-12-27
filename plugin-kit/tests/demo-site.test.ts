@@ -105,7 +105,7 @@ test('the exported part holds no site address and no policy of its own, and ever
 })
 
 test('the kit\'s own code names no sample\'s site: a new site is a new declaration, never new code', () => {
-  const words = ['備品', '研修', '稟議', '受講', 'request.acb-twin', 'training', 'ringi.acb-twin']
+  const words = ['備品', '研修', '稟議', '受講', '発注', '会議室', 'request.acb-twin', 'training', 'ringi.acb-twin']
   const code = [join(KIT, 'src', 'browser'), join(KIT, 'src', 'demo', 'site')].flatMap(d => readdirSync(d).map(f => join(d, f)))
   assert.ok(code.length >= 7)
   for (const f of code) {
@@ -113,4 +113,17 @@ test('the kit\'s own code names no sample\'s site: a new site is a new declarati
     const text = readFileSync(f, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '')
     for (const w of words) assert.ok(!text.includes(w), `${f}: ${w}`)
   }
+})
+
+test('a table in a demo step: rows in the script, told by how many there are; a wrong row is refused', () => {
+  const site = (t: string) => t.replace(/shows:/, 'shows:\n      - { name: parts, label: 分けて届く物, columns: [品目, 届く日] }')
+  const script = (rows: string) => (t: string) => t.replace('状態: 承認済み', `状態: 承認済み, 分けて届く物: ${rows}`)
+  const r = read({ site, script: script('[[椅子, 1月8日], [机, 1月9日]]') })
+  assert.ok(r.ok, r.ok ? '' : r.problems.join('\n'))
+  const page = r.script.steps.flatMap(s => (s.browser ? [s.browser] : [])).at(-1)!.pages[0]
+  assert.ok(page.kind === 'read')
+  assert.deepEqual(page.reads[0], { name: 'parts', label: '分けて届く物', value: '2 行の表' })
+  assert.match(page.html, /<td>1月9日<\/td>/)
+  assert.match(problems({ site, script: script('[[椅子]]') }), /値の数（1）が見出しの数（2）と違います/)
+  assert.match(problems({ site }), /「分けて届く物」に出す値を、values に/)
 })
