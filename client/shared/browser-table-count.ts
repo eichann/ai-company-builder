@@ -111,7 +111,7 @@ export const TABLE_COUNT_PROMPT = [
   'asked は、ask にある行の全部に答える。1件の中身なら "row":true。小計・合計・注意書き・見出しの前後の文など、件数に入れない行なら "row":false。ask に無い行は除けない。',
   'condition は、target に条件があるか。無ければ {"kind":"none"}。期間なら {"kind":"date","column":<日付の列の番号>,"from":"YYYY-MM-DD","to":"YYYY-MM-DD"}（今日は today）。店や状態など、ほかの条件が1つでもあれば {"kind":"other"}。ファイルがもう絞ってあるように見えても、target にある条件を書く。',
   'again がある時は、前の答え（previous）では数を出せなかった。notNumbers は合計する列で数字でなかった所、ask には答える行が増えている。答えの全部を、もう一度返す。',
-  'again に forms がある時は、それが合計する列で、数のほかにも何か書いてあるマスの形（N は数、count は件数、lines はその行の一部）。target・見出し・注意書き・行の言葉を見て、答えに "forms":[{"form":<番号>,"do":<"add"か"subtract"か"leave"か null>}, …] を足し、全部の形に1回ずつ答える。合計に足すなら "add"、引くなら "subtract"、合計に入れない（取り消した分、ほかの行に含まれる内数、数でない言葉など）なら "leave"。どれとも言い切れなければ null。N には符号が入っていないので、引く印の付いた形（「-N」「▲N」など）には "add" を使わない。canAdd が false の形は、"leave" か null だけ。どう扱ったかは、アプリが人に見せる。',
+  'again に forms がある時は、それが合計する列で、数のほかにも何か書いてあるマスの形（N は数、count は件数、lines はその行の一部）。target・見出し・注意書き・行の言葉を見て、答えに "forms":[{"form":<番号>,"do":<"add"か"subtract"か"leave"か null>}, …] を足し、全部の形に1回ずつ答える。合計に足すなら "add"、引くなら "subtract"、合計に入れない（取り消した分、ほかの行に含まれる内数、数でない言葉など）なら "leave"。どれとも言い切れなければ null。かっこだけの付いた数（「(N)」）は、引く数か内数かが、かっこの外の言葉（注意書き・見出し・行の言葉・target）から分かる時だけ決め、書き方の習慣だけなら null。N には符号が入っていないので、引く印の付いた形（「-N」「▲N」など）には "add" を使わない。canAdd が false の形は、"leave" か null だけ。どう扱ったかは、アプリが人に見せる。',
   OPERATOR_OUTSIDE_LINE,
 ].join('\n')
 
@@ -137,14 +137,13 @@ interface FormFound { shape: string; count: number; canAdd: boolean; lines: numb
 const place = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 1
 const day = (v: unknown): v is string => typeof v === 'string' && wholeDay(v) === v
 
-/** An answer for every form, each once, and none that adds what is no number or has a minus; else null. */
+/** An answer for every form, each once, and none that adds what has a minus; else null. */
 function formsSaid(v: unknown, forms: readonly FormFound[]): Map<string, FormDo> | null {
   const said = Array.isArray(v) ? v as Array<{ form?: unknown; do?: unknown } | null> : []
   const does = new Map<string, FormDo>()
   forms.forEach((f, i) => {
-    const [one, ...more] = said.filter(a => a?.form === i + 1)
-    const is = one?.do
-    if (more.length === 0 && (is === 'leave' || (f.canAdd && (is === 'subtract' || (is === 'add' && !saysMinus(f.shape)))))) does.set(f.shape, is)
+    const is = said.find(a => a?.form === i + 1)?.do
+    if (is === 'leave' || is === 'subtract' || (is === 'add' && !saysMinus(f.shape))) does.set(f.shape, is)
   })
   return said.length === forms.length && does.size === forms.length ? does : null
 }
@@ -387,7 +386,7 @@ async function countBy(source: CsvSource, survey: TableSurvey, p: TablePointing,
       // Before the AI has said, brackets as a minus and the rest as they are: only to notice an adding up nobody marked.
       const does = p.forms?.get(written.shape) ?? (written.number === null ? 'leave' : IN_BRACKETS.test(written.shape) ? 'subtract' : 'add')
       if (does === 'leave') { notAdded.push(line); continue }
-      // A cell with a letter N where the others have a number.
+      // Told to add what is no number, or a cell with a letter N where the others have one.
       if (written.number === null) { again.notNumbers.push(line); continue }
       v = does === 'subtract' ? -written.number || 0 : written.number
     }

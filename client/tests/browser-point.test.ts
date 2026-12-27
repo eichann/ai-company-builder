@@ -58,7 +58,7 @@ test('a cell of a file is a number only when it is the whole of it, with its sig
 
 test('a cell of a file is a day only when it is the whole of it, its weekday and time aside, and has its year', () => {
   for (const cell of ['2026-12-04', '2026/12/4', '2026年12月4日（金）', '2026/12/04 10:12', '2026-12-04T10:12:00', '2026-12-04T10:12:00.000']) assert.equal(wholeDay(cell), '2026-12-04', cell)
-  for (const cell of ['12/24', '2026/02/30', '2026/12/24〜2026/12/26', '2026-12-24-001', 'R-2026-12-24', '2026/12/24 取消', '期限 2026/12/24', '2026-12-24T23:00:00Z']) assert.equal(wholeDay(cell), null, cell)
+  for (const cell of ['12/24', '2026/02/30', '2026/12/24〜2026/12/26', '2026-12-24-001', 'R-2026-12-24', '2026/12/24 取消', '期限 2026/12/24', '(木)2026/12/24(木)', '2026-12-24T23:00:00Z']) assert.equal(wholeDay(cell), null, cell)
 })
 
 test('a choice is the whole of its cell, but for when it was and the marks around it', () => {

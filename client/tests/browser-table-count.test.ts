@@ -111,7 +111,7 @@ test('one form left undecided, answered twice, or in another way gives no sum', 
 })
 
 test('what is no number, or is written in a scale, can only be left out; a column with nothing to add has no sum', async () => {
-  for (const [cell, shape] of [['取消', '取消'], ['1.2万', 'N万'], ['12%', 'N%'], ['3千円', 'N千円'], ['5割', 'N割'], ['3 百万円（税込）', 'N 百万円(税込)']]) {
+  for (const [cell, shape] of [['取消', '取消'], ['1.2万', 'N万'], ['12%', 'N%'], ['3千円', 'N千円'], ['5割', 'N割'], ['千円 500', '千円 N'], ['3 百万円（税込）', 'N 百万円(税込)']]) {
     const text = table(...PLAIN, `2026/12/5,大野,${cell}`)
     assert.equal(values((await count(text, [{}, { forms: { [shape]: 'add' } }])).answer), 'cells-not-numbers', cell)
     assert.deepEqual(values((await count(text, [{}, { forms: { [shape]: 'leave' } }])).answer), [5, 7800], cell)
@@ -121,7 +121,7 @@ test('what is no number, or is written in a scale, can only be left out; a colum
 })
 
 test('an amount with a minus among words is taken off or left out, never added', async () => {
-  for (const [cell, shape] of [['取消 -1200円', '取消 -N円'], ['▼1200', '▼N'], ['-(1200)', '-(N)'], ['返金 ▲¥1200', '返金 ▲¥N']]) {
+  for (const [cell, shape] of [['取消 -1200円', '取消 -N円'], ['▼1200', '▼N'], ['△-1200', '△-N'], ['-(1200)', '-(N)'], ['返金 ▲¥1200', '返金 ▲¥N']]) {
     const text = table(...PLAIN, `2026/12/5,大野,${cell}`)
     const sums = await Promise.all(['add', 'subtract', 'leave'].map(async does => values((await count(text, [{}, { forms: { [shape]: does } }])).answer)))
     assert.deepEqual(sums, ['cells-not-numbers', [5, 6600], [5, 7800]], cell)
