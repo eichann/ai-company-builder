@@ -20,7 +20,7 @@
  * versions the OK was for.
  *
  * An OK asked from a business screen (services/approvals.ts, `RecordActionApprovalPayload.files`) keeps the versions the
- * same way and is compared by the same rule (`compareVersions`). It is asked of whoever a rule names, so both looks are
+ * same way and is compared by the same rule (`compareVersions`), through the engine's `linkedFiles`. It is asked of whoever a rule names, so both looks are
  * the asker's own: the approver needs no Google connection of theirs, and is never told of a file they do not see.
  */
 import type { LedgerAttachment, LedgerEntry } from '../../../shared/core/record-ledger'
@@ -28,10 +28,11 @@ import { handOverInForce, reviewHandOverOf } from '../../../shared/core/core-typ
 import type { FixedFile } from '../../../shared/core/approvals'
 import { findPrivateScope } from '../../../shared/core/permissions'
 import type { TypeDefinition } from '../../../shared/core/record-types'
-import { driveLinkFileId, isOwnOnlyLinkTarget } from '../../../shared/core/records'
+import { driveLinkFileId, fileLinkKind, isOwnOnlyLinkTarget } from '../../../shared/core/records'
 import type { RecordFileRepo } from '../../ports/record-files'
 import type { Member } from '../access'
 import { ok, refuse, type Outcome } from '../outcome'
+import type { EngineContext } from './context'
 
 /** A Drive file as the member opens it now through ACB (their own Google permission). */
 export type DriveVersionNow =
@@ -195,14 +196,14 @@ export async function compareVersions(files: HandedFileVersions | undefined, mem
 const FIXED_FILES_MAX = 20
 
 /** The files a record links that others than the linker may see at all: never one of a single person's own PC. */
-export function sharedFileTargets(links: ReadonlyArray<{ targetPath: string | null }>): string[] {
+function sharedFileTargets(links: ReadonlyArray<{ targetPath: string | null }>): string[] {
   return [...new Set(links.flatMap(l => (l.targetPath !== null && !isOwnOnlyLinkTarget(l.targetPath) ? [l.targetPath] : [])))]
 }
 
 const targetOf = (f: FixedFile): string => ('kind' in f ? `drive:${f.fileId}` : f.path)
 
 /** The targets whose version `fixed` does not keep. */
-export function notFixed(targets: readonly string[], fixed: readonly FixedFile[] | undefined): string[] {
+function notFixed(targets: readonly string[], fixed: readonly FixedFile[] | undefined): string[] {
   const kept = new Set((fixed ?? []).map(targetOf))
   return targets.filter(t => !kept.has(t))
 }
@@ -246,5 +247,40 @@ export async function withBlob(files: HandedFileVersions | undefined, companyId:
     return blob ? { ...a, blob } : a
   } catch {
     return a
+  }
+}
+
+/**
+ * The versions of the files a record links, for who keeps them with something of their own (an OK request, approvals.ts):
+ * which files, where they are and who reads them are looked up here, as they are at the call. While the company's
+ * records are off there are none to keep, and what was kept cannot be told.
+ */
+export function linkedFileVersions({ deps, companyData, open }: EngineContext) {
+  const at = (member: Member, recordId: string) => {
+    const o = open(member)
+    return o && {
+      targets: sharedFileTargets(o.records.linksFrom([recordId])), reads: o.reader.file,
+      placeOf: filePlace(companyData.forCompany(member.companyId).scopes.listWithRules()),
+    }
+  }
+  return {
+    /** Each file at the version `member` opens now; what cannot be told is left out (`notKept` says so). */
+    async keep(member: Member, recordId: string): Promise<FixedFile[]> {
+      const now = at(member, recordId)
+      return now ? fixVersions(deps.handedFiles, member, now.targets, now.placeOf, now.reads) : []
+    },
+    /** Whether every file kept is still that version, looked at now with `member`'s own permission. */
+    async compare(member: Member, recordId: string, kept: readonly FixedFile[]): Promise<VersionsNow> {
+      const now = at(member, recordId)
+      return now ? compareVersions(deps.handedFiles, member, kept, now.placeOf, now.reads, now.targets) : 'unchecked'
+    },
+    /**
+     * Whether a file `viewer` sees on the record has no version in `kept`. One they may not read is not there for them; a
+     * Drive file's row is every reader's, without its name.
+     */
+    notKept(viewer: Member, recordId: string, kept: readonly FixedFile[] | undefined): boolean {
+      const now = at(viewer, recordId)
+      return !!now && notFixed(now.targets.filter(t => fileLinkKind(t) === 'drive' || now.reads(t)), kept).length > 0
+    },
   }
 }

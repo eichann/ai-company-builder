@@ -103,7 +103,6 @@ import { createAffiliationService } from './services/affiliation'
 import { createRecordFind } from './services/record-find'
 import { createPeopleNames } from './services/people-names'
 import { createRecordEngine, type RecordChange } from './services/record-engine'
-import type { HandedFileVersions } from './services/record-engine/reviewed-files'
 import { createRecordSignal } from './services/record-signal'
 import { companyNow, createNotificationService } from './services/notifications'
 import { createAiRunService } from './services/ai-runs'
@@ -586,13 +585,6 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   const clientActivity = createClientActivityService({ ...repos, ...shared })
   // 業務の関数's confirmed answers: kept by the door's writes, named by a record's 経緯.
   const computeConfirmations = sqliteComputeConfirmations(conn)
-  // A linked file's version now (record-engine/reviewed-files.ts), for the OK of 「見てもらう」 and an OK request's: git for
-  // company files, the looking member's own Google permission for Drive files (the Google connector, built below; called
-  // after construction only).
-  const fileVersions: HandedFileVersions = {
-    blobAt: gitBlobAt,
-    driveNow: (member, fileId) => googleDrive.versionNow(member, fileId),
-  }
   const recordEngine = createRecordEngine({
     ...shared,
     // The function's name only to who uses its plugin: a reader of the record may be somebody else.
@@ -602,7 +594,13 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     }),
     concerned,
     files: gitRecordFileWriter(),
-    handedFiles: fileVersions,
+    // A linked file's version now (record-engine/reviewed-files.ts), for the OK of 「見てもらう」 and an OK request's: git for
+    // company files, the looking member's own Google permission for Drive files (the Google connector, built below; called
+    // after construction only).
+    handedFiles: {
+      blobAt: gitBlobAt,
+      driveNow: (member, fileId) => googleDrive.versionNow(member, fileId),
+    },
     // Is a folder in the company folder? (audit B-M1: a missing one answers like a private one.)
     // Without the shared folder (services/company-folder.ts) the places are the departments (and below them).
     folderExists: async (companyId, path) => {
@@ -723,7 +721,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       plan: (m, actor, recordId, action, b) => recordEngine.planAct(m, actor, recordId, action, b),
       act: (m, actor, recordId, action, b, held, approved) => recordEngine.act(m, actor, recordId, action, b, held, approved),
     },
-    fileVersions,
+    linkedFiles: recordEngine.linkedFiles,
     typeOwner: (companyId, type) => plugins.typeOwner(companyId, type),
     pluginLabel: (companyId, pluginId) => {
       const install = shared.companyData.forCompany(companyId).plugins.install(pluginId)

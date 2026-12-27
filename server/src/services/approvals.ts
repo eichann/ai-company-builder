@@ -33,7 +33,7 @@
  */
 import {
   APPROVER_LABELS, SKILL_PLACED_ACTION, SKILL_SHARE_OPERATION, approvalPayloadCanonical, isPluginOperationPayload, isRecordActionPayload, okApprover, skillShareDestination, skillSharePayload, skillShareText, approvalReasonProblem, isSkillSharePayload, skillShareApproverRule,
-  type ApprovalPayload, type ApproverSpec, type PluginApprovalPayload, type RecordActionApprovalPayload, type SkillShareApprovalPayload,
+  type ApprovalPayload, type ApproverSpec, type FixedFile, type PluginApprovalPayload, type RecordActionApprovalPayload, type SkillShareApprovalPayload,
   isDraftReason,
 } from '../../shared/core/approvals'
 import { MEETING_TYPE } from '../../shared/core/minutes'
@@ -42,7 +42,7 @@ import { isSameOrAncestorPath } from '../../shared/core/paths'
 import { externalToAcb, writeViews } from '../../shared/core/plugins'
 import type { LedgerValue } from '../../shared/core/record-ledger'
 import type { FieldDef, TypeDefinition } from '../../shared/core/record-types'
-import { fileLinkKind, newRecordId, RECORD_ID_RE } from '../../shared/core/records'
+import { newRecordId, RECORD_ID_RE } from '../../shared/core/records'
 import { approvalNext, mayWithdraw, parseApprovalState } from '../../shared/core/approval-machine'
 import { sourceKey, type Source } from '../../shared/core/source-slots'
 import type {
@@ -67,7 +67,6 @@ import type { ConcernedReading } from './record-access'
 import { concernedReadingOf, createApprovalAccess, createSourceOf, roleOfSpec, type ApprovalAccess, type ApprovalFacts, type ApprovalRoleHolders } from './approval-access'
 import { actorGone, audienceOfSources, credentialGone, type ActorInput, type ServiceRecordWriter, type ServiceWriteFailed } from './record-engine'
 import { currentTypes, ensureCoreTypes } from './record-index'
-import { compareVersions, filePlace, fixVersions, notFixed, sharedFileTargets, type FilePlace, type HandedFileVersions } from './record-engine/reviewed-files'
 import { RECORD_NOT_FOUND, RECORDS_DISABLED } from './records'
 import { titleWords } from './plugins'
 import { createJoinOf, type CreateJoin, type MeetingJoinPort, type ReadersOf } from './create-join'
@@ -228,8 +227,13 @@ export interface ApprovalDeps {
     plan(member: Member, actor: ActorInput, recordId: string, action: string, body: unknown): Promise<Outcome<PlannedAction>>
     act(member: Member, actor: ActorInput, recordId: string, action: string, body: unknown, held: HeldInWrite<Refusal>, approved: { okGiven: ReadonlySet<string>; changes: RecordActionApprovalPayload['changes'] }): Promise<Outcome<unknown>>
   }
-  /** How a linked file's version is read now (the record engine's): an OK request keeps them and compares them at the press. */
-  fileVersions?: HandedFileVersions
+  /** The files a record links (the record engine's rule of 「見てもらう」): an OK request keeps their versions and compares them at the press. */
+  linkedFiles: {
+    keep(member: Member, recordId: string): Promise<FixedFile[]>
+    compare(member: Member, recordId: string, kept: readonly FixedFile[]): Promise<'same' | 'changed' | 'cannot-open' | 'unchecked'>
+    /** Whether a file the viewer sees on the record has no version kept. */
+    notKept(viewer: Member, recordId: string, kept: readonly FixedFile[] | undefined): boolean
+  }
   /** The business plugin that owns an ACB type (null: none). */
   typeOwner?: (companyId: string, type: string) => string | null
   /** A business plugin's label as the company installed it (the card's `systemLabel`); null when unknown. */
@@ -697,18 +701,6 @@ export function createApprovalService(deps: ApprovalDeps) {
     }
   }
 
-  /** Where a company file is, and whether `member` reads it, as the folders' rules are now. */
-  function lookingAs(member: Member, handle: CompanyData): [FilePlace, (companyPath: string) => boolean] {
-    const scopes = handle.scopes.listWithRules()
-    return [filePlace(scopes), recordReader(member, scopes).file]
-  }
-
-  /** Whether a record's linked file is there for this viewer (a Drive file's row is every reader's, without its name). */
-  function seesTarget(viewer: Member, handle: CompanyData): (target: string) => boolean {
-    const [, reads] = lookingAs(viewer, handle)
-    return target => fileLinkKind(target) === 'drive' || reads(target)
-  }
-
   /** An OK request's card: the action's values before → after (while the viewer reads the record), and each rule's words. */
   function actionView(viewer: Member, a: Loaded, fp: { payload: RecordActionApprovalPayload; hash: string; version: number }): ApprovalView {
     const handle = companyData.forCompany(viewer.companyId)
@@ -719,8 +711,7 @@ export function createApprovalService(deps: ApprovalDeps) {
     const { first, last } = requestOrigin(handle, a.row.id)
     const pending = a.state === 'pending'
     // Only of files this viewer sees: one they may not read is not there for them, this sentence included.
-    const seen = pending && reads ? sharedFileTargets(handle.records.linksFrom([payload.record.id])).filter(seesTarget(viewer, handle)) : []
-    const filesNotKept = notFixed(seen, payload.files).length > 0 ? [OK_REQUEST_FILES_NOT_KEPT] : []
+    const filesNotKept = pending && reads && deps.linkedFiles.notKept(viewer, payload.record.id, payload.files) ? [OK_REQUEST_FILES_NOT_KEPT] : []
     // The rules whose OK is asked, as written when it was asked: one written otherwise since is not told (its words may
     // no longer be why), and the card says so.
     const asked = payload.rules.map(r => ({ r, rule: def?.rules?.[r.rule] }))
@@ -1205,7 +1196,7 @@ export function createApprovalService(deps: ApprovalDeps) {
         action, args: isObj(b.args) ? b.args as Record<string, LedgerValue> : {}, note: typeof b.note === 'string' ? b.note : '',
         changes: p.changes.map(c => ({ field: c.field, before: c.before, after: c.after })),
         rules: needed.map(n => ({ rule: n.rule, by: n.by, hash: ruleHash(def, n.rule) })),
-        files: await fixVersions(deps.fileVersions, member, sharedFileTargets(handle.records.linksFrom([row.id])), ...lookingAs(member, handle)),
+        files: await deps.linkedFiles.keep(member, row.id),
       }
       const isBundle = implementsInterface(def, 'bundle')
       const audienceNow = () => handle.records.byIds([row.id])[0]?.audience ?? null
@@ -1845,10 +1836,10 @@ export function createApprovalService(deps: ApprovalDeps) {
     if (requester === null) return refuse('forbidden', 'お願いした人がこの操作をできなくなったため、実行していません', { code: 'NOT_ALLOWED' })
     // The files are still the versions the OK was asked for, looked at as the one who asked. Right before the write, whose
     // transaction cannot wait for Google or git; the action runs in it, so nothing waits between the OK and its use.
-    const files = await compareVersions(deps.fileVersions, requester, payload.files ?? [], ...lookingAs(requester, handle), sharedFileTargets(handle.records.linksFrom([payload.record.id])))
+    const files = await deps.linkedFiles.compare(requester, payload.record.id, payload.files ?? [])
     if (files === 'changed') {
-      const sees = seesTarget(member, handle)
-      return stale((payload.files ?? []).every(f => 'kind' in f || sees(f.path)) ? OK_REQUEST_FILE_CHANGED : undefined)
+      const reads = recordReader(member, handle.scopes.listWithRules()).file
+      return stale((payload.files ?? []).every(f => 'kind' in f || reads(f.path)) ? OK_REQUEST_FILE_CHANGED : undefined)
     }
     if (files === 'cannot-open') return refuse('conflict', OK_REQUEST_UNCHECKABLE.error, { code: OK_REQUEST_UNCHECKABLE.code })
     // A conflict, not `unavailable`: the app reads a 5xx as a lost connection and drops the sentence.
