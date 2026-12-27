@@ -35,6 +35,7 @@ interface Result {
   gateGoes: Record<'enter' | 'leave' | 'before', NotOpening>
   noFragment: Record<'askLogin' | 'notOpened' | 'notSeen', NotOpening>
   workerStays: Record<'enter' | 'leave' | 'noAnswer', NotOpening>
+  slowStart: Array<{ at: string; ai: { registered: boolean; started: number }; pressed: string; person: { registered: boolean; started: number; ended: boolean; another: boolean }; after: { ended: boolean; sameAddress: boolean } }>
   withWorker: Array<{
     at: string; controlled: boolean; kept: unknown; entered: boolean; pressed: string; ms: number; cleared: unknown[]; reached: string[]
     ai: { registered: boolean; workers: number; kept: unknown; loggedIn: boolean }
@@ -213,6 +214,15 @@ test('the page is opened without the site\'s service worker, for the AI and for 
     assert.deepEqual(c.cleared, [{ storages: ['serviceworkers'] }, { storages: ['serviceworkers'] }], `${c.at}: once each way`)
     assert.deepEqual(c.reached, ['person by page'], c.at)
     assert.ok(c.ms < 3000, `${c.at}: given back without a wait (${c.ms} ms)`)
+  }
+})
+
+test('the window is the person\'s as the page comes: what the site registers and sends as it starts is refused to the AI\'s page only', { skip }, () => {
+  assert.deepEqual(result.slowStart.map(c => c.at), ['/w/slow', '/w/slow#sec'])
+  for (const c of result.slowStart) {
+    assert.deepEqual([c.ai, c.pressed], [{ registered: false, started: 0 }, 'ok'], c.at)
+    assert.deepEqual(c.person, { registered: true, started: 201, ended: false, another: true }, `${c.at}: before its load ended`)
+    assert.deepEqual(c.after, { ended: true, sameAddress: true }, `${c.at}: the load is not stopped`)
   }
 })
 
