@@ -106,6 +106,7 @@ export function createWorkStories(deps: WorkStoryServiceDeps) {
       if (!found.ok) return found
       const row = Number.isInteger(version) ? found.written.version(found.row.id, version) : null
       if (!row) return refuse('not-found', 'この版は見つかりません', { code: 'STORY_VERSION_NOT_FOUND' })
+      if (row.kind === 'unknown') return refuse('conflict', 'この版は、今の ACB では読めない種類です。管理者に相談してください', { code: 'STORY_VERSION_KIND_UNKNOWN' })
       return ok({ ...lineOf(row), story: row.story === null ? null : JSON.parse(row.story) as WorkStory })
     },
 
@@ -122,7 +123,7 @@ export function createWorkStories(deps: WorkStoryServiceDeps) {
       const { rev, base } = body as { rev?: unknown; base?: unknown }
       if (typeof rev !== 'number' || !Number.isInteger(rev) || rev < 0) return refuse('bad-request', 'rev: the draft you read (0: none)', { code: 'REV_REQUIRED' })
       const { written, row } = found
-      if (base !== null && !(typeof base === 'number' && Number.isInteger(base) && written.version(row.id, base))) {
+      if (base !== null && !(typeof base === 'number' && Number.isInteger(base) && (written.version(row.id, base)?.kind ?? 'unknown') !== 'unknown')) {
         return refuse('bad-request', 'base: a version of this story, or null', { code: 'BAD_BASE' })
       }
       const saved = written.saveDraft({ storyId: row.id, userId: member.userId, base, story: given.text, updatedAt: deps.clock.now() }, rev)

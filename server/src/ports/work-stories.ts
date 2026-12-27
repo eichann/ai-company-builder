@@ -1,3 +1,5 @@
+import type { StoryVersionKind } from '../../shared/core/work-story'
+
 /** What is written of a 「仕事の説明」 (services/work-stories.ts): each person's draft, and the versions. Behind the company handle. */
 export interface WorkStoryDraftRow {
   storyId: string
@@ -14,8 +16,8 @@ export interface WorkStoryDraftRow {
 export interface WorkStoryVersionRow {
   storyId: string
   version: number
-  /** How the work is now, or how it could be. */
-  kind: 'now' | 'proposal'
+  /** 'unknown': a kind this server does not know (a newer one wrote it). */
+  kind: StoryVersionKind | 'unknown'
   base: number | null
   madeBy: string
   madeAt: string
@@ -30,7 +32,7 @@ export interface WorkStoryRepository {
   /** Save over the draft as it was at `seen` (0: there was none). False: it moved meanwhile, nothing written. */
   saveDraft(row: Omit<WorkStoryDraftRow, 'rev'>, seen: number): boolean
   /** False when that number is taken: two at once, one wins. */
-  addVersion(row: Omit<WorkStoryVersionRow, 'story'> & { story: string }): boolean
+  addVersion(row: Omit<WorkStoryVersionRow, 'story' | 'kind'> & { kind: StoryVersionKind; story: string }): boolean
   version(storyId: string, version: number): WorkStoryVersionRow | null
   /** Oldest first. */
   versions(storyId: string): WorkStoryVersionRow[]

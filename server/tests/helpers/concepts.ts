@@ -86,7 +86,7 @@ export const CONCEPTS: readonly Concept[] = [
     },
   },
   {
-    id: 'work-stories', label: '仕事の説明', area: 'records', tables: ['work_story_drafts', 'work_story_versions'],
+    id: 'work-stories', label: '仕事の説明', area: 'records', tables: ['work_story_drafts', 'work_story_versions', 'work_story_version_texts'],
     definition: '人が話した仕事の進め方（流れの図1枚と、番号に付く説明）。書きかけは書いた人だけの物で、渡した版は後から変わらない。',
     differsFrom: {
       'approved-content': '渡した版は、だれかが承認した中身ではない。何も実行せず、送りもしない。',

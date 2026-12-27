@@ -14,6 +14,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import Database from 'better-sqlite3'
 import { initDatabase } from '../../src/db'
 import { sqliteCompanyData } from '../../src/adapters/sqlite/company-data'
+import { restoreCompanyRows } from '../../src/adapters/sqlite/company-archive'
 import { sqliteRecordContentEraser } from '../../src/adapters/sqlite/record-contents'
 import { sqliteTransactions } from '../../src/adapters/sqlite/transactions'
 import { createServices } from '../../src/composition'
@@ -166,12 +167,30 @@ describe('a version', () => {
     ])
     expect(ok(stories().version(m('tanaka'), id, 1)).story).toEqual(GRANT)
     for (const v of [0, 3, Number.NaN, 1.5]) expect(code(stories().version(m('tanaka'), id, v)), String(v)).toBe('STORY_VERSION_NOT_FOUND')
-    for (const change of ["story = '{}'", "kind = 'proposal'", "made_by = 'sato'"]) {
-      expect(() => conn.exec(`UPDATE work_story_versions SET ${change} WHERE version = 1`), change).toThrow(/never rewritten/)
+    for (const table of ['work_story_versions', 'work_story_version_texts']) {
+      // A column added later is kept too: the guard names none.
+      conn.exec(`ALTER TABLE ${table} ADD COLUMN later TEXT`)
+      for (const { name } of conn.prepare(`SELECT name FROM pragma_table_info('${table}')`).all() as { name: string }[]) {
+        expect(() => conn.exec(`UPDATE ${table} SET ${name} = ${name} WHERE version = 1`), `${table}.${name}`).toThrow(/never rewritten/)
+        expect(() => conn.exec(`UPDATE OR REPLACE ${table} SET ${name} = ${name} WHERE version = 1`), `${table}.${name}`).toThrow(/never rewritten/)
+      }
+      expect(() => conn.exec(`INSERT OR REPLACE INTO ${table} SELECT * FROM ${table} WHERE version = 1`), table).toThrow(/never rewritten/)
     }
     // The same number twice (two presses at once): one version, the first.
     expect(sqliteCompanyData(conn).forCompany('a').workStories.addVersion({ ...first, story: '{}' })).toBe(false)
     expect(ok(stories().version(m('tanaka'), id, 1)).story).toEqual(GRANT)
+  })
+
+  it('of a kind this server does not know is neither written nor taken for one it knows', () => {
+    const id = begin()
+    const first = handOver(id, 'tanaka')
+    expect(() => sqliteCompanyData(conn).forCompany('a').workStories.addVersion({ ...first, version: 2, kind: 'later' as 'now' })).toThrow(/no known kind/)
+    // As a newer server would have left it: the table itself takes it.
+    conn.exec("INSERT INTO work_story_version_texts SELECT company_id, story_id, 2, story FROM work_story_version_texts WHERE version = 1")
+    conn.exec("INSERT INTO work_story_versions SELECT company_id, story_id, 2, 'later', 1, made_by, made_at, hash FROM work_story_versions WHERE version = 1")
+    expect(ok(stories().get(m('tanaka'), id)).versions.map(v => v.kind)).toEqual(['now', 'unknown'])
+    expect(code(stories().version(m('tanaka'), id, 2))).toBe('STORY_VERSION_KIND_UNKNOWN')
+    expect(code(stories().saveDraft(m('tanaka'), id, { story: ORDER_NEXT, rev: 1, base: 2 }))).toBe('BAD_BASE')
   })
 })
 
@@ -184,6 +203,25 @@ describe('the company’s switch turned off again', () => {
     expect(stories().version(m('tanaka'), id, 1).ok).toBe(true)
     expect(code(stories().saveDraft(m('tanaka'), id, { story: ORDER_NEXT, rev: 1, base: 1 }))).toBe('FEATURE_OFF')
     expect(ok(stories().get(m('tanaka'), id)).draft).toMatchObject({ rev: 1, story: ORDER })
+  })
+})
+
+describe('a company’s archive', () => {
+  it('put back into an empty server gives every version as it was, an erased one still erased', () => {
+    const id = begin()
+    const gone = begin('tanaka', GRANT)
+    handOver(id, 'tanaka')
+    handOver(id, 'tanaka', ORDER_NEXT, 'proposal', 1)
+    handOver(gone, 'tanaka', GRANT)
+    const own = sqliteCompanyData(conn).forCompany('a')
+    own.workStories.erase(gone)
+    const fresh = new Database(':memory:')
+    initDatabase(fresh)
+    expect(restoreCompanyRows(fresh, 'a', JSON.parse(JSON.stringify(own.archive.exportRows())))).toMatchObject({ ok: true })
+    const back = sqliteCompanyData(fresh).forCompany('a').workStories
+    expect(back.versions(id)).toEqual(own.workStories.versions(id))
+    expect(back.versions(gone)).toMatchObject([{ version: 1, story: null }])
+    expect(back.draftOf(id, 'tanaka')).toEqual(own.workStories.draftOf(id, 'tanaka'))
   })
 })
 
@@ -200,12 +238,14 @@ describe('the operator’s erasure', () => {
       eraser: sqliteRecordContentEraser(conn), companyData, transactions: sqliteTransactions(conn), companyIds: () => ['a'],
       clock: { now: () => TS, nowMs: () => Date.parse(TS) }, writer: { transition: () => { throw new Error('nothing to move') } },
     }).eraseRecord('a', id, 'request-1')
-    const all = JSON.stringify(['work_story_versions', 'work_story_drafts', 'record_contents'].map(t => conn.prepare(`SELECT * FROM ${t}`).all()))
+    const all = JSON.stringify(['work_story_versions', 'work_story_version_texts', 'work_story_drafts', 'record_contents'].map(t => conn.prepare(`SELECT * FROM ${t}`).all()))
     expect(all).not.toContain(ORDER.notes[0].text)
     expect(all).not.toContain(ORDER.title)
     expect(all).toContain(GRANT.notes[0].text)
     expect(ok(stories().get(m('sato'), id))).toMatchObject({ versions: [{ version: 1, erased: true }, { version: 2, erased: true }], draft: null })
     expect(ok(stories().version(m('sato'), id, 1)).story).toBeNull()
+    // Nothing comes back in the place of what was erased.
+    expect(() => conn.prepare("INSERT INTO work_story_version_texts (company_id, story_id, version, story) VALUES ('a', ?, 1, '{}')").run(id)).toThrow(/never rewritten/)
     expect(ok(stories().get(m('tanaka'), other)).draft).toMatchObject({ story: GRANT })
   })
 })
