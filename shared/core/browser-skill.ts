@@ -135,6 +135,11 @@ export type BrowserSkillMethod = 'POST' | 'PUT' | 'PATCH' | 'DELETE'
 export const BROWSER_SKILL_METHODS: readonly BrowserSkillMethod[] = ['POST', 'PUT', 'PATCH', 'DELETE']
 /** What a body's `_method` may say (I4: only on a POST, and only when the frame names it). */
 const OVERRIDE_METHODS = ['PUT', 'PATCH', 'DELETE'] as const
+/**
+ * The method a `_method` names, however it is cased (frameworks write `put` and `PUT` alike); anything else as it is, so it
+ * is compared, refused and shown as what it says. A declared one is kept in this spelling: `delete` is a delete everywhere.
+ */
+export const browserOverrideMethod = (v: string): string => OVERRIDE_METHODS.find(m => m === v.toUpperCase()) ?? v
 
 /**
  * One write target: the method, the path pattern, the exact query (null: the address carries none), at most `max` uses, and
@@ -477,6 +482,7 @@ function writeOf(v: unknown): { id: string | null; write: BrowserSkillWrite } | 
   if (!fields) return 'bad-fields'
   const method = v.method as BrowserSkillMethod
   if ('_method' in fields) {
+    fields._method = browserOverrideMethod(fields._method)
     if (method !== 'POST' || !(OVERRIDE_METHODS as readonly string[]).includes(fields._method)) return 'bad-override'
   }
   // Only a create names what it made: a write that changes something that already exists (another method, an override)

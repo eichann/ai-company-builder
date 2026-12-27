@@ -22,7 +22,7 @@
  * (`key={n}` / `key={x}`, agent-browser.md "A query value not fixed") fits one sent value of its kind, 1–64 plain
  * characters — never an empty or encoded one; everything else stays exact (`browserSkillQueryFits`).
  */
-import { browserMadeSegmentPlace, browserSkillQueryFits, browserSkillQueryProblem, type BrowserSkillWrite } from './browser-skill'
+import { browserMadeSegmentPlace, browserOverrideMethod, browserSkillQueryFits, browserSkillQueryHasPlaceholder, browserSkillQueryProblem, type BrowserSkillWrite } from './browser-skill'
 
 export interface BrowserFrameRequest {
   /** The request's method as sent (upper case). */
@@ -83,6 +83,10 @@ function pathFits(pattern: string, path: string, made: BrowserMadeIds | 'shape' 
   return want.every((p, i) => (p === '' ? got[i] === '' && i === want.length - 1 : segmentFits(p, got[i], made)))
 }
 
+/** The method the body's `_method` names (`browserOverrideMethod`: case apart), null when the body has none. */
+const overrideOf = (request: BrowserFrameRequest): string | null =>
+  Object.prototype.hasOwnProperty.call(request.fields, '_method') ? browserOverrideMethod(request.fields._method) : null
+
 /**
  * Null when the request fits the frame; else why not. `made`: what this run made (the server's record at a permit, the
  * app's copy before asking) — a `{made:<n>}` frame fits only one of those ids (`made` when the path fits otherwise).
@@ -94,12 +98,12 @@ export function browserFrameMismatch(frame: BrowserSkillWrite, request: BrowserF
   if (!pathFits(frame.path, path, made)) return pathFits(frame.path, path, 'shape') ? 'made' : 'path'
   if (frame.query === null ? query !== null : browserSkillQueryProblem(frame.query) !== null || query === null || !browserSkillQueryFits(frame.query, query)) return 'query'
   const declared = frame.fields._method
-  const sent = Object.prototype.hasOwnProperty.call(request.fields, '_method') ? request.fields._method : undefined
+  const sent = overrideOf(request) ?? undefined
   if (declared !== sent) return 'method-override'
   const names = Object.keys(request.fields)
   if (names.some(k => k !== '_method' && !Object.prototype.hasOwnProperty.call(frame.fields, k))) return 'fields'
   for (const [k, v] of Object.entries(frame.fields)) {
-    if (!Object.prototype.hasOwnProperty.call(request.fields, k) || request.fields[k] !== v) return 'fields'
+    if (k !== '_method' && (!Object.prototype.hasOwnProperty.call(request.fields, k) || request.fields[k] !== v)) return 'fields'
   }
   return null
 }
@@ -108,15 +112,15 @@ export function browserFrameMismatch(frame: BrowserSkillWrite, request: BrowserF
  * A plan the AI wrote (ad hoc, approved on the card) is narrower than a reviewed `browser.yaml`: every write path must
  * begin with a literal segment, so a frame can never be "any path" (`/{x}`, `/{n}/{x}`, `/`); and no `{made}` target
  * (`made`: "only what this run made" is a reviewed company Skill's — its parsed place is no wire format either); and no
- * query (`query`: a write with an exact query is a reviewed company Skill's too — a query can change what a write does, and
- * an AI-written plan has nobody but the card to review it); and no `confirm` / `show` (`confirm`: a write the person sends
+ * query with an open value (`query`: `?return={x}` would leave the AI to choose what a query does — an exact one is part of
+ * the address the person sees on the card and approves, compared byte for byte); and no `confirm` / `show` (`confirm`: a write the person sends
  * from ACB is a reviewed company Skill's too). Null when it is.
  */
 export function browserAdhocWritesProblem(writes: readonly BrowserSkillWrite[]): 'wide-path' | 'made' | 'query' | 'confirm' | null {
   // A write the person sends from ACB (`confirm` / `show`) is a reviewed company Skill's: an AI-written plan cannot ask for one.
   if (writes.some(w => w.confirm !== undefined || w.show !== undefined)) return 'confirm'
   if (writes.some(w => w.path.split('/').some(seg => browserMadeSegmentPlace(seg) !== null))) return 'made'
-  if (writes.some(w => w.query !== null)) return 'query'
+  if (writes.some(w => w.query !== null && browserSkillQueryHasPlaceholder(w.query))) return 'query'
   return writes.every((w) => {
     const first = w.path.split('/')[1] ?? ''
     return first !== '' && !first.startsWith('{')
@@ -162,8 +166,7 @@ export function browserNeverReadFits(pattern: string, pathAndQuery: string): boo
  * differ only in a fixed field still name one target (the safe side).
  */
 export function browserWriteTarget(request: BrowserFrameRequest): { method: string; override: string | null; path: string } {
-  const override = Object.prototype.hasOwnProperty.call(request.fields, '_method') ? request.fields._method : null
-  return { method: request.method, override, path: request.path }
+  return { method: request.method, override: overrideOf(request), path: request.path }
 }
 
 type FrameShape = Pick<BrowserSkillWrite, 'method' | 'path' | 'query' | 'fields'>

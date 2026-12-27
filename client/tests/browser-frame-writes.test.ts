@@ -108,6 +108,9 @@ test('only a frame the held write fits, with a unit left: not another path or me
   assert.ok('frame' in fits && fits.frame.frame === 1)
   // The request carries the frame's fixed fields and `_method` only — never the body's other values.
   assert.deepEqual('frame' in fits && fits.request, { method: 'POST', path: '/coupons/12', fields: { _method: 'PUT' } })
+  // However the page cases it, and told to the server as the frame spells it.
+  const small = pickFrame(frames, shape('POST', `https://${HOST}/coupons/12`, FORM, text('_method=put')))
+  assert.deepEqual('frame' in small && small.request.fields, { _method: 'PUT' })
   assert.deepEqual(pickFrame(frames, shape('POST', `https://${HOST}/coupons/12`, FORM, text('_method=DELETE'))), { mismatch: 'method-override' })
   assert.deepEqual(pickFrame([frames[1]], shape('POST', `https://${HOST}/coupons`, FORM, text('_method=DELETE'))), { mismatch: 'method-override' })
   assert.deepEqual(pickFrame(frames, shape('POST', `https://${HOST}/autosave`, JSON_TYPE, text('{}'))), { mismatch: 'path' })
@@ -144,8 +147,12 @@ test('the operator\'s answers are read strictly: a plan only in the preview, an 
   assert.deepEqual(parseWorkAnswer(plan([{ method: 'POST', path: '/coupons', max: 1, fields: { _token: 'a' } }]), { ...ctx, phase: 'preview', adhoc: true }), { problem: 'plan-writes' })
   // "Only what this run made" is a reviewed Skill's: an AI-written plan never carries it.
   assert.deepEqual(parseWorkAnswer(plan([{ id: 'c', method: 'POST', path: '/coupons', max: 1 }, { method: 'POST', path: '/coupons/{made:c}/items', max: 1 }]), { ...ctx, phase: 'preview', adhoc: true }), { problem: 'plan-writes' })
-  // An exact query is a reviewed Skill's too; a plan without one goes to the server's strict parser as it reads it.
-  assert.deepEqual(parseWorkAnswer(plan([{ method: 'POST', path: '/coupons', query: 'return', max: 1 }]), { ...ctx, phase: 'preview', adhoc: true }), { problem: 'plan-writes' })
+  // A query only with its exact value, which the card shows and the server's strict parser reads; a plan without one names none.
+  assert.deepEqual(parseWorkAnswer(plan([{ method: 'POST', path: '/coupons', query: 'return={x}', max: 1 }]), { ...ctx, phase: 'preview', adhoc: true }), { problem: 'plan-writes' })
+  const exact = parseWorkAnswer(plan([{ method: 'POST', path: '/coupons', query: 'id=4', max: 1, fields: { _method: 'delete' } }]), { ...ctx, phase: 'preview', adhoc: true })
+  assert.deepEqual('answer' in exact && exact.answer.do === 'plan' && exact.answer.writes, [{ method: 'POST', path: '/coupons', query: 'id=4', max: 1, fields: { _method: 'DELETE' } }])
+  const line = workPlanAddresses([frame({ path: '/coupons', query: 'id=4', fields: { _method: 'DELETE' } })])[0]
+  assert.ok(line.includes('/coupons?id=4') && line.includes('消す'), line)
   const read = parseWorkAnswer(plan([{ method: 'POST', path: '/coupons', max: 1, fields: { kind: 'a' } }]), { ...ctx, phase: 'preview', adhoc: true })
   assert.ok('answer' in read && read.answer.do === 'plan' && read.answer.writes)
   const sent = JSON.parse(JSON.stringify({ domain: HOST, writes: (read.answer as { writes: unknown }).writes }))
@@ -622,6 +629,8 @@ interface WorkWorld {
   ownWords?: OwnWords | null
   askPerson?: (questions: ChoiceQuestion[]) => ChoiceResult
   asked?: ChoiceQuestion[][]
+  /** A button of the page's form, by where it says it sends. */
+  sends?: BrowserPageSnapshot['elements'][number]['sends']
 }
 
 const SCREEN_MARKER = 'ACB-SCREEN-4b9d'
@@ -651,7 +660,7 @@ function workWorld(over: Partial<WorkWorld> = {}) {
       if (++snapshots === w.saveOnSnapshot && hooks) {
         void hooks.holdWrite(held(w.site, 'POST', '/coupons', JSON_TYPE, '{"title":"自動"}', () => new Promise<void>(r => setTimeout(r, w.siteDelayMs ?? 0))))
       }
-      return { ...snapshot('', w.signInFrom !== undefined && snapshots >= w.signInFrom, w.files !== undefined), ...(w.framesUnread ? { framesUnread: w.framesUnread } : {}) }
+      return { ...snapshot('', w.signInFrom !== undefined && snapshots >= w.signInFrom, w.files !== undefined), ...(w.framesUnread ? { framesUnread: w.framesUnread } : {}), ...(w.sends ? { elements: [{ ref: 0, role: 'button' as const, name: '保存', logLabel: '保存', sends: w.sends }] } : {}) }
     },
     // The screen of this moment (memory only, for the operator): a marker no other channel could carry by chance.
     async screenshot() { w.calls.push('screenshot'); return { mediaType: 'image/jpeg', data: new TextEncoder().encode(`${SCREEN_MARKER}-${++shots}`) } },
@@ -826,6 +835,22 @@ test('an AI that cannot be started on this computer: no card, nothing asked of t
     assert.equal(await tool.execute({ site: HOST, task: 'クーポンを作って', items: [] }), BROWSER_OPERATOR_REFUSED_WORDS[refusedCli])
     assert.deepEqual([cards, w.site.requests, w.calls.filter(c => c.startsWith('step'))], [[], [], []])
   }
+})
+
+test('a plan for a form no plan can name ends before the card: nothing is asked of the person, and the frames run never starts', async () => {
+  const run = async (sends: NonNullable<WorkWorld['sends']>) => {
+    const { w, tool, cards, wiring } = workWorld({ answers: [PLAN], sends })
+    const words = tool.execute({ site: HOST, task: 'クーポンを作って', items: ['名前', '番号'] })
+    for (let i = 0; i < 50 && cards.length === 0; i++) await new Promise(resolve => setTimeout(resolve, 5))
+    if (cards[0] === FRAME_RUN) await wiring.cancel(COMPANY, FRAME_RUN)
+    const said = await words
+    return { words: said, view: wiring.previewCard('u-1', COMPANY, cards[0]), started: w.calls.some(c => c.startsWith('frameStart')) }
+  }
+  const no = await run({ path: '/coupons', cannotPlan: true })
+  assert.equal(no.started, false)
+  assert.ok(no.words.includes(W.stoppedBy['form-address']), no.words)
+  assert.ok(JSON.stringify(no.view ?? null).includes(W.stoppedBy['form-address']), JSON.stringify(no.view))
+  assert.equal((await run({ path: '/coupons' })).started, true)
 })
 
 test('an ad-hoc plan writes only after the card\'s ［任せる］: the AI\'s path cannot approve, the value never leaves the wiring', async () => {

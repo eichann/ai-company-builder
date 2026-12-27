@@ -56,6 +56,7 @@ import type { ChoiceQuestion, ChoiceResult } from '../../../shared/choice-prompt
 import { createFrameWriter, type FrameWriteRecord, type PressAsk, type PromiseAsk, type WriterApplication, type WriterPress, type WriterPromise } from './frame-writes'
 import { BROWSER_PRESS_HOLD_MS } from '../../../../shared/core/browser-press'
 import { pressValueShowable, WORK_VALUE_ASK, workPlanPromiseValues, workValueQuestion } from '../../../shared/browser-frame-writes'
+import { createFormSends } from '../../../shared/browser-form-sends'
 import { browserPromiseState, browserPromiseValueKey, buildBrowserRunPromise, type BrowserRunPromiseAddition, type BrowserRunPromiseInput } from '../../../../shared/core/browser-run-promise'
 import { createWorkCards, stopAsks, type WorkCard, type WorkCardsDeps, type WorkRequest } from './work-cards'
 import type { BrowserFramesApi, BrowserLinesAnswer, BrowserRunsApi } from './lines-api'
@@ -489,18 +490,20 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       if (!frameRun || frameRun.needsApproval) {
         const previewFinished = { ok: false }
         const previewRan: { runId: string | null } = { runId: null }
+        const forms = createFormSends()
         const previewed = await runOperator({
           phase: 'preview', userId, companyId, host, win, operator, cli: resolved.cli, task: operatorTask, person, skill: skillRun, plan: null, items: operatorItems, steps, files: labelled.map(l => l.label), ...(typesLabel ? { typesLabel } : {}),
           adhoc: frameRun === null, frames: frameRun ? workFrames(frameRun.frames) : null, frameRunId: frameRun?.runId ?? null,
           cut, current, whyNot, conversation, neverReadFits, accountMarker: marker(), writer: null, trail: previewTrail, finished: previewFinished, ran: previewRan,
-          onEntered: seeAccountInPreview,
+          onEntered: seeAccountInPreview, onPage: forms.saw,
         })
         if (previewed.kind === 'refused') return said(previewed.words)
         // A preview that ended without a plan still leaves the member a card: why it stopped (the fixed words) and what the
         // operator tried (its trail), named by the preview's operator run (incident 2026-11-27: a need-person stop left nothing).
         const previewEnd: WorkEnd | null = previewed.kind === 'end' ? previewed.end
           : previewed.answer.do === 'stop' ? { kind: 'stopped', why: previewed.answer.why }
-            : previewed.answer.do === 'plan' ? null : { kind: 'stopped', why: 'operator' }
+            : previewed.answer.do !== 'plan' ? { kind: 'stopped', why: 'operator' }
+              : forms.cannotSend(previewed.answer.writes ?? []) ? { kind: 'stopped', why: 'form-address' } : null
         // Its operator's question (need-person) or the window (need-login) goes first on that card, never to the AI.
         const previewNext = previewEnd && previewed.kind === 'answer' && previewed.answer.do === 'stop'
           ? workStopNext(previewEnd, operatorQuestion(previewed.answer, previewTrail)) : previewEnd ? workStopNext(previewEnd, null) : null
@@ -518,6 +521,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         if (previewed.kind === 'end') return withFrames(workWordsForAi(previewed.end, input.items, [], [], false, [], buttons))
         if (previewed.answer.do === 'stop') return withFrames(workWordsForAi({ kind: 'stopped', why: previewed.answer.why }, input.items, previewed.answer.unread, [], asked, [], buttons))
         if (previewed.answer.do !== 'plan') return said(W.failed)
+        if (previewEnd) return withFrames(workWordsForAi(previewEnd, input.items, previewed.answer.unread, [], false, [], buttons))
         plan = previewed.answer
         // The page it opened on showed no account: the one it ended on. Neither does: the work's own first reading decides.
         if (account.first === undefined) await seeAccountInPreview()
