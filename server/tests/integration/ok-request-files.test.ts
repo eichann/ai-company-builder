@@ -3,9 +3,9 @@
  * asked (services/record-engine/reviewed-files.ts, the one rule of 「見てもらう」 too). On the real services, database and
  * git, with the fake Google behind the practice redirect.
  */
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { execFileSync } from 'child_process'
-import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs'
+import { cpSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'fs'
 import { dirname, join } from 'path'
 import { hashCanonical } from '../../src/lib/content-hash'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
@@ -37,18 +37,26 @@ const owner = { companyId: CO, userId: 'okf-owner', role: 'owner' }
 let app: Json, services: Json, db: Json
 let google: FakeGoogle
 let stopGoogle: () => Promise<void>
-let workDir: string, bare: string, clone: string
+let workDir: string, bare: string, clone: string, privateClone: string, privateBare: string
 const driveFile = GOOGLE_SEED.handNotesPdf
 
 const git = (args: string[], cwd?: string) => execFileSync('git', args, { cwd, encoding: 'utf8' })
 /** A file of the shared folder as a member's sync leaves it on the server (null: deleted). */
-function synced(path: string, text: string | null) {
+function synced(path: string, text: string | null | { movedTo: string }) {
   const at = join(clone, path)
-  if (text === null) rmSync(at)
+  if (text !== null && typeof text === 'object') renameSync(at, join(clone, text.movedTo))
+  else if (text === null) rmSync(at)
   else { mkdirSync(dirname(at), { recursive: true }); writeFileSync(at, text) }
   git(['add', '-A'], clone)
   git(['commit', '-q', '-m', 'sync'], clone)
   git(['push', '-q', bare, 'HEAD:main'], clone)
+}
+/** 役員室, a private folder of Sato and Tanaka: its file in its own repository. */
+function privately(text: string) {
+  writeFileSync(join(privateClone, '見積書.md'), text)
+  git(['add', '-A'], privateClone)
+  git(['commit', '-q', '-m', 'sync'], privateClone)
+  git(['push', '-q', privateBare, 'HEAD:main'], privateClone)
 }
 async function call(opts: { user?: string | null; method: string; path: string; body?: unknown }) {
   currentUser.id = opts.user ?? null
@@ -60,7 +68,8 @@ const stateOf = (id: string) => {
   return { version: row.version as number, discount: JSON.parse(row.fields).discount ?? null }
 }
 const bridge = (m: Json, op: string, args: Json) => services.operationsDoor.bridge(m, { pluginId: 'sample-flow', version: VERSION, op, args })
-async function dealWith(...links: Array<{ path: string } | { target: { kind: 'drive'; fileId: string } }>): Promise<string> {
+type FileLink = { path: string } | { target: { kind: 'drive'; fileId: string } }
+async function dealWith(...links: FileLink[]): Promise<string> {
   const made = services.recordEngine.create(sato, { kind: 'human' }, { type: 'deal', title: '見本製作所', fields: { assignee: sato.userId, stage: 'proposal' } })
   expect(made.ok, JSON.stringify(made)).toBe(true)
   const id = made.value.record.id as string
@@ -79,6 +88,11 @@ const cardOf = async (m: Json, id: string): Promise<Json> => (await services.app
 const press = async (id: string) => services.approvals.approve(tanaka, id, { hash: (await cardOf(tanaka, id)).hash, reason: '確かめました' }, { showsOkReasons: true })
 const askedState = async (id: string) => (await bridge(sato, 'records.ok_status', { approvalId: id })).value.value.state
 const drive = () => ({ target: { kind: 'drive' as const, fileId: driveFile } })
+const EXCEL = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+/** What the request keeps in its 経緯: read by everyone who reads the request. */
+const historyOf = (id: string) => JSON.stringify(db.prepare('SELECT * FROM record_ledger WHERE company_id = ? AND record_id = ?').all(CO, id))
+/** The file links follow what the last sync renamed. */
+const indexed = () => services.records.refreshIndex(owner)
 
 beforeAll(async () => {
   workDir = makeTempDir('acb-okf-')
@@ -117,16 +131,24 @@ actions:
   }
   bare = join(process.env.REPOS_DIR!, `${CO}.git`)
   git(['init', '-q', '--bare', '--initial-branch=main', bare])
+  // `--template=`: none of this machine's own hooks (a secrets scan may take a minute on a busy one).
   clone = join(workDir, 'clone')
-  git(['init', '-q', '--initial-branch=main', clone])
+  git(['init', '-q', '--template=', '--initial-branch=main', clone])
   git(['config', 'user.name', 'test'], clone)
   git(['config', 'user.email', 'test@example.com'], clone)
   synced(PATH, '見積 100万円\n')
+  privateClone = join(workDir, 'private-clone')
+  privateBare = (await import('../../src/lib/private-folders')).privateRepoPath(CO, 'okf-board-repo')
+  mkdirSync(dirname(privateBare), { recursive: true })
+  git(['init', '-q', '--bare', '--initial-branch=main', privateBare])
+  git(['init', '-q', '--template=', '--initial-branch=main', privateClone])
+  git(['config', 'user.name', 'test'], privateClone)
+  git(['config', 'user.email', 'test@example.com'], privateClone)
 
   services = (await import('../../src/composition')).services
   await services.pluginShelf.load()
-  expect((await services.plugins.install(owner, 'sample-flow', { version: VERSION, keyId: null })).ok).toBe(true)
-  expect((await services.plugins.setEnabled(owner, 'sample-flow', { enabled: true })).ok).toBe(true)
+  expect(await services.plugins.install(owner, 'sample-flow', { version: VERSION, keyId: null })).toMatchObject({ ok: true })
+  expect(await services.plugins.setEnabled(owner, 'sample-flow', { enabled: true })).toMatchObject({ ok: true })
   expect((await services.pluginRoles.assign(owner, 'sample-flow', 'sales_manager', { userIds: [tanaka.userId] })).ok).toBe(true)
 
   const { Hono } = await import('hono')
@@ -156,7 +178,7 @@ afterAll(async () => {
 
 beforeEach(() => { synced(PATH, `見積 100万円 ${Math.random()}\n`) })
 
-const FILE_CHANGED = 'お願いの後に、付いているファイルが変わりました'
+const FILE_CHANGED = 'お願いの後に、付いているファイルが変わったか、移されました'
 const NOT_KEPT = '付いているファイルが、お願いの後に変わっていないかは確かめられません'
 
 describe('an OK is for the files as they were when it was asked', () => {
@@ -195,6 +217,93 @@ describe('an OK is for the files as they were when it was asked', () => {
     expect(stateOf(deal)).toEqual(before)
   })
 
+  describe('a Drive file ACB reads no content of (Excel, Word, an image)', () => {
+    beforeEach(() => google.setDriveFileBytes(driveFile, Buffer.from('PK sheet 1'), EXCEL))
+    afterEach(() => google.setDriveFileBytes(driveFile, Buffer.from('%PDF-1.4\n%%EOF\n'), 'application/pdf'))
+
+    it('its content changed after the request: nothing is written', async () => {
+      const deal = await dealWith(drive())
+      const id = await ask(deal)
+      expect((await cardOf(tanaka, id)).glance.reasons.join()).not.toContain(NOT_KEPT)
+      const before = stateOf(deal)
+      google.editDriveFile(driveFile, 'PK sheet 2')
+      expect(await press(id)).toMatchObject({ ok: false, body: { code: 'APPROVAL_STALE', error: expect.stringContaining(FILE_CHANGED) } })
+      expect(stateOf(deal)).toEqual(before)
+    })
+
+    it('unchanged, or only renamed there: the OK goes through', async () => {
+      const deal = await dealWith(drive())
+      const id = await ask(deal)
+      google.renameDriveFile(driveFile, '見積書（最新）.xlsx')
+      expect((await press(id)).ok).toBe(true)
+    })
+  })
+
+  it('a company file moved with its content as it was: the OK goes through; moved and rewritten: nothing is written', async () => {
+    const [moved, rewritten] = ['営業部/見積書 1月.md', '営業部/見積書 2月.md']
+    const deal = await dealWith({ path: PATH })
+    await indexed()
+    const id = await ask(deal)
+    synced(PATH, { movedTo: moved })
+    await indexed()
+    expect((await press(id)).ok).toBe(true)
+    const again = await ask(deal, 25)
+    synced(moved, { movedTo: rewritten })
+    await indexed()
+    synced(rewritten, '見積 900万円\n')
+    expect(await press(again)).toMatchObject({ ok: false, body: { code: 'APPROVAL_STALE', error: expect.stringContaining(FILE_CHANGED) } })
+    expect(stateOf(deal).discount).toBe(20)
+  })
+
+  it('gone, with another linked file of the same content: that one is no new place of it', async () => {
+    const copy = '営業部/見積書の写し.md'
+    synced(PATH, '同じ中身\n')
+    synced(copy, '同じ中身\n')
+    const deal = await dealWith({ path: PATH }, { path: copy })
+    const id = await ask(deal)
+    synced(PATH, null)
+    expect(await press(id)).toMatchObject({ ok: false, body: { code: 'APPROVAL_STALE' } })
+  })
+
+  it('that a file changed is answered to the one who pressed, never kept where others read it', async () => {
+    const deal = await dealWith({ path: PATH })
+    const id = await ask(deal)
+    synced(PATH, '見積 900万円\n')
+    expect(JSON.stringify(await press(id))).toContain(FILE_CHANGED)
+    expect(historyOf(id)).not.toContain('ファイル')
+    expect((await cardOf(sato, id)).outcome.note).toContain('もう一度お願いしてください')
+  })
+
+  it('a file of a private folder, in that folder\'s own repository: unchanged it goes through, changed nothing is written', async () => {
+    const path = '役員室/見積書.md'
+    // Linked while the folder was everyone's; a private folder of the two afterwards.
+    synced(path, '見積 100万円\n')
+    const deal = await dealWith({ path })
+    const now = new Date().toISOString()
+    db.prepare("INSERT INTO scopes (id, company_id, path, kind, repo_id, created_at) VALUES ('okf-board', ?, '役員室', 'folder', 'okf-board-repo', ?)").run(CO, now)
+    for (const [id, type, who, may] of [['okf-board-all', 'everyone', null, 0], ['okf-board-sato', 'user', sato.userId, 1], ['okf-board-tanaka', 'user', tanaka.userId, 1]]) {
+      db.prepare("INSERT INTO scope_rules (id, company_id, scope_id, subject_type, subject_id, can_read, can_write, created_at) VALUES (?, ?, 'okf-board', ?, ?, ?, ?, ?)").run(id, CO, type, who, may, may, now)
+    }
+    privately('見積 100万円\n')
+    expect((await press(await ask(deal))).ok).toBe(true)
+    const id = await ask(deal, 25)
+    privately('見積 900万円\n')
+    expect(await press(id)).toMatchObject({ ok: false, body: { code: 'APPROVAL_STALE' } })
+    expect(stateOf(deal).discount).toBe(20)
+  })
+
+  it('a file only its owner sees (.personal/): never in the request, and nothing of it is told', async () => {
+    const own = '営業部/.personal/メモ.md'
+    synced(own, `${Math.random()}\n`)
+    const deal = await dealWith({ path: own })
+    const id = await ask(deal)
+    const { canonical } = db.prepare("SELECT canonical FROM fixed_payloads WHERE company_id = ? AND owner_kind = 'approval' AND owner_id = ?").get(CO, id) as { canonical: string }
+    expect(JSON.parse(canonical).files).toEqual([])
+    for (const who of [sato, tanaka]) expect(JSON.stringify(await cardOf(who, id))).not.toMatch(/personal|ファイル/)
+    synced(own, '書き直した\n')
+    expect((await press(id)).ok).toBe(true)
+  })
+
   it('another file of the folder changed: the OK goes through', async () => {
     const deal = await dealWith({ path: PATH })
     const id = await ask(deal)
@@ -210,7 +319,8 @@ describe('an OK is for the files as they were when it was asked', () => {
     const spy = vi.spyOn(services.googleDrive, 'versionNow').mockResolvedValue({ kind: 'busy' })
     try {
       const r = await press(id)
-      expect(r).toMatchObject({ ok: false, body: { code: 'OK_REQUEST_UNCHECKED' } })
+      // A conflict (409): the app drops the words of a 5xx.
+      expect(r).toMatchObject({ ok: false, kind: 'conflict', body: { code: 'OK_REQUEST_UNCHECKED' } })
       expect(JSON.stringify(r)).not.toContain('ファイル')
       spy.mockResolvedValue({ kind: 'cannot-open' })
       expect(await press(id)).toMatchObject({ ok: false, body: { code: 'OK_REQUEST_UNCHECKABLE' } })

@@ -145,9 +145,12 @@ export const SKILL_ASK_SUPERSEDED = { code: 'SKILL_ASK_SUPERSEDED', error: 'こ�
 /** An OK request is for an action alone: no files, decision or OK statement of its own (they wait on more than the write). */
 export const OK_REQUEST_PLAIN = { code: 'OK_REQUEST_PLAIN', error: 'OK のお願いには、ファイル・つながり・判断の材料は付けられません。値の変更だけでお願いしてください。' }
 export const OK_REQUEST_PRIVATE = { code: 'OK_REQUEST_PRIVATE', error: '見られる人を決めた記録では、OK をお願いできません。見られる人の中で相談してください。' }
-export const OK_REQUEST_STALE = { code: 'APPROVAL_STALE', error: 'お願いした後に記録や決まりが変わったため、このお願いでは変えていません。もう一度お願いしてください。' }
-/** The file changed after the request, to an approver who sees every file it keeps (else the sentence above, which names none). */
-export const OK_REQUEST_FILE_CHANGED = 'お願いの後に、付いているファイルが変わりました。何も変えていません。いまの中身で、もう一度お願いが必要です。'
+export const OK_REQUEST_STALE = { code: 'APPROVAL_STALE', error: 'お願いした後に中身や決まりが変わったため、このお願いでは変えていません。もう一度お願いしてください。' }
+/**
+ * The file changed after the request, answered to an approver who sees every file it keeps (else the sentence above,
+ * which names none). Never kept in the 経緯: others who read the request may not see the file.
+ */
+export const OK_REQUEST_FILE_CHANGED = 'お願いの後に、付いているファイルが変わったか、移されました。何も変えていません。いまの中身で、もう一度お願いが必要です。'
 /** Never of a file: the approver may not see the one it is about. */
 export const OK_REQUEST_UNCHECKED = { code: 'OK_REQUEST_UNCHECKED', error: 'お願いの中身を、いまは確かめられませんでした。何も変えていません。少し待ってから、もう一度押してください。' }
 export const OK_REQUEST_UNCHECKABLE = { code: 'OK_REQUEST_UNCHECKABLE', error: 'お願いの中身を確かめられないため、何も変えていません。お願いした人に、もう一度お願いしてもらってください。' }
@@ -1830,7 +1833,7 @@ export function createApprovalService(deps: ApprovalDeps) {
     const stale = async (why: string = OK_REQUEST_STALE.error): Promise<Outcome<{ approval: ApprovalView }>> => {
       const next = approvalNext(a.state, 'mark_stale')
       const t = next.ok ? writer.transition(member.companyId, {
-        recordId: a.row.id, action: 'mark_stale', expectedVersion: a.version, to: next.to, fields: { next_actor: null }, actor: approverActor, note: why, notify: [a.requestedBy],
+        recordId: a.row.id, action: 'mark_stale', expectedVersion: a.version, to: next.to, fields: { next_actor: null }, actor: approverActor, note: OK_REQUEST_STALE.error, notify: [a.requestedBy],
       }) : null
       if (!t?.ok) logError('approvals', 'Marking an OK request stale failed', undefined, { company: logId(member.companyId) })
       const v = await view(member, load(member, a.row.id) ?? a)
@@ -1842,13 +1845,14 @@ export function createApprovalService(deps: ApprovalDeps) {
     if (requester === null) return refuse('forbidden', 'お願いした人がこの操作をできなくなったため、実行していません', { code: 'NOT_ALLOWED' })
     // The files are still the versions the OK was asked for, looked at as the one who asked. Right before the write, whose
     // transaction cannot wait for Google or git; the action runs in it, so nothing waits between the OK and its use.
-    const files = await compareVersions(deps.fileVersions, requester, payload.files ?? [], ...lookingAs(requester, handle))
+    const files = await compareVersions(deps.fileVersions, requester, payload.files ?? [], ...lookingAs(requester, handle), sharedFileTargets(handle.records.linksFrom([payload.record.id])))
     if (files === 'changed') {
       const sees = seesTarget(member, handle)
       return stale((payload.files ?? []).every(f => 'kind' in f || sees(f.path)) ? OK_REQUEST_FILE_CHANGED : undefined)
     }
     if (files === 'cannot-open') return refuse('conflict', OK_REQUEST_UNCHECKABLE.error, { code: OK_REQUEST_UNCHECKABLE.code })
-    if (files === 'unchecked') return refuse('unavailable', OK_REQUEST_UNCHECKED.error, { code: OK_REQUEST_UNCHECKED.code })
+    // A conflict, not `unavailable`: the app reads a 5xx as a lost connection and drops the sentence.
+    if (files === 'unchecked') return refuse('conflict', OK_REQUEST_UNCHECKED.error, { code: OK_REQUEST_UNCHECKED.code })
     const actor: ActorInput = { kind: 'human', via: { plugin: payload.plugin.id, version: payload.plugin.version }, conversationId: null }
     const approverNow = (): boolean => {
       const now = memberNow(deps.roleOf, member.companyId, member.userId)

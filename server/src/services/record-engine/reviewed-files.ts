@@ -109,23 +109,67 @@ export async function checkReviewedFiles(files: HandedFileVersions | undefined, 
 /** `cannot-open`: `member` opens one no longer; `unchecked`: one could not be told now (Google busy, git failing). */
 export type VersionsNow = 'same' | 'changed' | 'cannot-open' | 'unchecked'
 
-/** Whether every file is still the version kept, looked at now with `member`'s own permission: the one comparison. */
-export async function compareVersions(files: HandedFileVersions | undefined, member: Member, kept: ReadonlyArray<LedgerAttachment | FixedFile>, placeOf: FilePlace, reads: (companyPath: string) => boolean): Promise<VersionsNow> {
+/** Drive files are read this many at a time (each up to 10 MB in memory), all of them within this long: the app waits 30 s for a press. */
+const DRIVE_AT_ONCE = 5
+const DRIVE_WAIT_MS = 12_000
+
+/** Each Drive file as `member` opens it now; one not answered within `DRIVE_WAIT_MS` is `busy` (it cannot be told now). */
+async function openDrive(files: HandedFileVersions, member: Member, fileIds: readonly string[]): Promise<(fileId: string) => DriveVersionNow> {
+  const left = [...new Set(fileIds)]
+  const answers = new Map<string, DriveVersionNow>()
+  let late = false
+  const read = async () => {
+    for (let id = left.shift(); id !== undefined && !late; id = left.shift()) answers.set(id, await files.driveNow(member, id))
+  }
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    await Promise.race([
+      Promise.all(Array.from({ length: Math.min(DRIVE_AT_ONCE, left.length) }, read)),
+      new Promise(done => { timer = setTimeout(done, DRIVE_WAIT_MS) }),
+    ])
+  } finally {
+    late = true
+    clearTimeout(timer)
+  }
+  const told = new Map(answers)
+  return id => told.get(id) ?? { kind: 'busy' }
+}
+
+/**
+ * Whether a revision says by itself which content it is: a binary file's `headRevisionId` (new bytes, new revision; a
+ * rename or a move keeps it), never a Google document's `version:<n>`, which moves with changes nobody sees (google-drive.md).
+ */
+const revisionTells = (revisionId: string) => !revisionId.startsWith('version:')
+
+/**
+ * Whether every file is still the version kept, looked at now with `member`'s own permission: the one comparison. A file
+ * kept without its content's sha256 (Excel, Word, an image: ACB reads no text of it) is compared by its revision.
+ * `linkedNow`: the files the record links now — a company file kept that is no longer there passes when the record's
+ * link followed it to another place with the same content (record-index.ts `followRenames`).
+ */
+export async function compareVersions(files: HandedFileVersions | undefined, member: Member, kept: ReadonlyArray<LedgerAttachment | FixedFile>, placeOf: FilePlace, reads: (companyPath: string) => boolean, linkedNow: readonly string[] = []): Promise<VersionsNow> {
   if (kept.length === 0) return 'same'
   if (!files) return 'unchecked'
   let changed = false
   let cannotOpen = false
   let unchecked = false
+  const driveNow = await openDrive(files, member, kept.flatMap(a => ('kind' in a ? [a.fileId] : [])))
   for (const a of kept) {
     if (!('kind' in a)) continue
-    const now = await files.driveNow(member, a.fileId)
+    const now = driveNow(a.fileId)
     if (now.kind === 'cannot-open') { cannotOpen = true; continue }
     if (now.kind === 'busy') { unchecked = true; continue }
-    // A Google document's `version:<n>` moves with changes nobody sees (google-drive.md): its content decides alone.
-    const document = a.revisionId.startsWith('version:')
-    if (!document && now.revisionId !== a.revisionId) { changed = true; continue }
+    if (revisionTells(a.revisionId) && now.revisionId !== a.revisionId) { changed = true; continue }
+    if (a.sha256 === null) continue
     if (now.sha256 === null) { unchecked = true; continue }
     if (now.sha256 !== a.sha256) changed = true
+  }
+  const blobNow = (companyPath: string) => { const { repo, path } = placeOf(companyPath); return files.blobAt(member.companyId, repo, path, 'now') }
+  const keptPaths = new Set(kept.flatMap(a => ('kind' in a ? [] : [a.path])))
+  const followed = linkedNow.filter(t => driveLinkFileId(t) === null && !keptPaths.has(t) && reads(t))
+  const movedWith = async (blob: string) => {
+    for (const t of followed) if (await blobNow(t) === blob) return true
+    return false
   }
   for (const a of kept) {
     if ('kind' in a) continue
@@ -133,8 +177,8 @@ export async function compareVersions(files: HandedFileVersions | undefined, mem
     const { repo, path } = placeOf(a.path)
     try {
       const was = 'commit' in a ? a.blob ?? await files.blobAt(member.companyId, repo, path, a.commit) : a.blob
-      const is = await files.blobAt(member.companyId, repo, path, 'now')
-      if (was === null || is !== was) changed = true
+      const is = await blobNow(a.path)
+      if (was === null || (is !== was && !(is === null && await movedWith(was)))) changed = true
     } catch {
       unchecked = true
     }
@@ -144,7 +188,7 @@ export async function compareVersions(files: HandedFileVersions | undefined, mem
   return cannotOpen ? 'cannot-open' : changed ? 'changed' : unchecked ? 'unchecked' : 'same'
 }
 
-/** Most files whose version one OK request keeps (a Drive file's content is read for it); more are said on the card. */
+/** Most files whose version one OK request keeps (a Drive file is read for it); more are said on the card. */
 const FIXED_FILES_MAX = 20
 
 /** The files a record links that others than the linker may see at all: never one of a single person's own PC. */
@@ -167,11 +211,13 @@ export function notFixed(targets: readonly string[], fixed: readonly FixedFile[]
 export async function fixVersions(files: HandedFileVersions | undefined, member: Member, targets: readonly string[], placeOf: FilePlace, reads: (companyPath: string) => boolean): Promise<FixedFile[]> {
   const fixed: FixedFile[] = []
   if (!files) return fixed
-  for (const target of targets.slice(0, FIXED_FILES_MAX)) {
+  const looked = targets.slice(0, FIXED_FILES_MAX)
+  const driveNow = await openDrive(files, member, looked.flatMap(t => driveLinkFileId(t) ?? []))
+  for (const target of looked) {
     const fileId = driveLinkFileId(target)
     if (fileId !== null) {
-      const now = await files.driveNow(member, fileId)
-      if (now.kind === 'opened' && now.revisionId && now.sha256) fixed.push({ kind: 'drive', fileId, revisionId: now.revisionId, sha256: now.sha256 })
+      const now = driveNow(fileId)
+      if (now.kind === 'opened' && now.revisionId && (now.sha256 || revisionTells(now.revisionId))) fixed.push({ kind: 'drive', fileId, revisionId: now.revisionId, sha256: now.sha256 })
       continue
     }
     if (!reads(target)) continue
