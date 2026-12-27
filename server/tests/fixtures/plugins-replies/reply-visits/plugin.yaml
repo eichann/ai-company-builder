@@ -1,0 +1,16 @@
+# A visit's day asked by mail: its step starts when the answer to that mail comes.
+id: reply-visits
+label: 見本の訪問の日取り
+version: 1.0.0
+kind: official
+contract: 3
+types: [visit]
+steps:
+  read_day:
+    label: 希望の日を読み取る
+    when: { mail_reply: { about: visit, personal_info: not_used } }
+    start: ai_turn
+    procedure: { default: steps/read_day.md, overridable: true }
+    tools: [records]
+    actions: [visit.note_day]
+    creates: []

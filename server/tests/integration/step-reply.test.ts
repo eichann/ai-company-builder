@@ -1,0 +1,330 @@
+/**
+ * A business plugin's step started by the answer to a mail (`when: { mail_reply }`), from the mail a person sends in ACB to
+ * the run on their PC — the composition's own wiring and the fake Google, with two businesses that have nothing in common (a
+ * visit's day, the papers missing from an entry): what differs is the declaration in their fixture folders, no code.
+ *
+ * Guards (each mutation-checked):
+ * - it starts for the answer to a mail the record's assignee sent from ACB about that record, in their own mailbox, from one
+ *   it went to — not for another mail of theirs, one from someone else, an automatic one, or a mail about another thing;
+ * - once per answer, however often the mailbox is read; not once the person answered or took it up themselves;
+ * - its run reads that one answer and the mail it answers, now, from its reader's mailbox, and nothing once it no longer holds;
+ * - its draft is the reply to that answer, to those the first mail went to; it sends nothing;
+ * - the member's own AI leaves the answer alone only while the step may really begin; with a draft made it is the person's
+ *   turn, with none it is an ordinary message again;
+ * - nobody but its sender hears of it, and nothing of what it says is stored or logged.
+ */
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { cpSync, readdirSync } from 'fs'
+import { join } from 'path'
+import type { FakeGoogle } from '../fakes/google/fake-google'
+import { GOOGLE_SEED } from '../fakes/google/seed'
+import { makeTempDir } from '../../shared/testing/temp-dirs'
+import { startPracticeGoogle } from '../helpers/practice-google'
+import { addCompany } from '../helpers/company-rows'
+import { MAIL_REPLY_APP_VERSION } from '../../../shared/core/triggers'
+
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 120_000 })
+const EMAILS: Record<string, string> = { 'sr-owner': 'owner@div.example', 'sr-sato': GOOGLE_SEED.member, 'sr-tanaka': GOOGLE_SEED.colleague }
+const currentUser = vi.hoisted(() => ({ id: null as string | null }))
+vi.mock('../../src/lib/auth', async () => (await import('../helpers/fake-auth')).fakeAuth(currentUser, id => EMAILS[id] ? { email: EMAILS[id], name: id } : undefined))
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Json = any
+const CO = 'sr-co'
+const FIXTURES = join(__dirname, '../fixtures/plugins-replies')
+const PUBLIC = 'http://localhost:13001'
+const CLIENT_ID = '123456789012-fakeclient.apps.googleusercontent.com'
+const SECRET = 'fake-google-secret-NOT-REAL-co-0123456789'
+const owner = { companyId: CO, userId: 'sr-owner', role: 'owner' }
+const sato = { companyId: CO, userId: 'sr-sato', role: 'member' }
+const tanaka = { companyId: CO, userId: 'sr-tanaka', role: 'member' }
+const CUSTOMER = 'customer@outside.example'
+const HOUR = 3_600_000
+const START = Date.UTC(2026, 11, 1, 1, 0, 0)
+const WORDS = '来週の水曜なら大丈夫です'
+
+const VISIT = { plugin: 'reply-visits', step: 'read_day', type: 'visit', write: 'note_day', args: { wished_on: '2026-12-16', wished_memo: '水曜の午後' }, over: 'fix' }
+const ENTRY = { plugin: 'reply-entries', step: 'answer', type: 'entry', write: 'note_missing', args: { missing: '推薦状' }, over: 'accept' }
+type Case = { plugin: string; step: string; type: string; write: string; args: Json; over: string }
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+let services: any, db: any, app: any
+let google: FakeGoogle, stopGoogle: () => Promise<void>
+let n = 0
+const logged: string[] = []
+const ts = () => new Date().toISOString()
+const later = (ms = 60_000) => vi.setSystemTime(Date.now() + ms)
+async function call(user: string | null, method: string, path: string, body?: unknown, headers: Record<string, string> = {}) {
+  currentUser.id = user
+  const res = await app.request(`${PUBLIC}${path}`, { method, headers: { 'Content-Type': 'application/json', ...headers }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) })
+  return { status: res.status, body: await res.json().catch(() => null) as Json }
+}
+const co = (path: string) => `/api/companies/${CO}${path}`
+async function good(user: string, method: string, path: string, body?: unknown): Promise<Json> {
+  const r = await call(user, method, co(path), body)
+  expect(r.status, `${method} ${path} ${JSON.stringify(r.body)}`).toBeLessThan(300)
+  return r.body.data
+}
+const versionOf = (id: string) => (db.prepare('SELECT version FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, id) as Json).version as number
+const stateOf = (id: string) => (db.prepare('SELECT state FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, id) as Json).state as string
+const fieldsOf = (id: string) => JSON.parse((db.prepare('SELECT fields FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, id) as Json).fields) as Json
+const recordOf = async (type: string, assignee: string | null = sato.userId) => {
+  const r = await services.recordEngine.create(owner, { kind: 'human' }, { type, title: `見本 ${++n}`, fields: { ...(assignee ? { assignee } : {}) } })
+  expect(r.ok, JSON.stringify(r)).toBe(true)
+  return r.value.record.id as string
+}
+/** The person writes to the customer about the record in ACB and sends it. Answers the number the mail went out with. */
+async function mailed(recordId: string, to = [CUSTOMER]): Promise<{ id: string; number: string }> {
+  later()
+  const colleague = (await good(sato.userId, 'POST', '/outbound-recipients', { bundleId: recordId })).recipients.find((r: Json) => r.email === EMAILS['sr-tanaka'])
+  const draft = (await good(sato.userId, 'POST', '/outbound', { bundleId: recordId, toRefs: [colleague.ref], subject: `お伺い ${++n}`, body: 'ご都合はいかがでしょうか' })).draft
+  const refs: string[] = []
+  for (const email of to) refs.push((await good(sato.userId, 'POST', `/outbound/${draft.id}/recipients`, { email })).recipient.ref)
+  const ready = (await good(sato.userId, 'PUT', `/outbound/${draft.id}`, { expectedVersion: draft.version, toRefs: refs })).draft
+  expect(ready.answerRead).toBe(true)
+  const sent = await good(sato.userId, 'POST', `/outbound/${draft.id}/send`, { hash: ready.hash })
+  expect(sent.outcome).toBe('sent')
+  const raw = google.sent.at(-1)!.raw
+  return { id: draft.id, number: /^Message-ID:\s*(<[^>]+>)/im.exec(raw)![1] }
+}
+const poll = () => { later(5 * 60_000); return services.serverClock.runOnce() }
+/** A mail in Sato's mailbox, read in by the clock. */
+async function comes(references: string[], more: Json = {}): Promise<string> {
+  later()
+  const id = `srmail${String(++n).padStart(4, '0')}`
+  google.deliver({
+    id, threadId: more.threadId ?? `srthread${n}`, account: more.account ?? GOOGLE_SEED.member, labelIds: ['INBOX'], receivedAt: more.receivedAt ?? ts(),
+    headers: {
+      From: `"架空 客" <${more.from ?? CUSTOMER}>`, To: more.account ?? GOOGLE_SEED.member, Subject: 'Re: お伺い', 'Message-ID': `<${id}@outside.example>`,
+      ...(references.length > 0 ? { 'In-Reply-To': references.at(-1)!, References: references.join(' ') } : {}), ...(more.headers ?? {}),
+    },
+    text: more.text ?? WORDS,
+  })
+  await poll()
+  return id
+}
+/** Those of this test: an earlier one's stay, so that its mail read again starts nothing here. */
+let before = 0
+const rows = () => db.prepare('SELECT * FROM step_arrivals WHERE company_id = ? AND rowid > ? ORDER BY rowid').all(CO, before) as Json[]
+const waits = () => rows().map(r => [r.record_id, r.state, r.reason])
+const repliesOf = async (user = sato.userId) => (await good(user, 'GET', '/me/plugin-step-turns')).replies as Json[]
+const messageOf = (mailId: string) => (db.prepare('SELECT interaction_id FROM inbox_messages WHERE company_id = ? AND source_ref = ?').get(CO, `gmail:${mailId}`) as Json)?.interaction_id as string
+/** Whether the member's own AI may take the message up now. */
+const theirAi = async (interactionId: string) => (await call(sato.userId, 'POST', co('/ai-run-claims'), { recordId: interactionId, step: 'inbox-triage', deviceId: 'device-sr-0002', conversationId: `conv-own-${++n}` })).status
+const appIs = (version: string) => db.prepare(`INSERT INTO client_activity (user_id, company_id, client_version, last_seen_at, updated_at) VALUES (?, ?, ?, ?, ?)
+  ON CONFLICT DO UPDATE SET client_version = excluded.client_version`).run(sato.userId, CO, version, ts(), ts())
+async function begin(id = rows().at(-1)!.id as string) {
+  const claimed = await call(sato.userId, 'POST', co('/step-arrival-claims'), { arrivalId: id, deviceId: 'device-sr-0001', conversationId: `conv-sr-${id}` })
+  expect(claimed.status, JSON.stringify(claimed.body)).toBe(201)
+  const run = claimed.body.data.run
+  const token = await good(sato.userId, 'POST', '/me/record-tokens', { conversationId: `conv-sr-${id}`, agent: 'claude-code', scope: 'act', run: { id: run.id, generation: run.generation } })
+  const ai = (method: string, path: string, body?: unknown) => call('nobody', method, `/api/records-ai${path}`, body, { Authorization: `Bearer ${token.token}`, 'Idempotency-Key': `sr-${++n}` })
+  return { run, ai, finish: (outcome: Json = { outcome: 'done' }) => call(sato.userId, 'POST', co(`/ai-runs/${run.id}/finish`), { generation: run.generation, ...outcome }) }
+}
+/** A record, the mail about it, and the answer that came. */
+async function answeredOnce(x: Case, more: Json = {}) {
+  const record = await recordOf(x.type)
+  const mail = await mailed(record)
+  const came = await comes([mail.number], more)
+  return { record, mail, came, message: messageOf(came) }
+}
+
+beforeAll(async () => {
+  vi.useFakeTimers({ toFake: ['Date'], now: START })
+  const shelfDir = makeTempDir('acb-sr-shelf-')
+  for (const id of readdirSync(FIXTURES)) cpSync(join(FIXTURES, id), join(shelfDir, `${id}@1.0.0`), { recursive: true })
+  ;({ google, stop: stopGoogle } = await startPracticeGoogle({ publicUrl: PUBLIC, clients: [{ clientId: CLIENT_ID, clientSecret: SECRET }], env: { PLUGINS_DIR: shelfDir }, fake: { now: () => Date.now() } as Json }))
+  for (const level of ['log', 'warn', 'error', 'info'] as const) vi.spyOn(console, level).mockImplementation((...a: unknown[]) => { logged.push(a.map(String).join(' ')) })
+  const dbModule = await import('../../src/db')
+  dbModule.initDatabase()
+  db = dbModule.db
+  services = (await import('../../src/composition')).services
+  app = (await import('../../src/app')).app
+  const loaded = await services.pluginShelf.load()
+  expect(loaded.loaded.length, JSON.stringify(loaded.refused)).toBe(2)
+  addCompany(db, CO, { 'sr-owner': 'owner', 'sr-sato': 'member', 'sr-tanaka': 'member' })
+  const { ensureCompanyScope } = await import('../../src/adapters/sqlite/permission-store')
+  ensureCompanyScope(db, CO)
+  expect(services.records.updateSettings(owner, { enabled: true }).ok).toBe(true)
+  await good(owner.userId, 'PUT', '/google/client', { clientId: CLIENT_ID, clientSecret: SECRET, domain: GOOGLE_SEED.internalDomain })
+  for (const feature of ['inbox', 'mail']) await good(owner.userId, 'PUT', '/google/features', { feature, on: true })
+  for (const m of [sato, tanaka]) {
+    google.signIn({ email: EMAILS[m.userId] })
+    const { authorizeUrl } = await good(m.userId, 'POST', '/me/google/connect', { features: ['inbox', 'mail'] })
+    const res = await fetch(authorizeUrl, { redirect: 'manual' })
+    expect((await app.request(`${PUBLIC}/api/oauth/google/callback${new URL(res.headers.get('location')!).search}`)).status).toBeLessThan(400)
+  }
+  for (const id of readdirSync(FIXTURES)) {
+    const put = await services.plugins.install(owner, id, { version: '1.0.0', keyId: null })
+    expect(put.ok, JSON.stringify(put)).toBe(true)
+    expect((await services.plugins.setEnabled(owner, id, { enabled: true })).ok).toBe(true)
+  }
+  await poll()
+})
+let day = 0
+beforeEach(() => {
+  vi.setSystemTime(START + ++day * 24 * HOUR)
+  before = (db.prepare('SELECT COALESCE(MAX(rowid), 0) AS n FROM step_arrivals').get() as Json).n
+  appIs(MAIL_REPLY_APP_VERSION)
+})
+afterEach(() => { currentUser.id = null })
+afterAll(async () => { vi.useRealTimers(); vi.restoreAllMocks(); await stopGoogle() })
+
+describe('when it starts', () => {
+  for (const x of [VISIT, ENTRY] as Case[]) {
+    it(`${x.plugin}: the answer to the assignee's mail, for them alone, once; what it says is written on the record`, async () => {
+      const { record, message } = await answeredOnce(x)
+      expect(waits()).toEqual([[record, 'waiting', null]])
+      await poll()
+      const answer = await good(sato.userId, 'GET', '/me/plugin-step-turns')
+      // Under a key of its own: an app that knows only the others is given nothing.
+      expect([rows().length, answer.arrivals, answer.settled, answer.replies.map((t: Json) => [t.recordId, t.pluginId, t.step]), await repliesOf(tanaka.userId)]).toEqual([1, [], [], [[record, x.plugin, x.step]], []])
+      const b = await begin()
+      const read = await b.ai('GET', '/arrival')
+      expect(read.body.data, JSON.stringify(read.body)).toMatchObject({ recordId: record, sent: { text: 'ご都合はいかがでしょうか' }, reply: { from: '架空 客', text: WORDS, truncated: false }, made: [] })
+      const wrote = await b.ai('POST', `/item/${record}/actions/${x.write}`, { expectedVersion: versionOf(record), args: x.args })
+      expect(wrote.status, JSON.stringify(wrote.body)).toBe(200)
+      expect((await b.finish()).status).toBe(200)
+      expect([fieldsOf(record), waits(), await repliesOf()]).toMatchObject([x.args, [[record, 'done', null]], []])
+      // No draft was made: it is an ordinary message of theirs again.
+      expect([stateOf(message), await theirAi(message)]).toEqual(['received', 201])
+    })
+  }
+})
+
+describe('what is not such an answer', () => {
+  it('a new mail, one from somebody it did not go to, an automatic one, a list\'s: ordinary messages', async () => {
+    const record = await recordOf(VISIT.type)
+    const { number } = await mailed(record)
+    await comes([])
+    await comes([number], { from: 'someone@else.example' })
+    await comes([number], { headers: { 'Auto-Submitted': 'auto-replied' } })
+    await comes([number], { headers: { 'List-Id': '<news.outside.example>', 'List-Unsubscribe': '<mailto:off@outside.example>' } })
+    await comes(['<acb.not-a-send@div.example>'])
+    expect(rows()).toEqual([])
+    await comes([number])
+    expect(waits()).toEqual([[record, 'waiting', null]])
+  })
+
+  it('the copy in a colleague\'s mailbox starts nothing; an answer to a later mail of the same exchange does', async () => {
+    const record = await recordOf(VISIT.type)
+    const first = await mailed(record, [CUSTOMER, GOOGLE_SEED.colleague])
+    await comes([first.number], { account: GOOGLE_SEED.colleague })
+    expect(rows().map(r => r.source_id)).toEqual([])
+    const second = await mailed(record)
+    await comes(['<their-own@outside.example>', first.number, second.number])
+    expect(JSON.parse(rows()[0].source_id)[0]).toBe((db.prepare('SELECT id FROM outbound_sends WHERE company_id = ? AND message_id = ?').get(CO, second.id) as Json).id)
+  })
+
+  it('a record that is over, or has another person now: not theirs to run', async () => {
+    const { record } = await answeredOnce(VISIT)
+    await good(sato.userId, 'POST', `/records/item/${record}/actions/${VISIT.over}`, { expectedVersion: versionOf(record), args: {} })
+    await poll()
+    const other = await answeredOnce(VISIT)
+    db.prepare("UPDATE record_state SET fields = json_set(fields, '$.assignee', ?) WHERE company_id = ? AND record_id = ?").run(tanaka.userId, CO, other.record)
+    expect([await repliesOf(), await repliesOf(tanaka.userId)]).toEqual([[], []])
+    await poll()
+    expect(waits().map(w => w[2])).toEqual(['RECORD_CHANGED', 'ASSIGNEE_CHANGED'])
+  })
+
+  it('answered by the person meanwhile, or taken up by them: over, with no notice to anybody', async () => {
+    const a = await answeredOnce(VISIT, { threadId: 'srthread-a' })
+    google.deliver({
+      id: 'srown0001', threadId: 'srthread-a', account: GOOGLE_SEED.member, labelIds: ['SENT'], receivedAt: ts(),
+      headers: { From: GOOGLE_SEED.member, To: CUSTOMER, Subject: 'Re: お伺い', 'Message-ID': '<own-0001@div.example>', 'In-Reply-To': `<${a.came}@outside.example>`, References: `<${a.came}@outside.example>` }, text: '承知しました',
+    })
+    await poll()
+    const b = await answeredOnce(VISIT)
+    appIs('0.11.0')
+    expect(await theirAi(b.message)).toBe(201)
+    appIs(MAIL_REPLY_APP_VERSION)
+    expect(await repliesOf()).toEqual([])
+    await poll()
+    expect(waits().map(w => w[2])).toEqual(['ANSWERED', 'TAKEN_UP'])
+    expect(db.prepare("SELECT COUNT(*) AS n FROM notifications WHERE company_id = ? AND kind = 'step_not_started'").get(CO)).toEqual({ n: 0 })
+    // Owners and admins see how many, not whose or which.
+    expect((await good(owner.userId, 'GET', `/plugins/${VISIT.plugin}/step-arrivals`)).stopped.map((x: Json) => [x.step, x.reason, x.count])).toEqual(expect.arrayContaining([[VISIT.step, 'ANSWERED', 1], [VISIT.step, 'TAKEN_UP', 1]]))
+  })
+})
+
+describe('the member\'s own AI', () => {
+  it('leaves the answer alone only while the step may begin on their PC', async () => {
+    const { message } = await answeredOnce(VISIT)
+    expect(await theirAi(message)).toBe(409)
+    const listed = async () => JSON.stringify(await good(sato.userId, 'GET', '/records/ai-turn')).includes(message)
+    expect(await listed()).toBe(false)
+    // An app that does not know it, the step switched off, the plugin off, a day later: each gives it back.
+    appIs('0.11.0')
+    expect(await listed()).toBe(true)
+    appIs(MAIL_REPLY_APP_VERSION)
+    expect((await services.plugins.setEnabled(owner, VISIT.plugin, { enabled: false })).ok).toBe(true)
+    expect(await listed()).toBe(true)
+    expect((await services.plugins.setEnabled(owner, VISIT.plugin, { enabled: true })).ok).toBe(true)
+    expect(await listed()).toBe(false)
+    later(25 * HOUR)
+    expect(await listed()).toBe(true)
+  })
+})
+
+describe('its draft', () => {
+  it('is the reply to that answer, to those the first mail went to; it is the person\'s turn then, and they send it', async () => {
+    const { record, came, message } = await answeredOnce(ENTRY, { threadId: 'srthread-d' })
+    const b = await begin()
+    // One that came meanwhile, with somebody else on it, is not what it answers.
+    google.deliver({
+      id: 'srlater0001', threadId: 'srthread-d', account: GOOGLE_SEED.member, labelIds: ['INBOX'], receivedAt: ts(),
+      headers: { From: `<${CUSTOMER}>`, To: `${GOOGLE_SEED.member}, new@else.example`, Subject: 'Re: お伺い', 'Message-ID': '<srlater0001@outside.example>', References: `<${came}@outside.example>` }, text: '追伸です',
+    })
+    const offered = await b.ai('POST', '/outbound-recipients', {})
+    expect(offered.body.data?.recipients.map((r: Json) => r.email), JSON.stringify(offered.body)).toEqual([CUSTOMER])
+    for (const other of [{ taskId: 'x' }, { toMember: tanaka.userId }, { interactionId: 'x' }, { bundleId: 'x' }]) expect((await b.ai('POST', '/outbound', { ...other, toRefs: [offered.body.data.recipients[0].ref], subject: 'x', body: 'x' })).status, JSON.stringify(other)).toBe(403)
+    const made = await b.ai('POST', '/outbound', { toRefs: [offered.body.data.recipients[0].ref], subject: 'Re: お伺い', body: 'ありがとうございます。推薦状をお送りください。' })
+    expect(made.status, JSON.stringify(made.body)).toBeLessThan(300)
+    const { draft } = made.body.data
+    expect(draft).toMatchObject({ interactionId: message, bundleId: record, to: [{ email: CUSTOMER }] })
+    expect((await b.ai('GET', `/outbound/${draft.id}`)).status).toBe(200)
+    // Somebody the person adds is the person's to write to: the run may not.
+    const added = (await good(sato.userId, 'POST', `/outbound/${draft.id}/recipients`, { email: 'new@else.example' })).recipient
+    expect((await b.ai('PUT', `/outbound/${draft.id}`, { expectedVersion: draft.version, toRefs: [added.ref] })).body.code).toBe('RECIPIENT_NOT_OFFERED')
+    expect([(await b.finish()).status, waits(), stateOf(message)]).toEqual([200, [[record, 'done', null]], 'handled'])
+    const [request] = db.prepare(`SELECT l.source_id AS id FROM record_links l JOIN records r ON r.company_id = l.company_id AND r.id = l.source_id
+      WHERE l.company_id = ? AND l.name = 'interaction' AND l.target_id = ? AND r.type = 'reply_request'`).all(CO, message) as Json[]
+    expect(stateOf(request.id)).toBe('open')
+    expect(await theirAi(message)).toBe(409)
+    const sent = await good(sato.userId, 'POST', `/outbound/${draft.id}/send`, { hash: (await good(sato.userId, 'GET', `/outbound/${draft.id}`)).draft.hash })
+    expect(sent.outcome).toBe('sent')
+    expect(/^In-Reply-To:\s*(\S+)/im.exec(google.sent.at(-1)!.raw)![1]).toBe(`<${came}@outside.example>`)
+  })
+})
+
+describe('while its run is at work', () => {
+  it('it reads nothing of the mailbox but that answer, and no more once the record is another\'s', async () => {
+    const { record, mail } = await answeredOnce(ENTRY)
+    const another = await mailed(await recordOf(ENTRY.type))
+    const b = await begin()
+    expect((await b.ai('GET', `/outbound/${another.id}`)).status).toBeGreaterThanOrEqual(400)
+    expect((await b.ai('GET', `/outbound/${mail.id}`)).status).toBeGreaterThanOrEqual(400)
+    expect((await b.ai('GET', '/arrival')).status).toBe(200)
+    db.prepare("UPDATE record_state SET fields = json_set(fields, '$.assignee', ?) WHERE company_id = ? AND record_id = ?").run(tanaka.userId, CO, record)
+    expect((await b.ai('GET', '/arrival')).body.data).toBeUndefined()
+    expect((await b.ai('POST', `/item/${record}/actions/${ENTRY.write}`, { expectedVersion: versionOf(record), args: ENTRY.args })).status).toBeGreaterThanOrEqual(400)
+  })
+
+  it('the mailbox not readable: says so, and starts no guess', async () => {
+    await answeredOnce(VISIT)
+    const b = await begin()
+    await good(sato.userId, 'PUT', '/me/google/features', { feature: 'inbox', on: false })
+    expect((await b.ai('GET', '/arrival')).status).toBe(409)
+    await good(sato.userId, 'PUT', '/me/google/features', { feature: 'inbox', on: true })
+  })
+
+  it('nothing the answer says is stored or logged by ACB', async () => {
+    const words = '合言葉は青い傘です'
+    await answeredOnce(VISIT, { text: words })
+    const b = await begin()
+    expect((await b.ai('GET', '/arrival')).body.data.reply.text).toBe(words)
+    const tables = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Json[]).map(t => t.name)
+    expect(tables.filter(t => JSON.stringify(db.prepare(`SELECT * FROM "${t}"`).all()).includes(words))).toEqual([])
+    expect(logged.filter(l => l.includes(words) || l.includes(CUSTOMER))).toEqual([])
+  })
+})

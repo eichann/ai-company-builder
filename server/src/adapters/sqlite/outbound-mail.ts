@@ -208,6 +208,10 @@ export function sqliteOutboundMailRepository(conn: Database.Database, companyId:
         JOIN outbound_mails m ON m.company_id = s.company_id AND m.message_id = s.message_id
         WHERE s.company_id = ? AND s.sent_number IN (SELECT value FROM json_each(?))`).all(companyId, JSON.stringify(asked)) as Array<{ id: string; fromEmail: string }>
     },
+    send(id) {
+      const r = conn.prepare(`SELECT ${SEND_COLUMNS} FROM outbound_sends WHERE company_id = ? AND id = ?`).get(companyId, id) as SendRow | undefined
+      return r ? toSend(r) : null
+    },
     lastSend(messageId) {
       const r = conn.prepare(`SELECT ${SEND_COLUMNS} FROM outbound_sends WHERE company_id = ? AND message_id = ? ORDER BY started_at DESC, rowid DESC LIMIT 1`)
         .get(companyId, messageId) as SendRow | undefined

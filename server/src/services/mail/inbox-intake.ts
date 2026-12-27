@@ -14,7 +14,7 @@ import type { IncomingMessage, IncomingParty, InboxChannel, IntakeOutcome } from
 import type { CompanyData } from '../../ports/company-data'
 import type { RecordRow } from '../../ports/records'
 import { inAudience, onList, recordReader, placeOfRow, INBOX_LIMITS, SUBJECT_NONE, REPLIED_THERE, THREAD_MATCH_MAX, str, oneLine, fieldsOf, readMessage, type InboxContext } from './inbox-core'
-import { logWarn } from '../../lib/error-log'
+import { logError, logWarn } from '../../lib/error-log'
 import type { InboxOwnReply } from './inbox-own-reply'
 import type { InboxThreadTidy } from './inbox-thread-tidy'
 import { withOurNumbers } from './sent-numbers'
@@ -261,10 +261,23 @@ export function createInboxIntake(ctx: InboxContext, after: Pick<InboxOwnReply, 
   }
 
   /**
-   * One message (inbox.md "Receiving"): never throws; the outcome is a word, nothing of the message. `sentWith`: the meeting
-   * time it was sent with (`receiveOwnReply` only).
+   * One message (inbox.md "Receiving"), and what an answer among them starts. A copy already known is told of too: a
+   * colleague's mailbox may have brought it first, and only its own reader's copy starts anything.
    */
   function receive(companyId: string, reporterId: string, raw: unknown, departmentOnly = false, sentWith: DraftSchedule | null = null): IntakeOutcome {
+    const outcome = takeIn(companyId, reporterId, raw, departmentOnly, sentWith)
+    const msg = outcome === 'skipped' || departmentOnly || !deps.replyCame ? null : readMessage(raw)
+    if (msg && msg.outgoing !== true) {
+      try { deps.replyCame?.(companyId, reporterId, msg) } catch (err) { logError('inbox', 'a step an answer starts was not put down', err) }
+    }
+    return outcome
+  }
+
+  /**
+   * Taking one message in: never throws; the outcome is a word, nothing of the message. `sentWith`: the meeting
+   * time it was sent with (`receiveOwnReply` only).
+   */
+  function takeIn(companyId: string, reporterId: string, raw: unknown, departmentOnly = false, sentWith: DraftSchedule | null = null): IntakeOutcome {
     const msg = readMessage(raw)
     if (!msg) { logWarn('inbox', 'a message without the required pointers was skipped'); return 'skipped' }
     const handle = handleOf(companyId)
