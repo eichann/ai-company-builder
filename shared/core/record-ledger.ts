@@ -152,6 +152,12 @@ export interface LedgerEntry {
    * without waiting for the automatic ones: `pressedBy`). Absent otherwise.
    */
   askedBy?: string | null
+
+  /**
+   * The work on a site whose end moved the record (a plugin step's `on_result`): written as the member who asked for the
+   * work, but **nobody pressed it**. Set by the server only. Absent otherwise.
+   */
+  siteRunId?: string | null
 }
 
 /** A change made through a plugin's screen (its bridge): which plugin, which version of its package. */
