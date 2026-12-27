@@ -17,7 +17,7 @@ const L = ALREADY_THERE_LIMITS
 
 /** What the read-only operator is asked for, whatever the work is. */
 export const alreadyThereTask = (task: string, after = false): string =>
-  `${after ? '' : 'これから'}「${task.replace(/\s+/g, ' ').trim().slice(0, 600)}」${after ? 'をした後の確かめ' : 'をする前の下見'}。見るだけで、何も入れない・変えない。もう入っている物の一覧を開き、最初から最後のページまで順に開く。${after ? 'いま一覧が出ていても、その画面では済ませず、一覧を開き直してから見る。' : ''}1ページに出る件数を増やせるなら増やしてよい。値は書き出さなくてよい。一覧が見つからなければ not-found で終わる。`
+  `${after ? '' : 'これから'}「${task.replace(/\s+/g, ' ').trim().slice(0, 600)}」${after ? 'をした後の確かめ' : 'をする前の下見'}。見るだけで、何も入れない・変えない。もう入っている物の一覧を開き、最初から最後のページまで順に開く。${after ? 'いま一覧が出ていても、その画面では済ませず、一覧のアドレスへ移り直してから見る。' : ''}1ページに出る件数を増やせるなら増やしてよい。値は書き出さなくてよい。一覧が見つからなければ not-found で終わる。`
 
 export const BROWSER_ALREADY_THERE_PROMPT = [
   'あなたは、表をサイトに1行ずつ入れる前に、その行がサイトにもう入っているかを見る係。JSON を1つ受け取り、次の1つの JSON だけを返す。',

@@ -944,6 +944,29 @@ test('a look for the app itself: every page as the operator saw it, then one ste
   assert.deepEqual([prompts.at(-1), materials.at(-1), w.finished.length, w.left], ['already-there', { m: 1 }, 1, 1])
 })
 
+test('a page counts as opened only when it was loaded since: by an address, or at another one; a press that stays, or back to where the window stood, opens nothing', async () => {
+  const click = JSON.stringify({ do: 'click', ref: 1 })
+  const go = JSON.stringify({ do: 'go', path: '/items' })
+  const back = JSON.stringify({ do: 'back' })
+  const cases: Array<[string[], string[], boolean[]]> = [
+    [[click], ['/items', '/items'], [false, false]],
+    [[click, click], ['/items/new', '/items', '/items/new'], [false, true, true]],
+    [[go], ['/items', '/items'], [false, true]],
+    [[click, back], ['/items/new', '/items', '/items/new'], [false, true, false]],
+    [[click, click, back], ['/items/new', '/items', '/items/9', '/items'], [false, true, true, false]],
+    [[click, back, click], ['/items/new', '/items', '/items/new', '/items'], [false, true, false, true]],
+  ]
+  for (const [answers, addresses, want] of cases) {
+    const { w, wiring } = world({ answers: [...answers, done('見ました')] })
+    let n = 0
+    const plain = w.window!
+    w.window = { ...plain, async snapshot() { const p = await plain.snapshot(); return p && { ...p, address: addresses[Math.min(n++, addresses.length - 1)] } } }
+    const opened: boolean[] = []
+    await wiring.browse({ companyId: COMPANY, conversationId: null, site: HOST, task: '一覧を見る', items: [], signal: new AbortController().signal, look: { page: (_p, o) => opened.push(o), async then() {} } })
+    assert.deepEqual(opened, want, answers.join(' '))
+  }
+})
+
 test('a look that meets a sign-in reads nothing of it with the AI', async () => {
   const { w, wiring } = world({ answers: [JSON.stringify({ do: 'stop', why: 'need-login', unread: [] })] })
   let asked = 0

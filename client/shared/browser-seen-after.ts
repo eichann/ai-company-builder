@@ -100,11 +100,13 @@ export function rowsSeenAfter({ columns, labels, rows, targets, given = {}, befo
     const from = opened.has(line) ? line : lines.findIndex((l, i) => opened.has(i) && l === lines[line])
     if (from < 0 || rows[row] === undefined) return []
     const cells = told(lines, from, names)
-    return [{ row, cells, seen: standing(cells, sent[row]) }]
+    return [{ row, line: lines[from], cells, seen: standing(cells, sent[row]) }]
   })
   const shown = new Set(pointed.flatMap(p => [...p.seen]))
   const blank = (v: string | null) => v !== null && flat(v) === ''
-  return Object.fromEntries(pointed.filter(p => targets.includes(p.row)).flatMap(({ row, cells, seen }): Array<[number, OnPage]> => {
+  return Object.fromEntries(pointed.filter(p => targets.includes(p.row)).flatMap(({ row, line, cells, seen }): Array<[number, OnPage]> => {
+    // One line of the site is one thing there: said of two rows, nothing tells whose it is.
+    if (pointed.some(p => p.row !== row && p.line === line)) return []
     const values = sent[row]
     // What was sent there is not known: nothing says that it is the same.
     if (values.includes(null)) return []

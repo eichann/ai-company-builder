@@ -63,6 +63,13 @@ for (const { name, columns, rows } of SUBJECTS) {
       assert.deepEqual([after([['3', 'x'], ['4', '5']]), after([['3', '3'], ['4', '5']])], [['1'], ['0', '1']])
     })
 
+    it('one line of the site is one row: pointed at for two of them, neither is said', () => {
+      const twin = [['x1', 'y1', 'a'], ['y1', 'x1', 'b']]
+      const after = look([page([['x1', 'y1']])], { 0: 'x1', 1: 'x1' })
+      assert.deepEqual([ask({ rows: twin, targets: [0, 1], after }), ask({ rows: twin, targets: [0], after })], [{}, {}])
+      assert.deepEqual(Object.keys(ask({ rows: twin, targets: [0, 1], after: look([page([['x1', 'y1']])], { 0: 'x1' }) })), ['0'])
+    })
+
     it('it was there before: not said to be this one', () => {
       assert.deepEqual(Object.keys(ask({ before: look([page([rows[2]])]) })), ['0', '1'])
     })
