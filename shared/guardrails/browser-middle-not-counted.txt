@@ -33,3 +33,4 @@ client/shared/browser-carried.ts#NOTE_LINE_RE | アプリが書いた経緯の1�
 client/shared/browser-list.ts#listVerb | カードのボタンの言葉の活用
 client/electron/features/browser/list-work.ts#fact | アプリが書いた文の頭を外す
 client/shared/browser-already-there.ts#readAlreadyThere | アプリが書いた区切りの文（何ページ目か）を、根拠の行に使わせない
+client/shared/browser-part-read.ts#dayMeant | 機械で言い切れる事：AI が読んだ日付の年・月・日が、画面の文字の数と合うか
