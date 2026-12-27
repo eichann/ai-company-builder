@@ -9,6 +9,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { BROWSER_REQUEST_LIST, BROWSER_REQUEST_PRESSES } from '../../shared/core/browser-request'
 import { browserSendMarkable, parseBrowserSkillDeclaration } from '../../shared/core/browser-skill'
+import { rowsWrittenBy } from '../../client/shared/own-rows'
 import { goLiveList } from '../src/go-live'
 
 const KIT = join(import.meta.dirname, '..')
@@ -31,6 +32,14 @@ test('the numbers the README tells are the app\'s', () => {
   assert.match(at, new RegExp(`最初の${firstDone}件を1件ずつ`))
   assert.match(at, new RegExp(`24件なら24回が${firstDone + 1}回`))
   assert.match(at, new RegExp(`1回に渡せるのは${firstDone + BROWSER_REQUEST_PRESSES.list.max}行まで`))
+})
+
+test('the sample\'s rows, pasted into the consultation, are the member\'s own; a row the AI changed, or gave a value they did not paste, is not', () => {
+  const [headings, ...rows] = read('sample-browser', 'roster', 'roster.sample.csv').trim().split('\n').map(l => l.split(','))
+  const pasted = [`この人たちを登録して\n${[headings, ...rows].map(r => r.join('\t')).join('\n')}`]
+  assert.equal(rowsWrittenBy(rows, pasted).size, rows.length)
+  assert.deepEqual([...rowsWrittenBy([[...rows[0].slice(0, 2), 'other@example.com', rows[0][3]], ...rows.slice(1)], pasted)].sort(), rows.slice(1).map((_, i) => i + 1))
+  assert.equal(rowsWrittenBy(rows, [rows.map(r => r.slice(0, 3).join('\t')).join('\n')]).size, 0)
 })
 
 test('go-live names 「まとめて押せるようにする」 only for a Skill that can go as a table', () => {

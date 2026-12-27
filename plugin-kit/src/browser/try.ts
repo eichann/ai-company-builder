@@ -13,7 +13,7 @@ import { chromium, type Browser, type Route } from '@playwright/test'
 import { browserFrameMismatch, browserNeverReadFits } from '../../../shared/core/browser-frame-match'
 import { browserPromiseImplicitField } from '../../../shared/core/browser-run-promise'
 import { browserConfirmUnexplained, parseBrowserSkillDeclaration, type BrowserSkillWrite } from '../../../shared/core/browser-skill'
-import { buildReplica, heldCard, pageFills, replicaPageProblem, valueFinder } from './replica'
+import { buildReplica, heldCard, NO_CARD, pageFills, replicaPageProblem, valueFinder } from './replica'
 import { siteExpired, type SitePage, type SiteSendPage, type SiteShape, type SiteValues } from './site'
 
 export interface TryCard {
@@ -57,7 +57,7 @@ const formFields = (body: string): Map<string, string> => {
 }
 
 /** The kit's own answer to a send of a target: what the permit would decide, then the sample's answer. */
-function decide(frame: BrowserSkillWrite, idx: number, sent: Map<string, string>, values: SiteValues, press: boolean, card: (c: TryCard) => void, pageTitle: string): { send: boolean; why: string } {
+function decide(frame: BrowserSkillWrite, idx: number, sent: Map<string, string>, values: SiteValues, press: boolean, card: (c: TryCard) => void, page: SiteSendPage): { send: boolean; why: string } {
   const find = valueFinder(values)
   for (const [field, label] of Object.entries(frame.bind ?? {})) {
     const promised = find(label)
@@ -69,8 +69,10 @@ function decide(frame: BrowserSkillWrite, idx: number, sent: Map<string, string>
   const unexplained = browserConfirmUnexplained(frame, [...sent.keys()], browserPromiseImplicitField)
   if (unexplained.length > 0) return { send: false, why: `説明できない項目（${unexplained.join('・')}）があるので、聞かずに送りません。` }
   // The button as the person's card names it (the frame's `button`, else the app's default), never a fixed 「申請する」.
-  const { lines, fixed, button } = heldCard(frame, sent)
-  card({ page: pageTitle, lines, fixed })
+  const held = heldCard(frame, sent, page)
+  if (held === null) return { send: false, why: NO_CARD }
+  const { lines, fixed, button } = held
+  card({ page: page.title, lines, fixed })
   return press ? { send: true, why: `［${button}］を押した形で、見本に送りました。` } : { send: false, why: `［${button}］を押していないので、送っていません。` }
 }
 
@@ -137,7 +139,7 @@ export async function tryBrowserStep(input: TryInput): Promise<TryResult> {
         await route.abort('blockedbyclient')
         return
       }
-      const d = decide(writes[fitting], fitting + 1, sent, input.values, input.press, c => result.cards.push(c), page.title)
+      const d = decide(writes[fitting], fitting + 1, sent, input.values, input.press, c => result.cards.push(c), page)
       result.log.push(`「${page.title}」：${d.why}`)
       if (!d.send) { result.ok = false; await route.abort('blockedbyclient'); return }
       used.set(fitting, (used.get(fitting) ?? 0) + 1)

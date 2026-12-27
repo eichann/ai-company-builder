@@ -166,3 +166,9 @@ test('宣言の文字は、図の中で印として働かない', () => {
     assert.match(html, /&lt;img/)
   })
 })
+
+test('だれかの OK が要る決まりは、折りたたみの外（図のすぐ下）に出る', () => {
+  const html = flowPage(readFlow(APPLY))
+  assert.match(html.replace(/<details[\s\S]*?<\/details>/g, ''), /10万円以上は、購入の承認者の OK が要ります（頼んだ本人は出せない）/)
+  assert.equal(html.split('10万円以上は、購入の承認者の OK が要ります').length, 2)
+})

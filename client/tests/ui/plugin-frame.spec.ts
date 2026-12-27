@@ -40,6 +40,24 @@ window.addEventListener('message', event => {
   setTimeout(() => window.__open(1), 7000)
   document.getElementById('open').onclick = () => window.__open(2)
 })`],
+  // A screen that takes its record on and, once that is saved, starts the AI: one press for both (`wait`: a slow save, in ms).
+  'proceed.html': ['text/html; charset=utf-8', '<!doctype html><html><head><script src="./proceed.js"></script></head><body><p id="t">番組の画面</p><button id="go" type="button">依頼を出す</button><button id="slow" type="button">遅い時</button><p id="said"></p></body></html>'],
+  'proceed.js': ['text/javascript', `window.addEventListener('message', event => {
+  const port = event.ports[0]
+  if (!port) return
+  let last = 0
+  const waiting = new Map()
+  port.onmessage = e => { waiting.get(e.data.id)?.(e.data); waiting.delete(e.data.id) }
+  const ask = (op, args) => new Promise(done => { const id = ++last; waiting.set(id, done); port.postMessage({ id, op, args }) })
+  const proceed = async wait => {
+    await ask('records.act', { recordId: 'program_plan-abc123', action: 'proceed' })
+    await new Promise(done => setTimeout(done, wait))
+    const started = await ask('runs.start', { recordId: 'program_plan-abc123', step: 'apply' })
+    document.getElementById('said').textContent = started.ok ? '始まりました' : started.error.code
+  }
+  document.getElementById('go').onclick = () => proceed(1000)
+  document.getElementById('slow').onclick = () => proceed(7000)
+})`],
 }
 
 async function servePlugin(page: Page) {
@@ -193,5 +211,28 @@ test('a screen opens the browser, and its save is marked pressed, only on a pres
   await expect(opened).toHaveCount(2)
   await expect(saves).toHaveText([save(1, false), save(2, true), save(3, false), save(2, true), save(4, false)])
   expect(network).toEqual([])
+  expectNoPageErrors(state)
+})
+
+test('one press takes a record on and then starts the AI: both are marked pressed; after a save longer than a press lasts, the start is not', async ({ page }) => {
+  await servePlugin(page)
+  const state = await openPreview(page, 'plugin-frame', { entry: 'proceed.html', app: '3' })
+  const inFrame = page.frameLocator('iframe[title="番組"]')
+  const received = page.getByRole('list', { name: '本体が受け取ったもの' }).getByRole('listitem')
+  const [go, slow] = [await inFrame.getByRole('button', { name: '依頼を出す' }).boundingBox(), await inFrame.getByRole('button', { name: '遅い時' }).boundingBox()]
+  const press = (at: typeof go) => page.mouse.click(at!.x + at!.width / 2, at!.y + at!.height / 2)
+  const act = 'main co-preview planning@0.1.0 records.act {"recordId":"program_plan-abc123","action":"proceed"} pressed'
+  const start = 'main co-preview planning@0.1.0 runs.start {"recordId":"program_plan-abc123","step":"apply"}'
+
+  // Reads of Playwright's in the page count as a press: none until both calls have had their time.
+  await page.waitForTimeout(6000)
+  await press(go)
+  await page.waitForTimeout(2000)
+  await expect(received).toHaveText([act, `${start} pressed`])
+
+  await page.waitForTimeout(6000)
+  await press(slow)
+  await page.waitForTimeout(8000)
+  await expect(received).toHaveText([act, `${start} pressed`, act, start])
   expectNoPageErrors(state)
 })

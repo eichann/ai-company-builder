@@ -29,7 +29,7 @@ import type { AgentPolicyService } from '../services/agent-policy'
 import type { AgentStopService } from '../services/agent-stops'
 import { createBrowserAccessRequestService } from '../services/browser-access-requests'
 import { createBrowserDeviceService } from '../services/browser-devices'
-import { createBrowserFrameService, type BrowserFrameDeps } from '../services/browser-frames'
+import { createBrowserFrameService } from '../services/browser-frames'
 import { createBrowserLineService } from '../services/browser-lines'
 import { createBrowserPlanService } from '../services/browser-plans'
 import { createBrowserRecordingService } from '../services/browser-recordings'
@@ -78,7 +78,7 @@ export function wireAgentBrowser(deps: AgentBrowserWiringDeps): AgentBrowser {
 
 export interface BrowserWiringDeps {
   /** Which wait of a plugin's step a work on a site is for (built later: lane C). */
-  stepWorkOf: BrowserFrameDeps['stepWorkOf']
+  stepWorkOf: Parameters<typeof createBrowserFrameService>[0]['stepWorkOf']
   conn: Database.Database
   shared: CompositionShared
   push: Push

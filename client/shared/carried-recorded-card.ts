@@ -4,9 +4,10 @@
  * Pure: the kind and the reader of a stored / streamed card.
  */
 import { appCardKind } from './app-card'
+import type { ByAi } from './browser-point'
 
-/** `asked`: the record's field, and what stood in it, by which the thing was looked up on the site (an older app leaves it out). */
-export interface CarriedRecordedItem { label: string; value: string; site: string; at: string; asked?: { label: string; value: string } }
+/** `asked`: the record's field, and what stood in it, by which the thing was looked up on the site (an older app leaves it out). `aiRead`: the value is the AI's reading; `aiLine`: the page's line, for the person to look at (absent: something on it is not to be shown). */
+export interface CarriedRecordedItem { label: string; value: string; site: string; at: string; asked?: { label: string; value: string }; aiRead?: ByAi; aiLine?: string }
 export interface ComputedRecordedItem { label: string; value: string; calc: string }
 /** `computed`: absent on an older card; an older app shows the `items` alone. */
 export interface CarriedRecordedCard { id: string; companyId: string; items: CarriedRecordedItem[]; computed?: ComputedRecordedItem[] }
@@ -24,7 +25,7 @@ export function readCarriedRecordedCard(data: unknown): CarriedRecordedCard | un
     const i = raw as Record<string, unknown> | null
     if (!i || !str(i.label, 200) || !str(i.value, 200) || !str(i.site, 300) || !str(i.at, 40) || Number.isNaN(Date.parse(i.at))) return undefined
     const asked = i.asked as Record<string, unknown> | null | undefined
-    items.push({ label: i.label, value: i.value, site: i.site, at: i.at, ...(asked && str(asked.label, 200) && str(asked.value, 200) ? { asked: { label: asked.label, value: asked.value } } : {}) })
+    items.push({ label: i.label, value: i.value, site: i.site, at: i.at, ...(asked && str(asked.label, 200) && str(asked.value, 200) ? { asked: { label: asked.label, value: asked.value } } : {}), ...(i.aiRead === 'whole' || i.aiRead === 'part' ? { aiRead: i.aiRead, ...(str(i.aiLine, 400) ? { aiLine: i.aiLine } : {}) } : {}) })
   }
   const computed: ComputedRecordedItem[] = []
   for (const raw of answers) {

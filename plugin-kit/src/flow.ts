@@ -72,6 +72,8 @@ export interface FlowType {
   through: string[]
   /** Done with the state kept, in every state that is not an end: name and who. */
   always: string[]
+  /** Rules that need somebody's OK (`ok_by`): the forks of the work, said under the picture. */
+  oks: string[]
   rules: string[]
   open: string[]
   unread: string[]
@@ -228,7 +230,13 @@ function typeOf(t: TypeDefinition, manifest: Manifest | null): FlowType {
 
   return {
     label: t.label, states, arrows: lines, gathered, through: through(t, lines).map(n => states[n - 1].name), always: always.map(a => `${a.label}（${words(a.who)}）`), open: uniq(open), unread,
-    rules: Object.values(t.rules ?? {}).map(r => `${r.say}${r.okBy ? `（OK を出す人：${word(readOkBy(r.okBy).who)}${readOkBy(r.okBy).notAsker ? '。頼んだ本人のほか' : ''}）` : ''}`),
+    oks: Object.values(t.rules ?? {}).flatMap(r => {
+      if (!r.okBy) return []
+      const { who, notAsker } = readOkBy(r.okBy)
+      const notes = [r.say.includes(word(who)) ? '' : `OK を出す人：${word(who)}`, notAsker ? '頼んだ本人は出せない' : ''].filter(Boolean)
+      return [`${r.say}${notes.length > 0 ? `（${notes.join('。')}）` : ''}`]
+    }),
+    rules: Object.values(t.rules ?? {}).flatMap(r => (r.okBy ? [] : [r.say])),
   }
 }
 
@@ -334,7 +342,7 @@ const CSS = `*{box-sizing:border-box}body{margin:0;background:var(--color-bg);co
 main{max-width:960px;margin:0 auto;padding:20px 16px 40px}h1{font-size:20px;margin:0}h2{font-size:17px;margin:32px 0 0}h3{font-size:15px;margin:0}p{margin:0}ul{margin:0;padding:0;list-style:none}
 .through{font-size:15px;margin:4px 0 12px}.draft{color:var(--color-text-muted);margin-top:4px}.open{border:1px solid var(--amber-300);border-radius:12px;background:var(--amber-50);color:var(--amber-800);padding:12px 14px;margin-bottom:16px}
 .plain li{padding-left:1em;text-indent:-1em}.plain li:before{content:"・"}
-.flow{display:grid;gap:16px;align-items:start;margin-top:12px}@media(min-width:780px){.flow{grid-template-columns:400px 1fr}}
+.oks{font-weight:600;margin-top:8px}.flow{display:grid;gap:16px;align-items:start;margin-top:12px}@media(min-width:780px){.flow{grid-template-columns:400px 1fr}}
 svg{width:100%;max-width:400px;background:var(--color-surface);border:1px solid var(--color-border);border-radius:12px;display:block}
 .box rect{fill:var(--color-surface);stroke:var(--color-border-strong)}.box.ai rect{fill:var(--color-selected-bg);stroke:var(--color-selected-icon)}.box.end rect{fill:var(--color-surface-sunken);stroke:var(--color-border)}
 .box text{fill:var(--color-text)}.box .name{font-size:14px;font-weight:600}.box .who{font-size:12px;fill:var(--color-text-muted)}.line{fill:none;stroke:var(--color-text-muted);stroke-width:1.5}.line.back{stroke:var(--amber-700)}.line.if{stroke-dasharray:4 3}marker path{fill:var(--color-text-muted)}marker.back path{fill:var(--amber-700)}
@@ -353,7 +361,7 @@ export function flowPage(flow: Flow): string {
     const dotted = uniq(t.states.flatMap(s => s.actions.filter(a => t.arrows.some(x => x.conditional && x.from === s.n && x.to === a.to)).flatMap(a => a.conditions)))
     const back = uniq(t.arrows.filter(a => reopens(t, a)).map(a => String(a.to))).map(to => `${t.arrows.filter(a => reopens(t, a) && String(a.to) === to).map(a => a.from).join('・')} → ${to}`)
     return `<section>${single ? '' : `<h2>${esc(t.label)}</h2>`}${t.through.length > 1 ? `<p class="through">${t.through.map(esc).join(' → ')}</p>` : ''}
-<div class="flow"><div>${picture(t, `t${i}`)}<p class="key">${t.states.some(s => s.turn === 'ai') ? '<span class="k-ai">青い箱：AI が進める</span>' : ''}${t.arrows.some(a => a.to < a.from && !reopens(t, a)) ? '<span class="k-back">左の線：前に戻る</span>' : ''}${dotted.length > 0 ? `<span>点線：${dotted.map(esc).join('。')}</span>` : ''}${back.map(b => `<span>終わったあとでも戻せる：${b}</span>`).join('')}</p></div>
+<div class="flow"><div>${picture(t, `t${i}`)}${t.oks.length > 0 ? `<ul class="plain oks">${t.oks.map(o => `<li>${esc(o)}</li>`).join('')}</ul>` : ''}<p class="key">${t.states.some(s => s.turn === 'ai') ? '<span class="k-ai">青い箱：AI が進める</span>' : ''}${t.arrows.some(a => a.to < a.from && !reopens(t, a)) ? '<span class="k-back">左の線：前に戻る</span>' : ''}${dotted.length > 0 ? `<span>点線：${dotted.map(esc).join('。')}</span>` : ''}${back.map(b => `<span>終わったあとでも戻せる：${b}</span>`).join('')}</p></div>
 <div>${t.open.length > 0 ? `<div class="open"><h3>まだ決まっていません</h3>${list(t.open)}</div>` : ''}${i === 0 ? `<p class="note hint">段階を押すと、くわしく見られます。</p>${ask.say ? `<p class="note">${ask.say}</p>` : ''}` : ''}${t.states.map(s => stateFold(s, t, `t${i}s${s.n}`, ask.mark)).join('')}${t.always.length > 0 ? `<p class="note always">終わるまで、どの段階でもできる事：${esc(t.always.join('・'))}</p>` : ''}${fold('ほかに知っておくこと', list(more))}</div></div></section>`
   }).join('')
   const rest = [...flow.starts.map(s => `自動で始まる仕事：${s}`), ...(flow.still.length > 0 ? [`一緒に使う一覧：${flow.still.join('・')}`] : [])]
