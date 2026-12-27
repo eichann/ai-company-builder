@@ -7,7 +7,8 @@ import {
   BROWSER_BROWSE_WORLD, BROWSER_FIELD_HEADINGS_SCRIPT, BROWSER_HELD_READS_OVER_SCRIPT, BROWSER_HELD_READS_SCRIPT, BROWSER_SNAPSHOT_SCRIPT,
   browserHeldCallScript, browserHeldReadScript, browserHeldWaitScript,
 } from '../shared/browser-browse-script'
-import { joinFieldHeadings, readBrowserFieldHeadings, readBrowserPageSnapshot, type BrowserActResult, type BrowserFieldHeading, type BrowserPageSnapshot } from '../shared/browser-browse'
+import { joinFieldHeadings, readBrowserFieldHeadings, readBrowserPageSnapshot, type BrowserActResult, type BrowserBrowseAction, type BrowserFieldHeading, type BrowserPageSnapshot } from '../shared/browser-browse'
+import { BROWSER_ENTERED_TOOK_SCRIPT, browserEnteredFromScript, browserEnteringScript, enteringOf, readBrowserEntered, readBrowserEntering, type EnteredField } from '../shared/browser-entered'
 import type { HeldWritePage } from '../shared/browser-frame-writes'
 import { isReadMethod, navigationAllowed } from '../shared/browser-operation'
 import { BROWSER_POINT_SCRIPT, readBrowserPageWords } from '../shared/browser-point'
@@ -20,6 +21,8 @@ export const EMPTY_PAGE = 'about:blank'
 /** The site's own window opens within this long after a real press (Chromium's own span for one press), and its gate is on within the next. */
 const SECOND_WINDOW_PRESS_MS = 5_000
 const SECOND_WINDOW_GATE_MS = 10_000
+/** A first page broken off may be a file on its way: the browser says so within this long, and of a window gone by then it names none. */
+const SECOND_WINDOW_FILE_MS = 1_000
 /** How long a script of main's own world is waited for. */
 const SCRIPT_MS = 5_000
 /**
@@ -126,6 +129,8 @@ export function createSitePages<Window extends SiteWindow<Page>, Page extends Si
    * them once that page is gone or does not answer. `ready`: what can still be read of it while its write is held.
    */
   interface SeenDocument { headings: ReadonlyMap<string, BrowserFieldHeading> | null; ready: HeldReading[] }
+  /** What the operator's use entered in each document so far, the documents in the order it met them (memory only: browser-entered.ts). */
+  const entered = new Map<SeenDocument, readonly EnteredField[]>()
   const documents = new WeakMap<Page, SeenDocument>()
   const documentOf = (on: Page): SeenDocument => {
     const at = documents.get(on) ?? { headings: null, ready: [] }
@@ -173,6 +178,8 @@ export function createSitePages<Window extends SiteWindow<Page>, Page extends Si
         let waiting: string | null = null
         let gated = false
         let opening = 0
+        let fileCame = false
+        own.fileCame = () => { fileCame = true }
         const openWaiting = async () => {
           const to = waiting
           waiting = null
@@ -182,6 +189,13 @@ export function createSitePages<Window extends SiteWindow<Page>, Page extends Si
           } catch {
             // The end of the move broken off may be taken for this one's: known once the window stops loading.
             if (!c.isDestroyed() && c.isLoading()) await new Promise<void>(resolve => { c.once('did-stop-loading', () => resolve()); c.once('destroyed', () => resolve()) })
+            // Whoever takes a file has to be told which window brought it: this one stays until then, and
+            // is not closed inside the browser's own event for the file.
+            if (state.files && !fileCame && !c.isDestroyed()) await new Promise<void>(resolve => {
+              const timer = setTimeout(resolve, SECOND_WINDOW_FILE_MS)
+              own.fileCame = () => { clearTimeout(timer); setImmediate(resolve) }
+              c.once('destroyed', () => { clearTimeout(timer); resolve() })
+            })
             // Its first page never came (refused, offline): no empty window is left in the operator's way.
             if (second === page && !page.shown && mine === opening) closeSecond()
           }
@@ -306,6 +320,15 @@ export function createSitePages<Window extends SiteWindow<Page>, Page extends Si
    * where nothing is asked at all (only `heldPage` and the login's mark are asked there, by `whileHeld`).
    */
   const inWorldNow = async (code: string, on: Page): Promise<unknown> => (!on.isDestroyed() && holds(on) && on.isLoadingMainFrame() ? null : inWorld(code, on))
+  /** After an action: what it changed on its page, or on the one its window closed over. */
+  const noteEntered = async (on: Page, at: SeenDocument, words: string) => {
+    if (!usable()) return
+    const closed = on.isDestroyed()
+    const page = closed ? operated().contents : on
+    const doc = closed ? documentOf(page) : at
+    const now = readBrowserEntered(await inWorldNow(closed ? browserEnteredFromScript(words) : BROWSER_ENTERED_TOOK_SCRIPT, page))
+    if (now && documents.get(page) === doc) entered.set(doc, now)
+  }
   const readFields = async (read: (code: string) => Promise<unknown>) => {
     const text = await read(BROWSER_FIELD_HEADINGS_SCRIPT)
     return typeof text === 'string' ? readBrowserFieldHeadings(text) : null
@@ -319,6 +342,13 @@ export function createSitePages<Window extends SiteWindow<Page>, Page extends Si
         const now = await readFields(read)
         // Gone, not answering, or another page by now: as that page was last seen.
         return now === null || documents.get(on) !== at ? at.headings : joinFieldHeadings(at.headings, now)
+      },
+      async entered() {
+        const now = readBrowserEntered(await read(BROWSER_ENTERED_TOOK_SCRIPT))
+        if (now && documents.get(on) === at) entered.set(at, now)
+        // The same field on a later page is the later one's; one of another page is not on this one.
+        const all = new Map([...entered].flatMap(([d, fields]) => fields.map(f => [f.key, { ...f, here: f.here && d === at }] as const)))
+        return [...all.values()]
       },
       behind: () => !on.isDestroyed() && operated().contents !== on,
       gone: () => on.isDestroyed(),
@@ -335,13 +365,18 @@ export function createSitePages<Window extends SiteWindow<Page>, Page extends Si
     /** No write of that page is held any more. */
     heldOver: tidy,
     /** One action of the operator, with what may be asked of its page while a write is held made ready before it. */
-    async during<T>(action: () => Promise<T>): Promise<T> {
+    async during<T>(action: () => Promise<T>, does?: BrowserBrowseAction): Promise<T> {
       // A page still loading takes nothing yet, the action's own scripts neither.
       if (operatorGate?.hold && usable()) await loaded(operated().contents)
       const on = operated().contents
+      const at = documentOf(on)
+      const entering = operatorGate?.hold && does ? enteringOf(does) : null
+      const before = entering && readBrowserEntering(await inWorldNow(browserEnteringScript(entering), on))
+      if (before) entered.set(at, before.fields)
       makeReady(on)
       acting = on
       try { return await action() } finally {
+        if (before) await noteEntered(on, at, before.words)
         acting = null
         tidy(on)
       }
@@ -362,7 +397,8 @@ export function createSitePages<Window extends SiteWindow<Page>, Page extends Si
     /** The operator's use of the window begins, held by `gate`; `asks`: what `whileHeld` is asked in it beside a held write's own page. */
     begin(gate: PageGate<Page>, asks: readonly string[]) {
       operatorGate = gate
-      heldCodes = [BROWSER_FIELD_HEADINGS_SCRIPT, BROWSER_POINT_SCRIPT, ...asks]
+      heldCodes = [BROWSER_FIELD_HEADINGS_SCRIPT, BROWSER_POINT_SCRIPT, BROWSER_ENTERED_TOOK_SCRIPT, ...asks]
+      entered.clear()
       // A press before this use is not one in it.
       lastInput = -Infinity
       shownDocument = null
@@ -371,6 +407,7 @@ export function createSitePages<Window extends SiteWindow<Page>, Page extends Si
     /** It is over. */
     end() {
       operatorGate = null
+      entered.clear()
       closeSecond()
     },
     /** The page shown now, looked at: its numbers and points count until another one is shown. */

@@ -260,6 +260,14 @@ export interface RecordMemberSet extends RecordSetSubject {
 }
 
 /** The AI's credential for the company map (only the digest of its value). */
+/** One thing the server handed a member's AI, by number: a record, a Drive file, or text from outside that names neither (`ref` ''). */
+export interface Handed {
+  kind: 'record' | 'file' | 'unnamed'
+  ref: string
+  /** `listed`: a row of a list; `opened`: its own text. */
+  how: 'opened' | 'listed'
+}
+
 export interface RecordAiTokenRow {
   id: string
   userId: string
@@ -436,6 +444,8 @@ export interface RecordRepository {
   ledger(recordId: string): LedgerEntry[]
   /** The records with a ledger entry made in this AI run, in the order it first wrote them. */
   writtenByRun(runId: string): string[]
+  /** The records these AI runs made (not only wrote on), newest first. */
+  madeByRuns(runIds: readonly string[], limit: number): string[]
   appendLedger(entry: LedgerEntry): void
 
   /**
@@ -498,6 +508,13 @@ export interface RecordRepository {
   liveAiTokens(userId: string, now: string): number
   /** Forget tokens that expired before `before`. */
   pruneAiTokens(before: string): void
+  /** Keeps what the member's AI was handed in this consultation; one already kept keeps its first time. */
+  noteHanded(userId: string, conversationId: string, handed: readonly Handed[], at: string): void
+  /** What the consultation had been handed by `until` (included). */
+  handedTo(userId: string, conversationId: string, until: string): Handed[]
+  /** The oldest kept of the company, or null. */
+  handedSince(): string | null
+  pruneHanded(before: string): void
 
   problems(limit: number): RecordProblemRow[]
   /** Replace the problems of these paths in one repository (all of its problems when `paths` is null). */

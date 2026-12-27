@@ -28,11 +28,17 @@
  * Whose turn a question is, is told once (`tell`: a notice about no record, which says nothing of the work or the question,
  * and is gone when the turn is over: `noticeOf`).
  *
+ * **Reminders** (`remind`; owner 2026-12-27): of a question not answered, ACB tells the one asked again, in its own name and
+ * of its own accord: once a business day at most, however many questions, three times a question; then its person that no
+ * answer came. Only of one sent from a card that said so, until its person stops it (`stopReminders`), and only while it is
+ * waited for and still theirs to see. What was told is on the question, so a run of the clock that comes twice tells once.
+ *
  * An answer is a fact for the AI: it approves nothing and changes no record.
  */
+import { companyNow } from '../../shared/core/calendar'
 import { openToEveryone } from '../../shared/core/permissions'
-import { calledPerson, goesOnWith, memberAsked, membersNamed, nameAsked, parseRunAsked, plainWords, RUN_ANSWER_MAX, RUN_QUESTION_MAX, RUN_QUESTIONS_APP_VERSION, RUN_QUESTIONS_PER_RUN, RUN_SO_FAR_MAX, runMayAsk, runQuestionTold, type RunAsked, type RunQuestionAsk, type RunQuestionState } from '../../shared/core/run-questions'
-import type { AskedQuestionView, MemberQuestions, RunContinuation, WaitingQuestionView } from '../../shared/types/run-questions'
+import { calledPerson, goesOnWith, memberAsked, membersNamed, nameAsked, parseRunAsked, plainWords, questionReminderDue, RUN_QUESTION_REMINDERS, RUN_ANSWER_MAX, RUN_QUESTION_MAX, RUN_QUESTIONS_APP_VERSION, RUN_QUESTIONS_PER_RUN, RUN_SO_FAR_MAX, runMayAsk, runQuestionTold, type RunAsked, type RunQuestionAsk, type RunQuestionState } from '../../shared/core/run-questions'
+import type { AskedQuestionView, MemberQuestions, RunContinuation, RunQuestionReminders, WaitingQuestionView } from '../../shared/types/run-questions'
 import type { Clock, IdGenerator } from '../ports/clock'
 import type { CompanyDataSource } from '../ports/company-data'
 import type { RunQuestionRow } from '../ports/run-questions'
@@ -63,6 +69,9 @@ export interface RunQuestionDeps {
   stoodInFor: (companyId: string, userId: string, at: string) => string | null
   /** The member's app shows a question and takes its answer (its version: `RUN_QUESTIONS_APP_VERSION`). */
   appAnswers: (companyId: string, userId: string) => boolean
+  timeZoneOf: (companyId: string) => string
+  /** The company's own holidays. */
+  holidaysOf: (companyId: string) => string[]
   /** Something changed for these members: their apps read again. */
   changed: (companyId: string, userIds: string[]) => void
 }
@@ -178,16 +187,34 @@ export function createRunQuestions(deps: RunQuestionDeps) {
   function tell(companyId: string, wait: RunWaitRow, q: Pick<RunQuestionRow, 'id' | 'askedBy' | 'asked' | 'state'>): string[] {
     const told = runQuestionTold(q.state)
     if (told === null) return []
-    const at = clock.now()
+    const asked = memberAsked(q.asked)
+    return write(companyId, told === 'open' ? (asked === null ? [] : [asked]) : itsPeople(companyId, wait), `run_question:${q.id}:${told}`)
+  }
+
+  /** Whoever goes on with the work, and stands in for them today. */
+  function itsPeople(companyId: string, wait: RunWaitRow): string[] {
     const holder = holderOf(companyId, wait) ?? wait.userId
-    const to = told === 'open' ? [memberAsked(q.asked)] : [holder, deps.stoodInFor(companyId, holder, at)]
-    const users = [...new Set(to.filter((u): u is string => u !== null))]
+    return [holder, deps.stoodInFor(companyId, holder, clock.now())].filter((u): u is string => u !== null)
+  }
+
+  /** One notice each, about no record; its words are made when it is read (`noticeOf`). */
+  function write(companyId: string, to: string[], dedupeKey: string): string[] {
+    const users = [...new Set(to)]
+    const createdAt = clock.now()
     companyData.forCompany(companyId).notifications.insert(users.map(userId => ({
       id: ids.newId(), userId, kind: 'run_question', recordId: '', recordVersion: 0, action: '', actorId: null, actorKind: 'ai' as const,
-      dedupeKey: `run_question:${q.id}:${told}`, createdAt: at, readAt: null,
+      dedupeKey, createdAt, readAt: null,
     })))
     return users
   }
+
+  const local = (companyId: string, iso: string) => companyNow(Date.parse(iso), deps.timeZoneOf(companyId))
+
+  /** Its person was told that no answer came: theirs to look at again, though the one asked may still answer. */
+  const unanswered = (q: RunQuestionRow): boolean => q.state === 'open' && q.reminded > RUN_QUESTION_REMINDERS
+
+  const remindersOf = (q: RunQuestionRow): RunQuestionReminders =>
+    (q.state !== 'open' ? 'offered' : unanswered(q) ? 'unanswered' : q.remind ? 'on' : 'none')
 
   /** The members its person cannot ask next: no one is asked twice, nor whom the work is with. */
   const notTo = (member: Member, wait: RunWaitRow): string[] =>
@@ -219,6 +246,7 @@ export function createRunQuestions(deps: RunQuestionDeps) {
       canSend: q.state === 'proposed' && question !== null && canSend(member, q.asked, question),
       canCopy: question !== null && !namesHidden(member.companyId, member, deps.memberOf(member.companyId, memberAsked(q.asked) ?? ''), question),
       question, notTo: notTo(member, wait), aiGoesOn: aiGoesOn(member, wait), soFar: wait.userId === member.userId ? wait.soFar : null, createdAt: q.createdAt, sentAt: q.sentAt,
+      reminders: remindersOf(q),
     }
   }
 
@@ -229,14 +257,20 @@ export function createRunQuestions(deps: RunQuestionDeps) {
   const shownToAsked = (member: Member, q: RunQuestionRow): boolean => memberAsked(q.asked) === member.userId && q.question !== null && q.pressedBy !== null
     && !namesHidden(member.companyId, deps.memberOf(member.companyId, q.askedBy), member, q.question)
 
-  /** The questions with the member now. */
-  function askedOf(member: Member): AskedQuestionView[] {
+  /** What is with the member now, newest first. */
+  function withThem(member: Member): Array<{ q: RunQuestionRow; wait: RunWaitRow; question: string }> {
     const handle = companyData.forCompany(member.companyId)
     return handle.runQuestions.openTo(member.userId, LIST_MAX).flatMap((q) => {
       const wait = handle.runWaits.byId(q.waitId)
-      if (!wait || wait.state !== 'waiting' || q.question === null || !shownToAsked(member, q)) return []
+      return wait && wait.state === 'waiting' && q.question !== null && shownToAsked(member, q) ? [{ q, wait, question: q.question }] : []
+    })
+  }
+
+  /** The questions with the member now. */
+  function askedOf(member: Member): AskedQuestionView[] {
+    return withThem(member).flatMap(({ q, wait, question }) => {
       const work = deps.workOf(member, wait.recordId)
-      return [{ id: q.id, from: q.askedBy, fromName: deps.nameOf(q.askedBy), question: q.question, work: work ? { id: wait.recordId, title: work.title } : null, sentAt: q.sentAt ?? q.createdAt }]
+      return [{ id: q.id, from: q.askedBy, fromName: deps.nameOf(q.askedBy), question, work: work ? { id: wait.recordId, title: work.title } : null, sentAt: q.sentAt ?? q.createdAt }]
     })
   }
 
@@ -244,13 +278,24 @@ export function createRunQuestions(deps: RunQuestionDeps) {
   const waitedBy = (member: Member): WaitingQuestionView[] =>
     companyData.forCompany(member.companyId).runWaits.allWaiting().flatMap(wait => viewFor(member, wait) ?? [])
 
+  /** The words of the reminder of a day: what is still with the member of what they were last reminded of that day; null: nothing. */
+  function remindedNow(member: Member, day: string): { questionId: string; text: string } | null {
+    const still = withThem(member).filter(({ q }) => q.remindedAt !== null && local(member.companyId, q.remindedAt).slice(0, 10) === day)
+    const oldest = still.at(-1)?.q
+    if (!oldest) return null
+    return { questionId: oldest.id, text: still.length > 1 ? `AI からの質問が${still.length}件、返事を待っています` : `${calledPerson(deps.nameOf(oldest.askedBy))}の AI からの質問が、返事を待っています` }
+  }
+
   function moved(companyId: string, q: RunQuestionRow, to: RunQuestionState, change: Parameters<ReturnType<CompanyDataSource['forCompany']>['runQuestions']['move']>[3]): void {
     if (!companyData.forCompany(companyId).runQuestions.move(q.id, q.state, to, change)) throw new Refused(over())
   }
 
-  /** The question leaves by its person's press, and the one asked is told. The apps that read again beside theirs. */
-  function send(member: Member, q: RunQuestionRow, wait: RunWaitRow): string[] {
-    moved(member.companyId, q, 'open', { pressedBy: member.userId, sentAt: clock.now() })
+  /**
+   * The question leaves by its person's press, and the one asked is told. The apps that read again beside theirs. `seen`:
+   * their card said that ACB reminds the one asked; of any other question it does not.
+   */
+  function send(member: Member, q: RunQuestionRow, wait: RunWaitRow, seen: { reminders?: unknown }): string[] {
+    moved(member.companyId, q, 'open', { pressedBy: member.userId, sentAt: clock.now(), remind: seen.reminders === true })
     return tell(member.companyId, wait, { ...q, state: 'open' })
   }
 
@@ -305,11 +350,11 @@ export function createRunQuestions(deps: RunQuestionDeps) {
         if (q.state !== 'proposed') throw new Refused(over())
         const question = textFor(member, q, wait)
         if (question === null) throw new Refused(withheld())
-        const s = (seen ?? {}) as { to?: unknown; question?: unknown }
+        const s = (seen ?? {}) as { to?: unknown; question?: unknown; reminders?: unknown }
         const to = parseRunAsked(s.to)
         if (to === undefined || memberAsked(to) !== memberAsked(q.asked) || nameAsked(to) !== nameAsked(q.asked) || s.question !== question) throw new Refused(refuse('conflict', CHANGED.error, { code: CHANGED.code }))
         if (!canSend(member, q.asked, question)) throw new Refused(refuse('conflict', CANNOT_SEND.error, { code: CANNOT_SEND.code }))
-        return send(member, q, wait)
+        return send(member, q, wait, s)
       })
       if (!pressed.ok) return pressed
       deps.changed(member.companyId, [member.userId, ...pressed.value])
@@ -321,7 +366,7 @@ export function createRunQuestions(deps: RunQuestionDeps) {
      * one is with somebody. `seen`: whom they chose, and the question their screen showed, to the letter.
      */
     askAnother(member: Member, by: By, id: unknown, seen: unknown): Outcome<{ id: string }> {
-      const s = (seen ?? {}) as { to?: unknown; question?: unknown }
+      const s = (seen ?? {}) as { to?: unknown; question?: unknown; reminders?: unknown }
       const asked = parseRunAsked(s.to)
       const to = memberAsked(asked ?? null)
       if (asked === undefined || to === null) return refuse('bad-request', TO_WHOM.error, { code: TO_WHOM.code })
@@ -336,11 +381,62 @@ export function createRunQuestions(deps: RunQuestionDeps) {
         const { runQuestions } = companyData.forCompany(member.companyId)
         const next = ids.newId()
         runQuestions.propose({ id: next, waitId: wait.id, askedBy: q.askedBy, asked, question, createdAt: clock.now() })
-        return { id: next, tell: send(member, runQuestions.byId(next)!, wait) }
+        return { id: next, tell: send(member, runQuestions.byId(next)!, wait, s) }
       })
       if (!done.ok) return done
       deps.changed(member.companyId, [member.userId, ...done.value.tell])
       return ok({ id: done.value.id })
+    },
+
+    /** ［知らせを止める］: the one asked is reminded of it no more. The question stays with them, and waited for. */
+    stopReminders(member: Member, by: By, id: unknown): Outcome<{ stopped: true }> {
+      const done = byHand(by, () => {
+        const { q } = forPerson(member, id)
+        if (q.state !== 'open') throw new Refused(over())
+        companyData.forCompany(member.companyId).runQuestions.stopReminding(q.id)
+      })
+      if (!done.ok) return done
+      deps.changed(member.companyId, [member.userId])
+      return ok({ stopped: true })
+    },
+
+    /**
+     * The clock's part: whoever has not answered is told again, all their questions in one notice; after the last time, or
+     * when the question is no longer theirs to see, its person is told that no answer came. The notices written.
+     */
+    remind(companyId: string): number {
+      const now = local(companyId, clock.now())
+      const holidays = deps.holidaysOf(companyId)
+      const { runQuestions, runWaits } = companyData.forCompany(companyId)
+      const told = transactions.run(() => {
+        const people: string[] = []
+        const again = new Map<string, RunQuestionRow[]>()
+        for (const q of runQuestions.toRemind(RUN_QUESTION_REMINDERS)) {
+          if (!questionReminderDue({ sentAt: local(companyId, q.sentAt!), remindedAt: q.remindedAt && local(companyId, q.remindedAt) }, now, holidays)) continue
+          const wait = runWaits.byId(q.waitId)
+          // Nobody to take the answer (its person left, the work is gone or nobody's): nothing is told or counted until there is.
+          const holder = wait && deps.memberOf(companyId, holderOf(companyId, wait) ?? '')
+          if (!wait || !holder || deps.workOf(holder, wait.recordId) === null || !waits.holding(companyId, wait)) continue
+          const asked = deps.memberOf(companyId, memberAsked(q.asked) ?? '')
+          if (q.reminded < RUN_QUESTION_REMINDERS && asked && shownToAsked(asked, q)) {
+            again.set(asked.userId, [...again.get(asked.userId) ?? [], q])
+            continue
+          }
+          for (let n = q.reminded; n <= RUN_QUESTION_REMINDERS; n++) runQuestions.remindedOnce(q.id, n, null)
+          people.push(...write(companyId, itsPeople(companyId, wait), `run_question:${q.id}:late`))
+        }
+        for (const [userId, questions] of again) {
+          // Today's was told, of whatever question, one that is over by now too: these wait for the next business day.
+          const last = runQuestions.lastReminded(userId)
+          if (last !== null && local(companyId, last).slice(0, 10) === now.slice(0, 10)) continue
+          const at = clock.now()
+          for (const q of questions) runQuestions.remindedOnce(q.id, q.reminded, at)
+          people.push(...write(companyId, [userId], `run_question:${now.slice(0, 10)}:again`))
+        }
+        return people
+      })
+      if (told.length > 0) deps.changed(companyId, [...new Set(told)])
+      return told.length
     },
 
     /** The one asked answers. `used`: the work goes on with it; false: it was no longer waited for (kept, starts nothing). */
@@ -441,11 +537,18 @@ export function createRunQuestions(deps: RunQuestionDeps) {
      */
     noticeOf(member: Member, dedupeKey: string | null): { questionId: string; text: string } | null {
       const [, id = '', told = ''] = (dedupeKey ?? '').split(':')
+      if (told === 'again') return remindedNow(member, id)
       const handle = companyData.forCompany(member.companyId)
       const q = handle.runQuestions.byId(id)
       const wait = q ? handle.runWaits.byId(q.waitId) : null
-      if (!q || wait?.state !== 'waiting' || runQuestionTold(q.state) !== told) return null
-      if (told === 'open') return shownToAsked(member, q) ? { questionId: id, text: `${calledPerson(deps.nameOf(q.askedBy))}の AI からの質問です` } : null
+      if (!q || wait?.state !== 'waiting') return null
+      if (told === 'late') {
+        return unanswered(q) && memberAsked(q.asked) !== member.userId && viewFor(member, wait)?.id === id
+          ? { questionId: id, text: `${calledPerson(nameOfAsked(q.asked))}から、AI の質問への返事がまだありません` } : null
+      }
+      if (runQuestionTold(q.state) !== told) return null
+      // Once reminded of, the reminder stands in its place.
+      if (told === 'open') return q.remindedAt === null && shownToAsked(member, q) ? { questionId: id, text: `${calledPerson(deps.nameOf(q.askedBy))}の AI からの質問です` } : null
       const now = viewFor(member, wait)
       if (now?.id !== id) return null
       if (now.question === null) return { questionId: id, text: 'AI の質問で、仕事が止まっています' }

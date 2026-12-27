@@ -21,7 +21,6 @@ import type { BrowserInspectionView } from '../../../shared/browser-inspection'
 import type { WorkAnswer } from '../../../shared/browser-frame-writes'
 import { BROWSER_OPERATOR_REFUSED_WORDS } from '../../../shared/browser-operator'
 import { createOperatorTrail } from '../../../shared/browser-operator-trail'
-import { DEFAULT_BROWSER_OPERATOR_TOOLSET, type BrowserOperatorToolset } from '../../../shared/browser-operator-toolsets'
 import { BROWSER_WORDS, noWindowWords, type BrowserRunWindow } from '../../../shared/browser-operation'
 import { BROWSER_RUN_ID_RE, BROWSER_RUN_LIMITS, type BrowserRunEndReason, type BrowserRunLogStep, type BrowserRunOutcome } from '../../../../shared/core/browser-run-log'
 import type { BrowserAiSwitch } from './ai-switch'
@@ -62,8 +61,6 @@ export interface BrowserBrowseDeps {
   log?: Pick<SafeLog, 'warn' | 'info'>
   /** Ends the server did not hear (a lost `finish`): retried, and flushed before this member's next task. */
   pendingEnds?: PendingEnds
-  /** This PC's tool set for the operator (agent-browser.md "The operator's tool sets"), read once per run; absent: `current`. */
-  toolset?: () => BrowserOperatorToolset
   /** Where the values read for the consultation's headings are held for its next write task; absent: none is read. */
   carried?: CarriedValues
   /** The waits before the operator is asked again after no answer (tests shorten them). */
@@ -146,8 +143,6 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
     }
 
     const steps: BrowserRunLogStep[] = []
-    // One tool set for the whole run: only what the operator is told and how its answer is read (the same actions after).
-    const toolset = deps.toolset?.() ?? DEFAULT_BROWSER_OPERATOR_TOOLSET
     let outcome: BrowserRunOutcome = 'failed'
     let reason: BrowserRunEndReason | undefined
     let entered = false
@@ -176,7 +171,7 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
       if (!(await win.enter(() => deps.stopped(companyId) || !current()))) { reason = win.signingIn?.() ? 'need-login' : 'refused'; return refused(win.signingIn?.() ? BROWSER_WORDS.signingIn : W.failed) }
 
       // Its trail for the member's card only (outside text: never the chat AI's words or the server's log).
-      const trail = createOperatorTrail('browse', toolset)
+      const trail = createOperatorTrail('browse')
       // The server's last refusal of a step, for the consultation AI's words.
       let refusal: Exclude<BrowserLinesAnswer, { kind: 'ok' }> | null = null
       // The server asks again before every step: the PC, the setting, the stop, the person's level; the lease renewed.
@@ -188,7 +183,7 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
       }
       const got = await operatePage({
         win,
-        operator: { toolset, prompt: 'browse', ask: turn => operator.step({ cli: resolved.cli, model: operator.model, parentEnv, prompt: 'browse', toolset, ...turn }) },
+        operator: { prompt: 'browse', ask: turn => operator.step({ cli: resolved.cli, model: operator.model, parentEnv, prompt: 'browse', ...turn }) },
         task: {
           host, items: input.items.length, values: [],
           material: turn => browseMaterial({ task: input.task, items: input.items, ...turn }),
@@ -260,8 +255,7 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
       // The log and the lock: always told (no value in it); lost to the network = kept and sent again until its lease is
       // over (agent-browser.md "Letting a domain go"; a run past its lease counts as ended on the server anyway).
       const body = { outcome, ...(reason ? { reason } : {}), ...runLogFor(started.value, steps) }
-      // This PC's own record of which tool set the run used (agent-browser.md "The operator's tool sets"); never the server's.
-      ;(deps.log ?? safeLog).info('[browser] operator run ended', { run: logId(runId), phase: logCode('read'), toolset: logCode(toolset), outcome: logCode(outcome), reason: logCode(reason) })
+      ;(deps.log ?? safeLog).info('[browser] operator run ended', { run: logId(runId), phase: logCode('read'), outcome: logCode(outcome), reason: logCode(reason) })
       void sendEnd(deps.pendingEnds, { runId, userId, companyId, until: now() + BROWSER_RUN_LIMITS.leaseMs }, () => deps.api.runFinish(companyId, runId, body))
     }
   }

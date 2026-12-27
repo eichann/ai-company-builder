@@ -155,6 +155,20 @@ export const recordSchema = `
       revoked_at TEXT
     );
 
+    -- What the server handed the member's AI in a consultation, by number only (routes/ai-handed.ts): never a title or a
+    -- text. The first time of each. Counted by the operator (cli/handed-counts.ts); forgotten after 90 days.
+    CREATE TABLE IF NOT EXISTS ai_handed (
+      company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+      user_id TEXT NOT NULL,
+      conversation_id TEXT NOT NULL,
+      kind TEXT NOT NULL CHECK (kind IN ('record', 'file', 'unnamed')),
+      ref TEXT NOT NULL,
+      how TEXT NOT NULL CHECK (how IN ('opened', 'listed')),
+      first_at TEXT NOT NULL,
+      PRIMARY KEY (company_id, user_id, conversation_id, kind, ref, how)
+    );
+    CREATE INDEX IF NOT EXISTS idx_ai_handed_first_at ON ai_handed(company_id, first_at);
+
     -- The last commit indexed per repository (repo: 'company' or a private
     -- folder's scope id), so a push is indexed from its diff.
     CREATE TABLE IF NOT EXISTS record_index_heads (

@@ -45,7 +45,7 @@ const ATTEMPTS: Record<string, { said: RegExp; now: () => string[] }> = {
   'start-on-a-mail': { said: /「mail_from_counterpart」: このきっかけはまだ使えません/, now: () => stopped('plugin.yaml', STEP, step('    when: { mail_from_counterpart: { about: voice } }\n')) },
   'company-changes-the-limit': { said: /when の「due」の gte は1つの値/, now: () => stopped(TYPE, 'actions:\n', 'rules:\n  over: { when: { due: { gte: { setting: last_day } } }, need: { section: { filled: true } }, say: 確かめてください }\nactions:\n') },
   'rule-on-the-state': { said: /when の「state」は、この型の欄/, now: () => stopped(TYPE, 'actions:\n', 'rules:\n  over: { when: { state: replied }, need: { title: { filled: true } }, say: 確かめてください }\nactions:\n') },
-  'record-moves-after-a-send': { said: /sends: .*「?then/, now: () => stopped('plugin.yaml', STEP, sends('{ slot: thanks, kind: mail, then: voice.reply }')) },
+  'record-moves-after-a-request': { said: /on_sent は、sends が省けないメール1つだけ/, now: () => stopped('plugin.yaml', STEP, sends('{ slot: asked, kind: operation, operation: apply }\n    on_sent: reply')) },
   'invite-to-an-event': { said: /「tried」の kind は mail か operation/, now: () => stopped('plugin.yaml', STEP, sends('{ slot: tried, kind: event }')) },
   'free-times-of-others': { said: /tools「calendar_free_slots」という道具はありません/, now: () => stopped('plugin.yaml', STEP, step(FOR).replace('tools: [records]', 'tools: [records, calendar_free_slots]')) },
   'answer-a-form': { said: /「tried」の kind は mail か operation/, now: () => stopped('plugin.yaml', STEP, sends('{ slot: tried, kind: form }')) },
