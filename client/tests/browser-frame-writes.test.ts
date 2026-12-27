@@ -1553,8 +1553,8 @@ test('the card offers ［済んでいた］［されていなかった］ for a 
 
 test('only the card reaches the person\'s answer: no AI tool, agent or chat server names it', () => {
   const root = new URL('../electron/', import.meta.url)
-  const files = (dir: URL): string[] => readdirSync(dir, { withFileTypes: true }).flatMap(d => (d.isDirectory() ? files(new URL(`${d.name}/`, dir)) : d.name.endsWith('.ts') ? [new URL(d.name, dir).pathname] : []))
-  const naming = (word: RegExp) => files(root).filter(f => word.test(readFileSync(f, 'utf8'))).map(f => f.slice(root.pathname.length)).sort()
+  const files = readdirSync(root, { recursive: true, encoding: 'utf8' }).map(f => f.replace(/\\/g, '/')).filter(f => f.endsWith('.ts'))
+  const naming = (word: RegExp) => files.filter(f => word.test(readFileSync(new URL(f, root), 'utf8'))).sort()
   // A list's card too (list-work.ts `act`): its press, and its answer about a row in doubt.
   assert.deepEqual(naming(/frameConfirm/), ['features/browser/lines-api.ts', 'features/browser/list-work.ts', 'features/browser/work-cards.ts'])
   assert.deepEqual(naming(/\brequestPress\b/), ['features/browser/lines-api.ts', 'features/browser/list-work.ts'])

@@ -13,7 +13,7 @@ import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { STALE_TEMP_DIR_MS, makeTempDir, sweepStaleTempDirs } from '../../shared/testing/temp-dirs'
 
 const clientDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -59,7 +59,7 @@ function child(root: string, how: string): { pid: number; done: Promise<void>; r
   const script = `
     import { spawn } from 'node:child_process'
     import fs from 'node:fs'
-    import { makeTempDir, stopWithTempDirs } from ${JSON.stringify(helper)}
+    import { makeTempDir, stopWithTempDirs } from ${JSON.stringify(pathToFileURL(helper).href)}
     const dir = makeTempDir('acb-end-', { root: ${JSON.stringify(root)} })
     fs.writeFileSync(dir + '/f', 'x')
     const how = ${JSON.stringify(how)}
@@ -71,6 +71,7 @@ function child(root: string, how: string): { pid: number; done: Promise<void>; r
     }
     console.log(dir)
     if (how === 'normal') process.exit(0)
+    if (how === 'writer') setTimeout(() => process.exit(0), 300)
     if (how === 'throw') setTimeout(() => { throw new Error('boom') }, 0)
     else setInterval(() => {}, 1000)
   `
@@ -85,7 +86,8 @@ const alive = (pid: number) => { try { process.kill(pid, 0); return true } catch
 
 test('a folder goes when its process ends: normally, by an uncaught exception, by SIGTERM or SIGINT', async () => {
   const root = fs.realpathSync(makeTempDir('acb-temp-dirs-test-'))
-  for (const how of ['normal', 'throw', 'SIGTERM', 'SIGINT']) {
+  // Windows ends a program without a word to it: what is left then is the next run's sweep.
+  for (const how of ['normal', 'throw', ...(process.platform === 'win32' ? [] : ['SIGTERM', 'SIGINT'])]) {
     const c = child(root, how)
     const dir = await c.ready
     assert.equal(dir.startsWith(path.join(root, 'acb-end-')), true)
@@ -100,7 +102,6 @@ test('a child still writing in the folder is stopped before the folder goes', as
   const c = child(root, 'writer')
   const dir = await c.ready
   const writer = Number(fs.readFileSync(path.join(root, 'writer.pid'), 'utf8'))
-  process.kill(c.pid, 'SIGTERM')
   await c.done
   for (let i = 0; i < 100 && alive(writer); i++) await new Promise(resolve => setTimeout(resolve, 20))
   assert.equal(alive(writer), false, 'the writer was stopped')

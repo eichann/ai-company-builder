@@ -109,8 +109,8 @@ test('a write that fails before the program has ended decides nothing: its end d
   })
 })
 
-test('a program that takes no more input and goes on is a failure after a short wait, told once', { ...mac, timeout: 60_000 }, async t => {
-  const child = startHostProcess({ command: file('on-and-on', '#!/bin/sh\nexec 0<&-\nexec sleep 30\n'), args: [], env: host().env })
+test('a program that takes no more input and goes on is a failure after a short wait, told once', { timeout: 60_000 }, async t => {
+  const child = startHostProcess({ command: process.execPath, args: ['-e', 'require("fs").closeSync(0); setTimeout(() => {}, 30_000)'], env: process.env })
   t.after(() => child.kill('SIGKILL'))
   let told = 0
   onInputRefused(child, () => { told++ }, 200)
