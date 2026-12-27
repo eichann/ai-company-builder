@@ -139,6 +139,8 @@ export interface PluginReadMarkRow {
   through: string | null
   /** When the read that got there started, by ACB's clock. */
   readAt: string
+  /** Outside ids of what was read but could not be made a record for now, oldest first. */
+  leftOut: string[]
 }
 
 export interface PluginPolicyAckRow {
