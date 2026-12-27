@@ -300,7 +300,7 @@ export const BrowserListCard = memo(function BrowserListCard({ title, siteLabel,
         </p>
       )}
       {folds && <Button size="sm" className="mt-2" aria-expanded={whole} onClick={() => setWholeIn(whole ? null : phase)}>{whole ? W.fold : W.whole(view.rows.length)}</Button>}
-      {rows.length > 0 && <RowsTable key={whole ? 'whole' : 'part'} corner={whole ? corner : undefined} box={box} view={view} rows={rows} v={v} choosing={choosing} look={stop && 'row' in stop ? stop.row : null} onCell={setCell} onGo={setGo}
+      {rows.length > 0 && <RowsTable key={whole ? 'whole' : 'part'} corner={whole ? corner : undefined} box={box} view={view} rows={rows} v={v} choosing={choosing} look={stop && 'row' in stop ? stop.row ?? null : null} onCell={setCell} onGo={setGo}
         editable={row => !busy && !ended && ((choosing && row.state === 'todo') || (phase === 'finished' && row.state !== 'done'))} />}
       {beside.length > 0 && !ownCard && <p data-beside className="mt-1 break-words text-small text-text">{W.beside(beside, phase === 'finished')}</p>}
     </InfoCard>
