@@ -53,6 +53,8 @@ describe('ordinary text that is let through', () => {
     'sk-project-management-2026-Q1-Marketing-Campaign-Plan-for-the-new-line',
     'sk-ant-api03-... の形の鍵を、管理者に登録してもらう',
     `sk-ant-api03-${'x'.repeat(80)}`,
+    'sk-proj-Your-Project-Key-Goes-Here-Ask-The-Administrator-For-It',
+    'sk-proj-Card-2-Title',
     '鍵は sk-proj- で始まります',
     `const body = pem.replace('${pem('')}', '').replace('${pem('', 'END')}', '')`,
     `const text = '${pem('')}\\n' + body + '\\n${pem('', 'END')}'`,
