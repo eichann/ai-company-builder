@@ -79,6 +79,7 @@ import type { CompanyFolderKind } from './company-folder'
 import type { DocViewBounds, DocViewEvent, DocViewOpenResult } from './doc-frame'
 import type { DocQuoteFound, DocViewReview } from './doc-review-frame'
 import type { ManualExportResult, ManualOpenResult } from './manual'
+import type { DocumentPreviewResult } from './document-preview'
 import type { ReplyPageConsultation, ReplyPageSaveResult } from './reply-pages'
 // Lanes (ipc-and-main-process.md "Lane markers"): add only right under your lane's ▼.
 // lane A ▼
@@ -570,6 +571,8 @@ export interface IpcInvokeChannels {
    * `.mov` regular file inside the allowed roots, handed to the OS's own app; nothing else.
    */
   'fs:openVideo': { args: [path: string]; result: SimpleResult }
+  /** A Word or Excel file of the company folder drawn to be read (features/document-preview); nothing is written. */
+  'preview:open': { args: [path: string]; result: DocumentPreviewResult }
   /**
    * The HTML viewer (doc-frame.md): a view of its own showing the document, on the document session,
    * with a grant for the document's folder; the renderer gets only the view's id. Main window only.
@@ -1395,6 +1398,7 @@ export interface ElectronAPI {
   readFile: Invoke<'fs:readFile'>
   readFileBinary: Invoke<'fs:readFileBinary'>
   openVideo: Invoke<'fs:openVideo'>
+  openDocumentPreview: Invoke<'preview:open'>
   openDocView: Invoke<'docView:open'>
   closeDocView: Invoke<'docView:close'>
   setDocViewBounds: Invoke<'docView:setBounds'>

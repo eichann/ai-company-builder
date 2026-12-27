@@ -1398,8 +1398,11 @@ export function createApprovalService(deps: ApprovalDeps) {
         ...handle.records.candidates({ ...byOperation, link: { name: 'bundle', id: recordId } }, SCAN_MAX),
         ...handle.records.candidates(byOperation, SCAN_MAX),
       ].map(r => [r.id, r])).values()]
+      // The record each is about, all in one read: only this record's are opened (each costs several reads).
+      const about = handle.records.requestTargets(rows.map(r => r.id))
       const lines: RecordApprovalLine[] = []
       for (const r of rows) {
+        if (about.get(r.id) !== recordId) continue
         const a = load(member, r.id, true)
         if (!a || a.about !== recordId || a.pluginId !== pluginId) continue
         const op = (str(a.fields.operation) ?? '').slice(pluginId.length + 1)
