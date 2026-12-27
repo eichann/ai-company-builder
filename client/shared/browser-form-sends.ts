@@ -7,6 +7,7 @@
  *   new each time) is the operator's judgment, by name; one it does not name is compared.
  * Values never leave the app's memory but for the person's own card. Pure.
  */
+import { browserOverrideMethod } from '../../shared/core/browser-skill'
 import { browserFrameMismatch } from '../../shared/core/browser-frame-match'
 import type { BrowserBrowseElement, BrowserPageSnapshot } from './browser-browse'
 import type { AdhocPlanWrite, HeldWriteShape } from './browser-frame-writes'
@@ -24,12 +25,9 @@ export function createFormSends() {
   const meets = (w: PlannedWrite, s: FormSend, whole: boolean) => browserFrameMismatch(
     { method: w.method, path: w.path, query: whole ? w.query ?? null : null, max: w.max, fields: whole && w.fields._method !== undefined ? { _method: w.fields._method } : {} },
     { method: 'POST', path: `${s.path}${whole && s.query !== undefined ? `?${s.query}` : ''}`, fields: whole && s.as !== undefined ? { _method: s.as } : {} }) === null
-  /** By name, every value the forms held for it (more than one: which of them is meant is not known). */
-  const heldBy = (forms: readonly FormSend[], varies: readonly string[]) => {
-    const by = new Map<string, Set<string>>()
-    for (const f of forms) for (const [name, values] of f.carries ?? []) if (!varies.includes(name)) by.set(name, (by.get(name) ?? new Set()).add(values.join('\n')))
-    return by
-  }
+  /** A value as it is compared: a form sends its line breaks as CRLF, whatever the page holds. */
+  const said = (values: readonly string[]) => values.map(v => v.replace(/\r\n?/g, '\n')).join('\n')
+  const compared = (s: FormSend, varies: readonly string[]) => (s.carries ?? []).filter(([name]) => !varies.includes(name)).map(([name, values]) => [name, said(values)] as const)
   return {
     saw(page: Pick<BrowserPageSnapshot, 'elements'>): void {
       for (const { sends } of page.elements) if (sends) seen.set(JSON.stringify(sends), sends)
@@ -47,19 +45,18 @@ export function createFormSends() {
       return writes.some(w => {
         const forms = [...seen.values()].filter(s => meets(w, s, true))
         if (forms.length === 0) return !OPEN_PART_RE.test(w.path)
-        return [...new Set(forms.map(f => f.path))].some(path => [...heldBy(forms.filter(f => f.path === path), varies).values()].some(v => v.size > 1))
+        return [...new Set(forms.map(f => f.path))].some(path => new Set(forms.filter(f => f.path === path).map(f => JSON.stringify(compared(f, varies)))).size > 1)
       })
     },
-    /** The hidden fields of a write about to be sent whose value none of the preview's forms for that address held. */
+    /** The hidden fields of a write about to be sent that are not as one of the preview's forms for that address held them, all together (the nearest one's differences). */
     elsewhere(shape: HeldWriteShape, varies: readonly string[]): CarriedElsewhere[] {
       const as = shape.fields.get('_method')?.[0]
-      const to: PlannedWrite = { method: 'POST', path: shape.path, query: shape.query, max: 1, fields: as !== undefined ? { _method: as } : {} }
-      return [...heldBy([...seen.values()].filter(s => meets(to, s, true)), varies)].flatMap(([name, held]) => {
-        const sent = shape.fields.get(name)
-        if (!sent || held.has(sent.join('\n'))) return []
-        const was = [...held].join('、').replace(/\n/g, '、'), now = sent.join('、')
-        return [{ name, was, now, brief: was.length <= BRIEF_MAX && now.length <= BRIEF_MAX }]
-      })
+      const to: PlannedWrite = { method: 'POST', path: shape.path, query: shape.query, max: 1, fields: as !== undefined ? { _method: browserOverrideMethod(as) } : {} }
+      const differs = [...seen.values()].filter(s => meets(to, s, true)).map(form => compared(form, varies).flatMap(([name, was]) => {
+        const sent = shape.fields.get(name), now = said(sent ?? [])
+        return sent && now !== was ? [{ name, was, now, brief: was.length <= BRIEF_MAX && now.length <= BRIEF_MAX }] : []
+      }))
+      return differs.sort((a, b) => a.length - b.length)[0] ?? []
     },
   }
 }

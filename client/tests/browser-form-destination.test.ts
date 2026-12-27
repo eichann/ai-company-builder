@@ -142,6 +142,17 @@ test('a write whose hidden field is not as the preview held it is found; one tha
   // Not said to vary: compared.
   assert.deepEqual(forms.elsewhere(shapeSent(answers('4', 'k-2')), []).map(c => c.name), ['visit'])
   assert.equal(forms.elsewhere(shapeSent(answers('4'.repeat(60))), ['visit'])[0].brief, false)
+  // However the page cases the method it stands for.
+  const patch = (id: string) => answers(id).replace('<textarea', '<input type="hidden" name="_method" value="patch"><textarea')
+  const cased = createFormSends()
+  cased.saw(shown(patch('4')).page)
+  assert.deepEqual(cased.elsewhere(shapeSent(patch('7')), ['visit']).map(c => c.name), ['ticket_id'])
+  // Two forms' values together say the item: a mix of them is neither's. Line breaks are as a form sends them.
+  const pair = (shop: string, id: string) => answers(id).replace('<textarea', `<input type="hidden" name="shop" value="${shop}"><input type="hidden" name="memo" value="1\n2"><textarea`)
+  const two = createFormSends()
+  for (const [shop, id] of [['A', '1'], ['B', '2']]) two.saw(shown(pair(shop, id)).page)
+  const crlf = (shop: string, id: string) => { const s = shapeSent(pair(shop, id)); return { ...s, fields: new Map([...s.fields, ['memo', ['1\r\n2']]]) } }
+  assert.deepEqual([two.elsewhere(crlf('A', '1'), ['visit']), two.elsewhere(crlf('A', '2'), ['visit']).length], [[], 1])
   // Another address of the same page is another form.
   assert.deepEqual(forms.elsewhere(shapeSent(answers('7').replace('/tickets/reply', '/tickets/close')), ['visit']), [])
 })
