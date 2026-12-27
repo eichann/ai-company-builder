@@ -168,6 +168,7 @@ export interface ApprovalOnRecord {
   askedAt: string
   asked: ReadonlyArray<{ field: string; after: string | number | boolean | null }>
   waitingFor: readonly string[]
+  outdated?: true
   outcome: { by: string; at: string; note: string | null } | null
 }
 
@@ -602,6 +603,7 @@ export function createRecordsTools(deps: RecordsToolsDeps, { asked, who, member,
           // The card (values asked, the approver's words) is the core's to show once `hands.bridge` is written.
           input: plugin.narrowed ? null : { fields: Object.fromEntries(l.asked.map(c => [c.field, c.after])) },
           waitingFor: named(l.waitingFor),
+          ...(l.outdated ? { outdated: true as const } : {}),
           ...(l.outcome ? { byName: own(names, l.outcome.by) ?? '', at: l.outcome.at, ...(!plugin.narrowed && l.outcome.note !== null ? { note: l.outcome.note } : {}) } : {}),
         })),
       })

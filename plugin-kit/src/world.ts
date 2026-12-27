@@ -11,7 +11,7 @@
  * record, and which folder one may be put in, it does not ask**: everyone in the sample reads everything.
  * tests/kit-vs-real.test.ts asks it and a real test company the same calls.
  */
-import { mayApprove, type ApproverSpec } from '../../shared/core/approvals'
+import { mayApprove, okApprover, type ApproverSpec } from '../../shared/core/approvals'
 import { sampleNow } from './sample-clock'
 import {
   RECORD_TITLE_ARG, RECORD_TITLE_CHANGE, actionWho, callOf, checkValue, implementsInterface, isCorrection, asGiven, mayLeaveOut, givesNothing, NOTHING_GIVEN, notOnCreate, normalizeRecordTitle, NOTE_MAX, parseRecordQuery, parseTagsValue, queryProblem, reaches, roleOfWho, ruleRefusal, SLOT_FIELDS, okByLabel, okNeededBy, rulesUnmetBy, setsRecordTitle, CREATE_NOT_ALLOWED, DUPLICATE_RECORD, UNIQUE_DEFAULT_SAY, uniqueKeysOf,
@@ -46,7 +46,7 @@ export interface ApprovalRequest {
  * An OK asked from a screen for an action a type rule's `ok_by` holds (`records.request_ok`, services/approvals.ts
  * `requestAction`): fixed to the record's version and the rules it needs; nothing is written until it is approved.
  */
-export interface OkRequest { id: string; recordId: string; version: number; action: string; input: Record<string, unknown>; rules: string[]; requestedBy: string; actor: Actor; state: 'pending' | 'approved' | 'stale' }
+export interface OkRequest { id: string; recordId: string; version: number; action: string; input: Record<string, unknown>; rules: string[]; by: ApproverSpec; askedAt: string; changes: ReadonlyArray<{ field: string; after: LedgerValue }>; requestedBy: string; actor: Actor; state: 'pending' | 'approved' | 'stale' }
 /** What one act would do, without writing (the engine's `planAct`): the OKs it needs, by rule. */
 export interface ActPlan { planned: true; oks: Array<{ rule: string; by: string }>; type: string }
 
@@ -378,6 +378,7 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
       approver: rules?.approver ?? null, before: Object.fromEntries(Object.keys(asked).map(f => [f, current[f] ?? null])),
     }
     approvals.set(id, a)
+    askedInOrder.push(id)
     return { ok: true, value: { outcome: 'approval-requested', approval: card(a), existing: false } }
   }
   /** Whether this person may give an OK that `requestedBy` asked for (shared/core/approvals.ts, the server's own question). */
@@ -586,6 +587,8 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
     return { ok: true, value: { record: summary(row) } }
   }
   const okRequests = new Map<string, OkRequest>()
+  /** Every request of both kinds in the order asked (the sample's clock may stand still). */
+  const askedInOrder: string[] = []
   const OK_BODY_KEYS = new Set(['expectedVersion', 'args', 'note'])
   /** `records.request_ok`: an OK asked for an action (approvals.ts `requestAction`); asking the same again answers the first. */
   async function requestOk(member: Member, actor: Actor, recordId: string, action: string, input: Record<string, unknown>): Promise<Outcome<{ outcome: 'approval-requested'; approval: { id: string }; existing: boolean }>> {
@@ -599,7 +602,10 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
     const same = [...okRequests.values()].find(x => x.state === 'pending' && x.recordId === recordId && x.version === row.version && x.action === action && x.requestedBy === member.userId && JSON.stringify(x.input) === JSON.stringify(input))
     if (same) return { ok: true, value: { outcome: 'approval-requested', approval: { id: same.id }, existing: true } }
     const id = `okr-k${String(okRequests.size + 1).padStart(6, '0')}`
-    okRequests.set(id, { id, recordId, version: row.version, action, input, rules: oks.map(o => o.rule), requestedBy: member.userId, actor, state: 'pending' })
+    askedInOrder.push(id)
+    okRequests.set(id, { id, recordId, version: row.version, action, input, rules: oks.map(o => o.rule), by: okApprover(oks.map(o => o.by)), askedAt: now(),
+      changes: Object.entries(isPlain(input.args) ? input.args : {}).filter(([f, v]) => own(types.get(row.rec.type)?.fields ?? {}, f) && v !== (row.rec.fields?.[f] ?? null)).map(([field, after]) => ({ field, after: after as LedgerValue })),
+      requestedBy: member.userId, actor, state: 'pending' })
     return { ok: true, value: { outcome: 'approval-requested', approval: { id }, existing: false } }
   }
   /** `records.ok_status`: the state of a request the caller made. */
@@ -677,19 +683,27 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
      * The requests of these operations about one record, newest first (services/approvals.ts `onRecord`). The practice
      * company keeps no mapping: a request waits for the department managers (the core's rule when nothing names one).
      */
-    approvalsOn: (member: Member, _pluginId: string, operations: readonly string[], recordId: string) => [...approvals.values()]
+    approvalsOn: (member: Member, _pluginId: string, operations: readonly string[], recordId: string) => [...[...approvals.values()]
       .filter(a => a.recordId === recordId && operations.includes(a.operation))
       .map(a => ({
         id: a.id, operation: a.operation, state: a.state, askedAt: a.requestedAt, requestedBy: a.requestedBy,
         asked: Object.entries(isPlain(a.input.fields) ? a.input.fields : {}).map(([field, after]) => ({ field, after: after as string | number | boolean | null })),
         waitingFor: a.state !== 'pending' ? [] : a.approver === null ? holdersOf('dept_manager', null, data).filter(id => id !== a.requestedBy).sort() : okGivers(a.approver, a.requestedBy),
         mayGive: a.approver !== null && mayGiveOk(a.approver, a.requestedBy, member.userId),
+        outdated: undefined as true | undefined,
         outcome: a.outcome,
-      }))
+      })),
+    // The OKs asked from the screen for the record's own actions (approvals.ts `onRecord`).
+    ...[...okRequests.values()].filter(a => a.recordId === recordId).map(a => ({
+      id: a.id, operation: a.action, state: a.state, askedAt: a.askedAt, requestedBy: a.requestedBy, asked: a.changes,
+      waitingFor: a.state === 'pending' ? okGivers(a.by, a.requestedBy) : [],
+      outdated: a.state === 'pending' && rows.get(recordId)?.version !== a.version ? true as const : undefined,
+      mayGive: mayGiveOk(a.by, a.requestedBy, member.userId), outcome: null,
+    }))]
       // Only to the request's people, as the core's card (approval-access.ts `involvedIn`): who asked, who may approve, an owner / admin.
       .filter(a => a.requestedBy === member.userId || a.mayGive || a.waitingFor.includes(member.userId) || member.role === 'owner' || member.role === 'admin')
       .map(({ mayGive: _mayGive, ...a }) => a)
-      .reverse(),
+      .sort((x, y) => askedInOrder.indexOf(y.id) - askedInOrder.indexOf(x.id)),
     /** Every change asked for from a screen, oldest first (the demo's approval cards). */
     approvalRequests: (): readonly ApprovalRequest[] => [...approvals.values()],
     mayGiveOk, askedFor, okGivers, approveRequest,

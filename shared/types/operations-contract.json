@@ -1758,6 +1758,7 @@
                 },
                 "note": { "type": "string" },
                 "operation": { "type": "string" },
+                "outdated": { "type": "boolean", "only": true },
                 "state": { "type": "string" },
                 "waitingFor": {
                   "type": "array",
