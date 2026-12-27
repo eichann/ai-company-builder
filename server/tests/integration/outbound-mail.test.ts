@@ -963,9 +963,10 @@ describe('返事を待つ: a new mail we send first waits for their answer (outb
     })
 
     it('the copy cannot be read: the mail is 「送れた」 all the same, and nothing of the answer says otherwise', async () => {
-      const ok = await send(await draft({ expectsReply: true }))
+      const first = await draft({ expectsReply: true })
+      const ok = await send(first)
       const d = await draft({ expectsReply: true })
-      await vi.waitFor(() => expect(db.prepare("SELECT COUNT(*) AS n FROM outbound_sends WHERE company_id = ? AND by_user = 'm-sato' AND outcome = 'sent' AND provider_message_id IS NOT NULL AND sent_number IS NULL").get(CO).n).toBe(0), { timeout: 10_000 })
+      await vi.waitFor(() => expect(numberOf(first).sent_number).not.toBeNull(), { timeout: 10_000 })
       google.sentCopies.unreadable = true
       const r = await send(d)
       expect([r.status, r.body.data?.outcome], r.text).toEqual([200, 'sent'])

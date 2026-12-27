@@ -135,7 +135,7 @@ export interface OutboundMailRepository {
    * A member's sends that went out since `since` whose real number is not known yet, newest first
    * (services/mail/sent-numbers.ts); only those the provider gave an id.
    */
-  sendsWithoutNumber(userId: string, since: string, limit: number): Array<{ id: string; messageId: string; providerMessageId: string }>
+  sendsWithoutNumber(userId: string, since: string, limit: number): Array<{ id: string; messageId: string; providerMessageId: string; startedAt: string }>
   /** Keeps the number a sent mail really has; one known already stays. */
   setSentNumber(id: string, number: string): void
   /** The sends whose real number is one of these, with the address each went from. */

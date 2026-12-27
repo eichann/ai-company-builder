@@ -194,9 +194,9 @@ export function sqliteOutboundMailRepository(conn: Database.Database, companyId:
         .run(storedOutcome(outcome), reason, providerMessageId, at, companyId, id).changes > 0
     },
     sendsWithoutNumber(userId, since, limit) {
-      return conn.prepare(`SELECT id, message_id AS messageId, provider_message_id AS providerMessageId FROM outbound_sends
+      return conn.prepare(`SELECT id, message_id AS messageId, provider_message_id AS providerMessageId, started_at AS startedAt FROM outbound_sends
         WHERE company_id = ? AND by_user = ? AND outcome = 'sent' AND provider_message_id IS NOT NULL AND sent_number IS NULL AND started_at >= ?
-        ORDER BY started_at DESC, rowid DESC LIMIT ?`).all(companyId, userId, since, limit) as Array<{ id: string; messageId: string; providerMessageId: string }>
+        ORDER BY started_at DESC, rowid DESC LIMIT ?`).all(companyId, userId, since, limit) as Array<{ id: string; messageId: string; providerMessageId: string; startedAt: string }>
     },
     setSentNumber(id, number) {
       conn.prepare('UPDATE outbound_sends SET sent_number = ? WHERE company_id = ? AND id = ? AND sent_number IS NULL').run(number, companyId, id)

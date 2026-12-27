@@ -48,7 +48,6 @@ import { sqliteCompanyData } from '../../src/adapters/sqlite/company-data'
 import { sqliteTransactions } from '../../src/adapters/sqlite/transactions'
 import type { CompanyDataSource } from '../../src/ports/company-data'
 import type { InboxSource } from '../../src/ports/inbox'
-import type { MailReader } from '../../src/ports/mail'
 import { ensureCoreTypes } from '../../src/services/record-index'
 import { createServiceRecordWriter, type RecordChange, type ServiceActor } from '../../src/services/record-engine'
 import { createIdentityService } from '../../src/services/identities'
@@ -62,6 +61,7 @@ import { canonicalTypeJson, parseTypeFile } from '../../../shared/core/record-ty
 
 const CUSTOMER_TYPE = '---\nlabel: 顧客\nversion: 1\nstorage: server\nimplements: [actor]\nfields:\n  counterpart_kind: { label: 会社か人か, kind: choice, options: [company, person], source: server }\n  domain: { label: ドメイン, kind: text, source: server }\n  email: { label: メール, kind: text, source: server }\nstates: [active]\n---\n'
 import { sendOutcomeOf } from '../../../shared/core/send-outcome'
+import { SENT_NUMBERS_WAIT_MS, type SentMailNumber } from '../../src/services/mail/sent-numbers'
 import { createConnectorRoles } from '../../src/services/connector-roles'
 import { noticeKind, repliedDoneOf } from '../../src/services/notifications'
 import { recordReader } from '../../src/services/record-access'
@@ -124,7 +124,7 @@ let repliesOff = new Set<string>()
 let listedFor: Array<string[] | undefined> = []
 /** The sent copies asked for, in order, and what the member's mailbox answers for one. */
 let copiesAsked: string[] = []
-type CopyAnswer = Awaited<ReturnType<MailReader['getMessage']>>
+type CopyAnswer = Awaited<ReturnType<SentMailNumber>>
 let copies: (id: string) => CopyAnswer | Promise<CopyAnswer> = () => ({ ok: false, reason: 'unavailable' })
 
 const m = (userId: string, co = 'a'): Member => ({ companyId: co, userId, role: ROLES[userId] ?? 'member' })
@@ -240,7 +240,7 @@ beforeEach(() => {
     threadUnreadable: async (_member, id) => { threadAsked.push(id); return unreadable.get(id) ?? null },
     stoppedRun: (_co, id, step) => step === 'inbox-triage' && stopped.has(id),
     sentByAcb: acbSentFor(source, clock.nowMs),
-    mailReader: { getMessage: async (_co, _userId, id) => { copiesAsked.push(id); return copies(id) } },
+    sentMailNumber: async (_co, _userId, id) => { copiesAsked.push(id); return copies(id) },
   })
   engine = createRecordEngine({
     companyData: source, concerned: concernedOver(source), transactions: sqliteTransactions(conn), clock, ids,
@@ -1620,9 +1620,9 @@ describe('notification mails of connected services (owner FB #18)', () => {
 describe('the number a sent mail really has (sent-numbers.ts)', () => {
   const OURS = '<acb.send-1@acme.example>'
   const REAL = '<real-1@mail.example>'
-  const copyOf = (messageIdHeader: string | null) => ({ ok: true as const, value: { messageIdHeader } }) as CopyAnswer
+  const copyOf = (messageIdHeader: string | null) => ({ ok: true as const, number: messageIdHeader })
   /** A mail Alice sent from ACB with 「返事を待つ」, its provider id `n1`; its 返事のお願い. */
-  function sentMail(over: { providerMessageId?: string | null; channel?: 'email' | 'slack'; startedAt?: string; sendId?: string } = {}) {
+  function sentMail(over: { providerMessageId?: string | null; channel?: 'email' | 'slack'; startedAt?: string; sendId?: string; by?: string } = {}) {
     const sendId = over.sendId ?? 'send-1'
     const startedAt = over.startedAt ?? '2026-11-02T00:30:00.000Z'
     const providerId = over.providerMessageId === undefined ? 'n1' : over.providerMessageId
@@ -1633,7 +1633,7 @@ describe('the number a sent mail really has (sent-numbers.ts)', () => {
     if (!out.ok) throw new Error(out.reason)
     handle().outbound.insertMail({ messageId: out.record.id, authorId: 'u-alice', fromEmail: 'alice@acme.example', meetingId: null, bundleId: null, createdAt: startedAt, finishedAt: startedAt, bodyDeletedAt: null })
     expect(handle().outbound.startSend({
-      id: sendId, messageId: out.record.id, version: 1, hash: 'h', by: 'u-alice', startedAt, outcome: 'sending', reason: null, providerMessageId: null, finishedAt: null,
+      id: sendId, messageId: out.record.id, version: 1, hash: 'h', by: over.by ?? 'u-alice', startedAt, outcome: 'sending', reason: null, providerMessageId: null, finishedAt: null,
     })).toBe(true)
     expect(handle().outbound.finishSend(sendId, sendOutcomeOf({ ok: true }), null, providerId, startedAt)).toBe(true)
     const made = serviceWriter.create('a', {
@@ -1751,6 +1751,81 @@ describe('the number a sent mail really has (sent-numbers.ts)', () => {
     await Promise.all([first, polled])
     expect(copiesAsked).toEqual(['n-1', 'n-2'])
     expect([numberKept('s-1'), numberKept('s-2')]).toEqual(['<real-n-1@mail.example>', '<real-n-2@mail.example>'])
+  })
+
+  it('a copy the service does not answer for is passed over; three in a row end the look', async () => {
+    inbox.connect('a', 'u-alice', 'email')
+    // Newest first: n-0 is the oldest.
+    for (let i = 0; i < 6; i++) sentMail({ sendId: `s-${i}`, providerMessageId: `n-${i}`, startedAt: `2026-11-02T00:0${i}:00.000Z` })
+    copies = id => { if (['n-5', 'n-3', 'n-2'].includes(id)) { if (id === 'n-3') throw new Error('down'); return { ok: false, reason: 'unavailable' } } return copyOf(`<real-${id}@mail.example>`) }
+    await inbox.readSentNumbers('a', 'u-alice')
+    expect(copiesAsked).toEqual(['n-5', 'n-4', 'n-3', 'n-2', 'n-1', 'n-0'])
+    expect(['s-5', 's-4', 's-3', 's-2', 's-0'].map(numberKept)).toEqual([null, '<real-n-4@mail.example>', null, null, '<real-n-0@mail.example>'])
+    conn.prepare('UPDATE outbound_sends SET sent_number = NULL').run()
+    copiesAsked = []
+    copies = () => ({ ok: false, reason: 'unavailable' })
+    await inbox.readSentNumbers('a', 'u-alice')
+    expect(copiesAsked).toEqual(['n-5', 'n-4', 'n-3'])
+  })
+
+  it('not allowed to read the mailbox: the first refusal ends the look, and nothing is kept', async () => {
+    inbox.connect('a', 'u-alice', 'email')
+    for (let i = 0; i < 3; i++) sentMail({ sendId: `s-${i}`, providerMessageId: `n-${i}`, startedAt: `2026-11-02T00:0${i}:00.000Z` })
+    for (const reason of ['not-connected', 'turned-off', 'stopped'] as const) {
+      copiesAsked = []
+      copies = () => ({ ok: false, reason })
+      await inbox.readSentNumbers('a', 'u-alice')
+      expect([copiesAsked, numberKept('s-2')]).toEqual([['n-2'], null])
+    }
+  })
+
+  it('only the member\'s own sends are asked for, in their own mailbox', async () => {
+    inbox.connect('a', 'u-alice', 'email')
+    sentMail({ sendId: 's-alice', providerMessageId: 'n-alice' })
+    sentMail({ sendId: 's-bob', providerMessageId: 'n-bob', by: 'u-bob' })
+    copies = id => copyOf(`<real-${id}@mail.example>`)
+    await inbox.readSentNumbers('a', 'u-alice')
+    expect([copiesAsked, numberKept('s-bob')]).toEqual([['n-alice'], null])
+  })
+
+  it('a copy not there just after the send is asked for again; ten minutes on it is taken as gone', async () => {
+    inbox.connect('a', 'u-alice', 'email')
+    sentMail({ startedAt: new Date(nowMs).toISOString() })
+    copies = () => ({ ok: false, reason: 'not-found' })
+    await inbox.readSentNumbers('a', 'u-alice')
+    nowMs += 5 * 60_000
+    await inbox.poll('a', 'u-alice')
+    expect([numberKept(), copiesAsked]).toEqual([null, ['n1', 'n1']])
+    nowMs += 5 * 60_000
+    await inbox.poll('a', 'u-alice')
+    await inbox.poll('a', 'u-alice')
+    expect([numberKept(), copiesAsked]).toEqual(['', ['n1', 'n1', 'n1']])
+  })
+
+  it('a copy that never comes holds the poll only so long: what came in is read, and a late number is kept and changes nothing else', async () => {
+    const { rr } = sentMail()
+    inbox.connect('a', 'u-alice', 'email')
+    let open: () => void = () => {}
+    copies = async () => { await new Promise<void>(r => { open = r }); return copyOf(REAL) }
+    nowMs += 5 * 60_000
+    mailbox['u-alice'] = [mail({ messageId: '<other@client.example>', occurredAt: new Date(nowMs - 1000).toISOString() })]
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      let polled: unknown = null
+      void inbox.poll('a', 'u-alice').then(r => { polled = r })
+      await vi.advanceTimersByTimeAsync(SENT_NUMBERS_WAIT_MS - 1000)
+      expect(polled).toBeNull()
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(polled).toEqual({ read: 1, outcome: 'done' })
+    } finally { vi.useRealTimers() }
+    const before = [conn.prepare('SELECT * FROM record_ledger').all().length, stateOf(rr).state]
+    open()
+    await vi.waitFor(() => expect(numberKept()).toBe(REAL))
+    expect([conn.prepare('SELECT * FROM record_ledger').all().length, stateOf(rr).state]).toEqual(before)
+    expect(inbox.receive('a', 'u-alice', mail({ references: [REAL] }))).toBe('continued')
+    // A number known already stays, whatever a later one says.
+    handle().outbound.setSentNumber('send-1', '<later@mail.example>')
+    expect(numberKept()).toBe(REAL)
   })
 
   it('after a time without the service, the poll reads the numbers of all that was sent meanwhile before what came in', async () => {

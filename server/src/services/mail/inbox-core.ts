@@ -22,7 +22,7 @@ import type { ThreadUnavailableReason } from '../../../shared/types/threads'
 import type { Clock, IdGenerator } from '../../ports/clock'
 import type { CompanyData, CompanyDataSource } from '../../ports/company-data'
 import type { InboxMessageRow, InboxSource } from '../../ports/inbox'
-import type { MailReader } from '../../ports/mail'
+import type { SentMailNumber } from './sent-numbers'
 import type { Transactions } from '../../ports/transactions'
 import type { RecordRow } from '../../ports/records'
 import { hasFullAccess, type Member } from '../access'
@@ -79,7 +79,7 @@ export interface InboxDeps {
    */
   sentByAcb?: (companyId: string, userId: string, msg: IncomingMessage) => boolean
   /** Reads a sent mail's copy in the member's own mailbox, for its real number (sent-numbers.ts). Absent → never read. */
-  mailReader?: Pick<MailReader, 'getMessage'>
+  sentMailNumber?: SentMailNumber
   companyData: CompanyDataSource
   /**
    * 「使う機能」 受信の振り分け・返事のお願い is on (records.md "Features on and off"). Off: nothing comes in
