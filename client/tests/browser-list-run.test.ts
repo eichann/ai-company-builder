@@ -147,6 +147,10 @@ describe('a row seen at the site', () => {
     const taken = takeBefore({ ...both, phase: 'rest' })
     assert.deepEqual([waits(taken, 0), waits(taken, 1)], [false, true])
   })
+  it('looked at anew, a row this list sent is there because of it: it stays done', () => {
+    const run = send(start(), 'done')
+    assert.deepEqual(markThere(run, { 0: 'line', 1: 'line' }, () => false).states, { 0: { state: 'done' }, 1: { state: 'todo', there: { line: 'line' } } })
+  })
   it('the site\'s way of writing its column takes no row in', () => {
     const run = seen()
     assert.equal(waits({ ...run, edits: { ...run.edits, cells: { 0: { 2: '20000' } } } }, 0), false)
@@ -160,6 +164,13 @@ describe('a row seen at the site', () => {
       const at: ListRun = { ...run, phase: 'each', pressed: [] }
       const back = again(rowEnded(sending(at, row), row, { state }))
       assert.deepEqual(back.states[row].there, { line: 'line' }, state)
+    }
+    // In doubt after it went, the app closed meanwhile or not, whatever the member answers: it never joins the one press.
+    const doubt = rowEnded(sending({ ...run, phase: 'each', pressed: [] }, row), row, { state: 'unknown' })
+    for (const at of [doubt, reopened(sending({ ...run, phase: 'each', pressed: [] }, row))]) {
+      for (const was of [true, false, 'taken'] as const) assert.deepEqual(answered(at, row, was).states[row].there, { line: 'line' }, String(was))
+      const back = again(stopped(answered(at, row, false), { kind: 'person' }))
+      assert.deepEqual([waits(back, row), pressRest({ ...back, phase: 'rest' }).pressed.includes(row)], [true, false])
     }
   })
 })

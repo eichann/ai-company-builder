@@ -18,7 +18,9 @@ export function wireAlreadyThere(browse: BrowserBrowseWiring['browse']) {
         const pages = seen.all()
         if (pages.pages === 0 || timeLeft() <= 0) return
         const got = await step({ prompt: 'already-there', material: alreadyThereMaterial(input.task, input.table, pages), timeoutMs: Math.min(STEP_MS, timeLeft()) })
-        if (got.ok) found = readAlreadyThere(got.text, input.table.rows.length, pages, whole)
+        const read = got.ok ? readAlreadyThere(got.text, input.table.rows.length, pages, whole) : null
+        // It gave up on the way (not found, blocked, out of steps): what it did find is there, but finding none says nothing.
+        if (read && (whole || Object.keys(read.there).length > 0)) found = read
       },
     }
     // Never waited for longer than this: the member is in front of the card.

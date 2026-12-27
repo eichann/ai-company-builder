@@ -31,7 +31,7 @@ import { BROWSER_CONFIRM_BUTTON_DEFAULT } from '../../../../shared/core/browser-
 import { rowsWrittenBy } from '../../../shared/own-rows'
 import type { MemberRows } from './member-given'
 import { sameSpelling } from '../../../shared/written-values'
-import type { AlreadyThere, ListLook } from '../../../shared/browser-already-there'
+import { ALREADY_THERE_WORDS, type AlreadyThere, type ListLook } from '../../../shared/browser-already-there'
 import type { BrowserListStore, ListKept, ListOwner } from './list-store'
 import type { BrowserFramesApi, BrowserLinesAnswer, BrowserRequestsApi } from './lines-api'
 import type { BrowserWorkInput } from './work'
@@ -499,27 +499,33 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
     return listBeside(seen, e.sent).map(({ name, from }) => ('label' in from ? { name, column: task.columns.find(c => c.label === from.label)?.column ?? from.label } : { name, value: from.value }))
   }
 
-  /** Before the first row: what is at the site already stays out. Seen or not, the list goes on; stopped meanwhile, it is looked at anew. */
+  /** What was seen on another day says nothing of today. */
+  const stale = (l: Live) => l.kept.look?.state === 'seen' && l.kept.run.phase !== 'finished' && new Date(l.kept.look.at).toDateString() !== new Date(now()).toDateString()
+
+  /** Before a row goes: what is at the site already stays out. Seen or not, the list goes on; stopped meanwhile, it is looked at anew. */
   async function lookFirst(l: Live): Promise<void> {
     const { task, run } = l.kept
     const table = listEdited(run.table, run.edits)
     const cut = new AbortController()
     l.looking = cut
+    tell(l)
     const got = await deps.look({ companyId: l.owner.companyId, conversationId: task.conversationId, site: task.site, task: task.task, table, signal: cut.signal }).catch(() => null)
     l.looking = null
     const after = l.kept.run
     if (cut.signal.aborted || after.phase === 'stopped' || lists.get(l.owner.cardId) !== l) return
     if (!got) { set(l, after, { look: { state: 'not-seen' } }); return }
     const { there, ...seen } = got
+    // Seen another day and not now: what was put right of it stays so.
+    const past = l.kept.look?.state === 'seen' ? Object.entries(l.kept.look.changed).filter(([row]) => after.states[Number(row)]?.there && !(row in there)) : []
     const changed = putRight({}, table, listEdited(after.table, after.edits))
-    set(l, markThere(after, there, row => row in changed), { look: { state: 'seen', at: new Date(now()).toISOString(), ...seen, changed } })
+    set(l, markThere(after, there, row => row in changed), { look: { state: 'seen', at: new Date(now()).toISOString(), ...seen, changed: { ...Object.fromEntries(past), ...changed } } })
   }
 
   /** Row after row until it is through, stands still, or waits for the member. */
   function drive(l: Live): void {
     if (l.driving) return
     l.driving = (async () => {
-      if (l.kept.look?.state === 'looking') await lookFirst(l)
+      if (l.kept.look?.state === 'looking' || stale(l)) await lookFirst(l)
       for (let row = nextRow(l.kept.run); row !== null && lists.get(l.owner.cardId) === l; row = nextRow(l.kept.run)) {
         l.kept = { ...l.kept, run: sending(l.kept.run, row) }
         tell(l)
@@ -544,6 +550,15 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
 
   /** The one press for the rest. */
   async function pressAll(l: Live): Promise<string | null> {
+    if (stale(l)) {
+      const { run } = l.kept
+      const out = () => l.kept.run.table.rows.filter((_, row) => !waits(l.kept.run, row)).length
+      const were = out()
+      await lookFirst(l)
+      if (l.kept.run.phase === 'stopped' || lists.get(l.owner.cardId) !== l) return null
+      // The press stands for what was in front of the member: sent on only when that is still so.
+      if (l.kept.look?.state !== 'seen' || out() !== were || l.kept.run.phase !== 'rest' || l.kept.run.edits !== run.edits) return ALREADY_THERE_WORDS.lookedAnew
+    }
     const before = l.kept.run
     const next = pressRest(before)
     if (next === before || next.pressed.length > BROWSER_REQUEST_PRESSES.list.max) return T.notNow
@@ -608,8 +623,8 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
   function edit(l: Live, edits: ListEdits): string | null {
     const { run } = l.kept
     // While the site is looked at nothing is sent yet: values may be put right, and no row is chosen before what is seen is said.
-    const looking = run.phase === 'first' && l.looking !== null
-    if (run.ended || (run.phase !== 'rest' && run.phase !== 'finished' && !looking) || (looking && Object.values(edits.go).includes(true))) return T.notNow
+    const looking = l.looking !== null
+    if (run.ended || (run.phase !== 'rest' && run.phase !== 'finished' && !(looking && run.phase === 'first')) || (looking && Object.entries(edits.go).some(([row, go]) => go && run.edits.go[Number(row)] !== true))) return T.notNow
     for (const [r, cells] of Object.entries(edits.cells)) {
       const at = Number(r)
       for (const [c, v] of Object.entries(cells)) {
@@ -622,7 +637,9 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
     for (const [r, cells] of Object.entries(run.edits.cells)) if (run.states[Number(r)]?.state === 'done' && Object.entries(cells).some(([c, v]) => edits.cells[Number(r)]?.[Number(c)] !== v)) return T.notNow
     if (Object.keys(edits.go).some(r => run.table.rows[Number(r)] === undefined)) return T.notNow
     const { look } = l.kept
-    const changed = look?.state === 'seen' ? putRight(look.changed, listEdited(run.table, run.edits), listEdited(run.table, edits)) : {}
+    const [was, is] = [listEdited(run.table, run.edits), listEdited(run.table, edits)]
+    // Seen before and not when looked at anew: what is put right stays so.
+    const changed = look?.state === 'seen' ? putRight(look.changed, was, is) : { ...Object.fromEntries(Object.entries(run.states).filter(([, s]) => s.there?.fixed).map(([row]) => [row, []])), ...putRight({}, was, is) }
     set(l, editedBy(run, edits, changed), look?.state === 'seen' ? { look: { ...look, changed } } : {})
     return null
   }
@@ -636,7 +653,7 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
     return {
       ...(accountUnchecked(run, l.kept.account) ? { accountUnchecked: true as const } : {}),
       ...(beside.length > 0 ? { beside } : {}), ...(task.file ? { file: task.file } : {}),
-      title: task.task, siteLabel: task.site, verb: run.person?.verb ?? LIST_VERB, table: run.table, edits: run.edits, states: run.states, phase: run.phase, ...(l.kept.look ? { look: l.kept.look } : {}), ...(run.person ? { person: run.person } : {}), ...(run.ended ? { ended: true as const } : {}), busy: l.acting, leftOut: [...task.leftOut],
+      title: task.task, siteLabel: task.site, verb: run.person?.verb ?? LIST_VERB, table: run.table, edits: run.edits, states: run.states, phase: run.phase, ...(l.looking ? { look: { state: 'looking' as const } } : l.kept.look ? { look: l.kept.look } : {}), ...(run.person ? { person: run.person } : {}), ...(run.ended ? { ended: true as const } : {}), busy: l.acting, leftOut: [...task.leftOut],
       ...(run.stop ? { stop: run.stop } : {}), ...(l.message ? { message: l.message } : {}), ...(l.leaving ? { leaving: true as const } : {}),
       ...(l.kept.respelled ? { respelled: Object.entries(l.kept.respelled).map(([c, r]) => ({ column: run.table.columns[Number(c)], ...r })) } : {}),
       ...(row === undefined ? {} : { first: { row, ...(run.phase === 'each' ? { nth: (run.each ?? []).filter(r => !waits(run, r)).length, of: run.each?.length ?? 0 } : { nth: run.firstDone + 1 }), places, ...(run.states[row].why ? { why: run.states[row].why } : {}) } }),
@@ -723,7 +740,7 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
       const l = find(companyId, cardId)
       if (!l) return { ok: false, message: T.gone }
       if (action.do === 'pause') {
-        if (['running', 'first', 'each'].includes(l.kept.run.phase)) {
+        if (l.looking || ['running', 'first', 'each'].includes(l.kept.run.phase)) {
           set(l, stopped(l.kept.run, { kind: 'person' }))
           // What was let go is waited for; a row still being entered is put back.
           if (l.going && !l.going.let) l.going.cut.abort()

@@ -155,9 +155,9 @@ function PressRows({ label, disabled = false, onPress, showMore }: { label: stri
 const OPEN = { most: 3, first: 2, ended: 10 }
 
 /** The rows seen at the site already, each with the site's own line; how far it was seen is always said. `onTake`: absent while a row is up. */
-function SeenThere({ rows, any, changed, look, name, busy, onTake }: { rows: readonly ListRowView[]; any: boolean; changed: number; look: Extract<ListLook, { state: 'seen' }>; name: (row: number) => string; busy: boolean; onTake?: (row: number) => void }) {
+function SeenThere({ rows, any, changed, look, name, busy, onTake }: { rows: readonly ListRowView[]; any: boolean; changed: number; /** Null: looked at anew, and not seen (said above). */ look: Extract<ListLook, { state: 'seen' }> | null; name: (row: number) => string; busy: boolean; onTake?: (row: number) => void }) {
   const [open, setOpen] = useState(false)
-  const how = THERE.how(look, iso => new Date(iso).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' }))
+  const how = look && THERE.how(look, iso => new Date(iso).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }))
   const put = changed > 0 && <span data-there-changed className="block text-text">{THERE.changed(changed)}</span>
   // Some were seen and the member has decided on each: never "none was there".
   if (rows.length === 0) return <p data-there="0" className="mt-3 break-words text-small text-text-muted">{!any && THERE.none}{how}{put}</p>
@@ -209,14 +209,14 @@ export const BrowserListCard = memo(function BrowserListCard({ title, siteLabel,
   const before = view.rows.filter(r => r.before).length
   // Seen at the site: told apart from what went wrong, until the member chose the row or put it right.
   const seenThere = view.rows.filter(r => r.there !== null && !r.before && !r.goes)
-  const looking = phase === 'first' && look?.state === 'looking'
+  const looking = !ended && phase !== 'stopped' && phase !== 'finished' && look?.state === 'looking'
   // Said once instead of row by row; only what else is odd stays with its row.
   const atOnce = listForeignAtOnce(person, view.rows.filter(r => r.goes).map(r => r.row))
   const whyForeign = (why: string) => why === W.foreign || why.includes(W.changedMark)
   const whyAlone = (row: ListRowView | undefined) => (row?.alone ?? []).filter(why => !(atOnce !== null && whyForeign(why)))
   const oddRows = atOnce !== null ? odd.filter(r => r.why !== null || whyAlone(r).length > 0) : odd
   const notIn = view.rows.filter(r => r.state !== 'done' && !r.before && !(r.there !== null && !r.goes))
-  const choosing = phase === 'rest'
+  const choosing = phase === 'rest' && !looking
   const byYou = view.rows.filter(r => states[r.row]?.byPerson).map(r => nameOf(r.row))
   const words = stop ? listStopWords(stop, nameOf, accountUnchecked) : null
   const tooMany = view.going > BROWSER_REQUEST_PRESSES.list.max
@@ -257,7 +257,7 @@ export const BrowserListCard = memo(function BrowserListCard({ title, siteLabel,
           : phase === 'finished' && notIn.length > 0 && !ended ? <Button variant="primary" disabled={busy} onClick={onGoOn}>{W.retry}</Button> : undefined
   const others = <>
     {ownCard?.places && <Button disabled={busy} onClick={onSkip}>{W.skip(v)}</Button>}
-    {(ownCard || phase === 'running') && <Button disabled={busy} onClick={onPause}>{W.pause}</Button>}
+    {(ownCard || phase === 'running' || looking) && <Button disabled={busy && !looking} onClick={onPause}>{W.pause}</Button>}
     {choosing && <Button disabled={busy} onClick={onCancel}>{W.cancel}</Button>}
     {stop?.kind === 'login' && (goOnFirst ? signIn : goOnSigned)}
     {stop?.kind === 'could-not' && (stop.account || stop.openSite) && <Button disabled={busy} onClick={onOpenSite}>{W.openSite}</Button>}
@@ -322,7 +322,7 @@ export const BrowserListCard = memo(function BrowserListCard({ title, siteLabel,
         </Callout>
       )}
 
-      {look?.state === 'seen' && !ended && (ownCard || choosing || phase === 'finished') && <SeenThere rows={seenThere} any={Object.values(states).some(s => s.there)} changed={view.rows.filter(r => r.there === null && r.state !== 'done' && r.row in look.changed).length} look={look} name={nameOf} busy={busy} onTake={choosing || phase === 'finished' ? row => setGo(row, true) : undefined} />}
+      {(look?.state === 'seen' || (look?.state === 'not-seen' && seenThere.length > 0)) && !ended && (ownCard || choosing || phase === 'finished') && <SeenThere rows={seenThere} any={Object.values(states).some(s => s.there)} changed={view.rows.filter(r => r.there === null && r.state !== 'done' && look.state === 'seen' && r.row in look.changed).length} look={look.state === 'seen' ? look : null} name={nameOf} busy={busy} onTake={choosing || phase === 'finished' ? row => setGo(row, true) : undefined} />}
       {before > 0 && !ended && (choosing || phase === 'finished') && (
         <p data-sent-before className="mt-3 text-small text-text-muted">{W.before(before)} <button type="button" disabled={busy} onClick={onTakeBefore} className="rounded-small underline hover:text-text focus-visible:outline-none focus-visible:ring-focus focus-visible:ring-focus-ring">{W.takeBefore(v)}</button></p>
       )}
