@@ -90,7 +90,7 @@ async function mailed(recordId: string, to = [CUSTOMER], awaited = false): Promi
   const raw = google.sent.at(-1)!.raw
   return { id: draft.id, number: /^Message-ID:\s*(<[^>]+>)/im.exec(raw)![1] }
 }
-const poll = () => { later(5 * 60_000); return services.serverClock.runOnce() }
+const poll = (ms = 5 * 60_000) => { later(ms); return services.serverClock.runOnce() }
 /** A mail in Sato's mailbox, read in by the clock. */
 async function comes(references: string[], more: Json = {}): Promise<string> {
   later()
@@ -103,7 +103,7 @@ async function comes(references: string[], more: Json = {}): Promise<string> {
     },
     text: more.text ?? WORDS,
   })
-  await poll()
+  await poll(more.readAfter)
   return id
 }
 /** Those of this test: an earlier one's stay, so that its mail read again starts nothing here. */
@@ -194,6 +194,20 @@ describe('when it starts', () => {
       expect([stateOf(message), await theirAi(message)]).toEqual(['received', 201])
     })
   }
+})
+
+describe('a mail service that gives what was sent a number of its own', () => {
+  it('the answer names that number alone: it starts all the same', async () => {
+    google.sentCopies.renumbered = true
+    try {
+      const record = await recordOf(VISIT.type)
+      await mailed(record)
+      const real = `<renumbered-${google.sent.at(-1)!.id}@mail.example>`
+      await vi.waitFor(() => expect(db.prepare('SELECT 1 FROM outbound_sends WHERE company_id = ? AND sent_number = ?').get(CO, real)).toBeTruthy(), { timeout: 10_000 })
+      await comes([real])
+      expect((await repliesOf()).map(t => t.recordId)).toEqual([record])
+    } finally { google.sentCopies.renumbered = false }
+  })
 })
 
 describe('what is not such an answer', () => {
@@ -287,6 +301,61 @@ describe('what is not such an answer', () => {
     await comes([mail.number, `<${came}@outside.example>`], { threadId: 'srthread-own', from: GOOGLE_SEED.member, to: CUSTOMER, labelIds: ['SENT'] })
     await poll()
     expect(waits().map(w => w[2])).toEqual(['ANSWERED'])
+  })
+})
+
+describe('another mail of theirs in the same exchange', () => {
+  const nothingWritten = async (record: string, message: string) => {
+    expect(fieldsOf(record).wished_on).toBeUndefined()
+    // The member's own AI reads the whole exchange, as before there were such steps.
+    expect([stateOf(message), await theirAi(message)]).toEqual(['received', 201])
+  }
+  it('before it begins, another that answers the person\'s mail or their own: it does not begin on either', async () => {
+    for (const references of [(m: string) => [m], (m: string, first: string) => [m, `<${first}@outside.example>`]]) {
+      const threadId = `srthread-two${++n}`
+      const { record, mail, came, message } = await answeredOnce(VISIT, { threadId })
+      expect((await repliesOf()).length).toBe(1)
+      const second = await comes(references(mail.number, came), { threadId, text: 'やっぱり木曜でお願いします' })
+      expect(messageOf(second)).toBe(message)
+      expect(await repliesOf()).toEqual([])
+      await poll()
+      expect(rows().filter(r => r.record_id === record).every(r => r.state === 'stopped' && r.reason === 'NEWER'), JSON.stringify(waits())).toBe(true)
+      await nothingWritten(record, message)
+    }
+  })
+
+  it('while it is at work: it writes no more, what it drafted is put away, and the exchange is the own AI\'s — also when it finishes first', async () => {
+    const stopped: Json[] = []
+    for (const asked of [true, false]) {
+      const threadId = `srthread-mid${++n}`
+      const { record, came, message } = await answeredOnce(ENTRY, { threadId })
+      const b = await begin()
+      const wrote = asked ? {} : ENTRY.args
+      if (!asked) expect((await b.ai('POST', `/item/${record}/actions/${ENTRY.write}`, { expectedVersion: versionOf(record), args: wrote })).status).toBe(200)
+      const [to] = (await b.ai('POST', '/outbound-recipients', {})).body.data.recipients
+      const { draft } = (await b.ai('POST', '/outbound', { toRefs: [to.ref], subject: 'Re: お伺い', body: '承りました。' })).body.data
+      later(4 * 60_000)
+      expect((await call(sato.userId, 'POST', co(`/ai-runs/${b.run.id}/renew`), { generation: b.run.generation })).status).toBe(200)
+      await comes([`<${came}@outside.example>`], { threadId, text: 'やっぱり推薦状は要りません', readAfter: 60_000 })
+      if (asked) expect((await b.ai('POST', `/item/${record}/actions/${ENTRY.write}`, { expectedVersion: versionOf(record), args: ENTRY.args })).status).toBeGreaterThanOrEqual(400)
+      const done = await b.finish()
+      expect([done.status, waits()], JSON.stringify(done.body)).toEqual([200, [...stopped, [record, 'stopped', 'NEWER']]])
+      stopped.push([record, 'stopped', 'NEWER'])
+      expect(stateOf(draft.id)).toBe('discarded')
+      expect(fieldsOf(record)).toMatchObject(wrote)
+      if (asked) expect(fieldsOf(record).missing).toBeUndefined()
+      expect([stateOf(message), await theirAi(message)]).toEqual(['received', 201])
+    }
+  })
+
+  it('one this step was done with, or the person answered since: the next is read as the first was', async () => {
+    const threadId = 'srthread-next'
+    const { record, mail } = await answeredOnce(VISIT, { threadId })
+    await (await begin()).finish()
+    await comes([mail.number], { threadId })
+    expect((await repliesOf()).map(t => t.recordId)).toEqual([record])
+    await (await begin()).finish()
+    expect(waits()).toEqual([[record, 'done', null], [record, 'done', null]])
   })
 })
 

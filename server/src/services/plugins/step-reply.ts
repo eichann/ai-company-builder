@@ -8,12 +8,14 @@
  * - **The record is the one the mail was sent about** (its まとまり): one mail has one, so none is ever guessed.
  * - **What it says is data**: anyone may write anything in it, so its run writes words on the record and makes a draft; the
  *   draft's reader is among those the first mail went to, and a person sends it.
+ * - **One mail is read only while it is all they said**: another waiting in the same exchange ends it, before its run and in it.
  * - **The mail is never left lying**: until such a run begins, and once one is over with no draft, the answer is an ordinary
  *   message of the inbox, taken up by the member's own AI as before. So a step that does not start needs no notice.
  */
 import { normalizeEmail } from '../../../shared/core/mail'
 import type { IncomingMessage } from '../../../shared/types/inbox'
 import type { CompanyData } from '../../ports/company-data'
+import type { InboxMessageRow } from '../../ports/inbox'
 import type { OutboundSendRow } from '../../ports/outbound-mail'
 
 /** The kind of row such an arrival is kept as. Stored. */
@@ -65,6 +67,15 @@ export function answered(handle: CompanyData, reporterId: string, msg: IncomingM
   return from && recordId && wentTo(handle, send).has(from) ? { send, recordId } : null
 }
 
+/**
+ * The numbers of the other mails that came in the same exchange since the send, with no answer of ours after them: unless the
+ * step was done with one, this answer alone is not what they say, and the member's own AI reads the whole exchange.
+ */
+export function alsoCame(messages: readonly Pick<InboxMessageRow, 'messageId' | 'direction' | 'occurredAt'>[], own: string, sentAt: string): string[] {
+  const lastOut = messages.filter(m => m.direction === 'out').map(m => m.occurredAt).sort().at(-1) ?? ''
+  return messages.filter(m => m.direction === 'in' && m.messageId !== own && m.occurredAt > sentAt && m.occurredAt > lastOut).map(m => m.messageId)
+}
+
 export interface ReplyFacts {
   /** The installed, running step still starts so, about records of this type. */
   listens: boolean
@@ -78,6 +89,8 @@ export interface ReplyFacts {
   answered: boolean
   /** Somebody, or the member's own AI, took the message up before the step did. */
   takenUp: boolean
+  /** Another mail that came in the same exchange waits to be read (`alsoCame`): one of them alone is not what they say. */
+  newer: boolean
   /** A person did the step's own work on the record since the answer came: nothing is written over it. */
   byHand: boolean
   started: { userId: string } | null
@@ -85,7 +98,7 @@ export interface ReplyFacts {
 }
 export type ReplyVerdict =
   | { kind: 'turn'; assignee: string }
-  | { kind: 'end'; reason: 'STEP_OFF' | 'RECORD_CHANGED' | 'ASSIGNEE_CHANGED' | 'ANSWERED' | 'TAKEN_UP' | 'TOO_LATE' }
+  | { kind: 'end'; reason: 'STEP_OFF' | 'RECORD_CHANGED' | 'ASSIGNEE_CHANGED' | 'ANSWERED' | 'NEWER' | 'TAKEN_UP' | 'TOO_LATE' }
 
 /** What such an answer is now: its reader's turn, or over. It never waits for something to be put right: it is an ordinary message then. */
 export function judgeReply(f: ReplyFacts): ReplyVerdict {
@@ -95,6 +108,7 @@ export function judgeReply(f: ReplyFacts): ReplyVerdict {
   // The mailbox is its sender's: another who has the record now does not read it.
   if (f.assignee === null || f.assignee !== f.sentBy || (f.started && f.started.userId !== f.assignee)) return end('ASSIGNEE_CHANGED')
   if (f.answered) return end('ANSWERED')
+  if (f.newer) return end('NEWER')
   if (f.byHand) return end('TAKEN_UP')
   if (!f.started && f.takenUp) return end('TAKEN_UP')
   return f.late ? end('TOO_LATE') : { kind: 'turn', assignee: f.assignee }

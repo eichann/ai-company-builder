@@ -39,7 +39,7 @@ import { ok, refuse, type Outcome, type Refusal } from '../outcome'
 import { parsePluginRunStep } from '../plugin-operation-checks'
 import { PLUGINS_FORBIDDEN } from './plugin-service-common'
 import type { PluginShelf } from './plugin-shelf'
-import { REPLY, answered, judgeReply, mailRouteAllowed, parseReplySource, replySource, wentTo } from './step-reply'
+import { REPLY, alsoCame, answered, judgeReply, mailRouteAllowed, parseReplySource, replySource, wentTo } from './step-reply'
 import { belongingTo, enteredAt, judgeSettled, settledSource, type Belonging, type SettledVerdict } from './step-settled'
 
 /** How many of a step's arrivals one person's AI starts in a company day; the rest wait. */
@@ -301,6 +301,18 @@ export function createStepArrivals(deps: StepArrivalDeps) {
     return [interactionId, ...requestsOf(handle, interactionId)].some(id =>
       handle.records.ledger(id).some(e => e.at >= since && (e.actorKind === 'human' || e.actorKind === 'ai')) || handle.aiRuns.newestRunsOf({ kind: 'record', id }, 1).some(r => r.createdAt >= since || r.state === 'running'))
   }
+  /** Whether another mail of the exchange waits besides this answer (`alsoCame`). */
+  function newerThan(handle: CompanyData, row: StepArrivalRow, interactionId: string): boolean {
+    const source = parseReplySource(row.sourceId)
+    const send = source && handle.outbound.send(source.sendId)
+    const others = source && send ? alsoCame(handle.inbox.messagesOf(interactionId), source.messageId, send.startedAt) : []
+    if (others.length === 0 || !row.recordId) return others.length > 0
+    const done = handle.stepArrivals.ofRecord(row, row.recordId, ARRIVALS_LOOKED_BACK).flatMap((id) => {
+      const other = handle.stepArrivals.byId(id)
+      return other?.kind === REPLY && other.state === 'done' ? parseReplySource(other.sourceId)?.messageId ?? [] : []
+    })
+    return others.some(id => !done.includes(id))
+  }
   function replyNow(handle: CompanyData, s: InstalledArrivalStep | undefined, row: StepArrivalRow): RowNow {
     const source = parseReplySource(row.sourceId)
     const { recordId } = row
@@ -319,6 +331,7 @@ export function createStepArrivals(deps: StepArrivalDeps) {
       open: !!s && !!state && (!s.about.final.includes(state.state ?? '') || (run !== null && closedByIt(handle, state.recordId, run.id))),
       assignee: typeof assignee === 'string' && assignee !== '' ? assignee : null, sentBy: send?.by ?? null,
       answered: interactionId !== null && handle.inbox.messagesOf(interactionId).some(m => m.direction === 'out' && m.occurredAt > row.occurredAt),
+      newer: interactionId !== null && newerThan(handle, row, interactionId),
       takenUp: run === null && interactionId !== null && takenUp(handle, interactionId, row.receivedAt),
       byHand: doneByHand(ledger, Math.max(0, ...ledger.filter(e => e.at < cameAt).map(e => e.version)), s?.step.actions ?? []),
       started: run && { userId: run.userId }, late: isLate(row),
@@ -572,12 +585,16 @@ export function createStepArrivals(deps: StepArrivalDeps) {
       return row && v?.kind === 'turn' && isTheirs(member as Member, row, v) && mayBegin(member as Member, row) ? deps.claimRefusal(member as Member, v.recordId, runStepOf(row)) : notNow()
     },
     finishing(member, run) {
-      const as = run.state === 'done' ? { state: 'done' as const, reason: null } : run.state === 'retry_later' ? null : { state: 'stopped' as const, reason: 'RUN_STOPPED' }
       const handle = companyData.forCompany(member.companyId)
-      const row = as && handle.stepArrivals.byId(run.subject.id)
-      if (!as || !row || !handle.stepArrivals.end(row.id, as, clock.now())) return null
+      const row = run.state === 'retry_later' ? null : handle.stepArrivals.byId(run.subject.id)
+      if (!row) return null
+      // Another mail came while it was at work: it did not read all they say, so the exchange is the member's own AI's.
+      const answer = row.kind === REPLY ? messageOf(handle, row) : null
+      const newer = answer !== null && newerThan(handle, row, answer)
+      const as = run.state !== 'done' ? { state: 'stopped' as const, reason: 'RUN_STOPPED' } : newer ? { state: 'stopped' as const, reason: 'NEWER' } : { state: 'done' as const, reason: null }
+      if (!handle.stepArrivals.end(row.id, as, clock.now())) return null
       // An answer it drafted a reply to waits for its person now, with the row's end: the member's AI would write another.
-      const interactionId = row.kind === REPLY ? messageOf(handle, row) : null
+      const interactionId = newer ? null : answer
       const draft = interactionId && row.recordId ? draftsFor(member as Member, row, row.recordId, handle.aiRuns.idsOn('step-arrival', [row.id])).find(id => handle.records.states([id])[0]?.state === 'draft') : undefined
       if (interactionId && draft) deps.drafted(member as Member, interactionId, draft)
       return null

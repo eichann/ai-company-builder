@@ -10,7 +10,7 @@ import { readFileSync, readdirSync } from 'fs'
 import { join } from 'path'
 import { describe, expect, it } from 'vitest'
 import { isArrivalStep, isReplyStep, isStateStep, isTriggeredStep, validatePluginPackage } from '../../../shared/core/plugins'
-import { judgeReply, mailRouteAllowed, parseReplySource, replySource, type ReplyFacts } from '../../src/services/plugins/step-reply'
+import { alsoCame, judgeReply, mailRouteAllowed, parseReplySource, replySource, type ReplyFacts } from '../../src/services/plugins/step-reply'
 
 const DIR = join(__dirname, '../fixtures/plugins-replies/reply-entries')
 const read = (...p: string[]) => readFileSync(join(DIR, ...p), 'utf8')
@@ -59,7 +59,7 @@ describe('as declared', () => {
 })
 
 describe('what it is now', () => {
-  const F: ReplyFacts = { listens: true, sent: true, open: true, assignee: 'a', sentBy: 'a', answered: false, takenUp: false, byHand: false, started: null, late: false }
+  const F: ReplyFacts = { listens: true, sent: true, open: true, assignee: 'a', sentBy: 'a', answered: false, newer: false, takenUp: false, byHand: false, started: null, late: false }
   for (const [what, more, is] of [
     ['its sender has the record', {}, 'turn'],
     ['the step is off', { listens: false }, 'STEP_OFF'],
@@ -69,11 +69,23 @@ describe('what it is now', () => {
     ['nobody has it', { assignee: null }, 'ASSIGNEE_CHANGED'],
     ['run for one who no longer has it', { started: { userId: 'b' } }, 'ASSIGNEE_CHANGED'],
     ['answered by its reader', { answered: true }, 'ANSWERED'],
+    ['another mail of theirs waits', { newer: true, started: { userId: 'a' } }, 'NEWER'],
     ['taken up before it began', { takenUp: true }, 'TAKEN_UP'],
     ['its own run is at work on it', { takenUp: true, started: { userId: 'a' } }, 'turn'],
     ['a person did it themselves', { byHand: true, started: { userId: 'a' } }, 'TAKEN_UP'],
     ['a day old', { late: true }, 'TOO_LATE'],
   ] as Array<[string, Partial<ReplyFacts>, string]>) it(`${what}: ${is}`, () => { const v = judgeReply({ ...F, ...more }); expect(v.kind === 'turn' ? 'turn' : v.reason).toBe(is) })
+})
+
+describe('what else came in the exchange', () => {
+  const m = (messageId: string, direction: 'in' | 'out', at: number) => ({ messageId, direction, occurredAt: `2026-12-01T0${at}:00:00.000Z` })
+  const of = (...messages: ReturnType<typeof m>[]) => alsoCame(messages, 'own', m('', 'in', 2).occurredAt)
+  it('what the person had read when they sent, and what we answered since, are not counted', () => {
+    expect(of(m('before', 'in', 1), m('own', 'in', 3))).toEqual([])
+    expect(of(m('own', 'in', 3), m('after', 'in', 4))).toEqual(['after'])
+    expect(of(m('first', 'in', 3), m('own', 'in', 4))).toEqual(['first'])
+    expect(of(m('first', 'in', 3), m('ours', 'out', 4), m('own', 'in', 5))).toEqual([])
+  })
 })
 
 describe('what its run writes a mail by', () => {
