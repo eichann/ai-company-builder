@@ -17,12 +17,12 @@ function world() {
   const checks = createOperationChecks({
     managedFolders: () => [],
     // The outside writer's own reading of the one writing (as external-writer.ts `unmetRules` does).
-    writer: { unmetRules: (_c: string, w: Handed) => { asked.push({ roleLabel: w.roleLabel, writerOks: w.writerOks ?? (w.author && authorOks(w.type, w.recordId, w.author)) }); return null } },
+    writer: { unmetRules: (_c: string, w: Handed) => { asked.push({ roleLabel: w.roleLabel, writerOks: w.writerOks ?? (w.author && authorOks(w.type, w.recordId, w.author, () => new Set(w.author!.askedBy))) }); return null } },
   } as never)
   // u-delegate stands in for the absent manager: holds the role for the operation's `who`, never for the manager's own OK.
   // The company's own assignment (no record: a create) names u-manager too.
-  checks.useRoles((_c, pluginId, recordId, role, userId, direct) => pluginId === 'p' && (recordId === 'deal-1' || recordId === null) && role === 'sales_manager'
-    && (userId === 'u-manager' || (userId === 'u-delegate' && direct !== true)))
+  checks.useRoles((_c, pluginId, recordId, role, userId) => pluginId === 'p' && (recordId === 'deal-1' || recordId === null) && role === 'sales_manager'
+    && (userId === 'u-manager' || userId === 'u-delegate') ? 'u-manager' : null)
   const plugin = {
     pluginId: 'p',
     manifest: { objects: { deal: { recordType: 'deal' } }, roles: { sales_manager: { label: '営業の責任者' } } },
@@ -31,7 +31,7 @@ function world() {
   } as unknown as ActivePlugin
   const write = (member: Member, actor: { kind: 'human' | 'ai'; via?: { plugin: string; version: string } }, recordId: string | null = 'deal-1') => {
     asked.length = 0
-    checks.unmetRules('co', plugin, { object: 'deal', recordId, asked: {}, written: {}, by: actor, author: { member, actor, place: '営業部' } })
+    checks.unmetRules('co', plugin, { object: 'deal', recordId, asked: {}, written: {}, by: actor, author: { member, actor, place: '営業部', askedBy: [] } })
     return asked[0]
   }
   return { write }

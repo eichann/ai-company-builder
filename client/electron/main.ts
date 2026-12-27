@@ -126,6 +126,7 @@ import { createSeenOnSite } from './features/browser/seen'
 import { createConfirmedPlaces } from './features/browser/seen-confirmed'
 import { registerSeenOnSiteIpc } from './features/browser/seen-ipc'
 import { createReminderLooks, entrustedReminderOf, reminderLooksHttp } from './features/browser/reminder-looks'
+import { decideForAi } from './features/inbox/decide-for-ai'
 import { createDecideWatch } from './features/inbox/decide-watch'
 import type { DesktopTarget } from '../shared/notifications-app'
 import { createDecideReads } from './services/decide-reads'
@@ -196,6 +197,7 @@ import { createCompanySkill, registerCompanySkillIpc } from './features/browser/
 import { createShowExample, registerShowExampleIpc } from './features/browser/show/example'
 import { createBrowserAccess, fileAskedCards, registerBrowserAccessIpc } from './features/browser/access'
 import { createRunQuestionsHttp, registerRunQuestionsIpc } from './features/run-questions/ipc'
+import { createWorkStoryHttp, registerWorkStoryIpc } from './features/work-stories/ipc'
 import { HELD_SEND_WORDS } from '../shared/browser-show/example-card'
 import { lstepConnector } from '../connectors/lstep'
 import { lstepReadLines } from '../connector-maps/lstep'
@@ -1145,12 +1147,17 @@ registerBrowserAccessIpc(ipc, {
   access: browserAccess, fromMainWindow: event => isMainFrameSender(event, id => mainWindowHost.isWindow(id)),
   showsConsultation: (event, companyId, conversationId) => chatWindows.showsConsultation(event, companyId, conversationId),
 })
+// Whichever 受け箱 the member has, what they pressed is gone from it, the やること list and the notices at once.
+const recordPressed = (companyId: string) => {
+  notices.signal(companyId, true)
+  appWindow.send('records:changed', { companyId })
+}
+registerWorkStoryIpc(ipc, {
+  ...createWorkStoryHttp({ baseUrl: getServerApiUrl, cookies: session.cookies, userId: session.userId, pressed: recordPressed }),
+  fromMainWindow: event => isMainFrameSender(event, id => mainWindowHost.isWindow(id)),
+})
 registerRunQuestionsIpc(ipc, {
-  // Whichever 受け箱 the member has, what they pressed is gone from it, the やること list and the notices at once.
-  ...createRunQuestionsHttp({ baseUrl: getServerApiUrl, cookies: session.cookies, pressed: companyId => {
-    notices.signal(companyId, true)
-    appWindow.send('records:changed', { companyId })
-  } }),
+  ...createRunQuestionsHttp({ baseUrl: getServerApiUrl, cookies: session.cookies, pressed: recordPressed }),
   fromMainWindow: event => isMainFrameSender(event, id => mainWindowHost.isWindow(id)),
 })
 const browserPlans = wireBrowserPlans(ipc, {
@@ -1766,6 +1773,7 @@ app.whenReady().then(async () => {
       brokerTokens,
       drivePicking,
       reminders: { items: companyId => reminderDesk.items(companyId), userId: session.userId },
+      myTurnBeside: companyId => decideForAi(companyId, { decide: decideReads.decide, notices: notices.refreshNow, userId: session.userId }),
       writingStyle: companyId => writingStyles.forTurn(companyId),
       paths: allowedRoots,
       // Where each turn works: a registered root that is this account's folder of the company (features/chat/place.ts).

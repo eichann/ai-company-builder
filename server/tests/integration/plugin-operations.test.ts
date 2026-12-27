@@ -1506,6 +1506,23 @@ describe('a write outside that breaks a rule of the record\'s type (shared/core/
     expect(fake.deal('1000000010')!.properties.juchu_kakudo).toBe('medium')
   })
 
+  it('an OK the asker may not give (ok_by: other:…): their own approval sends nothing, someone else\'s does; the one asked is never them', async () => {
+    const NEW = (title: string) => ({ title, fields: { stage: 'final' }, folder: '営業部' })
+    rule('{ when: { stage: final }, ok_by: other:admin, say: 決着には頼んだ本人のほかの管理者の OK が要ります }')
+    const n = sent()
+    const own = await services.pluginOperations.prepareApproval(owner, { kind: 'human' }, 'sample-sales', null, 'create_deal', NEW('見本の自分で頼んだ案件'))
+    expect(own).toMatchObject({ ok: true })
+    expect(await services.pluginOperations.executeApproved(owner, { userId: owner.userId, actorKind: 'human', conversationId: null }, own.value.payload, '確かめた')).toMatchObject({ ok: false, body: { code: 'RULE_NOT_MET' } })
+    expect(sent()).toBe(n)
+    const asked = await services.approvals.request(owner, { kind: 'human' }, 'sample-sales', null, 'create_deal', NEW('見本の自分で頼む案件'))
+    if (asked.ok) {
+      expect(asked.value.approval).toMatchObject({ viewerMayApprove: false })
+      expect(asked.value.approval.approver).not.toBe(owner.userId)
+    } else expect(asked).toMatchObject({ body: { code: 'NO_APPROVER' } })
+    expect((await services.pluginOperations.executeApproved(owner, { userId: 'op-member', actorKind: 'human', conversationId: null }, own.value.payload, '確かめた')).ok).toBe(true)
+    expect(sent()).toBe(n + 1)
+  })
+
   it('the record changed while the write waited to leave: asked once more, nothing sent, an approved request stays', async () => {
     fake.changeDealOutside('1000000010', { juchu_kakudo: 'medium', hs_next_step: '見積もりを送る' })
     await person('op-member', 'POST', `/records/${id}/operations/refresh_deal`, {})
