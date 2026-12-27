@@ -52,7 +52,7 @@ pluginStepsRoute.put('/plugins/:pluginId/step-skills/:step', companyMember, serv
 pluginStepsRoute.put('/plugins/:pluginId/step-settings/:step', companyMember, serviceBody, (c) =>
   answerNoStore(c, pluginSteps.setStepSettings(c.var.member, c.req.param('pluginId'), c.req.param('step'), c.var.body)))
 
-// `arrivals`, `settled`: the member's steps started by what happened for a record (step-arrivals.ts), each under a key an older app does not read.
+// `arrivals`, `settled`, `replies`: the member's steps started by what happened for a record (step-arrivals.ts), each under a key an older app does not read.
 pluginStepsRoute.get('/me/plugin-step-turns', companyMember, async (c) => {
   const waiting = pluginSteps.turns(c.var.member)
   return answerNoStore(c, waiting.ok ? { ok: true as const, value: { ...waiting.value, ...await stepArrivals.turns(c.var.member) } } : waiting)

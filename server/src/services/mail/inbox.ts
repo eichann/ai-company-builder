@@ -110,6 +110,7 @@ export function createInboxService(deps: InboxDeps) {
     claim: lists.claim,
     item: triage.item,
     judge: triage.judge,
+    drafted: triage.drafted,
     afterFailedTriage: triage.afterFailedTriage,
     settleStuck: triage.settleStuck,
     needsReply: triage.needsReply,

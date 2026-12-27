@@ -633,6 +633,8 @@ export const SERVICE_TRANSITIONS: Readonly<Record<string, ReadonlyArray<{ from: 
     // Someone of the company replied in the thread: the AI checks the reply, or (company setting) it is over.
     { from: ['preparing', 'open'], to: 'checking' },
     { from: ['preparing', 'open', 'waiting_reply'], to: 'closed' },
+    // A business plugin's step drafted the reply: its assignee looks at it.
+    { from: ['preparing', 'checking'], to: 'open' },
     // The server clock's 「見込みの日時が過ぎた」 (WAIT_OVER, B5): the AI's nudge draft, or the assignee.
     { from: ['waiting_reply'], to: 'preparing' },
     { from: ['waiting_reply'], to: 'open' },
@@ -795,6 +797,8 @@ const INBOX_ACTIONS_CALENDAR_ADDED = 'calendar_added'
 export const INBOX_ACTIONS = Object.freeze({
   /** A reply_request: their reply came (waiting_reply → checking). */
   replyArrived: 'reply_arrived',
+  /** A reply_request: a business plugin's step drafted the reply (→ open, the assignee's turn). */
+  draftedByStep: 'drafted_by_step',
   /** A reply_request: someone of the company replied in the thread. */
   memberReplied: 'member_replied',
   /**

@@ -5,9 +5,9 @@
  */
 import { coreTypeDefinitions } from './core-types'
 import {
-  PLUGIN_ACTORS, PLUGIN_CONTRACT_V2, automaticForPerson, comparePluginVersions, isOutsideStep, isSettledStep, priorFieldWriters, roleOfWho,
+  PLUGIN_ACTORS, PLUGIN_CONTRACT_V2, automaticForPerson, comparePluginVersions, isOutsideStep, isReplyStep, isSettledStep, priorFieldWriters, roleOfWho,
   type OperationUse, type PluginCall, type PluginEvent, type PluginWork, type PluginManifest, type PluginStatePoint, type PluginStepOpening, type PluginObject, type PluginOperation, type PluginPackage, type PluginParsed,
-  type SettledStep, type SimilarRule,
+  type ReplyStep, type SettledStep, type SimilarRule,
 } from './plugin-declaration'
 import { MEETING_TYPE } from './minutes'
 import { computeProblems } from './plugin-compute-declaration'
@@ -18,7 +18,7 @@ import { parsePluginManifest } from './plugin-manifest'
 import { MAPPING_SECTIONS, moneyPropertyProblems } from './plugin-mapping'
 import { workContextProblems } from './plugin-work-context'
 import type { PluginStepOutsideWhen } from './triggers'
-import { isMoneyField, parseTypeFile, reaches, type TypeDefinition } from './record-types'
+import { implementsInterface, isMoneyField, parseTypeFile, reaches, type FieldKind, type TypeDefinition } from './record-types'
 import { isYamlMap, parseYamlLite } from './yaml-lite'
 
 /**
@@ -248,6 +248,39 @@ function settledProblems(name: string, step: SettledStep, owned: Record<string, 
   return errors
 }
 
+/** Fields whose value only says something: never who a record is for, what it points at, or a file. */
+const SAID_KINDS: readonly FieldKind[] = ['text', 'long_text', 'number', 'date', 'datetime', 'boolean', 'choice', 'tags']
+
+/**
+ * A step started by an answer to a mail: anyone may write anything in an answer, so what it leads to is two things only —
+ * words in the record's own fields, and a draft its person reads before it goes. It moves no record, makes none, and
+ * reaches nothing else; the record is a まとまり, the one thing a mail is about.
+ */
+function replyProblems(name: string, step: ReplyStep, owned: Record<string, TypeDefinition>): string[] {
+  const { about } = step.when
+  const where = `手順「${name}」の when の mail_reply`
+  const t = own(owned, about)
+  if (!t) return [`${where}: 型「${about}」は、このプラグインの types の型ではありません`]
+  const errors: string[] = []
+  if (!implementsInterface(t, 'bundle')) errors.push(`${where}: 型「${about}」はメールをつなげる型（implements: [bundle]）ではありません。どの記録のメールかを、送る時のつながりで決めるためです`)
+  if (t.fields.assignee?.kind !== 'person') errors.push(`${where}: 型「${about}」に担当（assignee）の欄がないので、だれの AI の番にもなりません`)
+  const more = step.tools.filter(x => x !== 'records' && x !== 'outbound_draft')
+  if (more.length > 0) errors.push(`${where}: この手順の tools は records と outbound_draft だけです。外してください：${more.join('、')}`)
+  if (!step.tools.includes('records')) errors.push(`${where}: tools に records を書いてください（はじまりの記録を読みます）`)
+  if ((step.creates ?? []).length > 0) errors.push(`${where}: この手順は新しい記録を作れません。creates は [] にしてください`)
+  for (const a of step.actions ?? []) {
+    const [type, action] = a.split('.')
+    if (type !== about) { errors.push(`${where}: この手順が書けるのは、はじまりの記録（${about}）だけです。actions から外してください：${a}`); continue }
+    const def = own(t.actions, action)
+    if (!def) continue
+    if (def.to !== null) errors.push(`${where}: 「${a}」は記録の状態を動かします。返信の中身だけで状態を動かさないでください（動かすのは人です）`)
+    const other = Object.entries(def.args).filter(([f, kind]) => !SAID_KINDS.includes(kind) || isMoneyField(t, f)).map(([f]) => f)
+    if (other.length > 0) errors.push(`${where}: 「${a}」が書く欄「${other.join('・')}」は、この手順では書けません（書けるのは、文字・数・日付・選ぶ欄・はい/いいえ だけです。人・ほかの記録・お金の欄は書けません）`)
+    if (def.handTo !== null || def.decision || def.approval === 'prior') errors.push(`${where}: 「${a}」は、番を渡す・決めた事として残す・承認が要る操作です。この手順では、欄を書くだけの操作にしてください`)
+  }
+  return errors
+}
+
 /**
  * Contract 2's checks that need the types and the files: a step's (or an
  * upgrade point's) type is the plugin's own or a core type and its state a
@@ -278,6 +311,7 @@ function flowProblems(manifest: PluginManifest, owned: Record<string, TypeDefini
     if (step.for && step.onSent) errors.push(...onSentProblems(name, step.for, step.onSent, step.actions, owned))
     if (isOutsideStep(step)) errors.push(...outsideProblems(name, step.when, owned, !!manifest.uses))
     if (isSettledStep(step)) errors.push(...settledProblems(name, step, owned))
+    if (isReplyStep(step)) errors.push(...replyProblems(name, step, owned))
     for (const a of step.actions ?? []) {
       const [type, action] = a.split('.')
       const t = typeOf(type)

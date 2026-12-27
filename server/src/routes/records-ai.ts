@@ -309,7 +309,7 @@ recordsAiRoute.get('/plugins/:pluginId/operations/:operationId', aiReads, async 
 // Outbound mail: the AI drafts (refs from mail_recipients only); it can never send.
 recordsAiRoute.post('/outbound-recipients', aiReads, serviceBody, async (c) => {
   const h = c.var.holder
-  return answer(c, await outboundMail.recipients(h.member, c.var.body))
+  return answer(c, await outboundMail.recipients(h.member, c.var.body, h.run?.id ?? null))
 })
 
 recordsAiRoute.post('/outbound', aiActs, serviceBody, async (c) => {

@@ -829,9 +829,13 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     oneMailOfRun: async (companyId, runId) => {
       const run = shared.companyData.forCompany(companyId).aiRuns.byId(runId)
       const bound = run ? parsePluginRunStep(run.step) : null
-      if (!bound) return false
+      if (!run || !bound) return false
+      // The answer to one answer.
+      if (stepArrivals.replyBound({ companyId, userId: run.userId, role: 'member' }, runId)) return true
       return sendsOneMail((await plugins.stepSends(companyId, bound.pluginId).catch(() => null))?.sends(bound.step))
     },
+    replyBound: (member, runId) => stepArrivals.replyBound(member, runId),
+    readsAnswers: (companyId, type) => stepArrivals.readsAnswers(companyId, type),
     reviewDoneAwaited: (companyId, userId) => jobs.awaitsReviewDone(companyId, userId),
     sentOfRun: (member, runId) => pluginsLane.pluginSteps.pressed(member, { runId }),
     onSent: { tells: (member, id) => pluginsLane.pluginSteps.afterSent(member, id), moves: (member, id) => pluginsLane.pluginSteps.moveSent(member, id) },
@@ -850,7 +854,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
         && (work === null || recordSwitchWork.stops(member.companyId, member.userId, s, work)))
     },
     // A meeting's reading with nobody present follows the member's own 会議 (「使う記録」), unless they pressed ［AI に読ませる］.
-    aiTakesUp: (member, record) => minutes.aiTakesUp(member, record),
+    // An answer a business's step is about to read, or reads, is left to it.
+    aiTakesUp: (member, record) => minutes.aiTakesUp(member, record) && !stepArrivals.holds(member, record),
     // A 相手 across 案件 (query `actor`): its 名寄せ as the caller sees it (the lane is built below, called only after construction).
     sameActor: (member, ids, leaveOut) => inboxLane.identities.sameActor(member, ids, leaveOut),
   })
@@ -989,6 +994,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     inboxOn: featureOn('inbox'),
     takesFor: recordSwitches.takesMessages,
     ownAiMakes,
+    replyCame: (companyId, reporterId, msg) => stepArrivals.replyCame(companyId, reporterId, msg),
     roles: connectorsLane.connectorRoles,
     onSlackSignal: listen => connectorsLane.onSlackSignal(listen),
     inboxSources: coreConnectors.inboxSources,
@@ -1033,6 +1039,14 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       ids: shared.ids, transactions: shared.transactions, oneStepFrom: records.oneStepFrom, readByAllReadersOf: records.readByAllReadersOf, claimRun: aiRuns.claimArrival,
       runsByItself: (companyId, userId, stepKey) => autoRunOf(companyId, userId) === 'on' && !stepSwitchStops(companyId, userId, stepKey),
       tell: (companyId, notices) => { notifications.tellStepNotStarted(companyId, notices) },
+      ourNumber: ourMessageId,
+      readMail: async (companyId, userId, sourceRef) => {
+        const at = threadPointerOf({ source_ref: sourceRef })
+        return at?.kind === 'mail' && at.messageId ? coreConnectors.roleProviders.mailReader.getMessage(companyId, userId, at.messageId) : { ok: false }
+      },
+      sentWords: (companyId, messageId, version) => outboundMail.wordsOf(companyId, messageId, version),
+      appTakesReplies: (companyId, userId) => meetsMinimumAppVersion(repos.clientActivity.forCompany(companyId).get(userId)?.client_version, MAIL_REPLY_APP_VERSION),
+      drafted: (member, interactionId, draftId) => inboxLane.inbox.drafted(member, interactionId, draftId),
     },
     standing: aiRuns.waits.standing,
     pluginsDir: options.pluginsDir !== undefined ? options.pluginsDir : PLUGINS_DIR, publicUrl, pluginTrustNow: options.pluginTrustNow,

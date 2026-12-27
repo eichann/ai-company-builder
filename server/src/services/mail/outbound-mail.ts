@@ -122,6 +122,9 @@ export const SEND_INTERRUPTED_NOTE = '送っている途中でサーバーが止
 const MAIL_NARROWER_PLACE_REFUSED = 'この下書きは、もとの記録を見られる人だけに見えるように作ります。あなたはその中に入っていないため作れません。'
 /** A list-only draft that also comes from a record some of that list cannot read (names neither). */
 const MAIL_LIST_WIDER_REFUSED = 'もとの記録の中に、この下書きを見る人たちの一部が見られないものがあるため、下書きを作れません。どの記録についてのメールかを見直してください。'
+/** To the AI of a run an answer started: its draft is the reply to that answer, to those the first mail went to. */
+const NOT_THIS_REPLY_TEXT = 'この仕事で作れるのは、届いた返信への返事の下書きだけです。会議・やること・ほかの連絡は指定しないでください。'
+const BEYOND_REPLY_TEXT = 'この宛先には送れません。返事の宛先は、はじめのメールを送った相手の中だけです。人が足した宛先がある下書きは、そのままにしてください。'
 export const MAIL_NOT_FOUND = { error: 'メールの下書きが見つかりません', code: 'MAIL_NOT_FOUND' }
 export const MAIL_UNKNOWN_TEXT = OUTBOUND_CHANNEL_WORDS.email.unknown
 /**
@@ -251,6 +254,13 @@ export interface OutboundMailDeps {
    * one mail, so a draft it makes again revises its own earlier one. Absent, or false: every draft is a mail of its own.
    */
   oneMailOfRun?: (companyId: string, runId: string) => Promise<boolean>
+  /**
+   * What a draft of the AI run `runId` is held to, when an answer to a mail started that run (services/plugins/step-arrivals.ts):
+   * the message it answers, and only those the first mail went to. Null: no such run.
+   */
+  replyBound?: (member: Member, runId: string) => { interactionId: string; bundleId: string; messageId: string; only: ReadonlySet<string> } | null
+  /** Whether a step of the business reads the answer to a mail about such a record (said on the draft before it is sent). */
+  readsAnswers?: (companyId: string, recordType: string) => boolean
   bundleContacts: (member: Member, bundleId: string) => Promise<{ ok: true; contacts: Array<{ email: string | null; name: string | null }>; still: () => boolean } | { ok: false; reason: string }>
   /** The display names of the company's connectors that can provide contacts (`plugins.contactProviders`); absent → none. */
   contactSources?: (companyId: string) => string[]
@@ -476,9 +486,11 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     }
   }
 
-  /** In-Reply-To / References of a reply: the thread's newest message and its ids (well-formed ones only). */
-  function replyHeadersOf(thread: MailThread): MailReplyHeaders | null {
-    const ids = thread.messages.map(m => m.messageIdHeader).filter((m): m is string => m !== null && MESSAGE_ID_RE.test(m))
+  /** In-Reply-To / References of a reply: the thread's newest message (or the one given) and its ids (well-formed ones only). */
+  function replyHeadersOf(thread: MailThread, to: string | null = null): MailReplyHeaders | null {
+    // `to`: the one message its writer read — a newer one that came meanwhile is not what it answers.
+    const upTo = to === null ? thread.messages.length - 1 : thread.messages.findIndex(m => m.messageIdHeader === to)
+    const ids = thread.messages.slice(0, upTo + 1).map(m => m.messageIdHeader).filter((m): m is string => m !== null && MESSAGE_ID_RE.test(m))
     if (ids.length === 0) return null
     return { threadId: thread.id, inReplyTo: ids[ids.length - 1], references: ids.slice(-REPLY_REFERENCES_MAX) }
   }
@@ -592,7 +604,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       for (const t of companyData.forCompany(member.companyId).outbound.typedRecipients(ctx.messageId)) add('typed', t.email, t.name, `typed|${ctx.messageId}`)
     }
     const lost = new Set(rights.filter(r => !r.still()).map(r => r.source))
-    const recipients = lost.size === 0 ? out : out.filter(r => !lost.has(r.source))
+    const recipients = out.filter(r => !lost.has(r.source) && mayGetIt(ctx, r))
     return { recipients, unreadable: lost.size === 0 ? unreadable : [...unreadable, ...lost], thread, still: chosen => recipientsStill(member, chosen, rights) }
   }
 
@@ -623,7 +635,16 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     return { ...member, role }
   }
 
-  interface Ctx { meetingId: string | null; bundleId: string | null; interactionId: string | null; messageId: string | null; from: string }
+  interface Ctx { meetingId: string | null; bundleId: string | null; interactionId: string | null; messageId: string | null; from: string; only?: ReadonlySet<string> }
+  /** Whether a recipient is one this draft may have at all (`replyBound`; anyone offered, for any other). */
+  const mayGetIt = (ctx: Ctx, r: OutboundRecipientRow): boolean => !ctx.only || ctx.only.has(r.email)
+  const boundOf = (member: Member, runId: string | null | undefined) => (runId ? deps.replyBound?.(member, runId) ?? null : null)
+  /** What a draft of such a run is about is the server's to say: another message, record or a chat is refused (null). */
+  function aboutBound(bound: NonNullable<ReturnType<typeof boundOf>>, body: Record<string, unknown>): Record<string, unknown> | null {
+    const same = (['interactionId', 'bundleId'] as const).every(k => body[k] === undefined || body[k] === null || body[k] === bound[k])
+    const other = (['meetingId', 'taskId', 'toMember'] as const).some(k => body[k] !== undefined && body[k] !== null)
+    return same && !other ? { ...body, interactionId: bound.interactionId, bundleId: bound.bundleId } : null
+  }
   const draftCtx = (companyId: string, mail: OutboundMailRow): Ctx => ({
     meetingId: mail.meetingId, bundleId: mail.bundleId, interactionId: interactionOf(companyId, mail.messageId), messageId: mail.messageId, from: mail.fromEmail,
   })
@@ -693,6 +714,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       subject,
       body,
       bodyDeleted: body === null,
+      ...(s.state === 'draft' && !isChat(fields) && mail.bundleId && deps.readsAnswers?.(companyId, handle.records.byIds([mail.bundleId])[0]?.type ?? '') ? { answerRead: true as const } : {}),
       linkCount: body === null ? 0 : countLinks(body),
       meetingId: mail.meetingId,
       bundleId: mail.bundleId,
@@ -875,6 +897,9 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     }
     const to = refs.to.map(r => byRef.get(r)!)
     const cc = refs.cc.map(r => byRef.get(r)!)
+    // Asked of kept ones too: a person may have added someone to the draft.
+    const beyond = [...to, ...cc].filter(r => !mayGetIt(ctx, r))
+    if (beyond.length > 0) return bad(BEYOND_REPLY_TEXT, 'RECIPIENT_NOT_OFFERED', { refs: beyond.map(r => r.ref) })
     return { to, cc, still: () => rightsOf([...to, ...cc]) }
   }
 
@@ -2181,19 +2206,23 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     },
 
     /** Verified recipients of a context (POST /outbound-recipients; the AI's mail_recipients). */
-    async recipients(member: Member, rawBody: unknown): Promise<Outcome<MailRecipientsView>> {
+    async recipients(member: Member, rawBody: unknown, runId: string | null = null): Promise<Outcome<MailRecipientsView>> {
       const off = enabled(member.companyId)
       if (off) return off
-      const ctx = contextOf(member, isObj(rawBody) ? rawBody : {})
+      const bound = boundOf(member, runId)
+      const given = isObj(rawBody) ? rawBody : {}
+      const asked = bound ? aboutBound(bound, given) : given
+      if (!asked) return refuse('forbidden', NOT_THIS_REPLY_TEXT, { code: 'NOT_IN_STEP' })
+      const ctx = contextOf(member, asked)
       if ('ok' in ctx) return ctx
       const from = fromOf(member)
       if (!from) return notFound()
-      const got = await collect(member, { meetingId: ctx.meetingId, bundleId: ctx.bundleId, interactionId: ctx.interactionId, messageId: null, from })
+      const got = await collect(member, { meetingId: ctx.meetingId, bundleId: ctx.bundleId, interactionId: ctx.interactionId, messageId: null, from, ...(bound ? { only: bound.only } : {}) })
       // The outside sources were awaited: the context is read again for the member as they are now (second authorization
       // review #3, Codex round 1); one they no longer read, or a member removed, gets the ordinary missing answer.
       const role = deps.roleOf(member.companyId, member.userId)
       if (role === null) return notFound()
-      const again = contextOf({ ...member, role }, isObj(rawBody) ? rawBody : {})
+      const again = contextOf({ ...member, role }, asked)
       if ('ok' in again) return again
       if (again.meetingId !== ctx.meetingId || again.bundleId !== ctx.bundleId || again.interactionId !== ctx.interactionId) return notFound()
       const sent = sentDomainsFor(member)
@@ -2239,7 +2268,10 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     async create(asked: Member, actor: ActorInput, rawBody: unknown): Promise<Outcome<{ draft: OutboundMailView; reused?: true; note?: string; alreadySent?: MailAlreadySent }>> {
       const off = enabled(asked.companyId)
       if (off) return off
-      const body = isObj(rawBody) ? rawBody : {}
+      const bound = actor.kind === 'ai' ? boundOf(asked, actor.runId) : null
+      const said = isObj(rawBody) ? rawBody : {}
+      const body = bound ? aboutBound(bound, said) : said
+      if (!body) return refuse('forbidden', NOT_THIS_REPLY_TEXT, { code: 'NOT_IN_STEP' })
       const ctx = contextOf(asked, body)
       if ('ok' in ctx) return ctx
       if (body.toMember !== undefined && body.toMember !== null) return createChatStart(asked, actor, body, ctx)
@@ -2278,12 +2310,12 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       if (!Array.isArray(cc)) return cc
       const from = fromOf(asked)
       if (!from) return notFound()
-      const resolved = await resolveRefs(asked, { to, cc }, [], { meetingId: ctx.meetingId, bundleId: ctx.bundleId, interactionId: ctx.interactionId, messageId: null, from })
+      const resolved = await resolveRefs(asked, { to, cc }, [], { meetingId: ctx.meetingId, bundleId: ctx.bundleId, interactionId: ctx.interactionId, messageId: null, from, ...(bound ? { only: bound.only } : {}) })
       if ('ok' in resolved) return resolved
       let reply: MailReplyHeaders | undefined
       if (ctx.interactionId) {
         const thread = await mailThreadOf(asked, ctx.interactionId)
-        reply = thread ? replyHeadersOf(thread) ?? undefined : undefined
+        reply = thread ? replyHeadersOf(thread, bound?.messageId ?? null) ?? undefined : undefined
         if (!reply) return refuse('conflict', 'いまは返事をするメールのスレッドを読めません。少し待ってから、もう一度作ってください。', { code: 'THREAD_UNREADABLE' })
       }
       // Everything after the awaits is decided for the member (and their AI's token) as they are now: the token, the
@@ -2441,13 +2473,14 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
         if (!chatBasis.ok) return chatBasis
         return newVersion(member, actor, d, version, chatChecked.canonical, '', [], [], {}, { list: [] }, chatBasis.value)
       }
+      const bound = actor.kind === 'ai' ? boundOf(member, actor.runId) : null
       // The card sends the subject and the body with every save: only words that differ are written now.
       const rewritten = (['subject', 'body'] as const).some(k => typeof body[k] === 'string' && canonicalMailText(body[k]) !== old[k])
       const { files: kept, moved } = dropFiles ? { files: [] as MailAttachment[], moved: new Map<string, string>() }
         : !rewritten ? { files: current.attachments ?? [], moved: new Map<string, string>() } : await besideWords(member, actor, current.attachments ?? [], body.documentsRead)
       const resolved = await resolveRefs(member, { to: toRefs ?? current.to.map(r => r.ref), cc: ccRefs ?? current.cc.map(r => r.ref) },
         [...current.to, ...current.cc, ...handle.outbound.typedRecipients(d.mail.messageId)],
-        draftCtx(member.companyId, d.mail))
+        { ...draftCtx(member.companyId, d.mail), ...(bound ? { only: bound.only } : {}) })
       if ('ok' in resolved) return resolved
       // After the sources' awaits: the token, the role, the recipients' rights and the draft itself, as they are now.
       const now = draftAfterAwait(member, actor, resolved.still)

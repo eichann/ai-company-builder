@@ -1,8 +1,9 @@
 /**
  * A business plugin's step started by what happens for one record: one row per happening × step, whose turn is the current
  * assignee's of that record. Nobody is chosen for it and no job is made of it. Its run is an ordinary run
- * (services/ai-runs.ts) of the row. Two kinds: what arrives from outside (`when: { outside: { event, about, match } }`, below),
- * and all that belongs to the record being over (`when: { all_settled: … }`: step-settled.ts says what holds). Rows, claims,
+ * (services/ai-runs.ts) of the row. Three kinds: what arrives from outside (`when: { outside: { event, about, match } }`, below),
+ * all that belongs to the record being over (`when: { all_settled: … }`: step-settled.ts says what holds), and an answer to a mail
+ * its assignee sent (`when: { mail_reply: … }`: step-reply.ts, put down as the inbox takes the message in). Rows, claims,
  * the day's share and the notices are the same; whether it still stands and what its run reaches are the kind's own.
  *
  * What arrives from outside:
@@ -17,12 +18,13 @@
 import { AI_TURN_BASE_ROUTES, pluginStepWrite } from '../../../shared/core/ai-turn-routes'
 import { DEFAULT_COMPANY_TIME_ZONE, companyNow, companyTimeMs } from '../../../shared/core/calendar'
 import { jobStepRouteAllowed } from '../../../shared/core/jobs'
-import { isOutsideStep, isSettledStep, type ArrivalStep, type OutsideStep, type PluginManifest, type PluginStep, type PluginStepProcedurePin, type SettledStep } from '../../../shared/core/plugins'
+import { isOutsideStep, isReplyStep, isSettledStep, type ArrivalStep, type OutsideStep, type PluginManifest, type PluginStep, type PluginStepProcedurePin, type ReplyStep, type SettledStep } from '../../../shared/core/plugins'
 import type { TypeDefinition } from '../../../shared/core/record-types'
 import { STEP_ARRIVAL_WAIT_MS } from '../../../shared/core/triggers'
 import type { AiRunView } from '../../../shared/types/ai-runs'
 import type { PluginStepOnRecord } from '../../../shared/types/plugins'
-import type { StepArrivalClaimed, StepArrivalCount, StepArrivalSignal, StepArrivalTurn } from '../../../shared/types/step-arrivals'
+import type { IncomingMessage } from '../../../shared/types/inbox'
+import type { StepArrivalClaimed, StepArrivalCount, StepArrivalReply, StepArrivalSignal, StepArrivalTurn } from '../../../shared/types/step-arrivals'
 import type { AiRunRow } from '../../ports/ai-runs'
 import type { Clock, IdGenerator } from '../../ports/clock'
 import type { CompanyData, CompanyDataSource } from '../../ports/company-data'
@@ -31,10 +33,12 @@ import type { StepArrivalRow, StepSignalSource } from '../../ports/step-arrivals
 import type { Transactions } from '../../ports/transactions'
 import { requireFullAccess, type Member } from '../access'
 import { notInStep } from '../not-in-step'
+import { normalizeEmail } from '../../../shared/core/mail'
 import { ok, refuse, type Outcome, type Refusal } from '../outcome'
 import { parsePluginRunStep } from '../plugin-operation-checks'
 import { PLUGINS_FORBIDDEN } from './plugin-service-common'
 import type { PluginShelf } from './plugin-shelf'
+import { REPLY, answered, judgeReply, mailRouteAllowed, parseReplySource, replySource, wentTo } from './step-reply'
 import { childrenOf, enteredAt, judgeSettled, settledRecords, settledSource, type SettledVerdict } from './step-settled'
 
 /** How many of a step's arrivals one person's AI starts in a company day; the rest wait. */
@@ -54,12 +58,13 @@ const ARRIVALS_LOOKED_BACK = 200
 const NOT_FOUND = { error: 'この知らせから始まる仕事はありません', code: 'ARRIVAL_NOT_FOUND' }
 /** What such a run's AI is told when it reaches for another record: never whether there is one. */
 const NEAR_RECORDS_ONLY = { error: 'この仕事では、はじまりの記録と、それにつながった記録だけを読めます。見つからない事は、推測で埋めずに「見つからなかった」と書いてください', code: 'NOT_IN_STEP' }
+const MAIL_NOT_READ = { error: 'いまは返信のメールを読めません。推測で埋めずに、ここで終えてください', code: 'MAIL_NOT_READ' }
 const NOT_NOW = { error: 'この知らせから始まる仕事は、いまは進められません', code: 'ARRIVAL_NOT_NOW' }
 
 /** Why an arrival never started, or stopped. Stored: words are added, never changed. */
 export type ArrivalReason =
   | 'NO_RECORD' | 'SEVERAL_RECORDS' | 'NO_ASSIGNEE' | 'TOO_LATE' | 'STEP_OFF'
-  | 'NEWER' | 'RECORD_CHANGED' | 'ASSIGNEE_CHANGED' | 'RUN_STOPPED' | 'READERS_CHANGED'
+  | 'NEWER' | 'RECORD_CHANGED' | 'ASSIGNEE_CHANGED' | 'RUN_STOPPED' | 'READERS_CHANGED' | 'ANSWERED' | 'TAKEN_UP'
 /** Those whose work is left for its person to look at. */
 const LEFT_TO_A_PERSON: readonly string[] = ['TOO_LATE', 'ASSIGNEE_CHANGED', 'RUN_STOPPED', 'READERS_CHANGED']
 
@@ -102,12 +107,13 @@ export function judgeArrival(f: ArrivalFacts): ArrivalVerdict {
  * `near` its own (what a search finds is kept to them by `recordsWithin`), and it writes on its own alone, as its step's
  * gate decides again.
  */
-function reaches(route: string, params: Readonly<Record<string, string | undefined>>, ownRecordId: string, near: () => ReadonlySet<string>, kind: ArrivalStep['when']['kind']): boolean {
+function reaches(route: string, params: Readonly<Record<string, string | undefined>>, ownRecordId: string, near: () => ReadonlySet<string>, kind: ArrivalStep['when']['kind'], made: () => readonly string[]): boolean {
   if (route === 'GET /item/:recordId' || route === 'GET /item/:recordId/history') return params.recordId !== undefined && (params.recordId === ownRecordId || near().has(params.recordId))
   if (params.recordId !== undefined && params.recordId !== ownRecordId) return false
   if (route === 'POST /query') return true
   // Made of what belongs to the record: written on it alone, nothing made beside it.
   if (kind === 'all_settled') return pluginStepWrite(route, params)?.kind === 'action'
+  if (kind === REPLY) return mailRouteAllowed(route, params, made) ?? pluginStepWrite(route, params)?.kind === 'action'
   if (route === 'POST /item') return true
   return ['action', 'create', 'files'].includes(pluginStepWrite(route, params)?.kind ?? '')
 }
@@ -121,6 +127,9 @@ export interface InstalledArrivalStep<S extends ArrivalStep = ArrivalStep> {
 const onOutside = (s: InstalledArrivalStep): s is InstalledArrivalStep<OutsideStep> => isOutsideStep(s.step)
 const onSettled = (s: InstalledArrivalStep): s is InstalledArrivalStep<SettledStep> & { child: TypeDefinition } => isSettledStep(s.step) && s.child !== null
 
+const onReply = (s: InstalledArrivalStep): s is InstalledArrivalStep<ReplyStep> => isReplyStep(s.step)
+
+const OUTSIDE = 'outside'
 const SETTLED = 'all_settled'
 /** Never stored: nothing is kept of what was not begun. */
 const UNREAD = 'UNREAD'
@@ -155,9 +164,24 @@ export interface StepArrivalDeps {
   readByAllReadersOf: (companyId: string, recordId: string, others: readonly string[]) => string[]
   /** services/ai-runs.ts `claimArrival`. */
   claimRun: (member: Member, asked: { arrivalId: string; step: string; deviceId: unknown; conversationId: unknown }, appBuild: string | null) => Promise<Outcome<{ run: AiRunView; created: boolean }>>
+  /** The number ACB gives a mail it sends (services/mail/sent-numbers.ts). */
+  ourNumber: (sendId: string, from: string) => string
+  /** One message of the member's own mailbox, read now, by where the inbox said it is. */
+  readMail: (companyId: string, userId: string, sourceRef: string) => Promise<{ ok: true; value: ReadReply } | { ok: false }>
+  /** The words of a mail ACB sent, while they are kept. */
+  sentWords: (companyId: string, messageId: string, version: number) => string | null
+  /** The member's app takes a turn an answer started (its build, as last seen). */
+  appTakesReplies: (companyId: string, userId: string) => boolean
+  /** A draft answers this message: it and its 返事のお願い are the member's to look at now (services/mail/inbox-triage.ts). */
+  drafted: (member: Member, interactionId: string, draftId: string) => void
   /** The notices (services/notifications.ts), each under its key: `noticeText` says what one says. */
   tell: (companyId: string, notices: Array<{ userId: string; key: string }>) => void
 }
+
+/** What of an answer its run is given (ports/mail.ts `MailMessage`). */
+export interface ReadReply { from: { email: string; name: string } | null; receivedAt: string | null; messageIdHeader: string | null; text: string; truncated: boolean }
+/** What a draft of a run started by an answer is held to: the message it answers and who may get it. */
+export interface ReplyBound { interactionId: string; bundleId: string; messageId: string; only: ReadonlySet<string> }
 
 const sameWhen = (a: PluginStep['when'], b: SettledStep['when']) => a?.kind === b.kind && a.of === b.of && a.by === b.by && a.about === b.about && a.state === b.state
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -256,15 +280,48 @@ export function createStepArrivals(deps: StepArrivalDeps) {
     return { verdict: withRecord(verdict, recordId), matches: children ? [recordId, ...children] : [] }
   }
 
+  /** The message of the inbox an answer is, and what there is to answer there. */
+  const messageOf = (handle: CompanyData, row: Pick<StepArrivalRow, 'sourceId'>): string | null => {
+    const source = parseReplySource(row.sourceId)
+    return source ? handle.inbox.message('email', source.messageId)?.interactionId ?? null : null
+  }
+  const requestsOf = (handle: CompanyData, interactionId: string): string[] => handle.records.candidates({ types: ['reply_request'], link: { name: 'interaction', id: interactionId } }, 20).map(r => r.id)
+  /** Whether a person or the member's own AI did something about the message since the answer came. */
+  function takenUp(handle: CompanyData, interactionId: string, since: string): boolean {
+    return [interactionId, ...requestsOf(handle, interactionId)].some(id =>
+      handle.records.ledger(id).some(e => e.at >= since && (e.actorKind === 'human' || e.actorKind === 'ai')) || handle.aiRuns.newestRunsOf({ kind: 'record', id }, 1).some(r => r.createdAt >= since || r.state === 'running'))
+  }
+  function replyNow(handle: CompanyData, s: InstalledArrivalStep | undefined, row: StepArrivalRow): RowNow {
+    const source = parseReplySource(row.sourceId)
+    const { recordId } = row
+    const run = newestRun(handle, row)
+    const send = source && handle.outbound.send(source.sendId)
+    const interactionId = messageOf(handle, row)
+    const at = recordId ? handle.records.byIds([recordId])[0] : undefined
+    const state = at && at.removedAt === null ? handle.records.states([at.id])[0] : undefined
+    const assignee = fieldsOf(state?.fields).assignee
+    const v = judgeReply({
+      listens: !!s && onReply(s) && at?.type === s.about.name,
+      sent: send?.outcome === 'sent' && interactionId !== null && handle.outbound.mail(send.messageId)?.bundleId === recordId,
+      open: !!s && !!state && (!s.about.final.includes(state.state ?? '') || (run !== null && closedByIt(handle, state.recordId, run.id))),
+      assignee: typeof assignee === 'string' && assignee !== '' ? assignee : null, sentBy: send?.by ?? null,
+      answered: interactionId !== null && handle.inbox.messagesOf(interactionId).some(m => m.direction === 'out' && m.occurredAt > row.occurredAt),
+      takenUp: run === null && interactionId !== null && takenUp(handle, interactionId, row.receivedAt),
+      started: run && { userId: run.userId }, late: isLate(row),
+    })
+    return { verdict: v.kind === 'turn' ? { ...v, recordId: recordId as string } : v, matches: [] }
+  }
+
   /** What each of one step's rows is now, by its kind's own rule; what can be is looked up once for all of them. */
   function look(handle: CompanyData, installed: readonly InstalledArrivalStep[], rows: readonly StepArrivalRow[]): (row: StepArrivalRow) => RowNow {
-    const outside = rows.filter(r => r.kind !== SETTLED)
+    const outside = rows.filter(r => r.kind === OUTSIDE)
     const seen = lookOutside(handle, installed, outside)
     const settled = rows.filter(r => r.kind === SETTLED && r.recordId !== null)
     const s = settled.length > 0 ? stepOf(installed, settled[0]) : undefined
     const over = new Set(s && onSettled(s) ? settledRecords(handle, s.step.when, s.child, settled.map(r => r.recordId as string)) : [])
     return row => {
       if (row.kind === SETTLED) return settledNow(handle, stepOf(installed, row), row, id => over.has(id))
+      if (row.kind === REPLY) return replyNow(handle, stepOf(installed, row), row)
       const { listens, matches } = seen(row)
       return { verdict: outsideVerdict(handle, row, listens, matches), matches }
     }
@@ -278,6 +335,7 @@ export function createStepArrivals(deps: StepArrivalDeps) {
   /** Who looks at what did not start: never someone who does not read every record it could be about. */
   function toTell(companyId: string, row: Pick<StepArrivalRow, 'id' | 'pluginId' | 'step'>, reason: string, matches: readonly string[]): ArrivalNotStarted[] {
     const begun = () => newestRun(companyData.forCompany(companyId), row) !== null
+    // An answer to a mail has no `matches`: it is an ordinary message of the inbox again, so nobody is told.
     const why = reason === UNREAD ? 'unread' as const : reason === 'SEVERAL_RECORDS' ? 'several' as const : !LEFT_TO_A_PERSON.includes(reason) ? null : begun() ? 'left' as const : 'unbegun' as const
     // As many as are looked up at once: there may be more, so nobody is known to read them all.
     if (!why || matches.length === 0 || matches.length >= MATCHED_AT_ONCE) return []
@@ -303,7 +361,7 @@ export function createStepArrivals(deps: StepArrivalDeps) {
    * the business in, or it was off. A version that had the step already does not count as a new beginning.
    */
   function since(companyId: string, s: InstalledArrivalStep): string {
-    const same = (had: PluginStep | undefined) => had !== undefined && (isOutsideStep(s.step) ? isOutsideStep(had) && had.when.event === s.step.when.event : isSettledStep(s.step) && sameWhen(had.when, s.step.when))
+    const same = (had: PluginStep | undefined) => had !== undefined && (isOutsideStep(s.step) ? isOutsideStep(had) && had.when.event === s.step.when.event : isReplyStep(s.step) ? isReplyStep(had) && had.when.about === s.step.when.about : isSettledStep(s.step) && sameWhen(had.when, s.step.when))
     let at = clock.now()
     for (const h of companyData.forCompany(companyId).plugins.history(s.pluginId, 500)) {
       if (!['install', 'enable', 'disable', 'change'].includes(h.action)) continue
@@ -386,6 +444,12 @@ export function createStepArrivals(deps: StepArrivalDeps) {
     return isTheirs(member, row, ends ? settleNow(member.companyId, row) : now(member.companyId, row).verdict) ? row : null
   }
 
+  /** The mails this step's runs drafted for the record, sent or not. */
+  function draftsFor(member: Member, row: StepArrivalRow, recordId: string, runs?: readonly string[]): string[] {
+    const handle = companyData.forCompany(member.companyId)
+    const ids = handle.records.madeByRuns(runs ?? handle.aiRuns.idsOn('step-arrival', handle.stepArrivals.ofRecord(row, recordId, ARRIVALS_LOOKED_BACK)), MADE_SHOWN)
+    return ids.filter(id => handle.outbound.mail(id)?.authorId === member.userId)
+  }
   /** What this step made for the record before, as the member reads it now — and everyone who reads the record, on which the run writes. */
   function madeFor(member: Member, row: StepArrivalRow, recordId: string): StepArrivalSignal['made'] {
     const handle = companyData.forCompany(member.companyId)
@@ -404,6 +468,7 @@ export function createStepArrivals(deps: StepArrivalDeps) {
     const at = stepOf(deps.arrivalSteps(member.companyId), row)
     // The record and what belongs to it, nothing else: that everyone who reads the record reads them is asked of the row at every call.
     if (row.kind === SETTLED) return new Set(at && onSettled(at) ? [recordId, ...(childrenOf(companyData.forCompany(member.companyId), at.step.when, recordId) ?? [])] : [])
+    // The mails themselves are among those one step away: each as the member reads it.
     return new Set(at ? [...deps.oneStepFrom(member, recordId, at.manifest.types), ...madeFor(member, row, recordId).map(m => m.id)] : [])
   }
 
@@ -428,7 +493,13 @@ export function createStepArrivals(deps: StepArrivalDeps) {
     },
     finishing(member, run) {
       const as = run.state === 'done' ? { state: 'done' as const, reason: null } : run.state === 'retry_later' ? null : { state: 'stopped' as const, reason: 'RUN_STOPPED' }
-      if (as) companyData.forCompany(member.companyId).stepArrivals.end(run.subject.id, as, clock.now())
+      const handle = companyData.forCompany(member.companyId)
+      const row = as && handle.stepArrivals.byId(run.subject.id)
+      if (!as || !row || !handle.stepArrivals.end(row.id, as, clock.now())) return null
+      // An answer it drafted a reply to waits for its person now, with the row's end: the member's AI would write another.
+      const interactionId = row.kind === REPLY ? messageOf(handle, row) : null
+      const draft = interactionId && row.recordId ? draftsFor(member as Member, row, row.recordId, handle.aiRuns.idsOn('step-arrival', [row.id])).find(id => handle.records.states([id])[0]?.state === 'draft') : undefined
+      if (interactionId && draft) deps.drafted(member as Member, interactionId, draft)
       return null
     },
     routeRefusal(member, run, route, params) {
@@ -438,7 +509,7 @@ export function createStepArrivals(deps: StepArrivalDeps) {
       const step = row.recordId ? deps.stepToCorrect(member as Member, row.recordId, run.step) : null
       if (!step || !row.recordId || !jobStepRouteAllowed(step, route)) return notInStep()
       const recordId = row.recordId
-      return reaches(route, params, recordId, () => near(member as Member, row, recordId), row.kind === SETTLED ? SETTLED : 'outside') ? null : refuse('forbidden', NEAR_RECORDS_ONLY.error, { code: NEAR_RECORDS_ONLY.code })
+      return reaches(route, params, recordId, () => near(member as Member, row, recordId), row.kind === SETTLED || row.kind === REPLY ? row.kind : OUTSIDE, () => draftsFor(member as Member, row, recordId)) ? null : refuse('forbidden', NEAR_RECORDS_ONLY.error, { code: NEAR_RECORDS_ONLY.code })
     },
     recordsWithin(member, run) {
       const row = rowOf(member.companyId, run.subject.id)
@@ -460,14 +531,87 @@ export function createStepArrivals(deps: StepArrivalDeps) {
     },
   }
 
+  /** The answer the run was started by, and the mail it answers: read from its reader's own mailbox now, and still that very answer. */
+  async function readReply(member: Member, row: StepArrivalRow): Promise<Outcome<StepArrivalReply>> {
+    const handle = companyData.forCompany(member.companyId)
+    const source = parseReplySource(row.sourceId)
+    const send = source && handle.outbound.send(source.sendId)
+    if (!source || !send || !row.recordId) return missing()
+    const read = await deps.readMail(member.companyId, member.userId, source.sourceRef)
+    if (!read.ok) return refuse('conflict', MAIL_NOT_READ.error, { code: MAIL_NOT_READ.code })
+    const from = normalizeEmail(read.value.from?.email)
+    if (read.value.messageIdHeader !== source.messageId || !from || !wentTo(handle, send).has(from)) return missing()
+    // The mailbox was waited for: what stopped meanwhile is told nothing.
+    const now = rowOf(member.companyId, row.id)
+    if (!now || !isTheirs(member, now, replyNow(handle, stepOf(deps.arrivalSteps(member.companyId), now), now).verdict)) return missing()
+    return ok({
+      recordId: row.recordId, occurredAt: row.occurredAt, sent: { text: deps.sentWords(member.companyId, send.messageId, send.version) },
+      reply: { from: read.value.from?.name || from, text: read.value.text, truncated: read.value.truncated }, made: madeFor(member, row, row.recordId),
+    })
+  }
+
+  /** The answers to the member's mails that wait for their PC or are being worked on, with the message each is. */
+  const repliesOf = (handle: CompanyData, installed: readonly InstalledArrivalStep[]): StepArrivalRow[] =>
+    installed.filter(onReply).flatMap(s => handle.stepArrivals.waitingOf(s.pluginId, s.name)).filter(r => r.kind === REPLY)
+
   return {
     runSubjects,
+
+    /**
+     * The inbox took a message in: when it answers a mail its reader sent about a record some step starts from, the step's
+     * row is put down in the same stretch — before the member's own AI could take the message up.
+     */
+    replyCame(companyId: string, reporterId: string, msg: IncomingMessage): void {
+      const steps = deps.arrivalSteps(companyId).filter(onReply)
+      if (steps.length === 0) return
+      const handle = companyData.forCompany(companyId)
+      const found = answered(handle, reporterId, msg, deps.ourNumber)
+      const type = found && handle.records.byIds([found.recordId])[0]?.type
+      const s = steps.find(x => x.about.name === type)
+      // Sent before the business had the step: what the send screen said of it was not said then.
+      if (!found || !s || found.send.startedAt < since(companyId, s)) return
+      const row = { id: deps.ids.newId(), pluginId: s.pluginId, step: s.name, kind: REPLY, sourceId: replySource({ sendId: found.send.id, sourceRef: msg.sourceRef, messageId: msg.messageId }), occurredAt: msg.occurredAt, receivedAt: clock.now() }
+      if (isLate({ ...row, recordId: null, state: 'waiting', reason: null, endedAt: null })) return
+      transactions.run(() => { if (handle.stepArrivals.take(row)) handle.stepArrivals.about(row.id, found.recordId) })
+    },
+
+    /**
+     * Whether a message (or its 返事のお願い) is left to a step by the member's own AI: while its run is at work, or it may
+     * begin on their PC now. A step that cannot begin holds nothing back.
+     */
+    holds(member: Member, record: { id: string; type: string }): boolean {
+      if (record.type !== 'interaction' && record.type !== 'reply_request') return false
+      const handle = companyData.forCompany(member.companyId)
+      const installed = deps.arrivalSteps(member.companyId)
+      const rows = repliesOf(handle, installed)
+      if (rows.length === 0) return false
+      const about = record.type === 'interaction' ? record.id : handle.records.linksFrom([record.id]).find(l => l.name === 'interaction')?.targetId
+      return rows.some(r => messageOf(handle, r) === about && isTheirs(member, r, replyNow(handle, stepOf(installed, r), r).verdict)
+        && (newestRun(handle, r) !== null || (deps.appTakesReplies(member.companyId, member.userId) && mayBegin(member, r) && !deps.claimRefusal(member, r.recordId as string, runStepOf(r)))))
+    },
+
+    /** Whether a mail about such a record is one whose answer a step reads: said where it is sent. */
+    readsAnswers(companyId: string, recordType: string): boolean {
+      return deps.arrivalSteps(companyId).some(s => onReply(s) && s.about.name === recordType)
+    },
+
+    /** What the draft of this run answers and may go to; null: no run an answer started. */
+    replyBound(member: Member, runId: string): ReplyBound | null {
+      const handle = companyData.forCompany(member.companyId)
+      const run = handle.aiRuns.byId(runId)
+      const row = run?.subject.kind === 'step-arrival' && run.userId === member.userId ? rowOf(member.companyId, run.subject.id) : null
+      const source = row?.kind === REPLY ? parseReplySource(row.sourceId) : null
+      const send = source && handle.outbound.send(source.sendId)
+      const interactionId = row && messageOf(handle, row)
+      return row?.recordId && source && send && interactionId ? { interactionId, bundleId: row.recordId, messageId: source.messageId, only: wentTo(handle, send) } : null
+    },
 
     /** What such a notice says to this member now, from its key: no record is named. Null once the step is gone, or nothing is left to say. */
     noticeText(member: Member, dedupeKey: string | null): string | null {
       const [kind, why, pluginId, name] = dedupeKey?.split(':') ?? []
       const s = kind === NOTICE_KIND ? stepOf(deps.arrivalSteps(member.companyId), { pluginId, step: name }) : undefined
       if (!s) return null
+      if (onReply(s)) return null
       if (onSettled(s)) {
         if (why === 'before') {
           const count = enteredBefore(member.companyId, s).filter(x => x.assignee === member.userId && reads(member, [x.recordId])).length
@@ -512,13 +656,13 @@ export function createStepArrivals(deps: StepArrivalDeps) {
         const rows = store.waitingOf(at.pluginId, at.step)
         const seen = look(handle, installed, rows)
         // First which record each is about: whether a later one arrived for the same record is asked of all of them.
-        for (const r of rows) { if (r.kind === SETTLED || r.recordId !== null) continue; const m = seen(r).matches; if (m.length === 1) store.about(r.id, m[0]) }
+        for (const r of rows) { if (r.kind !== OUTSIDE || r.recordId !== null) continue; const m = seen(r).matches; if (m.length === 1) store.about(r.id, m[0]) }
         for (const r of rows) {
-          if (r.kind !== SETTLED && r.recordId === null && !isLate(r) && seen(r).matches.length === 0) continue
+          if (r.kind === OUTSIDE && r.recordId === null && !isLate(r) && seen(r).matches.length === 0) continue
           told.push(...transactions.run(() => {
             const row = store.byId(r.id)
             if (row?.state !== 'waiting') return []
-            const n = seen(row)
+            const n = row.kind === REPLY ? now(companyId, row) : seen(row)
             return settle(companyId, row, n.verdict, n.matches)
           }))
         }
@@ -527,11 +671,11 @@ export function createStepArrivals(deps: StepArrivalDeps) {
       return taken
     },
 
-    /** GET /me/plugin-step-turns `arrivals` and `settled`: what the member's PC may take now, each kind under its own key (an app that does not know one never takes it). */
-    async turns(member: Member): Promise<{ arrivals: StepArrivalTurn[]; settled: StepArrivalTurn[] }> {
+    /** GET /me/plugin-step-turns `arrivals`, `settled` and `replies`: what the member's PC may take now, each kind under its own key (an app that does not know one never takes it). */
+    async turns(member: Member): Promise<{ arrivals: StepArrivalTurn[]; settled: StepArrivalTurn[]; replies: StepArrivalTurn[] }> {
       const handle = companyData.forCompany(member.companyId)
-      const turns = { arrivals: [] as StepArrivalTurn[], settled: [] as StepArrivalTurn[] }
-      const into = (r: StepArrivalRow) => (r.kind === SETTLED ? turns.settled : turns.arrivals)
+      const turns = { arrivals: [] as StepArrivalTurn[], settled: [] as StepArrivalTurn[], replies: [] as StepArrivalTurn[] }
+      const into = (r: StepArrivalRow) => (r.kind === SETTLED ? turns.settled : r.kind === REPLY ? turns.replies : turns.arrivals)
       const waiting = handle.stepArrivals.waitingSteps()
       if (waiting.length === 0) return turns
       const installed = deps.arrivalSteps(member.companyId)
@@ -571,10 +715,11 @@ export function createStepArrivals(deps: StepArrivalDeps) {
     },
 
     /** GET /api/records-ai/arrival: what arrived, for the run it started. */
-    signal(member: Member, runId: string | null): Outcome<StepArrivalSignal> {
+    async signal(member: Member, runId: string | null): Promise<Outcome<StepArrivalSignal | StepArrivalReply>> {
       const handle = companyData.forCompany(member.companyId)
       const run = runId ? handle.aiRuns.byId(runId) : null
       const row = run?.subject.kind === 'step-arrival' && run.userId === member.userId ? rowOf(member.companyId, run.subject.id) : null
+      if (row?.kind === REPLY) return readReply(member, row)
       const said = row ? handle.stepArrivals.signals([row]).get(row.id) : undefined
       return row?.recordId && said ? ok({ event: said.event, occurredAt: row.occurredAt, recordId: row.recordId, fields: said.fields, made: madeFor(member, row, row.recordId) }) : missing()
     },
