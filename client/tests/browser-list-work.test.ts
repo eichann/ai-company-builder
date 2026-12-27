@@ -1401,8 +1401,8 @@ describe('rows that are at the site already', () => {
       const v = await w.until(x => x.phase === 'finished')
       assert.deepEqual([w.site.length, states(v).filter(s => s === 'done').length], [sent + left, sent + left])
     })
-    it('a row there now, or no look at all: nothing goes, it is said, and the next press goes on', async () => {
-      for (const answer of ['there', null] as const) {
+    for (const answer of ['there', null] as const) {
+      it(`${answer ? 'a row there now' : 'no look at all'}: nothing goes, it is said, and the next press goes on`, async () => {
         const { w, h, sent, left } = await nextDay()
         const row = states(w.view()).lastIndexOf('todo')
         const pressed = w.pressRest()
@@ -1413,8 +1413,8 @@ describe('rows that are at the site already', () => {
         await w.pressRest()
         await w.until(x => x.phase === 'finished')
         assert.deepEqual([w.site.length, h.asked.length], [sent + left - (answer ? 1 : 0), 2])
-      }
-    })
+      })
+    }
     it('［ここで止める］ ends that look too, and nothing goes', async () => {
       const { w, h, sent } = await nextDay()
       const pressed = w.pressRest()
@@ -1425,8 +1425,18 @@ describe('rows that are at the site already', () => {
     })
   })
 
-  it('no line of the site, nor how far it was seen, is in what the AI hears', () => {
+  it('no line of the site, nor how far it was seen, is in what the AI hears: not when it asks, nor asking again once it was seen', async () => {
     const w = world(FURNITURE, { look: async () => seen({ 0: LINE }) })
-    assert.ok(!JSON.stringify(w.start()).includes(LINE))
+    const said = [w.start()]
+    const v = await w.until(x => !!x.first?.places)
+    assert.equal(v.states[0].there?.line, LINE)
+    // One row in and the app opened again: the same list is said to go on already.
+    await w.first()
+    await w.until(x => !!x.first?.places)
+    w.lists().clear()
+    w.reopen()
+    said.push(w.lists().start({ companyId: COMPANY, conversationId: 'c-1', companyRoot: null, site: FURNITURE.site, skill: 'sample', task: '見本を登録する', said: [], table: FURNITURE.table, columns: FURNITURE.columns, still: () => true, onCard: () => {} }))
+    assert.deepEqual(said.map(s => [s.words.length > 0, /no line of the table|40件/.test(JSON.stringify(s))]), [[true, false], [true, false]])
+    assert.equal(said[1].words, T.unfinished)
   })
 })
