@@ -1,14 +1,14 @@
 # What unguarded-calls.mjs leaves out when it counts the app's rules in the middle of browser work (browser-word-pattern,
-# browser-word-list, browser-tool-arg). Only two things belong here: the bottom layer (what is sent is compared, which site
-# is allowed, logins, secrets), and what is no rule about a page (the app's own notation and its own sentences).
+# browser-word-list, browser-tool-arg). What belongs here: the bottom layer (what is sent is compared, which site is
+# allowed, logins, secrets), what is no rule about a page (the app's own notation and its own sentences), and what a machine
+# can say for certain.
 # One line each: `file | 理由`, `file#name | 理由` (the top-level declaration it stands in), `file#schema.field | 理由`.
-# A rule that reads a page is not left out here: it goes away, and the AI reads instead.
+# Any other rule about how a page is read goes away, and the AI reads instead.
 client/shared/browser-access.ts | 下：使ってよいサイトを頼む・許可する
 client/shared/browser-attach.ts | 下：サイトへ送るファイルの照合と、限られたフォルダの名前を隠すこと
 client/shared/browser-device.ts | 下：この PC の登録（許可）
 client/shared/browser-line-writes.ts | 下：送る中身の照合と承認のカード
 client/shared/browser-list-places.ts | 下：表の行と、送る中身の照合
-client/shared/browser-list-spelling.ts | 下：表の値と、送る中身の照合（書き方の違い）
 client/shared/browser-runner.ts | 下：承認された計画と、送る中身の照合
 client/electron/features/browser/access.ts | 下：使ってよいサイトを頼む・許可する
 client/electron/features/browser/attach-files.ts | 下：サイトへ送るファイルの照合

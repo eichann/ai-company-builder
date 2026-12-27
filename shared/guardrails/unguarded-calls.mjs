@@ -266,21 +266,26 @@ export function browserMiddleIn(file, text) {
       return nameOf(n.name) ?? (ts.isVariableStatement(n) ? n.declarationList.declarations.find(d => d.pos <= node.pos && node.end <= d.end)?.name.getText(sf) : undefined) ?? '(top)'
     }
     const add = (kind, node, place = placeOf(node)) => out.push({ file, place, kind, line: lineOffset + sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1, text: node.getText(sf).split('\n')[0].slice(0, 120) })
-    const consts = new Map() // a name → what it was declared with, for `new RegExp(NAME)`
+    const consts = new Map() // a name → all it is declared with in the file, for `new RegExp(NAME)` and `z.object(NAME)`
     const judged = new Set() // the names something is judged by: `NAME.includes(x)`, `new Set(NAME)`, `for (const w of NAME)`
     const lists = []
+    // What stands around a value and changes nothing of it: `as const`, `satisfies`, brackets, `Object.freeze(…)`, `new Set(…)`.
+    const wraps = n => ts.isAsExpression(n) || ts.isSatisfiesExpression(n) || ts.isParenthesizedExpression(n) || ts.isNonNullExpression(n)
+    const holds = n => wraps(n) || ((ts.isCallExpression(n) || ts.isNewExpression(n)) && /^(?:Object\.freeze|Set)$/.test(n.expression.getText(sf)))
+    const bare = n => (wraps(n) ? bare(n.expression) : n)
+    const calledName = n => (ts.isPropertyAccessExpression(bare(n)) ? bare(n).name.text : bare(n).getText(sf))
     const literalText = n => (ts.isTemplateExpression(n) ? n.head.rawText + n.templateSpans.map(s => s.literal.rawText).join(' ') : ts.isNoSubstitutionTemplateLiteral(n) ? n.rawText : n.text)
     const isText = n => ts.isStringLiteralLike(n) || ts.isTemplateExpression(n)
     const partsHoldWords = (node, seen = new Set()) => {
       if (isText(node) && holdsWords(literalText(node))) return true
-      if (ts.isIdentifier(node) && consts.has(node.text) && !seen.has(node.text)) return partsHoldWords(consts.get(node.text), seen.add(node.text))
+      if (ts.isIdentifier(node) && consts.has(node.text) && !seen.has(node.text)) { seen.add(node.text); return consts.get(node.text).some(d => partsHoldWords(d, seen)) }
       return !!ts.forEachChild(node, c => partsHoldWords(c, seen) || undefined)
     }
     const collect = node => {
-      if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) consts.set(node.name.text, node.initializer)
-      if (ts.isPropertyAccessExpression(node) && JUDGES.has(node.name.text)) judged.add(ts.isPropertyAccessExpression(node.expression) ? node.expression.name.text : node.expression.getText(sf))
-      if (ts.isNewExpression(node) && node.expression.getText(sf) === 'Set' && node.arguments?.[0]) judged.add(node.arguments[0].getText(sf))
-      if (ts.isForOfStatement(node)) judged.add(node.expression.getText(sf))
+      if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) consts.set(node.name.text, [...(consts.get(node.name.text) ?? []), node.initializer])
+      if (ts.isPropertyAccessExpression(node) && JUDGES.has(node.name.text)) judged.add(calledName(node.expression))
+      if (ts.isNewExpression(node) && node.expression.getText(sf) === 'Set' && node.arguments?.[0]) judged.add(calledName(node.arguments[0]))
+      if (ts.isForOfStatement(node)) judged.add(calledName(node.expression))
       ts.forEachChild(node, collect)
     }
     collect(sf)
@@ -292,26 +297,27 @@ export function browserMiddleIn(file, text) {
       if (isText(node)) {
         const words = literalText(node)
         // A script run in the page is a program of its own.
-        if (ts.isTemplateLiteral(node) && /^\s*\(\(\) *=>/.test(words)) {
+        if (ts.isTemplateLiteral(node) && /^\s*\((?:async )?\([^)]*\) *=>/.test(words)) {
           const program = ts.isTemplateExpression(node) ? node.head.text + node.templateSpans.map(s => '0' + s.literal.text).join('') : node.text
           scan(program, lineOffset + sf.getLineAndCharacterOfPosition(node.getStart(sf)).line, placeOf(node))
         } else if (holdsWords(words) && PATTERN_SIGNS.test(words)) found()
       }
       if (ts.isArrayLiteralExpression(node) && node.elements.length > 0 && node.elements.every(e => ts.isStringLiteralLike(e) && e.text.length <= WORD_MAX) && node.elements.some(e => WORDS.test(e.text))) lists.push(node)
-      if (/^client\/electron\/browser-request\//.test(file) && ts.isCallExpression(node) && /^(?:z\.(?:object|strictObject|looseObject)|.*\.(?:extend|safeExtend))$/s.test(node.expression.getText(sf)) && node.arguments[0] && ts.isObjectLiteralExpression(node.arguments[0])) {
-        for (const p of node.arguments[0].properties) {
-          const path = [p.name?.getText(sf) ?? '…']
-          for (let n = node; n.parent; n = n.parent) if (ts.isPropertyAssignment(n.parent)) path.unshift(n.parent.name.getText(sf))
-          add('browser-tool-arg', p, [placeOf(node), ...path].join('.'))
+      if (/^client\/electron\/browser-request\//.test(file) && ts.isCallExpression(node) && /^(?:z\.(?:object|strictObject|looseObject)|.*\.(?:extend|safeExtend))$/s.test(node.expression.getText(sf)) && node.arguments[0]) {
+        const given = bare(node.arguments[0])
+        const shapes = (ts.isIdentifier(given) ? consts.get(given.text) ?? [] : [given]).map(bare).filter(ts.isObjectLiteralExpression)
+        for (const p of shapes.flatMap(o => o.properties)) {
+          const names = [p.name?.getText(sf) ?? '…']
+          for (let n = node; n.parent; n = n.parent) if (ts.isPropertyAssignment(n.parent)) names.unshift(n.parent.name.getText(sf))
+          add('browser-tool-arg', p, [placeOf(node), ...names].join('.'))
         }
       }
       ts.forEachChild(node, c => visit(c, within))
     }
     visit(sf, false)
     for (const list of lists) {
-      // `['合計', '小計'] as const`, `Object.freeze([…])`, `new Set([…])`: the list is what is around it.
       let n = list
-      while (ts.isAsExpression(n.parent) || ts.isSatisfiesExpression(n.parent) || ts.isParenthesizedExpression(n.parent) || ((ts.isCallExpression(n.parent) || ts.isNewExpression(n.parent)) && /^(?:Object\.freeze|Set)$/.test(n.parent.expression.getText(sf)))) n = n.parent
+      while (holds(n.parent)) n = n.parent
       const p = n.parent
       const byName = (ts.isVariableDeclaration(p) || ts.isPropertyAssignment(p)) && judged.has(nameOf(p.name))
       if (byName || (ts.isPropertyAccessExpression(p) && JUDGES.has(p.name.text)) || ts.isForOfStatement(p)) add('browser-word-list', list)

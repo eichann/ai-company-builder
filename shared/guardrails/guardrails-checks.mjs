@@ -289,8 +289,12 @@ const MIDDLE_RULES = [
   ['browser-word-list', MIDDLE_FILE, "const sums = (s: string) => ['合計', '小計'].includes(s)"],
   ['browser-word-list', MIDDLE_FILE, "const SUMS = new Set(['合計', '小計'])\nconst is = (s: string) => SUMS.has(s)"],
   ['browser-word-list', MIDDLE_FILE, "const SUMS = ['合計', 'total'] as const\nconst is = (s: string) => SUMS.some(w => s.includes(w))"],
+  ['browser-word-pattern', MIDDLE_FILE, "const s = `(async () => {\nreturn /合計/.test(document.title) })()`"],
+  ['browser-word-pattern', MIDDLE_FILE, "function f() { const u = '円'; return new RegExp(u) }\nfunction g() { const u = 'kg'; return u }"],
+  ['browser-word-list', MIDDLE_FILE, "const SUMS = ['合計', '小計'] as const\nconst is = (s: string) => (SUMS as readonly string[]).includes(s)"],
   ['browser-word-list', MIDDLE_FILE, "const O = { sums: ['合計'] }\nconst is = (s: string) => O.sums.includes(s)"],
   ['browser-tool-arg', TOOL_FILE, "export const xSchema = z.object({ task: z.string() })"],
+  ['browser-tool-arg', TOOL_FILE, "const fields = { unit: z.string() }\nexport const xSchema = z.object(fields)"],
   ['browser-tool-arg', TOOL_FILE, "export const ySchema = xSchema.extend({ unit: z.string() })"],
 ]
 
