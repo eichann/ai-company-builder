@@ -15,6 +15,7 @@ import type { BrowserExploreItem } from './browser-runner'
 import { BROWSER_BROWSE_LIMITS } from './browser-browse'
 export type { BrowserOperatorImage } from './browser-browse'
 import { BROWSER_POINT_PROMPT } from './browser-point'
+import { BROWSER_READING_PROMPT } from './browser-reading'
 import { CLAUDE_SETUP_GUIDE_URL } from './claude-sign-in'
 import {
   DEFAULT_BROWSER_OPERATOR_TOOLSET, browserOperatorToolset, browserToolsetPrompt, type BrowserOperatorToolset, type BrowserToolsetPrompt,
@@ -70,13 +71,14 @@ export const BROWSER_OPERATOR_SYSTEM_PROMPT = [
 /**
  * Which of the operator's fixed system prompts a step starts with: the preview's (choose from the readers' items), the
  * window tools' (agent-browser.md "The operator's window tools"), or a write run's preview and work (step ⑤b, "Writes
- * within frames, in the app"), or the one that points at values on a page (browser-point.ts). A closed choice: nothing else can be passed.
+ * within frames, in the app"), the one that points at values on a page (browser-point.ts), or the one that reads a page for
+ * the person (browser-reading.ts). A closed choice: nothing else can be passed.
  */
-export type BrowserOperatorPrompt = 'preview' | 'point' | BrowserToolsetPrompt
+export type BrowserOperatorPrompt = 'preview' | 'point' | 'reading' | BrowserToolsetPrompt
 
 /** The system prompt of a kind in a tool set (agent-browser.md "The operator's tool sets"; the preview's is every set's). */
 const operatorPrompt = (prompt: BrowserOperatorPrompt, toolset: BrowserOperatorToolset): string =>
-  prompt === 'preview' ? BROWSER_OPERATOR_SYSTEM_PROMPT : prompt === 'point' ? BROWSER_POINT_PROMPT : browserToolsetPrompt(toolset, prompt)
+  prompt === 'preview' ? BROWSER_OPERATOR_SYSTEM_PROMPT : prompt === 'point' ? BROWSER_POINT_PROMPT : prompt === 'reading' ? BROWSER_READING_PROMPT : browserToolsetPrompt(toolset, prompt)
 
 /**
  * The CLI's arguments, exactly (design memo §33 1-2; a test holds them). Only the system prompt differs per kind and tool

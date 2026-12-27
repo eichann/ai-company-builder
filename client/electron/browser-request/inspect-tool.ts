@@ -25,6 +25,7 @@ import type { BrowserWriteProposeOutcome } from '../features/browser/write-lines
 import { BROWSER_LIST_TOOL_WORDS as LW } from '../../shared/browser-list-card'
 import { BROWSER_CATALOG_NONE } from '../../shared/browser-tool-catalog'
 import { BROWSER_BROWSE_LIMITS, BROWSER_BROWSE_TOOL, BROWSER_BROWSE_WORDS as BW, browseHeading } from '../../shared/browser-browse'
+import { readingAnswers } from '../../shared/browser-reading'
 import { normalizeBrowserHost } from '../../../shared/core/browser-operation'
 import type { BrowserBrowseOutcome } from '../features/browser/browse'
 import { BROWSER_WORK_LIMITS, BROWSER_WORK_TOOL, BROWSER_WORK_WORDS as KW, pressValueShowable, workHeading, type WorkAnswered } from '../../shared/browser-frame-writes'
@@ -317,13 +318,14 @@ export const browserBrowseSchema = z.object({
   site: z.string().describe('サイトのドメイン（下の一覧のどれか）。The registered domain, as listed in the description.'),
   task: z.string().describe('サイトでしてほしいことを文で（読むだけ。1000字まで）。The read task in words (1000 characters at most).'),
   items: z.array(z.string()).optional().describe('読んでほしいものの見出し（10個まで、各40字まで）。読めなかったものは見出しで返る。Headings of what to read; the unread ones come back by heading.'),
+  answers: z.array(z.string()).optional().describe('知りたいことの答えの候補（2〜6個、各60字まで）。サイトを見ずに、あなたの言葉で書く。別の AI が画面を読み、どれかと言い切れた時だけ、その候補が返る。二通りに読める言い方をせず、間の場合も入れる（例：全部届いた／一部だけ届いた／まだ届いていない）。The possible answers to what you want to know, in your own words; the one that is certain comes back.'),
 })
 
 /** The browse tool's description for one turn: the shared words, then the domains this company registered. */
 export function browserBrowseDescription(domains: readonly string[]): string {
   return 'ユーザーに頼まれたとき、会社が登録したサイトの画面を、別の係の AI に読んでもらう（読むだけ。サイトは何も変えない。保存や送信はアプリが止める）。' +
     'ユーザーがこのパソコンでそのサイトの窓を開いてログインしている必要がある。読み取った内容はカードとして相談に出て、ユーザーだけが見る。' +
-    'あなたに返るのは決まった言葉（済みました／止まりました／読めなかったもの：あなたが渡した見出し）だけ。サイトの内容はあなたには見えないので、推測して書かない。' +
+    'あなたに返るのは決まった言葉（済みました／止まりました／読めなかったもの：あなたが渡した見出し／answers のうち言い切れた1つ）だけ。続きを決めるのに答えが要るときは answers を渡す。サイトの内容はあなたには見えないので、推測して書かない。' +
     '1回に数分かかることがある。ユーザーがはっきり頼んだときだけ呼ぶ。\n' +
     'Ask a separate operator AI to read pages of a domain the company registered, in the member\'s logged-in window (read only). ' +
     'The result is a card for the member; you get fixed words only.\n' +
@@ -332,7 +334,7 @@ export function browserBrowseDescription(domains: readonly string[]): string {
 
 /** `browser_browse`'s tool: checks the input's shape, runs the read task, puts the card's reference into the reply. */
 export function createBrowserBrowseTool(
-  run: (input: { site: string; task: string; items: string[] }) => Promise<BrowserBrowseOutcome>,
+  run: (input: { site: string; task: string; items: string[]; answers: string[] }) => Promise<BrowserBrowseOutcome>,
   onCard: (runId: string) => void,
   domains: readonly string[] = [],
 ): { description: string; execute(args: unknown): Promise<string> } {
@@ -354,10 +356,12 @@ export function createBrowserBrowseTool(
         if (!heading) return BW.badInput
         items.push(heading)
       }
+      const answers = readingAnswers(a.answers)
+      if (!answers) return BW.badAnswers
       let outcome: BrowserBrowseOutcome
       calls++
       try {
-        outcome = await run({ site: a.site, task: a.task, items })
+        outcome = await run({ site: a.site, task: a.task, items, answers })
       } catch {
         return BW.failed
       }
@@ -372,7 +376,7 @@ export interface BrowserBrowsePlans {
   available(): boolean
   /** The domains this company registered (its current valid policy): the only ones the tool names. */
   domains(companyId: string): string[]
-  browse(input: { companyId: string; conversationId: string | null; site: string; task: string; items: readonly string[]; signal: AbortSignal }): Promise<BrowserBrowseOutcome>
+  browse(input: { companyId: string; conversationId: string | null; site: string; task: string; items: readonly string[]; answers?: readonly string[]; signal: AbortSignal }): Promise<BrowserBrowseOutcome>
 }
 
 export const browserWriteSchema = z.object({
@@ -481,7 +485,7 @@ export function browserInspectForTurn(
   const tools: BrowserInspectTools = browses && browses.available() ? {
     ...inspect,
     browse: createBrowserBrowseTool(input => browses.browse({
-      companyId: turn.companyId, conversationId: turn.conversationId, signal: turn.signal, site: input.site, task: input.task, items: input.items,
+      companyId: turn.companyId, conversationId: turn.conversationId, signal: turn.signal, site: input.site, task: input.task, items: input.items, answers: input.answers,
     }), turn.onCard, browses.domains(turn.companyId)),
   } : inspect
   // A write task on a registered domain (step ⑤b): the same switch and turn signal; the domains are the browse wiring's.
