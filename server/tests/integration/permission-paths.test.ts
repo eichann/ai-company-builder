@@ -328,7 +328,7 @@ async function doors(send: Send): Promise<Record<string, string>> {
     const [method, path] = route.split(' ')
     const at = path.replace(':recordId', ids.own).replace(':action', 'set_purpose').replace(':pluginId', 'sample-sales')
       .replace(':operation', path.includes('/create/') ? 'create_deal' : 'update_deal').replace(/:\w+/g, 'x')
-    const r = await send(method, at, route === 'POST /item' ? { type: 'task' } : {})
+    const r = await send(method, at, method === 'GET' ? undefined : route === 'POST /item' ? { type: 'task' } : {})
     // No such route, or one that broke, says nothing about the door.
     if (r.status >= 500 || (r.status === 404 && !path.includes(':'))) throw new Error(`${route}: ${r.status} ${JSON.stringify(r.body)}`)
     if (r.status === 404) expect(app.routes.some(x => x.method === method && x.path === `/api/records-ai${path}`), `${route}: no such route`).toBe(true)
