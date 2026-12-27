@@ -152,6 +152,21 @@ test('copying onto a folder name that is taken is refused in the modal; nothing 
   expect((await calls(page)).filter(c => c[0] === 'copyItem')).toEqual([])
 })
 
+for (const [skillMd, says, copied] of [
+  ['not-text', 'この Skill の説明のファイル（SKILL.md）を読めないため、コピーしていません。', 0],
+  ['not-written', 'Skill はコピーしましたが、名前を変えられませんでした。前と同じ名前で一覧に入っています。', 1],
+] as const) {
+  test(`a copy that cannot be given its name says so (SKILL.md ${skillMd})`, async ({ page }) => {
+    await openPreview(page, 'keep-work', { view: 'skills', 'skill-md': skillMd })
+    await page.getByRole('button', { name: 'スキルをコピー' }).click()
+    await page.getByRole('button', { name: /面接メモ/ }).click()
+    await page.getByPlaceholder('skill-folder-name').fill('my-memo')
+    await page.getByRole('button', { name: 'コピーして作成' }).click()
+    await expect(page.getByRole('alert')).toHaveText(says)
+    expect((await calls(page)).filter(c => c[0] === 'copyItem')).toHaveLength(copied)
+  })
+}
+
 // Codex review: a dialog opened before 所属 arrived kept no choice for good, and with one department its choice was hidden.
 test('the new Skill wizard and the copy opened before 所属 arrives take the home department once it does', async ({ page }) => {
   await openPreview(page, 'keep-work', { view: 'skills', places: 'late' })

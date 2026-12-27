@@ -4,7 +4,7 @@ import type { FileOpResult } from '../../../../shared/ipc-contract'
 import { skillIdIn, type Skill, type SkillPlace } from '../model'
 import { shelfRestoredNote } from '../../../../shared/skill-shelf'
 import { copySkill, createSkillDirectory, createSkillFile, editCompanySkillLocally, makeSkillPrivate, openCompanySkillBackup, pathExists, publishSkill, publishSkillToCompany, readSkillFile, requestCompanySkill, restoreCompanySkill, setSkillNurturing, skillWriteRefusal, writeSkillFile } from '../api'
-import { newSkillMarkdown, renameSkillMarkdown, skillNameTakenMessage, SKILL_ALREADY_SHARED_MESSAGE, SKILL_CREATE_FAILED, SKILL_COPY_FAILED, SKILL_PUBLISH_FAILED, shelfSendAnswer, type NewSkillInput, type ShelfSendAnswer, type SkillActionResult } from '../model'
+import { newSkillMarkdown, renameSkillMarkdown, skillNameTakenMessage, SKILL_ALREADY_SHARED_MESSAGE, SKILL_CREATE_FAILED, SKILL_COPY_FAILED, SKILL_COPY_NOT_RENAMED, SKILL_COPY_UNREADABLE, SKILL_PUBLISH_FAILED, shelfSendAnswer, type NewSkillInput, type ShelfSendAnswer, type SkillActionResult } from '../model'
 
 const refusalOf = (result: FileOpResult): string | null => (result.code === 'refused' && result.error ? result.error : null)
 
@@ -61,6 +61,9 @@ export function useSkillActions({ rootPath, departments, refreshSkills }: Option
 
     try {
       if (await pathExists(destPath)) return { error: skillNameTakenMessage(folderName) }
+      // The copy gets its new name in SKILL.md: asked first, so nothing is made that could not be named.
+      const source = await readSkillFile(`${sourceSkillPath}/SKILL.md`)
+      if (!source) return { error: SKILL_COPY_UNREADABLE }
       // A copy is shared by the next sync. Someone who may not share it keeps it
       // on this computer instead, to change and try: the way to make a skill of
       // their own from a shared one.
@@ -76,16 +79,12 @@ export function useSkillActions({ rootPath, departments, refreshSkills }: Option
         return { error: copyResult.code === 'name_taken' ? skillNameTakenMessage(folderName) : SKILL_COPY_FAILED }
       }
 
-      // The copy gets its new name in SKILL.md.
-      const skillMdPath = `${destPath}/SKILL.md`
-      const content = await readSkillFile(skillMdPath)
-      if (content) {
-        await writeSkillFile(skillMdPath, renameSkillMarkdown(content, name))
-      }
+      const renamed = await writeSkillFile(`${destPath}/SKILL.md`, renameSkillMarkdown(source, name))
 
       // Otherwise copied skills are public by default (user intentionally copied them)
 
       refreshSkills()
+      if (!renamed) return { error: SKILL_COPY_NOT_RENAMED }
       return { id: skillIdIn(place, folderName) }
     } catch (error) {
       console.error('Failed to copy skill:', error)
