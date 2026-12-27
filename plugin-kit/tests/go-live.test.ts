@@ -39,7 +39,7 @@ test('a real site: setting, level, people, PC and the Skill\'s approval, all an 
   assert.match(approvals[0].what, /サイトの登録（上の項目）が済んでから入れます/)
   const register = lines.findIndex(l => /^オーナーか管理者\|「詳しい設定 › AI の安全 › ブラウザ操作」を「使う」に/.test(l))
   assert.ok(register >= 0 && register < lines.findIndex(l => /Skill の承認/.test(l)), lines.join('\n'))
-  assert.ok(lines.some(l => /^オーナーか管理者\|「つなぎ先」の「crm-hub」.*［鍵を登録する］/.test(l)))
+  assert.ok(lines.some(l => /^オーナーか管理者\|「つなぎ先」で、「crm-hub」.*［鍵を登録する］/.test(l)))
   // The last check, after the approvals: the person who uses it runs each procedure up to its first write, nothing sent.
   const trial = lines.findIndex(l => /^使う人\|承認のあと、相談の AI に「Skill「ringi」「credit」を事前テストして」.*サイトには何も送りません/.test(l))
   assert.ok(trial > Math.max(...lines.map((l, i) => (/Skill の承認/.test(l) ? i : -1))), lines.join('\n'))

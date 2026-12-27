@@ -56,7 +56,7 @@ export function goLiveList(manifestText: string, skills: ReadonlyArray<{ name: s
     { who: 'ACB の運用担当者', what: `業務プラグイン「${m.label}」の版 ${m.version} を、その会社で選べるようにします。`, details: [] },
     {
       who: 'オーナーか管理者', what: `「業務」の「${m.label}」の「設定」でこの版を選び、［使い始める］を押します。`,
-      details: ['「役割」で役割に入る人（初めは部署の責任者）を、「見られる人」で記録を見られる人を確かめます。'],
+      details: ['「役割」で役割に入る人を選び（選ばないと、その役割の承認は管理者に届きます）、「見られる人」で記録を見られる人を確かめます。'],
     },
   )
   // A step started by a time (`when:`, design memo 「きっかけで動く手順」): it runs only once an owner or an admin names its
@@ -87,7 +87,7 @@ export function goLiveList(manifestText: string, skills: ReadonlyArray<{ name: s
       items.push({ who: 'FDE と業務を知っている人', what: `つなぎ先「${id}」はキットの見本です。本物のつなぎ先に置き換えてから、もう一度この一覧を出します。`, details: [] })
     } else {
       items.push({
-        who: 'オーナーか管理者', what: `「つなぎ先」の「${id}」（版 ${m.uses.connector.minVersion} 以上）を使えるようにします。`,
+        who: 'オーナーか管理者', what: `「つなぎ先」で、「${id}」にあたるつなぎ先（版 ${m.uses.connector.minVersion} 以上）を使えるようにします。`,
         details: ['「鍵と接続」の［鍵を登録する］で、そのサービスの鍵を登録します。', '同じ所で版とその鍵を選び、［使い始める］を押します。', `「業務」の「${m.label}」の「読み替え表」を設定します。`],
       })
     }
