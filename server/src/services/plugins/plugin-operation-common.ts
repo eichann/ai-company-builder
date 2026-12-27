@@ -92,6 +92,8 @@ export interface PluginOperationDeps {
 
 export const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 export const conflict = (error: string, code: string, extra: Record<string, unknown> = {}) => refuse('conflict', error, { code, ...extra })
+/** The record is no longer at the version the request was made on. */
+export const changedMeanwhile = (version: number) => conflict('ほかの人が先に変えました。最新の状態を見てからもう一度お試しください', 'VERSION_CONFLICT', { version })
 /** Not sent, the vault not being usable now: nothing was started, so it can be pressed again. */
 export const notSentVault = () => refuse('unavailable', NOT_SENT_VAULT_TEXT, { code: KEY_VAULT_BUSY.code, reason: VAULT_UNAVAILABLE })
 /**
