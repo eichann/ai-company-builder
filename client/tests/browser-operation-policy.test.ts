@@ -6,9 +6,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  decideBrowserRequest, levelAllows, normalizeBrowserHost, parseBrowserOperationSettings,
+  browserSettingsWire, decideBrowserRequest, levelAllows, normalizeBrowserHost, parseBrowserOperationSettings,
   type BrowserSiteSetting,
 } from '../../shared/core/browser-operation'
+import { parseBrowserPolicy } from '../electron/services/agent-policy-store'
 
 const site: BrowserSiteSetting = { host: 'manager.example.net', level: 'write', assetHosts: ['cdn.example.net'] }
 const req = (url: string, method = 'GET', resourceType = 'xhr') => decideBrowserRequest(site, { url, method, resourceType })
@@ -67,4 +68,26 @@ test('requests: everything else is refused', () => {
   assert.deepEqual(req('https://[::1]/'), { allow: false, reason: 'host' })
   assert.deepEqual(req('https://user:pw@manager.example.net/'), { allow: false, reason: 'bad-url' })
   assert.deepEqual(req('not a url'), { allow: false, reason: 'bad-url' })
+})
+
+void test('a site\'s limit: whole paths, at least one, and never read as "the whole host" when it is not one', () => {
+  const site = { host: 'office.example.net', level: 'write', assetHosts: [] }
+  const parse = (within: unknown) => parseBrowserOperationSettings({ mode: 'on', sites: [{ ...site, within }] })
+  assert.deepEqual(parse(['/forms/', '/static/forms/']), { value: { mode: 'on', sites: [{ ...site, within: ['/forms/', '/static/forms/'] }] } })
+  for (const bad of [[], '/forms/', null, ['/'], ['/forms'], ['forms/'], ['/a/../b/'], ['//b/'], ['/a%2fb/'], ['/a?b/'], ['/forms/', '/forms/'], [1], ['/a/', '/b/', '/c/', '/d/', '/e/']]) {
+    assert.ok('error' in parse(bad), JSON.stringify(bad))
+  }
+})
+
+void test('as it is stored and sent, a site with a limit is in a list an app from before it does not read; put together again here', () => {
+  const open = { host: 'crm.example.net', level: 'write' as const, assetHosts: [] }
+  const limited = { host: 'office.example.net', level: 'write' as const, assetHosts: [], within: ['/forms/'] }
+  const wire = browserSettingsWire({ mode: 'on', sites: [limited, open] })
+  assert.deepEqual(wire, { mode: 'on', sites: [open], limitedSites: [limited] })
+  assert.deepEqual(parseBrowserOperationSettings(wire), { value: { mode: 'on', sites: [open, limited] } })
+  assert.deepEqual(parseBrowserPolicy(wire)?.sites, [open, limited])
+  assert.deepEqual(browserSettingsWire({ mode: 'on', sites: [open] }), { mode: 'on', sites: [open] }, 'nothing changes without one')
+  // A limited site without its limit, or listed as an open one too, is no setting at all.
+  assert.ok('error' in parseBrowserOperationSettings({ mode: 'on', sites: [], limitedSites: [open] }))
+  assert.ok('error' in parseBrowserOperationSettings({ mode: 'on', sites: [{ ...open, host: limited.host }], limitedSites: [limited] }))
 })

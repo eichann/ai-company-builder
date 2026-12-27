@@ -109,8 +109,21 @@ function layoutOf(page: PointPage, line: PointLine, k: string): string[] {
 /** What the page says of the thing numbered `key`, where the AI's `answer` (the point prompt's form) points; null when the answer is not in its form at all. */
 export function readSeen(answer: string, seen: Declared, page: PointPage, key: string): Seen | null {
   const places = pointedPlaces(answer, 1, page)
-  if (!places) return null
-  const [at] = places
+  const choices = choicesOf(seen)
+  return places && readOwn(places[0], { heading: seen.stateHeading, keyHeading: seen.keyHeading ?? null, value: s => choiceSaid(choices, s), state: true }, page, key)
+}
+
+/** What is read of the thing: under which heading, and what a text there comes to (null: nothing that can be taken). */
+export interface OwnAsk {
+  heading: readonly string[]
+  keyHeading: readonly string[] | null
+  value: (text: string) => string | null
+  /** It is in one state at a time: another one said beside it, under no heading, speaks against it. (A date beside a date does not.) */
+  state: boolean
+}
+
+/** The value of the thing numbered `key` at the pointed place, by the rules above; never of another thing. */
+export function readOwn(at: { line: PointLine; words: string } | null, ask: OwnAsk, page: PointPage, key: string): Seen {
   const k = bare(said(key))
   const line = at ? evidence(at.line.text, at.words) : null
   const unsure = (why: SeenUnsure): Seen => ({ kind: 'unsure', why, line })
@@ -119,10 +132,9 @@ export function readSeen(answer: string, seen: Declared, page: PointPage, key: s
   // What would make the place doubtful may be in what is missing.
   if (page.truncated) return unsure('cut-short')
 
-  const choices = choicesOf(seen)
-  const choice = (s: string) => choiceSaid(choices, s)
-  const stateHeads = new Set(seen.stateHeading.map(headingSaid))
-  const keyHeads = seen.keyHeading ? new Set(seen.keyHeading.map(headingSaid)) : null
+  const choice = ask.value
+  const stateHeads = new Set(ask.heading.map(headingSaid))
+  const keyHeads = ask.keyHeading ? new Set(ask.keyHeading.map(headingSaid)) : null
   const isState = (s: string) => stateHeads.has(headingSaid(s))
   const answered = (values: ReadonlyArray<string | null>, read: SeenRead): Seen => {
     const [value] = values
@@ -162,7 +174,7 @@ export function readSeen(answer: string, seen: Declared, page: PointPage, key: s
   let numberInText = false
   let numbered: string[] = []
   if (keyHeads) {
-    const numbers = read.flatMap(r => (r.pairs ?? []).filter(p => keyHeads.has(p.heading) && /\p{N}/u.test(p.value)))
+    const numbers = read.flatMap(r => (r.pairs ?? []).filter(p => keyHeads.has(p.heading) && (/\p{N}/u.test(p.value) || !/\p{N}/u.test(k))))
     numberInText = numbers.every(p => p.inText)
     numbered = numbers.map(p => p.heading)
     if (numbers.length === 0 || numbers.some(p => bare(p.value) !== k)) return unsure('not-its-own')
@@ -184,5 +196,5 @@ export function readSeen(answer: string, seen: Declared, page: PointPage, key: s
   const seenAt = answered([...states.map(s => s.value), ...texts], {
     where: 'page', headings: { state: together(states.map(s => s.heading))!, number: together(numbered) }, layout: layoutOf(page, at.line, k),
   })
-  return seenAt.kind === 'seen' && [...beside, ...only].some(v => v !== seenAt.value) ? unsure('several') : seenAt
+  return seenAt.kind === 'seen' && [...(ask.state ? beside : []), ...only].some(v => v !== seenAt.value) ? unsure('several') : seenAt
 }
