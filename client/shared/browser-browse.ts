@@ -193,9 +193,11 @@ export function pageWithScreen(page: BrowserPageSnapshot, image: BrowserOperator
   return sane(width) && sane(height) ? { ...plain, screen: [width, height] } : plain
 }
 
-/** The keys the operator may send, one at a time (no letters: those are typed; no Space, no shortcuts). */
-export const BROWSER_KEYS = ['Enter', 'Escape', 'Tab', 'ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight'] as const
+/** The keys the operator may name (letters and digits go with `Mod` only: alone they are typed). */
+export const BROWSER_KEYS = ['Enter', 'Escape', 'Tab', 'ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight', 'Backspace', 'Delete', 'Home', 'End', 'PageUp', 'PageDown', 'Space'] as const
 export type BrowserKey = typeof BROWSER_KEYS[number]
+/** One key press: one of `BROWSER_KEYS`, or a letter or digit with `mod` (Command on a Mac, Control elsewhere). */
+export interface BrowserKeyPress { mod: boolean; alt: boolean; shift: boolean; key: string }
 
 export type BrowserBrowseAction =
   | { do: 'click'; ref: number }
