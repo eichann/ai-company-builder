@@ -4,7 +4,7 @@
  * numbering), never by writing it. One shape for every source to
  * come (a file's cell, a number a write made): a reader puts one in, and whoever uses one gets the value and its source.
  *
- * The consultation AI is told a number and a date; of an identifier only that there is one, and the page's line never
+ * The consultation AI is told a number and a date; of an identifier or other words only that they are there, and the page's line never
  * (`carriedWordsForAi` is the one place that writes them). Pure.
  */
 import type { PointValue } from './browser-point'
@@ -68,7 +68,8 @@ export function carriedText(v: PointValue): Pick<CarriedValue, 'kind' | 'text'> 
   switch (v.kind) {
     case 'number': return { kind: 'number', text: String(v.value) }
     case 'date':
-    case 'code': return { kind: v.kind, text: v.value }
+    case 'code':
+    case 'text': return { kind: v.kind, text: v.value }
     default: return null
   }
 }
@@ -107,6 +108,7 @@ export function localMinute(iso: string): string {
 export const CARRIED_WORDS = {
   intro: '次の値だけは、アプリがサイトから読みました。別のサイトに入れるときは、browser_work の values の value に <<読んだ値N>> とだけ書いてください（アプリが元の値に置き換え、どこで読んだかを送る前のカードに出します）。会社の記録に残すときも、記録の操作の文字の欄に <<読んだ値N>> とだけ書けば、アプリが元の値を入れます。値を自分で書き写さないでください。',
   code: '番号（ここには書いていません）',
+  text: '文字（ここには書いていません）',
   /** Asked for by its heading and not read: said as it is, never filled in. */
   missing: (labels: readonly string[]) => `次のサイトへ渡せる値として読めなかったもの：${labels.map(l => `「${l}」`).join('、')}。値を推測して書かないでください。`,
   misplaced: '<<読んだ値N>> は、browser_work の values の value に、それだけを書いてください（ほかの文字と混ぜない・task や said や items や label には書かない）。サイトには何も書いていません。直して、もう一度呼んでください。',
@@ -169,7 +171,7 @@ export const computedTimes = (values: readonly WorkValue[], readAt: (iso: string
 
 /** What the consultation AI is told of the values just read, and of the asked headings (`missing`) no value was read for; '' for neither. */
 export function carriedWordsForAi(values: readonly CarriedValue[], missing: readonly string[] = []): string {
-  const said = (v: CarriedValue) => `・${refOf(v)}「${v.label}」：${v.kind === 'code' ? CARRIED_WORDS.code : v.text}`
+  const said = (v: CarriedValue) => `・${refOf(v)}「${v.label}」：${v.kind === 'code' || v.kind === 'text' ? CARRIED_WORDS[v.kind] : v.text}`
   const free = values.filter(v => !v.own)
   const own = values.filter(v => v.own)
   return [
@@ -254,8 +256,9 @@ export function withCarriedValues(
   const values: WorkValue[] = []
   for (const v of given) {
     if (!looksLikeRef(v.value)) {
-      const from = same(v.value)?.from
-      values.push(from ? { ...v, from: { ...from } } : v)
+      const read = same(v.value)
+      // The AI is shown a text's brackets and widths in one form: the site gets the letters that were read.
+      values.push(read ? { ...v, ...(read.kind === 'text' ? { value: read.text } : {}), from: { ...read.from } } : v)
       continue
     }
     const m = REF_RE.exec(v.value.trim())

@@ -269,3 +269,13 @@ test('a number of letters alone names its thing by the declared heading, letter 
   const read = (name: string) => readPart(JSON.stringify({ answers: [{ item: 1, line: 2, words: '合格', altered: false }] }), op, ['verdict'], page(['受講番号', name], ['判定', '合格'], ['メモ', 'ABC']), 'ABC')![0].why
   assert.deepEqual([read('ABC'), read('ABD'), read('')], [null, 'not-its-own', 'not-its-own'])
 })
+
+test('a value under a heading that names a secret is not carried, whatever the Skill calls it', () => {
+  const op = operationOf(MADE_SITES.papers), scope = { userId: 'u', companyId: 'c', conversationId: 'v' }
+  const own = [{ own: { record: 'r', version: 1, field: 'certificate_no' }, shown: (c: string) => c }]
+  const kept = (over: string) => {
+    const read = readPart(JSON.stringify({ answers: [{ item: 1, line: 3, words: 'C-0001', altered: false }] }), op, ['certificate_no'], page(['受講者', over, over], ['受講番号', '修了証番号', '得点'], ['T-1', 'C-0001', '88']), 'T-1')!
+    return [read[0].value.kind, createCarriedValues({ first: 1 }).keep(scope, 'training.example.test', ['修了証の番号'], read, own).length]
+  }
+  assert.deepEqual([kept('結果'), kept('仮パスワード')], [['code', 1], ['code', 0]])
+})

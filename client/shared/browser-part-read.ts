@@ -7,7 +7,7 @@
  * A heading left out of the declaration is the item's own label. No site word and no business word here. Pure.
  */
 import type { BrowserSkillOperation, OperationGives } from '../../shared/core/browser-skill-operation'
-import { choiceSaid, pointedPlaces, readCell, said, saysScale, type Pointed, type PointedPlace, type PointItem, type PointPage, type PointValue } from './browser-point'
+import { aroundOf, choiceSaid, pointedPlaces, readCell, said, saysScale, type Pointed, type PointedPlace, type PointItem, type PointPage, type PointValue } from './browser-point'
 import { readOwn, seenItem, type SeenUnsure } from './browser-seen-state'
 
 /** `why`: null where a value was read. `altered`: the AI saw words that change how the number is read (千円). */
@@ -47,7 +47,7 @@ export function readGive(at: PointedPlace | null, g: OperationGives, keyHeading:
   if (seen.kind !== 'seen') return no(seen.why)
   // A scale over the column or beside the number, and the AI's own word that something changes it: they can only say no.
   if (g.kind === 'number' && (!at!.plain || saysScale(at!.line.text) || saysScale(seen.read.headings.state))) return no('altered')
-  return { value: choice ? { kind: 'choice', value: seen.value } : JSON.parse(seen.value) as PointValue, line: seen.line, why: null }
+  return { value: choice ? { kind: 'choice', value: seen.value } : JSON.parse(seen.value) as PointValue, line: seen.line, around: aroundOf(page, at!.line, at!.words), why: null }
 }
 
 /** The values of `asked` (names of `gives`) of the thing numbered `key`, in their order; null when the AI's answer is not in its form. */

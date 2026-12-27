@@ -4,9 +4,11 @@
  * of that line, so nothing the AI (or a text talking to it) writes can become a value; what cannot be read for certain is
  * 「分からない」 (`unsure`), never a guess. Which page or file, who asks and what happens with a value are the callers'.
  *
- * What a value may be is decided here alone (`PointItem` asks, `readPointedValue` reads, `PointValue` leaves): a number, a
- * date, one of the choices the caller listed, or an identifier. A line's free words are never a value. A wrong row cannot be
+ * A value off a page goes on as it is written there, whatever it looks like: which words are the answer, and whether they
+ * mean what they say, is the AI's judgment (12/27: the rules on what may stand beside a value stopped 12/24, 3時間 and names,
+ * and caught nothing the AI had not). Only a plain number (1,200円) and a whole date are put in one form. A wrong row cannot be
  * noticed here: the line a value came from is handed back for the person's screen (`line`), never for a record or an AI.
+ * A cell of a file (`readCell`) has no such AI beside it, and is still read by what stands in it.
  *
  * No site word and no business word. Pure.
  */
@@ -37,6 +39,8 @@ export type PointValue =
    * space. Outside text still: an AI other than the one that types it is told only that there is one.
    */
   | { kind: 'code'; value: string }
+  /** Anything else, letter for letter as the page has it (a name, 12/24, 営業-1042). */
+  | { kind: 'text'; value: string }
   | { kind: 'unsure' }
 
 // ── The page's words ────────────────────────────────────────────────────────────────────────────────────────────────
@@ -338,15 +342,16 @@ function readMarks(v: unknown, lines: number): PageMarks | null {
 export const said = (s: string): string => outsideValue(s.replace(/[^\p{No}\p{Nl}\p{So}]+/gu, run => run.normalize('NFKC')).replace(/[\u2010-\u2015\u2212]/g, '-')).outside.replace(/\s+/g, ' ').trim()
 
 export const CELLS = ' | '
-const LINK_MARKS = /[‹›]/g
+/** The marks a link's words are shown between. */
+export const LINK_MARKS = /[‹›]/g
 /** A line as the AI is shown it and as its answer is checked; `cells`: a table row's, else null; `at`: its place in `BrowserPageWords.lines`. */
-export interface PointLine { text: string; cells: string[] | null; at: number }
+export interface PointLine { text: string; cells: string[] | null; at: number; /** `text` before it was put in one form to be compared. */ raw: string }
 /** `truncated`: more was there than is held. `marks`: `BrowserPageWords.marks`, with these lines' own places; never the AI's. */
 export interface PointPage { lines: PointLine[]; truncated: boolean; marks?: PageMarks }
 export function pointPage(words: Pick<BrowserPageWords, 'lines' | 'truncated' | 'marks'>): PointPage {
   const lines = words.lines.map((l, at) => {
     const places = l.places.map(said)
-    return { text: (l.row ? places : places.filter(p => p !== '')).join(CELLS).trim(), cells: l.row ? places : null, at }
+    return { text: (l.row ? places : places.filter(p => p !== '')).join(CELLS).trim(), cells: l.row ? places : null, at, raw: l.places.join(CELLS) }
   })
   const kept = lines.flatMap((l, i) => (l.text.replace(/[ |]/g, '') !== '' ? [i] : []))
   const place = new Map(kept.map((line, i) => [line, i]))
@@ -365,7 +370,7 @@ export function spansOf(line: string, words: string): Span[] {
   return found
 }
 
-/** One answer the line gives, and where it stands on it. */
+/** One answer a cell gives, and where it stands in it. */
 type Reading = Span & { value: PointValue }
 
 /** Whole: never the middle of something longer (R-2026-12-24, 2026-12-24-001). */
@@ -389,70 +394,32 @@ const CLOSES = /^[)›」』〕。、;,](?!\d)|^[.:](?= |$)|^\((?!\d)/
 const UNIT = /^(?:円|個|件|名|人|点|枚|台|本|冊|部|回|箱)/
 const PARTICLE = /^(?:です|でした|でございます|を|は|が|の|に|と|で)/
 
-/** How far beside a value is looked at (a heading is far shorter), so a very long line costs no more. */
-const BESIDE = 300
-
-/** Words stuck to a number that say which one it is, not how to read it. */
-const SAYS_WHICH = /(?:税込み?|税抜き?|税別)$/
-/** A place (a cell, or a block beside it) that is only marks says nothing when they are these (a tick, a circle, a bullet). */
-const PLAIN_MARKS = /^[○◯◎●•・■□◆◇★☆✓✔☑✕ ]+$/u
-const ONLY_MARKS = /^[^\p{L}\p{N}]+$/u
-const CURRENCY = /^[¥$€£]$/
-
 /**
- * A scale written anywhere in a place's words: 千円（税抜）, 千円/月, 【千円】, 単位：千円, 売上高（百万円）, 税率(%). None where a digit
+ * A scale written anywhere in a cell's words: 千円（税抜）, 千円/月, 【千円】, 単位：千円, 売上高（百万円）, 税率(%). None where a digit
  * is right before it, which makes it a number of its own (10%, 3万円コース), nor in a name (千葉県, 万年筆).
  */
 const SCALE = /(?<![\p{N}十百千万億兆] ?)(?:[十百千万億兆]+(?:[円個件名人点枚台本冊部回箱]|[\p{Script=Katakana}\p{Script=Latin}]|(?!\p{L}))|[%‰])/u
-/** The same as the whole of the place after a number, with a counter nobody listed (千株, 3 | 割). */
-const SCALE_ALONE = /^\(?[十百千万億兆割]+\p{L}{0,2}\)?$/u
+/** Words stuck to a number that say which one it is, not how to read it. */
+const SAYS_WHICH = /(?:税込み?|税抜き?|税別)$/
 
-const written = (places: readonly string[]) => places.map(p => p.trim()).filter(p => p !== '')
-
-/**
- * What stands before `at` on its own place; `signs`: the nearest place before that with anything in it is a sign of its own
- * (▲ | 1,200, マイナス | 1,200, - | ¥ | 1,200); `scaled`: a scale is written before it (売上高（千円） | 1,200).
- */
-function placeBefore(line: string, at: number): { text: string; signs: boolean; scaled: boolean } {
-  const places = line.slice(Math.max(0, at - BESIDE), at).split(/ \| ?/)
-  const text = places.pop() as string
-  const scaled = [...places, text].some(p => SCALE.test(p))
-  if (text.trim() !== '' && !/^ *[¥$€£] *$/.test(text)) return { text, signs: false, scaled }
-  const next = written(places).filter(p => !CURRENCY.test(p)).at(-1) ?? ''
-  return { text, signs: /マイナス$/.test(next) || (ONLY_MARKS.test(next) && !PLAIN_MARKS.test(next) && !/^[:=]$/.test(next)), scaled }
-}
-
-/** Whether the places after a number leave it as it is: in the nearest with anything in it no scale and no sign, a dash only when no number follows it (a range; else 「none」). */
-function placesAfterPlain(places: readonly string[]): boolean {
-  const [t = '', then = ''] = written(places)
-  if (SCALE.test(t) || SCALE_ALONE.test(t)) return false
-  return !ONLY_MARKS.test(t) || PLAIN_MARKS.test(t) || CURRENCY.test(t) || (t === '-' && !/^\W{0,2}\d/.test(then))
-}
-
-/** Nothing unexplained before a value: `text` is what is left of its place (for a number, without its sign and currency). */
-function explainedBefore(text: string, label: string, code: boolean): boolean {
+/** Nothing unexplained before a value: `text` is what is left of its cell (for a number, without its sign and currency). */
+function explainedBefore(text: string, code: boolean): boolean {
   const spaced = text === '' || text.endsWith(' ')
   const t = text.trimEnd()
   if (t === '') return true
   if (OPENS.test(t) || (code && t.endsWith('('))) return !/\d ?.$/.test(t)
   // The end of a sentence or of a bracket; one with digits in it may be the value's own beginning: (03) 1234.
   if (/[)›」』〕。、;,]$/.test(t)) return !/\d[^(]{0,20}.$/.test(t)
-  if (/\p{L}$/u.test(t)) {
-    if (spaced) return !/マイナス$/.test(t)
-    if (!code && SAYS_WHICH.test(t)) return true
-    const heading = [t, t.replace(/[はが]$/, '')].find(h => label !== '' && h.endsWith(label))
-    return heading !== undefined && !/[\p{L}\p{N}]$/u.test(heading.slice(0, -label.length))
-  }
+  if (/\p{L}$/u.test(t)) return spaced ? !/マイナス$/.test(t) : !code && SAYS_WHICH.test(t)
   // A sign apart from an identifier says nothing of it; digits there may be its own beginning (03 1234, 03 - 1234).
   return code && spaced && !/\p{N}[^\p{L}\p{N}]*$/u.test(t)
 }
 
-/** Nothing unexplained after a value; `rest`: the line from its end on. */
-function explainedAfter(rest: string, code: boolean): boolean {
-  const [text, ...places] = rest.slice(0, BESIDE).split(/ ?\| /)
+/** Nothing unexplained after a value; `text`: the cell from its end on. */
+function explainedAfter(text: string, code: boolean): boolean {
   const unit = code ? null : UNIT.exec(text.trimStart())
   const after = unit ? text.trimStart().slice(unit[0].length) : text
-  if (after.trim() === '') return code || placesAfterPlain(places)
+  if (after.trim() === '') return true
   if (CLOSES.test(after) || PARTICLE.test(after)) return true
   if (!after.startsWith(' ')) return false
   const apart = after.trimStart()
@@ -461,19 +428,19 @@ function explainedAfter(rest: string, code: boolean): boolean {
 }
 
 /** The number written there with its sign; null when anything beside it is not explained or it cannot be held as written. */
-function numberAt(line: string, at: Span, label: string): number | null {
+function numberAt(line: string, at: Span): number | null {
   const run = line.slice(at.from, at.to)
   if (!NUMBER.test(run) || digitsAsWritten(run.replace(/,/g, ''))) return null
   // 第1042号: the pair says a number of its own.
   const pair = line[at.from - 1] === '第' && line[at.to] === '号'
-  const { text, signs, scaled } = placeBefore(line, at.from - (pair ? 1 : 0))
+  const text = line.slice(0, at.from - (pair ? 1 : 0))
   // -1,200 -¥1,200 ¥-1,200; a dash apart from its number is a minus only where nothing is before it.
   const m = /(?:(-)( ?))?(?:([¥$€£]) ?(-)?)?$/.exec(text) as RegExpExecArray
   const own = text.slice(0, m.index)
   // A currency begins a number whatever word is before it (残高¥1,200), but for a letter that makes it another one (A$).
   const before = m[3] && !m[1] && /\p{L}$/u.test(own) && !/\p{Script=Latin}$/u.test(own) ? `${own} ` : own
   const minus = m[1] ?? m[4]
-  if (signs || scaled || (m[1] && m[4]) || !explainedBefore(before, label, false)) return null
+  if (SCALE.test(text) || (m[1] && m[4]) || !explainedBefore(before, false)) return null
   if (m[1] && /[\p{L}\p{N}]$/u.test(before)) return null
   if (m[2] === ' ' && !/^$|[:=] ?$/.test(before)) return null
   if (!explainedAfter(line.slice(at.to + (pair ? 1 : 0)), false)) return null
@@ -481,13 +448,11 @@ function numberAt(line: string, at: Span, label: string): number | null {
   return String(value).includes('e') ? null : value
 }
 
-function codeAt(line: string, at: Span, label: string): string | null {
+function codeAt(line: string, at: Span): string | null {
   const run = line.slice(at.from, at.to)
   // Digits alone are an identifier only where a number would lose something of them.
   if (!CODE.test(run) || (/^\d+$/.test(run) && !digitsAsWritten(run))) return null
-  const { text, signs } = placeBefore(line, at.from)
-  // A sign of its own cell takes nothing from an identifier but one of digits alone.
-  return !(signs && /^\d+$/.test(run)) && explainedBefore(text, label, true) && explainedAfter(line.slice(at.to), true) ? run : null
+  return explainedBefore(line.slice(0, at.from), true) && explainedAfter(line.slice(at.to), true) ? run : null
 }
 
 /**
@@ -500,26 +465,12 @@ const WHEN_ONLY = new RegExp(`^ ?(?:${WHEN}(?: ${WHEN}|\\([日月火水木金土
 /** Marks a page draws around a state (●, 【】 as 〔〕, a full stop): they say nothing. No letter, and no mark that means "not chosen". */
 const MARKS = /[●•・■◆★〔〕「」『』。]/g
 
-/**
- * The choice a row says: its words are the whole of the row, but for the item's own heading before them, when it was and
- * marks around them. Anything left over in any place of the row (「承認 | 未」, 「承認済み | (取り消し)」, a name, a link)
- * says something else, or of something else.
- */
-function choiceOf(item: Extract<PointItem, { kind: 'choice' }>, line: string): string | null {
-  const label = said(item.label)
-  const bare = (s: string) => s.replace(MARKS, ' ').replace(/\s+/g, ' ').trim()
-  const onlyWhen = (s: string) => s.split('|').every(place => WHEN_ONLY.test(bare(place)))
-  const [first, ...rest] = line.split(CELLS)
-  // A place that is the heading and nothing more is never the state itself (「承認 | 」).
-  const heading = bare(first).replace(/ ?:$/, '') === bare(label)
-  const bodies = heading ? [rest.join(CELLS)] : [line, ...(line.startsWith(label) ? [line.slice(label.length).replace(/^ ?: ?/, '')] : [])]
-  const found = new Set(bodies.flatMap(body => item.choices.filter(c => c.words.map(said).some(w =>
-    spansOf(body, w).some(s => onlyWhen(body.slice(0, s.from)) && onlyWhen(body.slice(s.to))))).map(c => c.value)))
-  return found.size === 1 ? [...found][0] : null
+/** The choice whose words `text` says as the whole of it, but for when it was and marks around them; null: none, or something else is there too (承認 | 未). */
+export function choiceSaid(choices: Extract<PointItem, { kind: 'choice' }>['choices'], text: string): string | null {
+  const onlyWhen = (s: string) => s.split('|').every(place => WHEN_ONLY.test(place.replace(MARKS, ' ').replace(/\s+/g, ' ').trim()))
+  const found = choices.filter(c => c.words.map(said).some(w => spansOf(text, w).some(s => onlyWhen(text.slice(0, s.from)) && onlyWhen(text.slice(s.to)))))
+  return new Set(found.map(c => c.value)).size === 1 ? found[0].value : null
 }
-
-/** The choice whose words `text` says as the whole of it, but for when it was and marks around them; null: none, or something else is there too. */
-export const choiceSaid = (choices: Extract<PointItem, { kind: 'choice' }>['choices'], text: string): string | null => choiceOf({ label: '', kind: 'choice', choices }, text)
 
 /** Only when something was (a date, a time): it says nothing of its own. */
 export const saysWhen = (text: string): boolean => WHEN_ONLY.test(text)
@@ -530,86 +481,89 @@ export const headingSaid = (text: string): string => said(text).replace(MARKS, '
 
 const spanOf = (m: RegExpMatchArray): Span => ({ from: m.index as number, to: (m.index as number) + m[0].length })
 
-const datesOf = (line: string, label: string): Reading[] => [...line.matchAll(DATE_RE)].flatMap(m => {
+const datesOf = (line: string): Reading[] => [...line.matchAll(DATE_RE)].flatMap(m => {
   const value = dateFieldValue('date', m[0])
-  const { text } = placeBefore(line, m.index)
+  const text = line.slice(0, m.index)
   // 営業2026-12-24 may be an identifier; 2026年 is a date whatever is before it.
-  const whole = m[0].includes('年') || !/\p{L}$/u.test(text) || explainedBefore(text, label, true)
+  const whole = m[0].includes('年') || !/\p{L}$/u.test(text) || explainedBefore(text, true)
   return value && whole ? [{ ...spanOf(m), value: { kind: 'date' as const, value } }] : []
 })
 
 /** Every run with a digit in it that is no date or time, each read or `unsure`: one not explained beside the value makes the whole unsure. */
-function runsOf(item: PointItem, line: string): Reading[] {
-  const label = said(item.label)
+function runsOf(line: string, codes: boolean): Reading[] {
   const whens = [DATE_RE, TIME_RE].flatMap(re => [...line.matchAll(re)].map(spanOf))
   return [...line.matchAll(RUN_RE)].filter(m => /\p{N}/u.test(m[0])).map(m => {
     const s = spanOf(m)
     return /^No\.\d/i.test(m[0]) ? { from: s.from + 3, to: s.to } : s
   }).filter(s => !whens.some(w => w.from < s.to && s.from < w.to)).map(s => {
-    const number = numberAt(line, s, label)
-    const code = item.kind === 'any' ? codeAt(line, s, label) : null
+    const number = numberAt(line, s)
+    const code = codes ? codeAt(line, s) : null
     return { ...s, value: number !== null ? { kind: 'number', value: number } : code !== null ? { kind: 'code', value: code } : { kind: 'unsure' } }
   })
 }
 
-/** Everything on the line that could answer the item, and what stands there unread. */
-function readings(item: PointItem, line: string): Reading[] {
-  switch (item.kind) {
-    case 'number': return runsOf(item, line)
-    case 'date': return datesOf(line, said(item.label))
-    case 'choice': {
-      const value = choiceOf(item, line)
-      return value === null ? [] : [{ from: 0, to: line.length, value: { kind: 'choice', value } }]
-    }
-    case 'any': return [...runsOf(item, line), ...datesOf(line, said(item.label))]
-  }
-}
-
-/** The item's value where the AI pointed: exactly one reading touching the words it named, else unsure. */
-function readPointedValue(item: PointItem, line: string, words: string): PointValue {
-  return oneValue(touching(item, line, words))
-}
-function touching(item: PointItem, line: string, words: string): PointValue[] {
-  const named = spansOf(line, said(words))
-  // Overlapping, not only within: words cut short (承認 of 未承認, 100 of 1,100) lead to what the line really says there.
-  return readAt(readings(item, line), named)
-}
-const readAt = (all: readonly Reading[], named: readonly Span[]) => all.filter(r => named.some(n => n.from < r.to && r.from < n.to)).map(r => r.value)
 const oneValue = (found: PointValue[]): PointValue => (new Set(found.map(v => JSON.stringify(v))).size === 1 ? found[0] : { kind: 'unsure' })
 
-/** The one table row with a cell that is exactly `key` (never one that only names it among other words), or null: none or several. */
-function rowNamed(page: PointPage, key: string): PointLine | null {
-  const k = said(key)
-  const rows = k === '' ? [] : page.lines.filter(l => l.cells?.some(c => c.replace(LINK_MARKS, '') === k))
-  return rows.length === 1 ? rows[0] : null
-}
-
-/**
- * A value of a table row, off the cell that is exactly the pointed words before one that only has them in it (7 beside
- * 2027/2/3), read on the row as it stands: what its neighbour cells say of it (千円, ▲, a range) counts. A choice is a cell's
- * own, and only when no other cell of the row says another one.
- */
-function readRowValue(item: PointItem, cells: readonly string[], words: string): PointValue {
-  const w = said(words)
-  if (item.kind === 'choice') {
-    const value = oneValue(cells.flatMap(c => touching(item, c, words)))
-    return value.kind === 'unsure' ? value : oneValue(cells.flatMap(c => readings(item, c).map(r => r.value)))
-  }
-  const whole = cells.some(c => c.replace(LINK_MARKS, '') === w.replace(LINK_MARKS, ''))
-  let from = 0
-  const named = cells.flatMap(c => {
-    const at = from
-    from += c.length + CELLS.length
-    if (whole) return c.replace(LINK_MARKS, '') === w.replace(LINK_MARKS, '') ? [{ from: at, to: at + c.length }] : []
-    return spansOf(c, w).map(s => ({ from: s.from + at, to: s.to + at }))
-  })
-  return oneValue(readAt(readings(item, cells.join(CELLS)), named))
-}
-
 /** The value a cell of a file holds, the cell alone. */
-export const readCell = (item: PointItem, cell: string): PointValue => oneValue(readings(item, said(cell)).map(r => r.value))
+export function readCell({ kind }: { label?: string; kind: 'number' | 'date' | 'any' }, cell: string): PointValue {
+  const text = said(cell)
+  return oneValue([...(kind === 'date' ? [] : runsOf(text, kind === 'any')), ...(kind === 'number' ? [] : datesOf(text))].map(r => r.value))
+}
 /** A scale is written in these words (千円, 単位：百万円, %): the numbers beside them are not what they seem. */
 export const saysScale = (text: string): boolean => SCALE.test(said(text))
+
+/** Not the middle of something longer: 1042 of R-1042 and of 営業-1042, 200 of 1,200, 300 of -300, ¥300 of -¥300, 300 of ▲300, nor 300 of a (300) that is all its place says. */
+function standsWhole(line: string, at: Span): boolean {
+  const within = [...line.matchAll(RUN_RE)].some(m => [at.from, at.to].some(edge => m.index < edge && edge < m.index + m[0].length))
+  const alnum = /[\p{Script=Latin}\p{N}]/u
+  const signed = /(?:-|[▲△] ?)(?:\p{Sc} ?)?$/u.test(line.slice(0, at.from)) && /^\p{Sc}? ?\d/u.test(line.slice(at.from, at.to))
+  const enclosed = /(?:^|[|:]) ?\((?:\p{Sc} ?)?$/u.test(line.slice(0, at.from)) && /^ ?円?\) ?(?:\||$)/.test(line.slice(at.to)) && plainNumber(line.slice(at.from, at.to)) !== null
+  return !within && !signed && !enclosed && !(line[at.from - 1] === '-' && alnum.test(line[at.from])) && !(line[at.to] === '-' && alnum.test(line[at.to - 1]))
+}
+
+/** The part of `raw` that reads as `words` and stands there whole, letter for letter as it is there; null: not found again. */
+function rawWords(raw: string, words: string): string | null {
+  // A letter with what is written onto it (ｶﾞ, か and its mark), which is one in the compared form.
+  const bits = raw.match(/[\s\S][\p{M}\uFF9E\uFF9F]*/gu) ?? []
+  const beside = (from: number, to?: number) => bits.slice(from, to).join('').split(/(\s+)/).map(t => (/^\s/.test(t) ? ' ' : said(t))).join('')
+  for (let i = 0; i < bits.length; i++) {
+    let part = ''
+    for (let k = i; k < bits.length; k++) {
+      part += bits[k]
+      const is = said(part)
+      if (is === words && part.trim() === part) {
+        const before = beside(0, i)
+        if (standsWhole(before + words + beside(k + 1), { from: before.length, to: before.length + words.length })) return part
+        break
+      }
+      if (!words.startsWith(is)) break
+    }
+  }
+  return null
+}
+
+/** A number and nothing else but its currency and a counter; digits alone are one only when it holds them as they are (0012 and 1.10 it does not). */
+const PLAIN_NUMBER = new RegExp(`^(?:(-)?¥ ?|¥ ?(-)|(-))?(${NUMBER.source.slice(1, -1)}) ?(${UNIT.source.slice(1)})?$`)
+function plainNumber(words: string): number | null {
+  const m = PLAIN_NUMBER.exec(words)
+  if (!m) return null
+  const digits = m[4].replace(/,/g, '')
+  const value = Number(digits) * (m[1] ?? m[2] ?? m[3] ? -1 : 1) || 0
+  return digitsAsWritten(digits) || String(value).includes('e') || (m[0] === m[4] && !m[4].includes(',') && String(value) !== digits) ? null : value
+}
+
+/** What the AI pointed at, as the line has it; unsure when it does not stand there whole, or reaches over two places. */
+function pointedValue(line: PointLine, pointed: string): PointValue {
+  const [text, words] = [line.text, said(pointed)].map(t => t.replace(LINK_MARKS, '').trim())
+  if (words === '' || words.length > L.evidence || words.includes(CELLS.trim()) || !spansOf(text, words).some(at => standsWhole(text, at))) return { kind: 'unsure' }
+  const number = plainNumber(words)
+  if (number !== null) return { kind: 'number', value: number }
+  const date = [...words.matchAll(DATE_RE)][0]?.[0] === words.replace(/日$/, '') ? dateFieldValue('date', words) : null
+  if (date) return { kind: 'date', value: date }
+  if (CODE.test(words)) return { kind: 'code', value: words }
+  const raw = rawWords(line.raw.replace(LINK_MARKS, ''), words)
+  return raw === null ? { kind: 'unsure' } : { kind: 'text', value: raw }
+}
 
 // ── The AI's part ───────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -617,7 +571,8 @@ export const BROWSER_POINT_PROMPT = [
   'あなたは会社が登録したサイトの画面を読む係。JSON を1つ受け取り、次の1つの JSON だけを返す。',
   '{"answers":[{"item":<items の番号>,"line":<行の番号>,"words":"<その行にある、答えの文字をそのまま>","altered":<true か false>}]}',
   'target について、items の答えが書いてある所を page から探す。どの項目も1つずつ返し、書いていない・決めきれない項目は "line":null にする。',
-  '"altered" は、書いてある数字そのままでは本当の値にならない時に true：桁や符号を変える断り（千円・百万円・減った物など）が、見出しや表の外を含め、その数字にかかっている。',
+  'words は、書いてあるままで答えになる最も短い部分にする。見出しや、文の残りは入れない。番号・名前・数は途中で切らない。',
+  '"altered" は、words をそのまま書き写すと本当の値にならない時に true：桁や符号を変える断り（千円・百万円・減った物など）が、見出しや表の外を含め、その値にかかっている。',
   OPERATOR_OUTSIDE_LINE,
 ].join('\n')
 
@@ -630,13 +585,44 @@ export function pointMaterial(target: string, items: readonly PointItem[], page:
   }
 }
 
-/** One item's value and the line it was read from (outside text, for the person's screen alone; null when unsure). */
-export interface Pointed { value: PointValue; line: string | null }
+/**
+ * One item's value and the line it was read from (outside text, for the person's screen alone; null when unsure). `around`:
+ * the whole line, and the words above the value that may be its heading (outside text too): only to judge what the value is,
+ * never shown or handed on.
+ */
+export interface Pointed { value: PointValue; line: string | null; around?: { line: string; over: string[] } }
+
+/**
+ * What stands above the pointed words and may head them: the top of their column, in rows of the same width and, for a table
+ * whose headings span columns, in rows of another width counted from either side; for a line by itself, the line above.
+ */
+function headsOver(page: PointPage, line: PointLine, words: string): string[] {
+  const placesOf = (l: PointLine) => l.raw.replace(LINK_MARKS, '').split(CELLS).map(said)
+  const own = placesOf(line), key = said(words).replace(LINK_MARKS, '').trim()
+  const above = page.lines.slice(0, page.lines.indexOf(line)).reverse()
+  if (own.length === 1) return above.length > 0 && placesOf(above[0]).length === 1 && !above[0].raw.includes('‹') ? [above[0].text] : []
+  const columns = own.flatMap((c, i) => (c.includes(key) ? [i] : []))
+  const heads: string[][] = []
+  above.every(l => {
+    const places = placesOf(l)
+    if (places.length === 1 || (l.cells === null) !== (line.cells === null) || (line.cells === null && places.length !== own.length)) return false
+    // Of rows as wide as the value's own, all but the top one are other things'.
+    if (places.length === own.length && heads[0]?.length === own.length) heads.shift()
+    heads.unshift(places)
+    return true
+  })
+  return [...new Set(heads.flatMap(t => columns.flatMap(i => [t[i], t[t.length - own.length + i]])).filter(c => c))]
+}
+
+/** `Pointed.around` of a value read at these words. */
+export const aroundOf = (page: PointPage, line: PointLine, words: string) => ({ line: line.text.replace(LINK_MARKS, ''), over: headsOver(page, line, words) })
 
 /** The line as evidence: whole, or the part around the pointed words. */
 export function evidence(line: string, words: string): string {
-  const from = Math.max(0, Math.min(line.indexOf(said(words)) - L.evidence / 2, line.length - L.evidence))
-  return line.slice(from, from + L.evidence).replace(LINK_MARKS, '')
+  const [text, own] = [line, said(words)].map(t => t.replace(LINK_MARKS, ''))
+  const beside = Math.max(0, Math.floor((L.evidence - own.length) / 2))
+  const from = Math.max(0, Math.min(text.indexOf(own) - beside, text.length - L.evidence))
+  return text.slice(from, from + L.evidence)
 }
 
 /** A line the AI pointed at and the words on it. */
@@ -656,23 +642,15 @@ export function pointedPlaces(text: string, items: number, page: PointPage): Arr
 }
 
 /**
- * The AI's answer, each place checked against the app's own lines; null when it is not in its form at all. `key`: the
- * answers are those of one thing in a list, so only the table row that names it exactly can give one. A page cut short
- * gives nothing of a table: the row that would make it doubtful may be in what is missing.
- * A number also needs the AI's word that nothing on the page changes how it is read (売上（千円） over its column): it can only
- * say no with it, never give another value.
+ * The AI's answer, each place checked against the app's own lines; null when it is not in its form at all. A page cut short
+ * gives nothing of a table: the row that would make it doubtful may be in what is missing. A value also needs the AI's word
+ * that it is what it says as it stands (売上（千円） over its column): it can only say no with it, never give another value.
  */
-export function readPointed(text: string, items: readonly PointItem[], page: PointPage, key?: string): Pointed[] | null {
-  const places = pointedPlaces(text, items.length, page)
-  const row = key === undefined ? null : rowNamed(page, key)
-  return places && items.map((item, i) => {
-    const a = places[i]
-    if (!a || (a.line.cells && page.truncated) || (key !== undefined && a.line !== row)) return { value: { kind: 'unsure' }, line: null }
-    const { line } = a
-    // A choice off a row nobody named is read as one line: the row's other cells may be another thing's.
-    const byCell = line.cells && (key !== undefined || item.kind !== 'choice')
-    const value = byCell ? readRowValue(item, line.cells!, a.words) : readPointedValue(item, line.text, a.words)
-    if (value.kind === 'number' && !a.plain) return { value: { kind: 'unsure' }, line: null }
-    return { value, line: value.kind === 'unsure' ? null : evidence(line.text, a.words) }
-  })
+export function readPointed(text: string, items: number, page: PointPage): Pointed[] | null {
+  return pointedPlaces(text, items, page)?.map((a): Pointed => {
+    const value: PointValue = a && a.plain && !(a.line.cells && page.truncated) ? pointedValue(a.line, a.words) : { kind: 'unsure' }
+    if (value.kind === 'unsure') return { value, line: null }
+    const { line, words } = a!
+    return { value, line: evidence(line.text, words), around: aroundOf(page, line, words) }
+  }) ?? null
 }
