@@ -38,6 +38,17 @@ test('short gits of other folders, one after another, do not make this folder lo
   assert.equal(await gitRunningIn(root, busyComputer({ successorIn: root })), 'yes', 'its successor works here')
   assert.equal(await gitRunningIn(root, busyComputer({ successorIn: elsewhere, staying: [42] })), 'unknown', 'one goes on and its place was never told')
   assert.equal(await gitRunningIn(root, busyComputer({ successorIn: null })), 'unknown', 'lsof never told a place: it may see nothing at all')
+  // However late one begins to work here, a list that names it is followed by a question; one whose place is not told must have ended.
+  for (let begins = 1; begins <= 6; begins++) for (const [cwd, expected] of [[root, 'yes'], [null, 'unknown']] as const) {
+    const others = busyComputer({ successorIn: elsewhere })
+    let lists = 0
+    assert.equal(await gitRunningIn(root, async (command, args) => {
+      const told = await others(command, args)
+      if (command === 'ps') lists += 1
+      if (lists < begins) return told
+      return { ...told, stdout: told.stdout + (command === 'ps' ? '42 S    git\n' : cwd ? placeOf(42, cwd) : '') }
+    }), expected, `from list ${begins}`)
+  }
 })
 
 test('a sync that stopped half-way is cleaned up while other folders keep git busy, and the member\'s edit is kept', { skip }, async t => {
