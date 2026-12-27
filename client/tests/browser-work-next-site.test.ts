@@ -32,6 +32,7 @@ import type { BrowserLinesAnswer } from '../electron/features/browser/lines-api'
 import type { PreviewOperator } from '../electron/features/browser/preview'
 import { readBrowserPageSnapshot, type BrowserBrowseSurface } from '../shared/browser-browse'
 import { CARRIED_WORDS } from '../shared/browser-carried'
+import { pointPage, readPointed } from '../shared/browser-point'
 import { BROWSER_WORK_CARD_WORDS as CW, BROWSER_WORK_LIMITS, BROWSER_WORK_WORDS as W, type BrowserWorkHooks, type WorkAnswered } from '../shared/browser-frame-writes'
 import { workEndOfRun, workMayAskAgain, workSettled } from '../shared/browser-work-outcome'
 import type { BrowserWriteSteps } from '../shared/browser-runner'
@@ -326,8 +327,8 @@ test('a second request refused for how it names the number goes through once put
 test('a number the site shows after the write goes on with nothing declared: beside the form it stayed on, or on the page it moved to', async () => {
   const shown = [
     // The same page, a sentence of it; another page, a row of its table.
-    { pair: PAIRS[0], body: '{"ok":true}', after: [['申請を受け付けました。申請番号は R-2041 です 社外秘']], point: '{"answers":[{"item":1,"line":1,"words":"R-2041"}]}', value: 'R-2041', label: '申請番号' },
-    { pair: PAIRS[1], body: '', after: [['登録の詳細'], ['控え番号', '00417-A']], point: '{"answers":[{"item":1,"line":2,"words":"00417-A"}]}', value: '00417-A', label: '控え番号' },
+    { pair: PAIRS[0], body: '{"ok":true}', after: [['申請を受け付けました。申請番号は R-2041 です 社外秘']], point: '{"answers":[{"item":1,"line":1,"words":"R-2041","altered":false}]}', value: 'R-2041', label: '申請番号' },
+    { pair: PAIRS[1], body: '', after: [['登録の詳細'], ['控え番号', '00417-A']], point: '{"answers":[{"item":1,"line":2,"words":"00417-A","altered":false}]}', value: '00417-A', label: '控え番号' },
   ]
   for (const s of shown) {
     const w = world({ ...s.pair, body: s.body }, undefined, { noReceipt: true, after: s.after, point: s.point })
@@ -350,7 +351,7 @@ test('a number shown once, right after the write, goes on although the operator 
     { pair: PAIRS[1], after: [['控え番号', '00417-A']], words: '00417-A', label: '控え番号' },
   ]) {
     const at = (unread: string) => world({ ...s.pair, body: '' }, undefined, {
-      noReceipt: true, after: s.after, later: [['一覧']], point: JSON.stringify({ answers: [{ item: 1, line: 1, words: s.words }] }),
+      noReceipt: true, after: s.after, later: [['一覧']], point: JSON.stringify({ answers: [{ item: 1, line: 1, words: s.words, altered: false }] }),
       // Several looks after it: only the one right after the send is kept, so its page is not crowded out.
       steps: [SAVE, ...Array<string>(4).fill('{"do":"go","path":"/list"}'), DONE.replace('[]', unread)],
     })
@@ -367,7 +368,7 @@ test('a number already on the page before the write, or one the answer and the p
     { pair: PAIRS[0], line: ['申請番号は R-2040 です'], old: 'R-2040' },
     { pair: PAIRS[1], line: ['伝票番号', '00416'], old: '00416' },
   ]) {
-    const point = JSON.stringify({ answers: [{ item: 1, line: 1, words: s.old }] })
+    const point = JSON.stringify({ answers: [{ item: 1, line: 1, words: s.old, altered: false }] })
     const label = s.pair.receipt.label
     const stale = world({ ...s.pair, body: '' }, undefined, { noReceipt: true, before: [s.line], after: [s.line, ['登録できませんでした']], later: [['一覧']], point, steps: [SAVE, '{"do":"go","path":"/list"}', DONE.replace('[]', '[1]')] })
     const words = await stale.tool.execute({ site: s.pair.from, task: '登録する', skill: 'items', items: [label] })
@@ -387,7 +388,7 @@ test('a number already on the page before the write, or one the answer and the p
 
 test('nothing is read for the next site off a page after a write the site refused, or when what was pointed at is not on the page', async () => {
   const after = [['申請番号は R-2041 です']]
-  const point = '{"answers":[{"item":1,"line":1,"words":"R-2041"}]}'
+  const point = '{"answers":[{"item":1,"line":1,"words":"R-2041","altered":false}]}'
   for (const [w, looked] of [[world(PAIRS[0], { status: 422 }, { noReceipt: true, after, point }), false], [world(PAIRS[0], undefined, { noReceipt: true, after, point: point.replace('R-2041', 'R-9999') }), true]] as const) {
     const words = await w.tool.execute({ site: PAIRS[0].from, task: '登録する', skill: 'items', items: ['申請番号'] })
     assert.ok(!words.includes('<<読んだ値'), words)
@@ -449,8 +450,8 @@ actions:
 
 test('the number read on the first site is in the record before the second is asked, and the AI only names it', async () => {
   const shown = [
-    { after: [['申請番号は R-2041 です']], point: '{"answers":[{"item":1,"line":1,"words":"R-2041"}]}', value: 'R-2041' },
-    { after: [['控え番号', '00417-A']], point: '{"answers":[{"item":1,"line":1,"words":"00417-A"}]}', value: '00417-A' },
+    { after: [['申請番号は R-2041 です']], point: '{"answers":[{"item":1,"line":1,"words":"R-2041","altered":false}]}', value: 'R-2041' },
+    { after: [['控え番号', '00417-A']], point: '{"answers":[{"item":1,"line":1,"words":"00417-A","altered":false}]}', value: '00417-A' },
   ]
   for (const [i, pair] of PAIRS.entries()) {
     const w = world({ ...pair, body: '' }, undefined, { noReceipt: true, after: shown[i].after, point: shown[i].point })
@@ -553,6 +554,13 @@ test('a value written out in the AI\'s words keeps its source on the next site; 
   carried.keep({ userId: 'u-1', companyId: 'co-1', conversationId: 'c-1' }, 'a.example.test', ['数'], [{ value: { kind: 'number', value: 12 }, line: '数 | 12' }])
   assert.equal(await ask('12'), undefined)
   assert.equal(await ask('R-2041', ['番号は R-2041 で進めて']), undefined)
+  // Any other text too, in the form the AI is shown it; the site gets the letters that were read.
+  carried.keep({ userId: 'u-1', companyId: 'co-1', conversationId: 'c-1' }, 'a.example.test', ['講座'], [{ value: { kind: 'text', value: '【初級】みほん（Ａ）' }, line: '講座 | 〔初級〕みほん(A)' }])
+  for (const written of ['【初級】みほん（Ａ）', '〔初級〕みほん(A)']) {
+    assert.equal(await ask(written), 'a.example.test')
+    assert.equal(got.at(-1)?.values?.[0].value, '【初級】みほん（Ａ）')
+  }
+  assert.equal(await ask('〔初級〕みほん(A)', ['講座は〔初級〕みほん(A)で']), undefined)
 })
 
 test('what is named a secret, or shaped like a key, is never held: neither a record nor a site can get it', () => {
@@ -563,6 +571,41 @@ test('what is named a secret, or shaped like a key, is never held: neither a rec
   for (const [value, line] of [
     ['R-2041', undefined], ['R-PW-123', undefined], ['OTP-0012', undefined], ['R-2041', '申請番号 R-2041 | パスワード変更'], ['SPIN-1', 'spin | SPIN-1'],
   ] as const) assert.equal(held('申請番号', value, line).kept.length, 1, line ?? value)
+})
+
+test('the whole line is judged, not the part that is shown, and so is what the value says itself; a value the card cannot show as it is goes nowhere', () => {
+  const kept = (line: string, words: string) => {
+    const read = readPointed(JSON.stringify({ answers: [{ item: 1, line: 1, words, altered: false }] }), 1, pointPage({ truncated: false, lines: [{ row: false, places: line.split('\t') }] }))!
+    assert.notEqual(read[0].value.kind, 'unsure', line)
+    return createCarriedValues({ first: 1 }).keep({ userId: 'u-1', companyId: 'co-1', conversationId: 'c-1' }, 'a.example.test', ['控え'], read).map(v => v.text)
+  }
+  const long = 'みほんの文です。'.repeat(40)
+  assert.deepEqual(kept(`初回パスワード ${long}abc 123`, 'abc 123'), [])
+  assert.deepEqual(kept(`受付の番号 ${long}abc 123`, 'abc 123'), ['abc 123'])
+  for (const text of ['初回パスワード：abc 123', 'ご案内 暗証番号 = 4817 です', 'https://a.example.test/?id=1&access_token=abc123', 'みほん\u202eab', 'み\u200bほん']) assert.deepEqual(kept(text, text), [], text)
+  for (const text of ['パスワード再設定の依頼', '件名：パスワード再設定の依頼', 'https://a.example.test/?id=1&page=2', '（株）みほん']) assert.deepEqual(kept(text, text), [text], text)
+  assert.deepEqual(kept('（株）みほん\tパスワードの変更', '（株）みほん'), ['（株）みほん'])
+})
+
+test('the heading over a value counts as one on its line: the top of its column, a heading over two columns, the line above', () => {
+  const kept = (text: string, row: boolean, line: number, words: string) => {
+    const page = pointPage({ truncated: false, lines: text.split('\n').map(l => ({ row, places: l.split('\t') })) })
+    const read = readPointed(JSON.stringify({ answers: [{ item: 1, line, words, altered: false }] }), 1, page)!
+    assert.notEqual(read[0].value.kind, 'unsure', `${text} / ${words}`)
+    return createCarriedValues({ first: 1 }).keep({ userId: 'u-1', companyId: 'co-1', conversationId: 'c-1' }, 'a.example.test', ['控え'], read).map(v => v.text)
+  }
+  const list = '名前\t申請番号\t初回パスワード\n見本 花子\tR-2041\tみほん 7\n見本 太郎\tR-2042\tみほん 8'
+  for (const row of [true, false]) {
+    assert.deepEqual(kept(list, row, 3, 'みほん 8'), [])
+    assert.deepEqual(kept(list, row, 3, 'R-2042'), ['R-2042'])
+    assert.deepEqual(kept(list, row, 3, '見本 太郎'), ['見本 太郎'])
+  }
+  assert.deepEqual(kept('店\tログイン\nID\t暗証番号\n本店\tm-1\t4817', true, 3, '4817'), [])
+  assert.deepEqual(kept('店\tログイン\nID\t暗証番号\n本店\tm-1\t4817', true, 3, '本店'), ['本店'])
+  assert.deepEqual(kept('確認コード\n481920', false, 2, '481920'), [])
+  // A link's words, or another row's, are no heading of it.
+  assert.deepEqual(kept('‹パスワードの変更›\n見本 花子', false, 2, '見本 花子'), ['見本 花子'])
+  assert.deepEqual(kept('件名\t受付\n机の修理\tR-1\nパスワードの再発行\tR-2\n棚の修理\tR-3', true, 4, '棚の修理'), ['棚の修理'])
 })
 
 test('a reference is refused by a connector\'s tool too, before it runs', async () => {
