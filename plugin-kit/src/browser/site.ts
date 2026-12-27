@@ -22,6 +22,8 @@
  *     title: 申請の詳細
  *     shows:
  *       - { name: state, label: 状態 }
+ *       - { name: orders, label: 発注の一覧, columns: [発注番号, 状況] }            # a table: its fixed headings, never a row
+ *       - { name: free, label: 空きの表, columns: [部屋], across: true }           # its other headings change (days): they are values
  * ```
  *
  * What may never be in it (refused here, with plain words): a password field, a host that is not a twin's, a path that is
@@ -51,8 +53,19 @@ export interface SiteReadPage {
   kind: 'read'
   path: string
   title: string
-  shows: Array<{ name: string; label: string }>
+  shows: SiteShow[]
 }
+/** One heading and its value, or (with `columns`) a table of rows under it. */
+export interface SiteShow {
+  name: string
+  label: string
+  /** A table's headings, from the left; with `across`, only the ones that stay: the others (days, places) come with the values. */
+  columns?: string[]
+  across?: true
+}
+/** What a page shows or takes under a heading: a word, or a table's rows (`tableOf`). */
+export type SiteValues = Readonly<Record<string, string | string[][]>>
+export const TABLE_MAX = { columns: 10, rows: 20 } as const
 export type SitePage = SiteSendPage | SiteReadPage
 export interface SiteShape {
   label: string
@@ -74,6 +87,10 @@ const plainPath = (v: unknown): v is string => isBrowserSkillPath(v) && !(v as s
 /** A label that asks for a secret (the name alone can hide it). */
 const SECRET_LABEL_RE = /パスワード|暗証|合言葉|認証コード|ワンタイム/
 const word = (v: unknown, max = 60): v is string => typeof v === 'string' && v.trim() !== '' && v.length <= max && !/[\u0000-\u001f<>]/.test(v)
+
+/** A table's headings are words, told once each; `across` belongs to a table that says the headings that stay. */
+const tableHeads = ({ columns: c, across }: Record<string, YamlValue>): boolean => c === undefined ? across === undefined
+  : Array.isArray(c) && c.length > 0 && c.length <= TABLE_MAX.columns && c.every(h => word(h, 40)) && new Set(c).size === c.length && (across === undefined || across === true)
 
 /** The file's text → the shape, or every problem in plain words. */
 export function readSiteShape(text: string): SiteRead {
@@ -106,11 +123,12 @@ export function readSiteShape(text: string): SiteRead {
       if (mixed.length > 0) problems.push(`${at} は、読むだけのページ（shows）なので、${mixed.join('・')} は書けません（送るページは別の1枚にしてください）。`)
       const shows = Array.isArray(p.shows) ? p.shows.filter(isMap) : []
       const bad = !Array.isArray(p.shows) || shows.length !== p.shows.length || shows.length === 0 || shows.length > 12
-        || shows.some(x => Object.keys(x).some(k => k !== 'name' && k !== 'label') || typeof x.name !== 'string' || !NAME_RE.test(x.name) || !word(x.label, 40))
+        || shows.some(x => Object.keys(x).some(k => !['name', 'label', 'columns', 'across'].includes(k)) || typeof x.name !== 'string' || !NAME_RE.test(x.name) || !word(x.label, 40))
         || new Set(shows.map(x => x.name)).size !== shows.length || new Set(shows.map(x => x.label)).size !== shows.length
       if (bad) problems.push(`${at} の shows（そのページで読む物）は、{ name, label } を 1〜12 個、重ねずに書いてください（値は書きません）。`)
-      else if (shows.some(x => isSensitiveFieldName(x.name as string) || SECRET_LABEL_RE.test(x.label as string))) problems.push(`${at}：見本の画面に、パスワードや合言葉は出しません。`)
-      if (problems.length === 0) pages.push({ kind: 'read', path: p.path as string, title: p.title as string, shows: shows.map(x => ({ name: x.name as string, label: x.label as string })) })
+      else if (shows.some(x => !tableHeads(x))) problems.push(`${at} の shows の表は、columns（列の見出し）を 1〜${TABLE_MAX.columns} 個、重ねずに書いてください。日付のように変わる見出しが右に並ぶ表は、変わらない見出しだけを書いて across: true を足します（行の中身は書きません）。`)
+      else if (shows.some(x => isSensitiveFieldName(x.name as string) || [x.label, ...(x.columns as string[] | undefined ?? [])].some(w => SECRET_LABEL_RE.test(w as string)))) problems.push(`${at}：見本の画面に、パスワードや合言葉は出しません。`)
+      if (problems.length === 0) pages.push({ kind: 'read', path: p.path as string, title: p.title as string, shows: shows.map(x => ({ name: x.name as string, label: x.label as string, ...(x.columns ? { columns: x.columns as string[] } : {}), ...(x.across ? { across: true as const } : {}) })) })
       continue
     }
     const fields: SiteField[] = []
@@ -148,7 +166,7 @@ export function siteWords(site: SiteShape): string[] {
   const words = new Set<string>([site.label])
   for (const p of site.pages) {
     words.add(p.title)
-    if (p.kind === 'read') { for (const x of p.shows) words.add(x.label); continue }
+    if (p.kind === 'read') { for (const x of p.shows) for (const w of [x.label, ...(x.columns ?? [])]) words.add(w); continue }
     for (const f of p.fields) { words.add(f.label); for (const o of f.options ?? []) words.add(o) }
     words.add(p.submit.label)
     words.add(p.done.title)
