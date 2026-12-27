@@ -27,7 +27,7 @@ import { spawnAgentProcess } from './agents/process'
 import { stopHostProcess } from './host-process'
 import { createClaudeCli } from './services/claude-cli'
 import { createClaudeSignIn } from './services/claude-sign-in'
-import { applyBlinkSettings, closeAppSessionExits, createAppPages, createBroadcastPort, createChatWindowHost, createMainWindowHost, createMessageBoxHost, desktopShell, guardEverySession, keepAwake, personAtApp, receiveAppLinks, secretBox, registerLocalFileScheme, serveLocalFiles } from './electron-adapter'
+import { applyBlinkSettings, closeAppSessionExits, createAppPages, createBroadcastPort, createChatWindowHost, createMainWindowHost, createMessageBoxHost, desktopShell, guardEverySession, keepAwake, personAtApp, receiveAppLinks, secretBox, registerLocalFileScheme, serveLocalFiles, startDownloadsIn } from './electron-adapter'
 import { createDocViewShell, createDrivePlayerShell, createPdfPagesShell } from './doc-view'
 import { createDocFrames } from './features/doc-frames/protocol'
 import { createDocViews } from './features/doc-frames/views'
@@ -205,6 +205,7 @@ import { wireBrowserWriteLines } from './features/browser/write-lines'
 import { wireBrowserBrowse } from './features/browser/browse'
 import { readCsvTable } from '../shared/browser-csv'
 import { wireBrowserWork } from './features/browser/work'
+import { createReceiveStore } from './features/browser/receive-file'
 import { createCarriedValues, workWithCarried } from './features/browser/carried-values'
 import { createRunAttachments } from './features/browser/attach-files'
 import { createPrivateFoldersApi } from './private-folders-api'
@@ -1068,6 +1069,13 @@ const browser = createBrowserController({
   // What a window refused that the company's 「詳しい設定」 could add, for an owner / admin to decide (never added by itself).
   reportBlocked: createBrowserBlockedHttp({ baseUrl: getServerApiUrl, cookies: session.cookies }),
 })
+// The one file at a time a site hands out to a run lies here while it arrives and is read (receive-file.ts): emptied as the app starts.
+// In the app's data folder like the kept logins, so what keeps an AI turn from reading those keeps it from reading this.
+const personsDownloads = app.getPath('downloads')
+const receiveStore = createReceiveStore({ root: path.join(userDataDir(), 'browser-received'), enclosed: browser.enclosedOnly, mine: hasInstanceLock })
+if (receiveStore.first) startDownloadsIn(receiveStore.first)
+lifecycle.willQuit(() => receiveStore.clear())
+onSignOut.forget(() => receiveStore.clear())
 // This account's site logins (「ブラウザ操作」).
 onSignOut.forget(() => browser.signedOut())
 agentControl.policy.onPolicy((companyId, policy) => browser.policyAnswered(companyId, policy))
@@ -1628,7 +1636,7 @@ registerOutboundMailIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cookie
 registerTasksIpc(ipc, {
   baseUrl: getServerApiUrl, cookies: session.cookies,
   turns: turnReads,
-  ownReminders: companyId => reminderDesk.rows(companyId),
+  ownReminders: companyId => reminderDesk.items(companyId),
   changed: companyId => inFlightReads.changed(companyId),
   filesRefused: (companyId, shown) => madePdfs.refusal(companyId, shown),
   // Tag suggestions: a Haiku model through the company's key (the broker's relay), text only.
@@ -1665,7 +1673,7 @@ registerManualIpc(ipc, {
   views: docViews,
   fromMainWindow: event => isMainFrameSender(event, id => mainWindowHost.isWindow(id)),
   chooseFolder: options => desktopShell.selectSavePath(options),
-  defaultFolder: () => app.getPath('downloads'),
+  defaultFolder: () => personsDownloads,
   insideCompanyFolder: target => allowedRoots.touches(target),
 })
 
@@ -1753,6 +1761,7 @@ app.whenReady().then(async () => {
       serverUrl: getServerApiUrl,
       brokerTokens,
       drivePicking,
+      reminders: { items: companyId => reminderDesk.items(companyId), userId: session.userId },
       writingStyle: companyId => writingStyles.forTurn(companyId),
       paths: allowedRoots,
       // Where each turn works: a registered root that is this account's folder of the company (features/chat/place.ts).

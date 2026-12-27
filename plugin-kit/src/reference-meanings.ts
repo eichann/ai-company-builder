@@ -59,7 +59,7 @@ export const REFERENCE_MEANINGS = {
   step: {
     label: '画面に出す手順の名前',
     for: 'どの型の、どの状態のときの手順か（when と一方だけ）',
-    when: '時刻や外の合図で始める手順のきっかけ（for と一方だけ、start: ai_turn だけ）。{ every: day, at: "08:00", business_days_only: true }／{ every: week, weekday: mon, at }／{ every: month, day: 1 か last, at }。時刻の手順を動かす人は入れたあとに会社が決める。{ outside: { event: つなぎ先の知らせ, about: 型, match: 番号の欄 } } は、合図の番号（match と同じ名前の項目）と同じ値の記録がちょうど1件ある時に、その記録の担当（assignee）の人の AI が始める',
+    when: '時刻や外の合図で始める手順のきっかけ（for と一方だけ、start: ai_turn だけ）。{ every: day, at: "08:00", business_days_only: true }／{ every: week, weekday: mon, at }／{ every: month, day: 1 か last, at }。時刻の手順を動かす人は入れたあとに会社が決める。{ outside: { event: つなぎ先の知らせ, about: 型, match: 番号の欄 } } は、合図の番号（match と同じ名前の項目）と同じ値の記録がちょうど1件ある時に、その記録の担当（assignee）の人の AI が始める。AI が読めるのは、その記録と、それに直接つながった記録、この手順が前に作った物だけ',
     missed: 'when の手順で、PC が閉じていて遅れた回の扱い。省くと2時間以内なら一番新しい回だけ始める。skip は遅れた回を始めない。{ expires_after: 6h } で待つ長さ',
     start: 'ai_turn は、記録の担当（assignee か next_actor）の PC のアプリが自動で始める。person は人が始める',
     procedure: 'AI が読む手順書',
@@ -377,7 +377,7 @@ export const CONSULTATION_TOOLS: readonly string[] = [
   'job_proposal_create', 'job_proposal_places', 'job_report', 'job_step', 'minutes_link_bundle',
   'minutes_propose_bundle', 'minutes_read', 'nudge_propose', 'nudge_text_draft', 'proposal_folder',
   'read_consultation', 'records_ai_turn', 'records_made_documents', 'records_my_turn', 'records_propose_ask',
-  'records_propose_hand', 'records_propose_paragraph', 'records_propose_settle', 'records_propose_share', 'records_undo', 'reply_context', 'request_review', 'screen_mark',
+  'records_propose_hand', 'records_propose_paragraph', 'records_propose_settle', 'records_propose_share', 'records_undo', 'reminders_list', 'reminders_show', 'reply_context', 'request_review', 'screen_mark',
   'search_consultations', 'tabs_list', 'tabs_restore', 'tabs_tidy', 'web_research', 'works_propose',
 ]
 

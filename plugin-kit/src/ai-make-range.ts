@@ -5,14 +5,15 @@
  *
  * Which times is `aiMayPlace`'s answer (shared/core/bundle-place.ts, the one the server asks), never a copy of it: this
  * only puts the situations to it and has a word for each. tests/ai-make-range.test.ts makes the same records on the
- * server's engine. A type without `create_who` may be made by the AI too, but its author claimed nothing: not said.
+ * server's engine. A type without `create_who` may be made by the AI too: said of one a step the AI
+ * starts by itself makes (`creates`), and of no other — its author claimed nothing.
  *
  * Said of a record nothing places. What places one without the AI saying so (the department on screen, the member's own
  * for a まとまり, the meeting it is made from) and a company whose mapping puts the business in several departments
  * (refused though its readers are chosen) are known only there: hence 「決まらないと」, not 「渡さないと」.
  */
 import type { Finding } from './checker'
-import { aiMayPlace, type AiMade, type TypeDefinition } from './contract'
+import { aiMayPlace, type AiMade, type PluginManifest, type TypeDefinition } from './contract'
 
 /** With no department said and no parent named: the whole company would see it. */
 const NOWHERE = { folder: null, personalOwner: null, members: null }
@@ -30,9 +31,12 @@ export const SITUATIONS: readonly Situation[] = [
 export const refusedTimes = (t: Pick<TypeDefinition, 'placeFollows'>): Situation[] =>
   SITUATIONS.filter(s => !aiMayPlace(NOWHERE, null, { readers: s.readers, asked: s.asked, fromRecord: t.placeFollows !== undefined }))
 
-export function aiMakeFindings(types: Record<string, TypeDefinition>): Finding[] {
+export function aiMakeFindings(types: Record<string, TypeDefinition>, steps: PluginManifest['steps'] = {}): Finding[] {
+  const made = (type: string) => Object.entries(steps).find(([, s]) => s.start === 'ai_turn' && s.creates?.includes(type))?.[0]
   return Object.entries(types).flatMap(([name, t]): Finding[] => {
-    const times = t.storage !== 'file' && t.createWho?.includes('ai') ? refusedTimes(t) : []
+    const claimed = t.createWho?.includes('ai')
+    const step = made(name)
+    const times = t.storage !== 'file' && (claimed || step !== undefined) ? refusedTimes(t) : []
     if (times.length === 0) return []
     const parent = t.placeFollows === undefined ? undefined : t.links[t.placeFollows]
     const without = parent ? `つながり「${parent.label}」の相手も、置く部署も決まらないと` : '置く部署が決まらないと'
@@ -40,7 +44,7 @@ export function aiMakeFindings(types: Record<string, TypeDefinition>): Finding[]
       ? `手順書に、「${parent.label}」の相手を必ず渡すと書いてください`
       : '会社で使い始める時に「見られる人」を決めてもらい、手順の中で作る物は、手順書に置く部署を渡すと書いてください'
     return [{
-      rule: 'ai-make-range', severity: 'info', where: `types/${name}.md: create_who`,
+      rule: 'ai-make-range', severity: 'info', where: claimed ? `types/${name}.md: create_who` : `plugin.yaml: steps.${step}.creates`,
       message: `「${t.label}」は AI も作れる型ですが、${without}、次の時にサーバーが断ります（PLACE_REQUIRED）: ${times.map(s => s.words).join('／')}。${fix}`,
     }]
   })

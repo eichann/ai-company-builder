@@ -118,3 +118,35 @@ test('a file changed on disk is drawn anew, and a slow answer about how it was i
   await draw(page, { ok: false, reason: 'none' })
   await expect(page.getByTestId('not-text')).toContainText('ふだん使っているアプリで開いてください')
 })
+
+const openings = (page: Page) => page.evaluate(() => (window as unknown as { __acbOpened: string[] }).__acbOpened)
+const button = (page: Page) => page.getByRole('button', { name: 'ふだんのアプリで開く' })
+
+test('［ふだんのアプリで開く］ stands beside what is said to be missing, once, and opens only when pressed', async ({ page }) => {
+  await opened(page, sheets({ html: '<p>表</p>', extent: whole }))
+  await expect(inside(page)).toHaveText('表')
+  await expect(button(page)).toHaveCount(1)
+  await draw(page, sheets({ html: '<p>表</p>', extent: { ...whole, lastRow: 9000 } }))
+  await expect(pane(page).getByRole('status').locator('..').getByRole('button', { name: 'ふだんのアプリで開く' })).toHaveCount(1)
+  await expect(button(page)).toHaveCount(1)
+  expect(await openings(page)).toEqual([])
+  await button(page).click()
+  await expect.poll(() => openings(page)).toEqual([`document:${SHEET}`])
+  await expect(page.getByRole('alert')).toHaveCount(0)
+  // Not drawn: still offered.
+  await draw(page, { ok: false, reason: 'none' })
+  await expect(page.getByTestId('not-text').getByRole('button', { name: 'ふだんのアプリで開く' })).toBeVisible()
+})
+
+test('a document put aside and written anew by its own app (as Word saves) comes back with what is in it now', async ({ page }) => {
+  await opened(page, sheets({ html: '<p>はじめ</p>', extent: whole }))
+  await expect(inside(page)).toHaveText('はじめ')
+  await page.evaluate(p => (window as unknown as { __acbEmit: (c: unknown[]) => void }).__acbEmit([{ type: 'unlink', path: p }]), SHEET)
+  await expect(page.getByTestId('not-text')).toContainText('削除されたか、移動されました')
+  await expect(button(page)).toHaveCount(0)
+  await page.evaluate(([p, r]) => {
+    const w = window as unknown as { __acbDraw: (p: string, r: unknown) => void; __acbEmit: (c: unknown[]) => void }
+    w.__acbDraw(p as string, r); w.__acbEmit([{ type: 'add', path: p }])
+  }, [SHEET, sheets({ html: '<p>直した後</p>', extent: whole })] as const)
+  await expect(inside(page)).toHaveText('直した後')
+})

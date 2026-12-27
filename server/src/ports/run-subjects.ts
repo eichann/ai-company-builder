@@ -139,6 +139,11 @@ export interface RunSubjects<Refused> {
    */
   routeRefusal?(member: RunSubjectMember, run: RunSubjectLiveRun, route: string, params: Readonly<Record<string, string | undefined>>): Refused | null
   /**
+   * The records such a run is kept to, of those its member reads; null when it is not. Asked with every call, and put on
+   * the member the call's services are given (routes/record-ai-auth.ts), so each read, count and link is within it.
+   */
+  recordsWithin?(member: RunSubjectMember, run: RunSubjectLiveRun): ReadonlySet<string> | null
+  /**
    * Inside the transaction of a write the run makes, right before it (`writeFence`): the subject's refusal when the run may
    * not write now — what it began from no longer holds. Reads only: a refusal rolls the write back. Absent: nothing to ask.
    */
