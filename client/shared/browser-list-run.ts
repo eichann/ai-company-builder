@@ -11,6 +11,7 @@
  * - A row in doubt stands everything still until the member answers.
  */
 import { BROWSER_REQUEST_LIST } from '../../shared/core/browser-request'
+import type { PutRight } from './browser-already-there'
 import { LIST_WORDS, NO_LIST_EDITS, listAlone, listEdited, listOdds, listTableView, rowOpen, type ListEdits, type ListPerson, type ListRowNow, type ListRowStates, type ListStop, type ListTable } from './browser-list'
 
 export interface ListRun {
@@ -51,11 +52,38 @@ export const leftOutBefore = (run: ListRun, rows: readonly number[]): ListRun =>
   edits: { ...run.edits, go: Object.fromEntries(rows.map(row => [row, false])) },
 })
 
+/**
+ * Seen at the site, by row with the site's line: of the rows not sent yet, they stay out (one this list sent is there because
+ * of it). `fixed`: put right by the member while it was looked at.
+ */
+export const markThere = (run: ListRun, there: Readonly<Record<number, string>>, fixed: (row: number) => boolean): ListRun => onward({
+  ...run, states: { ...run.states, ...Object.fromEntries(Object.entries(there).filter(([row]) => stateOf(run, Number(row)) === 'todo').map(([row, line]) => [row, { ...run.states[Number(row)], state: 'todo', there: { line, ...(fixed(Number(row)) ? { fixed: true } : {}) } }])) },
+})
+
+/**
+ * The rows put right since the site was looked at, each with the values it was looked for by. Put back to those values, it is
+ * a row that was looked for again.
+ */
+export function putRight(before: PutRight, was: ListTable, is: ListTable): PutRight {
+  const same = (a: readonly string[], b: readonly string[]) => a.every((c, i) => c === b[i])
+  return Object.fromEntries(is.rows.flatMap((cells, row): Array<[string, string[]]> => {
+    const of = before[row] ?? was.rows[row]
+    // The app may have written a value the site's way since: only the member's own edit counts.
+    return (before[row] !== undefined || !same(was.rows[row], cells)) && !same(of, cells) ? [[String(row), [...of]]] : []
+  }))
+}
+
+/** The member put values right: of a row seen at the site, that was of other values. */
+export const editedBy = (run: ListRun, edits: ListEdits, changed: PutRight): ListRun => ({
+  ...run, edits, states: Object.fromEntries(Object.entries(run.states).map(([row, now]) => [row, now.there ? { ...now, there: { line: now.there.line, ...(changed[Number(row)] ? { fixed: true } : {}) } } : now])),
+})
+
 /** The member wants the rows an earlier list sent once more: they are rows like any other. */
 export function takeBefore(run: ListRun): ListRun {
   if (run.ended || (run.phase !== 'rest' && run.phase !== 'finished')) return run
   const rows = Object.keys(run.states).map(Number).filter(row => run.states[row].before)
-  const states = Object.fromEntries(Object.entries(run.states).filter(([k]) => !rows.includes(Number(k))))
+  // One that was seen at the site stays out for that.
+  const states = Object.fromEntries(Object.entries(run.states).flatMap(([k, now]): Array<[string, ListRowNow]> => (!rows.includes(Number(k)) ? [[k, now]] : now.there ? [[k, { state: 'todo', there: now.there }]] : [])))
   const go = Object.fromEntries(Object.entries(run.edits.go).filter(([k]) => !rows.includes(Number(k))))
   const next = { ...run, states, edits: { ...run.edits, go } }
   return run.phase === 'finished' ? again(next) : next
@@ -101,7 +129,10 @@ export function pressRest(run: ListRun): ListRun {
 
 const put = (run: ListRun, row: number, now: ListRowNow): ListRowStates => ({ ...run.states, [row]: now })
 
-export const sending = (run: ListRun, row: number): ListRun => (nextRow(run) === row ? { ...run, states: put(run, row, { state: 'sending', ...(run.states[row]?.why ? { why: run.states[row].why } : {}) }) } : run)
+/** What is said of a waiting row while it is on its way, and when it comes back. */
+const kept = (now: ListRowNow | undefined) => ({ ...(now?.why ? { why: now.why } : {}), ...(now?.there ? { there: now.there } : {}) })
+
+export const sending = (run: ListRun, row: number): ListRun => (nextRow(run) === row ? { ...run, states: put(run, row, { ...kept(run.states[row]), state: 'sending' }) } : run)
 
 /** Where a list that stood still goes on: with its press if it still has one, else before the next one. */
 const phaseOf = (run: ListRun): ListRun['phase'] => (run.pressed.some(row => waits(run, row)) ? 'running'
@@ -130,7 +161,7 @@ export function skipped(run: ListRun, row: number): ListRun {
 export function rowEnded(run: ListRun, row: number, now: ListRowNow & { state: 'done' | 'refused' | 'not-sent' | 'unknown' }): ListRun {
   if (stateOf(run, row) !== 'sending') return run
   const next: ListRun = {
-    ...run, states: put(run, row, now), ...(now.state === 'done' ? firstIn(run, row) : {}),
+    ...run, states: put(run, row, { ...now, ...(run.states[row].there ? { there: run.states[row].there } : {}) }), ...(now.state === 'done' ? firstIn(run, row) : {}),
     missed: now.state === 'done' ? 0 : run.missed + 1,
   }
   if (now.state === 'unknown') return stopped(next, { kind: 'unknown', row })
@@ -143,7 +174,7 @@ export function putBack(run: ListRun, row: number): ListRun {
   if (stateOf(run, row) !== 'sending') return run
   const states: Record<number, ListRowNow> = { ...run.states }
   // Why it was left for last stays with it.
-  if (states[row].why) states[row] = { state: 'todo', why: states[row].why }
+  if (states[row].why || states[row].there) states[row] = { ...kept(states[row]), state: 'todo' }
   else delete states[row]
   return { ...run, states }
 }
@@ -157,7 +188,9 @@ export const stopped = (run: ListRun, stop: ListStop): ListRun => ({ ...run, pha
  */
 export function answered(run: ListRun, row: number, was: boolean | 'taken'): ListRun {
   if (stateOf(run, row) !== 'unknown') return run
-  const states = put(run, row, was === 'taken' ? { state: 'done', unseen: true } : was ? { state: 'done', byPerson: true } : { state: 'not-sent' })
+  // Seen at the site before it went: it still was, whatever became of it.
+  const { there } = run.states[row]
+  const states = put(run, row, { ...(was === 'taken' ? { state: 'done', unseen: true } : was ? { state: 'done', byPerson: true } : { state: 'not-sent' }), ...(there ? { there } : {}) })
   const next = { ...run, states, stop: null, ...(was ? firstIn(run, row) : {}), missed: 0 }
   return onward({ ...next, phase: phaseOf(next) })
 }
@@ -187,7 +220,8 @@ export function again(run: ListRun): ListRun {
     const row = Number(key)
     if (now.state !== 'refused' && now.state !== 'not-sent') continue
     tries[row] = (tries[row] ?? 0) + 1
-    if (now.state === 'refused') { states[row] = { state: 'todo', why: LIST_WORDS.refusedBefore }; if (phase === 'rest') go[row] = false } else { delete states[row] }
+    const there = now.there ? { there: now.there } : {}
+    if (now.state === 'refused') { states[row] = { state: 'todo', why: LIST_WORDS.refusedBefore, ...there }; if (phase === 'rest') go[row] = false } else if (now.there) { states[row] = { state: 'todo', ...there } } else { delete states[row] }
   }
   const next: ListRun = { ...run, states, tries, edits: { ...run.edits, go }, pressed: [], each: [], stop: null, missed: 0, firstDone, phase, ...(run.person && anew ? { person: { ...run.person, firsts: [] } } : {}) }
   // In front of the table the member may still choose a row left out.
@@ -201,5 +235,6 @@ export function reopened(run: ListRun, account?: string): ListRun {
   const row = run.table.rows.findIndex((_, i) => ['sending', 'unknown'].includes(stateOf(run, i)))
   // Why it stood still already is still so.
   if (row < 0 && run.stop && run.stop.kind !== 'login') return run
-  return row >= 0 ? stopped({ ...run, states: put(run, row, { state: 'unknown' }) }, { kind: 'unknown', row }) : stopped(run, { kind: 'could-not', why: accountUnchecked(run, account) ? LIST_WORDS.reopenedLogin : LIST_WORDS.reopened })
+  const there = run.states[row]?.there
+  return row >= 0 ? stopped({ ...run, states: put(run, row, { state: 'unknown', ...(there ? { there } : {}) }) }, { kind: 'unknown', row }) : stopped(run, { kind: 'could-not', why: accountUnchecked(run, account) ? LIST_WORDS.reopenedLogin : LIST_WORDS.reopened })
 }

@@ -9,6 +9,7 @@
 // headings by number (`browseWordsForAi`); what the operator read is on the member's card alone, kept here in memory
 // (never on disk, the server, a log or the consultation AI). No Electron: main.ts hands in the window controller's
 // `browseWindow`, the policy store's stop, the session's HTTP client, the context and the operator.
+import type { BrowserPageSnapshot } from '../../../shared/browser-browse'
 import { BROWSER_COMPANY_ID_RE } from '../../../shared/browser-plans'
 import {
   BROWSER_BROWSE_LIMITS as L, BROWSER_BROWSE_WORDS as W, browseCard, browseMaterial, browseWordsForAi, FRAMES_UNREAD_ALL_READ_FOR_AI, FRAMES_UNREAD_FOR_AI, parseBrowseAnswer, readAllAsked,
@@ -70,6 +71,13 @@ export interface BrowserBrowseDeps {
   againMs?: readonly number[]
 }
 
+/** A read run for the app itself: every page as the operator saw it, then one step of a tool-less AI. No card, and no word of it to an AI. */
+export interface BrowseLook {
+  page(page: BrowserPageSnapshot): void
+  /** The operator is through (`whole`: it said it saw all it was asked to), before the window is given back. */
+  then(o: { step(turn: Pick<Parameters<PreviewOperator['step']>[0], 'prompt' | 'material' | 'timeoutMs'>): ReturnType<PreviewOperator['step']>; whole: boolean; timeLeft(): number }): Promise<void>
+}
+
 export type BrowserBrowseOutcome =
   | { kind: 'card'; runId: string; words: string }
   | { kind: 'refused'; words: string }
@@ -105,8 +113,9 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
 
   /** The consultation AI's read task: a card for the member, fixed words for the AI. Off: nothing read, started or sent. */
   async function browse(input: {
-    companyId: string; conversationId: string | null; site: string; task: string; items: readonly string[]; answers?: readonly string[]; signal: AbortSignal; /** Instead of the site, the task and the items: the Skill and the record say them. */ part?: PartAsk
+    companyId: string; conversationId: string | null; site: string; task: string; items: readonly string[]; answers?: readonly string[]; signal: AbortSignal; /** Instead of the site, the task and the items: the Skill and the record say them. */ part?: PartAsk; look?: BrowseLook
   }): Promise<BrowserBrowseOutcome> {
+    const { look } = input
     const refused = (words: string): BrowserBrowseOutcome => ({ kind: 'refused', words })
     if (!deps.aiSwitch()) return refused(W.off)
     const userId = deps.userId()
@@ -193,8 +202,12 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
       }
       // Two things on the site have the record's number: by the operator where it stops, by the app on the page it ended on.
       let twice = false
+      // The same window, its every page handed on as the operator sees it.
+      const watched = !look ? win : Object.assign(Object.create(win) as typeof win, {
+        async snapshot() { const page = await win.snapshot(); if (page) look.page(page); return page },
+      })
       const got = await operatePage({
-        win,
+        win: watched,
         operator: { prompt: 'browse', ask: turn => operator.step({ cli: resolved.cli, model: operator.model, parentEnv, prompt: 'browse', ...turn }) },
         task: {
           host, items: items.length, values: [],
@@ -217,6 +230,10 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
         },
         record: { trail, log: steps },
       })
+      const ended = got.kind === 'answer' ? got.answer : null
+      if (look && current() && !(ended?.do === 'stop' && ended.why === 'need-login') && (await mayGoOn()) === null && current()) {
+        await look.then({ step: turn => operator.step({ cli: resolved.cli, model: operator.model, parentEnv, signal: cut.signal, ...turn }), whole: ended?.do === 'done', timeLeft: () => deadline - now() })
+      }
       if (got.kind === 'end') {
         outcome = got.reason === 'operator-failed' || got.reason === 'bad-answer' || got.reason === 'blocked' ? 'failed' : 'stopped'
         reason = got.reason === 'context-changed' ? whyNot() : got.reason
@@ -228,6 +245,7 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
       const end = answer.do === 'stop' ? { kind: 'stopped' as const, why: answer.why } : { kind: 'done' as const, result: answer.do === 'done' ? answer.result : '' }
       outcome = end.kind
       if (end.kind === 'stopped') reason = end.why
+      if (look) return refused('')
       // The headings' values off the page the operator ended on (page-values.ts), what a stop meanwhile leaves out aside: what
       // the operator had read by then is still the member's card.
       const asked = items.flatMap((_, i) => (answer.unread.includes(i + 1) ? [] : [i]))
@@ -275,7 +293,9 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
       // over (agent-browser.md "Letting a domain go"; a run past its lease counts as ended on the server anyway).
       const body = { outcome, ...(reason ? { reason } : {}), ...runLogFor(started.value, steps) }
       ;(deps.log ?? safeLog).info('[browser] operator run ended', { run: logId(runId), phase: logCode('read'), outcome: logCode(outcome), reason: logCode(reason) })
-      void sendEnd(deps.pendingEnds, { runId, userId, companyId, until: now() + BROWSER_RUN_LIMITS.leaseMs }, () => deps.api.runFinish(companyId, runId, body))
+      const told = sendEnd(deps.pendingEnds, { runId, userId, companyId, until: now() + BROWSER_RUN_LIMITS.leaseMs }, () => deps.api.runFinish(companyId, runId, body))
+      // The next run in this window is the app's own, at once: the lock is let go first.
+      if (look) await told
     }
   }
 

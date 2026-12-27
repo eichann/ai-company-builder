@@ -329,6 +329,8 @@ const ENGINE_ACTIONS: Record<string, string> = {
   [BUNDLE_PART_ENDED_ACTION]: 'まとまりの分を終わりにして「読んだ」に戻しました',
   // The operator's move out of a state the company had added to a core type (server/src/cli/type-extensions.ts).
   [CORE_STATE_ACTION]: '使われなくなった状態から、本体の状態に移しました',
+  // A 「仕事の説明」 (server/src/services/work-stories.ts), and who was added to a list 「この人たちだけ」.
+  hand_over: '渡しました', propose: '提案を送りました', agree: '提案を「これでお願いする」にしました', invite: '見る人を足しました',
   // Version 3's actions, still in older meetings' 経緯.
   start_bundle_work: 'まとまりの分を始めました', finish_bundle_work: 'まとまりの分を終えました', fail_bundle_work: 'まとまりの分をできませんでした',
   retry_bundle_work: 'まとまりの分をやり直しにしました', skip_bundle_work: 'まとまりの分をしないことにしました',
@@ -360,8 +362,8 @@ export function historyLines(entries: Array<LedgerEntry & { computed?: ComputedF
     const who = e.actorKind === 'ai' ? 'AI' : e.actorKind === 'external' ? (e.actorSource ?? '外のサービス') : (people[e.actorId] ?? 'メンバー')
     // 「件名を直しました（「前」→「後」）」 (task version 16): the record's own title, before and after.
     const retitled = e.changes.find(c => c.field === RECORD_TITLE_CHANGE)
-    const titleWords = retitled ? `${e.action === 'undo' ? '件名：' : ''}「${String(retitled.before ?? '')}」→「${String(retitled.after ?? '')}」` : null
-    const what = titleWords && e.action !== 'undo' ? RETITLED_WORDS : def?.actions[e.action]?.label ?? ENGINE_ACTIONS[e.action] ?? e.action
+    const titleWords = retitled ? `${e.action === 'undo' ? '件名：' : ''}${retitled.before === null ? '' : `「${String(retitled.before)}」→`}「${String(retitled.after ?? '')}」` : null
+    const what = titleWords && !ENGINE_ACTIONS[e.action] ? RETITLED_WORDS : def?.actions[e.action]?.label ?? ENGINE_ACTIONS[e.action] ?? e.action
     // Where a value the app put in came from: said as the app's, apart from the AI's own words (a person's note is all theirs).
     const { own, carried } = e.actorKind === 'ai' ? splitCarriedNote(e.note) : { own: e.note, carried: [] }
     const put = carried.map(c => {
