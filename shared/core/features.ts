@@ -7,7 +7,7 @@
  *   `project`) stay in the core and are always installed. A switch turns a FEATURE on or off,
  *   never a type, and turning one off deletes nothing.
  * - Every feature is on by default, so a company that never chose sees no change — except `afterMeeting` (4b-4 PR6-A, owner
- *   memo 「4b-4 挟む部分」 H-9 A): a trial screen of one business, off until an owner / admin turns it on (`DEFAULT_FEATURES`).
+ *   memo 「4b-4 挟む部分」 H-9 A): a trial screen of one business, off until an owner / admin turns it on (`DEFAULT_FEATURES`), and `workStories`.
  * - Records made before a switch-off are 「見るだけ」: still shown, with
  *   `FEATURE_OFF_NOTE` on their card; nothing new of that feature is made, no action is
  *   offered or accepted, and its AI turns, clock jobs and notices stop. Turning it on again
@@ -16,10 +16,10 @@
  * Pure: imports nothing (server/tests/unit/core-purity.test.ts).
  */
 
-export type FeatureId = 'taskList' | 'meetings' | 'inbox' | 'decisions' | 'projects' | 'afterMeeting'
+export type FeatureId = 'taskList' | 'meetings' | 'inbox' | 'decisions' | 'projects' | 'afterMeeting' | 'workStories'
 
 /** In the order the admin console lists them. */
-export const FEATURE_IDS: readonly FeatureId[] = Object.freeze(['taskList', 'meetings', 'inbox', 'decisions', 'projects', 'afterMeeting'])
+export const FEATURE_IDS: readonly FeatureId[] = Object.freeze(['taskList', 'meetings', 'inbox', 'decisions', 'projects', 'afterMeeting', 'workStories'])
 
 export type CompanyFeatures = Record<FeatureId, boolean>
 
@@ -27,6 +27,8 @@ export const DEFAULT_FEATURES: Readonly<CompanyFeatures> = Object.freeze({
   taskList: true, meetings: true, inbox: true, decisions: true, projects: true,
   // A trial screen (「会議のあと」, the app's `features/after-meeting/`): owns no type, tool or notice; off until chosen.
   afterMeeting: false,
+  // 「仕事の説明」 (owner decision 2026-12-27: off at first): while off, its type is not even in the types list (`typeGiven`).
+  workStories: false,
 })
 
 /** A fresh, mutable copy of the defaults (everything on). */
@@ -42,7 +44,7 @@ export function isFeatureId(value: unknown): value is FeatureId {
  * The features from a stored document or a server's answer. Lenient on purpose: anything
  * missing or not a boolean is its default — an older server that sends no `features`,
  * a stored document from before a feature existed, a damaged row. A switch on by default is off
- * only when it says `false`; one off by default (`afterMeeting`) is on only when it says `true`.
+ * only when it says `false`; one off by default (`afterMeeting`, `workStories`) is on only when it says `true`.
  */
 export function featuresFrom(input: unknown): CompanyFeatures {
   const out = defaultFeatures()
@@ -74,6 +76,7 @@ export const TYPE_FEATURE: Readonly<Record<string, FeatureId>> = Object.freeze({
   interaction: 'inbox',
   reply_request: 'inbox',
   project: 'projects',
+  work_story: 'workStories',
 })
 
 export function featureOfType(type: string): FeatureId | null {
@@ -87,6 +90,16 @@ export function typeIsViewOnly(type: string, features: CompanyFeatures): boolean
 }
 
 /**
+ * Whether the company's screens and AI are told of the type at all (`GET /records/types`). A type of a feature that is on
+ * by default always is, off or not (its earlier records are 「見るだけ」); one that is off by default only while it is on, so a
+ * company that never chose it is given exactly the types it had before.
+ */
+export function typeGiven(type: string, features: CompanyFeatures): boolean {
+  const f = featureOfType(type)
+  return f === null || DEFAULT_FEATURES[f] || features[f]
+}
+
+/**
  * The AI tools (the app's record tools, `client/electron/records/tools.ts` and the inbox's)
  * each feature owns: shown only while it is on — never decided by whether the type exists.
  */
@@ -97,6 +110,7 @@ export const FEATURE_TOOLS: Readonly<Record<FeatureId, readonly string[]>> = Obj
   decisions: Object.freeze(['decisions_record']),
   projects: Object.freeze([]),
   afterMeeting: Object.freeze([]),
+  workStories: Object.freeze([]),
 })
 
 /** True when a tool belongs to no feature, or to one that is on. */
@@ -116,6 +130,7 @@ export const FEATURE_NOTICE_KINDS: Readonly<Record<FeatureId, readonly string[]>
   decisions: Object.freeze([]),
   projects: Object.freeze([]),
   afterMeeting: Object.freeze([]),
+  workStories: Object.freeze([]),
 })
 
 /** The feature a notice kind belongs to, or null (the core's). */
@@ -186,6 +201,11 @@ export const FEATURE_WORDS: Readonly<Record<FeatureId, { name: string; what: str
     name: '会議のあとの更新案（試し）',
     what: '商談のあとに AI が作った HubSpot・係数表の更新案を、やることの画面で確かめて直し、1回押して反映します。週次の定例レポートのボタンもここです。はじめはオフです。',
     whenOff: 'やることの画面に、更新案のカードと週次のボタンが出なくなります。AI が作ったファイルは、その人のパソコンにそのまま残ります。',
+  }),
+  workStories: Object.freeze({
+    name: '仕事の説明',
+    what: '自分の仕事の進め方を AI に話すと、流れの図と説明にまとまり、仕組みを作る人に渡せます。はじめはオフです。',
+    whenOff: '新しく作ることも、書き足すことも、渡すこともできなくなります。これまでの説明は、見ることだけできます。',
   }),
 })
 
