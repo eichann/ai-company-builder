@@ -96,6 +96,18 @@ describe('reading the picture', () => {
     expect(Object.keys(boxesOf(flow)).sort()).toEqual(['s1', 's2'])
   })
 
+  it('reads the groups, one inside another, and which each box stands in', () => {
+    const { groups, groupOf, boxes } = readFlow('flowchart TD\ns1[受注]\nsubgraph g1["確かめる (二人)"]\ns1 --> s2[見る]\nsubgraph g2[中]\ns3[電話]\nend\ns4[控え]\nend\nsubgraph あとの 仕事\ns2 --> s5[送る]\nend\ns5 --> s6[終わり]')
+    expect([...groups]).toEqual([['g1', { words: '確かめる (二人)', in: null }], ['g2', { words: '中', in: 'g1' }], ['あとの', { words: 'あとの 仕事', in: null }]])
+    expect(Object.fromEntries(groupOf)).toEqual({ s1: 'g1', s2: 'g1', s3: 'g2', s4: 'g1', s5: 'あとの' })
+    expect([...boxes.keys()]).toEqual(['s1', 's2', 's3', 's4', 's5', 's6'])
+  })
+
+  it('reads a group that only lists its boxes, by name', () => {
+    const { groupOf, boxes } = readFlow('flowchart TD\ns1[受注] --> s2[見る]\nsubgraph g[確かめる]\ndirection TB\ns2\nend')
+    expect([Object.fromEntries(groupOf), [...boxes]]).toEqual([{ s2: 'g' }, [['s1', '受注'], ['s2', '見る']]])
+  })
+
   it('reads the words of every form of box, wherever they are written', () => {
     expect(boxesOf('s1 --> s2\ns1["受注<br/>メール"]:::wait\ns2{{"承認（課長）"}}\ns3(["終わり"])\ns4[(台帳)]')).toEqual({ s1: '受注 メール', s2: '承認（課長）', s3: '終わり', s4: '台帳' })
   })

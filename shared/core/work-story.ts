@@ -81,6 +81,10 @@ export interface FlowReading {
   boxes: Map<string, string>
   /** Every arrow as `s3>s5`, with its words (one entry per arrow drawn). */
   arrows: Map<string, string[]>
+  /** Every group (`subgraph`) by its id, with its words and the group it stands in. */
+  groups: Map<string, { words: string; in: string | null }>
+  /** The group each grouped box stands in: the first one it is written in. */
+  groupOf: Map<string, string>
 }
 
 const LINK = /(<?(?:-\.+-?|\.{1,9}-|-{2,}|={2,}|~{3,})[>ox]?)/
@@ -104,8 +108,11 @@ function inside(s: string): string {
 export function readFlow(flow: string): FlowReading {
   const boxes = new Map<string, string>()
   const arrows = new Map<string, string[]>()
+  const groups: FlowReading['groups'] = new Map()
+  const groupOf = new Map<string, string>()
+  const nothing = (): FlowReading => ({ boxes: new Map(), arrows: new Map(), groups: new Map(), groupOf: new Map() })
   const head = /^[ \t]*(?:flowchart|graph)\b(?:[ \t]+(?:TB|TD|BT|LR|RL)\b)?/m.exec(flow)
-  if (!head) return { boxes, arrows }
+  if (!head) return nothing()
   // Words are put aside first (quoted, on an arrow, in a box), so that nothing written in them reads as an arrow.
   const kept: string[] = []
   const aside = (m: string) => `\uE000${kept.push(m) - 1}\uE001`
@@ -121,14 +128,27 @@ export function readFlow(flow: string): FlowReading {
   // `alone`: a line that is only a box. A bare word there is not one (`end`, `subgraph …`, `style …`).
   const boxOf = (s: string, alone: boolean): string | null => {
     const m = /^([\p{L}\p{N}_]+)@?(?:(\uE000\d+\uE001)|:::|$)/u.exec(s.trim())
-    if (!m || (alone && !m[2])) return null
+    if (!m) return null
+    // In a group, a name alone on a line lists a box of the picture as one of its own.
+    if (open.length > 0 && !groupOf.has(m[1])) groupOf.set(m[1], open[open.length - 1])
+    if (alone && !m[2]) return null
     if (m[2] || !boxes.has(m[1])) boxes.set(m[1], m[2] ? words(m[2]) : '')
     return m[1]
   }
   let drawn = 0
+  /** The groups the line stands in, outermost first. */
+  const open: string[] = []
   for (const raw of text.split(/[\n;]/)) {
     const line = raw.trim()
     if (line === '') continue
+    const group = /^subgraph\b\s*([^\s\uE000]*)\s*(?:(\uE000\d+\uE001)|$)?/.exec(line)
+    if (group) {
+      const id = group[1] || `group ${groups.size + 1}`
+      if (!groups.has(id)) groups.set(id, { words: group[2] ? words(group[2]) : words(line.slice('subgraph'.length)), in: open[open.length - 1] ?? null })
+      open.push(id)
+      continue
+    }
+    if (line === 'end') { open.pop(); continue }
     const parts = line.split(LINK)
     let before = parts[0].split('&').map(s => boxOf(s, parts.length === 1))
     for (let i = 1; i < parts.length; i += 2) {
@@ -139,14 +159,15 @@ export function readFlow(flow: string): FlowReading {
       if (onArrow && kept[Number(onArrow[1])].startsWith('|')) { said = words(onArrow[0]); next = next.slice(onArrow[0].length) }
       const after = next.split('&').map(s => boxOf(s, false))
       for (const a of before) for (const b of after) {
-        if (++drawn > DRAWN_MAX) return { boxes: new Map(), arrows: new Map() }
+        if (++drawn > DRAWN_MAX) return nothing()
         if (a !== null && b !== null) arrows.set(`${a}>${b}`, [...(arrows.get(`${a}>${b}`) ?? []), said])
       }
       before = after
     }
-    if (boxes.size > DRAWN_MAX) return { boxes: new Map(), arrows: new Map() }
+    if (boxes.size > DRAWN_MAX) return nothing()
   }
-  return { boxes, arrows }
+  for (const id of groupOf.keys()) if (!boxes.has(id)) groupOf.delete(id)
+  return { boxes, arrows, groups, groupOf }
 }
 
 const place = (at: string) => at.normalize('NFC').replace(/\s+/g, '')

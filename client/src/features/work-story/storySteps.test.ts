@@ -1,0 +1,55 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import type { WorkStory } from '../../../../shared/core/work-story'
+import { storyView } from './storySteps'
+
+const story = (flow: string, part: Partial<WorkStory> = {}): WorkStory =>
+  ({ format: 1, title: '発注', trouble: '', flow: `flowchart TD\n${flow}`, notes: [], open: [], from: [], ...part })
+const order = (flow: string, base?: WorkStory, part?: Partial<WorkStory>) => storyView(story(flow, part), base).steps.map(s => s.at)
+
+test('the steps read as the picture does, start to end, one branch after the other, whatever order its text is in', () => {
+  assert.deepEqual(order('s1[a] --> s3[c]\ns3 -->|はい| s4[d]\ns3 -->|いいえ| s7[g]\ns4 --> s5[e]\ns5 --> s7'), ['s1', 's3', 's4', 's5', 's7'])
+  assert.deepEqual(order('s1[a] --> s10[n]\ns10 --> s2[b]'), ['s1', 's10', 's2'], 'a box put in later stands where it is, not at its number')
+  assert.deepEqual(order('s1[a] --> s2[b]\ns2 --> s1\ns3[c]'), ['s3', 's1', 's2'], 'going back does not lose a box')
+})
+
+test('nothing said is left out: at a box, at an arrow, at the whole, and at a number the picture does not have', () => {
+  const said = [...'abcde'].map(text => ({ text }))
+  const notes = ['s1', 's1>s2', 'all', 'any', 's9'].map((at, i) => ({ at, text: said[i].text }))
+  const open = notes.map(n => ({ at: n.at, text: `${n.text}?` }))
+  const view = storyView(story('s1[受ける] --> s2[送る]', { notes, open }))
+  const texts = JSON.stringify([view.steps, view.whole, view.loose])
+  for (const { text } of [...notes, ...open]) assert.ok(texts.includes(`"text":"${text}"`), text)
+  assert.deepEqual(view.counts, { boxes: 2, explained: 1, open: 5, changed: 0 })
+  const step = view.steps[0]
+  assert.deepEqual([step.notes, step.open, step.arrows.map(a => [a.to, a.notes[0].text])], [[{ text: 'a' }], [{ text: 'a?' }], [['s2', 'b']]], 'what is not settled stands with the box it is about')
+})
+
+test('against its base: what came, went and changed is told at its box, what was said before included', () => {
+  const base = story('s1[受ける] --> s2[決める]\ns2 -->|はい| s3[送る]\ns2 -->|いいえ| s4[断る]', { trouble: '遅い', notes: [{ at: 's1', text: '紙' }, { at: 's2', text: '部長' }, { at: 's2>s3', text: '急ぎ' }] })
+  const now = story('s1[受ける] --> s5[自動で決める]\ns5 -->|はい| s3[送る]\ns5 -->|いいえ| s4[断る]', { notes: [{ at: 's1', text: '画面' }], from: [{ at: 's5', was: ['s2'] }] })
+  const view = storyView(now, base)
+  assert.deepEqual(view.steps.map(s => [s.at, s.change]), [['s1', 'changed'], ['s2', 'gone'], ['s5', 'added'], ['s3', undefined], ['s4', undefined]])
+  assert.deepEqual(view.steps[0].notes, [{ text: '紙', change: 'gone' }, { text: '画面', change: 'added' }])
+  assert.deepEqual([view.steps[1].notes.map(n => n.text), view.steps[1].related, view.steps[2].related], [['部長', '急ぎ'], ['s5'], ['s2']])
+  assert.deepEqual([view.counts.changed, view.troubleWas, view.pictureChanged], [4, '遅い', true])
+})
+
+test('an arrow between boxes that stayed is a change of the box it leaves', () => {
+  const base = story('s1[a] -->|はい| s2[b]\ns1 --> s3[c]')
+  const view = storyView(story('s1[a] -->|急ぎ| s2[b]\ns2 --> s3[c]'), base)
+  assert.deepEqual(view.steps.filter(s => s.change).map(s => [s.at, s.arrows.map(a => [a.to, a.change, a.words, a.wasWords])]),
+    [['s1', [['s2', 'changed', '急ぎ', 'はい'], ['s3', 'gone', '', undefined]]], ['s2', [['s3', 'added', '', undefined]]]])
+  assert.deepEqual([storyView(base, base).counts.changed, storyView(base, base).pictureChanged], [0, false])
+})
+
+test('the list alone tells where to go: at every parting, and where the next step is not the next one here', () => {
+  const view = storyView(story('s1[a] --> s2[b]\ns2 -->|はい| s3[c]\ns2 -->|いいえ| s4[d]\ns3 --> s5[e]\ns4 --> s5'))
+  assert.deepEqual(view.steps.map(s => [s.at, s.arrows.map(a => `${a.words}>${a.to}`), s.bare]),
+    [['s1', [], true], ['s2', ['はい>s3', 'いいえ>s4'], true], ['s3', ['>s5'], true], ['s4', [], true], ['s5', [], true]])
+})
+
+test('a group comes whole in the list, where its first box is', () => {
+  const view = storyView(story('subgraph g[控え]\ns1[a]\ns3[c]\nend\ns1 --> s2[b]\ns2 --> s3'))
+  assert.deepEqual(view.steps.map(s => [s.at, s.groups.map(g => g.words)]), [['s1', ['控え']], ['s3', ['控え']], ['s2', []]])
+})
