@@ -10,7 +10,8 @@ import { approveApproval, getApproval, placeAskedSkill, sameAsApproval, sendBack
 import { useAppStore } from '../../../stores/appStore'
 import { SKILL_PLACED } from '../../../../shared/skill-asks'
 import { putApproval } from '../approvalStore'
-import { answerHint, approvable, changeAlerts, dayText, endedAstray, hasDetails, pressFinished, type ApprovalPress } from '../approvalCard'
+import { PRESSED_REASON } from '../../../../../shared/core/prepared-press'
+import { answerHint, approvable, askForReasonText, changeAlerts, dayText, endedAstray, hasDetails, pressFinished, startingReason, type ApprovalPress } from '../approvalCard'
 import { useApproval } from '../hooks/useApproval'
 import { useUnknownResult } from '../hooks/useUnknownResult'
 import { unknownMessage, type PressOutcome, type UnknownWords } from '../unknownResult'
@@ -78,7 +79,7 @@ export const ApprovalCard = memo(function ApprovalCard({ card, outbound, skillPl
   // A press whose answer never came: no press is offered until a read says what happened (never sent twice).
   // (Kept per request, not per card: a card shown again or a second card of it offers no press either.)
   const unknown = useUnknownResult<{ kind: ApprovalPress; before: ApprovalView['state'] }>(key)
-  const reason = edited ?? view?.proposedReason ?? ''
+  const reason = edited ?? (view ? startingReason(view) : '')
   const locked = busy || unknown.unsure !== null
 
   /** One read of the request: whether the press moved it from `before` (null: it could not be read). */
@@ -184,6 +185,9 @@ export const ApprovalCard = memo(function ApprovalCard({ card, outbound, skillPl
   const mustChoose = canAnswer && similarItems.length > 0 && !distinct
   const answering = canAnswer && !unknown.unsure
   const reasonEmpty = reason.trim() === ''
+  const askReason = askForReasonText(view)
+  // The word it starts with when no reason is shown approves; a send-back says why in the approver's own words.
+  const ownWords = !reasonEmpty && reason !== PRESSED_REASON
   const hint = answering ? answerHint({ mustChoose, reasonEmpty, rulesChanged: !approvable(view) }) : null
   const skillView = view.skill ? { ...view, skill: view.skill } : null
   const press = skillView
@@ -203,7 +207,7 @@ export const ApprovalCard = memo(function ApprovalCard({ card, outbound, skillPl
       alerts={astray ? [stateLine(view, names), ...changeAlerts(view)] : changeAlerts(view)}
       primary={answering ? press : placeAgain ? <Button variant="primary" disabled={locked} onClick={() => void placeSkill(view)}>もう一度置く</Button> : undefined}
       others={answering
-        ? <Button aria-describedby={hint ? hintId : undefined} disabled={busy || reasonEmpty} onClick={() => void act('send-back', view)}>{skillView ? '断る' : '差し戻す'}</Button>
+        ? <Button aria-describedby={hint ? hintId : undefined} disabled={busy || !ownWords} onClick={() => void act('send-back', view)}>{skillView ? '断る' : '差し戻す'}</Button>
         : canWithdraw && !canAnswer ? <Button disabled={locked} onClick={() => void act('withdraw', view)}>取り下げる</Button> : undefined}
       note={hint ? <span id={hintId}>{hint}</span> : undefined}
       actionsStay={answering}
@@ -215,13 +219,14 @@ export const ApprovalCard = memo(function ApprovalCard({ card, outbound, skillPl
       {view.similar && <DuplicateCheck view={view} names={names} chosen={distinct} actable={(canAnswer || canWithdraw) && !unknown.unsure} locked={locked}
         linkMeeting={linkMeeting} onLinkMeeting={setLinkMeeting} onSame={id => void sameAs(id)}
         onDistinct={() => setDistinctFor(view.hash)} onChooseAgain={() => setDistinctFor(null)} />}
+      {askReason && <p className="mt-2 text-small text-text-muted">{askReason}</p>}
       {!canAnswer && view.proposedReason && <p className="mt-2 text-small text-text-muted">{view.requestedByAi ? 'AI のまとめ（参考）' : 'お願いした人のまとめ'}：{view.proposedReason}</p>}
       {message && <div role="alert" className={`mt-2 rounded-control border px-2 py-1.5 text-small ${STATE_BOX[message.tone]}`}>{message.text}</div>}
       {waiverAsk && <OkWaiverAsk companyId={card.companyId} ask={waiverAsk} onAnswered={what => { if (what === 'declined') callbacks.current.onDone?.() }} onOpenList={() => setWaiverList(true)} />}
       {waiverList && <OkWaiversDialog companyId={card.companyId} onClose={() => setWaiverList(false)} />}
       {unsureBox}
       {answering && <label className="mt-3 block text-small text-text-muted">
-        {skillView ? '理由（断るときは、お願いした人に届きます）' : '理由'}
+        {skillView ? '理由（断るときは、お願いした人に届きます）' : view.reasonHidden && !view.proposedReason ? '理由（差し戻す時は、書き換えてください）' : '理由'}
         {view.proposedReason && edited === null && <span className="ml-1">{view.requestedByAi ? '（AI の下書き。直せます）' : '（お願いした人の下書き。直せます）'}</span>}
         <textarea value={reason} onChange={e => setEdited(e.target.value)} rows={2} maxLength={2000}
           className="mt-1 w-full rounded-control border border-border-control bg-bg p-2 text-body text-text focus:border-focus-border focus:outline-none" />

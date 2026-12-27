@@ -158,6 +158,8 @@ function approvalDetail(a) {
   if (a.contentHidden) {
     box.append(el('div', 'line', (a.recordGone ? '対象の記録が消されたため、中身を出していません。' : '対象の記録を今は読めないため、中身を出していません。') + (a.viewerIsRequester ? '' : '差し戻しはできます。')))
   }
+  // The meeting it rests on is not theirs to read now (client approvalCard.ts `askForReasonText`).
+  if (a.reasonHidden) box.append(el('div', 'line', (a.proposedReason ? '根拠' : '理由') + 'は、頼んだ人に聞いてください。'))
   for (const c of a.changes || []) box.append(row(c.label, c.beforeShown + ' → ' + c.afterShown))
   const glance = a.glance || null
   for (const x of (glance && glance.steady) || []) box.append(row(x.label, x.shown + '（変わりません）'))
@@ -202,7 +204,8 @@ function approvalCard(item) {
     // The request's draft reason, as the app's card starts with it: changed or pressed as it is (the server tells an
     // unchanged draft from the approver's own words). No draft: an empty field, as before.
     const draft = typeof a.proposedReason === 'string' ? a.proposedReason : ''
-    reason.value = draft
+    // Kept from them: the word that approves, never one to send back with (the server refuses it; client `startingReason`).
+    reason.value = draft || (a.reasonHidden ? '内容を確かめて押しました' : '')
     const detail = approvalDetail(a)
     // An OK request (`okRequest`): approved here only with its reasons drawn above the button, and only while the rules are
     // the ones it was asked under; else no ［承認する］, and where to do it instead (sending back stays).
