@@ -21,6 +21,8 @@ const story = (over: Partial<WorkStory> = {}): WorkStory => ({
   notes: [{ at: 's1', text: '口頭で来る' }, { at: 's1', text: 'たまにメール' }, { at: 's2>s4', text: '残り2個から' }], open: [{ at: 's4', text: '推測：上限がある' }], from: [], ...over,
 })
 
+type Place = { at: string; notes: unknown[]; open: unknown[]; picture_lines?: string[] }
+type Answer = { [field: string]: unknown; code?: string; error: string; rev: number; next_number: string; bare: Array<{ at: string }>; places: Place[]; cut: string }
 type Draft = { rev: number; base: number | null; story: WorkStory } | null
 /** The server as the tools see it: a draft with its rev, versions, and what was asked of it. */
 function world(draft: Draft, opts: { versions?: Record<number, WorkStory>; beforePut?: (w: { draft: Draft }) => void; fail?: string; scope?: 'read' | 'act'; bound?: boolean } = {}) {
@@ -44,7 +46,7 @@ function world(draft: Draft, opts: { versions?: Record<number, WorkStory>; befor
     },
   }
   const tools = createWorkStoryTools(access)
-  const run = async (name: string, input: unknown) => JSON.parse(await tools!.execute(name, input)) as Record<string, any>
+  const run = async (name: string, input: unknown) => JSON.parse(await tools!.execute(name, input)) as Answer
   return { state, tools, write: (input: unknown) => run('work_story_write', input), read: (input: unknown) => run('work_story_read', input) }
 }
 
@@ -59,7 +61,7 @@ test('only what is handed over changes: the rest of what the person said is save
     notes: [{ at: 's2>s4', text: '残り2個から' }, { at: 's3', text: '控えは紙' }, { at: 's1', text: '口頭で来る' }, { at: 's1', text: '月に4回' }],
   }) })
   assert.deepEqual(said.replaced, [{ kind: 'notes', at: 's1', was: ['たまにメール'] }])
-  assert.deepEqual(said.bare.map((b: { at: string }) => b.at), ['s2', 's5', 's4'])
+  assert.deepEqual(said.bare.map(b => b.at), ['s2', 's5', 's4'])
   assert.equal(said.next_number, 's6')
 })
 
@@ -113,7 +115,8 @@ test('after handing over: the first change starts from the newest version, and a
 })
 
 test('making one: the record is linked by its id; no answer from the server is never said to be a failure', async () => {
-  const { format: _, from: __, ...create } = story()
+  const { title, trouble, flow, notes, open } = story()
+  const create = { title, trouble, flow, notes, open }
   const w = world(null)
   const said = await w.write({ create })
   assert.equal(said.link, `[架空の備品の注文](acb-record:${ID})`)
@@ -138,7 +141,7 @@ test('reading: a box comes with its arrows and the lines of the picture it is in
   assert.ok(whole.too_long && !('story' in whole))
   assert.deepEqual([whole.flow, whole.trouble, whole.from, whole.explained_at], [story().flow, '毎回聞かれる', [{ at: 's4', was: ['s9'] }], ['s1', 's2', 's3']])
   const some = await long.read({ id: ID, at: ['s1', 's2', 's3'] })
-  assert.deepEqual([some.places.map((p: { at: string }) => p.at), some.not_read], [['s1'], ['s2', 's3']])
+  assert.deepEqual([some.places.map(p => p.at), some.not_read], [['s1'], ['s2', 's3']])
   assert.match((await world({ rev: 1, base: null, story: story({ notes: [{ at: 's1', text: 'あ'.repeat(90_000) }] }) }).read({ id: ID, at: ['s1'] })).cut, /途中まで/)
 })
 

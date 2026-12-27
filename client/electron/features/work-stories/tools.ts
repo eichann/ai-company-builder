@@ -8,7 +8,7 @@ import { RECORD_ID_RE } from '../../../../shared/core/records'
 import { numberCheck, readFlow, workStoryProblems, WORK_STORY_FORMAT, type WorkStory } from '../../../../shared/core/work-story'
 import { recordToolDisplay } from '../../../shared/acb-tool-displays'
 import { recordMentionHref } from '../../../shared/record-mentions'
-import { RecordsApiError, type RecordTurnAccess } from '../../records/api'
+import type { RecordTurnAccess } from '../../records/api'
 import type { ExtraRecordTools, RecordToolDescriptor } from '../../records/tools'
 import { applyStoryChanges, nextNumber, spot, type Replaced, type StoryChanges } from './changes'
 
@@ -76,6 +76,9 @@ interface StoryView {
 /** What the caller writes on from: their draft, or the newest 「今の姿」 handed over. */
 interface Standing { story: WorkStory; rev: number; base: number | null; baseStory: WorkStory | null; newest: number | null }
 
+/** The code of a `RecordsApiError` (records/api.ts), told by its shape: a feature does not load the records' code. */
+const codeOf = (error: unknown): string | null => { const code = (error as { code?: unknown } | null)?.code; return typeof code === 'string' ? code : null }
+
 const err = (error: string, code: string, more: object = {}) => JSON.stringify({ error, code, ...more })
 
 export function createWorkStoryTools(access: RecordTurnAccess, signal?: AbortSignal, newId: () => string = randomUUID): ExtraRecordTools | null {
@@ -113,7 +116,7 @@ export function createWorkStoryTools(access: RecordTurnAccess, signal?: AbortSig
       const from = await standing(id)
       if (!from) return err('この仕事の説明には、続きを書ける文がありません。', 'NOTHING_TO_CHANGE')
       const done = applyStoryChanges(from.story, changes, { rev: from.rev, base: from.baseStory })
-      if (!done.ok) { const { ok: _, ...said } = done; return JSON.stringify(said) }
+      if (!done.ok) return JSON.stringify(done)
       const takes = JSON.stringify(done.replaced)
       if (meant !== null && takes !== meant) return err('同じ所が、ほかの相談で書き変わりました。もう一度読んでから直してください。何も変えていません。', 'DRAFT_MOVED')
       try {
@@ -123,7 +126,7 @@ export function createWorkStoryTools(access: RecordTurnAccess, signal?: AbortSig
           ...(from.newest !== null && from.newest !== from.base ? { newer_version: from.newest } : {}),
         })
       } catch (error) {
-        if (meant !== null || !(error instanceof RecordsApiError) || error.code !== 'DRAFT_MOVED') throw error
+        if (meant !== null || codeOf(error) !== 'DRAFT_MOVED') throw error
         meant = takes
       }
     }
@@ -152,10 +155,11 @@ export function createWorkStoryTools(access: RecordTurnAccess, signal?: AbortSig
         if (input.id && input.changes && !input.create) return await change(input.id, input.changes)
         return err('新しく作る時は create だけ、直す時は id と changes を渡してください。', 'BAD_INPUT')
       } catch (error) {
-        if (!(error instanceof RecordsApiError)) throw error
+        const code = codeOf(error)
+        if (code === null || !(error instanceof Error)) throw error
         // No answer to a write: it may have been saved. Never said to have failed.
-        const unsure = spec === WRITE && (error.code === 'OFFLINE' || error.code === 'SERVER_ERROR')
-        return err(unsure ? '書けたかどうかを確かめられませんでした。もう一度書く前に、work_story_read か records_query で今の姿を確かめてください。' : error.message, error.code)
+        const unsure = spec === WRITE && (code === 'OFFLINE' || code === 'SERVER_ERROR')
+        return err(unsure ? '書けたかどうかを確かめられませんでした。もう一度書く前に、work_story_read か records_query で今の姿を確かめてください。' : error.message, code)
       }
     },
   }
