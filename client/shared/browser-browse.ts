@@ -14,6 +14,7 @@
  */
 import { outsideValue, type OutsideValue } from '../../shared/core/outside-text'
 import { browserRunAddressPattern, browserRunLabel, type BrowserRunLogStep } from '../../shared/core/browser-run-log'
+import { isSecretFieldName } from '../../shared/core/browser-recording'
 import { BROWSER_RUN_BUDGETS } from '../../shared/core/browser-run-budget'
 import type { BrowserCard } from '../../shared/core/browser-card'
 import { browserOverrideMethod, browserSkillQueryHasPlaceholder, browserSkillQueryProblem } from '../../shared/core/browser-skill'
@@ -99,6 +100,8 @@ const L = BROWSER_BROWSE_LIMITS
 export const BROWSER_ELEMENT_ROLES = ['link', 'button', 'textbox', 'password', 'select', 'checkbox', 'radio', 'tab', 'option', 'item', 'file', 'other'] as const
 export type BrowserElementRole = typeof BROWSER_ELEMENT_ROLES[number]
 
+/** The hidden fields read of one form, and the longest name and value (a longer one is a page's own state, not compared). */
+export const BROWSER_FORM_CARRIES = { fields: 60, name: 80, value: 500 }
 /** One element the operator may use, as the window's isolated world saw it. A password field's value is never read. */
 export interface BrowserBrowseElement {
   ref: number
@@ -107,7 +110,11 @@ export interface BrowserBrowseElement {
   /** A link's path when it stays on the domain. */
   path?: string
   /** Where a form's button sends (`POST`), when it stays on the domain; `query`: what follows the `?`, `as`: the method its `_method` names; `cannotPlan`: a plan cannot name one of them, so it is left out (browser-form-sends.ts). */
-  sends?: { path: string; query?: string; as?: string; cannotPlan?: true }
+  sends?: {
+    path: string; query?: string; as?: string; cannotPlan?: true
+    /** What the form sends that the page does not show, by name (never a secret's): the operator is told the names, the values stay with the app (browser-form-sends.ts). */
+    carries?: Array<[name: string, values: string[]]>
+  }
   /** A text field's current value (never a password's). */
   value?: string
   options?: string[]
@@ -681,7 +688,8 @@ export function readBrowserPageSnapshot(text: unknown, host: string): BrowserPag
       const [at] = to.split('?', 1), query = to.slice(at.length + 1), as = Array.isArray(e.sends.as) ? e.sends.as.map(v => browserOverrideMethod(String(v))) : []
       const named = { query: query !== '' && browserSkillQueryProblem(query) === null && !browserSkillQueryHasPlaceholder(query), as: as.length === 1 && /^(PUT|PATCH|DELETE)$/.test(as[0]) }
       const cannot = (to !== at && !named.query) || (as.length > 0 && !named.as)
-      el.sends = { path: at, ...(named.query ? { query } : {}), ...(named.as ? { as: as[0] } : {}), ...(cannot ? { cannotPlan: true } : {}) }
+      const carries = (Array.isArray(e.sends.carries) ? e.sends.carries : []).filter((c): c is [string, string[]] => Array.isArray(c) && typeof c[0] === 'string' && !isSecretFieldName(c[0]) && Array.isArray(c[1]) && c[1].every(v => typeof v === 'string'))
+      el.sends = { path: at, ...(named.query ? { query } : {}), ...(named.as ? { as: as[0] } : {}), ...(cannot ? { cannotPlan: true } : {}), ...(carries.length > 0 ? { carries } : {}) }
     }
     if (role !== 'password' && typeof e.value === 'string' && e.value !== '') el.value = oneLine(e.value, L.name)
     if (role === 'select' && Array.isArray(e.options)) {
@@ -1069,7 +1077,7 @@ export function pageMaterial(p: BrowserPageSnapshot): unknown {
     elements: p.elements.map(e => ({
       ref: e.ref, role: e.role, name: o(e.name),
       ...(e.path !== undefined ? { path: o(e.path) } : {}),
-      ...(e.sends ? { sendsTo: { method: 'POST', path: o(e.sends.path), ...(e.sends.query ? { query: o(e.sends.query) } : {}), ...(e.sends.as ? { _method: e.sends.as } : {}) } } : {}),
+      ...(e.sends ? { sendsTo: { method: 'POST', path: o(e.sends.path), ...(e.sends.query ? { query: o(e.sends.query) } : {}), ...(e.sends.as ? { _method: e.sends.as } : {}), ...(e.sends.carries ? { hidden: e.sends.carries.map(([name]) => o(name)) } : {}) } } : {}),
       ...(e.value !== undefined ? { value: o(e.value) } : {}),
       ...(e.options ? { options: e.options.map(o) } : {}),
       ...(e.optionsLeftOut ? { optionsLeftOut: optionsLeftOutWords(e.optionsLeftOut) } : {}),

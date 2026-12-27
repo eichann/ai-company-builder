@@ -38,6 +38,7 @@ import { browserWriteAnswerKind, browserWriteTarget } from '../../../../shared/c
 import type { BrowserFramePermit, BrowserFramePermitRequest } from '../../../../shared/types/browser-frames'
 import type { BrowserLinesAnswer } from './lines-api'
 import { enteredTimes, unseenFields } from '../../../shared/browser-entered'
+import type { CarriedElsewhere } from '../../../shared/browser-form-sends'
 import { unnamedTargets } from '../../../shared/browser-plan-targets'
 import type { BrowserWriteAsk } from '../../../shared/browser-line-writes'
 import { browserHeldWriteFingerprint } from '../../../../shared/core/browser-press'
@@ -197,6 +198,8 @@ export interface FrameWriterDeps {
   application?: () => WriterApplication | null
   /** The values the person gave or saw in the preview, by name: what names a field nobody declared on their card (`showAll`). */
   known?: ReadonlyArray<{ label: string; value: string }>
+  /** The hidden fields of a write that are not as in the preview (browser-form-sends.ts): asked about before it leaves. */
+  carried?: (shape: HeldWriteShape) => CarriedElsewhere[]
   /** What may name an item written to: whether the plan's card showed any, and the values that may say one (absent: the promise alone). */
   targets?: { shown: ReadonlySet<number>; values: ReadonlyArray<{ label: string; value: string }> }
   /** The person's own of them: one sent empty is named afterwards (`sentEmpty`). A value only seen in the preview is not: emptying it may be the task. */
@@ -475,14 +478,16 @@ export function createFrameWriter(deps: FrameWriterDeps) {
         shape, known: deps.known ?? [], fixed: frame.fields, settled,
       })
       compares?.({ fields: Object.keys(c.fields).length, entered: entered.length, asked: unseen.length })
-      if (verdict.kind === 'ask' || unseen.length > 0) {
+      const carriedId = (e: CarriedElsewhere) => `carried ${JSON.stringify([shape.path, shape.query, e.name, e.now])}`
+      const carried = frame.confirm === 'person' ? [] : (deps.carried?.(shape) ?? []).filter(e => !settled.has(carriedId(e)))
+      if (verdict.kind === 'ask' || unseen.length > 0 || carried.length > 0) {
         const outside = verdict.kind === 'ask' ? verdict : { fields: [], targets: [], values: [] }
         // Asked once on the card while the page's request waits (no permit yet); only the person's 「書いてよい」 goes on.
         const segments = browserPathSegments(shape.path)
         const askValues = outside.values.map(f => [f, (shape.fields.get(f) ?? []).map(browserValueText).join('、')] as const)
         // As the ［申請する］ card: what the person reads is what is sent — a name or value with a character that hides or
         // turns text around is refused, never asked about (review of #1651).
-        const showable = !unseen.some(u => u.secret) && [...outside.fields, ...outside.targets.map(i => segments[i] ?? ''), ...askValues.flat(), ...unseen.flatMap(u => [u.label, u.value])].every(pressValueShowable)
+        const showable = !unseen.some(u => u.secret) && [...outside.fields, ...outside.targets.map(i => segments[i] ?? ''), ...askValues.flat(), ...unseen.flatMap(u => [u.label, u.value]), ...carried.flatMap(e => (e.brief ? [e.name, e.was, e.now] : [e.name]))].every(pressValueShowable)
         if (!showable) {
           keep({ line, outcome: 'refused', status: null, sent: null, path: null, answerText: null, why: 'unreadable' }, 'refused')
           return fail
@@ -493,6 +498,7 @@ export function createFrameWriter(deps: FrameWriterDeps) {
           ...outside.fields.map(CW.askField),
           ...outside.targets.map(i => CW.askTarget(segments[i] ?? '')),
           ...askValues.map(([f, v]) => CW.askValue(f, v)),
+          ...carried.map(CW.askCarried),
         ]
         const addition: BrowserRunPromiseAddition | null = verdict.kind === 'kept' ? null : {
           frame: frame.frame, fields: outside.fields, targets: [...new Set(outside.targets.map(i => c.segments[i] as string))],
@@ -509,7 +515,7 @@ export function createFrameWriter(deps: FrameWriterDeps) {
           keep({ line, outcome: 'not-sent', status: null, sent: null, path: null, answerText: null, why: 'run-over' }, 'not-sent')
           return fail
         }
-        if (allowed) for (const u of unseen) settled.add(u.id)
+        if (allowed) for (const id of [...unseen.map(u => u.id), ...carried.map(carriedId)]) settled.add(id)
         verdict = allowed ? verdictNow() : verdict
         if (!allowed || verdict.kind !== 'kept') {
           // The person's 「書かない」 is said so; a 「書いてよい」 the server did not take is no permit (never "the person said no").

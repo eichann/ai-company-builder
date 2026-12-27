@@ -115,3 +115,48 @@ test('a form no plan can name is said before the member is asked, not after they
   const write = { method: 'POST' as const, path: '/rooms/{n}', max: 1, fields: {} }
   assert.deepEqual([forms.cannotSend([write]), forms.cannotSend([{ ...write, fields: { _method: 'PUT' } }]), forms.cannotSend([{ ...write, path: '/halls/{n}' }])], [false, true, false])
 })
+
+/** A form that says by a hidden field which ticket it answers, with a token that is new each time. */
+const answers = (id: string, token = 'k-1') => `<form method="post" action="/tickets/reply"><input type="hidden" name="ticket_id" value="${id}"><input type="hidden" name="authenticity_token" value="s-1">
+  <input type="hidden" name="visit" value="${token}"><input type="hidden" name="both" value="x"><input name="both"><textarea name="body"></textarea><button>返信する</button></form>`
+const REPLY = { method: 'POST' as const, path: '/tickets/reply', max: 1, fields: {} }
+function shapeSent(body: string) {
+  const { url, body: text } = sent(body)
+  const held = readHeldWrite({ method: 'POST', url, host: HOST, contentType: 'application/x-www-form-urlencoded', body: { kind: 'text', text } })
+  assert.ok(held.ok)
+  return held.shape
+}
+
+test('the operator is told the names of what a form sends unseen, never a value of it nor a secret\'s name', () => {
+  const material = pageMaterial(shown(answers('T-4471', 'k-secret')).page)
+  const [button] = (material as { elements: Array<{ sendsTo?: { hidden?: Array<{ outside: string }> } }> }).elements.filter(e => e.sendsTo)
+  assert.deepEqual(button.sendsTo!.hidden!.map(h => h.outside), ['ticket_id', 'visit'])
+  for (const word of ['T-4471', 'k-secret', 's-1', 'authenticity_token']) assert.equal(JSON.stringify(material).includes(word), false, word)
+})
+
+test('a write whose hidden field is not as the preview held it is found; one that says nothing of the item, by the operator\'s word, is not', () => {
+  const forms = createFormSends()
+  forms.saw(shown(answers('4')).page)
+  assert.deepEqual(forms.elsewhere(shapeSent(answers('4', 'k-2')), ['visit']), [])
+  assert.deepEqual(forms.elsewhere(shapeSent(answers('7', 'k-2')), ['visit']), [{ name: 'ticket_id', was: '4', now: '7', brief: true }])
+  // Not said to vary: compared.
+  assert.deepEqual(forms.elsewhere(shapeSent(answers('4', 'k-2')), []).map(c => c.name), ['visit'])
+  assert.equal(forms.elsewhere(shapeSent(answers('4'.repeat(60))), ['visit'])[0].brief, false)
+  // Another address of the same page is another form.
+  assert.deepEqual(forms.elsewhere(shapeSent(answers('7').replace('/tickets/reply', '/tickets/close')), ['visit']), [])
+})
+
+test('the card says it is not known which item is written to: no form seen for an address that does not say it, or forms that held different ones', () => {
+  const forms = createFormSends()
+  assert.deepEqual([forms.unsure([REPLY], []), forms.unsure([{ ...REPLY, path: '/tickets/{n}/reply' }], [])], [true, false])
+  forms.saw(shown(answers('4')).page)
+  assert.equal(forms.unsure([REPLY], []), false)
+  forms.saw(shown(answers('4', 'k-2')).page)
+  assert.deepEqual([forms.unsure([REPLY], []), forms.unsure([REPLY], ['visit'])], [true, false])
+  forms.saw(shown(answers('7')).page)
+  assert.equal(forms.unsure([REPLY], ['visit']), true)
+  // Two items' own addresses each hold their own value.
+  const own = createFormSends()
+  for (const id of ['4', '7']) own.saw(shown(answers(id).replace('/tickets/reply', `/tickets/${id}/reply`)).page)
+  assert.equal(own.unsure([{ ...REPLY, path: '/tickets/{n}/reply' }], ['visit']), false)
+})

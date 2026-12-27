@@ -80,6 +80,6 @@ test('never more on the card than the promise takes at once; what is no pointer 
   assert.deepEqual([shownTargets([{ path: '/tickets/50', name: long }], s, [frame('/tickets/{n}/reply')]), shownTargets([{ path: '/tickets/50', name: long.slice(1) }], s, [frame('/tickets/{n}/reply')])], [[], []])
 })
 
-test('the preview is told both where a form sends and how to name what it writes to', () => {
-  for (const told of ['送るボタンの sendsTo', 'targets には、', '"write":<writes の何番目か']) assert.ok(BROWSER_OPERATOR_WORK_PREVIEW_PROMPT.includes(told), told)
+test('the preview is told where a form sends, how to name what it writes to, and which hidden fields to set apart', () => {
+  for (const told of ['送るボタンの sendsTo', 'targets には、', '"write":<writes の何番目か', 'varies には、']) assert.ok(BROWSER_OPERATOR_WORK_PREVIEW_PROMPT.includes(told), told)
 })
