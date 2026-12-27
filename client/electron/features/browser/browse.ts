@@ -193,7 +193,7 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
       entered = true
       // A Skill's reading of a page is declared: a file is no answer to it; nor to a look at what is there.
       const files = deps.receive && deps.carried && input.conversationId && !part && !look ? createFileReading({
-        store: deps.receive(), target: input.task,
+        store: deps.receive(), companyId, target: input.task,
         // How many rows, where nothing was asked for: a file is said to be of something.
         items: input.items.length > 0 ? input.items : [ROWS_LABEL], today: localMinute(new Date(now()).toISOString()).slice(0, 10),
         renew: async () => (await deps.api.runContinue(companyId, runId, { wait: true })).kind === 'ok', signal: cut.signal, current, timeLeft: () => deadline - now(),

@@ -13,12 +13,13 @@ import { createBrowserContext } from '../electron/features/browser/context'
 import { createCarriedValues } from '../electron/features/browser/carried-values'
 import { readBrowserInspectionView } from '../shared/browser-inspection'
 import { createFileReading } from '../electron/features/browser/file-reading'
-import { createReceiveStore } from '../electron/features/browser/receive-file'
+import { createReceiveStore, type EnclosedOnly } from '../electron/features/browser/receive-file'
 import { readBrowserPageSnapshot, type BrowserBrowseSurface } from '../shared/browser-browse'
 import type { ArrivingFile, BrowserFileDoor } from '../shared/browser-receive'
 
 const HOST = 'op.test', SITE = `https://${HOST}`, SECRET = '青木ひみつ'
 const CSV = `申込日,氏名,金額\n2026/12/1,${SECRET},"1,000"\n2026/12/2,井上,500\n合計,,"1,500"\n`
+const enclosed: EnclosedOnly = { mayHold: () => true, beforeUnenclosed: () => {} }
 const wait = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms))
 
 class Item extends EventEmitter implements ArrivingFile {
@@ -48,9 +49,9 @@ const hands = (body: string | Buffer, afterMs = 0): Press => (door, n) => {
 const pointing = (more: object = {}) => JSON.stringify({ fits: true, items: ['count', 'sum'], headings: 1, column: 3, asked: [{ line: 4, row: false }], key: null, condition: { kind: 'none' }, ...more })
 const click = '{"do":"click","ref":1}', done = '{"do":"done","result":"見ました","unread":[1,2]}'
 
-async function run(more: { press: Press; answers?: string[]; table?: string; rows?: string; receive?: boolean; onTable?: (signal: AbortSignal) => Promise<void> }) {
+async function run(more: { press: Press; answers?: string[]; table?: string; again?: string; items?: string[]; rows?: string; receive?: boolean; enclosed?: boolean; onTable?: (signal: AbortSignal) => Promise<void> }) {
   const root = path.join(makeTempDir('acb-file-reading-'), 'received')
-  const store = createReceiveStore({ root, mine: true, free: () => 10 ** 12 })
+  const store = createReceiveStore({ root, enclosed: { ...enclosed, mayHold: () => more.enclosed !== false }, mine: true, free: () => 10 ** 12 })
   const answers = more.answers ?? [click, done]
   let door: BrowserFileDoor | undefined, presses = 0, steps = 0
   const materials: unknown[] = [], tables: unknown[] = [], rows: unknown[] = [], cut = new AbortController()
@@ -61,10 +62,11 @@ async function run(more: { press: Press; answers?: string[]; table?: string; row
     async act(action: { do: string }) { if (action.do === 'click') { presses++; door?.over(); door?.press(1, 'mouse'); if (door) more.press(door, presses) } return { outcome: 'ok' } },
     async words() { return { lines: [{ row: true, places: ['件数', '99'] }, { row: true, places: ['合計', '99'] }], truncated: false, frames: false } },
   } as unknown as BrowserBrowseSurface
-  const finished: unknown[] = []
+  const finished: unknown[] = [], logged: unknown[] = []
+  const log = (...what: unknown[]) => { logged.push(what) }
   const wiring = wireBrowserBrowse({
     aiSwitch: () => true, userId: () => 'u-1', context: createBrowserContext({ userId: () => 'u-1', aiSwitch: () => true }), stopped: () => false,
-    window: () => surface, registered: () => true, cliPath: () => '/bin/claude', parentEnv: () => ({}), carried: createCarriedValues({ first: 1 }),
+    window: () => surface, registered: () => true, cliPath: () => '/bin/claude', parentEnv: () => ({}), carried: createCarriedValues({ first: 1 }), log: { info: log, warn: log },
     ...(more.receive === false ? {} : { receive: () => store }),
     api: {
       runStart: async () => ({ kind: 'ok', value: { runId: `bo_${'a'.repeat(32)}`, leaseMs: 120_000 } }), runContinue: async () => ({ kind: 'ok', value: {} }),
@@ -73,7 +75,7 @@ async function run(more: { press: Press; answers?: string[]; table?: string; row
     operator: () => ({
       model: 'm', resolve: async () => ({ ok: true, cli: { path: '/bin/claude', pathDirs: [] } }),
       async step(job) {
-        if (job.prompt === 'table') { tables.push(job.material); await more.onTable?.(job.signal); return { ok: true, text: more.table ?? pointing() } }
+        if (job.prompt === 'table') { tables.push(job.material); await more.onTable?.(job.signal); return { ok: true, text: (tables.length > 1 ? more.again : undefined) ?? more.table ?? pointing() } }
         if (job.prompt === 'rows') { rows.push(job.material); return more.rows === undefined ? { ok: false, code: 'failed' } : { ok: true, text: more.rows } }
         if (job.prompt === 'point') return { ok: true, text: '{"answers":[{"item":1,"line":1,"words":"99","altered":false},{"item":2,"line":2,"words":"99","altered":false}]}' }
         materials.push(job.material)
@@ -81,8 +83,8 @@ async function run(more: { press: Press; answers?: string[]; table?: string; row
       },
     }) as never,
   })
-  const got = wiring.browse({ companyId: 'company-1', conversationId: 'talk', site: HOST, task: '申込みの一覧', items: ['件数', '合計'], signal: cut.signal })
-  return { got, cut, materials, tables, rows, finished, presses: () => presses, left: () => fs.readdirSync(root, { recursive: true }).map(String).filter(f => f !== 'first'), card: (id: string) => wiring.card('u-1', 'company-1', id) }
+  const got = wiring.browse({ companyId: 'company-1', conversationId: 'talk', site: HOST, task: '申込みの一覧', items: more.items ?? ['件数', '合計'], signal: cut.signal })
+  return { got, cut, materials, tables, rows, finished, logged, presses: () => presses, left: () => fs.readdirSync(root, { recursive: true }).map(String).filter(f => f !== 'first'), card: (id: string) => wiring.card('u-1', 'company-1', id) }
 }
 const words = async (r: Awaited<ReturnType<typeof run>>) => (await r.got).words
 
@@ -177,7 +179,7 @@ test('a site too slow for the press: said once, then the button may be pressed (
   let at = 0
   const root = path.join(makeTempDir('acb-file-reading-'), 'received')
   const reading = createFileReading({
-    store: createReceiveStore({ root, mine: true, free: () => 10 ** 12 }), target: '', items: [], today: '2026-12-27', ask: async () => null, renew: async () => true,
+    store: createReceiveStore({ root, enclosed, mine: true, free: () => 10 ** 12 }), companyId: 'company-1', target: '', items: [], today: '2026-12-27', ask: async () => null, renew: async () => true,
     signal: new AbortController().signal, current: () => true, timeLeft: () => 300_000, now: () => at,
   })
   const press = async (name: string) => { const said = await reading.before({ press: name }); if (!said) { reading.door.over(); reading.door.press(1, 'mouse'); reading.door.read({ id: at, window: 1, url: SITE, type: 'xhr' }) } return said }
@@ -195,4 +197,30 @@ test('nowhere to receive one: the window is given no door', async () => {
   const r = await run({ press: () => assert.fail('a door'), receive: false })
   await r.got
   assert.doesNotMatch(JSON.stringify(r.materials), /CSV/)
+})
+
+test('how an amount is written in the file stands on the person\'s card alone: not with the consultation AI, the operator, the server or the log', async () => {
+  const csv = CSV.replace(',500\n', ',"取消 (500)"\n').replace(/合計.*\n/, '')
+  const plain = pointing({ asked: [] })
+  const r = await run({ press: hands(csv), table: plain, again: pointing({ asked: [], forms: [{ form: 1, do: 'subtract' }] }) })
+  const answer = await r.got
+  assert.ok(answer.kind === 'card')
+  assert.match(answer.words, /合計[^\n]*500/)
+  assert.match(JSON.stringify(r.tables[1]), /取消/)
+  const view = r.card(answer.runId) as { counted: { how: string[] } }
+  assert.deepEqual(view.counted.how, ['「取消 (N)」と書いた1件は、合計から引きました（N は数。AI の判断です）'])
+  for (const [where, said] of [['chat', answer.words], ['operator', r.materials], ['server', r.finished], ['log', r.logged]] as const) assert.doesNotMatch(JSON.stringify(said), new RegExp(`取消|${SECRET}`), where)
+})
+
+test('only the file asked for: the app asks how many rows by itself', async () => {
+  const r = await run({ press: hands(CSV), items: [], table: pointing({ items: ['count'], column: null }), answers: [click, '{"do":"done","result":"見ました","unread":[]}'] })
+  const answer = await r.got
+  assert.ok(answer.kind === 'card')
+  assert.match(answer.words, /件数[^\n]*2/)
+  assert.deepEqual((r.card(answer.runId) as { counted: { values: unknown[] } }).counted.values, [{ label: '件数', text: '2' }])
+})
+
+test('where a file may not lie on this computer, the reason is told and no number is', async () => {
+  const said = await words(await run({ press: hands(CSV), enclosed: false }))
+  assert.match(said, /サイトのファイル/); assert.doesNotMatch(said, /1500/)
 })

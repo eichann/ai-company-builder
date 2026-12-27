@@ -31,6 +31,8 @@ const mayBeRead = (c: TableCount): boolean => (c.ok ? c.of !== 'asked' || c.valu
 
 export function createFileReading(o: {
   store: ReceiveStore
+  /** Whose run it is. */
+  companyId: string
   target: string
   items: readonly string[]
   /** YYYY-MM-DD, on this PC's clock. */
@@ -54,7 +56,7 @@ export function createFileReading(o: {
   const slow = new Set<string>()
 
   const receiver = createFileReceiver({
-    store: o.store, accepts: ['text'], signal, current: o.current, timeLeft: o.timeLeft, ...(o.now ? { now: o.now } : {}),
+    store: o.store, companyId: o.companyId, accepts: ['text'], signal, current: o.current, timeLeft: o.timeLeft, ...(o.now ? { now: o.now } : {}),
     async use(file, fileSignal) {
       count = reading = null
       const left = () => o.timeLeft() - RECEIVE_LIMITS.spareMs
