@@ -160,6 +160,11 @@ describe('a step started by a meeting\'s minutes runs on her PC, for that meetin
     // Its tools' routes as a timed step's.
     expect(services.aiRuns.routeRefusal(alice(), run.id, 'POST /query', {})).toBeNull()
     expect(services.aiRuns.routeRefusal(alice(), run.id, 'GET /approvals', {})?.body.code).toBe('NOT_IN_STEP')
+    // Of the writes what it declares, no connector operation, no connector role.
+    const write = async (w: Json) => (await services.pluginRunGate.runWriteRefusal(alice(), { runId: run.id, conversationId: 'conv-sv-1' }, w))?.body.code ?? null
+    expect([await write({ kind: 'create', type: 'task' }), await write({ kind: 'create', type: 'decision' })]).toEqual([null, 'NOT_IN_STEP'])
+    expect([await write({ kind: 'action', type: 'deal', action: 'win' }), await write({ kind: 'own-gate' })]).toEqual(['NOT_IN_STEP', 'NOT_IN_STEP'])
+    expect(await services.pluginRunGate.allowsConnectorRole(alice(), run.id, 'mail.read')).toBe(false)
   })
 
   it('stops while its plugin is off — no claim, no call, no renew, nothing stored — and goes on once it is on again', async () => {
