@@ -298,6 +298,16 @@ it('counted in business days, what came in outside working hours counts from whe
   }
 })
 
+it('a record\'s own entries are read for when it entered its state, never the company\'s whole ledger for each (20,000 records: 23 s a run)', async () => {
+  await applied()
+  const asked: string[] = []
+  const seen = new Database(conn.serialize(), { verbose: sql => { asked.push(String(sql)) } })
+  sqliteCompanyData(seen).forCompany(CO).records.candidatePage({ types: ['supplies'], finishedSince: { since: TS, finals: [{ type: 'supplies', state: 'applying' }] } }, null, 10)
+  const sql = asked.find(q => q.includes('record_ledger l')) as string
+  const plan = (seen.prepare(`EXPLAIN QUERY PLAN ${sql}`).all() as Array<{ detail: string }>).map(p => p.detail).filter(d => / l /.test(d))
+  expect(plan).toEqual([expect.stringContaining('company_id=? AND record_id=?')])
+})
+
 it('25 people whose waits pass at the same time: a Slack message to each, one by one, none dropped for being past the twentieth', async () => {
   const people = Array.from({ length: 25 }, (_, i) => `u-many${i}`)
   USERS.push(...people)
