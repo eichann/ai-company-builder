@@ -70,7 +70,7 @@ export const REFERENCE_MEANINGS = {
     computes: 'この手順の AI が呼んでよい業務の関数（compute）の名前。書かなければ1つも呼べない。tools に records が要る',
     sends: '自動で進んだ回に AI が準備した物を、人が確かめて1回押すと、書いた順に送る（中身は下の「sends[]」と「sends の使い方」）',
     browser_skills: 'この手順が使うブラウザの手順（browser.yaml のある会社の Skill）の名前。start: person の手順だけ。サイトと書き込み先は Skill の browser.yaml に書く',
-    site_reads: '時刻か議事録で始まる手順（when）が、人がいない回にサイトで読む物：{ skill: 会社の Skill, site: 開くサイト, record: 読む相手の型, takes: { サイトに渡す項目: 記録の欄 }, gives: { 返る項目: 記録の欄（名前が違う物だけ） } }。読むだけ。AI は道具 site_read で Skill と記録を選ぶだけで（1回に3件まで）、渡す欄はここに書いた物だけ。Skill の必ず要る値（required）が読めなければ、値は1つも渡らない。Skill のサイトか渡す項目が変わったら、ここを直して担当者が受け取り直すまで読まない。tools に records が要る',
+    site_reads: '時刻か議事録で始まる手順（when）が、人がいない回にサイトで読む物：{ skill: 会社の Skill, site: 開くサイト, record: 読む相手の型, takes: { サイトに渡す項目: 記録の欄 }, gives: { 返る項目: 記録の欄（名前が違う物だけ） } }。読むだけ。AI は本体が渡す道具で Skill と記録を選ぶだけで（1回に3件まで。道具の名前は手順書に書かない）、渡す欄はここに書いた物だけ。Skill の必ず要る値（required）が読めなければ、値は1つも渡らない。Skill のサイトか渡す項目が変わったら、ここを直して担当者が受け取り直すまで読まない。tools に records が要る',
     on_sent: 'メールが送れたら、送った人が押したのと同じように進める操作の名前（for の型の操作。sends が省けないメール1つだけの、start: ai_turn の手順だけ）。例：on_sent: thanked。送る前のカードに「送ると、…に進めます」と出る。届いたか分からない時は進まず、進まなかった時はカードがそう言う。操作は、人が記録の画面から押せて、値もメモも承認も要らず、決めた事として残らない（decision: true でない）物。この手順の AI が自分で記録を動かせる操作は、actions に書けない。Slack の文では進まない',
     opens_on: '手順の記録を、出来事から自動で1件作る（for と start: ai_turn の手順だけ）。{ minutes_read: { field: 会議を入れる欄 } } で、社外の人がいて、どの記録にもつながっていない会議の議事録が読まれた時に、読んだ人の担当で、1会議に1回だけ。その後つながりが選ばれたら動かない。型には会議を入れる欄（kind: record, target: meeting）と、人の欄だけの audience が要る。作られた記録は、担当の人が押す（お願いを承認する・メールを送る）か、記録の画面で部署に出すまで、本人だけに見える。その型の手順の tools に files_write は書けない',
     runs_as: 'この手順を動かす・使う人（[{ type: role, id: 役割の名前 }] か { type: user, id: … }。役割は roles に書いたもの）。会社の管理者が選ぶ時に、その人たちが先に選ばれた形で出る（決めるのは管理者）。when の手順には書いておく',
@@ -367,7 +367,7 @@ export const STEP_TOOL_MEANINGS: Record<string, { means: string; tools: readonly
 
 /**
  * The app's other AI tools, which no unattended step has for a procedure to name: a consultation's, and what the app gives a
- * run by itself (`ask_person`, `arrival_read`: when to use them is said by the app, never by a plugin) (compared with the app's own table in
+ * run by itself (`ask_person`, `arrival_read`, `site_read`: when to use them is said by the app, never by a plugin) (compared with the app's own table in
  * tests/procedure-tools.test.ts). A procedure of an `ai_turn` step naming one is refused (procedure-tools.ts).
  */
 export const CONSULTATION_TOOLS: readonly string[] = [
@@ -378,7 +378,7 @@ export const CONSULTATION_TOOLS: readonly string[] = [
   'minutes_propose_bundle', 'minutes_read', 'nudge_propose', 'nudge_text_draft', 'proposal_folder',
   'read_consultation', 'records_ai_turn', 'records_made_documents', 'records_my_turn', 'records_propose_ask',
   'records_propose_hand', 'records_propose_paragraph', 'records_propose_settle', 'records_propose_share', 'records_undo', 'reminders_list', 'reminders_show', 'reply_context', 'request_review', 'screen_mark',
-  'search_consultations', 'tabs_list', 'tabs_restore', 'tabs_tidy', 'web_research', 'work_story_read', 'work_story_write', 'works_propose',
+  'search_consultations', 'site_read', 'tabs_list', 'tabs_restore', 'tabs_tidy', 'web_research', 'work_story_read', 'work_story_write', 'works_propose',
 ]
 
 /** The sample company's file: typed, so a key added to its type needs a line here before the kit compiles. */
