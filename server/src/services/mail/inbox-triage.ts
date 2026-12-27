@@ -243,11 +243,12 @@ export function createInboxTriage(ctx: InboxContext, ownReply: { replyCheckTasks
       const cur = fieldsOf(handle, recordId)
       if (cur.fields.assignee !== member.userId) return
       const by = { actor: INBOX_ACTOR, note: DRAFTED_BY_STEP_NOTE }
+      const refused = (moved: { ok: true } | { ok: false; reason: string }) => { if (!moved.ok) logWarn('inbox', 'a drafted reply was not handed over', { reason: logCode(moved.reason) }) }
       const existing = replyRequestsOf(handle, recordId).filter(r => r.fields.assignee === member.userId)
       for (const r of existing) {
         if (r.state !== 'preparing' && r.state !== 'checking') continue
         const moved = deps.writer.transition(member.companyId, { recordId: r.id, action: INBOX_ACTIONS.draftedByStep, expectedVersion: r.version, to: 'open', fields: { next_actor: member.userId }, ...by, notify: [member.userId] })
-        if (!moved.ok) logWarn('inbox', 'a drafted reply was not handed over', { reason: logCode(moved.reason) })
+        refused(moved)
       }
       if (cur.state !== 'received') return
       if (existing.length === 0) {
@@ -257,10 +258,11 @@ export function createInboxTriage(ctx: InboxContext, ownReply: { replyCheckTasks
           fields: { assignee: member.userId, next_actor: member.userId, occurred_at: base.occurred, due: base.guideline, guideline_due: base.guideline },
           links: { ...base.links, prepared: [draftId] }, ...by,
         })
-        if (!made.ok) { logWarn('inbox', 'no 返事のお願い for a drafted reply', { reason: logCode(made.reason) }); return }
+        refused(made)
+        if (!made.ok) return
       }
       const moved = deps.writer.transition(member.companyId, { recordId, action: INBOX_ACTIONS.judged, expectedVersion: cur.version, to: 'handled', fields: { needs_reply: true }, ...by, quiet: true })
-      if (!moved.ok) logWarn('inbox', 'a drafted reply left its message to be judged', { reason: logCode(moved.reason) })
+      refused(moved)
     },
 
     /**

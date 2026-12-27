@@ -693,7 +693,7 @@ export function createStepArrivals(deps: StepArrivalDeps) {
     },
 
     /** What the draft of this run answers and may go to; null: no run an answer started. */
-    replyBound(member: Member, runId: string): ReplyBound | null {
+    replyBound(member: Pick<Member, 'companyId' | 'userId'>, runId: string): ReplyBound | null {
       const handle = companyData.forCompany(member.companyId)
       const run = handle.aiRuns.byId(runId)
       const row = run?.subject.kind === 'step-arrival' && run.userId === member.userId ? rowOf(member.companyId, run.subject.id) : null

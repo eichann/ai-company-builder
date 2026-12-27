@@ -716,7 +716,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       subject,
       body,
       bodyDeleted: body === null,
-      ...(s.state === 'draft' && !isChat(fields) && mail.bundleId && deps.readsAnswers?.({ ...asked, role }, mail.bundleId) ? { answerRead: true as const } : {}),
+      ...(s.state === 'draft' && !isChat(fields) && mail.bundleId && deps.readsAnswers?.(member, mail.bundleId) ? { answerRead: true as const } : {}),
       linkCount: body === null ? 0 : countLinks(body),
       meetingId: mail.meetingId,
       bundleId: mail.bundleId,
@@ -2206,6 +2206,9 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       if (!row || text === null) return []
       return mailLines({ canonical: text, schedule: scheduleIn(text), to: row.to, cc: row.cc, files: row.attachments ?? [] })
     },
+
+    /** The number (Message-ID) ACB gives a send. */
+    numberOf: ourMessageId,
 
     /** The words of one version of a mail as it went out; null once retention cleared them. For a step an answer to it started. */
     wordsOf(companyId: string, messageId: string, version: number): string | null {

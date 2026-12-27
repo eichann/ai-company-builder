@@ -83,7 +83,7 @@ import { createAbsenceService } from './services/absences'
 import { createAgentStopService } from './services/agent-stops'
 import { createAgentPolicyService } from './services/agent-policy'
 import { createSecondOpinionSettingService } from './services/second-opinion-setting'
-import { createMailVisibilityService, ourMessageId, threadPointerOf } from './services/mail'
+import { createMailVisibilityService } from './services/mail'
 import { createPushChannel } from './services/push-channel'
 import { brokerCipherFromEnv } from './composition/broker-cipher'
 import { brokerVaultOver } from './composition/broker-vault'
@@ -833,7 +833,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       const bound = run ? parsePluginRunStep(run.step) : null
       if (!run || !bound) return false
       // The answer to one answer.
-      if (stepArrivals.replyBound({ companyId, userId: run.userId, role: 'member' }, runId)) return true
+      if (stepArrivals.replyBound({ companyId, userId: run.userId }, runId)) return true
       return sendsOneMail((await plugins.stepSends(companyId, bound.pluginId).catch(() => null))?.sends(bound.step))
     },
     replyBound: (member, runId) => stepArrivals.replyBound(member, runId),
@@ -1041,10 +1041,10 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       ids: shared.ids, transactions: shared.transactions, oneStepFrom: records.oneStepFrom, readByAllReaders: records.readByAllReaders, claimRun: aiRuns.claimArrival,
       runsByItself: (companyId, userId, stepKey) => autoRunOf(companyId, userId) === 'on' && !stepSwitchStops(companyId, userId, stepKey),
       tell: (companyId, notices) => { notifications.tellStepNotStarted(companyId, notices) },
-      ourNumber: ourMessageId,
+      ourNumber: (sendId, from) => outboundMail.numberOf(sendId, from),
       readMail: async (companyId, userId, sourceRef) => {
-        const at = threadPointerOf({ source_ref: sourceRef })
-        return at?.kind === 'mail' && at.messageId ? coreConnectors.roleProviders.mailReader.getMessage(companyId, userId, at.messageId) : { ok: false }
+        const id = inboxLane.inbox.mailAt(sourceRef)
+        return id ? coreConnectors.roleProviders.mailReader.getMessage(companyId, userId, id) : { ok: false }
       },
       sentWords: (companyId, messageId, version) => outboundMail.wordsOf(companyId, messageId, version),
       appTakesReplies: (companyId, userId) => meetsMinimumAppVersion(repos.clientActivity.forCompany(companyId).get(userId)?.client_version, MAIL_REPLY_APP_VERSION),
