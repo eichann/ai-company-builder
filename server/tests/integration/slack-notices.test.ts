@@ -263,6 +263,19 @@ waits:
     expect(sent).toEqual(['wait-first', ...turns.slice(0, 20).map(t => t.userId), 'wait-last'])
   })
 
+  it('a turn told once is told again by a later notice of the same version (its day comes), not by one of an older version', async () => {
+    const { id } = ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title: '提案書', fields: { assignee: 'u-bob' } })).record
+    ok(await engine.act(m('u-bob'), HUMAN, id, 'start', { expectedVersion: 1 }))
+    const row = (kind: NotificationRow['kind'], recordVersion: number): NotificationRow =>
+      ({ id: kind, userId: 'u-bob', kind, recordId: id, recordVersion, action: '', actorId: null, actorKind: null, dedupeKey: null, createdAt: TS, readAt: null })
+    await dms()
+    fake.posted.length = 0
+    expect(await deliverNow([row('asked', 2)])).toBe(1)
+    expect(await deliverNow([row('due_tomorrow', 2)])).toBe(1)
+    expect(await deliverNow([row('asked', 1)])).toBe(0)
+    expect(fake.posted).toHaveLength(2)
+  })
+
   it('a turn that reaches nobody, told to a manager, is not the manager\'s turn: in ACB only', async () => {
     covers = { 'u-admin': 'nobody' }
     managers = ['u-bob']
