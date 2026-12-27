@@ -16,6 +16,7 @@ import { createRecordsApi } from '../electron/records/api'
 import { createRunRegistry } from '../electron/records/runs'
 import { createJobReportTools } from '../electron/features/ai-turns/job-report-tool'
 import { jobStepFirstMessage, jobStepToolAccess, parseJobTurn } from '../shared/ai-turn-steps/job'
+import { registerAiTurnsIpc } from '../electron/features/ai-turns/ipc'
 
 const COMPANY = 'acme'
 const OCC = `occ.${'3'.repeat(32)}`
@@ -306,4 +307,20 @@ test('a run that did not read all it set out to is not done: given back when a l
     assert.equal((finish[0].body.failure as { class?: string } | undefined)?.class, failure)
     assert.equal((await claims.settle(COMPANY, OCC)).outcome, settled)
   }
+})
+
+test('the window the member let a run use reaches its claim from the main window alone, and only as names of sites', async () => {
+  const handlers = new Map<string, (...args: unknown[]) => unknown>()
+  const lent: unknown[] = []
+  registerAiTurnsIpc({ handle: (channel: string, fn: (...args: unknown[]) => unknown) => { handlers.set(channel, fn) } } as never, {
+    claims: { claim: async (...args: unknown[]) => { lent.push(args[6]); return { claimed: false, reason: 'taken' } } } as never,
+    isMainWindow: id => id === 1, paths: { validate: (p: string) => p } as never,
+  })
+  const claim = (sender: number, windows?: unknown) => handlers.get('aiTurns:claim')!({ sender: { id: sender } }, COMPANY, OCC, 1, 'conv-step-0012', null, null, windows)
+  await claim(1, ['supplier.example.com', 7, null])
+  await claim(1)
+  await claim(1, 'supplier.example.com')
+  assert.deepEqual(lent, [['supplier.example.com'], [], []])
+  assert.deepEqual(await claim(2, ['supplier.example.com']), { claimed: false, reason: 'not-allowed' })
+  assert.equal(lent.length, 3)
 })

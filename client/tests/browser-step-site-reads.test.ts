@@ -15,7 +15,7 @@ import assert from 'node:assert/strict'
 import { createBrowserContext } from '../electron/features/browser/context'
 import { createCarriedValues } from '../electron/features/browser/carried-values'
 import type { PreviewOperator } from '../electron/features/browser/preview'
-import { createStepSiteReads, SITE_READ_AGAIN_MS, SITE_READS_PER_RUN, SITE_READ_WORDS as W, SITE_WINDOW_AGAIN_MS } from '../electron/features/browser/step-site-reads'
+import { createStepSiteReads, goesOnAlone, SITE_READ_AGAIN_MS, SITE_READS_PER_RUN, SITE_READ_WORDS as W, SITE_WINDOW_AGAIN_MS } from '../electron/features/browser/step-site-reads'
 import { createRecordsApi } from '../electron/records/api'
 import { createRecordTools } from '../electron/records/tools'
 import type { StepSiteRead } from '../../shared/core/step-site-reads'
@@ -53,7 +53,7 @@ const COMPANY = 'company-1', CONVERSATION = 'conv-run-1'
 type Way = 'free' | 'window-open' | 'need-login' | 'not-listed'
 
 /** Everything but the site's window, the server and the AI is the app's own. */
-async function world(type: keyof typeof TYPES, answers: (string | ((page: PointPage) => string))[], over: { key?: string; operation?: (yaml: string) => string; signedOut?: boolean; lent?: boolean; recordType?: string; onStep?: (w: { person: boolean }) => void } = {}) {
+async function world(type: keyof typeof TYPES, answers: (string | ((page: PointPage) => string))[], over: { key?: string; operation?: (yaml: string) => string; signedOut?: boolean; lent?: boolean; /** How long the operator takes for each answer (ms). */ pace?: number; recordType?: string; onStep?: (w: { person: boolean }) => void } = {}) {
   const made = MADE_SITES[type === 'delivery' ? 'orders' : 'papers']
   const read = READS[type]
   const id = `${type}-abcdef12`
@@ -79,6 +79,7 @@ async function world(type: keyof typeof TYPES, answers: (string | ((page: PointP
       materials.push(job.material)
       over.onStep?.(now)
       if (now.person) await new Promise<void>(resolve => job.signal.addEventListener('abort', () => resolve(), { once: true }))
+      if (over.pace) await new Promise(r => setTimeout(r, over.pace))
       const a = answers[at++] ?? '{"do":"stop","why":"blocked","unread":[]}'
       return { ok: true, text: typeof a === 'string' ? a : a(pointPage(await surface.words!() as never)) }
     },
@@ -251,8 +252,9 @@ test('no login: later, and the person is told until the telling arrived — then
 
 test('asked for several at once: one after another, each read whole, and the window each opened is closed after it', async () => {
   for (const [n, apart] of [[2, 0], [3, 0], [2, 60]] as const) {
-    const w = await world('delivery', Array.from({ length: n }, () => ORDER).flat())
-    const said = await Promise.all(Array.from({ length: n }, async (_, i) => { await new Promise(r => setTimeout(r, i * apart)); return w.ask() }))
+    const w = await world('delivery', Array.from({ length: n }, () => ORDER).flat(), { pace: 40 })
+    // The others are asked for while the first is still being read.
+    const said = await Promise.all(Array.from({ length: n }, async (_, i) => { if (i * apart > 0) await new Promise(r => setTimeout(r, i * apart)); return w.ask() }))
     for (const words of said) assert.match(words, /<<読んだ値\d+>>「出荷日」/, `${n} / ${apart}: ${words}`)
     assert.deepEqual([w.runs.length, w.now.opened, w.now.closed, w.left()], [n, n, n, null])
   }
@@ -307,10 +309,11 @@ test('a value it could do without was not read: the others go in, and which fiel
 /** The operator's own word for what a choice it points at means, as it gives it where the words are not the Skill's. */
 const meant = (path: string, ...where: Parameters<typeof points>) => [go(path), DONE, (page: PointPage) => points(...where)(page).replace('"altered":false}', '"altered":false,"means":"shipped"}')]
 
-test('read where the page is written another way than the Skill says: it goes in, and is named for the person', async () => {
+test('read where the page is written another way than the Skill says: with the thing\'s number not seen beside it, it is not read', async () => {
   const w = await world('delivery', meant('/orders?page=1', ['42', '出荷済み'], ['42', '2026/12/20'], ['42', '3']), { operation: y => y.replace('heading: [出荷状況]', 'heading: [配送]') })
-  assert.match(await w.ask(), /読んだ値1/)
-  assert.deepEqual([w.left(), w.looser()], [null, ['出荷の状態']])
+  assert.equal(await w.ask(), W.notWhole(['出荷の状態']))
+  assert.deepEqual([w.left(), w.looser()], ['unread', []])
+  assert.deepEqual([{}, { byAi: 'whole', byNumber: true }, { byAi: 'whole', byNumber: false }, { byAi: 'whole' }, { byAi: 'part', byNumber: true }].map(p => goesOnAlone(p as Parameters<typeof goesOnAlone>[0])), [true, true, false, false, false])
   const same = await world('delivery', ORDER)
   await same.ask()
   assert.deepEqual(same.looser(), [])

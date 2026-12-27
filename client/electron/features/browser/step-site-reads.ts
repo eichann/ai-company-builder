@@ -9,12 +9,13 @@
 //   read) unless they pressed to let this run use it, and one they come to meanwhile is let go of at once and not gone back to;
 // - one read at a time, however many the AI asks for at once; only a window a read opened is closed after it;
 // - a login that is not there costs no run: the run is not taken, and the person is told on the screen and, away, outside ACB;
-// - nobody is there to see a mark: a value with something else written beside it (`byAi: 'part'`) counts as not read, and one
-//   read where the page is written another way than the Skill says (`whole`) goes on, said at the end (`looser`) and in the record;
+// - nobody is there to see a mark: of the AI's own readings (`byAi`), only a whole one with the thing's number seen beside it goes
+//   on (`goesOnAlone`), said at the end (`looser`) and in the record; any other counts as not read;
 // - a run that did not read all it set out to is known (`left`), so that it is not told as done;
 // - the record is read with the run's own token; a value the Skill requires and that is not read for certain leaves none to write.
 // To throw it away: this file, `siteReads` in ai-turns/job-runs.ts, and their lines in main.ts.
 import { z } from 'zod'
+import type { Pointed } from '../../../shared/browser-point'
 import { siteReadAsked, siteReadHolds, type StepSiteRead } from '../../../../shared/core/step-site-reads'
 import type { RecordDetail } from '../../../../shared/types/records'
 import { recordToolDisplay } from '../../../shared/acb-tool-displays'
@@ -85,6 +86,13 @@ export const SITE_READ_WORDS = {
 
 const isStop = (reason: string | undefined): reason is Exclude<BrowserBrowseStop, 'need-login'> => reason !== undefined && Object.prototype.hasOwnProperty.call(SITE_READ_WORDS.stopped, reason)
 
+/**
+ * Whether a value read may go on with nobody there to look at it: the app's own reading, or the AI's of a whole place
+ * (nothing else written there) beside which the thing's number was seen. Not said so = not seen: on a list of other things,
+ * the value would be another's.
+ */
+export const goesOnAlone = (p: Pick<Pointed, 'byAi'> & { byNumber?: boolean }): boolean => p.byAi === undefined || (p.byAi === 'whole' && p.byNumber === true)
+
 /** A run's tool, and what it left unread: `signed-out` = a site asked for a login meanwhile. */
 export interface StepSiteTool { tool: RecordToolProvider; left(): 'signed-out' | 'unread' | null; /** What was read where the page is written another way than the Skill says, by name: a person is told. */ looser(): readonly string[] }
 
@@ -122,7 +130,7 @@ export function createStepSiteReads(deps: StepSiteReadsDeps) {
     let missing: string[] = []
     let kept: CarriedValue[] = []
     let reason: string | undefined
-    let beside = false
+    let doubted = false
     const { browse } = deps
     const task = wireBrowserBrowse({
       ...browse,
@@ -153,8 +161,8 @@ export function createStepSiteReads(deps: StepSiteReadsDeps) {
       carried: {
         ...browse.carried,
         keep: (scope, host, labels, points, own) => {
-          beside = points.some(p => p.byAi === 'part')
-          const a = [scope, host, labels, points.map(p => (p.byAi === 'part' ? { value: { kind: 'unsure' as const }, line: null } : p)), own] as const
+          doubted = points.some(p => !goesOnAlone(p))
+          const a = [scope, host, labels, points.map(p => (goesOnAlone(p) ? p : { value: { kind: 'unsure' as const }, line: null })), own] as const
           // Tried in a store of its own first: a value held but not told could still be named by a guessed number.
           const would = createCarriedValues({ every: () => () => {} }).keep(...a)
           missing = required.filter(label => !would.some(v => v.label === label))
@@ -180,7 +188,7 @@ export function createStepSiteReads(deps: StepSiteReadsDeps) {
       if (missing.length > 0) return { words: SITE_READ_WORDS.notWhole(missing) }
       if (kept.length === 0) return { words: SITE_READ_WORDS.nothing }
       const left = Object.values(gives).map(g => g.label).filter(label => !kept.some(v => v.label === label))
-      return { words: [SITE_READ_WORDS.done, carriedWordsForAi(kept), ...(left.length > 0 ? [SITE_READ_WORDS.partly(left)] : [])].join('\n'), looser: kept.filter(v => v.byAi === 'whole').map(v => v.label), ...(beside ? {} : { read: true as const }) }
+      return { words: [SITE_READ_WORDS.done, carriedWordsForAi(kept), ...(left.length > 0 ? [SITE_READ_WORDS.partly(left)] : [])].join('\n'), looser: kept.filter(v => v.byAi === 'whole').map(v => v.label), ...(doubted ? {} : { read: true as const }) }
     } finally {
       clearInterval(watch)
       if (opened && !busy()) deps.windows.letGo(companyId, site)
