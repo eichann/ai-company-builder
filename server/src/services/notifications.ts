@@ -719,34 +719,21 @@ export function createNotificationService(deps: NotificationServiceDeps) {
     return fresh.length
   }
 
-  /** The morning summary and 「明日が期限」 are the app's own reminders; 「代わりの人に渡せない」 tells a manager of somebody else's turn. */
-  const IN_ACB_ONLY: ReadonlySet<string> = new Set(['morning_summary', 'due_tomorrow', 'delegate_stopped'])
-
   function tellOutside(companyId: string, handle: CompanyData, fresh: NotificationRow[], oneRun = false): void {
+    // The morning summary and 「明日が期限」 are the app's own reminders, not an outside message.
+    // 「代わりの人に渡せない」 tells a manager of somebody else's turn: the app's bell only.
     // A passed wait is not the member's own turn: whoever turned the kind off gets no message outside either.
-    const outside = fresh.filter(r => !IN_ACB_ONLY.has(r.kind) && (r.kind !== 'state_waiting' || kindsOf(handle, r.userId).state_waiting))
+    const outside = fresh.filter(r => r.kind !== 'morning_summary' && r.kind !== 'due_tomorrow' && r.kind !== 'delegate_stopped' && (r.kind !== 'state_waiting' || kindsOf(handle, r.userId).state_waiting))
     if (outside.length === 0) return
-    const tellsNow = () => {
+    const readsNow = () => {
       const now = companyData.forCompany(companyId)
       const mayRead = readersIn(companyId, now)
-      // The version of each record a member's newest notice of it is about. A passed wait has its own words and round.
-      const newest = new Map<string, Map<string, number>>()
-      const toldLater = (row: NotificationRow) => {
-        let of = newest.get(row.userId)
-        if (!of) {
-          newest.set(row.userId, of = new Map())
-          for (const n of now.notifications.list(row.userId, ROWS_READ)) {
-            if (!IN_ACB_ONLY.has(n.kind) && n.kind !== 'state_waiting') of.set(n.recordId, Math.max(n.recordVersion, of.get(n.recordId) ?? 0))
-          }
-        }
-        return row.kind !== 'state_waiting' && (of.get(row.recordId) ?? 0) > row.recordVersion
-      }
       return (row: NotificationRow) => {
         const rec = now.records.byIds([row.recordId])[0]
-        return rec !== undefined && mayRead(row.userId, rec) && !toldLater(row)
+        return rec !== undefined && mayRead(row.userId, rec)
       }
     }
-    try { deps.outside?.(companyId, outside, { tellsNow, oneRun }) } catch { /* never fails the notices */ }
+    try { deps.outside?.(companyId, outside, { readsNow, oneRun }) } catch { /* never fails the notices */ }
   }
 
   const zoneOf = (companyId: string) => deps.timeZoneOf?.(companyId) ?? DEFAULT_COMPANY_TIME_ZONE

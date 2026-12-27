@@ -40,11 +40,8 @@ export interface NoticesTogether { rows: NotificationRow[] }
 
 /** How notices are told outside: member by member, each member's made right before it is sent. */
 export interface ToldOutside {
-  /**
-   * What is still to be told as things stand when this is asked (once for each member): the notice's member reads its
-   * record, and no later notice told them outside whose turn it is.
-   */
-  tellsNow(): (row: NotificationRow) => boolean
+  /** Who reads what as things stand when this is asked (once for each member): whether the notice's member reads its record. */
+  readsNow(): (row: NotificationRow) => boolean
   /** One run's (`tellTogether`): from a few records on, a member is told of them in one message. */
   oneRun: boolean
 }

@@ -64,7 +64,9 @@ let covers: Record<string, string>
 /** Whom a turn that reaches nobody is told to. */
 let managers: string[]
 /** Asked during a pause between two members' messages. */
-let onPause: ((ms: number) => void) | null
+let onPause: ((ms: number) => void | Promise<unknown>) | null
+/** How a DM goes out: the connector's own, unless a test stands in. */
+let sendDm: SlackConnector['sendNoticeDm']
 let warnings: string[]
 let output: LogOutput
 
@@ -115,8 +117,9 @@ beforeEach(async () => {
     companyData: source, slackData, brokerVault, slack: client, memberOAuth: oauth, accounts, clock: systemClock, ids: randomIds,
     redirectUri: () => 'https://acb.example/api/oauth/slack/callback', eventsUrl: c => `https://acb.example/api/slack/events/${c}`, operatorStopped, isMember,
   })
+  sendDm = connector.sendNoticeDm
   // Its own log is the server's (lib/error-log.ts), captured: 「ログに出るもの」 below reads it.
-  const slackNotices = createSlackNotices({ companyData: source, sendNoticeDm: connector.sendNoticeDm, pause: async ms => { onPause?.(ms) }, recordlessText: (co, row) => loginWaits.outsideText(co, row) })
+  const slackNotices = createSlackNotices({ companyData: source, sendNoticeDm: (...a) => sendDm(...a), pause: async ms => { await onPause?.(ms) }, recordlessText: (co, row) => loginWaits.outsideText(co, row) })
   deliverNow = rows => slackNotices.deliver('c1', rows)
   const shared = { companyData: source, transactions: sqliteTransactions(conn), clock: systemClock, ids: randomIds }
   loginWaits = createBrowserRunService({
@@ -395,6 +398,7 @@ describe('many brought in by one run (an import)', () => {
     onPause = () => {
       onPause = null
       for (const [version, to] of [[1, 'u-bob'], [2, 'u-alice']] as const) bring('あ', to, undefined, null, { recordId: id, expectedVersion: version })
+      return Promise.all(pending.slice(1))
     }
     await notices.tellTogether('c1', async together => {
       bring('先の人の分', 'u-bob', together)
@@ -404,13 +408,20 @@ describe('many brought in by one run (an import)', () => {
     expect((await texts()).filter(t => t[0] === 'D0TWO').map(t => t[1])).toEqual([noticeDmText('あ', false), noticeDmText('い', false)])
   })
 
-  it('a later notice that told nobody outside of a turn takes nothing from theirs', async () => {
+  it('a message Slack did not take tells nobody: the turn is still told with the run\'s', async () => {
+    let id = ''
+    onPause = () => {
+      onPause = null
+      const post = connector.sendNoticeDm
+      sendDm = async () => ({ ok: false, reason: 'slack-error' }) as never
+      for (const [version, to] of [[1, 'u-bob'], [2, 'u-alice']] as const) bring('あ', to, undefined, null, { recordId: id, expectedVersion: version })
+      return Promise.all(pending.slice(1)).then(() => { sendDm = post })
+    }
     await notices.tellTogether('c1', async together => {
-      const recordId = bring('あ', 'u-alice', together)
-      source.forCompany('c1').notifications.insert(['due_tomorrow', 'state_waiting'].map(kind => (
-        { id: kind, userId: 'u-alice', kind, recordId, recordVersion: 2, action: '', actorId: null, actorKind: null, dedupeKey: kind, createdAt: TS, readAt: null })))
+      bring('先の人の分', 'u-bob', together)
+      id = bring('あ', 'u-alice', together)
     })
-    expect(await texts()).toEqual([['D0TWO', noticeDmText('あ', false)]])
+    expect((await texts()).filter(t => t[0] === 'D0TWO').map(t => t[1])).toEqual([noticeDmText('あ', false)])
   })
 
   it('what each member reads is asked once for each of them, however many records they have', async () => {
@@ -446,7 +457,7 @@ describe('many brought in by one run (an import)', () => {
     const own = createSlackNotices({ companyData: source, sendNoticeDm: async (_c, u) => { sent.push(u); return { ok: true, json: {} } as never }, pause: async ms => { pauses.push(ms) } })
     const all = rows.map(u => ({ id: bring(u, 'u-bob'), u }))
     for (const r of all) conn.prepare("UPDATE record_state SET fields = json_set(fields, '$.assignee', ?) WHERE company_id = 'c1' AND record_id = ?").run(r.u, r.id)
-    await own.deliver('c1', all.map((r): NotificationRow => ({ id: r.id, userId: r.u, kind: 'asked', recordId: r.id, recordVersion: 1, action: '', actorId: null, actorKind: null, dedupeKey: null, createdAt: TS, readAt: null })), { tellsNow: () => () => true, oneRun: true })
+    await own.deliver('c1', all.map((r): NotificationRow => ({ id: r.id, userId: r.u, kind: 'asked', recordId: r.id, recordVersion: 1, action: '', actorId: null, actorKind: null, dedupeKey: null, createdAt: TS, readAt: null })), { readsNow: () => () => true, oneRun: true })
     expect([sent.length, pauses.length]).toEqual([25, 24])
   })
 })
