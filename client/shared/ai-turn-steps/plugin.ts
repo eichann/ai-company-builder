@@ -57,6 +57,8 @@ export interface QueuedPluginStep {
   pressed?: true
   /** What its run waited for and goes on from (the server's `PluginStepTurn.goesOnFrom`): a new turn of a record nobody changed. */
   goesOnFrom?: string
+  /** What arrived from outside started it (step-arrival.ts): the server's id of it. */
+  arrivalId?: string
 }
 
 /** The step's deliverable folder from the server's answer, else the core's default from its label. */
@@ -169,7 +171,7 @@ export function pluginStepToolAccess(declared: { pluginId: string; tools: string
 
 /** The queue's entry for a turn. */
 export function pluginTurnCandidate(turn: QueuedPluginStep): AiTurnCandidate {
-  return { id: turn.recordId, title: turn.label, version: turn.version, pluginStep: turn.runStep, ...(turn.pressed ? { pressed: true as const } : {}), ...(turn.goesOnFrom ? { attemptKey: `${turn.recordId}#${turn.goesOnFrom}` } : {}) }
+  return { id: turn.recordId, title: turn.label, version: turn.version, pluginStep: turn.runStep, ...(turn.pressed ? { pressed: true as const } : {}), ...(turn.goesOnFrom ?? turn.arrivalId ? { attemptKey: `${turn.recordId}#${turn.goesOnFrom ?? turn.arrivalId}` } : {}) }
 }
 
 /** The hidden consultation's title: 「<手順の名前>（M/D）」. */
@@ -189,6 +191,8 @@ export function pluginStepFirstMessage(input: {
   goesOn?: GoesOn
   /** Its AI may ask a colleague (ask-person.ts). */
   mayAsk?: boolean
+  /** Why it started, when no state of the record did (step-arrival.ts). */
+  startedBy?: string
 }): string {
   return [
     AI_TURN_START_LINE,
@@ -201,6 +205,7 @@ export function pluginStepFirstMessage(input: {
     input.procedure.trim(),
     '-----',
     '',
+    ...(input.startedBy ? [input.startedBy, ''] : []),
     ...(input.goesOn ? [goesOnWords(input.goesOn), ''] : []),
     '自動で進めるときの決まり：',
     missingRule(input.mayAsk === true),

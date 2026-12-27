@@ -106,7 +106,6 @@ export function parseBusiness(raw: { [k: string]: YamlValue }, err: (m: string) 
     const events = atV3 ? parseEventUses(raw.events, err) : {}
     const works = atV3 ? parseWorkUses(raw.works, err) : {}
     const v3 = { ...(Object.keys(calls).length > 0 ? { calls } : {}), ...(Object.keys(events).length > 0 ? { events } : {}), ...(Object.keys(works).length > 0 ? { works } : {}) }
-    if (Object.keys(operations).length === 0 && Object.keys(objects).length === 0 && Object.keys(v3).length === 0) err('connector を書いたら、使う objects か operations を書いてください')
     if (connector) uses = { connector, objects, operations, ...v3 }
   }
 

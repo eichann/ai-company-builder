@@ -432,6 +432,11 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   // F20 (owner decision 2026-12-17): automatic work for a member stops with their switch unless the company requires it —
   // the one judgement every automatic path asks (services/record-switch-work.ts). The shelf is built below (called later).
   const recordSwitchWork = createRecordSwitchWork({ ...shared, runs: recordRuns, shelf: { find: (...a) => pluginShelf.find(...a) } })
+  /** A plugin's step the member (or the company) does not let the AI take by itself. */
+  const stepSwitchStops = (companyId: string, userId: string, stepKey: string) => recordSwitchWork.stops(companyId, userId, 'tasks', { kind: 'plugin-step', id: stepKey })
+  /** Whether the AI goes on by itself for the member: the company's setting, then their own. */
+  const autoRunOf = (companyId: string, userId: string) => (!taskSettings.settingsOf(companyId).autoRun.enabled ? 'company-off' as const
+    : workSwitches.isOn(companyId, userId, 'autoRun') ? 'on' as const : 'member-off' as const)
   const ownAiMakes = createOwnAiMakes({ companyData: shared.companyData, stops: recordSwitchWork.stops })
   /** A job's やること / 会議 for its responsible person (job-occurrences.ts, job-runs.ts, job-events.ts). */
   const jobStopsFor = (which: RecordSwitch) => (companyId: string, userId: string, jobId: string) =>
@@ -517,6 +522,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     okWaiverNoticeOf: (member, dedupeKey) => okWaivers.noticeText(member, dedupeKey),
     ...browserNoticeTexts(browser, browserSkillRequests),
     runQuestionNoticeOf: (member, dedupeKey) => runQuestions.noticeOf(member, dedupeKey),
+    stepNotStartedNoticeOf: (member, dedupeKey) => stepArrivals.noticeText(member.companyId, dedupeKey),
     reminderNoticeOf: (member, dedupeKey) => entrustedReminders.noticeText(member, dedupeKey),
     jobOccurrenceNoticeOf: (member, jobId, occurrenceId) => jobs.occurrenceNotice(member, jobId, occurrenceId),
     jobChainStoppedOf: (member, jobId, at) => jobs.chainStopNotice(member, jobId, at),
@@ -680,12 +686,13 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
 
   // Connector and business plugins (composition/plugins.ts): the shelf, the installs, the connector and what goes through it.
   const { pluginConnector, ...pluginServices } = wirePluginServices({
-    shared, repos, pluginsDir: options.pluginsDir !== undefined ? options.pluginsDir : PLUGINS_DIR, upstream, brokerVault, keyBroker, agentStops, agentEvents, features, taskSettings, workSwitches, concerned,
+    shared, repos, pluginsDir: options.pluginsDir !== undefined ? options.pluginsDir : PLUGINS_DIR, upstream, brokerVault, keyBroker, agentStops, agentEvents, features, autoRunOf, concerned,
     memberOf: access.memberOf, managedFolders: (companyId, userId) => permissionViews.managedFolders(companyId, userId),
     typeRetirement: retirementOf, readAgain, notify: notifyRecords, tellTogether: notifications.tellTogether, recordChanged, recordWritten,
     noticesChanged: (companyId, userIds) => push.notify(companyId, userIds, { kind: 'notifications', version: shared.ids.newToken().slice(0, 32) }),
     // Built below; called only after construction.
     records: () => records, identities: () => inboxLane.identities, aiRuns: () => aiRuns,
+    stepsListening: companyId => stepArrivals.pluginsListening(companyId),
   })
   const { pluginShelf, pluginUse, plugins, pluginAudiences, pluginImport, pluginOperations, outsideWorks, outsidePolls } = pluginServices
 
@@ -889,7 +896,11 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     },
   })
   const aiRuns = createAiRunService({
-    ...shared, concerned, tokenDigest: sha256TokenDigest, subjects: runSubjectsByKind({ record: runSubjects, occurrence: jobRuns.subjects, outsideWork: outsideWorks.runSubjects, work: works.runSubjects }),
+    ...shared, concerned, tokenDigest: sha256TokenDigest, subjects: runSubjectsByKind({
+      record: runSubjects, occurrence: jobRuns.subjects, outsideWork: outsideWorks.runSubjects, work: works.runSubjects,
+      // Lane C is built below: read only when a run is asked about.
+      get stepArrival(): ReturnType<typeof runSubjectsByKind> { return stepArrivals.runSubjects },
+    }),
     // The emergency stop: no run with nobody present starts while stopped; a renew is not refused (agent-stop.md).
     aiStops: member => agentStops.policyFor(member),
     // Bound late: built right below (called only after construction).
@@ -1013,7 +1024,12 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     memberOf: access.memberOf, agentStops, isMember: (companyId, userId) => access.memberOf(companyId, userId) !== null,
     managedFolders: (companyId, userId) => permissionViews.managedFolders(companyId, userId),
     hasCompanyFolder: companyFolders.has,
-    switchStops: (companyId, userId, stepKey) => recordSwitchWork.stops(companyId, userId, 'tasks', { kind: 'plugin-step', id: stepKey }),
+    switchStops: stepSwitchStops,
+    arrivals: {
+      ids: shared.ids, transactions: shared.transactions, claimRun: aiRuns.claimArrival,
+      runsByItself: (companyId, userId, stepKey) => autoRunOf(companyId, userId) === 'on' && !stepSwitchStops(companyId, userId, stepKey),
+      tell: (companyId, notices) => { notifications.tellStepNotStarted(companyId, notices) },
+    },
     standing: aiRuns.waits.standing,
     pluginsDir: options.pluginsDir !== undefined ? options.pluginsDir : PLUGINS_DIR, publicUrl, pluginTrustNow: options.pluginTrustNow,
     stepJobWrites: { saveStepJob: (...a) => jobs.saveStepJob(...a), retireStepJob: (...a) => jobs.retireStepJob(...a) },
@@ -1024,7 +1040,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   approvals.useSteps({ callOf: (member, actor) => pluginsLane.pluginSteps.callOf(member, actor), pressed: (member, by) => pluginsLane.pluginSteps.pressed(member, by) })
   plugins.useComputeGate((member, actor, pluginId) => pluginsLane.pluginRunGate.mayCompute(member, actor, pluginId))
   // A business plugin's step started by `when:` (schema 7): its one job, its responsible person chosen by an owner / admin.
-  const stepJobs = pluginsLane.pluginSteps.stepJobs
+  const { stepJobs, arrivals: stepArrivals } = pluginsLane.pluginSteps
   const approvalBatches = createApprovalBatches({
     approvals, settingOf: pluginsLane.pluginMoneyBatches.settingOf, timeZoneOf: () => DEFAULT_COMPANY_TIME_ZONE,
   })
@@ -1148,6 +1164,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     // Where a plugin's sheet is copied: the admin's choice, and emptying rows left behind (services/sheet-copies.ts).
     sheetCopies,
     stepJobs,
+    stepArrivals,
     fixedPayloads,
     companies: createCompanyService({ ...repos, ...shared, repoStore, trackReaderChange,
       creationPolicy: companyCreationPolicyFromEnv(),
@@ -1238,7 +1255,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       // Received events of a kind of work's `start_on` become works for its responsible member (outside-works.md): no AI.
       // A connector's declared events list, read when due (outside-works.md "Reading the events list"): no AI.
       pollOutsideEvents: companyId => outsidePolls.runDue(companyId),
-      routeOutsideEvents: companyId => outsideWorks.routeEvents(companyId),
+      // The same events start a plugin's steps too, each on its own rows (step-arrivals.ts): no AI here either.
+      routeOutsideEvents: async companyId => await outsideWorks.routeEvents(companyId) + stepArrivals.sweep(companyId),
       // The holding place's retention (private-folders.md "Holding: the member's upload"): every company.
       // First a take-in a stopped process left halfway is settled (private-folders.md "Holding: review").
       sweepHolding: async companyId => { await holdingReview.settleStale(companyId); return privateHolding.sweep(companyId) },

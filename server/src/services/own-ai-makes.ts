@@ -34,10 +34,11 @@ export interface OwnAiMakes {
 
 /** The automatic work a run is (built-in step, plugin step), or null: a run of anything else is not gated here. */
 export function workOfRun(companyData: CompanyDataSource, companyId: string, runId: string): AutomaticWork | null {
-  const run = companyData.forCompany(companyId).aiRuns.byId(runId)
+  const handle = companyData.forCompany(companyId)
+  const run = handle.aiRuns.byId(runId)
   if (!run) return null
   return coreStepCreateTypes(run.step) !== undefined ? { kind: 'built-in' }
-    : run.subject.kind === 'record' && run.step.includes('__') ? { kind: 'plugin-step', id: run.step } : null
+    : handle.aiRuns.recordOf(run) !== null && run.step.includes('__') ? { kind: 'plugin-step', id: run.step } : null
 }
 
 export function createOwnAiMakes(deps: OwnAiMakesDeps): OwnAiMakes {
