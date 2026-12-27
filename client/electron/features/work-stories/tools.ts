@@ -57,24 +57,27 @@ const WRITE: RecordToolDescriptor = {
   description: '「仕事の説明」を新しく作る（create）か、このメンバーの書きかけに書き足す・直す（id と changes）。全部入るか、1つも入らないか。だれにも渡らない。\n' +
     '図は flowchart TD。箱は s1["短い言葉"]、判断は s2{"〜か"} と書き、分かれ道の矢印には条件を書く（s2 -->|はい| s3）。箱の言葉に番号は書かない。番号は s1 から。残っている箱の番号は変えず、新しい箱には答えの next_number から付ける。多い時は subgraph でまとまりに分ける。細かい決まりは図でなく説明に書く。\n' +
     'notes は、本人が言った事・見せた事だけ。あなたの推測は「推測：」、食い違いは両方の言い分を「食い違い：」で始めて open に書く。' +
-    '手元のファイルやクラウドの資料の中身を写さない。どの資料かの名前と、何を見て決めたかだけを書く。人の名前、お客さんの名前、金額は、役目や「金額」のような言葉に置き換える。\n' +
+    '手元のファイルやクラウドの資料の中身を写さない。どの資料かの名前と、何を見て決めたかだけを書く。人の名前、お客さんの名前、その1件だけの金額は、役目や「金額」のような言葉に置き換える。判断の基準になる数字（いくら以上なら承認、何日まで、など）は、言われたまま残す。\n' +
     'Make a work story, or change only the places given in the member\'s own draft. Never hands it to anyone.',
 }
 
 const INSTRUCTIONS =
   '\nメンバーが自分の仕事の進め方を説明したい・仕組みにしてほしいと言った時は、work_story_write で「仕事の説明」にする。前に作ったものは records_query（type: work_story）で探す。' +
-  '聞く順は、始まりから終わりまでをざっと → 図にして見せる → 箱ごとに具体的な1件を思い出してもらい、1問ずつ（後でたどる回があるからと短くしない）→ 箱の説明がそろったら、始めから終わりまで1回だけたどり、答えがまだ無い箱だけに「これが起きた事・うまくいかなかった事に、だれが、何で気づきますか」、人や物を待つ箱だけに「いつまで待ちますか。その人もいない時は、どうしますか」→ 最後に、急に変わった事・ほかの人のやり方・中が分からない所。' +
+  '聞く順は、始まりから終わりまでをざっと → 図にして見せる → 箱ごとに具体的な1件を思い出してもらい、1問ずつ（後でたどる回があるからと短くしない）→ 箱の説明がそろったら（本人が終わりたそうな時も）、次を聞く前に自分で見直す：この説明だけを渡されて初めてこの仕事をする人が、普段の日と、普段と違う日（気づけない・人がいない・うまくいかない・長引く・いつもと違う扱いの相手や物、など）に、どの箱で手が止まるか、間違えるか。その仕事の言葉で思い浮かべ、説明に答えが無い物を、聞く前に全部、箱ごとの open に「まだ聞いていない：」で始めて書く → その中から、間違えると取り返しがつかない物とよく起きる物を1〜3個だけ選び、1回にまとめて聞く。聞けた物は open から外して説明へ、残りは open のまま → 最後に、急に変わった事・ほかの人のやり方・中が分からない所。' +
   '次に聞く所は、答えの bare（説明がまだの箱）と open から、仕組みを作る時に止まる所を選ぶ。' +
   '裏で次を思い浮かべ、その仕事で効く抜けだけを聞く（一覧を見せない・順に埋めない）：目的と終わりの印、始まるきっかけ、見る資料、数字や日付が食い違った時の正しい方、関わる人、だれがしてよいか、判断の決め手、次へ移る条件と差し戻し、何日待ちいつ催促するか、例外、使う道具や場所、二度やったらどうなるか、前回からの学び、かかる時間。' +
-  '箱ごとに、何を見て決めたかも聞く。「決まっていない」「分からない」は埋めず、その箱の open に残す。本人が「もういい」と言ったらそこで終え、残りは open に置く。' +
+  '箱ごとに、何を見て決めたかも聞く。分からない・決まっていない事は、仮の答えで埋めず、そのまま「決まっていない」とその箱の open に残す。本人が「もういい」と言ったらそこで終え、残りは open に置く。' +
   '答えを受け取るたびに書き、会話には「①〜③に書きました」のような1行と、作った時の link だけを出す。図や説明の全文を会話に書かない。答えに replaced がある時は、消えた物・替わった物を「③の『控えは紙』を消しました」のように1行で伝える（間に段を足して、つなぎ直しただけの矢印は言わなくてよい）。違うと言われたら、その番号から外して正しい番号へ移す。人に渡すのは、メンバーが画面で押す。あなたは渡せない。その仕事を話した人（記録の担当）がほかの人なら、直した物は、話した人への提案になると伝える。'
 
 interface StoryView {
   title: string
-  versions: Array<{ version: number; kind: string; erased?: boolean }>
-  draft: { rev: number; base: number | null; story: WorkStory } | null
+  versions: Array<{ version: number; kind: string; hash: string; erased?: boolean }>
+  draft: { rev: number; hash: string; base: number | null; story: WorkStory } | null
 }
-/** What the caller writes on from: their draft, or the newest 「今の姿」 handed over. */
+/**
+ * What the caller writes on from: their draft, or the newest 「今の姿」 handed over. Once the work was said another
+ * way, a draft that only says what was handed over before is not written on from: it would undo what the work became since.
+ */
 interface Standing { story: WorkStory; rev: number; base: number | null; baseStory: WorkStory | null; newest: number | null }
 
 /** The code of a `RecordsApiError` (records/api.ts), told by its shape: a feature does not load the records' code. */
@@ -94,10 +97,13 @@ export function createWorkStoryTools(access: RecordTurnAccess, signal?: AbortSig
     const view = await access.call('GET', `/work-stories/${encodeURIComponent(id)}`, undefined, signal) as StoryView
     const now = view.versions.filter(v => v.kind === 'now' && !v.erased).map(v => v.version)
     const newest = now.length > 0 ? Math.max(...now) : null
-    const base = view.draft ? view.draft.base : newest
+    const from = view.draft && view.versions.find(v => v.version === view.draft!.base)
+    const over = from != null && newest !== null && from.version < newest && from.hash === view.draft?.hash
+    const open = over ? null : view.draft
+    const base = open ? open.base : newest
     const baseStory = base === null ? null : await versionOf(id, base)
-    if (view.draft) return { story: view.draft.story, rev: view.draft.rev, base, baseStory, newest }
-    return baseStory && { story: baseStory, rev: 0, base, baseStory, newest }
+    if (open) return { story: open.story, rev: open.rev, base, baseStory, newest }
+    return baseStory && { story: baseStory, rev: view.draft?.rev ?? 0, base, baseStory, newest }
   }
 
   async function create(given: Pick<WorkStory, 'title' | 'trouble' | 'flow' | 'notes' | 'open'>): Promise<string> {

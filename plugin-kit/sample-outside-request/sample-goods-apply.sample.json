@@ -6,7 +6,7 @@
     { "id": "u-noda", "name": "野田（見本）", "role": "member" },
     { "id": "u-kanri", "name": "管理者（見本）", "role": "admin" }
   ],
-  "roles": { "desk": ["u-hara"] },
+  "roles": { "approver": ["u-hara"], "desk": ["u-hara"] },
   "records": [
     { "id": "supply_request-000001", "type": "supply_request", "title": "会議室の椅子 2脚", "state": "preparing", "fields": { "requested_by": "u-sakai", "assignee": "u-sakai", "next_actor": "u-sakai", "prepared_on": "2026-12-21", "sent_to": "備品の申請サイト", "amount": 58000, "place": "本社の受付", "reason": "会議室の席が足りないため" } },
     { "id": "supply_request-000002", "type": "supply_request", "title": "プロジェクター", "state": "confirming", "fields": { "requested_by": "u-sakai", "assignee": "u-sakai", "next_actor": "u-sakai", "prepared_on": "2026-12-21", "sent_to": "備品の申請サイト", "amount": 92000, "place": "倉庫", "reason": "古い物が映らないため", "applied_on": "2026-12-21", "applicant": "u-sakai" } },

@@ -1031,7 +1031,7 @@ export const BROWSER_OPERATOR_WORK_PREVIEW_PROMPT = [
   WORK_STOP_LINE,
   '下見なので読むだけ。変えるボタンは押さない。',
   WORK_PLAN_VALUES_LINE,
-  'writes は frames が null のときだけ [{"method":"POST|PUT|PATCH|DELETE","path":"/<決まった語で始まる。数字は {n}、ほかの1区切りは {x}>","max":<1〜20>}]。',
+  'writes は frames が null のときだけ [{"method":"POST|PUT|PATCH|DELETE","path":"/<決まった語で始まる。数字は {n}、ほかの1区切りは {x}>","max":<1〜20>}]。書く画面を下見で開き、送るボタンの sendsTo（そのボタンの送り先）のとおりに書く。sendsTo に _method があれば "fields":{"_method":"<その値>"} も足す。',
   WORK_SOURCE_LINE(false),
   WORK_STOP_WHEN(false),
   ...COMMON_LINES,
@@ -1576,6 +1576,8 @@ export const BROWSER_WORK_CARD_WORDS = {
   stoppedNothingSent: 'サイトには何も書いていません。',
   stoppedSplit: '送ったものと送っていないものを下に分けています。',
   compare: (name: string) => `「${name}」と違う項目があります。意図した変更か確かめてください。`,
+  /** Also said of a list's rows. What a site writes another way (12,000 for 12000) is there, so never 「出ていません」 alone. */
+  notShown: (names: readonly string[]) => `「${names.join('」「')}」は、送った値と同じ形では画面に出ていないので、確かめていません。`,
   sentDiffers: '送った値と、読み直した値が違う項目があります。サイトの画面で確かめてください。',
   /** A send nobody pressed for: the given values whose field went empty, by name. */
   sentEmpty: '値を渡したのに、空のまま送った欄があります。サイトの画面で確かめてください',
@@ -1689,6 +1691,7 @@ export function afterReadSection(r: AfterReadResult): { section: BrowserCardSect
     return want === null ? { label, before: was, after: shownRead(now), by: 'none' }
       : { label, before: was, after: shownRead(now), compared: shownRead(want), by: 'machine', mark: ok ? 'ok' : 'ng' }
   })
+  if (found.notShown.length > 0) rows.push({ label: '', value: read(CW.notShown(found.notShown)) })
   return { section: { heading: CW.reread(r.pattern), rows }, ...found }
 }
 
