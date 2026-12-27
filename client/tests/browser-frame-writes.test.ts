@@ -2672,6 +2672,10 @@ test('sent is not done: "済みました" only when reading back matches what wa
   // The sent memo reads as sent, the promised title is not shown: still not confirmed.
   const missing = await run({ '/coupons/4242': '{"memo":"m"}' }, '{"title":"冬のクーポン","memo":"m"}')
   assert.ok(missing.words.startsWith(W.doneOnward(false)), missing.words)
+  // Shown in part: what is not there is said with the values; what the procedure itself fixes is nothing the person gave.
+  const part = workWorld({ promise: true, answers: [CLICK_SAVE, DONE_PLAIN], reads: { '/coupons/4242': '{"title":"冬のクーポン"}' }, saveBody: '{"title":"冬のクーポン","memo":"m","kind":"1"}', frameStart: () => ({ kind: 'ok', value: { ...BOUND({ fields: { kind: '1' } }), afterRead: ['/coupons/{created}'] } }) })
+  await part.tool.execute({ site: HOST, task: 'いつものクーポン', skill: 'coupons', values: PERSON })
+  assert.match(JSON.stringify(viewOf(part.wiring)?.card), new RegExp(CW.notShown(['memo'])))
   // The card with nothing read back and nothing compared is never all ✓.
   assert.equal(workResultCard({ end: { kind: 'done' }, summary: 'x', writes: [], inDoubt: [], afterReads: [], checks: [], comparedName: null }).state, 'not_read')
 })
@@ -3510,6 +3514,11 @@ const accountRun = async (accounts: Array<string | null>, over: Partial<WorkWorl
   })
   return { ...t, words, end: seen[0], result: viewOf(t.wiring)?.result, card: viewOf(t.wiring)?.card }
 }
+
+test('a write that also carried what cannot be compared is not said to have arrived by its one plain value', async () => {
+  const run = (saveBody: string) => accountRun([], { saveBody, reads: { '/coupons/4242': '{"title":"冬のクーポン"}' }, frameStart: () => ({ kind: 'ok', value: { ...started({ needsApproval: false }), afterRead: ['/coupons/{created}'] } }) })
+  assert.deepEqual([(await run('{"title":"冬のクーポン"}')).end.readBack, (await run('{"title":"冬のクーポン","tags":["a","b"]}')).end.readBack], ['matched', 'unconfirmed'])
+})
 
 test('kept back for the site\'s account before anything left: told as not sent, another account and an unreadable one each by its own name, whichever of the three looks found it', async () => {
   for (const [accounts, why] of [
@@ -4443,6 +4452,15 @@ test('a list\'s row the list does not let go: no permit, nothing sent; without t
   assert.deepEqual([asked, bare.w.site.requests.length], [0, 0])
 })
 
+test('a write kept back for its values and then sent with the right ones is not left over; one never sent again is', async () => {
+  for (const again of [true, false]) {
+    let asked = 0
+    const t = rowRun({ let: async () => (++asked === 1 || !again ? { why: 'outside-promise' } : { id: 'br_1', part: 'p' }) }, { answers: [CLICK_SAVE, CLICK_SAVE, DONE_PLAIN] })
+    await t.run
+    assert.deepEqual([t.w.site.requests.length, t.seen[0].notDone.length > 0, t.seen[0].left.length > 0], [again ? 1 : 0, true, !again])
+  }
+})
+
 test('a list\'s row whose write broke the run\'s promise is refused first, then told to the list, which may cut the run: no permit, nothing sent', async () => {
   const cut = new AbortController()
   const told: string[] = []
@@ -4451,6 +4469,7 @@ test('a list\'s row whose write broke the run\'s promise is refused first, then 
   await t.run
   assert.deepEqual([told, asked, t.w.calls.includes('framePermit'), t.w.site.requests.length], [['夏のクーポン'], 0, false, 0])
   assert.deepEqual([t.seen[0].end.kind, t.seen[0].notDone.map(r => r.why)], ['stopped', ['outside-promise']])
+  assert.deepEqual(t.seen[0].notDone[0].target, { method: 'POST', override: null, path: '/coupons' })
 })
 
 test('a list\'s row asks nobody itself: an unfit Skill ends before the site, a write outside the promise goes to the list, a stop offers no answer of its own', async () => {
