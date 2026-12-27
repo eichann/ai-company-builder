@@ -401,3 +401,44 @@ test('a press from a screen is read whole or refused', () => {
   assert.deepEqual(readReminderCardAct({ do: 'revise', hash: 'h', change: { step: 0, person: 1, member: 'a', extra: 1 } }), { do: 'revise', hash: 'h', change: { step: 0, person: 1, member: 'a' } })
   for (const bad of [{ do: 'revise', hash: 'h', change: {} }, { do: 'revise', hash: 'h', change: { step: -1, to: 0 } }, { do: 'entrust' }, { do: 'stop' }, { do: 'send', hash: 'h' }, { do: 'permit', needs: 'mail' }, null]) assert.equal(readReminderCardAct(bad), null, JSON.stringify(bad))
 })
+
+test('on the task list a record says one thing of the member’s own 催促: what goes on, else why the last one ended; never what they stopped', async () => {
+  const w = world(), r = await prepared(w)
+  await r.press({ hash: offerOf(r).hash })
+  const row = async () => (await w.desk.rows('c1'))?.rows.get('r1') ?? null
+  assert.deepEqual(await row(), { is: 'before_number' })
+  w.s.number = 'R-1042'
+  const v = w.kept[0]
+  const going = async () => { const x = await row(); assert.equal(x?.is, 'going'); return x as Extract<typeof x, { is: 'going' }> }
+  v.rounds = [{ round: 1, from: '2026-12-15T01:00:00Z', until: '2026-12-15T08:00:00Z', state: 'waiting', reason: null, sends: [] }, { round: 2, from: '2026-12-16T01:00:00Z', until: '2026-12-16T08:00:00Z', state: 'waiting', reason: null, sends: [] }]
+  assert.deepEqual([(await going()).turn, (await going()).next], [null, { from: '2026-12-15T10:00', until: '2026-12-15T17:00' }])
+  v.people = [{ step: 0, member: 'a', turnSince: '2026-12-14T01:00:00Z', quiet: null }]
+  assert.deepEqual([(await going()).turn, (await going()).enough], [{ step: 0, people: ['柏木 透'] }, false])
+  // A time that passed while the PC was shut is not the next one.
+  w.s.now = Date.parse('2026-12-15T09:00:00Z')
+  assert.equal((await going()).next?.from, '2026-12-16T10:00')
+  v.people[0].quiet = { at: '2026-12-15T09:00:00Z', why: 'replied' }
+  assert.equal((await going()).enough, true)
+  v.people[0].quiet = null
+  v.rounds[0].sends = [1, 2].map(nth => ({ step: 0, to: 'a', nth, state: 'sent', reason: null }))
+  assert.equal((await going()).enough, true, 'every text went')
+  Object.assign(v, { endedAt: '2026-12-15T09:00:00Z', endReason: 'done', endSaid: '承認' })
+  assert.deepEqual(await row(), { is: 'ended', why: '「承認」になっていたので、催促を止めました。' })
+  // One that goes on stands before one that ended; one the member stopped says nothing, nor lets an older one speak.
+  w.kept.push({ ...v, id: 'e2', endedAt: null, endReason: null, endSaid: null })
+  assert.equal((await row())?.is, 'going')
+  Object.assign(w.kept[1], { endedAt: '2026-12-15T09:30:00Z', endReason: 'person' })
+  assert.equal(await row(), null)
+})
+
+test('the rows are the signed-in member’s, or none', async () => {
+  const w = world(), r = await prepared(w)
+  await r.press({ hash: offerOf(r).hash })
+  assert.equal((await w.desk.rows('c1'))?.member, 'me')
+  const asked = w.desk.rows('c1')
+  w.s.me = 'other'
+  assert.equal(await asked, null)
+  w.s.me = 'me'
+  w.s.offline = true
+  assert.equal(await w.desk.rows('c1'), null)
+})

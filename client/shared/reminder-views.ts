@@ -66,6 +66,13 @@ export interface ReminderOnRecord {
   again: ReminderOffer | null
 }
 
+/** The same on the record's row of the task list. `enough`: nobody whose turn it is gets another one. */
+export type ReminderRow =
+  | { is: 'before_number' }
+  | { is: 'going'; steps: ReminderStepShown[]; turn: ReminderOnRecord['turn']; next: ReminderTime | null; enough: boolean }
+  /** In the panel's words. */
+  | { is: 'ended'; why: string }
+
 /** What the member has not allowed yet: ACB hears that a colleague answered (`hear`), or writes in their name (`send`). */
 export type ReminderNeed = 'hear' | 'send'
 
@@ -223,6 +230,15 @@ export const REMINDER_WORDS = {
   askAgain: '続けるときは、AIへの相談で、催促をもう一度用意してもらってください。',
   failed: 'うまくいきませんでした。少し待ってから、もう一度押してください。',
 } as const
+
+/** That row in one line; the rest stands on the record. `day`: a day as the list says it (「明日」). */
+export function reminderRowText(r: ReminderRow, day: (date: string) => string): string {
+  if (r.is === 'before_number') return '番号が入ると、催促が始まります'
+  // Why it stopped alone: what to do about it is said where it can be done. A site's own word stands whole.
+  if (r.is === 'ended') return /^(?:「[^」]*」)?[^。]*/.exec(r.why)![0]
+  const { turn, turnUnseen, noNext } = REMINDER_WORDS
+  return `${r.turn ? turn(r.turn, r.steps) : turnUnseen}・${r.enough ? 'いまの番の人には、もう催促しません' : r.next ? `次の催促は ${day(r.next.from.slice(0, 10))} ${hours(r.next)}` : noNext}`
+}
 
 /** What came of one of the times: 「柏木さんへ送りました」. */
 export function reminderOutcome(r: ReminderOnRecord['rounds'][number]): string {

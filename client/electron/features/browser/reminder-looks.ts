@@ -10,14 +10,14 @@
 //   over, and then the member is told. No answer = the server sends nothing in that round;
 // - nothing kept on disk: started again within a round, it looks again, and the server sends nobody anything twice in one round.
 // To throw it away: this file and its lines in main.ts; ［状況を見る］ stays.
-import type { ReminderHold } from '../../../../shared/core/entrusted-reminders'
+import { reminderSaid, type ReminderHold } from '../../../../shared/core/entrusted-reminders'
 import type { SeenOutcome } from '../../../shared/seen-on-site'
 
 /** The parts of the server's ReminderView this door needs; anything else of it is not read. */
 export interface EntrustedReminder { id: string; recordId: string; subject: string | null; subjectIn: string | null; title: string; ended: boolean; lastLookAt: number | null; rounds: Array<{ round: number; from: number; until: number; over: boolean }> }
 export type Standing =
   | { is: 'waiting'; turn: { is: 'read'; now: Array<{ number: number | null; step: string | null; people: string[] | null }>; route: Array<{ number: number; step: string }> | null } | { is: 'unread' } }
-  | { is: 'done' } | { is: 'cannot_go_on' }
+  | { is: 'done'; said?: string } | { is: 'cannot_go_on'; said?: string }
   /** Every place it is looked for came whole, and it is on none: never 「済み」. */
   | { is: 'not_found' } | { is: 'unsure' }
 
@@ -33,6 +33,8 @@ export interface ReminderLooksDeps {
   /** Nobody is there: the company's switches were confirmed a moment ago, and AI may run. */
   mayRun(companyId: string): Promise<boolean>
   userId(): string | null
+  /** The server took what was seen: whose turn it is, or that it ended, may read otherwise now. */
+  seen?(companyId: string): void
   tell(companyId: string, reminder: Pick<EntrustedReminder, 'title' | 'recordId'>, words: string): void
   now?: () => number
 }
@@ -57,7 +59,9 @@ const toBeConfirmed = (r: SeenOutcome) => r.kind === 'unsure' && r.why === 'not-
 export function standingOf(r: SeenOutcome): { number: string | null; standing: Standing } {
   if (r.kind === 'not-looked' && r.why === 'not-found') return { number: null, standing: { is: 'not_found' } }
   if (r.kind !== 'kept' || !r.means) return { number: null, standing: { is: 'unsure' } }
-  if (r.means !== 'waiting') return { number: r.number, standing: { is: r.means } }
+  // In the type's own word for it, where it is one the server takes: a longer one must not cost the end itself.
+  const said = reminderSaid(r.valueLabel)
+  if (r.means !== 'waiting') return { number: r.number, standing: { is: r.means, ...(said === null ? {} : { said }) } }
   return { number: r.number, standing: { is: 'waiting', turn: r.turn?.is === 'read' ? { is: 'read', now: r.turn.now, route: r.turn.route } : { is: 'unread' } } }
 }
 
@@ -114,6 +118,7 @@ export function createReminderLooks(deps: ReminderLooksDeps) {
     const answered = await deps.api.answer(companyId, reminder.id, lookId, { subject: number ?? reminder.subject!, standing })
     if (!mine() || !answered) return
     reminder.lastLookAt = now()
+    deps.seen?.(companyId)
     if (answered === 'ended') reminder.ended = true
     // Read for certain, whose turn it is too: once a round. What could not be read, or not be sent just now, is tried again within it.
     else if (standing.is !== 'unsure' && !(round && standing.is === 'waiting' && standing.turn.is === 'unread')) {

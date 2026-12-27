@@ -1,7 +1,7 @@
 // 任せた催促 as main hands them to the screens (client/shared/reminder-views.ts).
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readReminderCard, readReminderOffer, reminderOutcome, reminderTimes, type ReminderOffer } from '../shared/reminder-views'
+import { readReminderCard, readReminderOffer, reminderOutcome, reminderRowText, reminderTimes, type ReminderOffer, type ReminderRow } from '../shared/reminder-views'
 
 const OFFER: ReminderOffer = {
   hash: 'h1', via: '連絡ツール', waitHours: 24, on: true, watchesSource: true, stepNamesOnly: false, skipped: [{ name: '法務', why: 'only_look' }], members: [{ id: 'u1', name: '柏木' }], warnings: [],
@@ -47,4 +47,15 @@ test('a time says what came of it for each person, and never calls one of unknow
   const time = { from: '2026-12-16T09:00', until: '2026-12-16T11:00', over: true, why: null }
   assert.equal(reminderOutcome({ ...time, sends: [{ to: '柏木', state: 'sent', why: null }, { to: '森下', state: 'not_sent', why: '相手に送れなかったため' }] }), '柏木さんへ送りました、森下さんへは送っていません（相手に送れなかったため）')
   assert.doesNotMatch(reminderOutcome({ ...time, sends: [{ to: '柏木', state: 'unknown', why: null }] }), /送りました/)
+})
+
+test('on the task list it is one line: whose turn and the next time, that no more goes, or why it stopped', () => {
+  const day = (d: string) => (d === '2026-12-16' ? '明日' : d)
+  const going: Extract<ReminderRow, { is: 'going' }> = { is: 'going', steps: OFFER.steps, turn: { step: 1, people: ['森下'] }, next: { from: '2026-12-16T09:00', until: '2026-12-16T11:00' }, enough: false }
+  assert.equal(reminderRowText(going, day), '2次承認・森下さんの承認を待っています・次の催促は 明日 9:00〜11:00')
+  assert.equal(reminderRowText({ ...going, turn: null, next: null }, day), '承認を待っています・これより後の催促はありません')
+  assert.match(reminderRowText({ ...going, enough: true }, day), /・いまの番の人には、もう催促しません$/)
+  assert.equal(reminderRowText({ is: 'before_number' }, day), '番号が入ると、催促が始まります')
+  assert.equal(reminderRowText({ is: 'ended', why: '「済。承認」になっていたので、催促を止めました。' }, day), '「済。承認」になっていたので、催促を止めました')
+  assert.equal(reminderRowText({ is: 'ended', why: '任された回が終わったので、これより後の催促は送りません。まだ済んでいないかもしれません。' }, day), '任された回が終わったので、これより後の催促は送りません')
 })
