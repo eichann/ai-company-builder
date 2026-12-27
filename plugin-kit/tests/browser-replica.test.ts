@@ -61,6 +61,11 @@ test('a built page with a password field, a form action or an outside address is
   assert.ok(replicaPageProblem('<input type="password">', 'a.acb-twin.test'))
   assert.ok(replicaPageProblem('<form action="/x">', 'a.acb-twin.test'))
   assert.ok(replicaPageProblem('<img src="https://cdn.example.com/x.png">', 'a.acb-twin.test'))
+  // The page's own script is named by a hash, and one in some 140 holds `//`: a right page is not refused for it, and an address beside it still is.
+  const hashed = `<meta content="script-src 'sha256-33rE+CrFg0ARcPAv6bA0QnIRCWfngNx2QCy7x5//J6Q='">`
+  assert.equal(replicaPageProblem(hashed, 'a.acb-twin.test'), null)
+  assert.ok(replicaPageProblem(`${hashed}<img src="//cdn.example.com/x.png">`, 'a.acb-twin.test'))
+  assert.ok(replicaPageProblem(`<meta content="img-src 'sha256-//cdn.example.com'">`, 'a.acb-twin.test'))
 })
 
 const today = '2026-12-22'
