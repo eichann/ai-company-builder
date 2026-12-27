@@ -64,6 +64,19 @@ test('a table too long to be shown whole is not read: a part would be told as th
   assert.equal(got, null); assert.equal(asked.length, 0)
 })
 
+test('what an empty cell, a decimal unit and a small number come to is told as it is', async () => {
+  const { got } = await read('x,金額\na,1.0011\nb,\nc\nd,0.0004\n', [one({ times: [{ by: 1000, lines: [2] }] })])
+  assert.deepEqual(got!.values, [4, 1001.1004])
+  const card = readFile(['件数', '合計'], got!)
+  assert.equal(card.values[1].text, '1,001.1004')
+  assert.match(card.how[1], /空の行が2行/)
+  assert.equal(await values('x,金額\na,100\n', one({ times: [{ by: 1e-9, lines: [2] }] })), null)
+})
+
+test('a sum was asked for and no column given: no answer in place of the count\'s own', async () => {
+  assert.equal(await values('x,金額\na,100\n', one({ column: null })), null)
+})
+
 test('the card says the other way with its number alone, and which part was the AI\'s', async () => {
   const { got } = await read('x,差\na,▲100\nb,▼30\n', [one({ triangles: 'plus' })])
   const card = readFile(['件数', '合計'], got!)

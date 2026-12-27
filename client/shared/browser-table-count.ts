@@ -186,14 +186,20 @@ export class Sum {
   n = 0
   private units = 0n
   private places = 0
-  add(v: number) {
-    const [whole, part = ''] = String(v).split('.')
-    if (part.length > this.places) { this.units *= 10n ** BigInt(part.length - this.places); this.places = part.length }
-    this.units += BigInt(whole + part) * 10n ** BigInt(this.places - part.length)
+  private lost = false
+  /** `times`: its unit in the sum's (千円 in 円: 1000). */
+  add(v: number, times = 1) {
     this.n++
+    const [[whole, part = ''], [by, byPart = '']] = [String(v).split('.'), String(times).split('.')]
+    // Written with an exponent: too small or too large to be told to its last digit.
+    if (/e/.test(whole + part + by + byPart)) { this.lost = true; return }
+    const places = part.length + byPart.length
+    if (places > this.places) { this.units *= 10n ** BigInt(places - this.places); this.places = places }
+    this.units += BigInt(whole + part) * BigInt(by + byPart) * 10n ** BigInt(this.places - places)
   }
   /** Null: more digits than a number holds. */
   value(): number | null {
+    if (this.lost) return null
     const digits = this.units < 0n ? -this.units : this.units
     return digits > BigInt(Number.MAX_SAFE_INTEGER) ? null : Number(this.units) / 10 ** this.places
   }

@@ -194,13 +194,13 @@ const stoppedWork = (): BrowserWriteView => {
     trail: stopTrail, ...(DOUBT ? {} : { next: { kind: wrote ? 'question' as const : 'decide' as const, question: QUESTION }, screen: STOP_SCREEN }),
   }
 }
-const READINGS: Record<string, TableReading> = {
+const READINGS: Record<string, Omit<TableReading, 'emptyCells'>> = {
   triangles: { values: [20, 47000], kinds: ['count', 'sum'], unit: null, how: '「前の月との差」の列に▲と▼の両方があるので、▲を増えた数、▼を減った数として読みました。', others: [{ how: '▲を減り、▼を増えと読むと', by: 'app', values: [20, -47000] }] },
   brackets: { values: [21, 61800], kinds: ['count', 'sum'], unit: '円', how: 'キャンセルの行は外しました。かっこの付いた金額は、表に説明がないので、引く数として読みました。', others: [{ how: 'かっこの数を引かずに除くと', by: 'app', values: [21, 84000] }] },
   plain: { values: [21, 61800], kinds: ['count', 'sum'], unit: '円', how: 'キャンセルの行は外し、▲の付いた金額は引きました。', others: [] },
 }
-const countedView = (r: TableReading): BrowserInspectionView => {
-  const items = ['件数', '合計'], counted: CountedFile = readFile(items, r)
+const countedView = (r: Omit<TableReading, 'emptyCells'>): BrowserInspectionView => {
+  const items = ['件数', '合計'], counted: CountedFile = readFile(items, { ...r, emptyCells: 0 })
   return {
     card: browseCard({ host: 'shop.example.test', items, outcome: { kind: 'done', result: '売上の一覧を書き出しました。' }, unread: [], counted: true, carried: r.values.map((v, i) => ({ label: items[i], text: String(v), from: { line: readLine(counted) } })) }),
     readAt: new Date().toISOString(), siteLabel: 'shop.example.test', counted,

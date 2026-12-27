@@ -64,8 +64,9 @@ export interface CountedFile {
   proof: string[]
 }
 
+const emptyCells = (n: number) => (n > 0 ? [`足す列が空の行が${n}行あります（件数には入り、合計には足していません）`] : [])
 const UNSURE = '読み取れませんでした'
-const shown = (n: number) => n.toLocaleString('ja-JP').replace('-', '−')
+const shown = (n: number) => n.toLocaleString('ja-JP', { maximumFractionDigits: 20 }).replace('-', '−')
 
 export function countedFile(items: readonly string[], c: TableCount & { ok: true }): CountedFile {
   const unit = c.unit?.of === 'column' ? c.unit.text : ''
@@ -75,6 +76,7 @@ export function countedFile(items: readonly string[], c: TableCount & { ok: true
       ...(c.of === 'whole-file-not-the-period' ? ['頼まれた期間だけには絞れていません。ファイル全体の数です'] : c.of === 'whole-file-not-checked' ? ['頼まれた条件に絞れているかは確かめられていません。ファイル全体の数です'] : []),
       ...(c.unit?.of === 'table' ? [`ファイルに「単位：${c.unit.text}」とあります`] : []),
       ...(c.proof.brackets > 0 && c.values.some((v, i) => v !== null && c.kinds[i] === 'sum') ? [`かっこの付いた数を${c.proof.brackets}件、引きました`] : []),
+      ...(c.values.some((v, i) => v !== null && c.kinds[i] === 'sum') ? emptyCells(c.proof.emptyCells) : []),
       ...(c.values.includes(null) && c.proof.sameNamed.length > 0 ? [`同じ名前の列があります（左から${c.proof.sameNamed.join('・')}番目）`] : []),
     ],
     others: [], by: 'アプリが数えました',
@@ -86,7 +88,7 @@ export function readFile(items: readonly string[], r: TableReading): CountedFile
   const text = (v: number, i: number) => `${shown(v)}${r.kinds[i] === 'sum' ? r.unit ?? '' : ''}`
   return {
     values: r.values.map((v, i) => ({ label: items[i], text: v === null ? UNSURE : text(v, i) })),
-    how: [r.how],
+    how: [r.how, ...emptyCells(r.emptyCells)],
     others: r.others.map(o => `${o.by === 'ai' ? `別の読み方：${o.how}` : o.how} ${o.values.flatMap((v, i) => (v === null || v === r.values[i] ? [] : [`${items[i]} ${text(v, i)}`])).join('、')}`),
     by: '行の扱いは AI が決め、アプリが数えて足しました', proof: [],
   }

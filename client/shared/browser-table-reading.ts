@@ -22,6 +22,8 @@ export interface TableReading {
   unit: string | null
   /** The AI's words for the person: outside text, for the card alone. */
   how: string
+  /** Rows counted whose cell in the added column is empty: said by the app, the AI may not have seen it. */
+  emptyCells: number
   /** The other ways of taking the rows. `by` the app: words of its own; the AI's are outside text. */
   others: Array<{ how: string; by: 'app' | 'ai'; values: Array<number | null> }>
 }
@@ -98,9 +100,9 @@ function marked(cell: string): { size: number; mark: Mark } | null {
 const empty = (c: string | undefined) => c === undefined || c.trim() === ''
 
 /** The app's part. Null: the reading leaves a mark of the column undecided, or a row that is added has no number. */
-function take(table: ReadonlyArray<readonly string[]>, r: Reading): { count: number; sum: number | null; both: boolean; brackets: boolean } | null {
+function take(table: ReadonlyArray<readonly string[]>, r: Reading): { count: number; sum: number | null; emptyCells: number; both: boolean; brackets: boolean } | null {
   const rows = table.flatMap((cells, i) => (r.skip.has(i + 1) || cells.every(empty) ? [] : [{ at: i + 1, cell: r.column === null ? '' : cells[r.column - 1] }]))
-  if (r.column === null) return { count: rows.length, sum: null, both: false, brackets: false }
+  if (r.column === null) return { count: rows.length, sum: null, emptyCells: 0, both: false, brackets: false }
   const added = rows.filter(x => !r.countOnly.has(x.at) && !empty(x.cell)).map(x => ({ at: x.at, is: marked(x.cell) }))
   // What a row's own words say of it (返品) is not turned round with the marks.
   const has = (m: Mark) => added.some(x => x.is?.mark === m && !r.minus.has(x.at))
@@ -115,10 +117,10 @@ function take(table: ReadonlyArray<readonly string[]>, r: Reading): { count: num
       : is.mark === 'up' ? (both && r.up === 'plus' ? 1 : -1)
       : is.mark === 'down' ? (both && r.up === 'minus' ? 1 : -1)
       : is.mark === 'brackets' ? { minus: -1, part: 0, plain: 1 }[r.brackets!.as] : 1
-    if (sign !== 0) total.add(sign * is.size * (r.times.get(at) ?? 1))
+    if (sign !== 0) total.add(sign * is.size, r.times.get(at))
   }
   const sum = total.value()
-  return sum === null ? null : { count: rows.length, sum, both, brackets }
+  return sum === null ? null : { count: rows.length, sum, emptyCells: rows.filter(x => !r.countOnly.has(x.at) && empty(x.cell)).length, both, brackets }
 }
 
 /**
@@ -148,7 +150,8 @@ export async function readTable(source: CsvSource, asked: { target: string; item
   if (!parsed) return null
   const { kinds, readings: [first, second] } = parsed
   const main = take(table, first)
-  if (!main || main.count === 0) return null
+  // No column for a sum that was asked for: no answer, the count's own word stands.
+  if (!main || main.count === 0 || (kinds.includes('sum') && main.sum === null)) return null
   const valuesOf = (t: { count: number; sum: number | null }) => kinds.map(k => (k === 'count' ? t.count : k === 'sum' ? t.sum : null))
   const others: TableReading['others'] = []
   const beside = (how: string, by: 'app' | 'ai', r: Reading) => {
@@ -164,5 +167,5 @@ export async function readTable(source: CsvSource, asked: { target: string; item
   // Of the marks the app has said the other way already.
   const sameRows = second && second.column === first.column && ['skip', 'countOnly', 'minus', 'times'].every(k => String([...second[k as 'skip']].sort()) === String([...first[k as 'skip']].sort()))
   if (second && !(sameRows && others.length > 0)) beside(second.how, 'ai', second)
-  return { values: valuesOf(main), kinds, unit: parsed.unit ?? (refused.ok ? refused.unit?.text ?? null : null), how: first.how, others }
+  return { values: valuesOf(main), kinds, unit: parsed.unit ?? (refused.ok ? refused.unit?.text ?? null : null), how: first.how, emptyCells: kinds.includes('sum') ? main.emptyCells : 0, others }
 }
