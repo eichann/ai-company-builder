@@ -678,8 +678,12 @@ export function createBrowserWindowShell(options: {
             signIn.refusedTarget = null
             const host = browseReady() ? state.site?.host : undefined
             const now = contents.isDestroyed() ? '' : contents.getURL()
-            if (!host || !(await openToGiveBack(sameDomainPath(now, host) !== null ? now : `https://${host}/`))) closeInstead()
-            actedOnPage = false
+            try {
+              if (!host || !(await openToGiveBack(sameDomainPath(now, host) !== null ? now : `https://${host}/`))) closeInstead()
+            } finally {
+              // Whatever failed on the way: the page shown is the person's, and may ask before it goes.
+              actedOnPage = false
+            }
             return
           }
           browsing = false

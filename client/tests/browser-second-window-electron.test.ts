@@ -128,12 +128,12 @@ test('no box of a second window ever comes up: cancelled, its gate on or not', {
   assert.deepEqual(result.box, { boxes: 0, cancelled: true })
 })
 
-test('a print of the page never brings up the computer\'s print panel while the AI works, in either window, however it is asked: the keyboard stays with the person, the page goes on, and the operator hears it; the person\'s own print afterwards is theirs', { skip }, () => {
+test('a print of the page never brings up the computer\'s print panel while the AI works, in either window, however it is asked: the keyboard stays with the person, the page goes on, and the operator hears it; the person\'s own print is theirs once they turn to the window', { skip }, () => {
   const told = (name: string) => [name, ['print-stopped'], null, 0]
   assert.deepEqual((result.front as Record<string, unknown>).prints, [
     told('印刷する'), '印刷の後', told('命令で印刷する'), told('控えを印刷する'), ['取引先を探す', null, null, 0], told('一覧を印刷する'),
   ])
-  assert.deepEqual(result.ownPrint, { printed: 1, boxes: 0 })
+  assert.deepEqual(result.ownPrint, { untouched: { printed: 0, boxes: 0 }, turnedTo: { printed: 1, boxes: 0 } })
 })
 
 test('no other window opens: from the second one, another site\'s, a second at once, one that sends, one no press asked for, one whose reading changes something', { skip }, () => {

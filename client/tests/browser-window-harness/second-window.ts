@@ -352,9 +352,10 @@ app.whenReady().then(async () => {
   boxes = 0
   win.webContents.print = () => { printed++ }
   dialog.showMessageBox = (async () => { boxes++; return { response: 0, checkboxChecked: false } }) as typeof made
-  await win.webContents.executeJavaScript('print(); 1', true)
-  await wait(500)
-  out.ownPrint = { printed, boxes }
+  const prints = async () => { await win.webContents.executeJavaScript('print(); 1', true); await wait(500); return { printed, boxes } }
+  const untouched = await prints()
+  BrowserWindow.fromWebContents(win.webContents)!.emit('focus')
+  out.ownPrint = { untouched, turnedTo: await prints() }
   dialog.showMessageBox = made
   // The window closed under a second one.
   await enter()
