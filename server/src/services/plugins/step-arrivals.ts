@@ -310,6 +310,7 @@ export function createStepArrivals(deps: StepArrivalDeps) {
     const at = recordId ? handle.records.byIds([recordId])[0] : undefined
     const state = at && at.removedAt === null ? handle.records.states([at.id])[0] : undefined
     const assignee = fieldsOf(state?.fields).assignee
+    const ledger = state ? handle.records.ledger(state.recordId) : []
     const v = judgeReply({
       listens: !!s && onReply(s) && at?.type === s.about.name,
       sent: send?.outcome === 'sent' && interactionId !== null && handle.outbound.mail(send.messageId)?.bundleId === recordId,
@@ -317,6 +318,7 @@ export function createStepArrivals(deps: StepArrivalDeps) {
       assignee: typeof assignee === 'string' && assignee !== '' ? assignee : null, sentBy: send?.by ?? null,
       answered: interactionId !== null && handle.inbox.messagesOf(interactionId).some(m => m.direction === 'out' && m.occurredAt > row.occurredAt),
       takenUp: run === null && interactionId !== null && takenUp(handle, interactionId, row.receivedAt),
+      byHand: doneByHand(ledger, Math.max(0, ...ledger.filter(e => e.at < row.receivedAt).map(e => e.version)), s?.step.actions ?? []),
       started: run && { userId: run.userId }, late: isLate(row),
     })
     return { verdict: v.kind === 'turn' ? { ...v, recordId: recordId as string } : v, matches: [] }
@@ -669,9 +671,14 @@ export function createStepArrivals(deps: StepArrivalDeps) {
         && (newestRun(handle, r) !== null || (deps.appTakesReplies(member.companyId, member.userId) && mayBegin(member, r) && !deps.claimRefusal(member, r.recordId as string, runStepOf(r)))))
     },
 
-    /** Whether a mail about such a record is one whose answer a step reads: said where it is sent. */
-    readsAnswers(companyId: string, recordType: string): boolean {
-      return deps.arrivalSteps(companyId).some(s => onReply(s) && s.about.name === recordType)
+    /** Whether the answer to a mail the member sends about this record starts a step of theirs: said before it is sent. */
+    readsAnswers(member: Member, recordId: string): boolean {
+      const { records } = companyData.forCompany(member.companyId)
+      const type = records.byIds([recordId])[0]?.type
+      const s = deps.arrivalSteps(member.companyId).find(x => onReply(x) && x.about.name === type)
+      const state = s && records.states([recordId])[0]
+      return !!s && !!state && !s.about.final.includes(state.state ?? '') && fieldsOf(state.fields).assignee === member.userId
+        && deps.appTakesReplies(member.companyId, member.userId) && deps.runsByItself(member.companyId, member.userId, runStepOf({ pluginId: s.pluginId, step: s.name }))
     },
 
     /** What the draft of this run answers and may go to; null: no run an answer started. */

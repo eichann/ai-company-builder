@@ -259,8 +259,8 @@ export interface OutboundMailDeps {
    * the message it answers, and only those the first mail went to. Null: no such run.
    */
   replyBound?: (member: Member, runId: string) => { interactionId: string; bundleId: string; messageId: string; only: ReadonlySet<string> } | null
-  /** Whether a step of the business reads the answer to a mail about such a record (said on the draft before it is sent). */
-  readsAnswers?: (companyId: string, recordType: string) => boolean
+  /** Whether the answer to a mail its author sends about this record starts a step of theirs (said on the draft before it is sent). */
+  readsAnswers?: (member: Member, recordId: string) => boolean
   bundleContacts: (member: Member, bundleId: string) => Promise<{ ok: true; contacts: Array<{ email: string | null; name: string | null }>; still: () => boolean } | { ok: false; reason: string }>
   /** The display names of the company's connectors that can provide contacts (`plugins.contactProviders`); absent → none. */
   contactSources?: (companyId: string) => string[]
@@ -714,7 +714,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       subject,
       body,
       bodyDeleted: body === null,
-      ...(s.state === 'draft' && !isChat(fields) && mail.bundleId && deps.readsAnswers?.(companyId, handle.records.byIds([mail.bundleId])[0]?.type ?? '') ? { answerRead: true as const } : {}),
+      ...(s.state === 'draft' && !isChat(fields) && mail.bundleId && deps.readsAnswers?.({ ...asked, role }, mail.bundleId) ? { answerRead: true as const } : {}),
       linkCount: body === null ? 0 : countLinks(body),
       meetingId: mail.meetingId,
       bundleId: mail.bundleId,

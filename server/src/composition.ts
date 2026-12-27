@@ -837,7 +837,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       return sendsOneMail((await plugins.stepSends(companyId, bound.pluginId).catch(() => null))?.sends(bound.step))
     },
     replyBound: (member, runId) => stepArrivals.replyBound(member, runId),
-    readsAnswers: (companyId, type) => stepArrivals.readsAnswers(companyId, type),
+    readsAnswers: (member, recordId) => stepArrivals.readsAnswers(member, recordId),
     reviewDoneAwaited: (companyId, userId) => jobs.awaitsReviewDone(companyId, userId),
     sentOfRun: (member, runId) => pluginsLane.pluginSteps.pressed(member, { runId }),
     onSent: { tells: (member, id) => pluginsLane.pluginSteps.afterSent(member, id), moves: (member, id) => pluginsLane.pluginSteps.moveSent(member, id) },

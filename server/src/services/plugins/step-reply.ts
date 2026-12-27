@@ -76,6 +76,8 @@ export interface ReplyFacts {
   answered: boolean
   /** Somebody, or the member's own AI, took the message up before the step did. */
   takenUp: boolean
+  /** A person did the step's own work on the record since the answer came: nothing is written over it. */
+  byHand: boolean
   started: { userId: string } | null
   late: boolean
 }
@@ -91,6 +93,7 @@ export function judgeReply(f: ReplyFacts): ReplyVerdict {
   // The mailbox is its sender's: another who has the record now does not read it.
   if (f.assignee === null || f.assignee !== f.sentBy || (f.started && f.started.userId !== f.assignee)) return end('ASSIGNEE_CHANGED')
   if (f.answered) return end('ANSWERED')
+  if (f.byHand) return end('TAKEN_UP')
   if (!f.started && f.takenUp) return end('TAKEN_UP')
   return f.late ? end('TOO_LATE') : { kind: 'turn', assignee: f.assignee }
 }

@@ -59,7 +59,7 @@ describe('as declared', () => {
 })
 
 describe('what it is now', () => {
-  const F: ReplyFacts = { listens: true, sent: true, open: true, assignee: 'a', sentBy: 'a', answered: false, takenUp: false, started: null, late: false }
+  const F: ReplyFacts = { listens: true, sent: true, open: true, assignee: 'a', sentBy: 'a', answered: false, takenUp: false, byHand: false, started: null, late: false }
   for (const [what, more, is] of [
     ['its sender has the record', {}, 'turn'],
     ['the step is off', { listens: false }, 'STEP_OFF'],
@@ -71,6 +71,7 @@ describe('what it is now', () => {
     ['answered by its reader', { answered: true }, 'ANSWERED'],
     ['taken up before it began', { takenUp: true }, 'TAKEN_UP'],
     ['its own run is at work on it', { takenUp: true, started: { userId: 'a' } }, 'turn'],
+    ['a person did it themselves', { byHand: true, started: { userId: 'a' } }, 'TAKEN_UP'],
     ['a day old', { late: true }, 'TOO_LATE'],
   ] as Array<[string, Partial<ReplyFacts>, string]>) it(`${what}: ${is}`, () => { const v = judgeReply({ ...F, ...more }); expect(v.kind === 'turn' ? 'turn' : v.reason).toBe(is) })
 })

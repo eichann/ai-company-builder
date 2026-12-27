@@ -51,6 +51,9 @@ type Case = { plugin: string; step: string; type: string; write: string; args: J
 let services: any, db: any, app: any
 let google: FakeGoogle, stopGoogle: () => Promise<void>
 let n = 0
+/** Runs once, while the fake answers the next read of a whole mail. */
+let whileRead: (() => void) | null = null
+let otherMail = false
 const logged: string[] = []
 const ts = () => new Date().toISOString()
 const later = (ms = 60_000) => vi.setSystemTime(Date.now() + ms)
@@ -93,9 +96,9 @@ async function comes(references: string[], more: Json = {}): Promise<string> {
   later()
   const id = `srmail${String(++n).padStart(4, '0')}`
   google.deliver({
-    id, threadId: more.threadId ?? `srthread${n}`, account: more.account ?? GOOGLE_SEED.member, labelIds: ['INBOX'], receivedAt: more.receivedAt ?? ts(),
+    id, threadId: more.threadId ?? `srthread${n}`, account: more.account ?? GOOGLE_SEED.member, labelIds: more.labelIds ?? ['INBOX'], receivedAt: more.receivedAt ?? ts(),
     headers: {
-      From: `"架空 客" <${more.from ?? CUSTOMER}>`, To: more.account ?? GOOGLE_SEED.member, Subject: 'Re: お伺い', 'Message-ID': `<${id}@outside.example>`,
+      From: `"架空 客" <${more.from ?? CUSTOMER}>`, To: more.to ?? more.account ?? GOOGLE_SEED.member, Subject: 'Re: お伺い', 'Message-ID': `<${id}@outside.example>`,
       ...(references.length > 0 ? { 'In-Reply-To': references.at(-1)!, References: references.join(' ') } : {}), ...(more.headers ?? {}),
     },
     text: more.text ?? WORDS,
@@ -133,7 +136,8 @@ beforeAll(async () => {
   vi.useFakeTimers({ toFake: ['Date'], now: START })
   const shelfDir = makeTempDir('acb-sr-shelf-')
   for (const id of readdirSync(FIXTURES)) cpSync(join(FIXTURES, id), join(shelfDir, `${id}@1.0.0`), { recursive: true })
-  ;({ google, stop: stopGoogle } = await startPracticeGoogle({ publicUrl: PUBLIC, clients: [{ clientId: CLIENT_ID, clientSecret: SECRET }], env: { PLUGINS_DIR: shelfDir }, fake: { now: () => Date.now() } as Json }))
+  ;({ google, stop: stopGoogle } = await startPracticeGoogle({ publicUrl: PUBLIC, clients: [{ clientId: CLIENT_ID, clientSecret: SECRET }], env: { PLUGINS_DIR: shelfDir }, fake: { now: () => Date.now() } as Json,
+    around: async (req, answer) => { const r = await answer(); if (whileRead && /\/messages\/[^/?]+\?.*format=full/.test(req.url)) { whileRead(); whileRead = null } return otherMail && /\/messages\//.test(req.url) ? new Response((await r.text()).replaceAll('<srmail', '<other'), r) : r } }))
   for (const level of ['log', 'warn', 'error', 'info'] as const) vi.spyOn(console, level).mockImplementation((...a: unknown[]) => { logged.push(a.map(String).join(' ')) })
   const dbModule = await import('../../src/db')
   dbModule.initDatabase()
@@ -201,6 +205,8 @@ describe('what is not such an answer', () => {
     await comes([number], { headers: { 'Auto-Submitted': 'auto-replied' } })
     await comes([number], { headers: { 'List-Id': '<news.outside.example>', 'List-Unsubscribe': '<mailto:off@outside.example>' } })
     await comes(['<acb.not-a-send@div.example>'])
+    // A number made up around a send that is real.
+    await comes([number.replace(/@.*>/, '@else.example>')])
     expect(rows()).toEqual([])
     await comes([number])
     expect(waits()).toEqual([[record, 'waiting', null]])
@@ -214,6 +220,21 @@ describe('what is not such an answer', () => {
     const second = await mailed(record)
     await comes(['<their-own@outside.example>', first.number, second.number])
     expect(JSON.parse(rows()[0].source_id)[0]).toBe((db.prepare('SELECT id FROM outbound_sends WHERE company_id = ? AND message_id = ?').get(CO, second.id) as Json).id)
+  })
+
+  it('what the person themselves answered, though the mail went to them too: starts nothing', async () => {
+    const mail = await mailed(await recordOf(VISIT.type), [CUSTOMER, GOOGLE_SEED.member])
+    await comes([mail.number], { from: GOOGLE_SEED.member, to: CUSTOMER, labelIds: ['SENT'] })
+    expect(rows()).toEqual([])
+  })
+
+  it('a mail sent before the business had the step: its answer starts nothing', async () => {
+    const record = await recordOf(VISIT.type)
+    const { number } = await mailed(record)
+    later()
+    for (const enabled of [false, true]) { later(); expect((await services.plugins.setEnabled(owner, VISIT.plugin, { enabled })).ok).toBe(true) }
+    await comes([number])
+    expect(rows()).toEqual([])
   })
 
   it('a record that is over, or has another person now: not theirs to run', async () => {
@@ -308,6 +329,45 @@ describe('while its run is at work', () => {
     db.prepare("UPDATE record_state SET fields = json_set(fields, '$.assignee', ?) WHERE company_id = ? AND record_id = ?").run(tanaka.userId, CO, record)
     expect((await b.ai('GET', '/arrival')).body.data).toBeUndefined()
     expect((await b.ai('POST', `/item/${record}/actions/${ENTRY.write}`, { expectedVersion: versionOf(record), args: ENTRY.args })).status).toBeGreaterThanOrEqual(400)
+  })
+
+  it('writes what its step declares on its own record, and nothing else', async () => {
+    const { record, message } = await answeredOnce(ENTRY)
+    const other = await recordOf(ENTRY.type)
+    const b = await begin()
+    const write = (id: string, action: string, args: Json) => b.ai('POST', `/item/${id}/actions/${action}`, { expectedVersion: versionOf(id), args })
+    for (const [id, action, args] of [[record, ENTRY.over, {}], [other, ENTRY.write, ENTRY.args], [message, 'judge', {}]] as Array<[string, string, Json]>) expect((await write(id, action, args)).status, action).toBeGreaterThanOrEqual(400)
+    expect((await b.ai('POST', '/records', { type: 'task', title: 'x', fields: {} })).status).toBeGreaterThanOrEqual(400)
+    expect((await b.ai('GET', `/item/${other}`)).status).toBeGreaterThanOrEqual(400)
+    expect((await write(record, ENTRY.write, ENTRY.args)).status).toBe(200)
+  })
+
+  it('a person did it themselves: it does not begin over that, nor write over it', async () => {
+    const byHand = (id: string) => good(sato.userId, 'POST', `/records/item/${id}/actions/${VISIT.write}`, { expectedVersion: versionOf(id), args: { ...VISIT.args, wished_memo: '電話で聞いた' } })
+    const a = await answeredOnce(VISIT)
+    later()
+    await byHand(a.record)
+    expect(await repliesOf()).toEqual([])
+    const c = await answeredOnce(VISIT)
+    const b = await begin()
+    later()
+    await byHand(c.record)
+    expect((await b.ai('POST', `/item/${c.record}/actions/${VISIT.write}`, { expectedVersion: versionOf(c.record), args: VISIT.args })).status).toBeGreaterThanOrEqual(400)
+    expect([fieldsOf(a.record).wished_memo, fieldsOf(c.record).wished_memo]).toEqual(['電話で聞いた', '電話で聞いた'])
+  })
+
+  it('the record another\'s while the mailbox is asked, or the mailbox answering another mail: nothing of it is given', async () => {
+    const { record } = await answeredOnce(VISIT)
+    const b = await begin()
+    const assign = (to: string) => db.prepare("UPDATE record_state SET fields = json_set(fields, '$.assignee', ?) WHERE company_id = ? AND record_id = ?").run(to, CO, record)
+    whileRead = () => { assign(tanaka.userId) }
+    expect((await b.ai('GET', '/arrival')).body.data).toBeUndefined()
+    assign(sato.userId)
+    // The mailbox answers another mail under that name.
+    otherMail = true
+    expect((await b.ai('GET', '/arrival')).body.data).toBeUndefined()
+    otherMail = false
+    expect((await b.ai('GET', '/arrival')).status).toBe(200)
   })
 
   it('the mailbox not readable: says so, and starts no guess', async () => {
