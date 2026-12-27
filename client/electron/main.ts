@@ -215,7 +215,8 @@ import { registerBrowserListIpc, startListFromFile } from './features/browser/li
 import { createMemberGiven } from './features/browser/member-given'
 import { createBrowserListStore } from './features/browser/list-store'
 import { wireBrowserLists, type KeptList } from './features/browser/list-work'
-import { skillStepsHereOrShared } from './features/browser/skill-steps'
+import { createOpenPart } from './features/browser/part'
+import { sharedSkillPart, skillStepsHereOrShared } from './features/browser/skill-steps'
 import { createBrowserLinesHttp } from './features/browser/lines-api'
 import { createBrowserBlockedHttp } from './features/browser/blocked-api'
 import { createBrowserRunRecords } from './features/browser/run-records'
@@ -1186,6 +1187,7 @@ const browserLoginWaits = createLoginWaits({ userId: session.userId, person: per
 onSignOut.forget(() => browserLoginWaits.clear())
 const browserBrowses = wireBrowserBrowse({
   carried: browserCarried,
+  part: createOpenPart({ records: recordsApi, agent: () => config.authMode(), skill: (companyId, skill) => sharedSkillPart(companyFilesApi, companyId, skill) }),
   aiSwitch: browserAiSwitch,
   userId: session.userId,
   context: browserPlans.context,
