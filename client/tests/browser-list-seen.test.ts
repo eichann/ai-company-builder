@@ -6,7 +6,9 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { readAlreadyThere, seenPages, type LookedThere } from '../shared/browser-already-there'
-import { rowsSeenAfter } from '../shared/browser-list-seen'
+import type { ListRowNow } from '../shared/browser-list'
+import { seenIn, startList } from '../shared/browser-list-run'
+import { rowsSeenAfter, type OnPage } from '../shared/browser-list-seen'
 
 /** A look: its pages as the operator went to them, `there` the row pointed at by the text its line begins with. */
 function look(pages: ReadonlyArray<string | { stood: string }>, there: Record<number, string> = {}, rows = 9, whole = true): LookedThere {
@@ -48,6 +50,17 @@ for (const { name, columns, rows } of SUBJECTS) {
       // Compared is what left, not what the table says.
       assert.deepEqual(Object.keys(ask({ rows: rows.map((r, i) => (i === 1 ? [r[0], r[1], '99'] : r)) })), ['0', '2'])
       assert.deepEqual(Object.keys(ask({ rows: rows.map((r, i) => (i === 1 ? [r[0], r[1], null] : r)) })), ['0', '2'])
+    })
+
+    it('what was sent in one of its columns is not known: not said, though the list does not show that column', () => {
+      const two = rows.map(r => r.slice(0, 2))
+      assert.deepEqual(Object.keys(ask({ after: look([page(two)], starts(two)), rows: rows.map((r, i) => (i === 1 ? [r[0], r[1], null] : r)) })), ['0', '2'])
+    })
+
+    it('one cell stands for one value: two columns with the same value need two cells', () => {
+      const same = [['3', '3', 'a'], ['4', '5', 'b']]
+      const after = (cells: string[][]) => Object.keys(ask({ rows: same, targets: [0, 1], after: look([page(cells)], starts(cells)) }))
+      assert.deepEqual([after([['3', 'x'], ['4', '5']]), after([['3', '3'], ['4', '5']])], [['1'], ['0', '1']])
     })
 
     it('it was there before: not said to be this one', () => {
@@ -99,4 +112,11 @@ it('a table of one column needs that one', () => {
   const rows = [['机 A'], ['机 B']]
   const after = look(['一覧\n机 A\n机 B'], { 0: '机 A', 1: '机 B' })
   assert.deepEqual(Object.keys(rowsSeenAfter({ columns: ['品名'], rows, targets: [0, 1], before: look(['一覧\nなし']), after })), ['0', '1'])
+})
+
+it('only a row the site took and nobody saw is said to be in: one refused, in doubt, or read as another value stays as it is', () => {
+  const page = { saw: ['a', 'b'], not: [] } as unknown as OnPage
+  const run = (now: ListRowNow) => seenIn({ ...startList({ columns: ['a', 'b'], rows: [['1', '2']] }, () => 'x'), states: { 0: now } }, { 0: page }).states[0]
+  assert.deepEqual(run({ state: 'done', unseen: true }), { state: 'done', page })
+  for (const now of [{ state: 'done' }, { state: 'done', byPerson: true }, { state: 'done', unseen: true, read: 'differs' }, { state: 'refused' }, { state: 'unknown' }, { state: 'not-sent' }, { state: 'todo' }] as const) assert.deepEqual(run(now), now)
 })

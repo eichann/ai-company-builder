@@ -1522,6 +1522,8 @@ describe('rows that are at the site already', () => {
         await w.pressRest()
         await w.until(x => x.phase === 'finished')
         assert.deepEqual([w.site.length, h.asked.filter(a => !a.after).length], [sent + left - (answer ? 1 : 0), 2])
+        // What was seen the day before says nothing of what was there before today's rows: with no look today, none after them.
+        assert.equal(h.asked.some(a => a.after), answer !== null)
       })
     }
     it('［ここで止める］ ends that look too, and nothing goes', async () => {
@@ -1600,6 +1602,7 @@ describe('looked for on the site once the rows went', () => {
     const { w, asks } = shown(FURNITURE, (ask, at) => list(held(at, FURNITURE), ask.table), { end: n => (n === 3 ? { kind: 'done', business: 'differs' } : UNSEEN) })
     const v = await through(w)
     assert.deepEqual([v.phase, asks.length, is(v).filter(x => x === 'done').length, is(v).filter(x => x === 'person').length], ['stopped', 1, 2, 1])
+    assert.equal(Object.values(v.states).filter(s => s.page).length, 2)
     await gone(w)
     const lost = shown(FURNITURE, (ask, at) => list(held(at, FURNITURE), ask.table), { site: n => (n === 3 ? null : 200) })
     const x = await through(lost.w)
@@ -1621,7 +1624,19 @@ describe('looked for on the site once the rows went', () => {
     assert.deepEqual([asks.length, more.length], [0, 0])
   })
 
-  it('looked for once: not seen, no row is looked for again when the list goes on', async () => {
+  it('a row that went before the look it is compared with is not said to be in by it', async () => {
+    let day = 0
+    const { w, asks } = shown(FURNITURE, (ask, at) => list(held(at, FURNITURE), ask.table), { now: () => Date.now() + day * 24 * 60 * 60 * 1000 })
+    await w.toRest()
+    const early = w.site.length
+    day = 1
+    await w.pressRest()
+    const v = await w.until(x => (x.phase === 'finished' || x.phase === 'stopped') && !x.checking)
+    // The site was slow to show the first ones: missing in today's look, they may have been there all along.
+    assert.deepEqual([asks.length, is(v).filter(i => i === 'unknown').length, is(v).filter(i => i === 'done').length], [1, early, FURNITURE.table.rows.length - early])
+  })
+
+  it('looked for once: not seen, nothing is looked for again until more rows went', async () => {
     const { w, asks } = shown(FURNITURE, () => null, { site: n => (n === 3 ? 422 : 200), unchanged: true })
     await through(w)
     assert.equal(asks.length, 1)

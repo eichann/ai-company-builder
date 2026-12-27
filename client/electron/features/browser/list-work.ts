@@ -136,12 +136,10 @@ interface Live {
   looking: AbortController | null
   /** The look after the rows went: anything the member asks for ends it. */
   checking: AbortController | null
-  /** What the site showed before the rows went, and the rows that had gone by then. In memory alone: other people's things are in it. */
-  before: { looked: LookedThere; gone: ReadonlySet<number> } | null
-  /** What each row held as it left, in this app run. */
+  /** What the site showed before the rows of `went` left. In memory alone: other people's things are in it. */
+  before: LookedThere | null
+  /** What each row held as it left, since that look. */
   went: Map<number, ListSent>
-  /** The rows a look after has answered for, seen or not: none is looked for twice. */
-  lookedFor: Set<number>
   /** The Skill's account marker, as its last run said it. */
   marker: string | null
   /** This press's key, and what the server holds of each row it covers. */
@@ -278,7 +276,7 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
   let generation = 0
 
   const live = (owner: ListOwner, kept: KeptList, leaving: boolean): Live => {
-    const l: Live = { owner, kept, leaving, driving: null, going: null, looking: null, checking: null, before: null, went: new Map(), lookedFor: new Set(), marker: null, key: crypto.randomBytes(32), pressed: new Map(), ask: null, message: null, acting: false, inVain: 0 }
+    const l: Live = { owner, kept, leaving, driving: null, going: null, looking: null, checking: null, before: null, went: new Map(), marker: null, key: crypto.randomBytes(32), pressed: new Map(), ask: null, message: null, acting: false, inVain: 0 }
     lists.set(owner.cardId, l)
     return l
   }
@@ -568,7 +566,8 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
     // What was seen on an earlier day is not what was there before today's rows.
     if (!got) { l.before = null; set(l, after, { look: { state: 'not-seen' } }); return }
     const { there, pages, all, upTo } = got.seen
-    l.before = { looked: got, gone: new Set(Object.keys(after.states).map(Number).filter(row => after.states[row].state !== 'todo')) }
+    l.before = got
+    l.went.clear()
     // Seen another day and not now: what was put right of it stays so.
     const past = l.kept.look?.state === 'seen' ? Object.entries(l.kept.look.changed).filter(([row]) => after.states[Number(row)]?.there && !(row in there)) : []
     const changed = putRight({}, table, listEdited(after.table, after.edits))
@@ -593,8 +592,8 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
   async function lookAfter(l: Live): Promise<void> {
     const { run, task, account } = l.kept
     const { before } = l
-    if (!before?.looked.seen.all || run.ended || (run.phase !== 'finished' && (run.phase !== 'stopped' || run.stop?.kind === 'person' || run.stop?.kind === 'login'))) return
-    const targets = Object.keys(run.states).map(Number).filter(row => toSee(run.states[row]) && l.went.has(row) && !before.gone.has(row) && !l.lookedFor.has(row))
+    if (!before?.seen.all || run.ended || (run.phase !== 'finished' && (run.phase !== 'stopped' || run.stop?.kind === 'person' || run.stop?.kind === 'login'))) return
+    const targets = Object.keys(run.states).map(Number).filter(row => toSee(run.states[row]) && l.went.has(row))
     if (targets.length === 0) return
     const table = listEdited(run.table, run.edits)
     const { marker } = l
@@ -607,8 +606,7 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
     }).catch(() => null)
     l.checking = null
     if (cut.signal.aborted || lists.get(l.owner.cardId) !== l) return
-    for (const row of targets) l.lookedFor.add(row)
-    if (after) set(l, seenIn(l.kept.run, rowsSeenAfter({ columns: table.columns, rows: table.rows.map((cells, row) => sentCells(l, row, cells)), targets, before: before.looked, after })))
+    if (after) set(l, seenIn(l.kept.run, rowsSeenAfter({ columns: table.columns, rows: table.rows.map((cells, row) => sentCells(l, row, cells)), targets, before, after })))
   }
 
   /** Row after row until it is through, stands still, or waits for the member. */
