@@ -4,11 +4,12 @@
 // Why a consultation does the writing: the plugin's operations, the approvals and the coefficient sheet's scripts are the
 // member's own consultation's (owner memo 「4b-4 挟む部分」 §A / H-9 A); this screen only chooses and asks.
 import {
-  itemKey, mayApply, mayUndoSheet, UNAPPLIED_NOTE_AFTER_MS, AFTER_MEETING_RESULT_FILE, AFTER_MEETING_RESULT_VERSION,
-  type ApplyEntry, type DealChoice, type HandedItem, type ItemStatus, type SetUpdateItem, type SetUpdateValue, type UpdateTarget,
+  CREATE_DEAL_ITEM, CREATE_LOG_ITEM, itemKey, mayApply, mayUndoSheet, undoKind, UNAPPLIED_NOTE_AFTER_MS, AFTER_MEETING_RESULT_FILE, AFTER_MEETING_RESULT_VERSION,
+  type ApplyEntry, type DealChoice, type HandedItem, type ItemStatus, type ResultItem, type SetUpdateItem, type SetUpdateValue, type UpdateTarget,
 } from '../../../shared/after-meeting'
 import { outsideTitle, OUTSIDE_TITLE_NOTE } from '../../../../shared/core/outside-text'
 import { SET_WATCH_CLOSE_DATE, SET_WATCH_OUTSIDE_ITEMS, SET_WATCH_OUTSIDE_LABEL, SET_WATCH_OUTSIDE_TARGET, isDayValue, normalizeSetItemValue, setItemValueKind } from '../../../shared/ai-turn-steps/set-watch'
+import { appliedNotice } from '../../../shared/plugin-operations'
 import { parseYearMonth, parseYen, yearMonthOf, yearMonthText, yenText } from '../../../../shared/core/money'
 import { BUNDLE_PROPOSAL_TOOL_NAME } from '../../../shared/minutes-app'
 /** The outside system's stored write target and its name on this card (set-watch.ts: one place each). */
@@ -191,9 +192,6 @@ export function handedOf(d: DraftItem): Record<string, unknown> {
   }
 }
 
-/** The outside item that makes a new 案件 (used only when 「新しく作る」 is chosen). */
-export const CREATE_DEAL_ITEM = '取引を作る'
-
 /** A 取引 the job's AI named as a new one (`新規:<会社名>`: it cannot read the outside system, so it never knows one exists). */
 export function isNewDeal(deal: string): boolean {
   return /^新規[:：]/.test(deal)
@@ -370,7 +368,7 @@ export function statusText(s: ItemStatus): string | null {
     case 'pending': return '反映中…（相談の中で進めています）'
     case 'stopped': return '途中で止まりました。［残りを反映する］で、もう一度頼めます'
     case 'result': {
-      if (s.undone) return '元に戻しました'
+      if (s.undone) return s.undone === 'trash' ? `${SET_WATCH_OUTSIDE_LABEL} のごみ箱に移しました` : '元に戻しました'
       const r = s.result
       const why = r.理由 ? `（${r.理由}）` : ''
       switch (r.状態) {
@@ -384,6 +382,36 @@ export function statusText(s: ItemStatus): string | null {
     }
   }
   return null
+}
+
+/**
+ * The words of taking an outside write back: the check before the press, and what is said once the server confirmed it. What the
+ * write made goes to the outside system's trash (the chat card's words); else the values before are written again.
+ */
+export function undoWords(back: ResultItem, going: readonly Pick<ResultItem, '取引' | '項目'>[], results: readonly ResultItem[]): { title: string; message: string; press: string; done: (recordTitle: string | null) => string } {
+  const sys = SET_WATCH_OUTSIDE_LABEL
+  const kind = undoKind(back, results)
+  if (kind === 'values') {
+    return {
+      title: `${sys} の値を元に戻しますか？`, press: '元に戻す',
+      message: `${going.map(x => `「${x.項目}」（取引 ${x.取引}）`).join('と')}を、相談の AI が書く前の値に戻します。${sys} の値が書いたときのままのときだけ戻ります。${sys} のワークフローや通知は戻りません。`,
+      done: title => `${title ? `「${title}」` : sys} の値を元に戻しました（${sys} のワークフローや通知は戻りません）。`,
+    }
+  }
+  const trash = appliedNotice({ systemLabel: sys, kind: 'create' })
+  if (kind === 'log') {
+    return {
+      title: `${CREATE_LOG_ITEM}を ${sys} のごみ箱に移しますか？`, press: 'ごみ箱に移す',
+      message: `「${CREATE_LOG_ITEM}」（取引 ${back.取引}）を、${trash}`,
+      done: title => `${CREATE_LOG_ITEM}（取引「${title ?? back.取引}」）を、${sys} のごみ箱に移しました。`,
+    }
+  }
+  const items = going.filter(x => x.項目 !== CREATE_DEAL_ITEM).map(x => `「${x.項目}」`).join('')
+  return {
+    title: `取引を ${sys} のごみ箱に移しますか？`, press: 'ごみ箱に移す',
+    message: `取引「${back.取引}」を、${trash}この取引に書いた項目も、${items && `${items}を含めて`}一緒になくなります。`,
+    done: title => `取引「${title ?? back.取引}」を、この取引に書いた項目ごと ${sys} のごみ箱に移しました。`,
+  }
 }
 
 /** Whether the item's apply finished well (✔), went wrong (✖) or is neither. */
