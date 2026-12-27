@@ -11,6 +11,7 @@ import net from 'node:net'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { makeTempDir, stopWithTempDirs } from '../../shared/testing/temp-dirs'
+import { electronEnv } from './electron-env'
 import { electronPath, skip } from './real-electron'
 
 const clientDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -37,7 +38,7 @@ before(async () => {
   const output = await new Promise<string>((resolve, reject) => {
     const child = spawn(electronPath(), [path.join(clientDir, 'tests/browser-window-harness/receive.ts')], {
       cwd: clientDir,
-      env: { ...process.env, ELECTRON_RUN_AS_NODE: '', NODE_OPTIONS: '--import tsx', BROWSER_TEST_DIR: dir, BROWSER_TEST_PORT: String(port) },
+      env: electronEnv({ BROWSER_TEST_DIR: dir, BROWSER_TEST_PORT: String(port) }),
       stdio: ['ignore', 'pipe', 'pipe'],
     })
     stopWithTempDirs(child)
@@ -91,6 +92,10 @@ test('what the window stops before there is a file stays stopped: a form that se
 test('nothing for a run that receives none, nor once the window is given back; one on its way ends with the window and with its gate', { skip }, () => {
   assert.deepEqual(seen(['受け取り役なし', '返した後']), all(['受け取り役なし', '返した後'], null))
   assert.deepEqual(seen(['途中で閉じる', '途中で守りが外れる']), all(['途中で閉じる', '途中で守りが外れる'], 'stopped'))
+})
+
+test('nothing where the AI is not enclosed: not begun, and one on its way ends as the enclosure goes', { skip }, () => {
+  assert.deepEqual(seen(['囲いがない', '途中で囲いが外れる']), all(['囲いがない', '途中で囲いが外れる'], 'not-safe-on-this-computer'))
 })
 
 test('nothing stays on the disk nor in the person\'s downloads folder, and their own download is theirs', { skip }, () => {

@@ -45,7 +45,9 @@ app.on('window-all-closed', () => {})
 
 // The app's own start: the folder, and where the engine begins a download.
 const root = path.join(dir, 'received')
-const store = createReceiveStore({ root, mine: true })
+/** Whether the AI is enclosed on this computer (the browser controller's answer in the app). */
+let enclosed = true
+const store = createReceiveStore({ root, mine: true, enclosed: { mayHold: () => enclosed, beforeUnenclosed: () => {} } })
 startDownloadsIn(store.first!)
 
 const MB = 1024 * 1024
@@ -114,7 +116,7 @@ app.whenReady().then(async () => {
     const got: string[] = []
     const cut = new AbortController()
     const { door, outcome } = createFileReceiver({
-      store, accepts: ['text'], signal: cut.signal, current: () => true, timeLeft: () => 300_000, log: { info: () => {} },
+      store, companyId: 'company-1', accepts: ['text'], signal: cut.signal, current: () => true, timeLeft: () => 300_000, log: { info: () => {} },
       use: async file => { let size = 0; let head = ''; for await (const piece of file.read()) { size += piece.length; head ||= piece.toString('utf8').slice(0, 40) } got.push(`${file.name} ${size} ${size === file.bytes} ${head.split('\r\n')[1] ?? ''}`); return true },
     })
     if (!(await win.browse.enter(() => false, undefined, receives ? door : undefined))) return { error: 'not entered' }
@@ -155,6 +157,9 @@ app.whenReady().then(async () => {
   // The window or its gate goes while one is on its way.
   await done('途中で閉じる', one(async w => { await w.press('少しずつ'); w.win.close() }))
   await done('途中で守りが外れる', one(async w => { await w.press('少しずつ'); w.win.webContents.debugger.detach() }))
+  await done('途中で囲いが外れる', one(async w => { await w.press('少しずつ'); enclosed = false; await wait(1000) }))
+  await done('囲いがない', one(async w => { await w.press('リンク'); await wait(500) }))
+  enclosed = true
   // The person's own download, from a page of the app: where they say, and nothing of it is taken away by the next one received.
   running = 'the app\'s own'
   const own = new BrowserWindow({ show: false })
