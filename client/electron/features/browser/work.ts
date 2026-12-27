@@ -27,7 +27,7 @@ import { FRAMES_UNREAD_FOR_AI, type BrowserBrowseSurface } from '../../../shared
 import {
   BROWSER_WORK_CARD_WORDS as CW, BROWSER_WORK_WORDS as W, afterReadTarget, beforeReadAddress, createdIdOf, readBackLanded, readBackUnchanged, topFields, workFrameOf, workPersonButtons,
   workPlanAddresses, workPlanSentences, workWordsShown, workResultCard, workReceipts, workRefusedWords, workStopNext, type WorkCardButtons, workWordsForAi, workWriteLine,
-  BROWSER_TRIAL_WORDS as TW, workTrialCard, workTrialSeenOf, type WorkTrialSeen, type WorkAnswer, type WorkAnswered, type WorkApprovedPlan, type WorkFrame, type WorkPerson,
+  BROWSER_TRIAL_WORDS as TW, SENT_EMPTY_FOR_AI, workTrialCard, workTrialSeenOf, type WorkTrialSeen, type WorkAnswer, type WorkAnswered, type WorkApprovedPlan, type WorkFrame, type WorkPerson,
 } from '../../../shared/browser-frame-writes'
 import { workMayAskAgain, workOutcomeOf, type AccountStop, type AfterReadResult, type WorkEnd, type WorkOutcome, type WorkStopReason } from '../../../shared/browser-work-outcome'
 import { browserNeverReadFits } from '../../../../shared/core/browser-frame-match'
@@ -675,6 +675,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         promise: () => writerPromise,
         press: () => writerPress,
         ...(input.row ? { application: (row => () => row)(input.row) } : {}),
+        given: input.values ?? [],
         known: [...(input.values ?? []), ...(plan ? workPlanPromiseValues(plan.values, input.values ?? []) : [])],
         // The files this run put into the page, by field: a write carrying one is built from these copies.
         ...(runFiles ? { attachments: (files => () => files.approved())(runFiles) } : {}),
@@ -781,11 +782,13 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       const { receipts, seen } = oneValuePerLabel(workReceipts(records, workFrames(run.frames)), end.kind === 'done' ? [...pageValues].map(([i, read]) => ({ label: input.items[i], read })) : [])
       const framesUnread = worked.kind === 'refused' ? undefined : worked.framesUnread
       const missed = answer?.do === 'done' && answer.unread.length > 0
+      // A row of a list is seen on the list's own table before it goes.
+      const sentEmpty = input.row ? [] : writer.sentEmpty()
       const told = workResultCard({
         end, summary: answer?.do === 'done' ? shown(answer.result) : null,
         writes: records.map(r => ({ line: r.line, outcome: r.outcome, status: r.status, ...(r.refusal ? { refusal: r.refusal } : {}), ...(r.signedOut ? { signedOut: true as const } : {}) })),
         inDoubt: outcome.inDoubt.map(r => r.line), afterReads: reads, checks, comparedName: answer?.do === 'done' ? answer.comparedName : null, receipts, confirmed,
-        ...(framesUnread ? { framesUnread, missed } : {}),
+        ...(framesUnread ? { framesUnread, missed } : {}), sentEmpty,
       })
       // The operator's question (need-person) or the window (need-login) first on the card; the AI hears only that it asks.
       // After any held write the answers are not offered (a new run would start the work over: Codex review).
@@ -807,7 +810,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       const carried = onward ? carriedWordsForAi(onward, seen.map(s => s.label).filter(l => !onward.some(c => c.label === l))) : ''
       // Read back as promised and nothing unread: nothing was missed that the AI would have to speak of.
       const frames = framesUnread && !(end.kind === 'done' && end.business === 'matched' && !missed) ? FRAMES_UNREAD_FOR_AI : ''
-      const answered = (onward: boolean) => [wordsFor(onward), frames, carried].filter(Boolean).join('\n')
+      const answered = (onward: boolean) => [wordsFor(onward), sentEmpty.length > 0 ? SENT_EMPTY_FOR_AI : '', frames, carried].filter(Boolean).join('\n')
       if (!input.signal.aborted && workMayAskAgain(end)) return { ...said(answered(false)), again: answered(true) }
       const settled = !input.signal.aborted && outcome.settled
       // Nothing left for the person to do with it either: a look may close the window it opened (`leftOver`). A write whose

@@ -16,7 +16,6 @@ import {
 } from '../shared/browser-frame-writes'
 import { readBrowserWriteView } from '../shared/browser-line-writes'
 import { workPersonOf } from '../electron/browser-request/inspect-tool'
-import { readBrowserWriteView } from '../shared/browser-line-writes'
 import { typedResult } from '../shared/browser-browse'
 import { browserPromiseValueKey, browserValueText } from '../../shared/core/browser-run-promise'
 

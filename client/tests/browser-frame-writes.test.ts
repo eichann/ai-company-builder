@@ -28,7 +28,7 @@ import {
   workPlanAddresses, workPlanSentences, workWordsShown, BROWSER_WORK_CARD_WORDS as CW, WORK_NOT_PRESSED_WHILE_SENDING, WORK_PERSON_SENDS, WORK_LABEL_NOT_TYPED, WORK_PREVIEW_FILES, WORK_VALUE_NOT_TYPED, BROWSER_WORK_WORDS as W, afterReadAddress, beforeReadAddress, createdIdOf, frameRequestFor, parseWorkAnswer, readBackUnchanged,
   WORK_WRITE_SENDING, WORK_WRITE_SENDING_WORDS, WORK_WRITE_WHY_WORDS, WORK_WRITE_WORDS, workPersonPressed, pickFrame, readBackLanded, readHeldWrite, sentBodyWhole, sentFields, workMaterial, workFrameOf, workRefusedWriteLine, workResultCard, workRetrySentence, workStopNext, workWordsForAi, 
   type HeldBody, type HeldPageWrite, type HeldPageWriteAnswer, type WorkFrame,
-  BROWSER_TRIAL_WORDS as TW, workTrialCard, workTrialSeenOf, workWindowSend,
+  BROWSER_TRIAL_WORDS as TW, SENT_EMPTY_FOR_AI, workTrialCard, workTrialSeenOf, workWindowSend,
 } from '../shared/browser-frame-writes'
 import { cardChecks } from '../src/features/browser-plans/model'
 import { workEndAfterRefusals, workBusinessOf } from '../shared/browser-work-outcome'
@@ -1237,6 +1237,23 @@ test('frames the operator could not read: a preview that did not find it and a w
   const matched = workWorld({ promise: true, answers: [CLICK_SAVE, DONE_PLAIN], reads: { '/coupons/4242': '{"title":"冬のクーポン"}' }, framesUnread: 7, frameStart: () => ({ kind: 'ok', value: { ...BOUND(), afterRead: ['/coupons/{created}'] } }) })
   const sure = await matched.tool.execute({ site: HOST, task: 'x', skill: 'coupons', values: PERSON })
   assert.ok(sure.startsWith(W.doneOnward(true)) && !sure.includes(FRAMES_UNREAD_FOR_AI), sure)
+})
+
+test('a given value a send left empty: its name on the finished card alone, and fixed words to the consultation AI; nothing of it when all went in', async () => {
+  const run = async (body: string) => {
+    const t = workWorld({
+      answers: [CLICK_SAVE, DONE_PLAIN], saveBody: body, heldPage: { headings: async () => new Map([['memo', { heading: '秘密の備考', secret: false }]]) },
+      frameStart: () => ({ kind: 'ok', value: started({ needsApproval: false }) }),
+    })
+    const said = await t.tool.execute({ site: HOST, task: 'x', skill: 'coupons', values: [{ label: '名前', value: '冬のクーポン' }, { label: '秘密の備考', value: '急ぎ' }] })
+    assert.equal(t.w.site.requests.length, 1)
+    return { said, alerts: cardChecks(viewOf(t.wiring)!.card!).alerts.join() }
+  }
+  const empty = await run('{"title":"冬のクーポン","memo":""}')
+  assert.ok(empty.said.includes(SENT_EMPTY_FOR_AI) && !empty.said.includes('秘密の備考'), empty.said)
+  assert.equal(empty.alerts, `${CW.sentEmpty}（秘密の備考）`)
+  const full = await run('{"title":"冬のクーポン","memo":"急ぎ"}')
+  assert.deepEqual([full.said.includes(SENT_EMPTY_FOR_AI), full.alerts], [false, ''])
 })
 
 test('a pre-approved Skill runs without the card or a preview; one whose text changed shows the card once', async () => {
