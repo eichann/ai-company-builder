@@ -54,7 +54,7 @@ import type { LedgerEntry } from '../../../shared/core/record-ledger'
 import type { AiRunRow } from '../../ports/ai-runs'
 import type { Clock } from '../../ports/clock'
 import type { CompanyDataSource } from '../../ports/company-data'
-import type { RecordAccessRow, RecordArrivalRow, RecordRow } from '../../ports/records'
+import type { RecordAccessRow, RecordArrivalRow, RecordRepository, RecordRow } from '../../ports/records'
 import { PRESS_NEEDS_UI_APP } from '../../../shared/types/plugin-bridge'
 import type { ActorInput } from '../record-engine/types'
 import { requireFullAccess, type Member } from '../access'
@@ -101,6 +101,13 @@ export function pressedBy(member: Member, arrival: RecordArrivalRow | undefined,
   if (arrival.actorKind !== 'human' || arrival.siteRunId !== null) return false
   return arrival.via === null || (uiAppOf(arrival.via.plugin, arrival.via.version) ?? 1) >= PRESS_NEEDS_UI_APP
 }
+/** What an action that takes a record of the type to a state is called, and that state, as the type stands now; null: no such action, or one that moves nothing. */
+export function movingAction(records: RecordRepository, type: string, name: string): { label: string; to: string | null } | null {
+  const def = currentTypes(records).get(type)?.definition
+  const action = def && Object.prototype.hasOwnProperty.call(def.actions, name) ? def.actions[name] : null
+  return def && action && action.to !== null ? { label: action.label, to: def.stateLabels?.[action.to] ?? null } : null
+}
+
 /** A やること put away: what it carried is not shown as made. */
 const REMOVED_TASK_STATES: readonly string[] = ['cancelled', 'dismissed']
 /** A やること in these states waits for nobody: no 「続きをする」. */
@@ -328,17 +335,15 @@ export function createPluginStepService(deps: PluginStepDeps) {
     const rec = readable(member, recordId)
     const arrival = records.arrivals([recordId])[0]
     if (!rec || !atStep(rec, said.step) || !arrival || !sameWait(arrival)) return null
-    const def = currentTypes(records).get(rec.row.type)?.definition
-    const action = def && Object.prototype.hasOwnProperty.call(def.actions, said.action) ? def.actions[said.action] : null
-    if (!def || !action || action.to === null) return null
-    return { recordId, version: rec.version, title: rec.row.title, action: said.action, label: action.label, to: def.stateLabels?.[action.to] ?? null }
+    const move = movingAction(records, rec.row.type, said.action)
+    return move && { recordId, version: rec.version, title: rec.row.title, action: said.action, ...move }
   }
   type StandingMove = NonNullable<ReturnType<typeof moveStanding>>
-  /** Take it, as the person: the button they would have pressed next, with that button's rules. Never throws; not taken: why. */
-  async function takeMove(member: Member, m: StandingMove, note: string, siteRunId: string | null = null): Promise<string | null> {
+  /** Take it, as the person (`note`: what the record's history says): the button they would have pressed next, with that button's rules. Never throws; not taken: why. */
+  async function takeMove(member: Member, m: StandingMove & { note: string }, siteRunId: string | null = null): Promise<string | null> {
     if (!deps.act) return 'error'
     try {
-      const done = await deps.act(member, { kind: 'human', ...(siteRunId ? { siteRunId } : {}) }, m.recordId, m.action, { expectedVersion: m.version, note })
+      const done = await deps.act(member, { kind: 'human', ...(siteRunId ? { siteRunId } : {}) }, m.recordId, m.action, { expectedVersion: m.version, note: m.note })
       return done.ok ? null : done.kind
     } catch { return 'error' }
   }
@@ -366,7 +371,8 @@ export function createPluginStepService(deps: PluginStepDeps) {
     const mails = new Set(deps.prepared.heldBy(member.companyId, run.id).filter(i => i.kind === 'mail').map(i => i.id))
     if (!mails.has(messageId) || !after && records.states([...mails]).some(s => s.recordId !== messageId && s.state !== 'discarded')) return null
     const began = aiRuns.byId(runs[runs.length - 1])?.createdAt
-    return moveStanding(member, recordId, said, arrival => !!began && arrival.at <= began)
+    const m = moveStanding(member, recordId, said, arrival => !!began && arrival.at <= began)
+    return m && { ...m, note: SENT_MOVE_NOTE }
   }
   /**
    * Which wait of which step the member's work on a site with `skill` is for, or null: `recordId` is the record of the step
@@ -1045,7 +1051,7 @@ export function createPluginStepService(deps: PluginStepDeps) {
     async moveSent(member: Member, messageId: string): Promise<void> {
       if (companyData.forCompany(member.companyId).records.states([messageId])[0]?.state !== 'sent') return
       const m = sentMove(member, messageId)
-      const failed = m && await takeMove(member, m, SENT_MOVE_NOTE)
+      const failed = m && await takeMove(member, m)
       if (failed) logError('plugins', 'a mail went out and its record did not move', undefined, { companyId: logId(member.companyId), reason: logCode(failed) })
     },
 
@@ -1065,7 +1071,7 @@ export function createPluginStepService(deps: PluginStepDeps) {
       const m = resultMove(member, b.conversationId, b.runId, result)
       if (m === 'notEnded') return ok({ move: null, notEnded: true })
       if (!m) return ok({ move: movedAlready(member, b.conversationId, b.runId) })
-      const failed = await takeMove(member, m, m.note, b.runId)
+      const failed = await takeMove(member, m, b.runId)
       // Told twice at the same moment, the other one took it.
       const taken = failed ? movedAlready(member, b.conversationId, b.runId) : null
       if (taken) return ok({ move: taken })

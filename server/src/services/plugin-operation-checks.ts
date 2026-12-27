@@ -377,7 +377,7 @@ export function createOperationChecks(deps: Pick<PluginOperationDeps, 'companyDa
     if (!runs.may) {
       return { refusal: refuse('forbidden', actor.kind === 'ai' && !op.who.includes('ai') ? 'この操作は AI からはできません' : 'この操作をする権限がありません', { code: 'NOT_ALLOWED' }) } as const
     }
-    return { refusal: null, row, plugin, op, link, place, onBehalfOf: runs.onBehalfOf } as const
+    return { refusal: null, row, plugin, op, link, place, standsInFor: runs.onBehalfOf === null ? [] : [runs.onBehalfOf] } as const
   }
 
   /** The checks a create of a record gets (no record yet): the folder it would go to stands for the record. */
@@ -401,7 +401,7 @@ export function createOperationChecks(deps: Pick<PluginOperationDeps, 'companyDa
     if (!creates.may) {
       return { refusal: refuse('forbidden', actor.kind === 'ai' ? CREATE_NOT_ALLOWED.ai : CREATE_NOT_ALLOWED.person, { code: CREATE_NOT_ALLOWED.code }) } as const
     }
-    return { refusal: null, plugin, op, place, onBehalfOf: runs.onBehalfOf ?? creates.onBehalfOf } as const
+    return { refusal: null, plugin, op, place, standsInFor: [...new Set([runs.onBehalfOf, creates.onBehalfOf])].filter(id => id !== null) } as const
   }
 
   /**
