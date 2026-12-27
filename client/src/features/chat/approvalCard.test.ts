@@ -2,7 +2,7 @@
 // first words, the line beside the buttons says what is missing, and only a press that finished the request moves a list on.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { answerHint, askForReasonText, basisSummary, changeAlerts, foldsRest, hiddenText, mainChange, pressFinished, quotePeek, QUOTE_PEEK_MAX } from './approvalCard'
+import { mayLeaveReasonEmpty, answerHint, askForReasonText, basisSummary, changeAlerts, foldsRest, hiddenText, mainChange, pressFinished, quotePeek, QUOTE_PEEK_MAX } from './approvalCard'
 
 test('the folded basis row shows the quote\'s first line, cut where it is long and marked when more follows', () => {
   assert.equal(quotePeek('受講者を 40 名から 60 名に増やしたい'), '受講者を 40 名から 60 名に増やしたい')
@@ -89,6 +89,8 @@ test('a card without its content says why, and names only what its viewer can do
 test('words left out because their meeting is not read: the card says whom to ask, and never that a reason it shows is missing', () => {
   assert.equal(askForReasonText({ proposedReason: null }), null)
   assert.match(askForReasonText({ reasonHidden: true, proposedReason: null }) ?? '', /^理由は、頼んだ人に聞いてください/)
+  // Only who is shown no reason may leave their own empty.
+  assert.deepEqual([{ reasonHidden: true as const, proposedReason: null }, { reasonHidden: true as const, proposedReason: '私の理由' }, { proposedReason: null }].map(mayLeaveReasonEmpty), [true, false, false])
   assert.match(askForReasonText({ reasonHidden: true, proposedReason: '私の理由' }) ?? '', /^根拠は、頼んだ人に聞いてください/)
 })
 

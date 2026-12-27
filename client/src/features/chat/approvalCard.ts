@@ -55,6 +55,9 @@ export function askForReasonText(view: Pick<ApprovalView, 'reasonHidden' | 'prop
   return view.reasonHidden ? `${view.proposedReason ? '根拠' : '理由'}は、頼んだ人に聞いてください（元の会議を、今は見られないためです）。` : null
 }
 
+/** Whether ［承認する］ may be pressed with no reason written: the request's own is kept from this viewer, so none is asked of them. */
+export const mayLeaveReasonEmpty = (view: Pick<ApprovalView, 'reasonHidden' | 'proposedReason'>): boolean => view.reasonHidden === true && !view.proposedReason
+
 /** What becomes of the meeting a new record was prepared from: before the press what it will do, after it how it stands. */
 export function joinText(join: Pick<ApprovalJoin, 'meeting' | 'typeLabel' | 'viewers'>, pending: boolean): string {
   if (join.meeting === 'linked') return `会議も、作った${join.typeLabel}につながっています。`

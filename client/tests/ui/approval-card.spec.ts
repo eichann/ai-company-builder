@@ -182,6 +182,9 @@ test('a request whose reason is left out says whom to ask, never 「根拠：な
   await expect(card.getByRole('region', { name: '何がどう変わるか' })).toContainText('新しく作る')
   await expect(card.getByRole('textbox')).toHaveValue('')
   await expect(card).not.toContainText('根拠：なし')
+  // Nobody makes up a reason to approve; sending back still says why.
+  await expect(card.getByRole('button', { name: '差し戻す', exact: true })).toBeDisabled()
+  await expect(card.getByRole('button', { name: '承認する', exact: true })).toBeEnabled()
   expectNoPageErrors(state)
 })
 

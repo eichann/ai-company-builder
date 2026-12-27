@@ -30,6 +30,7 @@ import { serve, type ServerType } from '@hono/node-server'
 import { createFakeHubSpot, type FakeHubSpot } from '../fakes/hubspot/fake-hubspot'
 import { enableSampleSales, putSampleHub } from '../helpers/plugin-packages'
 import { canonicalTypeJson, parseTypeFile } from '../../../shared/core/record-types'
+import { REASON_WITH_REQUESTER } from '../../shared/core/approvals'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
 import { openFirstApproval, runPhonePage } from '../helpers/phone-page'
 import { vaultDown } from '../helpers/vault-down'
@@ -860,6 +861,20 @@ describe('every other road to a record (security review 2026-12-13 #1, #2, #8)',
         try {
           expect(await cardOf('ap-boss', approval.id)).toMatchObject({ create: { title: '会議から作る案件' }, basis: { quote: null }, proposedReason: null, reasonHidden: true })
         } finally { await person('ap-member', 'POST', `/${approval.id}/withdraw`) }
+      })
+
+      it('who is kept from the reason may approve without writing one, and the record says so; anyone shown it, and a send-back, still need one', async () => {
+        const deal = recordOf('1000000002')
+        const approval = await amount('ai', deal, 1325000)
+        const press = (what: string, reason: unknown) => person('ap-boss', 'POST', `/${approval.id}/${what}`, { hash: approval.hash, reason })
+        expect(await press('send-back', '')).toMatchObject({ status: 400, body: { code: 'REASON_REQUIRED' } })
+        expect(await press('approve', undefined)).toMatchObject({ status: 400, body: { code: 'REASON_REQUIRED' } })
+        attendeesOnly(false)
+        expect(await press('approve', '')).toMatchObject({ status: 400, body: { code: 'REASON_REQUIRED' } })
+        attendeesOnly(true)
+        const r = await press('approve', ' ')
+        expect(r, JSON.stringify(r.body)).toMatchObject({ status: 200, body: { data: { approval: { state: 'approved', outcome: { note: REASON_WITH_REQUESTER } } } } })
+        expect(await historyOf('ap-boss', deal)).toContain(REASON_WITH_REQUESTER)
       })
 
       it('after the press: the deal\'s 経緯, its approval lines, the next request\'s precedents and the 決めたこと keep it from who does not read the meeting', async () => {

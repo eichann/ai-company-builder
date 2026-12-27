@@ -199,8 +199,10 @@ function approvalCard(item) {
     const reason = el('textarea')
     reason.rows = 2
     reason.maxLength = 500
-    reason.setAttribute('aria-label', '理由（承認・差し戻しのどちらにも必要です）')
-    reason.placeholder = '理由（必要です）'
+    // Its reason is kept from them: none is asked of them to approve (client approvalCard.ts `mayLeaveReasonEmpty`).
+    const mayLeaveEmpty = a.reasonHidden === true && !a.proposedReason
+    reason.setAttribute('aria-label', mayLeaveEmpty ? '理由（差し戻す時に必要です）' : '理由（承認・差し戻しのどちらにも必要です）')
+    reason.placeholder = mayLeaveEmpty ? '理由（承認は、空のままで押せます）' : '理由（必要です）'
     // The request's draft reason, as the app's card starts with it: changed or pressed as it is (the server tells an
     // unchanged draft from the approver's own words). No draft: an empty field, as before.
     const draft = typeof a.proposedReason === 'string' ? a.proposedReason : ''

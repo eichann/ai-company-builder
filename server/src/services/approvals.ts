@@ -32,7 +32,7 @@
  * Anyone else gets the same 404 as a request that does not exist.
  */
 import {
-  APPROVER_LABELS, SKILL_PLACED_ACTION, SKILL_SHARE_OPERATION, approvalPayloadCanonical, isPluginOperationPayload, isRecordActionPayload, okApprover, skillShareDestination, skillSharePayload, skillShareText, approvalReasonProblem, isSkillSharePayload, skillShareApproverRule,
+  APPROVER_LABELS, REASON_WITH_REQUESTER, SKILL_PLACED_ACTION, SKILL_SHARE_OPERATION, approvalPayloadCanonical, isPluginOperationPayload, isRecordActionPayload, okApprover, skillShareDestination, skillSharePayload, skillShareText, approvalReasonProblem, isSkillSharePayload, skillShareApproverRule,
   type ApprovalPayload, type ApproverSpec, type FixedFile, type PluginApprovalPayload, type RecordActionApprovalPayload, type SkillShareApprovalPayload,
   isDraftReason,
 } from '../../shared/core/approvals'
@@ -586,6 +586,13 @@ export function createApprovalService(deps: ApprovalDeps) {
     return { contentHidden: true, ...(there ? {} : { recordGone: true as const }) }
   }
 
+  type WordsShown = ReturnType<ReturnType<ApprovalDeps['requestWords']>>
+  /** Its quote is there and kept from who does not read the meeting (a request whose record they do not read says that instead). */
+  const basisLeftOut = (payload: PluginApprovalPayload, told: WordsShown): boolean => told.words && !told.quote && !!payload.basis?.quote
+  /** They are shown no reason and an AI's is kept from them: the card's reason starts empty, and may stay so. */
+  const reasonLeftOut = (a: Loaded, payload: PluginApprovalPayload | undefined, told: WordsShown): boolean =>
+    told.words && !told.reason && (str(a.fields.reason) !== null || !!payload?.basis?.quote)
+
   /** The decider's reason on the card: their own words always; the request's draft left as it was, by the draft's rule. */
   const decidersNote = (note: string, a: Loaded, shows: boolean): string | null =>
     (!note || (!shows && isDraftReason(note, a.fields.reason)) ? null : note)
@@ -691,7 +698,7 @@ export function createApprovalService(deps: ApprovalDeps) {
       precedents: precedents(viewer, handle, a, payload, def),
       materials: materials(viewer, handle, a, payload),
       proposedReason: told.reason ? str(a.fields.reason) : null,
-      ...(shows && ((!told.quote && payload.basis?.quote) || (!told.reason && str(a.fields.reason))) ? { reasonHidden: true as const } : {}),
+      ...(basisLeftOut(payload, told) || reasonLeftOut(a, payload, told) ? { reasonHidden: true as const } : {}),
       requestedBy: a.requestedBy, requestedByAi: first?.actorKind === 'ai',
       approver: str(a.fields.assignee), ...ruleView(viewer.companyId, a),
       hash: fp.hash, version: fp.version, createdAt: a.row.createdAt,
@@ -1511,9 +1518,12 @@ export function createApprovalService(deps: ApprovalDeps) {
         const correcting = () => corrections.sendRefusal(member.companyId, 'approval', a.row.id)
         const held = correcting()
         if (held) return held
-        const reasonProblem = approvalReasonProblem(b.reason)
+        // The request's reason is kept from them (the card says so and starts empty): they need not make one up to press.
+        const withoutOne = typeof b.reason === 'string' && b.reason.trim() === '' && reasonLeftOut(a, pluginPayloadOf(member.companyId, a.row.id)?.payload, deps.requestWords(member)(a.row.id))
+        const given = withoutOne ? REASON_WITH_REQUESTER : b.reason
+        const reasonProblem = approvalReasonProblem(given)
         if (reasonProblem) return refuse('bad-request', reasonProblem, { code: 'REASON_REQUIRED' })
-        const reason = (b.reason as string).normalize('NFC')
+        const reason = (given as string).normalize('NFC')
         const approving = approvalNext(a.state, 'approve')
         if (!approving.ok) return refuse('conflict', 'このお願いはもう決まっています', { code: 'NOT_PENDING', state: a.state })
         // The approved-content gate (approved-content.ts): the hash the approver was shown must be the newest version's,
