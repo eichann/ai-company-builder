@@ -278,7 +278,8 @@
         "arguments and the program's path reach the child exactly: none is read by the shell",
         "the child gets exactly the environment it is handed, never the app's",
         "with a group of its own, a stop takes what the program started too",
-        "without one, a stop ends the program alone (what it started is its own to end)"
+        "without one, a stop ends the program alone (what it started is its own to end)",
+        "a Mac's program told to stop is left to whoever runs it (the Agent SDK ends it after the same 2 s)"
       ]
     }
   ],
