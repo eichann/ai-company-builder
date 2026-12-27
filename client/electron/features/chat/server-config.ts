@@ -59,6 +59,8 @@ import type { BrowserPcFirst } from '../../browser-request/pc-first'
 import { createBrowserSiteAskTool, type BrowserSiteAskOffer } from '../../browser-request/site-ask-tool'
 import type { HeldOutsideWork } from '../../../shared/ai-turn-steps/outside-work'
 import { narrowedConnection, narrowedReadOnly, turnToolsOf, type TurnNarrowing } from './narrowed-turn'
+import { thisPcNames } from '../../pc-place'
+import { isWrittenFromTop } from '../../../shared/pc-path'
 import { logId, logWarn } from '../../app-log'
 
 export interface ChatServerConfigDeps {
@@ -299,10 +301,11 @@ export function createChatServerConfig(deps: ChatServerConfigDeps) {
           home,
           companyRoot: root,
           appDataDirs,
-          toolDirs: pathVar.split(process.platform === 'win32' ? ';' : ':').filter(dir => dir.startsWith('/')),
+          toolDirs: pathVar.split(process.platform === 'win32' ? ';' : ':').filter(isWrittenFromTop),
           serverHost: hostOf(deps.serverUrl()),
           // The agents' settings folders as the CLIs will see them (the env allowlist passes both names).
           agentConfigDirs: { codex: shellVars.CODEX_HOME || undefined, claude: shellVars.CLAUDE_CONFIG_DIR || undefined },
+          windows: { dataDirs: { roaming: shellVars.APPDATA || undefined, local: shellVars.LOCALAPPDATA || undefined }, pcNames: thisPcNames() },
         },
       }
     },
