@@ -63,7 +63,7 @@
  * - `sample-data`       the sample company itself (unknown people, roles, settings, states).
  */
 import {
-  APP_UI_VERSION, PRESS_NEEDS_UI_APP, BRIDGE_OPS, RUN_OPS, TYPE_LAYER_WORDS, carriesPluginId, stepRunNameProblems, aiTurnStates, bridgeVersionOf, roleOfWho, sheetCell, validatePluginPackage, reaches, handedTypes,
+  APP_UI_VERSION, PRESS_NEEDS_UI_APP, BRIDGE_OPS, TYPE_LAYER_WORDS, carriesPluginId, stepRunNameProblems, aiTurnStates, bridgeVersionOf, roleOfWho, sheetCell, validatePluginPackage, reaches, handedTypes,
   type ActionDef, type PluginManifest, type TypeDefinition,
 } from './contract'
 import { basename, posix } from 'node:path'
@@ -242,15 +242,11 @@ function typeRuleFindings(manifest: PluginManifest, types: Record<string, TypeDe
   })
 }
 
-/** A person on a plugin's screen: the call its bridge makes. */
-const RUN_OP_NAMES: readonly string[] = Object.keys(RUN_OPS)
-/** The bridge script's helper → the op it calls (ui-parts/acb-bridge.js). */
-const HELPER_OPS: Record<string, string> = {
-  'runs.start': 'runs.start', 'runs.list': 'runs.list', 'runs.watch': 'runs.events', 'runs.answer': 'runs.answer', 'runs.stop': 'runs.stop', 'runs.confirm': 'ui.confirm',
-  'screen.context': 'screen.context', 'consult.watch': 'consult.events',
-}
+/** The bridge script's helpers for the AI's runs and the consultation (ui-parts/acb-bridge.js). */
+const BRIDGE_HELPERS: readonly string[] = ['runs.start', 'runs.list', 'runs.watch', 'runs.answer', 'runs.stop', 'runs.confirm', 'screen.context', 'consult.watch']
 /** Words of a chat with the AI drawn by the screen itself (its own input, log or panel). */
 const CHAT_RE = /AI\s*に(?:相談|聞く|質問|話しかけ)|チャット|\b(?:chat|consult)[-_ ]?(?:panel|box|input|log|messages?|send)\b|相談(?:する|欄|の欄)/i
+/** A person on a plugin's screen: the call its bridge makes. */
 const ON_SCREEN = { from: 'plugin', by: 'person' } as const
 
 export const fromStates = (t: TypeDefinition, from: string[] | null): string[] => from ?? t.states.filter(s => !t.final.includes(s))
@@ -688,16 +684,12 @@ export function uiFindings(manifest: PluginManifest, types: Record<string, TypeD
     // The kit's own bridge part defines `call`; it makes no call of its own.
     if (f.path === 'ui/acb-bridge.js') continue
     const unnamed: number[] = []
-    // Runs (acb.runs, or their ops by name): the kit's preview and demo play them; the app does not have them yet.
-    // The bridge script's helpers for the run's ops (acb.runs.*, acb.screen.context, acb.consult.watch): told only
-    // while their op is still on the run's list alone (not yet the app's or the server's).
-    const runOps: number[] = [...code.matchAll(/\bacb\.(runs|screen|consult)\.([a-z]+)\s*\(/g)]
-      .filter(m => !BRIDGE_OPS.includes(HELPER_OPS[`${m[1]}.${m[2]}`] ?? ''))
-      .map(m => lineOf(m.index ?? 0))
+    for (const m of code.matchAll(/\bacb\.(runs|screen|consult)\.([a-z]+)\s*\(/g)) {
+      if (!BRIDGE_HELPERS.includes(`${m[1]}.${m[2]}`)) out.push({ rule: 'ui-op', severity: 'error', where: `${f.path}:${lineOf(m.index ?? 0)}`, message: `「acb.${m[1]}.${m[2]}」はありません。使えるのは ${BRIDGE_HELPERS.map(h => `acb.${h}`).join(' / ')} だけです` })
+    }
     for (const c of uiCalls(f.path, code)) {
       const where = `${c.file}:${c.line}`
       if (c.op === null) { unnamed.push(c.line); continue }
-      if (RUN_OP_NAMES.includes(c.op) && !BRIDGE_OPS.includes(c.op)) { runOps.push(c.line); continue }
       if (!BRIDGE_OPS.includes(c.op)) {
         out.push({ rule: 'ui-op', severity: 'error', where, message: `「${c.op}」は橋にない操作です。使えるのは ${BRIDGE_OPS.join(' / ')} だけです` })
         continue
@@ -733,7 +725,6 @@ export function uiFindings(manifest: PluginManifest, types: Record<string, TypeD
         }
       }
     }
-    if (runOps.length > 0) out.push({ rule: 'ui-op', severity: 'info', where: `${f.path}:${runOps[0]}`, message: `AI の実行と相談の受け取り（acb.runs・acb.consult）のうち、まだアプリにない操作を使っています。キットの下見とデモでは動きます。アプリでは、アプリがその操作を持つまで、画面は「まだ使えません」を受け取ります（同じ約束のまま動くようになります）` })
     out.push(...unnamedOpFindings(f.path, text, unnamed, screenBridge))
   }
   for (const c of clashes.values()) {

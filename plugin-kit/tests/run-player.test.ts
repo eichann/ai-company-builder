@@ -13,7 +13,7 @@ import { loadPlugin } from '../src/load'
 import { createWorld } from '../src/world'
 import { SAMPLE_DATA, SAMPLE_DIR } from '../src/create'
 import { createRunPlayer, type RunScript, type SheetRequest } from '../src/run-player'
-import { runEventsProblems, type RunEvent } from '../src/contract'
+import { RUN_OPS, runEventsProblems, type RunEvent } from '../src/contract'
 import { checkFolder, uiFindings } from '../src/checker'
 
 const SCRIPT: RunScript = {
@@ -256,13 +256,18 @@ test('メールを読む実行（封をした実行）の画面には中身が�
   assert.doesNotMatch(JSON.stringify(later), /提案書を送るメール|提案書を送る"|2案/)
 })
 
-test('画面が、まだ ACB にない実行の操作（runs.events）を使うと、check は案内する（誤りにはしない）。ACB にある操作（screen.context・runs.start）は案内しない', () => {
+test('画面が使う AI の実行の操作は、どれもアプリが答える物なので、check は何も言わない（runs.open も）。無い名前は誤り', () => {
   const { manifest, types, pkg } = checkFolder(SAMPLE_DIR, SAMPLE_DATA)
-  assert.ok(manifest)
-  const file = { path: 'ui/x.js', bytes: new TextEncoder().encode("acb.screen.context({})\nacb.runs.start(id, 'prepare_proposal')\nacb.call('runs.events', { runId })") }
-  const found = uiFindings(manifest, types, { ...pkg, files: [file] }).filter(f => f.where.startsWith('ui/x.js'))
-  assert.deepEqual(found.map(f => [f.severity, f.where]), [['info', 'ui/x.js:3']])
-  assert.match(found[0].message, /まだアプリにない操作/)
+  assert.ok(manifest?.ui)
+  const newest = { ...manifest, ui: { ...manifest.ui, bridge: 4 } }
+  const told = (text: string) => uiFindings(newest, types, { ...pkg, files: [{ path: 'ui/x.js', bytes: new TextEncoder().encode(text) }] })
+    .filter(f => f.where.startsWith('ui/x.js')).map(f => [f.severity, f.where])
+  const ops = Object.keys(RUN_OPS)
+  assert.deepEqual(told(ops.map(op => `acb.call('${op}', {})`).join('\n')), [])
+  assert.deepEqual(told(`// acb-kit ops: ${ops.join(', ')}\nacb.call(OPS[0], {})`), [])
+  assert.deepEqual(told("acb.screen.context({})\nacb.runs.start(id, 'prepare_proposal')\nacb.runs.watch(id, f)"), [])
+  assert.deepEqual(told("acb.runs.open(id)"), [['error', 'ui/x.js:1']])
+  assert.deepEqual(told("acb.call('runs.resume', {})"), [['error', 'ui/x.js:1']])
 })
 
 /** The screen's acb.runs.watch, run in a bare context with a scripted `acb.call` and timers stepped by hand. */
