@@ -60,6 +60,7 @@ import type { BrowserRecordingEdit } from '../shared/browser-recorder'
 import type { ShowExampleCall } from '../shared/browser-show/example-card'
 import type { BrowserAccessAskCall } from '../shared/browser-access'
 import type { RunQuestionPress } from '../shared/run-questions'
+import type { StoryPress } from '../shared/work-story-card'
 // lane C ▲
 // Use require for CommonJS compatibility in Electron preload
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -699,6 +700,7 @@ const api: ElectronAPI = {
   decideBrowserAccess: (companyId: string, requestId: string, press: { kind: 'read' } | { kind: 'approve'; seen: string } | { kind: 'decline' }) => invoke('browserAccess:decide', companyId, requestId, press),
   browserAccessConsultation: (companyId: string, requestId: string) => invoke('browserAccess:consultation', companyId, requestId),
   myRunQuestions: (companyId: string) => invoke('runQuestions:mine', companyId),
+  workStoryCard: (companyId: string, storyId: string, press: StoryPress) => invoke('workStory:card', companyId, storyId, press),
   runQuestion: (companyId: string, questionId: string, press: RunQuestionPress) => invoke('runQuestions:card', companyId, questionId, press),
   listPluginStepTurns: (companyId: string) => invoke('aiTurns:pluginTurns', companyId),
   listPersonSteps: (companyId: string, recordId: string) => invoke('pluginSteps:onRecord', companyId, recordId),

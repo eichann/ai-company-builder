@@ -16,7 +16,7 @@ import {
   BROWSER_RECORDING_BINDING, BROWSER_RECORDING_BODY_MAX, BROWSER_RECORDING_SCRIPT, BROWSER_RECORDING_WORLD, createPageDebuggerOwner,
   type BrowserRecordingObservation, type BrowserRecordingObserver, type BrowserRecordSurface,
 } from '../shared/browser-recorder'
-import { BROWSER_NO_PRINT_SCRIPT, BROWSER_PRINT_SIGN } from '../shared/browser-browse-script'
+import { BROWSER_AI_PAGE_SCRIPT, BROWSER_PRINT_SIGN } from '../shared/browser-browse-script'
 import { builtBodySendable, heldPartsOf, type HeldPart } from '../shared/browser-attach'
 import type { BrowserWorkHooks, HeldBody, HeldPageWriteAnswer, HeldWritePage } from '../shared/browser-frame-writes'
 import type { BrowserWriteOutcome, BrowserWriteSteps } from '../shared/browser-runner'
@@ -447,7 +447,7 @@ export function createPageDebugger<Page extends GatedPage>(
     if (gate?.dismissDialogs) {
       await dbg.sendCommand('Page.enable')
       await dbg.sendCommand('Page.setInterceptFileChooserDialog', { enabled: true })
-      await dbg.sendCommand('Page.addScriptToEvaluateOnNewDocument', { source: BROWSER_NO_PRINT_SCRIPT, runImmediately: true })
+      await dbg.sendCommand('Page.addScriptToEvaluateOnNewDocument', { source: BROWSER_AI_PAGE_SCRIPT, runImmediately: true })
     }
     gateIsOn(state, state.mode === 'ai')
   }

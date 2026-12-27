@@ -105,6 +105,7 @@ import type { TomariHandedCards } from './tomari-handed-cards'
 import type { TomariReviewResult, TomariReviewTarget } from './tomari-review'
 import type { AiDoneState, DecideState, NeedsReplyAnswer } from './decide-inbox'
 import type { RunQuestionPress, RunQuestionResult } from './run-questions'
+import type { StoryCardResult, StoryPress } from './work-story-card'
 import type { MemberQuestions } from '../../shared/types/run-questions'
 // lane B ▲
 // lane C ▼
@@ -1245,6 +1246,8 @@ export interface IpcInvokeChannels {
   'runQuestions:mine': { args: [companyId: string]; result: MemberQuestions | null }
   /** 「人に聞いて続ける」 (shared/run-questions.ts): one question read, or pressed by the person before the main window; the server decides. */
   'runQuestions:card': { args: [companyId: string, questionId: string, press: RunQuestionPress]; result: RunQuestionResult }
+  /** A 「仕事の説明」 (shared/work-story-card.ts): read, or pressed by the person before the main window; the server decides. */
+  'workStory:card': { args: [companyId: string, storyId: string, press: StoryPress]; result: StoryCardResult }
   /** The member's records at a business plugin's ai_turn step (C5, plugin-steps.md); main remembers them for the claim. */
   'aiTurns:pluginTurns': { args: [companyId: string]; result: QueuedPluginStep[] }
   /** The `start: person` steps at a record's state (its card's buttons). */
@@ -1892,6 +1895,7 @@ export interface ElectronAPI {
   decideBrowserAccess: Invoke<'browserAccess:decide'>
   browserAccessConsultation: Invoke<'browserAccess:consultation'>
   runQuestion: Invoke<'runQuestions:card'>
+  workStoryCard: Invoke<'workStory:card'>
   myRunQuestions: Invoke<'runQuestions:mine'>
   listPluginStepTurns: Invoke<'aiTurns:pluginTurns'>
   listPersonSteps: Invoke<'pluginSteps:onRecord'>

@@ -666,7 +666,8 @@ test(`the completion regression: a company Skill's copy-and-register task runs t
   for (const m of r.workMaterials as Array<{ person: unknown; steps: unknown; plan: unknown; request: unknown }>) {
     assert.deepEqual(m.person, { said: ['元の行は変えない'], values: [{ number: 1, label: '名前', value: '【冬の回】' }, { number: 2, label: '日付', value: '2026-12-03' }] })
     assert.match(String(m.steps), /B設定/)
-    assert.deepEqual(m.plan, { summary: '秋の回をコピーして登録します', affects: 'なし', values: [{ label: 'コピー元', value: '秋の回' }] })
+    // Read off the site by the preview: marked as from there.
+    assert.deepEqual(m.plan, { summary: '秋の回をコピーして登録します', affects: 'なし', values: [{ label: 'コピー元', value: { outside: '秋の回' } }] })
     assert.equal(m.request, null)
   }
 })

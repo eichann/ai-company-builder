@@ -7,7 +7,8 @@
 import type { LedgerValue } from '../../../shared/core/record-ledger'
 import { FULL_ACCESS_ROLES } from '../../../shared/core/permissions'
 import { isSameOrAncestorPath } from '../../../shared/core/paths'
-import { okByLabel, okNeededBy, ruleRefusal, rulesUnmetBy } from '../../../shared/core/type-rules'
+import { askersOf } from '../../../shared/core/ok-askers'
+import { okByLabel, okNeededBy, readOkBy, ruleRefusal, rulesUnmetBy } from '../../../shared/core/type-rules'
 import { DUPLICATE_RECORD } from '../../../shared/core/type-create'
 import { inRange, rangeWithin, WAIVER_STOP, waiverRuleSource, type OkRange } from '../../../shared/core/ok-waivers'
 import { companyDayOf } from '../../../shared/core/company-day'
@@ -53,7 +54,6 @@ export interface RuledWrite {
 export const readsRecord = (records: RecordRepository, reader: { record(r: RecordRow): boolean }) =>
   (id: string): boolean => records.byIds([id]).some(r => r.removedAt === null && reader.record(r))
 
-
 function uniqueRefusal(records: RecordRepository, w: RuledWrite): ReturnType<typeof conflict> | null {
   const clash = records.uniqueClash(w.type, w.recordId, w.after)
   if (!clash) return null
@@ -63,17 +63,23 @@ function uniqueRefusal(records: RecordRepository, w: RuledWrite): ReturnType<typ
 /** Whether `userId` holds `role` in the company's assignment of the plugin that owns `type` (no record: a create). */
 export type WriterHoldsInCompany = (companyId: string, type: string, role: string, userId: string) => boolean
 
+/** The record a write's OK is asked on, and its askers (read only for a rule that says `other:`). */
+export interface OkPlace { type: string; id: string | null; place: string; askers: () => ReadonlySet<string> | null }
+
 /**
  * Whether the one writing is who `ok_by` names, so that their own write is their OK (owner decision B: the person, never
  * their AI, nor a business plugin's screen): a person acting as themselves on ACB's own screen (not as an absent member's delegate), an owner / admin for any, a manager of
  * the record's department for `dept_manager`, a holder of the role on this record for `role:<name>` (a record not made
- * yet: a holder in the company's assignment, when the caller says who that is).
+ * yet: a holder in the company's assignment, when the caller says who that is). With `other:` before it, nobody the write
+ * was asked by (`askers`), an owner / admin included; a history that cannot be read lets nobody.
  */
 export function writerOk(ctx: { deps: Pick<EngineContext['deps'], 'managedFolders'>; roles(): (Pick<RoleHolders, 'holdsOnRecord'> & { holdsInCompany?: WriterHoldsInCompany }) | null }, member: { companyId: string; userId: string; role: string }, actor: { kind: string; via?: unknown }, onBehalfOf: string | null,
-  row: { type: string; id: string | null; place: string }): (by: string) => boolean {
-  return by => {
+  row: OkPlace): (by: string) => boolean {
+  return okBy => {
+    const { who: by, notAsker } = readOkBy(okBy)
     // Pressed on ACB's own screen only: a business plugin's screen (`via`) may write without a press of theirs.
     if (actor.kind !== 'human' || (actor.via !== undefined && actor.via !== null) || onBehalfOf !== null) return false
+    if (notAsker && row.askers()?.has(member.userId) !== false) return false
     if (FULL_ACCESS_ROLES.has(member.role)) return true
     if (by === 'dept_manager') return ctx.deps.managedFolders(member.companyId, member.userId).some(f => isSameOrAncestorPath(f, row.place))
     if (!by.startsWith('role:')) return false
@@ -139,7 +145,7 @@ export function waiverRange(w: Pick<OkWaiverRow, 'bounds'>): OkRange | null {
  * Several givers: the first that fits.
  */
 export function okWaiverFor(ctx: Pick<EngineContext, 'deps' | 'roles' | 'clock' | 'canRead'>, records: RecordRepository, waivers: OkWaiverRepository, companyId: string,
-  row: RecordAccessRow & { type: string; id: string }): RuledWrite['waiverFor'] {
+  row: RecordAccessRow & { type: string; id: string }, moves: boolean): RuledWrite['waiverFor'] {
   if (row.personalOwner !== null || (row.members ?? null) !== null) return undefined
   const place = row.path ?? row.folder ?? ''
   return (rule, by, after) => {
@@ -158,7 +164,7 @@ export function okWaiverFor(ctx: Pick<EngineContext, 'deps' | 'roles' | 'clock' 
       const giver = memberNow(ctx.deps.roleOf, companyId, w.grantedBy)
       if (giver === null) continue
       if (!ctx.canRead(companyId, giver.userId, row)) continue
-      const gives = writerOk(ctx, giver, { kind: 'human' }, null, { type: row.type, id: row.id, place })
+      const gives = writerOk(ctx, giver, { kind: 'human' }, null, { type: row.type, id: row.id, place, askers: () => askersOf(() => records.ledger(row.id), { after, moves, askedBy: [] }) })
       if (!gives(by)) continue
       if (waivers.usedOn(row.type, rule, w.grantedBy, day) >= Math.min(w.perDay, ruleDef.skippable?.perDay ?? 0)) continue
       return { waiver: w, day }
@@ -210,8 +216,8 @@ export function okGiving(ctx: Pick<EngineContext, 'deps' | 'roles' | 'open'> & P
     givesOkOn(member: Member, recordId: string, by: string): boolean {
       const read = readNow(member, recordId)
       if (!read) return false
-      const { now, row } = read
-      return writerOk(ctx, now, { kind: 'human' }, null, { type: row.type, id: row.id, place: row.path ?? row.folder ?? '' })(by)
+      const { now, opened, row } = read
+      return writerOk(ctx, now, { kind: 'human' }, null, { type: row.type, id: row.id, place: row.path ?? row.folder ?? '', askers: () => askersOf(() => opened.records.ledger(row.id), { after: {}, moves: false, askedBy: [] }) })(by)
     },
   }
 }
