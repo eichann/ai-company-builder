@@ -44,13 +44,16 @@ export function cellDay(cell: string): string | null {
 /** A scale in a heading or a line beside the rows, also of what nobody listed (単位：千株). */
 export const saysAnyScale = (cell: string): boolean => saysScale(cell) || /単位.*[十百千万億兆割%]/.test(said(cell))
 
-const SCALED_YEN = '[十百千万億]+円'
-const ALONE = new RegExp(`^\\(?単位 ?:? ?(${SCALED_YEN})\\)?$`)
-const OF_COLUMN = new RegExp(`[(〔]\\s*(?:単位 ?:? ?)?([十百千万億]*円)\\s*[)〕]$`)
+const YEN = '[十百千万億]*円'
+const ALONE = new RegExp(`^\\(?単位 ?:? ?(${YEN})\\)?$`)
+const OF_COLUMN = new RegExp(`[(〔]\\s*(?:単位 ?:? ?)?(${YEN})\\s*[)〕]$`)
 /** 「単位：千円」 as the whole of a cell: what the table is said to be written in. */
 export const unitAlone = (cell: string): string | null => ALONE.exec(said(cell))?.[1] ?? null
-/** 「売上（千円）」, or 「（千円）」 under or over the name. */
-export const unitOfColumn = (heading: string): string | null => OF_COLUMN.exec(said(heading))?.[1] ?? null
-const UNIT_ONLY = new RegExp(`^\\(?${SCALED_YEN}\\)?$`)
+/** 「売上（千円）」, or 「（千円）」 under or over the name; null when the rest of it says a scale too. */
+export function unitOfColumn(heading: string): string | null {
+  const is = OF_COLUMN.exec(said(heading))
+  return is && !saysAnyScale(said(heading).slice(0, is.index)) ? is[1] : null
+}
+const UNIT_ONLY = /^\(?[十百千万億]+円\)?$/
 /** 「千円」 as the whole of a cell of a row (a column of units): each row may be in another one. */
-export const unitInRow = (cell: string): boolean => cell.length < 12 && cell.includes('円') && UNIT_ONLY.test(said(cell))
+export const unitInRow = (cell: string): boolean => cell.includes('円') && UNIT_ONLY.test(said(cell))

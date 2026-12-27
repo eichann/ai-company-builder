@@ -116,10 +116,10 @@ test('a table in 千円: added as written, never without what the file says of t
 test('a scale that cannot be told on in one word gives no sum', async () => {
   for (const over of ['単位：千円・%,,', '金額は千円です,,', '千円,,', '単位：千円,単位：百万円,', '単位：千株,,']) assert.equal(told((await count(`${over}\n${table(...PLAIN)}`, { headings: 2 })).answer), 'scale-written', over)
   assert.equal(told((await count(`${table(...PLAIN)}\n金額は千円です,,`, { notRows: [6] })).answer), 'scale-written')
-  for (const heading of ['売上（%）', '千円単位の金額']) assert.equal(told((await count(table(...PLAIN).replace('金額', heading), {})).answer), 'scale-written', heading)
+  for (const heading of ['売上（%）', '千円単位の金額', '売上（千円）（百万円）']) assert.equal(told((await count(table(...PLAIN).replace('金額', heading), {})).answer), 'scale-written', heading)
   for (const own of ['百万円', '円']) assert.equal(told((await count(`単位：千円,,\n${table(...PLAIN).replace('金額', `金額（${own}）`)}`, { headings: 2 })).answer), 'scale-written', own)
-  assert.equal(told((await count(`単位：千円,,\n${table(...PLAIN)}\n単位：百万円,,`, { headings: 2, notRows: [7] })).answer), 'scale-written')
-  assert.equal(told((await count('名前,単位,金額\na,千円,1\nb,円,2\nc,円,3', {})).answer), 'scale-written', 'a column of units')
+  for (const last of ['百万円', '円']) assert.equal(told((await count(`単位：千円,,\n${table(...PLAIN)}\n単位：${last},,`, { headings: 2, notRows: [7] })).answer), 'scale-written', last)
+  assert.equal(told((await count('名前,単位,金額\na,          千円          ,1\nb,円,2\nc,円,3', {})).answer), 'scale-written', 'a column of units')
 })
 
 test('two columns of one name: no sum, unless the line above tells them apart', async () => {
