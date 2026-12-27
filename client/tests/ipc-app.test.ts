@@ -483,6 +483,13 @@ test('skills: the scan (company-wide vs department, nested groups, private, nurt
   assert.deepEqual(await h.invoke('skills:toggleNurturing', path.join(root, '営業/チームA/.claude/skills/gamma/SKILL.md'), true), { success: false, error: 'No frontmatter found' })
   assert.deepEqual(await h.invoke('skills:toggleNurturing', path.join(root, 'missing', 'SKILL.md'), true), { success: false, error: 'SKILL.md not found' })
 
+  // A SKILL.md in another character code: read as text and written back, its words would be broken ones.
+  const sjis = Buffer.concat([Buffer.from('---\nname: '), Buffer.from([0x92, 0xf1, 0x88, 0xc4]), Buffer.from('\n---\n')])
+  fs.writeFileSync(md, sjis)
+  const notText = await h.invoke<{ success: boolean; code?: string }>('skills:toggleNurturing', md, true)
+  assert.deepEqual([notText.success, notText.code], [false, 'refused'])
+  assert.deepEqual(fs.readFileSync(md), sjis)
+
   // Only SKILL.md files inside a company; a .gitignore entry is one line;
   // a .gitignore that is a link out of the company is never written.
   const outside = h.companyDir('skills-outside')

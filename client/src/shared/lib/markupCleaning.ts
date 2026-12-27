@@ -1,16 +1,17 @@
-// The one walk that cuts markup the AI wrote down to what its allowlist keeps (chat-ui-and-history.md "Cleaning the
-// AI's markup"). Two allowlists use it: a reply's picture (svgCleaning.ts `sanitizeSvg`, "Diagrams in a reply") and a
-// reply's HTML (replyHtmlCleaning.ts `sanitizeReplyHtml`, "Rich replies"). What both hold, kept here once:
+// The one walk that cuts markup the app did not write down to what its allowlist keeps (chat-ui-and-history.md "Cleaning
+// the AI's markup"). Three allowlists use it: a reply's picture (chat/svgCleaning.ts `sanitizeSvg`, "Diagrams in a
+// reply"), a reply's HTML (chat/replyHtmlCleaning.ts `sanitizeReplyHtml`, "Rich replies") and a Word or Excel file drawn by
+// the OS (editor/documentPreviewFrame.ts). What all hold, kept here once:
 //   - the text is parsed in an inert DOMParser document: nothing in it runs or loads while it is cut;
 //   - comments and processing instructions go; no event handler (`on*`) survives, whatever the allowlist says;
 //   - every other element and attribute is kept only when the allowlist's rules say so;
 //   - what in CSS loads or runs something (`cssLoadsOrRuns`).
-// The rules decide only what to keep; the walk is the same for both, so a gap fixed here is fixed for both.
+// The rules decide only what to keep; the walk is the same, so a gap fixed here is fixed for all.
 
 export const SVG_NS = 'http://www.w3.org/2000/svg'
 export const HTML_NS = 'http://www.w3.org/1999/xhtml'
 
-/** The AI's text as an inert document (scripting off, no browsing context: nothing runs or loads). */
+/** The text as an inert document (scripting off, no browsing context: nothing runs or loads). */
 export function parseInert(markup: string): Document {
   return new DOMParser().parseFromString(markup, 'text/html')
 }

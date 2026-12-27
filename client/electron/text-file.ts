@@ -1,7 +1,7 @@
 // The one place that says whether a file on disk is text the app may show, edit and save.
 import { isUtf8 } from 'buffer'
 import fs from 'fs'
-import { NOT_TEXT, type FileText } from '../../../shared/file-text'
+import { NOT_TEXT, type FileText } from '../shared/file-text'
 
 /**
  * The text of `file`, by its bytes: valid UTF-8 (a BOM is kept) goes back to the same bytes when saved, and nothing else

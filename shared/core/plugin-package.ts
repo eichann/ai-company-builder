@@ -5,7 +5,7 @@
  */
 import { coreTypeDefinitions } from './core-types'
 import {
-  PLUGIN_ACTORS, PLUGIN_CONTRACT_V2, automaticForPerson, comparePluginVersions, priorFieldWriters, roleOfWho,
+  PLUGIN_ACTORS, PLUGIN_CONTRACT_V2, automaticForPerson, comparePluginVersions, isArrivalStep, priorFieldWriters, roleOfWho,
   type OperationUse, type PluginCall, type PluginEvent, type PluginWork, type PluginManifest, type PluginStatePoint, type PluginStepOpening, type PluginObject, type PluginOperation, type PluginPackage, type PluginParsed,
   type SimilarRule,
 } from './plugin-declaration'
@@ -17,6 +17,7 @@ import { handedTypes, handsProblems } from './plugin-hands-declaration'
 import { parsePluginManifest } from './plugin-manifest'
 import { MAPPING_SECTIONS, moneyPropertyProblems } from './plugin-mapping'
 import { workContextProblems } from './plugin-work-context'
+import type { PluginStepArrivalWhen } from './triggers'
 import { isMoneyField, parseTypeFile, type TypeDefinition } from './record-types'
 import { isYamlMap, parseYamlLite } from './yaml-lite'
 
@@ -177,6 +178,22 @@ function openingProblems(name: string, at: PluginStatePoint, opens: PluginStepOp
 }
 
 /**
+ * A step started by an outside signal: its record is somebody's (`assignee`, whose AI runs it) and keeps the outside's
+ * number in a short text field, which the signal's value is compared with letter for letter.
+ */
+function arrivalProblems(name: string, when: PluginStepArrivalWhen, owned: Record<string, TypeDefinition>, uses: boolean): string[] {
+  const where = `手順「${name}」の when の outside`
+  const errors: string[] = []
+  if (!uses) errors.push(`${where}: 合図はつなぎ先から届きます。宣言に connector を書いてください`)
+  const t = own(owned, when.about)
+  if (!t) return [...errors, `${where}: 型「${when.about}」は、このプラグインの types の型ではありません`]
+  if (t.fields.assignee?.kind !== 'person') errors.push(`${where}: 型「${when.about}」に担当（assignee）の欄がないので、だれの AI の番にもなりません`)
+  const field = own(t.fields, when.match)
+  if (field?.kind !== 'text' || field.source !== 'server') errors.push(`${where}: 型「${when.about}」に、相手の番号を入れておく文字の欄「${when.match}」（kind: text, source: server）がありません`)
+  return errors
+}
+
+/**
  * Contract 2's checks that need the types and the files: a step's (or an
  * upgrade point's) type is the plugin's own or a core type and its state a
  * non-final state of it; each step's default procedure is in `steps/` and
@@ -203,6 +220,7 @@ function flowProblems(manifest: PluginManifest, owned: Record<string, TypeDefini
     }
     if (step.for) point(`手順「${name}」`, step.for)
     if (step.for && step.opensOn) errors.push(...openingProblems(name, step.for, step.opensOn, owned))
+    if (isArrivalStep(step)) errors.push(...arrivalProblems(name, step.when, owned, !!manifest.uses))
     for (const a of step.actions ?? []) {
       const [type, action] = a.split('.')
       const t = typeOf(type)
@@ -316,6 +334,14 @@ export function combineUse(business: PluginPackage, connector: PluginManifest): 
     if (!event) { errors.push(`知らせ「${name}」は「${connector.label}」${connector.version} にありません`); continue }
     if (!Object.prototype.hasOwnProperty.call(event.fields, use.match)) errors.push(`知らせ「${name}」の match「${use.match}」は「${connector.label}」の知らせの項目にありません`)
     events[name] = { ...event, use: { ...use } }
+  }
+  // A step started by an outside signal: the connector says it, always with the number it is matched by.
+  for (const [name, step] of Object.entries(b.steps)) {
+    if (!isArrivalStep(step)) continue
+    const { event, match } = step.when
+    const field = own(own(connector.events, event)?.fields, match)
+    if (!own(connector.events, event)) errors.push(`手順「${name}」の when の outside: 知らせ「${event}」は「${connector.label}」${connector.version} にありません`)
+    else if (field?.kind !== 'id' || field.required !== true) errors.push(`手順「${name}」の when の outside: 知らせ「${event}」は、「${match}」を必須の番号の項目（kind: id, required: true）として持つ知らせではありません`)
   }
   // A kind of work: its read and write are calls this plugin uses; the subject, the version and the lookup fit them.
   const works: Record<string, PluginWork> = {}

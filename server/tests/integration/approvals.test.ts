@@ -21,7 +21,7 @@
  *   search by that company, never one the viewer cannot read; 「同じ」 ends the
  *   request without creating anything, only for the requester or an approver.
  */
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { chmodSync, rmSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { randomBytes } from 'crypto'
@@ -30,6 +30,7 @@ import { serve, type ServerType } from '@hono/node-server'
 import { createFakeHubSpot, type FakeHubSpot } from '../fakes/hubspot/fake-hubspot'
 import { enableSampleSales, putSampleHub } from '../helpers/plugin-packages'
 import { canonicalTypeJson, parseTypeFile } from '../../../shared/core/record-types'
+import { PRESSED_REASON } from '../../shared/core/prepared-press'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
 import { openFirstApproval, runPhonePage } from '../helpers/phone-page'
 import { vaultDown } from '../helpers/vault-down'
@@ -673,7 +674,7 @@ describe('every other road to a record (security review 2026-12-13 #1, #2, #8)',
       const { card, lines, others } = await roads(user, id)
       // Every road that carries the request's own fields still tells who reads the record (the last is the batch cards).
       expect(others.slice(0, -1).filter(t => !t.includes(DRAFT)).length, user).toBe(0)
-      expect([card.create?.title, card.basis.quote, card.proposedReason, card.contentHidden], user).toEqual([TITLE, QUOTE, DRAFT, undefined])
+      expect([card.create?.title, card.basis.quote, card.proposedReason, card.contentHidden], user).toEqual([TITLE, user === 'ap-member' ? QUOTE : null, DRAFT, undefined]) // The quote names no meeting: who asked only.
       expect(lines.length, user).toBeGreaterThan(0)
       for (const l of lines) expect(l.summary, user).toContain(TITLE)
     }
@@ -790,6 +791,129 @@ describe('every other road to a record (security review 2026-12-13 #1, #2, #8)',
         setAudience(null)
         decided.mockRestore()
       }
+    })
+
+    describe('a request that names a meeting: its quote and the reason an AI wrote are shown only to who reads the meeting now', () => {
+      const FROM_MEETING = '値引きは社内でまだ相談中のため'
+      let meeting = ''
+      const attendeesOnly = (on: boolean) => {
+        db.prepare('UPDATE records SET personal_owner = ? WHERE company_id = ? AND id = ?').run(on ? '@members' : null, CO, meeting)
+        if (on) db.prepare("INSERT OR IGNORE INTO record_viewers (company_id, record_id, user_id, added_at, added_by) VALUES (?, ?, 'ap-member', ?, 'ap-member')").run(CO, meeting, ts())
+        else db.prepare('DELETE FROM record_viewers WHERE company_id = ? AND record_id = ?').run(CO, meeting)
+      }
+      const operate = async (kind: 'ai' | 'human', operation: string, recordId: string | null, body: Json) => {
+        const r = await services.approvals.request({ companyId: CO, userId: 'ap-member', role: 'member' }, { kind, ...(kind === 'ai' ? { source: 'claude' } : {}) }, 'sample-sales', recordId, operation,
+          { note: FROM_MEETING, basis: { meetingId: meeting, quote: QUOTE }, ...body })
+        expect(r.ok, JSON.stringify(r)).toBe(true)
+        return r.value.approval as Json
+      }
+      const amount = (kind: 'ai' | 'human', deal: string, value: number) => operate(kind, 'update_deal', deal, { expectedVersion: versionOf(deal), fields: { amount: value } })
+      const cardOf = async (user: string, id: string) => (await person(user, 'GET', `/${id}`)).body.data.approval as Json
+      const historyOf = async (user: string, id: string) => {
+        const token = await tokenFor(user)
+        const both = [await call({ user, method: 'GET', path: `/api/companies/${CO}/records/item/${id}/history` }), await call({ token, method: 'GET', path: `/api/records-ai/item/${id}/history` })]
+        for (const r of both) expect(r.status).toBe(200)
+        return JSON.stringify(both.map(r => r.body))
+      }
+      beforeAll(async () => {
+        const { ensureCoreTypes } = await import('../../src/services/record-index')
+        const { sqliteCompanyData } = await import('../../src/adapters/sqlite/company-data')
+        ensureCoreTypes(sqliteCompanyData(db).forCompany(CO).records, ts())
+        meeting = meetingWith(customerOf('2000000001'))
+      })
+      beforeEach(() => attendeesOnly(true))
+      afterEach(() => attendeesOnly(false))
+
+      it('every road before the press; the values stay in sight, and both come and go with the reading of the meeting', async () => {
+        const approval = await amount('ai', recordOf('1000000002'), 1310000)
+        try {
+          for (const u of ['ap-boss', 'ap-owner', 'ap-admin']) {
+            const { card, text } = await roads(u, approval.id)
+            expect(card, u).toMatchObject({ basis: { meetingId: null, meetingTitle: null, quote: null }, proposedReason: null, reasonHidden: true, viewerMayApprove: true })
+            expect(card.contentHidden, u).toBeUndefined()
+            expect(card.changes.map((c: Json) => c.after), u).toEqual([1310000])
+            for (const words of [QUOTE, FROM_MEETING]) expect(text, u).not.toContain(words)
+          }
+          const phone = await onPhone('ap-boss', approval.id)
+          expect(phone).toMatchObject({ reason: PRESSED_REASON, text: expect.stringContaining('理由は、頼んだ人に聞いてください') })
+          for (const words of [QUOTE, FROM_MEETING]) expect(phone.text).not.toContain(words)
+          const shown = async (u: string) => { const c = await cardOf(u, approval.id); return [c.basis.quote, c.proposedReason, c.reasonHidden] }
+          expect(await shown('ap-member')).toEqual([QUOTE, FROM_MEETING, undefined])
+          attendeesOnly(false)
+          expect(await shown('ap-boss')).toEqual([QUOTE, FROM_MEETING, undefined])
+          attendeesOnly(true)
+          expect(await shown('ap-boss')).toEqual([null, null, true])
+          // Who asked keeps what they asked with, though the meeting is no longer theirs to read.
+          db.prepare('DELETE FROM record_viewers WHERE company_id = ? AND record_id = ?').run(CO, meeting)
+          expect(await shown('ap-member')).toEqual([QUOTE, FROM_MEETING, undefined])
+        } finally { await person('ap-member', 'POST', `/${approval.id}/withdraw`) }
+      })
+
+      it('a person\'s own reason is theirs to say; the quote still follows the meeting', async () => {
+        const approval = await amount('human', recordOf('1000000002'), 1320000)
+        try {
+          expect(await cardOf('ap-boss', approval.id)).toMatchObject({ basis: { quote: null }, proposedReason: FROM_MEETING, reasonHidden: true })
+        } finally { await person('ap-member', 'POST', `/${approval.id}/withdraw`) }
+      })
+
+      it('a new record asked from the meeting: the same', async () => {
+        const approval = await operate('ai', 'create_deal', null, { title: '会議から作る案件', fields: { next_step: '提案書を送る' } })
+        try {
+          expect(await cardOf('ap-boss', approval.id)).toMatchObject({ create: { title: '会議から作る案件' }, basis: { quote: null }, proposedReason: null, reasonHidden: true })
+        } finally { await person('ap-member', 'POST', `/${approval.id}/withdraw`) }
+      })
+
+      it('who is kept from the reason may approve without writing one, and the record says so; anyone shown it, and a send-back, still need one', async () => {
+        const deal = recordOf('1000000002')
+        const approval = await amount('ai', deal, 1325000)
+        const press = (what: string, reason: unknown) => person('ap-boss', 'POST', `/${approval.id}/${what}`, { hash: approval.hash, reason })
+        for (const none of ['', PRESSED_REASON]) expect(await press('send-back', none)).toMatchObject({ status: 400, body: { code: 'REASON_REQUIRED' } })
+        expect(await press('approve', undefined)).toMatchObject({ status: 400, body: { code: 'REASON_REQUIRED' } })
+        attendeesOnly(false)
+        expect(await press('approve', '')).toMatchObject({ status: 400, body: { code: 'REASON_REQUIRED' } })
+        attendeesOnly(true)
+        const r = await press('approve', ' ')
+        expect(r, JSON.stringify(r.body)).toMatchObject({ status: 200, body: { data: { approval: { state: 'approved', outcome: { note: PRESSED_REASON } } } } })
+        expect(await historyOf('ap-boss', deal)).toContain(PRESSED_REASON)
+      })
+
+      it('a quote with no meeting named: only who asked is shown it and the reason, and the 決めたこと does not copy them', async () => {
+        attendeesOnly(false)
+        const deal = recordOf('1000000002')
+        const approval = await operate('ai', 'update_deal', deal, { expectedVersion: versionOf(deal), fields: { amount: 1327000 }, basis: { quote: QUOTE } })
+        const shown = async (u: string) => { const c = await cardOf(u, approval.id); return [c.basis.quote, c.proposedReason, c.reasonHidden] }
+        expect(await shown('ap-boss')).toEqual([null, null, true])
+        expect(await shown('ap-member')).toEqual([QUOTE, FROM_MEETING, undefined])
+        const decided = vi.spyOn(services.decisions, 'record')
+        try {
+          expect((await person('ap-boss', 'POST', `/${approval.id}/approve`, { hash: approval.hash, reason: FROM_MEETING })).status).toBe(200)
+          expect((decided.mock.calls.at(-1)![2] as Json).why).not.toContain(FROM_MEETING)
+        } finally { decided.mockRestore() }
+      })
+
+      it('after the press: the deal\'s 経緯, its approval lines, the next request\'s precedents and the 決めたこと keep it from who does not read the meeting', async () => {
+        const deal = recordOf('1000000002')
+        const decided = vi.spyOn(services.decisions, 'record')
+        try {
+          const approval = await amount('ai', deal, 1330000)
+          // Left as the draft, by who read it while the meeting was theirs to read.
+          const r = await person('ap-boss', 'POST', `/${approval.id}/approve`, { hash: approval.hash, reason: FROM_MEETING })
+          expect(r.status, JSON.stringify(r.body)).toBe(200)
+          expect(JSON.stringify(r.body)).not.toContain(FROM_MEETING)
+          expect((decided.mock.calls.at(-1)![2] as Json).why).not.toContain(FROM_MEETING)
+          const next = await amount('ai', deal, 1340000)
+          const lines = (user: string) => JSON.stringify(services.approvals.onRecord({ companyId: CO, userId: user, role: 'member' }, 'sample-sales', ['update_deal'], deal))
+          const told = async (user: string) => [
+            (await historyOf(user, deal)).includes(FROM_MEETING), (await historyOf(user, approval.id)).includes(FROM_MEETING),
+            lines(user).includes(FROM_MEETING), JSON.stringify((await cardOf(user, next.id)).precedents).includes(FROM_MEETING),
+          ]
+          expect(await told('ap-boss')).toEqual([false, false, false, false])
+          expect(await told('ap-member')).toEqual([true, true, true, true])
+          attendeesOnly(false)
+          expect(await told('ap-boss')).toEqual([true, true, true, true])
+          await person('ap-member', 'POST', `/${next.id}/withdraw`)
+        } finally { decided.mockRestore() }
+      })
     })
 
     it('a record that is gone: its request shows none of its words and says the record is gone, naming nothing of it', async () => {

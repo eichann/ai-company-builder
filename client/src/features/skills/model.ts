@@ -41,6 +41,10 @@ export function skillNameTakenMessage(folderName: string): string {
 export const SKILL_ALREADY_SHARED_MESSAGE = 'このフォルダ名の Skill はすでに会社で共有されています。別のフォルダ名にしてください。'
 export const SKILL_CREATE_FAILED = 'Skill を作成できませんでした。もう一度試してください。'
 export const SKILL_COPY_FAILED = 'Skill をコピーできませんでした。もう一度試してください。'
+/** Said before anything is copied: the copy could not be given its name. */
+export const SKILL_COPY_UNREADABLE = 'この Skill の説明のファイル（SKILL.md）を読めないため、コピーしていません。'
+/** The folder is copied, its SKILL.md still has the old name. */
+export const SKILL_COPY_NOT_RENAMED = 'Skill はコピーしましたが、名前を変えられませんでした。前と同じ名前で一覧に入っています。'
 export const SKILL_PUBLISH_FAILED = 'できませんでした。もう一度試してください。'
 
 /**

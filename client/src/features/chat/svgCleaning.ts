@@ -1,6 +1,6 @@
 // A reply's picture (chat-ui-and-history.md "Diagrams in a reply"): the one <svg> cut down to drawing elements with
 // local references only, by the shared walk (markupCleaning.ts). Its callers show it as <img src="data:image/svg+xml">.
-import { SVG_NS, cleanTree, cssLoadsOrRuns, isLocalReference, OUTSIDE_URL, parseInert, type CleaningRules } from './markupCleaning'
+import { SVG_NS, cleanTree, cssLoadsOrRuns, isLocalReference, OUTSIDE_URL, parseInert, type CleaningRules } from '../../shared/lib/markupCleaning'
 
 /** Drawing elements only (lower case). No script, foreignObject, image, a, animate / set, iframe, feImage. */
 const ALLOWED_ELEMENTS = new Set([

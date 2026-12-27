@@ -14,7 +14,7 @@ import type { PluginHands } from './plugin-hands-declaration'
 import type { PluginCompute } from './plugin-compute-declaration'
 import type { PluginSheet } from './plugin-sheets-declaration'
 import type { PluginDocument } from './plugin-documents-declaration'
-import type { JobMissed, PluginStepWhen } from './triggers'
+import type { JobMissed, PluginStepArrivalWhen, PluginStepJobWhen } from './triggers'
 
 /**
  * Who may run a plugin operation, besides the record type's person fields
@@ -609,7 +609,9 @@ export type PluginStep = PluginStepCommon & (
    * Started by a time of day (`when`, design memo 「きっかけで動く手順」): `start: ai_turn` only, run for the step's one
    * responsible person, an occurrence missed by `missed` at most (its default `STEP_TIME_MISSED_DEFAULT`, filled in when read).
    */
-  | { for?: undefined; when: PluginStepWhen; missed: JobMissed }
+  | { for?: undefined; when: PluginStepJobWhen; missed: JobMissed }
+  /** Started by what arrives from outside for a record: run for the record's `assignee`, within `STEP_ARRIVAL_WAIT_MS`. */
+  | { for?: undefined; when: PluginStepArrivalWhen; missed?: undefined }
 )
 
 /**
@@ -636,9 +638,16 @@ export function isStateStep(step: PluginStep): step is StateStep {
   return step.for !== undefined
 }
 
-/** Whether a step starts by a time or an event (`when`) rather than by a record's state. */
-export function isTriggeredStep(step: PluginStep): step is PluginStep & { when: PluginStepWhen; missed: JobMissed } {
-  return step.when !== undefined
+/** Whether a step starts by a time or an event (`when`) as a scheduled job of its one responsible person. */
+export type TriggeredStep = PluginStep & { when: PluginStepJobWhen; missed: JobMissed }
+export function isTriggeredStep(step: PluginStep): step is TriggeredStep {
+  return step.when?.kind === 'time' || step.when?.kind === 'event'
+}
+
+/** Whether a step starts by what arrives from outside for a record (services/plugins/step-arrivals.ts): no job is made of it. */
+export type ArrivalStep = PluginStep & { when: PluginStepArrivalWhen }
+export function isArrivalStep(step: PluginStep): step is ArrivalStep {
+  return step.when?.kind === 'outside'
 }
 
 /**

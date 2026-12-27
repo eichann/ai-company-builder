@@ -1,5 +1,5 @@
 /**
- * What reading a file as text answers. Main decides it from the bytes (electron/features/fs/text-file.ts), never from the
+ * What reading a file as text answers. Main decides it from the bytes (electron/text-file.ts), never from the
  * name: a file that would not go back to the same bytes is `NotText`, which no screen can take for text.
  */
 export interface NotText { notText: true }

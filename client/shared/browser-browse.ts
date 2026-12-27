@@ -1133,6 +1133,7 @@ export function browseHeading(v: unknown): string | null {
 export const BROWSER_BROWSE_WORDS = {
   off: 'ブラウザ操作は、このアプリではまだ使えません。ユーザーにそう伝えてください。',
   badInput: '頼み方の形が正しくありません。site（下の一覧のサイト）、task（してほしいことを文で）、items（読んでほしいものの見出し。10個まで、各40字まで）を入れて、もう一度呼んでください。',
+  badAnswers: 'answers の形が正しくありません。答えの候補を2〜6個、同じものを入れずに、各60字まで（「」は使わない）で入れて、もう一度呼んでください。',
   notAllowed: 'このサイトは、会社の設定でいまは使えません。ユーザーにそう伝えてください。',
   notGranted: 'ユーザーには、このサイトを AI に見てもらう許可がありません。管理者に頼むようユーザーに伝えてください。',
   stopped: 'AI の動きが止められているため、サイトを見ませんでした。ユーザーにそう伝えてください。',
@@ -1200,6 +1201,8 @@ export function browseCard(input: {
   unread: readonly number[]
   /** The headings whose value the app read off the page itself (browser-carried.ts), each shown with the page's line. */
   carried?: ReadonlyArray<{ label: string; text: string; from: { line: string } }>
+  /** The card shows a reading with its grounds and its picture, itself told as an AI's: no second note about it. */
+  reading?: boolean
   /** The most frames it could not read on one page it saw. */
   framesUnread?: number
 }): BrowserCard {
@@ -1226,7 +1229,7 @@ export function browseCard(input: {
       }] : []),
     ],
     checks: [],
-    notes: [C.note, ...(input.carried?.length ? [C.toldAi] : []), ...(aside ? [] : frames)],
+    notes: [...(input.reading ? [] : [C.note]), ...(input.carried?.length ? [C.toldAi] : []), ...(aside ? [] : frames)],
     ...(aside && frames.length > 0 ? { asides: frames } : {}),
   }
 }

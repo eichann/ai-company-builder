@@ -1,0 +1,18 @@
+# 見本のお店: a fictional service that tells ACB what happened. Used by step-arrivals.test.ts only.
+id: arrivals-shop
+label: 見本のお店
+version: 1.0.0
+kind: official
+contract: 3
+service: arrivals-shop
+base_url: https://arrivals-shop.example/api
+auth: { type: company_key, header: authorization, format: bearer, slots: [read] }
+account_info: { method: GET, path: /account, id_field: account_id, environment_field: environment, expected_environment: staging }
+limits: { per_minute: 60 }
+events:
+  order_placed:
+    fields:
+      order_no: { class: normal, keep: pointer, kind: id, required: true }
+      items: { class: normal, keep: summary, kind: number }
+      gift: { class: normal, keep: summary, kind: boolean }
+signature: { scheme: standard_webhooks, max_age: 5m }

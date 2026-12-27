@@ -328,6 +328,7 @@ contract.invoke plugins:bridge
 contract.invoke plugins:makeDocument
 contract.invoke plugins:openOutside
 contract.invoke plugins:screens
+contract.invoke preview:open
 contract.invoke privateFolders:create
 contract.invoke privateFolders:createContext
 contract.invoke privateFolders:members
@@ -755,6 +756,7 @@ main.handle plugins:bridge @ features/plugins/bridge-ipc.ts (companyId, plugin, 
 main.handle plugins:makeDocument @ features/plugins/bridge-ipc.ts (companyId, plugin, args, rootPath, todayFolder)
 main.handle plugins:openOutside @ features/plugins/bridge-ipc.ts (companyId, plugin, recordId)
 main.handle plugins:screens @ features/plugins/screens.ts (companyId)
+main.handle preview:open @ features/document-preview/ipc.ts (filePath: string)
 main.handle privateFolders:create @ features/private-folders/ipc.ts (companyId: string, input: CreatePrivateFolderRequest)
 main.handle privateFolders:createContext @ features/private-folders/ipc.ts (companyId: string, parentPath: string)
 main.handle privateFolders:members @ features/private-folders/ipc.ts (companyId: string, scopeId: string)
@@ -1214,6 +1216,7 @@ preload openCompanyFolder -> invoke fs:openCompanyFolder($0, $1)
 preload openCompanySkillBackup -> invoke skillShelf:openBackup($0, $1)
 preload openDocView -> invoke docView:open($0, $1)
 preload openDocViewDriveVideo -> invoke docView:openDriveVideo($0, $1)
+preload openDocumentPreview -> invoke preview:open($0)
 preload openExternal -> invoke shell:openExternal($0)
 preload openFileInMainWindow -> invoke chatWindow:openFile($0)
 preload openManual -> invoke manual:open($0, $1)

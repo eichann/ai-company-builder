@@ -63,6 +63,9 @@ import { APP_LINK_SCHEME, appLinkInArgs } from './features/app-link/link'
 import { registerEnvIpc } from './features/env/ipc'
 import { registerBackupsIpc } from './features/backups/ipc'
 import { registerFsIpc } from './features/fs/ipc'
+import { registerDocumentPreviewIpc } from './features/document-preview/ipc'
+import { drawWithQuickLook } from './features/document-preview/quick-look'
+import { osAbilities } from './os-abilities'
 import { createPageSaver, registerReplyPagesIpc } from './features/reply-pages/ipc'
 import { wireSync, PRIVATE_HELD_DIR } from './features/sync/wire'
 import { isolateCheckoutFor } from './sync/private-sync'
@@ -1558,6 +1561,13 @@ const files = registerFsIpc(ipc, {
   generation: () => session.generation(),
 })
 lifecycle.beforeQuit(() => files.closeWatchers())
+// A Word or Excel file shown to be read: drawn by macOS from a copy. Elsewhere nothing draws them yet.
+registerDocumentPreviewIpc(ipc, {
+  paths: allowedRoots,
+  ...(osAbilities().drawsDocuments ? { draw: drawWithQuickLook } : {}),
+  workRoot: path.join(app.getPath('userData'), 'document-previews'),
+  generation: () => session.generation(),
+})
 // A rich reply kept as a page in the member's 今日のフォルダ (features/reply-pages): main alone builds its path.
 registerReplyPagesIpc(ipc, {
   paths: allowedRoots,

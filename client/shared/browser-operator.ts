@@ -15,6 +15,7 @@ import type { BrowserExploreItem } from './browser-runner'
 import { BROWSER_BROWSE_LIMITS, BROWSER_OPERATOR_BROWSE_PROMPT } from './browser-browse'
 export type { BrowserOperatorImage } from './browser-browse'
 import { BROWSER_POINT_PROMPT } from './browser-point'
+import { BROWSER_READING_PROMPT } from './browser-reading'
 import { CLAUDE_SETUP_GUIDE_URL } from './claude-sign-in'
 import { BROWSER_OPERATOR_WORK_PREVIEW_PROMPT, BROWSER_OPERATOR_WORK_PROMPT } from './browser-frame-writes'
 
@@ -68,12 +69,13 @@ export const BROWSER_OPERATOR_SYSTEM_PROMPT = [
 /**
  * Which of the operator's fixed system prompts a step starts with: the preview's (choose from the readers' items), the
  * window tools' (agent-browser.md "The operator's window tools"), or a write run's preview and work (step ⑤b, "Writes
- * within frames, in the app"), or the one that points at values on a page (browser-point.ts). A closed choice: nothing else can be passed.
+ * within frames, in the app"), the one that points at values on a page (browser-point.ts), or the one that reads a page for
+ * the person (browser-reading.ts). A closed choice: nothing else can be passed.
  */
-export type BrowserOperatorPrompt = 'preview' | 'point' | 'browse' | 'work-preview' | 'work'
+export type BrowserOperatorPrompt = 'preview' | 'point' | 'reading' | 'browse' | 'work-preview' | 'work'
 
 const SYSTEM_PROMPTS: Readonly<Record<BrowserOperatorPrompt, string>> = {
-  preview: BROWSER_OPERATOR_SYSTEM_PROMPT, point: BROWSER_POINT_PROMPT, browse: BROWSER_OPERATOR_BROWSE_PROMPT,
+  preview: BROWSER_OPERATOR_SYSTEM_PROMPT, point: BROWSER_POINT_PROMPT, reading: BROWSER_READING_PROMPT, browse: BROWSER_OPERATOR_BROWSE_PROMPT,
   'work-preview': BROWSER_OPERATOR_WORK_PREVIEW_PROMPT, work: BROWSER_OPERATOR_WORK_PROMPT,
 }
 

@@ -11,17 +11,18 @@
 import type { CheckResult } from './checker'
 import { useOfConnector } from './connector-use'
 import {
-  CONNECTOR_ROLES, asksFirst, automaticStepCeiling, callOf, connectorRoleOnlyReads, coreTypeDefinitions, deliverableFolderOf, isMoneyField, isTriggeredStep, jobStepCeiling,
+  CONNECTOR_ROLES, asksFirst, automaticStepCeiling, callOf, connectorRoleOnlyReads, coreTypeDefinitions, deliverableFolderOf, isArrivalStep, isMoneyField, isTriggeredStep, jobStepCeiling,
   reaches, stepAllowsCall, stepAllowsOperation, stepRunMayWrite, type JobStepEvent, type PluginManifest, type PluginStep, type TypeDefinition,
 } from './contract'
 
 /** How the step's AI begins. `person_auto`: a person's step the company set to begin by itself. */
-export type ReachStart = 'record' | 'person' | 'person_auto' | 'time' | 'event'
+export type ReachStart = 'record' | 'person' | 'person_auto' | 'time' | 'event' | 'outside'
 
 const RUN_GATE = 'server/tests/integration/plugin-run-gate.test.ts'
 const STEPS = 'server/tests/integration/plugin-steps.test.ts'
 const TIMED = 'server/tests/integration/step-job-runs.test.ts'
 const EVENT = 'server/tests/integration/step-event-runs.test.ts'
+const OUTSIDE = 'server/tests/integration/step-arrivals.test.ts'
 const UNATTENDED = 'client/tests/ai-turn-unattended.test.ts'
 const STEP_TOOLS = 'client/tests/plugin-step-turns.test.ts'
 /** The tests that show ACB refuses: the file and the test's (or the table row's) own title. */
@@ -39,6 +40,10 @@ export const PROOFS = {
   personAuto: { file: STEPS, title: "chosen: after a meeting it is the assignee's AI turn at its state, without anything that reaches outside, once per meeting" },
   timed: { file: TIMED, title: "uses only its tools' routes, and through the gate only what the person accepted of the step" },
   event: { file: EVENT, title: 'reads the minutes of its own meeting, never another she reads' },
+  outsideReads: { file: OUTSIDE, title: 'starts the step for the assignee of the record holding the number, once, with what arrived as data' },
+  outsideWrites: { file: OUTSIDE, title: 'writes what its step declares on its own record, and nothing else' },
+  outsideMakes: { file: OUTSIDE, title: 'what the run makes is read by nobody else, by whichever door, wherever the AI said to put it' },
+  outsideTools: { file: 'client/tests/step-arrival-turns.test.ts', title: 'claimed through its own door; its AI reads what arrived and its own record, with what the step declares, and searches nothing' },
   unattended: { file: UNATTENDED, title: "an unattended run loads none of the member's settings, MCP servers, hooks or plugins, and has no built-in shell / web / write tools" },
   toolCeiling: { file: STEP_TOOLS, title: 'the tool ceiling maps each declared tool and nothing else' },
   jobCeiling: { file: 'client/tests/job-step-runs.test.ts', title: "its ceiling: the server's routes for its tools, of the writes only what it declares, and job_report" },
@@ -74,6 +79,7 @@ export const MARKS: Record<ReachRow['mark'], { sign: string; means: string }> = 
 }
 const WHEN: Record<Exclude<ReachStart, 'event'>, string> = {
   record: '自動で始まる。人はいない', time: '時刻で始まる。人はいない', person: '人が始めて、その人と進める', person_auto: '会社が「自動で始める」にした時の違い',
+  outside: '外のサービスから合図が届くと始まる。人はいない',
 }
 /** A new event is written here before the kit compiles: what its run reads may be its own rule. */
 const EVENTS: Record<JobStepEvent, string> = { minutes_read: '会議の議事録が読まれると始まる。人はいない' }
@@ -84,6 +90,7 @@ const BY_START: Record<Exclude<ReachStart, 'person'>, { said: readonly [Proof, .
   person_auto: { said: ['personAuto', 'saidOnly'], own: ['personAuto', 'ownActions'], none: ['noRecords'], operations: 'noOperations', roles: 'personAuto', tools: 'toolCeiling' },
   time: { said: ['timed', 'jobCeiling'], own: ['timed', 'jobCeiling'], none: ['jobCeiling'], operations: 'timed', roles: 'timed', tools: 'jobCeiling' },
   event: { said: ['event', 'jobCeiling'], own: ['event', 'jobCeiling'], none: ['jobCeiling'], operations: 'event', roles: 'event', tools: 'jobCeiling' },
+  outside: { said: ['outsideWrites'], own: ['outsideWrites'], none: ['outsideWrites'], operations: 'outsideTools', roles: 'outsideTools', tools: 'outsideTools' },
 }
 
 const quoted = (labels: string[]) => {
@@ -100,7 +107,7 @@ interface World {
   joined: { manifest: PluginManifest; types: Record<string, TypeDefinition> } | null
 }
 
-const startOf = (step: PluginStep): ReachStart => (isTriggeredStep(step) ? (step.when.kind === 'time' ? 'time' : 'event') : step.start === 'person' ? 'person' : 'record')
+const startOf = (step: PluginStep): ReachStart => (isArrivalStep(step) ? 'outside' : isTriggeredStep(step) ? (step.when.kind === 'time' ? 'time' : 'event') : step.start === 'person' ? 'person' : 'record')
 const whenOf = (step: PluginStep, start: ReachStart) => (start !== 'event' ? WHEN[start] : isTriggeredStep(step) && step.when.kind === 'event' ? EVENTS[step.when.event] : '')
 
 /** The step as the server holds a run of it that began so. */
@@ -178,11 +185,13 @@ function unattendedRows(w: World, name: string, declared: PluginStep, start: Exc
   const step = held(declared, start)
   const { said, own, none, operations: noOperations, tools: ceiling } = BY_START[start]
   const records = step.tools.includes('records')
-  const inJob = start === 'time' || start === 'event'
+  const outside = start === 'outside'
+  const inJob = start === 'time' || start === 'event' || outside
   const files = !inJob && (step.tools.includes('files_read') || step.tools.includes('files_write'))
   const rows: ReachRow[] = []
   // What a run reads: one place, so that a rule that narrows it in shared/core changes this line and nothing else.
-  if (records) {
+  if (outside && records) rows.push({ id: 'records.other', start, about: '読む', mark: 'refused', text: '届いた合図と、その番号を持つ記録1件だけ。ほかの記録は探せません', proof: ['outsideReads'] })
+  else if (records) {
     rows.push({ id: 'records.unreadable', start, about: '読む', mark: 'refused', text: '担当の人が見られない記録は、読めません', proof: ['unreadable'] })
     rows.push({ id: 'records.other', start, about: '読む', mark: 'asked', text: '担当の人が見られる記録は、ほかの仕事の物も読めます（この1件だけには絞られません）' })
   } else rows.push({ id: 'records.none', start, about: '読む', mark: 'refused', text: '記録を探して開く道具は持ちません', proof: [ceiling] })
@@ -216,12 +225,12 @@ function unattendedRows(w: World, name: string, declared: PluginStep, start: Exc
   rows.push(...connector, ...roleRows(step, start))
   const web = !inJob && step.tools.includes('web_research')
   if (web) rows.push({ id: 'web', start, about: '送る', mark: 'asked', text: 'Web の検索はできます（検索の言葉は外に出ます）' })
-  const drafts = stepRunMayWrite(step, { kind: 'mail-draft' })
+  const drafts = !outside && stepRunMayWrite(step, { kind: 'mail-draft' })
   if (drafts) rows.push({ id: 'mail', start, about: '送る', mark: 'refused', text: 'メールは下書きまでで、送るのは人です', proof: ['mailByPerson'] })
   // A run a clock or a meeting started asks nobody (the same row of the table: refused).
   if (!inJob) rows.push({ id: 'question', start, about: '人に聞く', mark: 'refused', text: '同僚への質問を書けます（担当の人が押すまで届きません）', proof: ['asksPerson'] })
   const cannot = ([
-    [drafts, 'mail', 'メールの下書きと送信', inJob ? 'jobCeiling' : 'noRecords'],
+    [drafts, 'mail', 'メールの下書きと送信', outside ? 'outsideMakes' : inJob ? 'jobCeiling' : 'noRecords'],
     [connector.length > 0, 'connector', 'つなぎ先への書き込み', noOperations],
     [web, 'web', 'Web の検索', ceiling],
     [false, 'sites', 'サイトの操作', 'unattended'],

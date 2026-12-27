@@ -59,7 +59,7 @@ export const REFERENCE_MEANINGS = {
   step: {
     label: '画面に出す手順の名前',
     for: 'どの型の、どの状態のときの手順か（when と一方だけ）',
-    when: '時刻で始める手順のきっかけ（for と一方だけ、start: ai_turn だけ）。{ every: day, at: "08:00", business_days_only: true }／{ every: week, weekday: mon, at }／{ every: month, day: 1 か last, at }。動かす人は入れたあとに会社が決める',
+    when: '時刻や外の合図で始める手順のきっかけ（for と一方だけ、start: ai_turn だけ）。{ every: day, at: "08:00", business_days_only: true }／{ every: week, weekday: mon, at }／{ every: month, day: 1 か last, at }。時刻の手順を動かす人は入れたあとに会社が決める。{ outside: { event: つなぎ先の知らせ, about: 型, match: 番号の欄 } } は、合図の番号（match と同じ名前の項目）と同じ値の記録がちょうど1件ある時に、その記録の担当（assignee）の人の AI が始める',
     missed: 'when の手順で、PC が閉じていて遅れた回の扱い。省くと2時間以内なら一番新しい回だけ始める。skip は遅れた回を始めない。{ expires_after: 6h } で待つ長さ',
     start: 'ai_turn は、記録の担当（assignee か next_actor）の PC のアプリが自動で始める。person は人が始める',
     procedure: 'AI が読む手順書',
@@ -172,9 +172,10 @@ export const REFERENCE_MEANINGS = {
     say: '2つ目を断られた人が読む文。省くと「同じ物がもうあります」',
   },
   type_wait: {
-    state: '待つ状態。state_labels に名前が要る（知らせの文に出る）。入った時から数え、状態が変われば消える。入って60日を過ぎた記録は知らせない',
-    after: '待つ長さ。{ working_hours: 1〜90 } か { business_days: 1〜20 } のどちらか。働く時間（営業日の9〜18時）だけを数え、知らせもその間だけ',
-    notify: '知らせる人。この型の人の欄の並び。今その記録を見られる人にだけ、1回の待ちに1度届く',
+    state: '待つ状態。state_labels に名前が要る（知らせの文に出る）。入った時から数え、状態が変われば消える。60日を過ぎた記録は知らせない（入った時から。after に past を書いたら、その日付から）',
+    after: '待つ長さ。{ working_hours: 1〜90 } か { business_days: 1〜20 }。働く時間（営業日の9〜18時）だけを数え、知らせもその間だけ。日付の欄を過ぎてから数えるなら { past: <この型の date の欄>, business_days: 1〜20 }',
+    every: 'くり返す時だけ business_day と書く。止まっている間、営業日ごとに1回、朝9時までに過ぎた物をまとめて1人に1件知らせる。省くと1回の待ちに1度',
+    notify: '知らせる人。この型の人の欄の並び。今その記録を見られる人にだけ届く',
     say: '何を待っているか（100文字まで）。「…のままです。」のあとに出る。急がせる言葉は書かない',
   },
   type_rule: {
@@ -363,11 +364,11 @@ export const STEP_TOOL_MEANINGS: Record<string, { means: string; tools: readonly
 
 /**
  * The app's other AI tools, which no unattended step has for a procedure to name: a consultation's, and what the app gives a
- * run by itself (`ask_person`: when to ask is said by the app, never by a plugin) (compared with the app's own table in
+ * run by itself (`ask_person`, `arrival_read`: when to use them is said by the app, never by a plugin) (compared with the app's own table in
  * tests/procedure-tools.test.ts). A procedure of an `ai_turn` step naming one is refused (procedure-tools.ts).
  */
 export const CONSULTATION_TOOLS: readonly string[] = [
-  'ask_person', 'ask_user', 'browser_browse', 'browser_inspect', 'browser_request', 'browser_site_ask', 'browser_skill_draft', 'browser_work', 'browser_write', 'calendar_free_slots',
+  'arrival_read', 'ask_person', 'ask_user', 'browser_browse', 'browser_inspect', 'browser_request', 'browser_site_ask', 'browser_skill_draft', 'browser_work', 'browser_write', 'calendar_free_slots',
   'company_list', 'company_read_file', 'company_search', 'correction_report', 'drive_pick_files', 'drive_pick_folder', 'drive_picked',
   'drive_put', 'drive_put_check', 'drive_read', 'inbox_judge', 'inbox_read', 'inbox_reply_check',
   'job_proposal_create', 'job_proposal_places', 'job_report', 'job_step', 'minutes_link_bundle',
