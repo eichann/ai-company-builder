@@ -1084,6 +1084,7 @@
                       { "type": "string" }
                     ]
                   },
+                  "reasonHidden": { "type": "boolean", "only": true },
                   "recordGone": { "type": "boolean", "only": true },
                   "recordId": {
                     "anyOf": [
@@ -3882,6 +3883,7 @@
                       { "type": "string" }
                     ]
                   },
+                  "reasonHidden": { "type": "boolean", "only": true },
                   "recordGone": { "type": "boolean", "only": true },
                   "recordId": {
                     "anyOf": [

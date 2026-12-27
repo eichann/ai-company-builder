@@ -39,3 +39,33 @@ test('an answer that arrives after the card went is dropped', async () => {
   await flush()
   assert.equal(inspectionEntry(key).view, null)
 })
+
+test('a card left open lets go of what was read off the page once main has deleted it, and one closed asks nothing more', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.parse('2026-12-24T01:00:00.000Z') })
+  const key = inspectionKey('u1', 'c1', `bo_${'c'.repeat(32)}`)
+  const reading = { says: 'ひみつの読み取り', answer: null, grounds: ['行'], asked: false, partOnly: false }
+  const kept = { ...view, readAt: '2026-12-24T01:00:00.000Z' }
+  let answer: BrowserInspectionGetResult = { ok: true, view: { ...kept, reading } as never }
+  let asked = 0
+  const load = async () => { asked++; return answer }
+  const off = subscribeInspection(key, load, 'x', () => {})
+  await flush()
+  assert.equal(inspectionEntry(key).view?.reading?.says, 'ひみつの読み取り')
+  answer = { ok: true, view: kept as never }
+  t.mock.timers.tick(2 * 60 * 60_000 + 60_000)
+  await flush()
+  assert.equal(inspectionEntry(key).view?.reading, undefined)
+  assert.equal(inspectionEntry(key).view?.siteLabel, 'Lステップ')
+  // Nothing left to let go of: not asked again.
+  t.mock.timers.tick(24 * 60 * 60_000)
+  await flush()
+  assert.equal(asked, 2)
+  off()
+  answer = { ok: true, view: { ...kept, readAt: new Date().toISOString(), reading } as never }
+  const off2 = subscribeInspection(key, load, 'x', () => {})
+  await flush()
+  off2()
+  t.mock.timers.tick(24 * 60 * 60_000)
+  await flush()
+  assert.equal(asked, 3)
+})
