@@ -5,6 +5,7 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import https from 'node:https'
 import path from 'node:path'
+import { createRequire } from 'node:module'
 import { createBrowserWindowShell } from '../../electron/browser-window'
 import { browserPartition } from '../../electron/features/browser/controller'
 import { operatePage } from '../../electron/features/browser/page-operation'
@@ -33,7 +34,13 @@ setTimeout(() => { writeResult({ ...out, error: 'the harness timed out' }); app.
 
 const letter = (i: number) => String.fromCodePoint(0x4e00 + i)
 const plain = (n: number, third = '') => Array.from({ length: n }, (_, i) => `<p><label>欄${letter(i)}<input class="f" ${i === 2 ? third : ''}></label></p>`).join('')
+const library = (name: string) => fs.readFileSync(path.join(path.dirname(createRequire(import.meta.url).resolve(`${name}/package.json`)), 'umd', `${name}.production.min.js`), 'utf8')
 const PAGES: Record<string, string> = {
+  // A page made with React: it hears a field only when its value is another one than it was.
+  '/hears': `<div id="root"></div><p id="sum"></p><script>${library('react')}</script><script>${library('react-dom')}</script><script>
+const heard = [], e = React.createElement
+const Field = p => { const [v, set] = React.useState(''); return e('input', { className: 'f', 'aria-label': p.name, type: p.type, value: v, onChange: x => { set(x.target.value); heard.push(p.name + '=' + x.target.value); document.getElementById('sum').textContent = heard.join(' ') } }) }
+ReactDOM.createRoot(document.getElementById('root')).render([e(Field, { key: 1, name: '品名', type: 'text' }), e(Field, { key: 2, name: '納期', type: 'date' })])</script>`,
   // A page that counts as it is typed into, away from the fields, and puts an amount in its own form when left.
   '/forty': `${plain(38)}<p><input class="f" type="date" aria-label="納期"></p><p><select class="f" aria-label="区分"><option>新規</option><option>継続</option></select></p><p id="sum"></p><script>
 document.addEventListener('focusout', e => { if (e.target.type === 'text' && e.target.value) e.target.value = Number(e.target.value).toLocaleString('en') })
@@ -48,6 +55,8 @@ document.addEventListener('input', () => { let sum = 0; for (const r of document
   '/back': plain(6, `value="900" oninput="this.value='900'"`),
   // The last field empties the first and puts the choice back; the date and the second keep what they took.
   '/clears': `<p><label>品名<input class="f"></label></p><p><label>個数<input class="f"></label></p><p><input class="f" type="date" aria-label="納期"></p><p><select class="f" aria-label="区分"><option>新規</option><option>継続</option></select></p><p><label>備考<input class="f" oninput="const f = document.querySelectorAll('.f'); f[0].value = ''; f[3].value = '新規'"></label></p>`,
+  // The choice is put back a moment after it is made.
+  '/unpicks': `<p><label>品名<input class="f"></label></p><p><select class="f" aria-label="区分" onchange="setTimeout(() => { this.value = '新規' }, 50)"><option>新規</option><option>継続</option></select></p><p><label>備考<input class="f"></label></p>`,
   '/asks': plain(6, `oninput="confirm('消しますか')"`),
 }
 let saved = 0
@@ -58,7 +67,7 @@ https.createServer({ key: fs.readFileSync(path.join(dir, 'key.pem')), cert: fs.r
 }).listen(port, '127.0.0.1')
 
 const shell = createBrowserWindowShell({ show: false, log: { warn: line => { console.log(String(line)) } } })
-async function scenario(at: string, value: (name: string) => string, once = true) {
+async function scenario(at: string, value: (name: string) => string, once = true, lost = false) {
   const win = shell.open({ partition: browserPartition('user-1', 'company-1', 'op.test'), site: { host: 'op.test', level: 'write', assetHosts: [] }, openedBy: 'ai', onClosed: () => {} })
   await win.whenLoaded!(new AbortController().signal)
   await win.webContents.loadURL(`https://op.test${at}`)
@@ -78,6 +87,11 @@ async function scenario(at: string, value: (name: string) => string, once = true
       async ask(turn) {
         told.push(turn.material as never)
         fills = told.length - 1
+        // A fill whose save was lost: each of its fields typed again by itself.
+        if (lost && fills > 0) {
+          const field = page!.elements.filter(e => e.role === 'textbox')[fills - 1]
+          return { ok: true, text: field ? JSON.stringify({ do: 'type', ref: field.ref, text: value(field.name) }) : '{"do":"done","result":"入れました","unread":[]}' }
+        }
         // What went in is not asked for again: only the rest of the fields.
         const last = (turn.material as { history: Array<{ filled: number }>; retry?: string }).history.at(-1)
         if (fills > 0 && !last) throw new Error(`the fill was not read: ${turn.material && (turn.material as { retry?: string }).retry}`)
@@ -93,7 +107,7 @@ async function scenario(at: string, value: (name: string) => string, once = true
       material: turn => { page = turn.page; return { history: turn.history, retry: turn.retry } },
       read: (text, snapshot) => parseWorkAnswer(text, { snapshot, items: 0, phase: 'work', adhoc: false, domain: 'op.test', files: 0 }),
     },
-    writes: { settle: async () => true, halted: () => null, sending: () => 0, heldCount: () => held, cameLate: async () => false, look: () => async () => {}, acting: () => {}, fillKeptBack: () => false },
+    writes: { settle: async () => true, halted: () => null, sending: () => 0, heldCount: () => held, cameLate: async () => false, look: () => async () => {}, acting: () => {}, fillKeptBack: () => lost && told.length > 1 },
     going: { current: () => true, whyNot: () => 'timeout', nextStep: async () => null, nextField: async () => null, steps: 20, timeLeft: () => 100_000, signal: new AbortController().signal },
     record: { trail, log: log as never },
   })
@@ -109,6 +123,8 @@ app.whenReady().then(async () => {
   out.forty = await scenario('/forty', name => (name === '納期' ? '2027/1/20' : name === '区分' ? '継続' : '1500'))
   out.rows = await scenario('/rows', name => (name.startsWith('数') ? '2' : '1500'), false)
   out.clears = await scenario('/clears', name => (name === '納期' ? '2027/1/20' : name === '区分' ? '継続' : '見本'))
+  out.hears = await scenario('/hears', name => (name === '納期' ? '2027/1/20' : '見本'), true, true)
+  out.unpicks = await scenario('/unpicks', name => (name === '区分' ? '継続' : '見本'))
   for (const at of ['autosave', 'turns', 'asks', 'cuts', 'back']) out[at] = await scenario(`/${at}`, () => '見本')
   writeResult(out)
   app.exit(0)

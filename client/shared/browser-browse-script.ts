@@ -573,7 +573,7 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
   const fieldsNow = list => list.map(ref => {
     const el = refs[ref]
     if (!el || !el.isConnected || roleOf(el) === 'password') return null
-    if (el.tagName.toLowerCase() === 'select') return el.selectedOptions.length === 1 ? String(el.selectedOptions[0].text).replace(/\\s+/g, ' ').trim() : null
+    if (el.tagName.toLowerCase() === 'select') return el.selectedOptions.length === 1 ? String(el.selectedOptions[0].text).replace(/\\s+/g, ' ').trim() : ''
     return String(el.isContentEditable ? el.innerText : el.value)
   })
   // A listed tick box, radio or option's state now (after a press): its role and state, null when gone or the page does not say.

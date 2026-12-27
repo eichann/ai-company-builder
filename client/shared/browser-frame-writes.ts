@@ -1036,9 +1036,9 @@ export const workValueQuestion = (values: ReadonlyArray<{ label: string; value: 
   `次の値に、限られた人だけが見られるフォルダの名前が入っています。このままサイトに入れてよいですか？\n${values.map(v => `・${v.label}：${v.value.replace(/\r?\n/g, '↵')}`).join('\n')}`
 
 export const WORK_LABEL_NOT_TYPED = 'しませんでした：ファイルの呼び名（ファイル1（…）など）や「限られたフォルダ」は、サイトに入力することも、行き先のアドレスに入れることもできません。入力するのは values の値か、ページに合わせた文字だけです。ファイルの名前を入力しないと進めないときは、stop で理由を書いてください。'
+/** A `fill` after one whose save did not reach the site: it would lose saves again. */
+export const WORK_FILL_NO_MORE = '入れていません。前にまとめて入れた時、サイトに保存されない欄がありました。1つずつ入れてください'
 /** An action the app did not do because a held write was being sent (it could have made a second write). */
-/** A `fill` after one whose save was kept back: it would lose saves again. */
-export const WORK_FILL_NO_MORE = '入れていません。このサイトでは、まとめて入れると保存されない欄が出ます。1つずつ入れてください'
 export const WORK_NOT_PRESSED_WHILE_SENDING = '送っている途中なので押していません'
 export type WorkWriteState = BrowserRunWriteOutcome | typeof WORK_WRITE_SENDING
 

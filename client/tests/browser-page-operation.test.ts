@@ -17,7 +17,7 @@ import type { RunAttachments } from '../electron/features/browser/attach-files'
 import type { BrowserLinesAnswer } from '../electron/features/browser/lines-api'
 import type { PreviewOperator } from '../electron/features/browser/preview'
 import { wireBrowserWork } from '../electron/features/browser/work'
-import { readBrowserPageSnapshot, typedResult, type BrowserActResult, type BrowserAim, type BrowserBrowseAction, type BrowserBrowseSurface, type BrowserWorkHooks } from '../shared/browser-browse'
+import { fieldNow, readBrowserPageSnapshot, typedResult, type BrowserActResult, type BrowserAim, type BrowserBrowseAction, type BrowserBrowseSurface, type BrowserWorkHooks } from '../shared/browser-browse'
 import { BROWSER_OPERATOR_TOOLSETS, browserToolsetPrompt, type BrowserOperatorToolset } from '../shared/browser-operator-toolsets'
 import { BROWSER_WORK_WORDS as WORK_WORDS, WORK_NOT_PRESSED_WHILE_SENDING, workRetrySentence, workWordsForAi, type HeldPageWrite } from '../shared/browser-frame-writes'
 import type { WorkStopReason } from '../shared/browser-work-outcome'
@@ -131,7 +131,7 @@ function world(o: World) {
         createdAt: '', expiresAt: '', endedAt: null, frames: o.frames ?? [{ frame: 1, method: 'POST', path: '/items', fields: {}, max: 1, used: 0, left: 1 }], writes: [], approvalToken: o.preview ? 'd'.repeat(64) : null, afterRead: [], neverRead: [],
       })
     },
-    async framePermit() { return ok({ write: 1, frame: 1, permittedAt: new Date().toISOString(), validMs: 5000 }) },
+    async framePermit(_c: string, _r: string, body: { frame: number }) { return ok({ write: 1, frame: body.frame, permittedAt: new Date().toISOString(), validMs: 5000 }) },
     async frameReport() { return ok({}) },
     async frameGet() { return { kind: 'no-answer' } as BrowserLinesAnswer },
     async frameEnd() { return ok({}) },
@@ -419,7 +419,7 @@ test('the member\'s stop cuts the operator\'s answer and the action on their way
 
 // ── Many fields in one answer (shared/browser-operator-fill.ts, the `bulk` set) ─────────────────────────────────────
 
-type Entry = { do: string; ref?: number; outcome: string; why?: string; filled?: number; of?: number; typed?: string; changed?: unknown; gone?: number[]; pageWrite?: string; result?: string; dialogs?: unknown }
+type Entry = { do: string; ref?: number; outcome: string; why?: string; filled?: number; of?: number; typed?: string; changed?: unknown; gone?: number[]; unsure?: number[]; pageWrite?: string; result?: string; dialogs?: unknown }
 const fields = (n: number, text = (i: number) => `値${i + 1}`) => Array.from({ length: n }, (_, i) => ({ ref: 11 + i, text: text(i) }))
 const FILL = (list: unknown[], more: object = {}) => JSON.stringify({ do: 'fill', fields: list, ...more })
 const same = (): BrowserActResult => ({ outcome: 'ok', typed: { result: 'value-same' } })
@@ -570,6 +570,7 @@ test('fill: the person\'s stop, the AI stop, the time and a frame the app does n
     const w = world({ toolset: 'bulk', fields: 5, act: same, answers: [FILL(fields(5)), CLICK, DONE], ...over })
     await w.run().catch(() => {})
     assert.equal(w.calls.filter(c => c.startsWith('act ')).length, 2, name)
+    if (/stop/i.test(name)) assert.ok(!w.calls.includes('fields now'), `${name}: nothing of the page is read once the use is over`)
     assert.deepEqual((w.trail()?.steps[0] as { label: string; fill: unknown } | undefined) && [w.trail()!.steps[0].label, w.trail()!.steps[0].fill], [label, { names: [0, 1].slice(0, n).map(FIELD), of: 5, ...(unsure ? { last: 'unknown' } : {}) }], name)
   }
 })
@@ -589,7 +590,7 @@ test('the same form by single typings and by one fill: the same fields go in, on
       const acts: BrowserBrowseAction[] = []
       let sent = 0
       const w = await filled({
-        toolset, answers: [...answers, CLICK, DONE], writeStartMs: 300, act: a => { acts.push(a); return a.do === 'type' ? same() : { outcome: 'ok' } },
+        toolset, answers: [...answers, CLICK, DONE], writeStartMs: 300, act: a => { acts.push(a); return a.do === 'click' ? { outcome: 'ok' } : same() },
         on: (c, { hooks }) => { if (c === 'act click 1') void hooks.holdWrite({ ...save(0), body: { kind: 'text', text: body }, send: async steps => { sent++; return save(0).send(steps) } }) },
       })
       // The card but its trail (the operator's own account, which says how it was entered) and its times.
@@ -618,19 +619,19 @@ test('fill: a field a later one emptied or changed is not counted, and is named;
   const held = new Map<number, string>()
   const put = (after: (ref: number) => void) => (a: BrowserBrowseAction) => { if (a.do === 'type' && a.ref !== undefined) { held.set(a.ref, a.text); after(a.ref) } return same() }
   const now = (refs: readonly number[]) => refs.map(r => held.get(r) ?? null)
-  const cases: Array<[string, (ref: number) => void, string[], string[]]> = [
+  const cases: Array<[string, (ref: number) => void, string[], string[], string[]?]> = [
     ['emptied', r => { if (r === 14) held.set(11, '') }, [1, 2, 3].map(FIELD), [FIELD(0)]],
     ['changed', r => { if (r === 14) held.set(12, '別の値') }, [0, 2, 3].map(FIELD), [FIELD(1)]],
-    ['gone', r => { if (r === 14) held.delete(13) }, [0, 1, 3].map(FIELD), [FIELD(2)]],
+    ['gone', r => { if (r === 14) held.delete(13) }, [0, 1, 3].map(FIELD), [], [FIELD(2)]],
     ['its own form', r => { if (r === 14) held.set(11, '値１') }, [0, 1, 2, 3].map(FIELD), []],
   ]
-  for (const [name, after, names, gone] of cases) {
+  for (const [name, after, names, gone, unsure = []] of cases) {
     held.clear()
     const w = await filled({ answers: [FILL(fields(4)), DONE], act: put(after), fieldsNow: now })
     assert.equal(w.calls.filter(c => c === 'fields now').length, 1, name)
-    assert.deepEqual([w.told(1)[0].filled, w.told(1)[0].outcome], [names.length, gone.length ? 'stopped' : 'ok'], name)
-    const { fill } = trailOf(w)?.[0] as { fill: { names: string[]; gone?: string[] } }
-    assert.deepEqual([fill.names, fill.gone ?? []], [names, gone], name)
+    assert.deepEqual([w.told(1)[0].filled, w.told(1)[0].outcome], [names.length, names.length < 4 ? 'stopped' : 'ok'], name)
+    const { fill } = trailOf(w)?.[0] as { fill: { names: string[]; gone?: string[]; unsure?: string[] } }
+    assert.deepEqual([fill.names, fill.gone ?? [], fill.unsure ?? []], [names, gone, unsure], name)
   }
 })
 
@@ -700,7 +701,7 @@ test('fill: a save the page starts while the server is asked between two fields 
 
 test('fill: when the fields cannot be read at its end, none is counted as in', async () => {
   const w = await filled({ answers: [FILL(fields(3)), DONE], fieldsNow: () => null })
-  assert.deepEqual([w.told(1)[0].outcome, w.told(1)[0].filled, w.told(1)[0].gone], ['stopped', 0, [11, 12, 13]])
+  assert.deepEqual([w.told(1)[0].outcome, w.told(1)[0].filled, w.told(1)[0].gone, w.told(1)[0].unsure], ['stopped', 0, undefined, [11, 12, 13]])
 })
 
 test('the preview of the bulk set is told as today\'s set is, and a fill there enters nothing: one sentence says what to do instead', async () => {
@@ -709,4 +710,82 @@ test('the preview of the bulk set is told as today\'s set is, and a fill there e
   const w = await filled({ answers: [FILL(fields(3)), '{"do":"type","ref":11,"text":"箱"}', '{"do":"stop","why":"blocked","unread":[]}'], preview: true })
   assert.equal((w.jobs[1].material as { retry?: string }).retry, '下見で入れた文字は消えます。欄の一覧ができたら、計画を出してください。')
   assert.equal(w.typed, 1, 'one typing (a search) still goes')
+})
+
+/** A write of the page's with this body, counted once it leaves. */
+const counted = (left: string[], method: string, path: string, body: object): HeldPageWrite => ({
+  ...save(0), method, url: `https://${HOST}${path}`, body: { kind: 'text', text: JSON.stringify(body) },
+  async send(steps) { const s = await save(20).send(steps); if (s.sent) left.push(`${method} ${path} ${JSON.stringify(body)}`); return s },
+})
+
+test('one fill sends one write to an address, also where two frames fit it; two answers of their own send two', async () => {
+  const frames = [{ frame: 1, method: 'POST', path: '/items', fields: { kind: 'a' }, max: 1, used: 0, left: 1 }, { frame: 2, method: 'POST', path: '/items', fields: {}, max: 1, used: 0, left: 1 }]
+  const bodies = (left: string[], hooks: BrowserWorkHooks) => { for (const kind of ['a', 'b']) void hooks.holdWrite(counted(left, 'POST', '/items', { kind })) }
+  const left: string[] = []
+  const w = await filled({ answers: [FILL(fields(3)), DONE], writeStartMs: 100, frames: structuredClone(frames), on: (c, { hooks }) => { if (c === 'act type 3') bodies(left, hooks) } })
+  assert.deepEqual([left, w.told(1)[0].filled], [['POST /items {"kind":"a"}'], 0])
+  // One frame for a path with a varying part is one target too.
+  const varied: string[] = []
+  await filled({ answers: [FILL(fields(3)), DONE], writeStartMs: 100, frames: [{ frame: 1, method: 'POST', path: '/items/{n}', fields: {}, max: 5, used: 0, left: 5 }], on: (c, { hooks }) => { if (c === 'act type 3') for (const n of [7, 8]) void hooks.holdWrite(counted(varied, 'POST', `/items/${n}`, {})) } })
+  assert.equal(varied.length, 1)
+  // What the press after a fill makes is not the fill's.
+  const pressed: string[] = []
+  const after = await filled({ answers: [FILL(fields(3)), CLICK, DONE], writeStartMs: 100, frames: structuredClone(frames), on: (c, { hooks }) => { if (c === 'act click 1') bodies(pressed, hooks) } })
+  assert.deepEqual([pressed.length, after.told(2)[0].filled], [2, 3])
+})
+
+test('a write of a fill refused for whatever reason (no frame fits it) counts none of its fields, and no fill follows', async () => {
+  const left: string[] = []
+  const w = await filled({ answers: [FILL(fields(3)), FILL(fields(3)), DONE], writeStartMs: 100, on: (c, { hooks }) => { if (c === 'act type 3') void hooks.holdWrite(counted(left, 'PUT', '/drafts', { a: '1' })) } })
+  assert.deepEqual([left, w.told(1)[0].filled, w.told(2)[1].outcome, w.typed], [[], 0, 'refused', 3])
+  assert.deepEqual((trailOf(w)?.[0] as { fill: unknown }).fill, { names: [], of: 3, last: 'unsaved' })
+})
+
+test('typing the same text again after a fill whose save was lost: a page that hears only a change is made to hear it, one that saves at once is not emptied', async () => {
+  for (const [name, hearsSame] of [['hears a change only', false], ['hears every typing', true]] as const) {
+    const saved = new Map<number, string>()
+    const holds = new Map<number, string>()
+    const texts: string[] = []
+    let hooks: BrowserWorkHooks = undefined as never
+    const act = async (a: BrowserBrowseAction): Promise<BrowserActResult> => {
+      await new Promise(r => setTimeout(r, 30))
+      if (a.do !== 'type' || a.ref === undefined) return { outcome: 'ok' }
+      const { ref, text } = a
+      texts.push(text)
+      const was = holds.get(ref)
+      holds.set(ref, text)
+      if (was !== text || hearsSame) {
+        setTimeout(() => void hooks.holdWrite({ ...save(0), method: 'PATCH', url: `https://${HOST}/items/7`, body: { kind: 'text', text: JSON.stringify({ [`f${ref}`]: text }) }, async send(steps) { const s = await save(30).send(steps); if (s.sent) saved.set(ref, text); return s } }), 50)
+      }
+      return same()
+    }
+    const list = fields(3)
+    const w = await filled({
+      answers: [FILL(list), ...list.map(f => JSON.stringify({ do: 'type', ...f })), DONE], writeStartMs: 80, pressGapMs: 150, act, on: (_c, x) => { hooks = x.hooks }, fieldsNow: refs => refs.map(r => holds.get(r) ?? null),
+      frames: [{ frame: 1, method: 'PATCH', path: '/items/7', fields: {}, max: 20, used: 0, left: 20 }],
+    })
+    assert.deepEqual([w.told(1)[0].outcome, w.told(1)[0].filled], ['stopped', 0], name)
+    assert.deepEqual([...saved].sort(), list.map(f => [f.ref, f.text]), name)
+    assert.equal(texts.includes(''), !hearsSame, name)
+  }
+})
+
+test('a choice the page put back, or that cannot be read after it settled: a fill stops there without counting it, a single choice is told so', async () => {
+  const choice = { ref: 10, option: '青' }
+  for (const [now, outcome, typed] of [['赤', 'stopped', 'value-changed'], ['', 'stopped', 'value-empty'], [null, 'failed', 'value-unknown']] as const) {
+    const act = (a: BrowserBrowseAction): BrowserActResult => (a.do === 'select' ? { outcome: 'ok', typed: fieldNow(a, now) } : same())
+    const w = await filled({ answers: [FILL([...fields(2), choice, { ref: 13, text: '後' }]), DONE], act })
+    assert.deepEqual([w.typed, w.told(1)[0].outcome, w.told(1)[0].filled, w.told(1)[0].ref, w.told(1)[0].typed], [3, outcome, 2, 10, typed], String(now))
+    const one = await filled({ toolset: 'current', answers: [JSON.stringify({ do: 'select', ...choice }), DONE], act })
+    assert.equal(one.told(1)[0].typed, typed)
+  }
+})
+
+test('an answer that came after the time was up is not done, a file neither: the run ends for its time', async () => {
+  for (const [answer, act] of [[CLICK, 'act click'], ['{"do":"attach","ref":4,"file":1}', 'attach']]) {
+    let t = 1_000_000
+    const w = world({ answers: [answer, DONE], file: true, attach: () => ({ ok: true, field: 'q' }), operateMs: 100_000, now: () => t, on: c => { if (c === 'ask 1') t += 200_000 } })
+    assert.equal(await w.run(), stoppedWords('timeout'))
+    assert.deepEqual([w.calls.includes(act), w.logged[0].reason, w.logged[0].steps.length], [false, 'timeout', 0], act)
+  }
 })

@@ -50,7 +50,7 @@ import type { LookPage } from '../shared/browser-look'
 import { BROWSER_RECORDING_WINDOW_TITLE, type BrowserRecordSurface } from '../shared/browser-recorder'
 import {
   browserStoppedWord, type BrowserStoppedWord,
-  browserAccountMarkerScript, browserDialog, readBrowserAim, readBrowserFieldsNow, readBrowserFileField, readBrowserPressed, readBrowserPressPoint, readBrowserScrolled, readBrowserState, readBrowserDateKind, dateFieldValue, readBrowserTypedValue, sameDomainPath, typedResult, BROWSER_ACT_LIMITS, BROWSER_BROWSE_LIMITS,
+  browserAccountMarkerScript, browserDialog, readBrowserAim, readBrowserFieldsNow, readBrowserFileField, readBrowserPressed, readBrowserPressPoint, readBrowserScrolled, readBrowserState, readBrowserDateKind, dateFieldValue, readBrowserTypedValue, sameDomainPath, typedResult, fieldNow, BROWSER_ACT_LIMITS, BROWSER_BROWSE_LIMITS,
   type BrowserActDialog, type BrowserActResult, type BrowserAim, type BrowserAimRefusal, type BrowserBrowseAction, type BrowserBrowseSurface,
 } from '../shared/browser-browse'
 import {
@@ -755,7 +755,7 @@ export function createBrowserWindowShell(options: {
               // date put nothing in, and say so (never typed as they are, which would leave it empty unseen).
               const dateKind = readBrowserDateKind(await at.ask(BROWSE_DATE_KIND_SCRIPT))
               if (dateKind) {
-                const value = dateFieldValue(dateKind, action.text)
+                const value = action.text === '' ? '' : dateFieldValue(dateKind, action.text)
                 if (value === null) return result({ outcome: 'ok', typed: { result: 'date-not-understood' } })
                 const put = await at.ask(browsePutDateScript(value))
                 if (put !== true) return unsure(put)
@@ -847,6 +847,8 @@ export function createBrowserWindowShell(options: {
           if (pressed === 'none' || (action.do === 'key' && action.key === 'Enter')) done.pageWrite = pageWrites > writesBefore
           // What the field holds once the page settled, against what was typed (a cut, an empty date field, a refusal).
           if (typed !== null) done.typed = typedResult(typed, readBrowserTypedValue(await inWorld(BROWSE_TYPED_VALUE_SCRIPT, at.contents)))
+          // A choice too: the page may have put the select back, or taken it away.
+          if (action.do === 'select') done.typed = fieldNow(action, readBrowserFieldsNow(await pages.whileHeld(browseFieldsNowScript([action.ref]), at.contents), 1)?.[0] ?? null)
           // A press on a tick box, radio or option: what it is now (a second press would un-tick what was meant).
           if (action.do === 'click' && 'ref' in action) {
             const state = readBrowserState(await inWorld(browseStateScript(action.ref), at.contents))

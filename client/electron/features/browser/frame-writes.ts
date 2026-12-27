@@ -253,8 +253,10 @@ export function createFrameWriter(deps: FrameWriterDeps) {
   let leftUnrecorded = false
   /** `abandon` ran: what was held is kept as unknown and the run is over (the end of the run need not wait again). */
   let gaveUp = false
-  /** A save the page made of a `fill` did not leave in this run: a second one to the same frame (`fill-once`), or no unit left. */
+  /** A write the page made of a `fill` is not known to be with the site, whatever the reason. */
   let fillKeptBack = false
+  /** The writes of a `fill` that left. */
+  const leftOfFill: Held[] = []
   /** What this run made, by the frame that made it: only ids the server recorded (the same answers its permits read). */
   const made = new Map<number, Set<string>>()
   /** Frames a later frame's `{made:<n>}` refers to: only their done writes report what they made. */
@@ -298,6 +300,8 @@ export function createFrameWriter(deps: FrameWriterDeps) {
     pending.delete(h)
     if (h.recorded) return
     h.recorded = true
+    if (h.ofFill && outcome !== 'refused' && outcome !== 'not-sent') leftOfFill.push(h)
+    if (h.ofFill && outcome !== 'done') fillKeptBack = true
     // In the order the page made them: a send told after its page was looked at stands before the writes that followed it.
     const at = keptNth.filter(n => n < h.nth).length
     keptNth.splice(at, 0, h.nth)
@@ -361,8 +365,6 @@ export function createFrameWriter(deps: FrameWriterDeps) {
     }
     if ('mismatch' in picked) {
       const why: WorkWriteWhy = picked.mismatch === 'used-up' ? 'used-up' : picked.mismatch === 'made' ? 'not-made-here' : 'outside-frames'
-      // A save of a `fill`'s fields that found no unit left is as lost as one kept back below.
-      if (h.ofFill && why === 'used-up') fillKeptBack = true
       keep({ line: workRefusedWriteLine(shape.method, held.url, deps.host, picked.differs), outcome: 'refused', status: null, sent: null, path: null, answerText: null, why }, 'refused')
       return fail
     }
@@ -372,8 +374,8 @@ export function createFrameWriter(deps: FrameWriterDeps) {
     h.frame = frame.frame
     // Between two of a `fill`'s fields the page does not wait for its own last save, as it does between two answers: a second
     // one to the same target may make the same thing twice. Only the first of the fill leaves; the rest is told as not saved.
-    if (h.ofFill && records.some(r => r.afterAction === h.afterAction && r.frame === frame.frame && r.outcome !== 'refused' && r.outcome !== 'not-sent')) {
-      fillKeptBack = true
+    // The same target: the same frame, or the same method and address (two frames may fit one address).
+    if (h.ofFill && leftOfFill.some(w => w.afterAction === h.afterAction && (w.frame === h.frame || (w.method === h.method && w.path === h.path)))) {
       keep({ line, outcome: 'not-sent', status: null, sent: null, path: null, answerText: null, why: 'fill-once' }, 'not-sent')
       return fail
     }

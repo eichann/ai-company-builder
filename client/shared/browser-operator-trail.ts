@@ -49,11 +49,11 @@ export interface BrowserTrailStep {
 }
 /**
  * The fields known to be in, by their labels in order (never a value), of how many; those that were in and are not any more
- * (`gone`: emptied or changed by a later one); how many of them the site keeps in another form; and what became of the one
+ * (`gone`: emptied or changed by a later one) or could not be read again (`unsure`); how many of them the site keeps in another form; and what became of the one
  * it stopped at: not known, cut short, or holding something else (absent: it was not typed into, or it is in and something
- * happened after it). `unsaved`: a save the page made of it was kept back, so none is counted.
+ * happened after it). `unsaved`: a save the page made of it did not reach the site, so none is counted.
  */
-export interface BrowserTrailFill { names: Array<string | null>; of: number; gone?: Array<string | null>; otherForm?: number; last?: typeof FILL_LAST[number] }
+export interface BrowserTrailFill { names: Array<string | null>; of: number; gone?: Array<string | null>; unsure?: Array<string | null>; otherForm?: number; last?: typeof FILL_LAST[number] }
 const FILL_LAST = ['unknown', 'cut', 'changed', 'unsaved'] as const
 
 /**
@@ -177,13 +177,14 @@ export const BROWSER_TRAIL_WORDS = {
   open: '係の AI のメモを見る',
   phase: { browse: '読む作業', preview: '下見', work: '書く作業' } satisfies Record<BrowserTrailPhase, string>,
   action: { click: '押した', type: '入力した', select: '選んだ', go: 'ページを開いた', back: '戻った', wait: '待った', scroll: '画面を送った', key: 'キーを押した', fill: 'まとめて入力' } satisfies Record<BrowserTrailAction, string>,
-  fill: ({ names, of, gone, last }: BrowserTrailFill, label: string | null) => (last === 'unsaved' ? `${of}個のうち、サイトに保存されていない欄があります`
+  fill: ({ names, of, gone = [], unsure = [], last }: BrowserTrailFill, label: string | null) => (last === 'unsaved' ? 'まとめて入れた時は、サイトに保存されない欄がありました'
     : names.length === of ? `${of}個すべて入りました`
-    : names.length + (gone?.length ?? 0) === of ? `${of}個のうち${names.length}個が入っています`
-    : `${of}個のうち${names.length}個まで入りました。${label ? `「${label}」` : 'その次の欄'}${FILL_LAST_WORDS[last ?? 'stopped']}`),
+    : (gone.length + unsure.length > 0 ? `${of}個のうち、入っているのを確かめたのは${names.length}個です` : `${of}個のうち${names.length}個まで入りました`)
+      + (names.length + gone.length + unsure.length === of ? '' : `。${label ? `「${label}」` : 'その次の欄'}${FILL_LAST_WORDS[last ?? 'stopped']}`)),
   otherForm: (n: number) => `うち${n}個は、入れた文字と違う形になっています`,
   filled: '入れた欄',
   gone: '入れた後に、消えたか変わった欄',
+  unsure: '入ったか確かめられなかった欄',
   noName: '名前のない欄',
   end: { done: '終えた', plan: '計画をまとめた', stop: '止まった' } satisfies Record<BrowserTrailEnd, string>,
   // Not 「止まった理由」: the card's fixed words say why once; this is the operator's own line when it stopped.
@@ -237,11 +238,11 @@ export function createOperatorTrail(phase: BrowserTrailPhase, toolset?: BrowserO
       if (fill) lastFill = null
       if (steps.length >= L.steps) { more++; return }
       steps.push({
-        action: trailAction(did) ?? log.action, page: trailLine(log.page, L.label) ?? '', label: log.label === null ? null : trailLine(log.label, L.label), reason: trailLine(reason), ...(fill ? { fill: { ...fill, names: kept(fill.names), ...(fill.gone ? { gone: kept(fill.gone) } : {}) } } : {}),
+        action: trailAction(did) ?? log.action, page: trailLine(log.page, L.label) ?? '', label: log.label === null ? null : trailLine(log.label, L.label), reason: trailLine(reason), ...(fill ? { fill: { ...fill, names: kept(fill.names), ...(fill.gone ? { gone: kept(fill.gone) } : {}), ...(fill.unsure ? { unsure: kept(fill.unsure) } : {}) } } : {}),
       })
       if (fill) lastFill = steps[steps.length - 1]
     },
-    /** A save the page made of the last `fill` was kept back: which of its fields that was is not known, so none is said to be in. */
+    /** A save the page made of the last `fill` did not reach the site: which of its fields that was is not known, so none is said to be in. */
     fillUnsaved(): void { if (lastFill?.fill) lastFill.fill = { names: [], of: lastFill.fill.of, last: 'unsaved' } },
     end(kind: BrowserTrailEnd, reason: unknown): void { end = { kind, reason: trailLine(reason) } },
     notes(v: unknown): void { if (v !== undefined) notes = trailNotes(v) },
@@ -272,14 +273,15 @@ const lineOrNull = (v: unknown, max: number): v is string | null => v === null |
 
 const readTrailFill = (v: unknown): BrowserTrailFill | null => {
   if (!isMap(v)) return null
-  const { names, of, gone, otherForm, last } = v
+  const { names, of, gone, unsure, otherForm, last } = v
   if (!Number.isSafeInteger(of) || !Array.isArray(names) || names.length > (of as number) || names.length > BROWSER_FILL_MAX) return null
   const labels = (list: unknown[]): list is Array<string | null> => list.every(n => lineOrNull(n, L.label))
   if (!labels(names)) return null
-  if (gone !== undefined && !(Array.isArray(gone) && gone.length >= 1 && names.length + gone.length <= (of as number) && labels(gone))) return null
+  const lost = [gone, unsure].filter(l => l !== undefined)
+  if (!lost.every((l): l is Array<string | null> => Array.isArray(l) && l.length >= 1 && labels(l)) || names.length + lost.flat().length > (of as number)) return null
   if (otherForm !== undefined && !(Number.isSafeInteger(otherForm) && (otherForm as number) >= 1 && (otherForm as number) <= names.length)) return null
   if (last !== undefined && !(FILL_LAST as readonly unknown[]).includes(last)) return null
-  return { names: [...names], of: of as number, ...(gone !== undefined ? { gone: [...gone] } : {}), ...(otherForm !== undefined ? { otherForm: otherForm as number } : {}), ...(last !== undefined ? { last: last as BrowserTrailFill['last'] } : {}) }
+  return { names: [...names], of: of as number, ...(gone !== undefined ? { gone: [...gone as Array<string | null>] } : {}), ...(unsure !== undefined ? { unsure: [...unsure as Array<string | null>] } : {}), ...(otherForm !== undefined ? { otherForm: otherForm as number } : {}), ...(last !== undefined ? { last: last as BrowserTrailFill['last'] } : {}) }
 }
 
 /**

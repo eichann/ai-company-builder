@@ -511,7 +511,7 @@ export const typedIn = (t: BrowserTypedNow): boolean => t.result === 'value-same
 
 /** A typed or chosen field read again later (`fieldsNow`), against what was to be in it: as right after typing, a date in its field's own form too. */
 export function fieldNow(want: { text: string } | { option: string }, value: string | null): BrowserTypedNow {
-  if ('option' in want) return { result: value === want.option ? 'value-same' : value === null ? 'value-unknown' : 'value-changed' }
+  if ('option' in want) return value === want.option ? { result: 'value-same' } : value === null ? { result: 'value-unknown' } : value === '' ? { result: 'value-empty' } : { result: 'value-changed', value: oneLine(value, L.name) }
   if (value !== null && value !== '' && BROWSER_DATE_KINDS.some(kind => dateFieldValue(kind, want.text) === value)) return { result: 'value-same' }
   return typedResult(want.text, value)
 }
@@ -973,9 +973,10 @@ export interface BrowserBrowseHistoryEntry {
   filled?: number
   of?: number
   changed?: Array<{ ref: number; typed: BrowserTypedResult; value?: OutsideValue }>
-  /** Those of a `fill` that were in and, read once more at its end, are not (emptied or changed meanwhile), by ref; not in `filled`. */
+  /** Those of a `fill` that were in and, read once more at its end, hold something else or nothing (`gone`), or could not be read (`unsure`), by ref; not in `filled`. */
   gone?: number[]
-  /** `one-by-one`: a `fill` after one whose save was kept back (`fill-once`): nothing entered. */
+  unsure?: number[]
+  /** `one-by-one`: a `fill` after one whose save did not reach the site: nothing entered. */
   /** `label`: typing that held a file's label (`attachOperatorLabel`): what reaches the site is only what the person asked. */
   /** `no-value` / `value-mixed`: a write run's `<<値N>>` named no value of the person's, or stood among other text (nothing typed). */
   why?: BrowserAimRefusal | 'sending' | 'label' | 'no-value' | 'value-mixed' | 'one-by-one'
