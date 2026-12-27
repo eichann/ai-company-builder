@@ -32,7 +32,7 @@ import { BROWSER_WORDS } from './browser-operation'
 import { BROWSER_WRITE_CARD_WORDS, OWN_VALUES_MAX, type BrowserWriteView } from './browser-line-writes'
 import { BROWSER_ANSWER_PROBLEM_WORDS, BROWSER_STOP_WORDS, DRAFT_FIX_WORDS, stopQuestion, type BrowserAnswerProblem, type BrowserStopNext } from './browser-operator-trail'
 import {
-  BROWSER_BROWSE_LIMITS, BROWSER_BROWSE_STOPS, OPERATOR_ACTION_LINES, OPERATOR_FILL_LINE, OPERATOR_MEMO_KEYS, OPERATOR_OUTSIDE_LINE, OPERATOR_REASON_LINE, OPERATOR_SCREEN_LINES, browseHeading, framesUnreadOnCard, operatorReason, pageMaterial, parseBrowseAnswer,
+  BROWSER_BROWSE_LIMITS, BROWSER_BROWSE_STOPS, OPERATOR_ACTION_LINES, OPERATOR_FILL_LINE, OPERATOR_LINK_LINE, OPERATOR_MEMO_KEYS, OPERATOR_OUTSIDE_LINE, OPERATOR_REASON_LINE, OPERATOR_SCREEN_LINES, browseHeading, framesUnreadOnCard, operatorReason, pageMaterial, parseBrowseAnswer,
   type BrowserAttachAction, type BrowserBrowseAction, type BrowserBrowseStop, type BrowserFieldHeading, type BrowserBrowseHistoryEntry, type BrowserPageSnapshot, type BrowserPageWords,
 } from './browser-browse'
 
@@ -1013,7 +1013,7 @@ export function workPlanPromiseValues(values: readonly WorkPlanValue[], person: 
 }
 /** When the operator may stop: these only (incident 2026-11-27: four stops, half of them on words the prompt itself gave). */
 const WORK_STOP_WHEN = (work: boolean) => `stop は、ログインが要る（need-login）、頼まれたものがない（not-found）、${work ? 'writes に「分からない」（blocked）、' : ''}どこにも答えのない分かれ道（need-person。question は「はい」で進められる問い）のときだけ。person.said と steps がぶつかるときは、書く前に一度だけ need-person で聞く。ほかは手順に沿って進める。`
-const COMMON_LINES = [OPERATOR_OUTSIDE_LINE, ...OPERATOR_SCREEN_LINES, OPERATOR_REASON_LINE]
+const COMMON_LINES = [OPERATOR_LINK_LINE, OPERATOR_OUTSIDE_LINE, ...OPERATOR_SCREEN_LINES, OPERATOR_REASON_LINE]
 const WORK_INTRO = (what: string) => `あなたは会社が登録したサイトで${what}係。毎回 JSON と画面の画像を受け取り、次の1つの JSON だけを返す。`
 
 /**
@@ -1029,7 +1029,7 @@ export const BROWSER_OPERATOR_WORK_PREVIEW_PROMPT = [
   ...OPERATOR_ACTION_LINES,
   '{"do":"plan","summary":"<これからすること>","affects":"<ほかに影響する人・もの>","values":[{"label":"<欄の見出し>","value":"<入れる値>"}],"writes":<下>,"unread":[<読めなかった items の番号>]}',
   WORK_STOP_LINE,
-  '下見なので読むだけ。変えるボタンは押さない。',
+  '下見なので読むだけ。変えるボタンやリンクは押さない。',
   WORK_PLAN_VALUES_LINE,
   'writes は frames が null のときだけ [{"method":"POST|PUT|PATCH|DELETE","path":"/<決まった語で始まる。数字は {n}、ほかの1区切りは {x}>","max":<1〜20>}]。書く画面を下見で開き、送るボタンの sendsTo（そのボタンの送り先）のとおりに書く。sendsTo に _method があれば "fields":{"_method":"<その値>"} も足す。',
   WORK_SOURCE_LINE(false),
