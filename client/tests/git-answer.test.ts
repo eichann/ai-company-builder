@@ -9,7 +9,6 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { createConfiguredGit, GIT_ANSWER_INCOMPLETE } from '../electron/sync/git-factory'
 import { findLargeFiles } from '../electron/sync/large-files'
-import { unreadable } from '../../shared/testing/read-only'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
 import { writeFakeGit } from './fake-git'
 
@@ -42,7 +41,7 @@ test('git\'s own answers stay as they were: a quiet "no" is empty, an error keep
   await assert.rejects(list(git('says-why', 'complain("fatal: not here\\n"); process.exit(128)')), /fatal: not here/)
 })
 
-test('the scan for large files: gone is left out, a size that cannot be read is named, a link never is', { skip: process.getuid?.() === 0 ? 'root reads everything' : false }, async t => {
+test('the scan for large files: gone is left out, a size that cannot be read is named, a link never is', async t => {
   const repo = makeTempDir('acb-large-unread-')
   execFileSync('git', ['init', '-q'], { cwd: repo })
   for (const f of ['gone.md', 'shut/new.bin', 'big.bin']) { fs.mkdirSync(path.dirname(path.join(repo, f)), { recursive: true }); fs.writeFileSync(path.join(repo, f), 'x'.repeat(50)) }
@@ -52,11 +51,11 @@ test('the scan for large files: gone is left out, a size that cannot be read is 
   fs.rmSync(path.join(repo, 'gone.md'))
   fs.mkdirSync(closed, { recursive: true })
   execFileSync('git', ['init', '-q'], { cwd: path.dirname(closed) })
-  t.after(unreadable(closed))
-  // Named by git, not reachable. (Played: Windows tells a file's size also where it may not be read.)
-  const { stat } = fs.promises
-  t.mock.method(fs.promises, 'stat', ((file: fs.PathLike, ...rest: []) =>
-    file === path.join(repo, 'shut/new.bin') ? Promise.reject(Object.assign(new Error('not allowed'), { code: 'EACCES' })) : stat(file, ...rest)) as typeof stat)
+  // Played: a computer's rules do not stop everyone (root; on Windows a file's size can be told all the same).
+  const refused = Object.assign(new Error('not allowed'), { code: 'EACCES' })
+  const { stat, readdir } = fs.promises
+  t.mock.method(fs.promises, 'stat', ((file: fs.PathLike, ...rest: []) => (file === path.join(repo, 'shut/new.bin') ? Promise.reject(refused) : stat(file, ...rest))) as typeof stat)
+  t.mock.method(fs.promises, 'readdir', ((dir: fs.PathLike, ...rest: []) => (dir === closed ? Promise.reject(refused) : readdir(dir, ...rest))) as typeof readdir)
   const g = createConfiguredGit(repo, { binary: 'git', askPassPath: '', token: '', appGitDir: path.join(dir, 'app') })
   assert.deepEqual(await findLargeFiles(g, repo, { threshold: 10 }), { large: ['big.bin'], unread: ['own-repo/closed', 'shut/new.bin'], tracked: 4, untracked: 1 })
 })
