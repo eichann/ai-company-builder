@@ -8,7 +8,8 @@ import { MockLanguageModelV3 } from 'ai/test'
 import { simulateReadableStream } from 'ai'
 import { claudeCode } from 'ai-sdk-provider-claude-code'
 import { trustingChatPlace } from './chat-place-trusting.ts'
-import { createClaudeConnection, type ClaudeConnectionConfig } from '../electron/agents/claude'
+import { CLAUDE_TOOLS_OF_SH, createClaudeConnection, type ClaudeConnectionConfig } from '../electron/agents/claude'
+import { osAbilities } from '../electron/os-abilities'
 
 const claudeConfig: ClaudeConnectionConfig = {
   getPermissionMode: () => 'default',
@@ -31,7 +32,7 @@ test("Claude Code: a step's consultation loads no MCP server but the app's, and 
   assert.equal(step.strictMcpConfig, true, 'the member\'s settings, .mcp.json, plugins\' and connectors\' MCP servers are not loaded')
   const deny: string[] = step.settings.permissions.deny
   for (const name of ['mcp__claude-in-chrome', 'mcp__computer-use']) assert.ok(deny.includes(name), name)
-  assert.equal(step.tools, undefined, 'its own built-in tools are not narrowed')
+  assert.deepEqual(step.tools, osAbilities().commandsRunInShAlone ? undefined : CLAUDE_TOOLS_OF_SH, 'its own built-in tools are not narrowed further than an ordinary consultation\'s')
   assert.ok(!deny.includes('Bash') && !deny.includes('Write'))
   // An ordinary consultation keeps the member's servers.
   connection.createChatModel({ workingDirectory: '/p', standingInstructions: 'x' })

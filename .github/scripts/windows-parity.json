@@ -1,13 +1,4 @@
 {
-  "tests/agent-connection.test.ts": [
-    {
-      "kind": "app",
-      "why": "Windows gives the AI a fixed list of tools, and runs no command in a consultation with an API key",
-      "tests": [
-        "a consultation runs on Claude Code's own system prompt with ACB's standing instructions after it, and no auto memory"
-      ]
-    }
-  ],
   "tests/agent-env.test.ts": [
     {
       "kind": "app",
@@ -39,15 +30,6 @@
       "why": "Windows gives the AI a fixed list of tools, and runs no command in a consultation with an API key",
       "tests": [
         "API key: the five tools report decisions and outcomes"
-      ]
-    }
-  ],
-  "tests/ai-turn-unattended.test.ts": [
-    {
-      "kind": "app",
-      "why": "Windows gives the AI a fixed list of tools, and runs no command in a consultation with an API key",
-      "tests": [
-        "a member's own consultation keeps its settings, MCP servers and tools"
       ]
     }
   ],
@@ -357,24 +339,6 @@
       "why": "Codex is not offered on Windows yet",
       "tests": [
         "Codex: turn/steer into the active turn; a refusal is not delivered; nothing after the turn ends"
-      ]
-    }
-  ],
-  "tests/step-consultation-app-mcp.test.ts": [
-    {
-      "kind": "app",
-      "why": "Windows gives the AI a fixed list of tools, and runs no command in a consultation with an API key",
-      "tests": [
-        "Claude Code: a step's consultation loads no MCP server but the app's, and its own browser integrations are denied; its own tools stay"
-      ]
-    }
-  ],
-  "tests/subagents.test.ts": [
-    {
-      "kind": "app",
-      "why": "Windows gives the AI a fixed list of tools, and runs no command in a consultation with an API key",
-      "tests": [
-        "a files-only turn has no sub-agent; an ordinary one keeps the turn's tools and guards for its sub-agents"
       ]
     }
   ],
