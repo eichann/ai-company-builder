@@ -84,7 +84,7 @@ test('「とまりを使う」 turned off closes a conversation already open: no
   const gate = createTomariGate({ role: async () => 'member', tomariOn: () => settings.enabled(), userId: () => 'user_a' })
   const store = createTomariStore({ dir: () => path.join(root, 'tomari'), userId: () => 'user_a', session: () => 'c', log: { warn: () => {} } })
   const session = createTomariSession({ store, userId: () => 'user_a', shown: c => gate.shown(c) })
-  // As main.ts wires it.
+  // As wire.ts wires it.
   registerTomariIpc(ipc, settings, { switchedOff: () => session.closeAll() })
   const opened = await session.open('co1')
   assert.ok(opened.offered)
@@ -151,7 +151,7 @@ test('a role not read now is told from a definite no: the screen asks `tomari:op
   assert.equal(await off.answer('co1'), false)
 })
 
-/** The gate as main.ts builds it, with a server that counts `GET /api/companies` and answers each user's roles. */
+/** The gate as wire.ts builds it, with a server that counts `GET /api/companies` and answers each user's roles. */
 function counted(roles: Record<string, Record<string, string>>) {
   const root = makeTempDir('acb-tomari-gate-')
   roots.push(root)
