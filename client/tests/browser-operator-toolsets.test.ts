@@ -269,6 +269,8 @@ test('each set\'s prompts teach only its own words and keep every end and rule o
     const own = new Set([...OPERATOR_ACTION_LINES, OPERATOR_SCREEN_LINES[0]])
     const kept = lines(current).filter(l => !own.has(l))
     for (const [set, t] of Object.entries(teaches)) {
+      // Its preview is today's to the letter (browser-page-operation.test.ts): no `fill` where the page starts over.
+      if (set === 'bulk' && p === 'work-preview') continue
       const prompt = browserToolsetPrompt(set as BrowserOperatorToolset, p)
       for (const re of t.has) assert.match(prompt, re, `${set} ${p}`)
       for (const word of t.not) assert.ok(!prompt.includes(word), `${set} ${p} ${word}`)

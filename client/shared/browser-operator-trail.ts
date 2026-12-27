@@ -13,6 +13,7 @@
  * No site word.
  */
 import { BROWSER_RUN_ACTIONS, type BrowserRunLogStep } from '../../shared/core/browser-run-log'
+import type { BrowserFillLost } from './browser-browse'
 import { cleanLabel } from './browser-page'
 import { BROWSER_FILL_MAX, BROWSER_OPERATOR_TOOLSETS, type BrowserOperatorToolset } from './browser-operator-toolset-choice'
 
@@ -44,16 +45,20 @@ export interface BrowserTrailStep {
   label: string | null
   /** The operator's own words for the step (outside text), or null when it gave none. */
   reason: string | null
+  /** The value was put again into a field that held it, and whether the site has it is not known. */
+  saveUnknown?: true
   /** A `fill` (always there on one); `label` is then the field it stopped at. */
   fill?: BrowserTrailFill
 }
 /**
- * The fields known to be in, by their labels in order (never a value), of how many; how many of them the site keeps in
- * another form; and what became of the one it stopped at: not known, cut short, or holding something else (absent: it was
- * not typed into, or it is in and something happened after it).
+ * The fields known to be in, by their labels in order (never a value), of how many; those that were in and are not any more
+ * (`gone`: emptied or changed by a later one) or could not be read again (`unsure`); how many of them the site keeps in another form; and what became of the one
+ * it stopped at: not known, cut short, or holding something else (absent: it was not typed into, or it is in and something
+ * happened after it). `unsaved` / `unsure`: a write the page made of it did not
+ * reach the site, or one that may be a save of it, so none is counted.
  */
-export interface BrowserTrailFill { names: Array<string | null>; of: number; otherForm?: number; last?: typeof FILL_LAST[number] }
-const FILL_LAST = ['unknown', 'cut', 'changed'] as const
+export interface BrowserTrailFill { names: Array<string | null>; of: number; gone?: Array<string | null>; unsure?: Array<string | null>; otherForm?: number; last?: typeof FILL_LAST[number] }
+const FILL_LAST = ['unknown', 'cut', 'changed', 'unsaved', 'unsure'] as const
 
 /**
  * Why the app refused an operator's answer (`parseBrowseAnswer` / `parseWorkAnswer`'s problem), in fixed words: told back
@@ -61,7 +66,7 @@ const FILL_LAST = ['unknown', 'cut', 'changed'] as const
  * words are the app's, never the operator's.
  */
 export const BROWSER_ANSWER_PROBLEMS = [
-  'not-json', 'shape', 'keys', 'notes', 'reason', 'unlisted', 'ref', 'point', 'text', 'option', 'path', 'seconds', 'scroll', 'key', 'focus', 'fill', 'done', 'stop',
+  'not-json', 'shape', 'keys', 'notes', 'reason', 'unlisted', 'ref', 'point', 'text', 'option', 'path', 'seconds', 'scroll', 'key', 'focus', 'fill', 'fill-preview', 'done', 'stop',
   'plan', 'plan-keys', 'plan-summary', 'plan-affects', 'plan-unread', 'plan-values', 'plan-value', 'plan-writes', 'plan-label',
 ] as const
 export type BrowserAnswerProblem = typeof BROWSER_ANSWER_PROBLEMS[number]
@@ -81,6 +86,7 @@ export const BROWSER_ANSWER_PROBLEM_WORDS: Readonly<Record<BrowserAnswerProblem,
   scroll: 'scroll は "to":"down" か "up"、または "text":"<言葉>" のどちらか1つです',
   key: 'key は Enter・Escape・Tab・ArrowDown・ArrowUp・ArrowLeft・ArrowRight のどれか1つです',
   focus: '入力欄を指さずに入れる前に押したものが、入力欄ではありませんでした（先に入力欄を押す）',
+  'fill-preview': '下見でまとめて入力しようとしました',
   fill: 'fill の fields が {"ref":…,"text":"…"} か {"ref":…,"option":"…"} の一覧（40個まで、同じ ref は1回だけ）ではありませんでした',
   done: 'done の形が決まりに合いませんでした',
   stop: 'stop の形が決まりに合いませんでした（why は決まった言葉のどれか）',
@@ -168,17 +174,23 @@ export interface BrowserTrailRun {
 
 export type BrowserOperatorTrail = BrowserTrailRun[]
 
-const FILL_LAST_WORDS = { stopped: 'で止まりました', unknown: 'は、入ったか分かりません', cut: 'は、文字が途中で切れたので止まりました', changed: 'は、入れた文字と違うものになったので止まりました' }
+const FILL_LAST_WORDS: Readonly<Record<'stopped' | Exclude<NonNullable<BrowserTrailFill['last']>, 'unsaved' | 'unsure'>, string>> = { stopped: 'で止まりました', unknown: 'は、入ったか分かりません', cut: 'は、文字が途中で切れたので止まりました', changed: 'は、入れた文字と違うものになったので止まりました' }
 
 export const BROWSER_TRAIL_WORDS = {
   heading: 'ブラウザ操作の係の AI のメモ（係の AI が書いたもの。確かめた事実ではありません）',
   open: '係の AI のメモを見る',
   phase: { browse: '読む作業', preview: '下見', work: '書く作業' } satisfies Record<BrowserTrailPhase, string>,
   action: { click: '押した', type: '入力した', select: '選んだ', go: 'ページを開いた', back: '戻った', wait: '待った', scroll: '画面を送った', key: 'キーを押した', fill: 'まとめて入力' } satisfies Record<BrowserTrailAction, string>,
-  fill: ({ names, of, last }: BrowserTrailFill, label: string | null) => (names.length === of ? `${of}個すべて入りました`
-    : `${of}個のうち${names.length}個まで入りました。${label ? `「${label}」` : 'その次の欄'}${FILL_LAST_WORDS[last ?? 'stopped']}`),
+  fill: ({ names, of, gone = [], unsure = [], last }: BrowserTrailFill, label: string | null) => (last === 'unsaved' ? 'まとめて入れた時は、サイトに保存されない欄がありました'
+    : last === 'unsure' ? 'まとめて入れた時は、サイトに保存されたか確かめられませんでした'
+    : names.length === of ? `${of}個すべて入りました`
+    : (gone.length + unsure.length > 0 ? `${of}個のうち、入っているのを確かめたのは${names.length}個です` : `${of}個のうち${names.length}個まで入りました`)
+      + (names.length + gone.length + unsure.length === of ? '' : `。${label ? `「${label}」` : 'その次の欄'}${FILL_LAST_WORDS[last ?? 'stopped']}`)),
   otherForm: (n: number) => `うち${n}個は、入れた文字と違う形になっています`,
   filled: '入れた欄',
+  gone: '入れた後に、消えたか変わった欄',
+  unsure: '入ったか確かめられなかった欄',
+  saveUnknown: 'この時、画面には値がありましたが、サイトに保存されたかは分かりませんでした',
   noName: '名前のない欄',
   end: { done: '終えた', plan: '計画をまとめた', stop: '止まった' } satisfies Record<BrowserTrailEnd, string>,
   // Not 「止まった理由」: the card's fixed words say why once; this is the operator's own line when it stopped.
@@ -223,14 +235,23 @@ export function createOperatorTrail(phase: BrowserTrailPhase, toolset?: BrowserO
   let problem: BrowserAnswerProblem | null = null
   let unlisted: string | null = null
   let labelHeld = false
+  /** The last `fill` (null: none, or past what is shown). */
+  let lastFill: BrowserTrailStep | null = null
+  const kept = (names: ReadonlyArray<string | null>) => names.map(n => (n === null ? null : trailLine(n, L.label)))
   return {
     /** `did`: what was done when the stored log has no word for it. */
     step(log: BrowserRunLogStep, reason: unknown, did: string = log.action, fill?: BrowserTrailFill): void {
+      if (fill) lastFill = null
       if (steps.length >= L.steps) { more++; return }
       steps.push({
-        action: trailAction(did) ?? log.action, page: trailLine(log.page, L.label) ?? '', label: log.label === null ? null : trailLine(log.label, L.label), reason: trailLine(reason), ...(fill ? { fill: { ...fill, names: fill.names.map(n => (n === null ? null : trailLine(n, L.label))) } } : {}),
+        action: trailAction(did) ?? log.action, page: trailLine(log.page, L.label) ?? '', label: log.label === null ? null : trailLine(log.label, L.label), reason: trailLine(reason), ...(fill ? { fill: { ...fill, names: kept(fill.names), ...(fill.gone ? { gone: kept(fill.gone) } : {}), ...(fill.unsure ? { unsure: kept(fill.unsure) } : {}) } } : {}),
       })
+      if (fill) lastFill = steps[steps.length - 1]
     },
+    /** A write the page made of the last `fill` is not known to be with the site: which of its fields that was is not known, so none is said to be in. */
+    fillLost(lost: BrowserFillLost): void { if (lastFill?.fill) lastFill.fill = { names: [], of: lastFill.fill.of, last: lost === 'unsure' ? 'unsure' : 'unsaved' } },
+    /** Of the last step (one past what is shown says nothing). */
+    saveUnknown(): void { if (more === 0 && steps.length > 0) steps[steps.length - 1].saveUnknown = true },
     end(kind: BrowserTrailEnd, reason: unknown): void { end = { kind, reason: trailLine(reason) } },
     notes(v: unknown): void { if (v !== undefined) notes = trailNotes(v) },
     /** The app ended the run on an answer out of its form (`bad-answer`): which rule, in fixed words. */
@@ -260,12 +281,15 @@ const lineOrNull = (v: unknown, max: number): v is string | null => v === null |
 
 const readTrailFill = (v: unknown): BrowserTrailFill | null => {
   if (!isMap(v)) return null
-  const { names, of, otherForm, last } = v
+  const { names, of, gone, unsure, otherForm, last } = v
   if (!Number.isSafeInteger(of) || !Array.isArray(names) || names.length > (of as number) || names.length > BROWSER_FILL_MAX) return null
-  if (!names.every((n): n is string | null => lineOrNull(n, L.label))) return null
+  const labels = (list: unknown[]): list is Array<string | null> => list.every(n => lineOrNull(n, L.label))
+  if (!labels(names)) return null
+  const lost = [gone, unsure].filter(l => l !== undefined)
+  if (!lost.every((l): l is Array<string | null> => Array.isArray(l) && l.length >= 1 && labels(l)) || names.length + lost.flat().length > (of as number)) return null
   if (otherForm !== undefined && !(Number.isSafeInteger(otherForm) && (otherForm as number) >= 1 && (otherForm as number) <= names.length)) return null
   if (last !== undefined && !(FILL_LAST as readonly unknown[]).includes(last)) return null
-  return { names: [...names], of: of as number, ...(otherForm !== undefined ? { otherForm: otherForm as number } : {}), ...(last !== undefined ? { last: last as BrowserTrailFill['last'] } : {}) }
+  return { names: [...names], of: of as number, ...(gone !== undefined ? { gone: [...gone as Array<string | null>] } : {}), ...(unsure !== undefined ? { unsure: [...unsure as Array<string | null>] } : {}), ...(otherForm !== undefined ? { otherForm: otherForm as number } : {}), ...(last !== undefined ? { last: last as BrowserTrailFill['last'] } : {}) }
 }
 
 /**
@@ -283,8 +307,8 @@ export function readBrowserOperatorTrail(v: unknown): BrowserOperatorTrail | nul
       if (!isMap(s) || trailAction(s.action) === null || typeof s.page !== 'string' || (s.page !== '' && !lineOrNull(s.page, L.label))) return null
       if (!lineOrNull(s.label, L.label) || !lineOrNull(s.reason, L.reason)) return null
       const fill = readTrailFill(s.fill)
-      if ((s.action === 'fill') !== (fill !== null)) return null
-      steps.push({ action: s.action as BrowserTrailAction, page: s.page, label: s.label, reason: s.reason, ...(fill ? { fill } : {}) })
+      if ((s.action === 'fill') !== (fill !== null) || (s.saveUnknown !== undefined && s.saveUnknown !== true)) return null
+      steps.push({ action: s.action as BrowserTrailAction, page: s.page, label: s.label, reason: s.reason, ...(s.saveUnknown === true ? { saveUnknown: true as const } : {}), ...(fill ? { fill } : {}) })
     }
     let end: BrowserTrailRun['end'] = null
     if (r.end !== null) {
