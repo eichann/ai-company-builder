@@ -30,7 +30,7 @@ const L = FILE_CELL_LIMITS
 export type FileCellProblem = CsvProblem | 'not-there' | 'not-pointed' | 'many-of-that-number'
 export type FileCells = { ok: true; read: Pointed[] } | { ok: false; why: FileCellProblem }
 
-interface Seen {
+interface FileLook {
   lines: number
   /** The lines to show, by their number. */
   held: Map<number, string[]>
@@ -38,11 +38,13 @@ interface Seen {
   rows: Map<number, number[]>
   /** Lines that are one note about the file's scale (以下、単位：千円). */
   scales: number
+  /** Columns with a cell that says a scale, wherever it stands: in the heading, or in a line of units under it. */
+  scaled: Set<number>
 }
 
 /** Every line, once. Null: the number stands in more rows than can be shown. */
-async function look(source: CsvSource, key: string, signal: AbortSignal): Promise<Seen | null> {
-  const seen: Seen = { lines: 0, held: new Map(), rows: new Map(), scales: 0 }
+async function look(source: CsvSource, key: string, signal: AbortSignal): Promise<FileLook | null> {
+  const seen: FileLook = { lines: 0, held: new Map(), rows: new Map(), scales: 0, scaled: new Set() }
   const last: Array<[number, string[]]> = []
   const found = new Set<number>()
   for await (const some of readCsvLines(source, await csvWriting(source, signal), signal)) for (const cells of some) {
@@ -53,6 +55,7 @@ async function look(source: CsvSource, key: string, signal: AbortSignal): Promis
     const filled = cells.filter(c => c.trim() !== '')
     if (filled.length === 1 && saysAnyScale(filled[0])) seen.scales++
     cells.forEach((c, i) => {
+      if (saysAnyScale(c)) seen.scaled.add(i)
       if (said(c) !== key) return
       const at = seen.rows.get(i) ?? []
       seen.rows.set(i, at)
@@ -119,7 +122,7 @@ export async function readFileCells(source: CsvSource, asked: { target: string; 
       const cells = cellsOf(place)
       if (cells.length !== own.width || cells.length !== head.width || !said(cells[head.column]).includes(said(place.words))) return null
       const over = shown.flatMap(([n, c]) => (n <= head.line && c.length === cells.length ? [c[head.column]] : []))
-      if (value.value.kind === 'number' && (seen.scales > 0 || cells.some(unitInRow) || shown.some(([n, c]) => (n < head.line && n < own.line && c.some(saysAnyScale)) || (n <= head.line && saysAnyScale(c[head.column] ?? ''))))) return null
+      if (value.value.kind === 'number' && (seen.scales > 0 || seen.scaled.has(head.column) || cells.some(unitInRow) || shown.some(([n, c]) => n < head.line && n < own.line && c.some(saysAnyScale)))) return null
       return { line, read: { value: value.value, around: { line: place.line.text, over }, line: [
         `「${own.name}」が ${key} の行（${line}行目）の「${head.name}」`,
         ...(said(cells[head.column]) !== said(place.words) ? [`マスには「${evidence(said(cells[head.column]), place.words)}」とあります`] : []),
