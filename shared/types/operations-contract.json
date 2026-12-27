@@ -605,6 +605,12 @@
                       { "type": "string" }
                     ]
                   },
+                  "siteRunId": {
+                    "anyOf": [
+                      { "type": "null" },
+                      { "type": "string" }
+                    ]
+                  },
                   "skills": {
                     "anyOf": [
                       {

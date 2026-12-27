@@ -75,7 +75,7 @@ describe('watch generations are additive', () => {
       ai_runs: [', press_state TEXT', ', press_hash TEXT', ', press_claim TEXT', ', press_lease_until TEXT', ', pressed_by TEXT', ', pressed_at TEXT', ', revises TEXT', ', revise_left TEXT'],
       plugin_step_requests: [', done_by_job TEXT'],
       record_ai_tokens: [', member_turn INTEGER', ', asked_closes INTEGER NOT NULL DEFAULT 0'],
-      record_ledger: [', asked_by TEXT'],
+      record_ledger: [', asked_by TEXT', ', site_run_id TEXT'],
       // records.md "Audiences".
       records: [', audience_id TEXT'],
       // records.md "Audiences": a type's own audience and the plugin that stored it.

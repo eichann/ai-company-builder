@@ -221,6 +221,8 @@ export interface ActorInput {
    * then include `plugin`; the ledger keeps it.
    */
   via?: LedgerVia | null
+  /** For a person, set by the server only: the work on a site whose end takes this action for them (`LedgerEntry.siteRunId`). */
+  siteRunId?: string | null
   /**
    * For the AI: the record token of a turn the member started (records.md "The AI at the member's request"),
    * from the token, never the body — null for a run's token, a consultation's token an app did not mark, and

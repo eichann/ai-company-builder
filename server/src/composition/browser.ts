@@ -77,6 +77,8 @@ export function wireAgentBrowser(deps: AgentBrowserWiringDeps): AgentBrowser {
 }
 
 export interface BrowserWiringDeps {
+  /** Which wait of a plugin's step a work on a site is for (built later: lane C). */
+  stepWorkOf: Parameters<typeof createBrowserFrameService>[0]['stepWorkOf']
   conn: Database.Database
   shared: CompositionShared
   push: Push
@@ -139,6 +141,7 @@ export function wireBrowser(deps: BrowserWiringDeps) {
     browserPolicy: member => agentBrowser.policyFor(member), aiStops: member => agentStops.policyFor(member),
     // One lock per company × domain across both kinds of run (step ⑤b); called only after construction.
     operatorRunOn: (companyId, host) => browserRuns.runningOn(companyId, host),
+    stepWorkOf: deps.stepWorkOf,
     // A Skill run whose one work run is over lets the domain go at once (agent-browser.md "Letting a domain go").
     workRunOver: (companyId, frameRunId) => browserRuns.workRunOver(companyId, frameRunId),
     // 「管理者に頼む」 from the 準備の1枚 (UX check 12-23): an inbox notice to owners and admins.
