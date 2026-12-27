@@ -29,7 +29,7 @@
  * `no-referrer`, `X-DNS-Prefetch-Control: off`.
  */
 import fs from 'node:fs/promises'
-import type { Stats } from 'node:fs'
+import type { BigIntStats } from 'node:fs'
 import path from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { excludedFolderOf } from '../../../shared/sparse-paths'
@@ -39,7 +39,7 @@ import {
 } from '../../../shared/doc-frame'
 import { lookalikeKey } from '../../../../shared/core/paths'
 import { safeLog, type SafeLog } from '../../app-log'
-import { openItself } from '../../verified-files'
+import { openItself, sameFile } from '../../verified-files'
 
 export interface DocFramePaths {
   /** The path inside a company folder by name and by real location (`AllowedRoots.validate`); throws otherwise. */
@@ -109,8 +109,6 @@ async function exists(p: string): Promise<boolean> {
   }
 }
 
-const sameFile = (a: Stats, b: Stats) => a.dev === b.dev && a.ino === b.ino
-
 export function createDocFrames(deps: DocFrameDeps) {
   const log = deps.log ?? safeLog
   const newToken = deps.newToken ?? (() => randomBytes(16).toString('hex'))
@@ -125,10 +123,10 @@ export function createDocFrames(deps: DocFrameDeps) {
   })
 
   /** Whether `target` still names exactly the opened file, at a real location inside the grant's folder. */
-  async function stillTheFile(grant: Grant, target: string, opened: Stats): Promise<boolean> {
+  async function stillTheFile(grant: Grant, target: string, opened: BigIntStats): Promise<boolean> {
     const real = await fs.realpath(target)
     if (!real.startsWith(grant.realFolder + path.sep)) return false
-    return sameFile(await fs.stat(real), opened)
+    return sameFile(await fs.stat(real, { bigint: true }), opened)
   }
 
   /** The bytes of `segments` under the grant's folder and the file's identity, or null for every refusal. */
@@ -150,14 +148,15 @@ export function createDocFrames(deps: DocFrameDeps) {
       const handle = await openItself(target)
       try {
         const opened = await handle.stat()
+        const numbers = await handle.stat({ bigint: true })
         if (!opened.isFile() || opened.nlink > 1 || opened.size > DOC_MAX_FILE_BYTES) return null
         // The handle, not only the path: what was opened must be the file at the real location
         // inside the folder (a folder on the way swapped for a link while opening leads elsewhere).
-        if (!(await stillTheFile(grant, target, opened))) return null
+        if (!(await stillTheFile(grant, target, numbers))) return null
         const buffer = Buffer.alloc(opened.size)
         const { bytesRead } = await handle.read(buffer, 0, opened.size, 0)
         // And again after reading: a swap back during the read is refused too.
-        if (!(await stillTheFile(grant, target, opened))) return null
+        if (!(await stillTheFile(grant, target, numbers))) return null
         return { bytes: buffer.subarray(0, bytesRead), version: `${opened.dev}:${opened.ino}:${opened.size}:${opened.mtimeMs}:${opened.ctimeMs}` }
       } finally {
         await handle.close()
