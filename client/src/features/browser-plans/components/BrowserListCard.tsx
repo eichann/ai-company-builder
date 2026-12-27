@@ -6,7 +6,7 @@ import { InlineText } from '../../../shared/ui/InlineText'
 import { useInView } from '../../../shared/hooks/useInView'
 import { useSettledPress } from '../../../shared/hooks/useSettledPress'
 import { BROWSER_REQUEST_PRESSES } from '../../../../../shared/core/browser-request'
-import { LIST_WORDS as W, listStateWords, listForeignAtOnce, listStopWords, listTableView, listVerb, type ListEdits, type ListRowState, type ListRowView, type ListTableView, type ListVerb } from '../../../../shared/browser-list'
+import { LIST_STATE_WORDS, LIST_WORDS as W, listCounts, listCountsWords, listForeignAtOnce, listProgressWords, listStateWords, listStopWords, listTableView, listVerb, type ListEdits, type ListRowState, type ListRowView, type ListTableView, type ListVerb } from '../../../../shared/browser-list'
 import { ALREADY_THERE_WORDS as THERE, type ListLook } from '../../../../shared/browser-already-there'
 import { BROWSER_LIST_TOOL_WORDS as T, type BrowserListView } from '../../../../shared/browser-list-card'
 
@@ -45,13 +45,16 @@ const STATE_LOOK: Record<ListRowState, { className: string; icon: ReactNode }> =
 }
 
 /** Where a row stands, in words with an icon: before the press whether it goes, afterwards what became of it. */
-function RowState({ row, choosing, v }: { row: ListRowView; choosing: boolean; v: ListVerb }) {
+function RowState({ row, choosing, undecided, v }: { row: ListRowView; choosing: boolean; undecided: boolean; v: ListVerb }) {
+  // Before the member was asked about it, nothing is said of an odd row.
+  if (undecided && row.is === 'left_out') return <span className={STATE_LOOK.todo.className}>{LIST_STATE_WORDS.todo}</span>
   if (choosing && row.state === 'todo') {
     return row.goes
       ? <span className="text-text">{row.alone ? W.goesAlone : v.goes}</span>
       : <span className="inline-flex items-center gap-1 text-warning-text"><MinusCircle size={13} weight="fill" aria-hidden />{v.never}</span>
   }
-  const look = row.unseen ? { ...STATE_LOOK.done, className: 'text-text-muted' } : STATE_LOOK[row.state]
+  // Taken by the site, and what was read back says otherwise, or nothing.
+  const look = row.is === 'person' && row.state === 'done' ? STATE_LOOK.unknown : row.unseen ? { ...STATE_LOOK.done, className: 'text-text-muted' } : STATE_LOOK[row.state]
   return <span className={`inline-flex items-center gap-1 ${look.className}`}>{look.icon}{listStateWords(row, v)}</span>
 }
 
@@ -73,10 +76,10 @@ function showUnseen(box: HTMLElement | null, corner: Corner): boolean {
 }
 
 /** The table: every value as it will be sent, put right where it stands. `look` = the row to bring into view. */
-function RowsTable({ view, rows, v, choosing, editable, look, onCell, onGo, corner, box }: {
+function RowsTable({ view, rows, v, choosing, undecided, editable, look, onCell, onGo, corner, box }: {
   /** The rows drawn, and what the press's word is; `corner` only with the whole table: some of its rows say nothing of the others. */
   rows: readonly ListRowView[]; v: ListVerb; corner?: Corner; box: RefObject<HTMLDivElement>
-  view: ListTableView; choosing: boolean; editable: (row: ListRowView) => boolean; look: number | null; onCell: (row: number, column: number, value: string) => void; onGo: (row: number, go: boolean) => void
+  view: ListTableView; choosing: boolean; undecided: boolean; editable: (row: ListRowView) => boolean; look: number | null; onCell: (row: number, column: number, value: string) => void; onGo: (row: number, go: boolean) => void
 }) {
   // The table goes on below or beside its box: it fades there until its end is seen.
   const [more, setMore] = useState(false)
@@ -119,7 +122,7 @@ function RowsTable({ view, rows, v, choosing, editable, look, onCell, onGo, corn
                   )
                 })}
                 <td className="whitespace-nowrap px-2 py-1.5">
-                  <RowState row={row} choosing={choosing} v={v} />
+                  <RowState row={row} choosing={choosing} undecided={undecided} v={v} />
                   {editable(row) && choosing && <button type="button" aria-label={`${W.rowName(row.row)}：${row.goes ? v.not : v.go}`} onClick={() => onGo(row.row, !row.goes)} className="ml-2 rounded-small text-text-muted underline hover:text-text focus-visible:outline-none focus-visible:ring-focus focus-visible:ring-focus-ring">{row.goes ? v.not : v.go}</button>}
                 </td>
               </tr>
@@ -204,7 +207,8 @@ export const BrowserListCard = memo(function BrowserListCard({ title, siteLabel,
   const setCell = (row: number, column: number, value: string) => onEdits({ go: Object.fromEntries(Object.entries(edits.go).filter(([k, go]) => go || Number(k) !== row)), cells: { ...edits.cells, [row]: { ...edits.cells[row], [column]: value } } })
   const setGo = (row: number, go: boolean) => onEdits({ ...edits, go: { ...edits.go, [row]: go } })
   const done = view.rows.filter(r => r.state === 'done').length
-  const sentUnseen = view.rows.filter(r => r.unseen).length
+  const sentUnseen = view.rows.filter(r => r.state === 'done' && r.is === 'unknown').length
+  const differs = view.rows.filter(r => r.is === 'person' && r.wait === 'unknown_write').map(r => nameOf(r.row))
   const odd = view.rows.filter(r => r.state === 'todo' && !r.before && (r.there === null || r.goes) && (person || r.there !== null ? r.alone !== null : r.odds.length > 0 || r.why !== null))
   const before = view.rows.filter(r => r.before).length
   // Seen at the site: told apart from what went wrong, until the member chose the row or put it right.
@@ -218,7 +222,7 @@ export const BrowserListCard = memo(function BrowserListCard({ title, siteLabel,
   const notIn = view.rows.filter(r => r.state !== 'done' && !r.before && !(r.there !== null && !r.goes))
   const choosing = phase === 'rest' && !looking
   const byYou = view.rows.filter(r => states[r.row]?.byPerson).map(r => nameOf(r.row))
-  const words = stop ? listStopWords(stop, nameOf, accountUnchecked) : null
+  const words = stop ? listStopWords(stop, nameOf, listProgressWords(view.rows, v, stop), accountUnchecked) : null
   const tooMany = view.going > BROWSER_REQUEST_PRESSES.list.max
   const ownCard = (phase === 'first' || phase === 'each') && first ? first : null
   const total: InfoValue | null = view.sums[0] ? { label: W.sumOf(view.sums[0].label), value: view.sums[0].text } : view.noSum ? { label: W.sum, value: <span className="text-body">{W.noSum}</span> } : null
@@ -230,9 +234,9 @@ export const BrowserListCard = memo(function BrowserListCard({ title, siteLabel,
   const whole = !folds || wholeIn === phase
   const rows = whole ? view.rows : phase === 'finished' && !ended ? notIn : []
 
-  const line = phase === 'stopped' ? words?.note
+  const line = phase === 'stopped' ? words && `${stop?.kind === 'person' ? `${words.headline}。` : ''}${words.note}`
     : looking ? THERE.looking
-    : phase === 'finished' ? [...(ended ? [W.moved] : []), ...(sentUnseen > 0 ? [`${W.finishedUnseen(sentUnseen)}。`] : [])].join('') || undefined
+    : phase === 'finished' ? [...(ended ? [W.moved] : []), ...(sentUnseen > 0 ? [`${W.finishedUnseen(sentUnseen)}。`] : []), ...(differs.length > 0 ? [W.finishedDiffers(differs)] : []), ...(byYou.length > 0 ? [W.seenByYou(byYou)] : [])].join('') || undefined
       : phase === 'running' ? W.running(done, view.rows.length, v)
         : ownCard ? (ownCard.of === undefined ? W.first(ownCard.nth, view.rows.length, v) : W.eachOne(ownCard.nth, ownCard.of)) : choosing ? W.rest({ going: view.going, each: view.each, left: view.left - before }, v) : undefined
   const alerts = [
@@ -271,7 +275,7 @@ export const BrowserListCard = memo(function BrowserListCard({ title, siteLabel,
   return (
     <InfoCard state={phase === 'finished' && notIn.length > 0 ? 'attention' : stop?.kind === 'person' ? 'plain' : PHASE_STATE[phase]} label={title} title={title} where={siteLabel} data={{ 'data-list-phase': phase }}
       line={line} alerts={alerts} primary={primary} others={others} note={choosing && view.going > 0 ? W.pressNote(view.sums[0], view.going) : undefined}
-      keyValues={choosing && view.going > 0 ? (total ? [count, total] : [count]) : phase === 'finished' ? [{ label: W.finishedOf(view.rows.length), value: v.wentOf(done - sentUnseen) }] : undefined}
+      keyValues={choosing && view.going > 0 ? (total ? [count, total] : [count]) : phase === 'finished' ? [{ label: W.finishedOf(view.rows.length), value: v.wentOf(listCounts(view.rows).done) }] : undefined}
       values={choosing ? view.sums.slice(1).map(s => ({ label: W.sumOf(s.label), value: s.text })) : (ownCard?.places ?? []).map(p => ({
         label: p.name, value: p.value || W.empty, from: p.column === null ? W.firstNoColumn : p.column === p.name ? undefined : W.firstColumn(p.column), data: { 'data-first-place': p.name },
       }))}
@@ -326,14 +330,14 @@ export const BrowserListCard = memo(function BrowserListCard({ title, siteLabel,
       {before > 0 && !ended && (choosing || phase === 'finished') && (
         <p data-sent-before className="mt-3 text-small text-text-muted">{W.before(before)} <button type="button" disabled={busy} onClick={onTakeBefore} className="rounded-small underline hover:text-text focus-visible:outline-none focus-visible:ring-focus focus-visible:ring-focus-ring">{W.takeBefore(v)}</button></p>
       )}
-      {!choosing && !folds && <p className="mt-2 text-small text-text">{W.counts(view.rows, v)}</p>}
+      {!choosing && !folds && <p className="mt-2 text-small text-text">{listCountsWords(view.rows, v)}</p>}
       {file && (
         <p data-list-file className="mt-3 break-words text-small text-text-muted">
           {W.file}{onOpenFile ? <button type="button" onClick={onOpenFile} className="rounded-small underline hover:text-text focus-visible:outline-none focus-visible:ring-focus focus-visible:ring-focus-ring">{file.path}</button> : file.path}{file.byAi && W.fileByAi}{person?.copied && !person.byAi && (choosing || ownCard) && <span className="ml-2">{W.lookFirst}</span>}
         </p>
       )}
       {folds && <Button size="sm" className="mt-2" aria-expanded={whole} onClick={() => setWholeIn(whole ? null : phase)}>{whole ? W.fold : W.whole(view.rows.length)}</Button>}
-      {rows.length > 0 && <RowsTable key={whole ? 'whole' : 'part'} corner={whole ? corner : undefined} box={box} view={view} rows={rows} v={v} choosing={choosing} look={stop && 'row' in stop ? stop.row ?? null : null} onCell={setCell} onGo={setGo}
+      {rows.length > 0 && <RowsTable key={whole ? 'whole' : 'part'} corner={whole ? corner : undefined} box={box} view={view} rows={rows} v={v} choosing={choosing} undecided={phase === 'first'} look={stop && 'row' in stop ? stop.row ?? null : null} onCell={setCell} onGo={setGo}
         editable={row => !busy && !ended && (((choosing || looking) && row.state === 'todo') || (phase === 'finished' && row.state !== 'done'))} />}
       {beside.length > 0 && !ownCard && <p data-beside className="mt-1 break-words text-small text-text">{W.beside(beside, phase === 'finished')}</p>}
     </InfoCard>
