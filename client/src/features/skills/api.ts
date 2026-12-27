@@ -1,6 +1,7 @@
 // The skills' access to the main process, as small ports over the IPC contract
 // (src/shared/ipc/electron-api.ts), one per capability. Every function takes its
 // port as the last parameter, defaulting to window.electronAPI.
+import { textOrNull } from '../../../shared/file-text'
 import type { ElectronAPI, ElectronPort } from '../../shared/ipc/electron-api'
 
 /** Reading on this computer: the skill list of a folder, a skill's files, whether a folder name is taken. */
@@ -33,7 +34,7 @@ export function listSkills(
 
 /** A skill file's text (SKILL.md for the preview), or null. */
 export function readSkillFile(filePath: string, reads: SkillReads = window.electronAPI) {
-  return reads.readFile(filePath)
+  return reads.readFile(filePath).then(textOrNull)
 }
 
 /** Something (a skill folder, a file) is already at `path` on this computer. */

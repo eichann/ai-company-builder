@@ -17,6 +17,8 @@ import type { DesktopShell, PathGuard, WindowPort } from '../ports'
 import { NAME_TAKEN_MESSAGE } from '../../../shared/file-names'
 import { isAtomicSaveRename, nameTaken, notDownloadedRefusal, personalLinkRefusal } from '../../file-guards'
 import { createCompanyWatchers } from './watchers'
+import { readTextFile } from './text-file'
+import { isNotText } from '../../../shared/file-text'
 import { companyRootRefusal, NOT_YOUR_COMPANY_FOLDER, type CompanyRootCheckDeps } from './company-roots'
 import { isVideoFileName } from '../../../shared/video-files'
 import { screenPath } from '../../../shared/pc-path'
@@ -158,7 +160,7 @@ export function registerFsIpc(ipc: IpcRegistrar, deps: FsDeps): FsFeature {
   ipc.handle('fs:readFile', async (_, filePath: string) => {
     try {
       const safePath = paths.validate(filePath)
-      return await fs.promises.readFile(safePath, 'utf-8')
+      return await readTextFile(safePath)
     } catch {
       return null
     }
@@ -188,11 +190,12 @@ export function registerFsIpc(ipc: IpcRegistrar, deps: FsDeps): FsFeature {
     }
   })
 
-  // Saving (the editor, the review sidecars): replaces the file on purpose.
+  // Saving (the editor, the review sidecars): replaces the file on purpose, but text never replaces a file that is not
+  // text — looked at now, whatever the screen read before (text-file.ts).
   ipc.handle('fs:writeFile', async (_, filePath: string, content: string) => {
     try {
       const safePath = paths.validate(filePath)
-      if (notDownloadedRefusal(safePath) || await writeRefusal(safePath)) return false
+      if (notDownloadedRefusal(safePath) || await writeRefusal(safePath) || isNotText(await readTextFile(safePath))) return false
       await fs.promises.writeFile(safePath, content, 'utf-8')
       return true
     } catch {
