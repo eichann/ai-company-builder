@@ -32,8 +32,9 @@
  * <old>..<new> diff (so merging an old commit cannot revert a file unseen),
  * with --no-renames (a rename is a delete plus an add: both sides count).
  *
- * Every rule fails closed: a git failure while listing changes becomes a
- * "（変更内容を確認できませんでした: <ref>）" entry, which rejects the push.
+ * Every rule fails closed: one that git could not answer (`null`) refuses the push, never as something found: with
+ * nothing else found it is the [HOOK_ERROR] line, on which every app keeps the member's work as it is and sends it again
+ * at the next sync. What another rule did find is told instead.
  */
 import { accessSync, constants as fsConstants } from 'fs'
 import { delimiter, join } from 'path'
@@ -63,7 +64,7 @@ import {
   type RefUpdate,
   agentFolderPaths,
 } from './rules'
-import { emptyFindings, renderReport, type Findings } from './report'
+import { emptyFindings, hookErrorLine, renderReport, type Findings } from './report'
 import { instructionFileAllowed, reservedAncestorOf, reservedPrefixOf, skillFileAllowed, type WriteGate } from './policy'
 import type { SkillEditing } from '../../../shared/core/skill-files'
 import { compareTypeDefinitions, parseTypeFile, typeNameOfPath } from '../../../shared/core/record-types'
@@ -101,7 +102,7 @@ export interface PushCheckContext {
 
 export interface PushCheckResult {
   rejected: boolean
-  /** The message for stderr (empty when accepted). */
+  /** The message for stderr (empty when accepted): the sections, or the [HOOK_ERROR] line when a rule could not be checked and nothing else was found. */
   output: Buffer
   /** Marker → paths (byte strings) of each section, for tests and logs. */
   findings: Findings
@@ -112,9 +113,8 @@ function captured(text: string): string {
   return text.replace(/\n+$/, '')
 }
 
-function unableToCheck(refname: string): string {
-  return utf8Bytes('（変更内容を確認できませんでした: ') + refname + utf8Bytes('）')
-}
+/** What a rule found (entries, '' for nothing), or null: git could not be read, so it was not checked. */
+type Checked = string | null
 
 interface NameLists {
   ok: boolean
@@ -207,12 +207,12 @@ class RefChanges {
   }
 }
 
-/** Read blobs with `git cat-file --batch`. Throws when any is missing or not a blob. */
-async function readBlobs(shas: string[]): Promise<Map<string, Buffer>> {
+/** Read blobs with `git cat-file --batch`. Null: git failed. Throws when any is missing or not a blob. */
+async function readBlobs(shas: string[]): Promise<Map<string, Buffer> | null> {
   const contents = new Map<string, Buffer>()
   if (shas.length === 0) return contents
   const r = await runGit(['cat-file', '--batch'], { input: shas.join('\n') + '\n' })
-  if (!r.ok) throw new Error('git cat-file failed')
+  if (!r.ok) return null
   const out = r.stdout
   let pos = 0
   for (const sha of shas) {
@@ -228,19 +228,22 @@ async function readBlobs(shas: string[]): Promise<Map<string, Buffer>> {
 }
 
 /** "path<TAB>reason" lines (byte strings) for skill/agent/command files with auto-run parts. */
-async function checkAutorun(changes: RefChanges, contentCheckAvailable: boolean): Promise<string> {
+async function checkAutorun(changes: RefChanges, contentCheckAvailable: boolean): Promise<Checked> {
   const raw = await changes.rawDiff()
-  if (raw.ok && contentCheckAvailable) {
+  if (!raw.ok) return null
+  if (contentCheckAvailable) {
     try {
       const targets = autorunTargets(raw.out)
       const shas = [...new Set([...targets.blobsByPath.values()].flatMap(s => [...s]))]
-      const lines = autorunReport(targets, await readBlobs(shas))
+      const blobs = await readBlobs(shas)
+      if (blobs === null) return null
+      const lines = autorunReport(targets, blobs)
       return captured(lines.map(l => utf8Bytes(l)).join('\n'))
     } catch {
       // fall through: cannot inspect the content → fail closed for these folders
     }
   }
-  // Content cannot be checked (runtime unavailable, git read failure ...):
+  // Content cannot be checked (runtime unavailable, a blob that is not one ...):
   // reject every path in those folders that this push changes.
   return captured(autorunUnavailable(raw.out.toString('latin1')).join('\n'))
 }
@@ -253,10 +256,10 @@ async function changedPathsForWrite(changes: RefChanges): Promise<string[] | nul
   return [...new Set(paths)]
 }
 
-async function checkWrite(changes: RefChanges, gate: WriteGate): Promise<string> {
+async function checkWrite(changes: RefChanges, gate: WriteGate): Promise<Checked> {
   if (gate.kind === 'allow-all') return ''
   const paths = await changedPathsForWrite(changes)
-  if (paths === null) return unableToCheck(changes.ref.refname)
+  if (paths === null) return null
   const denied = gate.kind === 'deny-all' ? paths : paths.filter(p => !gate.canWrite(p))
   return captured(sortUnique(denied.map(p => utf8Bytes(cleanControl(p)))).join('\n'))
 }
@@ -267,10 +270,10 @@ async function checkWrite(changes: RefChanges, gate: WriteGate): Promise<string>
  * the reserved prefix. Deletions are never refused (nothing to protect, and
  * refusing them could only leave a member unable to sync).
  */
-async function checkReserved(changes: RefChanges, reserved: string[]): Promise<string> {
+async function checkReserved(changes: RefChanges, reserved: string[]): Promise<Checked> {
   if (reserved.length === 0) return ''
   const added = await changes.nameLists(['--diff-filter=d'])
-  if (!added.ok) return unableToCheck(changes.ref.refname)
+  if (!added.ok) return null
   const out: string[] = []
   const paths = new Set([added.net, added.perCommit].flatMap(b => b.toString('utf8').split('\0')).filter(x => x.length > 0))
   for (const p of paths) {
@@ -291,12 +294,12 @@ const TYPE_UNREADABLE = '内容を確認できませんでした'
  * migration tool exists (ontology 0.18-3); and what a company may not add to a
  * core type (`companyFileProblems`). Only definitions that read before
  * and after are compared; deletions and unreadable YAML are the index's
- * business (it keeps the definition in force and reports it). A git failure
- * rejects the changed definitions (fails closed).
+ * business (it keeps the definition in force and reports it).
  */
-async function checkTypeChanges(ref: RefUpdate): Promise<string> {
+async function checkTypeChanges(ref: RefUpdate): Promise<Checked> {
   if (ref.oldSha === ZERO_SHA) return ''
   const r = await runGit(['diff-tree', '-r', '--no-renames', '--no-abbrev', '-z', ref.oldSha, ref.newSha, '--', '.acb/types'])
+  if (!r.ok) return null
   const tokens = r.stdout.toString('utf8').split('\0')
   const pairs: Array<{ path: string; oldSha: string; newSha: string }> = []
   for (let i = 0; i + 1 < tokens.length; i += 2) {
@@ -306,14 +309,14 @@ async function checkTypeChanges(ref: RefUpdate): Promise<string> {
     if (!RECORD_TYPE_FILE_RE.test(path) || !(meta[4] === 'M' || (meta[4] === 'A' && coreTypeOf(typeNameOfPath(path) as string)))) continue
     pairs.push({ path, oldSha: meta[2], newSha: meta[3] })
   }
-  if (!r.ok) return captured(pairs.map(p => `${utf8Bytes(cleanControl(p.path))}\t${utf8Bytes(TYPE_UNREADABLE)}`).join('\n'))
   if (pairs.length === 0) return ''
-  let blobs: Map<string, Buffer>
+  let blobs: Map<string, Buffer> | null
   try {
     blobs = await readBlobs([...new Set(pairs.flatMap(p => [p.oldSha, p.newSha]))].filter(sha => !/^0+$/.test(sha)))
   } catch {
     return captured(pairs.map(p => `${utf8Bytes(cleanControl(p.path))}\t${utf8Bytes(TYPE_UNREADABLE)}`).join('\n'))
   }
+  if (blobs === null) return null
   const out: string[] = []
   for (const p of pairs) {
     const name = typeNameOfPath(p.path) as string
@@ -338,19 +341,22 @@ async function checkTypeChanges(ref: RefUpdate): Promise<string> {
   return captured(out.join('\n'))
 }
 
-async function checkWindowsPaths(changes: RefChanges): Promise<string> {
+async function checkWindowsPaths(changes: RefChanges): Promise<Checked> {
   const r = await runGit(['-c', 'core.quotePath=false', 'ls-tree', '-r', '--name-only', changes.ref.newSha])
+  if (!r.ok) return null
   const all = captured(r.stdout.toString('latin1'))
   if (all.length === 0) return ''
   const tree = all.split('\n')
   const added = await changes.nameLists(['--diff-filter=A'])
-  const addedLines = added.ok ? nameListLines(added).filter(l => l.length > 0) : []
+  if (!added.ok) return null
+  const addedLines = nameListLines(added).filter(l => l.length > 0)
   return captured([...windowsPathProblems(tree), ...diskCollisions(tree, addedLines)].join('\n'))
 }
 
-async function checkGitlinks(ref: RefUpdate): Promise<string> {
+async function checkGitlinks(ref: RefUpdate): Promise<Checked> {
   const base = ref.oldSha === ZERO_SHA ? EMPTY_TREE : ref.oldSha
   const r = await runGit(['-c', 'core.quotePath=false', 'diff-tree', '-r', base, ref.newSha])
+  if (!r.ok) return null
   return captured(addedGitlinks(r.stdout.toString('latin1')).join('\n'))
 }
 
@@ -376,57 +382,65 @@ async function checkGitlinks(ref: RefUpdate): Promise<string> {
  * entry is added only for a file the tip's entries do not name. The first
  * push into an empty repository (the root commit the server seeds it with)
  * stays as it was: only the tip's files.
+ *
+ * Null only when nothing was found in what could be read: a file named is refused for that file.
  */
-async function checkSecrets(ref: RefUpdate, changes: RefChanges): Promise<string> {
+async function checkSecrets(ref: RefUpdate, changes: RefChanges): Promise<Checked> {
+  const answer = (entries: string[], read: boolean): Checked => (entries.length === 0 && !read ? null : captured(entries.join('\n')))
   const diffArgs = ['-c', 'core.quotePath=false', 'diff', '--no-color', '--no-ext-diff', '--no-textconv']
   if (ref.oldSha === ZERO_SHA) {
     // New branch: the whole content of the files the tip commit added or
     // changed (diff against its parent; nothing for a root or merge commit).
     const listed = await runGit(['diff-tree', '--no-commit-id', '--name-only', '-r', '-z', '--diff-filter=d', ref.newSha])
+    let read = listed.ok
     const scanner = new SecretScanner('file')
     // xargs hands git the listed paths byte for byte (a JS string argument
     // could not carry a name that is not valid UTF-8), in as many batches as
     // ARG_MAX needs — one invocation per batch, not per file.
     if (listed.stdout.length > 0) {
-      await streamLines('xargs', ['-0', 'git', ...diffArgs, '--no-renames', '--src-prefix=a/', '--dst-prefix=b/', EMPTY_TREE, ref.newSha, '--'],
+      const all = await streamLines('xargs', ['-0', 'git', ...diffArgs, '--no-renames', '--src-prefix=a/', '--dst-prefix=b/', EMPTY_TREE, ref.newSha, '--'],
         l => scanner.push(l),
         { input: listed.stdout, env: { GIT_LITERAL_PATHSPECS: '1' } })
+      read &&= all
     }
     const entries = scanner.entries()
     const anyRef = await runGit(['for-each-ref', '--count=1', '--format=%(refname)'])
-    if (anyRef.ok && anyRef.stdout.length === 0) return captured(entries.join('\n'))
+    if (anyRef.ok && anyRef.stdout.length === 0) return answer(entries, read)
     const rl = await changes.commits()
-    if (rl.ok && rl.commits.length > 0) {
+    read &&= rl.ok
+    if (rl.commits.length > 0) {
       const lines = new SecretScanner('line')
-      await scanCommitDiffs(rl.commits, lines)
+      const all = await scanCommitDiffs(rl.commits, lines)
+      read &&= all
       entries.push(...lines.entries(scanner.files()))
     }
-    return captured(entries.join('\n'))
+    return answer(entries, read)
   }
   const scanner = new SecretScanner('line')
   const netOk = await streamGitLines([...diffArgs, '--src-prefix=a/', '--dst-prefix=b/', ref.oldSha, ref.newSha], l => scanner.push(l))
-  // A net diff git cannot read (an <old> the server does not have — never
-  // sent by receive-pack) is already rejected by the other rules as
-  // "unable to check"; the report stays as it was.
   const rl = netOk ? await changes.commits() : { ok: false, commits: '' }
-  if (rl.ok && rl.commits.length > 0) {
+  let read = rl.ok
+  if (rl.commits.length > 0) {
     const commits = rl.commits.split('\n')
     let onlyNetDiff = false
     if (commits.length === 1 && commits[0] === ref.newSha) {
       const parents = await runGit(['rev-list', '--parents', '-n', '1', ref.newSha])
       onlyNetDiff = parents.ok && captured(parents.stdout.toString('latin1')) === `${ref.newSha} ${ref.oldSha}`
     }
-    if (!onlyNetDiff) await scanCommitDiffs(rl.commits, scanner)
+    if (!onlyNetDiff) {
+      const all = await scanCommitDiffs(rl.commits, scanner)
+      read &&= all
+    }
   }
-  return captured(scanner.entries().join('\n'))
+  return answer(scanner.entries(), read)
 }
 
 /**
  * Each listed commit's own diff (against its first parent; merges as combined diffs; root commits against the empty
- * tree) in one `diff-tree --stdin` stream, into the scanner.
+ * tree) in one `diff-tree --stdin` stream, into the scanner. Whether git read them all.
  */
-async function scanCommitDiffs(commits: string, scanner: SecretScanner): Promise<void> {
-  await streamGitLines(
+function scanCommitDiffs(commits: string, scanner: SecretScanner): Promise<boolean> {
+  return streamGitLines(
     ['-c', 'core.quotePath=false', 'diff-tree', '--stdin', '-r', '--root', '-c', '-M', '-p', '--no-color', '--no-ext-diff',
       '--no-textconv', '--no-commit-id', '--src-prefix=a/', '--dst-prefix=b/'],
     l => scanner.push(l),
@@ -435,6 +449,11 @@ async function scanCommitDiffs(commits: string, scanner: SecretScanner): Promise
 
 export async function runPushCheck(stdin: Buffer, ctx: PushCheckContext): Promise<PushCheckResult> {
   const f = emptyFindings()
+  let unread = false
+  const add = (section: keyof Findings, found: Checked) => {
+    if (found === null) unread = true
+    else if (found) f[section] += found + '\n'
+  }
   const protectedAllowed = ctx.pusherRole === 'owner' || ctx.pusherRole === 'admin'
 
   for (const ref of parseRefUpdates(stdin.toString('latin1'))) {
@@ -443,8 +462,7 @@ export async function runPushCheck(stdin: Buffer, ctx: PushCheckContext): Promis
 
     if (!protectedAllowed) {
       const lists = await changes.nameLists()
-      const found = lists.ok ? captured(protectedPaths(nameListLines(lists)).join('\n')) : unableToCheck(ref.refname)
-      if (found) f.protected += found + '\n'
+      add('protected', lists.ok ? captured(protectedPaths(nameListLines(lists)).join('\n')) : null)
 
       // Default-deny: the rest of .claude/ and .agents/ (not skill or
       // instruction files, which follow their own rules below). Listed with
@@ -463,13 +481,13 @@ export async function runPushCheck(stdin: Buffer, ctx: PushCheckContext): Promis
       if (instructions) f.instructions += instructions + '\n'
 
       const autorun = await checkAutorun(changes, ctx.contentCheckAvailable)
-      if (autorun) f.autorun += autorun + '\n'
+      add('autorun', autorun)
 
       // Everything else in skill / agent / command folders: also the people
       // named for it. A path with auto-run parts is already listed, with its reason.
       if (lists.ok && !ctx.serverPush) {
         const text = (bytes: string) => Buffer.from(bytes, 'latin1').toString('utf8')
-        const withReason = new Set(nonEmptyLines(autorun).map(l => cleanControl(text(l.slice(0, l.lastIndexOf('\t'))))))
+        const withReason = new Set(nonEmptyLines(autorun ?? '').map(l => cleanControl(text(l.slice(0, l.lastIndexOf('\t'))))))
         const skills = captured(skillFilePaths(nameListLines(lists))
           .filter(l => !withReason.has(cleanControl(text(l))) && !skillFileAllowed(text(l), ctx.managedFolders ?? [], ctx.skillEditing, ctx.scopePath))
           .join('\n'))
@@ -481,34 +499,27 @@ export async function runPushCheck(stdin: Buffer, ctx: PushCheckContext): Promis
     }
 
     if (ctx.scopePath === undefined) {
-      const typeChanges = await checkTypeChanges(ref)
-      if (typeChanges) f.typeChanges += typeChanges + '\n'
+      add('typeChanges', await checkTypeChanges(ref))
     }
 
     const added = await changes.nameLists(['--diff-filter=d'])
-    const personal = added.ok ? captured(personalPaths(nameListLines(added)).join('\n')) : unableToCheck(ref.refname)
-    if (personal) f.personal += personal + '\n'
+    add('personal', added.ok ? captured(personalPaths(nameListLines(added)).join('\n')) : null)
 
     const localOnly = added.ok ? captured(localOnlyPaths(nameListLines(added)).join('\n')) : ''
     if (localOnly) f.localOnly += localOnly + '\n'
 
-    const reserved = await checkReserved(changes, ctx.reserved ?? [])
-    if (reserved) f.reserved += reserved + '\n'
+    add('reserved', await checkReserved(changes, ctx.reserved ?? []))
 
-    const denied = await checkWrite(changes, ctx.writeGate)
-    if (denied) f.writeDenied += denied + '\n'
+    add('writeDenied', await checkWrite(changes, ctx.writeGate))
 
-    const win = await checkWindowsPaths(changes)
-    if (win) f.winpaths += win + '\n'
+    add('winpaths', await checkWindowsPaths(changes))
 
-    const gitlinks = await checkGitlinks(ref)
-    if (gitlinks) f.gitlinks += gitlinks + '\n'
+    add('gitlinks', await checkGitlinks(ref))
 
-    const secrets = await checkSecrets(ref, changes)
-    if (secrets) f.secrets += secrets + '\n'
+    add('secrets', await checkSecrets(ref, changes))
   }
 
-  const output = renderReport(f)
+  const output = renderReport(f) ?? (unread ? hookErrorLine('変更の内容を読めませんでした') : null)
   return { rejected: output !== null, output: output ?? Buffer.alloc(0), findings: f }
 }
 
