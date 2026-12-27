@@ -15,6 +15,7 @@ import { engine, newPartition, opened, operated, until } from './browser-window-
 import { BROWSE_CLICKED_SCRIPT, BROWSE_DATE_KIND_SCRIPT, BROWSER_FIELD_HEADINGS_SCRIPT, BROWSER_SNAPSHOT_SCRIPT, browseAimScript, browseFileFieldScript, browseFileHeldScript, browseFocusScript, browsePointScript, browsePutDateScript, browseScrollScript, browseSelectScript } from '../shared/browser-browse-script'
 import { BROWSER_POINT_SCRIPT, browserPointMarkScript } from '../shared/browser-point'
 import { browserAccountMarkerScript } from '../shared/browser-browse'
+import { BROWSER_ENTERED_TOOK_SCRIPT, browserEnteredFromScript, browserEnteringScript, type EnteredField } from '../shared/browser-entered'
 import type { HeldPageWrite } from '../shared/browser-frame-writes'
 
 const go = () => new AbortController().signal
@@ -676,7 +677,7 @@ void test('while a form\'s write is held its page counts as loading, and all tha
   const pressed = press('f')
   await until(() => held.length === 1)
   const from = held[0].page!
-  assert.deepEqual(Object.keys(from).sort(), ['behind', 'gone', 'headings', 'siteWindow', 'snapshot', 'window', 'words'], 'a new reading is asked here too')
+  assert.deepEqual(Object.keys(from).sort(), ['behind', 'entered', 'gone', 'headings', 'siteWindow', 'snapshot', 'window', 'words'], 'a new reading is asked here too')
   assert.equal((await from.headings())?.get('title')?.heading, '件名')
   assert.equal((await from.words())?.lines[0].places[1], '1,200')
   assert.equal(typeof login, 'string')
@@ -902,4 +903,66 @@ void test('real input into a site\'s page is made in one file, and which of a si
   assert.equal(shell.match(/\bwhileHeld\b/g)?.length, 1)
   assert.match(shell, /whileHeld\(browserAccountMarkerScript\(/)
   assert.doesNotMatch(shell, /inWorld\([^\n]*browserAccountMarkerScript/)
+})
+
+void test('what the actions entered is known at the write: as the held page says it then, with an earlier page\'s, the later value of the same field; a new use knows none of it', { timeout: 10_000 }, async () => {
+  const { held, work } = holding()
+  const w = await operated(work)
+  const { browse } = w.window
+  const field = (name: string, value: string): EnteredField => ({ key: name, name, heading: '', how: 'typed', value, words: value, here: true })
+  /** The page says these are entered, when it was told of the press before it. */
+  const holds = (c: Fake.FakeContents, ...fields: EnteredField[]) => {
+    page(c, '/')
+    const { world } = c
+    let told = false
+    c.world = code => {
+      if (code === browserEnteringScript({ do: 'press', ref: 1 })) { told = true; return JSON.stringify({ fields: [], words: '見本 花子' }) }
+      return code === BROWSER_ENTERED_TOOK_SCRIPT ? told ? JSON.stringify(fields) : null : world(code)
+    }
+  }
+  const press = async (form?: string) => {
+    if (form) w.contents.onInput = type => { if (type === 'mouseUp') { w.contents.onInput = () => {}; sends(w.contents, form) } }
+    await browse.snapshot()
+    const stop = new AbortController()
+    const done = browse.act({ do: 'click', ref: 1 }, stop.signal)
+    if (!form) { await done; return async () => {} }
+    await until(() => held.length > 0)
+    return async () => { w.contents.loaded(); stop.abort(); await done }
+  }
+  holds(w.contents, field('name', '前'), field('amount', '100'))
+  await press()
+  w.contents.emit('did-navigate', {}, 'https://op.test/confirm')
+  holds(w.contents, field('amount', '200'))
+  const done = await press('f')
+  const said = async () => (await held.at(-1)!.page!.entered!()).map(e => [e.name, e.value, e.here])
+  assert.deepEqual(await said(), [['name', '前', false], ['amount', '200', true]])
+  await done()
+  await browse.leave()
+  assert.equal(await browse.enter(() => false, work), true)
+  held.splice(0)
+  page(w.contents, '/')
+  await (await press('g'))()
+  assert.deepEqual(await said(), [])
+  w.window.close()
+})
+
+void test('a choice made in the site\'s second window, which closes over it, is asked of the page it was left on, by the words pressed', async () => {
+  const { held, work } = holding()
+  const w = await operated(work)
+  page(w.contents, '/')
+  const { browse } = w.window
+  await browse.snapshot()
+  const s = await withSecond(w)
+  const { world } = s.contents
+  s.contents.world = code => (code === browserEnteringScript({ do: 'press', ref: 1 }) ? JSON.stringify({ fields: [], words: '見本 花子 選択' }) : world(code))
+  const first = w.contents.world
+  const picked: EnteredField = { key: 'to', name: '', heading: '相手', how: 'picked', value: '見本 花子', words: '見本 花子', here: true }
+  w.contents.world = code => (code === browserEnteredFromScript('見本 花子 選択') ? JSON.stringify([picked]) : first(code))
+  await browse.snapshot()
+  s.contents.onInput = type => { if (type === 'mouseUp') s.win.destroy() }
+  await browse.act({ do: 'click', ref: 1 }, go())
+  sends(w.contents, 'p', false)
+  await until(() => held.length === 1)
+  assert.deepEqual(await held[0].page!.entered!(), [picked])
+  w.window.close()
 })

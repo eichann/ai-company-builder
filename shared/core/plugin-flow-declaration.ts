@@ -386,6 +386,16 @@ function parseOpensOn(where: string, v: YamlValue | undefined, allowed: boolean,
   return { event: 'minutes_read', field: e.field }
 }
 
+/** `on_sent` of a step (`PluginStepCommon.onSent`); what it needs of the action is checked with the whole package (`plugin-package.ts`). */
+function parseOnSent(where: string, v: YamlValue | undefined, allowed: boolean, sends: readonly PluginStepSend[] | undefined, err: (m: string) => void): string | undefined {
+  if (v === undefined) return undefined
+  if (!allowed) { err(`${where}の on_sent は、for と start: ai_turn の手順だけに書けます`); return undefined }
+  // One mail and nothing else: "it went" is then one plain fact, never half of a set.
+  if (sends?.length !== 1 || sends[0].kind !== 'mail' || sends[0].optional) { err(`${where}の on_sent は、sends が省けないメール1つだけの手順に書けます`); return undefined }
+  if (typeof v !== 'string' || !ONTOLOGY_NAME_RE.test(v)) { err(`${where}の on_sent は、メールが送れたら押す操作の名前です（for の型の操作。例：on_sent: thanked）`); return undefined }
+  return v
+}
+
 function parseSteps(v: YamlValue | undefined, roles: Record<string, PluginRoleDeclaration>, types: readonly string[], err: (m: string) => void): Record<string, PluginStep> {
   const steps: Record<string, PluginStep> = {}
   if (v === undefined) return steps
@@ -394,7 +404,7 @@ function parseSteps(v: YamlValue | undefined, roles: Record<string, PluginRoleDe
     const where = `手順「${name}」`
     if (!ONTOLOGY_NAME_RE.test(name)) { err(`手順の名前「${name}」は英小文字・数字・_ で書いてください`); continue }
     if (!isYamlMap(s)) { err(`${where}は { label, for, start, procedure, tools } の形で書いてください`); continue }
-    unknownKeys(`${where}: `, s, ['label', 'for', 'when', 'missed', 'start', 'procedure', 'tools', 'connector_roles', 'actions', 'creates', 'computes', 'browser_skills', 'site_reads', 'runs_as', 'sends', 'opens_on'], err, NOT_IN_STEP)
+    unknownKeys(`${where}: `, s, ['label', 'for', 'when', 'missed', 'start', 'procedure', 'tools', 'connector_roles', 'actions', 'creates', 'computes', 'browser_skills', 'site_reads', 'runs_as', 'sends', 'opens_on', 'on_sent'], err, NOT_IN_STEP)
     if (!isStr(s.label)) err(`${where}の label（画面に出す名前）を書いてください`)
     // `for` (a record's state) or `when` (a time), exactly one.
     const byWhen = s.when !== undefined
@@ -452,11 +462,12 @@ function parseSteps(v: YamlValue | undefined, roles: Record<string, PluginRoleDe
     const runsAs = parseRunsAs(where, s.runs_as, roles, err)
     const sends = parseSends(where, s.sends, tools ?? [], err)
     const opensOn = parseOpensOn(where, s.opens_on, !byWhen && s.start === 'ai_turn', err)
+    const onSent = parseOnSent(where, s.on_sent, !byWhen && s.start === 'ai_turn', sends, err)
     const common = {
       label: typeof s.label === 'string' ? s.label : '', start: s.start as PluginStepStart, procedure: procedure as PluginStep['procedure'],
       tools: tools ?? [], connectorRoles: connectorRoles ?? [],
       ...(actions ? { actions } : {}), ...(creates ? { creates } : {}), ...(computes ? { computes } : {}), ...(browserSkills ? { browserSkills } : {}), ...(siteReads ? { siteReads } : {}),
-      ...(runsAs ? { runsAs } : {}), ...(sends ? { sends } : {}), ...(opensOn ? { opensOn } : {}),
+      ...(runsAs ? { runsAs } : {}), ...(sends ? { sends } : {}), ...(opensOn ? { opensOn } : {}), ...(onSent ? { onSent } : {}),
     }
     if (!procedure) continue
     if (when?.kind === 'outside') steps[name] = { ...common, when }

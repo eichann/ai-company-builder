@@ -88,6 +88,16 @@ steps:
   return d
 }
 
+/** 収録, its mail moving the record once it went (`on_sent`). */
+export function showMovesDemo(into: string): PreparedDemo {
+  const d = showDemo(into)
+  d.change('sample-show-making@0.1.0/plugin.yaml', t => t.replace('for: { type: episode, state: script }\n    start: person', 'for: { type: episode, state: script }\n    start: ai_turn')
+    .replace('      - { slot: script, kind: mail }\n', '      - { slot: script, kind: mail }\n    actions: []\n    on_sent: send_script\n'))
+  // The sample's one with a guest is already at its last state: here its script is still to go.
+  d.change('sample-show-making.sample.json', t => t.replace('"title": "第11回（12月第3週）", "state": "ready"', '"title": "第11回（12月第3週）", "state": "script"'))
+  return d
+}
+
 /** 案件: the amount of `salesDemo` waits, the manager gives the OK on their own card, and the mail that rested on it can go. */
 export function salesApprovalDemo(into: string): PreparedDemo {
   const d = salesDemo(into, { amount: true })

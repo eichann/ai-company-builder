@@ -83,6 +83,8 @@ export interface AiRunRepository {
   closedOnRecordsSince(userId: string, sinceIso: string, limit: number): AiRunRow[]
   /** A subject's runs, newest first (by when they were made), at most `limit`: the latest is never cut off as in `runsOf`. */
   newestRunsOf(subject: RunSubject, limit: number): AiRunRow[]
+  /** Every run on these subjects. */
+  idsOn(kind: RunSubject['kind'], subjectIds: readonly string[]): string[]
   /** Whether a run of the subject was made at or after `atIso` (however many it has had). */
   madeSince(subject: RunSubject, atIso: string): boolean
   /** How many runs of this kind and step were made for the member at or after `atIso`. */

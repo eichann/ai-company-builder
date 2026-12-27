@@ -388,6 +388,45 @@ test('a kept login that cannot be removed stops the turn (it never runs next to 
   assert.equal(await w.browser.beforeAiTurn({}), false)
 })
 
+test('anything else of a site\'s on the disk has the same rule: 囲う, a computer that can, no unenclosed turn yet, a valid answer', async () => {
+  const w = world()
+  const may = () => w.browser.enclosedOnly.mayHold('c1')
+  assert.equal(may(), false, 'no answer yet')
+  w.browser.policyAnswered('c1', policy('enforce'))
+  assert.deepEqual([may(), w.browser.enclosedOnly.mayHold('c2')], [true, false])
+  for (const mode of ['observe', 'off'] as const) {
+    w.browser.policyAnswered('c1', policy(mode))
+    assert.equal(may(), false, mode)
+  }
+  w.browser.policyAnswered('c1', policy('enforce'))
+  w.setUser('user-2')
+  assert.equal(may(), false, 'another account')
+  w.setUser('user-1')
+  w.browser.policyFailed('c1')
+  assert.equal(may(), false, 'no valid answer now')
+  w.browser.policyAnswered('c1', policy('enforce'))
+
+  let gone = false
+  const heldThen: boolean[] = []
+  w.browser.enclosedOnly.beforeUnenclosed(path.join(w.userData, 'received'), async () => { heldThen.push(may()); return gone })
+  assert.equal(await w.browser.beforeAiTurn(enclosed(w.userData)), true)
+  assert.deepEqual([heldThen, may()], [[], true], 'an enclosed turn empties nothing')
+  assert.equal(await w.browser.beforeAiTurn({}), false, 'something is left: the turn does not start')
+  gone = true
+  assert.equal(await w.browser.beforeAiTurn({}), true)
+  assert.deepEqual([heldThen, may()], [[false, false], false], 'nothing new could come while it was emptied, nor in this run')
+
+  const within = world()
+  let emptied = 0
+  within.browser.enclosedOnly.beforeUnenclosed('/elsewhere/received', async () => { emptied++; return true })
+  assert.equal(await within.browser.beforeAiTurn(enclosed(within.userData)), true)
+  assert.equal(emptied, 1, 'a turn that could read that place is not an enclosed one')
+
+  const windows = world({ platformEncloses: false })
+  windows.browser.policyAnswered('c1', policy('enforce'))
+  assert.equal(windows.browser.enclosedOnly.mayHold('c1'), false, 'a computer that encloses nothing')
+})
+
 // ---------------------------------------------------------------------------
 // The chat server asks before every turn's agent starts
 // ---------------------------------------------------------------------------
@@ -409,7 +448,7 @@ test('the chat server asks before the agent starts, with no sandbox for the API 
       body: JSON.stringify({ messages: [{ id: 'm', role: 'user', parts: [{ type: 'text', text: 'hi' }] }], companyId: 'co', appSessionId: 'conv', companyRootPath: '/tmp/acme' }),
     })
     assert.equal(res.status, 503)
-    assert.match((await res.json() as { error: string }).error, /ログインを消せなかった/)
+    assert.match((await res.json() as { error: string }).error, /ログインか、サイトから受け取ったファイルを消せなかった/)
     assert.equal(facts.length, 1)
     assert.equal(facts[0].sandbox, undefined, 'the API key\'s tools run without the sandbox')
     assert.equal(facts[0].companyRoot, '/tmp/acme')
@@ -608,5 +647,36 @@ test('the chat server tells the gate an enforce Claude turn\'s working folder an
     assert.equal(facts[0].workingDirectory, '/tmp/acme')
   } finally {
     server.server.close()
+  }
+})
+
+test('a site with a limit never keeps its login on disk, and one kept before the limit goes', async () => {
+  const w = world()
+  w.browser.policyAnswered('c1', policy('enforce'))
+  w.browser.open('c1', SITE.host)
+  assert.equal(w.onDisk().length, 1)
+  w.browser.policyAnswered('c1', policy('enforce', [{ ...SITE, within: ['/forms/'] }]))
+  await settle()
+  assert.deepEqual([w.onDisk(), w.opened[0].closed], [[], true])
+  assert.deepEqual(w.browser.sites('c1'), { sites: [{ host: SITE.host }] })
+  w.browser.open('c1', SITE.host)
+  assert.doesNotMatch(w.opened[1].partition, /^persist:/)
+})
+
+test('another limit begins from nothing: the window closes, its session is cleared and never used for the new one; the same limit leaves both', () => {
+  const w = world()
+  const limited = (...within: string[]) => policy('observe', [{ ...SITE, ...(within.length > 0 ? { within } : {}) }])
+  w.browser.policyAnswered('c1', limited())
+  for (const next of [limited('/forms/'), limited('/forms/', '/static/'), limited()]) {
+    w.browser.open('c1', SITE.host)
+    const now = w.opened.at(-1)!
+    w.cleared.length = 0
+    w.browser.policyFailed('c1')
+    w.browser.policyAnswered('c1', next)
+    assert.deepEqual([now.closed, w.cleared], [true, [now.partition]])
+    w.browser.open('c1', SITE.host)
+    w.browser.policyAnswered('c1', next)
+    assert.equal(w.opened.at(-1)!.closed, false)
+    assert.notEqual(w.opened.at(-1)!.partition, now.partition)
   }
 })

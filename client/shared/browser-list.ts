@@ -231,6 +231,12 @@ export const listEdited = (table: ListTable, edits: ListEdits): ListTable => ({
   columns: table.columns, rows: table.rows.map((r, i) => r.map((c, k) => edits.cells[i]?.[k] ?? c)),
 })
 
+/**
+ * May the row still be sent: nothing of it left yet, and it is not left out. The one place that says so, for every way a row
+ * goes (the first ones, the one press, on a card of its own).
+ */
+export const rowOpen = (states: ListRowStates, edits: ListEdits, row: number): boolean => (states[row]?.state ?? 'todo') === 'todo' && edits.go[row] !== false
+
 /** What the card shows of the table: `states` is each row's own (absent: nothing sent), with the site's or the app's reason. */
 export function listTableView(table: ListTable, edits: ListEdits, states: ListRowStates, person?: ListPerson): ListTableView {
   const now = listEdited(table, edits)
@@ -242,7 +248,7 @@ export function listTableView(table: ListTable, edits: ListEdits, states: ListRo
     const mine = odds.get(row) ?? []
     const state = states[row]?.state ?? 'todo'
     // An odd row waits for the member's word (its own card, in a list of the person's own); one put right in place is odd no more, and goes by itself.
-    const goes = state === 'todo' && (edits.go[row] ?? (alone !== null || mine.length === 0))
+    const goes = rowOpen(states, edits, row) && (edits.go[row] === true || alone !== null || mine.length === 0)
     return { row, state, alone: alone?.get(row) ?? null, before: state === 'todo' && states[row]?.before === true, unseen: state === 'done' && states[row]?.unseen === true, why: states[row]?.why ?? null, odds: mine, goes, cells: cells.map((text, c) => ({ text, odd: mine.some(o => o.column === c), edited: text !== table.rows[row][c] })) }
   })
   const going = rows.filter(r => r.goes && r.alone === null)

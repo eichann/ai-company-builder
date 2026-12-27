@@ -6,7 +6,7 @@ import { RECORD_ID_RE } from '../../shared/core/records'
 import { SOURCE_KINDS }
  from '../../shared/core/source-slots'
 import { mailToAiText, sendNamesWhomShown } from '../../shared/core/outbound-words'
-import type { MailAlreadySent, MailAttachmentView, MailRecipientsView, MailRecipientView, OutboundMailState, OutboundMailView } from '../../shared/types/outbound-mail'
+import type { MailAfterSent, MailAlreadySent, MailAttachmentView, MailRecipientsView, MailRecipientView, OutboundMailState, OutboundMailView } from '../../shared/types/outbound-mail'
 import type { ThreadView } from '../../shared/types/threads'
 import { incomingMessageOf } from './threads'
 
@@ -151,6 +151,10 @@ export const MAIL_WORDS = {
   lostNotSent: '読み直しました。送った記録はありません。送るときは、もう一度送るボタンを押してください。',
   byAi: 'AI が下書き',
   awaitReply: (day: string) => `返事を待つ（来なければ ${day}の朝に知らせる）`,
+  /** What the mail's sending moves with it; once sent, that it did not (`OutboundMailView.afterSent`). */
+  afterSent: (a: MailAfterSent) => (a.state ? `送ると、「${a.record}」を「${a.state}」に進めます。` : `送ると、「${a.record}」の［${a.action}］も一緒に行います。`),
+  afterKnownSent: (a: MailAfterSent) => `［送られていた］を押すと、「${a.record}」${a.state ? `を「${a.state}」に進めます` : `の［${a.action}］も一緒に行います`}。`,
+  notMoved: (a: MailAfterSent) => `メールは送れましたが、「${a.record}」はまだ進んでいません。記録の画面で［${a.action}］を押してください。押せない時は、担当の人に頼んでください。`,
   awaitReplyTitle: '返事を待つと',
   awaitReplyDay: '知らせる日',
   awaitReplyNote: '相手から返事が来たら AI が中身を確かめます。来なければ、その日に AI が催促の下書きを用意します（送るのはあなたです）。',
@@ -291,6 +295,7 @@ export function readMailDraft(data: unknown): OutboundMailView | undefined {
     ...readAwaitReply(d.awaitReply),
     attachments: readAttachments(d.attachments),
     ...readSchedule(d.schedule),
+    ...readAfterSent(d.afterSent),
     ...(typeof d.scheduleOnCalendar === 'boolean' ? { scheduleOnCalendar: d.scheduleOnCalendar } : {}),
     ...readBasis(d.basis),
     ...readEarlierToSame(d.earlierToSame),
@@ -323,6 +328,14 @@ function readBasis(v: unknown): Pick<OutboundMailView, 'basis'> {
     sources.push({ id: s.id, kind: s.kind as DraftBasisView['sources'][number]['kind'], title: s.title })
   }
   return { basis: { lookedUp: b.lookedUp, sources, unconfirmed, leftOut } }
+}
+
+/** The record a mail's sending moves, as the server said it (absent or malformed: none shown). */
+function readAfterSent(v: unknown): Pick<OutboundMailView, 'afterSent'> {
+  if (!v || typeof v !== 'object') return {}
+  const a = v as Record<string, unknown>
+  if (!str(a.record, 300) || !str(a.action, 200) || (a.state !== null && !str(a.state, 200))) return {}
+  return { afterSent: { record: a.record, action: a.action, state: a.state } }
 }
 
 /** The time a reply settles, as the server said it (absent or malformed: none shown). */

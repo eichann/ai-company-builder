@@ -16,9 +16,11 @@ export const askedQuestion = (over: Partial<AskedQuestionView> = {}): AskedQuest
 export function questionsWorld(all: MemberQuestions, onPress: (press: RunQuestionPress) => void = () => {}) {
   const card = async (_companyId: string, id: string, press: RunQuestionPress): Promise<RunQuestionResult> => {
     if (press.kind !== 'read') onPress(press)
-    if (press.kind === 'send') all.waiting = all.waiting.map(q => (q.id === id ? { ...q, state: 'open', canSend: false, sentAt: AT } : q))
+    const reminders = (p: { reminders?: true }) => ({ reminders: p.reminders ? 'on' as const : 'none' as const })
+    if (press.kind === 'send') all.waiting = all.waiting.map(q => (q.id === id ? { ...q, state: 'open', canSend: false, sentAt: AT, ...reminders(press) } : q))
+    else if (press.kind === 'stopReminders') all.waiting = all.waiting.map(q => (q.id === id ? { ...q, reminders: 'none' } : q))
     // A new question in place of the one that came back.
-    else if (press.kind === 'sendTo') all.waiting = all.waiting.map(q => (q.id === id ? { ...q, id: `${id}-2`, to: { member: press.member }, toName: '鈴木 健', state: 'open', sentAt: AT } : q))
+    else if (press.kind === 'sendTo') all.waiting = all.waiting.map(q => (q.id === id ? { ...q, id: `${id}-2`, to: { member: press.member }, toName: '鈴木 健', state: 'open', sentAt: AT, ...reminders(press) } : q))
     else if (press.kind !== 'read') {
       all.waiting = all.waiting.filter(q => q.id !== id)
       all.asked = all.asked.filter(q => q.id !== id)

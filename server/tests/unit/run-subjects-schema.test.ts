@@ -123,7 +123,7 @@ describe('upgrading the run tables to subjects (B PR 2, option A)', () => {
     for (const o of before.objects) if (o.name !== 'ai_runs') expect(now.objects).toContainEqual(o)
     expect(now.objects.find(o => o.name === 'ai_runs')?.sql).toContain("subject_kind TEXT NOT NULL DEFAULT 'record'")
     expect(now.objects.filter(o => !before.objects.some(b => b.name === o.name)).map(o => o.name).sort())
-      .toEqual(['ai_run_events', 'ai_runs_shape_v1_insert', 'ai_runs_shape_v1_update', 'idx_ai_run_operations_ref', 'idx_ai_runs_open_subject', 'idx_ai_runs_revises', 'sqlite_autoindex_ai_run_events_1'])
+      .toEqual(['ai_run_events', 'ai_runs_shape_v1_insert', 'ai_runs_shape_v1_update', 'idx_ai_run_operations_ref', 'idx_ai_runs_open_subject', 'idx_ai_runs_revises', 'idx_ai_runs_subject', 'sqlite_autoindex_ai_run_events_1'])
     expect(now.eventKeys).toContainEqual(expect.objectContaining({ table: 'ai_runs', from: 'run_id', on_delete: 'CASCADE' }))
     expect(now.events.map(c => c.name)).toEqual(['company_id', 'run_id', 'seq', 'at', 'event', 'generation', 'state_after', 'code'])
   })

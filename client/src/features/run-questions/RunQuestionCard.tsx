@@ -5,7 +5,7 @@ import { STATE_BOX } from '../../shared/ui/stateStyles'
 import { useIpcEvent } from '../../shared/hooks/useIpcEvent'
 import { useSettledPress } from '../../shared/hooks/useSettledPress'
 import { useWhenVisible } from '../../shared/hooks/useWhenVisible'
-import { othersToAsk, RUN_QUESTION_WORDS as W, type RunQuestionPress, type ShownQuestion } from '../../../shared/run-questions'
+import { backWithPerson, othersToAsk, RUN_QUESTION_WORDS as W, type RunQuestionPress, type ShownQuestion } from '../../../shared/run-questions'
 import { wentBack } from '../../../shared/ai-turn-steps/ask-person'
 import { monthDay } from '../../../shared/minutes-app'
 import { RUN_ANSWER_MAX } from '../../../../shared/core/run-questions'
@@ -154,7 +154,13 @@ export function RunQuestionCard({ companyId, questionId, members, onOpenRecord, 
   const named = q.to !== null
   const takeBack = (label: string = W.takeBack, main = false) => <Press key={label} main={main} disabled={busy} onEarly={early} onPress={() => { void run({ kind: 'takeBack' }, () => ({ title: label === W.stop ? W.stopped : W.tookBack })) }}>{busy && main ? W.busy : label}</Press>
   const { question } = q
-  if (question === null) return wrap(<InfoCard label={W.label} state="attention" title={W.withheld} line={W.withheldLine} primary={takeBack(W.takeBack, true)}>{alert}</InfoCard>)
+  const stopReminding = q.reminders === 'on' && <Press disabled={busy} onEarly={early} onPress={() => { void run({ kind: 'stopReminders' }) }}>{W.stopReminding}</Press>
+  if (question === null) return wrap(<InfoCard label={W.label} state="attention" title={W.withheld} line={W.withheldLine} primary={takeBack(W.takeBack, true)} others={stopReminding}>{alert}</InfoCard>)
+
+  // Said before it is sent, and only then asked for.
+  const reminds = q.reminders === 'offered'
+  const reminders = reminds ? { reminders: true as const } : {}
+  const asks = (more: ReactNode) => (reminds || more) && <>{reminds && <span data-reminders className="block">{W.willRemind}</span>}{more}</>
 
   // What it does when it is not what one expects is in sight; else behind ［くわしく］, where the card has the press.
   const goesOn = (press: string) => q.aiGoesOn && W.aiGoesOn(press)
@@ -180,12 +186,15 @@ export function RunQuestionCard({ companyId, questionId, members, onOpenRecord, 
   const others = othersToAsk(q, members)
   const chosen = others.find(m => m.id === another)
   if (chosen) return card({
-    state: 'ask', title: W.ask(W.someone(chosen.name)), others: back,
-    primary: <Press key={chosen.id} main disabled={busy} onEarly={early} onPress={() => { void run({ kind: 'sendTo', member: chosen.id, question }, () => ({ title: W.sent })) }}>{busy ? W.busy : W.send}</Press>,
+    state: 'ask', title: W.ask(W.someone(chosen.name)), others: back, note: asks(null),
+    primary: <Press key={chosen.id} main disabled={busy} onEarly={early} onPress={() => { void run({ kind: 'sendTo', member: chosen.id, question, ...reminders }, () => ({ title: W.sent })) }}>{busy ? W.busy : W.send}</Press>,
   })
 
   if (writing && !byThemselves) return card({ state: 'ask', title: W.answerSelf, primary: putIn, others: back, note: W.whoReads }, answerBox)
-  if (q.state === 'open') return card({ state: 'awaiting', title: W.asking(to), line: W.since(monthDay(q.sentAt)), others: <>{own}{takeBack()}</>, note: goesOn(W.takeBack), more: withStays })
+  if (q.state === 'open') return card({
+    ...(backWithPerson(q) ? { state: 'attention', title: W.noAnswer(to) } : { state: 'awaiting', title: W.asking(to) }),
+    line: W.since(monthDay(q.sentAt)), others: <>{own}{stopReminding}{takeBack()}</>, note: goesOn(W.takeBack), more: withStays,
+  })
   if (q.state !== 'proposed') return card({
     state: 'attention', title: q.state === 'unknown' ? W.unknown(to) : W.notMine(to), note: goesOn(W.takeBack), more: withStays,
     ...(others.length > 0
@@ -193,8 +202,8 @@ export function RunQuestionCard({ companyId, questionId, members, onOpenRecord, 
       : { primary: <Button variant="primary" disabled={busy} onClick={() => setWriting(true)}>{W.answerSelf}</Button>, others: takeBack() }),
   })
   if (q.canSend) return card({
-    state: 'ask', title: W.ask(to), others: <>{own}{takeBack(W.stop)}</>, note: goesOn(W.stop),
-    primary: <Press main disabled={busy} onEarly={early} onPress={() => { void run({ kind: 'send', to: q.to, question }, () => ({ title: W.sent })) }}>{busy ? W.busy : W.send}</Press>,
+    state: 'ask', title: W.ask(to), others: <>{own}{takeBack(W.stop)}</>, note: asks(goesOn(W.stop)),
+    primary: <Press main disabled={busy} onEarly={early} onPress={() => { void run({ kind: 'send', to: q.to, question, ...reminders }, () => ({ title: W.sent })) }}>{busy ? W.busy : W.send}</Press>,
   })
   return card(
     { state: 'ask', title: !named ? W.findOut : q.canCopy ? W.askYourself(to) : W.askInOwnWords(to), primary: putIn, note: q.aiGoesOn ? `${W.whoReads}。${W.aiGoesOn(W.stop)}` : W.whoReads,

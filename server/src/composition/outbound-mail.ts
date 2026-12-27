@@ -60,6 +60,7 @@ export interface OutboundMailWiringDeps {
   reviewDoneAwaited: OutboundMailDeps['reviewDoneAwaited']
   /** The plugins' steps hear that the member sent what a run drafted. */
   sentOfRun: NonNullable<OutboundMailDeps['sentOfRun']>
+  onSent: NonNullable<OutboundMailDeps['onSent']>
 }
 
 export function wireOutboundMail(deps: OutboundMailWiringDeps) {
@@ -109,6 +110,7 @@ export function wireOutboundMail(deps: OutboundMailWiringDeps) {
     mailReadNow: deps.mailReadNow,
     reviewDoneAwaited: deps.reviewDoneAwaited,
     sentOfRun: deps.sentOfRun,
+    onSent: deps.onSent,
     chat: coreConnectors.roleProviders.chatSender,
     companyIds: () => repos.companies.allIds(),
     // 「返事を待つ」's default day counts the company's business days (task settings).

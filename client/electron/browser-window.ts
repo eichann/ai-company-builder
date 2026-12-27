@@ -30,7 +30,7 @@ import fs from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 import { dialog, nativeImage, screen, type BrowserWindow, type WebContents } from 'electron'
-import { createSiteGuards, type SecondWindow, type SignInHooks } from './browser-window-guards'
+import { createSiteGuards, receiveFiles, type SecondWindow, type SignInHooks } from './browser-window-guards'
 import { createPageDebugger, type PageGate } from './browser-window-gate'
 import { createSitePages, EMPTY_PAGE, NOT_PUT, type OperatedPage } from './browser-window-pages'
 import { insertText, pressAt, pressKey } from './browser-window-input'
@@ -38,11 +38,11 @@ import { SITE_WINDOW_MIN, SITE_WINDOW_SIZE, siteWindowPlace, type Rect } from '.
 import { windowShowing } from './browser-window-show'
 import { HELD_WINDOW_TITLES } from '../shared/browser-show/example-card'
 import { HELD_WINDOW_LOGIN_SCRIPT, heldWindow, type HeldQuestion } from './browser-send-hold'
-import type { BrowserSiteSetting } from '../../shared/core/browser-operation'
+import { browserStartUrl, type BrowserSiteSetting } from '../../shared/core/browser-operation'
 import type { BrowserSignInProvider } from '../../shared/core/browser-sign-ins'
 import { exploreAddressProblem, type BrowserLoginHelper } from '../../shared/core/plugin-browser-declaration'
 import {
-  BROWSER_WORDS, foreignFrameCount, isReadMethod, offSite, onSignInHost, type BrowserReadDecider, type BrowserWindowMode,
+  BROWSER_WORDS, foreignFrameCount, isReadMethod, navigationAllowed, offSite, onSignInHost, type BrowserReadDecider, type BrowserWindowMode,
 } from '../shared/browser-operation'
 import type { BrowserGateDecision, BrowserPreviewSurface, BrowserRunSurface, BrowserSessionRequest } from '../shared/browser-runner'
 import type { BrowserShell, BrowserWindowHandle, BrowserWindowSpec } from './features/browser/controller'
@@ -97,6 +97,9 @@ const RUN_WINDOW_LOAD_MS = 20_000
 
 /** A refused move is told to the person at most once in this long (a page retrying does not pile up notices). */
 const SIGN_IN_NOTICE_MS = 10_000
+
+/** The page a window shows, if it may stay on it (the site's host and limit), else where the site starts. */
+const shownOrStart = (site: BrowserSiteSetting, shown: string): string => (sameDomainPath(shown, site.host) !== null && navigationAllowed(site, shown, true) ? shown : browserStartUrl(site))
 
 /** Where the window opens, from ACB's own window — also while another app is in front (none: the system places it). */
 function placeBeside(acb: BrowserWindow | null | undefined): Rect | null {
@@ -350,7 +353,7 @@ export function createBrowserWindowShell(options: {
       })
       // Nothing loads before the session's connections are routed: the site's hosts or the refusing proxy.
       void (spec.loginFrom ? site.carryLogin(spec.loginFrom, spec.site.host) : Promise.resolve()).then(() => site.route(spec.site)).then(
-        () => { if (!win.isDestroyed() && state.contentsId === contentsId) return win.loadURL(spec.look ? EMPTY_PAGE : `https://${spec.site.host}/`) },
+        () => { if (!win.isDestroyed() && state.contentsId === contentsId) return win.loadURL(spec.look ? EMPTY_PAGE : browserStartUrl(spec.site)) },
         error => {
           log.warn(`[browser] the window's connections could not be limited; not opened (${error instanceof Error ? error.message : 'unknown'})`)
           revoke()
@@ -576,9 +579,9 @@ export function createBrowserWindowShell(options: {
       }
       /** Whatever the operator does in the page may have it send: what is asked of it then is made ready first (`during`). */
       const readyFor = (does: BrowserBrowseSurface & Required<Pick<BrowserBrowseSurface, 'attach'>>): BrowserBrowseSurface =>
-        ({ ...does, act: (...a) => pages.during(() => does.act(...a)), attach: (...a) => pages.during(() => does.attach(...a)) })
+        ({ ...does, act: (...a) => pages.during(() => does.act(...a), a[0]), attach: (...a) => pages.during(() => does.attach(...a)) })
       const browse: BrowserBrowseSurface = readyFor({
-        async enter(stopped, work) {
+        async enter(stopped, work, files) {
           finished = false
           if (closed() || pageDebugger.record.active()) return false
           if (!(await offSignIn())) return false
@@ -609,9 +612,7 @@ export function createBrowserWindowShell(options: {
           // The page is loaded afresh under the gate before the operator sees it (independent review): what the page held
           // open from the member's time — a WebSocket, a stream, a timer — is gone, so no press of the operator's can write
           // through it. A GET of the address it shows (else the site's start page); a load that does not end refuses the run.
-          const host = state.site.host
-          const shown = contents.getURL()
-          const url = spec.look ? `https://${host}${spec.look.path}` : sameDomainPath(shown, host) !== null ? shown : `https://${host}/`
+          const url = spec.look ? `https://${state.site.host}${spec.look.path}` : shownOrStart(state.site, contents.getURL())
           const kept = contents.navigationHistory.getActiveIndex()
           const opened = await openAfresh(url)
           if (opened === 'emptied') {
@@ -625,9 +626,12 @@ export function createBrowserWindowShell(options: {
             return false
           }
           browsing = opened === 'fresh' && browseReady()
+          // A run that may write has another use for the site's answers, and receives none.
+          if (browsing && files && !work) receiveFiles(state, files)
           return browsing
         },
         async leave() {
+          receiveFiles(state, null)
           pages.end()
           state.onRefused = null
           confirmed = null
@@ -643,9 +647,7 @@ export function createBrowserWindowShell(options: {
             let opened: 'fresh' | 'kept' | 'emptied' = 'kept'
             signIn.refusedTarget = null
             if (browseReady() && state.site) {
-              const host = state.site.host
-              const now = contents.getURL()
-              opened = await openAfresh(sameDomainPath(now, host) !== null ? now : `https://${host}/`)
+              opened = await openAfresh(shownOrStart(state.site, contents.getURL()))
             }
             if (opened !== 'fresh' || !browseReady()) { closeInstead(); return }
           }
@@ -710,13 +712,20 @@ export function createBrowserWindowShell(options: {
           /** Put in only when `said` is true: `lost` when it was never sent, failed when no answer came after it (it may be in). */
           const unsure = (said: unknown) => (said === NOT_PUT ? lost() : failed())
           if ((action.do === 'click' || action.do === 'type' || action.do === 'select' || action.do === 'scroll') && pages.changed()) return refused('moved')
-          if (action.do !== 'wait') actedOnPage = true
+          if (action.do !== 'wait') { actedOnPage = true; state.files?.over() }
           // A scroll is no new thing asked of the page: what a confirm's OK still holds back stays held back.
           if (action.do !== 'wait' && action.do !== 'scroll') okUnsent = null
+          /** Real input the run that receives files hears of right before it goes in; when none went in, there was no press. */
+          const pressing = (by: 'mouse' | 'key', enter: () => boolean): boolean => {
+            state.files?.press(at.contents.id, by)
+            const went = enter()
+            if (!went) state.files?.over()
+            return went
+          }
           /** A press whose page may have its one confirm answered OK. */
           const press = (x: number, y: number): boolean => {
             pressMayOk = at.contents
-            return pressAt(at, x, y)
+            return pressing('mouse', () => pressAt(at, x, y))
           }
           /** The element the click reached: asked a few times (the input reaches the page a moment later), before the page settles. */
           const reached = async (): Promise<BrowserActResult['pressed']> => {
@@ -784,7 +793,7 @@ export function createBrowserWindowShell(options: {
               // Only an address of the operated domain (the window's navigation rule refuses any other as well).
               const host = state.site?.host
               const url = host ? `https://${host}${action.path}` : ''
-              if (!host || sameDomainPath(url, host) === null) return failed()
+              if (!host || sameDomainPath(url, host) === null || !navigationAllowed(state.site!, url, true)) return failed()
               // An address is the window's own to go to: the site's second window is done with.
               pages.closeSecond()
               const now = contents.getURL()
@@ -809,7 +818,7 @@ export function createBrowserWindowShell(options: {
               if (!aimed.ok) return at.still() ? refused(aimed.why) : lost()
               const enter = action.key === 'Enter'
               if (enter) pressMayOk = at.contents
-              if (!pressKey(at, action.key)) return lost()
+              if (!pressing('key', () => pressKey(at, action.key))) return lost()
               // The button Enter pressed (a form's own too), when it pressed one.
               const clicked = enter ? await reached() : undefined
               if (clicked !== 'none') pressed = clicked
@@ -980,7 +989,7 @@ export function createBrowserWindowShell(options: {
         const settled = () => AbortSignal.timeout(BROWSER_BROWSE_LIMITS.settleMs)
         const held = heldWindow(record, {
           site: spec.site.host,
-          sample: () => `https://${spec.site.host}/?acb=${randomUUID()}`,
+          sample: () => `${browserStartUrl(spec.site)}?acb=${randomUUID()}`,
           empty: async () => (await withoutWorker(settled())) && (await loadDocument(EMPTY_PAGE, settled())),
           cutOff: () => site.routeNowhere(),
           trySend: async url => {
@@ -990,7 +999,7 @@ export function createBrowserWindowShell(options: {
             ])
           },
           connect: () => site.route(spec.site),
-          open: () => loadDocument(`https://${spec.site.host}/`, settled()),
+          open: () => loadDocument(browserStartUrl(spec.site), settled()),
           stay: () => contents.stop(),
           heard: () => Promise.race([pageDebugger.heard(), new Promise<void>(resolve => setTimeout(resolve, HELD_HEARD_MS))]),
           ask: (about, signal) => options.askSend?.(win, about, signal) ?? Promise.resolve(false),
@@ -1034,7 +1043,7 @@ export function createBrowserWindowShell(options: {
           // A sign-in page the admin has just removed: no recording goes on there, and the window goes back to the site.
           if (!contents.isDestroyed() && offSite(state, contents.getURL()) && !onSignInHost(state.signIns, contents.getURL())) {
             pageDebugger.endForSignIn()
-            void contents.loadURL(`https://${changed.host}/`).catch(() => { /* refused or offline: the window says so */ })
+            void contents.loadURL(browserStartUrl(changed)).catch(() => { /* refused or offline: the window says so */ })
           }
           void site.route(changed).catch(() => {
             log.warn('[browser] the window\'s connections could not be limited to the changed site; closed')

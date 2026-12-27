@@ -5,6 +5,7 @@
 import { createDriveTools, type DrivePicking } from '../features/google/drive'
 import { createInboxTools } from '../features/inbox/tools'
 import { createFreeSlotsTools } from '../features/calendar/free-slots-tool'
+import { createWorkStoryTools } from '../features/work-stories/tools'
 import { createTaskWaitTools } from '../features/ai-turns/task-wait-tools'
 import { createJobReportTools, createJobStepTools } from '../features/ai-turns/job-report-tool'
 import { createOutsideWorkTools } from '../features/ai-turns/outside-work-tools'
@@ -23,6 +24,7 @@ import { askProposalProvider } from './ask-proposal-tool'
 import { handProposalProvider } from './hand-proposal-tool'
 import { workProposalProvider } from './work-proposal-tool'
 import { paragraphProposalProvider } from './paragraph-proposal-tool'
+import { reminderToolsProvider, type ReminderToolDeps } from '../features/reminders/tools'
 import type { ParagraphRewrites } from '../features/plugins/paragraph-rewrites'
 
 export interface RecordToolProviderDeps {
@@ -58,6 +60,8 @@ export interface RecordToolProviderDeps {
   driveMade?: (companyId: string, conversationId: string, put: { fileId: string; putId: string; fromPrivate: boolean }) => void
   /** 「段落の書き換え案」 (features/plugins/paragraph-rewrites.ts): a step's made file's paragraph, proposed as a card. Absent: none. */
   paragraphRewrites?: Pick<ParagraphRewrites, 'read' | 'propose'>
+  /** 任せた催促 (features/reminders/tools.ts), read and shown in the member's own turns. Absent: neither tool. */
+  reminders?: ReminderToolDeps
 }
 
 /** The turn the tools are for: its company and the consultation's company folder. */
@@ -132,6 +136,8 @@ export function recordToolProviders(deps: RecordToolProviderDeps, turn: RecordTo
   // A task's wait that is over (ai-turns.md): the wait-over step's one read of its task.
   providers.push((access, signal) => createTaskWaitTools(access, signal))
   // lane C ▲
+  // 「仕事の説明」. Only in a company that turned it on: `FEATURE_TOOLS.workStories` (shared/core/features.ts) keeps them out elsewhere.
+  providers.push((access, signal) => Promise.resolve(createWorkStoryTools(access, signal)))
   // The turn's own reads, handed in with its narrowing (features/chat/narrowed-turn.ts: とまり's and a handed consultation's
   // carry their 「頼む案」).
   if (turn.reads) providers.push(...turn.reads)
@@ -150,6 +156,8 @@ export function recordToolProviders(deps: RecordToolProviderDeps, turn: RecordTo
   if (turn.onAppCard) providers.push(workProposalProvider(turn.companyId, { conversationId: turn.conversationId ?? null, onAppCard: turn.onAppCard }))
   // A paragraph of what a plugin's step made (提案書…): the AI proposes, the member's press on the card rewrites it (段10).
   if (turn.onAppCard && deps.paragraphRewrites) providers.push(paragraphProposalProvider(turn.companyId, deps.paragraphRewrites, { conversationId: turn.conversationId ?? null, onAppCard: turn.onAppCard }))
+  // 任せた催促: read, or shown for the member to stop; only in a turn the member started (the provider asks).
+  if (deps.reminders) providers.push(reminderToolsProvider(turn.companyId, deps.reminders, turn.onAppCard))
   // A scheduled job's run (jobs.md): its one report, only in the consultation main holds the run for.
   const report = turn.conversationId ? deps.jobReport?.(turn.conversationId) ?? null : null
   if (report) providers.push(() => Promise.resolve(createJobReportTools(report)))
