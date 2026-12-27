@@ -18,7 +18,7 @@ export function cellNumber(cell: string): { value: number; signed: boolean } | n
   return size === text ? { value, signed: value < 0 } : { value: -value || 0, signed: true }
 }
 
-/** How a cell that is no plain number is written: its number as N. `number`: that number, without a sign; null: none, or one no sum may take as it is (a scale: 1.2万, 12%). */
+/** How a cell that is no plain number is written: its number as N. `number`: that number, without a sign; null: none, or one no sum may take as it is (a scale: 1.2万, 12%, 500K). */
 export interface CellShape { shape: string; number: number | null }
 /** Null: more than one number, one that cannot be read for certain, or letters on it (A1200): nobody can say what to do with it. */
 export function cellShape(cell: string): CellShape | null {
@@ -31,10 +31,10 @@ export function cellShape(cell: string): CellShape | null {
   if (number === null || /\p{Script=Latin}-?$/u.test(text.slice(0, run.index))) return null
   const after = text.slice(run.index + run[0].length)
   const shape = `${text.slice(0, run.index)}N${after}`
-  return { shape, number: saysScale(shape) || /^ ?[十百千万億兆割分厘%‰]/.test(after) ? null : number }
+  return { shape, number: saysScale(shape) || /^ ?(?:[十百千万億兆割分厘%‰]|[KMB]n?(?!\p{Script=Latin}))/iu.test(after) ? null : number }
 }
-/** A minus of some kind is right before the number (取消 -N円, ▼N): adding it might mean either. */
-export const saysMinus = (shape: string): boolean => /[-△▲▽▼] ?(?:\p{Sc} ?)?\(?(?:\p{Sc} ?)?N/u.test(shape)
+/** A minus of some kind is right before the number or after it (取消 -N円, ▼N, マイナスN, N-): adding it might mean either. */
+export const saysMinus = (shape: string): boolean => /(?:[-△▲▽▼]|マイナス) ?(?:\p{Sc} ?)?\(?(?:\p{Sc} ?)?N|N(?: ?円)?-(?![\p{L}\p{N}])/u.test(shape)
 /** An amount by the look of it: with a currency or in brackets. */
 export const saysAmount = (cell: string): boolean => { const s = cellShape(cell); return s !== null && s.number !== null && /\p{Sc}|N ?円|^\(N\)$/u.test(s.shape) }
 

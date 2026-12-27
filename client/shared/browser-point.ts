@@ -459,20 +459,22 @@ function plainNumber(words: string): number | null {
   // Digits by themselves may be no amount: one that would be written otherwise (1.10) stays as it is.
   return run === words && !run.includes(',') && String(Number(run)) !== run ? null : wholeNumber(words)
 }
+/** A cell's own words: without the marks the page's reading puts around a link's. Two links in one cell are two things, and stay marked. */
+const cellWords = (cell: string): string => said(cell).replace(/^([^‹›]*)‹([^‹›]*)›([^‹›]*)$/, '$1$2$3').trim()
 /** The number `cell` is the whole of, with its sign, currency and counter (-¥1,200, 1.10, 48件); null: anything else is there too. */
 export function wholeNumber(cell: string): number | null {
-  const m = PLAIN_NUMBER.exec(said(cell))
+  const m = PLAIN_NUMBER.exec(cellWords(cell))
   const value = m && numberOf(m[4])
   return value === null ? null : value * (m![1] ?? m![2] ?? m![3] ? -1 : 1) || 0
 }
-/** The identifier `cell` is the whole of, every letter and digit kept (0012), a link's or a bracket's marks around it aside; null: a word is there too. */
+/** The identifier `cell` is the whole of, every letter and digit kept (0012), a bracket's marks around it aside; null: a word is there too. */
 export function wholeCode(cell: string): string | null {
-  const text = said(cell).replace(/^[‹『「〔]/, '').replace(/[›』」〕]$/, '')
+  const text = cellWords(cell).replace(/^[『「〔]/, '').replace(/[』」〕]$/, '')
   return CODE.test(text) ? text : null
 }
 /** The day (YYYY-MM-DD) `cell` is the whole of, its weekday and time aside; null for one without a year, or told by the clock of elsewhere (…Z). */
 export function wholeDay(cell: string): string | null {
-  const text = said(cell)
+  const text = cellWords(cell)
   const [day] = text.matchAll(DATE_RE)
   return day?.index === 0 && /^ ?日?(?: ?\([日月火水木金土]\))?(?:[T ]?\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?)?$/.test(text.slice(day[0].length)) ? dateFieldValue('date', day[0]) : null
 }
