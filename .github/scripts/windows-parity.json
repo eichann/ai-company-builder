@@ -190,15 +190,6 @@
       ]
     }
   ],
-  "tests/doc-frame-electron.test.ts": [
-    {
-      "kind": "app",
-      "why": "a document that loads takes the keyboard from the app",
-      "tests": [
-        "a document never takes the keyboard by itself (its load, focus(), autofocus), hidden or shown; a click gives it the keyboard"
-      ]
-    }
-  ],
   "tests/handoff.test.ts": [
     {
       "kind": "app",

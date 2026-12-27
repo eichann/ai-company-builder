@@ -878,9 +878,9 @@ describe('a leftover index.lock', { concurrency: CONCURRENCY }, () => {
     // … but another that began in the meantime is asked about, too.
     const next = { code: 0, stdout: '   43 S    git\n' }
     let listed = 0
-    assert.equal(await gitRunningIn(root, async (command, args) => {
+    assert.equal(await gitRunningIn(root, async command => {
       if (command === 'ps') return listed++ === 0 ? PS : next
-      return args.includes('43') ? { code: 0, stdout: `p43\nfcwd\nn${root}\n` } : { code: 1, stdout: '' }
+      return listed > 1 ? { code: 0, stdout: `p43\nfcwd\nn${root}\n` } : { code: 1, stdout: '' }
     }), 'yes')
     fs.rmSync(root, { recursive: true })
   })

@@ -22,6 +22,7 @@ import { createIdentityService } from '../services/identities'
 import { createInboxService, type InboxDeps } from '../services/mail'
 import { createAcbSends, sentByAcb, ACB_SEND_WINDOW_AFTER_MS, ACB_SEND_WINDOW_BEFORE_MS } from '../services/mail'
 import type { IncomingMessage } from '../../shared/types/inbox'
+import type { CoreConnectorsWiring } from './connectors'
 import { createOperationsDoor, type OperationsDoorDeps } from '../services/operations'
 import type { PluginShelf } from '../services/plugins'
 import type { SlackSignal } from '../services/slack-events'
@@ -62,6 +63,8 @@ export interface InboxLaneDeps {
   onSlackSignal?: (listen: (signal: SlackSignal) => void) => void
   /** Lane A's mail sources by connector id (Gmail): the server clock's poll reads through them. */
   inboxSources?: Record<string, InboxSource>
+  /** The core role `mail`'s read: a sent mail's own copy, for its real number. */
+  mailReader: CoreConnectorsWiring['roleProviders']['mailReader']
   /** The core role 「予定を読む・入れる」's write (a meeting time her reply settled, on her own calendar). */
   calendarWriter?: CalendarWriter
   /** Her own calendar's taken times, read right before an event is put (with `calendarWriter`). */
@@ -185,6 +188,10 @@ export function wireInboxLane(deps: InboxLaneDeps) {
     pluginNotifiers: deps.pluginShelf ? pluginNotifiersOf(deps.companyData, deps.pluginShelf) : undefined,
     threadUnreadable: deps.threadUnreadable,
     stoppedRun: deps.stoppedRun,
+    sentMailNumber: async (companyId, userId, providerMessageId) => {
+      const copy = await deps.mailReader.getMessage(companyId, userId, providerMessageId)
+      return copy.ok ? { ok: true, number: copy.value.messageIdHeader } : copy
+    },
     sentByAcb: acbSentFor(deps.companyData, () => deps.clock.nowMs()),
     calendarWritable: replySchedules ? deps.calendarWritable : undefined,
     onScheduleRead: replySchedules ? (companyId, interactionId) => replySchedules.onScheduleRead(companyId, interactionId) : undefined,

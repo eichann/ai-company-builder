@@ -113,7 +113,7 @@ export function createInboxOwnReply(ctx: InboxContext) {
      */
     afterSeenFirst(companyId: string, reporterId: string, raw: IncomingMessage, schedule: DraftSchedule): void {
       const handle = handleOf(companyId)
-      const known = handle.inbox.message(raw.channel, raw.messageId)
+      const known = ctx.seenMessage(handle, reporterId, raw)
       const row = known?.direction === 'out' ? handle.inbox.schedule(known.interactionId) : null
       // …and only while it is her newest message there: a reply she sent after it (a correction) is what counts.
       const newestOut = known ? handle.inbox.messagesOf(known.interactionId).filter(x => x.direction === 'out').at(-1) : undefined
