@@ -29,6 +29,11 @@ export interface StepArrivalRepository {
   take(row: Pick<StepArrivalRow, 'id' | 'pluginId' | 'step' | 'kind' | 'sourceId' | 'occurredAt' | 'receivedAt'>): boolean
   /** Whether this was taken for the step already. */
   taken(at: Pick<StepArrivalRow, 'pluginId' | 'step' | 'kind' | 'sourceId'>): boolean
+  /**
+   * Forgets one that an older server ended because it did not know its kind (`STEP_OFF`) and nothing was begun of, so that it
+   * can be taken anew; whether there was one. For a kind that is never ended so by a server that knows it.
+   */
+  forgetUnknown(at: Pick<StepArrivalRow, 'pluginId' | 'step' | 'kind' | 'sourceId'>): boolean
   /** Takes back a waiting row nothing was begun of. */
   untake(id: string): void
   byId(id: string): StepArrivalRow | null
@@ -50,4 +55,6 @@ export interface StepArrivalRepository {
   end(id: string, as: { state: 'done'; reason: null } | { state: 'stopped'; reason: string }, at: string): boolean
   /** Rows stopped at or after `since`, by step and reason. */
   stoppedCounts(pluginId: string, since: string): Array<{ step: string; reason: string; count: number }>
+  /** Rows of this kind that came at or before `until`, wait and have had no run, by step. */
+  unbegunCounts(pluginId: string, kind: string, until: string): Array<{ step: string; count: number }>
 }

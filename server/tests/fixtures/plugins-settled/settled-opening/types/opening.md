@@ -12,5 +12,6 @@ final: [opened]
 actions:
   note_repairs: { label: 直す所を書く, from: [checking], to: null, who: [assignee, ai], args: { repairs: text } }
   open:         { label: 開けた, from: [checking], to: opened, who: [assignee] }
+  check_again:  { label: もう一度点検する, from: [opened], to: checking, who: [assignee] }
 ---
 # 開店の準備

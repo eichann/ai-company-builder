@@ -1,5 +1,5 @@
 /**
- * How a step that starts once all that belongs to a record is over is declared (`when: { all_settled: { of, by }, about, state }`)
+ * How a step that starts once all that belongs to a record is over is declared (`when: { all_settled: { of, by, about, state } }`)
  * and what it is ended by at once (services/plugins/step-settled.ts). Guards (each mutation-checked):
  * - what could never start, or would write or read elsewhere than its record and what belongs to it, is refused where it is written;
  * - the field that says which record each belongs to is not changed once made;
@@ -38,13 +38,14 @@ describe('as declared', () => {
     expect([isSettledStep(step), isArrivalStep(step), isTriggeredStep(step), isStateStep(step)]).toEqual([true, true, false, false])
   })
 
-  const WHEN = '{ all_settled: { of: quote, by: request }, about: request, state: collecting }'
+  const WHEN = '{ all_settled: { of: quote, by: request, about: request, state: collecting } }'
   for (const [what, edit, said] of [
-    ['another shape', ['plugin', WHEN, '{ all_settled: quote, about: request, state: collecting }'], 'の形で書いてください'],
+    ['another shape', ['plugin', WHEN, '{ all_settled: quote }'], 'の形で書いてください'],
     ['a word it does not know', ['plugin', 'state: collecting }', 'state: collecting, after: 3d }'], 'after'],
+    ['the record and its state beside it', ['plugin', WHEN, '{ all_settled: { of: quote, by: request }, about: request, state: collecting }'], '知らない項目「about」'],
     ['a type that is not the plugin\'s', ['plugin', 'of: quote,', 'of: task,'], 'of（数える記録の型）'],
     ['`missed`', ['plugin', '    start: ai_turn', '    missed: skip\n    start: ai_turn'], 'missed は、全部そろったら始まる手順には書けません'],
-    ['a field that does not point at the record', ['plugin', 'by: request }', 'by: amount }'], '親を指す欄「amount」'],
+    ['a field that does not point at the record', ['plugin', 'by: request,', 'by: amount,'], '親を指す欄「amount」'],
     ['a field an action changes later', ['quote', 'to: received, who: [anyone] }', 'to: received, who: [anyone], args: { request: record } }'], '作る時にだけ決めてください'],
     ['nothing that ends', ['quote', 'final: [received, declined, given_up]', 'final: []'], 'いつまでも「全部済んだ」になりません'],
     ['a state there is not', ['plugin', 'state: collecting }', 'state: gathering }'], '状態「gathering」'],

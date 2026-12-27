@@ -140,7 +140,7 @@ export interface PluginStepDeps {
   /** The emergency stop in force for the member (`agentStops.policyFor`): while it covers an unattended run, the clock begins and tells nothing. */
   aiStops?: (member: Member) => AiStopPolicyLike
   /** The steps started by what arrives from outside (`when: { outside }`, step-arrivals.ts): how one runs, for whom, and who is told. */
-  arrivals: Pick<StepArrivalDeps, 'ids' | 'transactions' | 'oneStepFrom' | 'readByAllReadersOf' | 'runsByItself' | 'claimRun' | 'tell'>
+  arrivals: Pick<StepArrivalDeps, 'ids' | 'transactions' | 'oneStepFrom' | 'readByAllReaders' | 'runsByItself' | 'claimRun' | 'tell'>
   /** What a step's `opens_on` needs. Absent: nothing opens by itself. */
   opening?: {
     /** The record engine's create (its `create_who`, places and audiences) under the id given; an id already taken makes nothing. */
@@ -233,6 +233,15 @@ export function createPluginStepService(deps: PluginStepDeps) {
     if (!row || row.removedAt !== null || !recordReader(member, handle.scopes.listWithRules()).record(row)) return null
     const s = handle.records.states([recordId])[0]
     return { row, state: s?.state ?? '', fields: parseFields(s?.fields), version: s?.version ?? 0 }
+  }
+
+  /** Whether the member may read every one of these now: `readable`, asked of many at once. */
+  function readsAll(member: Member, recordIds: readonly string[]): boolean {
+    const handle = companyData.forCompany(member.companyId)
+    const ids = [...new Set(recordIds)]
+    const reader = recordReader(member, handle.scopes.listWithRules())
+    const rows = ids.every(id => RECORD_ID_RE.test(id)) ? handle.records.byIds(ids) : []
+    return rows.length === ids.length && rows.every(r => r.removedAt === null && reader.record(r))
   }
 
   /** The company's setting of a step (absent: the button, the folder from the label). */
@@ -1258,7 +1267,7 @@ export function createPluginStepService(deps: PluginStepDeps) {
   }
   /** A step started by what arrives from outside: one turn per arrival, of its record's assignee (step-arrivals.ts). */
   const arrivals = createStepArrivals({
-    ...deps.arrivals, companyData, clock, shelf, arrivalSteps, readable, memberOf: (companyId, userId) => deps.memberOf?.(companyId, userId) ?? null,
+    ...deps.arrivals, companyData, clock, shelf, arrivalSteps, readable, readsAll, memberOf: (companyId, userId) => deps.memberOf?.(companyId, userId) ?? null, membersOf: companyId => deps.membersOf?.(companyId) ?? [],
     pinForRun: (member, recordId, runStep) => service.pinForRun(member, recordId, runStep), stepToCorrect: (member, recordId, runStep) => service.stepToCorrect(member, recordId, runStep),
     claimRefusal: (member, recordId, runStep) => service.claimRefusal(member, recordId, runStep),
   })

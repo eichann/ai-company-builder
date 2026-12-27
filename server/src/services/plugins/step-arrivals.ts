@@ -22,7 +22,7 @@ import type { TypeDefinition } from '../../../shared/core/record-types'
 import { STEP_ARRIVAL_WAIT_MS } from '../../../shared/core/triggers'
 import type { AiRunView } from '../../../shared/types/ai-runs'
 import type { PluginStepOnRecord } from '../../../shared/types/plugins'
-import type { StepArrivalClaimed, StepArrivalCount, StepArrivalSignal, StepArrivalTurn } from '../../../shared/types/step-arrivals'
+import type { StepArrivalClaimed, StepArrivalCount, StepArrivalCounts, StepArrivalSignal, StepArrivalTurn } from '../../../shared/types/step-arrivals'
 import type { AiRunRow } from '../../ports/ai-runs'
 import type { Clock, IdGenerator } from '../../ports/clock'
 import type { CompanyData, CompanyDataSource } from '../../ports/company-data'
@@ -35,7 +35,7 @@ import { ok, refuse, type Outcome, type Refusal } from '../outcome'
 import { parsePluginRunStep } from '../plugin-operation-checks'
 import { PLUGINS_FORBIDDEN } from './plugin-service-common'
 import type { PluginShelf } from './plugin-shelf'
-import { childrenOf, enteredAt, judgeSettled, settledRecords, settledSource, type SettledVerdict } from './step-settled'
+import { belongingTo, enteredAt, judgeSettled, settledSource, type Belonging, type SettledVerdict } from './step-settled'
 
 /** How many of a step's arrivals one person's AI starts in a company day; the rest wait. */
 export const STEP_ARRIVALS_PER_DAY = 20
@@ -119,7 +119,8 @@ export interface InstalledArrivalStep<S extends ArrivalStep = ArrivalStep> {
   child: TypeDefinition | null
 }
 const onOutside = (s: InstalledArrivalStep): s is InstalledArrivalStep<OutsideStep> => isOutsideStep(s.step)
-const onSettled = (s: InstalledArrivalStep): s is InstalledArrivalStep<SettledStep> & { child: TypeDefinition } => isSettledStep(s.step) && s.child !== null
+type InstalledSettledStep = InstalledArrivalStep<SettledStep> & { child: TypeDefinition }
+const onSettled = (s: InstalledArrivalStep): s is InstalledSettledStep => isSettledStep(s.step) && s.child !== null
 
 const SETTLED = 'all_settled'
 /** Never stored: nothing is kept of what was not begun. */
@@ -129,8 +130,11 @@ interface RowNow { verdict: ArrivalVerdict; matches: readonly string[] }
 const withRecord = (v: SettledVerdict, recordId: string | null): ArrivalVerdict =>
   v.kind === 'turn' ? (recordId ? { ...v, recordId } : { kind: 'drop', unread: false }) : v.kind === 'wait' ? { ...v, recordId } : v
 
-/** Whom to tell that a step did not start: once a company day per step and `why`. */
-interface ArrivalNotStarted { userId: string; pluginId: string; step: string; why: 'several' | 'unbegun' | 'left' | 'unread' }
+/**
+ * Whom to tell that a step did not start. What arrived from outside: once a company day per step and `why`, naming no
+ * record. What is about one record that came to wait (`of`, the row's `sourceId`): once for that time.
+ */
+interface ArrivalNotStarted { userId: string; pluginId: string; step: string; why: 'several' | 'unbegun' | 'left' | 'unread' | 'unassigned'; of: string | null }
 
 export interface StepArrivalDeps {
   companyData: CompanyDataSource
@@ -142,17 +146,20 @@ export interface StepArrivalDeps {
   arrivalSteps: (companyId: string) => InstalledArrivalStep[]
   /** The record as the member may read it now; null when not (or removed). */
   readable: (member: Member, recordId: string) => { row: { type: string; title: string }; state: string } | null
+  /** The same of many at once: whether the member may read every one. */
+  readsAll: (member: Member, recordIds: readonly string[]) => boolean
   pinForRun: (member: Member, recordId: string, runStep: string) => Promise<Outcome<PluginStepProcedurePin>>
   /** Why the step does not go on with that record now, as for a record's own turn (its Skill taken over, its meeting put elsewhere); null: it does. */
   claimRefusal: (member: Member, recordId: string, runStep: string) => Refusal | null
   stepToCorrect: (member: Member, recordId: string, runStep: string) => PluginStepOnRecord | null
   memberOf: (companyId: string, userId: string) => Member | null
+  membersOf: (companyId: string) => Member[]
   /** The company and the member let the AI go on by itself, this step included. */
   runsByItself: (companyId: string, userId: string, runStep: string) => boolean
   /** The record and those one step from it, as the member is shown them, the record fields of `types` counted (services/records.ts `oneStepFrom`). */
   oneStepFrom: (member: Member, recordId: string, types: readonly string[]) => ReadonlySet<string>
-  /** Of these records, the ones everyone who reads the first reads too (services/records.ts). */
-  readByAllReadersOf: (companyId: string, recordId: string, others: readonly string[]) => string[]
+  /** Of these records, the ones everyone who reads the first reads too, for several asked in one breath (services/records.ts). */
+  readByAllReaders: (companyId: string) => (recordId: string, others: readonly string[]) => string[]
   /** services/ai-runs.ts `claimArrival`. */
   claimRun: (member: Member, asked: { arrivalId: string; step: string; deviceId: unknown; conversationId: unknown }, appBuild: string | null) => Promise<Outcome<{ run: AiRunView; created: boolean }>>
   /** The notices (services/notifications.ts), each under its key: `noticeText` says what one says. */
@@ -234,8 +241,8 @@ export function createStepArrivals(deps: StepArrivalDeps) {
     return row => { const h = heard.get(row.id); return { listens: !!h, matches: h ? found.get(h.value) ?? [] : [] } }
   }
 
-  /** Whether all that belongs to the row's record is over, by the same entry, and whom that concerns. */
-  function settledNow(handle: CompanyData, s: InstalledArrivalStep | undefined, row: Pick<StepArrivalRow, 'id' | 'sourceId' | 'recordId'>, isOver?: (recordId: string) => boolean): RowNow {
+  /** Whether all that belongs to the row's record is over, by the same entry, and whom that concerns; `own`: what belongs to it, looked up with the others'. */
+  function settledNow(handle: CompanyData, s: InstalledArrivalStep | undefined, row: Pick<StepArrivalRow, 'id' | 'sourceId' | 'recordId'>, own?: Belonging, readByAll = deps.readByAllReaders(handle.companyId)): RowNow {
     const recordId = row.recordId
     const run = newestRun(handle, row)
     const started = (movedOn: boolean, removed: boolean) => run && { userId: run.userId, movedOn, removed }
@@ -244,12 +251,12 @@ export function createStepArrivals(deps: StepArrivalDeps) {
     const state = handle.records.byIds([recordId]).length > 0 ? handle.records.states([recordId])[0] : undefined
     const entry = state?.state === when.state ? enteredAt(handle.records.ledger(recordId), when.state) : null
     const inEntry = entry !== null && settledSource(recordId, entry) === row.sourceId
-    // Begun: more may come. Not begun: one question decides most, before the longer one of who reads them all.
-    const settled = run !== null || (inEntry && (isOver ? isOver(recordId) : settledRecords(handle, when, s.child, [recordId]).length === 1))
-    const children = settled ? childrenOf(handle, when, recordId) : []
+    // Begun: more may come. Not begun: what is not over is not asked who reads them all.
+    const settled = run !== null || (inEntry && own?.settled === true)
+    const children = settled ? (own ? own.ids : []) : []
     const assignee = fieldsOf(state?.fields).assignee
     const verdict = judgeSettled({
-      listens: true, inEntry, settled, allRead: settled && children !== null && deps.readByAllReadersOf(handle.companyId, recordId, children).length === children.length,
+      listens: true, inEntry, settled, allRead: settled && children !== null && readByAll(recordId, children).length === children.length,
       assignee: typeof assignee === 'string' && assignee !== '' ? assignee : null,
       started: run && started(!inEntry && state !== undefined && closedByIt(handle, recordId, run.id), handle.records.removedFrom({ of: when.of, by: when.by, id: recordId, since: run.createdAt })),
     })
@@ -262,9 +269,10 @@ export function createStepArrivals(deps: StepArrivalDeps) {
     const seen = lookOutside(handle, installed, outside)
     const settled = rows.filter(r => r.kind === SETTLED && r.recordId !== null)
     const s = settled.length > 0 ? stepOf(installed, settled[0]) : undefined
-    const over = new Set(s && onSettled(s) ? settledRecords(handle, s.step.when, s.child, settled.map(r => r.recordId as string)) : [])
+    const own = s && onSettled(s) ? belongingTo(handle, s.step.when, s.child, settled.map(r => r.recordId as string)) : new Map<string, Belonging>()
+    const readByAll = settled.length > 0 ? deps.readByAllReaders(handle.companyId) : undefined
     return row => {
-      if (row.kind === SETTLED) return settledNow(handle, stepOf(installed, row), row, id => over.has(id))
+      if (row.kind === SETTLED) return settledNow(handle, stepOf(installed, row), row, own.get(row.recordId ?? ''), readByAll)
       const { listens, matches } = seen(row)
       return { verdict: outsideVerdict(handle, row, listens, matches), matches }
     }
@@ -272,18 +280,24 @@ export function createStepArrivals(deps: StepArrivalDeps) {
   /** One row as everything stands now (reads only). */
   const now = (companyId: string, row: StepArrivalRow): RowNow => look(companyData.forCompany(companyId), deps.arrivalSteps(companyId), [row])(row)
 
-  const reads = (member: Member, recordIds: readonly string[]): boolean => recordIds.every(id => deps.readable(member, id) !== null)
-  const noticeKey = (n: ArrivalNotStarted) => `${NOTICE_KIND}:${n.why}:${n.pluginId}:${n.step}:${companyNow(clock.nowMs(), DEFAULT_COMPANY_TIME_ZONE).slice(0, 10)}`
+  const reads = (member: Member, recordIds: readonly string[]): boolean => deps.readsAll(member, recordIds)
+  const noticeKey = (n: Omit<ArrivalNotStarted, 'userId'>) => `${NOTICE_KIND}:${n.why}:${n.pluginId}:${n.step}:${n.of ?? companyNow(clock.nowMs(), DEFAULT_COMPANY_TIME_ZONE).slice(0, 10)}`
   const tell = (companyId: string, told: readonly ArrivalNotStarted[]) => { if (told.length > 0) deps.tell(companyId, told.map(n => ({ userId: n.userId, key: noticeKey(n) }))) }
-  /** Who looks at what did not start: never someone who does not read every record it could be about. */
-  function toTell(companyId: string, row: Pick<StepArrivalRow, 'id' | 'pluginId' | 'step'>, reason: string, matches: readonly string[]): ArrivalNotStarted[] {
+  /** Of these people, those to tell: not told yet, and reading every record it could be about. */
+  function readingAll(companyId: string, n: Omit<ArrivalNotStarted, 'userId'>, matches: readonly string[], people: readonly string[]): ArrivalNotStarted[] {
+    const had = new Set(companyData.forCompany(companyId).notifications.usersWithKey(noticeKey(n)))
+    return [...new Set(people)].filter(u => { const m = had.has(u) ? null : deps.memberOf(companyId, u); return m !== null && reads(m, matches) }).map(userId => ({ ...n, userId }))
+  }
+  /** Who looks at what did not start: the assignee of the record it is about, or of each it could be about. */
+  function toTell(companyId: string, row: Pick<StepArrivalRow, 'id' | 'pluginId' | 'step' | 'kind' | 'sourceId' | 'recordId'>, reason: string, matches: readonly string[]): ArrivalNotStarted[] {
     const begun = () => newestRun(companyData.forCompany(companyId), row) !== null
     const why = reason === UNREAD ? 'unread' as const : reason === 'SEVERAL_RECORDS' ? 'several' as const : !LEFT_TO_A_PERSON.includes(reason) ? null : begun() ? 'left' as const : 'unbegun' as const
     // As many as are looked up at once: there may be more, so nobody is known to read them all.
-    if (!why || matches.length === 0 || matches.length >= MATCHED_AT_ONCE) return []
-    const assignees = companyData.forCompany(companyId).records.states([...matches]).map(s => fieldsOf(s.fields).assignee).filter((u): u is string => typeof u === 'string' && u !== '')
-    return [...new Set(assignees)].filter(u => { const m = deps.memberOf(companyId, u); return m !== null && reads(m, matches) })
-      .map(userId => ({ userId, pluginId: row.pluginId, step: row.step, why }))
+    if (!why || matches.length === 0 || (row.kind !== SETTLED && matches.length >= MATCHED_AT_ONCE)) return []
+    // What belongs to a record is other people's work: only the record's own person goes on with it.
+    const about = row.kind === SETTLED ? [row.recordId as string] : [...matches]
+    const assignees = companyData.forCompany(companyId).records.states(about).map(s => fieldsOf(s.fields).assignee).filter((u): u is string => typeof u === 'string' && u !== '')
+    return readingAll(companyId, { pluginId: row.pluginId, step: row.step, why, of: row.kind === SETTLED ? row.sourceId : null }, matches, assignees)
   }
   /** Writes what a verdict says of a waiting row; answers whom to tell once it is over. */
   function settle(companyId: string, row: StepArrivalRow, v: ArrivalVerdict, matches: readonly string[]): ArrivalNotStarted[] {
@@ -292,10 +306,10 @@ export function createStepArrivals(deps: StepArrivalDeps) {
     if (v.kind !== 'end') { if (v.recordId !== row.recordId) store.about(row.id, v.recordId); return [] }
     return store.end(row.id, { state: 'stopped', reason: v.reason }, clock.now()) ? toTell(companyId, row, v.reason, matches) : []
   }
-  function settleNow(companyId: string, row: StepArrivalRow): ArrivalVerdict {
-    const { verdict: v, told } = transactions.run(() => { const n = now(companyId, row); return { verdict: n.verdict, told: settle(companyId, row, n.verdict, n.matches) } })
+  function settleNow(companyId: string, row: StepArrivalRow): RowNow {
+    const { n, told } = transactions.run(() => { const n = now(companyId, row); return { n, told: settle(companyId, row, n.verdict, n.matches) } })
     tell(companyId, told)
-    return v
+    return n
   }
 
   /**
@@ -335,32 +349,80 @@ export function createStepArrivals(deps: StepArrivalDeps) {
       return !entry || entry.at < from ? [{ recordId: x.recordId, assignee }] : []
     })
   }
-  /** Whether one of the member's own is over and still not begun because someone does not read all of it — asked as the notice is read: only of one they read whole now. */
-  function leftUnread(member: Member, s: InstalledArrivalStep<SettledStep> & { child: TypeDefinition }): boolean {
-    const handle = companyData.forCompany(member.companyId)
-    const mine = handle.records.states(settledRecords(handle, s.step.when, s.child)).filter(x => fieldsOf(x.fields).assignee === member.userId)
-    return mine.some(({ recordId }) => {
-      const children = childrenOf(handle, s.step.when, recordId)
-      return children !== null && reads(member, [recordId, ...children]) && deps.readByAllReadersOf(handle.companyId, recordId, children).length < children.length
-    })
-  }
   /** Takes the step's records all of whose own are over, once for each entry, when they may begin; answers how many. */
-  function takeSettled(companyId: string, s: InstalledArrivalStep<SettledStep> & { child: TypeDefinition }, told: ArrivalNotStarted[]): number {
+  function takeSettled(companyId: string, s: InstalledSettledStep, told: ArrivalNotStarted[]): number {
     const handle = companyData.forCompany(companyId)
     const at = { pluginId: s.pluginId, step: s.name, kind: SETTLED }
     const from = since(companyId, s)
+    const readByAll = deps.readByAllReaders(companyId)
     let taken = 0
-    for (const recordId of settledRecords(handle, s.step.when, s.child)) {
+    for (const [recordId, own] of belongingTo(handle, s.step.when, s.child)) {
+      if (!own.settled) continue
       const entry = enteredAt(handle.records.ledger(recordId), s.step.when.state)
-      if (!entry || entry.at < from || handle.stepArrivals.taken({ ...at, sourceId: settledSource(recordId, entry) })) continue
-      const row = { id: deps.ids.newId(), ...at, sourceId: settledSource(recordId, entry), recordId, occurredAt: entry.at, receivedAt: clock.now() }
-      const { verdict: v, matches } = settledNow(handle, s, row)
+      if (!entry || entry.at < from) continue
+      const source = { ...at, sourceId: settledSource(recordId, entry) }
+      if (handle.stepArrivals.taken(source) && !handle.stepArrivals.forgetUnknown(source)) continue
+      const row = { id: deps.ids.newId(), ...source, recordId, occurredAt: entry.at, receivedAt: clock.now() }
+      const { verdict: v, matches } = settledNow(handle, s, row, own, readByAll)
       if (v.kind === 'drop') { if (v.unread) told.push(...toTell(companyId, row, UNREAD, matches)); continue }
       transactions.run(() => { if (handle.stepArrivals.take(row)) { handle.stepArrivals.about(row.id, recordId); taken++ } })
     }
+    // Every record in the state is read for it, so once a day and as the step is put in, not at every look.
+    const [key, asked] = [`${companyId}:${s.pluginId}:${s.name}`, `${from}:${dayStart()}`]
+    if (askedBefore.get(key) === asked) return taken
+    askedBefore.set(key, asked)
     const before = [...new Set(enteredBefore(companyId, s).map(x => x.assignee))]
     if (before.length > 0) deps.tell(companyId, before.map(userId => ({ userId, key: `${NOTICE_KIND}:before:${s.pluginId}:${s.name}:${Date.parse(from)}` })))
     return taken
+  }
+  /** When each step's records from before it were last looked for. Lost at a restart: looked for again, told once all the same. */
+  const askedBefore = new Map<string, string>()
+
+  /** Whom to tell of one that waits still, a day after it could have begun: its assignee, or, with none, those who may give it one. */
+  function waitsLong(companyId: string, row: StepArrivalRow, n: RowNow): ArrivalNotStarted[] {
+    if (row.kind !== SETTLED || n.matches.length === 0 || (n.verdict.kind !== 'turn' && n.verdict.kind !== 'wait')
+      || Date.parse(row.receivedAt) + STEP_ARRIVAL_WAIT_MS > clock.nowMs() || newestRun(companyData.forCompany(companyId), row)) return []
+    const assigned = n.verdict.kind === 'turn' && deps.memberOf(companyId, n.verdict.assignee) !== null
+    return readingAll(companyId, { pluginId: row.pluginId, step: row.step, why: assigned ? 'unbegun' : 'unassigned', of: row.sourceId }, n.matches,
+      n.verdict.kind === 'turn' && assigned ? [n.verdict.assignee] : deps.membersOf(companyId).filter(m => requireFullAccess(m, PLUGINS_FORBIDDEN).ok).map(m => m.userId))
+  }
+
+  /** What belongs to a step's records, for the notices of one list, read in one breath: looked up once, gone before anything else runs. */
+  const lookedUp = new Map<string, Map<string, Belonging>>()
+  function noticed(handle: CompanyData, s: InstalledSettledStep): Map<string, Belonging> {
+    const key = `${handle.companyId}:${s.pluginId}:${s.name}`
+    const had = lookedUp.get(key)
+    if (had) return had
+    const own = belongingTo(handle, s.step.when, s.child)
+    lookedUp.set(key, own)
+    queueMicrotask(() => { lookedUp.clear() })
+    return own
+  }
+
+  /** What a notice about one record says to the member now; null once there is nothing left of it for them to do. */
+  function settledText(member: Member, s: InstalledSettledStep, why: string, sourceId: string): string | null {
+    const handle = companyData.forCompany(member.companyId)
+    const { when } = s.step
+    const recordId = sourceId.split(':')[0]
+    const at = deps.readable(member, recordId)
+    if (!at || at.row.type !== when.about || s.about.final.includes(at.state)) return null
+    const { assignee } = fieldsOf(handle.records.states([recordId])[0]?.fields)
+    const [mine, name] = [assignee === member.userId, `「${s.about.label}：${at.row.title}」`]
+    if (why === 'left') return mine ? `${name}の「${s.step.label}」を、AI が終えられませんでした。記録を開いて、続きを進めてください` : null
+    const entry = at.state === when.state ? enteredAt(handle.records.ledger(recordId), when.state) : null
+    const own = entry && settledSource(recordId, entry) === sourceId ? noticed(handle, s).get(recordId) : undefined
+    if (!own?.settled || !own.ids || !reads(member, own.ids)) return null
+    if (why === 'unread') {
+      return !mine || deps.readByAllReaders(handle.companyId)(recordId, own.ids).length === own.ids.length ? null
+        : `${name}は登録した分が全部済みましたが、「${s.child.label}」を見られない人がいるため、AI は「${s.step.label}」を始めていません。記録を開いて、ご自分でまとめてください`
+    }
+    const waits = handle.stepArrivals.ofRecord({ pluginId: s.pluginId, step: s.name }, recordId, ARRIVALS_LOOKED_BACK)
+      .some(id => { const r = handle.stepArrivals.byId(id); return r?.sourceId === sourceId && r.state === 'waiting' && newestRun(handle, r) === null })
+    if (!waits) return null
+    const not = `${name}は登録した分が全部済みましたが、「${s.step.label}」はまだ始まっていません。`
+    if (why === 'unbegun') return mine ? `${not}記録を開いて、ご自分で進められます` : null
+    const someone = typeof assignee === 'string' && assignee !== '' && deps.memberOf(member.companyId, assignee) !== null
+    return someone || !requireFullAccess(member, PLUGINS_FORBIDDEN).ok ? null : `${not}担当がいないためです。記録を開いて、担当を決めてください`
   }
 
   const missing = () => refuse('not-found', NOT_FOUND.error, { code: NOT_FOUND.code })
@@ -380,17 +442,18 @@ export function createStepArrivals(deps: StepArrivalDeps) {
     return run.state === 'running' ? over(run.claimExpiresAt) : run.state === 'retry_later' && over(run.retryAt)
   }
   /** Asked of a live run: what no longer holds ends the row (its next call, renew or write finds nothing to go on with). */
-  function runStands(member: Member, run: { subject: { id: string } }, ends: boolean): StepArrivalRow | null {
+  function runStands(member: Member, run: { subject: { id: string } }, ends: boolean): { row: StepArrivalRow; matches: readonly string[] } | null {
     const row = rowOf(member.companyId, run.subject.id)
     if (!row || row.state !== 'waiting') return null
-    return isTheirs(member, row, ends ? settleNow(member.companyId, row) : now(member.companyId, row).verdict) ? row : null
+    const n = ends ? settleNow(member.companyId, row) : now(member.companyId, row)
+    return isTheirs(member, row, n.verdict) ? { row, matches: n.matches } : null
   }
 
   /** What this step made for the record before, as the member reads it now — and everyone who reads the record, on which the run writes. */
   function madeFor(member: Member, row: StepArrivalRow, recordId: string): StepArrivalSignal['made'] {
     const handle = companyData.forCompany(member.companyId)
     const runs = handle.aiRuns.idsOn('step-arrival', handle.stepArrivals.ofRecord(row, recordId, ARRIVALS_LOOKED_BACK))
-    return deps.readByAllReadersOf(member.companyId, recordId, handle.records.madeByRuns(runs, MADE_SHOWN)).flatMap(id => {
+    return deps.readByAllReaders(member.companyId)(recordId, handle.records.madeByRuns(runs, MADE_SHOWN)).flatMap(id => {
       const seen = deps.readable(member, id)
       return seen ? [{ id, type: seen.row.type, title: seen.row.title, state: seen.state }] : []
     })
@@ -400,18 +463,24 @@ export function createStepArrivals(deps: StepArrivalDeps) {
    * What such a run reads. Started from outside: its record, those one step from it (the fields of its business's own types counted), and what this
    * step made for the record before, so that a second arrival does not make it again.
    */
-  function near(member: Member, row: StepArrivalRow, recordId: string): ReadonlySet<string> {
-    const at = stepOf(deps.arrivalSteps(member.companyId), row)
+  function near(member: Member, row: StepArrivalRow, recordId: string, matches = row.kind === SETTLED ? now(member.companyId, row).matches : []): ReadonlySet<string> {
     // The record and what belongs to it, nothing else: that everyone who reads the record reads them is asked of the row at every call.
-    if (row.kind === SETTLED) return new Set(at && onSettled(at) ? [recordId, ...(childrenOf(companyData.forCompany(member.companyId), at.step.when, recordId) ?? [])] : [])
+    if (row.kind === SETTLED) return new Set(matches)
+    const at = stepOf(deps.arrivalSteps(member.companyId), row)
     return new Set(at ? [...deps.oneStepFrom(member, recordId, at.manifest.types), ...madeFor(member, row, recordId).map(m => m.id)] : [])
   }
+
+  /**
+   * What the door has just found to belong to a run's record, for the narrowing it asks in the same breath (routes/record-ai-auth.ts):
+   * gone before anything else runs, so what is asked again after an await is always looked up anew.
+   */
+  let found: { rowId: string; matches: readonly string[] } | null = null
 
   const runSubjects: RunSubjects<Refusal> = {
     async resolve(member, subject, step) {
       const row = rowOf(member.companyId, subject.id)
       if (!row || step !== runStepOf(row) || row.state !== 'waiting') return missing()
-      const v = settleNow(member.companyId, row)
+      const v = settleNow(member.companyId, row).verdict
       // Not theirs: the same answer as none.
       if (!isTheirs(member as Member, row, v) || v.kind !== 'turn') return missing()
       if (!mayBegin(member as Member, row)) return notNow()
@@ -432,17 +501,20 @@ export function createStepArrivals(deps: StepArrivalDeps) {
       return null
     },
     routeRefusal(member, run, route, params) {
-      const row = runStands(member as Member, run, true)
-      if (!row) return notInStep()
+      const stands = runStands(member as Member, run, true)
+      if (!stands) return notInStep()
+      const { row, matches } = stands
+      found = { rowId: row.id, matches }
+      queueMicrotask(() => { found = null })
       if ((AI_TURN_BASE_ROUTES as readonly string[]).includes(route) || (route === 'GET /arrival' && row.kind !== SETTLED)) return null
       const step = row.recordId ? deps.stepToCorrect(member as Member, row.recordId, run.step) : null
       if (!step || !row.recordId || !jobStepRouteAllowed(step, route)) return notInStep()
       const recordId = row.recordId
-      return reaches(route, params, recordId, () => near(member as Member, row, recordId), row.kind === SETTLED ? SETTLED : 'outside') ? null : refuse('forbidden', NEAR_RECORDS_ONLY.error, { code: NEAR_RECORDS_ONLY.code })
+      return reaches(route, params, recordId, () => near(member as Member, row, recordId, matches), row.kind === SETTLED ? SETTLED : 'outside') ? null : refuse('forbidden', NEAR_RECORDS_ONLY.error, { code: NEAR_RECORDS_ONLY.code })
     },
     recordsWithin(member, run) {
       const row = rowOf(member.companyId, run.subject.id)
-      return row?.recordId ? near(member as Member, row, row.recordId) : new Set()
+      return row?.recordId ? near(member as Member, row, row.recordId, found?.rowId === row.id ? found.matches : undefined) : new Set()
     },
     writeRefusal: (member, run) => (runStands(member as Member, run, false) ? null : notInStep('write')),
     renewRefusal: (member, run) => (runStands(member as Member, run, true) ? null : notNow()),
@@ -463,9 +535,9 @@ export function createStepArrivals(deps: StepArrivalDeps) {
   return {
     runSubjects,
 
-    /** What such a notice says to this member now, from its key: no record is named. Null once the step is gone, or nothing is left to say. */
+    /** What such a notice says to this member now, from its key: a record is named only to who reads it now. Null once the step is gone, or nothing is left to say. */
     noticeText(member: Member, dedupeKey: string | null): string | null {
-      const [kind, why, pluginId, name] = dedupeKey?.split(':') ?? []
+      const [kind, why, pluginId, name, ...of] = dedupeKey?.split(':') ?? []
       const s = kind === NOTICE_KIND ? stepOf(deps.arrivalSteps(member.companyId), { pluginId, step: name }) : undefined
       if (!s) return null
       if (onSettled(s)) {
@@ -473,10 +545,7 @@ export function createStepArrivals(deps: StepArrivalDeps) {
           const count = enteredBefore(member.companyId, s).filter(x => x.assignee === member.userId && reads(member, [x.recordId])).length
           return count === 0 ? null : `「${s.step.label}」は、使い始める前から待っていた「${s.about.label}」では自動で始まりません（あなたの担当に ${count} 件あります）。そろったら、記録を開いて進めてください`
         }
-        if (why === 'unread' && !leftUnread(member, s)) return null
-        return why === 'unread'
-          ? `「${s.child.label}」は登録した分が全部済みましたが、見られない人がいるため、AI は「${s.step.label}」を始めていません。担当している「${s.about.label}」を開いて、ご自分でまとめてください`
-          : `「${s.step.label}」を、AI が終えられませんでした。担当している「${s.about.label}」を開いて、続きを進めてください`
+        return settledText(member, s, why, of.join(':'))
       }
       return why === 'several'
         ? `外のサービスから知らせが届きましたが、同じ番号の記録が2つ以上あるため、「${s.step.label}」を始めていません。記録の番号を確かめてください`
@@ -519,7 +588,7 @@ export function createStepArrivals(deps: StepArrivalDeps) {
             const row = store.byId(r.id)
             if (row?.state !== 'waiting') return []
             const n = seen(row)
-            return settle(companyId, row, n.verdict, n.matches)
+            return [...settle(companyId, row, n.verdict, n.matches), ...waitsLong(companyId, row, n)]
           }))
         }
       }
@@ -579,11 +648,19 @@ export function createStepArrivals(deps: StepArrivalDeps) {
       return row?.recordId && said ? ok({ event: said.event, occurredAt: row.occurredAt, recordId: row.recordId, fields: said.fields, made: madeFor(member, row, row.recordId) }) : missing()
     },
 
-    /** GET /plugins/:pluginId/step-arrivals (owner / admin): how many of the last days' never started, and why. Numbers only. */
-    counts(member: Member, pluginId: string): Outcome<{ days: number; stopped: StepArrivalCount[] }> {
+    /** GET /plugins/:pluginId/step-arrivals (owner / admin): how many of the last days' never started, and why, and how many wait still a day after they could have begun. Numbers only. */
+    counts(member: Member, pluginId: string): Outcome<StepArrivalCounts> {
       const allowed = requireFullAccess(member, PLUGINS_FORBIDDEN)
       if (!allowed.ok) return allowed
-      return ok({ days: COUNTED_DAYS, stopped: companyData.forCompany(member.companyId).stepArrivals.stoppedCounts(pluginId, iso(clock.nowMs() - COUNTED_DAYS * 86_400_000)) })
+      const store = companyData.forCompany(member.companyId).stepArrivals
+      const stopped = new Map<string, StepArrivalCount>()
+      for (const c of store.stoppedCounts(pluginId, iso(clock.nowMs() - COUNTED_DAYS * 86_400_000))) {
+        // That someone may not read one of a record's own is not said: it counts as a run that stopped.
+        const reason = c.reason === 'READERS_CHANGED' ? 'RUN_STOPPED' : c.reason
+        const key = `${c.step}:${reason}`
+        stopped.set(key, { step: c.step, reason, count: (stopped.get(key)?.count ?? 0) + c.count })
+      }
+      return ok({ days: COUNTED_DAYS, stopped: [...stopped.values()], waiting: store.unbegunCounts(pluginId, SETTLED, iso(clock.nowMs() - STEP_ARRIVAL_WAIT_MS)) })
     },
   }
 }

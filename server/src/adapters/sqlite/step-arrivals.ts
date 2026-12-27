@@ -21,6 +21,9 @@ export function sqliteStepArrivalRepository(conn: Database.Database, companyId: 
     },
     taken: a => conn.prepare('SELECT 1 FROM step_arrivals WHERE company_id = ? AND plugin_id = ? AND step = ? AND kind = ? AND source_id = ?')
       .get(companyId, a.pluginId, a.step, a.kind, a.sourceId) !== undefined,
+    forgetUnknown: a => conn.prepare(`DELETE FROM step_arrivals WHERE company_id = ? AND plugin_id = ? AND step = ? AND kind = ? AND source_id = ? AND state = 'stopped' AND reason = 'STEP_OFF'
+          AND NOT EXISTS (SELECT 1 FROM ai_runs r WHERE r.company_id = ? AND r.subject_kind = 'step-arrival' AND r.record_id = step_arrivals.id)`)
+      .run(companyId, a.pluginId, a.step, a.kind, a.sourceId, companyId).changes === 1,
     untake(id) {
       conn.prepare(`DELETE FROM step_arrivals WHERE company_id = ? AND id = ? AND state = 'waiting'
           AND NOT EXISTS (SELECT 1 FROM ai_runs r WHERE r.company_id = ? AND r.subject_kind = 'step-arrival' AND r.record_id = ?)`).run(companyId, id, companyId, id)
@@ -54,5 +57,10 @@ export function sqliteStepArrivalRepository(conn: Database.Database, companyId: 
     stoppedCounts: (pluginId, since) => conn.prepare(`SELECT step, reason, COUNT(*) AS count FROM step_arrivals
         WHERE company_id = ? AND plugin_id = ? AND state = 'stopped' AND ended_at >= ? GROUP BY step, reason ORDER BY step, reason`)
       .all(companyId, pluginId, since) as Array<{ step: string; reason: string; count: number }>,
+    unbegunCounts: (pluginId, kind, until) => conn.prepare(`SELECT step, COUNT(*) AS count FROM step_arrivals a
+        WHERE a.company_id = ? AND a.plugin_id = ? AND a.kind = ? AND a.state = 'waiting' AND a.received_at <= ?
+          AND NOT EXISTS (SELECT 1 FROM ai_runs r WHERE r.company_id = ? AND r.subject_kind = 'step-arrival' AND r.record_id = a.id)
+        GROUP BY a.step ORDER BY a.step`)
+      .all(companyId, pluginId, kind, until, companyId) as Array<{ step: string; count: number }>,
   }
 }

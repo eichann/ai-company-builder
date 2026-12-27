@@ -1030,7 +1030,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     hasCompanyFolder: companyFolders.has,
     switchStops: stepSwitchStops,
     arrivals: {
-      ids: shared.ids, transactions: shared.transactions, oneStepFrom: records.oneStepFrom, readByAllReadersOf: records.readByAllReadersOf, claimRun: aiRuns.claimArrival,
+      ids: shared.ids, transactions: shared.transactions, oneStepFrom: records.oneStepFrom, readByAllReaders: records.readByAllReaders, claimRun: aiRuns.claimArrival,
       runsByItself: (companyId, userId, stepKey) => autoRunOf(companyId, userId) === 'on' && !stepSwitchStops(companyId, userId, stepKey),
       tell: (companyId, notices) => { notifications.tellStepNotStarted(companyId, notices) },
     },

@@ -4,10 +4,11 @@
  * Compared with the server's: server/tests/integration/step-settled.test.ts plays the same turns on the real one.
  */
 import assert from 'node:assert/strict'
-import { cpSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { after, test } from 'node:test'
+import { checkFolder } from '../src/checker'
 import { loadPlugin } from '../src/load'
 import { startPreviewServer } from '../src/preview-server'
 
@@ -55,4 +56,19 @@ test('下見の右側に出る: 画面で最後の1件を済ませた、その�
     for (const id of WORKS[0].left) assert.ok((await s.world.act(m, { kind: 'human' }, id, 'give_up', { expectedVersion: 1 })).ok)
     assert.deepEqual(await begun(), ['見積もりを比べる'])
   } finally { await s.close() }
+})
+
+test('check: 待つ状態に人が戻せない型と、結果を担当が自分で書けない型に注意を出す', () => {
+  const dir = join(root, 'check', 'settled-opening@1.0.0')
+  const said = (...edits: Array<[string, string]>) => {
+    cpSync(join(root, 'settled-opening@1.0.0'), dir, { recursive: true })
+    const type = join(dir, 'types/opening.md')
+    for (const [from, to] of edits) { const text = readFileSync(type, 'utf8'); assert.ok(text.includes(from), from); writeFileSync(type, text.replace(from, to)) }
+    return checkFolder(dir, opening).findings.filter(f => f.where.startsWith('plugin.yaml: steps.')).map(f => [f.rule, f.severity, f.message.includes('やり直せません'), f.message.includes('自分で進められません')])
+  }
+  assert.deepEqual(said(), [])
+  // Taken away, or left to the AI alone: a record is never brought back to wait by a person.
+  assert.deepEqual(said(['from: [opened], to: checking, who: [assignee]', 'from: [opened], to: checking, who: [ai]']), [['dead-end', 'warning', true, false]])
+  assert.deepEqual(said(['from: [opened], to: checking', 'from: [checking], to: checking']), [['dead-end', 'warning', true, false]])
+  assert.deepEqual(said(['to: null, who: [assignee, ai]', 'to: null, who: [ai]']), [['dead-end', 'warning', false, true]])
 })

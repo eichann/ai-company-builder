@@ -40,7 +40,7 @@ function one(r, quotes, me, names) {
   const chosen = quotes.find(q => q.id === r.fields.chosen)
   const at = {
     preparing: { title: mine ? '頼む相手を全部入れたら、待ち始めます' : '頼む準備をしています', state: mine ? 'ask' : 'awaiting', primary: mine && quotes.length ? { label: '全部頼んだ', onclick: pressed(() => act(r, 'start_collecting')) } : null },
-    collecting: left ? { title: `あと${left}社の返事を待っています`, state: 'awaiting' } : { title: quotes.length ? '全部済みました。AI が比べています' : '頼んだ相手がまだ入っていません', state: quotes.length ? 'running' : 'awaiting' },
+    collecting: left ? { title: `あと${left}社の返事を待っています`, state: 'awaiting' } : { title: quotes.length ? '全部済みました。AI が比べるのを待っています' : '頼んだ相手がまだ入っていません', state: 'awaiting' },
     choosing: { title: mine ? '比べた結果を見て、決める番です' : `${names[r.fields.assignee] || '担当の人'}の番です`, state: mine ? 'ask' : 'awaiting' },
     done: { title: '決まりました', state: 'done' },
   }[r.state]

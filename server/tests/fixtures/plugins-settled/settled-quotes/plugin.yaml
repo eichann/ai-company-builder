@@ -8,7 +8,7 @@ types: [request, quote]
 steps:
   compare:
     label: 見積もりを比べる
-    when: { all_settled: { of: quote, by: request }, about: request, state: collecting }
+    when: { all_settled: { of: quote, by: request, about: request, state: collecting } }
     start: ai_turn
     procedure: { default: steps/compare.md, overridable: true }
     tools: [records]

@@ -8,7 +8,7 @@ types: [opening, corner_check]
 steps:
   gather:
     label: 直す所をまとめる
-    when: { all_settled: { of: corner_check, by: opening_day }, about: opening, state: checking }
+    when: { all_settled: { of: corner_check, by: opening_day, about: opening, state: checking } }
     start: ai_turn
     procedure: { default: steps/gather.md, overridable: false }
     tools: [records]

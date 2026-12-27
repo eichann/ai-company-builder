@@ -14,7 +14,7 @@ test('残りの数が減り、全部済むと下見に「始まる手順」が�
   await expect(card).toContainText('あと1社の返事を待っています')
   await expect(page.locator('#begun-box')).toBeHidden()
   await shop('見本商店').getByRole('button', { name: '待たない' }).click()
-  await expect(card).toContainText('全部済みました。AI が比べています')
+  await expect(card).toContainText('全部済みました。AI が比べるのを待っています')
   await expect(page.locator('#begun')).toHaveText('森（見本）の AI が「見積もりを比べる」を始めます：「会議室のいす 20脚」の4件が全部済みました')
   await expect(f.getByRole('button', { name: /ここに決める/ })).toHaveCount(0)
   expect(kit.problems()).toEqual([])

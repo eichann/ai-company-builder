@@ -12,12 +12,18 @@
  * - its run reads the record and what belongs to it, writes on the record alone and makes nothing;
  * - all who read the record read every one of those, or it does not start, and stops, also inside a write; who does not read
  *   them all hears nothing;
- * - an app that does not know this kind is never given one.
+ * - an app that does not know this kind is never given one;
+ * - one that does not begin is not left in silence: a day later its assignee, or with none those who may give it one, is told
+ *   once, and only who reads all of it; nobody hears of it for being the assignee of what belongs to it;
+ * - what an older server ended because it did not know the kind is taken up again; a new version of the business that starts
+ *   the step alike goes on with what waited, one that starts it otherwise does not;
+ * - what belongs to the records is looked up once for all of a step's, however many wait.
  */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cpSync, readdirSync } from 'fs'
+import { cpSync, readFileSync, readdirSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
+import { CHILDREN_AT_MOST } from '../../src/services/plugins/step-settled'
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 120_000 })
 const currentUser = vi.hoisted(() => ({ id: null as string | null }))
@@ -89,6 +95,14 @@ const settledOf = async (user = mika.userId) => (await listed(user)).settled as 
 const remove = (id: string) => db.prepare('UPDATE records SET removed_at = ? WHERE company_id = ? AND id = ?').run(ts(), CO, id)
 const alone = (id: string, user: string) => db.prepare('UPDATE records SET folder = NULL, personal_owner = ? WHERE company_id = ? AND id = ?').run(user, CO, id)
 const noticesOf = (user: string) => (db.prepare("SELECT dedupe_key FROM notifications WHERE company_id = ? AND user_id = ? AND kind = 'step_not_started' ORDER BY rowid").all(CO, user) as Json[]).map(r => (r.dedupe_key as string).split(':')[1])
+const textsOf = async (user = mika.userId) => ((await call(user, 'GET', co('/me/notifications'))).body.data.items as Json[]).filter(i => i.kind === 'step_not_started').map(i => i.text as string)
+const assign = (id: string, user: string | null) => db.prepare("UPDATE record_state SET fields = json_set(fields, '$.assignee', ?) WHERE company_id = ? AND record_id = ?").run(user, CO, id)
+const countsOf = async (x: Case) => (await call(owner.userId, 'GET', co(`/plugins/${x.plugin}/step-arrivals`))).body.data as Json
+/** How often what belongs to the records was looked up meanwhile. */
+async function lookups(run: () => unknown): Promise<number> {
+  const spy = vi.spyOn(db, 'prepare')
+  try { await run(); return spy.mock.calls.filter(([sql]) => String(sql).includes('json_group_array(c.id)')).length } finally { spy.mockRestore() }
+}
 const claim = (user: string, arrivalId: string) => call(user, 'POST', co('/step-arrival-claims'), { arrivalId, deviceId: 'device-ss-0001', conversationId: `conv-ss-${arrivalId}` })
 async function begin(parent: string) {
   sweep()
@@ -110,6 +124,14 @@ beforeAll(async () => {
   vi.useFakeTimers({ toFake: ['Date'], now: START })
   const shelfDir = makeTempDir('acb-ss-shelf-')
   for (const id of readdirSync(FIXTURES)) cpSync(join(FIXTURES, id), join(shelfDir, `${id}@1.0.0`), { recursive: true })
+  // Two later versions of the quotes: one that starts its step alike, one that starts it in another state.
+  for (const [version, from, to] of [['1.1.0', '見積もりを比べる', '見積もりを並べる'], ['1.2.0', 'state: collecting', 'state: preparing']]) {
+    const dir = join(shelfDir, `${QUOTES.plugin}@${version}`)
+    cpSync(join(FIXTURES, QUOTES.plugin), dir, { recursive: true })
+    const manifest = readFileSync(join(dir, 'plugin.yaml'), 'utf8')
+    expect(manifest).toContain(from)
+    writeFileSync(join(dir, 'plugin.yaml'), manifest.replace('version: 1.0.0', `version: ${version}`).replace(from, to))
+  }
   process.env.PLUGINS_DIR = shelfDir
   vi.spyOn(console, 'log').mockImplementation(() => {})
   vi.spyOn(console, 'warn').mockImplementation(() => {})
@@ -119,7 +141,7 @@ beforeAll(async () => {
   services = (await import('../../src/composition')).services
   app = (await import('../../src/app')).app
   const loaded = await services.pluginShelf.load()
-  expect(loaded.loaded.sort(), JSON.stringify(loaded.refused)).toEqual(readdirSync(FIXTURES).map(id => `${id}@1.0.0`).sort())
+  expect(loaded.loaded.sort(), JSON.stringify(loaded.refused)).toEqual([...readdirSync(FIXTURES).map(id => `${id}@1.0.0`), `${QUOTES.plugin}@1.1.0`, `${QUOTES.plugin}@1.2.0`].sort())
   const { ensureCompanyScope } = await import('../../src/adapters/sqlite/permission-store')
   db.prepare('INSERT INTO companies (id, name, slug, owner_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(CO, CO, CO, owner.userId, ts(), ts())
   ensureCompanyScope(db, CO)
@@ -287,6 +309,19 @@ describe('its run', () => {
     expect((await b.ai('POST', `/item/${parent}/file-links`, { path: '現場/x.md' })).body.code).toBe('NOT_IN_STEP')
   })
 
+  it('what the door found is not kept for what is asked later', async () => {
+    const { parent, own } = await waiting(OPENING, 1)
+    await act(own[0], 'pass')
+    const b = await begin(parent)
+    const run = { id: b.run.id, step: `${OPENING.plugin}__${OPENING.step}`, subject: { kind: 'step-arrival', id: b.id } }
+    const { runSubjects } = services.stepArrivals
+    const asked = () => runSubjects.routeRefusal(mika, run, 'POST /query', {})
+    expect([asked(), [...runSubjects.recordsWithin(mika, run)].sort()]).toEqual([null, [parent, own[0]].sort()])
+    await Promise.resolve()
+    const more = await child(OPENING, parent)
+    expect([...runSubjects.recordsWithin(mika, run)]).toContain(more)
+  })
+
   it('begun, more that come or are asked again do not stop it, and it is not begun again', async () => {
     const { parent, own } = await waiting(OPENING, 1)
     await act(own[0], 'pass')
@@ -326,7 +361,8 @@ describe('who reads what it is made of', () => {
     alone(own[0], mika.userId)
     expect([sweep(), waits(), await settledOf(), noticesOf(mika.userId)]).toEqual([0, [], [], ['unread']])
     db.prepare("DELETE FROM notifications WHERE kind = 'step_not_started'").run()
-    alone(own[0], ren.userId)
+    // He reads them all and does one of the checks: the record is still not his to go on with.
+    alone(own[0], ren.userId); assign(own[1], ren.userId)
     expect([sweep(), waits(), noticesOf(mika.userId), noticesOf(ren.userId)]).toEqual([0, [], [], []])
     const counted = (await call(owner.userId, 'GET', co(`/plugins/${OPENING.plugin}/step-arrivals`))).body.data
     expect(counted.stopped).toEqual([])
@@ -361,6 +397,136 @@ describe('who reads what it is made of', () => {
     alone(own[0], mika.userId); alone(parent, mika.userId)
     expect([sweep(), (await settledOf()).map(t => t.recordId)]).toEqual([1, [parent]])
   })
+})
+
+describe('one that does not begin, or stops', () => {
+  it('a day after it could have begun its assignee is told, once, by name; not any more once it is begun', async () => {
+    const { parent, own } = await waiting(OPENING, 2)
+    for (const id of own) await act(id, 'pass')
+    assign(own[1], ren.userId)
+    sweep()
+    later(23 * HOUR)
+    expect([sweep(), noticesOf(mika.userId), (await countsOf(OPENING)).waiting]).toEqual([0, [], []])
+    later(2 * HOUR); sweep()
+    later(48 * HOUR); sweep()
+    // Never whoever has only one of its own.
+    expect([noticesOf(mika.userId), noticesOf(ren.userId), noticesOf(owner.userId)]).toEqual([['unbegun'], [], []])
+    const [text] = await textsOf()
+    for (const said of [`「開店の準備：見本 ${n - 2}」`, 'まだ始まっていません', 'ご自分で進められます']) expect(text).toContain(said)
+    expect((await countsOf(OPENING)).waiting).toEqual([{ step: OPENING.step, count: 1 }])
+    await begin(parent)
+    later(48 * HOUR); sweep()
+    expect(noticesOf(mika.userId).length).toBe(1)
+    expect([(await textsOf()).join(''), (await countsOf(OPENING)).waiting]).toEqual(['', []])
+  })
+
+  for (const [what, assignee] of [['no assignee', null], ['an assignee who left', 'ss-gone']] as const) {
+    it(`${what}: an owner or admin who reads all of it is told, once, to give it one; nobody when none of them does`, async () => {
+      const { parent, own } = await waiting(OPENING, 1)
+      const hidden = await waiting(OPENING, 1)
+      for (const id of [...own, ...hidden.own]) await act(id, 'pass')
+      assign(parent, assignee); assign(hidden.parent, assignee)
+      alone(hidden.own[0], mika.userId); alone(hidden.parent, mika.userId)
+      sweep()
+      expect(noticesOf(owner.userId)).toEqual([])
+      later(25 * HOUR); sweep()
+      later(48 * HOUR); sweep()
+      expect([noticesOf(owner.userId), noticesOf(mika.userId), noticesOf(ren.userId)]).toEqual([['unassigned'], [], []])
+      expect((await countsOf(OPENING)).waiting).toEqual([{ step: OPENING.step, count: 2 }])
+      expect((await textsOf(owner.userId))[0]).toContain('担当を決めてください')
+      assign(parent, mika.userId)
+      expect((await textsOf(owner.userId)).join('')).toBe('')
+      sweep()
+      expect(noticesOf(mika.userId)).toEqual(['unbegun'])
+    })
+  }
+
+  it('begun within the day: nobody is told that it is not', async () => {
+    const { parent, own } = await waiting(OPENING, 1)
+    await act(own[0], 'pass')
+    await begin(parent)
+    later(25 * HOUR); sweep()
+    expect([waits(), noticesOf(mika.userId)]).toEqual([[[parent, 'waiting']], []])
+  })
+
+  it('its AI could not finish: the assignee of the record hears of it, those of what belongs to it do not', async () => {
+    const { parent, own } = await waiting(OPENING, 2)
+    for (const id of own) await act(id, 'pass')
+    assign(own[1], ren.userId)
+    const b = await begin(parent)
+    expect((await finish(b, { outcome: 'failed', failure: { class: 'bad-input' } })).status).toBe(200)
+    sweep()
+    expect([rows()[0].reason, noticesOf(mika.userId), noticesOf(ren.userId)]).toEqual(['RUN_STOPPED', ['left'], []])
+    expect((await textsOf())[0]).toContain('終えられませんでした')
+  })
+
+  it('not read by all is said once for each time it waits, not each day; stopped for it, the numbers do not say so', async () => {
+    const { parent, own } = await waiting(OPENING, 1)
+    await act(own[0], 'pass')
+    alone(own[0], mika.userId)
+    for (let i = 0; i < 3; i++) { sweep(); later(24 * HOUR) }
+    expect(noticesOf(mika.userId)).toEqual(['unread'])
+    await act(parent, 'open'); await act(parent, 'check_again')
+    sweep(); sweep()
+    expect(noticesOf(mika.userId)).toEqual(['unread', 'unread'])
+    db.prepare('UPDATE records SET personal_owner = NULL WHERE id = ?').run(own[0])
+    const b = await begin(parent)
+    alone(own[0], mika.userId)
+    expect((await b.write(OPENING)).status).toBeGreaterThanOrEqual(400)
+    expect([rows()[0].reason, (await countsOf(OPENING)).stopped]).toEqual(['READERS_CHANGED', [{ step: OPENING.step, reason: 'RUN_STOPPED', count: 1 }]])
+  })
+})
+
+it('ended by an older server that did not know the kind: taken up again, unless a run was begun of it', async () => {
+  const [one, two] = [await waiting(QUOTES, 1), await waiting(QUOTES, 1)]
+  for (const id of [...one.own, ...two.own]) await act(id, 'receive')
+  await begin(two.parent)
+  // As the server before this one leaves what is a day old.
+  db.prepare("UPDATE step_arrivals SET state = 'stopped', reason = 'STEP_OFF', ended_at = ?").run(ts())
+  expect([sweep(), sweep(), waits().sort()]).toEqual([1, 0, [[one.parent, 'waiting'], [two.parent, 'stopped']].sort()])
+  expect((await settledOf()).map(t => t.recordId)).toEqual([one.parent])
+  // Ended for any other reason, it is over.
+  db.prepare("UPDATE step_arrivals SET state = 'stopped', reason = 'RECORD_CHANGED', ended_at = ? WHERE state = 'waiting'").run(ts())
+  expect(sweep()).toBe(0)
+})
+
+it('many: what belongs to them is looked up once for all, and more than one run can read is not begun', async () => {
+  const parents = []
+  for (let i = 0; i < 6; i++) { const w = await waiting(OPENING, 2); for (const id of w.own) await act(id, 'pass'); parents.push(w) }
+  sweep()
+  expect(waits().length).toBe(6)
+  // One for those that may begin of each of the two steps, one for those that wait.
+  expect(await lookups(sweep)).toBe(3)
+  expect(await lookups(() => settledOf())).toBe(1)
+  const b = await begin(parents[0].parent)
+  // The door asks anew after each wait, once each time.
+  expect(await lookups(() => b.ai('GET', `/item/${parents[0].own[0]}`))).toBe(3)
+  const cols = (t: string) => (db.prepare(`PRAGMA table_info(${t})`).all() as Json[]).map(c => c.name as string)
+  const copy = (t: string, key: string) => db.prepare(`INSERT INTO ${t} (${cols(t).join(', ')}) SELECT ${cols(t).map(c => (c === key ? '?' : c)).join(', ')} FROM ${t} WHERE company_id = ? AND ${key} = ?`)
+  const [record, state] = [copy('records', 'id'), copy('record_state', 'record_id')]
+  const add = (from: number, to: number) => db.transaction(() => { for (let i = from; i < to; i++) { const id = `corner_check-m${String(i).padStart(11, '0')}`; record.run(id, CO, parents[1].own[0]); state.run(id, CO, parents[1].own[0]) } })()
+  const listed = async () => (await settledOf()).some(t => t.recordId === parents[1].parent)
+  add(0, CHILDREN_AT_MOST - 2)
+  expect(await listed()).toBe(true)
+  add(CHILDREN_AT_MOST - 2, CHILDREN_AT_MOST - 1)
+  expect(await listed()).toBe(false)
+})
+
+it('a new version that starts the step alike goes on with what waited; one that starts it otherwise begins with what comes after it', async () => {
+  const upgrade = async (version: string) => { later(); const put = await services.plugins.install(owner, QUOTES.plugin, { version, keyId: null }); expect(put.ok, JSON.stringify(put)).toBe(true); later() }
+  const old = await waiting(QUOTES, 1)
+  const preparing = await made('request', { assignee: mika.userId })
+  await act(await child(QUOTES, preparing), 'receive')
+  await upgrade('1.1.0')
+  await act(old.own[0], 'receive')
+  expect([sweep(), waits()]).toEqual([1, [[old.parent, 'waiting']]])
+  await upgrade('1.2.0')
+  sweep()
+  expect([waits(), noticesOf(mika.userId)]).toEqual([[], ['before']])
+  const next = await made('request', { assignee: mika.userId })
+  await act(await child(QUOTES, next), 'receive')
+  sweep()
+  expect(waits()).toEqual([[next, 'waiting']])
 })
 
 it('a failing part for the outside does not keep it from starting', async () => {

@@ -1,6 +1,6 @@
 /**
- * When a business plugin's step starts because all that belongs to a record is over (`when: { all_settled: { of, by },
- * about, state }`): the quotes asked of three shops, each answered or given up; the checks of each corner of a shop. The
+ * When a business plugin's step starts because all that belongs to a record is over (`when: { all_settled: { of, by,
+ * about, state } }`): the quotes asked of three shops, each answered or given up; the checks of each corner of a shop. The
  * rows, the runs and whose turn it is are step-arrivals.ts's; this file says what holds of one record now.
  *
  * - **Decided from the records as they are**, never counted along the way: the record is in `state`, at least one points at
@@ -16,8 +16,8 @@ import type { LedgerEntry } from '../../../shared/core/record-ledger'
 import type { TypeDefinition } from '../../../shared/core/record-types'
 import type { CompanyData } from '../../ports/company-data'
 
-/** The most records one is made from: more than these are not read in one run, and nobody could be sure all were. */
-const CHILDREN_AT_MOST = 20_000
+/** The most records one is made from: more than these are not read in one run. */
+export const CHILDREN_AT_MOST = 20_000
 
 export interface SettledFacts {
   /** The installed, running step still says so. */
@@ -65,13 +65,11 @@ export function enteredAt(ledger: readonly LedgerEntry[], state: string): { vers
 
 export const settledSource = (recordId: string, entry: { version: number }) => `${recordId}:${entry.version}`
 
-/** The records of the step's `of` that point at this one; null: too many to be sure none was left out. */
-export function childrenOf(handle: CompanyData, { of, by }: SettledStep['when'], recordId: string): string[] | null {
-  const rows = handle.records.candidates({ types: [of], fields: [{ name: by, values: [recordId] }] }, CHILDREN_AT_MOST)
-  return rows.length === CHILDREN_AT_MOST ? null : rows.map(r => r.id)
-}
+/** What belongs to one record. `ids` null: too many for one run to read, so nothing is made of them. */
+export interface Belonging { ids: string[] | null; settled: boolean }
 
-/** The records of `about` all of whose own are over now; of `ids` only when given. */
-export function settledRecords(handle: CompanyData, when: SettledStep['when'], child: TypeDefinition, ids?: readonly string[]): string[] {
-  return handle.records.allSettled({ about: when.about, state: when.state, of: when.of, by: when.by, final: child.final, ids })
+/** What belongs to each of these records (`ids`), or to every one that is in the state now; none is not said. One look, however many. */
+export function belongingTo(handle: CompanyData, { of, by, about, state }: SettledStep['when'], child: TypeDefinition, ids?: readonly string[]): Map<string, Belonging> {
+  const found = handle.records.belonging({ of, by, final: child.final, to: ids ? { ids } : { about, state } })
+  return new Map([...found].map(([id, b]) => [id, b.ids.length > CHILDREN_AT_MOST ? { ...b, ids: null } : b]))
 }

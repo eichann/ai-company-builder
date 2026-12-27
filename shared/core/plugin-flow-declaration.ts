@@ -137,7 +137,7 @@ const WHEN_TIME_PROBLEMS: Record<string, string> = {
  * The optional words default to false / 0 / as_is. Since 2c also `{ minutes_read: { about: deal } }`: a meeting's minutes
  * first read, about the one open record of `about` (one of the plugin's own `types`) the meeting is linked to. And
  * `{ outside: { event, about, match } }`: an event of the plugin's connector, about the one open record of `about` whose
- * field `match` holds the event's value of the same name. And `{ all_settled: { of, by }, about, state }`: every record of
+ * field `match` holds the event's value of the same name. And `{ all_settled: { of, by, about, state } }`: every record of
  * `of` that points at one of `about` by its field `by` is over, while that one is in `state`. `mail_from_counterpart` is
  * refused until it is opened.
  */
@@ -172,16 +172,15 @@ function parseWhen(where: string, v: YamlValue | undefined, types: readonly stri
   }
   if (Object.prototype.hasOwnProperty.call(v, 'all_settled')) {
     let unknown = false
-    unknownKeys(`${where}の when: `, v, ['all_settled', 'about', 'state'], m => { unknown = true; err(m) })
+    unknownKeys(`${where}の when: `, v, ['all_settled'], m => { unknown = true; err(m) })
     const e = v.all_settled
-    if (unknown || !isYamlMap(e)) { if (!unknown) err(`${where}の when は { all_settled: { of: 数える記録の型, by: 親を指す欄 }, about: 親の型, state: 待っている状態 } の形で書いてください`); return null }
-    unknownKeys(`${where}の when の all_settled: `, e, ['of', 'by'], err)
-    const { about, state } = v
-    const { of, by } = e
+    if (unknown || !isYamlMap(e)) { if (!unknown) err(`${where}の when は { all_settled: { of: 数える記録の型, by: 親を指す欄, about: 親の型, state: 待っている状態 } } の形で書いてください`); return null }
+    unknownKeys(`${where}の when の all_settled: `, e, ['of', 'by', 'about', 'state'], err)
+    const { of, by, about, state } = e
     if (typeof of !== 'string' || !types.includes(of)) err(`${where}の when の all_settled の of（数える記録の型）は、このプラグインの型（types）の1つです`)
     if (typeof by !== 'string' || !ONTOLOGY_NAME_RE.test(by)) err(`${where}の when の all_settled の by は、数える記録が親を指す欄の名前です`)
-    if (typeof about !== 'string' || !types.includes(about)) err(`${where}の when の about（親の型）は、このプラグインの型（types）の1つです`)
-    if (typeof state !== 'string' || !ONTOLOGY_NAME_RE.test(state)) err(`${where}の when の state は、親がそろうのを待っている状態の名前です`)
+    if (typeof about !== 'string' || !types.includes(about)) err(`${where}の when の all_settled の about（親の型）は、このプラグインの型（types）の1つです`)
+    if (typeof state !== 'string' || !ONTOLOGY_NAME_RE.test(state)) err(`${where}の when の all_settled の state は、親がそろうのを待っている状態の名前です`)
     return typeof of === 'string' && typeof by === 'string' && typeof about === 'string' && typeof state === 'string' ? { kind: 'all_settled', of, by, about, state } : null
   }
   const keys: Record<string, readonly string[]> = {
