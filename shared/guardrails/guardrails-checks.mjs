@@ -319,6 +319,7 @@ test('コメント・頼み文・画面の文・語でない形は「中」の�
     "const TABS = ['一覧', '詳しく']",
     'const NUMBER = /^\\d+(?:,\\d{3})*$/',
     'const QUOTES = /[「」]/g',
+    "const code = '番号'\nconst L = { code: 32 }\nconst CODE = new RegExp(`^[A-Z]{0,${L.code}}$`)",
     "const said = (n: number) => `${n}件を読みました`",
   ].join('\n')), [])
 })

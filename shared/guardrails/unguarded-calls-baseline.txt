@@ -9,7 +9,7 @@ client/electron/browser-request/tools.ts browser-tool-arg=5
 client/shared/browser-browse.ts browser-word-pattern=7
 client/shared/browser-list-spelling.ts browser-word-pattern=1
 client/shared/browser-marked.ts browser-word-pattern=1
-client/shared/browser-point.ts browser-word-pattern=14
+client/shared/browser-point.ts browser-word-pattern=12
 client/shared/browser-table-cells.ts browser-word-list=3 browser-word-pattern=8
 client/shared/browser-table-count.ts browser-word-pattern=3
 server/src/adapters/sqlite/insights.ts utc-day=1

@@ -282,6 +282,8 @@ export function browserMiddleIn(file, text) {
     const isText = n => ts.isStringLiteralLike(n) || ts.isTemplateExpression(n)
     const partsHoldWords = (node, seen = new Set()) => {
       if (isText(node) && holdsWords(literalText(node))) return true
+      // `L.code`, `{ code: 32 }`: a field's name, never the file's own `code`.
+      if (ts.isIdentifier(node) && node.parent.name === node && !ts.isShorthandPropertyAssignment(node.parent)) return false
       if (ts.isIdentifier(node) && consts.has(node.text) && !seen.has(node.text)) { seen.add(node.text); return consts.get(node.text).some(d => partsHoldWords(d, seen)) }
       return !!ts.forEachChild(node, c => partsHoldWords(c, seen) || undefined)
     }
