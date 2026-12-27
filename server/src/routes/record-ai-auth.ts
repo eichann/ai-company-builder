@@ -41,7 +41,7 @@ export async function connectorRoleRefusal(c: Context, h: RecordTokenHolder, rol
 }
 
 /** The AI route this request asks, as shared/core/ai-turn-routes.ts lists it, and its path's parameters. */
-const aiRouteOf = (c: Context) => [`${c.req.method} ${c.req.routePath.replace(/^\/api\/records-ai(?=\/)/, '')}`, c.req.param()] as const
+export const aiRouteOf = (c: Context) => [`${c.req.method} ${c.req.routePath.replace(/^\/api\/records-ai(?=\/)/, '')}`, c.req.param()] as const
 
 /**
  * An act route asked by a run of a business plugin's step (nobody there): only what the step may write

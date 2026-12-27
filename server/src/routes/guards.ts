@@ -41,7 +41,9 @@ import { services } from '../composition'
 import { hasFullAccess, NOT_MEMBER_ERROR, roleLowered, type Member } from '../services/access'
 import type { RecordTokenHolder } from '../services/record-ai-tokens'
 import { tagged } from './guard-tags'
-import { holderAgain, recordTokenNow, stepRunRefusal } from './record-ai-auth'
+import { handedBy } from './ai-handed'
+import { aiRouteOf, holderAgain, recordTokenNow, stepRunRefusal } from './record-ai-auth'
+import { logError } from '../lib/error-log'
 
 export { guardKind, ownCredential, publicRoute } from './guard-tags'
 
@@ -263,10 +265,16 @@ function recordToken(needs: 'read' | 'act') {
       door = now.member.role
       return null
     })
+    const route = aiRouteOf(c)
     await next()
+    // What the answer hands the AI, read before the gate (which awaits nothing) and kept only when it leaves. A count's
+    // material, never a guard: one that cannot be kept is logged, and the answer goes.
+    const handed = await handedBy(c, route)
     // The answer gate for the token, with no await; lost → the token's own refusal (401, a stopped run's 403). A
     // refusal is gated too (it may name what it refused).
     await answerGate(c, () => { const now = tokenNow(); return now instanceof Response ? now : null })
+    if (!c.res.ok) return
+    try { services.recordAiTokens.noteHanded(holder, handed) } catch (error) { logError('record-tokens', 'what the AI was handed could not be kept', error) }
   }))
 }
 

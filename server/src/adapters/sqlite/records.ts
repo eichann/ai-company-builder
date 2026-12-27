@@ -14,7 +14,7 @@ import type { ResolvedWhoSubject } from '../../../shared/core/who-subjects'
 import type {
   AudienceSubjectRef, DriveLinkMeta, RecordAccessRow, RecordAudience, RecordAudienceSubject, RecordCandidateFilter, RecordLinkRow, RecordMemberSet, RecordProblemRow, RecordRepoKey, RecordRepository,
   RecordRow, RecordStateRow, RecordTypeRow,
-  MeetingEventRow,
+  Handed, MeetingEventRow,
 } from '../../ports/records'
 import { BUNDLE_PART_ENDED_ACTION, CORE_STATE_ACTION, coreTypeDefinitions, DECISION_VERSION, INTERACTION_VERSION, PROJECT_VERSION, MIGRATION_ACTOR, OUTSIDE_TIME_ACTION, REPLY_REQUEST_VERSION, TASK_VERSION } from '../../../shared/core/core-types'
 import { canonicalTypeJson, RETIRED_INTERFACE_NAMES, type TypeDefinition } from '../../../shared/core/record-types'
@@ -1021,6 +1021,22 @@ export function sqliteRecordRepository(conn: Database.Database, companyId: strin
     },
     pruneAiTokens(before) {
       conn.prepare('DELETE FROM record_ai_tokens WHERE company_id = ? AND expires_at < ?').run(companyId, before)
+    },
+    noteHanded(userId, conversationId, handed, at) {
+      // One statement: all of an answer's or none.
+      conn.prepare(`INSERT OR IGNORE INTO ai_handed (company_id, user_id, conversation_id, kind, ref, how, first_at)
+        SELECT ?, ?, ?, json_extract(value, '$.kind'), json_extract(value, '$.ref'), json_extract(value, '$.how'), ? FROM json_each(?)`)
+        .run(companyId, userId, conversationId, at, JSON.stringify(handed))
+    },
+    handedTo(userId, conversationId, until) {
+      return conn.prepare('SELECT kind, ref, how FROM ai_handed WHERE company_id = ? AND user_id = ? AND conversation_id = ? AND first_at <= ?')
+        .all(companyId, userId, conversationId, until) as Handed[]
+    },
+    handedSince() {
+      return (conn.prepare('SELECT MIN(first_at) AS at FROM ai_handed WHERE company_id = ?').get(companyId) as { at: string | null }).at
+    },
+    pruneHanded(before) {
+      conn.prepare('DELETE FROM ai_handed WHERE company_id = ? AND first_at < ?').run(companyId, before)
     },
 
     problems(limit) {

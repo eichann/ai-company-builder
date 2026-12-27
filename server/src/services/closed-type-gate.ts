@@ -42,6 +42,7 @@ export const RECORD_WRITE_CLASSES: Readonly<Record<keyof RecordRepository, Recor
   head: 'read', setHead: 'company', clearHeads: 'company',
   insertAiToken: 'company', takeAskedAction: 'company', aiTokenByHash: 'read', revokeAiToken: 'company',
   revokeConversationAiTokens: 'company', liveAiTokens: 'read', pruneAiTokens: 'company',
+  noteHanded: 'company', handedTo: 'read', handedSince: 'read', pruneHanded: 'company',
   problems: 'read', replaceProblems: 'company',
 }
 

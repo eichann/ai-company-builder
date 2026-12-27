@@ -54,7 +54,7 @@ export const CONCEPTS: readonly Concept[] = [
     definition: '会社の型に沿った1件（案件・やること・承認のお願い…）。書くのは record-engine。',
     tables: ['records', 'record_state', 'record_links', 'record_ledger', 'record_ledger_seq', 'record_settings', 'record_types',
       'record_viewers', 'record_viewer_sets', 'record_audiences', 'record_audience_subjects', 'record_index_heads',
-      'record_index_problems', 'record_turn_opens', 'record_ai_tokens', 'record_contents', 'record_unique_keys'],
+      'record_index_problems', 'record_turn_opens', 'record_ai_tokens', 'ai_handed', 'record_contents', 'record_unique_keys'],
   },
   {
     id: 'tasks', label: 'やること', area: 'records', tables: [],
