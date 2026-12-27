@@ -4443,6 +4443,15 @@ test('a list\'s row the list does not let go: no permit, nothing sent; without t
   assert.deepEqual([asked, bare.w.site.requests.length], [0, 0])
 })
 
+test('a write kept back for its values and then sent with the right ones is not left over; one never sent again is', async () => {
+  for (const again of [true, false]) {
+    let asked = 0
+    const t = rowRun({ let: async () => (++asked === 1 || !again ? { why: 'outside-promise' } : { id: 'br_1', part: 'p' }) }, { answers: [CLICK_SAVE, CLICK_SAVE, DONE_PLAIN] })
+    await t.run
+    assert.deepEqual([t.w.site.requests.length, t.seen[0].notDone.length > 0, t.seen[0].left.length > 0], [again ? 1 : 0, true, !again])
+  }
+})
+
 test('a list\'s row whose write broke the run\'s promise is refused first, then told to the list, which may cut the run: no permit, nothing sent', async () => {
   const cut = new AbortController()
   const told: string[] = []
@@ -4451,6 +4460,7 @@ test('a list\'s row whose write broke the run\'s promise is refused first, then 
   await t.run
   assert.deepEqual([told, asked, t.w.calls.includes('framePermit'), t.w.site.requests.length], [['夏のクーポン'], 0, false, 0])
   assert.deepEqual([t.seen[0].end.kind, t.seen[0].notDone.map(r => r.why)], ['stopped', ['outside-promise']])
+  assert.deepEqual(t.seen[0].notDone[0].target, { method: 'POST', override: null, path: '/coupons' })
 })
 
 test('a list\'s row asks nobody itself: an unfit Skill ends before the site, a write outside the promise goes to the list, a stop offers no answer of its own', async () => {
