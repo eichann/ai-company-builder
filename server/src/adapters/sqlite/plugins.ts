@@ -214,15 +214,15 @@ export function sqlitePluginRepository(conn: Database.Database, companyId: strin
         .get(companyId, connectionId, accountId, pluginId) !== undefined
     },
     readMarks(pluginId, connectionId, accountId) {
-      return (conn.prepare('SELECT object, through, read_at FROM plugin_read_marks WHERE company_id = ? AND plugin_id = ? AND connection_id = ? AND account_id = ?')
-        .all(companyId, pluginId, connectionId, accountId) as Array<{ object: string; through: string | null; read_at: string }>)
-        .map(r => ({ pluginId, connectionId, accountId, object: r.object, through: r.through, readAt: r.read_at }))
+      return (conn.prepare('SELECT object, through, read_at, left_out FROM plugin_read_marks WHERE company_id = ? AND plugin_id = ? AND connection_id = ? AND account_id = ?')
+        .all(companyId, pluginId, connectionId, accountId) as Array<{ object: string; through: string | null; read_at: string; left_out: string }>)
+        .map(r => ({ pluginId, connectionId, accountId, object: r.object, through: r.through, readAt: r.read_at, leftOut: JSON.parse(r.left_out) as string[] }))
     },
     saveReadMark(m) {
       conn.prepare(`
-        INSERT INTO plugin_read_marks (company_id, plugin_id, connection_id, account_id, object, through, read_at) VALUES (?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(company_id, plugin_id, connection_id, account_id, object) DO UPDATE SET through = excluded.through, read_at = excluded.read_at
-      `).run(companyId, m.pluginId, m.connectionId, m.accountId, m.object, m.through, m.readAt)
+        INSERT INTO plugin_read_marks (company_id, plugin_id, connection_id, account_id, object, through, read_at, left_out) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(company_id, plugin_id, connection_id, account_id, object) DO UPDATE SET through = excluded.through, read_at = excluded.read_at, left_out = excluded.left_out
+      `).run(companyId, m.pluginId, m.connectionId, m.accountId, m.object, m.through, m.readAt, JSON.stringify(m.leftOut))
     },
     readScope(pluginId, connectionId) {
       return (conn.prepare('SELECT subject_type, subject_id FROM plugin_read_scopes WHERE company_id = ? AND plugin_id = ? AND connection_id = ? ORDER BY subject_type, subject_id')

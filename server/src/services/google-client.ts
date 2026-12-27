@@ -41,13 +41,15 @@ import type { CompanyDataSource } from '../ports/company-data'
 import type { ConnectorGrantRow, ConnectorRepository } from '../ports/connectors'
 import type { Clock } from '../ports/clock'
 import { openedNow, type VAULT_UNAVAILABLE } from '../ports/secret-cipher'
-import type { UpstreamClient, UpstreamFailure } from '../ports/upstream'
+import type { UpstreamClient, UpstreamFailure, UpstreamResponse } from '../ports/upstream'
 import { googleClientSealContext, grantSealContext, type BrokerVault } from './broker-vault'
 import { formWithSecrets, isPracticeKeyOf, secretNotYetSealed, withSecretHeader, type OpenedSecret } from '../ports/opened-secret'
 import { logError, logId, logCode } from '../lib/error-log'
 import { readLimited } from '../lib/read-limited'
 
 const HEADERS_TIMEOUT_MS = 30_000
+/** The rest of an answer read whole must arrive within this after its headers; then the connection is closed. */
+export const ANSWER_TIMEOUT_MS = 60_000
 /** A video range's whole answer (headers and body) must arrive within this; then the call is aborted. */
 const MEDIA_DEADLINE_MS = 120_000
 /** An error answer of a media call is read only this far (for Google's short reason). */
@@ -246,6 +248,16 @@ async function readSome(body: AsyncIterable<Uint8Array>, limit: number): Promise
   return out.subarray(0, at)
 }
 
+/**
+ * An answer read whole: null when it is too long or broke off, `timeout` when it stopped coming (`connection` is then
+ * closed). Without the limit one silent answer holds its caller for good, and the server's clock with it.
+ */
+async function readAnswer(answer: UpstreamResponse, connection: AbortController): Promise<Uint8Array | 'timeout' | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const late = new Promise<'timeout'>(resolve => { timer = setTimeout(() => { resolve('timeout'); connection.abort() }, ANSWER_TIMEOUT_MS) })
+  try { return await Promise.race([readLimited(answer.body, MAX_ANSWER_BYTES).catch(() => null), late]) } finally { clearTimeout(timer) }
+}
+
 function parseJson(bytes: Uint8Array): unknown {
   if (bytes.byteLength === 0) return null
   try { return JSON.parse(new TextDecoder().decode(bytes)) as unknown } catch { return undefined }
@@ -287,15 +299,17 @@ export function createGoogleClient(deps: GoogleClientDeps) {
   async function postForm(path: '/token' | '/revoke', values: Record<string, string>, secrets: Record<string, OpenedSecret>): Promise<{ status: number; json: unknown } | { failure: UpstreamFailure | 'answer-too-large' }> {
     // The client secret and the tokens go in the form body, each written down where it went.
     const { body, secrets: placed } = formWithSecrets(values, secrets)
+    const connection = new AbortController()
     const sent = await deps.upstream.send({
       host: GOOGLE_API_HOSTS.oauth, method: 'POST', path,
       headers: { 'content-type': 'application/x-www-form-urlencoded', 'content-length': String(body.byteLength), accept: 'application/json', 'accept-encoding': 'identity' },
       secrets: placed,
       body: (async function* () { yield body })(),
-      allowPrivateHosts: [], signal: new AbortController().signal, headersTimeoutMs: HEADERS_TIMEOUT_MS,
+      allowPrivateHosts: [], signal: connection.signal, headersTimeoutMs: HEADERS_TIMEOUT_MS,
     })
     if (!sent.ok) return { failure: sent.reason }
-    const bytes = await readLimited(sent.response.body, MAX_ANSWER_BYTES).catch(() => null)
+    const bytes = await readAnswer(sent.response, connection)
+    if (bytes === 'timeout') return { failure: 'timeout' }
     if (!bytes) return { failure: 'answer-too-large' }
     return { status: sent.response.status, json: parseJson(bytes) ?? null }
   }
@@ -466,13 +480,14 @@ export function createGoogleClient(deps: GoogleClientDeps) {
     async userInfo(accessToken: OpenedSecret): Promise<GoogleUserInfo | null> {
       if (deps.practiceGoogle && !isPracticeKeyOf('google', accessToken)) return null
       const { headers, secrets } = withSecretHeader({ accept: 'application/json', 'accept-encoding': 'identity' }, 'authorization', accessToken, 'Bearer {key}')
+      const connection = new AbortController()
       const sent = await deps.upstream.send({
         host: GOOGLE_API_HOSTS.userinfo, method: 'GET', path: '/oauth2/v3/userinfo', headers, secrets,
-        body: null, allowPrivateHosts: [], signal: new AbortController().signal, headersTimeoutMs: HEADERS_TIMEOUT_MS,
+        body: null, allowPrivateHosts: [], signal: connection.signal, headersTimeoutMs: HEADERS_TIMEOUT_MS,
       })
       if (!sent.ok || sent.response.status !== 200) return null
-      const bytes = await readLimited(sent.response.body, MAX_ANSWER_BYTES).catch(() => null)
-      const json = bytes ? parseJson(bytes) : null
+      const bytes = await readAnswer(sent.response, connection)
+      const json = bytes && bytes !== 'timeout' ? parseJson(bytes) : null
       if (!json || typeof json !== 'object') return null
       const j = json as Record<string, unknown>
       return {
@@ -684,10 +699,11 @@ export function createGoogleClient(deps: GoogleClientDeps) {
         const plain: Record<string, string> = { accept: 'application/json', 'accept-encoding': 'identity' }
         if (body) { plain['content-type'] = contentType; plain['content-length'] = String(body.byteLength) }
         const { headers, secrets } = withSecretHeader(plain, 'authorization', token.token, 'Bearer {key}')
+        const connection = new AbortController()
         const sent = await deps.upstream.send({
           host, method: req.method, path, headers, secrets,
           body: body ? (async function* () { yield body })() : null,
-          allowPrivateHosts: [], signal: req.signal ?? new AbortController().signal, headersTimeoutMs: HEADERS_TIMEOUT_MS,
+          allowPrivateHosts: [], signal: req.signal ? AbortSignal.any([req.signal, connection.signal]) : connection.signal, headersTimeoutMs: HEADERS_TIMEOUT_MS,
           // The caller's last check once more after the host was resolved (no await between it and the request).
           ...(req.beforeSend ? { beforeRequest: () => (req.beforeSend!() ? null : 'call-not-allowed') } : {}),
         })
@@ -703,10 +719,10 @@ export function createGoogleClient(deps: GoogleClientDeps) {
           if (!isRead || before) return failure
         } else {
           const { status } = sent.response
-          const bytes = await readLimited(sent.response.body, MAX_ANSWER_BYTES).catch(() => null)
+          const bytes = await readAnswer(sent.response, connection)
           if (!req.recordedByCaller) deps.record(companyId, userId, { operation: req.operation, api: req.api, host, status, ok: status >= 200 && status < 300 })
           if (!bytes && req.signal?.aborted) return { ok: false, kind: isRead ? 'not-sent' : 'unknown', reason: 'aborted', status }
-          if (!bytes) return { ok: false, kind: isRead ? 'server-error' : 'unknown', reason: 'answer-too-large', status }
+          if (!bytes || bytes === 'timeout') return { ok: false, kind: isRead ? 'server-error' : 'unknown', reason: bytes ?? 'answer-too-large', status }
           const json = parseJson(bytes)
           if (status >= 200 && status < 300) {
             if (req.binary) return { ok: true, status, json: null, text: null, bytes }

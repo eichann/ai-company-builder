@@ -53,6 +53,8 @@ const MACOS = {
   'tests/browser-second-window-electron.test.ts': 'launches the real Electron app, which needs a display',
   // The same input for each row of a table, through the app's window to the last row: same reason.
   'tests/browser-list-electron.test.ts': 'launches the real Electron app, which needs a display',
+  // One row read off a page, entered into another once, and read back there: same reason.
+  'tests/browser-one-row-electron.test.ts': 'launches the real Electron app, which needs a display',
   // How far one job goes from a site's list to another site, stage by stage: same reason.
   'tests/browser-sample-through-electron.test.ts': 'launches the real Electron app, which needs a display',
   // What a held window lets out (「送る前に止める」): the unit tests show the rules, only a real window shows that nothing gets past.
@@ -75,8 +77,8 @@ const MACOS = {
   // Scrolling, words and what cannot be used, as the operator AI has them: same reason.
   'tests/browser-operator-tools-electron.test.ts': 'launches the real Electron app, which needs a display',
   // Cookies encrypted on disk by the fuse the shipped build flips (agent-browser.md "Keeping a login on disk"): a copy
-  // of Electron with the fuse, macOS only (APFS clone, re-signed ad hoc); skipped elsewhere.
-  'tests/cookie-encryption-electron.test.ts': 'flips the fuse on a macOS copy of Electron and launches it',
+  // of Electron with the fuse (on a Mac an APFS clone, re-signed ad hoc).
+  'tests/cookie-encryption-electron.test.ts': 'flips the fuse on a copy of Electron and launches it',
   // The HTML viewer's document frame in a real Electron (doc-frame.md): same reason.
   'tests/doc-frame-electron.test.ts': 'launches the real Electron app, which needs a display',
   // ACB's player over a document's Drive embeds in a real Electron (doc-frame.md "plan 4"): same reason.

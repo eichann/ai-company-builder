@@ -13,6 +13,8 @@
  *   connection: the first import stays an owner's / admin's press.
  * - From where: `plugin_read_marks`. `through` is the outside system's own time, so ACB's clock being off misses
  *   nothing; it moves only when a read reached its end with nothing left for later (`moveMark`), never back.
+ * - What was read but could not be made a record for now (`leftOut`: alike to one already here) does not hold the mark: it
+ *   is asked for again by its id, once an hour at most, until it is in, gone, or no longer one ACB keeps.
  * - An admin's import goes first: it asks a read under way to stop and waits for it (`giveWay`).
  *
  * To drop this: this file, its use in plugin-import.ts, the three callers of `listOnUse`, `outside` in the answers and
@@ -40,6 +42,9 @@ const NOT_LET_IN: readonly string[] = ['key-rejected', 'not-permitted']
 const LIST_READ_LIMIT_MS = 5 * 60_000
 /** Read again before the mark: an object may show up in the outside's search some time after its change. */
 export const LATE_IN_SEARCH_MS = 10 * 60_000
+/** How often what could not be made a record is asked for again, and how many of an object are kept for it (the newest). */
+export const LEFT_OUT_AGAIN_MS = 60 * 60_000
+const LEFT_OUT_MAX = 50
 
 /** One pass over one object, as `importObject` keeps it. */
 export interface ObjectPass {
@@ -50,18 +55,23 @@ export interface ObjectPass {
   held: string | null
   /** The kinds of object of which one was refused, not gone, and why. The mark waits only for a kind of which none could be read. */
   refused: Map<string, string>
-  /** The object at hand has all its links read: else it is not remembered as taken. */
+  /** The object at hand has all its links read: else a read that is cut short does not count it as taken. */
   whole: boolean
+  /** One object handled, as the search named it. */
+  took(externalId: string, modified: string | null, how: Omit<Taken, 'modified'>): void
   /** The read of a list only: what is asked of the search, and what need not be read again. Null: the whole import. */
   changed: ChangedOnly | null
 }
 export interface ChangedOnly {
   sinceMs: number | null
-  /** Read already: covered by the mark, or taken by a read that was cut short. */
+  /** Read already, by the read before this one or by one that was cut short. */
   taken(externalId: string, modified: string | null): boolean
-  take(externalId: string, modified: string | null): void
 }
-export const newPass = (changed: ChangedOnly | null): ObjectPass => ({ newestMs: null, oldestMs: null, held: null, refused: new Map(), whole: true, changed })
+/** An object as a read took it. `leftOut`: it could not be made a record for now. */
+export interface Taken { modified: string | null; whole: boolean; leftOut: boolean }
+/** `took`: absent, nothing is remembered. */
+export const newPass = (changed: ChangedOnly | null, took: ObjectPass['took'] = () => {}): ObjectPass =>
+  ({ newestMs: null, oldestMs: null, held: null, refused: new Map(), whole: true, took, changed })
 
 /** What one run remembers over all its objects. */
 export interface ReadCache {
@@ -80,6 +90,8 @@ export interface ListReadSteps {
   verifyAccount(companyId: string, plugin: ActivePlugin, precheck: Precheck, reuse?: boolean): Promise<{ ok: true; accountId: string } | { ok: false; reason: string }>
   /** One object read and applied as the import does; `stopped`: why it did not reach its end. */
   readObject(companyId: string, plugin: ActivePlugin, accountId: string, object: string, precheck: Precheck, deadline: number, cache: ReadCache, pass: ObjectPass, together: NoticesTogether): Promise<{ truncated: boolean; stopped: string | null }>
+  /** These objects asked for by id and applied; those that need not be asked for again (in, gone, not one ACB keeps). */
+  readLeftOut(companyId: string, plugin: ActivePlugin, accountId: string, object: string, ids: readonly string[], precheck: Precheck, deadline: number, cache: ReadCache, together: NoticesTogether): Promise<Set<string>>
 }
 
 export interface ListReadDeps {
@@ -104,13 +116,25 @@ export function createListReads(deps: ListReadDeps) {
   const readings = new Map<string, Reading>()
   /** When a plugin's lists were last asked about, by company and plugin: not again before `untilMs` with the same key. */
   const asked = new Map<string, { atMs: number; untilMs: number; failed: boolean; key: string | null }>()
-  /** Objects a read took before it was cut short, by company, connection and object: the next one goes on after them. */
-  const partly = new Map<string, Map<string, string>>()
+  /**
+   * What the reads took, by company, connection and object: since the mark, and before it as far back as the next read
+   * asks again. The record's own time of its last reading does not tell: one opened by itself is read without its links.
+   */
+  const taken = new Map<string, Map<string, Taken>>()
+  const takenKey = (companyId: string, plugin: ActivePlugin, object: string) => `${companyId}|${plugin.connectionId}|${plugin.pluginId}|${object}`
+  function takenOf(companyId: string, plugin: ActivePlugin, object: string): Map<string, Taken> {
+    const key = takenKey(companyId, plugin, object)
+    const of = taken.get(key) ?? new Map<string, Taken>()
+    taken.set(key, of)
+    return of
+  }
+  /** When what was left out was last asked for, and how often, by the same key. */
+  const leftOutAsked = new Map<string, { atMs: number; times: number }>()
 
   const within = (now: number, from: number, until: number) => now >= from && now < until
 
   /** The mark after a pass that reached its end: not past ACB's own clock (one object dated years ahead must not hide the rest), never back. */
-  function moveMark(companyId: string, plugin: ActivePlugin, accountId: string, object: string, pass: ObjectPass, truncated: boolean, startedMs: number): void {
+  function moveMark(companyId: string, plugin: ActivePlugin, accountId: string, object: string, pass: ObjectPass, truncated: boolean, startedMs: number, settled: ReadonlySet<string> = new Set()): void {
     const repo = companyData.forCompany(companyId).plugins
     const before = repo.readMarks(plugin.pluginId, plugin.connectionId, accountId).find(m => m.object === object)
     const was = before?.through ? Date.parse(before.through) : null
@@ -120,25 +144,48 @@ export function createListReads(deps: ListReadDeps) {
     if (truncated && was !== null && (pass.oldestMs === null || pass.oldestMs >= was - LATE_IN_SEARCH_MS)) return
     const seen = pass.newestMs === null ? null : Math.min(pass.newestMs, startedMs)
     const through = seen === null ? was : was === null ? seen : Math.max(seen, was)
+    const took = takenOf(companyId, plugin, object)
     repo.saveReadMark({
       pluginId: plugin.pluginId, connectionId: plugin.connectionId, accountId, object,
-      through: through === null ? null : new Date(through).toISOString(), readAt: new Date(startedMs).toISOString(),
+      through: through === null ? null : new Date(through).toISOString(), readAt: new Date(startedMs).toISOString(), leftOut: leftOutNow(before?.leftOut ?? [], took, settled),
     })
-    partly.delete(`${companyId}|${plugin.connectionId}|${plugin.pluginId}|${object}`)
+    for (const [id, t] of took) {
+      if (through === null || t.modified === null || Date.parse(t.modified) < through - LATE_IN_SEARCH_MS) took.delete(id)
+      // The mark went past it: what could not be read of its links was not for now only.
+      else t.whole = true
+    }
   }
 
-  function changedSince(companyId: string, plugin: ActivePlugin, accountId: string, object: string, mark: PluginReadMarkRow | undefined): ChangedOnly {
-    const repo = companyData.forCompany(companyId).plugins
-    const throughMs = mark?.through ? Date.parse(mark.through) : null
-    const key = `${companyId}|${plugin.connectionId}|${plugin.pluginId}|${object}`
-    const before = partly.get(key) ?? new Map<string, string>()
-    partly.set(key, before)
-    return {
-      sinceMs: throughMs === null ? null : throughMs - LATE_IN_SEARCH_MS,
-      taken: (id, modified) => modified !== null && (before.get(id) === modified
-        || (throughMs !== null && Date.parse(modified) <= throughMs && repo.link(plugin.connectionId, accountId, object, id)?.externalUpdatedAt === modified)),
-      take: (id, modified) => { if (modified !== null) before.set(id, modified) },
-    }
+  function leftOutNow(before: readonly string[], took: ReadonlyMap<string, Taken>, settled: ReadonlySet<string>): string[] {
+    const left = new Set(before.filter(id => !settled.has(id)))
+    // The newest last: a pass goes from the newest on, and may read an older one again.
+    const at = (t: Taken) => (t.modified === null ? 0 : Date.parse(t.modified))
+    for (const [id, t] of [...took].sort(([, a], [, b]) => at(a) - at(b))) { left.delete(id); if (t.leftOut && !settled.has(id)) left.add(id) }
+    return [...left].slice(-LEFT_OUT_MAX)
+  }
+
+  /** What was left out before, asked for again when it is due: those that need not be any more. */
+  async function again(companyId: string, plugin: ActivePlugin, accountId: string, object: string, leftOut: readonly string[], precheck: Precheck, deadline: number, cache: ReadCache, together: NoticesTogether): Promise<Set<string>> {
+    const key = takenKey(companyId, plugin, object)
+    const now = clock.nowMs()
+    const last = leftOutAsked.get(key)
+    if (leftOut.length === 0 || (last && within(now, last.atMs, last.atMs + LEFT_OUT_AGAIN_MS))) return new Set()
+    const times = (last?.times ?? 0) + 1
+    leftOutAsked.set(key, { atMs: now, times })
+    // From one further on each time: one that cannot be read ends the round, and must not keep those behind it waiting for good.
+    const from = (times - 1) % leftOut.length
+    const settled = await steps.readLeftOut(companyId, plugin, accountId, object, [...leftOut.slice(from), ...leftOut.slice(0, from)], precheck, deadline, cache, together)
+    for (const id of settled) { const t = takenOf(companyId, plugin, object).get(id); if (t) t.leftOut = false }
+    return settled
+  }
+
+  /** A pass over an object. `mark`: only what changed since it (undefined: never read); null: all of it, an import's. */
+  function passOver(companyId: string, plugin: ActivePlugin, object: string, mark: PluginReadMarkRow | undefined | null): ObjectPass {
+    const took = takenOf(companyId, plugin, object)
+    return newPass(mark === null ? null : {
+      sinceMs: mark?.through ? Date.parse(mark.through) - LATE_IN_SEARCH_MS : null,
+      taken: (id, modified) => { const t = took.get(id); return modified !== null && t !== undefined && t.whole && t.modified === modified },
+    }, (id, modified, how) => { took.delete(id); took.set(id, { modified, ...how }) })
   }
 
   const holdAfter = (why: string | null) => (why !== null && NOT_LET_IN.includes(why) ? NOT_LET_IN_HOLD_MS : LIST_FRESH_MS)
@@ -159,12 +206,15 @@ export function createListReads(deps: ListReadDeps) {
       for (const object of Object.keys(plugin.mapping.objects)) {
         if (!plugin.manifest.objects[object]?.endpoints.search) continue
         const mark = companyData.forCompany(companyId).plugins.readMarks(pluginId, plugin.connectionId, account.accountId).find(m => m.object === object)
-        const pass = newPass(changedSince(companyId, plugin, account.accountId, object, mark))
-        const r = await steps.readObject(companyId, plugin, account.accountId, object, precheck, startedMs + LIST_READ_LIMIT_MS, cache, pass, together)
+        const pass = passOver(companyId, plugin, object, mark)
+        const deadline = startedMs + LIST_READ_LIMIT_MS
+        const r = await steps.readObject(companyId, plugin, account.accountId, object, precheck, deadline, cache, pass, together)
         if (me.giveWay) return null
         if (r.stopped !== null) { why = r.stopped; break }
         if (pass.held !== null) why = pass.held
-        moveMark(companyId, plugin, account.accountId, object, pass, r.truncated, startedMs)
+        const settled = await again(companyId, plugin, account.accountId, object, mark?.leftOut ?? [], precheck, deadline, cache, together)
+        if (me.giveWay) return null
+        moveMark(companyId, plugin, account.accountId, object, pass, r.truncated, startedMs, settled)
       }
       return { holdMs: holdAfter(why), failed: why !== null, why }
     })
@@ -188,6 +238,7 @@ export function createListReads(deps: ListReadDeps) {
 
   return {
     moveMark,
+    passOver,
 
     /**
      * Someone opened a list, a count or a total of `type`: where its outside copy stands, for them (null: not of an

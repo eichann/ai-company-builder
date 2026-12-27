@@ -8,9 +8,10 @@ import { INBOX_CHANNELS, type InboxChannel, type InboxStatus } from '../../../sh
 import type { InboxSource } from '../../ports/inbox'
 import type { MailAddressFilter } from '../../ports/mail'
 import { type Member, ok, refuse, type Outcome, isObject, readMessage, type InboxContext } from './inbox-core'
-import { logId, logInfo } from '../../lib/error-log'
+import { logError, logId, logInfo } from '../../lib/error-log'
 import type { InboxIntake } from './inbox-intake'
 import type { InboxMailbox } from './inbox-mailbox'
+import { createSentNumbers } from './sent-numbers'
 
 /** How far before its window each poll also lists (mail that shows up late keeps its earlier time). */
 export const INBOX_POLL_OVERLAP_MS = 10 * 60_000
@@ -18,6 +19,7 @@ export const INBOX_POLL_OVERLAP_MS = 10 * 60_000
 export const INBOX_NOT_CONNECTED = { error: 'まだつないでいません。設定から「つなぐ」を押してください', code: 'INBOX_NOT_CONNECTED' }
 
 export function createInboxPolling(ctx: InboxContext, intake: { receive: InboxIntake['receive'] }, mailbox: { syncLeft: InboxMailbox['syncLeft'] }) {
+  const sentNumbers = createSentNumbers({ companyData: ctx.companyData, clock: ctx.clock, numberOf: ctx.deps.sentMailNumber })
   const { deps, clock, sources, handleOf, featureOn, takesFor, settingsOf, sourceFor } = ctx
   const { receive } = intake
   const { syncLeft } = mailbox
@@ -77,6 +79,8 @@ export function createInboxPolling(ctx: InboxContext, intake: { receive: InboxIn
     const source = await sourceFor(companyId)
     if (!source) return { read: 0, outcome: 'no-source' }
     const startedMs = clock.nowMs()
+    // Before what came in: an answer to a mail whose number was not read at its send is known by it from here.
+    await sentNumbers.readBriefly(companyId, userId)
     const window = pollWindow(conn.checkedUntil, startedMs)
     // A little before the window too (mail listed late keeps its earlier time; seen ones are
     // `duplicate`), never before the connection unless the window itself is (「過去7日を見直す」).
@@ -134,6 +138,18 @@ export function createInboxPolling(ctx: InboxContext, intake: { receive: InboxIn
     connect,
 
     poll,
+
+    /**
+     * The real numbers of the mails this member sent (sent-numbers.ts), read only where the poll would read their mailbox:
+     * the inbox on, connected, their mail taken in. Never throws.
+     */
+    async readSentNumbers(companyId: string, userId: string): Promise<void> {
+      try {
+        if (!featureOn(companyId) || !handleOf(companyId).inbox.connection(userId, 'email')) return
+        if (['none', 'unknown'].includes(mailOf(companyId, userId) as string) || !await sourceFor(companyId)) return
+        await sentNumbers.read(companyId, userId)
+      } catch (err) { logError('inbox', 'the number of a sent mail was not looked for', err) }
+    },
 
     /**
      * Every connected member's mail of one company (the server clock's job). A member the

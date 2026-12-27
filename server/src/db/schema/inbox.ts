@@ -100,6 +100,7 @@ export const inboxSchema = `
 export function migrateInboxMessageSourceRef(conn: Database.Database): void {
   const cols = new Set((conn.prepare('PRAGMA table_info(inbox_messages)').all() as Array<{ name: string }>).map(c => c.name))
   if (!cols.has('source_ref')) conn.exec('ALTER TABLE inbox_messages ADD COLUMN source_ref TEXT')
+  conn.exec('CREATE INDEX IF NOT EXISTS idx_inbox_messages_source ON inbox_messages(company_id, source_ref)')
 }
 
 /** 2026-11-05 (inbox.md "Mail archived in the mailbox"): whose mailbox a pointer is in, and where its change log was read. */
