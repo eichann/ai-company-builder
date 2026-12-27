@@ -1,7 +1,7 @@
 // Which rows are at the site already (shared/browser-already-there.ts): what the app holds an AI's answer to. Fictional rows.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { ALREADY_THERE_LIMITS, ALREADY_THERE_WORDS, alreadyThereMaterial, readAlreadyThere, seenPages } from '../shared/browser-already-there'
+import { ALREADY_THERE_LIMITS, ALREADY_THERE_WORDS, BROWSER_ALREADY_THERE_PROMPT, alreadyThereMaterial, readAlreadyThere, seenPages } from '../shared/browser-already-there'
 
 const pages = (...texts: string[]) => { const s = seenPages(); for (const t of texts) s.add(t, false); return s.all() }
 const TWO = pages('一覧\n机 A\t会議室\n2件中1件', '一覧\n机 B\t倉庫\n2件中2件')
@@ -21,6 +21,11 @@ test('a row is there only on a line of the copies, which the card shows; anythin
     assert.equal(readAlreadyThere(say({ there }), 2, TWO, true), null, JSON.stringify(there))
   }
   for (const text of ['', '{}', say({ all: 'yes' }), say({ upTo: 2 })]) assert.equal(readAlreadyThere(text, 2, TWO, true), null, text)
+})
+
+test('the prompt counts a list with no total count as seen to the end only when no way forward remains', () => {
+  assert.match(BROWSER_ALREADY_THERE_PROMPT, /全部の件数の文が無くても、一覧の終わりまで開いていて、先へ進む所/)
+  assert.match(BROWSER_ALREADY_THERE_PROMPT, /先があるのに開いていない時、件数の文と見た行の数が合わない時、一覧そのものが見当たらない時は false/)
 })
 
 test('seen to the end only when the AI, the operator and the copies all say so; and never that a row is not there', () => {
