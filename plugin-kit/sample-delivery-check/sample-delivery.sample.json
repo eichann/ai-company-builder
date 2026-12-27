@@ -8,8 +8,8 @@
   ],
   "records": [
     { "id": "order_line-000001", "type": "order_line", "title": "棚板", "state": "preparing", "fields": { "assignee": "u-mori", "next_actor": "u-mori", "order_no": "H-0101", "line_no": "1", "quantity": 10, "wished": "2027-01-19", "counterpart": "見本木工 受付", "mail_to": "order@mokko.example", "phone": "000-0000-0001" } },
-    { "id": "order_line-000002", "type": "order_line", "title": "取っ手", "state": "waiting", "fields": { "assignee": "u-mori", "next_actor": "u-mori", "order_no": "H-0101", "line_no": "2", "quantity": 40, "wished": "2027-01-19", "counterpart": "見本木工 受付", "mail_to": "order@mokko.example", "phone": "000-0000-0001", "inquiry": "取っ手 40個（H-0101 の 2）は、いつ届きますか。", "asked_on": "2026-12-18", "clear": "not_yet" } },
-    { "id": "order_line-000003", "type": "order_line", "title": "塗料", "state": "waiting", "fields": { "assignee": "u-mori", "next_actor": "u-mori", "order_no": "H-0102", "line_no": "1", "quantity": 6, "wished": "2027-01-15", "counterpart": "見本塗装 窓口", "mail_to": "sales@toso.example", "phone": "000-0000-0002", "inquiry": "塗料 6缶（H-0102 の 1）は、いつ届きますか。", "asked_on": "2026-12-21", "clear": "not_yet" } }
+    { "id": "order_line-000002", "type": "order_line", "title": "取っ手", "state": "waiting", "fields": { "assignee": "u-mori", "next_actor": "u-mori", "order_no": "H-0101", "line_no": "2", "quantity": 40, "wished": "2027-01-19", "counterpart": "見本木工 受付", "mail_to": "order@mokko.example", "phone": "000-0000-0001", "inquiry": "取っ手 40個（H-0101 の 2）は、いつ届きますか。" } },
+    { "id": "order_line-000003", "type": "order_line", "title": "塗料", "state": "waiting", "fields": { "assignee": "u-mori", "next_actor": "u-mori", "order_no": "H-0102", "line_no": "1", "quantity": 6, "wished": "2027-01-15", "counterpart": "見本塗装 窓口", "mail_to": "sales@toso.example", "phone": "000-0000-0002", "inquiry": "塗料 6缶（H-0102 の 1）は、いつ届きますか。" } }
   ],
   "real": { "audience": ["u-mori", "u-ueda"] }
 }

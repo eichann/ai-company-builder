@@ -329,6 +329,7 @@ const pagesSaved: Array<{ rootPath: string; todayFolder: string; consultation: u
 const pagesOnDisk = new Set<string>()
 installElectronAPI({
   exists: async filePath => pagesOnDisk.has(filePath),
+  getStats: async filePath => (pagesOnDisk.has(filePath) ? { success: true, data: { isDirectory: false, isFile: true, size: 1, mtime: '', ctime: '' } } : { success: false }),
   saveReplyPage: async (rootPath, todayFolder, consultation, html) => {
     pagesSaved.push({ rootPath, todayFolder, consultation, html })
     if ((window as unknown as { __acbPageRefusal?: string }).__acbPageRefusal) return { success: false, error: (window as unknown as { __acbPageRefusal: string }).__acbPageRefusal }
