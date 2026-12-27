@@ -70,13 +70,15 @@ if (htmlView) {
   files[PAGE_DOC] = '<!doctype html><h1>プランの比べ表</h1><script>parent.__pwned = 1; fetch("https://evil.example/x")</script>'
 }
 // The AI's reply text (the AI may have read a planted instruction): two pages of the company folder are cards; a
-// web address, a file outside the company folder, a climb, the top level and a Markdown file stay ordinary links.
+// web address stays a link, a file outside the company folder and a climb are text, other files of the folder open as files.
 const REPLY_TEXT = [
   `プランを比べるページを作りました。[プランの比べ表](${encodeURI(PAGE_DOC)})`,
   '',
   '先月の報告はこちら：[11月の売上](営業部/報告/11月の売上.html)',
   '',
-  '[ネットの表](https://evil.example/営業部/x.html) [よそ](/tmp/よそ.html) [上へ](営業部/../../x.html) [会社案内](会社案内.html) [提案書](営業部/提案書.md)',
+  '[ネットの表](https://evil.example/営業部/x.html) [よそ](/tmp/よそ.html) [上へ](営業部/../../x.html) [会社案内](会社案内.html) [提案書](営業部/提案書.md:3)',
+  '',
+  '[消した資料](営業部/消した資料.md) `営業部/提案書.md` `営業部/これから作る.md` [12月の資料](営業部/2026.12) `営業部/2026.12`',
 ].join('\n')
 // The AI's lines of one reply: an HTML file written in the company folder (［見る］), one read, a
 // Markdown file written, an HTML file written outside the company folder, a write that failed.
@@ -116,6 +118,11 @@ Object.assign(window, {
   electronAPI: {
     readFile: async (p: string) => (notText.has(p) ? NOT_TEXT : p in files ? files[p] : null),
     exists: async (p: string) => p in files,
+    // 営業部/2026.12 is a folder.
+    getStats: async (p: string) => {
+      const isDirectory = p === `${ROOT}/営業部/2026.12`
+      return p in files || isDirectory ? { success: true, data: { isDirectory, isFile: !isDirectory, size: 1, mtime: '', ctime: '' } } : { success: false }
+    },
     readFileBinary: async () => null,
     writeFile: async (p: string, content: string) => {
       if (failWrites.has(p)) return false

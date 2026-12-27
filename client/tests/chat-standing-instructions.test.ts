@@ -10,7 +10,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { MockLanguageModelV3 } from 'ai/test'
 import { simulateReadableStream } from 'ai'
-import { RICH_HTML_EXAMPLES } from '../shared/reply-style'
+import { FILE_LINK_INSTRUCTION, RICH_HTML_EXAMPLES } from '../shared/reply-style'
 
 const usage = { inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 }, outputTokens: { total: 1, text: 1, reasoning: 0 } }
 
@@ -70,6 +70,14 @@ test('every consultation is told to use ACB\'s tools first for the calendar, mai
   assert.match(standing, /calendar_free_slots/)
   const noFolder = await turnOf({ workingDirectory: undefined })
   assert.match(noFolder.standing, /まず ACB の道具/)
+})
+
+// A path with a space outside `<>` is no link in Markdown, and the page line that shows the form goes with リッチ only.
+test('every consultation is told once how to link a file, whatever 「返事の形」 and whichever AI', async () => {
+  for (const body of [{}, { replyStyle: 'rich' }, { authMode: 'api-key' }, { workingDirectory: undefined }]) {
+    const { standing, system } = await turnOf(body)
+    assert.equal((standing + system).split(FILE_LINK_INSTRUCTION).length - 1, 1, JSON.stringify(body))
+  }
 })
 
 // 「返事の形」 (reply-style.ts): ふつう adds nothing to what the AI is told; リッチ one line with the turn (so switching
