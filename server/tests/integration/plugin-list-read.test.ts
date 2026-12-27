@@ -468,6 +468,19 @@ describe('someone opens the list (the practice CRM)', () => {
     expect([l.outside.state, amounts(l)['研修導入（株式会社サンプル）'], marks()[0].through > mark]).toEqual(['read', 111, true])
   })
 
+  it('a deal whose customer is kept from the key for good, among others that are read, is not read again each time', async () => {
+    const mark = marks()[0].through
+    fake.setDealCompaniesOutside('1000000002', ['2000000005'])
+    fake.setDealCompaniesOutside('1000000003', ['2000000001'])
+    for (const n of [2, 3]) fake.changeDealOutside(`100000000${n}`, { amount: '223' })
+    await whileFailing(() => fake.faults.failGetOfCompany('2000000005', 403), openAndRead)
+    expect([(await list()).outside.state, marks()[0].through > mark]).toEqual(['read', true])
+    later(6 * MINUTE)
+    const g = gets()
+    await openAndRead()
+    expect(gets() - g).toBe(0)
+  })
+
   it('a deal gone between the search and its reading (404) holds nothing up', async () => {
     fake.changeDealOutside('1000000001', { amount: '112' })
     const mark = marks()[0].through
