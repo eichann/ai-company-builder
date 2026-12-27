@@ -64,7 +64,8 @@ const diskKeyOfText = (text: string): string => diskKey(`|${text}|`).slice(1, -1
 export function windowsCommandNames(command: string, places: readonly string[], home: string, dirs?: WindowsDataDirs): boolean {
   const text = oneSpelling(command, home, dirs)
   return places.some(place => {
-    const needle = oneSpelling(place, home, dirs)
+    // A whole drive or share is kept with the separator at its end; what follows it in the text begins with one.
+    const needle = oneSpelling(place, home, dirs).replace(/\/+$/, '')
     for (let at = text.indexOf(needle); at >= 0; at = text.indexOf(needle, at + 1)) {
       const next = text[at + needle.length]
       if (next === undefined || /[\s/'"`;|&),*]/.test(next)) return true

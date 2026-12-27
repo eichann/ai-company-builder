@@ -104,6 +104,10 @@ test('a command that names a denied place is told, in the words of each of Windo
     'cat ~/.ssh/id', 'cat /c/Users/member/.ssh/id', 'cat "$HOME/.ssh/id"', 'cat C:\\\\Users\\\\member\\\\.ssh\\\\id', 'type %USERPROFILE%\\.ssh\\id', 'type %HOMEDRIVE%%HOMEPATH%\\.ssh\\id',
     'Get-Content $env:USERPROFILE\\.ssh\\id', 'gc "${env:UserProfile}\\.SSH\\id"', 'Get-ChildItem $env:LOCALAPPDATA\\Google\\Chrome', 'dir "%APPDATA%\\Microsoft\\Protect"', 'gc D:\\給与\\a.csv', 'type "\\\\?\\C:\\Users\\member\\.ssh\\id"',
   ]) assert.equal(sandboxConcern(resolved, 'Bash', { command }, HOME, COMPANY), 'read', command)
+  // A whole drive or share.
+  const whole = { ...resolved, denyRead: ['E:\\', '\\\\files\\hr\\'] }
+  for (const command of ['type E:\\a.csv', 'cat /e/a.csv', 'dir E:', 'type \\\\files\\hr\\a.csv', 'dir \\\\files\\hr']) assert.equal(sandboxConcern(whole, 'Bash', { command }, HOME, COMPANY), 'read', command)
+  for (const command of ['type D:\\a.csv', 'dir \\\\files\\hr2']) assert.equal(sandboxConcern(whole, 'Bash', { command }, HOME, COMPANY), undefined, command)
   for (const command of ['cat a.md', 'type 部署\\a.md', 'cat ~/.sshconfig', 'Get-ChildItem $env:TEMP', 'dir C:\\Users']) assert.equal(sandboxConcern(resolved, 'Bash', { command }, HOME, COMPANY), undefined, command)
 })
 
