@@ -463,7 +463,7 @@ export function createFrameWriter(deps: FrameWriterDeps) {
         const askValues = outside.values.map(f => [f, (shape.fields.get(f) ?? []).map(browserValueText).join('、')] as const)
         // As the ［申請する］ card: what the person reads is what is sent — a name or value with a character that hides or
         // turns text around is refused, never asked about (review of #1651).
-        const showable = [...outside.fields, ...outside.targets.map(i => segments[i] ?? ''), ...askValues.flat(), ...unseen.flatMap(u => [u.label, u.value])].every(pressValueShowable)
+        const showable = !unseen.some(u => u.secret) && [...outside.fields, ...outside.targets.map(i => segments[i] ?? ''), ...askValues.flat(), ...unseen.flatMap(u => [u.label, u.value])].every(pressValueShowable)
         if (!showable) {
           keep({ line, outcome: 'refused', status: null, sent: null, path: null, answerText: null, why: 'unreadable' }, 'refused')
           return fail

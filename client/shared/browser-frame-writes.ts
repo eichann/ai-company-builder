@@ -52,7 +52,8 @@ export const BROWSER_WORK_LIMITS = Object.freeze({
   /** The preview's plan for the card. */
   summary: 1000,
   affects: 500,
-  values: 10,
+  /** Every value the work will enter, not a few chosen ones. */
+  values: 20,
   valueLabel: 40,
   value: 200,
   /** The operator's checks after writing (AI が確かめた). */
@@ -973,14 +974,22 @@ const WORK_INTRO = (what: string) => `あなたは会社が登録したサイト
 /** A tool set's lines (agent-browser.md "The operator's tool sets"): only these differ between the sets' prompts. */
 export interface OperatorToolLines { actions: readonly string[]; screen: readonly string[] }
 
+/**
+ * The plan's card is where the person sees what goes in, once: a value left out of it is asked about later, a second press
+ * (`unseenFields`). What the AI writes itself counts most, and only what one `type` takes goes in as the card showed it
+ * (told with room: an AI counts letters roughly). The person's own values are on the card already.
+ */
+const WORK_PLAN_VALUES_LINE = `values には、このあとサイトに入れる値を全部書く（あなたが考える文章、選ぶ選択肢、付ける印、日付も。${BROWSER_WORK_LIMITS.values} 個まで）。label は画面の欄の見出しのまま、value は入れる文字・選ぶ選択肢の文字のまま（印は「付ける」か「外す」）。人はここで見た値だけを承認し、本番では同じ文字を入れる。あなたが考える文章は、そのまま1回で入れられるように ${BROWSER_BROWSE_LIMITS.typeText - 20} 字まで・改行なしで書ききる。person.values の値は、もう見せてあるので書かない。`
+
 /** The write run's preview (read only): the operator reads what it needs and answers the plan for the member's card. */
 export function workPreviewOperatorPrompt(lines: OperatorToolLines): string {
   return [
     WORK_INTRO('、頼まれた書く作業の下見をする'),
     ...lines.actions,
-    '{"do":"plan","summary":"<これからすること>","affects":"<ほかに影響する人・もの>","values":[{"label":"<名前>","value":"<下見で読んだ大事な値>"}],"writes":<下>,"unread":[<読めなかった items の番号>]}',
+    '{"do":"plan","summary":"<これからすること>","affects":"<ほかに影響する人・もの>","values":[{"label":"<欄の見出し>","value":"<入れる値>"}],"writes":<下>,"unread":[<読めなかった items の番号>]}',
     WORK_STOP_LINE,
     '下見なので読むだけ。変えるボタンは押さない。',
+    WORK_PLAN_VALUES_LINE,
     'writes は frames が null のときだけ [{"method":"POST|PUT|PATCH|DELETE","path":"/<決まった語で始まる。数字は {n}、ほかの1区切りは {x}>","max":<1〜20>}]。',
     WORK_SOURCE_LINE(false),
     WORK_STOP_WHEN(false),

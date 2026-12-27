@@ -357,8 +357,6 @@ export interface PressRow {
   wrongField?: true
 }
 
-/** `unseen`: each field going out with a value nobody was shown, beside the one they saw (null: none has its name). */
-export interface BrowserWriteAsk { does: string; address: string; items: string[]; unseen?: Array<{ label: string; shown: string | null; value: string }> }
 export interface BrowserWriteView {
   title: string
   siteLabel: string

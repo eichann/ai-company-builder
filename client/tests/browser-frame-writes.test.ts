@@ -25,7 +25,7 @@ import { createHash } from 'node:crypto'
 import { readdirSync, readFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
 import {
-  workPlanAddresses, workPlanSentences, workWordsShown, BROWSER_WORK_CARD_WORDS as CW, WORK_NOT_PRESSED_WHILE_SENDING, WORK_PERSON_SENDS, WORK_LABEL_NOT_TYPED, WORK_PREVIEW_FILES, WORK_VALUE_NOT_TYPED, BROWSER_WORK_WORDS as W, afterReadAddress, beforeReadAddress, createdIdOf, frameRequestFor, parseWorkAnswer, readBackUnchanged,
+  workPlanAddresses, workPlanSentences, workWordsShown, BROWSER_WORK_CARD_WORDS as CW, BROWSER_WORK_LIMITS, WORK_NOT_PRESSED_WHILE_SENDING, WORK_PERSON_SENDS, WORK_LABEL_NOT_TYPED, WORK_PREVIEW_FILES, WORK_VALUE_NOT_TYPED, BROWSER_WORK_WORDS as W, afterReadAddress, beforeReadAddress, createdIdOf, frameRequestFor, parseWorkAnswer, readBackUnchanged,
   WORK_WRITE_SENDING, WORK_WRITE_SENDING_WORDS, WORK_WRITE_WHY_WORDS, WORK_WRITE_WORDS, workPersonPressed, pickFrame, readBackLanded, readHeldWrite, sentBodyWhole, sentFields, workMaterial, workFrameOf, workRefusedWriteLine, workResultCard, workRetrySentence, workStopNext, workWordsForAi, 
   type HeldBody, type HeldPageWrite, type HeldPageWriteAnswer, type WorkFrame,
   BROWSER_TRIAL_WORDS as TW, workTrialCard, workTrialSeenOf, workWindowSend,
@@ -187,7 +187,7 @@ test('a plan\'s slips of form are taken where that is safe: a Skill run\'s write
   assert.deepEqual(parseWorkAnswer(plan({ summary: '  ' }), { ...ctx, adhoc: false }), { problem: 'plan-summary' })
   assert.deepEqual(parseWorkAnswer(plan({ affects: ['x'] }), { ...ctx, adhoc: false }), { problem: 'plan-affects' })
   assert.deepEqual(parseWorkAnswer(plan({ unread: [3] }), { ...ctx, adhoc: false }), { problem: 'plan-unread' })
-  assert.deepEqual(parseWorkAnswer(plan({ values: new Array(11).fill({ label: 'a', value: 'b' }) }), { ...ctx, adhoc: false }), { problem: 'plan-values' })
+  assert.deepEqual(parseWorkAnswer(plan({ values: new Array(21).fill({ label: 'a', value: 'b' }) }), { ...ctx, adhoc: false }), { problem: 'plan-values' })
   assert.deepEqual(parseWorkAnswer(plan({ values: [{ label: 'a', value: 2 }] }), { ...ctx, adhoc: false }), { problem: 'plan-value' })
   assert.deepEqual(parseWorkAnswer(plan({ values: [{ label: 'a', value: 'b', note: 'c' }] }), { ...ctx, adhoc: false }), { problem: 'plan-value' })
 })
@@ -2382,10 +2382,22 @@ test('a one-off request: a value the AI entered as given goes without a question
   assert.equal(again.w.site.requests.length, 2, 'the same value again is not asked again')
 })
 
+test('a plan of as many values as one may name comes on the card whole, and none of them is asked about again', async () => {
+  const values = Array.from({ length: BROWSER_WORK_LIMITS.values }, (_, i) => ({ label: `欄${i}`, value: `${i}${'値'.repeat(BROWSER_WORK_LIMITS.value - 2)}`.slice(0, BROWSER_WORK_LIMITS.value) }))
+  const plan = JSON.stringify({ ...JSON.parse(PLAN), values })
+  const t = await oneOff({ answers: [plan, CLICK_SAVE, DONE_PLAIN] }, values.map((v, i) => enteredField({ key: `f${i}`, name: 'title', heading: v.label, value: v.value, words: v.value })), [])
+  assert.equal(readBrowserWriteView(JSON.parse(JSON.stringify(viewOf(t.wiring))), () => null)?.values.length, values.length)
+  await endsUnasked(t.wiring, t.done)
+  assert.equal(t.w.site.requests.length, 1)
+})
+
 test('what cannot be shown as it is, is not asked about and not sent; a Skill\'s run compares nothing; a page that cannot say goes on', async () => {
   const hidden = await oneOff({ saveBody: '{"title":"夏\\u202e"}' }, [enteredField({ value: '夏\u202e', words: '夏\u202e' })])
   await endsUnasked(hidden.wiring, hidden.done)
   assert.deepEqual([hidden.w.site.requests.length, hidden.w.calls.includes('framePermit')], [0, false])
+  const secret = await oneOff({ saveBody: '{"title":"4821"}' }, [enteredField({ heading: '暗証番号', value: '4821', words: '4821' })])
+  await endsUnasked(secret.wiring, secret.done)
+  assert.deepEqual([secret.w.site.requests.length, secret.w.calls.includes('framePermit')], [0, false])
   const skill = workWorld({ promise: true, answers: [CLICK_SAVE, DONE_PLAIN], frameStart: () => ({ kind: 'ok', value: BOUND() }), heldPage: { entered: async () => [enteredField({ name: 'memo', key: 'memo', heading: 'メモ', value: 'x', words: 'x' })] }, saveBody: '{"title":"冬のクーポン","memo":"x"}' })
   await endsUnasked(skill.wiring, skill.tool.execute({ site: HOST, task: 'いつものクーポン', skill: 'coupons', values: PERSON }))
   assert.equal(skill.w.site.requests.length, 1)
@@ -2948,6 +2960,8 @@ for (const [job, person, body, rows] of [
     const plan = JSON.stringify({ do: 'plan', summary: '申請します', affects: '', values: [], writes: [{ method: 'POST', path: '/coupons', max: 1 }], unread: [] })
     const { w, wiring, tool, cards } = workWorld({
       promise: true, press: true, answers: [plan, CLICK_SAVE, DONE_PLAIN], saveBody: JSON.stringify(body),
+      // Every value goes on the card they press: nothing is asked before it.
+      heldPage: { entered: async () => [enteredField({ name: Object.keys(body)[0], heading: '見本', value: '見せていない値', words: '見せていない値' })] },
       frameStart: b => ((b as { press?: number }).press === 1
         ? { kind: 'ok', value: { ...started({ needsApproval: true, adhoc: true }), frames: [{ frame: 1, method: 'POST', path: '/coupons', fields: {}, max: 1, used: 0, left: 1, confirm: 'person', showAll: true }] } }
         : { kind: 'refused', code: 'BROWSER_SKILL_DRAFT_PERSON_SENDS' }),

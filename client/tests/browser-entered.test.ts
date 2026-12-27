@@ -5,6 +5,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { JSDOM } from 'jsdom'
 import { BROWSER_ENTERED_TOOK_SCRIPT, browserEnteredFromScript, browserEnteringScript, readBrowserEntered, readBrowserEntering, unseenFields, UNSEEN_WORDS, type EnteredField } from '../shared/browser-entered'
+import { readHeldWrite } from '../shared/browser-frame-writes'
 
 type Known = Array<{ label: string; value: string }>
 /** A page with the operator's numbers on what `[data-n]` marks. */
@@ -125,7 +126,7 @@ test('a choice ticked and then taken by a button of its own is told by what it l
   assert.deepEqual(p.unseen(sent, [{ label: '届け先', value: '西支社 倉庫課' }]), [])
 })
 
-test('a pick made in another window is told on the page it was left on; what the page changed by itself never is', () => {
+test('a pick made in another window is told on the page it was left on; what the page changed by itself is asked about under no other name', () => {
   const p = page(BOOKING)
   p.w.eval(browserEnteringScript({ do: 'press', ref: 29 }))
   p.took()
@@ -135,7 +136,83 @@ test('a pick made in another window is told on the page it was left on; what the
   const own = page(BOOKING)
   own.press(5)
   own.w.eval("shown.value='見本 三郎'")
-  assert.deepEqual(own.took(), [])
+  own.took()
+  assert.deepEqual(own.unseen(booked(own, '1'), [{ label: '合計', value: '9' }]), [])
+})
+
+const MOVED = `<form><label>納期<input name="due" data-n="1" readonly></label><button type="button" data-n="2" onclick="this.form.elements.due.value='2027-01-21'">21</button>
+  <label>数量<input name="qty" data-n="3" value="1"></label><button type="button" data-n="4" onclick="this.form.elements.qty.value=Number(this.form.elements.qty.value)+1">＋</button>
+  <label>単価<input name="unit" data-n="5" onchange="this.value=this.value.slice(0,4)"></label><label>合計<input name="sum" data-n="6"></label>
+  <label><input type="checkbox" name="tell" value="1" checked data-n="7">知らせる</label>
+  <label>大きさ<select name="size" data-n="8"><option value="1">小</option><option value="2">大</option></select></label></form>`
+test('what a field holds after an action counts where a value was shown under its heading: a day beside, a step, a cut, a choice moved on', () => {
+  const p = page(MOVED)
+  p.press(2); p.press(4); p.type(5, '12000')
+  p.w.eval("document.forms[0].elements.sum.value='2400'"); p.took()
+  const known = [{ label: '納期', value: '2027年1月20日' }, { label: '数量', value: '1' }, { label: '単価', value: '12,000' }]
+  assert.deepEqual(said(p.unseen(p.form(), known)), [['納期', '2027年1月20日', '2027-01-21'], ['数量', '1', '2'], ['単価', '12,000', '1200']])
+  assert.deepEqual(said(p.unseen(p.form(), [{ label: '納期', value: '2027/1/21' }, { label: '数量', value: '2' }, { label: '単価', value: '1200' }])), [], 'the total is the page\'s own')
+  assert.deepEqual(said(p.unseen(p.form(), [{ label: 'メモ', value: '12000' }])), [], 'under no value\'s name, what was typed counts')
+  const moved = page(MOVED)
+  moved.choose(8, '大'); moved.press(4); moved.w.eval("document.forms[0].elements.size.value='1'"); moved.took()
+  assert.deepEqual(said(moved.unseen(moved.form(), [{ label: '大きさ', value: '大' }])), [['大きさ', '大', '小']])
+})
+
+test('a tick: taken off is told as put on is; the plan\'s own word for it counts', () => {
+  const p = page(MOVED)
+  p.press(7)
+  assert.deepEqual(said(p.unseen(p.form(), [])), [['知らせる', null, UNSEEN_WORDS.unticked]])
+  assert.deepEqual(said(p.unseen(p.form(), [{ label: '知らせる', value: '付ける' }])), [['知らせる', '付ける', UNSEEN_WORDS.unticked]])
+  assert.deepEqual(p.unseen(p.form(), [{ label: '知らせる', value: '外す' }]), [])
+  p.press(7)
+  assert.equal(p.unseen(p.form(), [{ label: '案内', value: '知らせる' }, { label: '知らせる', value: '外す' }]).length, 1, 'what was said of it by its name comes first')
+  assert.deepEqual([p.unseen(p.form(), [{ label: '知らせる', value: 'オン' }]), said(p.unseen(p.form(), [{ label: '知らせる', value: '外す' }]))], [[], [['知らせる', '外す', UNSEEN_WORDS.ticked]]])
+})
+
+test('a tick with no words of its own is told by its row, and is theirs when the row holds a value of theirs; no name of the page\'s own is shown', () => {
+  const p = page(`<form><table><tr><th></th><th>注文</th><th>会社</th><th>数</th></tr>
+    <tr><td><input type="checkbox" name="ids[]" value="901" data-n="1"></td><td>A-1041</td><td>見本商事</td><td><input name="q_1" data-n="3"></td></tr></table><div><input name="x_77" data-n="4"></div></form>`)
+  p.press(1)
+  assert.deepEqual(said(p.unseen(p.form(), [{ label: '番号', value: '1041' }, { label: '数', value: '10' }])).map(u => u[0]), [], 'its number stands in the row')
+  assert.deepEqual(said(p.unseen(p.form(), [{ label: '番号', value: '041' }])), [['A-1041 見本商事', null, UNSEEN_WORDS.ticked]])
+  p.type(3, '7'); p.type(4, '8')
+  assert.deepEqual(said(p.unseen(p.form(), [{ label: '番号', value: 'A-1041' }])), [['数', null, '7'], [UNSEEN_WORDS.unnamed, null, '8']])
+})
+
+test('one value written another way is the same; another value, and a number with zeros before it, is not', () => {
+  const one = (typed: string, given: string) => { const p = page('<form><label>値<input name="v" data-n="1"></label></form>'); p.type(1, typed); return p.unseen(p.form(), [{ label: '値', value: given }]).length }
+  for (const [a, b] of [['120,000', '120000'], ['¥120,000', '120000円'], ['１２０００', '12000'], ['2027/1/5', '2027年1月5日（火）'], ['9:00', '9時'], ['ｶﾌﾞ見本', 'カブ見本']]) assert.equal(one(a, b), 0, `${a} ${b}`)
+  for (const [a, b] of [['0012', '12'], ['1200', '12000'], ['2027/1/5', '2027/1/6'], ['-5', '5'], ['1.5', '15']]) assert.equal(one(a, b), 1, `${a} ${b}`)
+})
+
+test('the values of a body are looked at however deep they stand, under their own names', () => {
+  const p = page('<form><label>金額<input name="amount" data-n="1"></label><label>品名<input data-n="2"></label></form>')
+  p.type(1, '120000'); p.type(2, '机')
+  const known = [{ label: '金額', value: '12000' }]
+  const wants = [['金額', '12000', '120000'], ['品名', null, '机']]
+  for (const body of [
+    { order: { amount: 120000, item: '机' } },
+    { operationName: 'Make', variables: { input: { lines: [{ item: '机' }, { cost: '120,000' }] } } },
+    { payload: JSON.stringify({ amount: 120000, rows: [['机']] }) },
+  ]) {
+    const held = readHeldWrite({ method: 'POST', url: 'https://op.test/x', host: 'op.test', contentType: 'application/json', body: { kind: 'text', text: JSON.stringify(body) } })
+    assert.ok(held.ok)
+    assert.deepEqual(said(unseenFields({ entered: p.took(), shape: held.shape, known, fixed: {}, settled: new Set() })), wants, JSON.stringify(body))
+  }
+})
+
+test('a field that hides what is typed is not read; one named as such is told without its value', () => {
+  const p = page('<form><input type="password" name="k" aria-label="鍵" data-n="1"><label>暗証番号<input name="n" data-n="2"></label></form>')
+  p.type(1, 'abc-1'); p.type(2, '4821')
+  assert.equal(JSON.stringify(p.took()).includes('abc-1'), false)
+  const told = p.unseen(p.form(), [{ label: '暗証番号', value: '1111' }])
+  assert.deepEqual([told.length, told[0].secret, JSON.stringify(told).includes('1111')], [1, true, false])
+  assert.equal(told[0].value.includes('4821'), false)
+})
+
+test('the card\'s line says 「違います」 only of values another was shown of', () => {
+  const [a, b, c] = [{ label: '金額', shown: '1' }, { label: '数', shown: '2' }, { label: '理由', shown: null }]
+  assert.deepEqual([[a], [a, b], [c], [c, c], [a, c]].map(UNSEEN_WORDS.title), ['金額が、見せた値と違います', '見せた値と違う所が2つあります', 'まだお見せしていない値があります', 'まだお見せしていない値があります', '見せた値と違う所が1つ、まだお見せしていない値が1つあります'])
 })
 
 test('read again it answers the same, and anything out of shape is nothing', () => {

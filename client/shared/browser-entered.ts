@@ -1,23 +1,29 @@
 /**
  * What the AI put into the pages of a write run, and which of it goes out without anybody having seen it: the app's own
  * record of the fields its actions changed, compared right before a write leaves with the values the person gave or saw on
- * the plan's card. Facts only: no rule about a site, a field's name, or how a number or a date is written.
+ * the plan's card. Facts only: no rule about a site or a field's name; a value written another way is the same one
+ * (`sameButForm`, `dateFieldValue`).
  *
  * What counts as the AI's (`BROWSER_ENTERED_SCRIPT`, in the isolated world, before and after each action):
  * - the field it typed into or chose in (`typed`, `chosen`), by what it typed or chose: a page that writes "1,200,000" for a typed
  *   1200000 changes nothing;
- * - a tick box or radio a press put on (`ticked`);
+ * - a tick box or radio a press put on (`ticked`), a tick box it took off that was on before the AI (`unticked`);
  * - a text field a press filled with words of the very thing pressed, or with a choice ticked before (`picked`: a
  *   candidate of a list; a choice taken by a button of its own).
- * Any other change (an address filled in for a postal code, a total) is the page's own and is not told; nor is what the
- * page only says in its text, an editable area, or a control it draws itself.
+ * - any other field that changed after an action (`changed`: a day pressed in a calendar, a stepper, an arrow key; an address filled in
+ *   for a postal code, a total): which of the two it is no page says, so it counts only where the person was shown a value
+ *   under that very heading, and holds another one.
+ * What the page only says in its text, an editable area, or a control it draws itself is not told.
  *
  * Values stay in main's memory while the operator has the window: never the operator's, a log's or the server's.
  */
 import { browserPromiseLabelKey, browserPromiseValueKey } from '../../shared/core/browser-run-promise'
-import type { BrowserBrowseAction } from './browser-browse'
-import type { HeldWriteShape } from './browser-frame-writes'
+import { isSecretFieldName } from '../../shared/core/browser-recording'
+import { BROWSER_DATE_KINDS, dateFieldValue, sameButForm, type BrowserBrowseAction } from './browser-browse'
+import { BROWSER_WORK_CARD_WORDS, type HeldWriteShape } from './browser-frame-writes'
 
+const HOWS = ['typed', 'chosen', 'ticked', 'unticked', 'picked', 'changed'] as const
+export type EnteredHow = typeof HOWS[number]
 /** One field as the AI's last action on it left it. */
 export interface EnteredField {
   /** The same field again, on this page or a later one of the run: its last value counts. */
@@ -25,11 +31,13 @@ export interface EnteredField {
   /** The name it is sent under, '' when the page says none. */
   name: string
   heading: string
-  how: 'typed' | 'chosen' | 'ticked' | 'picked'
+  how: EnteredHow
   /** What it holds as the page would send it. */
   value: string
   /** What was typed, or the words of what was chosen, ticked or picked. */
   words: string
+  /** A tick with no words of its own: the words of the row it stands in. */
+  row?: string
   /** On the very page that was asked, and still there. */
   here: boolean
 }
@@ -58,25 +66,43 @@ export const BROWSER_ENTERED_SCRIPT = `(() => {
   const now = el => (tick(el) ? String(el.checked) : String(el.value))
   const nameOf = el => el.name || el.id || ''
   const said = el => { const c = el.cloneNode(true); c.querySelectorAll('input, select, textarea, script, style').forEach(n => n.remove()); return clean(c.textContent) }
-  const label = el => clean(el.getAttribute('aria-label')) || (el.labels && el.labels[0] ? (el.labels[0].contains(el) ? said(el.labels[0]) : clean(el.labels[0].textContent)) : '')
+  const own = el => clean(el.getAttribute('aria-label')) || (el.labels && el.labels[0] ? (el.labels[0].contains(el) ? said(el.labels[0]) : clean(el.labels[0].textContent)) : '')
+  // In a table: the row's first words and the column's heading.
+  const inTable = el => {
+    const cell = el.closest('td, th'), row = cell && cell.parentElement, table = row && row.closest('table')
+    const top = table && table.rows[0]
+    if (!top || top === row) return ''
+    const first = row.cells[0] !== cell ? said(row.cells[0]) : '', column = top.cells[cell.cellIndex] ? said(top.cells[cell.cellIndex]) : ''
+    return column && clean(first + ' ' + column)
+  }
+  const label = el => own(el) || (tick(el) ? '' : inTable(el) || clean(el.getAttribute('placeholder')) || clean(el.getAttribute('title')))
+  const rowOf = el => { const r = el.closest('tr, li, [role=row]'); return r ? Array.from(r.cells || [r]).map(said).filter(Boolean).join(' ').slice(0, 200) : '' }
+  const chosen = el => (el.tagName === 'SELECT' && el.selectedOptions[0] ? clean(el.selectedOptions[0].textContent) : String(el.value))
   const group = el => { const g = el.closest('fieldset, [role=radiogroup], [role=group]'); return g ? clean(g.getAttribute('aria-label')) || clean((g.querySelector('legend') || {}).textContent) : '' }
-  const got = new Map()
+  const got = new Map(), first = new Map()
   let was = new Map(), doing = null
-  const keep = all => { was = new Map(all.map(el => [el, now(el)])) }
+  const keep = all => { was = new Map(all.map(el => [el, now(el)])); for (const [el, v] of was) if (!first.has(el)) first.set(el, v) }
   const took = words => {
     const all = fields()
     const row = words || (doing && doing.words) || ''
-    const chosen = new Set(Array.from(got.values()).filter(g => g.how === 'ticked').flatMap(g => [clean(g.words), clean(g.value)]))
+    const ticks = new Set(Array.from(got.values()).filter(g => g.how === 'ticked').flatMap(g => [clean(g.words), clean(g.value)]))
     for (const el of all) {
       const before = was.get(el), after = now(el)
       if (before === undefined || before === after) continue
       const enter = doing && doing.do === 'enter' && doing.el === el
       const press = words || (doing && doing.do === 'press')
-      if (enter) got.set(el, { how: el.tagName === 'SELECT' ? 'chosen' : 'typed', words: doing.text, value: after })
-      else if (tick(el)) { if (press && el.checked) got.set(el, { how: 'ticked', words: label(el), value: String(el.value) }); else got.delete(el) }
+      if (enter) got.set(el, { how: el.tagName === 'SELECT' ? 'chosen' : 'typed', words: el.tagName === 'SELECT' ? chosen(el) : doing.text, value: after })
+      else if (tick(el)) {
+        if (press && el.checked) got.set(el, { how: 'ticked', words: label(el), value: String(el.value) })
+        // A radio goes off as another one goes on: that one tells it.
+        else if (press && el.type === 'checkbox' && first.get(el) === 'true') got.set(el, { how: 'unticked', words: label(el), value: String(el.value) })
+        else got.delete(el)
+      }
       else if (after === '') got.delete(el)
-      else if (press && (row.includes(clean(after)) || chosen.has(clean(after)))) got.set(el, { how: 'picked', words: after, value: after })
-      else if (got.has(el)) got.get(el).value = after
+      else if (press && (row.includes(clean(after)) || ticks.has(clean(after)))) got.set(el, { how: 'picked', words: after, value: after })
+      else if (got.has(el) && got.get(el).how !== 'changed') Object.assign(got.get(el), { value: after }, el.tagName === 'SELECT' ? { words: chosen(el) } : {})
+      else if (first.get(el) === after) got.delete(el)
+      else if (doing || words) got.set(el, { how: 'changed', words: chosen(el), value: after })
     }
     keep(all)
     if (got.size === 0) return []
@@ -84,7 +110,7 @@ export const BROWSER_ENTERED_SCRIPT = `(() => {
     const seen = new Map(), at = new Map()
     for (const el of all) { const k = nameOf(el) + '\\n' + label(el), n = seen.get(k) || 0; seen.set(k, n + 1); at.set(el, k + '\\n' + n) }
     return Array.from(got, ([el, g]) => ({
-      ...g, name: nameOf(el), heading: (tick(el) && group(el)) || label(el), here: el.isConnected,
+      ...g, name: nameOf(el), heading: (tick(el) && group(el)) || label(el), here: el.isConnected, ...(tick(el) && !label(el) ? { row: rowOf(el) } : {}),
       key: at.get(el) || [nameOf(el), label(el), -1].join('\\n'),
     }))
   }
@@ -111,7 +137,7 @@ export const browserEnteringScript = (action: EnteringAction): string =>
 const isMap = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
 const parsed = (v: unknown): unknown => { try { return typeof v === 'string' ? JSON.parse(v) : null } catch { return null } }
 const fieldsOf = (v: unknown): EnteredField[] | null => (Array.isArray(v) && v.every(f => isMap(f)
-  && ['key', 'name', 'heading', 'value', 'words'].every(k => typeof f[k] === 'string') && typeof f.here === 'boolean' && ['typed', 'chosen', 'ticked', 'picked'].includes(f.how as string)) ? v as EnteredField[] : null)
+  && ['key', 'name', 'heading', 'value', 'words'].every(k => typeof f[k] === 'string') && typeof f.here === 'boolean' && (f.row === undefined || typeof f.row === 'string') && (HOWS as readonly unknown[]).includes(f.how)) ? v as EnteredField[] : null)
 export const readBrowserEntered = (v: unknown): EnteredField[] | null => fieldsOf(parsed(v))
 export function readBrowserEntering(v: unknown): { fields: EnteredField[]; words: string } | null {
   const p = parsed(v)
@@ -121,24 +147,87 @@ export function readBrowserEntering(v: unknown): { fields: EnteredField[]; words
 
 /** The card's words about such fields: one line, then each value as seen → as it goes. */
 export const UNSEEN_WORDS = Object.freeze({
-  one: (field: string, seen: boolean) => (seen ? `${field}が、見せた値と違います` : `${field}に、見せていない値が入っています`),
-  many: (n: number) => `見せていない値が${n}つ入っています`,
+  /** All in one line: 「違います」 only of a value they were shown another of. */
+  title: (fields: ReadonlyArray<{ label: string; shown: string | null }>) => {
+    const differs = fields.filter(f => f.shown !== null)
+    if (differs.length === 0) return 'まだお見せしていない値があります'
+    const rest = fields.length - differs.length
+    if (rest > 0) return `見せた値と違う所が${differs.length}つ、まだお見せしていない値が${rest}つあります`
+    return differs.length === 1 ? `${differs[0].label}が、見せた値と違います` : `見せた値と違う所が${differs.length}つあります`
+  },
   change: (shown: string | null, value: string) => (shown === null ? value : `${shown} → ${value}`),
   ticked: '印を付けました',
+  unticked: '印を外しました',
+  /** In place of a name the page gives nobody to read. */
+  unnamed: '見出しのない欄',
   empty: '（空）',
   waits: '答えるまで送りません。',
 })
 
 /** One field a write carries that nobody saw: `shown` is the value they saw under its heading, when there is one. */
-export interface UnseenField { id: string; label: string; shown: string | null; value: string }
+export interface UnseenField {
+  id: string
+  label: string
+  shown: string | null
+  value: string
+  /** A password's or the like's field: its values are left out, and the write is not one to ask about. */
+  secret?: true
+}
+
+/** How a tick is said among values (「知らせる：付ける」); the first ones are what the operator is told to write. */
+export const TICK_WORDS = Object.freeze({
+  on: ['付ける', 'つける', '付けた', '印を付ける', 'チェックを付ける', 'チェックを入れる', 'チェックする', 'チェック', 'オン', 'on', 'はい', 'する', 'あり', 'true', '✓', '☑'],
+  off: ['外す', 'はずす', '外した', '印を外す', 'チェックを外す', 'チェックしない', 'オフ', 'off', 'いいえ', 'しない', 'なし', 'false'],
+} as const)
+
+/** A body's values under every name it holds, however deep (a list, an object, JSON kept as a text). */
+function sentUnder(shape: Pick<HeldWriteShape, 'fields' | 'nested'>): Map<string, string[]> {
+  const out = new Map<string, string[]>()
+  const put = (name: string, v: string) => { out.set(name, [...(out.get(name) ?? []), v]) }
+  const todo: Array<{ name: string; v: unknown }> = []
+  for (const [name, values] of shape.fields) {
+    const inside = shape.nested?.get(name)
+    todo.push(...(inside === undefined ? values : [parsed(inside)]).map(v => ({ name, v })))
+  }
+  for (let at = todo.pop(); at; at = todo.pop()) {
+    const { name, v } = at
+    const held = typeof v === 'string' && /^\s*[[{]/.test(v) ? parsed(v) : v
+    if (held !== null && typeof held === 'object') {
+      put(name, '')
+      for (const [k, x] of Object.entries(held)) todo.push({ name: Array.isArray(held) ? name : k, v: x })
+    } else put(name, v === null || v === undefined ? '' : String(v))
+  }
+  return out
+}
+
+/** The same value, perhaps written another way: as `sameButForm` says, or the same whole day, month or time. */
+function sameValue(a: string, b: string): boolean {
+  if (browserPromiseValueKey(a) === browserPromiseValueKey(b) || sameButForm(a, b)) return true
+  const [x, y] = [a, b].map(s => s.replace(/\s*[（(][日月火水木金土](?:曜日?)?[）)]\s*/g, ' ').trim())
+  return BROWSER_DATE_KINDS.some(kind => { const d = dateFieldValue(kind, x); return d !== null && d === dateFieldValue(kind, y) })
+}
+
+/** A value of theirs stands among a row's words, and not as a part of a longer number or word. */
+const inRow = (row: string, value: string): boolean => {
+  const [r, v] = [row, value].map(browserPromiseLabelKey)
+  if (v === '') return false
+  const edge = (c: string | undefined) => c !== undefined && /[\p{N}a-z]/u.test(c)
+  for (let i = r.indexOf(v); i >= 0; i = r.indexOf(v, i + 1)) {
+    if (!(edge(v[0]) && edge(r[i - 1])) && !(edge(v.at(-1)) && edge(r[i + v.length]))) return true
+  }
+  return false
+}
 
 /**
  * The fields the AI entered that this write carries and whose value is none the person gave or saw (`known`). Under a
- * heading that is exactly one value's name, only that value is theirs: two dates the other way round are found.
+ * heading that is exactly one value's name, only that value is theirs, and what the field holds now is what counts: two
+ * dates the other way round are found, and a value the page cut or moved on.
  * - Carried: the write has its name (of a page left behind: with its value there too), or its value anywhere. A tick box
  *   only by its name; a word looked for that is also another field's value is that field's.
  * - A picked candidate still standing on the page is looked at though its text is not sent: the write says only its number.
+ *   So is a tick taken off: a form sends nothing of it.
  * - Typed and not carried (a word looked for) is nothing of this write.
+ * - `changed` with no such heading is the page's own.
  * `settled`: the ids the person already answered 「書いてよい」 for.
  */
 export function unseenFields(input: {
@@ -149,29 +238,46 @@ export function unseenFields(input: {
   fixed: Readonly<Record<string, string>>
   settled: ReadonlySet<string>
 }): UnseenField[] {
-  const { shape, known } = input
-  const same = (a: string, b: string) => browserPromiseValueKey(a) === browserPromiseValueKey(b)
-  const sent = [...shape.fields.values()].flat()
-  const headed = (label: string) => input.entered.filter(e => browserPromiseLabelKey(e.heading) === label).length
-  const named = (e: EnteredField) => {
-    const under = shape.fields.get(e.name) ?? (shape.nested?.has(e.name) ? [] : null)
-    return e.name !== '' && under !== null && (e.here || under.some(v => same(v, e.value) || same(v, e.words)))
+  const { known } = input
+  const under = sentUnder(input.shape)
+  const sent = [...under.values()].flat()
+  const isTick = (e: EnteredField) => e.how === 'ticked' || e.how === 'unticked'
+  const headed = (label: string, all: boolean) => input.entered.filter(e => (all || e.how !== 'changed') && browserPromiseLabelKey(e.heading) === label).length
+  const holds = (e: EnteredField, v: string) => sameValue(v, e.value) || sameValue(v, e.words)
+  const named = (e: EnteredField) => e.name !== '' && under.has(e.name) && (e.here || under.get(e.name)!.some(v => holds(e, v)))
+  const itself = (e: EnteredField) => named(e) || ((e.how === 'picked' || e.how === 'unticked') && e.here)
+  /** What the person was shown of a tick by its own words: on, off, or nothing. */
+  const tickSaid = (e: EnteredField) => {
+    const said = known.filter(k => browserPromiseLabelKey(k.label) === browserPromiseLabelKey(e.words)).map(k => browserPromiseLabelKey(k.value))
+    const is = (words: readonly string[]) => said.some(v => words.includes(v))
+    return e.words === '' ? null : is(TICK_WORDS.on) ? 'ticked' : is(TICK_WORDS.off) ? 'unticked' : null
   }
-  const itself = (e: EnteredField) => named(e) || (e.how === 'picked' && e.here)
   return input.entered.flatMap((e) => {
     if (Object.prototype.hasOwnProperty.call(input.fixed, e.name)) return []
-    const byValue = e.how !== 'ticked' && sent.some(v => same(v, e.value) || same(v, e.words))
-      && !input.entered.some(o => o !== e && itself(o) && same(o.value, e.value))
+    const byValue = !isTick(e) && sent.some(v => v !== '' && holds(e, v)) && !input.entered.some(o => o !== e && itself(o) && sameValue(o.value, e.value))
     if (!itself(e) && !byValue) return []
     const label = browserPromiseLabelKey(e.heading)
     // The person's value and the plan's own row of it are one.
     const titled = label === '' ? [] : known.filter((k, i) => browserPromiseLabelKey(k.label) === label
-      && !known.slice(0, i).some(o => browserPromiseLabelKey(o.label) === label && same(o.value, k.value)))
-    const theirs = titled.length === 1 && headed(label) === 1 ? titled : known
-    // What is behind a choice (1, 101) is a value of theirs only under its own heading: it may be any other value's number.
-    const code = (e.how === 'chosen' || e.how === 'ticked') && theirs === known
-    if (theirs.some(k => same(k.value, e.words) || (!code && same(k.value, e.value)))) return []
-    const id = `${e.key}\n${e.words}\n${e.value}`
-    return input.settled.has(id) ? [] : [{ id, label: e.heading || e.name, shown: titled.length === 1 ? titled[0].value : null, value: (e.how === 'typed' ? e.value : e.how === 'ticked' && e.words === e.heading ? UNSEEN_WORDS.ticked : e.words) || UNSEEN_WORDS.empty }]
+      && !known.slice(0, i).some(o => browserPromiseLabelKey(o.label) === label && sameValue(o.value, k.value)))
+    const strict = titled.length === 1 && headed(label, e.how === 'changed') === 1
+    if (e.how === 'changed' && !strict) return []
+    const told = isTick(e) ? tickSaid(e) : null
+    if (told === e.how) return []
+    const byWords = e.how !== 'unticked' && (strict ? titled : known).some(k =>
+      // What is behind a choice (1, 101) is a value of theirs only under its own heading: it may be any other value's number.
+      (((e.how !== 'chosen' && e.how !== 'ticked') || strict) && sameValue(k.value, e.value))
+      // Under its own heading what was typed is not enough: the field may hold something else by now.
+      || (!(strict && e.how === 'typed') && sameValue(k.value, e.words)) || (e.row !== undefined && inRow(e.row, k.value)))
+    if (byWords) return []
+    if (e.how === 'unticked' && told === null && e.row !== undefined && known.some(k => inRow(e.row!, k.value))) return []
+    const id = `${e.key}\n${e.how}\n${e.words}\n${e.value}`
+    if (input.settled.has(id)) return []
+    const shown = isTick(e) ? (told === null ? (titled.length === 1 && e.how === 'ticked' ? titled[0].value : null) : TICK_WORDS[told === 'ticked' ? 'on' : 'off'][0]) : titled.length === 1 ? titled[0].value : null
+    const name = e.heading || e.row || UNSEEN_WORDS.unnamed
+    const value = e.how === 'typed' ? e.value : isTick(e) && (e.how === 'unticked' || told !== null || e.words === e.heading) ? UNSEEN_WORDS[e.how as 'ticked' | 'unticked'] : e.words
+    const secret = [e.heading, e.name].some(isSecretFieldName)
+    if (secret) return [{ id, label: name, shown: null, value: BROWSER_WORK_CARD_WORDS.pressSecret, secret: true as const }]
+    return [{ id, label: isTick(e) && e.words !== '' && e.how === 'unticked' ? e.words : name, shown, value: value || UNSEEN_WORDS.empty }]
   })
 }

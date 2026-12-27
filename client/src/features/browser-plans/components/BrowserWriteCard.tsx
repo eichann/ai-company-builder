@@ -173,7 +173,7 @@ export const BrowserWriteCard = memo(function BrowserWriteCard({ companyId, card
     const answer = (yes: boolean) => press(() => (ports.answers ? allowBrowserWrite(companyId, cardId, yes, ports.answers) : allowBrowserWrite(companyId, cardId, yes)))
     return (
       <InfoCard cardRef={waitRef} label={view.title} data={{ 'data-write-phase': view.phase, 'data-promise-ask': '' }} state="attention"
-        title={!alone ? WW.askTitle : unseen.length === 1 ? UW.one(unseen[0].label, unseen[0].shown !== null) : UW.many(unseen.length)}
+        title={!alone ? WW.askTitle : UW.title(unseen)}
         alerts={[...(problem ? [problem] : []), ...items.map((s, i) => <span key={i} className="whitespace-pre-wrap">{s}</span>)]}
         values={[
           ...unseen.map((u): InfoValue => ({ label: u.label, value: <span className="whitespace-pre-wrap">{UW.change(u.shown, u.value)}</span>, look: true })),
