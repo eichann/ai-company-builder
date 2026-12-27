@@ -11,7 +11,7 @@
  *       browser:
  *         site: request
  *         pages: [/requests/new]               # in the order they are opened
- *         values: { 件名: 椅子 2脚, 金額: 58000 }   # by the heading on the page (or the browser.yaml's bind / show)
+ *         values: { 件名: 椅子 2脚, 金額: 58000 }   # by the heading on the page (or the browser.yaml's bind / show); a table's: [[…], […]]
  *
  * What is held here: only a sample's page that `browser.yaml` would let through is shown (`buildReplica`); every value
  * has its place and every place that must be explained its value; a sample past its recording's end, and a page with a
@@ -20,8 +20,8 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { parseBrowserSkillDeclaration, type BrowserSkillWrite } from '../../../../shared/core/browser-skill'
-import { buildReplica, frameOfPage, heldCard, pageFills, replicaPageProblem, valueFinder, type HeldCard, type PageFill } from '../../browser/replica'
-import { readSiteShape, siteExpired, siteWords, SITE_FILE, type SiteSendPage, type SiteShape } from '../../browser/site'
+import { buildReplica, frameOfPage, heldCard, pageFills, replicaPageProblem, tableOf, valueFinder, type HeldCard, type PageFill } from '../../browser/replica'
+import { readSiteShape, siteExpired, siteWords, SITE_FILE, type SiteSendPage, type SiteShape, type SiteShow, type SiteValues } from '../../browser/site'
 import type { DemoPieces } from '../pieces'
 
 export type SitePlayPage =
@@ -92,9 +92,11 @@ export function readSitePlay(raw: unknown, where: string, sites: DemoSites, out:
   const folder = sites.folders.get(raw.site)
   if (!folder) { bad(`browser の site「${raw.site}」は、台本の sites で読めていません`); return undefined }
   const { site, writes } = folder
-  const values: Record<string, string> = {}
+  const values: Record<string, SiteValues[string]> = {}
   for (const [k, v] of Object.entries(isObj(raw.values) ? raw.values : {})) {
-    if (typeof v !== 'string' && typeof v !== 'number') bad(`browser の values「${k}」は、文字か数字で書いてください`)
+    // A table's rows: `buildReplica` says whether they fit its headings.
+    if (Array.isArray(v)) values[k] = v as string[][]
+    else if (typeof v !== 'string' && typeof v !== 'number') bad(`browser の values「${k}」は、文字か数字で書いてください`)
     else values[k] = String(v)
   }
   if (raw.values !== undefined && !isObj(raw.values)) bad('browser の values は { 見出し: 値 } で書いてください')
@@ -113,7 +115,7 @@ export function readSitePlay(raw: unknown, where: string, sites: DemoSites, out:
     const find = valueFinder(values)
     if (page.kind === 'read') {
       for (const x of page.shows) headings.add(x.label)
-      const reads = page.shows.map(x => ({ name: x.name, label: x.label, value: find(x.label) ?? '' }))
+      const reads = page.shows.map(x => ({ name: x.name, label: x.label, value: readOf(x, find(x.label)) }))
       for (const r of reads) if (r.value === '') bad(`「${page.title}」の「${r.label}」に出す値を、values に書いてください`)
       pages.push({ kind: 'read', title: page.title, html, reads })
       continue
@@ -147,6 +149,13 @@ export function readSitePlay(raw: unknown, where: string, sites: DemoSites, out:
   const signIn = site.login === 'shared' && !folder.entered ? htmlOf.get('/') ?? null : null
   folder.entered = true
   return { label: site.label, from: site.from, expires: site.expires, signIn, pages }
+}
+
+/** What is told of a heading once read: its word, or how many rows its table has. */
+const readOf = (show: SiteShow, value: SiteValues[string] | undefined): string => {
+  if (!show.columns) return typeof value === 'string' ? value : ''
+  const table = tableOf(show, value)
+  return typeof table === 'string' ? '' : `${table.rows.length} 行の表`
 }
 
 /** What the page's fields hold once filled: a field left alone is empty, a choice left alone its first one. */
