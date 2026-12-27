@@ -98,6 +98,8 @@ const approval: ApprovalView = {
   materials: params.has('nobasis') ? [] : [{ kind: 'meeting', recordId: 'meeting-preview01', title: '研修導入のお打ち合わせ', version: 3 }],
   requestedBy: 'u-sato', requestedByAi: true, approver: 'u-sato', approverRule: 'requester', approverRuleLabel: '頼んだ人',
   ...(CASE === 'similar' ? { create: { title: '架空商事 研修', fields: [] }, similar: { items: [{ recordId: 'deal-preview02', title: '架空商事 研修（昨年）' }], typeLabel: '案件', outside: 'checked' } } : {}),
+  // `attached`: a meeting's note with a long text goes with the mail (`&body=0`: as a server that names only its title answers).
+  ...(CASE === 'attached' ? { operation: 'log_meeting', operationLabel: '商談の記録を残す', changes: [], create: { title: '見本商事との打ち合わせ', fields: params.get('body') === '0' ? [] : [{ label: '日時', shown: '2026年12月1日 10:00' }, { label: '本文', shown: ['導入は来月から。対象は営業部の 20 人。', '値引きは 30% で合意。', ...Array.from({ length: 12 }, (_, i) => `確かめること ${i + 1}：研修の日程と会場、参加する人の名簿をいつまでにもらうか。`)].join('\n') }] } } : {}),
   hash: H('a'), version: 1, createdAt: '2026-12-24T01:00:00.000Z', viewerMayApprove: true, viewerIsRequester: true, outcome: null,
 } as unknown as ApprovalView
 const draft: OutboundMailView = {
