@@ -58,11 +58,12 @@ test('a page whose send fits no write target, or carries a field the card cannot
 })
 
 test('a `show: all` send with nothing the card can show as it is has no card, as the app sends none', () => {
-  const frame = { method: 'POST' as const, path: '/requests', query: null, fields: {}, max: 1, confirm: 'person' as const, showAll: true as const }
-  const page = { fields: [{ name: 'to', label: '宛先', kind: 'text' as const }] }
-  assert.deepEqual(heldCard(frame, new Map([['to', '見本商事']]), page)?.lines, [{ heading: '宛先', value: '見本商事' }])
+  const frame = { method: 'POST' as const, path: '/requests/{n}', query: null, fields: {}, max: 1, confirm: 'person' as const, showAll: true as const }
+  const page = { submit: { method: 'POST' as const, path: '/requests/42', label: '送る' }, fields: [{ name: 'to', label: '宛先', kind: 'text' as const }] }
+  assert.deepEqual(heldCard(frame, new Map([['to', '見本商事']]), page)?.lines.map(l => l.value), ['42', '見本商事'], 'which record it writes to, too')
+  assert.deepEqual(heldCard(frame, new Map([['to', '見本商事']]), page)?.lines.slice(1), [{ heading: '宛先', value: '見本商事' }])
   assert.equal(heldCard(frame, new Map([['to', '見本\u202E商事']]), page), null)
-  assert.equal(heldCard(frame, new Map(), page), null)
+  assert.equal(heldCard({ ...frame, path: '/requests' }, new Map(), { ...page, submit: { ...page.submit, path: '/requests' } }), null)
 })
 
 test('a built page with a password field, a form action or an outside address is caught', () => {

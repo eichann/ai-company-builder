@@ -92,11 +92,11 @@ export function pageFills(page: SiteSendPage, frame: BrowserSkillWrite | undefin
 /** Said where `heldCard` has none. */
 export const NO_CARD = '送る中身を、カードでそのまま見せられません（本物のアプリでは送りません）。'
 export interface HeldCard { lines: Array<{ heading: string; value: string }>; fixed: number; button: string }
-export function heldCard(frame: BrowserSkillWrite, sent: ReadonlyMap<string, string>, page: Pick<SiteSendPage, 'fields'>): HeldCard | null {
+export function heldCard(frame: BrowserSkillWrite, sent: ReadonlyMap<string, string>, page: Pick<SiteSendPage, 'fields' | 'submit'>): HeldCard | null {
   const button = frame.button ?? BROWSER_CONFIRM_BUTTON_DEFAULT
   if (frame.showAll) {
     const headings = new Map(page.fields.map(f => [f.name, { heading: f.label, secret: false }]))
-    const rows = pressCardItems({ path: frame.path, showAll: true }, { method: frame.method, path: frame.path, query: null, fields: new Map([...sent].map(([k, v]) => [k, [v]])) }, [], headings)
+    const rows = pressCardItems({ path: frame.path, showAll: true }, { method: frame.method, path: page.submit.path, query: null, fields: new Map([...sent].map(([k, v]) => [k, [v]])) }, [], headings)
     return rows === null || rows.length === 0 ? null : { lines: rows.map(r => ({ heading: r.label, value: r.value })), fixed: 0, button }
   }
   const money = (f: string) => frame.money?.includes(f) === true
