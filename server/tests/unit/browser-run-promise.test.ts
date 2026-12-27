@@ -88,6 +88,14 @@ describe('the run\'s promise: the app builds it, the server reads it strictly', 
     expect(readBrowserRunPromise(promise, FRAMES)).toEqual(promise)
   })
 
+  it('of more values than a promise holds, those a frame binds are in it whatever their place', () => {
+    const person = [...Array.from({ length: 40 }, (_, i) => ({ label: `寸法${i + 1}`, value: `v${i + 1}` })), { label: '名前', value: '冬の回' }]
+    const { promise } = buildBrowserRunPromise({ frames: FRAMES, person, preview: null, decisions: [], digest: D })
+    expect(promise.values).toHaveLength(32)
+    expect(promise.binds).toEqual([{ frame: 1, field: 'title', digest: D('冬の回') }])
+    expect(readBrowserRunPromise(promise, FRAMES)).toEqual(promise)
+  })
+
   it('the first promise: only a field its frame binds, once, to a value of the promise; digests only', () => {
     expect(readBrowserRunPromise(first, FRAMES)).toEqual(first)
     for (const bad of [
