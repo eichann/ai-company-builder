@@ -603,5 +603,6 @@ export function jobStopCauseText(cause: JobStopCause, whose: string): string {
     case 'OFFLINE': return `${whose} ACB が、サーバーにつながっていませんでした。`
     case 'CLOCK_NOT_TRUSTED': return `${whose} PC の時計がずれていたため、始めませんでした。`
     case 'SITE_NOT_READ': return `サイトから確かに読めなかった記録があります。${whose}「AIへの相談」にあるこの回の相談から、続きを進められます。`
+    case 'SITE_NOT_FOUND': return `読みに行った記録は、どれもまだサイトに載っていませんでした。${whose}「AIへの相談」にあるこの回の相談から、続きを進められます。`
   }
 }

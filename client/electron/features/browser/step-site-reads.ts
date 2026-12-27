@@ -9,14 +9,17 @@
 //   read) unless they pressed to let this run use it, and one they come to meanwhile is let go of at once and not gone back to;
 // - one read at a time, however many the AI asks for at once; only a window a read opened is closed after it;
 // - a login that is not there costs no run: the run is not taken, and the person is told on the screen and, away, outside ACB;
-// - nobody is there to see a mark: the AI's own reading (`byAi`) counts as not read (`goesOnAlone`). The person has the site read
-//   again in the run's consultation, where the value and the page's line are shown, and the work goes on from there;
-// - a run that did not read all it set out to is known (`left`), so that it is not told as done;
+// - nobody is there to see a mark: the AI's own reading (`byAi`) is never passed on (`goesOnAlone`). A required one leaves
+//   none of that record's values to write; an optional one leaves its own field unchanged and does not hold the rest back;
+// - a number not yet on the site is an ordinary result (`not-found`), not a failed read: it goes to a person only when
+//   every record the run tried was so;
+// - a read the AI asked for and did not finish is known (`left`), so that it is not told as done;
 // - the record is read with the run's own token; a value the Skill requires and that is not read for certain leaves none to write.
 // To throw it away: this file, `siteReads` in ai-turns/job-runs.ts, and their lines in main.ts.
 import { z } from 'zod'
 import type { Pointed } from '../../../shared/browser-point'
 import { siteReadAsked, siteReadHolds, type StepSiteRead } from '../../../../shared/core/step-site-reads'
+import type { BrowserSkillOperation } from '../../../../shared/core/browser-skill-operation'
 import type { RecordDetail } from '../../../../shared/types/records'
 import { recordToolDisplay } from '../../../shared/acb-tool-displays'
 import type { SiteWait } from '../../../shared/ai-turns'
@@ -72,29 +75,32 @@ export const SITE_READ_WORDS = {
     site: 'サイトは見ていません。Skill の開くサイトが、任された時から変わっています。業務プラグインを作る人が直し、担当者が受け取り直すまで読めないと、最後の説明に書いてください。',
     takes: 'サイトは見ていません。Skill がサイトに渡す項目が、任された時から増えています。業務プラグインを作る人が直し、担当者が受け取り直すまで読めないと、最後の説明に書いてください。',
   },
+  notFound: 'まだサイトに載っていません。この記録は何も変えず、最後の説明に「まだ載っていません」と1行書いてください。',
   stopped: {
-    'not-found': `頼んだ物が、サイトで見つかりませんでした。${NOT_WRITTEN}`,
     'need-person': `人の判断が要る画面になったので、読まずに止まりました。${NOT_WRITTEN}`,
     blocked: `画面が先に進めず、読めませんでした。${NOT_WRITTEN}`,
-  } satisfies Record<Exclude<BrowserBrowseStop, 'need-login'>, string>,
+  } satisfies Record<Exclude<BrowserBrowseStop, 'need-login' | 'not-found'>, string>,
   notWhole: (missing: readonly string[]) => `必ず要る値（${missing.map(l => `「${l}」`).join('・')}）が確かに読めなかったので、ほかの値も渡しません。読めたことにせず、${NOT_WRITTEN}`,
   partly: (missing: readonly string[]) => `確かに読めなかった項目：${missing.map(l => `「${l}」`).join('・')}。その欄は変えず、最後の説明に書いてください。`,
-  otherwise: (labels: readonly string[]) => `${labels.map(l => `「${l}」`).join('・')}は、画面に見つかりましたが、見出しか書き方が Skill の説明と違うため、人が見て確かめるまで使いません。毎回こうなる時は、業務プラグインを作る人が Skill の見出しや言葉を画面に合わせると読めるようになると、最後の説明に書いてください。`,
+  otherwiseWords: (labels: readonly string[]) => `${labels.map(l => `「${l}」`).join('・')}は、画面に見つかりましたが、見出し・言葉の違いのため、人が見て確かめるまで使いません。最後の説明に「${labels.join('・')}は変えていません」と書いてください。毎回こうなる時は、業務プラグインを作る人が手順の書き方を画面に合わせると読めるようになります。`,
+  otherwiseValue: (labels: readonly string[]) => `${labels.map(l => `「${l}」`).join('・')}は、画面に見つかりましたが、値の書き方の違いのため、人が見て確かめるまで使いません。最後の説明に「${labels.join('・')}は変えていません」と書いてください。手順の書き方を直しても読めないので、業務プラグインを作る人に相談してください。`,
   twice: `${BW.twice}${NOT_WRITTEN}`,
   nothing: `値は1つも確かに読めませんでした。${NOT_WRITTEN}`,
   done: 'サイトを読みました（サイトは何も変えていません）。',
 } as const
 
-const isStop = (reason: string | undefined): reason is Exclude<BrowserBrowseStop, 'need-login'> => reason !== undefined && Object.prototype.hasOwnProperty.call(SITE_READ_WORDS.stopped, reason)
+const isStop = (reason: string | undefined): reason is keyof typeof SITE_READ_WORDS.stopped => reason !== undefined && Object.prototype.hasOwnProperty.call(SITE_READ_WORDS.stopped, reason)
 
 /**
  * Whether a value read may go on with nobody there to look at it: the app's own reading alone (owner decision 2026-12-27).
  * The AI's (`byAi`) may be another thing's on some page, and only a person can tell.
  */
 export const goesOnAlone = (p: Pick<Pointed, 'byAi'>): boolean => p.byAi === undefined
+/** What an AI reading was held back for; without a cause, never say the procedure's words can put it right. */
+const aiCause = (p: Pointed | undefined): 'words' | 'value' | null => p?.byAi === undefined ? null : p.byAiCause ?? 'value'
 
-/** A run's tool, and what it left unread: `signed-out` = a site asked for a login meanwhile. */
-export interface StepSiteTool { tool: RecordToolProvider; left(): 'signed-out' | 'unread' | null }
+/** A run's tool, and what it left unread. `signed-out`: a site asked for a login meanwhile; `not-found-only`: every record it tried was not on the site yet. */
+export interface StepSiteTool { tool: RecordToolProvider; left(): 'signed-out' | 'unread' | 'not-found-only' | null }
 
 export function createStepSiteReads(deps: StepSiteReadsDeps) {
   /** Sites whose missing login the person is told of → the run that tells it, until the login is there again. */
@@ -114,7 +120,7 @@ export function createStepSiteReads(deps: StepSiteReadsDeps) {
     if (ended.kind === 'ok') telling.set(key, runId)
   }
 
-  async function read(run: SiteReadingRun, since: number, over: Map<string, string>, asked: { read: StepSiteRead; recordId: string }, access: RecordTurnAccess, turn: AbortSignal): Promise<{ words: string; read?: true; signedOut?: true }> {
+  async function read(run: SiteReadingRun, since: number, over: Map<string, string>, asked: { read: StepSiteRead; recordId: string }, access: RecordTurnAccess, turn: AbortSignal): Promise<{ words: string; read?: true; signedOut?: true; notFound?: true }> {
     const { companyId, conversationId } = run
     const { site, record } = asked.read
     const lent = run.lent?.has(site) === true
@@ -125,13 +131,13 @@ export function createStepSiteReads(deps: StepSiteReadsDeps) {
     let came = false
     const theirs = () => (came ||= deps.windows.personAt(companyId, site, lent ? since : undefined))
     let opened = false
-    let gives: Record<string, { label: string }> = {}
-    let required: string[] = []
+    let gives: BrowserSkillOperation['gives'] = {}
     let missing: string[] = []
     let kept: CarriedValue[] = []
     let reason: string | undefined
-    /** Seen, and not in the words the Skill gives for it: said, so that whoever made the Skill knows that it can be put right there. */
-    let otherwise: string[] = []
+    /** Seen by the AI's reading alone, split by what its words mean for whoever keeps the procedure. */
+    let otherwiseWords: string[] = []
+    let otherwiseValue: string[] = []
     const { browse } = deps
     const task = wireBrowserBrowse({
       ...browse,
@@ -146,7 +152,6 @@ export function createStepSiteReads(deps: StepSiteReadsDeps) {
         const holds = typeof found === 'string' ? null : siteReadHolds(asked.read, found.operation)
         if (holds && !holds.ok) return { refused: SITE_READ_WORDS.changed[holds.changed] }
         if (typeof found !== 'string') gives = found.operation.gives
-        if (typeof found !== 'string') required = Object.values(found.operation.gives).filter(g => g.required).map(g => g.label)
         return createOpenPart({
           agent: deps.agent, skill: async () => found,
           records: { openTurnFor: async () => ({ access: {
@@ -162,11 +167,12 @@ export function createStepSiteReads(deps: StepSiteReadsDeps) {
       carried: {
         ...browse.carried,
         keep: (scope, host, labels, points, own) => {
-          otherwise = labels.filter((_, i) => points[i] && !goesOnAlone(points[i]))
+          otherwiseWords = labels.filter((_, i) => aiCause(points[i]) === 'words')
+          otherwiseValue = labels.filter((_, i) => aiCause(points[i]) === 'value')
           const a = [scope, host, labels, points.map(p => (goesOnAlone(p) ? p : { value: { kind: 'unsure' as const }, line: null })), own] as const
           // Tried in a store of its own first: a value held but not told could still be named by a guessed number.
           const would = createCarriedValues({ every: () => () => {} }).keep(...a)
-          missing = required.filter(label => !would.some(v => v.label === label))
+          missing = Object.values(gives).filter(g => g.required).map(g => g.label).filter(label => !would.some(v => v.label === label))
           return kept = missing.length > 0 ? [] : browse.carried.keep(...a)
         },
       },
@@ -185,12 +191,16 @@ export function createStepSiteReads(deps: StepSiteReadsDeps) {
       }
       if (got.kind === 'refused') return { words: `${got.words}\n${NOT_WRITTEN}` }
       if (got.twice) return { words: SITE_READ_WORDS.twice }
+      if (reason === 'not-found') return { words: SITE_READ_WORDS.notFound, notFound: true }
       if (isStop(reason)) return { words: SITE_READ_WORDS.stopped[reason] }
-      const unlike = otherwise.length > 0 ? [SITE_READ_WORDS.otherwise(otherwise)] : []
+      const unlike = [
+        ...(otherwiseWords.length > 0 ? [SITE_READ_WORDS.otherwiseWords(otherwiseWords)] : []),
+        ...(otherwiseValue.length > 0 ? [SITE_READ_WORDS.otherwiseValue(otherwiseValue)] : []),
+      ]
       if (missing.length > 0) return { words: [SITE_READ_WORDS.notWhole(missing), ...unlike].join('\n') }
       if (kept.length === 0) return { words: [SITE_READ_WORDS.nothing, ...unlike].join('\n') }
       const left = Object.values(gives).map(g => g.label).filter(label => !kept.some(v => v.label === label))
-      return { words: [SITE_READ_WORDS.done, carriedWordsForAi(kept), ...(left.length > 0 ? [SITE_READ_WORDS.partly(left)] : []), ...unlike].join('\n'), ...(otherwise.length > 0 ? {} : { read: true as const }) }
+      return { words: [SITE_READ_WORDS.done, carriedWordsForAi(kept), ...(left.length > 0 ? [SITE_READ_WORDS.partly(left)] : []), ...unlike].join('\n'), read: true as const }
     } finally {
       clearInterval(watch)
       if (opened && !busy()) deps.windows.letGo(companyId, site)
@@ -222,8 +232,8 @@ export function createStepSiteReads(deps: StepSiteReadsDeps) {
     toolOf(run: SiteReadingRun): StepSiteTool {
       let calls = 0
       const since = Date.now()
-      /** What was asked for and not read (yet). */
-      const unread = new Set<string>()
+      /** What each validly asked read came to, retried or not: the latest answer decides what its record counts as. */
+      const outcomes = new Map<string, 'unread' | 'not-found' | 'read'>()
       let signedOut = false
       /** The reads, one after another. */
       let queue: Promise<unknown> = Promise.resolve()
@@ -247,7 +257,7 @@ export function createStepSiteReads(deps: StepSiteReadsDeps) {
           if (!asked) return SITE_READ_WORDS.badAsk(run.reads)
           const turn = signal ?? new AbortController().signal
           const key = `${asked.read.skill}\0${asked.recordId}`
-          unread.add(key)
+          outcomes.set(key, 'unread')
           const mine = queue.then(async () => {
             if (turn.aborted) return `${BW.failed}\n${NOT_WRITTEN}`
             const ended = over.get(asked.read.site)
@@ -255,7 +265,7 @@ export function createStepSiteReads(deps: StepSiteReadsDeps) {
             if (calls >= SITE_READS_PER_RUN) return SITE_READ_WORDS.tooMany
             calls++
             const got: Awaited<ReturnType<typeof read>> = await read(run, since, over, asked, access, turn).catch(() => ({ words: `${BW.failed}\n${NOT_WRITTEN}` }))
-            if (got.read) unread.delete(key)
+            outcomes.set(key, got.read ? 'read' : got.notFound ? 'not-found' : 'unread')
             if (got.signedOut) signedOut = true
             return got.words
           })
@@ -263,7 +273,15 @@ export function createStepSiteReads(deps: StepSiteReadsDeps) {
           return mine
         },
       })
-      return { tool, left: () => (unread.size === 0 ? null : signedOut ? 'signed-out' : 'unread') }
+      return {
+        tool,
+        left: () => {
+          const states = [...outcomes.values()]
+          if (states.length === 0) return null
+          if (states.includes('unread')) return signedOut ? 'signed-out' : 'unread'
+          return states.every(s => s === 'not-found') ? 'not-found-only' : null
+        },
+      }
     },
   }
 }

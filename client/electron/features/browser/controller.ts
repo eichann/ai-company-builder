@@ -520,16 +520,19 @@ export function createBrowserController(deps: BrowserControllerDeps) {
     },
 
     /**
-     * What stands in the way of a run with nobody there (step-site-reads.ts), before anything opens: the site's window is there
-     * (`windowOpen`), this app run holds no login for it or the site no longer takes it (`loginMet`), or the company's current valid policy does not list it.
+     * What stands in the way of a run with nobody there (step-site-reads.ts), before anything opens: a login found missing after
+     * the window opened (`loginMet`) wins over that window; then the site's window being there (`windowOpen`), no login held,
+     * or the company's current valid policy not listing it.
      */
     siteForRun(companyId: string, host: string): 'free' | 'window-open' | 'need-login' | 'not-listed' {
       const user = deps.userId()
       if (!user || !sitesOf(companyId)?.some(s => s.host === host)) return 'not-listed'
       const win = openOf(user, companyId, host)
       if (win) cameBack(win)
+      // A login found missing later wins over the window left open: using it would stop at the login page again.
+      if (signedOutAt.has(siteKey(user, companyId, host))) return 'need-login'
       if (win && !leftOver(win)) return 'window-open'
-      return loginHeld(user, companyId, host) && !signedOutAt.has(siteKey(user, companyId, host)) ? 'free' : 'need-login'
+      return loginHeld(user, companyId, host) ? 'free' : 'need-login'
     },
 
     /** A run with nobody there met the site's sign-in: no such run goes there again until the person came to its window. */

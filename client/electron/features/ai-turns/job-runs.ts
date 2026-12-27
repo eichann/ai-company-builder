@@ -136,11 +136,14 @@ export const SET_RECORD_NOT_KEPT = 'この PC に結果を書き残せなかっ�
 /** What the AI is told when its report could not make the やること (the run was taken away or finished meanwhile). */
 export const JOB_REPORT_REFUSED = '仕事が止められていたか、時間が来ていたため、やることは作られませんでした。作ったとは言わず、そのとおり伝えてください。'
 
-/** The same of a run that did not read a site it set out to read: not done, whatever its words. */
+/** The same of a run that did not finish a site read it asked for: not done, whatever its words. */
 export const JOB_REPORT_SIGNED_OUT = 'サイトのログインが切れていて読めなかったため、この回は終わりにせず、戻しました。担当者がログインし直すと、もう一度動きます。できたとは言わず、そのとおり伝えて終えてください。'
 /** Not the end of it: the consultation stays, and what its person writes there is a turn of theirs, with their own tools (the site's card and the record's actions). */
-export const jobReportUnread = (reads: readonly StepSiteRead[]): string => 'サイトから確かに読めなかった記録があるため、この回は「できました」にせず、人に確かめてもらいます。できたとは言わず、読めなかった記録と項目と理由を伝え、最後にこう書いて終えてください：「この相談に『続けて』と書くと、サイトをもう一度読み、読んだ値と画面の行をお見せします。値を直接書いてもらっても、続きを進められます。」\n' +
+const jobReportContinuing = (reads: readonly StepSiteRead[]): string =>
   `その後、本人がここに書いたら：「続けて」なら、サイトを読む道具に次のとおり渡して、その記録をもう一度読む（record は記録の id）。${reads.map(r => `種類 ${r.record}：${JSON.stringify({ part: r.skill, with: { ...r.takes, ...r.gives } })}`).join('、')}。カードの値と画面の行が合っているかを本人に聞き、合っていると答えてもらうまで記録に入れない。値を書いてもらったら、その値を記録に入れる。どちらも、入れた後に手順の続きを進める。`
+export const jobReportUnread = (reads: readonly StepSiteRead[]): string => 'サイトから確かに読めなかった記録があるため、この回は「できました」にせず、人に確かめてもらいます。できたとは言わず、読めなかった記録と項目と理由を伝え、最後にこう書いて終えてください：「この相談に『続けて』と書くと、サイトをもう一度読み、読んだ値と画面の行をお見せします。値を直接書いてもらっても、続きを進められます。」\n' + jobReportContinuing(reads)
+/** Every record tried was not yet on the site: ordinary for each one, but nothing of the run could be done. */
+export const jobReportNotFound = (reads: readonly StepSiteRead[]): string => '読みに行った記録は、どれもまだサイトに載っていませんでした。この回は「できました」にせず、人に確かめてもらいます。できたとは言わず、どの記録がまだ載っていなかったかを伝え、最後にこう書いて終えてください：「この相談に『続けて』と書くと、サイトをもう一度読み、読んだ値と画面の行をお見せします。値を直接書いてもらっても、続きを進められます。」\n' + jobReportContinuing(reads)
 
 /** How long before the approved minutes run out the app stops its AI (the server refuses every call after them). */
 export const JOB_STOP_BEFORE_MS = 60_000
@@ -699,15 +702,18 @@ export function createJobRuns(deps: JobRunDeps) {
         const parsed = parseJobRunResult(result)
         if (parsed === null || parsed === 'nothing') return `title は1行・${JOB_TASK_TITLE_MAX}文字まで、summary は${JOB_TASK_SUMMARY_MAX}文字までにしてください。`
         if (h.reported !== null) return h.reported === 'done' ? null : JOB_REPORT_REFUSED
-        // A run that did not read all it set out to is not done: given back when a login is all it takes and nothing was
-        // written (done over once the person logged in), else a person looks. Its words stay in the consultation.
+        // A run that did not finish a read it asked for is not done: given back when a login is all it takes and nothing was
+        // written (done over once the person logged in), else a person looks. Records not yet on the site do not hold back
+        // another that was read; only when every record tried was so does a person look. Its words stay in the consultation.
         const left = h.site?.left() ?? null
         const again = left === 'signed-out' && !h.mayHaveWritten
         const r = h.lost ? null : left === null ? await deps.finishRun(h.companyId, h.occurrenceId, null, { jobResult: parsed })
-          : await deps.finishRun(h.companyId, h.occurrenceId, again ? { class: 'temporary', code: 'SITE_SIGNED_OUT' } : { class: 'bad-input', code: 'SITE_NOT_READ' })
+          : await deps.finishRun(h.companyId, h.occurrenceId, again ? { class: 'temporary', code: 'SITE_SIGNED_OUT' }
+            : { class: 'bad-input', code: left === 'not-found-only' ? 'SITE_NOT_FOUND' : 'SITE_NOT_READ' })
         h.reported = !r || r.status >= 300 ? 'refused' : left === null ? 'done' : again ? 'again' : 'person'
         if (h.timer) clearTimeout(h.timer)
-        return h.reported === 'done' ? null : h.reported === 'again' ? JOB_REPORT_SIGNED_OUT : h.reported === 'person' ? jobReportUnread(h.siteReads ?? []) : JOB_REPORT_REFUSED
+        return h.reported === 'done' ? null : h.reported === 'again' ? JOB_REPORT_SIGNED_OUT
+          : h.reported === 'person' ? (left === 'not-found-only' ? jobReportNotFound : jobReportUnread)(h.siteReads ?? []) : JOB_REPORT_REFUSED
       }, { makesTask: !h.step })
     },
 

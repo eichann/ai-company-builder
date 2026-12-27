@@ -7,8 +7,9 @@
  * - asked for several at once, they are read one after another, and only a window a read opened is closed after it;
  * - a site the person has open is not begun on unless they pressed to let the run use it, one they come to is let go of, and
  *   neither is gone back to in the run;
- * - no login costs no run, and is told until the telling arrived; a required value that was not read leaves none to write;
- * - what was asked for and not read is known when the run ends (`left`).
+ * - no login costs no run, and is told until the telling arrived; a required value that was not read leaves none to write,
+ *   while the AI's reading of a value it could do without leaves only that field out;
+ * - a number not yet on the site is an ordinary result; what was asked for and not read is known when the run ends (`left`).
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -311,23 +312,46 @@ const meant = (path: string, ...where: Parameters<typeof points>) => [go(path), 
 
 test('read where the page is written another way than the Skill says: with nobody there it is not read, and what can be put right in the Skill is said', async () => {
   const w = await world('delivery', meant('/orders?page=1', ['42', '出荷済み'], ['42', '2026/12/20'], ['42', '3']), { operation: y => y.replace('heading: [出荷状況]', 'heading: [配送]') })
-  assert.equal(await w.ask(), `${W.notWhole(['出荷の状態'])}\n${W.otherwise(['出荷の状態'])}`)
+  assert.equal(await w.ask(), `${W.notWhole(['出荷の状態'])}\n${W.otherwiseWords(['出荷の状態'])}`)
   assert.equal(w.left(), 'unread')
   assert.deepEqual(w.writes, [])
   assert.deepEqual([{}, { byAi: 'whole' as const }, { byAi: 'part' as const }].map(goesOnAlone), [true, false, false])
 })
 
-test('something else is written beside it: not read — none to write when it is required, the others alone when it is not, and a person looks', async () => {
+test('something else is written beside it: not passed on — none to write when it is required, the others alone when it is not', async () => {
   // The company's word is 「出荷」; the page says 「出荷済み」.
   const only = (y: string) => y.replace('shipped: [出荷済み]', 'shipped: [出荷]')
   const operator = meant('/orders?page=1', ['42', '出荷'], ['42', '2026/12/20'], ['42', '3'])
   const must = await world('delivery', operator, { operation: only })
-  assert.equal(await must.ask(), `${W.notWhole(['出荷の状態'])}\n${W.otherwise(['出荷の状態'])}`)
+  assert.equal(await must.ask(), `${W.notWhole(['出荷の状態'])}\n${W.otherwiseValue(['出荷の状態'])}`)
   const may = await world('delivery', operator, { operation: y => only(y).replace('kind: choice, required: true', 'kind: choice').replace('出荷日, kind: date', '出荷日, kind: date, required: true') })
   const words = await may.ask()
-  assert.ok(words.includes(W.partly(['出荷の状態'])) && !words.includes('（欄 ship_state に入れる）'), words)
+  assert.ok(words.includes(W.partly(['出荷の状態'])) && words.includes(W.otherwiseValue(['出荷の状態'])) && !words.includes('（欄 ship_state に入れる）'), words)
   assert.match(words, /「出荷日」/)
-  assert.deepEqual([must.left(), may.left()], ['unread', 'unread'])
+  assert.match(words, /出荷の状態は変えていません/)
+  assert.deepEqual([must.left(), may.left()], ['unread', null])
+})
+
+test('a value written in another form is not wording guidance though it is the whole of its place', async () => {
+  const w = await world('trainee', [go('/search?q=T-0123'), JSON.stringify({ do: 'click', ref: 2 }), DONE, points(['判定', '合格'], ['修了日', '2026年11月12日'], ['得点', '90'], ['修了証番号', 'No.1042'])], { key: 'T-0123' })
+  const words = await w.ask()
+  assert.ok(words.includes(W.otherwiseValue(['修了証の番号'])), words)
+  assert.ok(!words.includes(W.otherwiseWords(['修了証の番号'])), words)
+  assert.ok(!words.includes('（欄 certificate_no に入れる）'), words)
+  assert.equal(w.left(), null)
+})
+
+test('a number not yet on the site is an ordinary result: a record read lets the run end done', async () => {
+  const missing = JSON.stringify({ do: 'stop', why: 'not-found', unread: [] })
+  const w = await world('delivery', [missing, missing, ...ORDER])
+  const other = { skill: w.read.skill, record: 'delivery-bcdef123' }
+  const first = await w.ask()
+  assert.equal(first, W.notFound)
+  assert.match(first, /まだ載っていません/)
+  assert.equal(await w.ask(other), W.notFound)
+  assert.equal(w.left(), 'not-found-only', 'only once every record tried was so does a person look')
+  assert.match(await w.ask(), /読んだ値/)
+  assert.equal(w.left(), null, 'one read later is the record\'s latest answer')
 })
 
 test('two things on the site have the number: said as that, not as a thing that was not found', async () => {

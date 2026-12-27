@@ -631,6 +631,16 @@ describe('names, the clock and the runner', () => {
     expect(told).toContain('あなたの「AIへの相談」にあるこの回の相談から、続きを進められます')
   })
 
+  it('a run whose records were not yet on the site is told as that, not as an uncertain read', async () => {
+    const { occ } = await runnable()
+    const run = (await claim(occ)).body.data.run
+    expect((await finish(run, { outcome: 'failed', failure: { class: 'bad-input', code: 'SITE_NOT_FOUND' } })).status).toBe(200)
+    expect(occOf(occ).state).toBe('needs_person')
+    const told = (services.notifications.list(alice()).value.items as Json[]).filter(i => i.kind === 'job_failed').map(i => i.text).join('\n')
+    expect(told).toContain('読みに行った記録は、どれもまだサイトに載っていませんでした')
+    expect(told).toContain('あなたの「AIへの相談」にあるこの回の相談から、続きを進められます')
+  })
+
   it('a hand-back followed by a later claim is not the cause any more', async () => {
     const { occ } = await runnable()
     const first = (await claim(occ)).body.data.run

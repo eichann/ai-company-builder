@@ -256,6 +256,8 @@ test('a step that reads a site: named and claimed only where a site can be read,
   assert.ok(r.claimed, JSON.stringify(r))
   assert.ok((server.calls.find(c => c.path === '/job-run-claims')?.body.checks as string[]).includes('plugin_step_site'))
   assert.match(r.message ?? '', /site_read[^\n]*「delivery-check」で種類「order」/)
+  assert.match(r.message ?? '', /まだサイトに載っていなかった記録は変えず、「まだ載っていません」と1行/)
+  assert.match(r.message ?? '', /読みに行かなかった記録は「見ていません」に数え/)
   assert.deepEqual(asked, [SITE_READS, { companyId: COMPANY, conversationId: 'conv-step-0009', reads: SITE_READS, lent: new Set() }])
   assert.equal(claims.runTools('conv-step-0009'), tool)
   assert.equal(claims.runTools('conv-other-0001'), null)
@@ -282,10 +284,11 @@ test('a step that reads a site is not taken while a site is in use or its login 
   }
 })
 
-test('a run that did not read all it set out to is not done: given back when a login is all it takes and nothing may have been written, else a person looks', async () => {
+test('a run that did not finish a read it asked for is not done: given back when a login is all it takes and nothing may have been written, else a person looks; when every record is absent from the site, a person looks', async () => {
   for (const [left, wrote, failure, settled] of [
     [null, true, undefined, 'done'],
     ['signed-out', false, 'temporary', 'put-back'], ['signed-out', true, 'bad-input', 'failed'], ['unread', false, 'bad-input', 'failed'],
+    ['not-found-only', false, 'bad-input', 'failed'],
   ] as const) {
     const lent: unknown[] = []
     const port = { able: async () => true, wait: async (_c: string, _r: unknown, l: unknown) => { lent.push(l); return null }, toolOf: (run: { lent: unknown }) => { lent.push(run.lent); return { tool: async () => null, left: () => left } } }
@@ -302,9 +305,11 @@ test('a run that did not read all it set out to is not done: given back when a l
     assert.equal(said === null, left === null, String(said))
     // Never a dead end: its person writes in the consultation, and the site is read again by the very names the step gives.
     if (left === 'unread') assert.match(said as string, /この相談に『続けて』と書くと.*\n.*\{"part":"delivery-check","with":\{"code":"note","arrives_on":"due"\}\}/)
+    if (left === 'not-found-only') assert.match(said as string, /読みに行った記録は、どれもまだサイトに載っていませんでした/)
     const finish = server.calls.filter(c => /finish/.test(c.path))
     assert.equal(finish.length, 1)
     assert.equal((finish[0].body.failure as { class?: string } | undefined)?.class, failure)
+    assert.equal((finish[0].body.failure as { code?: string } | undefined)?.code, left === 'signed-out' && !wrote ? 'SITE_SIGNED_OUT' : left === 'not-found-only' ? 'SITE_NOT_FOUND' : left === null ? undefined : 'SITE_NOT_READ')
     assert.equal((await claims.settle(COMPANY, OCC)).outcome, settled)
     // What is written there next is an ordinary turn of its person: nothing of the run is over it any more.
     assert.deepEqual([claims.jobTools('conv-step-0011', 'job-procedure'), claims.runTools('conv-step-0011'), claims.jobWriteArea('conv-step-0011'), claims.jobReporter('conv-step-0011')], [null, null, null, null])

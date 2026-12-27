@@ -622,3 +622,16 @@ test('a site that asked a run with nobody there for its login: no such run begin
   w.browser.open('c1', site.host)
   assert.equal(w.browser.siteForRun('c1', site.host), 'free')
 })
+
+test('a login found missing wins over the site window left open until the person comes back to it', () => {
+  let touchedAt = 0
+  const w = world({ person: since => since !== undefined && touchedAt >= since, leftOver: () => false })
+  w.browser.policyAnswered('c1', policy(on()))
+  w.browser.open('c1', site.host)
+  assert.equal(w.browser.siteForRun('c1', site.host), 'window-open')
+  // The window was still open when a run met the site's login: it is not one the run may use.
+  w.browser.loginMet('c1', site.host)
+  assert.equal(w.browser.siteForRun('c1', site.host), 'need-login')
+  touchedAt = Date.now() + 1_000
+  assert.equal(w.browser.siteForRun('c1', site.host), 'window-open', 'the person came back to the open window')
+})

@@ -1151,7 +1151,7 @@ export type JobOutcomeCode = typeof JOB_OUTCOME_CODES[number]
  * before it ran out, and the responsible person's ACB was not heard from since its time / was; the others are what the app
  * said when it gave the run back (`client/electron/features/ai-turns/job-runs.ts`). Never a judgement said as fact.
  */
-export const JOB_RUN_APP_CAUSES = ['PROCEDURE_NOT_HERE', 'NOT_SYNCED', 'OFFLINE', 'CLOCK_NOT_TRUSTED', 'SITE_NOT_READ'] as const
+export const JOB_RUN_APP_CAUSES = ['PROCEDURE_NOT_HERE', 'NOT_SYNCED', 'OFFLINE', 'CLOCK_NOT_TRUSTED', 'SITE_NOT_READ', 'SITE_NOT_FOUND'] as const
 export const JOB_STOP_CAUSES = ['NO_APP_ACTIVITY', 'APP_NOT_TAKEN', ...JOB_RUN_APP_CAUSES] as const
 export type JobStopCause = typeof JOB_STOP_CAUSES[number]
 export function isJobStopCause(v: unknown): v is JobStopCause {

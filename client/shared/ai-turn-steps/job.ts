@@ -485,7 +485,7 @@ export function jobStepFirstMessage(input: { name: string; procedure: string; st
     step.creates.length > 0 ? `- 作ってよい記録の種類は ${step.creates.map(t => `「${t}」`).join('・')} だけです。` : '- この手順では記録を作れません。',
     ...(step.actions.length > 0 ? [`- 進めてよい操作は ${step.actions.map(a => `「${a}」`).join('・')} だけです。`] : []),
     '- この仕事ではファイルを保存できません。',
-    ...(step.siteReads ? [`- サイトは ${SITE_READ_TOOL} で読めます（読むだけ）。読めるのは、${step.siteReads.map(r => `Skill「${r.skill}」で種類「${r.record}」の記録`).join('、')}だけです。読めなかった記録は変えず、最後の説明にまとめてください。`] : []),
+    ...(step.siteReads ? [`- サイトは ${SITE_READ_TOOL} で読めます（読むだけ）。読めるのは、${step.siteReads.map(r => `Skill「${r.skill}」で種類「${r.record}」の記録`).join('、')}だけです。読めなかった記録は変えず、最後の説明にまとめてください。まだサイトに載っていなかった記録は変えず、「まだ載っていません」と1行書いてください。渡されなかった値の欄は変えず、どの欄を変えていないかも最後の説明に書いてください。読みに行かなかった記録は「見ていません」に数え、読んだ件数に入れないでください。`] : []),
     step.tools.includes('outbound_draft') ? '- 送る・承認するは人がします。メールは下書きまでにしてください。' : '- 送る・承認するは人がします。',
     AUTOMATIC_NO_SHELL_RULE,
     `- ${input.deadline} までに終えてください。それを過ぎると止まります。`,
