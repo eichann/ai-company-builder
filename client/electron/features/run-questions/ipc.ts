@@ -17,9 +17,11 @@ export interface RunQuestionsDeps {
 const COMPANY = /^[A-Za-z0-9_-]{1,100}$/
 type Answer = { status: number; body: { data?: unknown; error?: unknown; code?: unknown } | null } | null
 
+const reminded = (p: { reminders?: true }) => (p.reminders ? { reminders: true } : {})
 const PRESSES: { [K in Exclude<RunQuestionPress['kind'], 'read'>]: (press: Extract<RunQuestionPress, { kind: K }>) => [path: string, body: unknown] } = {
-  send: p => ['press', { to: p.to, question: p.question }],
-  sendTo: p => ['ask-another', { to: { member: p.member }, question: p.question }],
+  send: p => ['press', { to: p.to, question: p.question, ...reminded(p) }],
+  sendTo: p => ['ask-another', { to: { member: p.member }, question: p.question, ...reminded(p) }],
+  stopReminders: () => ['stop-reminders', {}],
   answerSelf: p => ['answer-self', { text: p.text, heard: p.heard }],
   takeBack: () => ['take-back', {}],
   answer: p => ['answer', { text: p.text }],

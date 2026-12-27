@@ -917,6 +917,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     nameOf: userId => shared.accounts.byIds([userId]).get(userId)?.name?.trim() || null,
     appAnswers: (companyId, userId) => RUN_QUESTIONS_APP_VERSION !== null
       && meetsMinimumAppVersion(repos.clientActivity.forCompany(companyId).get(userId)?.client_version, RUN_QUESTIONS_APP_VERSION),
+    timeZoneOf: () => DEFAULT_COMPANY_TIME_ZONE,
+    holidaysOf: companyId => taskSettings.settingsOf(companyId).companyHolidays.map(h => h.date),
     changed: (companyId, userIds) => push.notify(companyId, userIds, { kind: 'records', version: shared.ids.newToken().slice(0, 32) }),
   })
   followQuestions = runQuestions.workMoved
@@ -1219,6 +1221,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
         return told.length
       },
       reminderSweep: companyId => entrustedReminders.sweep(companyId),
+      remindQuestions: companyId => runQuestions.remind(companyId),
       ...shared,
       companyIds: () => repos.companies.allIds(),
       writer: serviceRecords,
