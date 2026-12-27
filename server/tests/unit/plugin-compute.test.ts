@@ -142,6 +142,9 @@ describe('業務の関数の宣言：表と関数を書け、直す所を日本�
     // An empty `compute` is still a key an older app cannot read.
     const empty = validatePluginPackage({ manifest: base.replace('  bridge: 3\n', '  bridge: 2\n').replace('\nupgrade:', '\ncompute: {}\nupgrade:'), types, steps, ui })
     expect(empty.ok).toBe(false)
+    // No screen at all: what to put there until one is made.
+    const none = validatePluginPackage({ manifest: base.replace(/^ui:\n(?: .*\n)+/m, '').replace('\nupgrade:', `${DISCOUNT}\nupgrade:`), types, steps, ui: {} })
+    expect(none.ok ? [] : none.errors.filter(e => e.includes('compute'))).toEqual([expect.stringContaining('見出し1つだけの仮の画面')])
   })
 
   it('表の答えは1行でも大きすぎてはいけない', () => {
