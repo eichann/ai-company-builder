@@ -4,14 +4,15 @@
  * nothing of a run or a list reads these to decide what it does next — its own finer words stay, and stay in charge.
  *
  * What always holds, whatever ended how:
- * - never `done` while anything is not known, was not read back as promised, or was left unsent;
- * - never `failed` or `absent` where anything may have reached the site: trying again would enter it twice.
+ * - never `done` while anything is not known, was not read back as promised, or was left unsent (also an approved write the
+ *   run never came to);
+ * - never `failed` or `absent` where anything may be at the site, by this work or before it: trying again would enter it twice.
  *
  * Removing it: this file, and the counts on the list's card (`listCounts`).
  */
 import { BROWSER_WAITS, type BrowserResult, type BrowserWait, type ToBrowserResult } from '../../shared/core/browser-result'
 import { listCounts, listTableView, type ListStop } from './browser-list'
-import type { ListRun } from './browser-list-run'
+import { mayBeIn, type ListRun } from './browser-list-run'
 import type { SeenUnsure } from './browser-seen-state'
 import type { WorkOutcome, WorkStopReason, WorkWrite } from './browser-work-outcome'
 
@@ -39,20 +40,24 @@ const stopResult = (why: WorkStopReason, wait: unknown): BrowserResult => (why =
 
 export interface WriteEnded {
   outcome: WorkOutcome<WorkWrite>
-  /** The approved steps write once: that write found in by reading back is all of it. */
-  oneWrite: boolean
+  /** Every write that was approved, by its line (`workWriteLine`), and how many times it may go; null: not known. */
+  approved: ReadonlyArray<{ line: string; max: number }> | null
   /** The AI's word for why it needs a person, unread; another word than the four is `missing_fact`. */
   wait?: unknown
 }
 
-export const writeResult: ToBrowserResult<WriteEnded> = ({ outcome: o, oneWrite, wait }) => {
+/** Nothing that was approved is missing. One that may go several times counts only when it went as often: how many were meant, nobody said. */
+const allWent = (done: readonly WorkWrite[], approved: WriteEnded['approved']): boolean =>
+  !!approved?.length && approved.every(({ line }) => done.filter(w => w.line === line).length >= approved.filter(a => a.line === line).reduce((n, a) => n + a.max, 0))
+
+export const writeResult: ToBrowserResult<WriteEnded> = ({ outcome: o, approved, wait }) => {
   const stop = o.end.kind === 'stopped' ? stopResult(o.end.why, wait) : null
   // A write nobody recorded is in doubt there already.
   if (o.standing === 'in-doubt' || stop?.result === 'unknown') return UNKNOWN
   if (o.done.length > 0) {
     if (o.readBack === 'differs') return waitsFor('unknown_write')
     if (o.readBack !== 'matched') return UNKNOWN
-    if (o.left.length === 0 && (o.end.kind === 'done' || (oneWrite && o.end.kind === 'stopped' && o.end.why === 'read-back'))) return { result: 'done' }
+    if (o.left.length === 0 && allWent(o.done, approved) && (o.end.kind === 'done' || (o.end.kind === 'stopped' && o.end.why === 'read-back'))) return { result: 'done' }
     const why = stop?.wait ?? (o.left.some(w => w.outcome === 'refused') ? 'permission' : undefined)
     return { result: 'partial', ...(why ? { wait: why } : {}) }
   }
@@ -104,18 +109,20 @@ function waitOfStop(stop: ListStop | null): BrowserWait | undefined {
   }
 }
 
-/** Null while it goes, or waits for the member's press on its own card. Its counts are of every row, the ones left out too. */
+/** Null while it goes, waits for the member's press on its own card, or was handed over (the list that took its rows tells of them). Its counts are of every row, the ones left out too. */
 export const listResult: ToBrowserResult<ListRun> = (run) => {
   const { rows } = listTableView(run.table, run.edits, run.states, run.person)
-  if ((run.phase !== 'stopped' && run.phase !== 'finished') || rows.some(r => r.state === 'sending')) return null
+  if (run.ended || (run.phase !== 'stopped' && run.phase !== 'finished') || rows.some(r => r.state === 'sending')) return null
   const counts = listCounts(rows)
   const stopped = waitOfStop(run.stop)
   const wait = stopped ?? rows.find(r => r.wait)?.wait
   const more = { ...(wait ? { wait } : {}), counts }
   // An earlier write of the member's is in doubt: whether the row it stopped at is in is not known, though no row says so.
   if (counts.unknown > 0 || stopped === 'unknown_write') return { result: 'unknown', ...more, wait: wait ?? 'unknown_write' }
+  // Not by this list, but there already or sent by an earlier one, and chosen again: still no row to send anew without a look.
+  const maybeIn = rows.some(r => r.state !== 'done' && mayBeIn(run, r.row))
   // Every row surely not sent: only here may it be said that trying again is safe.
-  if (rows.every(r => r.is === 'left_out' || r.is === 'not_yet' || r.is === 'failed' || (r.is === 'person' && r.wait !== 'unknown_write'))) return wait ? { result: 'person', wait, counts } : { result: 'failed', counts }
+  if (rows.every(r => r.is === 'left_out' || r.is === 'not_yet' || r.is === 'failed' || (r.is === 'person' && r.wait !== 'unknown_write'))) return maybeIn ? { result: 'unknown', ...more, wait: wait ?? 'unknown_write' } : wait ? { result: 'person', wait, counts } : { result: 'failed', counts }
   if (counts.done === counts.total) return { result: 'done', counts }
   if (counts.done + counts.already === counts.total) return { result: 'already', counts }
   if (counts.refused === counts.total) return { result: 'refused', counts }

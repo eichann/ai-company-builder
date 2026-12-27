@@ -331,10 +331,10 @@ export function listVerb(verb = ''): ListVerb {
 }
 
 /** A row's words, from what it is counted as; the state only says why where one count has two. */
-export function listStateWords(row: Pick<ListRowView, 'state' | 'is' | 'wait'>, verb: ListVerb = listVerb()): string {
+export function listStateWords(row: Pick<ListRowView, 'state' | 'is' | 'wait'> & Partial<Pick<ListRowView, 'there'>>, verb: ListVerb = listVerb()): string {
   switch (row.is) {
     case 'done': return verb.went
-    case 'already': return row.state === 'done' ? '入っていました' : 'もうあります'
+    case 'already': return row.state === 'done' ? '入っていました' : row.there ? 'もうあります' : '前の一覧で入りました'
     case 'person': return row.wait === 'unknown_write' ? LIST_DIFFERS : LIST_STATE_WORDS['not-sent']
     case 'unknown': return row.state === 'unknown' ? LIST_STATE_WORDS.unknown : row.state === 'done' ? LIST_UNSEEN : '前に送りました（入ったかは未確認）'
     case 'left_out': return verb.never
@@ -355,7 +355,9 @@ export function listCountsWords(rows: readonly ListRowView[], verb?: ListVerb): 
 
 /** How far a list that stands still came: only rows known to be in are said to be, those nobody can say are told beside, but the one it stopped at, which is named after. */
 export function listProgressWords(rows: readonly ListRowView[], verb: ListVerb, stop: ListStop): string {
-  const { done, unknown, person, total } = listCounts(rows)
+  const { unknown, person, total } = listCounts(rows)
+  // What this list put in, one the member saw in too.
+  const done = rows.filter(r => r.state === 'done' && (r.is === 'done' || r.is === 'already')).length
   const end = stop.kind === 'person' ? '止めました' : '止まりました'
   const others = unknown - (stop.kind === 'unknown' ? 1 : 0)
   return done === 0 && unknown === 0 && person === 0 ? `まだ1件も${verb.and}いません。ここで${end}`
@@ -395,6 +397,7 @@ export const LIST_WORDS = Object.freeze({
   unseenRest: 'まだ送っていません。表を下まで（横に続く時は右端まで）動かして見てから、もう一度押してください。',
   file: '元の表：',
   fileByAi: '（AI がこの相談で作りました）',
+  earlierUnknown: '前に送った分が、入ったか分かりません',
   sentBefore: '前の一覧で送った行と同じです。入れると二重になるかもしれません',
   /** On the card of its own of a row seen at the site, once the member put it right or chose it. */
   thereFixed: 'サイトにもうある行と見えました。値を直した後は、見られていません',
@@ -483,7 +486,7 @@ export function listStopWords(stop: ListStop, name: (row: number) => string, pro
   switch (stop.kind) {
     case 'unknown': return { headline: headline(`${name(stop.row)}が入ったか分かりません`), note: '二重に入れないように、残りも止めています。サイトで見て、どちらかを選んでください。どちらを選んでも、次の行から続けます。入っていなかった行は、最後にもう一度確かめて入れ直せます。' }
     case 'login': return { headline: headline(BROWSER_WAIT_LABELS.sign_in), note: `${stop.row === undefined ? '残りの行' : name(stop.row)}は、まだ送っていません。${accountUnchecked ? LIST_WORDS.sameLogin : stop.row === undefined ? 'ログインすると、残りから続けます。' : 'ログインすると、この行から続けます。'}` }
-    case 'could-not': return { headline: headline(stop.wait && BROWSER_WAIT_LABELS[stop.wait]), note: `${stop.why}。入った行はそのままです。残りをもう一度確かめると、続きから始めます。` }
+    case 'could-not': return { headline: headline(stop.wait === 'unknown_write' ? LIST_WORDS.earlierUnknown : stop.wait && BROWSER_WAIT_LABELS[stop.wait]), note: `${stop.why}。入った行はそのままです。残りをもう一度確かめると、続きから始めます。` }
     case 'each': return { headline: headline('この一覧は、まとめて任せられません'), note: `${stop.why}残りは入れていません。相談で、1件ずつ頼んでください。` }
     case 'person': return { headline: progress, note: '止める前に送った行の結果は、下の表で見られます。残りは入れていません。' }
   }

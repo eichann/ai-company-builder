@@ -18,7 +18,7 @@ import { useCorrection } from '../hooks/useCorrection'
 import { useOnOpen } from '../hooks/useOutboundMail'
 import { runCommand } from '../../../shared/commands/commands'
 import { BasisFolds, ChangeSection } from './ApprovalCardParts'
-import { EarlierToSameNote, MailDraftCard, OpenSlackSettings, UnconfirmedList } from './MailDraftCard'
+import { AfterSentNote, EarlierToSameNote, MailDraftCard, OpenSlackSettings, UnconfirmedList } from './MailDraftCard'
 import { filesAllRead, withFileRead } from './filesRead'
 import { MailSendButton } from './MailSendButton'
 import { CorrectionButtons, CorrectionChanges, CorrectionField } from './PreparedCorrection'
@@ -332,6 +332,7 @@ export function PreparedSetCard({ companyId, recordId, outbound = preparedSetOut
       {wait?.on && toGo.length > 0 && <div className="mt-3 flex flex-wrap items-center gap-2">
         <p data-await-reply className="text-small text-text-muted">{awaitReply ? SET_WORDS.awaitReply(awaitDayLabel(awaitReply.until)) : SET_WORDS.awaitPast(items[toGo[0].slot] !== mail)}</p>
       </div>}
+      {set.slots.map(s => { const x = items[s.slot]; return x?.kind === 'mail' && <AfterSentNote key={s.slot} draft={x.draft} /> })}
       <EarlierToSameNote earlier={mail?.draft.earlierToSame} />
       <UnconfirmedList lines={unconfirmed} />
       {toGo.length > 0 && points && <PointsToCheck points={points} />}

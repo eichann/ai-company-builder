@@ -31,7 +31,7 @@ export interface AskingRun {
 }
 
 /** `waits`: for a person's answer. `running`: the generation whose claim it runs under, null when under none. `wrote`: it made or changed a record (since the time asked about). */
-export interface RunNow { waits: boolean; running: number | null; wrote: boolean }
+export interface RunNow { waits: boolean; endsHere?: boolean; running: number | null; wrote: boolean }
 
 export interface AskPersonDeps {
   session: (companyId: string, method: 'POST', path: string, body: unknown) => Promise<{ status: number; error?: string; code?: string } | null>

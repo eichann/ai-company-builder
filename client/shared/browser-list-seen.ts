@@ -52,6 +52,8 @@ export function rowsSeenAfter({ columns, rows, targets, before, after }: SeenAft
   const blank = (v: string | null) => v !== null && flat(v) === ''
   return Object.fromEntries(pointed.filter(p => targets.includes(p.row)).flatMap(({ row, seen }): Array<[number, OnPage]> => {
     const values = rows[row]
+    // What was sent there is not known: nothing says that it is the same.
+    if (values.includes(null)) return []
     const filled = columns.flatMap((_, c) => (blank(values[c]) ? [] : [c]))
     // With no other row to tell what the list shows, all of it has to be there.
     const must = pointed.length > 1 ? filled.filter(c => shown.has(c)) : filled

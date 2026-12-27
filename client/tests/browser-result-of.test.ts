@@ -8,7 +8,7 @@ import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { readBrowserResult, type BrowserResult } from '../../shared/core/browser-result'
 import { NO_LIST_EDITS, listCountsWords, listProgressWords, listRowCounted, listStopWords, listTableView, listVerb, type ListRowNow, type ListStop, type ListTable } from '../shared/browser-list'
-import { editedBy, leftOutBefore, startList, type ListRun } from '../shared/browser-list-run'
+import { editedBy, leftOutBefore, moved, putRight, startList, takeBefore, type ListRun } from '../shared/browser-list-run'
 import { listResult, readResult, writeResult, type ReadEnded, type WriteEnded } from '../shared/browser-result-of'
 import { WORK_STOP_REASONS, workOutcomeOf, type AfterReadResult, type WorkOutcomeInput, type WorkStopReason, type WorkWrite } from '../shared/browser-work-outcome'
 
@@ -25,7 +25,7 @@ function ended(kinds: readonly Kind[], end: 'done' | WorkStopReason, over: Parti
   }))
   const placed = kinds.filter(k => OUTCOME[k] === 'done' && k !== 'no-place')
   const reads = placed.map((k, from): AfterReadResult => ({ pattern: '/a', before: [['name', 'x']], after: k === 'not-read' ? null : [['name', k === 'in' ? 'A' : 'B']], sent: { name: 'A' }, from }))
-  return { outcome: workOutcomeOf({ writes, ran: ran(end), inDoubt: false, leftUnrecorded: false, landed: false, reads, personButtons: [], ...over }), oneWrite: over.oneWrite ?? false, wait: over.wait }
+  return { outcome: workOutcomeOf({ writes, ran: ran(end), inDoubt: false, leftUnrecorded: false, landed: false, reads, personButtons: [], ...over }), approved: over.approved === undefined ? [...new Set(writes.map(w => w.line))].map(line => ({ line, max: 1 })) : over.approved, wait: over.wait }
 }
 
 describe('one write task', () => {
@@ -34,7 +34,7 @@ describe('one write task', () => {
     for (const a of KINDS) { lists.push([a]); for (const b of KINDS) { lists.push([a, b]); for (const c of KINDS) lists.push([a, b, c]) } }
     let tried = 0
     for (const kinds of lists) for (const end of ['done', ...WORK_STOP_REASONS.filter(r => r !== 'read-back')] as const) for (const leftUnrecorded of [false, true]) {
-      const got = writeResult(ended(kinds, end, { leftUnrecorded, oneWrite: true }))!
+      const got = writeResult(ended(kinds, end, { leftUnrecorded }))!
       const where = `${kinds.join('+')} ${end} ${leftUnrecorded} → ${JSON.stringify(got)}`
       tried++
       assert.deepEqual(readBrowserResult(got), got, where)
@@ -83,11 +83,20 @@ describe('one write task', () => {
   it('refused once and then put right at the same place is not left over', () => {
     assert.deepEqual(writeResult(ended(['refused-unchanged', 'in'], 'done', {}, true)), { result: 'done' })
     assert.deepEqual(writeResult(ended(['refused-unchanged', 'in'], 'done')), { result: 'partial' })
+    // As one the app itself kept back for its values, sent again with the right ones.
+    assert.deepEqual(writeResult(ended(['kept-back', 'in'], 'done', {}, true)), { result: 'done' })
+    assert.deepEqual(writeResult(ended(['in', 'kept-back'], 'done', {}, true)), { result: 'partial', wait: 'permission' })
   })
 
-  it('an answer lost and the write read back as in: all of it only where the steps write once', () => {
-    const lost = (oneWrite: boolean) => writeResult(ended(['in'], 'done', { ran: { kind: 'end', end: { kind: 'unknown' } }, landed: true, oneWrite }))
-    assert.deepEqual([lost(true), lost(false)], [{ result: 'done' }, { result: 'partial' }])
+  it('an approved write that never came is not done, however the run says it ended; one nobody can count is not either', () => {
+    const of = (...approved: Array<[string, number]>) => writeResult(ended(['in'], 'done', { approved: approved.map(([line, max]) => ({ line, max })) }))!.result
+    assert.deepEqual([of(['PUT /a0', 1]), of(['PUT /a0', 1], ['POST /b', 1]), of(['PUT /a0', 2]), of(['PUT /a0', 1], ['PUT /a0', 1]), of()], ['done', 'partial', 'partial', 'partial', 'partial'])
+    assert.equal(writeResult(ended(['in'], 'done', { approved: null }))!.result, 'partial')
+  })
+
+  it('an answer lost and the write read back as in: all of it only where nothing else was approved', () => {
+    const lost = (more: Array<{ line: string; max: number }>) => writeResult(ended(['in'], 'done', { ran: { kind: 'end', end: { kind: 'unknown' } }, landed: true, approved: [{ line: 'PUT /a0', max: 1 }, ...more] }))
+    assert.deepEqual([lost([]), lost([{ line: 'PUT /b', max: 1 }])], [{ result: 'done' }, { result: 'partial' }])
   })
 })
 
@@ -140,7 +149,7 @@ const ROWS: ReadonlyArray<{ now: ListRowNow; out?: true; is: string; wait?: stri
   { now: { state: 'done', unseen: true, read: 'differs' }, is: 'person', wait: 'unknown_write', words: '送りました（値が違って見えます）' },
   { now: { state: 'done', byPerson: true }, is: 'already', words: '入っていました' },
   { now: { state: 'todo', there: { line: '1 | 講座' } }, is: 'already', words: 'もうあります' },
-  { now: { state: 'todo', before: true, earlier: 'in' }, out: true, is: 'already', words: 'もうあります' },
+  { now: { state: 'todo', before: true, earlier: 'in' }, out: true, is: 'already', words: '前の一覧で入りました' },
   { now: { state: 'todo', before: true }, out: true, is: 'unknown', words: '前に送りました（入ったかは未確認）' },
   { now: { state: 'todo' }, out: true, is: 'left_out', words: '入れません' },
   // Other values than were seen there, or went before: nothing is known of these, and they were not sent.
@@ -197,6 +206,30 @@ describe('a list', () => {
     }
   })
 
+  it('at the site or sent by an earlier list, chosen again and stopped before it went: never "nothing was sent"; with other values it is', () => {
+    const stop: ListStop = { kind: 'person' }
+    const there = list([{ state: 'todo', there: { line: 'x' } }], stop, { 0: true })
+    const before = { ...takeBefore({ ...leftOutBefore(startList(names(1), () => 'x'), [0]), phase: 'rest' as const }), phase: 'stopped' as const, stop }
+    for (const run of [there, before]) {
+      const cells = (text: string) => editedBy(run, { ...run.edits, cells: { 0: { 1: text } } }, putRight({}, run.table, { ...run.table, rows: [['講座 1', text]] }))
+      // As it is, and once its attempt came to nothing.
+      assert.equal(listResult(run)?.result, 'unknown')
+      assert.equal(listResult({ ...run, states: { 0: { ...run.states[0], state: 'not-sent' } } })?.result, 'unknown')
+      assert.deepEqual([listResult({ ...run, stop: { kind: 'login' } })?.wait, listResult(cells('第1会場　'))?.result, listResult(cells('別館'))?.result], ['sign_in', 'unknown', 'failed'])
+    }
+  })
+
+  it('a value written another way is the same value: the row is still the one sent before', () => {
+    const table: ListTable = { columns: ['品名', '金額'], rows: [['机', '1,200円']] }
+    const run = leftOutBefore(startList(table, () => 'x'), [0], [0])
+    const is = (text: string) => { const e = editedBy(run, { ...run.edits, cells: { 0: { 1: text } } }, {}); return listTableView(e.table, e.edits, e.states).rows[0].is }
+    assert.deepEqual([is('1200円'), is('1300円')], ['already', 'left_out'])
+  })
+
+  it('handed over to another list: that one tells of its rows, and none is counted twice', () => {
+    assert.equal(listResult(moved(list([{ state: 'done' }], null))), null)
+  })
+
   it('while it goes, waits for a press or has a row on its way, it is no result', () => {
     for (const phase of ['first', 'rest', 'running', 'each'] as const) assert.equal(listResult({ ...list([{ state: 'done' }], null), phase }), null, phase)
     assert.equal(listResult(list([{ state: 'done' }, { state: 'sending' }], { kind: 'person' })), null)
@@ -228,5 +261,8 @@ describe('a list', () => {
     assert.equal(said(many([2, { state: 'done' }], [1, { state: 'unknown' }]), { kind: 'unknown', row: 2 }), '3件中2件入れて、止まりました。3行目が入ったか分かりません')
     assert.equal(said(many([1, { state: 'done' }], [1, { state: 'done', unseen: true }], [1, { state: 'unknown' }]), { kind: 'unknown', row: 2 }), '3件中1件入れて、止まりました（ほか1件は、入ったか未確認）。3行目が入ったか分かりません')
     assert.equal(said(many([2, { state: 'done' }], [1, { state: 'todo' }]), { kind: 'person' }), '3件中2件入れて、止めました')
+    // One the member saw in was put in by this list; an earlier write in doubt is said as that.
+    assert.equal(said([{ state: 'done', byPerson: true }, { state: 'todo' }], { kind: 'login' }), '2件中1件入れて、止まりました。ログインが要ります')
+    assert.equal(said([{ state: 'todo' }], { kind: 'could-not', why: 'x', wait: 'unknown_write' }), 'まだ1件も入れていません。ここで止まりました。前に送った分が、入ったか分かりません')
   })
 })

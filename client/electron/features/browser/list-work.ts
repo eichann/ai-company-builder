@@ -119,6 +119,8 @@ export interface BrowserListStart {
 const CAPABILITY = 'list-row'
 /** A press is sent this often when no answer came (the server answers the same press the same). */
 const PRESS_TRIES = 3
+/** After this many rows in a row waited for in vain, the site does not show them at that place: the rest are looked for once each. */
+const IN_VAIN_ROWS = 2
 /** Rows a list may have: the first ones, and as many as one press covers. */
 export const LIST_ROWS_MAX = BROWSER_REQUEST_LIST.firstDone + BROWSER_REQUEST_PRESSES.list.max
 
@@ -149,6 +151,8 @@ interface Live {
   ask: { row: number; sent: ListSent; answer(pressed: boolean | 'skip'): void } | null
   message: string | null
   acting: boolean
+  /** Rows one after another whose write was waited for to the end and not seen. */
+  inVain: number
 }
 
 const flat = (s: string) => s.normalize('NFKC').replace(/\s+/g, ' ').trim()
@@ -165,6 +169,9 @@ const NOT_THE_ROW: readonly WorkStopReason[] = ['network', 'stop-button', 'ai-st
 
 /** What a stop needs of a person, in the shared words. */
 const waitOf = (why: WorkStopReason): { wait?: BrowserWait } => { const { wait }: BrowserResult = STOP_RESULTS[why]; return wait ? { wait } : {} }
+/** The same for a list's stop: where the app only failed to tell (its own reason says it), none. */
+const UNTOLD: readonly WorkStopReason[] = ['account-unread', 'server-refused']
+const listWaitOf = (why: WorkStopReason) => (UNTOLD.includes(why) ? {} : waitOf(why))
 
 /** The server's word about a press or a row it does not let in. */
 function stopOf(a: Exclude<BrowserLinesAnswer, { kind: 'ok' }>): ListStop {
@@ -180,8 +187,14 @@ function stopOf(a: Exclude<BrowserLinesAnswer, { kind: 'ok' }>): ListStop {
     case 'BROWSER_AI_STOPPED': return { kind: 'could-not', why: fact(BROWSER_WORK_WORDS.stoppedBy['ai-stopped']), ...waitOf('ai-stopped') }
     case 'BROWSER_REQUEST_IN_DOUBT': return { kind: 'could-not', why: T.inDoubt, ...waitOf('earlier-unknown') }
     case 'BROWSER_REQUEST_RESTARTED': return { kind: 'could-not', why: T.restarted }
-    default: return { kind: 'could-not', why: T.refused, ...waitOf('server-refused') }
+    default: return { kind: 'could-not', why: T.refused }
   }
+}
+
+/** A list kept before a stop said what it needs of a person: that an earlier write is in doubt is still so. */
+const doubtSaid = (kept: KeptList): KeptList => {
+  const { stop } = kept.run
+  return stop?.kind === 'could-not' && !stop.wait && stop.why === T.inDoubt ? { ...kept, run: { ...kept.run, stop: { ...stop, ...waitOf('earlier-unknown') } } } : kept
 }
 
 /** Why this Skill cannot be used for a list, in words, or null. */
@@ -242,9 +255,9 @@ function rowAfter(g: RowRun): { now: ListRowNow | null; stop: ListStop | null } 
   const ofEnd: ListStop | null = end?.kind !== 'stopped' ? null
     // 「まだ送っていません」 is said of this row only when it has no answer of its own.
     : end.why === 'need-login' ? { kind: 'login', ...(standing === 'done' || bySite ? {} : { row: g.row }) }
-      : end.why === 'other-account' || end.why === 'account-unread' ? { kind: 'could-not', why: end.why === 'other-account' ? T.accountChanged : T.accountUnread, openSite: true, ...waitOf(end.why) }
-      : NOT_THE_ROW.includes(end.why) ? { kind: 'could-not', why: end.why === 'earlier-unknown' ? T.inDoubt : fact(BROWSER_WORK_WORDS.stoppedBy[end.why]), ...waitOf(end.why) } : null
-  if (standing === 'done') return { now: { state: 'done', ...(end?.kind === 'done' && end.business === 'matched' ? {} : { unseen: true as const }), ...(end?.kind === 'done' && end.business === 'differs' ? { read: 'differs' as const } : {}) }, stop: end?.kind === 'done' && end.business === 'differs' ? { kind: 'could-not', why: T.differs(g.row) } : g.stop ?? ofEnd }
+      : end.why === 'other-account' || end.why === 'account-unread' ? { kind: 'could-not', why: end.why === 'other-account' ? T.accountChanged : T.accountUnread, openSite: true, ...listWaitOf(end.why) }
+      : NOT_THE_ROW.includes(end.why) ? { kind: 'could-not', why: end.why === 'earlier-unknown' ? T.inDoubt : fact(BROWSER_WORK_WORDS.stoppedBy[end.why]), ...listWaitOf(end.why) } : null
+  if (standing === 'done') return { now: { state: 'done', ...(end?.kind === 'done' && end.business === 'matched' ? {} : { unseen: true as const }), ...(end?.kind === 'done' && end.business === 'differs' ? { read: 'differs' as const } : {}) }, stop: end?.kind === 'done' && (end.business === 'differs' || end.business === 'still-before') ? { kind: 'could-not', why: end.business === 'differs' ? T.differs(g.row) : T.stillBefore(g.row) } : g.stop ?? ofEnd }
   if (bySite) return { now: { state: 'refused', why: T.siteRefused(bySite.status) }, stop: ofEnd }
   const stop = g.stop ?? ofEnd ?? (g.ended ? null : { kind: 'could-not', why: fact(g.words || BROWSER_WORK_WORDS.failed) })
   // Let in once, the server never takes this row under this name again.
@@ -265,7 +278,7 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
   let generation = 0
 
   const live = (owner: ListOwner, kept: KeptList, leaving: boolean): Live => {
-    const l: Live = { owner, kept, leaving, driving: null, going: null, looking: null, checking: null, before: null, went: new Map(), lookedFor: new Set(), marker: null, key: crypto.randomBytes(32), pressed: new Map(), ask: null, message: null, acting: false }
+    const l: Live = { owner, kept, leaving, driving: null, going: null, looking: null, checking: null, before: null, went: new Map(), lookedFor: new Set(), marker: null, key: crypto.randomBytes(32), pressed: new Map(), ask: null, message: null, acting: false, inVain: 0 }
     lists.set(owner.cardId, l)
     return l
   }
@@ -292,7 +305,7 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
     if (!read.has(place)) {
       read.add(place)
       deps.store.tidy()
-      for (const k of deps.store.all(who)) if (!lists.has(k.cardId)) live({ ...who, cardId: k.cardId }, k.kept, k.leaving)
+      for (const k of deps.store.all(who)) if (!lists.has(k.cardId)) live({ ...who, cardId: k.cardId }, doubtSaid(k.kept), k.leaving)
     }
     return [...lists.values()].filter(l => l.owner.userId === userId && l.owner.companyId === companyId && l.owner.server === who.server)
   }
@@ -318,11 +331,16 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
     const key = (row: readonly string[], cols: readonly ListColumn[]) => JSON.stringify(both.map(label => sameSpelling(row[cols.findIndex(c => c.label === label)] ?? '')))
     const rows = [run.table, listEdited(run.table, run.edits)].flatMap(t => t.rows.map((r, i) => ({ key: key(r, task.columns), sent: ['done', 'unknown', 'sending'].includes(run.states[i]?.state ?? 'todo') })))
     const among = (keys: Set<string>) => table.rows.flatMap((r, i) => (keys.has(key(r, columns)) ? [i] : []))
+    // Two rows alike and one of them in: one is known to be.
+    const known = (keys: string[]) => table.rows.flatMap((r, i) => { const at = keys.indexOf(key(r, columns)); return at < 0 ? [] : (keys.splice(at, 1), [i]) })
     const went = listEdited(run.table, run.edits)
     // Known only where every column went: what the other list never sent is not known to be in.
     const whole = both.length === columns.length && both.length === task.columns.length
-    const inThere = !whole ? [] : went.rows.filter((_, i) => run.states[i]?.state === 'done' && ['done', 'already'].includes(listRowCounted(run.states[i], false).is))
-    return both.length === 0 ? { all: [], sent: [], known: [] } : { all: among(new Set(rows.map(r => r.key))), sent: among(new Set(rows.filter(r => r.sent).map(r => r.key))), known: among(new Set(inThere.map(r => key(r, task.columns)))) }
+    // Nor what the page or the task put in beside the table (another month): it may be another thing this time.
+    const seen = Object.values(l.kept.seen)
+    const beside = seen.length === 0 || listBeside(seen, seen[0].sent).some(b => 'value' in b.from)
+    const inThere = !whole || beside ? [] : went.rows.filter((_, i) => run.states[i]?.state === 'done' && ['done', 'already'].includes(listRowCounted(run.states[i], false).is))
+    return both.length === 0 ? { all: [], sent: [], known: [] } : { all: among(new Set(rows.map(r => r.key))), sent: among(new Set(rows.filter(r => r.sent).map(r => r.key))), known: known(inThere.map(r => key(r, task.columns))) }
   }
   /** May it still send a row without the member asking for another list? One they stopped themselves may not. */
   const goesOn = ({ kept: { run } }: Live) => run.phase !== 'finished' && run.stop?.kind !== 'each' && run.stop?.kind !== 'person' && !(run.stop?.kind === 'could-not' && run.stop.account)
@@ -419,6 +437,8 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
       return false
     }
 
+    /** One of the row's values was in no place of what left: the table would say it went in. */
+    let missed = false
     const letGo: WriterApplication['let'] = async ({ frame, shape, headings }) => {
       if (going.let || got.stop || skip || halted()) return { why: 'run-over' }
       const sent = listSent(frame, shape, headings)
@@ -442,6 +462,7 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
       if (halted()) return { why: 'run-over' }
       // On the disk first: a row that leaves is one this PC knows was on its way.
       going.let = true
+      missed = listUnplaced([{ sent, row: values }], Object.keys(values).filter(label => values[label] !== '')) !== null
       if (!set(l, l.kept.run, { seen, doubt: { row, runId }, ...(account === null ? {} : { account }) })) {
         going.let = false
         got.stop = { kind: 'could-not', why: T.notKept }
@@ -488,14 +509,20 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
             }
             return why
           },
-          ended: (e) => { got.ended = e },
+          waits: l.inVain < IN_VAIN_ROWS,
+          ended: (e, inVain = false) => {
+            got.ended = e
+            if (e.reached) l.inVain = inVain ? l.inVain + 1 : 0
+          },
         },
       })).words
     } catch (e) {
       ;(deps.log ?? safeLog).warn('[browser] a row of a list ended without its end', { error: logErrorKind(e) })
     }
     if (skip) return { now: null, stop: null, skip: true }
-    return { ...rowAfter({ row, let: going.let, halted: halted(), ...got, words }), respell: respelling, ...(got.ended?.onRecord ? { recorded: true as const } : {}) }
+    const after = rowAfter({ row, let: going.let, halted: halted(), ...got, words })
+    if (missed && after.now?.state === 'done') after.now = { ...after.now, unseen: true }
+    return { ...after, respell: respelling, ...(got.ended?.onRecord ? { recorded: true as const } : {}) }
   }
 
   /** Why one press cannot stand for the rows left, as the first rows' writes show it, or null. */
@@ -554,7 +581,7 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
     return l.kept.task.columns.map((c, i) => {
       const named = places.filter(p => p.label === c.label)
       const own = named.length > 0 ? named : places.filter(p => listSame(p.values, [cells[i]]))
-      return own.length > 0 && own.every(p => p.values.length === 1 && listSame(p.values, own[0].values)) ? own[0].values[0] : null
+      return own.length > 0 && own.every(p => p.values.length === 1 && listSame(p.values, own[0].values)) && (own[0].values[0].trim() !== '' || cells[i].trim() === '') ? own[0].values[0] : null
     })
   }
 

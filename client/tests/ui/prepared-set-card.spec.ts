@@ -81,6 +81,19 @@ test('someone else\'s OK: the change says it waits, and the mail that rests on i
   expectNoPageErrors(state)
 })
 
+test('a mail that moves its record: said before the press, gone once it moved, and said when it went but the record stayed', async ({ page }) => {
+  for (const [name, stays] of [['moves', false], ['stays', true]] as const) {
+    const state = await openPreview(page, 'prepared-set-card', { case: name })
+    const c = card(page)
+    await expect(c.locator('[data-after-sent]')).toHaveText('送ると、「研修導入（架空商事）」を「お礼ずみ」に進めます。')
+    await pressMailSend(c.getByRole('button', { name: '確かめて送る' }))
+    await expect(c.locator('[data-slot-state="sent"]')).toHaveCount(2)
+    await expect(c.locator('[data-after-sent]')).toHaveCount(0)
+    await expect(c.locator('[data-not-moved]')).toHaveText(stays ? ['メールは送れましたが、「研修導入（架空商事）」はまだ進んでいません。記録の画面で［お礼を送った］を押してください。押せない時は、担当の人に頼んでください。'] : [])
+    expectNoPageErrors(state)
+  }
+})
+
 test('a change of many fields is shown whole: nothing of what goes is folded away', async ({ page }) => {
   const state = await openPreview(page, 'prepared-set-card', { case: 'many' })
   const c = card(page)

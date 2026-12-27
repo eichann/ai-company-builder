@@ -29,6 +29,7 @@ import type { BrowserContext } from './context'
 import type { BrowserLinesAnswer, BrowserRunsApi } from './lines-api'
 import { NO_PAGE_WRITES, operatePage } from './page-operation'
 import { readPageValues } from './page-values'
+import { PART_WORDS, type OpenPart, type PartAsk } from './part'
 import { readForPerson } from './reading'
 import { sendEnd, type PendingEnds } from './pending-ends'
 import type { PreviewOperator } from './preview'
@@ -64,6 +65,8 @@ export interface BrowserBrowseDeps {
   pendingEnds?: PendingEnds
   /** Where the values read for the consultation's headings are held for its next write task; absent: none is read. */
   carried?: CarriedValues
+  /** What a company's Skill reads for one of its records (part.ts); absent: no Skill can be named. */
+  part?: OpenPart
   /** The waits before the operator is asked again after no answer (tests shorten them). */
   againMs?: readonly number[]
 }
@@ -111,7 +114,7 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
 
   /** The consultation AI's read task: a card for the member, fixed words for the AI. Off: nothing read, started or sent. */
   async function browse(input: {
-    companyId: string; conversationId: string | null; site: string; task: string; items: readonly string[]; answers?: readonly string[]; signal: AbortSignal; look?: BrowseLook
+    companyId: string; conversationId: string | null; site: string; task: string; items: readonly string[]; answers?: readonly string[]; signal: AbortSignal; /** Instead of the site, the task and the items: the Skill and the record say them. */ part?: PartAsk; look?: BrowseLook
   }): Promise<BrowserBrowseOutcome> {
     const { look } = input
     const refused = (words: string): BrowserBrowseOutcome => ({ kind: 'refused', words })
@@ -119,7 +122,14 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
     const userId = deps.userId()
     if (!userId || !BROWSER_COMPANY_ID_RE.test(input.companyId)) return refused(W.failed)
     const { companyId } = input
-    const host = input.site
+    if (input.part && (!deps.part || !deps.carried || !input.conversationId)) return refused(PART_WORDS.off)
+    const opened = input.part ? await deps.part!(companyId, input.part) : null
+    if (opened && 'refused' in opened) return refused(opened.refused)
+    if (deps.userId() !== userId || input.signal.aborted) return refused(W.interrupted)
+    const part = opened?.part ?? null
+    const host = part?.site ?? input.site
+    const task = part?.task ?? input.task
+    const items = part ? part.gives.map(g => g.label) : input.items
     // Only a domain the company registered (its current valid policy): the request's host is a name, nothing more.
     if (!deps.registered(companyId, host)) return refused(W.notAllowed)
     if (deps.stopped(companyId)) return refused(W.stopped)
@@ -205,10 +215,10 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
         win: watched,
         operator: { prompt: 'browse', ask: turn => operator.step({ cli: resolved.cli, model: operator.model, parentEnv, prompt: 'browse', ...turn }) },
         task: {
-          host, items: input.items.length, values: [],
-          material: turn => browseMaterial({ task: input.task, items: input.items, ...turn }),
+          host, items: items.length, values: [],
+          material: turn => browseMaterial({ task, items, ...(part ? { steps: part.steps } : {}), ...turn }),
           read: (text, page) => {
-            const parsed = parseBrowseAnswer(text, { snapshot: page, items: input.items.length })
+            const parsed = parseBrowseAnswer(text, { snapshot: page, items: items.length })
             if ('problem' in parsed) return parsed
             const answer: WorkAnswer = parsed.answer.do === 'done' ? { ...parsed.answer, checks: [], comparedName: null }
               : parsed.answer.do === 'stop' ? { ...parsed.answer, question: null } : parsed.answer
@@ -224,9 +234,9 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
         },
         record: { trail, log: steps },
       })
-      const asked = got.kind === 'answer' ? got.answer : null
-      if (look && current() && !(asked?.do === 'stop' && asked.why === 'need-login') && (await mayGoOn()) === null && current()) {
-        await look.then({ step: turn => operator.step({ cli: resolved.cli, model: operator.model, parentEnv, signal: cut.signal, ...turn }), account: async meta => await win.accountMarker?.(meta).catch(() => null) ?? null, whole: asked?.do === 'done', timeLeft: () => deadline - now() })
+      const ended = got.kind === 'answer' ? got.answer : null
+      if (look && current() && !(ended?.do === 'stop' && ended.why === 'need-login') && (await mayGoOn()) === null && current()) {
+        await look.then({ step: turn => operator.step({ cli: resolved.cli, model: operator.model, parentEnv, signal: cut.signal, ...turn }), account: async meta => await win.accountMarker?.(meta).catch(() => null) ?? null, whole: ended?.do === 'done', timeLeft: () => deadline - now() })
       }
       if (got.kind === 'end') {
         outcome = got.reason === 'operator-failed' || got.reason === 'bad-answer' || got.reason === 'blocked' ? 'failed' : 'stopped'
@@ -242,34 +252,39 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
       if (look) return refused('')
       // The headings' values off the page the operator ended on (page-values.ts), what a stop meanwhile leaves out aside: what
       // the operator had read by then is still the member's card.
-      const labels = input.items.filter((_, i) => !answer.unread.includes(i + 1))
+      const asked = items.flatMap((_, i) => (answer.unread.includes(i + 1) ? [] : [i]))
+      const labels = asked.map(i => items[i])
+      const reader = part?.reader(asked)
       const renew = async () => (await deps.api.runContinue(companyId, runId)).kind === 'ok'
       const read = deps.carried && input.conversationId && answer.do === 'done' ? await readPageValues({
-        runId, ...(deps.log ? { log: deps.log } : {}), win, task: input.task, labels, operator, cli: resolved.cli, parentEnv, signal: cut.signal, current, timeLeft: () => deadline - now(),
+        runId, ...(deps.log ? { log: deps.log } : {}), win, task, labels, ...(reader ? { by: reader } : {}), operator, cli: resolved.cli, parentEnv, signal: cut.signal, current, timeLeft: () => deadline - now(),
         renew,
       }) : []
       // What was asked for, understood by an AI without tools and shown beside the page's own lines. `carried` holds the two
       // hours it is kept for: without it nothing is read.
       const answers = input.answers ?? []
-      const reading = deps.carried && answer.do === 'done' ? await readForPerson({
+      // A Skill's own answers are declared: nothing is left to understand.
+      const reading = deps.carried && !part && answer.do === 'done' ? await readForPerson({
         win, task: input.task, answers, operator, cli: resolved.cli, parentEnv, signal: cut.signal, renew, current, timeLeft: () => deadline - now(),
         none: why => (deps.log ?? safeLog).info('[browser] page not read for the person', { run: logId(runId), why: logCode(why) }),
       }) : null
       // Kept for this member only, in memory: the card is the one place what the operator read is shown.
       if (deps.userId() !== userId) { outcome = 'stopped'; reason = 'context-changed'; return refused(W.interrupted) }
-      const carried = deps.carried?.keep({ userId, companyId, conversationId: input.conversationId }, host, labels, read) ?? []
+      const carried = deps.carried?.keep({ userId, companyId, conversationId: input.conversationId }, host, labels, read, part ? asked.map(i => part.gives[i]) : []) ?? []
       // Asked for and not held (not read for certain, or a secret): said, so the AI does not look for its number.
-      const missing = read.length > 0 ? labels.filter(l => !carried.some(c => c.label === l)) : []
+      const missing = !part && read.length > 0 ? labels.filter(l => !carried.some(c => c.label === l)) : []
+      // A Skill's answer the app could not make sure of is unread, whatever the operator said of it.
+      const unread = part ? items.flatMap((label, i) => (carried.some(c => c.label === label) ? [] : [i + 1])) : answer.unread
       const k = key(userId, companyId, runId)
       const readAt = new Date(now()).toISOString()
       const view = (values: typeof carried, seen: typeof reading): BrowserInspectionView => ({
-        card: browseCard({ host, items: input.items, outcome: end, unread: answer.unread, carried: values, reading: !!seen, ...(got.framesUnread ? { framesUnread: got.framesUnread } : {}) }),
+        card: browseCard({ host, items, outcome: end, unread, carried: values, reading: !!seen, ...(got.framesUnread ? { framesUnread: got.framesUnread } : {}) }),
         readAt, siteLabel: host, trail: [trail.view()], ...(seen ? { reading: { ...seen, ...(seen.answer === null && end.kind === 'done' && end.result.trim() !== '' ? { soFar: end.result } : {}) } } : {}),
       })
       keep(k, view(carried, reading))
       // The card's copy of the values goes when they do, and the reading with them; the rest of the card stays.
       if (carried.length > 0 || reading) deps.carried?.whenGone(() => { if (cards.has(k)) cards.set(k, view([], null)) })
-      return { kind: 'card', runId, words: [browseWordsForAi(end.kind === 'done' ? { kind: 'done' } : end, input.items, answer.unread), !got.framesUnread ? '' : readAllAsked(end.kind === 'done', input.items, answer.unread) ? FRAMES_UNREAD_ALL_READ_FOR_AI : FRAMES_UNREAD_FOR_AI, carriedWordsForAi(carried, missing), readingWordsForAi(reading, answers.length > 0)].filter(w => w !== '').join('\n') }
+      return { kind: 'card', runId, words: [browseWordsForAi(end.kind === 'done' ? { kind: 'done' } : end, items, unread), !got.framesUnread ? '' : readAllAsked(end.kind === 'done', items, unread) ? FRAMES_UNREAD_ALL_READ_FOR_AI : FRAMES_UNREAD_FOR_AI, carriedWordsForAi(carried, missing), readingWordsForAi(reading, answers.length > 0)].filter(w => w !== '').join('\n') }
     } finally {
       clearTimeout(timer)
       clearInterval(watchStop)
