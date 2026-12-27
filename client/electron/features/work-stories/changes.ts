@@ -29,6 +29,9 @@ export type Applied =
 /** A number however it was written: `s2 > s4` is `s2>s4`. */
 export const spot = (at: string) => at.normalize('NFC').replace(/\s+/g, '')
 
+/** Numbers that hold two boxes in a picture. */
+export const twoBoxes = (flow: string): string[] => [...readFlow(flow).twoWords]
+
 export function applyStoryChanges(before: WorkStory, changes: StoryChanges, now: { rev: number; base: WorkStory | null }): Applied {
   const replaced: Replaced[] = []
   if (changes.redraw && changes.redraw.rev !== now.rev) {
@@ -92,9 +95,6 @@ export function applyStoryChanges(before: WorkStory, changes: StoryChanges, now:
   return problems.length === 0 ? { ok: true, story, replaced }
     : { ok: false, code: 'BAD_STORY', problems: problems.slice(0, 20), error: '仕事の説明の形になりませんでした。何も変えていません。' }
 }
-
-/** Numbers that hold two boxes in a picture. */
-export const twoBoxes = (flow: string): string[] => [...readFlow(flow).twoWords]
 
 /** New boxes under a number the version it is based on gives to another box: the comparison would take them for that box. */
 function usedNumbers(before: WorkStory, flow: string, base: WorkStory | null): string[] {

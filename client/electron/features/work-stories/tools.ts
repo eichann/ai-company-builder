@@ -119,7 +119,7 @@ export function createWorkStoryTools(access: RecordTurnAccess, signal?: AbortSig
       const from = await standing(id)
       if (!from) return err('この仕事の説明には、続きを書ける文がありません。', 'NOTHING_TO_CHANGE')
       const done = applyStoryChanges(from.story, changes, { rev: from.rev, base: from.baseStory })
-      if (!done.ok) { const { ok: _no, error, code, ...more } = done; return err(error, code, more) }
+      if (!done.ok) return err(done.error, done.code, done)
       const takes = JSON.stringify(done.replaced)
       if (meant !== null && takes !== meant) return err('同じ所が、ほかの相談で書き変わりました。もう一度読んでから直してください。何も変えていません。', 'DRAFT_MOVED')
       try {
