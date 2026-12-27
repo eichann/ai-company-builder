@@ -35,11 +35,9 @@ const isSecret = (label: string, { line, over }: { line: string; over: readonly 
   namesSecret(label) || over.some(namesSecret) || namesSecret(headingWords(line, text)) || holdsSecret(text) || secretIn(text) !== null
 /** Something on the line is a secret, though the value is not: the person is told of the value without it (it stays in the consultation's history). */
 const lineHasSecret = ({ line, over, row = over }: { line: string; over: readonly string[]; row?: readonly string[] }) => row.some(namesSecret) || namesSecret(line) || secretIn(line) !== null
-/** The AI's reading as the person sees it: its line between the nearest ones that say a number, or none of them. */
-const shownLine = ({ around, numbers }: Pointed, line: string) => {
-  const lines = [numbers?.before, line, numbers?.after].filter(l => typeof l === 'string')
-  return lineHasSecret(around ?? { line, over: [] }) || lines.some(l => l !== line && lineHasSecret({ line: l, over: [] })) ? '' : lines.join(' … ')
-}
+/** The AI's reading as the person sees it: its line and the numbers near it; without what is or may be a secret. */
+const shownLine = ({ around, numbers = [] }: Pointed, line: string) =>
+  (lineHasSecret(around ?? { line, over: [] }) ? '' : [line, ...(numbers.some(n => lineHasSecret({ line: n, over: [] })) ? [] : numbers.length > 0 ? [`近くの番号：${numbers.join('、')}`] : [])].join(' … '))
 /** One text written in two ways (width, spaces, brackets as outside text shows them) reads as one. */
 const sameText = (text: string) => said(text).replace(/\s+/g, '')
 

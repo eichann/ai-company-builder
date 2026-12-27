@@ -16,11 +16,7 @@ import { saysMinus, scaleAfter } from './browser-table-cells'
 import { bare, cellsOf, likeKey, names, readOwn, type SeenUnsure } from './browser-seen-state'
 
 /** `why`: null where a value was read. `altered`: something there changes how the words are read (千円). */
-export type PartRead = Pointed & {
-  why: SeenUnsure | 'altered' | null
-  /** The app found the thing's number with the value: on its own row, or right before it. Absent: not made sure of, whoever read the value. */
-  numberSure?: true
-}
+export type PartRead = Pointed & { why: SeenUnsure | 'altered' | null }
 
 const headingOf = (g: OperationGives) => (g.heading.length > 0 ? g.heading : [g.label])
 const choicesOf = (g: OperationGives) => Object.entries(g.options ?? {}).map(([value, words]) => ({ value, words: [...words] }))
@@ -102,39 +98,17 @@ function rowsNamed(page: PointPage, k: string, heads: readonly string[]): PointP
   return [...new Set(own.filter(o => own.some(x => x.l !== o.l && x.at === o.at)).map(o => o.l))]
 }
 
-/** What may be the number of another thing: written like this one, or as long and nothing else (no day, amount or telephone number). */
-const maybeAnother = (text: string, k: string) => [...likeKey(text, k), ...(/^\d+$/.test(k) ? bare(text).match(/(?<![\d,./-]|\d:)\d+(?![\d,./:年月日時分-])/g) ?? [] : [])].some(n => n !== k && (n.length >= k.length || !/^\d+$/.test(k)))
-
-/**
- * The number asked for stands with the value: on its own row, or on the nearest line before it that says a number under its
- * heading, with nothing between that may be another thing's. What does not come out so for certain is not said to.
- */
-function withItsNumber(page: PointPage, { line, words }: PointedPlace, heads: readonly string[], k: string): boolean {
-  const at = page.lines.indexOf(line), own = numberBeside(page, at, heads, k) ?? numberInColumn(page, at, heads, k)
-  if (own !== null) return names(own, k)
-  if (maybeAnother(line.text.replace(words, ''), k)) return false
-  if (cellsOf(line).some(c => bare(c) === k)) return true
-  if ((line.cells?.length ?? 0) > 2) return false
-  for (let l = at - 1; l >= 0; l--) {
-    const number = numberBeside(page, l, heads, k)
-    if (number !== null) return names(number, k)
-    if ((page.lines[l].cells?.length ?? 0) > 2 || maybeAnother(page.lines[l].text, k)) return false
-  }
-  return false
-}
-
-/** The nearest lines before and after the pointed one that say a number, where its own says none: by them the person sees whose the value is. */
-function numbersAround(page: PointPage, { line }: PointedPlace, heads: readonly string[], k: string): Pointed['numbers'] {
+/** The nearest numbers under their heading before and after the pointed line, where its own says none (受講番号 T-2): by them the person sees whose the value is. The heading, in the Skill's words, and the number: nothing else of those lines. */
+function numbersAround(page: PointPage, { line }: PointedPlace, heads: readonly string[], k: string): string[] {
   const at = page.lines.indexOf(line)
   const said = (l: number): string | null => {
-    const { text } = page.lines[l], number = numberBeside(page, l, heads, k)
-    if (number !== null) return text.includes(number) ? text : `${text} ${number}`
-    return likeKey(text, k).length > 0 ? text : null
+    const number = /[A-Za-z]*(?:[-_][A-Za-z]+)*[-_]?\d[\dA-Za-z]*(?:[-_][\dA-Za-z]+)*/.exec(numberBeside(page, l, heads, k) ?? '')?.[0]
+    const head = number && cellsOf(page.lines[l]).map(headingSaid).flatMap(c => heads.filter(h => c.startsWith(h)))[0]
+    return head ? `${head} ${number.slice(0, 32)}` : null
   }
-  if (said(at) !== null || numberInColumn(page, at, heads, k) !== null) return undefined
-  const near = (from: number, step: 1 | -1) => { for (let l = from; l >= 0 && l < page.lines.length; l += step) { const t = said(l); if (t !== null) return t.replace(LINK_MARKS, '').slice(0, 60) } return null }
-  const [before, after] = [near(at - 1, -1), near(at + 1, 1)]
-  return before === null && after === null ? undefined : { before, after }
+  if (said(at) !== null || numberInColumn(page, at, heads, k) !== null) return []
+  const near = (from: number, step: 1 | -1) => { for (let l = from; l >= 0 && l < page.lines.length; l += step) { const t = said(l); if (t !== null) return t } return null }
+  return [near(at - 1, -1), near(at + 1, 1)].filter(t => t !== null)
 }
 
 /**
@@ -208,20 +182,19 @@ export function readGive(at: PointedPlace | null, g: OperationGives, keyHeading:
   if (two.length > 0 && (!at || seen.kind === 'unsure' && seen.why === 'several' || two.includes(at.line))) return no('several', true)
   if (!at || (seen.kind === 'unsure' && AGAINST.has(seen.why))) return no(seen.kind === 'unsure' ? seen.why : 'not-pointed')
   const around = aroundOf(page, at.line, at.words)
-  const sure = seen.kind === 'seen' && seen.read.where === 'list' || withItsNumber(page, at, heads, k) ? { numberSure: true as const } : {}
   // The AI's own word that it is not what it says as it stands; and of a number, a scale over its column or beside it and a
   // sign in the place before it: they can only say no. (A choice is taken by what is said, not as it stands.)
   if (!choice && !at.plain) return no('altered')
   if (g.kind === 'number' && ([at.line.text, ...around.over, ...(seen.kind === 'seen' ? [seen.read.headings.state] : [])].some(saysScale) || signBefore(at) || (seen.kind !== 'seen' && changed(at)))) return no('altered')
   if (seen.kind === 'seen') {
     const value: PointValue = choice ? { kind: 'choice', value: seen.value } : g.kind === 'text' ? textAt(at.line, seen.value) : JSON.parse(seen.value) as PointValue
-    if (value.kind !== 'unsure') return { value, line: seen.line, around, why: null, ...sure }
+    if (value.kind !== 'unsure') return { value, line: seen.line, around, why: null }
   }
   if (ofAnother(page, at.line, heads, k) || rowOfAnother(at, page, k)) return no('not-its-own')
   const read = readByAi(at, g)
   if (!read) return no(seen.kind === 'unsure' ? seen.why : 'other-words')
   const numbers = numbersAround(page, at, heads, k)
-  return { value: read.value, line: evidence(at.line.text, at.words), around, why: null, byAi: besides({ ...at, words: read.words }, g, read.value) ? 'part' : 'whole', ...(numbers ? { numbers } : {}), ...sure }
+  return { value: read.value, line: evidence(at.line.text, at.words), around, why: null, byAi: besides({ ...at, words: read.words }, g, read.value) ? 'part' : 'whole', ...(numbers.length > 0 ? { numbers } : {}) }
 }
 
 /** The values of `asked` (names of `gives`) of the thing numbered `key`, in their order; null when the AI's answer is not in its form. */
