@@ -23,6 +23,7 @@ import { MissingAgentSession } from './recovery'
 import { claudeCode } from 'ai-sdk-provider-claude-code'
 import crypto from 'crypto'
 import { spawnAgentProcess as spawnClaudeCodeProcess } from './process'
+import { endOnceStopped } from '../host-process'
 import type { AgentConnection, AgentEvent, AgentHostConfig } from './connection'
 import { fromClaudeRateLimitInfo } from '../../shared/rate-limits'
 import { agentProgressFromSdkMessage } from '../../shared/agent-progress'
@@ -709,6 +710,8 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
       const compactionWindow = compaction ? compactionTokens('claude-code', compaction.length, claudeContextTokens(resolvedModel)) : undefined
 
       const createNative = (mode: PermissionMode, sandboxed = !!enforced) => {
+        // The turn's own stop, whoever asked for it (chat-turns.ts): what the SDK hands to the spawn below comes late on Windows.
+        let turnStopped: AbortSignal | undefined
         // One MCP server instance per query: a fallback re-run must not reuse the first one.
         const referenceServer = references ? createSdkMcpServer({ name: 'acb_consultations', alwaysLoad: true, tools: (Object.keys(referenceSchemas) as ReferenceToolName[]).map(name => tool(name, referenceDescriptions[name], referenceSchemas[name].shape, async args => ({ content: [{ type: 'text' as const, text: await references.execute(name, args) }] }))) }) : undefined
         // App-provided (not the company repository's .mcp.json, which is protected config).
@@ -802,7 +805,7 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
         // instructions reach the AI through the app, chat-and-agents.md "What ACB tells the AI").
         const { CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD: _addedInstructions, ...shellEnv } = withoutBrokerEnv(config.getShellEnv())
         void _addedInstructions
-        const model = createModel(resolvedModel, {
+        const native = createModel(resolvedModel, {
           pathToClaudeCodeExecutable: claudePath,
           permissionMode: mode,
           cwd: workingDirectory,
@@ -930,6 +933,7 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
           //    before exec'ing claude, so claude starts with a clean FD table
           spawnClaudeCodeProcess: opts => {
             const child = spawnClaudeCodeProcess(opts)
+            endOnceStopped(child, turnStopped)
             // The SDK can discard stderr on result errors; inspect only these exact startup failures.
             let pending = ''
             if (existingCliSessionId || mode === 'auto' || sandboxed) child.stderr?.on('data', (chunk: Buffer) => {
@@ -949,6 +953,10 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
           },
           ...(canUseToolFn ? { canUseTool: canUseToolFn } : {}),
         })
+        const model = wrapLanguageModel({ model: native, middleware: {
+          specificationVersion: 'v3',
+          wrapStream: ({ doStream, params }) => { turnStopped = params.abortSignal; return doStream() },
+        } })
         return { model, state }
       }
 

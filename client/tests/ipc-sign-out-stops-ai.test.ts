@@ -1,14 +1,14 @@
 // An AI works for the person who asked it: once they sign out, or another person signs in, it writes no more into the
 // company's folder, and main sees to that itself (the page that asked may still be open). Through the real main.ts and
 // chat server, with a stand-in for the Claude Code command (ipc-harness/fake-claude.mjs) that writes until it is stopped.
-// Runs on macOS; ipc-sign-out-turns.test.ts guards on every system that main stops the turns.
+// Runs on macOS and Windows; ipc-sign-out-turns.test.ts guards on every system that main stops the turns.
 import { test, after, before } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { writeFakeProgram } from './fake-program'
 import { loadMain, type MainHarness } from './ipc-harness/main-harness.ts'
 
 let h: MainHarness
@@ -17,10 +17,12 @@ const home = fs.mkdtempSync(path.join(os.tmpdir(), 'acb-fake-home-'))
 const wait = (ms: number) => new Promise(r => setTimeout(r, ms))
 
 before(async () => {
-  const bin = path.join(home, '.local', 'bin', 'claude')
-  fs.mkdirSync(path.dirname(bin), { recursive: true })
-  fs.writeFileSync(bin, `#!/bin/sh\nexec "${process.execPath}" "${fileURLToPath(new URL('./ipc-harness/fake-claude.mjs', import.meta.url))}" "$@"\n`, { mode: 0o755 })
+  const bin = path.join(home, '.local', 'bin')
+  fs.mkdirSync(bin, { recursive: true })
+  writeFakeProgram(bin, 'claude', `import(${JSON.stringify(new URL('./ipc-harness/fake-claude.mjs', import.meta.url).href)})\n`)
+  // Where the app looks for it: a Mac's home, and Windows'.
   process.env.HOME = home
+  process.env.USERPROFILE = home
   h = await loadMain({ config: { authMode: 'claude-code' } })
   await h.startApp()
   chat = await h.invoke('chat-server:getInfo')
@@ -58,7 +60,7 @@ async function works(folder: string, count: number, turns: Array<{ body(): strin
   for (let i = 0; i < 800; i++) { if (files(folder).length === count) return; await wait(50) }
   assert.fail(`the AI never wrote: ${turns.map(t => t.body()).join('\n')}`)
 }
-/** The Agent SDK gives the command 2 s to end by itself. */
+/** The command has 2 s to end by itself: the Agent SDK's on a Mac, host-process.ts `endOnceStopped` on Windows. */
 async function stops(folder: string) {
   await wait(3500)
   const at = written(folder)
@@ -79,6 +81,8 @@ const who = (id: string) => h.server.on('GET', '/api/me', { json: { success: tru
 test('signing out stops every AI at work, though the page that asked stays open, and the reply says why', async () => {
   const { folder, turns } = await twoAtWork()
   await h.invoke('auth:signOut')
+  // Before the AI has ended: neither may ask for another tool (fake-claude.mjs).
+  assert.equal(fs.readdirSync(folder).filter(f => f.startsWith('closed-')).length, 2)
   await stops(folder)
   for (const turn of turns) { await turn.ended; assert.match(turn.body(), /ログアウトしたか、ログインする人が変わったため、AI を止めました/) }
 })
