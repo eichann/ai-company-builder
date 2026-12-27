@@ -2,8 +2,8 @@
 // lock is removed or a stopped operation is cleaned up: the AI's or the member's
 // own git, or a git the app left behind, are things the app knows nothing about.
 // 'no' is only said of what was seen: the computer named the git processes (ps),
-// and told where each of them works (lsof). One it could not tell the place of is
-// 'unknown', and callers then touch nothing: lsof ends with 1 both when it finds
+// and told where each of them works (lsof). One that goes on without its place told
+// is 'unknown', and callers then touch nothing: lsof ends with 1 both when it finds
 // nothing and on any error of its own, so its silence proves nothing.
 // A git inside a nested repository (a private folder's clone, say) works on that
 // repository, so it does not count. Not seen by this: a git started from elsewhere
@@ -84,6 +84,11 @@ async function gitRunningOnWindows(ask: AskComputer): Promise<LiveGit> {
   return 'unknown'
 }
 
+/** This account's own: lsof tells nobody else's folder without the administrator's rights. */
+const PS_ARGS = ['-x', '-o', 'pid=,stat=,comm=']
+/** Looks at the gits of a Mac or Linux before short gits that end unasked stop counting. */
+const ROUNDS = 6
+
 /** `platform` is given by tests only. */
 export async function gitRunningIn(repoPath: string, ask: AskComputer = askComputer, platform: NodeJS.Platform = process.platform): Promise<LiveGit> {
   if (platform === 'win32') return gitRunningOnWindows(ask)
@@ -92,21 +97,28 @@ export async function gitRunningIn(repoPath: string, ask: AskComputer = askCompu
   try { root = fs.realpathSync.native(repoPath).normalize('NFC') } catch { return 'unknown' }
   /** The processes told to work in another folder. The rest is listed and asked again: one may just have ended, or begun. */
   const elsewhere = new Set<string>()
-  for (let round = 0; round < 5; round++) {
-    // This account's own: lsof tells nobody else's folder without the administrator's rights.
-    const listed = await ask('ps', ['-x', '-o', 'pid=,stat=,comm='])
+  for (let round = 1; ; round++) {
+    const listed = await ask('ps', PS_ARGS)
     // A computer without the command cannot be asked, and that must not stop sync for good.
     if (listed.code === 'ENOENT') return 'no'
     if (listed.code !== 0) return 'unknown'
     const asked = gitPids(listed.stdout).filter(pid => !elsewhere.has(pid))
     if (asked.length === 0) return 'no'
-    const told = await ask('lsof', ['-a', '-d', 'cwd', '-p', asked.join(','), '-Fpn'])
+    // Every git there is, not the listed ones: a short one is gone by the time it is asked about by number, its successor is not.
+    const told = await ask('lsof', ['-a', '-d', 'cwd', '-c', 'git', '-Fpn'])
     if (told.code === 'ENOENT') return 'no'
     const places = placesOf(told.stdout)
     if ([...places.values()].some(cwd => (cwd === root || cwd.startsWith(`${root}${path.sep}`)) && !inNestedRepo(cwd, root))) return 'yes'
     if (told.code === null) return 'unknown'
     for (const pid of places.keys()) elsewhere.add(pid)
-    if (asked.every(pid => elsewhere.has(pid))) return 'no'
+    const left = asked.filter(pid => !elsewhere.has(pid))
+    if (left.length === 0) return 'no'
+    if (round === ROUNDS) {
+      // Short gits of other folders, a new one in every list (another tool's, another sync's): every look saw all the
+      // gits of that moment and none here, and those without a place have ended. An lsof that never told a place saw nothing.
+      const after = await ask('ps', PS_ARGS)
+      const ended = after.code === 0 && !gitPids(after.stdout).some(pid => left.includes(pid))
+      return elsewhere.size > 0 && ended ? 'no' : 'unknown'
+    }
   }
-  return 'unknown'
 }
