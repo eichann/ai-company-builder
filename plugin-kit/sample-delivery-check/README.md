@@ -55,3 +55,5 @@ node plugin-kit/bin/acb-kit.mjs check    plugin-kit/sample-delivery-check/sample
 node plugin-kit/bin/acb-kit.mjs test     plugin-kit/sample-delivery-check/sample-delivery@0.1.0
 node plugin-kit/bin/acb-kit.mjs run-step inquiry --record order_line-000001 --plugin plugin-kit/sample-delivery-check/sample-delivery@0.1.0
 ```
+
+`test` は「見本の状態にできない記録がある」と2件知らせます。「聞く文」は作る時に入れられないためです。ケースは、最初の状態から自分で進めます。
