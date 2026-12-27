@@ -14,7 +14,7 @@ import { JSDOM } from 'jsdom'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
 import { BROWSER_SNAPSHOT_SCRIPT, browseSelectScript } from '../shared/browser-browse-script'
 import { readBrowserPageSnapshot, type BrowserBrowseSurface } from '../shared/browser-browse'
-import { BROWSER_CHOICES_SCRIPT, choicesAgree, choiceValue, choiceWords, readPageChoices, type PageChoices } from '../shared/browser-choices'
+import { BROWSER_CHOICES_SCRIPT, choicesAfter, choicesAgree, choiceValue, choiceWords, readPageChoices, type PageChoices } from '../shared/browser-choices'
 import type { BrowserListView } from '../shared/browser-list-card'
 import { BROWSER_CHOICE_MATCH_PROMPT, choiceMatchMaterial, readChoiceMatch, type ChoiceMatch } from '../shared/browser-choice-match'
 import { wireChoiceMatch } from '../electron/features/browser/choice-match'
@@ -59,7 +59,7 @@ function siteOf(subject: Subject, kind: Kind, offers: (row: number) => readonly 
   const form = () => { group = ''; load(`<form><label>${subject.who}<input name="who" aria-label="${subject.who}"></label>${groups()}<span id="what">${field()}</span><button type="button" id="send">登録</button></form>`) }
   let hooks: Parameters<BrowserBrowseSurface['enter']>[1]
   let seen: PageChoices = new Map()
-  const look = () => { const now = readPageChoices(w.eval(BROWSER_CHOICES_SCRIPT)); seen = new Map([...seen, ...now ?? []]); return seen }
+  const look = () => { const now = readPageChoices(w.eval(BROWSER_CHOICES_SCRIPT)); if (now) seen = choicesAfter(seen, now); return seen }
   const surface: BrowserBrowseSurface = {
     async enter(_stopped, work) { hooks = work; seen = new Map(); return true },
     async leave() { hooks = undefined },
@@ -243,6 +243,30 @@ for (const [name, subject] of Object.entries(SUBJECTS)) for (const kind of ['sel
     assert.equal(site.sent().length, late - 1)
     assert.match(Object.values(v!.states).find(s => s.state === 'not-sent')!.why!, /選ぶ欄の言葉と送る値/)
   })
+  it('changed while the permit was on its way: looked at once more after it, and nothing of it is sent', async () => {
+    let now: Document | null = null
+    const site = siteOf(subject, kind, () => numbered(subject.offers), { beforeSend: (document) => { now = document } })
+    const list = await listOf(subject, site, all)
+    const { push } = list.log
+    list.log.push = (...lines) => {
+      if (lines.some(l => l.startsWith('permit'))) for (const el of now!.querySelectorAll(kind === 'select' ? 'option' : 'label input[type=radio]')) el.setAttribute('aria-label', '別の物'), el.setAttribute('label', '別の物')
+      return push.apply(list.log, lines)
+    }
+    const v = await list.drive({ until: x => Object.values(x.states).some(s => s.state === 'not-sent') })
+    assert.deepEqual([site.sent(), list.log.filter(l => l.startsWith('permit')).length], [[], 1])
+    assert.match(Object.values(v!.states).find(s => s.state === 'not-sent')!.why!, /選ぶ欄の言葉と送る値/)
+  })
+  it('the same words given to a second value as a first row leaves: nothing of it is sent, and no permit is used for it', async () => {
+    const site = siteOf(subject, kind, () => numbered(subject.offers), { beforeSend: (document) => {
+      const [x, y] = kind === 'select' ? [...document.querySelectorAll('option')].slice(1) : [...document.querySelectorAll('label')]
+      if (kind === 'select') y.textContent = x.textContent
+      else y.lastChild!.textContent = x.textContent
+    } })
+    const list = await listOf(subject, site, all)
+    const v = await list.drive({ until: x => Object.values(x.states).some(s => s.state === 'not-sent') })
+    assert.deepEqual([site.sent(), list.log.filter(l => l.startsWith('permit'))], [[], []])
+    assert.match(Object.values(v!.states).find(s => s.state === 'not-sent')!.why!, /選ぶ欄の言葉と送る値/)
+  })
   it('a word the site does not offer: said in front of the table with what can be chosen; put right it goes with the others, else it is looked at by itself and not sent', async () => {
     for (const fix of [false, true]) {
       const site = siteOf(subject, kind, () => numbered(subject.offers))
@@ -361,7 +385,7 @@ describe('the pairs', () => {
   })
   it('the words are those the page draws: an option\'s own label, for the choice too', () => {
     const dom = new JSDOM('<select name="a"><option value="1" label="初級">A</option><option value="2">B</option></select>', { runScripts: 'outside-only' })
-    assert.deepEqual([...readPageChoices(dom.window.eval(BROWSER_CHOICES_SCRIPT))!], [['a', [['初級', '1'], ['B', '2']]]])
+    assert.deepEqual([...readPageChoices(dom.window.eval(BROWSER_CHOICES_SCRIPT))!.offers], [['a', [['初級', '1'], ['B', '2']]]])
   })
   const of = [['', ''], ['新任 研修', '1'], ['安全', '2'], ['安全', '3'], ['東', '4'], ['西', '4']] as const
   it('a word stands for one value and back, spaces as one; none and two are told apart', () => {
@@ -376,15 +400,25 @@ describe('the pairs', () => {
       基本 </option></select><select name="many" multiple><option>x</option></select><select><option>y</option></select>
       <label><input type="radio" name="b" value="1">東</label><input type="radio" name="b" value="2" aria-label="西">
       <table><tr><td>北</td><td><input type="radio" name="c" value="1"></td></tr></table><select name="a"><option value="9">別の欄</option></select>`, { runScripts: 'outside-only' })
-    assert.deepEqual([...readPageChoices(dom.window.eval(BROWSER_CHOICES_SCRIPT))!], [['a', [['－', ''], ['安全の 基本', '1'], ['別の欄', '9']]], ['b', [['東', '1'], ['西', '2']]]])
+    assert.deepEqual([...readPageChoices(dom.window.eval(BROWSER_CHOICES_SCRIPT))!.offers], [['a', [['－', ''], ['安全の 基本', '1'], ['別の欄', '9']]], ['b', [['東', '1'], ['西', '2']]]])
   })
   it('a field that came or went between two looks is not the same', () => {
     const page = new Map([['a', of]])
     const sent = new Map([['a', ['1']], ['b', ['x']]])
     assert.deepEqual([choicesAgree(sent, page, page), choicesAgree(sent, page, new Map()), choicesAgree(sent, new Map(), page), choicesAgree(sent, new Map(), new Map())], [true, false, false, true])
   })
+  it('words that come to stand for two values between two looks are not the same', () => {
+    const [was, is] = [[['車検', '2'], ['点検', '3']], [['車検', '2'], ['車検', '3']]].map(o => new Map([['a', o as Array<[string, string]>]]))
+    assert.deepEqual([choicesAgree(new Map([['a', ['2']]]), was, is), choicesAgree(new Map([['a', ['2']]]), was, was)], [false, true])
+  })
+  it('of the look before, only a field the page carries on as a hidden value is still known; one of its own by the same name is not that field', () => {
+    const look = (html: string) => readPageChoices(new JSDOM(html, { runScripts: 'outside-only' }).window.eval(BROWSER_CHOICES_SCRIPT))!
+    const before = choicesAfter(new Map(), look('<select name="a"><option value="1">東</option></select>'))
+    const names = (html: string) => [...choicesAfter(before, look(html)).keys()]
+    assert.deepEqual([names('<input type="hidden" name="a" value="1">'), names('<input name="a" value="1">'), names('<input type="hidden" name="a"><input type="number" name="a">'), names('<p>別の画面</p>')], [['a'], [], [], []])
+  })
   it('an answer in another form is none', () => {
-    for (const bad of [null, '{}', '[["a"]]', '[["a",[["x"]]]]', 'x']) assert.equal(readPageChoices(bad), null)
+    for (const bad of [null, '{}', '[]', '{"offers":[["a"]],"repeats":[]}', '{"offers":[["a",[["x"]]]],"repeats":[]}', '{"offers":[]}', '{"offers":[],"repeats":[1]}', 'x']) assert.equal(readPageChoices(bad), null)
   })
 })
 

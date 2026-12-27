@@ -610,6 +610,11 @@ export function createFrameWriter(deps: FrameWriterDeps) {
     let keptBack: AccountStop | null = null
     /** The words and values of its choices were not the same any more, or did not answer. */
     let choicesDiffer = false
+    const sameChoices = async (): Promise<boolean> => {
+      const now = await choicesOf(held.page)
+      choicesDiffer = !choices || !now || !choicesAgree(shape.fields, choices, now)
+      return !choicesDiffer
+    }
     let askedMono = 0
     let askedWall = 0
     const outcome = await held.send({
@@ -618,6 +623,8 @@ export function createFrameWriter(deps: FrameWriterDeps) {
         if (closed || halted || over || !deps.going()) return false
         keptBack = await accountStop()
         if (keptBack) { halt(keptBack); return false }
+        // Once before the permit, which uses up a unit, and once more after it.
+        if (application && !(await sameChoices())) return false
         askedMono = monoMs()
         askedWall = now()
         // The press's fingerprint made again from the write held now (never the one the card was made from).
@@ -638,11 +645,7 @@ export function createFrameWriter(deps: FrameWriterDeps) {
         h.permittedAt = typeof a.value.permittedAt === 'string' ? a.value.permittedAt : null
         // The unit is the server's now (never given back, also when this write is not sent).
         frame.left = Math.max(0, frame.left - 1)
-        if (application) {
-          const now = await choicesOf(held.page)
-          choicesDiffer = !choices || !now || !choicesAgree(shape.fields, choices, now)
-        }
-        return !choicesDiffer
+        return !application || await sameChoices()
       },
       // The last check, synchronously right before the request leaves: the permit still fresh on both clocks, the run going.
       beforeSend: () => {

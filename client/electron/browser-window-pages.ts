@@ -8,7 +8,7 @@ import {
   browserHeldCallScript, browserHeldReadScript, browserHeldWaitScript,
 } from '../shared/browser-browse-script'
 import { joinFieldHeadings, readBrowserFieldHeadings, readBrowserPageSnapshot, type BrowserActResult, type BrowserBrowseAction, type BrowserFieldHeading, type BrowserPageSnapshot } from '../shared/browser-browse'
-import { BROWSER_CHOICES_SCRIPT, readPageChoices, type FieldChoices } from '../shared/browser-choices'
+import { BROWSER_CHOICES_SCRIPT, choicesAfter, readPageChoices, type ChoicesSeen, type PageChoices } from '../shared/browser-choices'
 import { BROWSER_ENTERED_TOOK_SCRIPT, browserEnteredFromScript, browserEnteringScript, enteringOf, readBrowserEntered, readBrowserEntering, type EnteredField } from '../shared/browser-entered'
 import type { HeldWritePage } from '../shared/browser-frame-writes'
 import { isReadMethod, navigationAllowed } from '../shared/browser-operation'
@@ -132,8 +132,10 @@ export function createSitePages<Window extends SiteWindow<Page>, Page extends Si
   interface SeenDocument { headings: ReadonlyMap<string, BrowserFieldHeading> | null; ready: HeldReading[] }
   /** What the operator's use entered in each document so far, the documents in the order it met them (memory only: browser-entered.ts). */
   const entered = new Map<SeenDocument, readonly EnteredField[]>()
-  /** What the fields one chooses from offered when last looked at in the operator's use, by name: a page that only repeats the choice (a confirmation) offers none itself. */
-  const choices = new Map<string, FieldChoices>()
+  /** What the fields one chooses from offered when last looked at in the operator's use, by name (`choicesAfter`), and as each document last had them. */
+  let choices: PageChoices = new Map()
+  const choicesAt = new WeakMap<SeenDocument, PageChoices>()
+  const noteChoices = (at: SeenDocument, now: ChoicesSeen) => { choices = choicesAfter(choices, now); choicesAt.set(at, choices) }
   const documents = new WeakMap<Page, SeenDocument>()
   const documentOf = (on: Page): SeenDocument => {
     const at = documents.get(on) ?? { headings: null, ready: [] }
@@ -340,8 +342,6 @@ export function createSitePages<Window extends SiteWindow<Page>, Page extends Si
   const heldPage = (on: Page): HeldWritePage => {
     const at = documentOf(on)
     const read = (code: string) => whileHeld(code, on)
-    /** The fields one chooses from that were on it while its write is held. */
-    const here = new Set<string>()
     return {
       async headings() {
         const now = await readFields(read)
@@ -357,10 +357,11 @@ export function createSitePages<Window extends SiteWindow<Page>, Page extends Si
       },
       async choices() {
         const now = readPageChoices(await read(BROWSER_CHOICES_SCRIPT))
-        if (documents.get(on) !== at || on.isDestroyed()) return new Map(choices)
-        for (const [field, of] of now ?? []) { choices.set(field, of); here.add(field) }
-        // A field of an earlier page is known as it was there; one this page had and has no more is not known.
-        return now || choices.size === 0 ? new Map([...choices].filter(([field]) => !here.has(field) || now?.has(field))) : null
+        const was = choicesAt.get(at) ?? new Map()
+        // Gone by now: as that page was last seen.
+        if (documents.get(on) !== at || on.isDestroyed()) return new Map(was)
+        if (now) noteChoices(at, now)
+        return now ? new Map(choices) : was.size === 0 && choices.size === 0 ? new Map() : null
       },
       behind: () => !on.isDestroyed() && operated().contents !== on,
       gone: () => on.isDestroyed(),
@@ -411,7 +412,7 @@ export function createSitePages<Window extends SiteWindow<Page>, Page extends Si
       operatorGate = gate
       heldCodes = [BROWSER_FIELD_HEADINGS_SCRIPT, BROWSER_POINT_SCRIPT, BROWSER_ENTERED_TOOK_SCRIPT, BROWSER_CHOICES_SCRIPT, ...asks]
       entered.clear()
-      choices.clear()
+      choices = new Map()
       // A press before this use is not one in it.
       lastInput = -Infinity
       shownDocument = null
@@ -434,7 +435,7 @@ export function createSitePages<Window extends SiteWindow<Page>, Page extends Si
       // Another page came while this one was read: which of them the words are of is not known, so once more.
       if (operated().contents !== page || documentOf(page) !== at) ({ page, at, seen } = await read())
       const [text, fields, offered] = seen
-      for (const [field, of] of offered ?? []) choices.set(field, of)
+      if (offered) noteChoices(at, offered)
       if (fields && documents.get(page) === at) at.headings = joinFieldHeadings(at.headings, fields)
       shownDocument = at
       return state.site ? readBrowserPageSnapshot(text, state.site.host) : null

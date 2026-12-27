@@ -35,16 +35,32 @@ export const BROWSER_CHOICES_SCRIPT = `(() => {
     if (left < 0) break
     all.set(name, (all.get(name) || []).concat(said))
   }
-  return JSON.stringify(Array.from(all).filter(([name, said]) => !wordless.has(name) && said.length <= ${MOST.field}))
+  // Names the page only carries on, as hidden values: it has no field of its own for them.
+  const names = els => Array.from(els, el => el.getAttribute('name')).filter(Boolean)
+  const own = new Set(names(document.querySelectorAll('input:not([type=hidden i]), select, textarea')))
+  const repeats = Array.from(new Set(names(document.querySelectorAll('input[type=hidden i]')))).filter(name => !own.has(name)).slice(0, ${MOST.field})
+  return JSON.stringify({ offers: Array.from(all).filter(([name, said]) => !wordless.has(name) && said.length <= ${MOST.field}), repeats })
 })()`
 
 const isPair = (v: unknown): v is [string, string] => Array.isArray(v) && v.length === 2 && v.every(x => typeof x === 'string')
+/** One look at a page. */
+export interface ChoicesSeen { offers: PageChoices; /** Fields it carries on as hidden values only. */ repeats: readonly string[] }
 /** The page's answer read strictly, or null. */
-export function readPageChoices(text: unknown): PageChoices | null {
+export function readPageChoices(text: unknown): ChoicesSeen | null {
   let v: unknown
   try { v = typeof text === 'string' ? JSON.parse(text) : null } catch { return null }
-  return Array.isArray(v) && v.every(f => Array.isArray(f) && f.length === 2 && typeof f[0] === 'string' && Array.isArray(f[1]) && f[1].every(isPair)) ? new Map(v as Array<[string, FieldChoices]>) : null
+  if (typeof v !== 'object' || v === null || Array.isArray(v)) return null
+  const { offers, repeats } = v as Record<string, unknown>
+  if (!Array.isArray(offers) || !offers.every(f => Array.isArray(f) && f.length === 2 && typeof f[0] === 'string' && Array.isArray(f[1]) && f[1].every(isPair))) return null
+  return Array.isArray(repeats) && repeats.every(n => typeof n === 'string') ? { offers: new Map(offers as Array<[string, FieldChoices]>), repeats } : null
 }
+
+/**
+ * What is known of a page's fields after a look at it: what it offers itself, and, of the look before, only the fields it
+ * carries on (a page that asks once more). A field of the same name of its own is another field.
+ */
+export const choicesAfter = (before: PageChoices, now: ChoicesSeen): PageChoices =>
+  new Map([...now.repeats.flatMap((field) => { const of = before.get(field); return of ? [[field, of] as const] : [] }), ...now.offers])
 
 /** Words as the window finds an option by them (`browseSelectScript`): its spaces as one. Nothing else is taken for the same. */
 const wordsKey = (s: string): string => s.replace(/\s+/g, ' ').trim().normalize('NFC')
@@ -65,9 +81,14 @@ export function choiceValue(of: FieldChoices, words: string): { value: string } 
   return values.size === 1 && choiceWords(of, value) !== null ? { value } : { why: 'twice' }
 }
 
-/** Whether what a write sends stands for the same words in both looks at its page. */
+/** What a value stands for: its words, and whether they stand for it alone. */
+const standsFor = (of: FieldChoices, value: string): string => {
+  const words = choiceWords(of, value)
+  return JSON.stringify(words === null ? null : [words, 'value' in choiceValue(of, words)])
+}
+/** Whether what a write sends stands for the same words, and those words for it, in both looks at its page. */
 export const choicesAgree = (fields: ReadonlyMap<string, readonly string[]>, before: PageChoices, now: PageChoices): boolean =>
   [...fields].every(([field, values]) => {
     const [was, is] = [before.get(field), now.get(field)]
-    return was === undefined && is === undefined ? true : was !== undefined && is !== undefined && values.every(v => choiceWords(was, v) === choiceWords(is, v))
+    return was === undefined && is === undefined ? true : was !== undefined && is !== undefined && values.every(v => standsFor(was, v) === standsFor(is, v))
   })
