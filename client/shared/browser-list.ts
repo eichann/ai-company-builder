@@ -33,7 +33,7 @@ export type ListRowState = 'todo' | 'sending' | 'done' | 'refused' | 'not-sent' 
  * `before` row other values than went; `wait`: why it needs a person.
  * Written by the app alone: no edit of the card's takes it off.
  */
-export interface ListRowNow { state: ListRowState; why?: string; byPerson?: true; unseen?: true; before?: true; other?: true; there?: { line: string; fixed?: true }; read?: 'differs'; earlier?: 'in'; wait?: BrowserWait }
+export interface ListRowNow { state: ListRowState; why?: string; byPerson?: true; unseen?: true; before?: true; other?: true; there?: { line: string; fixed?: true }; read?: 'differs'; earlier?: 'in'; wait?: BrowserWait; page?: OnPage }
 export type ListRowStates = Readonly<Record<number, ListRowNow>>
 
 /** Why a row looks unlike the others; `column` is the cell to look at. */
