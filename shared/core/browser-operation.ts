@@ -82,12 +82,12 @@ export function normalizeBrowserHost(input: unknown): string | undefined {
 
 const WITHIN_RE = /^(?:\/[A-Za-z0-9_-][A-Za-z0-9._-]*)+\/$/
 
-/** Percent-encoded `/` `\` `.`: a path a server could read as leaving the prefix is never one under it. */
-const ENCODED_PATH_PART_RE = /%(2f|5c|2e)/i
+/** Percent-encoded `/` `\` `.` (encoded again too), or a dot segment with a parameter (`/..;`): a path a server could read as leaving the prefix is never one under it. */
+const LEAVING_PATH_RE = /%(?:25)*(?:2f|5c|2e)|\/\.{1,2}(?:;|%(?:25)*3b)/i
 
 /** Is this path (a parsed URL's, `..` resolved) under one of the prefixes? */
 export function underPaths(prefixes: readonly string[], path: string): boolean {
-  return !ENCODED_PATH_PART_RE.test(path) && prefixes.some(prefix => path.startsWith(prefix))
+  return !LEAVING_PATH_RE.test(path) && prefixes.some(prefix => path.startsWith(prefix))
 }
 
 /** Is this path of the site's host one its window may reach (`within`)? */

@@ -238,14 +238,15 @@ void test('main\'s own requests while the person has the window: their way out i
 })
 
 /** A window opened to show work without sending it, shown from here on: what the page's send made on purpose met, and who was asked. */
-async function showing(sampleReaches = true, answer = true) {
+async function showing(sampleReaches = true, answer = true, spec: Partial<BrowserWindowSpec> = {}) {
   const asked: unknown[] = []
-  const w = await opened({ loginFrom: newPartition() }, { askSend: async (_win, about) => { asked.push(about); return answer } })
+  const w = await opened({ loginFrom: newPartition(), ...spec }, { askSend: async (_win, about) => { asked.push(about); return answer } })
   const opening = w.ses.proxies.at(-1)!
   const met: Array<{ cancel: unknown; way: Fake.FakeSession['proxies'][number]; closedAfter: string }> = []
   w.contents.runs = async code => {
     const url = /fetch\("([^"]+)"/.exec(code)?.[1]
     if (!url || !sampleReaches) return
+
     met.push({ way: w.ses.proxies.at(-1)!, closedAfter: engine.happened.at(-1)!, cancel: (await w.ses.asks(w.from({ url, method: 'POST' }))).cancel })
   }
   const seen: Array<{ kind: string; stopped?: boolean }> = []
@@ -364,6 +365,7 @@ void test('a site with a limit starts in it and reaches nothing outside: no requ
       ['https://op.test/forms/d/1', true], ['https://op.test/static/forms/a.js', true],
       ['https://op.test/document/d/1', false], ['https://op.test/', false], ['https://op.test/forms', false], ['https://op.test/formsx/1', false],
       ['https://op.test/forms/../document/1', false], ['https://op.test/forms/%2e%2e/document/1', false], ['https://op.test/forms/..%2fdocument/1', false],
+      ['https://op.test/forms/..;/document/1', false], ['https://op.test/forms/.;x=1/a', false], ['https://op.test/forms/..%3b/document/1', false], ['https://op.test/forms/%252e%252e/document/1', false], ['https://op.test/forms/a..;b/1', true],
     ] as const) {
       assert.equal((await w.ses.asks(w.from({ url }))).cancel, !ok, `request ${url}`)
       for (const isMainFrame of [true, false]) {
@@ -406,4 +408,23 @@ void test('an address outside the limit written in the bar without a request end
   assert.equal(await person.window.browse.enter(() => false), true)
   assert.equal(person.contents.getURL(), 'https://op.test/forms/')
   person.window.close()
+})
+
+void test('handed back after the AI\'s work, the window is loaded afresh where it is in the limit, else where the site starts', async () => {
+  for (const [at, back] of [['https://op.test/forms/d/9', 'https://op.test/forms/d/9'], ['https://op.test/document/d/1', 'https://op.test/forms/']]) {
+    const w = await operated(undefined, {}, { site: LIMITED })
+    await w.window.browse.act({ do: 'key', key: 'Enter' }, new AbortController().signal)
+    w.contents.url = at
+    const before = w.contents.loads.length
+    await w.window.browse.leave()
+    assert.deepEqual(w.contents.loads.slice(before), [back])
+    assert.equal(w.win.destroyed, false)
+    w.window.close()
+  }
+})
+
+void test('a window opened to show work starts on a site with a limit too: its stopped send is one the limit lets through', async () => {
+  const w = await showing(true, true, { site: LIMITED })
+  assert.deepEqual([w.ok, w.met.length, w.met[0]?.cancel], [true, 1, true])
+  w.window.close()
 })

@@ -979,7 +979,7 @@ export function createBrowserWindowShell(options: {
         const settled = () => AbortSignal.timeout(BROWSER_BROWSE_LIMITS.settleMs)
         const held = heldWindow(record, {
           site: spec.site.host,
-          sample: () => `https://${spec.site.host}/?acb=${randomUUID()}`,
+          sample: () => `${browserStartUrl(spec.site)}?acb=${randomUUID()}`,
           empty: async () => (await withoutWorker(settled())) && (await loadDocument(EMPTY_PAGE, settled())),
           cutOff: () => site.routeNowhere(),
           trySend: async url => {

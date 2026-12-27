@@ -281,6 +281,9 @@ export function createAgentBrowserService(deps: AgentBrowserDeps) {
       if ('error' in parsed) return refuse('bad-request', parsed.error)
       const before = settingsOf(member.companyId).settings
       const after = parsed.value
+      // A screen that does not know a site's limit (an older one left open) sends the site without it: never taken for the whole host.
+      const lost = before.sites.find(b => b.within && after.sites.some(a => a.host === b.host && !a.within))
+      if (lost) return refuse('conflict', `「${lost.host}」には、使える範囲が決めてあります。範囲を外すときは、サイトを一度外して保存してから、登録し直してください。`, { code: 'AGENT_BROWSER_LIMIT_LOST' })
       if (JSON.stringify(before) !== JSON.stringify(after)) {
         const at = clock.now()
         deps.transactions.run(() => {

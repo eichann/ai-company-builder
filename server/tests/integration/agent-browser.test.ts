@@ -191,6 +191,12 @@ describe('「ブラウザ操作」', () => {
     const owner = { companyId: CO, userId: 'br-owner', role: 'owner' as const }
     expect(services.agentBrowser.addSites(owner, { sites: [{ host: limited.host, level: 'write' }], expected: services.agentBrowser.settingsFingerprint(CO) }).ok).toBe(true)
     expect((await policyOf('br-admin')).browser.limitedSites).toEqual([limited])
+    // An admin screen from before limits, left open, changes another site: refused, nothing of it saved. Off only by taking the site off first.
+    const kept = db.prepare('SELECT settings FROM agent_browser_settings WHERE company_id = ?').get(CO)
+    const { within: _limit, ...whole } = limited
+    const old = await call('br-owner', 'PUT', `${BASE}/agent-browser`, { mode: 'on', sites: [whole, ...on.sites.map(s => ({ ...s, level: 'read' }))] })
+    expect([old.status, old.json.code]).toEqual([409, 'AGENT_BROWSER_LIMIT_LOST'])
+    expect(db.prepare('SELECT settings FROM agent_browser_settings WHERE company_id = ?').get(CO)).toEqual(kept)
     // The limit alone is a change the apps hear of.
     const { version } = await policyOf('br-admin')
     await call('br-owner', 'PUT', `${BASE}/agent-browser`, { mode: 'on', sites: [{ ...limited, within: ['/forms/', '/static/'] }, ...on.sites] })
