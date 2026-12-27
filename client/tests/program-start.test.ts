@@ -33,14 +33,18 @@ test('a program that may be started is a full path to a file that can be execute
     [true, true, false, false, false, false])
 })
 
-test('Claude Code is looked for past what cannot be started', posix, t => {
+test('Claude Code is looked for past what cannot be started', t => {
   t.mock.method(os, 'homedir', () => dir)
-  fs.mkdirSync(path.join(dir, '.nvm/versions/node/v24/bin/claude'), { recursive: true })
-  file('.nvm/versions/node/v23/bin/claude', '#!/bin/sh\n', 0o644)
-  const claude = file('.nvm/versions/node/v22/bin/claude', '#!/bin/sh\n')
+  const windows = process.platform === 'win32'
+  const [folder, claude] = windows
+    ? ['.local/bin/claude.exe', 'AppData/Roaming/npm/claude.cmd']
+    : ['.nvm/versions/node/v24/bin/claude', '.nvm/versions/node/v22/bin/claude']
+  fs.mkdirSync(path.join(dir, folder), { recursive: true })
+  if (!windows) file('.nvm/versions/node/v23/bin/claude', '#!/bin/sh\n', 0o644)
+  const there = file(claude, '#!/bin/sh\n')
   const found = createClaudeCli().status().cliPath
-  // A machine with Claude Code in a common place finds that one first.
-  assert.ok(found === claude || (found !== null && !found.startsWith(dir) && isProgramFile(found)), String(found))
+  // A machine with Claude Code in a common place finds that one first (on Windows every place is in the member's own folder).
+  assert.ok(found === there || (!windows && found !== null && !found.startsWith(dir) && isProgramFile(found)), String(found))
 })
 
 test('Codex is looked for past what cannot be started', () => {
