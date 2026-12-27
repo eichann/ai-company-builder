@@ -429,15 +429,6 @@
       ]
     }
   ],
-  "tests/tomari-tools.test.ts": [
-    {
-      "kind": "app",
-      "why": "Windows gives the AI a fixed list of tools, and runs no command in a consultation with an API key",
-      "tests": [
-        "Claude Code: a read-only turn has only its read and question tools (an allowlist), no outside MCP server, the rest denied"
-      ]
-    }
-  ],
   "tests/voice-formatter.test.ts": [
     {
       "kind": "app",
