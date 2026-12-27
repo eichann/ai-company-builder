@@ -347,11 +347,11 @@ export function createPluginStepService(deps: PluginStepDeps) {
     return { recordId, version: rec.version, title: rec.row.title, action: said.action, label: action.label, to: def.stateLabels?.[action.to] ?? null }
   }
   type StandingMove = NonNullable<ReturnType<typeof moveStanding>>
-  /** Take it, as the person: the button they would have pressed next, with that button's rules. Never throws; not taken: why. */
-  async function takeMove(member: Member, m: StandingMove, note: string, siteRunId: string | null = null): Promise<string | null> {
+  /** Take it, as the person (`note`: what the record's history says): the button they would have pressed next, with that button's rules. Never throws; not taken: why. */
+  async function takeMove(member: Member, m: StandingMove & { note: string }, siteRunId: string | null = null): Promise<string | null> {
     if (!deps.act) return 'error'
     try {
-      const done = await deps.act(member, { kind: 'human', ...(siteRunId ? { siteRunId } : {}) }, m.recordId, m.action, { expectedVersion: m.version, note })
+      const done = await deps.act(member, { kind: 'human', ...(siteRunId ? { siteRunId } : {}) }, m.recordId, m.action, { expectedVersion: m.version, note: m.note })
       return done.ok ? null : done.kind
     } catch { return 'error' }
   }
@@ -379,11 +379,12 @@ export function createPluginStepService(deps: PluginStepDeps) {
     const mails = new Set(deps.prepared.heldBy(member.companyId, run.id).filter(i => i.kind === 'mail').map(i => i.id))
     if (!mails.has(messageId) || !after && records.states([...mails]).some(s => s.recordId !== messageId && s.state !== 'discarded')) return null
     const began = aiRuns.byId(runs[runs.length - 1])?.createdAt
-    return moveStanding(member, recordId, said, arrival => !!began && arrival.at <= began)
+    const m = moveStanding(member, recordId, said, arrival => !!began && arrival.at <= began)
+    return m && { ...m, note: SENT_MOVE_NOTE }
   }
   /**
    * Which wait of which step the member's work on a site with `skill` is for, or null: `recordId` is the record of the step
-   * this consultation was started from, it stands there since before the consultation was, and the step uses that Skill.
+   * this consultation was started from, it stands there since before the consultation was, and the step uses that Skill and goes on by its result.
    * Kept with the work at its start (services/browser-frames.ts), so its end can move that record and no other.
    */
   function siteWorkFor(member: Member, conversationId: string, recordId: string, skill: string) {
@@ -392,8 +393,26 @@ export function createPluginStepService(deps: PluginStepDeps) {
     const step = bound && bound.recordId === recordId ? installedStep(member.companyId, bound.pluginId, bound.step)?.step : undefined
     const rec = step && readable(member, recordId)
     const arrival = records.arrivals([recordId])[0]
-    if (!bound || !step || !rec || !atStep(rec, step) || !arrival || arrival.at > bound.boundAt || !step.browserSkills?.includes(parseBrowserSkillPath(skill)?.name ?? '')) return null
+    if (!bound || !step?.onResult || !rec || !atStep(rec, step) || !arrival || arrival.at > bound.boundAt || !step.browserSkills?.includes(parseBrowserSkillPath(skill)?.name ?? '')) return null
     return { recordId, pluginId: bound.pluginId, step: bound.step, arrival: arrival.version, title: rec.row.title }
+  }
+  /** The mark of the member's own work in that consultation, with its run, or null. */
+  function markOf(member: Member, conversationId: string, runId: string) {
+    const { browserFrames } = companyData.forCompany(member.companyId)
+    const run = browserFrames.run(runId)
+    const mark = run && run.userId === member.userId && run.conversationId === conversationId ? browserFrames.runStep(runId) : null
+    return run && mark ? { run, mark } : null
+  }
+  /** What that work's end did already, while the record still stands where it put it: told again (the answer was lost), the same answer. */
+  function movedAlready(member: Member, conversationId: string, runId: string): PluginStepResultMove | null {
+    const { records } = companyData.forCompany(member.companyId)
+    const recordId = markOf(member, conversationId, runId)?.mark.recordId
+    const arrival = recordId === undefined ? undefined : records.arrivals([recordId])[0]
+    const rec = recordId !== undefined && arrival?.siteRunId === runId ? readable(member, recordId) : null
+    const entry = rec && recordId !== undefined ? records.ledger(recordId).find(e => e.version === arrival?.version) : undefined
+    if (!rec || !entry) return null
+    const def = currentTypes(records).get(rec.row.type)?.definition
+    return { record: rec.row.title, action: def?.actions[entry.action]?.label ?? entry.action, state: def?.stateLabels?.[rec.state] ?? null, moved: true }
   }
   /**
    * The action the end of work on a site takes (`on_result`), or null; `notEnded`: the work is still going, tell it again
@@ -401,10 +420,10 @@ export function createPluginStepService(deps: PluginStepDeps) {
    * (`siteWorkFor`), and what this server holds of the step's works must bear the result out (`siteWorksBearOut`).
    */
   function resultMove(member: Member, conversationId: string, runId: string, r: BrowserResult) {
-    const { browserFrames } = companyData.forCompany(member.companyId)
-    const run = browserFrames.run(runId)
-    const mark = run && run.userId === member.userId && run.conversationId === conversationId ? browserFrames.runStep(runId) : null
-    if (!run || !mark) return null
+    const { browserFrames, pluginSteps } = companyData.forCompany(member.companyId)
+    const own = markOf(member, conversationId, runId)
+    if (!own) return null
+    const { run, mark } = own
     if (run.state !== 'ended') return 'notEnded' as const
     browserFrames.setRunStepResult(runId, r.result)
     const result = r.wait === undefined ? STEP_MOVING_RESULTS.find(x => x === r.result) : undefined
@@ -413,8 +432,11 @@ export function createPluginStepService(deps: PluginStepDeps) {
     const works = browserFrames.worksOfStep(mark.recordId, mark.pluginId, mark.step)
     const work = works.find(w => w.runId === runId)
     const doubts = new Set(browserFrames.writesInDoubt().map(w => w.runId))
-    // Work of this consultation marked for nothing may have been about the same record (an older app, no record named).
-    const unmarked = [...doubts].some(id => browserFrames.runStep(id) === null && browserFrames.run(id)?.conversationId === conversationId)
+    // Work marked for nothing, of anyone's consultation about this record, may have been for it (an older app, no record named).
+    const unmarked = [...doubts].some((id) => {
+      const other = browserFrames.runStep(id) === null ? browserFrames.run(id) : null
+      return !!other?.conversationId && pluginSteps.consultationStep(other.userId, other.conversationId)?.recordId === mark.recordId
+    })
     if (!work || unmarked || !siteWorksBearOut(works, work, r, doubts)) return null
     const m = moveStanding(member, mark.recordId, said, arrival => arrival.version === mark.arrival)
     return m && { ...m, note: resultMoveNote(result, run.host) }
@@ -1038,7 +1060,7 @@ export function createPluginStepService(deps: PluginStepDeps) {
     async moveSent(member: Member, messageId: string): Promise<void> {
       if (companyData.forCompany(member.companyId).records.states([messageId])[0]?.state !== 'sent') return
       const m = sentMove(member, messageId)
-      const failed = m && await takeMove(member, m, SENT_MOVE_NOTE)
+      const failed = m && await takeMove(member, m)
       if (failed) logError('plugins', 'a mail went out and its record did not move', undefined, { companyId: logId(member.companyId), reason: logCode(failed) })
     },
 
@@ -1048,8 +1070,8 @@ export function createPluginStepService(deps: PluginStepDeps) {
      * POST /me/plugin-steps/results { conversationId, runId, result } — the app tells how the work on a site ended, once the
      * turn it was asked in is over: the step's `on_result` action, as the person whose consultation it is. `move` null:
      * nothing goes on by itself, the record is the person's where it stands; `moved: false`: it was refused, and the person
-     * presses the action it names; `notEnded`: the work has not ended here yet, told again after its end. Never tried again
-     * by itself.
+     * presses the action it names; `notEnded`: the work has not ended here yet, told again after its end. Told again
+     * once it moved the record: the same answer, while the record stands there, and no second move.
      */
     async moveOnResult(member: Member, body: unknown): Promise<Outcome<{ move: PluginStepResultMove | null; notEnded?: true }>> {
       const b = typeof body === 'object' && body !== null && !Array.isArray(body) ? body as Record<string, unknown> : null
@@ -1057,8 +1079,11 @@ export function createPluginStepService(deps: PluginStepDeps) {
       if (typeof b?.conversationId !== 'string' || typeof b.runId !== 'string' || !result) return refuse('bad-request', 'conversationId, runId and result (one of the known results)')
       const m = resultMove(member, b.conversationId, b.runId, result)
       if (m === 'notEnded') return ok({ move: null, notEnded: true })
-      if (!m) return ok({ move: null })
-      const failed = await takeMove(member, m, m.note, b.runId)
+      if (!m) return ok({ move: movedAlready(member, b.conversationId, b.runId) })
+      const failed = await takeMove(member, m, b.runId)
+      // Told twice at the same moment, the other one took it.
+      const taken = failed ? movedAlready(member, b.conversationId, b.runId) : null
+      if (taken) return ok({ move: taken })
       if (failed) logError('plugins', 'work on a site ended and its record did not move', undefined, { companyId: logId(member.companyId), reason: logCode(failed) })
       return ok({ move: { record: m.title, action: m.label, state: m.to, moved: !failed } })
     },

@@ -7,6 +7,8 @@ import path from 'node:path'
 import type { createBrowserWindowShell } from '../../electron/browser-window'
 import { createBrowserWorkTool } from '../../electron/browser-request/inspect-tool'
 import { createRunAttachments } from '../../electron/features/browser/attach-files'
+import { wireAlreadyThere } from '../../electron/features/browser/already-there'
+import { wireBrowserBrowse } from '../../electron/features/browser/browse'
 import { createBrowserContext } from '../../electron/features/browser/context'
 import { browserPartition } from '../../electron/features/browser/controller'
 import { startListFromFile } from '../../electron/features/browser/list-ipc'
@@ -51,6 +53,10 @@ export async function openRowsList(o: {
   csv?: string
   /** The name of the page's `<meta>` that says whose account it is, where the Skill has one. */
   marker?: string
+  /** Where the site shows what it has: looked at before the first row. Absent: nothing is looked at, and the card says so. */
+  kept?: string
+  /** Where a row is read again once it was sent, where the Skill says one (`after_read`); it is then read as the app does. */
+  readBack?: string
 }) {
   const { shell, sites, subject } = o
   // A window of its own: what goes wrong with one page never reaches the other.
@@ -77,7 +83,7 @@ export async function openRowsList(o: {
         runId: `bf_${String(runs).padStart(32, subject.submit === '登録' ? '0' : '1')}`, state: 'open', endReason: null, host: 'op.test', source: 'skill', skill: 'rows', planHash: `sha256:${'e'.repeat(64)}`,
         needsApproval: false, approval: 'pre_approved', createdAt: '', expiresAt: new Date(Date.now() + 3_600_000).toISOString(), endedAt: null,
         frames: [{ frame: 1, method: 'POST', path: subject.page, query: null, fields: {}, max: 1, used: 0, left: 1, bind: subject.bind }], writes: [],
-        approvalToken: null, afterRead: [], neverRead: [], ...(o.marker ? { accountMarker: o.marker } : {}),
+        approvalToken: null, afterRead: o.readBack ? [o.readBack] : [], neverRead: [], ...(o.marker ? { accountMarker: o.marker } : {}),
       })
     },
     async framePromise() { return ok({ made: true }) },
@@ -93,11 +99,25 @@ export async function openRowsList(o: {
     model: 'm',
     async resolve() { return { ok: true, cli: { path: '/bin/true', pathDirs: [] } } },
     async step(job) {
+      // The look before the first row: it opens the site's own list, and a stand-in for the reader finds a row whose every value is on one line.
+      if (job.prompt === 'browse') {
+        const at = (job.material as { history: unknown[] }).history.length
+        return { ok: true, text: JSON.stringify(at === 0 ? { do: 'go', path: o.kept } : { do: 'done', result: '見ました', unread: [] }) }
+      }
+      if (job.prompt === 'already-there') {
+        const { table, site } = job.material as { table: { outside: string }; site: { outside: string } }
+        const plain = (s: string) => s.replace(/^\d+: /, '').replaceAll(',', '')
+        const lines = site.outside.split('\n').map(plain)
+        const there = table.outside.split('\n').slice(1).flatMap((r, i) => { const line = lines.indexOf(plain(r)); return line < 0 ? [] : [{ row: i + 1, line: line + 1 }] })
+        return { ok: true, text: JSON.stringify({ there, all: true, upTo: '' }) }
+      }
       const m = job.material as { history: unknown[]; person: { values: Array<{ label: string; value: string }> }; page: { text: { outside: string }; elements: Array<{ ref: number; role: string; name: { outside: string } }> } }
       if (m.history.length === 0) { filled = new Set(); sent = false }
       const say = (o: Record<string, unknown>) => { answers.push(String(o.do)); return { ok: true as const, text: JSON.stringify(o) } }
       const el = (name: string) => m.page.elements.find(e => e.name.outside === name)
       const through = m.page.text.outside.includes(subject.done)
+      // The look left the window at the site's list.
+      if (m.history.length === 0 && !through && !el(subject.submit)) return say({ do: 'go', path: subject.page })
       if (sent) return through ? say({ do: 'done', result: subject.done, unread: [] }) : say({ do: 'stop', why: 'blocked', unread: [] })
       if (through && el(subject.more)) return say({ do: 'click', ref: el(subject.more)!.ref })
       const next = m.person.values.find(v => !filled.has(v.label))
@@ -117,12 +137,17 @@ export async function openRowsList(o: {
   const wire = (kept: string) => {
     const works = wireBrowserWork({
       aiSwitch: () => true, userId: () => 'u-1', context: createBrowserContext({ userId: () => 'u-1', aiSwitch: () => true }),
-      stopped: () => false, window: () => win.browse, reader: () => ({ async read() { return { status: 404, body: '' } }, closed: () => false }),
+      stopped: () => false, window: () => win.browse, reader: () => (o.readBack ? win.preview : { async read() { return { status: 404, body: '' } }, closed: () => false }),
       registered: () => true, api: api as never, operator: () => operator, cliPath: () => '/bin/true', parentEnv: () => ({}),
       ...(o.waits ?? { writeStartMs: 300 }),
     })
     let working: Promise<unknown> = Promise.resolve()
+    const browses = wireBrowserBrowse({
+      aiSwitch: () => true, userId: () => 'u-1', context: createBrowserContext({ userId: () => 'u-1', aiSwitch: () => true }),
+      stopped: () => false, window: () => win.browse, registered: () => true, api: api as never, operator: () => operator, cliPath: () => '/bin/true', parentEnv: () => ({}),
+    })
     const lists = wireBrowserLists({
+      look: o.kept === undefined ? async () => null : wireAlreadyThere(browses.browse),
       changed: () => moved(),
       server: () => 's', userId: () => 'u-1', api: api as never,
       work: async (input) => { const run = works.work(input); working = run.catch(() => {}); const r = await run; words.push(r.words); return r },

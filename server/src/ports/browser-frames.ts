@@ -168,7 +168,8 @@ export interface FrameRunStep { recordId: string; pluginId: string; step: string
 export interface FrameRunStepWork extends FrameRunStep {
   runId: string
   ended: boolean
-  result: BrowserResultWord | null
+  /** `other`: a word this server does not know. */
+  result: BrowserResultWord | 'other' | null
   writes: Array<{ state: FrameWriteState; target: string | null; account: string | null; confirmed: 'done' | 'not_done' | null }>
 }
 

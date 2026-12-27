@@ -46,7 +46,7 @@ export interface OperationWrite {
    * A person's own write, as the engine's (record-engine/type-rules.ts `writerOk`): one `ok_by` names gives their OK by
    * writing it themselves. Absent: no write here is anyone's OK.
    */
-  author?: { member: Member; actor: Pick<OperationActor, 'kind' | 'via'>; place: string }
+  author?: { member: Member; actor: Pick<OperationActor, 'kind' | 'via'>; place: string; askedBy: readonly (string | null)[] }
   /**
    * A request that goes to an approval: an `ok_by` rule is the approver's to give by approving (owner decision
    * 2026-12-22), asked when it is approved (`author`: the approver) — not refused when the request is made.
@@ -117,13 +117,13 @@ export function runClaimedIn(handle: Pick<CompanyData, 'aiRuns'>, userId: string
 export const placeOf = (row: RecordRow) => row.path ?? row.folder ?? ''
 
 /**
- * Does `userId` hold the business role `role` of `pluginId` for this record
- * (its まとまり; a create's record not made yet: the company's assignment)?
+ * Through whom does `userId` hold the business role `role` of `pluginId` for this record
+ * (its まとまり; a create's record not made yet: the company's assignment): themselves, else an
+ * absent holder they stand in for; null: they do not. A delegate's own OK (`ok_by`) is never the holder's.
  * Bound once by the plugins lane (plan C3, `composition/plugins.ts`); until
  * then a `role:` entry in an operation's `who` matches no one.
  */
-/** `direct`: the holder themselves only, never a delegate standing in for an absent one (a writer's own OK, `ok_by`). */
-export type OperationRoleHolds = (companyId: string, pluginId: string, recordId: string | null, role: string, userId: string, direct?: boolean) => boolean
+export type OperationRoleHolds = (companyId: string, pluginId: string, recordId: string | null, role: string, userId: string) => string | null
 
 /**
  * The step a run may use (plan C5, services/plugins/plugin-steps.ts `stepOfRun`): the
@@ -199,9 +199,21 @@ export function createOperationChecks(deps: Pick<PluginOperationDeps, 'companyDa
     member: Member, actor: Pick<OperationActor, 'kind' | 'source'>, who: string[], values: Record<string, LedgerValue>, place: string,
     at: { pluginId: string; recordId: string | null },
   ): boolean {
+    return mayRunAs(member, actor, who, values, place, at).may
+  }
+
+  /** `mayRunAt`, with the absent member they may run it only as the delegate of (null: in their own right). */
+  function mayRunAs(
+    member: Member, actor: Pick<OperationActor, 'kind' | 'source'>, who: string[], values: Record<string, LedgerValue>, place: string,
+    at: { pluginId: string; recordId: string | null },
+  ): { may: boolean; onBehalfOf: string | null } {
     const managesPlace = who.includes('dept_manager') && deps.managedFolders(member.companyId, member.userId).some(f => isSameOrAncestorPath(f, place))
-    const holds = (role: string) => roleHolds?.(member.companyId, at.pluginId, at.recordId, role, member.userId) === true
-    return mayAct(engineWho(who), member, { kind: actor.kind, source: actor.source }, values, managesPlace, holds, at.recordId !== null)
+    const holder = (role: string) => roleHolds?.(member.companyId, at.pluginId, at.recordId, role, member.userId) ?? null
+    const asks = (holds: (role: string) => boolean) => mayAct(engineWho(who), member, { kind: actor.kind, source: actor.source }, values, managesPlace, holds, at.recordId !== null)
+    if (asks(role => holder(role) === member.userId)) return { may: true, onBehalfOf: null }
+    let absentee: string | null = null
+    const may = asks(role => { absentee ??= holder(role); return holder(role) !== null })
+    return { may, onBehalfOf: may ? absentee : null }
   }
 
   function mayRun(member: Member, actor: Pick<OperationActor, 'kind' | 'source'>, who: string[], recordId: string, place: string, pluginId: string): boolean {
@@ -213,8 +225,13 @@ export function createOperationChecks(deps: Pick<PluginOperationDeps, 'companyDa
    * create holds it: when it is asked for, when it is approved and right before it is sent.
    */
   function createWhoHolds(member: Member, actor: Pick<OperationActor, 'kind' | 'source'>, plugin: ActivePlugin, object: string, place: string): boolean {
+    return createWhoAs(member, actor, plugin, object, place).may
+  }
+
+  /** `createWhoHolds`, with the absent member they may only as the delegate of. */
+  function createWhoAs(member: Member, actor: Pick<OperationActor, 'kind' | 'source'>, plugin: ActivePlugin, object: string, place: string): { may: boolean; onBehalfOf: string | null } {
     const createWho = plugin.types[plugin.manifest.objects[object]?.recordType ?? '']?.createWho
-    return !createWho || mayRunAt(member, actor, createWho, {}, place, { pluginId: plugin.pluginId, recordId: null })
+    return !createWho ? { may: true, onBehalfOf: null } : mayRunAs(member, actor, createWho, {}, place, { pluginId: plugin.pluginId, recordId: null })
   }
 
   /**
@@ -356,10 +373,11 @@ export function createOperationChecks(deps: Pick<PluginOperationDeps, 'companyDa
       return { refusal: conflict('この記録は、いまの接続から取り込んだものではありません', 'NOT_LINKED') } as const
     }
     const place = placeOf(row)
-    if (!mayRun(member, actor, op.who, recordId, place, pluginId)) {
+    const runs = mayRunAs(member, actor, op.who, valuesOf(member.companyId, recordId).fields, place, { pluginId, recordId })
+    if (!runs.may) {
       return { refusal: refuse('forbidden', actor.kind === 'ai' && !op.who.includes('ai') ? 'この操作は AI からはできません' : 'この操作をする権限がありません', { code: 'NOT_ALLOWED' }) } as const
     }
-    return { refusal: null, row, plugin, op, link, place } as const
+    return { refusal: null, row, plugin, op, link, place, onBehalfOf: runs.onBehalfOf } as const
   }
 
   /** The checks a create of a record gets (no record yet): the folder it would go to stands for the record. */
@@ -375,13 +393,15 @@ export function createOperationChecks(deps: Pick<PluginOperationDeps, 'companyDa
     if (!op || op.kind !== 'create' || !op.createsRecord) return { refusal: refuse('not-found', 'この操作はありません', { code: 'OPERATION_NOT_FOUND' }) } as const
     if (!reaches(op, callOf(actor))) return { refusal: notVia() } as const
     const place = plugin.mapping.objects[op.object]?.visibleToFolder ?? ''
-    if (!newRecordReadable(member, pluginId, place) || !mayRunAt(member, actor, op.who, {}, place, { pluginId, recordId: null })) {
+    const runs = mayRunAs(member, actor, op.who, {}, place, { pluginId, recordId: null })
+    if (!newRecordReadable(member, pluginId, place) || !runs.may) {
       return { refusal: refuse('forbidden', actor.kind === 'ai' && !op.who.includes('ai') ? 'この操作は AI からはできません' : 'この操作をする権限がありません', { code: 'NOT_ALLOWED' }) } as const
     }
-    if (!createWhoHolds(member, actor, plugin, op.object, place)) {
+    const creates = createWhoAs(member, actor, plugin, op.object, place)
+    if (!creates.may) {
       return { refusal: refuse('forbidden', actor.kind === 'ai' ? CREATE_NOT_ALLOWED.ai : CREATE_NOT_ALLOWED.person, { code: CREATE_NOT_ALLOWED.code }) } as const
     }
-    return { refusal: null, plugin, op, place } as const
+    return { refusal: null, plugin, op, place, onBehalfOf: runs.onBehalfOf ?? creates.onBehalfOf } as const
   }
 
   /**
@@ -410,8 +430,8 @@ export function createOperationChecks(deps: Pick<PluginOperationDeps, 'companyDa
     const writerOks = w.okAtApproval ? () => true : undefined
     const author = w.okAtApproval || w.author === undefined ? undefined : {
       ...w.author, managedFolders: deps.managedFolders,
-      holdsOnRecord: (c: string, _type: string, recordId: string, role: string, userId: string) => roleHolds?.(c, plugin.pluginId, recordId, role, userId, true) === true,
-      holdsInCompany: (c: string, _type: string, role: string, userId: string) => roleHolds?.(c, plugin.pluginId, null, role, userId, true) === true,
+      holdsOnRecord: (c: string, _type: string, recordId: string, role: string, userId: string) => roleHolds?.(c, plugin.pluginId, recordId, role, userId) === userId,
+      holdsInCompany: (c: string, _type: string, role: string, userId: string) => roleHolds?.(c, plugin.pluginId, null, role, userId) === userId,
     }
     const judge = (fields: Record<string, AcbValue>) => deps.writer.unmetRules(companyId, {
       type, recordId: w.recordId, fields: fields as Record<string, LedgerValue>, by: w.by, gives: w.gives ?? (() => false), roleLabel, writerOks, author,

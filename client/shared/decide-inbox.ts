@@ -166,6 +166,9 @@ export function withQuestionRows(state: DecideState): DecideState {
   })))
 }
 
+/** 決めること as the member has it: the server's list, one row a set, with the questions and the requests it does not hold. The one list, drawn (the 受け箱) or told (`records_my_turn`). */
+export const decideShown = (read: DecideState, notices: NoticesState): DecideState => withAccessRows(withQuestionRows(withSetRows(read)), notices)
+
 /** The server's answer read strictly (null: not the shape of an answer at all). */
 export function decideAnswerOf(data: unknown): DecideListAnswer | null {
   const x = data as Record<string, unknown> | null

@@ -18,7 +18,7 @@ import { BROWSER_REQUEST_LIST, BROWSER_REQUEST_PRESSES, browserRequestPartText }
 import type { BrowserFrameRunStart, BrowserFrameWriteView } from '../../../../shared/types/browser-frames'
 import type { BrowserRequestView } from '../../../../shared/types/browser-requests'
 import { LIST_WORDS as W, listAlone, listEdited, listTableProblem, type ListEdits, type ListPerson, type ListRowNow, type ListStop, type ListTable } from '../../../shared/browser-list'
-import { accountUnchecked, again, answered, goOn, itemOf, leftOutBefore, moved, nextRow, pressRest, putBack, rowEnded, sending, skipped, startList, stopped, takeBefore, waits, type ListRun } from '../../../shared/browser-list-run'
+import { accountUnchecked, again, answered, editedBy, goOn, itemOf, leftOutBefore, markThere, moved, nextRow, pressRest, putBack, putRight, rowEnded, sending, skipped, startList, stopped, takeBefore, waits, type ListRun } from '../../../shared/browser-list-run'
 import { listBeside, listDiffers, listExpected, listPart, listUnplaced, listSame, listSent, listShown, type ListSeen, type ListSent } from '../../../shared/browser-list-places'
 import { listRespelled } from '../../../shared/browser-list-spelling'
 import { BROWSER_LIST_TOOL_WORDS as T, LIST_VERB, type BrowserListAction, type BrowserListResult, type BrowserListView, type ListColumn } from '../../../shared/browser-list-card'
@@ -31,6 +31,7 @@ import { BROWSER_CONFIRM_BUTTON_DEFAULT } from '../../../../shared/core/browser-
 import { rowsWrittenBy } from '../../../shared/own-rows'
 import type { MemberRows } from './member-given'
 import { sameSpelling } from '../../../shared/written-values'
+import { ALREADY_THERE_WORDS, type AlreadyThere, type ListLook } from '../../../shared/browser-already-there'
 import type { BrowserListStore, ListKept, ListOwner } from './list-store'
 import type { BrowserFramesApi, BrowserLinesAnswer, BrowserRequestsApi } from './lines-api'
 import type { BrowserWorkInput } from './work'
@@ -73,12 +74,16 @@ export interface KeptList extends ListKept {
   account?: string
   /** Columns rewritten the way the site writes them, by column: one cell before and after. */
   respelled?: Readonly<Record<number, { from: string; to: string }>>
+  /** The look at the site before the first row; `looking` until it is over, also when the app was closed meanwhile. */
+  look?: ListLook
 }
 
 export interface BrowserListsDeps {
   server: () => string
   userId: () => string | null
   work(input: BrowserWorkInput): Promise<{ words: string }>
+  /** Which rows are at the site already (already-there.ts); null: it could not see. */
+  look(input: { companyId: string; conversationId: string | null; site: string; task: string; table: ListTable; signal: AbortSignal }): Promise<AlreadyThere | null>
   api: BrowserRequestsApi & Pick<BrowserFramesApi, 'frameGet' | 'frameConfirm'>
   store: BrowserListStore<KeptList>
   /** A list of the company moved, began or stopped waiting for the member. */
@@ -110,6 +115,8 @@ export interface BrowserListStart {
 const CAPABILITY = 'list-row'
 /** A press is sent this often when no answer came (the server answers the same press the same). */
 const PRESS_TRIES = 3
+/** After this many rows in a row waited for in vain, the site does not show them at that place: the rest are looked for once each. */
+const IN_VAIN_ROWS = 2
 /** Rows a list may have: the first ones, and as many as one press covers. */
 export const LIST_ROWS_MAX = BROWSER_REQUEST_LIST.firstDone + BROWSER_REQUEST_PRESSES.list.max
 
@@ -121,6 +128,8 @@ interface Live {
   driving: Promise<void> | null
   /** The row on its way: `let` once it may leave (from then on its end is waited for, never cut). */
   going: { row: number; let: boolean; cut: AbortController } | null
+  /** The look on its way: the member's stop ends it. */
+  looking: AbortController | null
   /** This press's key, and what the server holds of each row it covers. */
   key: Buffer
   pressed: Map<number, { id: string; sent: ListSent }>
@@ -128,6 +137,8 @@ interface Live {
   ask: { row: number; sent: ListSent; answer(pressed: boolean | 'skip'): void } | null
   message: string | null
   acting: boolean
+  /** Rows one after another whose write was waited for to the end and not seen. */
+  inVain: number
 }
 
 const flat = (s: string) => s.normalize('NFKC').replace(/\s+/g, ' ').trim()
@@ -220,7 +231,7 @@ function rowAfter(g: RowRun): { now: ListRowNow | null; stop: ListStop | null } 
     : end.why === 'need-login' ? { kind: 'login', ...(standing === 'done' || bySite ? {} : { row: g.row }) }
       : end.why === 'other-account' || end.why === 'account-unread' ? { kind: 'could-not', why: end.why === 'other-account' ? T.accountChanged : T.accountUnread, openSite: true }
       : NOT_THE_ROW.includes(end.why) ? { kind: 'could-not', why: end.why === 'earlier-unknown' ? T.inDoubt : fact(BROWSER_WORK_WORDS.stoppedBy[end.why]) } : null
-  if (standing === 'done') return { now: { state: 'done', ...(end?.kind === 'done' && end.business === 'matched' ? {} : { unseen: true as const }) }, stop: end?.kind === 'done' && end.business === 'differs' ? { kind: 'could-not', why: T.differs(g.row) } : g.stop ?? ofEnd }
+  if (standing === 'done') return { now: { state: 'done', ...(end?.kind === 'done' && end.business === 'matched' ? {} : { unseen: true as const }) }, stop: end?.kind === 'done' && (end.business === 'differs' || end.business === 'still-before') ? { kind: 'could-not', why: end.business === 'differs' ? T.differs(g.row) : T.stillBefore(g.row) } : g.stop ?? ofEnd }
   if (bySite) return { now: { state: 'refused', why: T.siteRefused(bySite.status) }, stop: ofEnd }
   const stop = g.stop ?? ofEnd ?? (g.ended ? null : { kind: 'could-not', why: fact(g.words || BROWSER_WORK_WORDS.failed) })
   // Let in once, the server never takes this row under this name again.
@@ -241,7 +252,7 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
   let generation = 0
 
   const live = (owner: ListOwner, kept: KeptList, leaving: boolean): Live => {
-    const l: Live = { owner, kept, leaving, driving: null, going: null, key: crypto.randomBytes(32), pressed: new Map(), ask: null, message: null, acting: false }
+    const l: Live = { owner, kept, leaving, driving: null, going: null, looking: null, key: crypto.randomBytes(32), pressed: new Map(), ask: null, message: null, acting: false, inVain: 0 }
     lists.set(owner.cardId, l)
     return l
   }
@@ -456,7 +467,11 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
             }
             return why
           },
-          ended: (e) => { got.ended = e },
+          waits: l.inVain < IN_VAIN_ROWS,
+          ended: (e, inVain = false) => {
+            got.ended = e
+            if (e.reached) l.inVain = inVain ? l.inVain + 1 : 0
+          },
         },
       })).words
     } catch (e) {
@@ -485,17 +500,40 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
   function besideOf(l: Live): NonNullable<BrowserListView['beside']> {
     const { run, task } = l.kept
     const alone = run.person ? listAlone(listEdited(run.table, run.edits), run.person) : null
-    const row = run.phase === 'first' ? -1 : run.table.rows.findIndex((_, i) => run.states[i]?.state !== 'done' && !alone?.has(i))
+    const row = run.phase === 'first' ? -1 : run.table.rows.findIndex((_, i) => run.states[i]?.state !== 'done' && !run.states[i]?.there && !alone?.has(i))
     const seen = Object.values(l.kept.seen)
     const e = row < 0 || seen.length === 0 ? null : listExpected(seen, rowOf(l, row))
     if (!e || 'open' in e) return []
     return listBeside(seen, e.sent).map(({ name, from }) => ('label' in from ? { name, column: task.columns.find(c => c.label === from.label)?.column ?? from.label } : { name, value: from.value }))
   }
 
+  /** What was seen on another day says nothing of today. */
+  const stale = (l: Live) => l.kept.look?.state === 'seen' && l.kept.run.phase !== 'finished' && new Date(l.kept.look.at).toDateString() !== new Date(now()).toDateString()
+
+  /** Before a row goes: what is at the site already stays out. Seen or not, the list goes on; stopped meanwhile, it is looked at anew. */
+  async function lookFirst(l: Live): Promise<void> {
+    const { task, run } = l.kept
+    const table = listEdited(run.table, run.edits)
+    const cut = new AbortController()
+    l.looking = cut
+    tell(l)
+    const got = await deps.look({ companyId: l.owner.companyId, conversationId: task.conversationId, site: task.site, task: task.task, table, signal: cut.signal }).catch(() => null)
+    l.looking = null
+    const after = l.kept.run
+    if (cut.signal.aborted || after.phase === 'stopped' || lists.get(l.owner.cardId) !== l) return
+    if (!got) { set(l, after, { look: { state: 'not-seen' } }); return }
+    const { there, ...seen } = got
+    // Seen another day and not now: what was put right of it stays so.
+    const past = l.kept.look?.state === 'seen' ? Object.entries(l.kept.look.changed).filter(([row]) => after.states[Number(row)]?.there && !(row in there)) : []
+    const changed = putRight({}, table, listEdited(after.table, after.edits))
+    set(l, markThere(after, there, row => row in changed), { look: { state: 'seen', at: new Date(now()).toISOString(), ...seen, changed: { ...Object.fromEntries(past), ...changed } } })
+  }
+
   /** Row after row until it is through, stands still, or waits for the member. */
   function drive(l: Live): void {
     if (l.driving) return
     l.driving = (async () => {
+      if (l.kept.look?.state === 'looking' || stale(l)) await lookFirst(l)
       for (let row = nextRow(l.kept.run); row !== null && lists.get(l.owner.cardId) === l; row = nextRow(l.kept.run)) {
         l.kept = { ...l.kept, run: sending(l.kept.run, row) }
         tell(l)
@@ -520,6 +558,15 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
 
   /** The one press for the rest. */
   async function pressAll(l: Live): Promise<string | null> {
+    if (stale(l)) {
+      const { run } = l.kept
+      const out = () => l.kept.run.table.rows.filter((_, row) => !waits(l.kept.run, row)).length
+      const were = out()
+      await lookFirst(l)
+      if (l.kept.run.phase === 'stopped' || lists.get(l.owner.cardId) !== l) return null
+      // The press stands for what was in front of the member: sent on only when that is still so.
+      if (l.kept.look?.state !== 'seen' || out() !== were || l.kept.run.phase !== 'rest' || l.kept.run.edits !== run.edits) return ALREADY_THERE_WORDS.lookedAnew
+    }
     const before = l.kept.run
     const next = pressRest(before)
     if (next === before || next.pressed.length > BROWSER_REQUEST_PRESSES.list.max) return T.notNow
@@ -583,7 +630,9 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
   /** Cells and choices put right on the card, before a press. */
   function edit(l: Live, edits: ListEdits): string | null {
     const { run } = l.kept
-    if (run.ended || (run.phase !== 'rest' && run.phase !== 'finished')) return T.notNow
+    // While the site is looked at nothing is sent yet: values may be put right, and no row is chosen before what is seen is said.
+    const looking = l.looking !== null
+    if (run.ended || (run.phase !== 'rest' && run.phase !== 'finished' && !(looking && run.phase === 'first')) || (looking && Object.entries(edits.go).some(([row, go]) => go && run.edits.go[Number(row)] !== true))) return T.notNow
     for (const [r, cells] of Object.entries(edits.cells)) {
       const at = Number(r)
       for (const [c, v] of Object.entries(cells)) {
@@ -595,7 +644,11 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
     // …also one left out here: what was sent must stay known (`sharedWith`).
     for (const [r, cells] of Object.entries(run.edits.cells)) if (run.states[Number(r)]?.state === 'done' && Object.entries(cells).some(([c, v]) => edits.cells[Number(r)]?.[Number(c)] !== v)) return T.notNow
     if (Object.keys(edits.go).some(r => run.table.rows[Number(r)] === undefined)) return T.notNow
-    set(l, { ...run, edits })
+    const { look } = l.kept
+    const [was, is] = [listEdited(run.table, run.edits), listEdited(run.table, edits)]
+    // Seen before and not when looked at anew: what is put right stays so.
+    const changed = look?.state === 'seen' ? putRight(look.changed, was, is) : { ...Object.fromEntries(Object.entries(run.states).filter(([, s]) => s.there?.fixed).map(([row]) => [row, []])), ...putRight({}, was, is) }
+    set(l, editedBy(run, edits, changed), look?.state === 'seen' ? { look: { ...look, changed } } : {})
     return null
   }
 
@@ -608,7 +661,7 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
     return {
       ...(accountUnchecked(run, l.kept.account) ? { accountUnchecked: true as const } : {}),
       ...(beside.length > 0 ? { beside } : {}), ...(task.file ? { file: task.file } : {}),
-      title: task.task, siteLabel: task.site, verb: run.person?.verb ?? LIST_VERB, table: run.table, edits: run.edits, states: run.states, phase: run.phase, ...(run.person ? { person: run.person } : {}), ...(run.ended ? { ended: true as const } : {}), busy: l.acting, leftOut: [...task.leftOut],
+      title: task.task, siteLabel: task.site, verb: run.person?.verb ?? LIST_VERB, table: run.table, edits: run.edits, states: run.states, phase: run.phase, ...(l.looking ? { look: { state: 'looking' as const } } : l.kept.look ? { look: l.kept.look } : {}), ...(run.person ? { person: run.person } : {}), ...(run.ended ? { ended: true as const } : {}), busy: l.acting, leftOut: [...task.leftOut],
       ...(run.stop ? { stop: run.stop } : {}), ...(l.message ? { message: l.message } : {}), ...(l.leaving ? { leaving: true as const } : {}),
       ...(l.kept.respelled ? { respelled: Object.entries(l.kept.respelled).map(([c, r]) => ({ column: run.table.columns[Number(c)], ...r })) } : {}),
       ...(row === undefined ? {} : { first: { row, ...(run.phase === 'each' ? { nth: (run.each ?? []).filter(r => !waits(run, r)).length, of: run.each?.length ?? 0 } : { nth: run.firstDone + 1 }), places, ...(run.states[row].why ? { why: run.states[row].why } : {}) } }),
@@ -663,7 +716,7 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
           conversationId: input.conversationId, companyRoot: input.companyRoot, site: input.site, skill: input.skill, task: input.task, said: [...input.said],
           columns: placed, foreign, changed, ...(input.given?.own ? { copied: true as const } : {}), ...(input.given?.byAi ? { byAi: true as const } : {}), ...(input.given?.why ? { noCopy: input.given.why } : {}), ...(input.file ? { file: input.file } : {}), leftOut: input.table.columns.filter((_, i) => !columns.some(c => c.at === i)),
         },
-        run: leftOutBefore(startList(table, () => crypto.randomUUID()), before), seen: {}, doubt: null, since: new Date(now()).toISOString(),
+        run: leftOutBefore(startList(table, () => crypto.randomUUID()), before), seen: {}, doubt: null, since: new Date(now()).toISOString(), look: { state: 'looking' },
       }
       // What cannot be kept (no OS keychain) is not begun: one by one, the member presses for each and nothing is to be remembered.
       if (!deps.store.save(owner, kept)) return no(T.oneByOne)
@@ -695,10 +748,11 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
       const l = find(companyId, cardId)
       if (!l) return { ok: false, message: T.gone }
       if (action.do === 'pause') {
-        if (['running', 'first', 'each'].includes(l.kept.run.phase)) {
+        if (l.looking || ['running', 'first', 'each'].includes(l.kept.run.phase)) {
           set(l, stopped(l.kept.run, { kind: 'person' }))
           // What was let go is waited for; a row still being entered is put back.
           if (l.going && !l.going.let) l.going.cut.abort()
+          l.looking?.abort()
         }
         return { ok: true, view: viewOf(l) }
       }
@@ -736,6 +790,8 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
             if (accountUnchecked(l.kept.run, l.kept.account) && !action.sameAccount) break
             if (stop?.kind === 'person' || stop?.kind === 'login') set(l, goOn(l.kept.run))
             else set(l, again(l.kept.run), stop?.kind === 'could-not' && stop.firsts ? { seen: {} } : {})
+            // Not seen, and nothing has gone in: looked at again.
+            if (l.kept.look?.state === 'not-seen' && !Object.values(l.kept.run.states).some(s => s.state !== 'todo')) set(l, l.kept.run, { look: { state: 'looking' } })
             drive(l)
           }
         }
@@ -758,7 +814,7 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
     /** Sign-out: nothing of the previous account goes on or stays in memory (the disk keeps it, for them alone). */
     clear(): void {
       generation++
-      for (const l of lists.values()) if (l.going && !l.going.let) l.going.cut.abort()
+      for (const l of lists.values()) { if (l.going && !l.going.let) l.going.cut.abort(); l.looking?.abort() }
       lists.clear()
       read.clear()
     },
