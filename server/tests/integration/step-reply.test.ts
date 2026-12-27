@@ -77,7 +77,7 @@ const recordOf = async (type: string, assignee: string | null = sato.userId) => 
   return r.value.record.id as string
 }
 /** The person writes to the customer about the record in ACB and sends it. Answers the number the mail went out with. */
-async function mailed(recordId: string, to = [CUSTOMER]): Promise<{ id: string; number: string }> {
+async function mailed(recordId: string, to = [CUSTOMER], awaited = false): Promise<{ id: string; number: string }> {
   later()
   const colleague = (await good(sato.userId, 'POST', '/outbound-recipients', { bundleId: recordId })).recipients.find((r: Json) => r.email === EMAILS['sr-tanaka'])
   const draft = (await good(sato.userId, 'POST', '/outbound', { bundleId: recordId, toRefs: [colleague.ref], subject: `お伺い ${++n}`, body: 'ご都合はいかがでしょうか' })).draft
@@ -85,7 +85,7 @@ async function mailed(recordId: string, to = [CUSTOMER]): Promise<{ id: string; 
   for (const email of to) refs.push((await good(sato.userId, 'POST', `/outbound/${draft.id}/recipients`, { email })).recipient.ref)
   const ready = (await good(sato.userId, 'PUT', `/outbound/${draft.id}`, { expectedVersion: draft.version, toRefs: refs })).draft
   expect(ready.answerRead).toBe(true)
-  const sent = await good(sato.userId, 'POST', `/outbound/${draft.id}/send`, { hash: ready.hash })
+  const sent = await good(sato.userId, 'POST', `/outbound/${draft.id}/send`, { hash: ready.hash, ...(awaited ? { awaitReply: { until: ready.awaitReply.defaultUntil } } : {}) })
   expect(sent.outcome).toBe('sent')
   const raw = google.sent.at(-1)!.raw
   return { id: draft.id, number: /^Message-ID:\s*(<[^>]+>)/im.exec(raw)![1] }
@@ -337,6 +337,20 @@ describe('its draft', () => {
     const sent = await good(sato.userId, 'POST', `/outbound/${draft.id}/send`, { hash: (await good(sato.userId, 'GET', `/outbound/${draft.id}`)).draft.hash })
     expect(sent.outcome).toBe('sent')
     expect(/^In-Reply-To:\s*(\S+)/im.exec(google.sent.at(-1)!.raw)![1]).toBe(`<${came}@outside.example>`)
+  })
+
+  it('an answer the person had asked to be told of: the same request is theirs to look at once the step drafted, and one alone', async () => {
+    const { number } = await mailed(await recordOf(ENTRY.type), [CUSTOMER], true)
+    const requests = () => db.prepare("SELECT s.record_id AS id, s.state FROM record_state s JOIN records r ON r.company_id = s.company_id AND r.id = s.record_id WHERE s.company_id = ? AND r.type = 'reply_request' ORDER BY r.rowid").all(CO) as Json[]
+    const mine = requests().at(-1)!
+    expect(mine.state).toBe('waiting_reply')
+    await comes([number])
+    expect(requests().at(-1)).toEqual({ id: mine.id, state: 'checking' })
+    const b = await begin()
+    const [to] = (await b.ai('POST', '/outbound-recipients', {})).body.data.recipients
+    expect((await b.ai('POST', '/outbound', { toRefs: [to.ref], subject: 'Re: お伺い', body: 'お送りください。' })).status).toBeLessThan(300)
+    await b.finish()
+    expect(requests().at(-1)).toEqual({ id: mine.id, state: 'open' })
   })
 
   it('one for one answer, though its AI asks twice at once; and the one an earlier answer had is not the next run\'s', async () => {

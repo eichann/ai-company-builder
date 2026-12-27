@@ -214,8 +214,8 @@ describe('what is heard', () => {
 
   it('what another connection of the same service said is not this one\'s; what arrived is told to nobody but its own run', async () => {
     const b = await begun(ORDER)
-    expect(services.stepArrivals.signal(mika, b.run.id).ok).toBe(true)
-    expect(services.stepArrivals.signal(ren, b.run.id).body.code).toBe('ARRIVAL_NOT_FOUND')
+    expect((await services.stepArrivals.signal(mika, b.run.id)).ok).toBe(true)
+    expect((await services.stepArrivals.signal(ren, b.run.id)).body.code).toBe('ARRIVAL_NOT_FOUND')
     await record(ORDER, 'moved-on', mika.userId)
     await deliver(ORDER, 'moved-on')
     sweep()

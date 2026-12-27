@@ -246,7 +246,8 @@ export function createInboxTriage(ctx: InboxContext, ownReply: { replyCheckTasks
       const refused = (moved: { ok: true } | { ok: false; reason: string }) => { if (!moved.ok) logWarn('inbox', 'a drafted reply was not handed over', { reason: logCode(moved.reason) }) }
       const existing = replyRequestsOf(handle, recordId).filter(r => r.fields.assignee === member.userId)
       for (const r of existing) {
-        if (r.state !== 'preparing' && r.state !== 'checking') continue
+        // One their answer was awaited by: it moved to 確かめ中 when the answer came.
+        if (r.state !== 'checking') continue
         const moved = deps.writer.transition(member.companyId, { recordId: r.id, action: INBOX_ACTIONS.draftedByStep, expectedVersion: r.version, to: 'open', fields: { next_actor: member.userId }, ...by, notify: [member.userId] })
         refused(moved)
       }
