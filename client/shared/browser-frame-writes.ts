@@ -16,7 +16,7 @@
  */
 import { outsideValue, type OutsideValue } from '../../shared/core/outside-text'
 import { browserFrameMismatch, browserFramePathFits, browserAdhocWritesProblem, type BrowserFrameMismatch, type BrowserFrameRequest, type BrowserMadeIds } from '../../shared/core/browser-frame-match'
-import { BROWSER_CONFIRM_BUTTON_DEFAULT, browserConfirmUnexplained, BROWSER_SKILL_LIMITS, browserReceiptIn, browserSkillDeclarationFrom, browserSkillQueryWords, browserSkillWriteDoes, browserSkillWriteLine, isBrowserSkillReceipt, type BrowserSkillWrite } from '../../shared/core/browser-skill'
+import { BROWSER_CONFIRM_BUTTON_DEFAULT, browserConfirmUnexplained, BROWSER_SKILL_LIMITS, browserReceiptIn, browserOverrideMethod, browserSkillDeclarationFrom, browserSkillQueryWords, browserSkillWriteDoes, browserSkillWriteLine, isBrowserSkillReceipt, type BrowserSkillWrite } from '../../shared/core/browser-skill'
 import { isSecretFieldName, isSensitiveFieldName } from '../../shared/core/browser-recording'
 import { BROWSER_PROMISE_LIMITS, browserOpenSegments, browserPathSegments, browserPromiseImplicitField, browserPromiseLabelKey, browserPromiseValueKey, browserValueText, type BrowserPermitCheck, type BrowserPromiseBroken, type BrowserPromiseFrame } from '../../shared/core/browser-run-promise'
 import { browserRunAddressPattern, browserRunWriteMethod, type BrowserRunWriteOutcome, type BrowserRunWriteStep } from '../../shared/core/browser-run-log'
@@ -559,7 +559,8 @@ export function frameRequestFor(frame: Pick<WorkFrame, 'fields'>, shape: HeldWri
     const values = shape.fields.get(name)
     if (!values) continue
     if (values.length !== 1) return null
-    fields[name] = values[0]
+    // Told by the method's one name: a server of before compares it as the frame spells it.
+    fields[name] = name === '_method' ? browserOverrideMethod(values[0]) : values[0]
   }
   return { method: shape.method, path: shape.query === null ? shape.path : `${shape.path}?${shape.query}`, fields }
 }
@@ -815,10 +816,9 @@ function unreadOf(v: unknown, items: number): number[] | null {
 
 /**
  * An ad-hoc plan's write as the start sends it (`POST /browser-frame-runs { plan }`): written as `browser.yaml` writes are,
- * so **no `query` key** — an AI-written plan never carries one (`browserAdhocWritesProblem`), and the server's strict
- * parser refuses even `query: null`.
+ * so **no `query` key when the address has none**: the server's strict parser refuses even `query: null`.
  */
-export type AdhocPlanWrite = Omit<BrowserSkillWrite, 'query'>
+export type AdhocPlanWrite = Omit<BrowserSkillWrite, 'query'> & { query?: string }
 
 /**
  * The operator's answer in a write run: one of the window tools' actions (`parseBrowseAnswer`, the same rules), or — in
@@ -862,7 +862,7 @@ export function parseWorkAnswer(text: string, ctx: { snapshot: BrowserPageSnapsh
     if (ctx.adhoc) {
       const parsed = browserSkillDeclarationFrom({ domain: ctx.domain, writes: v.writes })
       if (!parsed.ok || browserAdhocWritesProblem(parsed.declaration.writes)) return { problem: 'plan-writes' }
-      writes = parsed.declaration.writes.map(w => ({ method: w.method, path: w.path, max: w.max, fields: { ...w.fields } }))
+      writes = parsed.declaration.writes.map(w => ({ method: w.method, path: w.path, ...(w.query !== null ? { query: w.query } : {}), max: w.max, fields: { ...w.fields } }))
     } else if (v.writes !== undefined && v.writes !== null) return { problem: 'plan-writes' }
     const targets = planTargetsOf(v.targets)
     return withNotes({ do: 'plan', summary, affects, values, writes, unread, ...(targets.length > 0 ? { targets } : {}) })
@@ -1025,7 +1025,7 @@ export const BROWSER_OPERATOR_WORK_PREVIEW_PROMPT = [
   '下見なので読むだけ。変えるボタンは押さない。',
   WORK_PLAN_VALUES_LINE,
   WORK_PLAN_TARGETS_LINE,
-  'writes は frames が null のときだけ [{"method":"POST|PUT|PATCH|DELETE","path":"/<決まった語で始まる。数字は {n}、ほかの1区切りは {x}>","max":<1〜20>}]。書く画面を下見で開き、送るボタンの sendsTo（そのボタンの送り先）のとおりに書く。sendsTo に _method があれば "fields":{"_method":"<その値>"} も足す。',
+  'writes は frames が null のときだけ [{"method":"POST|PUT|PATCH|DELETE","path":"/<決まった語で始まる。数字は {n}、ほかの1区切りは {x}>","max":<1〜20>}]。書く画面を下見で開き、送るボタンの sendsTo（そのボタンの送り先）のとおりに書く。sendsTo に query があれば "query":"<その値>" を、_method があれば "fields":{"_method":"<その値>"} を足す。',
   WORK_SOURCE_LINE(false),
   WORK_STOP_WHEN(false),
   ...COMMON_LINES,
@@ -1378,6 +1378,7 @@ export const BROWSER_WORK_WORDS = {
     'site-window-login': '止まりました：サイトが開いた小窓での確認（ログインなど）が要るため、AI はここから先へ進めません。サイトにログインし直してから、もう一度頼んでください。それでも同じなら、いつものブラウザで続きを進めてください。',
     'other-account': '止まりました：サイトに入っている人が、作業を始めたときと違っていたので、送る前に止めました。元の人でサイトにログインし直してから、もう一度頼んでください。',
     'account-unread': '止まりました：サイトにだれが入っているかを読み取れなかったので、送る前に止めました（違う人とは限りません）。サイトを開いて、ログインした後の画面が出るか確かめてから、もう一度頼んでください。',
+    'form-address': '始めませんでした：このサイトの送るボタンは、送り先の書き方が今のアプリでは扱えない形です。サイトには何も書いていません。同じ頼みをもう一度しても同じです。いつものブラウザで、ユーザーに送ってもらってください。',
   } satisfies Record<WorkStopReason, string>,
   /** Beside the operator's own reason (`refusedWrite`), on the card and to the AI. */
   alsoRefused: 'その前に、承認した範囲に合わない書き込みがあり、送らずに止めています。',

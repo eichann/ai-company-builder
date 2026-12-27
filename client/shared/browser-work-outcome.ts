@@ -33,7 +33,7 @@ import type { BrowserRunWriteOutcome } from '../../shared/core/browser-run-log'
 export const WORK_STOP_REASONS = [
   'not-found', 'need-login', 'need-person', 'blocked', 'refused', 'not-approved', 'network', 'stop-button', 'ai-stopped', 'timeout',
   'rounds', 'window-closed', 'context-changed', 'operator', 'server-refused', 'earlier-done', 'earlier-unknown', 'read-back',
-  'steps-unsealed', 'steps-too-large', 'steps-missing', 'steps-changed', 'draft-steps-missing', 'draft-steps-changed', 'site-window-login', 'other-account', 'account-unread',
+  'steps-unsealed', 'steps-too-large', 'steps-missing', 'steps-changed', 'draft-steps-missing', 'draft-steps-changed', 'site-window-login', 'other-account', 'account-unread', 'form-address',
 ] as const
 export type WorkStopReason = typeof WORK_STOP_REASONS[number]
 

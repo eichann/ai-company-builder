@@ -14,7 +14,6 @@ import type { BrowserLinesAnswer, BrowserRunsApi } from './lines-api'
 import { sendEnd, type PendingEnds } from './pending-ends'
 import { NO_PAGE_WRITES, operatePage, type PageAttach, type PageOperationEnd, type PageTask } from './page-operation'
 import type { PreviewOperator, PreviewOperatorCli } from './preview'
-import type { SeenPlaces } from '../../../shared/browser-plan-targets'
 import type { Pointed } from '../../../shared/browser-point'
 import { safeLog, type SafeLog, logId, logCode } from '../../app-log'
 import { runLogFor } from './run-log'
@@ -65,8 +64,8 @@ export interface OperatorRun {
   frameRunId: string | null
   /** Told when the app stops operating this run (its deadline), once it started. */
   onDeadline?: (at: number) => void
-  /** The preview: told of each page the operator is shown. */
-  places?: SeenPlaces
+  /** Told of each page the operator is shown. */
+  onPage?: (page: BrowserPageSnapshot) => void
   /** Awaited once the window is entered, before the operator's first look (the work reads the account marker here). */
   onEntered?: () => Promise<void>
   cut: AbortController
@@ -288,7 +287,7 @@ export function createOperatorRuns(deps: OperatorDeps) {
         },
         task: {
           host: o.host, items: o.items.length, values: o.person.values,
-          material: turn => (o.places?.saw(turn.page), workMaterial({
+          material: turn => (o.onPage?.(turn.page), workMaterial({
             phase: o.phase, request: o.task, person: o.person, skill: o.skill, items: o.items, steps: o.steps, plan: o.plan,
             frames: typeof o.frames === 'function' ? o.frames() : o.frames, writes: writer?.seen() ?? [], files: o.attach?.labels ?? o.files,
             personSends: o.holdsForPerson && writer ? personSendsNow(writer) : [], ...turn,

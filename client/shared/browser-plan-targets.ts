@@ -55,7 +55,7 @@ export function createSeenPlaces() {
       words(name) !== '' && (at(pages, bare(address), name) || at(names, bare(address), name)) && ![...names.keys()].some(a => another(a) && at(names, a, name)),
   }
 }
-export type SeenPlaces = ReturnType<typeof createSeenPlaces>
+type SeenPlaces = ReturnType<typeof createSeenPlaces>
 
 /** The number of the item an address shows, as a write frame would carry it; null: not one of the frame's items. */
 function itemOf(frame: string, address: string): string | null {

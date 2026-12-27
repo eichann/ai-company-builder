@@ -173,7 +173,7 @@ export const BROWSER_FRAME_WORDS = {
   mismatch: 'この書き込みは、計画の送り先の枠に合いません（送りません）',
   widePlan: '計画の送り先が広すぎます。送り先は決まった言葉で始まるアドレスにしてください',
   madePlan: '「この作業で作ったものにだけ書く」指定は、承認された会社の Skill でだけ使えます',
-  queryPlan: '送り先のアドレスの ? のあと（query）の指定は、承認された会社の Skill でだけ使えます',
+  queryPlan: '送り先のアドレスの ? のあと（query）は、決まった値のときだけ使えます',
   confirmPlan: '「ACB で人が押してから送る」指定は、承認された会社の Skill でだけ使えます',
   personPressNotYet: 'この Skill は、送る前に ACB で人が中身を見て押す形です。アプリを新しくすると使えます',
   personPressWhole: 'この手順は、送る欄を全部カードで見てから押す形です。アプリを新しくすると使えます',

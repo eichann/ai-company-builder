@@ -11,7 +11,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import {
-  BROWSER_SKILL_LIMITS, browserMadeFrom, browserSkillDomainProblem, browserSkillFrames, browserSkillQueryProblem, browserSkillWriteLine, isBrowserSkillPath,
+  BROWSER_SKILL_LIMITS, browserMadeFrom, browserSkillDeclarationFrom, browserSkillDomainProblem, browserSkillFrames, browserSkillQueryProblem, browserSkillWriteDoes, browserSkillWriteLine, isBrowserSkillPath,
   parseBrowserSkillDeclaration, parseBrowserSkillPath, browserSkillRef,
 } from '../../../shared/core/browser-skill'
 
@@ -121,7 +121,11 @@ describe('browser.yaml', () => {
     expect(problemOf(w('POST', 'DELETE'))).toBeNull()
     expect(problemOf(w('PUT', 'DELETE'))).toBe('bad-override')
     expect(problemOf(w('POST', 'GET'))).toBe('bad-override')
-    expect(problemOf(w('POST', 'delete'))).toBe('bad-override')
+    expect(problemOf(w('POST', 'deleted'))).toBe('bad-override')
+    // However it is cased, a delete is a delete: kept, compared and said as one.
+    const small = browserSkillDeclarationFrom({ domain: 'shop.example.test', writes: [{ method: 'POST', path: '/x', max: 1, fields: { _method: 'delete' } }] })
+    expect(small.ok && small.declaration.writes[0].fields).toEqual({ _method: 'DELETE' })
+    expect(small.ok && browserSkillWriteDoes(small.declaration.writes[0])).toBe('消す')
   })
 
   it('no login, CSRF or session field may be fixed, and values are plain', () => {
