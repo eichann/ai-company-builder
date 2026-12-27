@@ -114,6 +114,7 @@ export const BROWSER_LIST_TOOL_WORDS = Object.freeze({
   accountUnread: 'サイトにどのアカウントでログインしているか、読み取れませんでした（違うアカウントとは限りません）。その行は送っていません。サイトを開いて、ログインした後の画面が出るか確かめてください',
   notKept: 'どこまで入れたかを、この PC に残せませんでした',
   differs: (row: number) => `${row + 1}行目が、送った値と違って入っているかもしれません。サイトで見てください`,
+  stillBefore: (row: number) => `${row + 1}行目は送りましたが、読み直しても、まだ送る前の値のままです。入ったかは分かりません。サイトで見てください`,
   personSends: 'この手順は、1件ずつ中身を確かめて送る決まりです。管理者が管理画面の「Skill の承認」で「まとめて押せるようにする」を選ぶと、まとめて押せるようになります。',
   /** A file goes with it: no admin's choice changes that. */
   sendsFile: 'この手順はファイルも送るので、1件ずつ中身を確かめて送ります。',
