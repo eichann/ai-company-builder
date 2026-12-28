@@ -122,8 +122,13 @@ export async function openRowsList(o: {
       const say = (o: Record<string, unknown>) => { answers.push(String(o.do)); return { ok: true as const, text: JSON.stringify(o) } }
       const el = (name: string) => m.page.elements.find(e => e.name.outside === name)
       const through = m.page.text.outside.includes(subject.done)
-      // The look left the window at the site's list.
-      if (m.history.length === 0 && !through && !el(subject.submit)) return say({ do: 'go', path: subject.page })
+      // The look left the window at the site's list. A page already known to stop the work is not navigated away from first.
+      if (m.history.length === 0 && !through && !el(subject.submit)) {
+        const first = m.person.values.find(v => !filled.has(v.label))
+        const why = first ? o.stops?.(first.value) : null
+        if (why) return say({ do: 'stop', why, unread: [] })
+        return say({ do: 'go', path: subject.page })
+      }
       if (sent) return through ? say({ do: 'done', result: subject.done, unread: [] }) : say({ do: 'stop', why: 'blocked', unread: [] })
       if (through && el(subject.more)) return say({ do: 'click', ref: el(subject.more)!.ref })
       const next = m.person.values.find(v => !filled.has(v.label))
@@ -203,7 +208,15 @@ export async function openRowsList(o: {
           timer = setTimeout(() => reject(new Error(`the list is stuck: ${JSON.stringify([v?.phase, rowStates(v), v?.stop, answers.slice(-5)])}`)), STUCK_MS)
         })
         try {
-          if (!v || on.until?.(v) || (!v.busy && (v.phase === 'finished' || v.phase === 'stopped'))) return v
+          if (!v || on.until?.(v)) return v
+          const through = (x: BrowserListView) => !x.busy && !x.checking && (x.phase === 'finished' || x.phase === 'stopped')
+          if (through(v)) {
+            // The last row's end is told before the driver's next small step starts the after-send look. Let that step begin first.
+            await new Promise<void>(resolve => setImmediate(resolve))
+            const now = view()
+            if (now && through(now)) return now
+            continue
+          }
           if (!v.busy && v.first?.places) {
             on.first?.(v)
             await act({ do: 'first', row: v.first.row, pressed: true })

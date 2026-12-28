@@ -36,16 +36,29 @@ const dir = makeTempDir('acb-choices-')
 after(() => fs.rmSync(dir, { recursive: true, force: true }))
 
 /** The site: its page over the real scripts, and what it was sent. `offers`: what the page offers for the n-th row. */
-function siteOf(subject: Subject, kind: Kind, offers: (row: number) => readonly Option[], over: { beforeSend?: (document: Document, row: number) => void; confirms?: true; /** Fields of the form's own that the table says nothing of. */ also?: string; /** A field before it whose choice decides what this one offers. */ group?: { label: string; of: Readonly<Record<string, readonly Option[]>> } } = {}) {
+function siteOf(subject: Subject, kind: Kind, offers: (row: number) => readonly Option[], over: {
+  beforeSend?: (document: Document, row: number) => void
+  confirms?: true
+  /** Fields of the form's own that the table says nothing of. */
+  also?: string
+  /** A field before it whose choice decides what this one offers. */
+  group?: { label: string; of: Readonly<Record<string, readonly Option[]>> }
+  /** The n-th row's page is a login page instead, with a field of the same name. */
+  login?: (row: number) => boolean
+  loginOffers?: (row: number) => readonly Option[]
+  /** The lines the site's own list shows of what it received. */
+  list?: (raw: ReadonlyArray<{ path: string; body: string }>) => readonly string[]
+} = {}) {
   type Window = JSDOM['window'] & { __acbBrowse?: HTMLElement[] }
   let w!: Window
   let row = 0
   const raw: Array<{ path: string; body: string }> = []
   let group = ''
   const offered = () => (over.group ? over.group.of[group] ?? [] : offers(row))
-  const field = () => (kind === 'select'
-    ? `<select name="what" aria-label="${subject.what}"><option value="">選んでください</option>${offered().map(([v, t]) => `<option value="${v}">${t}</option>`).join('')}</select>`
-    : `<fieldset aria-label="${subject.what}">${offered().map(([v, t]) => `<label><input type="radio" name="what" value="${v}">${t}</label>`).join('')}</fieldset>`)
+  const fieldFor = (options: readonly Option[]) => (kind === 'select'
+    ? `<select name="what" aria-label="${subject.what}"><option value="">選んでください</option>${options.map(([v, t]) => `<option value="${v}">${t}</option>`).join('')}</select>`
+    : `<fieldset aria-label="${subject.what}">${options.map(([v, t]) => `<label><input type="radio" name="what" value="${v}">${t}</label>`).join('')}</fieldset>`)
+  const field = () => fieldFor(offered())
   const load = (body: string) => {
     w = new JSDOM(`<!doctype html><html><body>${body}</body></html>`, { runScripts: 'outside-only', url: `https://${HOST}/entry` }).window as Window
     // jsdom has no layout: every element a small box on screen.
@@ -56,7 +69,18 @@ function siteOf(subject: Subject, kind: Kind, offers: (row: number) => readonly 
     Object.defineProperty(w.HTMLElement.prototype, 'innerText', { get(this: HTMLElement) { return this.textContent } })
   }
   const groups = () => (over.group ? `<select name="group" aria-label="${over.group.label}"><option value="">選んでください</option>${Object.keys(over.group.of).map((g, i) => `<option value="g${i}">${g}</option>`).join('')}</select>` : '')
-  const form = () => { group = ''; load(`<form><label>${subject.who}<input name="who" aria-label="${subject.who}"></label>${groups()}<span id="what">${field()}</span>${over.also ?? ''}<button type="button" id="send">登録</button></form>`) }
+  const form = () => {
+    group = ''
+    if (over.login?.(row)) load(`<form><label>合言葉<input type="password" name="password"></label>${fieldFor(over.loginOffers?.(row) ?? offered())}</form>`)
+    else load(`<form><label>${subject.who}<input name="who" aria-label="${subject.who}"></label>${groups()}<span id="what">${field()}</span>${over.also ?? ''}<button type="button" id="send">登録</button></form>`)
+  }
+  const list = () => {
+    const lines = over.list?.(raw) ?? raw.map((r) => {
+      const p = new URLSearchParams(r.body)
+      return `${p.get('who')} | ${p.get('what')}`
+    })
+    load(`<pre>一覧\n${lines.join('\n')}</pre>`)
+  }
   let hooks: Parameters<BrowserBrowseSurface['enter']>[1]
   let seen: PageChoices = new Map()
   const look = () => { const now = readPageChoices(w.eval(BROWSER_CHOICES_SCRIPT)); if (now) seen = choicesAfter(seen, now); return seen }
@@ -66,6 +90,11 @@ function siteOf(subject: Subject, kind: Kind, offers: (row: number) => readonly 
     async snapshot() { look(); return readBrowserPageSnapshot(w.eval(BROWSER_SNAPSHOT_SCRIPT), HOST) },
     choices: () => seen,
     async act(a) {
+      if (a.do === 'go') {
+        if (a.path === '/entry') form()
+        else list()
+        return { outcome: 'ok' }
+      }
       if (!('ref' in a) || a.ref === undefined) return { outcome: 'ok' }
       const el = w.__acbBrowse![a.ref] as HTMLInputElement
       if (a.do === 'type') el.value = a.text
@@ -104,9 +133,9 @@ function siteOf(subject: Subject, kind: Kind, offers: (row: number) => readonly 
 
 type Match = NonNullable<Parameters<typeof openRowsList>[0]['match']>
 let n = 0
-async function listOf(subject: Subject, site: ReturnType<typeof siteOf>, words: readonly string[], showAll = false, choose?: (value: string) => string, match?: Match, stops?: (value: string) => string | null) {
+async function listOf(subject: Subject, site: ReturnType<typeof siteOf>, words: readonly string[], showAll = false, choose?: (value: string) => string, match?: Match, stops?: (value: string) => string | null, o: { csv?: string; kept?: string } = {}) {
   const list = await openRowsList({
-    shell: site.shell as never, sites: { rows: site.raw } as never, dir, name: `choices-${++n}`, waits: { writeStartMs: 5, pressGapMs: 10 }, ...(choose ? { choose } : {}), ...(match ? { match } : {}), ...(stops ? { stops } : {}),
+    shell: site.shell as never, sites: { rows: site.raw } as never, dir, name: `choices-${++n}`, waits: { writeStartMs: 5, pressGapMs: 10 }, ...(choose ? { choose } : {}), ...(match ? { match } : {}), ...(stops ? { stops } : {}), ...(o.csv ? { csv: o.csv } : {}), ...(o.kept ? { kept: o.kept } : {}),
     subject: {
       page: '/entry', bind: { who: subject.who, what: subject.what }, submit: '登録', done: '登録しました', more: 'もう1件', ...(showAll ? { showAll: true } : {}),
       csv: `${subject.who},${subject.what}\r\n${words.map((what, i) => `見本 ${i + 1},${what}\r\n`).join('')}`, columns: [subject.who, subject.what].map(column => ({ column, label: column })),
@@ -121,14 +150,15 @@ const GROUPED = {
   stock: { who: '管理番号', group: '分類', what: '備品', of: { 映像: ['投影機', '三脚'], 電源: ['延長コード', '電源箱'] } },
 } as const
 const pagesOf = (g: (typeof GROUPED)[keyof typeof GROUPED]) => Object.fromEntries(Object.entries(g.of).map(([name, offers], i) => [name, offers.map((o, k): Option => [`${i + 1}0${k}`, o])]))
-async function groupedOf(g: (typeof GROUPED)[keyof typeof GROUPED], kind: Kind, rows: ReadonlyArray<readonly [group: string, what: string]>, o: { match?: Match; of?: Record<string, readonly Option[]>; choose?: (v: string) => string } = {}) {
+async function groupedOf(g: (typeof GROUPED)[keyof typeof GROUPED], kind: Kind, rows: ReadonlyArray<readonly [group: string, what: string]>, o: { match?: Match; of?: Record<string, readonly Option[]>; choose?: (v: string) => string; list?: (raw: ReadonlyArray<{ path: string; body: string }>) => readonly string[]; kept?: string; who?: readonly string[] } = {}) {
   const of = o.of ?? pagesOf(g)
-  const site = siteOf({ who: g.who, what: g.what, offers: [] } as never, kind, () => [], { group: { label: g.group, of } })
+  const site = siteOf({ who: g.who, what: g.what, offers: [] } as never, kind, () => [], { group: { label: g.group, of }, ...(o.list ? { list: o.list } : {}) })
+  const names = o.who ?? rows.map((_, i) => `見本 ${i + 1}`)
   const list = await openRowsList({
-    shell: site.shell as never, sites: { rows: site.raw } as never, dir, name: `grouped-${++n}`, waits: { writeStartMs: 5, pressGapMs: 10 }, ...(o.match ? { match: o.match } : {}), ...(o.choose ? { choose: o.choose } : {}),
+    shell: site.shell as never, sites: { rows: site.raw } as never, dir, name: `grouped-${++n}`, waits: { writeStartMs: 5, pressGapMs: 10 }, ...(o.match ? { match: o.match } : {}), ...(o.choose ? { choose: o.choose } : {}), ...(o.kept ? { kept: o.kept } : {}),
     subject: {
       page: '/entry', bind: { who: g.who, group: g.group, what: g.what }, submit: '登録', done: '登録しました', more: 'もう1件',
-      csv: `${g.who},${g.group},${g.what}\r\n${rows.map(([group, what], i) => `見本 ${i + 1},${group},${what}\r\n`).join('')}`, columns: [g.who, g.group, g.what].map(column => ({ column, label: column })),
+      csv: `${g.who},${g.group},${g.what}\r\n${rows.map(([group, what], i) => `${names[i]},${group},${what}\r\n`).join('')}`, columns: [g.who, g.group, g.what].map(column => ({ column, label: column })),
     },
   })
   await list.start()
@@ -170,6 +200,20 @@ for (const [name, subject] of Object.entries(SUBJECTS)) for (const kind of ['sel
     const v = list.view()!
     assert.deepEqual(listTableView(v.table, v.edits, v.states).rows.map(r => [r.goes, r.before]), [a, b, c].map(() => [false, true]))
     assert.equal(site.sent().length, 3)
+  })
+  it('a Skill that names no field: asked again by the number that went, the row stays out', async () => {
+    const site = siteOf(subject, kind, () => numbered(subject.offers))
+    const list = await listOf(subject, site, [a], true)
+    assert.equal((await list.drive())?.phase, 'finished')
+    list.write(`${subject.who},${subject.what}\r\n見本 1,101\r\n`)
+    await list.start()
+    const v = list.view()!
+    try {
+      const row = listTableView(v.table, v.edits, v.states).rows[0]
+      assert.deepEqual([row.before, row.goes, site.sent().length], [true, false, 1], JSON.stringify(v.states))
+    } finally {
+      await list.act({ do: 'pause' })
+    }
   })
   it('a page that asks once more and only repeats the value', async () => {
     const site = siteOf(subject, kind, () => numbered(subject.offers), { confirms: true })
@@ -237,11 +281,69 @@ for (const [name, subject] of Object.entries(SUBJECTS)) for (const kind of ['sel
     const v = await list.drive()
     assert.deepEqual([v?.phase, v?.stop?.kind, site.sent().length], ['stopped', 'login', 2], JSON.stringify([v?.stop, v?.states]))
   })
+  it('a login page\'s choices are never asked about: the list stops for the login before the matching AI hears of them', async () => {
+    const site = siteOf(subject, kind, () => numbered(subject.offers), {
+      login: () => true,
+      loginOffers: () => subject.offers.map((o, i): Option => [String(i + 201), o]),
+    })
+    let asked = 0
+    const list = await listOf(subject, site, [`略${a}`], false, undefined, async q => { asked++; return q.words.map(() => a) }, () => 'need-login')
+    const v = await list.drive()
+    assert.deepEqual([v?.phase, v?.stop?.kind, site.sent(), asked, (v?.chosen ?? []).length, Object.keys(v?.edits.cells ?? {}).length], ['stopped', 'login', [], 0, 0, 0], JSON.stringify([v?.stop, v?.states]))
+  })
+  it('a word that is another choice\'s value is not the row that value went for', async () => {
+    const rowAfter = async (offers: readonly Option[]) => {
+      const site = siteOf(subject, kind, () => offers)
+      const list = await listOf(subject, site, [a])
+      assert.equal((await list.drive())?.phase, 'finished')
+      list.write(`${subject.who},${subject.what}\r\n見本 1,2\r\n`)
+      await list.start()
+      const v = list.view()!
+      const seen = { row: listTableView(v.table, v.edits, v.states).rows[0], sent: site.sent().length, states: v.states }
+      await list.act({ do: 'pause' })
+      return seen
+    }
+    for (const offers of [[['2', a], ['3', '2']], [['2', a], ['3', '2'], ['4', '2']]] as const) {
+      const { row, sent, states } = await rowAfter(offers)
+      assert.deepEqual([row.before, sent], [false, 1], JSON.stringify(states))
+    }
+    // Where no choice reads as the value, the table may mean that value itself, as before.
+    const sameValue = await rowAfter([['2', a], ['3', b]])
+    assert.deepEqual([sameValue.row.before, sameValue.row.goes, sameValue.sent], [true, false, 1], JSON.stringify(sameValue.states))
+  })
   it('two choices that read the same in a field the table says nothing of: nothing is sent', async () => {
     const site = siteOf(subject, kind, () => numbered(subject.offers), { also: '<select name="kind"><option value="1">同じ</option><option value="2">同じ</option></select>' })
     const v = await (await listOf(subject, site, all, true)).drive()
     assert.deepEqual([v?.phase, site.sent()], ['stopped', []])
     assert.match(JSON.stringify(v?.stop), /1つに決まりません/)
+  })
+  it('a choice whose column cannot be told is possibly sent again, never known to be in', async () => {
+    const word = '営業'
+    const other = '経理'
+    const options: Option[] = [['101', word], ['102', other]]
+    const shown = (body: string) => {
+      const p = new URLSearchParams(body)
+      return `${p.get('who')} | ${options.find(([value]) => value === p.get('what'))?.[1] ?? p.get('what') ?? ''}`
+    }
+    for (const column of [0, 1]) {
+      const site = siteOf(subject, kind, () => options, { list: raw => [`${subject.who} | ${subject.what}`, ...raw.map(r => shown(r.body))] })
+      const csv = `${subject.who},${subject.what}\r\n${word},${word}\r\n${other},${other}\r\n`
+      const list = await listOf(subject, site, [word, other], true, undefined, undefined, undefined, { csv, kept: '/kept' })
+      const done = await list.drive()
+      assert.equal(done?.phase, 'finished')
+      assert.ok(done?.states[0]?.page && done?.states[1]?.page, JSON.stringify(done?.states))
+      await list.reopen()
+      const rewritten = column === 0 ? `${options[0][0]},${word}` : `${word},${options[0][0]}`
+      list.write(`${subject.who},${subject.what}\r\n${rewritten}\r\n`)
+      await list.start()
+      const v = list.view()!
+      try {
+        const row = listTableView(v.table, v.edits, v.states).rows[0]
+        assert.deepEqual([row.before, row.is, row.goes, site.sent().length], [true, 'unknown', false, 2], JSON.stringify(v.states))
+      } finally {
+        await list.act({ do: 'pause' })
+      }
+    }
   })
   it('an empty cell where nothing need be chosen goes in as before', async () => {
     const site = siteOf(subject, kind, () => numbered(subject.offers))
@@ -356,6 +458,12 @@ for (const [name, subject] of Object.entries(SUBJECTS)) for (const kind of ['sel
 for (const [name, g] of Object.entries(GROUPED)) for (const kind of ['select', 'radio'] as const) describe(`${name}, ${kind}: one field decides what the next one offers`, () => {
   const [[one, [a, b]], [two, [c, d]]] = Object.entries(g.of) as unknown as Array<[string, readonly [string, string]]>
   const sentBy = (of: Record<string, readonly Option[]>, rows: ReadonlyArray<readonly [string, string]>) => rows.map(([group, what], i) => `見本 ${i + 1}=${of[group].find(o => o[1] === what)![0]}`)
+  const shownGrouped = (of: Record<string, readonly Option[]>, body: string) => {
+    const p = new URLSearchParams(body)
+    const group = Object.keys(of)[Number(p.get('group')?.slice(1) ?? '-1')]
+    const what = of[group]?.find(([value]) => value === p.get('what'))?.[1] ?? p.get('what') ?? ''
+    return `${p.get('who')} | ${group} | ${what}`
+  }
 
   it('the first two rows are offered different things: both go in, and the rest one by one, each by its own page', async () => {
     const rows = [[one, a], [two, c], [one, b], [two, d], [one, a]] as const
@@ -369,12 +477,84 @@ for (const [name, g] of Object.entries(GROUPED)) for (const kind of ['select', '
     assert.equal(list.log.filter(l => l === 'press').length, 5)
   })
   it('asked for again by what the site was sent, the last page having offered other things: the rows that went are known', async () => {
-    const { site, list, of } = await groupedOf(g, kind, [[one, a], [two, c]])
-    assert.equal((await list.drive())?.phase, 'finished')
-    list.write(`${g.who},${g.group},${g.what}\r\n見本 1,${one},${of[one][0][0]}\r\n見本 2,${two},${of[two][0][0]}\r\n`)
+    const options = pagesOf(g)
+    const { site, list } = await groupedOf(g, kind, [[one, a], [two, c]], {
+      of: options,
+      list: raw => [`${g.who} | ${g.group} | ${g.what}`, ...raw.map(r => shownGrouped(options, r.body))],
+      kept: '/kept',
+    })
+    const done = await list.drive()
+    assert.equal(done?.phase, 'finished')
+    assert.ok(done?.states[0]?.page && done?.states[1]?.page, JSON.stringify(done?.states))
+    list.write(`${g.who},${g.group},${g.what}\r\n見本 1,${one},${options[one][0][0]}\r\n見本 2,${two},${options[two][0][0]}\r\n`)
     await list.start()
     const v = list.view()!
-    assert.deepEqual([listTableView(v.table, v.edits, v.states).rows.map(r => [r.goes, r.before]), site.sent().length], [[[false, true], [false, true]], 2])
+    try {
+      assert.deepEqual([listTableView(v.table, v.edits, v.states).rows.map(r => [r.goes, r.before, r.is]), site.sent().length], [[[false, true, 'already'], [false, true, 'already']], 2])
+    } finally {
+      await list.act({ do: 'pause' })
+    }
+  })
+  it('a value the list once sent still names its row after the app is opened again', async () => {
+    const of: Record<string, readonly Option[]> = {
+      [one]: [['101', '初級'], ['102', '中下級']],
+      [two]: [['201', '上級'], ['999', '特級']],
+    }
+    const rows = [[one, '初級'], [one, '中下級'], [two, '特級']] as const
+    const { site, list } = await groupedOf(g, kind, rows, { of, who: ['同じ人', '別の人', '同じ人'] })
+    const sent = ['同じ人=101', '別の人=102', '同じ人=999'].sort()
+    assert.deepEqual([(await list.drive())?.phase, site.sent()], ['finished', sent], JSON.stringify(list.view()?.states))
+    assert.deepEqual(list.log.filter(l => l.startsWith('draft ')), ['draft row-1.0', 'draft row-2.0', 'draft row-3.0'])
+    await list.reopen()
+    list.write(`${g.who},${g.group},${g.what}\r\n同じ人,${two},999\r\n`)
+    await list.start()
+    const v = list.view()!
+    try {
+      const row = listTableView(v.table, v.edits, v.states).rows[0]
+      assert.deepEqual([row.before, row.goes, site.sent().length], [true, false, 3], JSON.stringify(v.states))
+    } finally {
+      await list.act({ do: 'pause' })
+    }
+  })
+  it('a word read by another group\'s choices is possibly sent again, never known to be in', async () => {
+    const of: Record<string, readonly Option[]> = {
+      [one]: [['101', '初級'], ['102', '中下級']],
+      [two]: [['101', '上級'], ['103', '特級']],
+    }
+    const { list } = await groupedOf(g, kind, [[one, '初級'], [two, '上級']], {
+      of,
+      list: raw => [`${g.who} | ${g.group} | ${g.what}`, ...raw.map(r => shownGrouped(of, r.body))],
+      kept: '/kept',
+    })
+    const done = await list.drive()
+    assert.equal(done?.phase, 'finished')
+    assert.ok(done?.states[0]?.page && done?.states[1]?.page, JSON.stringify(done?.states))
+    list.write(`${g.who},${g.group},${g.what}\r\n見本 1,${one},上級\r\n`)
+    await list.start()
+    const v = list.view()!
+    try {
+      const row = listTableView(v.table, v.edits, v.states).rows[0]
+      assert.deepEqual([row.before, row.is], [true, 'unknown'], JSON.stringify(v.states))
+    } finally {
+      await list.act({ do: 'pause' })
+    }
+  })
+  it('a word no remaining choices explain in a row-dependent field is still left for a person', async () => {
+    const of: Record<string, readonly Option[]> = {
+      [one]: [['101', '初級'], ['102', '中下級']],
+      [two]: [['101', '上級'], ['103', '特級']],
+    }
+    const { list } = await groupedOf(g, kind, [[one, '初級'], [two, '上級']], { of })
+    assert.equal((await list.drive())?.phase, 'finished')
+    list.write(`${g.who},${g.group},${g.what}\r\n見本 1,${one},特別\r\n`)
+    await list.start()
+    const v = list.view()!
+    try {
+      const row = listTableView(v.table, v.edits, v.states).rows[0]
+      assert.deepEqual([row.before, row.is, row.goes], [true, 'unknown', false], JSON.stringify(v.states))
+    } finally {
+      await list.act({ do: 'pause' })
+    }
   })
   it('sorted by the first field: what the first pages did not offer goes one by one by its own page, the others by the one press', async () => {
     const rows = [[one, a], [one, b], [one, a], [two, d], [one, b]] as const
