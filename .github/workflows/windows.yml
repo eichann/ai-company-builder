@@ -18,9 +18,11 @@ on:
       - client/electron/agents/process.ts
       - client/electron/services/claude-cli.ts
       - client/shared/browser-operator.ts
+      - client/shared/browser-operator-session.ts
       - client/electron/agents/codex-rpc.ts
       - client/electron/features/plugins/paragraph-rewrites.ts
       - client/tests/paragraph-rewrites.test.ts
+      - client/tests/browser-operator-session.test.ts
       - client/tests/browser-operator-windows.test.ts
       - client/tests/host-process-windows.test.ts
       - client/tests/app-git-askpass.test.ts
@@ -90,7 +92,7 @@ jobs:
         working-directory: client
         shell: bash
         run: |
-          npx tsx --test --test-reporter=tap tests/browser-operator-windows.test.ts tests/host-process-windows.test.ts | tee "$RUNNER_TEMP/out.tap"
+          npx tsx --test --test-reporter=tap tests/browser-operator-session.test.ts tests/browser-operator-windows.test.ts tests/host-process-windows.test.ts | tee "$RUNNER_TEMP/out.tap"
           grep -q '^# skipped 0' "$RUNNER_TEMP/out.tap"
       # Only here: a Mac and Linux never see the code a crashed program ends with.
       - name: A git that crashed has given no answer

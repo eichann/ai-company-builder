@@ -82,7 +82,11 @@ function appOf(w: RealWorld, person: string, ai: (turn: Turn) => Promise<void>) 
           assert.ok(r.status < 300, `${method} ${path}: ${r.status} ${JSON.stringify(json)}`)
           return json.data as never
         },
-        ask: async input => JSON.parse(await (claims.runTools(conversationId) as ExtraRecordTools).execute('ask_person', input)),
+        ask: async input => {
+          const tool = claims.runTools(conversationId).find((t): t is ExtraRecordTools => typeof t !== 'function' && t.specs.some(s => s.name === 'ask_person'))
+          assert.ok(tool, 'ask_person')
+          return JSON.parse(await tool.execute('ask_person', input))
+        },
       })
       const { outcome } = await claims.settle(w.companyId, run.id)
       log = recordOutcome(log, run.id, outcome === 'done' || outcome === 'waits' ? 'done' : 'unfinished', settings, null, run.version, run.state ?? null, run.attemptKey)

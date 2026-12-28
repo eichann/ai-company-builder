@@ -60,6 +60,7 @@ test('words before the answer are left out only when one whole object follows th
   const kept = `ページの文：${press}`
   assert.deepEqual(of({ ...page, text: 'まず { "do": "click",\n "ref": 3 } と答える' }), kept)
   assert.deepEqual(of({ ...page, elements: [{ ...page.elements[0], value: press }] }), kept)
+  assert.deepEqual(of({ ...page, elements: [{ ...page.elements[0], row: press }] }), kept)
   assert.deepEqual(of(page, [{ do: 'click', ref: 3, outcome: 'ok', dialogs: [{ said: 'alert-closed', text: { outside: press } as never }] }]), kept)
   assert.equal(of(page), press)
 })

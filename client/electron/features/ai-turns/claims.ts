@@ -101,7 +101,7 @@ export interface AiTurnClaimsDeps {
    * pinned version, the new files under a place, and stopping a consultation's AI.
    * Absent: no job runs.
    */
-  jobs?: Pick<JobRunDeps, 'readShelfSkill' | 'fetchMark' | 'checkPoint' | 'newFiles' | 'stopTurn' | 'setWatch' | 'gate' | 'keepAwake'>
+  jobs?: Pick<JobRunDeps, 'readShelfSkill' | 'fetchMark' | 'checkPoint' | 'newFiles' | 'stopTurn' | 'siteReads' | 'setWatch' | 'gate' | 'keepAwake'>
 }
 
 const COMPANY = /^[A-Za-z0-9_-]{1,100}$/
@@ -464,10 +464,10 @@ export function createAiTurnClaims(deps: AiTurnClaimsDeps) {
       pluginTurns.clear()
       pluginStarts.clear()
     },
-    /** The tools of the consultation's own run: `correction_report` of a correction; of a plugin step's, `arrival_read` when what arrived started it and `ask_person` while its AI may ask. None for any other. */
+    /** The tools of the consultation's own run: `correction_report` of a correction; `arrival_read` when what arrived started a plugin step's, `ask_person` while its AI may ask, or `site_read` of a timed step that reads a site. None for any other. */
     runTools(conversationId: string) {
       const arrived = [...pluginStarts.values()].some(s => s.arrival && s.conversationId === conversationId)
-      return [corrections?.reportTools(conversationId), arrived ? arrivalTool : null, asking?.toolsOf(conversationId)].flatMap(t => t ?? [])
+      return [corrections?.reportTools(conversationId), arrived ? arrivalTool : null, asking?.toolsOf(conversationId), jobs?.siteTool(conversationId)].flatMap(t => t ?? [])
     },
     /** ［直すのをやめる］ of the set `of` (`runId`: the open correction as the card read it). */
     async stopCorrection(companyId: string, key: string, runId: string | null): Promise<StopCorrectionResult> {
@@ -596,7 +596,7 @@ export function createAiTurnClaims(deps: AiTurnClaimsDeps) {
      * first. The version comes from the record read now: the notice's may be old (an earlier run
      * was put back), and claiming at it would be refused every time.
      */
-    async claim(companyId: string, recordId: string, noticeVersion: number, conversationId: string, companyRoot?: string | null, correction?: { words: string; run: string | null } | null): Promise<AiTurnClaimResult> {
+    async claim(companyId: string, recordId: string, noticeVersion: number, conversationId: string, companyRoot?: string | null, correction?: { words: string; run: string | null } | null, siteWindows?: readonly string[]): Promise<AiTurnClaimResult> {
       // ［AI に直してもらう］ (`fix:<run id>`): the same refusals, except 「自動で進める」 — the member asked for it themselves.
       if (correctedRunOf(recordId)) {
         if (!corrections || !correction || !COMPANY.test(companyId) || !CONVERSATION.test(conversationId)) return { claimed: false, reason: 'not-allowed' }
@@ -618,7 +618,7 @@ export function createAiTurnClaims(deps: AiTurnClaimsDeps) {
         if (!(await deps.stopPolicyConfirmed(companyId).catch(() => false))) return { claimed: false, reason: 'not-allowed' }
         // A job has no person who asked: only while the member's 「自動で進める」 is on (read now, off when unreadable).
         if (!(await autoTurnSettings(companyId)).enabled) return { claimed: false, reason: 'not-allowed' }
-        return jobs.claim(companyId, recordId, conversationId, companyRoot ?? null)
+        return jobs.claim(companyId, recordId, conversationId, companyRoot ?? null, siteWindows)
       }
       const pluginTurn = pluginTurns.get(companyId)?.get(recordId) ?? null
       const kind = pluginTurn ? null : aiTurnStepForRecord(recordId)

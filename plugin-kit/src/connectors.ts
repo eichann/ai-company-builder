@@ -223,9 +223,10 @@ export function listLines(s: ConnectorSearch): string[] {
   ]
 }
 
-/** What ACB gives a step whatever it declares, and says when to use (reference-meanings.ts `CONSULTATION_TOOLS`): in every step, and in one something from outside started. */
+/** What ACB gives a step whatever it declares, and says when to use (reference-meanings.ts `CONSULTATION_TOOLS`): in every step, in one something from outside started, and in one that reads a site (`site_reads`). */
 const GIVEN_BY_ACB = 'ask_person'
 const GIVEN_BY_ACB_OUTSIDE = 'arrival_read'
+const GIVEN_BY_ACB_SITES = 'site_read'
 
 /** The app's own tools a step's AI has. Which ones turns on how the step starts, so both are said. */
 export function acbTools(): { asked: string[]; declared: Array<{ name: string; means: string; tools: string[] }> } {
@@ -233,7 +234,7 @@ export function acbTools(): { asked: string[]; declared: Array<{ name: string; m
   const line = (name: string) => (said.get(name) ? `${name}（${said.get(name)}）` : name)
   return {
     declared: Object.entries(STEP_TOOL_MEANINGS).map(([name, m]) => ({ name, means: m.means, tools: [...m.tools] })),
-    asked: CONSULTATION_TOOLS.filter(t => t !== GIVEN_BY_ACB && t !== GIVEN_BY_ACB_OUTSIDE).map(line),
+    asked: CONSULTATION_TOOLS.filter(t => t !== GIVEN_BY_ACB && t !== GIVEN_BY_ACB_OUTSIDE && t !== GIVEN_BY_ACB_SITES).map(line),
   }
 }
 export function acbToolLines(): string[] {
@@ -244,6 +245,7 @@ export function acbToolLines(): string[] {
     ...t.declared.map(d => `    ${d.name}: ${d.means}`),
     `- 書かなくても、どの手順でも本体が渡す: ${GIVEN_BY_ACB}（分かる人に聞く。手順書には書かない）`,
     `- 書かなくても、外の合図やメールへの返信で始まる手順に本体が渡す: ${GIVEN_BY_ACB_OUTSIDE}（届いた知らせ・返信を読む。手順書には書かない）`,
+    `- site_reads を書いた、時刻で始まる手順に本体が渡す: ${GIVEN_BY_ACB_SITES}（サイトを読むだけ。手順書には書かない）`,
     '- 人が始める手順（start: person）だけで使える。その人の相談として動くので、tools には書かない。',
     '  自動で進む手順（start: ai_turn）では使えず、tools にも書けない。かっこの中は、使った時に画面に出る文:',
     ...t.asked.map(a => `    ${a}`),

@@ -9,6 +9,7 @@ import { createWorkStoryTools } from '../features/work-stories/tools'
 import { createTaskWaitTools } from '../features/ai-turns/task-wait-tools'
 import { createJobReportTools, createJobStepTools } from '../features/ai-turns/job-report-tool'
 import { createOutsideWorkTools } from '../features/ai-turns/outside-work-tools'
+import { createWorkCombinationsTool } from '../features/work-combinations/tool'
 import type { PathGuard } from '../features/ports'
 import type { PrivateFolderGuards } from '../features/private-folders/guards'
 import { notDownloadedFolders } from '../sync/not-downloaded'
@@ -138,6 +139,8 @@ export function recordToolProviders(deps: RecordToolProviderDeps, turn: RecordTo
   // lane C ▲
   // 「仕事の説明」. Only in a company that turned it on: `FEATURE_TOOLS.workStories` (shared/core/features.ts) keeps them out elsewhere.
   providers.push((access, signal) => Promise.resolve(createWorkStoryTools(access, signal)))
+  // Examples of what the tools make together. Not in a run: its step already says what to do.
+  providers.push(access => Promise.resolve(access.boundToRun === true ? null : createWorkCombinationsTool()))
   // The turn's own reads, handed in with its narrowing (features/chat/narrowed-turn.ts: とまり's and a handed consultation's
   // carry their 「頼む案」).
   if (turn.reads) providers.push(...turn.reads)

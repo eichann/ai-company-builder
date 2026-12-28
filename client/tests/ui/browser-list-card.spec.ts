@@ -164,6 +164,27 @@ test('finished: what is not in is listed with why, put right in the table, and a
   expect(await calls(page)).toEqual(['go on'])
 })
 
+test('seen on the site\'s own list after they went: how many and by what, and what it does not show is one press away', async ({ page }) => {
+  await openPreview(page, 'browser-list-card', q({ at: 'finished', page: '1' }))
+  await expect(page.getByText(/^\d+件は、サイトの画面で確かめました（会社名・種類）。1 件は送りました（入ったかは未確認）。$/)).toBeVisible()
+  await expect(page.getByText('「支払条件」「年間見込み」は、送った値と同じ形では画面に出ていないので、確かめていません。')).toBeHidden()
+  await page.getByText('くわしく').first().click()
+  await expect(page.getByText('「支払条件」「年間見込み」は、送った値と同じ形では画面に出ていないので、確かめていません。')).toBeVisible()
+})
+
+test('a row not told apart from its like there: which one, and what to look for', async ({ page }) => {
+  await openPreview(page, 'browser-list-card', q({ at: 'finished', alike: '1' }))
+  await expect(page.getByText(/1 件は送りました（入ったかは未確認）。21行目\sあおば印刷は、同じ中身の行が前からサイトにもあり、見分けられませんでした。サイトで1つ増えていれば、入っています。/)).toBeVisible()
+})
+
+test('while that is looked at: one line says so, nothing is said to be unknown yet, and it can be stopped', async ({ page }) => {
+  await openPreview(page, 'browser-list-card', q({ at: 'finished', checking: '1' }))
+  await expect(page.getByText('送った行が入ったかを、サイトの画面で確かめています。')).toBeVisible()
+  await expect(page.getByText(/未確認）。/)).toHaveCount(0)
+  await page.getByRole('button', { name: 'ここで止める' }).click()
+  expect(await calls(page)).toEqual(['pause'])
+})
+
 test('a first row: what goes where, which column it came from, and its own press; then the table, with one press for exactly what it shows', async ({ page }) => {
   const state = await openPreview(page, 'browser-list-card', q({ at: 'live' }))
   await expect(page.getByText('1件目を入れます（50 件のうち）')).toBeVisible()

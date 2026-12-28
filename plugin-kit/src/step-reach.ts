@@ -129,7 +129,7 @@ function held(step: PluginStep, start: ReachStart): PluginStep {
   if (start === 'person_auto') return automaticStepCeiling(step)
   if (start !== 'time' && start !== 'event') return step
   // Accepted whole: the most it can be.
-  return jobStepCeiling(step, { tools: step.tools, actions: step.actions ?? [], creates: step.creates ?? [], computes: step.computes ?? [] })
+  return jobStepCeiling(step, { tools: step.tools, actions: step.actions ?? [], creates: step.creates ?? [], computes: step.computes ?? [], ...(step.siteReads ? { siteReads: step.siteReads } : {}) })
 }
 
 /** The connector's operations and reads this step's AI may ask, and what of them waits for an approval. */

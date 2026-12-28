@@ -4,8 +4,8 @@
 // page from main's own world. It takes the little it uses of a window and a page, and nothing of Electron.
 import { randomUUID } from 'node:crypto'
 import {
-  BROWSER_BROWSE_WORLD, BROWSER_FIELD_HEADINGS_SCRIPT, BROWSER_HELD_READS_OVER_SCRIPT, BROWSER_HELD_READS_SCRIPT, BROWSER_SNAPSHOT_SCRIPT,
-  browserHeldCallScript, browserHeldReadScript, browserHeldWaitScript,
+  BROWSER_BROWSE_WORLD, BROWSER_FIELD_HEADINGS_SCRIPT, BROWSER_HELD_READS_OVER_SCRIPT, BROWSER_HELD_READS_SCRIPT,
+  browserHeldCallScript, browserHeldReadScript, browserHeldWaitScript, browserSnapshotFrom,
 } from '../shared/browser-browse-script'
 import { joinFieldHeadings, readBrowserFieldHeadings, readBrowserPageSnapshot, type BrowserActResult, type BrowserBrowseAction, type BrowserFieldHeading, type BrowserPageSnapshot } from '../shared/browser-browse'
 import { BROWSER_ENTERED_TOOK_SCRIPT, browserEnteredFromScript, browserEnteringScript, enteringOf, readBrowserEntered, readBrowserEntering, type EnteredField } from '../shared/browser-entered'
@@ -333,6 +333,14 @@ export function createSitePages<Window extends SiteWindow<Page>, Page extends Si
     const text = await read(BROWSER_FIELD_HEADINGS_SCRIPT)
     return typeof text === 'string' ? readBrowserFieldHeadings(text) : null
   }
+  /** The number after the last one given in this window, whichever page or window of the site it was on: none is given twice. */
+  let nextRef = 0
+  const readSnapshot = async (ask: (code: string) => Promise<unknown>): Promise<BrowserPageSnapshot | null> => {
+    const text = await ask(browserSnapshotFrom(nextRef))
+    const page = state.site ? readBrowserPageSnapshot(text, state.site.host) : null
+    for (const e of page?.elements ?? []) nextRef = Math.max(nextRef, e.ref + 1)
+    return page
+  }
   /** The page a held write came from. */
   const heldPage = (on: Page): HeldWritePage => {
     const at = documentOf(on)
@@ -353,7 +361,7 @@ export function createSitePages<Window extends SiteWindow<Page>, Page extends Si
       behind: () => !on.isDestroyed() && operated().contents !== on,
       gone: () => on.isDestroyed(),
       siteWindow: on !== contents,
-      snapshot: async () => { const text = await read(BROWSER_SNAPSHOT_SCRIPT); return state.site ? readBrowserPageSnapshot(text, state.site.host) : null },
+      snapshot: () => readSnapshot(read),
       words: async () => readBrowserPageWords(await read(BROWSER_POINT_SCRIPT)),
       window: on,
     }
@@ -415,15 +423,15 @@ export function createSitePages<Window extends SiteWindow<Page>, Page extends Si
       const read = async () => {
         const page = operated().contents
         const at = documentOf(page)
-        return { page, at, seen: await Promise.all([inWorld(BROWSER_SNAPSHOT_SCRIPT, page), readFields(code => inWorld(code, page))]) }
+        return { page, at, seen: await Promise.all([readSnapshot(code => inWorld(code, page)), readFields(code => inWorld(code, page))]) }
       }
       let { page, at, seen } = await read()
       // Another page came while this one was read: which of them the words are of is not known, so once more.
       if (operated().contents !== page || documentOf(page) !== at) ({ page, at, seen } = await read())
-      const [text, fields] = seen
+      const [shown, fields] = seen
       if (fields && documents.get(page) === at) at.headings = joinFieldHeadings(at.headings, fields)
       shownDocument = at
-      return state.site ? readBrowserPageSnapshot(text, state.site.host) : null
+      return shown
     },
     /** Another page is shown than the one last looked at. */
     changed: () => shownDocument !== null && shownDocument !== documentOf(operated().contents),

@@ -595,8 +595,8 @@ export function getAiTurnStopConfirmed(companyId: string, reads: AiTurnStopReads
 }
 
 /** `companyRoot`: the company folder, where a company Skill pinned as a plugin step's procedure is read (plugin-steps.md). */
-export function claimAiTurn(companyId: string, recordId: string, expectedVersion: number, conversationId: string, companyRoot?: string, correction?: { words: string; run: string | null }, writes: AiTurnWrites = window.electronAPI) {
-  return writes.claimAiTurn(companyId, recordId, expectedVersion, conversationId, companyRoot, correction)
+export function claimAiTurn(companyId: string, recordId: string, expectedVersion: number, conversationId: string, companyRoot?: string, correction?: { words: string; run: string | null }, siteWindows?: string[], writes: AiTurnWrites = window.electronAPI) {
+  return writes.claimAiTurn(companyId, recordId, expectedVersion, conversationId, companyRoot, correction, siteWindows)
 }
 
 export function stopCorrection(companyId: string, key: string, runId: string | null, port: StopCorrectionPort = window.electronAPI) {

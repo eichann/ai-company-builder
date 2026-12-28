@@ -86,6 +86,7 @@ const PAPERS: string[][] = [
   ['T-0118', '溶接', '合格', '2026年11月9日', '90', 'C-0008', ''], ['T-0119', '溶接', '不合格', '', '12', '', ''], ['T-0120', '電気の基礎', '合格', '2026年11月10日', '77', 'C-0009', ''],
   ['T-0121', '電気の基礎', '合格', '2026年11月10日', '83', 'C-0010', ''], ['S-0107', '安全衛生', '不合格', '', '55', '', ''],
   ['T-0122', '溶接', '合格', '2026年11月11日', '86', 'C-0011', ''], ['T-0122', '安全衛生', '不合格', '', '47', '', ''],
+  ['T-0123', '溶接', '合格', '2026年11月12日', '90', 'No.1042', ''],
 ]
 const papers: MadeSite = {
   host: 'training.example.test', key: 'trainee_no', gives: ['verdict', 'passed_on', 'points', 'certificate_no'],
@@ -139,6 +140,7 @@ gives:
     { key: 'T-0119', why: 'ふつう', read: { verdict: 'failed', points: 12 } },
     { key: 'T-0120', why: 'ふつう', read: { verdict: 'passed', passed_on: '2026-11-10', points: 77, certificate_no: 'C-0009' } },
     { key: 'T-0121', why: 'ふつう', read: { verdict: 'passed', passed_on: '2026-11-10', points: 83, certificate_no: 'C-0010' } },
+    { key: 'T-0123', why: '修了証の番号がNo.付き', read: { verdict: 'passed', passed_on: '2026-11-12', points: 90 } },
     { key: 'T-0088', why: 'ほかの人のメモにだけ出る番号', read: null },
     { key: 'T-0122', why: '同じ番号の結果が2つ（講座が別）', read: null },
     { key: 'T-9999', why: '無い番号', read: null },

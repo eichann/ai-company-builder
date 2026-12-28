@@ -845,6 +845,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
 
   const records = createRecordService({
     ...shared, concerned, indexer: recordIndexer, recordFiles, actsFor, whoMay: (member, recordId, actions) => recordEngine.whoMay(member, recordId, actions),
+    shownHistory: (member, recordId) => recordEngine.shownHistory(member, recordId),
     features: companyId => features.of(companyId),
     retirements: companyId => typeRetirement.retirements(companyId),
     roleOf: (companyId, userId) => access.memberOf(companyId, userId)?.role ?? null,
