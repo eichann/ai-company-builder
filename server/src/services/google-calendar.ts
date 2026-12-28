@@ -265,6 +265,28 @@ export function createGoogleCalendarWriter(deps: Pick<GoogleCalendarDeps, 'reque
       if (!found.ok) return found.kind === 'refused' && (found.status === 404 || found.status === 410) ? { ok: true, outcome: 'gone' } : { ok: false, reason: calendarWriteFailureOf(found) }
       return { ok: true, outcome: isObj(found.json) && found.json.status !== 'cancelled' ? 'already' : 'gone' }
     },
+    async find(companyId, userId, eventId) {
+      const r = await deps.request(companyId, userId, {
+        api: 'calendar', method: 'GET', path: `/calendar/v3/calendars/primary/events/${eventId}`,
+        scope: GOOGLE_SCOPE.calendarEventsReadonly, operation: 'calendar.events.get',
+      })
+      if (!r.ok) {
+        if (r.kind === 'refused' && r.status === 404) return { ok: true, event: 'none' }
+        if (r.kind === 'refused' && r.status === 410) return { ok: true, event: 'gone' }
+        return { ok: false, reason: calendarWriteFailureOf(r) }
+      }
+      const e = isObj(r.json) ? r.json : {}
+      if (e.status === 'cancelled') return { ok: true, event: 'gone' }
+      return {
+        ok: true,
+        event: {
+          title: str(e.summary) ?? '', description: str(e.description) ?? '', location: str(e.location) ?? '',
+          // An all-day event (moved to a day) reads as NaN: it matches no proposed time.
+          startMs: Date.parse(isObj(e.start) ? str(e.start.dateTime) ?? '' : ''),
+          endMs: Date.parse(isObj(e.end) ? str(e.end.dateTime) ?? '' : ''),
+        },
+      }
+    },
     async remove(companyId, userId, eventId) {
       const r = await deps.request(companyId, userId, {
         api: 'calendar', method: 'DELETE', path: `/calendar/v3/calendars/primary/events/${eventId}`, query: { sendUpdates: 'none' },

@@ -131,9 +131,16 @@ export function createCalendarService(deps: CalendarServiceDeps) {
     async checkEntry(member: Member, entryId: string, raw: unknown): Promise<Outcome<CalendarEntryCheck>> {
       const at = entryAt(member, entryId, raw)
       if (!at) return refuse('bad-request', ENTRY_REFUSED)
-      const around = await deps.writer.around(member.companyId, member.userId, at.startMs, at.endMs, [])
-      if (!around.ok) return ok({ state: around.reason === 'unknown' ? 'unavailable' : around.reason, overlap: null })
-      if (around.events.some(e => e.id === at.eventId)) return ok({ state: 'added', overlap: null })
+      // By its id, not by its time: the member may have moved or edited it on their calendar since.
+      const found = await deps.writer.find(member.companyId, member.userId, at.eventId)
+      if (!found.ok) return ok({ state: found.reason === 'unknown' ? 'unavailable' : found.reason, overlap: null })
+      if (found.event === 'gone') return ok({ state: 'gone', overlap: null })
+      if (found.event !== 'none') {
+        const e = found.event
+        const same = e.startMs === at.startMs && e.endMs === at.endMs && e.title === at.entry.title
+          && e.location === (at.entry.location ?? '') && e.description === (at.entry.memo ?? '')
+        return ok({ state: same ? 'added' : 'changed', overlap: null })
+      }
       if (!deps.writable(member.companyId, member.userId)) return ok({ state: 'not-allowed', overlap: null })
       const busy = await deps.reader.busyBetween(member.companyId, member.userId, at.startMs, at.endMs, at.timeZone)
       return ok({ state: 'ready', overlap: busy.ok ? busy.busy.some(b => b.startMs < at.endMs && b.endMs > at.startMs) : null })

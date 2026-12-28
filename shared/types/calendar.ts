@@ -66,11 +66,12 @@ export interface CalendarBusyView {
 
 /**
  * A consultation's proposed event, asked about before its card is pressed (`POST /me/calendar/entries/:id/check`):
- * `added` when the card's own event is already there. `overlap`: another event of the member's takes some of that
+ * `added` when the card's own event is already there as shown, `changed` when it is there but was moved or edited on
+ * the calendar since, `gone` when it was deleted. `overlap`: another event of the member's takes some of that
  * time (null: could not be read).
  */
 export interface CalendarEntryCheck {
-  state: 'ready' | 'added' | 'not-allowed' | 'stopped' | 'unavailable'
+  state: 'ready' | 'added' | 'changed' | 'gone' | 'not-allowed' | 'stopped' | 'unavailable'
   overlap: boolean | null
 }
 

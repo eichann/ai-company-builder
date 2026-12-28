@@ -282,6 +282,9 @@ export interface EventChange {
   /** This attendee declines. */
   decline?: string
   summary?: string
+  /** Moved to another time (RFC 3339). */
+  start?: string
+  end?: string
   visibility?: SeedEvent['visibility']
   /** Its online meeting is taken off. */
   withoutMeet?: true
@@ -755,6 +758,8 @@ export function createFakeGoogle(options: FakeGoogleOptions = {}): FakeGoogle {
       created: iso(e.created),
       updated: iso(e.updated),
       summary: e.summary,
+      ...(descriptions.has(e.id) ? { description: descriptions.get(e.id) } : {}),
+      ...(locations.has(e.id) ? { location: locations.get(e.id) } : {}),
       creator: { email: e.organizer, ...(e.organizer.toLowerCase() === me ? { self: true } : {}) },
       organizer: { email: e.organizer, ...(e.organizer.toLowerCase() === me ? { self: true } : {}) },
       ...(e.allDay
@@ -1850,6 +1855,8 @@ export function createFakeGoogle(options: FakeGoogleOptions = {}): FakeGoogle {
     if (change.visibility !== undefined) e.visibility = change.visibility
     if (change.withoutMeet) delete e.meetingCode
     if (change.summary !== undefined) e.summary = change.summary
+    if (change.start !== undefined) e.start = change.start
+    if (change.end !== undefined) e.end = change.end
     e.sequence++
     e.updated = Math.max(now(), e.updated + 1)
   }

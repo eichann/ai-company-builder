@@ -50,6 +50,14 @@ test('a lost answer says neither done nor failed, and pressing again settles it'
   expectNoPageErrors(state)
 })
 
+test('an event moved on the calendar since is said to have changed, never offered as not yet put', async ({ page }) => {
+  const state = await openPreview(page, 'calendar-entry-card', { case: 'changed' })
+  await expect(cardOf(page).getByRole('note')).toContainText('予定表の側で内容が変わっています。')
+  await expect(cardOf(page).getByRole('button', { name: '予定に入れる' })).toHaveCount(0)
+  await expect(cardOf(page).getByRole('button', { name: '予定を取り消す' })).toBeVisible()
+  expectNoPageErrors(state)
+})
+
 test('a server without this is said so, with nothing to press but a re-read', async ({ page }) => {
   const state = await openPreview(page, 'calendar-entry-card', { case: 'old' })
   await expect(cardOf(page)).toContainText('まだこの操作に対応していません')

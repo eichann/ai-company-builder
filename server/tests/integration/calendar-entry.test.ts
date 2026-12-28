@@ -120,6 +120,11 @@ describe('予定に入れる: the member\'s press, their own calendar, once', ()
     expect(await check()).toEqual({ state: 'added', overlap: null })
   })
 
+  it('moved on the calendar since: still found by its id, said to have changed, never offered again', async () => {
+    fake.changeEvent(calendarEntryEventId(CO, CARD), { start: '2026-12-25T09:00:00+09:00', end: '2026-12-25T10:00:00+09:00' })
+    expect(await check()).toEqual({ state: 'changed', overlap: null })
+  })
+
   it('removed by the member: only that event goes, and it is never made again', async () => {
     expect((await call('ce-sato', 'DELETE', entryPath(CARD))).body.data).toEqual({ outcome: 'removed' })
     expect(fake.event(calendarEntryEventId(CO, CARD))).toBeNull()

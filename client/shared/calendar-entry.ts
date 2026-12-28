@@ -33,6 +33,7 @@ export type CalendarEntryAnswer<T> = { success: true; data: T } | { success: fal
 export const CALENDAR_ENTRY_WORDS = {
   label: '予定の案（AI から）',
   added: '予定に入れてあります',
+  changed: '予定表の側で内容が変わっています。下は入れたときの案です。今の内容は予定表で確かめてください。',
   removed: '予定を取り消しました',
   ask: '予定に入れますか？',
   when: '日時',

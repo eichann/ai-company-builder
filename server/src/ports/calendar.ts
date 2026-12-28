@@ -60,6 +60,9 @@ export interface CalendarEventDraft {
 /** An event read around a slot: its id, and whether one of the given addresses organizes it or is on its guest list. */
 export interface CalendarNeighbour { id: string; withAddress: boolean; attendeeCount: number }
 
+/** One of ACB's own events as it is on the calendar now; `gone` when it was deleted, `none` when the id is not there. */
+export type CalendarOwnEvent = { title: string; description: string; location: string; startMs: number; endMs: number } | 'gone' | 'none'
+
 /** Why a write did not happen: no permission (allow again), switched off / stopped, not reachable, or not known (an answer lost). */
 export type CalendarWriteFailure = 'not-allowed' | 'stopped' | 'unavailable' | 'unknown'
 
@@ -70,6 +73,8 @@ export interface CalendarWriter {
    * `gone` when it was deleted since. Never throws.
    */
   create(companyId: string, userId: string, draft: CalendarEventDraft): Promise<{ ok: true; outcome: 'created' | 'already' | 'gone' } | { ok: false; reason: CalendarWriteFailure }>
+  /** The event ACB made under this id, wherever its time has been moved to since. Never throws. */
+  find(companyId: string, userId: string, eventId: string): Promise<{ ok: true; event: CalendarOwnEvent } | { ok: false; reason: CalendarWriteFailure }>
   /** Deletes one event ACB made (by its id) from `userId`'s own calendar; `gone` when it is not there any more. Never throws. */
   remove(companyId: string, userId: string, eventId: string): Promise<{ ok: true; outcome: 'removed' | 'gone' } | { ok: false; reason: CalendarWriteFailure }>
   /**

@@ -1,7 +1,7 @@
 /* eslint-disable react-refresh/only-export-components -- standalone preview page entry, never hot-reloaded as a module */
 // Preview page for the 「予定の案」 card (client/shared/calendar-entry.ts) over a small fake calendar (event by card id).
 // `?case=`: `ready`, `overlap`, `consent` (no write permission until the consent), `lost` (the first press's answer never
-// comes, the event made), `old` (a server without the route). Every write is listed. Fictional data only.
+// comes, the event made), `changed` (already there, moved on the calendar since), `old` (a server without the route). Every write is listed. Fictional data only.
 import { useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import type { UIMessage } from 'ai'
@@ -26,7 +26,7 @@ let presses = 0
 let report: (line: string) => void = () => {}
 installElectronAPI({
   checkCalendarEntry: async () => CASE === 'old' ? { success: false, offline: false, status: 404 }
-    : { success: true, data: { state: there ? 'added' : allowed ? 'ready' : 'not-allowed', overlap: there || !allowed ? null : CASE === 'overlap' } },
+    : { success: true, data: { state: CASE === 'changed' ? 'changed' : there ? 'added' : allowed ? 'ready' : 'not-allowed', overlap: there || !allowed ? null : CASE === 'overlap' } },
   putCalendarEntry: async (_companyId, _id, entry) => {
     report(`入れる ${entry.date} ${entry.start}-${entry.end} ${entry.title}`)
     there = true

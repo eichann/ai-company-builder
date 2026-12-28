@@ -8,7 +8,7 @@ import { allowCalendarEntry, checkCalendarEntry, putCalendarEntry, removeCalenda
 type Shown =
   | { at: 'checking' }
   | { at: 'ask'; overlap: boolean | null }
-  | { at: 'added' }
+  | { at: 'added'; changed?: true }
   | { at: 'removed' }
   | { at: 'gone' }
   | { at: 'consent'; opened: boolean }
@@ -23,6 +23,8 @@ function shownOf(r: CalendarEntryAnswer<CalendarEntryCheck>): Shown {
   const { state, overlap } = r.data
   if (state === 'ready') return { at: 'ask', overlap }
   if (state === 'added') return { at: 'added' }
+  if (state === 'changed') return { at: 'added', changed: true }
+  if (state === 'gone') return { at: 'gone' }
   if (state === 'not-allowed') return { at: 'consent', opened: false }
   return { at: 'cannot', text: state === 'stopped' ? W.stopped : W.unavailable }
 }
@@ -80,6 +82,7 @@ export const CalendarEntryCard = memo(function CalendarEntryCard({ card, port }:
   const line = shown.at === 'checking' ? W.checking : shown.at === 'gone' ? W.gone
     : shown.at === 'consent' ? (shown.opened ? W.consentOpened : W.consentNote) : shown.at === 'cannot' ? shown.text : undefined
   const alerts = [
+    ...(shown.at === 'added' && shown.changed ? [W.changed] : []),
     ...(shown.at === 'ask' && shown.overlap !== false ? [shown.overlap ? W.overlap : W.overlapUnknown] : []),
     ...(problem ? [problem] : []),
   ]
