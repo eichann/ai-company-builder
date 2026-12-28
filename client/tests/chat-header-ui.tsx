@@ -3,6 +3,7 @@ import { CLAUDE_LOGIN_REJECTED_WORDS } from '../shared/claude-sign-in'
 import type { ConsultationTopic } from '../shared/consultation-topics'
 import { useState } from 'react'
 import type { AiTurnItemsView } from '../shared/ai-turns'
+import { featuresFrom } from '../../shared/core/features'
 import { markAgentLogNoticeSeen } from '../src/shared/lib/agentLogNotice'
 import '../src/i18n'
 import '../src/index.css'
@@ -824,6 +825,7 @@ function OpenRecordStandIn({ recordId }: { recordId: string | null }) {
 /** The main pane's chat, with とまり pinned when ?tomari=1. */
 type PreviewPanelProps = Omit<Parameters<typeof ChatPanel>[0], 'waitingCards'>
 const NONE_WAITING: ReadonlyArray<{ cardId: string }> = []
+const NO_HANDED = () => false
 function PreviewChatPanel(props: PreviewPanelProps) {
   const [waitingCards, setCards] = useState<ReadonlyArray<{ cardId: string; until?: string }>>([])
   setWaitingCards = setCards
@@ -831,11 +833,14 @@ function PreviewChatPanel(props: PreviewPanelProps) {
   aiTurns.answered = () => { waitsForAnswer = false; setGoesOn(true) }
   // The record is as it was; only its turn is another (`PluginStepTurn.goesOnFrom`).
   const queue = goesOn ? props.aiTurnQueue?.map(c => ({ ...c, attemptKey: `${c.id}#wait-1` })) : props.aiTurnQueue
-  return params.get('tomari') === '1' ? <TomariChatPanel {...props} /> : <ChatPanel {...props} aiTurnQueue={queue} waitingCards={waitingCards} />
+  // ?workStories=1: the company's 「仕事の説明」 switch is on, as AppShell would hand it in.
+  const withFeatures = params.get('workStories') === '1' ? { ...props, features: featuresFrom({ workStories: true }) } : props
+  const withHanded = { handedConsultation: NO_HANDED, ...withFeatures }
+  return params.get('tomari') === '1' ? <TomariChatPanel {...withHanded} /> : <ChatPanel {...withHanded} aiTurnQueue={queue} waitingCards={waitingCards} />
 }
 function TomariChatPanel(props: PreviewPanelProps) {
-  const { pinned, calls } = useTomariPreview(sessionId => void runCommand('chat.openConsultation', { sessionId }))
-  const panel = <ChatPanel {...props} waitingCards={NONE_WAITING} pinned={pinned} />
+  const { pinned, calls, handedConsultation } = useTomariPreview(sessionId => void runCommand('chat.openConsultation', { sessionId }))
+  const panel = <ChatPanel {...props} waitingCards={NONE_WAITING} pinned={pinned} handedConsultation={handedConsultation} />
   // ?talk=1: T11's ways to call とまり beside the chat (tests/tomari-preview-ui.tsx).
   return params.get('talk') === '1' ? <div className="flex h-full">{<TomariTalkPreview calls={calls} />}<div className="h-full min-w-0 flex-1">{panel}</div></div> : panel
 }
@@ -845,8 +850,8 @@ const width = Number(params.get('width')) || 760
 const listOpen = params.get('list') === 'open'
 createRoot(document.getElementById('root')!).render(params.get('panes') === '2'
   ? <div className="h-screen flex bg-gray-50 dark:bg-zinc-950">
-      <section aria-label="左の欄" className="h-full flex-1 min-w-0 border-r border-gray-200 dark:border-zinc-800"><ChatPanel waitingCards={NONE_WAITING} departmentPath="/tmp/acb-preview" paneId="chat" listOpenAtStart={listOpen} /></section>
-      <section aria-label="右の欄" className="h-full flex-1 min-w-0"><ChatPanel waitingCards={NONE_WAITING} departmentPath="/tmp/acb-preview" paneId="right" listOpenAtStart={listOpen} /></section>
+      <section aria-label="左の欄" className="h-full flex-1 min-w-0 border-r border-gray-200 dark:border-zinc-800"><ChatPanel waitingCards={NONE_WAITING} handedConsultation={NO_HANDED} departmentPath="/tmp/acb-preview" paneId="chat" listOpenAtStart={listOpen} /></section>
+      <section aria-label="右の欄" className="h-full flex-1 min-w-0"><ChatPanel waitingCards={NONE_WAITING} handedConsultation={NO_HANDED} departmentPath="/tmp/acb-preview" paneId="right" listOpenAtStart={listOpen} /></section>
     </div>
   : <div className="h-screen flex justify-end bg-gray-50 dark:bg-zinc-950">
       {(params.get('minutes') === '1' || autoTurn) && <AutoTurnList />}

@@ -40,6 +40,12 @@ export interface AppCardKind<Card extends AppCard = AppCard, Field extends strin
    */
   askedName?: string
   /**
+   * The card belongs under the reply's words even when its tool had to run before they were written: the panel draws
+   * it after the reply's ordinary parts. Use only for a card whose press starts something; never to reorder a card the
+   * member must answer before reading on.
+   */
+  afterReply?: true
+  /**
    * A card of this kind may also be drawn and pressed outside the consultation it came in — とまり's 「頼んだこと」, under the
    * request whose handed consultation made it (orchestrator design 2026-12-04 stage 2c, D-N4, I19–I21). Declared only for a
    * kind whose press is decided once by the server whichever screen it comes from (a compare-and-set on its version, the

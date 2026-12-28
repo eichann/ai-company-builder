@@ -50,7 +50,7 @@ import { createTomariSession, tomariConversationId } from './session'
 import { createTomariSettings } from './settings'
 import { createTomariStore, type TomariMemberStore } from './store'
 import { tomariRequestsProvider } from './tools'
-import { tomariTurnNarrowing } from './turn'
+import { tomariTurnNarrowing, type TomariTurnDeps } from './turn'
 
 export interface TomariWiring<E> {
   serverUrl: () => string
@@ -89,11 +89,13 @@ export interface TomariWiring<E> {
   recordTopics: ReturnType<typeof createRecordViewsApi>['topics']
   insightsTool: (companyId: string) => RecordToolProvider
   calendarTool: (companyId: string) => RecordToolProvider
+  /** 「仕事の説明」の small offer, made by the composition root (features/work-stories). Absent: none. */
+  workStoryOffer?: (companyId: string, turn: Parameters<NonNullable<TomariTurnDeps['workStoryOffer']>>[1]) => RecordToolProvider
 }
 
 export function wireTomari<E extends IpcInvokeEvent>(ipc: IpcRegistrar<E, IpcMessageEvent>, {
   serverUrl, session, userDataDir, config, apiKey, claudeCli, shellEnv, aiAllowed, lifecycle, onSignOut, window, mainWindow, showsConsultation, notify, openPath, openCloud,
-  paths, chatHistory, turns, mouth, targets, starts, redeem, privateMarks, privateReads, makerOf, recordTopics, insightsTool, calendarTool,
+  paths, chatHistory, turns, mouth, targets, starts, redeem, privateMarks, privateReads, makerOf, recordTopics, insightsTool, calendarTool, workStoryOffer,
 }: TomariWiring<E>) {
   // Live or put away, without reading an archived body when the archive's index is read (many requests list titles).
   const consultationTitle = (companyId: string, sessionId: string) => chatHistory.history.titleOf(companyId, sessionId)
@@ -281,6 +283,7 @@ export function wireTomari<E extends IpcInvokeEvent>(ipc: IpcRegistrar<E, IpcMes
       store: tomariStore, consultation: (c, id) => chatHistory.history.get(c, id),
       memo: async (c, s) => (await readValidMemo(chatHistory.handoffStore, c, s))?.markdown,
     },
+    ...(workStoryOffer ? { workStoryOffer } : {}),
     prepare: (request, agent) => tomariSession.prepare(request, agent),
     inputMessages: (conversationId, messages) => tomariSession.inputMessages(conversationId, messages),
     safetyRefused: conversationId => tomariSession.safetyRefused(conversationId),

@@ -81,6 +81,9 @@ import { isAutomaticConsultation } from '../automaticConsultationsStore'
 import { useAuthStore } from '../../../stores/authStore'
 import { relayMarkOfId, type RelayOffer } from '../../../../shared/relay'
 import { withQuote } from '../composerQuote'
+import { WorkStoryComposerButton } from '../../work-story/offer'
+import { WorkStoryOfferContext } from '../../work-story/offer-context'
+import { WORK_STORY_START_MESSAGE } from '../../../../shared/work-story-offer'
 
 // Shown only now and then (sends while the AI works, ⌘F): loaded when first needed, not at start (the startup bundle's
 // budget, testing.md). The long-consultation line stays: arriving late it would move a restored conversation's view.
@@ -143,6 +146,10 @@ export interface ChatPanelChatProps {
   ownDepartments?: () => readonly string[]
   /** A conversation kept elsewhere and pinned (`KeptConversation`); absent = an ordinary consultation. */
   kept?: KeptConversation
+  /** The company has 「仕事の説明」 on: the small offer buttons may show. Absent = off. */
+  workStories?: boolean
+  /** The composer may offer its always-there 「仕事を説明する」 (never in a consultation とまり handed on). */
+  workStoryComposer?: boolean
 }
 
 /**
@@ -218,7 +225,7 @@ export type ChatInputRequest =
 
 // Memoised: every tab stays mounted, and the parent re-renders on any tab's
 // title change or tab switch. Its props are stable (see CompanyChatPanel).
-export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, departmentPath, activeDepartment, chatServer, authMode, codexStatus, slashCommands, onShowSettings, onTitleChange: reportTitle, onNewTab, onToggleSidebar, sidebarOpen, initialSessionId, initialTopicRecordId, onSessionIdChange, onLeftBlank, inputRequest, onInputRequestConsumed, onOpenInWindow: openInWindowProp, standalone, paneId = 'chat', todayFolder, ownDepartments, kept, waitingCards }: ChatPanelChatProps) {
+export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, departmentPath, activeDepartment, chatServer, authMode, codexStatus, slashCommands, onShowSettings, onTitleChange: reportTitle, onNewTab, onToggleSidebar, sidebarOpen, initialSessionId, initialTopicRecordId, onSessionIdChange, onLeftBlank, inputRequest, onInputRequestConsumed, onOpenInWindow: openInWindowProp, standalone, paneId = 'chat', todayFolder, ownDepartments, kept, waitingCards, workStories = false, workStoryComposer = false }: ChatPanelChatProps) {
   // A kept conversation never moves to a window of its own (it is pinned in this one).
   const onOpenInWindow = kept ? undefined : openInWindowProp
   const { t } = useTranslation()
@@ -436,15 +443,15 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
   // press); marks = issued earlier at each press of messages that waited; absent = never the person's own request.
   // `relay`: words another consultation passed here (shared/relay.ts), sent as the app's message with the relay's id and
   // mark — only as this consultation's next turn, never into a running one (then nothing happens; the relay waits).
-  const sendTurn = useCallback(async (text: string, files?: File[], filePaths?: string[], editedMessageId?: string, instruction?: AppInstruction, onCreated?: (messageId: string) => void, appSent?: boolean, besideComposer?: boolean, ownWords?: 'press' | readonly string[], relay?: RelayOffer, appMessageId?: string, how: SendWhileWorking = 'now') => {
-    if (!text.trim() && (!files || files.length === 0)) return
+  const sendTurn = useCallback(async (text: string, files?: File[], filePaths?: string[], editedMessageId?: string, instruction?: AppInstruction, onCreated?: (messageId: string) => void, appSent?: boolean, besideComposer?: boolean, ownWords?: 'press' | readonly string[], relay?: RelayOffer, appMessageId?: string, how: SendWhileWorking = 'now'): Promise<boolean> => {
+    if (!text.trim() && (!files || files.length === 0)) return false
     const editing = editedMessageId !== undefined
     // An edit replaces part of the conversation: only while nothing runs.
-    if (editing && (status === 'streaming' || status === 'submitted')) return
+    if (editing && (status === 'streaming' || status === 'submitted')) return false
     let base = messagesRef.current
     if (editing) {
       const index = base.findIndex(m => m.id === editedMessageId)
-      if (index === -1) return
+      if (index === -1) return false
       base = base.slice(0, index)
     }
     perfMark('chat.send.start')
@@ -467,10 +474,10 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
       : Promise.resolve([...(ownWords ?? [])])
     // A relay goes only into this very conversation, as its next turn, while nothing of the person's is on its way
     // (useRelayDelivery checks first; this is the last word, read right before the send).
-    if (relay && (appSessionIdRef.current !== relay.sessionId || companyIdRef.current !== relay.companyId || preparingSendsRef.current > 0)) return
+    if (relay && (appSessionIdRef.current !== relay.sessionId || companyIdRef.current !== relay.companyId || preparingSendsRef.current > 0)) return false
     // While a waiting chip is held (told to the work, or open in 直す), a new message waits with them: no turn overtakes them.
     if (status === 'streaming' || status === 'submitted' || queueHeld(queuedSends)) {
-      if (relay) return
+      if (relay) return false
       void marksAsked.then(([mark]) => {
         if (unmountedRef.current) return
         if (appSessionIdRef.current !== markConversation) {
@@ -480,7 +487,7 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
         }
         sendWhileRunning({ text, files, filePaths, ...(mark ? { ownWordsMark: mark } : {}) }, how)
       })
-      return
+      return true
     }
     lastTurnAbortedRef.current = false
     // From here until the request is on its way the composer is already empty: the tab is busy.
@@ -489,11 +496,11 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
     const conversationId = appSessionIdRef.current
     try {
       const ownWordsMarks = await marksAsked
-      if (unmountedRef.current) return
+      if (unmountedRef.current) return false
       if (appSessionIdRef.current !== conversationId) {
         returnToInput(chatInputApiRef.current, [{ text, files, filePaths }])
         setHistoryError(SEND_SWITCHED_CONVERSATION)
-        return
+        return false
       }
       // Images (base64) and file paths for the request body and the bubble
       if (files && files.length > 0) {
@@ -504,16 +511,16 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
           // Nothing was sent: the typed text goes back into the composer.
           if (!editing) chatInputApiRef.current?.setValue(text)
           setHistoryError(IMAGE_READ_FAILED)
-          return
+          return false
         }
         // The tab was closed meanwhile: nothing more is done for it (its save on closing already ran).
-        if (unmountedRef.current) return
+        if (unmountedRef.current) return false
         // A new conversation started here meanwhile (chat.newConsultation): it does not get this
         // message; nothing is staged for its requests, and the words and images go back into the input.
         if (appSessionIdRef.current !== conversationId) {
           returnToInput(chatInputApiRef.current, [{ text, files, filePaths }])
           setHistoryError(SEND_OUTLIVED_CONVERSATION)
-          return
+          return false
         }
         stageImages(images)
       }
@@ -533,18 +540,19 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
         parts: [{ type: 'text', text: text || '画像を確認してください' }],
       }
       timestampsRef.current.set(message.id, new Date())
-      onCreated?.(message.id)
       // An edit leaves the composer (and its saved draft) alone; a failed save
       // then keeps the conversation as it was and nothing is sent.
       if (!await saveRef.current([...base, message], true, !editing && !besideComposer)) {
         if (!editing && !besideComposer) chatInputApiRef.current?.setValue(text)
         if (dropped.length > 0) { pendingRecordIdsRef.current = []; setPendingRecords(dropped) }
-        return
+        return false
       }
+      onCreated?.(message.id)
       if (editing) setMessages(base)
       pendingOwnWordsMarksRef.current = ownWordsMarks
       try { await sendMessage(message) }
-      catch (e) { setHistoryError(e instanceof Error ? e.message : '送信できませんでした。相談は保存されています。') }
+      catch (e) { setHistoryError(e instanceof Error ? e.message : '送信できませんでした。相談は保存されています。'); return false }
+      return true
     } finally {
       preparingSendsRef.current -= 1
       // A relay waiting for this send to be over may go now (「伝える」).
@@ -596,7 +604,7 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
         automatic: !!companyId && !!conversationId && !!view.userId && isAutomaticConsultation(companyId, view.userId, conversationId),
       }
     },
-    send: offer => sendTurn(offer.text, undefined, undefined, undefined, undefined, undefined, true, true, undefined, offer),
+    send: offer => sendTurn(offer.text, undefined, undefined, undefined, undefined, undefined, true, true, undefined, offer).then(() => undefined),
     drop: async messageId => {
       const kept = messagesRef.current.filter(m => m.id !== messageId)
       setMessages(kept)
@@ -878,11 +886,22 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
     if (currentCompany?.id && sessionId) void patchChatSession(currentCompany.id, sessionId, { topicRecordId: null }).catch(() => {})
   }, [setTopic, appSessionIdRef, currentCompany?.id])
 
-  // The usage meter and the model switch in the input's row. Memoised: ChatInput is, and a streamed chunk re-renders this tab.
+  // 「仕事を説明する」's fixed words go beside whatever the member is typing; their draft is never cleared or replaced.
+  const sendBesideComposer = useCallback((text: string): Promise<boolean> => new Promise(resolve => {
+    // In a quiet turn the answer is known once the synchronous save has taken the message (onCreated); while the AI works,
+    // sendTurn's true means the words were taken into the waiting sends. A failed save answers false, so the press may try again.
+    void sendTurn(text, undefined, undefined, undefined, undefined, () => resolve(true), false, true, 'press')
+      .then(ok => resolve(ok))
+      .catch(() => resolve(false))
+  }), [sendTurn])
+  const startWorkStory = useCallback(() => { void sendBesideComposer(WORK_STORY_START_MESSAGE) }, [sendBesideComposer])
+  // The usage meter, the model switch and 仕事の説明's small entrance in the input's row. Memoised: ChatInput is,
+  // and a streamed chunk re-renders this tab.
   const composerTools = useMemo(() => <>
+    {workStories && workStoryComposer && <WorkStoryComposerButton disabled={isRestoringSession || models.agentUnavailable} onPress={startWorkStory} />}
     {hasRateLimits(authMode) && <RateLimitMeter provider={authMode} size="compact" />}
     <ModelMenu authMode={authMode} codexStatus={codexStatus} models={models} modelLocked={modelLocked} replyStyle={replyStyle} onReplyStyle={setReplyStyle} />
-  </>, [authMode, codexStatus, models, modelLocked, replyStyle, setReplyStyle])
+  </>, [workStories, workStoryComposer, isRestoringSession, models, startWorkStory, authMode, codexStatus, modelLocked, replyStyle, setReplyStyle])
 
   // A kept conversation never goes on by itself: a turn that failed, or one the app closed in the middle of (the member's
   // words are last, with no reply), shows 止まりました until the member presses ［続ける］.
@@ -899,11 +918,13 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
     void kept?.beforeContinue().then(go => { if (go) void handleRegenerate() })
   }, [kept, handleRegenerate])
 
+  const workStoryOfferActions = useMemo(() => ({ enabled: workStories && workStoryComposer, say: sendBesideComposer }), [workStories, workStoryComposer, sendBesideComposer])
   const messagesArea = isRestoringSession ? (
     <div className="flex-1 flex items-center justify-center">
       <CircleNotch size={24} className="text-ink-muted animate-spin" />
     </div>
   ) : (
+    <WorkStoryOfferContext.Provider value={workStoryOfferActions}>
     <ReviewActionsContext.Provider value={reviewActions}>
       <CardWaitContext.Provider value={cardWait}>
       <ReplyPagesContext.Provider value={replyPages}>
@@ -931,6 +952,7 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
       </ReplyPagesContext.Provider>
       </CardWaitContext.Provider>
     </ReviewActionsContext.Provider>
+    </WorkStoryOfferContext.Provider>
   )
 
   // ============================================================================

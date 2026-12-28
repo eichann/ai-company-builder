@@ -250,3 +250,11 @@ test('sub-agents side by side in one run are counted with those still working; o
   assert.deepEqual(parallelSubagents(three), { total: 3, running: 2 })
   assert.equal(parallelSubagents(run([tool('a1', 'Agent', 'input-available'), tool('g', 'Grep', 'output-available')])), null)
 })
+
+
+test('a card declared afterReply is planned under the reply even when its tool ran before the words', () => {
+  const offer = { type: 'data-work-story-offer', id: 'work-story-offer-one', data: { id: 'one', companyId: 'co', conversationId: 'conv', at: '2027-01-02T01:00:00.000Z' } } as Part
+  const calendar = { type: 'data-calendar-entry', id: 'calendar-entry-one', data: {} } as Part
+  const plan = planParts([calendar, offer, text('返事の本文')])
+  assert.deepEqual(plan.map(item => item.kind === 'part' ? item.part.type : item.kind), ['data-calendar-entry', 'text', 'data-work-story-offer'])
+})

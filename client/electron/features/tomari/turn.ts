@@ -41,6 +41,8 @@ export interface TomariTurnDeps {
   handoff?: TomariHandoffToolDeps
   /** 「渡した相談の結果を読む」 (handed-results-tool.ts, stage 0-C): its own budget each turn. Absent = none. */
   handedResults?: TomariHandedResultsDeps
+  /** 「仕事の説明」の small offer (features/work-stories, handed in by the composition root): its note is the app's. Absent = none. */
+  workStoryOffer?: (companyId: string, turn: NarrowedTurnContext) => RecordToolProvider
   /** とまり's session (T10, `features/tomari/session.ts`): each model request, and what the agent reads this turn. */
   prepare?: NarrowedTurn['prepare']
   inputMessages?: NarrowedTurn['inputMessages']
@@ -76,6 +78,7 @@ export function tomariTurnNarrowing(deps: TomariTurnDeps): TurnNarrowing {
         nudgeTextProvider(companyId, context),
         // U2 (N9): a 催促 inside ACB is the member's press on the 「知らせる案」 card.
         nudgeProposalProvider(companyId, context),
+        ...(deps.workStoryOffer ? [deps.workStoryOffer(companyId, context)] : []),
       ]),
     ],
     ...(deps.prepare ? { prepare: deps.prepare } : {}),

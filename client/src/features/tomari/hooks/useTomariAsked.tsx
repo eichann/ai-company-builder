@@ -149,6 +149,23 @@ export function useTomariAsked({ companyId, scope, shown, live, openConsultation
     for (let i = 0; i < ids.length; i += TITLE_BATCH) Object.assign(titles, await readAskedRecordTitles(c, ids.slice(i, i + TITLE_BATCH), reads) ?? {})
     if (onScreen.current === k && titlesSeq.current === seq) setMade(m => (m && m.scope === k && m.made === shownMade ? { ...m, titles } : m))
   }, [reads, onScreen])
+  // The hand-off list is read even while とまり itself is not on screen: consultations handed on earlier stay handed.
+  const subscribeHanded = useCallback((listener: (payload: undefined) => void) => {
+    if (!companyId) return undefined
+    listener(undefined)
+    return subscribeTomari(companyId, () => listener(undefined), reads)
+  }, [companyId, reads])
+  useIpcEvent(subscribeHanded, () => {
+    if (!companyId || !scope) return
+    const c = companyId
+    const k = scope
+    void getHandedConsultations(c, reads).then(ids => {
+      if (onScreen.current !== k) return
+      setHanded({ scope: k, ids: new Set(ids) })
+      tellHanded(c, k, ids)
+    })
+  }, !!companyId)
+
   const subscribe = useCallback((listener: (payload: undefined) => void) => {
     if (!companyId || !shown) return undefined
     listener(undefined)
@@ -158,12 +175,6 @@ export function useTomariAsked({ companyId, scope, shown, live, openConsultation
     if (!companyId || !scope) return
     const c = companyId
     const k = scope
-    // ⑥ From T7's hand-off record (`tomari:handedConsultations`), with each change of とまり.
-    void getHandedConsultations(c, reads).then(ids => {
-      if (onScreen.current !== k) return
-      setHanded({ scope: k, ids: new Set(ids) })
-      tellHanded(c, k, ids)
-    })
     // The cards handed consultations show (stage 2c): read again from their history with each change of とまり.
     if (drawCard) void getTomariHandedCards(c, reads).then(found => { if (onScreen.current === k) setCards({ scope: k, cards: found }) })
     // 「作ったもの」 (stage 2b): checked by main for the folder on screen, read again with each change of とまり.
@@ -340,7 +351,7 @@ export function useTomariAsked({ companyId, scope, shown, live, openConsultation
     ? <TomariSinceLines closedAt={lastClosedAt} lines={sinceLines} onClose={() => setClosedSince(lastClosedAt)} />
     : null
 
-  const startedIds = handed && handed.scope === scope && shown ? handed.ids : null
+  const startedIds = handed && handed.scope === scope ? handed.ids : null
   // The list's badge: the same report, by the consultation it was handed to.
   const reportBySession = useMemo(() => {
     const map = new Map<string, TomariReport>()
@@ -351,7 +362,8 @@ export function useTomariAsked({ companyId, scope, shown, live, openConsultation
     }
     return map
   }, [byId, reportFor])
-  const started = useMemo(() => (startedIds?.size ? {
+  // Present once the hand-off list is read — empty included: the chat treats not-read-yet differently from none.
+  const started = useMemo(() => (startedIds ? {
     ids: startedIds, tag,
     report: (sessionId: string) => { const r = reportBySession.get(sessionId); return r ? <TomariReportLine report={r} compact /> : null },
   } : null), [startedIds, tag, reportBySession])

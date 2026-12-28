@@ -111,7 +111,7 @@ export interface TomariPinned {
  */
 const TALK_PALETTE_ACTION = { id: 'tomari', title: TOMARI_TALK_LABEL, kindName: WATCH_NAME, words: TOMARI_TALK_WORDS }
 
-export function useTomariSlot({ companyId: company, userId, character, ports, mic, onOpenConversation, keyEpoch, live, openConsultation, drawCard, companyRoot, openFile }: TomariSlotInput): { destination: Destination; pinned: TomariPinned | null; refused: boolean; calls: TomariCalls | null; asked: Pick<TomariAsked, 'panel' | 'since'> } {
+export function useTomariSlot({ companyId: company, userId, character, ports, mic, onOpenConversation, keyEpoch, live, openConsultation, drawCard, companyRoot, openFile }: TomariSlotInput): { destination: Destination; pinned: TomariPinned | null; refused: boolean; calls: TomariCalls | null; asked: Pick<TomariAsked, 'panel' | 'since'>; handedConsultation: (sessionId: string) => boolean | undefined } {
   // One とまり per account × company: everything held is for this key only.
   const companyId = company && userId ? company : undefined
   const key = companyId ? `${userId}\u0000${companyId}` : undefined
@@ -311,6 +311,14 @@ export function useTomariSlot({ companyId: company, userId, character, ports, mi
     }
   }, [companyId, conversationId, key, generation, face, store, memoryOpen, overlay, view, reads, take, writes, talk.request, talk.takeRequest, asked.started, asked.since, asked.onCardAnswered, asked.summary, asked.lineExtra, asked.summaryRequest, asked.takeSummaryRequest, onStoredChange, screen])
 
+  // The chat's composer entrance: undefined until the hand-off list is read; false once the read list
+  // does not hold this consultation. It is read even when とまり itself is not shown, so an old handed one stays handed.
+  const handedConsultation = useCallback((sessionId: string): boolean | undefined => {
+    if (!companyId || !key) return false
+    if (!asked.started) return undefined
+    return asked.started.ids.has(sessionId)
+  }, [companyId, key, asked.started])
+
   // Main answered and とまり is not shown (off, or not readable now); false while the answer is awaited.
-  return { destination: TOMARI_DESTINATION, pinned, refused: !!current && !conversationId, calls, asked: { panel: asked.panel, since: asked.since } }
+  return { destination: TOMARI_DESTINATION, pinned, refused: !!current && !conversationId, calls, asked: { panel: asked.panel, since: asked.since }, handedConsultation }
 }

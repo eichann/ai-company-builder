@@ -18,6 +18,28 @@ async function openTomari(page: Page) {
   return state
 }
 
+const composerInput = (page: Page) => page.locator('.cm-content[role="textbox"]').locator('visible=true')
+const workStoryButton = (page: Page) => page.locator('[data-composer-drop]').locator('visible=true').getByRole('button', { name: '仕事を説明する' })
+const answerHanded = (page: Page, ids: string[]) => page.evaluate(ids_ => (window as unknown as { __acbTomariHandedAnswer: (ids: string[]) => void }).__acbTomariHandedAnswer(ids_), ids)
+
+test('「仕事を説明する」 waits for the handed list: absent while it is unread, shown once an ordinary consultation is known', async ({ page }) => {
+  const state = await openPreview(page, 'chat-header', { tomari: '1', list: 'open', turn: 'manual', workStories: '1', history: 'record', handedHold: '1' })
+  await expect(composerInput(page)).toBeVisible()
+  await expect(workStoryButton(page)).toHaveCount(0)
+  await answerHanded(page, [])
+  await expect(workStoryButton(page)).toBeVisible()
+  expectNoPageErrors(state)
+})
+
+test('「仕事を説明する」 stays absent once the read list says the consultation was handed on', async ({ page }) => {
+  const state = await openPreview(page, 'chat-header', { tomari: '1', list: 'open', turn: 'manual', workStories: '1', history: 'record', handedHold: '1' })
+  await expect(composerInput(page)).toBeVisible()
+  await answerHanded(page, ['rec-meeting'])
+  await expect(page.locator('[data-started-by-pinned]')).toHaveCount(1)
+  await expect(workStoryButton(page)).toHaveCount(0)
+  expectNoPageErrors(state)
+})
+
 test('とまり is pinned at the top of 「AIへの相談」: its row comes first, has no close or delete, and opens とまり\'s conversation', async ({ page }) => {
   const state = await openTomari(page)
   const list = page.locator('[data-consultation-list]')

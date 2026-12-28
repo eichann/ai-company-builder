@@ -1057,6 +1057,7 @@ export function AppShell({ inboxNewsSince, pluginPreview }: AppShellProps = {}) 
       ownDepartments={ownDepartments}
       consultationList={paneId === 'chat' ? consultationList : undefined}
       pinned={paneId === 'chat' ? tomari.pinned : undefined}
+      handedConsultation={tomari.handedConsultation}
       full={paneId === 'chat' && chatFull}
       waitingCards={waitingBrowserCards}
     />

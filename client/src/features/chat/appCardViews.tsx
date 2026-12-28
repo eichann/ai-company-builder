@@ -26,6 +26,7 @@ import { BROWSER_PC_CARD } from '../../../shared/browser-pc-card'
 import { BROWSER_ACCESS_CARD, type BrowserAccessCardRef } from '../../../shared/browser-access'
 import { REMINDER_CARD, type ReminderCardRef } from '../../../shared/reminder-card'
 import { CALENDAR_ENTRY_CARD, type CalendarEntryCardRef } from '../../../shared/calendar-entry'
+import { WORK_STORY_OFFER_CARD, type WorkStoryOfferCardRef } from '../../../shared/work-story-offer'
 import type { BrowserInspectionRef } from '../../../shared/browser-inspection'
 import type { BrowserPcCardRef } from '../../../shared/browser-pc-card'
 import type { BrowserPlanCardRef } from '../../../shared/browser-plans'
@@ -79,6 +80,7 @@ const BrowserPcCardView = lazyCard<BrowserPcCardRef>(() => import('./components/
 const BrowserAccessCardView = lazyCard<BrowserAccessCardRef>(() => import('./components/BrowserCardViews').then(m => m.BrowserAccessCardView))
 const ReminderCard = lazyCard<ReminderCardRef>(() => import('./components/ReminderCard').then(m => m.ReminderCard))
 const CalendarEntryCard = lazyCard<CalendarEntryCardRef>(() => import('./components/CalendarEntryCard').then(m => m.CalendarEntryCard))
+const WorkStoryOfferCard = lazyCard<WorkStoryOfferCardRef>(() => import('../work-story/offer').then(m => m.WorkStoryOfferCard))
 
 function view<Card extends AppCard>(kind: AppCardKind<Card>, View: ComponentType<{ card: Card }>, Mirrored?: ComponentType<{ card: Card }>): AppCardView {
   return {
@@ -113,6 +115,7 @@ export const APP_CARD_VIEWS: readonly AppCardView[] = [
   view(BROWSER_ACCESS_CARD, BrowserAccessCardView),
   view(REMINDER_CARD, ReminderCard),
   view(CALENDAR_ENTRY_CARD, CalendarEntryCard),
+  view(WORK_STORY_OFFER_CARD, WorkStoryOfferCard),
 ]
 
 const byPartType: ReadonlyMap<string, AppCardView> = new Map(APP_CARD_VIEWS.map(v => [v.kind.partType, v]))

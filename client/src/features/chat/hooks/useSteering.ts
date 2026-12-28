@@ -93,7 +93,7 @@ export type Steering = ReturnType<typeof useSteering>
 export function useQueuedSendFlush(
   { queuedSends, setQueuedSends, lastTurnAbortedRef, droppedSteerParts, setDroppedSteerParts }: Steering,
   status: string,
-  send: (text: string, files?: File[], filePaths?: string[], ownWordsMarks?: string[]) => Promise<void>,
+  send: (text: string, files?: File[], filePaths?: string[], ownWordsMarks?: string[]) => Promise<unknown>,
   setMessages: (update: (messages: UIMessage[]) => UIMessage[]) => void,
   inputApiRef: MutableRefObject<ChatInputApi | null>,
   /** Nothing waits and no turn runs (「伝える」's next relay may go: useRelayDelivery). */
