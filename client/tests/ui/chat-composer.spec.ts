@@ -228,6 +228,14 @@ test('a reply to the AI at work goes to it alone, and what was written to the co
   await expect(page.getByTestId('composer-state')).not.toContainText('送信')
 })
 
+test('another consultation is never shown the question, nor loses its input to it', async ({ page }) => {
+  await openPreview(page, 'chat-composer', { question: '1', writing: '1' })
+  await expect(page.getByText('承認者は、どちらにしますか？')).toBeVisible()
+  await page.getByRole('button', { name: '別の相談へ' }).click()
+  await expect(page.getByText('承認者は、どちらにしますか？')).toHaveCount(0)
+  await expect(input(page)).toBeVisible()
+})
+
 test('one press on a choice replies; a member in the middle of writing keeps the input', async ({ page }) => {
   await openPreview(page, 'chat-composer', { question: '1', writing: '1' })
   await expect(page.getByText('承認者は、どちらにしますか？')).toBeVisible()

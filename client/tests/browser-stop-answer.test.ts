@@ -17,6 +17,7 @@ import type { PreviewOperator } from '../electron/features/browser/preview'
 import { readBrowserPageSnapshot, type BrowserBrowseSurface } from '../shared/browser-browse'
 import { BROWSER_WORK_WORDS as WW, parseWorkAnswer, workCardButtons, type BrowserWorkHooks } from '../shared/browser-frame-writes'
 import { BROWSER_STOP_ANSWER_WORDS as AW, isStopAnswer, lastTouched, stopAnswerText, stopOptions } from '../shared/browser-stop-answer'
+import { readBrowserWriteView } from '../shared/browser-line-writes'
 import { BROWSER_STOP_WORDS, readBrowserStopNext } from '../shared/browser-operator-trail'
 
 const HOST = 'shop.example.test'
@@ -442,6 +443,8 @@ for (const [kind, skill] of [['a one-off request', null], ['a Skill', 'expenses'
     await reply(w, '見本 花子')
     await until(() => askCard(w) !== null)
     const ask = askCard(w)!
+    const view = w.wiring.card(COMPANY, FRAME_RUN)
+    assert.deepEqual(view?.ok ? readBrowserWriteView(JSON.parse(JSON.stringify(view.view)))?.ask : null, ask, 'the window reads the card as main made it')
     assert.equal(ask.afterReply, true)
     assert.deepEqual((ask.unseen ?? []).map(u => [u.label, u.value]).sort(), [['承認者', '見本 花子'], ['金額（サイトの欄：b）', '12000']])
     assert.equal(w.writes.length, 0, 'nothing is sent before it')

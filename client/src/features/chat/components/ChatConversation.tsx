@@ -630,7 +630,7 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
   const offeredSuggestion = !running && !currentInteraction && !pendingApproval ? suggestions.promptSuggestion : null
 
   const operator = useOperatorQuestion({
-    companyId: currentCompany?.id, conversationId: () => appSessionIdRef.current, enabled: running && isShown,
+    companyId: currentCompany?.id, conversationId: currentSessionId, enabled: running && isShown,
     writing: () => draftInputRef.current.trim() !== '' || unsentAttachmentsRef.current > 0,
   })
 

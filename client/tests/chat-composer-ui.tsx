@@ -43,12 +43,13 @@ let waits = params.get('question') === '1'
 const replies: string[] = []
 ;(window as unknown as { __replies: string[] }).__replies = replies
 const operatorPort = {
-  getOperatorQuestion: async () => (waits ? { id: 'q-1', host: 'yasumi.example.test', question: '承認者は、どちらにしますか？', options: ['見本 花子（課長）', '見本 太郎（部長）'], nothingSent: true, until: '' } : null),
+  getOperatorQuestion: async (_c: string, s: string) => (s !== 's' ? new Promise<null>(() => {}) : waits ? { id: 'q-1', host: 'yasumi.example.test', question: '承認者は、どちらにしますか？', options: ['見本 花子（課長）', '見本 太郎（部長）'], nothingSent: true, until: '' } : null),
   replyToOperator: async (_c: string, _s: string, _id: string, text: string) => { replies.push(text); waits = false; return { ok: true as const } },
 }
 
 function Preview() {
-  const operator = useOperatorQuestion({ companyId: 'c', conversationId: () => 's', enabled: true, writing: () => params.get('writing') === '1', port: operatorPort })
+  const [conversation, setConversation] = useState('s')
+  const operator = useOperatorQuestion({ companyId: 'c', conversationId: conversation, enabled: true, writing: () => params.get('writing') === '1', port: operatorPort })
   const [suggestion, setSuggestion] = useState<string | null>(params.get('suggestion') ?? 'はい、本文まで書いてください')
   const [sent, setSent] = useState<string | null>(null)
   const [sentWith, setSentWith] = useState('')
@@ -82,6 +83,7 @@ function Preview() {
           <p className="mt-6 text-xs text-gray-500 dark:text-zinc-400" data-testid="composer-state">
             添付 {attachments} 件{sentWith && `／送信：${sentWith}`}
           </p>
+          {params.get('question') === '1' && <button type="button" className="text-xs underline" onClick={() => setConversation('s2')}>別の相談へ</button>}
           {disabled && <button type="button" className="text-xs underline" onClick={() => setDisabled(false)}>入力を有効にする</button>}
         </div>
       </div>
