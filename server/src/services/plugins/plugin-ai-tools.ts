@@ -42,7 +42,7 @@ import { movingAction } from './plugin-steps'
 export type OccurrenceStepOf = (companyId: string, runId: string) => Promise<PluginStepOf | false | null>
 
 const MOVES_BY_RESULT = {
-  error: 'この記録は、サイトでの作業の結果で進みます。AI からは進められません。進まなかった時は、本人がその仕事を開いて進めます。もう一度は試さないでください', code: 'STEP_MOVES_BY_RESULT',
+  error: 'この件は、サイトでの作業の結果で次へ進みます。AI からは進められません。進まなかった時は、本人が元の仕事の画面で進めます。もう一度は試さないでください', code: 'STEP_MOVES_BY_RESULT',
 } as const
 
 export function createPluginRunGate(deps: Pick<PluginServiceDeps, 'companyData' | 'usesPlugin'> & { shelf: Pick<PluginShelf, 'find' | 'isStopped'>; runStepOf?: RunStepOf; occurrenceStepOf: OccurrenceStepOf; clock: Clock }) {
