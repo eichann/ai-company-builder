@@ -236,7 +236,7 @@ export function createBrowserWindowShell(options: {
         makeCover: guards.cover,
         windows: () => {
           const second = pages.secondWindow()
-          return [{ win, showing, contents }, ...(second ? [second] : [])]
+          return [{ win, showing, contents, shown: true }, ...(second ? [second] : [])]
         },
       })
       secondMade = watch.sync

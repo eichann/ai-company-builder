@@ -67,6 +67,8 @@ export interface WatchTarget<View> {
   win: CoveredWindow<View>
   showing: Pick<WindowShowing, 'toWatch'>
   contents: { getZoomFactor(): number }
+  /** A page has come in it: an empty window is never brought up. */
+  shown: boolean
 }
 
 export function createWindowWatch<View extends CoverView>({ windows, makeCover, glide = () => new Promise<void>(resolve => setTimeout(resolve, GLIDE_MS)) }: {
@@ -78,8 +80,8 @@ export function createWindowWatch<View extends CoverView>({ windows, makeCover, 
   let ai = false
   /** The person pressed ［見る］ while the AI had a window, and has not taken the window into their own hands since. */
   let watched = false
-  const covers = new Map<CoveredWindow<View>, { view: View; end(): void }>()
-  const cover = ({ win, showing }: WatchTarget<View>) => {
+  const covers = new Map<CoveredWindow<View>, { view: View; brought: boolean; end(): void }>()
+  const cover = ({ win }: WatchTarget<View>) => {
     if (covers.has(win) || win.isDestroyed()) return
     const view = makeCover()
     const fit = () => {
@@ -97,7 +99,7 @@ export function createWindowWatch<View extends CoverView>({ windows, makeCover, 
       }
       view.webContents.close()
     }
-    covers.set(win, { view, end })
+    covers.set(win, { view, brought: false, end })
     win.setFocusable(false)
     win.setResizable(false)
     // One the person was typing in when the AI took it: its keys go nowhere in the page from here.
@@ -108,10 +110,18 @@ export function createWindowWatch<View extends CoverView>({ windows, makeCover, 
     fit()
     win.on('resize', fit)
     win.on('closed', end)
-    if (watched) showing.toWatch()
   }
-  /** Each window the AI has is covered (also one the site has opened since). */
-  const sync = () => { if (ai) for (const target of windows()) cover(target) }
+  /** Each window the AI has is covered (also one the site has opened since), and brought up once for the person watching. */
+  const sync = () => {
+    if (!ai) return
+    for (const target of windows()) {
+      cover(target)
+      const covered = covers.get(target.win)
+      if (!covered || !watched || !target.shown || covered.brought) continue
+      covered.brought = true
+      target.showing.toWatch()
+    }
+  }
 
   return {
     /** Told of every change of who has the window. */
@@ -126,9 +136,8 @@ export function createWindowWatch<View extends CoverView>({ windows, makeCover, 
     see(): boolean {
       if (!ai) return false
       watched = true
-      const covered = new Set(covers.keys())
+      for (const covered of covers.values()) covered.brought = false
       sync()
-      for (const target of windows()) if (covered.has(target.win)) target.showing.toWatch()
       return true
     },
     /** The person has the window in their own hands: the next run is not watched unless they ask again. */

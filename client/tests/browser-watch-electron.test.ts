@@ -74,7 +74,7 @@ test('asking to watch, and every action after, leaves the keyboard in ACB', { sk
 })
 
 test('the AI presses the button through the layer, and the page is laid out as before', { skip }, () => {
-  assert.deepEqual(result.covered, { layers: 2, focusable: false })
+  assert.deepEqual(result.covered, { layers: 1, focusable: false })
   assert.equal(result.pressed.outcome, 'ok')
   assert.deepEqual([result.pressed.down, result.pressed.clicks[0]!.slice(2)], [1, [true, 'BUTTON']])
   assert.deepEqual([result.pressed.width, result.pressed.height, result.pressed.shown], [result.before.width, result.before.height, 'visible'])
@@ -82,7 +82,7 @@ test('the AI presses the button through the layer, and the page is laid out as b
 
 test('the person\'s own press and key do not reach the page while the AI has it, and do once it is theirs', { skip }, () => {
   assert.deepEqual(result.personWhileAi, { down: 0, key: 0, focused: false, appKeeps: true })
-  assert.deepEqual(result.after, { layers: 1, focusable: true })
+  assert.deepEqual(result.after, { layers: 0, focusable: true })
   assert.ok(result.personAfter.down > 0, 'the system\'s press does reach an uncovered page (else the measure above says nothing)')
 })
 

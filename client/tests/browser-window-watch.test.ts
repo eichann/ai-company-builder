@@ -57,6 +57,7 @@ void test('the site\'s second window is covered too, and its layer goes with it'
 /** The watch alone, over plain things: what goes first, the pointer or the action. */
 function world() {
   const order: string[] = []
+  const page2 = { shown: true }
   const view: CoverView = {
     setBounds: () => {}, setBackgroundColor: () => {},
     webContents: { loadURL: async () => {}, executeJavaScript: async code => { order.push(code) }, close: () => {} },
@@ -67,12 +68,12 @@ function world() {
   }
   const contents = { getZoomFactor: () => 1.5 }
   const watch = createWindowWatch({
-    windows: () => [{ win, showing: { toWatch: () => {} }, contents }], makeCover: () => view,
+    windows: () => [{ win, showing: { toWatch: () => { order.push('brought') } }, contents, shown: page2.shown }], makeCover: () => view,
     glide: async () => { order.push('glide') },
   })
   const page = () => ({ contents, ask: async () => { order.push('asked'); return JSON.stringify({ ok: true, x: 10, y: 20 }) } })
   const act = async () => { order.push('act'); return 'done' }
-  return { order, watch, page, act }
+  return { order, watch, page, act, window: page2 }
 }
 
 void test('not watched: the action starts in the same call, and the page is asked nothing for a pointer', async () => {
@@ -88,7 +89,18 @@ void test('watched: the pointer goes there first, scaled by the window\'s zoom, 
   w.watch.mode('ai')
   assert.equal(w.watch.see(), true)
   assert.equal(await w.watch.before({ do: 'click', ref: 1 }, w.page, w.act), 'done')
-  assert.deepEqual(w.order, ['asked', 'go(15,30)', 'glide', 'act'])
+  assert.deepEqual(w.order, ['brought', 'asked', 'go(15,30)', 'glide', 'act'])
+})
+
+void test('an empty window is not brought up; once a page has come in it, it is, once', async () => {
+  const w = world()
+  w.window.shown = false
+  w.watch.mode('ai')
+  w.watch.see()
+  assert.deepEqual(w.order, [])
+  w.window.shown = true
+  for (let i = 0; i < 2; i++) await w.watch.before({ do: 'wait', seconds: 0 }, w.page, w.act)
+  assert.deepEqual(w.order, ['brought', 'act', 'act'])
 })
 
 void test('a pointer that cannot be placed never keeps the action from being done', async () => {
