@@ -45,3 +45,12 @@ test('words two twins share tell neither apart: the words further out that are t
   assert.deepEqual(same(), [false, false], 'each box now stands in the other record')
   assert.deepEqual(open(record('同じ') + record('同じ')).same(), [false, false])
 })
+
+test('the heading of a record is checked even when the words beside the box differ anyway', () => {
+  const record = (who: string, part: string) => `<article><h2>${who}</h2><section>${part}${deep('<input>')}</section></article>`
+  const { w, same } = open(record('架空 花子', '主') + record('架空 太郎', '副'))
+  assert.deepEqual(same(), [true, true])
+  const [first, second] = [...w.document.querySelectorAll('h2')]
+  first.textContent = '架空 太郎'; second.textContent = '架空 花子'
+  assert.deepEqual(same(), [false, false])
+})

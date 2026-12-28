@@ -400,18 +400,19 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
   // short hash (FNV-1a, 32 bits); null when there is none.
   const hashOf = s => { let h = 0x811c9dc5; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619) } return h >>> 0 }
   const ctxKey = el => { const c = contextOf(el) || (farTwins.has(el) ? farContextOf(el, farTwins.get(el)) : null); return c ? hashOf(textOf(c)) : null }
-  // A twin with no words near it (a box in deep wrappers, its heading in another column) is told apart by the nearest words
-  // further out that no twin has at any depth of its own: words two of them share (a column's 「備考」) tell nothing apart.
+  // A twin with no words near it (a box in deep wrappers, its heading in another column) is told apart by all the words of
+  // its own part of the page: the widest element around it that holds no twin, so a record's heading is in them. Words
+  // that two twins' parts share tell nothing apart.
   const farTwins = new Map()
   const farContextOf = (el, twins) => {
-    const inside = new Map(), texts = new Map(), heard = new Map()
-    const words = p => { if (!texts.has(p)) texts.set(p, textOf(p)); return texts.get(p) }
+    const inside = new Map()
     const up = m => { const out = []; for (let p = m.parentElement; p && p !== document.body && p !== document.documentElement; p = p.parentElement) out.push(p); return out }
     for (const m of twins) for (const p of up(m)) inside.set(p, (inside.get(p) || 0) + 1)
-    const own = m => up(m).filter(p => inside.get(p) === 1)
-    for (const m of twins) for (const t of new Set(own(m).map(words))) heard.set(t, (heard.get(t) || 0) + 1)
-    const mine = words(el)
-    return own(el).find(p => { const t = words(p); return t && t !== mine && heard.get(t) === 1 }) || null
+    const partOf = m => up(m).filter(p => inside.get(p) === 1).pop() || null
+    const part = partOf(el)
+    const words = part ? textOf(part) : ''
+    if (!words || words === textOf(el)) return null
+    return twins.some(o => o !== el && partOf(o) && textOf(partOf(o)) === words) ? null : part
   }
   const itemSet = new Set(items.map(it => it.el))
   // The field being typed into (set by the checks before typing; read again once the page settled).
