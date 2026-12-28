@@ -12,6 +12,7 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { parseCase, type AcceptanceCase, type Approval } from './cases'
+import { startsBeside } from './fixture'
 
 /** A name a person writes for themselves: one line, a few words. */
 export const APPROVER_NAME_MAX = 40
@@ -48,24 +49,25 @@ export function withApproval(text: string, a: Approval, earlier: readonly Approv
 export type ApproveResult = { file: string; ok: true } | { file: string; ok: false; why: string }
 
 /**
- * Add the approval of `by` on `on` to each picked case, each only when its file still has the steps shown (`fingerprint`)
+ * Add the approval of `by` on `on` to each picked case, each only when its file still has the steps (and the example, its start) shown (`fingerprint`)
  * and is not approved already. The file is written only when the new text reads back as approved with every earlier
  * approval kept.
  */
 export function approveCases(dir: string, picks: ReadonlyArray<{ file: string; fingerprint: string }>, by: string, on: string): ApproveResult[] {
   const problem = approverNameProblem(by)
   if (problem) return picks.map(p => ({ file: p.file, ok: false, why: problem }))
+  const startOf = startsBeside(dir)
   return picks.map(({ file, fingerprint }) => {
     if (!/^[^/\\]+\.yaml$/.test(file) || file.startsWith('.')) return { file, ok: false, why: 'ケースのファイルではありません' }
     const path = join(dir, file)
     let text: string
     try { text = readFileSync(path, 'utf8') } catch { return { file, ok: false, why: 'ファイルが読めません' } }
-    const now = parseCase(file, text)
+    const now = parseCase(file, text, startOf)
     if (!now.ok) return { file, ok: false, why: `ケースの書き方に直すところがあります: ${now.problems.join(' / ')}` }
-    if (now.value.fingerprint !== fingerprint) return { file, ok: false, why: '見せた後で手順か期待する結果が変わりました。もう一度見てから認めてください' }
+    if (now.value.fingerprint !== fingerprint) return { file, ok: false, why: '見せた後で中身が変わりました。もう一度見てから認めてください' }
     if (now.value.approval === 'approved') return { file, ok: false, why: 'もう認められています' }
     const next = withApproval(text, { by, on, fingerprint }, now.value.approved)
-    const after = parseCase(file, next)
+    const after = parseCase(file, next, startOf)
     const kept = after.ok && after.value.approval === 'approved' && after.value.approved.length === now.value.approved.length + 1
       && now.value.approved.every((a, i) => sameApproval(a, after.value.approved[i]))
     if (!kept) return { file, ok: false, why: '承認を書き足せませんでした（approved の書き方を確かめてください）' }
