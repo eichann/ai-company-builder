@@ -54,7 +54,7 @@ import type { MailAfterSent, MailAlreadySent, MailAttachmentView, MailRecipients
 import type { FilledDocument } from '../../../shared/types/plugin-bridge-answers'
 import type { Clock, IdGenerator } from '../../ports/clock'
 import type { ChatSender, ChatSendResult } from '../../ports/chat'
-import type { MailReader, MailSendResult, MailSender, MailThread } from '../../ports/mail'
+import type { MailReader, MailReadFailure, MailSendResult, MailSender, MailThread } from '../../ports/mail'
 import type { CompanyDataSource } from '../../ports/company-data'
 import type { OutboundMailRow, OutboundRecipientRow, OutboundSendRow } from '../../ports/outbound-mail'
 import type { RecordRow } from '../../ports/records'
@@ -153,9 +153,37 @@ const ATTACHMENT_CHANGED_TEXT = '付いているファイルが、確かめた�
 const SEND_NOT_BUILT_TEXT = '送る準備ができませんでした。何も送っていません。もう一度押してください。'
 const MAIL_UNAVAILABLE = 'いまは Google でメールを送れません（止められているか、つながりません）。何も送っていません。'
 const MAIL_TURNED_OFF = '「メールを送る」をオフにしています。アプリの「設定」→「Google」でオンにしてから、もう一度押してください。何も送っていません。'
-/** The sources named when a recipient cannot be checked: the calendar and each connector that can provide contacts. */
-const unverifiableText = (contactSources: string[]) =>
-  `いまは宛先の出どころ（${['カレンダー', ...contactSources].join('・')}）を読めず、宛先を確かめられないため送れません。少し待ってから、もう一度送ってください。`
+/** Why `collect` could not read a source, where waiting may not help. */
+interface ReadStops {
+  thread?: MailReadFailure
+  calendarNotAllowed?: true
+}
+/** A reply's thread that waiting will not bring back. Null: temporary (`not-connected`: only while the permission still holds). */
+const THREAD_STOP_TEXTS: Record<Exclude<MailReadFailure, 'not-connected'>, string | null> = {
+  'turned-off': '返事の宛先を確かめるには「受信を読む」が要ります。「設定」の「AI に任せること」で「受信を読む」をオンにしてから、もう一度送ってください。何も送っていません。',
+  stopped: 'メールを読むことが止まっているため、返事の宛先を確かめられず送れません。管理者に相談してください。何も送っていません。',
+  'choice-needed': 'どのサービスでメールを読むかを管理者が選ぶまで、返事の宛先を確かめられず送れません。何も送っていません。',
+  'not-found': '返事をする元のメールが見つからないため（あなたのメールボックスにないか、消されています）、宛先を確かめられず送れません。何も送っていません。',
+  unavailable: null,
+}
+const THREAD_CONSENT_TEXT = '返事の宛先を確かめるには、Google で「受信を読む」の許可が要ります。「設定」→「Google」の［受信を読む許可も足す］を押してから、もう一度送ってください。何も送っていません。'
+const CALENDAR_CONSENT_TEXT = '宛先を確かめるには、Google で「予定と議事録を読む」の許可が要ります。許可してから、もう一度送ってください。何も送っていません。'
+/**
+ * A recipient's source could not be read, so nothing is sent: says the permission the member lacks (and asks the app
+ * for it, `needsGoogleConsent`), or what else waiting will not fix, else names the sources that failed.
+ */
+function unverifiable(failed: readonly RecipientSource[], stops: ReadStops, mayReadMail: boolean, contactSources: string[]): Refusal {
+  const code = 'RECIPIENTS_UNVERIFIABLE'
+  const thread = failed.includes('thread') ? stops.thread : undefined
+  if (thread === 'not-connected' && !mayReadMail) return refuse('conflict', THREAD_CONSENT_TEXT, { code, needsGoogleConsent: 'inbox' })
+  const stopped = thread && thread !== 'not-connected' ? THREAD_STOP_TEXTS[thread] : null
+  if (stopped) return refuse('conflict', stopped, { code })
+  if (failed.includes('calendar') && stops.calendarNotAllowed) return refuse('conflict', CALENDAR_CONSENT_TEXT, { code, needsGoogleConsent: 'minutes' })
+  const names = [...new Set(failed.flatMap(s => s === 'calendar' ? ['カレンダー']
+    : s === 'thread' ? ['返事をするメール']
+      : s === CONTACTS_SOURCE && contactSources.length > 0 ? contactSources : ['連絡先']))]
+  return refuse('conflict', `いまは宛先の出どころ（${names.join('・')}）を読めず、宛先を確かめられないため送れません。少し待ってから、もう一度送ってください。`, { code })
+}
 const recipientGoneText = (contactSources: string[]) =>
   `宛先の中に、もう出どころ（${['カレンダーの参加者', ...contactSources.map(s => `${s} の連絡先`)].join('・')}など）にない人がいます。宛先を直してから、もう一度確かめてください。`
 
@@ -238,10 +266,11 @@ export interface OutboundMailDeps {
   /** What a mail's going out moves (a plugin step's `on_sent`): told on its card, and done once it is sent (plugin-steps.ts). Absent: nothing. */
   onSent?: { tells: (member: Member, messageId: string) => MailAfterSent | null; moves: (member: Member, messageId: string) => Promise<void> }
   /**
-   * The meeting's calendar attendees, re-read from Google now; null when they cannot be read (minutes, G7). `still`: the
+   * The meeting's calendar attendees, re-read from Google now; null when they cannot be read (minutes, G7),
+   * 'not-allowed' when that is for want of the member's own permission. `still`: the
    * right they were read with, asked again synchronously after every later await (minutes.ts `attendsNow`).
    */
-  meetingAttendees: (companyId: string, userId: string, meetingId: string) => Promise<{ attendees: Array<{ email: string; name: string | null; organizer: boolean }>; still: () => boolean } | null>
+  meetingAttendees: (companyId: string, userId: string, meetingId: string) => Promise<{ attendees: Array<{ email: string; name: string | null; organizer: boolean }>; still: () => boolean } | 'not-allowed' | null>
   /**
    * The まとまり's contacts in its outside system, read now through the plugin connector (plugin-import.ts `recordContacts`);
    * `still` as for the attendees.
@@ -461,14 +490,15 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
   }
 
   /** The reply's mail thread in the member's own mailbox, read now (null: cannot be read). */
-  async function mailThreadOf(member: Member, interactionId: string): Promise<MailThread | null> {
+  async function mailThreadOf(member: Member, interactionId: string, unread?: (why: MailReadFailure) => void): Promise<MailThread | null> {
     const reader = deps.mailReader
     const { pointer } = pointerOf(member.companyId, interactionId)
     if (!reader || pointer?.kind !== 'mail') return null
     try {
       const id = await mailThreadIdOf(reader, member, pointer)
-      if (!id.ok) return null
+      if (!id.ok) { unread?.(id.reason); return null }
       const t = await reader.getThread(member.companyId, member.userId, id.threadId)
+      if (!t.ok) unread?.(t.reason)
       return t.ok ? t.value : null
     } catch (err) {
       logError('outbound-mail', 'thread could not be read', err)
@@ -519,6 +549,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
   async function collect(
     member: Member, ctx: Ctx,
     need: ReadonlySet<RecipientSource> | null = null,
+    stops: ReadStops = {},
   ): Promise<{ recipients: OutboundRecipientRow[]; unreadable: RecipientSource[]; thread: MailThread | null; still: (chosen: readonly OutboundRecipientRow[]) => boolean }> {
     const scope = contextScope(member.userId, ctx.meetingId, ctx.bundleId, ctx.interactionId)
     const out: OutboundRecipientRow[] = []
@@ -538,8 +569,10 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     if (ctx.meetingId && wants('calendar')) {
       let got: Awaited<ReturnType<OutboundMailDeps['meetingAttendees']>> = null
       try { got = await deps.meetingAttendees(member.companyId, member.userId, ctx.meetingId) } catch (err) { logError('outbound-mail', 'calendar attendees could not be read', err) }
-      if (got === null) unreadable.push('calendar')
-      else {
+      if (got === null || got === 'not-allowed') {
+        unreadable.push('calendar')
+        if (got === 'not-allowed') stops.calendarNotAllowed = true
+      } else {
         rights.push({ source: 'calendar', still: got.still })
         const internal = internalDomains(member.companyId, ctx.from)
         for (const a of got.attendees) if (normalizeEmail(a.email) && isExternalAddress(normalizeEmail(a.email)!, internal)) add('calendar', a.email, a.name)
@@ -565,7 +598,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     // A reply: everyone on the thread in the member's own mailbox, read now (the member left out).
     let thread: MailThread | null = null
     if (ctx.interactionId && wants('thread')) {
-      thread = await mailThreadOf(member, ctx.interactionId)
+      thread = await mailThreadOf(member, ctx.interactionId, why => { stops.thread = why })
       if (thread === null) unreadable.push('thread')
       else {
         rights.push({ source: 'thread', still: () => deps.mailReadNow?.(member.companyId, member.userId) ?? false })
@@ -1175,9 +1208,11 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     // 3. Every recipient is still at its source right now.
     const all = [...v.to, ...v.cc]
     const need = new Set(all.map(r => r.source))
-    const fresh = await collect(member, draftCtx(member.companyId, d.mail), need)
+    const stops: ReadStops = {}
+    const fresh = await collect(member, draftCtx(member.companyId, d.mail), need, stops)
     const contactSources = deps.contactSources?.(member.companyId) ?? []
-    if (all.some(r => fresh.unreadable.includes(r.source))) return refuse('conflict', unverifiableText(contactSources), { code: 'RECIPIENTS_UNVERIFIABLE' })
+    const failed = fresh.unreadable.filter(s => all.some(r => r.source === s))
+    if (failed.length > 0) return unverifiable(failed, stops, deps.mailReadNow?.(member.companyId, member.userId) ?? false, contactSources)
     const now = new Set(fresh.recipients.map(atSource))
     const gone = all.filter(r => !now.has(atSource(r))).map(r => r.ref)
     if (gone.length > 0) {

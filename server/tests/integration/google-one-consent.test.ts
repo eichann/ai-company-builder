@@ -214,6 +214,27 @@ describe('「仕事の道具をつなぐ」: one consent for what the company of
     expect((await call('g-sato', 'GET', `${C()}/me/google`)).body.data.seen).toEqual(['minutes', 'mail', 'drive'])
   })
 
+  it('a reconnect after the grant ended asks 受信を読む again while the member\'s own is on, and never while it is off', async () => {
+    const READ = 'https://www.googleapis.com/auth/gmail.readonly'
+    const scopesOfConnect = async (user: string) => {
+      const r = await call(user, 'POST', `${C()}/me/google/connect`, { features: ['mail'] })
+      expect(r.status, JSON.stringify(r.body)).toBe(200)
+      return featureScopes(new URL(r.body.data.authorizeUrl))
+    }
+    const sato = { companyId: CO, userId: 'g-sato', role: 'member' }
+    // Off (never chosen): the most sensitive scope is not asked.
+    expect(await scopesOfConnect('g-sato')).toEqual([SEND])
+    expect((await services.workSwitches.set(sato, { switch: 'readIncoming', on: true })).ok).toBe(true)
+    // No active grant (revoked at Google, stopped, or given up): nothing is 「already allowed」, the switch alone asks it.
+    expect((await call('g-sato', 'GET', `${C()}/me/google`)).body.data.connected).toBe(false)
+    expect(await scopesOfConnect('g-sato')).toEqual([READ, SEND].sort())
+    // The company's own 受信を読む off: not asked whatever the member chose.
+    expect((await call('g-owner', 'PUT', `${C()}/google/features`, { feature: 'inbox', on: false })).status).toBe(200)
+    expect(await scopesOfConnect('g-sato')).toEqual([SEND])
+    expect((await call('g-owner', 'PUT', `${C()}/google/features`, { feature: 'inbox', on: true })).status).toBe(200)
+    expect((await services.workSwitches.set(sato, { switch: 'readIncoming', on: false })).ok).toBe(true)
+  })
+
   it('a company without Google offers nothing and records nothing', async () => {
     const r = await call('g-other-member', 'PUT', `${C(OTHER)}/me/google/seen`)
     expect(r.body.data).toMatchObject({ available: false, companyFeatures: [], seen: [] })

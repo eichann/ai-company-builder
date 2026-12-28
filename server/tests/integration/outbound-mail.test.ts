@@ -463,12 +463,26 @@ describe('outbound mail', () => {
     expect(stateOf(made.body.data.draft.id).state).toBe('draft')
   })
 
+  it('the calendar cannot be read for want of the permission: says which, and asks the app for it', async () => {
+    const made = await person('m-sato', 'POST', '/outbound', { meetingId, toRefs: [pick(recipients, 'calendar', GOOGLE_SEED.customerSuzuki).ref], subject: 'ご連絡', body: '本文' })
+    expect([200, 201], made.text).toContain(made.status)
+    const before = sentCount()
+    // Connected again without 予定と議事録を読む (a grant that ended, then allowed for sending alone).
+    await services.memberOAuth.disconnect('google', { companyId: CO, userId: 'm-sato', role: 'member' })
+    await allow('m-sato', ['mail'])
+    const r = await person('m-sato', 'POST', `/outbound/${made.body.data.draft.id}/send`, { hash: made.body.data.draft.hash })
+    expect([r.status, r.body.code, r.body.needsGoogleConsent]).toEqual([409, 'RECIPIENTS_UNVERIFIABLE', 'minutes'])
+    expect(r.body.error).toBe('宛先を確かめるには、Google で「予定と議事録を読む」の許可が要ります。許可してから、もう一度送ってください。何も送っていません。')
+    expect(sentCount()).toBe(before)
+    await allow('m-sato', ['minutes', 'mail'])
+  })
+
   it('a source that cannot be read right now: 「確かめられないため送れません」, nothing sent', async () => {
     expect((await services.plugins.setEnabled(owner, 'sample-hub', { enabled: false })).ok).toBe(true)
     const now = (await person('m-sato', 'GET', `/outbound/${draft.id}`)).body.data.draft
     const r = await person('m-sato', 'POST', `/outbound/${draft.id}/send`, { hash: now.hash })
     expect([r.status, r.body.code]).toEqual([409, 'RECIPIENTS_UNVERIFIABLE'])
-    expect(r.body.error).toBe('いまは宛先の出どころ（カレンダー・HubSpot）を読めず、宛先を確かめられないため送れません。少し待ってから、もう一度送ってください。')
+    expect(r.body.error).toBe('いまは宛先の出どころ（HubSpot）を読めず、宛先を確かめられないため送れません。少し待ってから、もう一度送ってください。')
     expect(sentCount()).toBe(0)
     expect((await services.plugins.setEnabled(owner, 'sample-hub', { enabled: true })).ok).toBe(true)
   })

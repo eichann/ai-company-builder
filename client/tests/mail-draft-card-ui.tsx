@@ -127,6 +127,8 @@ const UNFILLED = new URLSearchParams(location.search).get('unfilled') === '1'
 let unfilledNow = unfilled
 
 const MANUAL = new URLSearchParams(location.search).get('manual') === '1'
+// `?noread=inbox`: a recipient cannot be verified for want of the permission the server names (RECIPIENTS_UNVERIFIABLE).
+const NOREAD = new URLSearchParams(location.search).get('noread') as 'inbox' | null
 // `?mirrored=1`: the same cards drawn outside their consultation (とまり's 「頼んだこと」, stage 2c): the copy the history kept
 // says 下書き, the server knows better.
 const MIRRORED = new URLSearchParams(location.search).get('mirrored') === '1'
@@ -249,6 +251,10 @@ else if (MANUAL) installElectronAPI({
   sendOutboundMail: async (_companyId, messageId, _hash, _awaitReply, _shown, resendReason) => (messageId === mSecond.id && !resendReason
     ? { success: false, offline: false, code: 'ALREADY_SENT_FOR_SOURCE', error: M_EARLIER.message, alreadySent: M_EARLIER }
     : { success: true, outcome: 'sent', draft: { ...mDraft, state: 'sent', sentAt: '2026-11-20T01:30:00Z', providerMessageId: 'gm-m' } }),
+})
+else if (NOREAD) installElectronAPI({
+  sendOutboundMail: async () => ({ success: false, offline: false, code: 'RECIPIENTS_UNVERIFIABLE', needsGoogleConsent: NOREAD, error: '返事の宛先を確かめるには、Google で「受信を読む」の許可が要ります。「設定」→「Google」の［受信を読む許可も足す］を押してから、もう一度送ってください。何も送っていません。' }),
+  connectGoogle: async (_companyId, features) => { document.body.dataset.askedFeatures = features.join(','); return { success: true } },
 })
 else if (MIRRORED) installElectronAPI({
   getOutboundMail: async (_companyId, messageId) => {
