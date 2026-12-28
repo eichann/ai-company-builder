@@ -38,6 +38,7 @@ const MACOS = {
   'tests/voice-probe.test.ts': 'spawns through host-process.ts',
   'tests/browser-operator.test.ts': 'spawns a fake Claude Code through host-process.ts (the /bin/sh wrapper)',
   'tests/browser-operator-session.test.ts': 'spawns a fake Claude Code through host-process.ts (the /bin/sh wrapper)',
+  'tests/helper-model-spawn.test.ts': 'spawns a fake Claude Code through host-process.ts (the /bin/sh wrapper)',
   // What a sign-out does to the turn itself runs on Linux too (ipc-sign-out-turns.test.ts, which starts no program).
   'tests/ipc-sign-out-stops-ai.test.ts': 'spawns a fake Claude Code through host-process.ts (the /bin/sh wrapper)',
   // Recursive fs.watch is FSEvents on macOS (members' Macs); Linux's is a

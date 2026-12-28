@@ -259,7 +259,7 @@ export function AuthSettings({ authMode: initialAuthMode, claudeCodeAvailable, c
         {/* The model of the helper AIs, for an agent that offers the choice */}
         {helperModelChoices(AGENTS[authMode]).length > 0 && claudeCodeAvailable && helperModel && (
           <div className="space-y-2 pt-2 animate-fade-in">
-            <label htmlFor={helperModelId} className="block text-xs font-medium tracking-wide uppercase text-text-muted">
+            <label htmlFor={helperModelId} className="block text-small font-medium tracking-wide uppercase text-text-muted">
               裏で働くAIのモデル
             </label>
             <select
@@ -267,11 +267,11 @@ export function AuthSettings({ authMode: initialAuthMode, claudeCodeAvailable, c
               value={helperModel}
               onChange={(e) => setHelperModel(e.target.value as AIModel)}
               aria-describedby={`${helperModelId}-note`}
-              className="w-full bg-bg border border-border-control rounded-control px-3 py-2 text-sm text-text focus:outline-none focus:border-focus-border"
+              className="w-full bg-bg border border-border-control rounded-control px-3 py-2 text-body text-text focus:outline-none focus:border-focus-border"
             >
               {helperModelChoices(AGENTS[authMode]).map(m => <option key={m.id} value={m.id}>{m.label}</option>)}
             </select>
-            <p id={`${helperModelId}-note`} className="text-xs text-text-muted">ブラウザの操作や調べものなど、裏で手伝う AI に使います。使えないアカウントでは、別のモデルに切り替えます。</p>
+            <p id={`${helperModelId}-note`} className="text-small text-text-muted">ブラウザの操作や調べものなど、裏で手伝う AI に使います。使えないアカウントでは、別のモデルに切り替えます。</p>
           </div>
         )}
 
