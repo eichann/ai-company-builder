@@ -804,9 +804,12 @@ ${BROWSER_SNAPSHOT_SCRIPT}`
  * element), run in the isolated world against the last snapshot (`window.__acbAim`, made by `BROWSER_SNAPSHOT_SCRIPT`);
  * answers `{ ok, role, logLabel }` or `{ ok: false, why }` as JSON. Null for an action that is neither.
  */
-export function browseAimScript(action: { do: string; x?: number; y?: number; ref?: number; key?: string }): string | null {
+export function browseAimScript(action: { do: string; x?: number; y?: number; toX?: number; toY?: number; ref?: number; key?: string }): string | null {
   let call: string
-  if (action.do === 'click' && action.ref === undefined && Number.isFinite(action.x) && Number.isFinite(action.y)) call = `a.at(${JSON.stringify(action.x)}, ${JSON.stringify(action.y)})`
+  const at = (x?: number, y?: number) => `a.at(${JSON.stringify(x)}, ${JSON.stringify(y)})`
+  if (action.do === 'click' && action.ref === undefined && Number.isFinite(action.x) && Number.isFinite(action.y)) call = at(action.x, action.y)
+  // Where a drag is let go is looked at as well (an empty place is one to let go at); what is told is where it starts.
+  else if (action.do === 'drag' && [action.x, action.y, action.toX, action.toY].every(Number.isFinite)) call = `(to => to.ok || to.why === 'nothing' ? ${at(action.x, action.y)} : to)(${at(action.toX, action.toY)})`
   else if (action.do === 'type' && action.ref === undefined) call = 'a.focus()'
   else if (action.do === 'key') call = `a.key(${JSON.stringify(action.key)})`
   else return null
@@ -1070,4 +1073,13 @@ export const BROWSER_FIELD_HEADINGS_SCRIPT = `(() => {
     if (heading || type === 'password') out.push([name, heading || '', type === 'password'])
   }
   return JSON.stringify(out)
+})()`
+
+/**
+ * Right before what a drag carries is handed over (`dragAt`): no frame and no file field is where it is let go now. Only
+ * those — the drag itself changes the page (a highlight, a gap made for it), which the hit-test before it would refuse.
+ */
+export const browseDropScript = (x: number, y: number): string => `(() => {
+  const t = document.elementFromPoint(${JSON.stringify(x)}, ${JSON.stringify(y)})
+  return !t || !(t.closest('iframe, frame, object, embed') || t.closest('input[type=file i]') || t.closest('label')?.control?.matches('input[type=file i]'))
 })()`

@@ -13,10 +13,11 @@ import { makeTempDir } from '../../shared/testing/temp-dirs'
 import { withoutComments } from '../../shared/testing/module-imports'
 import type * as Fake from './browser-window-fake/electron'
 import { engine, newPartition, opened, operated, until } from './browser-window-fake/window'
-import { BROWSE_CLICKED_SCRIPT, BROWSE_DATE_KIND_SCRIPT, BROWSER_FIELD_HEADINGS_SCRIPT, BROWSER_SNAPSHOT_SCRIPT, browseAimScript, browseFileFieldScript, browseFileHeldScript, browseFocusScript, browsePointScript, browsePutDateScript, browseScrollScript, browseSelectScript } from '../shared/browser-browse-script'
+import { BROWSE_CLICKED_SCRIPT, BROWSE_DATE_KIND_SCRIPT, BROWSER_FIELD_HEADINGS_SCRIPT, BROWSER_SNAPSHOT_SCRIPT, browseAimScript, browseDropScript, browseFileFieldScript, browseFileHeldScript, browseFocusScript, browsePointScript, browsePutDateScript, browseScrollScript, browseSelectScript } from '../shared/browser-browse-script'
 import { BROWSER_CHOICES_SCRIPT } from '../shared/browser-choices'
+import type { InputPage } from '../electron/browser-window-input'
 import { BROWSER_POINT_SCRIPT, browserPointMarkScript } from '../shared/browser-point'
-import { browserAccountMarkerScript, type BrowserPageSnapshot } from '../shared/browser-browse'
+import { browserAccountMarkerScript, type BrowserBrowseAction, type BrowserPageSnapshot } from '../shared/browser-browse'
 import { BROWSER_ENTERED_TOOK_SCRIPT, browserEnteredFromScript, browserEnteringScript, type EnteredField } from '../shared/browser-entered'
 import type { HeldPageWrite } from '../shared/browser-frame-writes'
 
@@ -567,6 +568,78 @@ void test('a number of one page is no element\'s of the next, nor of the window 
   const r = await browse.act({ do: 'click', ref: given[0] }, go())
   assert.deepEqual([r.outcome, r.why, kinds(s.contents)], ['refused', 'moved', []])
   w.window.close()
+})
+
+/** A drag or a key on a page of one button (1): what of it went in, by the window's own input and by the gate's connection. */
+async function handed(action: BrowserBrowseAction, o: { drags?: boolean; stops?: boolean; shut?: boolean; stuck?: boolean; goneOn?: boolean; code?: (code: string) => unknown } = {}) {
+  const w = await operated()
+  page(w.contents, '/')
+  const { world } = w.contents
+  w.contents.world = code => {
+    if (code.includes(browseDropScript(50, 60))) return !o.shut
+    return o.code?.(code) ?? (/a\.(at|focus|key)\(/.test(code) ? JSON.stringify({ ok: true, role: 'button', logLabel: 'b' }) : world(code))
+  }
+  await w.window.browse.snapshot()
+  if (o.goneOn) w.contents.emit('did-navigate', {}, 'https://op.test/next')
+  if (o.stuck) w.contents.debugger.answers = method => { if (method === 'Input.dispatchMouseEvent') throw new Error('not taken'); return {} }
+  const stop = new AbortController()
+  const { sendInputEvent } = w.contents
+  w.contents.sendInputEvent = input => {
+    sendInputEvent.call(w.contents, input)
+    if (input.type === 'mouseMove' && input.button === 'left' && !stop.signal.aborted) {
+      if (o.drags) w.contents.debugger.tells('Input.dragIntercepted', { data: { items: [], dragOperationsMask: 1, files: ['/etc/hosts'] } })
+      if (o.stops) stop.abort()
+    }
+  }
+  const r = await w.window.browse.act(action, stop.signal)
+  const sent = w.contents.debugger.sent.filter(c => c.method.startsWith('Input.')).map(c => ({ ...c.params, method: c.method.slice(6) }) as Record<string, unknown>)
+  w.window.close()
+  return { ...r, inputs: w.contents.inputs, sent }
+}
+
+void test('a drag is let go whatever happens: where it was meant, or outside the page when it is stopped or may not be dropped; a page\'s own drag never leaves the page, and carries no file of this computer', async () => {
+  const drag = { do: 'drag', x: 5, y: 6, toX: 50, toY: 60 } as const
+  const of = (sent: Array<Record<string, unknown>>, method: string, key: string) => sent.filter(c => c.method === method).map(c => c[key])
+  for (const drags of [false, true]) {
+    const done = await handed(drag, { drags })
+    const last = done.inputs.at(-1)!
+    assert.deepEqual([done.outcome, done.pageWrite, last.type, last.x, last.y], ['ok', false, 'mouseUp', 50, 60])
+    assert.deepEqual(of(done.sent, 'dispatchDragEvent', 'type'), drags ? ['dragEnter', 'dragOver', 'drop'] : [])
+    assert.deepEqual(of(done.sent, 'dispatchDragEvent', 'data').map(d => (d as { files: string[] }).files), drags ? [[], [], []] : [])
+    // The computer's own drag is kept off for as long as this one lasts, and no longer.
+    assert.deepEqual(of(done.sent, 'setInterceptDrags', 'enabled'), [true, false])
+    const cut = await handed(drag, { drags, stops: true })
+    const up = cut.inputs.at(-1)!
+    assert.deepEqual([cut.outcome, up.type, Number(up.x) < 0, of(cut.sent, 'dispatchDragEvent', 'type').includes('drop')], ['failed', 'mouseUp', true, false])
+  }
+  const shut = await handed(drag, { drags: true, shut: true })
+  assert.deepEqual([shut.outcome, of(shut.sent, 'dispatchDragEvent', 'type'), Number(shut.inputs.at(-1)!.x) < 0], ['failed', ['dragCancel'], true])
+  // A page that never takes the moves is not taken to carry nothing.
+  const stuck = await handed(drag, { stuck: true })
+  assert.deepEqual([stuck.outcome, Number(stuck.inputs.at(-1)!.x) < 0], ['failed', true])
+  // The other end is looked at before anything goes in: another site's frame there takes nothing.
+  const there = await handed(drag, { code: code => (/a\.at\(50, 60\)/.test(code) ? JSON.stringify({ ok: false, why: 'frame' }) : undefined) })
+  assert.deepEqual([there.outcome, there.why, there.inputs], ['refused', 'frame', []])
+})
+
+void test('a key that selects or deletes goes in by the gate\'s connection alone, never as input the app\'s menu hears; a delete key tells whether the page wrote; neither goes into another document', async () => {
+  for (const [key, wrote] of [['Mod+A', undefined], ['Delete', false], ['Backspace', false]] as const) {
+    const done = await handed({ do: 'key', key })
+    assert.deepEqual([done.outcome, done.inputs, done.sent.map(c => c.method), done.pageWrite], ['ok', [], ['dispatchKeyEvent', 'dispatchKeyEvent'], wrote], key)
+    const gone = await handed({ do: 'key', key }, { goneOn: true })
+    assert.deepEqual([gone.outcome, gone.why, gone.sent], ['refused', 'moved', []], key)
+  }
+})
+
+void test('the system\'s editing command goes with a key only where a key alone does not edit, and the command key is that system\'s', async () => {
+  for (const [mac, modifiers, commands] of [[true, 4, ['selectAll']], [false, 2, undefined]] as const) {
+    const sent: Array<Record<string, unknown>> = []
+    const p = { still: () => true, debugger: { command: async (_m: string, params: Record<string, unknown>) => { sent.push(params); return true } } } as unknown as InputPage
+    // Loaded here: it reaches `electron`, which the stand-in has to be in place for.
+    const { pressEditKey } = await import('../electron/browser-window-input')
+    assert.equal(await pressEditKey(p, 'Mod+A', mac), true)
+    assert.deepEqual([sent[0].type, sent[0].modifiers, sent[0].commands, sent[1].type], ['rawKeyDown', modifiers, commands, 'keyUp'])
+  }
 })
 
 void test('an element that is not any more what the operator was shown (the page moved on) is not pressed', async () => {

@@ -316,7 +316,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
     const prepared: PreparedAttach[] = []
     // The one operator of this piece of work, its preview and its work both.
     const staying = agent.open?.()
-    const operator = staying ? { ...agent, step: staying.step } : agent
+    const operator = staying ? { ...agent, step: staying.step, hands: true as const } : agent
     try {
       const resolved = await operator.resolve(deps.cliPath(), deps.parentEnv())
       if (!resolved.ok) return said(BROWSER_OPERATOR_REFUSED_WORDS[resolved.code])

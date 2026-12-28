@@ -700,6 +700,23 @@ test('a window without the hit-test refuses every press by position and typing w
   assert.deepEqual((materials[2] as { history: unknown[] }).history, [{ do: 'click', outcome: 'refused', why: 'nothing' }, { do: 'type', outcome: 'refused', why: 'nothing' }])
 })
 
+test('a drag and the select and delete keys are answers of the operator that was told of them, and out of form for any other; no key of the clipboard\'s, the window\'s or the computer\'s is one', () => {
+  const p = pageWithScreen(readBrowserPageSnapshot(JSON.stringify({ address: 'https://op.example.test/a', title: '', text: '', viewport: [1000, 600], elements: [] }), 'op.example.test')!, shot())
+  const read = (said: string, hands?: boolean) => parseBrowseAnswer(said, { snapshot: p, items: 0, hands })
+  const key = (name: string) => JSON.stringify({ do: 'key', key: name })
+  for (const [said, answer] of [
+    ['{"do":"drag","x":0,"y":0,"to_x":250,"to_y":150}', { do: 'drag', x: 1, y: 1, toX: 501, toY: 301 }],
+    ...['Backspace', 'Delete', 'Home', 'End', 'Mod+A', 'Shift+ArrowLeft', 'Shift+ArrowRight', 'Shift+ArrowUp', 'Shift+ArrowDown', 'Shift+Home', 'Shift+End'].map(k => [key(k), { do: 'key', key: k }] as const),
+  ] as const) {
+    assert.deepEqual(read(said, true), { answer }, said)
+    assert.ok('problem' in read(said), said)
+  }
+  for (const bad of [
+    '{"do":"drag","x":0,"y":0,"to_x":500,"to_y":0}', '{"do":"drag","x":0,"y":0}', '{"do":"drag","ref":7}',
+    ...['Mod+C', 'Mod+X', 'Mod+V', 'Mod+Q', 'Mod+W', 'Mod+a', 'Ctrl+A', 'Shift+A', 'Shift+Enter', 'Mod+Enter', 'Mod+Backspace', 'Space', 'F5'].map(key),
+  ]) assert.ok('problem' in read(bad, true), bad)
+})
+
 test('the hit-test\'s answer is read strictly: an unknown refusal or shape is "nothing"; a label is one line, capped', () => {
   assert.deepEqual(readBrowserAim('{"ok":false,"why":"file"}'), { ok: false, why: 'file' })
   assert.deepEqual(readBrowserAim('{"ok":false,"why":"whatever"}'), { ok: false, why: 'nothing' })

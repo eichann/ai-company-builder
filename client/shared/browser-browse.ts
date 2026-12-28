@@ -196,9 +196,20 @@ export function pageWithScreen(page: BrowserPageSnapshot, image: BrowserOperator
   return sane(width) && sane(height) ? { ...plain, screen: [width, height] } : plain
 }
 
-/** The keys the operator may send, one at a time (no letters: those are typed; no Space, no shortcuts). */
-export const BROWSER_KEYS = ['Enter', 'Escape', 'Tab', 'ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight'] as const
+/** The keys an operator of one step may send, one at a time (no letters: those are typed; no Space, no shortcuts). */
+const PLAIN_KEYS = ['Enter', 'Escape', 'Tab', 'ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight'] as const
+/**
+ * And those the operator with every hand has besides: to select and to delete. Only these, whole (a combination is one name):
+ * the clipboard's keys, the window's and the computer's are none of them. Home and End are the line's, on every system.
+ */
+const EDIT_KEYS = ['Backspace', 'Delete', 'Home', 'End', 'Mod+A', 'Shift+ArrowLeft', 'Shift+ArrowRight', 'Shift+ArrowUp', 'Shift+ArrowDown', 'Shift+Home', 'Shift+End'] as const
+export const BROWSER_KEYS = [...PLAIN_KEYS, ...EDIT_KEYS] as const
+export type BrowserPlainKey = typeof PLAIN_KEYS[number]
+export type BrowserEditKey = typeof EDIT_KEYS[number]
 export type BrowserKey = typeof BROWSER_KEYS[number]
+export const isBrowserPlainKey = (key: BrowserKey): key is BrowserPlainKey => (PLAIN_KEYS as readonly string[]).includes(key)
+/** Enter presses what has the focus, and a delete key may remove what a list holds: whether the page then wrote is told. */
+export const keyMayChangePage = (key: BrowserKey): boolean => key === 'Enter' || key === 'Backspace' || key === 'Delete'
 
 export type BrowserBrowseAction =
   | { do: 'click'; ref: number }
@@ -207,6 +218,8 @@ export type BrowserBrowseAction =
   | { do: 'type'; ref: number; text: string }
   /** Typing into the element that has the focus now (after a press on it): a text field, never a password or file field. */
   | { do: 'type'; text: string }
+  /** Pressed at one point, moved and let go at another: what carries a thing across, or selects the words between. */
+  | { do: 'drag'; x: number; y: number; toX: number; toY: number }
   | { do: 'select'; ref: number; option: string }
   | { do: 'go'; path: string }
   | { do: 'back' }
@@ -259,7 +272,7 @@ export function readBrowserAim(text: unknown): BrowserAim {
 }
 
 /** A press by position, a typing without a ref, a key: the actions `aim` is asked about. */
-export const aimedAction = (a: BrowserBrowseAction): boolean => a.do === 'key' || ((a.do === 'click' || a.do === 'type') && !('ref' in a))
+export const aimedAction = (a: BrowserBrowseAction): boolean => a.do === 'key' || a.do === 'drag' || ((a.do === 'click' || a.do === 'type') && !('ref' in a))
 
 // ── What an action did (agent-browser.md "What a press did") ─────────────────────────────────────────────────────────
 
@@ -758,10 +771,13 @@ function screenBox(v: unknown): [number, number, number, number] | null {
 /** Each answer's keys: those it must carry, and those it may (a press by `ref` or by `x`/`y`; typing with or without a ref). */
 /** A read run's answers (a write run's `attach` is its own: never here). */
 const KEYS: Record<BrowserBrowseAnswer['do'], readonly string[]> = {
-  click: ['do'], type: ['do', 'text'], select: ['do', 'ref', 'option'], go: ['do', 'path'], back: ['do'],
+  click: ['do'], drag: ['do', 'x', 'y', 'to_x', 'to_y'], type: ['do', 'text'], select: ['do', 'ref', 'option'], go: ['do', 'path'], back: ['do'],
   wait: ['do'], scroll: ['do'], key: ['do', 'key'], done: ['do', 'result', 'unread'], stop: ['do', 'why', 'unread'],
 }
 const MAY: Partial<Record<BrowserBrowseAnswer['do'], readonly string[]>> = { click: ['ref', 'x', 'y'], type: ['ref'], wait: ['seconds', 'text'], stop: ['twice'], scroll: ['to', 'text', 'ref', 'x', 'y'] }
+
+/** `hands`: the operator was told of every hand (`OPERATOR_HAND_LINES`); without it an answer that uses one is out of form. */
+interface AnswerContext { snapshot: BrowserPageSnapshot | null; items: number; hands?: boolean }
 
 /** An address the operator may name: a path of the domain — `/`, no `//`, backslash, fragment, space or control. */
 export function browsePathProblem(path: unknown): string | null {
@@ -788,11 +804,12 @@ function unreadList(v: unknown, items: number): number[] | null {
  * step is a fresh, tool-less process) and shown on the person's card as its memo; and `reason`: its short reason for this
  * answer, for the person's card only (`operatorReason`; agent-browser.md "The operator's trail on the card").
  */
-export function parseBrowseAnswer(text: string, ctx: { snapshot: BrowserPageSnapshot | null; items: number }): { answer: BrowserBrowseAnswer; notes?: string; reason?: string; unlisted?: string } | { problem: string } {
+export function parseBrowseAnswer(text: string, ctx: AnswerContext): { answer: BrowserBrowseAnswer; notes?: string; reason?: string; unlisted?: string } | { problem: string } {
   let v: unknown
   try { v = JSON.parse(text.trim()) } catch { return { problem: 'not-json' } }
   if (!isMap(v) || typeof v.do !== 'string' || !Object.prototype.hasOwnProperty.call(KEYS, v.do)) return { problem: 'shape' }
   const kind = v.do as keyof typeof KEYS
+  if (!ctx.hands && kind === 'drag') return { problem: 'shape' }
   const keys = KEYS[kind]
   const may = MAY[kind] ?? []
   if (!keys.every(k => Object.prototype.hasOwnProperty.call(v, k)) || !Object.keys(v).every(k => keys.includes(k) || may.includes(k) || OPERATOR_MEMO_KEYS.includes(k))) return { problem: 'keys' }
@@ -830,9 +847,13 @@ export function operatorReason(v: unknown): string | undefined | false {
   return trailLine(v) ?? undefined
 }
 
-function parseAnswerBody(v: Record<string, unknown>, kind: keyof typeof KEYS, ctx: { snapshot: BrowserPageSnapshot | null; items: number }): { answer: BrowserBrowseAnswer } | { problem: string } {
+function parseAnswerBody(v: Record<string, unknown>, kind: keyof typeof KEYS, ctx: AnswerContext): { answer: BrowserBrowseAnswer } | { problem: string } {
   const element = (ref: unknown) => (Number.isSafeInteger(ref) ? ctx.snapshot?.elements.find(e => e.ref === ref) ?? null : null)
   switch (kind) {
+    case 'drag': {
+      const from = screenPoint(v.x, v.y, ctx.snapshot), to = screenPoint(v.to_x, v.to_y, ctx.snapshot)
+      return from && to ? { answer: { do: 'drag', x: from[0], y: from[1], toX: to[0], toY: to[1] } } : { problem: 'point' }
+    }
     case 'click': {
       const byRef = v.ref !== undefined
       const byPoint = v.x !== undefined || v.y !== undefined
@@ -869,7 +890,7 @@ function parseAnswerBody(v: Record<string, unknown>, kind: keyof typeof KEYS, ct
     case 'back':
       return { answer: { do: 'back' } }
     case 'key':
-      return (BROWSER_KEYS as readonly unknown[]).includes(v.key) ? { answer: { do: 'key', key: v.key as BrowserKey } } : { problem: 'key' }
+      return ((ctx.hands ? BROWSER_KEYS : PLAIN_KEYS) as readonly unknown[]).includes(v.key) ? { answer: { do: 'key', key: v.key as BrowserKey } } : { problem: 'key' }
     case 'scroll': {
       const byText = v.text !== undefined
       const byPoint = v.x !== undefined || v.y !== undefined
@@ -954,6 +975,13 @@ export const OPERATOR_ACTION_LINES: readonly string[] = [
   '{"do":"type","ref":<ref。省くといまの入力欄>,"text":"<200字まで>"}',
   '{"do":"select","ref":<ref>,"option":"<options のどれか>"}',
   '{"do":"go","path":"/<同じサイトのアドレス>"}、{"do":"back"}、{"do":"wait","seconds":<1〜5>}',
+]
+
+/** The rest of a person's hands, told to the operator that has them (`AnswerContext.hands`). */
+export const OPERATOR_HAND_LINES: readonly string[] = [
+  '{"do":"drag","x":<画素>,"y":<画素>,"to_x":<画素>,"to_y":<画素>} で、押したまま動かして放す（物を移す・時間などの範囲を取る・文字を選ぶ）。',
+  `key は ${EDIT_KEYS.join('・')} も送れる（Shift+ は選ぶ範囲を広げる。Home・End は行の頭・末尾。Mod+A は全部を選ぶ）。`,
+  '選んだ範囲がある所に type すると、その範囲が置き換わる。自動で保存する画面では、先に消さずに置き換える。',
 ]
 
 /** Many fields in one answer: not in a write run's preview, whose page starts over before the work (what it typed is gone). */
@@ -1152,7 +1180,7 @@ export function browseLogStep(action: BrowserBrowseAction, page: BrowserPageSnap
   const element = 'ref' in action ? page.elements.find(e => e.ref === action.ref) : aimed?.ok ? aimed : undefined
   const label = !element || element.role === 'link' || element.role === 'option' ? null : browserRunLabel(element.logLabel)
   // A key is kept as the press it is (the same contract as a scroll's).
-  return { page: at(page.address), action: action.do === 'key' ? 'click' : action.do, label: action.do === 'back' || action.do === 'wait' ? null : label }
+  return { page: at(page.address), action: action.do === 'key' || action.do === 'drag' ? 'click' : action.do, label: action.do === 'back' || action.do === 'wait' ? null : label }
 }
 
 // ── The chat AI's fixed words, and the member's card ────────────────────────────────────────────────────────────────

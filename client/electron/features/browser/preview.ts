@@ -49,6 +49,8 @@ export interface PreviewOperator {
   }): Promise<{ ok: true; text: string; unseen?: true } | { ok: false; code: BrowserOperatorFailure | 'cancelled' }>
   /** One operator for a whole piece of work, asked as `step` is; closed when the work is over, however it ended. Absent: a new one per step. */
   open?(): Pick<PreviewOperator, 'step'> & { close(): Promise<void> }
+  /** It was told of every hand (`OPERATOR_HAND_LINES`): the one that stays. Without it an answer that uses one is out of form. */
+  hands?: true
 }
 
 export interface BrowserPreviewDeps {
