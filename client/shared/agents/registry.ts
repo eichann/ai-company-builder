@@ -215,6 +215,8 @@ export interface AgentDescriptor<ModelId extends string = string> {
   readonly defaultEffort?: AgentEffort
   /** What a member whose account cannot use their model is told to choose (electron/agents/model-unavailable.ts). */
   readonly fallbackModel?: ModelId
+  /** The helper jobs' model until the member chooses one (「裏で働くAIのモデル」). */
+  readonly defaultHelperModel?: ModelId
   readonly tasks: AgentTaskModels
   readonly capabilities: AgentCapabilities
   /**
@@ -269,16 +271,37 @@ const CLAUDE_MODELS = [
 
 export type ClaudeModelId = typeof CLAUDE_MODELS[number]['id']
 
+/** Whether the value is one of Claude Code's registry model keys. */
+export function isClaudeModelId(value: unknown): value is ClaudeModelId {
+  return typeof value === 'string' && CLAUDE_MODELS.some(model => model.id === value)
+}
+
+/** The helper setting's model key: the stored choice, or the registry default when unset or no longer offered. */
+export function normalizeClaudeHelperModel(value: unknown): ClaudeModelId {
+  if (isClaudeModelId(value)) return value
+  const configured = CLAUDE_CODE.defaultHelperModel
+  if (!configured) throw new Error('Claude helper model default missing from the registry')
+  return configured
+}
+
+/** UI model key → exact CLI `--model` string; anything unknown passes through (an id the CLI knows). */
+export function claudeCliModel(modelId?: string): string {
+  if (!modelId) return CLAUDE_CODE.tasks.chat!
+  return CLAUDE_MODELS.find(m => m.id === modelId)?.cliModel ?? modelId
+}
+
+/** The helper jobs' model key until the member chooses one (「裏で働くAIのモデル」, owner request 2026-12-28). */
+const CLAUDE_HELPER_MODEL_KEY: ClaudeModelId = 'sonnet-5-6'
 /** The CLI alias for the small fast model (titles, `claude -p` one-shots, hand-off memos). */
 const CLAUDE_LIGHT_MODEL = 'haiku'
 /** The chat default (owner request 2026-12-28): Sonnet needs no 30-day data retention. A member whose account cannot use it reads `fallbackModel`. */
 const CLAUDE_CHAT_MODEL = 'claude-sonnet-5-6'
 /**
- * The strong model of the jobs that never see the member's own choice: the Web reader (owner decision 2026-10-29: a
- * light reader did not dig), a second opinion, the browser operator. One every account has: on the chat's default they
- * would keep failing for a member who already moved the chat to `fallbackModel`.
+ * The helper jobs' model before the member chooses one (「裏で働くAIのモデル」): the Web reader (owner decision
+ * 2026-10-29: a light reader did not dig), a second opinion, the browser operator. An account that cannot use the
+ * chosen model retries that job on `fallbackModel` (electron/agents/model-unavailable.ts).
  */
-const CLAUDE_HELPER_MODEL = 'claude-opus-5-5[1m]'
+const CLAUDE_HELPER_MODEL = claudeCliModel(CLAUDE_HELPER_MODEL_KEY)
 
 const CLAUDE_CODE: AgentDescriptor<ClaudeModelId> = {
   id: 'claude-code',
@@ -288,6 +311,7 @@ const CLAUDE_CODE: AgentDescriptor<ClaudeModelId> = {
   models: CLAUDE_MODELS,
   defaultModel: 'sonnet-5-6',
   fallbackModel: 'opus-5-5',
+  defaultHelperModel: CLAUDE_HELPER_MODEL_KEY,
   defaultEffort: 'medium',
   tasks: {
     chat: CLAUDE_CHAT_MODEL,
@@ -340,12 +364,6 @@ const CLAUDE_CODE: AgentDescriptor<ClaudeModelId> = {
     richReplies: true,
     contextCompaction: true,
   },
-}
-
-/** UI model key → exact CLI `--model` string; anything unknown passes through (an id the CLI knows). */
-export function claudeCliModel(modelId?: string): string {
-  if (!modelId) return CLAUDE_CODE.tasks.chat!
-  return CLAUDE_MODELS.find(m => m.id === modelId)?.cliModel ?? modelId
 }
 
 /**

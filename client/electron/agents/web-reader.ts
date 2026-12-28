@@ -48,7 +48,7 @@ export interface WebReaderResult {
   searches: number
 }
 
-export type WebReaderErrorCode = 'unavailable' | 'timeout' | 'cancelled' | 'refused-address' | 'too-long' | 'failed'
+export type WebReaderErrorCode = 'unavailable' | 'model-unavailable' | 'timeout' | 'cancelled' | 'refused-address' | 'too-long' | 'failed'
 
 /** A failure the tool turns into a plain message; `message` is for logs (no content). */
 export class WebReaderError extends Error {

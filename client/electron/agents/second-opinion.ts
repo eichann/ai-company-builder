@@ -225,7 +225,7 @@ export function createSecondOpinionTools(options: SecondOpinionToolsOptions): Se
       } catch (error) {
         if (options.signal.aborted) throw error
         const code = (error as { code?: unknown } | null)?.code
-        const known: SecondOpinionErrorCode = typeof code === 'string' && ['unavailable', 'timeout', 'cancelled', 'limited', 'too-long', 'failed'].includes(code) ? code as SecondOpinionErrorCode : 'failed'
+        const known: SecondOpinionErrorCode = typeof code === 'string' && ['unavailable', 'model-unavailable', 'timeout', 'cancelled', 'limited', 'too-long', 'failed'].includes(code) ? code as SecondOpinionErrorCode : 'failed'
         log.log('[second-opinion] failed', { agent: logCode(target), ms: Date.now() - started, error: logCode(known) })
         return failure(secondOpinionMessage(target, known))
       }

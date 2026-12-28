@@ -5,7 +5,7 @@
 //   config:*, codex:status
 
 import type { CodexStatus } from '../../../shared/agent'
-import { isAgentId } from '../../../shared/agents/registry'
+import { isAgentId, isClaudeModelId, normalizeClaudeHelperModel, type ClaudeModelId } from '../../../shared/agents/registry'
 import { normalizePermissionMode, PERMISSION_MODES, type PermissionMode } from '../../../shared/permission-mode'
 import { normalizePassthroughNames, refusedPassthroughNames } from '../../agents/agent-env'
 import type { IpcRegistrar } from '../../ipc/registrar'
@@ -79,6 +79,17 @@ export function registerSettingsIpc(ipc: IpcRegistrar, deps: SettingsDeps): void
     if (!PERMISSION_MODES.includes(mode)) return false
     const current = config.load()
     current.permissionMode = mode
+    config.save(current)
+    return true
+  })
+
+  // 「裏で働くAIのモデル」: one choice for the helper jobs, this computer only.
+  ipc.handle('config:getHelperModel', () => normalizeClaudeHelperModel(config.load().helperModel))
+
+  ipc.handle('config:setHelperModel', (_, model: ClaudeModelId) => {
+    if (!isClaudeModelId(model)) return false
+    const current = config.load()
+    current.helperModel = model
     config.save(current)
     return true
   })

@@ -26,6 +26,7 @@ import type { HandoffCompletion, HandoffView } from './handoff'
 import type { AgentInteractionRequest, AgentInteractionResponse } from './agent-interaction'
 import type { ChatWindowContext, ChatWindowFileRequest, ChatWindowInfo, ChatWindowOpenFileResult, ChatWindowOpenRequest, ChatWindowOpenResult, ChatWindowStatus, ChatWindowsChange, HiddenStartRequest } from './chat-windows'
 import type { AuthMode, CodexStatus } from './agent'
+import type { ClaudeModelId } from './agents/registry'
 import type { MyAffiliationAnswer } from '../../shared/types/task-settings'
 import type { StartupRendererReport } from './startup-timeline'
 import type { AppUpdateRequired } from './app-update'
@@ -971,6 +972,9 @@ export interface IpcInvokeChannels {
   'claudeSignIn:openPage': { args: []; result: boolean }
   'config:getPermissionMode': { args: []; result: PermissionMode }
   'config:setPermissionMode': { args: [mode: PermissionMode]; result: boolean }
+  // The helper jobs' model (「裏で働くAIのモデル」), this computer only
+  'config:getHelperModel': { args: []; result: ClaudeModelId }
+  'config:setHelperModel': { args: [model: ClaudeModelId]; result: boolean }
   'config:getServerUrl': { args: []; result: string | null }
   // Main checks the address and asks the member in its own dialog before it changes (settings/server-address-ipc.ts)
   'config:setServerUrl': { args: [url: string]; result: SimpleResult }
@@ -1477,6 +1481,8 @@ export interface ElectronAPI {
   openClaudeSignInPage: Invoke<'claudeSignIn:openPage'>
   getPermissionMode: Invoke<'config:getPermissionMode'>
   setPermissionMode: Invoke<'config:setPermissionMode'>
+  getHelperModel: Invoke<'config:getHelperModel'>
+  setHelperModel: Invoke<'config:setHelperModel'>
 
   // Server URL config
   getServerUrl: Invoke<'config:getServerUrl'>
