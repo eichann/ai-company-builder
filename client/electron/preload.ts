@@ -4,6 +4,7 @@
 // with their argument and result types, and `api` must implement the whole
 // `ElectronAPI`. Methods name their arguments (no `...args`), so what each one
 // forwards stays visible (tests/ipc-harness records it).
+import type { CalendarEntry } from '../shared/calendar-entry'
 import type { ChatAttentionReport } from '../shared/chat-attention'
 import type {
   ElectronAPI, EventChannel, EventPayload, InvokeArgs, InvokeChannel, InvokeResult,
@@ -292,6 +293,9 @@ const api: ElectronAPI = {
   recreatePluginOperation: (companyId: string, pluginId: string, operationId: string, confirm: boolean, conversationId?: string) =>
     invoke('pluginOperations:recreate', companyId, pluginId, operationId, confirm, conversationId),
   getCalendarToday: (companyId: string, options?: CalendarTodayOptions) => invoke('calendar:today', companyId, options),
+  checkCalendarEntry: (companyId: string, entryId: string, entry: CalendarEntry) => invoke('calendar:checkEntry', companyId, entryId, entry),
+  putCalendarEntry: (companyId: string, entryId: string, entry: CalendarEntry) => invoke('calendar:putEntry', companyId, entryId, entry),
+  removeCalendarEntry: (companyId: string, entryId: string) => invoke('calendar:removeEntry', companyId, entryId),
   getTaskList: (companyId: string, options?: TaskListOptions) => invoke('tasks:list', companyId, options),
   getArchivedTasks: (companyId: string, cursor: ArchiveCursor) => invoke('tasks:archived', companyId, cursor),
   createTask: (companyId: string, input: TaskCreateInput) => invoke('tasks:create', companyId, input),

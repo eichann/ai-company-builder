@@ -25,7 +25,9 @@ export interface MeetingsWiringDeps {
   /** The engine's own action, for finishing a reading with what it found. */
   act: RecordEngine['act']
   /** The core roles 会議の記録を読む and 予定を読む (connector-roles.md). */
-  roleProviders: Pick<CoreConnectorsWiring['roleProviders'], 'meetings' | 'calendar'>
+  roleProviders: Pick<CoreConnectorsWiring['roleProviders'], 'meetings' | 'calendar' | 'calendarWriter'>
+  /** Whether a member allowed 予定を入れる (their grant's write permission). */
+  calendarWritable: (companyId: string, userId: string) => boolean
   approvals: Pick<ApprovalService, 'useMeetings'>
   /** 「使う機能」 会議と議事録 / プロジェクト (records.md "Features on and off"). */
   meetingsOn: (companyId: string) => boolean
@@ -86,6 +88,8 @@ export function wireMeetings(deps: MeetingsWiringDeps) {
   const calendar = createCalendarService({
     clock: shared.clock,
     reader: deps.roleProviders.calendar,
+    writer: deps.roleProviders.calendarWriter,
+    writable: deps.calendarWritable,
     timeZoneOf: () => DEFAULT_COMPANY_TIME_ZONE,
     holidaysOf: deps.holidaysOf,
   })

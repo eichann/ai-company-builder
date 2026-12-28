@@ -300,7 +300,7 @@ export interface FakeGoogle {
   /** An event appears on calendars (an invitation someone sent). */
   addEvent(event: SeedEvent): void
   /** An event as the fake holds it (null when absent or deleted). */
-  event(id: string): { summary: string; description: string | null; start: string; end: string; organizer: string; attendees: number; visibility: string } | null
+  event(id: string): { summary: string; description: string | null; start: string; end: string; organizer: string; attendees: number; visibility: string; location?: string } | null
   /** Every event insert / delete the fake was asked for, with its query's `sendUpdates`. */
   calendarWrites: { method: 'POST' | 'DELETE'; eventId: string; sendUpdates: string | null }[]
   /** The minutes document is edited: new text (or one appended line), `version` + 1, new `modifiedTime`. */
@@ -845,6 +845,7 @@ export function createFakeGoogle(options: FakeGoogleOptions = {}): FakeGoogle {
   const usedEventIds = new Set(events.map(e => e.id))
   const descriptions = new Map<string, string>()
   const visibilities = new Map<string, string>()
+  const locations = new Map<string, string>()
   const deletedEvents = new Set<string>()
   const calendarWrites: FakeGoogle['calendarWrites'] = []
   const NEEDS_CALENDAR_WRITE = [`${AUTH}calendar.events`, `${AUTH}calendar`]
@@ -882,6 +883,7 @@ export function createFakeGoogle(options: FakeGoogleOptions = {}): FakeGoogle {
     events.push(e as LiveEvent)
     if (typeof body.description === 'string') descriptions.set(id, body.description)
     if (typeof body.visibility === 'string') visibilities.set(id, body.visibility)
+    if (typeof body.location === 'string') locations.set(id, body.location)
     return c.json(eventOut(e as LiveEvent, owner))
   })
 
@@ -2224,7 +2226,7 @@ export function createFakeGoogle(options: FakeGoogleOptions = {}): FakeGoogle {
     },
     event(id) {
       const e = events.find(x => x.id === id)
-      return e ? { summary: e.summary, description: descriptions.get(id) ?? null, start: e.start, end: e.end, organizer: e.organizer, attendees: e.attendees.length, visibility: visibilities.get(id) ?? 'default' } : null
+      return e ? { summary: e.summary, description: descriptions.get(id) ?? null, start: e.start, end: e.end, organizer: e.organizer, attendees: e.attendees.length, visibility: visibilities.get(id) ?? 'default', ...(locations.has(id) ? { location: locations.get(id) } : {}) } : null
     },
     calendarWrites,
     changeDoc,

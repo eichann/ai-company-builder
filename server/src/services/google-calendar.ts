@@ -249,6 +249,7 @@ export function createGoogleCalendarWriter(deps: Pick<GoogleCalendarDeps, 'reque
         api: 'calendar', method: 'POST', path: '/calendar/v3/calendars/primary/events', query: { sendUpdates: 'none' },
         body: {
           id: draft.eventId, summary: draft.title, description: draft.description,
+          ...(draft.location ? { location: draft.location } : {}),
           start: zonedDateTime(draft.startMs, draft.timeZone), end: zonedDateTime(draft.endMs, draft.timeZone),
           visibility: 'private',
         },

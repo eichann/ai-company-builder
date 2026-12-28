@@ -42,12 +42,16 @@ export type CalendarBusyRead =
   | { ok: true; busy: CalendarBusy[] }
   | { ok: false; reason: CalendarTodayReason }
 
-/** One event ACB puts on a member's own calendar (a meeting time her reply settled, `shared/core/reply-schedule.ts`). */
+/**
+ * One event ACB puts on a member's own calendar: a meeting time her reply settled (`shared/core/reply-schedule.ts`),
+ * or one she pressed on a consultation's card (`shared/core/calendar-entry.ts`).
+ */
 export interface CalendarEventDraft {
-  /** ACB's own id (`scheduleEventId`): the same draft twice is one event. */
+  /** ACB's own id (`scheduleEventId`, `calendarEntryEventId`): the same draft twice is one event. */
   eventId: string
   title: string
   description: string
+  location?: string
   startMs: number
   endMs: number
   timeZone: string

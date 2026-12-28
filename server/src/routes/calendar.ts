@@ -13,6 +13,11 @@
  * reason, not an error. `Cache-Control: no-store`. Non-members get 404 like every
  * company route.
  *
+ *   POST /me/calendar/entries/:id/check, PUT and DELETE /me/calendar/entries/:id
+ *                                any member, **session only** (the member's press on a consultation's card): whether
+ *                                the proposed event is there / overlaps, put it on my own calendar, take it away
+ *                                (services/calendar.ts). No record token reaches them.
+ *
  *   recordsAiCalendarRoute (record token, /api/records-ai/calendar; a read token is enough):
  *   GET /busy?from=&to=          the member's AI: when the token's member is taken, the times only
  *                                (calendar.md "Free slots for the AI"); inside a plugin step's run
@@ -21,7 +26,7 @@
 import { Hono } from 'hono'
 import { services } from '../composition'
 import { refusal } from './respond'
-import { aiReads, companyMember, type RecordTokenEnv } from './guards'
+import { aiReads, companyMember, serviceBody, type RecordTokenEnv } from './guards'
 import { connectorRoleRefusal } from './record-ai-auth'
 
 export const calendarRoute = new Hono()
@@ -37,6 +42,25 @@ calendarRoute.get('/me/calendar/today', companyMember, async (c) => {
 calendarRoute.get('/me/calendar/upcoming', companyMember, async (c) => {
   const result = await calendar.upcoming(c.var.member, c.req.query('days'))
   c.header('Cache-Control', 'no-store')
+  if (!result.ok) return refusal(c, result)
+  return c.json({ success: true, data: result.value })
+})
+
+calendarRoute.post('/me/calendar/entries/:entryId/check', companyMember, serviceBody, async (c) => {
+  const result = await calendar.checkEntry(c.var.member, c.req.param('entryId'), c.var.body)
+  c.header('Cache-Control', 'no-store')
+  if (!result.ok) return refusal(c, result)
+  return c.json({ success: true, data: result.value })
+})
+
+calendarRoute.put('/me/calendar/entries/:entryId', companyMember, serviceBody, async (c) => {
+  const result = await calendar.putEntry(c.var.member, c.req.param('entryId'), c.var.body)
+  if (!result.ok) return refusal(c, result)
+  return c.json({ success: true, data: result.value })
+})
+
+calendarRoute.delete('/me/calendar/entries/:entryId', companyMember, async (c) => {
+  const result = await calendar.removeEntry(c.var.member, c.req.param('entryId'))
   if (!result.ok) return refusal(c, result)
   return c.json({ success: true, data: result.value })
 })

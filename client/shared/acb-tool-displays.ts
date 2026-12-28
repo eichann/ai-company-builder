@@ -168,6 +168,7 @@ export const ACB_TOOL_DISPLAYS: Readonly<Record<string, ToolDisplay>> = {
   [records('records_propose_paragraph')]: say('段落の書き換え案をカードにしました', '段落の書き換え案を用意しています', '段落の書き換え案を {n} 件カードにしました'),
   [records('reminders_list')]: say('任せた催促を確かめました', '任せた催促を確かめています', '任せた催促を {n} 回確かめました'),
   [records('reminders_show')]: say('任せた催促をカードにしました', '任せた催促を用意しています', '任せた催促を {n} 件カードにしました'),
+  [records('calendar_event_propose')]: say('予定の案をカードにしました', '予定の案を用意しています', '予定の案を {n} 件カードにしました'),
   [records('works_propose')]: say('任せる案をカードにしました', '任せる案を用意しています', '任せる案を {n} 件カードにしました'),
   [records('nudge_text_draft')]: say('ひとことの案をカードにしました', 'ひとことの案を用意しています', 'ひとことの案を {n} 件カードにしました'),
   [records('nudge_propose')]: say('知らせる案をカードにしました', '知らせる案を用意しています', '知らせる案を {n} 件カードにしました'),
