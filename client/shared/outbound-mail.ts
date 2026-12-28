@@ -34,6 +34,10 @@ export interface MailDraftCard {
   at: string
 }
 
+/** The Google permissions a send can ask for from the card (the server's `needsGoogleConsent`). */
+export const MAIL_CONSENTS = ['mail', 'inbox', 'minutes'] as const
+export type MailConsent = (typeof MAIL_CONSENTS)[number]
+
 export const MAIL_WORDS = {
   slackDraft: 'Slack の返事の下書き',
   slackWhere: '元の Slack のスレッドに、あなたとして返します。',
@@ -140,6 +144,11 @@ export const MAIL_WORDS = {
   unconfirmed: '確かめられなかったこと',
   consent: 'メールを送る許可',
   consentNote: 'メールを送るには、Google で「メールを送る許可」が要ります。',
+  /** A recipient cannot be verified for want of the member's own permission (RECIPIENTS_UNVERIFIABLE). */
+  consentInbox: '受信を読むことを許可する',
+  consentInboxNote: '返事の宛先を確かめるには、Google で「受信を読む」の許可が要ります。何も送っていません。',
+  consentMinutes: '予定と議事録を読むことを許可する',
+  consentMinutesNote: '宛先を確かめるには、Google で「予定と議事録を読む」の許可が要ります。何も送っていません。',
   openSlackSettings: 'Slack の設定を開く',
   setFirst: '先に確かめる物があります。一緒に用意されたものが決まってから送れます。',
   setWaits: (name: string | null) => `${name ? `${name}さん` : 'ほかの人'}の承認を待っています。承認されたら送れます。`,
@@ -450,7 +459,7 @@ export type MailAttachmentOpenResult = { success: true } | { success: false; off
 /** The answer of the card's own actions (IPC `outboundMail:*`), sent with the person's session. */
 export type OutboundMailResult =
   | { success: true; draft: OutboundMailView; outcome?: 'sent' | 'unknown'; message?: string; recipients?: MailRecipientsView; recipient?: MailRecipientView }
-  | { success: false; offline: boolean; code: string | null; error: string; needsGoogleConsent?: 'mail'; draft?: OutboundMailView; alreadySent?: MailAlreadySent }
+  | { success: false; offline: boolean; code: string | null; error: string; needsGoogleConsent?: MailConsent; draft?: OutboundMailView; alreadySent?: MailAlreadySent }
 
 /** A version change the card makes (the person's own edit). */
 export interface MailDraftEdit {

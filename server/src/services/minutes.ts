@@ -301,7 +301,7 @@ export function googleRefusal(err: GoogleReadFailed): Refusal {
       return refuse('conflict', 'Google の許可がありません。アプリの「設定」→「Google」で、議事録を読む許可をしてください。', { code: 'GOOGLE_NOT_CONNECTED' })
     }
     if (r.reason === 'feature-off') {
-      return refuse('conflict', '「予定と議事録を読む」をオフにしています。アプリの「設定」→「Google」でオンにしてください。', { code: 'GOOGLE_NOT_CONNECTED' })
+      return refuse('conflict', '「予定と議事録を読む」をオフにしています。アプリの「設定」→「Google」でオンにしてください。', { code: 'GOOGLE_NOT_CONNECTED', turnedOff: true })
     }
     if (['operator-stopped', 'not-configured', 'off', 'vault-off', 'not-member', 'practice-real-secret', 'no-connector', 'choice-needed'].includes(r.reason)) {
       return refuse('forbidden', 'この会社では、いま Google につなげません（止められているか、まだ設定されていません）。', { code: 'GOOGLE_STOPPED' })

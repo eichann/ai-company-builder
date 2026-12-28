@@ -151,6 +151,18 @@ test('a file whose copy the server removed (a draft unchanged for 90 days): the 
   expectNoPageErrors(state)
 })
 
+test('a send refused for want of 受信を読む: one press on the card asks for that permission, and the settings directions are not said beside it', async ({ page }) => {
+  const state = await openPreview(page, 'mail-draft-card', { noread: 'inbox' })
+  const card = page.getByRole('group', { name: 'メール：本日はありがとうございました' })
+  await pressMailSend(card.getByRole('button', { name: 'この内容で送る' }))
+  await expect(card).toContainText('返事の宛先を確かめるには、Google で「受信を読む」の許可が要ります。何も送っていません。')
+  await expect(card).not.toContainText('受信を読む許可も足す')
+  await card.getByRole('button', { name: '受信を読むことを許可する' }).click()
+  await expect(page.locator('body')).toHaveAttribute('data-asked-features', 'inbox')
+  await expect(card).toContainText('許可したら、もう一度送るボタンを押してください。')
+  expectNoPageErrors(state)
+})
+
 test('drawn outside its consultation (とまり\'s 「頼んだこと」): the draft as the server holds it now; a refused press reads it again', async ({ page }) => {
   const state = await openPreview(page, 'mail-draft-card', { mirrored: '1' })
   const list = page.getByRole('region', { name: '頼んだことのカード' })

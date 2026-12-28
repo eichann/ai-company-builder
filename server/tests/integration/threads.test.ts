@@ -426,6 +426,63 @@ describe('a mail reply into the member\'s own conversation', () => {
   })
 })
 
+describe('a reply whose thread cannot be read is not sent, and says what would let it go', () => {
+  const CONSENT = '返事の宛先を確かめるには、Google で「受信を読む」の許可が要ります。「設定」→「Google」の［受信を読む許可も足す］を押してから、もう一度送ってください。何も送っていません。'
+  const TEMPORARY = 'いまは宛先の出どころ（返事をするメール）を読めず、宛先を確かめられないため送れません。少し待ってから、もう一度送ってください。'
+  let draft: Json
+  beforeAll(async () => {
+    const rec = await person('th-sato', 'POST', '/outbound-recipients', { interactionId: mailInteraction })
+    const client = rec.body.data.recipients.find((r: Json) => r.source === 'thread' && r.email === CLIENT)
+    const made = await person('th-sato', 'POST', '/outbound', { interactionId: mailInteraction, toRefs: [client.ref], subject: 'Re: 見積について', body: '追ってご連絡します。' })
+    expect(made.status, made.text).toBe(201)
+    draft = made.body.data.draft
+  })
+  const press = async () => {
+    const before = google.sent.length
+    const r = await person('th-sato', 'POST', `/outbound/${draft.id}/send`, { hash: draft.hash })
+    expect([r.status, r.body.code]).toEqual([409, 'RECIPIENTS_UNVERIFIABLE'])
+    expect(google.sent.length).toBe(before)
+    return r.body
+  }
+
+  it('Gmail not answering is temporary: wait and press again', async () => {
+    // A read is tried three times before it gives up.
+    google.faults.failOn('/gmail/v1/users/me/threads', 3, 500, 'backendError')
+    const body = await press()
+    expect(body.error).toBe(TEMPORARY)
+    expect(body.needsGoogleConsent).toBeUndefined()
+  })
+
+  it('a 403 while the permission is held (Google\'s own side) is not called a missing permission', async () => {
+    google.faults.failOn('/gmail/v1/users/me/threads', 1, 403, 'insufficientPermissions')
+    const body = await press()
+    expect(body.error).toBe(TEMPORARY)
+    expect(body.needsGoogleConsent).toBeUndefined()
+  })
+
+  it('the member turned 受信を読む off: where to turn it on', async () => {
+    expect((await person('th-sato', 'PUT', '/me/google/features', { feature: 'inbox', on: false })).status).toBe(200)
+    expect((await press()).error).toBe('返事の宛先を確かめるには「受信を読む」が要ります。「設定」の「AI に任せること」で「受信を読む」をオンにしてから、もう一度送ってください。何も送っていません。')
+    expect((await person('th-sato', 'PUT', '/me/google/features', { feature: 'inbox', on: true })).status).toBe(200)
+  })
+
+  it('the grant holds no permission to read (allowed again for sending only): says so and asks the app for it', async () => {
+    expect((await person('th-sato', 'DELETE', '/me/google')).status).toBe(200)
+    google.signIn({ email: EMAILS['th-sato'], withholdScopes: ['https://www.googleapis.com/auth/gmail.readonly'] })
+    const r = await person('th-sato', 'POST', '/me/google/connect', { features: ['mail'] })
+    const res = await fetch(r.body.data.authorizeUrl, { redirect: 'manual' })
+    expect((await call(null, 'GET', `/api/oauth/google/callback${new URL(res.headers.get('location')!).search}`)).status).toBe(200)
+    const body = await press()
+    expect(body.error).toBe(CONSENT)
+    expect(body.needsGoogleConsent).toBe('inbox')
+    // Allowed: the same draft goes.
+    await allowGoogle('th-sato', ['inbox'])
+    // The thread already holds her earlier reply, so the second says why.
+    const sent = await person('th-sato', 'POST', `/outbound/${draft.id}/send`, { hash: draft.hash, resendReason: '追ってのご連絡のため' })
+    expect(sent.body.data?.outcome, sent.text).toBe('sent')
+  })
+})
+
 describe('a Slack reply into the thread', () => {
   let draftId: string
   let replyRequestId: string
