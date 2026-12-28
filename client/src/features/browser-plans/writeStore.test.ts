@@ -13,7 +13,7 @@ const card = (): BrowserWriteGetResult => ({
   },
 })
 
-test('a card main did not give again keeps its rows and loses its picture', async () => {
+void test('a card main did not give again keeps its rows and loses its picture', async () => {
   const stop = subscribeWrite('k1', async () => card(), 'x', () => {})
   await settle()
   assert.ok(writeEntry('k1').view?.picture)
@@ -23,7 +23,7 @@ test('a card main did not give again keeps its rows and loses its picture', asyn
   stop()
 })
 
-test('an answer that comes after the last card is gone leaves no copy', async () => {
+void test('an answer that comes after the last card is gone leaves no copy', async () => {
   let answer: (r: BrowserWriteGetResult) => void = () => {}
   const stop = subscribeWrite('k2', () => new Promise(resolve => { answer = resolve }), 'x', () => {})
   stop()
