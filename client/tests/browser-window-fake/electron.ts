@@ -232,6 +232,6 @@ export const net = {
 
 export const dialog = { showMessageBox: async () => ({ response: 0 }) }
 /** A picture of 4 by 4, whatever it is made from. */
-const picture = { isEmpty: () => false, getSize: () => ({ width: 4, height: 4 }), resize: () => picture, toBitmap: () => Buffer.alloc(64), toJPEG: () => Buffer.from('jpeg') }
+const picture = { isEmpty: () => false, getSize: () => ({ width: 4, height: 4 }), resize: () => picture, crop: () => picture, toBitmap: () => Buffer.alloc(64), toJPEG: () => Buffer.from('jpeg') }
 export const nativeImage = { createFromBuffer: () => picture, createFromBitmap: () => picture }
 export const screen = {}

@@ -27,6 +27,7 @@ import type { BrowserGateDecision, BrowserRunGateHooks } from './browser-runner'
 import { readCarriedFrom, type WorkValue } from './browser-carried'
 import { readReminderCard, type ReminderCard } from './reminder-views'
 import { readBrowserOperatorTrail, readBrowserStopNext, readBrowserStopScreen, readFixDraft, type BrowserOperatorTrail, type BrowserStopNext, type BrowserStopScreen } from './browser-operator-trail'
+import { readFilledPicture, type FilledPicture } from './browser-filled-picture'
 
 /** A form write's value source: the written object's id, its parent's id, or the value the line adds. */
 export type BrowserFormValueSource = '{id}' | '{parent}' | '{value}'
@@ -402,6 +403,8 @@ export interface BrowserWriteView {
    * row as sent, the AI-entered ones marked (the person's card only; never the one-time value). Absent: none waiting.
    */
   press?: { seq: number; does: string; address: string; verb: string; items: PressRow[] }
+  /** The site's page as the AI filled it, beside `press` or `ask` only (memory only: browser-filled-picture.ts). Absent: nothing filled. */
+  picture?: Exclude<FilledPicture, null>
   /** The record of a business step the work is for, in one line (browser-for-record.ts). Absent: for none. */
   about?: RecordLine
   /** 催促 that go with this card's request (reminder-views.ts). Absent: none, and no row about them. */
@@ -470,6 +473,8 @@ export function readBrowserWriteView(v: unknown, readCard: (c: unknown) => Brows
   // The person's press (a write sent from ACB) only in its exact shape (else left off: nothing can be pressed, the write
   // waits until the card's time and is not sent). Without this the card never shows its ［申請する］.
   const press = readPress(x.press)
+  // The picture only beside what is asked, and only in its exact shape (else left off; the question still stands).
+  const picture = press || ask ? readFilledPicture(x.picture) : null
   const fixDraft = readFixDraft(x.fixDraft)
   // 催促 out of shape are left off whole: no row, and the request goes as it always did.
   const reminders = readReminderCard(x.reminders)
@@ -477,7 +482,7 @@ export function readBrowserWriteView(v: unknown, readCard: (c: unknown) => Brows
     title: x.title, siteLabel: x.siteLabel, ...(isStrMax(x.siteHost, 253) ? { siteHost: x.siteHost } : {}), phase: x.phase as BrowserWriteCardPhase, values, sentences: [...x.sentences], ...(planList(x.addresses) && x.addresses.length > 0 ? { addresses: [...x.addresses] } : {}), card,
     readAt: x.readAt as string | null, contentHash: x.contentHash as string | null, message: x.message as string | null, result,
     ...(x.cancellable === true ? { cancellable: true } : {}), ...(trail ? { trail } : {}), ...(next ? { next } : {}), ...(screen ? { screen } : {}),
-    ...(ask ? { ask } : {}), ...(press ? { press } : {}), ...(fixDraft ? { fixDraft } : {}), ...(mine ? { mine } : {}), ...(about && isStrMax(about.line, 400) && about.line !== '' ? { about: { line: about.line, ...(about.checking === true ? { checking: true as const } : {}) } } : {}), ...(reminders ? { reminders } : {}),
+    ...(ask ? { ask } : {}), ...(press ? { press } : {}), ...(picture ? { picture } : {}), ...(fixDraft ? { fixDraft } : {}), ...(mine ? { mine } : {}), ...(about && isStrMax(about.line, 400) && about.line !== '' ? { about: { line: about.line, ...(about.checking === true ? { checking: true as const } : {}) } } : {}), ...(reminders ? { reminders } : {}),
   }
 }
 

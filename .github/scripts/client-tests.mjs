@@ -65,6 +65,7 @@ const MACOS = {
   'tests/browser-held-window-electron.test.ts': 'launches the real Electron app, which needs a display',
   // Whether a key or a drag reaches the app or the computer as well as the page.
   'tests/browser-hands-electron.test.ts': 'launches the real Electron app, which needs a display',
+  'tests/browser-filled-picture-electron.test.ts': 'launches the real Electron app, which needs a display',
   'tests/pdf-pages-electron.test.ts': 'launches the real Electron app, which needs a display',
   // A held page write when the window's DevTools connection goes (agent-browser.md "Writes within frames, in the app"): same reason.
   'tests/browser-write-detach-electron.test.ts': 'launches the real Electron app, which needs a display',

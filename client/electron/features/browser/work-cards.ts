@@ -14,6 +14,7 @@ import {
 import { doubtNow, draftCanMend, type WorkEnd, type WorkOutcome, type WorkStopReason } from '../../../shared/browser-work-outcome'
 import { BROWSER_WRITE_CARD_WORDS, type BrowserWriteAsk, type BrowserWriteGetResult, type BrowserWriteResultView, type BrowserWriteView } from '../../../shared/browser-line-writes'
 import type { BrowserInspectionView } from '../../../shared/browser-inspection'
+import type { FilledPicture } from '../../../shared/browser-filled-picture'
 import { BROWSER_STOP_WORDS, browserStopScreen, trailForCard, type BrowserStopNext, type BrowserStopScreen, type OperatorTrailRecorder } from '../../../shared/browser-operator-trail'
 import type { BrowserWaitingCard } from '../../../shared/browser-waiting-cards'
 import type { WorkValue } from '../../../shared/browser-carried'
@@ -79,6 +80,9 @@ const LOGIN_WAIT_MS = 10 * 60_000
 /** A permit's 5 s and the 30 s after it (the server's window before a write in doubt can be answered about). */
 const CONFIRM_AFTER_MS = 35_000
 
+/** The site's page as filled, beside what is asked and gone with it (never in a tool's answer or a log). */
+interface Pictured { picture: FilledPicture }
+
 interface Entry {
   userId: string
   companyId: string
@@ -125,7 +129,7 @@ interface Entry {
   /** A run of the member's own draft that stopped where the draft can be mended: the card offers the AI's fix. */
   fixDraft?: true | null
   /** A write outside the run's promise the card asks about now (its line and items; the person's card only), or null. */
-  ask?: BrowserWriteAsk | null
+  ask?: (BrowserWriteAsk & Pictured) | null
   /** The card's ［書いてよい］／［書かない］, waited for by the writer (set while `ask` is up). */
   answerAsk?: ((allow: boolean) => void) | null
   /** 催促 offered with its request, or entrusted with it. */
@@ -137,7 +141,7 @@ interface Entry {
   /** The writes in doubt (their numbers) not answered yet: with every one 「されていなかった」 the 催促 go, with one done they stay. */
   reminderHangsOn?: Set<number> | null
   /** A write the person sends from ACB waiting for their press (the person's card only), or null. */
-  press?: { seq: number; does: string; address: string; verb: string; items: PressCardItem[] } | null
+  press?: { seq: number; does: string; address: string; verb: string; items: PressCardItem[] } & Pictured | null
   /**
    * The card's ［申請する］ (true) or ［やめる］ (false), waited for by the writer (set while `press` is up): `pressed` once the
    * server took the press, `denied`, `failed` (not taken), `gone` (the wait ended meanwhile). The one-time value stays in
@@ -263,6 +267,7 @@ export function workCardView(e: WorkCardShown, at: number, reminders: ReminderCa
     result, ...(e.phase === 'ready' ? { cancellable: true } : {}), ...trailOf(e.trails), ...(e.next ? { next: e.next, ...(e.screen ? { screen: e.screen } : {}) } : {}),
     ...(e.ask ? { ask: { does: e.ask.does, address: e.ask.address, items: [...e.ask.items], ...(e.ask.unseen ? { unseen: e.ask.unseen.map(u => ({ ...u })) } : {}) } } : {}), ...(e.fixDraft ? { fixDraft: true as const } : {}),
     ...(e.press ? { press: { seq: e.press.seq, does: e.press.does, address: e.press.address, verb: e.press.verb, items: e.press.items.map(i => ({ ...i })) } } : {}),
+    ...((e.press ?? e.ask)?.picture ? { picture: (e.press ?? e.ask)!.picture! } : {}),
     ...(e.mine.length > 0 ? { mine: e.mine.map(v => ({ ...v })) } : {}),
     // That there are none is said where the request is pressed for, not again afterwards.
     ...(reminders && (reminders.is !== 'none' || e.press) ? { reminders } : {}),
@@ -473,13 +478,13 @@ export function createWorkCards(deps: WorkCardsDeps) {
         return a === 'approved'
       },
       /** ［書いてよい］ (true) or ［書かない］ about a write outside the run's promise. */
-      mayWrite: (q: PromiseAsk, wait: CardWait): Promise<boolean> =>
-        waitOn(e, wait, false, (end) => { e.ask = { does: q.does, address: q.address, items: q.items, ...(q.unseen ? { unseen: q.unseen } : {}) }; e.answerAsk = end }, () => { e.ask = null; e.answerAsk = null }),
+      mayWrite: (q: PromiseAsk, picture: FilledPicture, wait: CardWait): Promise<boolean> =>
+        waitOn(e, wait, false, (end) => { e.ask = { picture, does: q.does, address: q.address, items: q.items, ...(q.unseen ? { unseen: q.unseen } : {}) }; e.answerAsk = end }, () => { e.ask = null; e.answerAsk = null }),
       /**
        * ［申請する］ for a held write registered as `seq`: `send` sends the press to the server (again when no answer came: the
        * server answers the same press the same), and only its yes is `pressed`.
        */
-      pressed: (q: PressAsk, seq: number, wait: CardWait, send: () => Promise<BrowserLinesAnswer>): Promise<{ kind: 'pressed'; seq: number } | { kind: 'denied' } | { kind: 'failed' }> =>
+      pressed: (q: PressAsk, picture: FilledPicture, seq: number, wait: CardWait, send: () => Promise<BrowserLinesAnswer>): Promise<{ kind: 'pressed'; seq: number } | { kind: 'denied' } | { kind: 'failed' }> =>
         waitOn<{ kind: 'pressed'; seq: number } | { kind: 'denied' } | { kind: 'failed' }>(e, wait, { kind: 'denied' }, (end, waiting) => {
           const answer = async (pressed: boolean) => {
             if (!waiting()) return 'gone' as const
@@ -494,7 +499,7 @@ export function createWorkCards(deps: WorkCardsDeps) {
             end({ kind: 'failed' })
             return 'failed' as const
           }
-          e.press = { seq, does: q.does, address: q.address, verb: q.verb, items: q.items }
+          e.press = { picture, seq, does: q.does, address: q.address, verb: q.verb, items: q.items }
           // Which of the member's own values goes as an amount (the target's `money` field), so the card writes it as one afterwards too.
           e.mine = e.mine.map(v => (q.items.some(i => i.money && i.label === v.label && i.value === pressMoneyText(v.value)) ? { ...v, money: true as const } : v))
           e.answerPress = answer

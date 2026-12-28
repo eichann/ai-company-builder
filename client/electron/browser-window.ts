@@ -57,6 +57,8 @@ import {
 import {
   BROWSE_CLICKED_SCRIPT, BROWSE_SCROLLED_SCRIPT, BROWSE_TYPED_VALUE_SCRIPT, browseAimScript, browseDropScript, browseFieldsNowScript, browseFileFieldScript, browseFileHeldScript, browseFocusScript, browseHasWordsScript, browsePointScript, browseScrollScript, browseSelectScript, browseStateScript, browsePutDateScript, BROWSE_DATE_KIND_SCRIPT,
 } from '../shared/browser-browse-script'
+import { FILLED_PICTURE_LIMITS, paintFilledPicture, type FilledPicturePlan } from '../shared/browser-filled-picture'
+import { browserStopScreen } from '../shared/browser-operator-trail'
 import { drawScreenMarks, screenMarks } from '../shared/browser-screen-marks'
 import { settlePage } from './features/browser/page-settle'
 import { exactRead, type SessionRequest } from './features/browser/read-session'
@@ -110,6 +112,30 @@ function placeBeside(acb: BrowserWindow | null | undefined): Rect | null {
   const app = acb.getBounds()
   const own = screen.getDisplayMatching(app)
   return siteWindowPlace(app, [own, ...screen.getAllDisplays().filter(d => d.id !== own.id)].map(d => d.workArea), screen.getCursorScreenPoint())
+}
+
+/** The plan's part of a screenshot, covered and lined on its own pixels before it is made smaller and a JPEG (browser-filled-picture.ts): in memory only. */
+function developFilled(png: string, plan: FilledPicturePlan) {
+  let image = nativeImage.createFromBuffer(Buffer.from(png, 'base64'))
+  if (image.isEmpty()) return null
+  let part = plan.part
+  if (!plan.beyond) {
+    const scale = image.getSize().width / plan.view[0]
+    const [x, y] = [Math.floor(part[0] * scale), Math.floor(part[1] * scale)]
+    const [width, height] = [Math.min(image.getSize().width - x, Math.ceil(part[2] * scale)), Math.min(image.getSize().height - y, Math.ceil(part[3] * scale))]
+    if (width < 1 || height < 1) return null
+    image = image.crop({ x, y, width, height })
+    part = [x / scale, y / scale, width / scale, height / scale]
+  }
+  const { width, height } = image.getSize()
+  const bitmap = image.toBitmap()
+  // Another pixel layout than the one painted on: nothing is covered by guess.
+  if (bitmap.length !== width * height * 4) return null
+  paintFilledPicture(bitmap, width, height, { ...plan, part })
+  const painted = nativeImage.createFromBitmap(bitmap, { width, height })
+  const small = width > FILLED_PICTURE_LIMITS.width ? painted.resize({ width: FILLED_PICTURE_LIMITS.width, quality: 'good' }) : painted
+  const screen = browserStopScreen({ mediaType: 'image/jpeg', data: small.toJPEG(FILLED_PICTURE_LIMITS.quality) }, bytes => Buffer.from(bytes).toString('base64'))
+  return screen && { screen, missing: plan.missing }
 }
 
 export function createBrowserWindowShell(options: {
@@ -225,6 +251,7 @@ export function createBrowserWindowShell(options: {
         // Never beside a held window (`spec.loginFrom`): one window is what it promises to hold. Nor beside a look's, which presses nothing.
         opensSecond: !spec.loginFrom && !spec.look,
         visible: options.show !== false,
+        develop: developFilled,
       })
       const { first, operated, inWorld } = pages
       beside = pages.beside

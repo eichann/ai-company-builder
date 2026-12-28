@@ -19,6 +19,7 @@ import type { InputPage } from '../electron/browser-window-input'
 import { BROWSER_POINT_SCRIPT, browserPointMarkScript } from '../shared/browser-point'
 import { browserAccountMarkerScript, type BrowserBrowseAction, type BrowserPageSnapshot } from '../shared/browser-browse'
 import { BROWSER_ENTERED_TOOK_SCRIPT, browserEnteredFromScript, browserEnteringScript, type EnteredField } from '../shared/browser-entered'
+import { BROWSER_FILLED_PLACES_SCRIPT } from '../shared/browser-filled-picture'
 import type { HeldPageWrite } from '../shared/browser-frame-writes'
 
 const go = () => new AbortController().signal
@@ -832,7 +833,7 @@ void test('while a form\'s write is held its page counts as loading, and all tha
   const pressed = press('f')
   await until(() => held.length === 1)
   const from = held[0].page!
-  assert.deepEqual(Object.keys(from).sort(), ['behind', 'choices', 'entered', 'gone', 'headings', 'siteWindow', 'snapshot', 'window', 'words'], 'a new reading is asked here too')
+  assert.deepEqual(Object.keys(from).sort(), ['behind', 'choices', 'entered', 'gone', 'headings', 'picture', 'siteWindow', 'snapshot', 'window', 'words'], 'a new reading is asked here too')
   assert.equal((await from.headings())?.get('title')?.heading, '件名')
   assert.equal((await from.words())?.lines[0].places[1], '1,200')
   assert.equal(typeof login, 'string')
@@ -841,6 +842,10 @@ void test('while a form\'s write is held its page counts as loading, and all tha
   shows('u2', '9,999')
   assert.notEqual(await browse.accountMarker!('login'), login)
   assert.equal((await from.words())?.lines[0].places[1], '9,999')
+  const { world } = c
+  c.world = code => (code === BROWSER_FILLED_PLACES_SCRIPT ? JSON.stringify({ view: [400, 300], scroll: [0, 0], fields: [{ name: 'title', box: [10, 10, 100, 20], around: null }], hidden: [] }) : world(code))
+  c.debugger.answers = drawn
+  assert.equal(typeof (await from.picture!(new Set(['title'])) as { screen: unknown }).screen, 'object')
   // What was not made ready is not read, and nothing waits for it.
   assert.equal(await from.snapshot(), null)
   assert.equal(await browse.accountMarker!('another'), null)

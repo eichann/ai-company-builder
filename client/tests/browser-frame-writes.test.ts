@@ -42,6 +42,7 @@ import { browserSkillDeclarationFrom } from '../../shared/core/browser-skill'
 import { browserSkillStepsText } from '../../shared/core/browser-skill-steps'
 import { BROWSER_SKILL_DRAFT_WORDS } from '../../shared/core/browser-skill-draft'
 import type { EnteredField } from '../shared/browser-entered'
+import type { FilledPicture } from '../shared/browser-filled-picture'
 import { browserPromiseState } from '../../shared/core/browser-run-promise'
 import { BROWSER_FRAME_RUN_TIMES, BROWSER_RUN_BUDGETS } from '../../shared/core/browser-run-budget'
 import { createFrameWriter, type AfterSendLook, type FrameWriterDeps, type FrameWritesApi } from '../electron/features/browser/frame-writes'
@@ -2597,6 +2598,51 @@ test('a one-off request: a value the AI entered as given goes without a question
   again.wiring.allow(COMPANY, FRAME_RUN, true)
   await again.done
   assert.equal(again.w.site.requests.length, 2, 'the same value again is not asked again')
+})
+
+const PICTURE_MARKER = 'QUNCLVBJQ1RVUkUtN2UxZA=='
+const pictureOf = (asked: string[][], made: () => Promise<FilledPicture> = async () => ({ screen: { mediaType: 'image/jpeg', base64: PICTURE_MARKER }, missing: 2 })) => ({ picture: (sent: ReadonlySet<string>) => { asked.push([...sent].sort()); return made() } })
+/** A write the member sends themselves, its card up. */
+async function pressUp(over: Partial<WorkWorld>) {
+  const t = workWorld({ promise: true, press: true, answers: [CLICK_SAVE, DONE_PLAIN], frameStart: () => ({ kind: 'ok', value: BOUND({ confirm: 'person', body: ['title'], show: {} } as never) }), ...over })
+  const words = t.tool.execute({ site: HOST, task: 'いつものクーポン', skill: 'coupons', values: PERSON })
+  for (let i = 0; i < 800 && !viewOf(t.wiring)?.press; i++) await new Promise(resolve => setTimeout(resolve, 5))
+  return { ...t, words }
+}
+
+test('the picture of the filled page is on the card that asks, for the person alone, and gone once they answered', async () => {
+  for (const yes of [true, false]) {
+    const asked: string[][] = []
+    const t = await pressUp({ heldPage: pictureOf(asked) })
+    const shown = readBrowserWriteView(JSON.parse(JSON.stringify(viewOf(t.wiring))), () => null)
+    assert.deepEqual(shown?.picture, { screen: { mediaType: 'image/jpeg', base64: PICTURE_MARKER }, missing: 2 })
+    assert.deepEqual(asked, [['_token', 'title']], 'asked once, with the names the write carries')
+    assert.equal(t.w.site.requests.length, 0)
+    await t.wiring.press(COMPANY, FRAME_RUN, 3, yes)
+    const said = await t.words
+    assert.equal(t.w.site.requests.length, yes ? 1 : 0)
+    for (const [where, told] of [['words', said], ['operator', t.w.materials], ['server', [t.w.calls, t.w.promises, t.w.checks]], ['card after', viewOf(t.wiring)]] as const) assert.equal(JSON.stringify(told).includes(PICTURE_MARKER), false, where)
+  }
+  const asked: string[][] = []
+  const t = await oneOff({ saveBody: '{"title":"夏のクーポン"}', heldPage: { entered: async () => [enteredField({ value: '夏のクーポン', words: '夏のクーポン' })], ...pictureOf(asked) } }, [], [])
+  assert.equal((await untilPromiseAsk(t.wiring))?.picture !== undefined, true)
+  t.wiring.allow(COMPANY, FRAME_RUN, true)
+  await t.done
+  assert.deepEqual([asked, t.w.site.requests.length, viewOf(t.wiring)?.picture], [[['title']], 1, undefined])
+})
+
+test('no picture changes what may be sent: one that fails says so and the press goes as ever; one of a write that is refused is never taken', async () => {
+  for (const [made, shown] of [[async () => 'failed' as const, 'failed'], [() => Promise.reject(new Error('gone')), 'failed'], [async () => null, undefined]] as const) {
+    const t = await pressUp({ heldPage: pictureOf([], made) })
+    assert.deepEqual([viewOf(t.wiring)?.press?.seq, viewOf(t.wiring)?.picture], [3, shown])
+    await t.wiring.press(COMPANY, FRAME_RUN, 3, true)
+    await t.words
+    assert.equal(t.w.site.requests.length, 1)
+  }
+  const asked: string[][] = []
+  const refused = await oneOff({ saveBody: '{"title":"4821"}', heldPage: { entered: async () => [enteredField({ heading: '暗証番号', value: '4821', words: '4821' })], ...pictureOf(asked) } }, [])
+  await endsUnasked(refused.wiring, refused.done)
+  assert.deepEqual([refused.w.site.requests.length, asked], [0, []])
 })
 
 test('a plan of as many values as one may name comes on the card whole, and none of them is asked about again', async () => {

@@ -12,6 +12,7 @@ import { BROWSER_CHOICES_SCRIPT, choicesAfter, readPageChoices, type ChoicesSeen
 import { BROWSER_ENTERED_TOOK_SCRIPT, browserEnteredFromScript, browserEnteringScript, enteringOf, readBrowserEntered, readBrowserEntering, type EnteredField } from '../shared/browser-entered'
 import type { HeldWritePage } from '../shared/browser-frame-writes'
 import { isReadMethod, navigationAllowed } from '../shared/browser-operation'
+import { BROWSER_FILLED_PLACES_SCRIPT, FILLED_PICTURE_LIMITS, filledPicturePlan, readFilledPlaces, type FilledPicture, type FilledPicturePlan } from '../shared/browser-filled-picture'
 import { BROWSER_POINT_SCRIPT, readBrowserPageWords } from '../shared/browser-point'
 import { createPageDebugger, type GatedPage, type PageDebugger, type PageGate } from './browser-window-gate'
 import type { SecondWindowState, SessionState } from './browser-window-guards'
@@ -92,7 +93,7 @@ export interface SecondPage<Page extends SitePage> extends OperatedPage<Page> {
 /** One reading made ready in a page: `name` is called once and known to nobody before; `came`: it was answered. */
 interface HeldReading { readonly code: string; readonly name: string; came: boolean; readonly said: Promise<unknown> }
 
-export function createSitePages<Window extends SiteWindow<Page>, Page extends SitePage>({ contents, debugger: pageDebugger, state, refuse, closed, touch, usable, title, opensSecond, visible }: {
+export function createSitePages<Window extends SiteWindow<Page>, Page extends SitePage>({ contents, debugger: pageDebugger, state, refuse, closed, touch, usable, title, opensSecond, visible, develop }: {
   /** The window's own page and its gate. */
   contents: Page
   debugger: PageDebugger<Page>
@@ -110,6 +111,8 @@ export function createSitePages<Window extends SiteWindow<Page>, Page extends Si
   opensSecond: boolean
   /** The shell's windows are on the screen. */
   visible: boolean
+  /** A screenshot (base64 PNG: the viewport, or the plan's own part) as the picture the plan asks for, covered and in memory only; null: none. */
+  develop: (png: string, plan: FilledPicturePlan) => Exclude<FilledPicture, null | 'failed'> | null
 }) {
   /**
    * The site's own second window (a page or a picker it opens beside itself): one at a time, only while the operator has
@@ -347,6 +350,31 @@ export function createSitePages<Window extends SiteWindow<Page>, Page extends Si
     for (const e of page?.elements ?? []) nextRef = Math.max(nextRef, e.ref + 1)
     return page
   }
+  /**
+   * That part of a page as drawn, with what stands where asked before and after it: a page that moved meanwhile is taken
+   * once more, then none is. Nothing of the page is changed, and nothing of the write waits for it but its card.
+   */
+  const pictureOf = async (on: Page, at: SeenDocument, read: (code: string) => Promise<unknown>, sent: ReadonlySet<string>): Promise<FilledPicture> => {
+    const planned = async () => { const places = readFilledPlaces(await read(BROWSER_FILLED_PLACES_SCRIPT)); return places ? { places, plan: filledPicturePlan(places, sent) } : null }
+    const held = on === contents ? pageDebugger : second?.contents === on ? second.debugger : null
+    for (let tries = 0; held && tries < 2; tries++) {
+      const before = await planned()
+      if (!before) return 'failed'
+      const { places, plan } = before
+      if (plan === null || plan === 'failed') return plan
+      const [x, y, width, height] = plan.part
+      // A zoomed page's own pixels are not the drawing's: only its screen is taken then.
+      if (plan.beyond && on.getZoomFactor() !== 1) return 'failed'
+      const answer = await held.commandAnswer('Page.captureScreenshot', {
+        format: 'png', captureBeyondViewport: plan.beyond, ...(plan.beyond ? { clip: { x: x + places.scroll[0], y: y + places.scroll[1], width, height, scale: 1 } } : {}),
+      }) as { data?: unknown } | null
+      if (typeof answer?.data !== 'string') return 'failed'
+      const after = await planned()
+      if (!usable() || on.isDestroyed() || documents.get(on) !== at) return 'failed'
+      if (JSON.stringify(after?.places) === JSON.stringify(places)) return develop(answer.data, plan) ?? 'failed'
+    }
+    return 'failed'
+  }
   /** The page a held write came from. */
   const heldPage = (on: Page): HeldWritePage => {
     const at = documentOf(on)
@@ -371,6 +399,14 @@ export function createSitePages<Window extends SiteWindow<Page>, Page extends Si
         if (documents.get(on) !== at || on.isDestroyed()) return new Map(was)
         if (now) noteChoices(at, now)
         return now ? new Map(choices) : was.size === 0 && choices.size === 0 ? new Map() : null
+      },
+      async picture(sent) {
+        let timer: ReturnType<typeof setTimeout> | undefined
+        // One that comes later is dropped: nobody waits for it any more.
+        return Promise.race([
+          pictureOf(on, at, read, sent).catch(() => 'failed' as const),
+          new Promise<'failed'>(resolve => { timer = setTimeout(() => resolve('failed'), FILLED_PICTURE_LIMITS.ms) }),
+        ]).finally(() => clearTimeout(timer))
       },
       behind: () => !on.isDestroyed() && operated().contents !== on,
       gone: () => on.isDestroyed(),
@@ -419,7 +455,7 @@ export function createSitePages<Window extends SiteWindow<Page>, Page extends Si
     /** The operator's use of the window begins, held by `gate`; `asks`: what `whileHeld` is asked in it beside a held write's own page. */
     begin(gate: PageGate<Page>, asks: readonly string[]) {
       operatorGate = gate
-      heldCodes = [BROWSER_FIELD_HEADINGS_SCRIPT, BROWSER_POINT_SCRIPT, BROWSER_ENTERED_TOOK_SCRIPT, BROWSER_CHOICES_SCRIPT, ...asks]
+      heldCodes = [BROWSER_FIELD_HEADINGS_SCRIPT, BROWSER_POINT_SCRIPT, BROWSER_ENTERED_TOOK_SCRIPT, BROWSER_CHOICES_SCRIPT, BROWSER_FILLED_PLACES_SCRIPT, ...asks]
       entered.clear()
       choices = new Map()
       // A press before this use is not one in it.

@@ -147,6 +147,8 @@ export const BROWSER_ENTERED_SCRIPT = `(() => {
   keep(fields())
   window.__acbEntered = {
     took,
+    // Each field the AI itself put something in, and whether it still holds that: only looked at, nothing is noted by it.
+    standing: () => Array.from(got).filter(([, g]) => g.how !== 'changed').map(([el, g]) => ({ el, holds: el.isConnected && (tick(el) ? el.checked === (g.how === 'ticked') : now(el) === g.value) })),
     before: a => {
       const fields = took('')
       const el = a.ref !== undefined ? (window.__acbBrowse || [])[a.ref] : a.x !== undefined ? document.elementFromPoint(a.x, a.y) : document.activeElement
@@ -213,7 +215,7 @@ export const TICK_WORDS = Object.freeze({
 } as const)
 
 /** A body's values under every name it holds, however deep (a list, an object, JSON kept as a text). */
-function sentUnder(shape: Pick<HeldWriteShape, 'fields' | 'nested'>): Map<string, string[]> {
+export function sentUnder(shape: Pick<HeldWriteShape, 'fields' | 'nested'>): Map<string, string[]> {
   const out = new Map<string, string[]>()
   const put = (name: string, v: string) => { out.set(name, [...(out.get(name) ?? []), v]) }
   const todo: Array<{ name: string; v: unknown }> = []
