@@ -23,7 +23,7 @@ async function pressBox(page: Page, at: string) {
 test('pressing a box of the picture leads to its explanation, with what is not settled there', async ({ page }) => {
   const errors = await openPreview(page, 'work-story', { at: 'done' })
   await drawn(page)
-  await expect(page.getByRole('status')).toHaveText('8つの段を、全部聞きました。分からないことが2つあります')
+  await expect(page.getByRole('status')).toHaveText('8つの手順を、全部聞きました。分からないことが2つあります')
   await pressBox(page, 's4')
   const step = page.locator('[data-story-step="s4"]')
   await expect(step).toBeInViewport()
@@ -80,7 +80,7 @@ test('a proposal nobody agreed to is not told as if it were so already, and a re
 test('a group with another name is one line and one change, however many boxes it holds', async ({ page }) => {
   await openPreview(page, 'work-story', { at: 'renamed' })
   await expect(page.getByRole('status')).toHaveText('前の説明から、1か所が変わりました')
-  await expect(page.locator('ol > li')).toHaveText(['会って決める3つの段変わった前は「面接」'])
+  await expect(page.locator('ol > li')).toHaveText(['会って決める3つの手順変わった前は「面接」'])
   await page.locator('[data-story-group="g"]').click()
   await expect(page.locator('[data-story-step]')).toHaveCount(3)
   await expect(page.locator('[data-story-step]').getByText('変わった')).toHaveCount(0)

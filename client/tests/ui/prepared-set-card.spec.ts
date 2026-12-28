@@ -89,7 +89,7 @@ test('a mail that moves its record: said before the press, gone once it moved, a
     await pressMailSend(c.getByRole('button', { name: '確かめて送る' }))
     await expect(c.locator('[data-slot-state="sent"]')).toHaveCount(2)
     await expect(c.locator('[data-after-sent]')).toHaveCount(0)
-    await expect(c.locator('[data-not-moved]')).toHaveText(stays ? ['メールは送れましたが、「研修導入（架空商事）」はまだ進んでいません。記録の画面で［お礼を送った］を押してください。押せない時は、担当の人に頼んでください。'] : [])
+    await expect(c.locator('[data-not-moved]')).toHaveText(stays ? ['メールは送れましたが、「研修導入（架空商事）」はまだ進んでいません。開いて［お礼を送った］を押してください。押せない時は、担当の人に頼んでください。'] : [])
     expectNoPageErrors(state)
   }
 })

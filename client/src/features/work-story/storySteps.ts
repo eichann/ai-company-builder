@@ -50,8 +50,8 @@ export interface StoryView {
   picture: 'none' | 'unread' | 'drawn'
 }
 
-/** 「8つの段」, 「12段」. */
-export const counted = (n: number): string => (n < 10 ? `${n}つの段` : `${n}段`)
+/** 「8つの手順」, 「12個の手順」. */
+export const counted = (n: number): string => (n < 10 ? `${n}つの手順` : `${n}個の手順`)
 /** A box's number, for the member: `s12` → `12`. */
 export const numberOf = (at: string): string | null => /^s(\d+)$/.exec(at)?.[1] ?? null
 

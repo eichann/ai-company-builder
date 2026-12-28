@@ -164,6 +164,44 @@ test('finished: what is not in is listed with why, put right in the table, and a
   expect(await calls(page)).toEqual(['go on'])
 })
 
+test('the table\'s words taken for a choice of the site\'s: every pair in sight on the first row\'s card and before the one press, with nothing opened', async ({ page }) => {
+  await openPreview(page, 'browser-list-card', q({ at: 'live', chosen: '1' }))
+  const said = page.locator('[data-chosen-pair]')
+  await expect(said).toHaveText(['種類：仕入 → 仕入先', '種類：外注 → 外注先'])
+  for (const n of [0, 1]) await expect(said.nth(n)).toBeVisible()
+  await page.getByRole('button', { name: 'この1件を入れる' }).click()
+  await expect(page.getByRole('button', { name: '45件を入れる' })).toBeVisible()
+  await expect(said).toHaveText(['種類：仕入 → 仕入先', '種類：外注 → 外注先'])
+  for (const n of [0, 1]) await expect(said.nth(n)).toBeVisible()
+})
+
+test('more pairs than the window holds: the one press sends nothing until every one of them was on screen', async ({ page }) => {
+  await page.setViewportSize({ width: 860, height: 420 })
+  await openPreview(page, 'browser-list-card', q({ at: 'live', chosen: 'many' }))
+  const one = page.getByRole('button', { name: 'この1件を入れる' })
+  await one.scrollIntoViewIfNeeded()
+  await page.waitForTimeout(1_000)
+  await one.click()
+  const press = page.getByRole('button', { name: /^\d+件を入れる$/ })
+  await expect(press).toBeAttached()
+  const before = (await calls(page)).length
+  await page.locator('[data-list-table]').evaluate(el => el.scrollIntoView({ block: 'end' }))
+  await lookThrough(page)
+  await press.scrollIntoViewIfNeeded()
+  await page.waitForTimeout(1_000)
+  await press.click()
+  await expect(page.getByText('サイトの候補に合わせた言葉を、最後まで見てから')).toBeAttached()
+  expect(await calls(page)).toHaveLength(before)
+  for (let i = 0; i < 40; i += 1) {
+    await page.locator('[data-chosen-pair]').nth(i).scrollIntoViewIfNeeded()
+    await page.waitForTimeout(30)
+  }
+  await press.scrollIntoViewIfNeeded()
+  await page.waitForTimeout(1_000)
+  await press.click()
+  await expect.poll(async () => (await calls(page)).length).toBe(before + 1)
+})
+
 test('seen on the site\'s own list after they went: how many and by what, and what it does not show is one press away', async ({ page }) => {
   await openPreview(page, 'browser-list-card', q({ at: 'finished', page: '1' }))
   await expect(page.getByText(/^\d+件は、サイトの画面で確かめました（会社名・種類）。1 件は送りました（入ったかは未確認）。$/)).toBeVisible()
@@ -205,8 +243,8 @@ test('a first row: what goes where, which column it came from, and its own press
   await page.locator('[data-odd-row="16"]').getByRole('button', { name: 'この行も入れる' }).click()
   await lookThrough(page)
   // The press counts only once its button was in sight.
-  await page.getByRole('button', { name: '46件を入れる' }).scrollIntoViewIfNeeded()
-  await page.getByRole('button', { name: '46件を入れる' }).click()
+  await page.getByRole('button', { name: /^\d+件を入れる$/ }).scrollIntoViewIfNeeded()
+  await page.getByRole('button', { name: /^\d+件を入れる$/ }).click()
   await expect(page.locator('[data-list-phase="running"]')).toBeVisible()
   const edits = { cells: {}, go: { 16: true } }
   expect((await calls(page)).map(c => JSON.parse(c) as unknown)).toEqual([{ do: 'first', row: 0, pressed: true }, { do: 'edit', edits }, { do: 'press', edits }])

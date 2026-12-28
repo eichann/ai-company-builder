@@ -137,7 +137,7 @@ export interface RecordEngineDeps {
    * covers it — and this says which words the refusal carries. Absent → never.
    */
   typeRetirement?: (companyId: string, type: string) => TypeRetirementReason | null
-  /** The member's own 「使う記録」: what their AI, working by itself, may not make (services/own-ai-makes.ts). Absent → anything. */
+  /** The member's own 「画面に出す物」: what their AI, working by itself, may not make (services/own-ai-makes.ts). Absent → anything. */
   ownAiMakes?: OwnAiMakes
   /**
    * 「AI に完了を頼めるようにする」 (records.md "The AI at the member's request"): is the member's own setting

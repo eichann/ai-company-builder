@@ -299,7 +299,7 @@ export interface PluginsLaneDeps {
   managedFolders: (companyId: string, userId: string) => string[]
   /** The company has its shared folder (services/company-folder.ts): only then has it company Skills. */
   hasCompanyFolder: (companyId: string) => boolean
-  /** 「使う記録」 (F20): a step run by itself does not run for the member now (services/record-switch-work.ts). */
+  /** 「画面に出す物」 (F20): a step run by itself does not run for the member now (services/record-switch-work.ts). */
   switchStops?: (companyId: string, userId: string, stepKey: string) => boolean
   /** What the steps started by what arrives from outside need (services/plugins/step-arrivals.ts). */
   arrivals: Parameters<typeof createPluginStepService>[0]['arrivals']

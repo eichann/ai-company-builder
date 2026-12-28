@@ -63,7 +63,7 @@ interface Props {
   onCloseSettings: () => void
   /** AI に任せること's 「今日のフォルダ」 row. */
   todayFolderSetting?: ReactNode
-  /** The company's 「使う機能」 (設定 → 使う記録 offers only what the company uses). */
+  /** The company's 「使う機能」 (設定 → 画面に出す物 offers only what the company uses). */
   features: CompanyFeatures
   /** 「タブを片づける」 (features/editor): 「片づけたタブ」, its ⌘K entry and the daily tidy's setting. */
   tidying: ReturnType<typeof useTabTidying>

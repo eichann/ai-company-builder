@@ -119,9 +119,9 @@ export const SEND_INTERRUPTED_AFTER_MS = 15 * 60_000
 export const SEND_INTERRUPTED_NOTE = '送っている途中でサーバーが止まったため、届いたか分かりません'
 
 /** A draft is seen by no more people than its sources; its author is not among them (a source changed meanwhile). */
-const MAIL_NARROWER_PLACE_REFUSED = 'この下書きは、もとの記録を見られる人だけに見えるように作ります。あなたはその中に入っていないため作れません。'
+const MAIL_NARROWER_PLACE_REFUSED = 'この下書きは、元の仕事を見られる人だけに見えるように作ります。あなたはその中に入っていないため作れません。'
 /** A list-only draft that also comes from a record some of that list cannot read (names neither). */
-const MAIL_LIST_WIDER_REFUSED = 'もとの記録の中に、この下書きを見る人たちの一部が見られないものがあるため、下書きを作れません。どの記録についてのメールかを見直してください。'
+const MAIL_LIST_WIDER_REFUSED = '元の仕事の中に、この下書きを見る人たちの一部が見られないものがあるため、下書きを作れません。何についてのメールかを見直してください。'
 /** To the AI of a run an answer started: its draft is the reply to that answer, to those the first mail went to. */
 const NOT_THIS_REPLY_TEXT = 'この仕事で作れるのは、届いた返信への返事の下書きだけです。会議・やること・ほかの連絡は指定しないでください。'
 const BEYOND_REPLY_TEXT = 'この宛先には送れません。返事の宛先は、はじめのメールを送った相手の中だけです。人が足した宛先がある下書きは、そのままにしてください。'
@@ -175,7 +175,7 @@ const SET_FIRST_TEXT = '先に確かめる物があります。一緒に用意�
 
 /** One answer for a record not there, not theirs to read, and a plugin turned off: none of them is told apart. */
 const NO_DOCUMENT = () => refuse('not-found', 'この記録から作れる資料が見つかりません。記録と、資料を作る道具が使えるかを確かめてください。', { code: 'DOCUMENT_NOT_FOUND' })
-const RECORD_CHANGED_TEXT = 'もとの記録が変わったため、まだ送っていません。付いているファイルを確かめてから、もう一度押してください。新しい PDF にならないときは、ファイルを外すと、メールだけを送れます。'
+const RECORD_CHANGED_TEXT = '元の仕事の内容が変わったため、まだ送っていません。付いているファイルを確かめてから、もう一度押してください。新しい PDF にならないときは、ファイルを外すと、メールだけを送れます。'
 
 export interface OutboundMailDeps {
   /** 「直す」 (prepared-press.ts): nothing of a set being corrected is sent. */
@@ -1337,7 +1337,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     for (const { name, record } of files) {
       if (!record) continue
       const now = await documentNow(member, record)
-      if (!now.ok) return refuse('conflict', `「${name}」を、もとの記録から作り直せないため、まだ送っていません。${now.body.error}ファイルを外すと、メールだけを送れます。`, { code: 'DOCUMENT_NOT_MADE' })
+      if (!now.ok) return refuse('conflict', `「${name}」を、元の仕事から作り直せないため、まだ送っていません。${now.body.error}ファイルを外すと、メールだけを送れます。`, { code: 'DOCUMENT_NOT_MADE' })
       if (now.value.record.digest !== record.digest) return refuse('conflict', RECORD_CHANGED_TEXT, { code: 'DOCUMENT_CHANGED' })
     }
     return null

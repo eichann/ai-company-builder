@@ -75,7 +75,7 @@ export interface JobEventDeps {
    */
   minutesReviewId?: MinutesReviewId
   /**
-   * Whether the responsible person's 会議 runs by itself for this job (「使う記録」, tasks.md): off, a meeting starts no job of
+   * Whether the responsible person's 会議 runs by itself for this job (「画面に出す物」, tasks.md): off, a meeting starts no job of
    * theirs — unless the company marked the job as required (F20, record-switch-work.ts). Absent → yes.
    */
   meetingsRunFor?: (companyId: string, userId: string, jobId: string) => boolean
@@ -542,7 +542,7 @@ export function createJobEvents(deps: JobEventDeps) {
         if (handle.jobs.hasMeetingOccurrence(job.id, event.meetingId)) continue
         // The step may not run now (its plugin off or stopped, its procedure not the accepted one): this reading makes nothing.
         if (!deps.timedSteps?.stepNow(handle.companyId, definition)) continue
-        // 「使う記録」 (F20): the responsible person's meetings start nothing of theirs unless the company requires the job.
+        // 「画面に出す物」 (F20): the responsible person's meetings start nothing of theirs unless the company requires the job.
         if (!(deps.meetingsRunFor?.(handle.companyId, responsible.userId, job.id) ?? true)) continue
         // A meeting they do not read is not theirs: nothing made, nobody told (not even that there was a meeting).
         if (!stepEventShown(handle, responsible, event.meetingId, event.meetingId)) continue

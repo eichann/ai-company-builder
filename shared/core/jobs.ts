@@ -1136,7 +1136,7 @@ export const JOB_OUTCOME_CODES = [
   // 4b-4 PR2, a set watch's occurrence (schema 5): its combination is no longer one of `JOB_SET_WATCH_OPENED` (a line taken
   // out: its jobs stop), or the meeting it was made for is no longer the record's (the meeting link changed).
   'SET_WATCH_NOT_OPENED', 'SET_WATCH_MEETING_CHANGED',
-  // 「使う記録」 (owner decision 2026-12-17, F20): skipped, not told — the responsible person turned やること off and the
+  // 「画面に出す物」 (owner decision 2026-12-17, F20): skipped, not told — the responsible person turned やること off and the
   // company did not mark the job as required (record-switches.ts `automaticWorkAnswer`).
   'RECORD_SWITCH_OFF',
   // 2c, a business plugin's step started by a meeting's minutes (schema 7 `step_event`): skipped at once and told to the

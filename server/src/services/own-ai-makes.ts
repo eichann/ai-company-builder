@@ -1,5 +1,5 @@
 /**
- * What a member's AI, working by itself, may not make because the member turned that kind off in 「使う記録」
+ * What a member's AI, working by itself, may not make because the member turned that kind off in 「画面に出す物」
  * (`.claude/rules/tasks.md` "Each member's record switches"): the one check, asked where an AI's record is made (the
  * engine's create, a decision, the inbox's judgement).
  *
@@ -18,7 +18,7 @@ import { refuse, type Refusal } from './outcome'
 
 /** To the AI: not a failure — the run goes on without it. */
 export const OWN_AI_MAKES_OFF = {
-  error: 'メンバーが「使う記録」でこの種類をオフにしているため、AI が自分から作ることはできません。失敗ではありません。作らずに、残りを続けてください（来た連絡の判断なら、task の代わりに unsure にしてください）。',
+  error: 'メンバーが「画面に出す物」でこの種類をオフにしているため、AI が自分から作ることはできません。失敗ではありません。作らずに、残りを続けてください（来た連絡の判断なら、task の代わりに unsure にしてください）。',
   code: 'RECORD_SWITCH_OFF',
 }
 

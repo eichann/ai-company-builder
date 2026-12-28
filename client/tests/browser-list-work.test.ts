@@ -29,6 +29,7 @@ import { workOutcomeOf, type WorkEnd } from '../shared/browser-work-outcome'
 import { BROWSER_LIST_TOOL_WORDS as T, type BrowserListView } from '../shared/browser-list-card'
 import { LIST_WORDS as W, listCountsWords, listStateWords, listStopWords, listTableView } from '../shared/browser-list'
 import { rowsBesideCopy } from '../shared/own-rows'
+import type { PageChoices } from '../shared/browser-choices'
 import { browserPromiseState } from '../../shared/core/browser-run-promise'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
 
@@ -95,6 +96,8 @@ interface Over {
   /** The account is another by the time of the permit, the write let go already (true), or cannot be read by then (null). */
   accountLate?: (n: number) => true | null | undefined
   headings?: () => Awaited<ReturnType<NonNullable<HeldPageWrite['page']>['headings']>>
+  /** What the n-th run's page offers in its fields one chooses from. */
+  choices?: (n: number) => PageChoices | null
   register?: () => BrowserLinesAnswer | null
   admit?: (n: number) => BrowserLinesAnswer | null
   confirm?: () => BrowserLinesAnswer
@@ -165,7 +168,7 @@ function world(subject: Subject, over: Over = {}) {
       })
       const held: HeldPageWrite = {
         method: 'POST', url: `https://${subject.site}${subject.path}`, contentType: 'application/x-www-form-urlencoded', body: { kind: 'text', text: body },
-        ...(over.headings ? { page: { headings: async () => over.headings!(), behind: () => false, gone: () => false, siteWindow: false, snapshot: async () => null } as unknown as HeldPageWrite['page'] } : {}),
+        ...(over.headings || over.choices ? { page: { headings: async () => over.headings?.() ?? null, ...(over.choices ? { choices: async () => over.choices!(n) } : {}), behind: () => false, gone: () => false, siteWindow: false, snapshot: async () => null } as unknown as HeldPageWrite['page'] } : {}),
         async send(steps) {
           if (!(await steps.ready()) || over.late?.(n) || !steps.beforeSend()) return { sent: false, stage: 'ready' }
           site.push(Object.fromEntries(new URLSearchParams(body)))
@@ -191,7 +194,7 @@ function world(subject: Subject, over: Over = {}) {
       return { words: 'x' }
     } finally { running-- }
   }
-  const wire = () => wireBrowserLists({ server: () => 's', userId: () => 'u-1', work, look: over.look ?? (async () => NONE_THERE), api: server.requestsApi as never, store, log: { warn: () => {} }, forRecord: over.forRecord, ...(over.now ? { now: over.now } : {}) })
+  const wire = () => wireBrowserLists({ match: async () => null, server: () => 's', userId: () => 'u-1', work, look: over.look ?? (async () => NONE_THERE), api: server.requestsApi as never, store, log: { warn: () => {} }, forRecord: over.forRecord, ...(over.now ? { now: over.now } : {}) })
   let lists = wire()
   open.push(() => lists.clear())
   let card = ''
@@ -975,7 +978,7 @@ describe('a table still being read is begun only for the member who asked, while
     it(`${how}: ${begun ? 'begun' : 'no card, no run, nothing kept'}`, async () => {
       let [user, server]: [string | null, string] = ['u-1', 's']
       const [cards, ran, kept]: [string[], number[], unknown[]] = [[], [], []]
-      const wired = wireBrowserLists({
+      const wired = wireBrowserLists({ match: async () => null,
         server: () => server, userId: () => user, api: {} as never, log: { warn: () => {} }, look: async () => NONE_THERE, work: async () => { ran.push(1); return { words: 'x' } },
         store: { save: (o: unknown) => { kept.push(o); return true }, all: () => [], tidy: () => {}, shown: () => {} } as never,
       })
@@ -1641,6 +1644,21 @@ describe('looked for on the site once the rows went', () => {
       assert.equal(is(v).filter(x => x === 'done').length, subject.table.rows.length - 2)
     })
   }
+
+  it('a field one chooses from is looked for by the words the person read, never by the value sent for them', async () => {
+    const words: Record<string, string> = { 1: '事務室', 2: '会議室' }
+    const chosen: Subject = { ...FURNITURE, table: { ...FURNITURE.table, rows: FURNITURE.table.rows.map((r, i) => [r[0], String((i % 2) + 1), r[2], r[3]]) } }
+    const own = chosen.columns.map(c => c.label)
+    const over: Over = { choices: () => new Map([['plc', [['事務室', '1'], ['会議室', '2']]]]) }
+    const asWords = (rows: string[][]) => rows.map(r => [r[0], words[r[1]], r[2]])
+
+    const machine = shown(chosen, (ask, at) => list([own, ...held(at, chosen)], ask.table), over)
+    assert.ok(is(await through(machine.w)).every(x => x === 'unknown'))
+    await gone(machine.w)
+
+    const written = shown(chosen, (ask, at) => list([own, ...asWords(held(at, chosen))], ask.table), over)
+    assert.ok(is(await through(written.w)).every(x => x === 'done'))
+  })
 
   it('the like of one row was there before: that row alone is kept as such, for its words on the card', async () => {
     let was: readonly string[] = []

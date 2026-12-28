@@ -173,7 +173,7 @@ export interface JobOccurrencesWiringDeps {
   placeUsable: NonNullable<JobOccurrenceDeps['placeUsable']>
   /** Event-triggered jobs: a business plugin step's 「AI の番」 states (the plugins' lane). */
   aiStepStates: NonNullable<JobOccurrenceDeps['aiStepStates']>
-  /** The responsible person's own 会議 for a job (「使う記録」, tasks.md; F20: unless the job is required). */
+  /** The responsible person's own 会議 for a job (「画面に出す物」, tasks.md; F20: unless the job is required). */
   meetingsRunFor: NonNullable<JobOccurrenceDeps['meetingsRunFor']>
   /** F20: the job's やること does not run for its responsible person now (record-switch-work.ts). */
   tasksStopFor: NonNullable<JobOccurrenceDeps['tasksStopFor']>

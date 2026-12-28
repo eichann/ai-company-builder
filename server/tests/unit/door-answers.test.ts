@@ -381,7 +381,7 @@ describe('決まりの断りは、画面に渡した欄の決まりだけを言�
     expect(r.ok).toBe(false)
     return (r as { body: { error: string; unmet: Array<{ rule: string }> } }).body
   }
-  const NOT_SHOWN = 'この画面に出ていない欄にも決まりがあります。当たっていないか、ACB で記録を開いて確かめてください。'
+  const NOT_SHOWN = 'この画面に出ていない欄にも決まりがあります。当たっていないか、ACB でこの仕事を開いて確かめてください。'
 
   it('操作: 渡していない欄を when か need に持つ決まりは、名前も言葉も出さず、ほかにもあると1行で言う', async () => {
     const body = await call('records.act', { recordId: 'deal-000001', action: 'rule', expectedVersion: 1 })

@@ -1,5 +1,5 @@
 /**
- * Automatic work and a member's 「使う記録」 (owner decision 2026-12-17, F20; `.claude/rules/tasks.md` "Each member's
+ * Automatic work and a member's 「画面に出す物」 (owner decision 2026-12-17, F20; `.claude/rules/tasks.md` "Each member's
  * record switches" → "Automatic work"). When a member turns a kind off, the automatic work that would make or act on
  * that kind **for them** stops too — unless the company marked that work as required (必須). The rule is
  * shared/core/record-switches.ts `automaticWorkAnswer`; this is the one place it is asked on the server (`decide`), and

@@ -101,7 +101,7 @@ export function WorkStoryView({ story, base, names, heading = true, isDark }: { 
             ))}
             {view.loose.length > 0 && (
               <li className="py-3" data-story-loose>
-                <p className="font-strong">どの段の話か、まだ分からないこと</p>
+                <p className="font-strong">どの手順の話か、まだ分からないこと</p>
                 <Texts notes={[]} open={view.loose} />
               </li>
             )}

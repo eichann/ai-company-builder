@@ -1,5 +1,5 @@
 /**
- * What a member's 「使う記録」 leaves out (tasks.md "Each member's record switches"): their notices
+ * What a member's 「画面に出す物」 leaves out (tasks.md "Each member's record switches"): their notices
  * (services/record-switch-notices.ts) and what their AI makes by itself (services/own-ai-makes.ts), on the real schema.
  *
  * - a notice is left out for the member who turned its kind off alone, and never one about what someone else asked of

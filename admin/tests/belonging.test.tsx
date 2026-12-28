@@ -2,7 +2,7 @@
 // Skills and AI instructions reach a member. Owners and admins are told who belongs to no department — on the home and the
 // departments page — and can put them in at once or keep them as they are (「このままでよい」, kept by the server); the
 // members table shows each member's 所属. Putting someone in changes only that person in each department's list.
-// And a new company picks its 「最初の形」, sent as the 「使う記録」 最初の値.
+// And a new company picks its 「最初の形」, sent as the 「画面に出す物」 最初の値.
 import type { ReactNode } from 'react'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'

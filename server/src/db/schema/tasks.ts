@@ -65,7 +65,7 @@ export const taskSchema = `
     );
     CREATE INDEX IF NOT EXISTS idx_member_absences_company_until ON member_absences(company_id, until_day);
 
-    -- 「使う記録」 (shared/core/record-switches.ts), behind the company handle (ports/task-settings.ts): what a member who
+    -- 「画面に出す物」 (shared/core/record-switches.ts), behind the company handle (ports/task-settings.ts): what a member who
     -- never chose starts with (no row = everything on), and each member's own choices (only what they chose).
     CREATE TABLE IF NOT EXISTS company_record_switches (
       company_id TEXT PRIMARY KEY REFERENCES companies(id) ON DELETE CASCADE,

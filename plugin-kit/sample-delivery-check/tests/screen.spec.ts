@@ -47,7 +47,7 @@ for (const { name, work, day, first } of WORKS) {
     await expect(big).toHaveText('相手の答え17日は候補の1つ。決まりかを聞く')
     await expect(card).toContainText(SAID)
     await expect(card.locator('[data-primary]')).toHaveCount(0)
-    await expect(card.getByRole('button')).toHaveText(['この日で決める', 'もう一度聞く', '記録を開く'])
+    await expect(card.getByRole('button')).toHaveText(['この日で決める', 'もう一度聞く', `「${first}」を開く`])
     // What was read is the reason, already written.
     await write('もう一度聞く', null, '聞く文に戻す')
     await expect(big).toContainText('希望の日')
@@ -79,11 +79,11 @@ for (const { name, work, day, first } of WORKS) {
     await fine(kit, await f.locator('body').innerText())
   })
 
-  test(`${name}: 担当でない人には、だれの番かと［記録を開く］だけ`, async ({ kit, page }) => {
+  test(`${name}: 担当でない人には、だれの番かと仕事の名前のボタンだけ`, async ({ kit, page }) => {
     const { f, card } = await open(kit)
     await page.locator('#viewer').selectOption('u-ueda')
     await expect(card.getByRole('heading')).toHaveText('森（見本）の番です')
-    await expect(card.getByRole('button')).toHaveText(['記録を開く'])
+    await expect(card.getByRole('button')).toHaveText([`「${first}」を開く`])
     await expect(f.getByRole('list', { name: 'ほかの物' }).locator('li')).toContainText(['森（見本）の番です', '森（見本）の番です'])
     await fine(kit, await f.locator('body').innerText())
   })

@@ -15,7 +15,7 @@ test.beforeEach(async ({ page }) => {
 
 // Each item of the left list and the heading its page shows.
 const SECTIONS: Array<[string, string]> = [
-  ['使う記録', '使う記録'],
+  ['画面に出す物', '画面に出す物'],
   ['AI に任せること', 'AI に任せること'],
   ['自分の自動の仕事', '自分の自動の仕事'],
   ['入力（音声・候補）', '入力（音声・候補）'],

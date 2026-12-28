@@ -16,5 +16,5 @@ export const CONTACT_DESTINATION: Destination = {
   id: 'contact', title: () => CONTACT_NAME, icon: ChatsCircle, kind: 'list', mount: 'once-opened', listMin: INBOX_LIST_MIN,
 }
 
-/** The kinds of records 連絡 shows (「使う記録」): it has no tab while the member sees none of them. */
+/** The kinds of records 連絡 shows (「画面に出す物」): it has no tab while the member sees none of them. */
 export const CONTACT_RECORDS: readonly RecordSwitch[] = ['messages', 'replyRequests']

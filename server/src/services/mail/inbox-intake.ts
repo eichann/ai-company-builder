@@ -365,7 +365,7 @@ export function createInboxIntake(ctx: InboxContext, after: Pick<InboxOwnReply, 
       internalDomains: msg.channel === 'email' ? companyDomains(settings, members.map(m => m.email)) : [],
     })
     if (decision.kind === 'skip') return 'skipped'
-    // The one it came to takes nothing in (「使う記録」) — also when another member's mailbox brought it.
+    // The one it came to takes nothing in (「画面に出す物」) — also when another member's mailbox brought it.
     if (decision.kind === 'member' && (departmentOnly || !takesFor(companyId, decision.owner))) return 'skipped'
 
     const title = oneLine(msg.subject ?? '', INBOX_LIMITS.title) || SUBJECT_NONE
