@@ -36,7 +36,11 @@ export interface TomariWorkStoryLineNote {
 export const emptyTomariWorkStoryLineNote = (): TomariWorkStoryLineNote => ({ version: TOMARI_WORK_STORY_LINE_VERSION, shownDay: null, declined: [] })
 
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/
-const CONTROL_RE = /[\u0000-\u001f\u007f]/u
+
+const hasControlCharacter = (text: string) => [...text].some(ch => {
+  const code = ch.codePointAt(0)!
+  return code < 0x20 || code === 0x7f
+})
 
 export const isTomariWorkStoryLineDay = (value: unknown): value is string => typeof value === 'string' && DAY_RE.test(value)
 
@@ -51,7 +55,7 @@ export function tomariWorkStoryLineDay(ms: number): string {
 export function tomariWorkStoryLineName(value: unknown): string | null {
   if (typeof value !== 'string') return null
   const name = value.replace(/\s+/gu, ' ').trim()
-  return name !== '' && name.length <= TOMARI_WORK_STORY_LINE_NAME_MAX && !CONTROL_RE.test(name) ? name : null
+  return name !== '' && name.length <= TOMARI_WORK_STORY_LINE_NAME_MAX && !hasControlCharacter(name) ? name : null
 }
 
 const isObject = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value)
