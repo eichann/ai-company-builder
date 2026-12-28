@@ -129,11 +129,31 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
     if (el.labels && el.labels.length > 0) return el.labels[0].innerText
     return ''
   }
+  // ── The heading the layout gives a control that says nothing of itself (a column or a line of headings beside the fields, a
+  // term, a cell, a line above): the nearest words before it, at its own level or around it, with no other control between.
+  // Choices of one group (the siblings of the same kind) are passed over to reach the group's heading. No heading is better
+  // than another control's. Page words: the operator's alone, never a stored label (logLabelOf does not read it).
+  const HEADING_MAX = 60
+  let controlEls = []
+  const holdsControl = n => controlEls.some(c => n === c || n.contains(c))
+  const headingOf = (el, choice) => {
+    for (let node = el, i = 0; node && node !== document.body && i < 8; node = node.parentElement, i++) {
+      for (let s = node.previousSibling; s; s = s.previousSibling) {
+        if (s.nodeType === 1) {
+          if (holdsControl(s)) { if (choice && s.tagName === node.tagName) continue; return '' }
+          if (!visible(s)) continue
+        } else if (s.nodeType !== 3) continue
+        const said = clean(s.nodeType === 1 ? s.innerText : s.nodeValue)
+        if (said && said.length <= HEADING_MAX) return said
+      }
+    }
+    return ''
+  }
   const nameOf = (el, role) => {
     const label = labelOf(el)
     if (label) return clean(label)
     if (role === 'textbox' || role === 'password' || role === 'select' || role === 'checkbox' || role === 'radio' || role === 'file') {
-      return clean(el.getAttribute('placeholder') || el.getAttribute('title') || el.getAttribute('name') || '')
+      return clean(el.getAttribute('placeholder') || el.getAttribute('title') || '') || headingOf(el, role === 'checkbox' || role === 'radio') || clean(el.getAttribute('name') || '')
     }
     if (el.tagName.toLowerCase() === 'input') return clean(role === 'button' ? (el.value || el.getAttribute('alt') || el.getAttribute('title') || '') : (el.getAttribute('alt') || el.getAttribute('title') || ''))
     return clean(el.innerText || el.getAttribute('title') || el.getAttribute('alt') || '')
@@ -349,6 +369,7 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
     try { return { href: new URL(said('formaction', 'action') || location.href, document.baseURI).href, as: as.length === 1 ? as[0].value : '' } } catch { return undefined }
   }
   const elements = []
+  controlEls = chosen.map(c => c.el)
   for (const c of chosen) {
     const el = c.el
     let item
@@ -365,6 +386,11 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
       }
       if (role === 'checkbox' || role === 'radio') { const on = stateOf(el); if (on !== undefined) item.checked = on }
       if (role === 'option') { const on = stateOf(el); if (on !== undefined) item.selected = on }
+    }
+    // A choice says what it is, not what it is a choice of: its group's heading goes with it (a list's own items have their row).
+    if (['item', 'checkbox', 'radio'].includes(item.role) && !(el.parentElement && el.parentElement.closest('tr, li, [role=row], [role=listitem], [role=treeitem], [role=option]'))) {
+      const heading = headingOf(el, true)
+      if (heading && heading !== item.name) item.row = heading
     }
     if (isOff(el)) item.disabled = true
     if (el === focusNow) item.focused = true
@@ -419,7 +445,7 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
     const el = chosen[i].el, context = contextOf(el)
     const was = { role: elements[i].role, name: elements[i].name, ctx: context ? hashOf(textOf(context)) : null }
     seen.set(el, was)
-    if ((names.get(elements[i].name) || 0) > 1 && context) {
+    if ((names.get(elements[i].name) || 0) > 1 && context && !elements[i].row) {
       const row = clean(textOf(context))
       if (row) elements[i].row = row
     }
