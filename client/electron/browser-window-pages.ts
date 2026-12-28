@@ -40,6 +40,7 @@ export const NOT_PUT = 'not-put'
 export type SitePage = GatedPage & {
   isLoading(): boolean
   isLoadingMainFrame(): boolean
+  getZoomFactor(): number
   stop(): void
   loadURL(url: string, options: { httpReferrer: PageReferrer }): Promise<void>
   executeJavaScriptInIsolatedWorld(world: number, scripts: Array<{ code: string }>): Promise<unknown>

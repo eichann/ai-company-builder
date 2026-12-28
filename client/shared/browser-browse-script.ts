@@ -61,12 +61,31 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
     const cs = getComputedStyle(el)
     return cs.visibility !== 'hidden' && cs.display !== 'none'
   }
-  // Where the element is on the screen now (CSS pixels of the viewport), or null when none of it is on screen: the
-  // numbered marks drawn on the operator's screen image.
-  const boxOf = el => {
+  const inViewport = el => {
     const r = el.getBoundingClientRect()
-    if (r.right <= 0 || r.bottom <= 0 || r.left >= vw || r.top >= vh) return null
-    return [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)]
+    return !(r.right <= 0 || r.bottom <= 0 || r.left >= vw || r.top >= vh)
+  }
+  // Where the element can be seen on the screen now (CSS pixels of the viewport), or null when none of it can: the
+  // numbered marks drawn on the operator's screen image. What a scrolling box around it cuts off is not there to be
+  // pressed: a mark on it would stand over whatever lies beyond the box (a dialog's own scroll, the list behind it).
+  const boxOf = el => {
+    if (!inViewport(el)) return null
+    let { left, top, right, bottom } = el.getBoundingClientRect()
+    let position = getComputedStyle(el).position
+    for (let p = el.parentElement; p && p !== document.body && p !== document.documentElement; p = p.parentElement) {
+      const cs = getComputedStyle(p)
+      if (cs.display === 'contents' || cs.display === 'inline') continue
+      // A box out of the flow is not cut by an ancestor it is not placed in.
+      if (position === 'fixed' ? (cs.transform || 'none') === 'none' : position === 'absolute' && cs.position === 'static' && (cs.transform || 'none') === 'none') continue
+      position = cs.position
+      const cutX = (cs.overflowX || 'visible') !== 'visible', cutY = (cs.overflowY || 'visible') !== 'visible'
+      if (!cutX && !cutY) continue
+      const q = p.getBoundingClientRect()
+      if (cutX) { left = Math.max(left, q.left); right = Math.min(right, q.right) }
+      if (cutY) { top = Math.max(top, q.top); bottom = Math.min(bottom, q.bottom) }
+      if (right <= left || bottom <= top) return null
+    }
+    return [Math.round(left), Math.round(top), Math.round(right - left), Math.round(bottom - top)]
   }
   const roleOf = el => {
     const tag = el.tagName.toLowerCase()
@@ -462,7 +481,7 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
   // position"): the same rules as this list, against the layout this snapshot — and the screen image made right after
   // it — showed. Kept in the isolated world (the page's script cannot see or replace it).
   const shownAt = { sx: window.scrollX, sy: window.scrollY, vw, vh, roots: overlayRoots.slice(), layers: floatLayers,
-    boxes: new Map(chosen.filter(c => boxOf(c.el)).map(c => [c.el, c.el.getBoundingClientRect()])) }
+    boxes: new Map(chosen.filter(c => inViewport(c.el)).map(c => [c.el, c.el.getBoundingClientRect()])) }
   const near = (a, b) => Math.abs(a - b) <= 2
   // The page moved since: scrolled, resized, an overlay opened or closed, or an element shown on the screen moved or went.
   const moved = () => {

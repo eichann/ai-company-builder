@@ -122,6 +122,8 @@ export class FakeContents extends EventEmitter {
   /** The page's window goes, as `window.close()` has it go. */
   close() { BrowserWindow.made.find(w => w.webContents === this)?.destroy() }
   print() {}
+  zoom = 1
+  getZoomFactor() { return this.zoom }
   /** The real input it got, in order; `onInput` is told as each comes (a page may close its window at one). */
   readonly inputs: Array<{ type: string } & Record<string, unknown>> = []
   onInput: (type: string) => void = () => {}
