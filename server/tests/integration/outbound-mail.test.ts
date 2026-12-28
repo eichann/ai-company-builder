@@ -475,6 +475,12 @@ describe('outbound mail', () => {
     expect(r.body.error).toBe('宛先を確かめるには、Google で「予定と議事録を読む」の許可が要ります。許可してから、もう一度送ってください。何も送っていません。')
     expect(sentCount()).toBe(before)
     await allow('m-sato', ['minutes', 'mail'])
+    // Turned off by the member: allowing again would not turn it back on, so nothing is asked for.
+    expect((await person('m-sato', 'PUT', '/me/google/features', { feature: 'minutes', on: false })).status).toBe(200)
+    const off = await person('m-sato', 'POST', `/outbound/${made.body.data.draft.id}/send`, { hash: made.body.data.draft.hash })
+    expect([off.status, off.body.code, off.body.needsGoogleConsent]).toEqual([409, 'RECIPIENTS_UNVERIFIABLE', undefined])
+    expect(sentCount()).toBe(before)
+    expect((await person('m-sato', 'PUT', '/me/google/features', { feature: 'minutes', on: true })).status).toBe(200)
   })
 
   it('a source that cannot be read right now: 「確かめられないため送れません」, nothing sent', async () => {

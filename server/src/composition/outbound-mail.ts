@@ -100,7 +100,8 @@ export function wireOutboundMail(deps: OutboundMailWiringDeps) {
         return !!now && minutes.attendsNow(companyId, userId, now, meetingId) && deps.calendarGrantNow(companyId, userId)
       }
       if (r.ok) return { attendees: r.value, still }
-      return r.body.code === 'GOOGLE_NOT_CONNECTED' ? 'not-allowed' : null
+      // Turned off by the member is not a permission to ask for: allowing again would not turn it back on.
+      return r.body.code === 'GOOGLE_NOT_CONNECTED' && !r.body.turnedOff ? 'not-allowed' : null
     },
     bundleContacts: (member, bundleId) => pluginImport.recordContacts(member, bundleId),
     contactSources: companyId => pluginImport.contactProviders(companyId),
