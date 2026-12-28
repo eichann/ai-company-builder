@@ -80,7 +80,7 @@ export interface JobRunDeps {
    */
   eventRuns?: Pick<JobOccurrences, 'eventCondition' | 'endEvent' | 'eventEnded'>
   writer: Pick<ServiceRecordWriter, 'check' | 'create'>
-  /** 「使う記録」 (F20, record-switch-work.ts `stops`): this job's やること does not run for its responsible person now. Absent → runs. */
+  /** 「画面に出す物」 (F20, record-switch-work.ts `stops`): this job's やること does not run for its responsible person now. Absent → runs. */
   tasksStopFor?: (companyId: string, userId: string, jobId: string) => boolean
   /**
    * The meetings the member attended with a time in [since, until), oldest first (`minutes.attendedSince`:
@@ -130,7 +130,7 @@ const REFUSALS: Record<string, () => Refusal> = {
   NOT_ACCEPTED: () => conflict('JOB_NOT_ACCEPTED', '受け取る前の自動の仕事は動かせません。'),
   OWNER_RIGHTS_CHANGED: () => conflict('JOB_GRANT_EXCEEDS', '責任者の今の権限では、この仕事の範囲に足りません。範囲か責任者を見直してください。'),
   OWNER_ABSENT: () => conflict('JOB_OWNER_ABSENT', '不在の日のため、この回は見送りました。'),
-  RECORD_SWITCH_OFF: () => conflict('JOB_RECORD_SWITCH_OFF', '責任者が「使う記録」でやることをオフにしているため、この回は見送りました。'),
+  RECORD_SWITCH_OFF: () => conflict('JOB_RECORD_SWITCH_OFF', '責任者が「画面に出す物」でやることをオフにしているため、この回は見送りました。'),
   SKILL_MISSING: () => conflict('JOB_SKILL_MISSING', '手順の Skill が、承認された版のまま見つかりません。'),
   TIME_LIMIT: () => conflict('JOB_TIME_LIMIT', '承認された時間を過ぎたため、この回は AI を止めました。人が確かめる必要があります。'),
   EARLIER_RUNNING: () => conflict('JOB_EARLIER_RUNNING', '前の回がまだ動いているため、この回は終わるまで待ちます。'),
@@ -253,7 +253,7 @@ export function createJobRuns(deps: JobRunDeps) {
     // D5: nobody runs it for them — and an absent person's own PC does not either (as the server's runner). An event
     // occurrence's day is its event's (checked with its conditions above): never the `ev:` slot read as a date.
     if (!f.event && f.occ.state === 'due' && f.handle.tasks.absencesFrom(day).some(a => a.userId === f.definition.actingUser && a.from <= day && day <= a.until)) return { why: 'OWNER_ABSENT' }
-    // 「使う記録」 (F20): before a time occurrence starts, as the absence (an event one asks it with its conditions above).
+    // 「画面に出す物」 (F20): before a time occurrence starts, as the absence (an event one asks it with its conditions above).
     if (!f.event && f.occ.state === 'due' && deps.tasksStopFor?.(f.handle.companyId, f.definition.actingUser, f.job.id)) return { why: 'RECORD_SWITCH_OFF' }
     if (!deps.jobs.pinnedSkillKept(f.handle.companyId, f.version)) return { why: 'SKILL_MISSING' }
     // A deliverable place outside: the one the responsible person chose must still be usable (decision: an expired

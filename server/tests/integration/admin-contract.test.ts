@@ -618,7 +618,7 @@ describe('admin API types (admin/src/lib/api.ts) match the server', () => {
     await expectShape('Features', USERS.member, 'GET', `${base}/features`)
     await expectShape('Features', USERS.admin, 'PUT', `${base}/features`, { feature: 'projects', on: false })
     await expectShape('Features', USERS.owner, 'PUT', `${base}/features`, { feature: 'projects', on: true })
-    // 「使う機能」's 最初の値 (「使う記録」) and 所属 at once (design 4-3).
+    // 「使う機能」's 最初の値 (「画面に出す物」) and 所属 at once (design 4-3).
     await expectShape('RecordSwitchDefaults', USERS.owner, 'GET', `${base}/record-switch-defaults`)
     await expectShape('RecordSwitchDefaults', USERS.admin, 'PUT', `${base}/record-switch-defaults`, { switch: 'projects', value: 'on' })
     await expectShape('RecordUse', USERS.owner, 'PUT', `${base}/record-use`, { switch: 'projects', use: 'on' })

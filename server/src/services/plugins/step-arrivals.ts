@@ -425,20 +425,20 @@ export function createStepArrivals(deps: StepArrivalDeps) {
     const ledger = handle.records.ledger(recordId)
     const entry = at.state === when.state ? enteredAt(ledger, when.state) : null
     if (!entry || settledSource(recordId, entry) !== sourceId || doneByHand(ledger, entry.version, s.step.actions ?? [])) return null
-    if (why === 'left') return mine ? `${name}の「${s.step.label}」を、AI が終えられませんでした。記録を開いて、続きを進めてください` : null
+    if (why === 'left') return mine ? `${name}の「${s.step.label}」を、AI が終えられませんでした。その仕事を開いて、続きを進めてください` : null
     const own = noticed(handle, s).get(recordId)
     if (!own?.settled || !own.ids || !reads(member, own.ids)) return null
     if (why === 'unread') {
       return !mine || deps.readByAllReaders(handle.companyId)(recordId, own.ids).length === own.ids.length ? null
-        : `${name}は登録した分が全部済みましたが、「${s.child.label}」を見られない人がいるため、AI は「${s.step.label}」を始めていません。記録を開いて、ご自分でまとめてください`
+        : `${name}は登録した分が全部済みましたが、「${s.child.label}」を見られない人がいるため、AI は「${s.step.label}」を始めていません。その仕事を開いて、ご自分でまとめてください`
     }
     const waits = handle.stepArrivals.ofRecord({ pluginId: s.pluginId, step: s.name }, recordId, ARRIVALS_LOOKED_BACK)
       .some(id => { const r = handle.stepArrivals.byId(id); return r?.sourceId === sourceId && r.state === 'waiting' && newestRun(handle, r) === null })
     if (!waits) return null
     const not = `${name}は登録した分が全部済みましたが、「${s.step.label}」はまだ始まっていません。`
-    if (why === 'unbegun') return mine ? `${not}記録を開いて、ご自分で進められます` : null
+    if (why === 'unbegun') return mine ? `${not}その仕事を開いて、ご自分で進められます` : null
     const someone = typeof assignee === 'string' && assignee !== '' && deps.memberOf(member.companyId, assignee) !== null
-    return someone || !requireFullAccess(member, PLUGINS_FORBIDDEN).ok ? null : `${not}担当がいないためです。記録を開いて、担当を決めてください`
+    return someone || !requireFullAccess(member, PLUGINS_FORBIDDEN).ok ? null : `${not}担当がいないためです。その仕事を開いて、担当を決めてください`
   }
 
   const missing = () => refuse('not-found', NOT_FOUND.error, { code: NOT_FOUND.code })
@@ -559,15 +559,15 @@ export function createStepArrivals(deps: StepArrivalDeps) {
       if (onSettled(s)) {
         if (why === 'before') {
           const count = enteredBefore(member.companyId, s).filter(x => x.assignee === member.userId && reads(member, [x.recordId])).length
-          return count === 0 ? null : `「${s.step.label}」は、使い始める前から待っていた「${s.about.label}」では自動で始まりません（あなたの担当に ${count} 件あります）。そろったら、記録を開いて進めてください`
+          return count === 0 ? null : `「${s.step.label}」は、使い始める前から待っていた「${s.about.label}」では自動で始まりません（あなたの担当に ${count} 件あります）。そろったら、担当している「${s.about.label}」を開いて進めてください`
         }
         return settledText(member, s, why, of.join(':'))
       }
       return why === 'several'
         ? `外のサービスから知らせが届きましたが、同じ番号の記録が2つ以上あるため、「${s.step.label}」を始めていません。記録の番号を確かめてください`
         : why === 'unbegun'
-          ? `外のサービスから知らせが届きましたが、AI は「${s.step.label}」を始められませんでした。担当している記録を開いて、進めてください`
-          : `外のサービスから届いた知らせの「${s.step.label}」を、AI が終えられませんでした。担当している記録を開いて、続きを進めてください`
+          ? `外のサービスから知らせが届きましたが、AI は「${s.step.label}」を始められませんでした。担当している仕事を開いて、進めてください`
+          : `外のサービスから届いた知らせの「${s.step.label}」を、AI が終えられませんでした。担当している仕事を開いて、続きを進めてください`
     },
 
     /** The business plugins with such a step: their connectors' events lists are read by the clock. */

@@ -154,7 +154,7 @@ export const MAIL_WORDS = {
   /** What the mail's sending moves with it; once sent, that it did not (`OutboundMailView.afterSent`). */
   afterSent: (a: MailAfterSent) => (a.state ? `送ると、「${a.record}」を「${a.state}」に進めます。` : `送ると、「${a.record}」の［${a.action}］も一緒に行います。`),
   afterKnownSent: (a: MailAfterSent) => `［送られていた］を押すと、「${a.record}」${a.state ? `を「${a.state}」に進めます` : `の［${a.action}］も一緒に行います`}。`,
-  notMoved: (a: MailAfterSent) => `メールは送れましたが、「${a.record}」はまだ進んでいません。記録の画面で［${a.action}］を押してください。押せない時は、担当の人に頼んでください。`,
+  notMoved: (a: MailAfterSent) => `メールは送れましたが、「${a.record}」はまだ進んでいません。開いて［${a.action}］を押してください。押せない時は、担当の人に頼んでください。`,
   awaitReplyTitle: '返事を待つと',
   awaitReplyDay: '知らせる日',
   awaitReplyNote: '相手から返事が来たら AI が中身を確かめます。来なければ、その日に AI が催促の下書きを用意します（送るのはあなたです）。',
@@ -180,7 +180,7 @@ export const MAIL_WORDS = {
   attachmentOfRecord: '記録から作った PDF です。',
   /** The document is another one than when the mail's words were written. */
   attachmentRecordChanged: 'この下書きを書いたあとに記録が変わり、PDF を作り直しました。本文は前に書いたままです。金額などが合っているか確かめてください。',
-  attachmentNotRenewed: 'もとの記録が変わりましたが、PDF を作り直せませんでした。このままでは送れません。ファイルを外すと、メールだけを送れます。',
+  attachmentNotRenewed: '元の仕事の内容が変わりましたが、PDF を作り直せませんでした。このままでは送れません。ファイルを外すと、メールだけを送れます。',
   attachmentsChecking: '付いているファイルを確かめています。もとの資料が変わっていれば、PDF を作り直します。',
   alreadySentOpen: '開く',
   alreadySentAsk: '送る前に、先に送られたメールを確かめてください。それでも送るときは、理由をひとこと書いてください（経緯に残ります）。',
@@ -416,7 +416,7 @@ export function aiMailSummary(draft: OutboundMailView, shown = false): Record<st
 }
 
 /** The words are older than the record: what the AI does about it by itself (`digest`: the document of now). */
-const recordChangedForAi = (digest: string) => `もとの記録が変わっています。金額などを読み直し、本文を直してください（mail_draft_update に、直した body と documentsRead: ["${digest}"] を一緒に渡す）。`
+const recordChangedForAi = (digest: string) => `元の仕事の内容が変わっています。金額などを読み直し、本文を直してください（mail_draft_update に、直した body と documentsRead: ["${digest}"] を一緒に渡す）。`
 
 /** A version without `schedule` settles nothing: the one field an update gives again although it did not change. */
 const SCHEDULE_AGAIN = ' This reply settles the meeting time in `schedule`: whenever you change it with mail_draft_update, give schedule again — the time the reply accepts now (the same one unless the member changed it); leave it out only when the reply no longer accepts a time (a version without it settles none).'

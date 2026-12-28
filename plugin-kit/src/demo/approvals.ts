@@ -164,7 +164,7 @@ export function createDemoApprovals(deps: { world: World; viewer: () => string; 
       if (!f) return { ok: false, code: 'APPROVAL_NOT_FOUND', error: '（デモ）見本にないお願いです' }
       const no = (code: string, error: string): ApprovalPress => { const v = of(id); return { ok: false, code, error, ...(v ? { approval: v } : {}) } }
       if (!world.mayGiveOk(f.a.approver, f.a.requestedBy, viewer())) return no('NOT_APPROVER', 'この承認のお願いを承認できるのは、決められた人だけです')
-      if (byTheSet(f.a)) return no('SET_FIRST', 'デモでは、このカードからは押せません。記録の画面の［確かめて送る］から押してください。')
+      if (byTheSet(f.a)) return no('SET_FIRST', 'デモでは、このカードからは押せません。元の仕事を開いて、［確かめて送る］から押してください。')
       const problem = approvalReasonProblem(reason)
       if (problem) return no('REASON_REQUIRED', problem)
       if (f.a.state !== 'pending' || busy.has(id)) return no('NOT_PENDING', 'このお願いはもう決まっています')

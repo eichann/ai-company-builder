@@ -14,11 +14,11 @@ import { useQuery } from '@/lib/use-query'
 /**
  * 「会社が必須にする仕事」 (tasks.md "Each member's record switches" → "Automatic work", owner decision 2026-12-17):
  * a scheduled job or a business plugin's step marked here keeps running for a member who turned its kind of record
- * off in 「使う記録」. Default: not required. Owners and admins only (the server answers 403 to anyone else, and the
+ * off in 「画面に出す物」. Default: not required. Owners and admins only (the server answers 403 to anyone else, and the
  * page shows this card only to those who may change 「使う機能」).
  */
 export const REQUIRED_WORK_HELP =
-  'メンバーが「使う記録」でやることなどをオフにすると、その人のために自動で動く仕事も止まります。ここで必須にした仕事だけは、オフでも動きます。'
+  'メンバーが「画面に出す物」でやることなどをオフにすると、その人のために自動で動く仕事も止まります。ここで必須にした仕事だけは、オフでも動きます。'
 
 const KIND_WORDS: Record<RequiredWorkItem['kind'], string> = { job: '自動の仕事', 'plugin-step': '自動の仕事' }
 

@@ -16,5 +16,5 @@ export const NOT_A_MEMBER_YET =
 
 // 「最初の形」 (design 「左レールと記録のオンオフ」 4-2): what a new company's members see before they choose, picked when the
 // company is made and sent with it (`companiesApi.create(…, startingShape)`): the server stores it as the company's
-// 「使う記録」 最初の値 in the same operation. The shapes are the shared rule's (shared/core/record-use.ts).
+// 「画面に出す物」 最初の値 in the same operation. The shapes are the shared rule's (shared/core/record-use.ts).
 export { STARTING_SHAPES, STARTING_SHAPE_IDS, type StartingShape } from '../../../shared/core/record-use'

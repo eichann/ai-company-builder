@@ -1,5 +1,5 @@
 /**
- * 「使う記録」: which kinds of records each member uses, within the company's 最初の値
+ * 「画面に出す物」: which kinds of records each member uses, within the company's 最初の値
  * (`.claude/rules/tasks.md` "Each member's record switches"). The rule is shared/core/record-switches.ts; both
  * documents are behind the company handle (`tasks.memberRecordSwitches` / `companyRecordSwitches`).
  *

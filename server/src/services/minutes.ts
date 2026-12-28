@@ -106,7 +106,7 @@ export interface MinutesServiceDeps {
    */
   enabled?: (companyId: string) => boolean
   /**
-   * Whether the member's 会議 runs by itself (「使う記録」, tasks.md "Each member's record switches"). Not: no meeting is
+   * Whether the member's 会議 runs by itself (「画面に出す物」, tasks.md "Each member's record switches"). Not: no meeting is
    * found from their calendar (it is still read for events marked private) and their AI reads no minutes unless they press.
    * They stay on every meeting's list. Absent → yes.
    */

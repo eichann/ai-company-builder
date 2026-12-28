@@ -1,7 +1,7 @@
 // The new 受け箱's 「決めること」 (notifications.md "The new 受け箱"), additive channels:
 //   inbox:decideWatch   the company whose switch is on in the main window (null: off) — read now and on the watcher's moments;
 //                       the switch is the main window's alone: another window (a consultation's) neither sets nor clears it;
-//                       `handed` asks 頼まれごと too (`?include=handed`: the member turned やること off, 「使う記録」)
+//                       `handed` asks 頼まれごと too (`?include=handed`: the member turned やること off, 「画面に出す物」)
 //   inbox:decide        what main holds for it (DecideState: no session, never another company's)
 // and the event inbox:decideChanged (main.ts sends it). The read itself is `decide-watch.ts`.
 

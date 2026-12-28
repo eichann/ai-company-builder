@@ -54,7 +54,7 @@ export interface InboxLaneDeps {
   taskSettings: (companyId: string) => TaskSettings
   /** 「使う機能」 受信の振り分け・返事のお願い is on (records.md "Features on and off"). */
   inboxOn?: InboxDeps['enabled']
-  /** The member's own 来た連絡 / 返事のお願い (「使う記録」, tasks.md). */
+  /** The member's own 来た連絡 / 返事のお願い (「画面に出す物」, tasks.md). */
   takesFor?: InboxDeps['takesFor']
   ownAiMakes?: InboxDeps['ownAiMakes']
   /** Role resolution (connector-roles.md), from lane A. */

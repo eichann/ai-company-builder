@@ -1,5 +1,5 @@
 /**
- * Integration test: 「使う記録」 and 頼まれごと over the real application (`src/app.ts`), as an app calls them.
+ * Integration test: 「画面に出す物」 and 頼まれごと over the real application (`src/app.ts`), as an app calls them.
  *
  * - a member's switch is saved and read back as theirs; the company's 最初の値 is the owners' and admins' to set;
  * - switched off, 「やること」 changes nothing on the server: the records stay readable;
@@ -60,7 +60,7 @@ beforeAll(() => {
   ensureCoreTypes(records, TS)
 })
 
-describe('「使う記録」', () => {
+describe('「画面に出す物」', () => {
   it('a member sets their own; the company\'s value is the owners\' and admins\' and reaches who never chose', async () => {
     expect((await call('rs-alice', 'PUT', '/me/record-switches', { switch: 'tasks', value: 'on' })).status).toBe(200)
     expect((await call('rs-alice', 'PUT', '/record-switch-defaults', { switch: 'tasks', value: 'off' })).status).toBe(403)

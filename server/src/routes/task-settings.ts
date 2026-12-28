@@ -7,7 +7,7 @@
  *   PUT  /task-settings   owner/admin: the whole document
  *   GET  /features        any member: the company's 「使う機能」 (+ canEdit)
  *   PUT  /features        owner/admin: one switch { feature, on } (shared/core/features.ts)
- *   GET|PUT /me/record-switches       any member, their own 「使う記録」 { switch, value } (shared/types/record-switches.ts)
+ *   GET|PUT /me/record-switches       any member, their own 「画面に出す物」 { switch, value } (shared/types/record-switches.ts)
  *   GET  /me/affiliation               any member, their own 所属 and what it decides (shared/types/task-settings.ts MyAffiliation)
  *   GET  /record-switch-defaults      any member: what a member who never chose starts with (+ canEdit)
  *   PUT  /record-switch-defaults      owner/admin: one switch { switch, value }
@@ -74,7 +74,7 @@ taskSettingsRoute.get('/me/affiliation', companyMember, (c) => {
   return c.json({ success: true, data: services.affiliation.mine(c.var.member) })
 })
 
-// 「使う記録」 (tasks.md "Each member's record switches"; services/record-switches.ts).
+// 「画面に出す物」 (tasks.md "Each member's record switches"; services/record-switches.ts).
 taskSettingsRoute.get('/me/record-switches', companyMember, (c) => {
   return c.json({ success: true, data: services.recordSwitches.mine(c.var.member) })
 })
@@ -108,7 +108,7 @@ taskSettingsRoute.put('/required-work', companyMember, serviceBody, (c) => {
   return c.json({ success: true, data: result.value })
 })
 
-// 「使う機能」 › 使う記録: one choice writes the feature and the 最初の値 together (services/record-use.ts).
+// 「使う機能」 › 画面に出す物: one choice writes the feature and the 最初の値 together (services/record-use.ts).
 taskSettingsRoute.put('/record-use', companyMember, serviceBody, (c) => {
   const result = services.recordUse.choose(c.var.member, c.var.body)
   if (!result.ok) return refusal(c, result)

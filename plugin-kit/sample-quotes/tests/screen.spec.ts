@@ -21,9 +21,9 @@ test('残りの数が減り、全部済むと下見に「始まる手順」が�
   expect(strayEmptyValues(await f.locator('body').innerText())).toEqual([])
 })
 
-test('担当でない人には、押せる物は［記録を開く］だけ', async ({ kit, page }) => {
+test('担当でない人には、押せる物は仕事の名前のボタンだけ', async ({ kit, page }) => {
   const f = await kit.open('相見積もり')
   await page.locator('#viewer').selectOption('u-ueda')
-  await expect(f.locator('.acb-ui-card').getByRole('button')).toHaveText(['記録を開く'])
+  await expect(f.locator('.acb-ui-card').getByRole('button')).toHaveText(['「会議室のいす 20脚」を開く'])
   expect(kit.problems()).toEqual([])
 })

@@ -46,7 +46,7 @@ export const SOURCE_GONE_CLOSED_NOTE = '元の連絡が見つからないため�
 export const SOURCE_GONE_NOTE = '元の連絡が見つからないため、AI では判断できませんでした（消されたか、見られなくなっています）'
 
 /** To the AI: the member turned 返事のお願い off, so its judgement made none (there is nothing to draft for). */
-export const REPLY_NOT_PICKED_NOTE = 'メンバーが「使う記録」で返事のお願いをオフにしているため、返事のお願いは作りませんでした。下書きも作らず、ここで終わってください。'
+export const REPLY_NOT_PICKED_NOTE = 'メンバーが「画面に出す物」で返事のお願いをオフにしているため、返事のお願いは作りませんでした。下書きも作らず、ここで終わってください。'
 
 export function createInboxTriage(ctx: InboxContext, ownReply: { replyCheckTasks: InboxOwnReply['replyCheckTasks'] }) {
   const { deps, clock, handleOf, notFound, disabled, featureOn, featureOff, memberOf, readable, counterpartOf, replyRequestsOf, followingUp } = ctx

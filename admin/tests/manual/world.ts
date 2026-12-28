@@ -196,7 +196,7 @@ export function world(): Routes {
       withoutDepartment: [],
       mayChange: departments.map((d) => ({ departmentId: d.id, add: true })),
     }),
-    // 「使う記録」's company values (詳しい設定) and who sees a mail: never changed in 検証A社.
+    // 「画面に出す物」's company values (詳しい設定) and who sees a mail: never changed in 検証A社.
     [`GET ${API}/record-switch-defaults`]: ok({
       defaults: { tasks: 'on', meetings: 'on', messages: 'on', replyRequests: 'on', decisions: 'on', projects: 'on' },
       canEdit: true, updatedAt: null, updatedBy: null, updatedByName: null,

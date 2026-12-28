@@ -67,7 +67,7 @@ export function OkWaiversDialog({ companyId, outbound, onClose }: Props) {
             ? <span className="text-caption text-text-muted">元に戻しました</span>
             : <Button size="sm" disabled={busy} onClick={() => void run(async () => {
               const r = await undoWaivedWrite(companyId, u.recordId, u.version, u.versionNow, outbound)
-              return r.success ? { success: true } : { success: false, error: r.code === 'VERSION_CONFLICT' ? 'このあとに変わったため、元に戻せません。記録を開いて確かめてください。' : r.error }
+              return r.success ? { success: true } : { success: false, error: r.code === 'VERSION_CONFLICT' ? `このあとに変わったため、元に戻せません。「${u.title}」を確かめてください。` : r.error }
             })}>元に戻す</Button>}
         </li>
       ))}

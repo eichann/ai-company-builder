@@ -441,7 +441,7 @@ export const recordSettingsSchema = topLevel<RecordSettings>({ enabled: bool, up
 
 // 「使う機能」 (shared/types/features.ts)
 export const featuresSchema = topLevel<FeaturesView>({ features: obj, canEdit: bool, updatedAt: nullableStr, updatedBy: nullableStr, updatedByName: nullableStr })
-// 「使う記録」's company 最初の値 (shared/types/record-switches.ts); `following` only for owners / admins.
+// 「画面に出す物」's company 最初の値 (shared/types/record-switches.ts); `following` only for owners / admins.
 export const recordSwitchDefaultsSchema = topLevel<RecordSwitchDefaults>({
   defaults: obj, canEdit: bool, updatedAt: nullableStr, updatedBy: nullableStr, updatedByName: nullableStr, following: z.optional(obj), members: z.optional(z.number()),
 })

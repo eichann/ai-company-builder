@@ -204,7 +204,7 @@ async function notOwnRecord(access: RecordTurnAccess, recordId: string, expected
   if (memberId !== null && !others && fields.every(f => held[f] === memberId)) return null
   return {
     code: 'OTHERS_NOT_HERE',
-    error: 'ほかの人が関わる記録なので（その人に知らせが届くため）、ここではできません。メンバーに、その記録の画面から行うか、ふつうの相談で頼むよう伝えてください。 / Someone else is involved and would be told: the member does it on the record\'s screen or in an ordinary consultation.',
+    error: 'ほかの人が関わるので（その人に知らせが届くため）、ここではできません。メンバーに、それを開いて行うか（題で伝える。「記録」とは言わない）、ふつうの相談で頼むよう伝えてください。 / Someone else is involved and would be told: the member does it on the record\'s screen or in an ordinary consultation.',
   }
 }
 
@@ -515,7 +515,7 @@ const mailId = z.string().regex(/^outbound_message-[0-9a-z]{6,32}$/)
 /** PDFs, and HTML documents as PDFs, on this PC to attach (outbound-mail.md "Attachments"): main reads them, the AI names the paths. */
 const mailAttachments = z.array(z.object({
   path: z.string().min(1).max(500).optional().describe('会社フォルダの中の PDF か HTML の資料のパス（例「営業部/.personal/提案書/2026-11-06_A社/提案書.html」） / a PDF or HTML document path in the company folder'),
-  record: z.string().regex(RECORD_ID_RE).optional().describe('記録から作る資料（見積書など）を付けるとき：もとの記録の id（path の代わり） / the record a document (a quote…) is made from, in place of path'),
+  record: z.string().regex(RECORD_ID_RE).optional().describe('記録から作る資料（見積書など）を付けるとき：もとにする仕事の id（path の代わり） / the record a document (a quote…) is made from, in place of path'),
   document: z.string().min(1).max(40).optional().describe('record と一緒に：資料の名前（例「見積書」）。1つしかなければ省ける / with record: which document; leave out when the record has only one'),
   driveFileId: z.string().regex(/^[A-Za-z0-9_-]{10,200}$/).optional().describe('このメールの案件につないである Google Drive の PDF を付けるとき：その案件の記録の links にある drive の fileId（path の代わり） / a Drive PDF linked to this mail\'s own case: the fileId of its drive link, in place of path'),
 }).strict()).max(3)
@@ -581,7 +581,7 @@ export const MAIL_ACTION_TOOLS: RecordToolSpec[] = [
       toRefs: z.array(mailRef).min(1).max(20).optional(), ccRefs: z.array(mailRef).max(20).optional(),
       subject: z.string().min(1).max(200).optional(), body: z.string().min(1).max(20000).optional(),
       expectsReply: z.boolean().optional().describe('相手の返事が要るメールか（「返事を待つ」の最初のチェック） / whether the mail needs their answer (pre-ticks 「返事を待つ」)'),
-      documentsRead: z.array(z.string().regex(SHA256_HEX_RE)).max(3).optional().describe('「もとの記録が変わっています」と言われたときだけ：記録を読み直し、金額などを合わせた body と一緒に、そこに書かれた値を渡す / only after reading the changed record again, with the corrected body: the value the answer named'),
+      documentsRead: z.array(z.string().regex(SHA256_HEX_RE)).max(3).optional().describe('「元の仕事の内容が変わっています」と言われたときだけ：その仕事を読み直し、金額などを合わせた body と一緒に、そこに書かれた値を渡す / only after reading the changed record again, with the corrected body: the value the answer named'),
       attachments: mailAttachments.optional().describe('付いているファイルを、ちょうどこの一覧にする（空の配列で全部外す。渡さなければそのまま） / the files the draft carries become exactly this list ([] removes all; leave out to keep them)'),
       schedule: mailSchedule,
       basis: mailBasis,
@@ -1245,10 +1245,10 @@ export function recordsInstructions(features: CompanyFeatures = DEFAULT_FEATURES
  * only when asked. Words only in a consultation — nobody can tell there what was asked; a run is refused by the server.
  */
 export function onlyWhenAskedInstructions(kinds: unknown): string {
-  // In the words of 「使う記録」, only the kinds an AI makes by itself (shared/core/record-switches.ts).
+  // In the words of 「画面に出す物」, only the kinds an AI makes by itself (shared/core/record-switches.ts).
   const words = Array.isArray(kinds) ? kinds.flatMap(k => (isRecordSwitch(k) && isAiMadeRecordSwitch(k) ? [RECORD_SWITCH_NAMES[k]] : [])) : []
   if (words.length === 0) return ''
-  return `\n\nメンバーは「使う記録」で${words.join('・')}をオフにしています。この種類の記録は、メンバーがはっきり頼んだときだけ作ってください。自分から作ったり、作りましょうかとすすめたりはしないでください。`
+  return `\n\nメンバーは「画面に出す物」で${words.join('・')}をオフにしています。この種類の記録は、メンバーがはっきり頼んだときだけ作ってください。自分から作ったり、作りましょうかとすすめたりはしないでください。`
 }
 
 export interface RecordTools {

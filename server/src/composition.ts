@@ -418,7 +418,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       return { mail: mail.ok || mail.reason === 'choice-needed', chat: chat.ok || chat.reason === 'choice-needed' }
     },
   })
-  // 「使う記録」 (tasks.md "Each member's record switches"): a member's change tells their own apps, the company's everyone's.
+  // 「画面に出す物」 (tasks.md "Each member's record switches"): a member's change tells their own apps, the company's everyone's.
   const recordSwitches = createRecordSwitches({
     ...shared,
     memberships: repos.memberships,
@@ -427,7 +427,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     // F20: 「会社が必須にしている仕事なので、オフでも動いています」 next to a switch that is off (built just below).
     requiredKindsFor: (companyId, userId) => recordSwitchWork.requiredKindsFor(companyId, userId),
   })
-  /** The member's own 「使う記録」 answer, as every service below gets it: does it run by itself. */
+  /** The member's own 「画面に出す物」 answer, as every service below gets it: does it run by itself. */
   const recordRuns = (companyId: string, userId: string, which: RecordSwitch) => recordSwitches.answer(companyId, userId, which).runs
   const meetingsRunFor = (companyId: string, userId: string) => recordRuns(companyId, userId, 'meetings')
   // F20 (owner decision 2026-12-17): automatic work for a member stops with their switch unless the company requires it —
@@ -551,7 +551,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     typeRetirement: retirementOf,
     // Whether what follows a meeting still has not begun; the plugins lane is built below, asked only after construction.
     stillNotStarted: (member, meetingId) => pluginsLane.pluginSteps.stillNotStarted(member, meetingId),
-    // Nor what its recipient turned off for themselves (「使う記録」, tasks.md).
+    // Nor what its recipient turned off for themselves (「画面に出す物」, tasks.md).
     hiddenFrom: createRecordSwitchNotices({ companyData: shared.companyData, hiddenKinds: recordSwitches.hiddenKinds }),
     // A restore's notice names the company's connectors (outside-words.ts); bound late: built below.
     connectorNamesOf: companyId => plugins.connectorNames(companyId),
@@ -851,7 +851,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       return AI_MADE_RECORD_SWITCHES.filter(s => !recordRuns(member.companyId, member.userId, s)
         && (work === null || recordSwitchWork.stops(member.companyId, member.userId, s, work)))
     },
-    // A meeting's reading with nobody present follows the member's own 会議 (「使う記録」), unless they pressed ［AI に読ませる］.
+    // A meeting's reading with nobody present follows the member's own 会議 (「画面に出す物」), unless they pressed ［AI に読ませる］.
     aiTakesUp: (member, record) => minutes.aiTakesUp(member, record),
     // A 相手 across 案件 (query `actor`): its 名寄せ as the caller sees it (the lane is built below, called only after construction).
     sameActor: (member, ids, leaveOut) => inboxLane.identities.sameActor(member, ids, leaveOut),

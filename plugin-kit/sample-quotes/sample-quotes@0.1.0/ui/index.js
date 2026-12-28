@@ -49,7 +49,7 @@ function one(r, quotes, me, names) {
     keyValues: chosen ? [{ label: '決めた相手', value: `${chosen.title}（${yen(chosen.fields.amount)}）` }] : r.state === 'choosing' ? [{ label: '比べた結果', value: lines[0] }] : [{ label: '欲しい物と条件', value: r.fields.needed || 'まだ書いていません' }],
     values: r.state === 'choosing' && lines.length > 1 ? [{ label: '1社ずつ', value: lines.slice(1).join('\n').trim(), long: true }] : [],
     primary: at.primary || null,
-    others: [{ label: '記録を開く', onclick: pressed(() => ask('ui.open', { target: 'record', recordId: r.id })) }],
+    others: [{ label: `「${r.title}」を開く`, onclick: pressed(() => ask('ui.open', { target: 'record', recordId: r.id })) }],
     more: r.state === 'done' && r.fields.comparison ? [el('p', { style: 'white-space: pre-wrap' }, r.fields.comparison)] : [],
   }, el('ul', { 'aria-label': '頼んだ相手', style: 'list-style: none; padding: 0' }, ...quotes.map(q => shop(r, q, mine))))
 }

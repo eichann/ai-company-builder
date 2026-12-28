@@ -101,7 +101,7 @@ describe('仕事の進め方・会社の暦', () => {
       [`PUT ${base}/task-settings`]: (call) => ({ body: ok({ ...narrowed, settings: call.body, updatedAt: '2026-11-01T00:00:00.000Z' }) }),
     })
     renderInCompany(<WorkSettingsPage />)
-    expect(await screen.findByText(/この設定は近く/)).toHaveTextContent('やることの一覧を使う部署を絞っています。この設定は近く「使う機能」と各自の「使う記録」に移ります。')
+    expect(await screen.findByText(/この設定は近く/)).toHaveTextContent('やることの一覧を使う部署を絞っています。この設定は近く「使う機能」と各自の「画面に出す物」に移ります。')
     await userEvent.click(screen.getByRole('radio', { name: /その日のうち/ }))
     await userEvent.click(screen.getByRole('button', { name: '保存' }))
     await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true))

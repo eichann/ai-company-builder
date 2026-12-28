@@ -1,4 +1,4 @@
-// 「使う記録」 (design 「左レールと記録のオンオフ」 2026-12-11 §4, §4-2; src/features/settings/components/RecordSwitchesSection.tsx)
+// 「画面に出す物」 (design 「左レールと記録のオンオフ」 2026-12-11 §4, §4-2; src/features/settings/components/RecordSwitchesSection.tsx)
 // on tests/download-folders-ui.html: each kind with its switch, 会議 with 画面に出さずに読む said as it is, a kind the company
 // does not use not offered, and an older server shown as such (everything stays shown).
 import { test, expect, type Page } from '@playwright/test'
@@ -10,7 +10,7 @@ const sets = (page: Page) => page.evaluate(() => (window as unknown as { __recor
 
 test('a member who never chose: every kind on; a change is sent as the member chose it', async ({ page }) => {
   const state = await openPreview(page, 'download-folders', { tab: 'records', records: 'default' })
-  await expect(settings(page).getByRole('heading', { level: 2, name: '使う記録' })).toBeVisible()
+  await expect(settings(page).getByRole('heading', { level: 2, name: '画面に出す物' })).toBeVisible()
   for (const w of ['tasks', 'messages', 'replyRequests', 'decisions', 'projects']) await expect(row(page, w).getByRole('switch')).toBeChecked()
   await expect(row(page, 'meetings').getByRole('radio', { name: '使う' })).toBeChecked()
   await row(page, 'tasks').getByRole('switch').click()
@@ -42,7 +42,7 @@ test('a kind the company does not use (「使う機能」) is not offered', asyn
 
 test('an older server: no switches, said plainly', async ({ page }) => {
   const state = await openPreview(page, 'download-folders', { tab: 'records', records: 'old' })
-  await expect(settings(page).getByText('まだ「使う記録」に対応していません')).toBeVisible()
+  await expect(settings(page).getByText('まだ「画面に出す物」に対応していません')).toBeVisible()
   await expect(settings(page).getByRole('switch')).toHaveCount(0)
   expectNoPageErrors(state)
 })

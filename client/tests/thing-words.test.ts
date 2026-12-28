@@ -1,8 +1,10 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { readdirSync, readFileSync } from 'node:fs'
+import { join, relative } from 'node:path'
 import { CORE_TYPE_FILES } from '../../shared/core/core-types'
 import { parseTypeFile, type TypeDefinition } from '../../shared/core/record-types'
-import { bundleWords, CALM, stateWord, thingKindOf, thingName } from '../shared/thing-words'
+import { bundleWords, CALM, openThingLabel, RETIRED_AUTOMATION_NAMES, RETIRED_RECORD_WORDS, stateWord, thingKindOf, thingName } from '../shared/thing-words'
 import { summaryView } from '../shared/record-views'
 import { slashed } from '../../shared/testing/paths'
 
@@ -93,31 +95,52 @@ test('a decision not confirmed yet is 「決めたことの案」 on every scree
   assert.equal(thingName({ type: 'decision', state: 'retracted' }), '決めたこと')
 })
 
-test('the empty やること says what will come there in the inbox\'s words (「動かすもの」, never 「押すもの」; 20番-8)', () => {
-  assert.equal(CALM.emptyTasks, 'まだやることはありません。ここに、あなたが動かすものが並びます')
+test('the empty やること says what will come there in plain words (20番-8)', () => {
+  assert.equal(CALM.emptyTasks, 'まだやることはありません。あなたが進めるものが、ここに並びます')
 })
 
-// 「自動の仕事」画面の言葉の正 (2026-12-23) §1: one name for work the AI does on a trigger, and one set of site levels —
-// the names they replaced appear in no source a screen, a notice or the AI's words are made from (comments included, so
-// the old name does not creep back by copy).
-test('the retired automation names (定期の仕事, 時刻で動く手順, 入力・保存まで …) are gone from every source', async () => {
-  const { readdirSync, readFileSync } = await import('node:fs')
-  const { join, relative } = await import('node:path')
-  const { RETIRED_AUTOMATION_NAMES } = await import('../shared/thing-words')
+/** The sources a screen, a notice or the AI's words are made from, without tests. */
+function wordSources(dirs: readonly string[]): Array<{ at: string; text: string }> {
   const root = join(import.meta.dirname, '..', '..')
-  const dirs = ['client/src', 'client/shared', 'client/electron', 'admin/src', 'shared', 'server/src', 'plugin-kit/src']
-  // The list itself, and the start line older apps stored in consultations (still recognized as the app's).
-  const KEEPS_OLD = new Set(['client/shared/thing-words.ts', 'client/shared/automatic-start.ts'])
-  const found: string[] = []
+  const found: Array<{ at: string; text: string }> = []
   const walk = (dir: string): void => {
     for (const e of readdirSync(dir, { withFileTypes: true })) {
       const p = join(dir, e.name)
       if (e.isDirectory()) { if (e.name !== 'node_modules' && e.name !== 'dist') walk(p); continue }
-      if (!/\.(ts|tsx|json)$/.test(e.name) || /\.test\.tsx?$/.test(e.name) || KEEPS_OLD.has(slashed(relative(root, p)))) continue
-      const text = readFileSync(p, 'utf8')
-      for (const name of RETIRED_AUTOMATION_NAMES) if (text.includes(name)) found.push(`${slashed(relative(root, p))}: ${name}`)
+      if (/\.(ts|tsx|json)$/.test(e.name) && !/\.test\.tsx?$/.test(e.name)) found.push({ at: slashed(relative(root, p)), text: readFileSync(p, 'utf8') })
     }
   }
   for (const d of dirs) walk(join(root, d))
+  return found
+}
+
+// 「自動の仕事」画面の言葉の正 (2026-12-23) §1: one name for work the AI does on a trigger, and one set of site levels —
+// the names they replaced appear in no source a screen, a notice or the AI's words are made from (comments included, so
+// the old name does not creep back by copy).
+test('the retired automation names (定期の仕事, 時刻で動く手順, 入力・保存まで …) are gone from every source', () => {
+  // The list itself, and the start line older apps stored in consultations (still recognized as the app's).
+  const KEEPS_OLD = new Set(['client/shared/thing-words.ts', 'client/shared/automatic-start.ts'])
+  const found = wordSources(['client/src', 'client/shared', 'client/electron', 'admin/src', 'shared', 'server/src', 'plugin-kit/src'])
+    .filter(f => !KEEPS_OLD.has(f.at)).flatMap(f => RETIRED_AUTOMATION_NAMES.filter(n => f.text.includes(n)).map(n => `${f.at}: ${n}`))
+  assert.deepEqual(found, [])
+})
+
+test('a button that opens something says its title, and 「元の仕事」 when the title is not at hand', () => {
+  assert.equal(openThingLabel('見積書を直す'), '「見積書を直す」を開く')
+  assert.equal(openThingLabel('あ'.repeat(40)), `「${'あ'.repeat(24)}…」を開く`)
+  for (const none of [undefined, null, ' ']) assert.equal(openThingLabel(none), '元の仕事を開く')
+})
+
+// Owner 2026-12-27: a member cannot tell what 「記録を開く」 opens. Where 記録 truly means a record of something it stays:
+// a meeting's, a recording of how a site was used, and what a type's author is told of its own fields.
+test('no sentence a member reads says 「記録を開く」, 「記録の画面」, 「元の記録」 or 「もとの記録」', () => {
+  const MEANT = ['会議の記録を開く', '元の記録を読める人にだけ見せる欄', '記録の画面から押せない操作']
+  const NOT_A_RECORDS = new Set([
+    'client/shared/thing-words.ts', 'client/shared/browser-skill-drafts.ts',
+  ])
+  const found = wordSources(['client/src', 'client/shared', 'client/electron', 'admin/src', 'shared', 'server/src']).filter(f => !NOT_A_RECORDS.has(f.at)).flatMap(f => {
+    const said = MEANT.reduce((text, words) => text.replaceAll(words, ''), f.text)
+    return RETIRED_RECORD_WORDS.filter(w => said.includes(w)).map(w => `${f.at}: ${w}`)
+  })
   assert.deepEqual(found, [])
 })
