@@ -20,6 +20,7 @@
 // Types only: nothing here runs, and nothing here depends on Electron, Node
 // or React — a different shell (Tauri) implements the same contract.
 
+import type { CalendarEntry, CalendarEntryAnswer, CalendarEntryCheck, CalendarEntryWrite } from './calendar-entry'
 import type { FileText } from './file-text'
 import type { ChatAttentionReport } from './chat-attention'
 import type { HandoffCompletion, HandoffView } from './handoff'
@@ -759,6 +760,10 @@ export interface IpcInvokeChannels {
   // 「今日の予定」 (calendar.md): the member's own meetings today, read by the server now (nothing stored).
   /** Not being able to read the calendar is an empty list with a reason (`data.reason`), not a failure. */
   'calendar:today': { args: [companyId: string, options?: CalendarTodayOptions]; result: CalendarTodayResult }
+  // A consultation's proposed event (calendar-entry.ts): only the member's press on the card puts it (their session).
+  'calendar:checkEntry': { args: [companyId: string, entryId: string, entry: CalendarEntry]; result: CalendarEntryAnswer<CalendarEntryCheck> }
+  'calendar:putEntry': { args: [companyId: string, entryId: string, entry: CalendarEntry]; result: CalendarEntryAnswer<CalendarEntryWrite> }
+  'calendar:removeEntry': { args: [companyId: string, entryId: string]; result: CalendarEntryAnswer<CalendarEntryWrite> }
   // The task list (tasks.ts): read and changed with the member's session in main; the server decides who may.
   'tasks:list': { args: [companyId: string, options?: TaskListOptions]; result: TaskListResult }
   /** The folded 「アーカイブ」: archived tasks, newest first, 20 per call from `cursor` (start: 0 / 0). */
@@ -1613,6 +1618,9 @@ export interface ElectronAPI {
   recreatePluginOperation: Invoke<'pluginOperations:recreate'>
   // 「今日の予定」 for the task list (provider-neutral; no attendee address ever).
   getCalendarToday: Invoke<'calendar:today'>
+  checkCalendarEntry: Invoke<'calendar:checkEntry'>
+  putCalendarEntry: Invoke<'calendar:putEntry'>
+  removeCalendarEntry: Invoke<'calendar:removeEntry'>
   // The task list (やることの一覧).
   getTaskList: Invoke<'tasks:list'>
   getArchivedTasks: Invoke<'tasks:archived'>

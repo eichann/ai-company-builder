@@ -112,7 +112,7 @@ export interface ExtraRecordTools {
  * Makes one connector's tools for a turn (`tool-providers.ts`); null = none (not set up for the
  * company, or its feature is off: `turn.features`, the company's 「使う機能」 read with the types).
  */
-export type RecordToolProvider = (access: RecordTurnAccess, signal?: AbortSignal, turn?: { features: CompanyFeatures }) => Promise<ExtraRecordTools | null>
+export type RecordToolProvider = (access: RecordTurnAccess, signal?: AbortSignal, turn?: { features: CompanyFeatures; calendarEntries?: boolean }) => Promise<ExtraRecordTools | null>
 
 export interface RecordToolSpec extends RecordToolDescriptor {
   /** Shows an approval request: the answer becomes the app's approval card in the reply. */
@@ -1360,16 +1360,19 @@ export async function createRecordTools(access: RecordTurnAccess, signal?: Abort
   let onlyWhenAsked: unknown
   // Whether it takes what a meeting's reading found; an older server sends none: the reading ends as before.
   let meetingFindings: boolean
+  // Whether this company can put events on a calendar (the proposal tool's gate); an older server sends none: no tool.
+  let calendarEntries: boolean
   // The types a migration keeps 「見るだけ」 ride on it too; an older server sends none.
   let retired: TypeRetirements
   try {
     const answer = await onceMore(() => access.call('GET', '/types', undefined, signal),
       outcome => outcome instanceof RecordsApiError && (outcome.code === 'OFFLINE' || outcome.code === 'SERVER_ERROR') && !signal?.aborted,
-      { quickMs: 10_000 }) as { types?: Array<{ definition: TypeDefinition }>; features?: unknown; onlyWhenAsked?: unknown; retiredTypes?: unknown; meetingFindings?: unknown }
+      { quickMs: 10_000 }) as { types?: Array<{ definition: TypeDefinition }>; features?: unknown; onlyWhenAsked?: unknown; retiredTypes?: unknown; meetingFindings?: unknown; calendarEntries?: unknown }
     types = (answer.types ?? []).map(t => t.definition)
     features = featuresFrom(answer.features)
     onlyWhenAsked = answer.onlyWhenAsked
     meetingFindings = answer.meetingFindings === true
+    calendarEntries = answer.calendarEntries === true
     retired = typeRetirementsFrom(answer.retiredTypes)
   } catch (error) {
     await access.close()
@@ -1415,7 +1418,7 @@ export async function createRecordTools(access: RecordTurnAccess, signal?: Abort
   const minutesRestart = new Set<string>()
   const fieldKindOf = (type: string, field: string) => types.find(t => t.name === type)?.fields[field]?.kind
   // A provider's tool never replaces a record tool or an earlier provider's (first one wins).
-  const provided = await Promise.all((options.toolProviders ?? []).map(p => p(access, signal, { features }).catch(() => null)))
+  const provided = await Promise.all((options.toolProviders ?? []).map(p => p(access, signal, { features, calendarEntries }).catch(() => null)))
   const owner = new Map<string, ExtraRecordTools>()
   const extraSpecs: RecordToolDescriptor[] = []
   let extraInstructions = ''

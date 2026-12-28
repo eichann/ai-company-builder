@@ -35,8 +35,8 @@ export const GOOGLE_SCOPE = {
   email: 'https://www.googleapis.com/auth/userinfo.email',
   calendarEventsReadonly: 'https://www.googleapis.com/auth/calendar.events.readonly',
   /**
-   * 予定を入れる (with 予定と議事録を読む, optional; owner decision 2026-12-16): a meeting time her own reply settled is put
-   * on the member's own calendar. Google lets it change any event of her calendars; ACB sends exactly two kinds of
+   * 予定を入れる (with 予定と議事録を読む, optional; owner decision 2026-12-16): a meeting time her own reply settled, or an
+   * event she pressed on a consultation's card, is put on the member's own calendar. Google lets it change any event of her calendars; ACB sends exactly two kinds of
    * call with it — one event created on `primary` with ACB's own id and no guest, or one such event of ACB's
    * deleted — never anyone else's event, never an invitation (`calendarCallAllowed`).
    */
@@ -398,17 +398,17 @@ export function docsCallAllowed(req: { api: string; method: string; path: string
   return req.api !== 'docs' || req.method === 'GET'
 }
 
-/** ACB's own event ids on the member's calendar (shared/core/reply-schedule.ts `scheduleEventId`). */
-const CALENDAR_OWN_EVENT = 'acbrs[0-9a-f]{8,1000}'
+/** ACB's own event ids on the member's calendar (`scheduleEventId` in reply-schedule.ts, `calendarEntryEventId` in calendar-entry.ts). */
+const CALENDAR_OWN_EVENT = 'acb(?:rs|ev)[0-9a-f]{8,1000}'
 const CALENDAR_INSERT_PATH = '/calendar/v3/calendars/primary/events'
 const CALENDAR_DELETE_RE = new RegExp(`^/calendar/v3/calendars/primary/events/${CALENDAR_OWN_EVENT}$`)
 /** The only fields an event ACB creates may carry: never `attendees`, a conference or anything that reaches another person. */
-const CALENDAR_INSERT_KEYS = new Set(['id', 'summary', 'description', 'start', 'end', 'visibility'])
+const CALENDAR_INSERT_KEYS = new Set(['id', 'summary', 'description', 'location', 'start', 'end', 'visibility'])
 
 /**
  * Whether ACB makes this call with the calendar write permission (`calendar.events`; enforced by the one Google client
  * before anything leaves): only `POST /calendar/v3/calendars/primary/events?sendUpdates=none` whose body has ACB's own
- * id and nothing but a title, a description, a start and an end (no guest, so nobody is ever invited), and
+ * id and nothing but a title, a description, a place, a start and an end (no guest, so nobody is ever invited), and
  * `DELETE /calendar/v3/calendars/primary/events/<ACB's own id>?sendUpdates=none`. And no calendar write goes out under
  * another scope (the access token carries every granted scope): a calendar call other than a GET must declare
  * `calendar.events`. Other calls are not this function's business (true).

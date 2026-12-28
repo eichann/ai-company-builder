@@ -42,12 +42,16 @@ export type CalendarBusyRead =
   | { ok: true; busy: CalendarBusy[] }
   | { ok: false; reason: CalendarTodayReason }
 
-/** One event ACB puts on a member's own calendar (a meeting time her reply settled, `shared/core/reply-schedule.ts`). */
+/**
+ * One event ACB puts on a member's own calendar: a meeting time her reply settled (`shared/core/reply-schedule.ts`),
+ * or one she pressed on a consultation's card (`shared/core/calendar-entry.ts`).
+ */
 export interface CalendarEventDraft {
-  /** ACB's own id (`scheduleEventId`): the same draft twice is one event. */
+  /** ACB's own id (`scheduleEventId`, `calendarEntryEventId`): the same draft twice is one event. */
   eventId: string
   title: string
   description: string
+  location?: string
   startMs: number
   endMs: number
   timeZone: string
@@ -56,16 +60,27 @@ export interface CalendarEventDraft {
 /** An event read around a slot: its id, and whether one of the given addresses organizes it or is on its guest list. */
 export interface CalendarNeighbour { id: string; withAddress: boolean; attendeeCount: number }
 
+/** One of ACB's own events as it is on the calendar now; `gone` when it was deleted, `none` when the id is not there. */
+export type CalendarOwnEvent = {
+  title: string; description: string; location: string; startMs: number; endMs: number
+  /** Someone besides the member is on its guest list now (added on the calendar: ACB never invites). */
+  guests: boolean
+} | 'gone' | 'none'
+
 /** Why a write did not happen: no permission (allow again), switched off / stopped, not reachable, or not known (an answer lost). */
 export type CalendarWriteFailure = 'not-allowed' | 'stopped' | 'unavailable' | 'unknown'
 
 export interface CalendarWriter {
+  /** Whether the company can put events on its members' calendars at all (set up, on, not stopped); no member's grant. */
+  available(companyId: string): Promise<boolean>
   /**
    * Creates the event on `userId`'s **own** calendar with their own permission, inviting nobody, its details private.
    * The id was used before (never made twice): `already` when that event is there (a retry after a lost answer),
    * `gone` when it was deleted since. Never throws.
    */
   create(companyId: string, userId: string, draft: CalendarEventDraft): Promise<{ ok: true; outcome: 'created' | 'already' | 'gone' } | { ok: false; reason: CalendarWriteFailure }>
+  /** The event ACB made under this id, wherever its time has been moved to since. Never throws. */
+  find(companyId: string, userId: string, eventId: string): Promise<{ ok: true; event: CalendarOwnEvent } | { ok: false; reason: CalendarWriteFailure }>
   /** Deletes one event ACB made (by its id) from `userId`'s own calendar; `gone` when it is not there any more. Never throws. */
   remove(companyId: string, userId: string, eventId: string): Promise<{ ok: true; outcome: 'removed' | 'gone' } | { ok: false; reason: CalendarWriteFailure }>
   /**
