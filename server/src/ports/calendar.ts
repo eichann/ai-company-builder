@@ -61,12 +61,18 @@ export interface CalendarEventDraft {
 export interface CalendarNeighbour { id: string; withAddress: boolean; attendeeCount: number }
 
 /** One of ACB's own events as it is on the calendar now; `gone` when it was deleted, `none` when the id is not there. */
-export type CalendarOwnEvent = { title: string; description: string; location: string; startMs: number; endMs: number } | 'gone' | 'none'
+export type CalendarOwnEvent = {
+  title: string; description: string; location: string; startMs: number; endMs: number
+  /** Someone besides the member is on its guest list now (added on the calendar: ACB never invites). */
+  guests: boolean
+} | 'gone' | 'none'
 
 /** Why a write did not happen: no permission (allow again), switched off / stopped, not reachable, or not known (an answer lost). */
 export type CalendarWriteFailure = 'not-allowed' | 'stopped' | 'unavailable' | 'unknown'
 
 export interface CalendarWriter {
+  /** Whether the company can put events on its members' calendars at all (set up, on, not stopped); no member's grant. */
+  available(companyId: string): Promise<boolean>
   /**
    * Creates the event on `userId`'s **own** calendar with their own permission, inviting nobody, its details private.
    * The id was used before (never made twice): `already` when that event is there (a retry after a lost answer),

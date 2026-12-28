@@ -220,6 +220,11 @@ export function calendarWriteFailureOf(r: Extract<GoogleResult, { ok: false }>):
 /** The calendar's own date-time for a company-time instant (`2026-12-23T10:00:00` in `Asia/Tokyo`). */
 const zonedDateTime = (ms: number, timeZone: string) => ({ dateTime: `${companyNow(ms, timeZone)}:00`, timeZone })
 
+/** Whether the company's client is on with 予定と議事録を読む on (no member's grant asked). */
+function companyWrites(client: (Parameters<typeof googleCompanyFeatureOn>[1] & { enabled: boolean }) | null): boolean {
+  return !!client && client.enabled && googleCompanyFeatureOn('minutes', client)
+}
+
 /**
  * Whether the member's grant can put an event on their calendar, without a call (the inbox's gate: no AI turn is
  * spent on a reply's time for someone who has not allowed it): the company's client on with 予定と議事録を読む on, the grant active with `calendar.events`, the
@@ -229,7 +234,7 @@ export function googleCalendarWritable(
   client: (Parameters<typeof googleCompanyFeatureOn>[1] & { enabled: boolean }) | null,
   grant: { status: string; scopes: readonly string[]; featuresOff: readonly string[] } | null,
 ): boolean {
-  return !!client && client.enabled && googleCompanyFeatureOn('minutes', client)
+  return companyWrites(client)
     && !!grant && grant.status === 'active' && grant.scopes.includes(GOOGLE_SCOPE.calendarEvents) && !grant.featuresOff.includes('minutes')
 }
 
@@ -242,8 +247,11 @@ const AROUND_MAX_PAGES = 4
  * neighbours are read with the read permission like 「今日の予定」; the counterpart's addresses are compared here
  * and never leave this module.
  */
-export function createGoogleCalendarWriter(deps: Pick<GoogleCalendarDeps, 'request'>): CalendarWriter {
+export function createGoogleCalendarWriter(deps: Pick<GoogleCalendarDeps, 'request'> & { client: (companyId: string) => Parameters<typeof companyWrites>[0] }): CalendarWriter {
   return {
+    async available(companyId) {
+      return companyWrites(deps.client(companyId))
+    },
     async create(companyId, userId, draft) {
       const r = await deps.request(companyId, userId, {
         api: 'calendar', method: 'POST', path: '/calendar/v3/calendars/primary/events', query: { sendUpdates: 'none' },
@@ -280,6 +288,7 @@ export function createGoogleCalendarWriter(deps: Pick<GoogleCalendarDeps, 'reque
       return {
         ok: true,
         event: {
+          guests: (Array.isArray(e.attendees) ? e.attendees : []).filter(isObj).some(a => a.self !== true && a.resource !== true),
           title: str(e.summary) ?? '', description: str(e.description) ?? '', location: str(e.location) ?? '',
           // An all-day event (moved to a day) reads as NaN: it matches no proposed time.
           startMs: Date.parse(isObj(e.start) ? str(e.start.dateTime) ?? '' : ''),

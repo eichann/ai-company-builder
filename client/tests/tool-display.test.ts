@@ -45,7 +45,7 @@ function access(): RecordTurnAccess {
   return {
     scope: 'act',
     async call(_method, path) {
-      if (path === '/types') return { types: coreTypeDefinitions().map(definition => ({ definition })) }
+      if (path === '/types') return { types: coreTypeDefinitions().map(definition => ({ definition })), calendarEntries: true }
       if (path === '/plugins') return PLUGINS
       if (path === '/google/drive/status') return { available: true, granted: true, picks: [] }
       return {}

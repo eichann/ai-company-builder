@@ -34,8 +34,10 @@ export function calendarEntryEventId(companyId: string, entryId: string): string
 }
 
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/
-// Controls, and characters that draw nothing or reorder a line (what is read on the card must be what is written).
-const HIDDEN_RE = /[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u200b\u200e\u200f\u2028\u2029\u202a-\u202e\u2060\u2066-\u2069\ufeff]/
+// Controls, line separators, interlinear marks, and every character that draws nothing or reorders a line
+// (Default_Ignorable_Code_Point, as paths.ts' lookalikes): what is read on the card must be what is written. Kept:
+// the zero-width joiner and the variation selectors, which emoji are made of.
+const HIDDEN_RE = /[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u2028\u2029\ufff9-\ufffb]|(?![\u200d\ufe00-\ufe0f\u{e0100}-\u{e01ef}])\p{Default_Ignorable_Code_Point}/u
 
 function text(v: unknown, max: number, lines: boolean): string | null | undefined {
   if (v === null || v === undefined) return null

@@ -77,8 +77,8 @@ export interface CalendarEntryCheck {
 
 /**
  * The answer to the member's press (`PUT` / `DELETE /me/calendar/entries/:id`): `gone` = that event was deleted
- * before and is never made again; `unknown` = the answer was lost, and pressing again cannot make a second one.
+ * before and is never made again; `has-guests` = it was not deleted, because people are invited to it now; `unknown` = the answer was lost, and pressing again cannot make a second one.
  */
 export type CalendarEntryWrite =
-  | { outcome: 'added' | 'removed' | 'gone' }
+  | { outcome: 'added' | 'removed' | 'gone' | 'has-guests' }
   | { outcome: 'failed'; reason: 'not-allowed' | 'stopped' | 'unavailable' | 'unknown' }

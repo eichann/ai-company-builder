@@ -128,6 +128,11 @@ export function createCalendarService(deps: CalendarServiceDeps) {
       return ok({ ...base, busy, reason: null })
     },
 
+    /** Whether the member's AI may propose an event at all (a company that cannot write calendars gets no tool). */
+    async entriesOffered(companyId: string): Promise<boolean> {
+      return deps.writer.available(companyId).catch(() => false)
+    },
+
     async checkEntry(member: Member, entryId: string, raw: unknown): Promise<Outcome<CalendarEntryCheck>> {
       const at = entryAt(member, entryId, raw)
       if (!at) return refuse('bad-request', ENTRY_REFUSED)
@@ -161,7 +166,14 @@ export function createCalendarService(deps: CalendarServiceDeps) {
     /** Deletes only the event this card made (its id), never another. */
     async removeEntry(member: Member, entryId: string): Promise<Outcome<CalendarEntryWrite>> {
       if (!CALENDAR_ENTRY_ID_RE.test(entryId)) return refuse('bad-request', 'bad entry id')
-      const r = await deps.writer.remove(member.companyId, member.userId, calendarEntryEventId(member.companyId, entryId))
+      const eventId = calendarEntryEventId(member.companyId, entryId)
+      // Read first: one with guests (added on the calendar since) is left alone — a delete that tells nobody would cancel
+      // their meeting without a word. Not readable: nothing is deleted.
+      const found = await deps.writer.find(member.companyId, member.userId, eventId)
+      if (!found.ok) return ok({ outcome: 'failed', reason: found.reason })
+      if (found.event === 'gone' || found.event === 'none') return ok({ outcome: 'removed' })
+      if (found.event.guests) return ok({ outcome: 'has-guests' })
+      const r = await deps.writer.remove(member.companyId, member.userId, eventId)
       return ok(r.ok ? { outcome: 'removed' } : { outcome: 'failed', reason: r.reason })
     },
   }

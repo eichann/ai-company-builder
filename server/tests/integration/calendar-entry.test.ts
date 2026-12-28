@@ -125,6 +125,15 @@ describe('予定に入れる: the member\'s press, their own calendar, once', ()
     expect(await check()).toEqual({ state: 'changed', overlap: null })
   })
 
+  it('with guests added since: not deleted, and said so — a delete tells nobody', async () => {
+    fake.changeEvent(calendarEntryEventId(CO, CARD), { addAttendee: 'guest@example.com' })
+    const before = writes().length
+    expect((await call('ce-sato', 'DELETE', entryPath(CARD))).body.data).toEqual({ outcome: 'has-guests' })
+    expect(writes()).toHaveLength(before)
+    expect(fake.event(calendarEntryEventId(CO, CARD))).not.toBeNull()
+    fake.changeEvent(calendarEntryEventId(CO, CARD), { removeAttendee: 'guest@example.com' })
+  })
+
   it('removed by the member: only that event goes, and it is never made again', async () => {
     expect((await call('ce-sato', 'DELETE', entryPath(CARD))).body.data).toEqual({ outcome: 'removed' })
     expect(fake.event(calendarEntryEventId(CO, CARD))).toBeNull()
@@ -141,6 +150,21 @@ describe('予定に入れる: the member\'s press, their own calendar, once', ()
     }
     expect((await call('ce-sato', 'PUT', entryPath('x'), ENTRY)).status).toBe(400)
     expect(writes()).toHaveLength(before)
+  })
+})
+
+describe('the AI is offered the proposal only where the company can write calendars', () => {
+  it('on with the company\'s 予定と議事録を読む, off without it', async () => {
+    const { services } = await import('../../src/composition')
+    expect(await services.calendar.entriesOffered(CO)).toBe(true)
+    const feature = (on: boolean) => call('ce-owner', 'PUT', `${C}/google/features`, { feature: 'minutes', on })
+    expect((await feature(false)).status).toBe(200)
+    expect(await services.calendar.entriesOffered(CO)).toBe(false)
+    expect((await feature(true)).status).toBe(200)
+    expect(await services.calendar.entriesOffered(CO)).toBe(true)
+    expect((await call('ce-owner', 'PUT', `${C}/google/enabled`, { enabled: false })).status).toBe(200)
+    expect(await services.calendar.entriesOffered(CO)).toBe(false)
+    expect(await services.calendar.entriesOffered('ce-none')).toBe(false)
   })
 })
 

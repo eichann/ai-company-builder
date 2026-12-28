@@ -60,6 +60,7 @@ export const CalendarEntryCard = memo(function CalendarEntryCard({ card, port }:
     try {
       const r = await call()
       if (!r.success) setProblem(r.offline ? lost : r.status === 404 ? W.oldServer : failed)
+      else if (r.data.outcome === 'has-guests') setProblem(W.hasGuests)
       else if (r.data.outcome !== 'failed') setShown({ at: r.data.outcome })
       else if (r.data.reason === 'not-allowed') setShown({ at: 'consent', opened: false })
       else setProblem(r.data.reason === 'stopped' ? W.stopped : r.data.reason === 'unknown' ? lost : failed)

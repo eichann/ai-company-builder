@@ -30,6 +30,17 @@ test('the card shows what will be written, one press puts it, a redraw remembers
   expectNoPageErrors(state)
 })
 
+test('an event someone was invited to is not said to be removed: the card says where to cancel it', async ({ page }) => {
+  const state = await openPreview(page, 'calendar-entry-card', { case: 'guests' })
+  const card = cardOf(page)
+  await card.getByRole('button', { name: '予定に入れる' }).click()
+  await card.getByRole('button', { name: '予定を取り消す' }).click()
+  await page.getByRole('alertdialog').getByRole('button', { name: '予定を取り消す' }).click()
+  await expect(card.getByRole('note')).toContainText('招待した人がいるため、ここからは消していません。予定表で中止してください。')
+  await expect(card).not.toContainText('予定を取り消しました')
+  expectNoPageErrors(state)
+})
+
 test('an overlapping event is warned about before the press', async ({ page }) => {
   const state = await openPreview(page, 'calendar-entry-card', { case: 'overlap' })
   await expect(cardOf(page).getByRole('note')).toContainText('この時間には、ほかの予定があります。')

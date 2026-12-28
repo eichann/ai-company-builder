@@ -39,9 +39,10 @@ export interface CalendarEntryToolContext {
 
 export function calendarEntryProvider(companyId: string, ctx: CalendarEntryToolContext): RecordToolProvider {
   const newId = ctx.newId ?? randomUUID
-  return access => {
-    // A token bound to a run is an unattended run's: nobody is there to press.
-    if (access.boundToRun === true) return Promise.resolve(null)
+  return (access, _signal, turn) => {
+    // A token bound to a run is an unattended run's: nobody is there to press. A company that cannot write calendars
+    // (or an older server): no tool, and the AI answers as it did without one.
+    if (access.boundToRun === true || turn?.calendarEntries !== true) return Promise.resolve(null)
     return Promise.resolve({
       specs: [SPEC],
       instructions: CALENDAR_ENTRY_INSTRUCTIONS,

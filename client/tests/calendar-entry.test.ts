@@ -15,13 +15,13 @@ import { calendarEntryWhen, readCalendarEntryCard, CALENDAR_ENTRY_PART_TYPE, typ
 import { coreTypeDefinitions } from '../../shared/core/core-types'
 import type { AppCardPart } from '../shared/app-card'
 
-function fakeAccess(opts: { scope?: 'read' | 'act'; boundToRun?: boolean } = {}) {
+function fakeAccess(opts: { scope?: 'read' | 'act'; boundToRun?: boolean; canWrite?: boolean } = {}) {
   const calls: string[] = []
   const access: RecordTurnAccess = {
     scope: opts.scope ?? 'act', memberTurn: opts.scope !== 'read', ...(opts.boundToRun ? { boundToRun: true } : {}),
     async call(method, p) {
       calls.push(`${method} ${p}`)
-      if (p === '/types') return { types: coreTypeDefinitions().map(definition => ({ definition })) }
+      if (p === '/types') return { types: coreTypeDefinitions().map(definition => ({ definition })), ...(opts.canWrite === false ? {} : { calendarEntries: true }) }
       if (p === '/plugins') return { plugins: [] }
       return {}
     },
@@ -36,7 +36,7 @@ const CARD: CalendarEntryCardRef = { id: '11111111-2222-4333-8444-555555555555',
 test('the tool puts the card with exactly the given values and calls nothing; a bad input makes no card', async () => {
   const cards: CalendarEntryCardRef[] = []
   const { access, calls } = fakeAccess()
-  const made = await calendarEntryProvider('co', { newId: () => CARD.id, onAppCard: (p: AppCardPart) => { if (p.type === CALENDAR_ENTRY_PART_TYPE) cards.push(p.data as CalendarEntryCardRef) } })(access)
+  const made = await calendarEntryProvider('co', { newId: () => CARD.id, onAppCard: (p: AppCardPart) => { if (p.type === CALENDAR_ENTRY_PART_TYPE) cards.push(p.data as CalendarEntryCardRef) } })(access, undefined, { features: {} as never, calendarEntries: true })
   const run = async (input: unknown) => JSON.parse(await made!.execute(CALENDAR_ENTRY_TOOL_NAME, input)) as { proposed?: boolean; code?: string }
   assert.equal((await run(ENTRY)).proposed, true)
   assert.deepEqual(cards, [CARD])
@@ -49,8 +49,8 @@ test('the tool puts the card with exactly the given values and calls nothing; a 
 })
 
 test('both agents get it where the member is present; never an unattended run, a step, or a turn without a card', async () => {
-  const toolNames = async (opts: { actions?: boolean; boundToRun?: boolean; present?: boolean; card?: boolean }) => {
-    const { access } = fakeAccess({ scope: opts.actions === false ? 'read' : 'act', boundToRun: opts.boundToRun })
+  const toolNames = async (opts: { actions?: boolean; boundToRun?: boolean; present?: boolean; card?: boolean; canWrite?: boolean }) => {
+    const { access } = fakeAccess({ scope: opts.actions === false ? 'read' : 'act', boundToRun: opts.boundToRun, canWrite: opts.canWrite })
     const deps = { records: { openTurnFor: async () => ({ access }) }, history: { get: () => undefined, patch: () => null }, privateFolders: { readable: () => [] }, claudeCli: {}, shellEnv: {} } as unknown as ChatServerConfigDeps
     const tools = await createChatServerConfig(deps).createRecordTools!({
       companyId: 'co', conversationId: 'conv-1', agent: 'claude-code', actions: opts.actions !== false,
@@ -65,6 +65,14 @@ test('both agents get it where the member is present; never an unattended run, a
   assert.equal(await has({ present: false }), false, 'an unattended step or run')
   assert.equal(await has({ boundToRun: true }), false, 'a run-bound token')
   assert.equal(await has({ card: false }), false)
+  assert.equal(await has({ canWrite: false }), false, 'a company that cannot write calendars, or an older server')
+})
+
+test('characters that draw nothing are refused; emoji made with joiners and selectors are kept', () => {
+  for (const hidden of ['\u00ad', '\u034f', '\u061c', '\u115f', '\u180e', '\u2062', '\u3164', '\ufff9', '\ufffb', '\u{e0041}', '\u{1d173}']) {
+    assert.equal(readCalendarEntryCard({ ...CARD, title: `打ち合わせ${hidden}の件` }), undefined, hidden.codePointAt(0)!.toString(16))
+  }
+  for (const emoji of ['\u{1f468}\u200d\u{1f4bb}', '\u2764\ufe0f', '\u845b\u{e0100}']) assert.ok(readCalendarEntryCard({ ...CARD, title: `打ち合わせ${emoji}` }), emoji)
 })
 
 test('a stored card is read strictly and says the date and times it will write', () => {
