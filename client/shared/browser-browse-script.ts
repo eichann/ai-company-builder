@@ -399,20 +399,23 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
   // The context's words whole (never cut: a long row whose start stays the same after a re-sort must not pass), kept as a
   // short hash (FNV-1a, 32 bits); null when there is none.
   const hashOf = s => { let h = 0x811c9dc5; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619) } return h >>> 0 }
-  const ctxKey = el => { const c = contextOf(el) || (farTwins.has(el) ? farContextOf(el, farTwins.get(el)) : null); return c ? hashOf(textOf(c)) : null }
-  // A twin with no words near it (a box in deep wrappers, its heading in another column) is told apart by all the words of
-  // its own part of the page: the widest element around it that holds no twin, so a record's heading is in them. Words
-  // that two twins' parts share tell nothing apart.
+  const ctxKey = el => { const c = contextOf(el), words = c ? textOf(c) : farTwins.has(el) ? farWordsOf(el, farTwins.get(el)) : null; return words === null ? null : hashOf(words) }
+  // A twin with no words near it (a box in deep wrappers, its heading in another column) is told apart by the words further
+  // out: all of its own part of the page (the widest element around it that holds no twin), and all of the widest one that
+  // does not hold them all (a block's heading over several of them). Twins that say the same in both are not told apart.
   const farTwins = new Map()
-  const farContextOf = (el, twins) => {
+  const farWordsOf = (el, twins) => {
     const inside = new Map()
     const up = m => { const out = []; for (let p = m.parentElement; p && p !== document.body && p !== document.documentElement; p = p.parentElement) out.push(p); return out }
     for (const m of twins) for (const p of up(m)) inside.set(p, (inside.get(p) || 0) + 1)
-    const partOf = m => up(m).filter(p => inside.get(p) === 1).pop() || null
-    const part = partOf(el)
-    const words = part ? textOf(part) : ''
-    if (!words || words === textOf(el)) return null
-    return twins.some(o => o !== el && partOf(o) && textOf(partOf(o)) === words) ? null : part
+    const heard = new Map(), words = p => { if (!heard.has(p)) heard.set(p, textOf(p)); return heard.get(p) }
+    const keyOf = m => {
+      const around = up(m), part = around.filter(p => inside.get(p) === 1).pop()
+      if (!part || !words(part) || words(part) === textOf(m)) return null
+      return JSON.stringify([words(part), words(around.filter(p => inside.get(p) < twins.length).pop())])
+    }
+    const key = keyOf(el)
+    return key && !twins.some(o => o !== el && keyOf(o) === key) ? key : null
   }
   const itemSet = new Set(items.map(it => it.el))
   // The field being typed into (set by the checks before typing; read again once the page settled).
