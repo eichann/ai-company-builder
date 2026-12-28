@@ -38,6 +38,7 @@ const page = () => readBrowserPageSnapshot(JSON.stringify({
 const step = (o: Record<string, unknown>) => JSON.stringify(o)
 const ASK = step({ do: 'stop', why: 'need-person', unread: [], question: QUESTION, options: ['銀行振込', ANSWER] })
 const PLAN = step({ do: 'plan', summary: '申請します', affects: '', values: [], writes: [{ method: 'POST', path: '/expenses', max: 1 }], unread: [] })
+const PLAN_TWICE = PLAN.replace('"max":1', '"max":2')
 
 function world(answers: string[], o: { needsApproval?: boolean; promise?: boolean; decisionMs?: number; skill?: string | null; receipt?: string; live?: true; continued?: () => BrowserLinesAnswer; leaseMs?: number; bodies?: string[]; headings?: null } = {}) {
   const user: { id: string | null } = { id: 'u-1' }
@@ -82,7 +83,7 @@ function world(answers: string[], o: { needsApproval?: boolean; promise?: boolea
       return {
         kind: 'ok', value: {
           runId: FRAME_RUN, state: 'waiting', endReason: null, host: HOST, source: adhoc ? 'adhoc' : 'skill', skill: adhoc ? null : 'expenses', planHash: PLAN_HASH,
-          needsApproval, approval: null, createdAt: '', expiresAt: '', endedAt: null, frames: [{ frame: 1, method: 'POST', path: '/expenses', fields: {}, max: 1, used: 0, left: 1, ...(o.receipt ? { receipt: { label: '受付番号', number: 'R-{n}' } } : {}) }],
+          ...((body as { trial?: 1 }).trial ? { trial: true } : {}), needsApproval, approval: null, createdAt: '', expiresAt: '', endedAt: null, frames: [{ frame: 1, method: 'POST', path: '/expenses', fields: {}, max: o.bodies ? 2 : 1, used: 0, left: o.bodies ? 2 : 1, ...(o.receipt ? { receipt: { label: '受付番号', number: 'R-{n}' } } : {}) }],
           writes: [], approvalToken: needsApproval ? 'f'.repeat(64) : null, afterRead: [], neverRead: [],
         },
       } as BrowserLinesAnswer
@@ -299,6 +300,8 @@ test('a value the site shows that reads as an answer is told apart however wide 
   assert.equal(isStopAnswer('ＡＢ-１２ ３', ['ab-123']), true)
   assert.equal(isStopAnswer('AB-124', ['AB-123']), false)
   assert.equal(isStopAnswer('', ['']), false)
+  assert.ok(isStopAnswer('支払：法人カード', ['法人カード']))
+  assert.equal(isStopAnswer('R-0012', ['12']), false)
 })
 
 test('where it stopped is what the app last touched: a field, else what was pressed, never a move of the page', () => {
@@ -391,6 +394,18 @@ test('live: no reply in time: the run ends and its card asks, as before', async 
   assert.deepEqual(w.wiring.decide(COMPANY, RUN, { answer: ANSWER }), { ok: true })
 })
 
+test('live: stopped while the question is up: the run says it was stopped, and leaves no question behind', async () => {
+  const turn = new AbortController()
+  const w = world([ASK, PLAN], { live: true })
+  const working = w.work({ signal: turn.signal })
+  await until(() => asked(w) !== null)
+  turn.abort()
+  await working
+  assert.equal(asked(w), null)
+  assert.equal(w.wiring.previewCard('u-1', COMPANY, RUN)?.next, undefined)
+  assert.equal(w.seen.length, 1)
+})
+
 test('live: the run is kept while the person thinks; one that was let go meanwhile does nothing after the reply', async () => {
   let over = false
   const w = world([ASK, PLAN], { live: true, leaseMs: 30, continued: () => (over ? { kind: 'refused', code: 'BROWSER_RUN_ENDED', message: '' } as unknown as BrowserLinesAnswer : { kind: 'ok', value: {} }) })
@@ -403,19 +418,24 @@ test('live: the run is kept while the person thinks; one that was let go meanwhi
   assert.equal(w.seen.length, 1, 'the operator is not asked again')
 })
 
-test('live: not asked where nothing stands between the reply and a write (a pre-approved Skill, a server without the promise), nor in no consultation', async () => {
+test('live: not asked where nothing stands between the reply and a write (a pre-approved Skill, a server without the promise), in a trial, for a row of a list, nor outside a consultation', async () => {
   const preapproved = world([ASK], { live: true, needsApproval: false, skill: 'expenses' })
   await preapproved.work()
   const alone = world([ASK], { live: true })
   await alone.work({ conversationId: null })
   const noPromise = world([ASK], { live: true, promise: false })
   await noPromise.work()
+  for (const extra of [{ trial: true, skill: 'expenses' }, { row: { ended() {} } as never }]) {
+    const w = world([ASK], { live: true, skill: extra.trial ? 'expenses' : null })
+    await w.work(extra)
+    assert.equal(w.seen.length, 1)
+  }
   assert.deepEqual([preapproved.seen.length, alone.seen.length, noPromise.seen.length], [1, 1, 1])
 })
 
 for (const [kind, skill] of [['a one-off request', null], ['a Skill', 'expenses']] as const) {
   test(`live: after a reply during the work, the first write is shown whole and waits for ［書いてよい］ (${kind})`, async () => {
-    const plan = skill ? step({ do: 'plan', summary: '申請します', affects: '', values: [], unread: [] }) : PLAN
+    const plan = skill ? step({ do: 'plan', summary: '申請します', affects: '', values: [], unread: [] }) : PLAN_TWICE
     const w = world([plan, ASK, CLICK, CLICK, DONE], { live: true, skill, receipt: 'R-0001', bodies: ['{"a":"見本 花子","b":"12000"}', '{"a":"見本 花子"}'] })
     const working = w.work()
     await entrust(w)
@@ -427,7 +447,7 @@ for (const [kind, skill] of [['a one-off request', null], ['a Skill', 'expenses'
     assert.equal(w.writes.length, 0, 'nothing is sent before it')
     w.wiring.allow(COMPANY, FRAME_RUN, true)
     await working
-    assert.deepEqual(w.writes, ['permit'])
+    assert.deepEqual(w.writes, ['permit', 'permit'])
     assert.equal(askCard(w), null, 'asked once for one reply')
   })
 }
