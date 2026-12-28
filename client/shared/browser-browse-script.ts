@@ -399,7 +399,19 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
   // The context's words whole (never cut: a long row whose start stays the same after a re-sort must not pass), kept as a
   // short hash (FNV-1a, 32 bits); null when there is none.
   const hashOf = s => { let h = 0x811c9dc5; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619) } return h >>> 0 }
-  const ctxKey = el => { const c = contextOf(el); return c ? hashOf(textOf(c)) : null }
+  const ctxKey = el => { const c = contextOf(el) || (farTwins.has(el) ? farContextOf(el, farTwins.get(el)) : null); return c ? hashOf(textOf(c)) : null }
+  // A twin with no words near it (a box in deep wrappers, its heading in another column) is told apart by the nearest words
+  // further out, as long as no twin of it stands inside them too: by each such element, the others of its role and name.
+  const farTwins = new Map()
+  const farContextOf = (el, others) => {
+    const own = textOf(el)
+    for (let p = el.parentElement; p && p !== document.body && p !== document.documentElement; p = p.parentElement) {
+      if (others.some(o => p.contains(o))) return null
+      const t = textOf(p)
+      if (t && t !== own) return p
+    }
+    return null
+  }
   const itemSet = new Set(items.map(it => it.el))
   // The field being typed into (set by the checks before typing; read again once the page settled).
   let typing = null
@@ -415,9 +427,12 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
   // operator needs a row's words for. An empty name is no name.
   const names = new Map()
   for (const e of elements) if (e.name) names.set(e.name, (names.get(e.name) || 0) + 1)
+  const alike = new Map()
+  for (let i = 0; i < chosen.length; i++) { const k = elements[i].role + '\u0000' + elements[i].name; alike.set(k, (alike.get(k) || []).concat(chosen[i].el)) }
+  for (const same of alike.values()) if (same.length > 1) for (const el of same) if (!contextOf(el)) farTwins.set(el, same.filter(o => o !== el))
   for (let i = 0; i < chosen.length; i++) {
     const el = chosen[i].el, context = contextOf(el)
-    const was = { role: elements[i].role, name: elements[i].name, ctx: context ? hashOf(textOf(context)) : null }
+    const was = { role: elements[i].role, name: elements[i].name, ctx: ctxKey(el) }
     seen.set(el, was)
     if ((names.get(elements[i].name) || 0) > 1 && context) {
       const row = clean(textOf(context))
