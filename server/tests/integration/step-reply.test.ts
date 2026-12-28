@@ -482,6 +482,8 @@ describe('its AI asks a person', () => {
     await q.press(sato.userId, more.id)
     expect((await q.withThem()).length).toBe(1)
     await comes([mail.number], { threadId })
+    // The mailbox's read-in is one look; what it brought is weighed on the next.
+    await poll()
     expect([await q.withThem(), waits()[0]]).toEqual([[], [record, 'stopped', 'NEWER']])
   })
 })
