@@ -173,15 +173,46 @@ test('a write run that already sent a write: the question still first, but no an
   expectNoPageErrors(state)
 })
 
-for (const stop of ['decide', 'work', 'wrote', 'login', 'look', 'resume', 'blocked', 'fix', 'doubt', 'doubt-later']) {
+for (const stop of ['choose', 'write-in', 'decide', 'work', 'wrote', 'login', 'look', 'resume', 'blocked', 'fix', 'doubt', 'doubt-later']) {
   test(`the buttons on a stopped card are exactly those the consultation AI is told of (${stop})`, async ({ page }) => {
     await openPreview(page, 'browser-inspection-card', q({ stop }))
     await expect(page.locator('[role="status"]').first()).toBeVisible()
     const told = await page.evaluate(() => (window as unknown as { __buttons: string[] }).__buttons)
-    expect(told.length).toBe({ decide: 3, work: 3, fix: 2, doubt: 3 }[stop] ?? 1)
+    expect(told.length).toBe({ choose: 3, 'write-in': 4, decide: 3, work: 3, fix: 2, doubt: 3 }[stop] ?? 1)
+    // An option is its own button (the page's words, never among what the AI is told); ［答える］ stands once a line is written.
+    if (stop === 'write-in') return
+    if (stop === 'choose') { await expect(page.getByRole('button', { name: '銀行振込' })).toBeVisible(); return }
     await expect(page.getByRole('group').getByRole('button')).toHaveText(told)
   })
 }
+
+test('a question with options: one press on an option answers, the member\'s message holds neither the answer nor the question', async ({ page }) => {
+  const state = await openPreview(page, 'browser-inspection-card', q({ stop: 'choose' }))
+  const ask = page.locator('[data-stop-ask]')
+  await expect(ask).toContainText('サイトを操作中の AI')
+  await expect(ask).toContainText('返事を待っています（15:30 まで）')
+  await expect(ask).toContainText('パスワードや確認コードは入れないでください')
+  await expect(ask.getByRole('button', { name: 'そのまま進める' })).toHaveCount(0)
+  await expect(ask.getByRole('button', { name: '答える' })).toBeDisabled()
+  if (SCREENSHOTS) await ask.screenshot({ path: `${SCREENSHOTS}/stopped-choose.png` })
+  await ask.getByRole('button', { name: '法人カード' }).click()
+  await expect(ask).toContainText('相談に返事を送りました。')
+  expect(await calls(page)).toEqual([`decideBrowserStop bo_${'5d'.repeat(16)} answer:法人カード`])
+  expect(await said(page)).toEqual(['サイトを操作中の AI の質問に、カードで答えました。同じ頼みをもう一度進めてください。'])
+  expectNoPageErrors(state)
+})
+
+test('a question with no options: ［そのまま進める］ until a line is written, then ［答える］ (Enter too) sends it', async ({ page }) => {
+  const state = await openPreview(page, 'browser-inspection-card', q({ stop: 'write-in' }))
+  const ask = page.locator('[data-stop-ask]')
+  await expect(ask.getByRole('button', { name: 'そのまま進める' })).toBeVisible()
+  await ask.getByRole('textbox', { name: 'ほかの答え' }).fill('架空 花子')
+  await expect(ask.getByRole('button', { name: 'そのまま進める' })).toHaveCount(0)
+  await ask.getByRole('textbox', { name: 'ほかの答え' }).press('Enter')
+  await expect(ask).toContainText('相談に返事を送りました。')
+  expect(await calls(page)).toEqual([`decideBrowserStop bo_${'5d'.repeat(16)} answer:架空 花子`])
+  expectNoPageErrors(state)
+})
 
 test('［やめる］ on a stopped preview sends fixed words as the member\'s own message, once', async ({ page }) => {
   const state = await openPreview(page, 'browser-inspection-card', q({ stop: 'decide' }))

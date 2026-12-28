@@ -57,6 +57,8 @@ export type BrowserWriteReads = ElectronPort<'getBrowserWriteCard'>
 export type BrowserWriteAnswers = ElectronPort<'confirmBrowserWriteValue' | 'confirmBrowserWrite' | 'allowBrowserWrite' | 'pressBrowserWrite'>
 /** ［そのまま進める］／［やめる］ on a stopped card: its fixed answer, kept in main (agent-browser.md "The stopped card's answer"). */
 export type BrowserStopDecisions = ElectronPort<'decideBrowserStop'>
+/** `{ answer }`: what the person chose or wrote to the operator's question (main keeps it; it is in no message). */
+export type BrowserStopChoice = 'proceed' | 'stop' | 'login' | 'returned' | 'signedIn' | { answer: string }
 /** ［任せる］: the app writes the plan to the site; ［やめる］ (a write run's card): it does not. */
 export type BrowserWriteOutbound = ElectronPort<'runBrowserWrite' | 'cancelBrowserWrite'>
 
@@ -93,7 +95,7 @@ export function pressBrowserWrite(companyId: string, cardId: string, seq: number
   return answers.pressBrowserWrite(companyId, cardId, seq, pressed)
 }
 
-export function decideBrowserStop(companyId: string, cardId: string, choice: 'proceed' | 'stop' | 'login' | 'returned' | 'signedIn', decisions: BrowserStopDecisions = window.electronAPI) {
+export function decideBrowserStop(companyId: string, cardId: string, choice: BrowserStopChoice, decisions: BrowserStopDecisions = window.electronAPI) {
   return decisions.decideBrowserStop(companyId, cardId, choice)
 }
 
