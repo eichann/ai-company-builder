@@ -149,8 +149,10 @@ const pressView = (): BrowserWriteView['press'] => (PRESS && pressed === null ? 
 // `?result=receipt` | `unread` | `differ` | `unknown` | `running` (with `frame=1`): how a write run ended — a number from the
 // site, nothing read back, an amount read back otherwise, nobody knows — or one still going on. `fix=1`: with the ask to mend the draft.
 const RESULT = params.get('result')
+// `?for=1` (with `frame=1`): the work is for the record of a business step.
+const ABOUT = params.get('for') === '1' ? { about: { line: 'この作業は「架空商事の申し込み」のためです。' } } : {}
 function endedView(kind: string): BrowserWriteView {
-  const base = { title: 'ブラウザ操作：AI が書く作業', siteLabel: 'shiharai.example.test', values: [], sentences: ['支払いを1件頼みます', 'サイトへ書くこと：送る（作る・保存する） 1回まで'], addresses: ['書く先：/payments に送る（作る・保存する）：1回まで'], contentHash: null, message: null }
+  const base = { ...ABOUT, title: 'ブラウザ操作：AI が書く作業', siteLabel: 'shiharai.example.test', values: [], sentences: ['支払いを1件頼みます', 'サイトへ書くこと：送る（作る・保存する） 1回まで'], addresses: ['書く先：/payments に送る（作る・保存する）：1回まで'], contentHash: null, message: null }
   // ［済んでいた］ was pressed for one of two writes in doubt.
   if (kind === 'answered') return { ...base, phase: 'finished', card: null, readAt: null, result: { outcome: 'unknown', headline: BROWSER_WORK_CARD_WORDS.confirmedDone, done: ['POST /payments'], notDone: [], unknown: ['POST /payments'], byHand: [], confirm: null } }
   if (kind === 'running') return { ...base, phase: 'running', card: null, readAt: null, result: null }
@@ -166,6 +168,7 @@ function endedView(kind: string): BrowserWriteView {
   }
 }
 const frameView = (): BrowserWriteView => ({
+  ...ABOUT,
   title: 'ブラウザ操作：AI が書く作業', siteLabel: 'shop.example.test',
   phase: frameStep === 'ready' ? 'ready' : frameStep === 'running' ? 'running' : frameStep === 'cancelled' ? 'failed' : 'finished',
   values: [{ name: 'v1', label: '複製元', value: '秋のクーポン（番号 3001）', needsConfirm: false, confirmed: false }],

@@ -69,7 +69,7 @@ const FILL_LAST = ['unknown', 'cut', 'changed', 'unsaved', 'unsure'] as const
  */
 export const BROWSER_ANSWER_PROBLEMS = [
   'not-json', 'shape', 'keys', 'notes', 'reason', 'unlisted', 'ref', 'point', 'text', 'option', 'path', 'seconds', 'scroll', 'key', 'fill', 'fill-preview', 'done', 'stop',
-  'plan', 'plan-keys', 'plan-summary', 'plan-affects', 'plan-unread', 'plan-values', 'plan-value', 'plan-writes', 'plan-label',
+  'plan', 'plan-keys', 'plan-summary', 'plan-affects', 'plan-unread', 'plan-values', 'plan-value', 'plan-writes', 'plan-label', 'sends',
 ] as const
 export type BrowserAnswerProblem = typeof BROWSER_ANSWER_PROBLEMS[number]
 export const BROWSER_ANSWER_PROBLEM_WORDS: Readonly<Record<BrowserAnswerProblem, string>> = {
@@ -99,6 +99,7 @@ export const BROWSER_ANSWER_PROBLEM_WORDS: Readonly<Record<BrowserAnswerProblem,
   'plan-values': 'plan の values が一覧でないか、多すぎました（10個まで）',
   'plan-value': 'plan の values の1つが {"label":"…","value":"…"} の形ではありませんでした',
   'plan-writes': 'plan の writes が決まりに合いませんでした',
+  sends: '今回送る物と回数（sends）がないか、frames と合いませんでした。同じ答えに sends を付けて答え直してください',
   'plan-label': 'plan の values に、ファイルの呼び名（ファイル1 など）か「限られたフォルダ」が入っていました（入れる値は person.values のとおりに書く）',
 }
 /** A parser's problem as one of the fixed codes (anything else: `shape`). */

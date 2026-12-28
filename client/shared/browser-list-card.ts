@@ -2,6 +2,7 @@
  * A list's card as main hands it to the window, what the member may do on it, and the fixed words the consultation AI hears
  * (owner decision 2026-12-24, 案2; electron/features/browser/list-work.ts drives it). Pure.
  */
+import type { RecordLine } from './browser-for-record'
 import type { ListLook } from './browser-already-there'
 import type { ListEdits, ListPerson, ListRowStates, ListStop, ListTable } from './browser-list'
 
@@ -16,6 +17,8 @@ export const LIST_VERB = '入れる'
 
 export interface BrowserListView {
   title: string
+  /** The record of a business step it is for, in one line (browser-for-record.ts). */
+  about?: RecordLine
   siteLabel: string
   verb: string
   table: ListTable
@@ -95,7 +98,7 @@ export function readBrowserListAction(v: unknown): BrowserListAction | null {
 export const BROWSER_LIST_TOOL_WORDS = Object.freeze({
   // To the AI.
   started: (rows: number) => `${rows} 行の一覧のカードを相談に出しました。最初の 2 件は、係の AI がサイトに入れて送る前に止め、ユーザーがカードで 1 件ずつ確かめて押します。そのあと、残りを 1 枚の表で見て、まとめて任せるかをユーザーが決めます。このあとはアプリが進めるので、待たずに相談を続けてください。何件入ったかはカードに出ます（あなたには見えないので、推測して書かない）。`,
-  oneByOne: 'この PC では、どこまで入れたかを安全に残せないため、まとめては始めませんでした。サイトには何も書いていません。list を入れずに、1 行ずつ browser_work で頼んでください（1 件ごとに結果を確かめてから次へ進む）。そうしてよいか、先にユーザーに聞いてください。',
+  oneByOne: 'この PC では、どこまで入れたかを安全に残せないため、まとめては始めませんでした。サイトには何も書いていません。list を入れずに、1 行ずつ browser_work で頼んでください（1 件ごとに結果を確かめてから次へ進む。for_record は付けない。元の仕事は、全部済んだ後にユーザーがその画面で次へ進める）。そうしてよいか、先にユーザーに聞いてください。',
   badTable: (problem: string) => `この表は、まとめて入れられません：${problem}。サイトには何も書いていません。ユーザーにそう伝えてください。`,
   tooManyRows: (rows: number, max: number) => `この表は ${rows} 行あります。一度に頼めるのは ${max} 行までです。サイトには何も書いていません。表を分けてもらうよう、ユーザーに伝えてください。`,
   noColumn: (column: string) => `list の columns の「${column}」という見出しが、表にありません。サイトには何も書いていません。表の見出しをそのまま書いて、もう一度呼んでください。`,

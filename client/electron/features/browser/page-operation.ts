@@ -10,7 +10,7 @@ import {
   BROWSER_BROWSE_LIMITS as BL, aimedAction, browseHistoryEntry, browserAllUnread, browserPageAsksSignIn, browseLogStep, fieldNow, pageWithScreen, typedIn,
   type BrowserFillLost, type BrowserBrowseAction, type BrowserBrowseHistoryEntry, type BrowserBrowseSurface, type BrowserOperatorImage, type BrowserPageSnapshot, type BrowserTypedNow,
 } from '../../../shared/browser-browse'
-import { workRetrySentence, workValueNamed, type WorkAnswer } from '../../../shared/browser-frame-writes'
+import { workRetrySentence, workValueNamed, type PlanTimes, type WorkAnswer } from '../../../shared/browser-frame-writes'
 import type { WorkEnd, WorkStopReason, WriterHalt } from '../../../shared/browser-work-outcome'
 import { answerProblemOf, type BrowserTrailFill, type OperatorTrailRecorder } from '../../../shared/browser-operator-trail'
 import { operatorAnswerText, readFillAnswer, type BrowserFillField } from '../../../shared/browser-operator-answer'
@@ -48,7 +48,9 @@ export interface PageTask {
   /** The person's own values: `<<値N>>` types the N-th. */
   values: ReadonlyArray<{ label: string; value: string }>
   material(turn: PageOperationTurn): unknown
-  read(text: string, page: BrowserPageSnapshot): { answer: WorkAnswer; notes?: string; reason?: string; unlisted?: string } | { problem: string }
+  read(text: string, page: BrowserPageSnapshot): { answer: WorkAnswer; notes?: string; reason?: string; unlisted?: string; sends?: PlanTimes[] } | { problem: string }
+  /** This time's send count, once one whole answer that carries it was read (a fill's fields, every one). */
+  sendCount?(said: PlanTimes[]): void
   /**
    * Whether `text` the operator would put into the site — typed, an address it goes to, a value of its plan — carries one
    * of the work's file labels or 「限られたフォルダ」 (`carriesFileLabel`): never done; absent: no files.
@@ -352,6 +354,7 @@ async function operate(o: PageOperation, saw: (page: BrowserPageSnapshot) => voi
       return { kind: 'end', reason: 'bad-answer', end: stopped('operator') }
     }
     retry = null
+    if (parsed.sends) o.task.sendCount?.(parsed.sends)
     if (parsed.notes !== undefined) notes = parsed.notes
     o.record.trail.notes(parsed.notes)
     o.record.trail.unlisted(parsed.unlisted)

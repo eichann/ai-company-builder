@@ -18,6 +18,7 @@
  * - a `{made}` frame takes only an id this run's maker write returned and the server recorded (none read, none written).
  */
 import { BROWSER_OPERATOR_REFUSED_WORDS, type BrowserOperatorRefusal } from '../shared/browser-operator'
+import { readFillAnswer } from '../shared/browser-operator-answer'
 import type { OwnWords } from '../shared/own-words'
 import type { ChoiceQuestion, ChoiceResult } from '../shared/choice-prompt'
 import { test } from 'node:test'
@@ -27,7 +28,7 @@ import assert from 'node:assert/strict'
 import {
   workPlanAddresses, workPlanSentences, workWordsShown, BROWSER_WORK_CARD_WORDS as CW, BROWSER_WORK_LIMITS, WORK_NOT_PRESSED_WHILE_SENDING, WORK_PERSON_SENDS, WORK_LABEL_NOT_TYPED, WORK_PREVIEW_FILES, WORK_VALUE_NOT_TYPED, BROWSER_WORK_WORDS as W, afterReadAddress, beforeReadAddress, createdIdOf, frameRequestFor, parseWorkAnswer, readBackUnchanged,
   WORK_WRITE_SENDING, WORK_WRITE_SENDING_WORDS, WORK_WRITE_WHY_WORDS, WORK_WRITE_WORDS, workPersonPressed, pickFrame, readBackLanded, readBackStillBefore, readHeldWrite, sentBodyWhole, sentFields, workMaterial, workFrameOf, workRefusedWriteLine, workResultCard, workRetrySentence, workStopNext, workWordsForAi, 
-  type HeldBody, type HeldPageWrite, type HeldPageWriteAnswer, type WorkFrame,
+  type HeldBody, type HeldPageWrite, type HeldPageWriteAnswer, type PlanTimes, type WorkFrame,
   BROWSER_TRIAL_WORDS as TW, SENT_EMPTY_FOR_AI, workTrialCard, workTrialSeenOf, workWindowSend,
 } from '../shared/browser-frame-writes'
 import { cardChecks } from '../src/features/browser-plans/model'
@@ -43,7 +44,7 @@ import { BROWSER_SKILL_DRAFT_WORDS } from '../../shared/core/browser-skill-draft
 import type { EnteredField } from '../shared/browser-entered'
 import { browserPromiseState } from '../../shared/core/browser-run-promise'
 import { BROWSER_FRAME_RUN_TIMES, BROWSER_RUN_BUDGETS } from '../../shared/core/browser-run-budget'
-import { createFrameWriter, type AfterSendLook, type FrameWritesApi } from '../electron/features/browser/frame-writes'
+import { createFrameWriter, type AfterSendLook, type FrameWriterDeps, type FrameWritesApi } from '../electron/features/browser/frame-writes'
 import { trialStopOf, wireBrowserWork, type BrowserWorkRow } from '../electron/features/browser/work'
 import { createCarriedValues, workWithCarried } from '../electron/features/browser/carried-values'
 import { CARRIED_WORDS, type WorkValue } from '../shared/browser-carried'
@@ -166,6 +167,27 @@ test('a plan\'s slips of form are taken where that is safe: a Skill run\'s write
   assert.ok('answer' in skill && skill.answer.do === 'plan' && skill.answer.writes === null)
   assert.deepEqual(parseWorkAnswer(plan({ writes: null }), { ...ctx, adhoc: true }), { problem: 'plan-writes' })
   assert.deepEqual(parseWorkAnswer(plan({ writes: [] }), { ...ctx, adhoc: false }), { problem: 'plan-writes' })
+  // What this time is about, of the procedure's own writes: each once, never more than may still go; where it is counted, never left out.
+  const frames = [{ frame: 1, left: 1 }, { frame: 2, left: 3 }]
+  const times = (writes: unknown, counted = true) => parseWorkAnswer(plan({ writes }), { ...ctx, adhoc: false, frames, counted })
+  const said = times([{ frame: 2, times: 3 }])
+  assert.deepEqual('answer' in said && said.answer.do === 'plan' && said.answer.times, [{ frame: 2, times: 3 }])
+  for (const bad of [null, [], [{ frame: 2, times: 4 }], [{ frame: 2, times: 0 }], [{ frame: 3, times: 1 }], [{ frame: 1, times: 1 }, { frame: 1, times: 1 }], [{ frame: 1 }]]) assert.deepEqual(times(bad), { problem: 'plan-writes' }, JSON.stringify(bad))
+  assert.ok('answer' in times(null, false))
+  // A work whose start asked nobody: its first answer says it, a fill's too; a stop owes none, and where nobody asked it is no key.
+  const work = { ...ctx, phase: 'work' as const, adhoc: false, frames }
+  const wait = (over: object = {}) => JSON.stringify({ do: 'wait', seconds: 1, ...over }), sends = [{ frame: 2, times: 2 }]
+  assert.deepEqual(parseWorkAnswer(wait(), { ...work, sends: 'owed' }), { problem: 'sends' })
+  assert.deepEqual(parseWorkAnswer(wait({ sends: [{ frame: 2, times: 9 }] }), { ...work, sends: 'owed' }), { problem: 'sends' })
+  const first = parseWorkAnswer(wait({ sends }), { ...work, sends: 'owed' })
+  assert.deepEqual('answer' in first && [first.answer.do, first.sends], ['wait', sends])
+  assert.ok(!('sends' in parseWorkAnswer(wait({ sends }), { ...work, sends: 'said' })))
+  const page = { ...snapshot(''), elements: snapshot('').elements }
+  const box = page.elements.find(e => e.role === 'textbox')!
+  const fill = readFillAnswer(JSON.stringify({ do: 'fill', fields: [{ ref: box.ref, text: '冬' }], sends }), one => parseWorkAnswer(one, { ...work, snapshot: page, sends: 'owed' }), false)
+  assert.ok(fill && 'fields' in fill, JSON.stringify(fill))
+  assert.deepEqual(parseWorkAnswer(wait({ sends }), work), { problem: 'keys' })
+  assert.ok('answer' in parseWorkAnswer(JSON.stringify({ do: 'stop', why: 'not-found', unread: [], question: null }), { ...work, sends: 'owed' }))
   // Overlong words for the card are cut to their caps (the long action list of the production trial), never refused.
   const long = parseWorkAnswer(plan({ summary: 'あ'.repeat(1500), affects: 'い'.repeat(600), values: [{ label: 'う'.repeat(50), value: `${'え'.repeat(300)}末尾` }] }), { ...ctx, adhoc: false })
   assert.ok('answer' in long && long.answer.do === 'plan')
@@ -241,7 +263,7 @@ function held(site: Site, method: string, path: string, contentType: string, bod
   }
 }
 
-function writerWorld(frames: WorkFrame[], over: { permit?: (n: number) => Promise<BrowserLinesAnswer>; report?: () => Promise<BrowserLinesAnswer> } = {}) {
+function writerWorld(frames: WorkFrame[], over: { permit?: (n: number) => Promise<BrowserLinesAnswer>; report?: () => Promise<BrowserLinesAnswer>; thisTime?: () => readonly PlanTimes[] | null; readAgain?: FrameWriterDeps['readAgain'] } = {}) {
   const calls: string[] = []
   let permits = 0
   const api: FrameWritesApi = {
@@ -253,7 +275,10 @@ function writerWorld(frames: WorkFrame[], over: { permit?: (n: number) => Promis
     async frameReport(_c, _r, body) { calls.push(`report ${body.write} ${body.result}${body.created !== undefined ? ` created=${body.created}` : ''}`); return over.report ? over.report() : { kind: 'ok', value: {} } },
   }
   let going = true
-  const writer = createFrameWriter({ companyId: COMPANY, runId: FRAME_RUN, host: HOST, frames, api, going: () => going, stepsSoFar: () => 0 })
+  const writer = createFrameWriter({
+    companyId: COMPANY, runId: FRAME_RUN, host: HOST, frames, api, going: () => going, stepsSoFar: () => 0,
+    ...(over.thisTime ? { thisTime: over.thisTime } : {}), ...(over.readAgain ? { readAgain: over.readAgain } : {}),
+  })
   return { writer, calls, stop: () => { going = false } }
 }
 
@@ -343,6 +368,31 @@ test('a write the site refused (a 4xx) is `site-refused`: told refused, the page
   assert.deepEqual(writer.records().map(r => [r.outcome, r.status]), [['site-refused', 422], ['done', null], ['refused', null]])
   assert.deepEqual(writer.log().map(l => l.outcome), ['site-refused', 'done', 'refused'])
   assert.equal(browserRunWritesProblem(writer.log(), 0), null)
+})
+
+test('this time\'s count is not spent by a refused write read back as unsaved, but is spent while that is unconfirmed', async () => {
+  for (const unchanged of [true, false]) {
+    const site: Site = { requests: [], answer: n => (n === 1 ? { status: 422, body: '{"errors":{"name":"required"}}' } : ok201()) }
+    const { writer } = writerWorld([frame({ max: 2, left: 2 })], {
+      thisTime: () => [{ frame: 1, times: 1 }],
+      readAgain: async () => (unchanged ? 'unchanged' : null),
+    })
+    assert.equal((await writer.hold(held(site, 'POST', '/coupons', FORM, 'name='))).kind, 'fulfill')
+    assert.equal((await writer.hold(held(site, 'POST', '/coupons', FORM, 'name=a'))).kind, unchanged ? 'fulfill' : 'fail')
+    assert.deepEqual(site.requests, unchanged ? ['POST /coupons name=', 'POST /coupons name=a'] : ['POST /coupons name='])
+    assert.deepEqual(writer.records().map(r => r.outcome), unchanged ? ['site-refused', 'done'] : ['site-refused', 'refused'])
+  }
+})
+
+test('this time\'s remaining count chooses among the frames one write fits', async () => {
+  const site: Site = { requests: [], answer: ok201 }
+  const { writer, calls } = writerWorld([frame({ frame: 1, path: '/coupons/{n}', max: 1, left: 1 }), frame({ frame: 2, path: '/coupons/{x}', max: 1, left: 1 })], {
+    thisTime: () => [{ frame: 2, times: 1 }],
+  })
+  assert.equal((await writer.hold(held(site, 'POST', '/coupons/12', FORM, 'name=a'))).kind, 'fulfill')
+  assert.deepEqual(site.requests, ['POST /coupons/12 name=a'])
+  assert.ok(calls[0]?.startsWith('permit 2 '), JSON.stringify(calls))
+  assert.equal(writer.records()[0].frame, 2)
 })
 
 test('a write the site answered is kept with its target as the server keys it, the method the site acts on with it; one without an answer has none', async () => {

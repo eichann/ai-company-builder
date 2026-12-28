@@ -5,6 +5,7 @@
 //
 // The server's one-time approval value stays in here: never in a view, a tool's answer or a log. Everything is this app's
 // memory, per signed-in member. What a card says of the writes is read from the run's outcome (browser-work-outcome.ts).
+import type { RecordLine } from '../../../shared/browser-for-record'
 import type { BrowserBrowseSurface, BrowserOperatorImage } from '../../../shared/browser-browse'
 import {
   BROWSER_TRIAL_WORDS as TW, BROWSER_WORK_CARD_WORDS as CW, BROWSER_WORK_WORDS as W, pressMoneyText, workCardButtons, workPreviewStoppedCard, workRefusedWords, workValueNamed, workWriteLine,
@@ -42,6 +43,8 @@ export interface WorkRequest {
   signIn: number
   userId: string; companyId: string; host: string; conversationId: string | null
   follows: string | null; trial: boolean; task: string
+  /** The record the work is for, in one line as it stands now (for-record.ts). */
+  about?: () => RecordLine
 }
 
 /** What a run's card starts with; the rest is empty until the run says so. */
@@ -69,6 +72,7 @@ interface Entry {
   /** The member's own values the work may type (whole), for the card. */
   mine: WorkValue[]
   sentences: string[]
+  about?: () => RecordLine
   /** Where it writes and reads, address by address (folded on the card). */
   addresses?: string[]
   planHash: string | null
@@ -216,7 +220,7 @@ const ownValueShown = (value: string, mine: ReadonlyArray<{ label: string; value
 }
 
 /** What of a card's state is shown; what it waits with (the approval value, the presses' answers) is not in it. */
-export type WorkCardShown = Pick<Entry, 'host' | 'phase' | 'values' | 'mine' | 'sentences' | 'addresses' | 'planHash' | 'card' | 'readAt' | 'message' | 'result' | 'inDoubt' | 'trails' | 'next' | 'screen' | 'fixDraft' | 'ask' | 'press'>
+export type WorkCardShown = Pick<Entry, 'host' | 'phase' | 'values' | 'mine' | 'sentences' | 'addresses' | 'planHash' | 'card' | 'readAt' | 'message' | 'result' | 'inDoubt' | 'trails' | 'next' | 'screen' | 'fixDraft' | 'ask' | 'press' | 'about'>
 
 /** The card as the member sees it at the time `at` (ms), with the 催促 as they stand. Pure: the card's owner reads both. */
 export function workCardView(e: WorkCardShown, at: number, reminders: ReminderCard | undefined): BrowserWriteView {
@@ -224,7 +228,7 @@ export function workCardView(e: WorkCardShown, at: number, reminders: ReminderCa
   const result = e.result && e.inDoubt ? { ...e.result, confirm: doubtAskedAt(e.inDoubt, at) } : e.result
   return {
     title: CW.title, siteLabel: e.host, phase: e.phase, values: e.values.map((v, i) => ({ name: `v${i + 1}`, label: v.label, value: ownValueShown(v.value, e.mine), needsConfirm: false, confirmed: false })),
-    sentences: [...e.sentences], ...(e.addresses?.length ? { addresses: [...e.addresses] } : {}), card: e.card, readAt: e.readAt, contentHash: e.phase === 'ready' ? e.planHash : null, message: e.message,
+    sentences: [...e.sentences], ...(e.about ? { about: e.about() } : {}), ...(e.addresses?.length ? { addresses: [...e.addresses] } : {}), card: e.card, readAt: e.readAt, contentHash: e.phase === 'ready' ? e.planHash : null, message: e.message,
     result, ...(e.phase === 'ready' ? { cancellable: true } : {}), ...trailOf(e.trails), ...(e.next ? { next: e.next, ...(e.screen ? { screen: e.screen } : {}) } : {}),
     ...(e.ask ? { ask: { does: e.ask.does, address: e.ask.address, items: [...e.ask.items], ...(e.ask.unseen ? { unseen: e.ask.unseen.map(u => ({ ...u })) } : {}) } } : {}), ...(e.fixDraft ? { fixDraft: true as const } : {}),
     ...(e.press ? { press: { seq: e.press.seq, does: e.press.does, address: e.press.address, verb: e.press.verb, items: e.press.items.map(i => ({ ...i })) } } : {}),
@@ -388,7 +392,7 @@ export function createWorkCards(deps: WorkCardsDeps) {
   function open(of: WorkRequest, start: CardStart) {
     const e: Entry = {
       values: [], mine: [], planHash: null, approvalToken: null, trails: [], ...start,
-      userId: of.userId, companyId: of.companyId, host: of.host, conversationId: of.conversationId,
+      userId: of.userId, companyId: of.companyId, host: of.host, conversationId: of.conversationId, about: of.about,
       card: null, readAt: null, message: null, result: null, decide: null, inDoubt: null, doubtSettled: null, pressing: null, next: null, screen: null,
     }
     if (of.signIn === signIn) keep(e)

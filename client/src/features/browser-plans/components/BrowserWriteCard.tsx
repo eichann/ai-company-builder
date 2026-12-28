@@ -146,6 +146,7 @@ export const BrowserWriteCard = memo(function BrowserWriteCard({ companyId, card
   const times = computedTimes(mine, dayTime)
   const addresses = view.addresses || times ? <>{times && <MoreSection title={CARRIED_WORDS.cardCalcTimes}>{times}</MoreSection>}{view.addresses && <MoreSection title={W.planAddresses}>{view.addresses.join('\n')}</MoreSection>}</> : null
   const plan = view.sentences.length > 0 ? <MoreSection title={result ? W.wasToDo : W.willDo}>{view.sentences.join('\n')}</MoreSection> : null
+  const forRecord = view.about ? <p data-for-record className="mt-3 break-words text-body text-text">{view.about.line}</p> : null
   const reminderPorts = reminders?.ports
 
   // A write the person sends from ACB (confirm: person): what will be sent, row by row as the page holds it, the rows they
@@ -154,7 +155,7 @@ export const BrowserWriteCard = memo(function BrowserWriteCard({ companyId, card
   // fingerprint is the one pressed.
   if (view.press) {
     return (
-      <PressAsk key={view.press.seq} label={view.title} press={view.press} site={view.siteLabel} mine={mine} readAt={dayTime} written={wait?.written() ?? null} until={until} problem={problem} busy={busy} blockRef={waitRef} reminders={reminders}
+      <PressAsk key={view.press.seq} label={view.title} press={view.press} site={view.siteLabel} mine={mine} readAt={dayTime} written={wait?.written() ?? null} until={until} problem={problem} busy={busy} blockRef={waitRef} reminders={reminders} about={forRecord}
         onAnswer={(pressed, choice) => sendPress(view.press!.seq, pressed, choice)}
         more={<>
           {view.sentences[0] && <MoreSection title={W.aiWords}>{view.sentences[0]}</MoreSection>}
@@ -183,6 +184,7 @@ export const BrowserWriteCard = memo(function BrowserWriteCard({ companyId, card
         others={<Button disabled={busy} onClick={() => answer(false)}>{WW.askDeny}</Button>}
         note={`${alone ? UW.waits : WW.askNote}${until ?? ''}`}
         more={<><MoreSection title={W.address}>{`${view.siteLabel}${view.ask.address}`}</MoreSection>{plan}{addresses}{trail}</>}>
+        {forRecord}
         {values}
       </InfoCard>
     )
@@ -220,6 +222,7 @@ export const BrowserWriteCard = memo(function BrowserWriteCard({ companyId, card
         </> : undefined}
         note={confirm ? (confirm.canNow ? W.confirmUnknown : confirm.from ? W.confirmAt(time(confirm.from)) : undefined) : undefined}
         more={<>{!split && lists}{!confirm && <List heading={W.unknownList} items={result.unknown} />}<List heading={W.byHandList} items={result.byHand} />{plan}{preview.length > 0 && <Headed heading={W.previewValues} values={preview} />}{read}{addresses}{trail}</>}>
+        {forRecord}
         {/* A stopped run: what it asks first (the operator's question with its two answers), then why it stopped, once. */}
         {next && <StopAsk next={next} companyId={companyId} cardId={cardId} host={view.siteLabel} say={say} screen={view.screen} decisions={ports.decisions} blockRef={stopRef} />}
         {asks && <p role="status" className="mt-3 text-body text-text-muted">{result.headline}</p>}
@@ -257,6 +260,7 @@ export const BrowserWriteCard = memo(function BrowserWriteCard({ companyId, card
       others={ready && view.cancellable ? <Button disabled={busy} onClick={() => press(() => (ports.outbound ? cancelBrowserWrite(companyId, cardId, ports.outbound) : cancelBrowserWrite(companyId, cardId)))}>{W.cancel}</Button> : undefined}
       note={ready ? until ?? undefined : undefined}
       more={addresses || trail ? <>{addresses}{trail}</> : undefined}>
+      {forRecord}
       {view.sentences.length > 1 && <ul aria-label={W.willDo} className="mt-3 space-y-1 text-body text-text">{view.sentences.slice(1).map((s, i) => <li key={i} className="break-words">{s}</li>)}</ul>}
       {confirming && <>
         <p className="mt-3 text-small text-text-muted">{W.aiProposed}</p>
