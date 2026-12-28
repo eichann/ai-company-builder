@@ -399,7 +399,51 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
   // The context's words whole (never cut: a long row whose start stays the same after a re-sort must not pass), kept as a
   // short hash (FNV-1a, 32 bits); null when there is none.
   const hashOf = s => { let h = 0x811c9dc5; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619) } return h >>> 0 }
-  const ctxKey = el => { const c = contextOf(el), words = c ? textOf(c) : farTwins.has(el) ? farWordsOf(el, farTwins.get(el)) : null; return words === null ? null : hashOf(words) }
+  // **A control in a form one is filling** says which one it is by the form's title and headings and which fields it has, not
+  // by every word in it: a form writes text of its own while it waits (a save's time, a count, a message beside a field),
+  // and by all its words every button in it would be another thing each time it is looked at. A form: the dialog or <form>
+  // around it — else the words' own container — that holds two or more fields one fills (a question with one box, or with
+  // none, is not one: its words are what is asked). Only for a control whose role and name no other listed one has (twins
+  // are told apart by what stands around them), and never one in a row or a list item.
+  const FILLS = 'input:not([type=hidden]):not([type=button]):not([type=submit]):not([type=reset]):not([type=image]), textarea, select, [role=combobox], [role=textbox], [role=radio], [role=checkbox], [contenteditable=""], [contenteditable=true], [contenteditable=plaintext-only]'
+  const BOUNDARY = 'form, dialog, [role=dialog], [role=alertdialog], [aria-modal="true"]'
+  const HEADING = ['h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'legend', '[role=heading]'].map(h => ':scope > ' + h + ', :scope > * > ' + h).join(', ')
+  // Its fields, a group of radios as the one question it is.
+  // Asked through the prototype: a form's field named like a method stands in its place on the form itself.
+  const allOf = (el, selector) => Element.prototype.querySelectorAll.call(el, selector)
+  const fieldsOf = form => {
+    const found = new Map()
+    for (const f of allOf(form, FILLS)) if (visible(f)) found.set(f.getAttribute('type') === 'radio' && f.getAttribute('name') ? 'radio ' + f.getAttribute('name') : f, f)
+    return Array.from(found.values())
+  }
+  const formOf = el => {
+    if (el.parentElement && el.parentElement.closest(ROW)) return null
+    const around = el.parentElement ? el.parentElement.closest(BOUNDARY) : null
+    const form = around || contextOf(el)
+    // Boxes that are only ticked do not make a form: what they are ticked about is in the words.
+    if (!form || form === document.body || fieldsOf(form).filter(f => roleOf(f) !== 'checkbox').length < 2) return null
+    // The words right around it may name a record (a card with its one button): kept, unless they are the form's own, a
+    // field's (one field, nothing to press beside it) or a part of the form with fields of its own.
+    const near = contextOf(el)
+    if (!near || Node.prototype.contains.call(near, form)) return form
+    const held = fieldsOf(near).length
+    return held >= 2 || (held === 1 && !allOf(near, 'button, a[href], [role=button]').length) ? form : null
+  }
+  const formWords = (el, form) => {
+    const titled = (attrOf(form, 'aria-labelledby') || '').split(/\s+/).map(id => id && document.getElementById(id))
+    const said = [clean(attrOf(form, 'aria-label') || titled.map(n => (n ? textOf(n) : '')).join(' '))]
+    for (let p = el.parentElement; p; p = p === form ? null : p.parentElement) for (const h of allOf(p, HEADING)) said.push(textOf(h))
+    // Of the fields, what they are alone: never a label (a count may stand in it), what they hold or what they offer.
+    return JSON.stringify([said, fieldsOf(form).map(f => [f.tagName, f.getAttribute('type'), f.getAttribute('name')])])
+  }
+  // The controls no other listed one shares a role and a name with (set with each snapshot).
+  const alone = new Set()
+  const ctxKey = el => {
+    const form = alone.has(el) ? formOf(el) : null
+    if (form) return hashOf('form ' + formWords(el, form))
+    const c = contextOf(el), words = c ? textOf(c) : farTwins.has(el) ? farWordsOf(el, farTwins.get(el)) : null
+    return words === null ? null : hashOf(words)
+  }
   // A twin with no words near it (a box in deep wrappers, its heading in another column) is told apart by the words further
   // out: all of its own part of the page (the widest element around it that holds no twin), and all of the widest one that
   // does not hold them all (a block's heading over several of them). Twins that say the same in both are not told apart.
@@ -434,7 +478,10 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
   for (const e of elements) if (e.name) names.set(e.name, (names.get(e.name) || 0) + 1)
   const alike = new Map()
   for (let i = 0; i < chosen.length; i++) { const k = elements[i].role + '\u0000' + elements[i].name; alike.set(k, (alike.get(k) || []).concat(chosen[i].el)) }
-  for (const same of alike.values()) if (same.length > 1) for (const el of same) if (!contextOf(el)) farTwins.set(el, same)
+  for (const same of alike.values()) {
+    if (same.length === 1) alone.add(same[0])
+    else for (const el of same) if (!contextOf(el)) farTwins.set(el, same)
+  }
   for (let i = 0; i < chosen.length; i++) {
     const el = chosen[i].el, context = contextOf(el)
     const was = { role: elements[i].role, name: elements[i].name, ctx: ctxKey(el) }
