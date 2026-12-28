@@ -28,7 +28,7 @@ import assert from 'node:assert/strict'
 import {
   workPlanAddresses, workPlanSentences, workWordsShown, BROWSER_WORK_CARD_WORDS as CW, BROWSER_WORK_LIMITS, WORK_NOT_PRESSED_WHILE_SENDING, WORK_PERSON_SENDS, WORK_LABEL_NOT_TYPED, WORK_PREVIEW_FILES, WORK_VALUE_NOT_TYPED, BROWSER_WORK_WORDS as W, afterReadAddress, beforeReadAddress, createdIdOf, frameRequestFor, parseWorkAnswer, readBackUnchanged,
   WORK_WRITE_SENDING, WORK_WRITE_SENDING_WORDS, WORK_WRITE_WHY_WORDS, WORK_WRITE_WORDS, workPersonPressed, pickFrame, readBackLanded, readBackStillBefore, readHeldWrite, sentBodyWhole, sentFields, workMaterial, workFrameOf, workRefusedWriteLine, workResultCard, workRetrySentence, workStopNext, workWordsForAi, 
-  type HeldBody, type HeldPageWrite, type HeldPageWriteAnswer, type WorkFrame,
+  type HeldBody, type HeldPageWrite, type HeldPageWriteAnswer, type PlanTimes, type WorkFrame,
   BROWSER_TRIAL_WORDS as TW, SENT_EMPTY_FOR_AI, workTrialCard, workTrialSeenOf, workWindowSend,
 } from '../shared/browser-frame-writes'
 import { cardChecks } from '../src/features/browser-plans/model'
@@ -44,7 +44,7 @@ import { BROWSER_SKILL_DRAFT_WORDS } from '../../shared/core/browser-skill-draft
 import type { EnteredField } from '../shared/browser-entered'
 import { browserPromiseState } from '../../shared/core/browser-run-promise'
 import { BROWSER_FRAME_RUN_TIMES, BROWSER_RUN_BUDGETS } from '../../shared/core/browser-run-budget'
-import { createFrameWriter, type AfterSendLook, type FrameWritesApi } from '../electron/features/browser/frame-writes'
+import { createFrameWriter, type AfterSendLook, type FrameWriterDeps, type FrameWritesApi } from '../electron/features/browser/frame-writes'
 import { trialStopOf, wireBrowserWork, type BrowserWorkRow } from '../electron/features/browser/work'
 import { createCarriedValues, workWithCarried } from '../electron/features/browser/carried-values'
 import { CARRIED_WORDS, type WorkValue } from '../shared/browser-carried'
@@ -263,7 +263,7 @@ function held(site: Site, method: string, path: string, contentType: string, bod
   }
 }
 
-function writerWorld(frames: WorkFrame[], over: { permit?: (n: number) => Promise<BrowserLinesAnswer>; report?: () => Promise<BrowserLinesAnswer> } = {}) {
+function writerWorld(frames: WorkFrame[], over: { permit?: (n: number) => Promise<BrowserLinesAnswer>; report?: () => Promise<BrowserLinesAnswer>; thisTime?: () => readonly PlanTimes[] | null; readAgain?: FrameWriterDeps['readAgain'] } = {}) {
   const calls: string[] = []
   let permits = 0
   const api: FrameWritesApi = {
@@ -275,7 +275,10 @@ function writerWorld(frames: WorkFrame[], over: { permit?: (n: number) => Promis
     async frameReport(_c, _r, body) { calls.push(`report ${body.write} ${body.result}${body.created !== undefined ? ` created=${body.created}` : ''}`); return over.report ? over.report() : { kind: 'ok', value: {} } },
   }
   let going = true
-  const writer = createFrameWriter({ companyId: COMPANY, runId: FRAME_RUN, host: HOST, frames, api, going: () => going, stepsSoFar: () => 0 })
+  const writer = createFrameWriter({
+    companyId: COMPANY, runId: FRAME_RUN, host: HOST, frames, api, going: () => going, stepsSoFar: () => 0,
+    ...(over.thisTime ? { thisTime: over.thisTime } : {}), ...(over.readAgain ? { readAgain: over.readAgain } : {}),
+  })
   return { writer, calls, stop: () => { going = false } }
 }
 
@@ -365,6 +368,31 @@ test('a write the site refused (a 4xx) is `site-refused`: told refused, the page
   assert.deepEqual(writer.records().map(r => [r.outcome, r.status]), [['site-refused', 422], ['done', null], ['refused', null]])
   assert.deepEqual(writer.log().map(l => l.outcome), ['site-refused', 'done', 'refused'])
   assert.equal(browserRunWritesProblem(writer.log(), 0), null)
+})
+
+test('this time\'s count is not spent by a refused write read back as unsaved, but is spent while that is unconfirmed', async () => {
+  for (const unchanged of [true, false]) {
+    const site: Site = { requests: [], answer: n => (n === 1 ? { status: 422, body: '{"errors":{"name":"required"}}' } : ok201()) }
+    const { writer } = writerWorld([frame({ max: 2, left: 2 })], {
+      thisTime: () => [{ frame: 1, times: 1 }],
+      readAgain: async () => (unchanged ? 'unchanged' : null),
+    })
+    assert.equal((await writer.hold(held(site, 'POST', '/coupons', FORM, 'name='))).kind, 'fulfill')
+    assert.equal((await writer.hold(held(site, 'POST', '/coupons', FORM, 'name=a'))).kind, unchanged ? 'fulfill' : 'fail')
+    assert.deepEqual(site.requests, unchanged ? ['POST /coupons name=', 'POST /coupons name=a'] : ['POST /coupons name='])
+    assert.deepEqual(writer.records().map(r => r.outcome), unchanged ? ['site-refused', 'done'] : ['site-refused', 'refused'])
+  }
+})
+
+test('this time\'s remaining count chooses among the frames one write fits', async () => {
+  const site: Site = { requests: [], answer: ok201 }
+  const { writer, calls } = writerWorld([frame({ frame: 1, path: '/coupons/{n}', max: 1, left: 1 }), frame({ frame: 2, path: '/coupons/{x}', max: 1, left: 1 })], {
+    thisTime: () => [{ frame: 2, times: 1 }],
+  })
+  assert.equal((await writer.hold(held(site, 'POST', '/coupons/12', FORM, 'name=a'))).kind, 'fulfill')
+  assert.deepEqual(site.requests, ['POST /coupons/12 name=a'])
+  assert.ok(calls[0]?.startsWith('permit 2 '), JSON.stringify(calls))
+  assert.equal(writer.records()[0].frame, 2)
 })
 
 test('a write the site answered is kept with its target as the server keys it, the method the site acts on with it; one without an answer has none', async () => {

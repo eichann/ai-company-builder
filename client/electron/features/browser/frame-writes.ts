@@ -280,6 +280,8 @@ export function createFrameWriter(deps: FrameWriterDeps) {
   const makers = new Set(deps.frames.map(f => browserMadeFrom(f.path)).filter((n): n is number => n !== null))
   /** Each frame's units when this run began: how many this run itself has taken since (`thisTime` is of this run alone). */
   const leftAtStart = new Map(deps.frames.map(f => [f.frame, f.left]))
+  /** Writes of each frame proven not saved after the site refused them: they do not spend this time's count. */
+  const unsaved = new Map<number, number>()
 
   /** Every id this run's done writes made, as the server recorded it (the promise's "a target this run made"). */
   const madeAll = new Set<string>()
@@ -346,6 +348,23 @@ export function createFrameWriter(deps: FrameWriterDeps) {
     return false
   }
 
+  /**
+   * The frame choice with this time's count applied as each frame's remaining number: a frame it does not name has none,
+   * and a write proven unsaved gives its number back. The frame handed on is the run's own, whose units the permit counts down.
+   */
+  const pickThisTime = (shape: HeldWriteShape): ReturnType<typeof pickFrame> => {
+    const thisTime = deps.thisTime?.() ?? null
+    if (thisTime === null) return pickFrame(deps.frames, shape, made)
+    const frames = deps.frames.map(f => {
+      const allowed = thisTime.find(t => t.frame === f.frame)?.times ?? 0
+      const spent = Math.max(0, (leftAtStart.get(f.frame) ?? f.left) - f.left - (unsaved.get(f.frame) ?? 0))
+      return { ...f, left: Math.min(f.left, Math.max(0, allowed - spent)) }
+    })
+    const picked = pickFrame(frames, shape, made)
+    if ('mismatch' in picked) return picked
+    return { frame: deps.frames.find(f => f.frame === picked.frame.frame)!, request: picked.request }
+  }
+
   async function decide(held: HeldPageWrite, h: Held): Promise<HeldPageWriteAnswer> {
     const fail: HeldPageWriteAnswer = { kind: 'fail' }
     const keep = (r: Kept, outcome: BrowserRunWriteOutcome) => keepRecord(h, r, outcome)
@@ -377,7 +396,7 @@ export function createFrameWriter(deps: FrameWriterDeps) {
     h.method = shape.method
     h.path = shape.path
     // Outside every frame (an autosave, another target, a frame used up): refused, never asked for.
-    let picked = pickFrame(deps.frames, shape, made)
+    let picked = pickThisTime(shape)
     // The page goes on with a write that could be sent before the last send was looked at: looked at now, for the server
     // takes one write at a time. A sign-in page: this one is not sent. Unreadable (the page is moving on): told as the
     // site answered. A write no frame fits is refused below and says nothing of the last send, which waits for its look.
@@ -388,7 +407,7 @@ export function createFrameWriter(deps: FrameWriterDeps) {
         keep({ line: h.line, outcome: 'not-sent', status: null, sent: null, path: null, answerText: null, why: 'run-over' }, 'not-sent')
         return fail
       }
-      picked = pickFrame(deps.frames, shape, made)
+      picked = pickThisTime(shape)
     }
     if ('mismatch' in picked) {
       const why: WorkWriteWhy = picked.mismatch === 'used-up' ? 'used-up' : picked.mismatch === 'made' ? 'not-made-here' : 'outside-frames'
@@ -399,15 +418,6 @@ export function createFrameWriter(deps: FrameWriterDeps) {
     const line = workWriteLine(frame.method, frame.path, frame.query)
     h.line = line
     h.frame = frame.frame
-    // This time's own count is narrower than the procedure's units: past it is as used up, before any question or permit.
-    const thisTime = deps.thisTime?.() ?? null
-    if (thisTime !== null) {
-      const allowed = thisTime.find(t => t.frame === frame.frame)?.times ?? 0
-      if ((leftAtStart.get(frame.frame) ?? frame.left) - frame.left >= allowed) {
-        keep({ line, outcome: 'refused', status: null, sent: null, path: null, answerText: null, why: 'used-up' }, 'refused')
-        return fail
-      }
-    }
     // Between two of a `fill`'s fields the page does not wait for its own last save, as it does between two answers: a second
     // one to the same target may make the same thing twice. Only the first of the fill leaves; the rest is told as not saved.
     // The same target: the same frame, or the same method and address (two frames may fit one address).
@@ -713,6 +723,7 @@ export function createFrameWriter(deps: FrameWriterDeps) {
       // A refusal the server did not record is kept as unknown (an older server does not know `refused`: its run log would
       // refuse `site-refused` whole; independent review of #859) — the run is halted above anyway.
       const kept: BrowserRunWriteOutcome = result === 'refused' ? (recorded ? 'site-refused' : 'unknown') : result
+      if (kept === 'site-refused' && refusal === 'unchanged') unsaved.set(frame.frame, (unsaved.get(frame.frame) ?? 0) + 1)
       keep({
         line, outcome: kept, status: result === 'done' ? null : answer.status, sent: sentFields(shape), sentWhole: sentBodyWhole(shape), path: shape.path, target: browserWriteTarget(request),
         answerText: result === 'done' ? answer.body : null, ...ids, ...(kept === 'site-refused' && refusal ? { refusal } : {}), ...(promised ? { promised } : {}), ...(signedOut ? { signedOut: true as const } : {}),
