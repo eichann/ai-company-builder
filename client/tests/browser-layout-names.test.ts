@@ -41,7 +41,8 @@ test('no heading rather than another field\'s', () => {
   assert.deepEqual(told('<div><p>氏名</p><input></div><div><input type="checkbox" name="subscribe"></div>').map(e => e[1]), ['氏名', 'subscribe'])
   assert.deepEqual(told('<div><div><span>費用区分</span><div tabindex="0">選ぶ</div></div><div><div tabindex="0">決める</div></div></div>').map(e => e[2]), ['費用区分', ''])
   // Words after a radio are its own, not the next one's heading.
-  assert.deepEqual(told('<div><p>緊急度</p><input type="radio" name="u">通常<input type="radio" name="u">至急</div>').map(e => e[1]), ['緊急度', '緊急度'])
+  // (their shared `name` repeats, so the row is the surrounding words, the heading among them)
+  assert.deepEqual(told('<div><p>緊急度</p><input type="radio" name="u">通常<input type="radio" name="u">至急</div>').map(e => e[2]), ['緊急度通常至急', '緊急度通常至急'])
   assert.deepEqual(told('<div><div>品名</div><div><input></div></div><div><div></div><div><input></div></div>').map(e => e[1]), ['品名', ''])
   assert.deepEqual(told(`<div><p>${'長い説明の文章です。'.repeat(10)}</p><input></div>`).map(e => e[1]), [''])
 })
@@ -78,6 +79,10 @@ test('words that may be another field\'s, or nobody\'s, are no name', () => {
   assert.deepEqual(names('<table><tr><th>氏名</th><th>住所</th></tr><tr><td><input></td><td><input></td></tr></table>'), ['', ''], 'a header row')
   assert.deepEqual(names('<div><h2>申請者</h2><div><input></div><div><input></div></div>'), ['', ''], 'a title over several fields')
   assert.deepEqual(names('<div><div><span>必須</span><input></div></div><div><div><span>必須</span><input></div></div>'), ['', ''], 'one word for two fields')
+  assert.deepEqual(names('<div><label for="email">Email</label><input></div><input id="email" aria-label="x">'), ['', 'x'], 'another field\'s label')
+  assert.deepEqual(names('<div><span>USD</span><input name="amount"></div>'), ['amount'], 'the field\'s own name stays')
+  assert.deepEqual(names('<div><span style="clip-path:inset(100%)">削除する</span><input></div>'), [''], 'clipped words')
+  assert.deepEqual(names('<div><span style="font-size:0px">削除する</span><input></div>'), [''], 'words of no size')
 })
 
 test('a badge inside the field\'s cell does not take the place of the field\'s own heading', () => {
