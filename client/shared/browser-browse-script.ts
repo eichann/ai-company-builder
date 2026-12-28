@@ -131,18 +131,31 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
   }
   // ── The heading the layout gives a control that says nothing of itself (a column or a line of headings beside the fields, a
   // term, a cell, a line above): the nearest words before it, at its own level or around it, with no other control between.
-  // Choices of one group (the siblings of the same kind) are passed over to reach the group's heading. No heading is better
-  // than another control's. Page words: the operator's alone, never a stored label (logLabelOf does not read it).
+  // Choices of one group are passed over to reach the group's heading: a sibling holding one choice of the same kind (a
+  // native one of the same name) and no words beside its own. No heading is better than another control's. Page words: the operator's alone, never a stored label (logLabelOf does not read it).
   const HEADING_MAX = 60
   let controlEls = []
   const holdsControl = n => controlEls.some(c => n === c || n.contains(c))
+  const ofOneGroup = (s, el) => {
+    const held = controlEls.filter(c => s === c || s.contains(c))
+    const c = held[0]
+    if (held.length !== 1 || c.tagName !== el.tagName || (el.tagName === 'INPUT' && (c.type !== el.type || c.name !== el.name))) return false
+    return s === c || Array.from(c.labels || []).includes(s) || clean(s.innerText) === clean(c.innerText)
+  }
+  // A choice's words may stand after it, outside it: those are its own, never the next one's heading.
+  const wordsOfTheOneBefore = (s, el) => {
+    let p = s.previousSibling
+    while (p && p.nodeType === 3 && !p.nodeValue.trim()) p = p.previousSibling
+    return !!p && p.nodeType === 1 && holdsControl(p) && ofOneGroup(p, el)
+  }
   const headingOf = (el, choice) => {
     for (let node = el, i = 0; node && node !== document.body && i < 8; node = node.parentElement, i++) {
       for (let s = node.previousSibling; s; s = s.previousSibling) {
         if (s.nodeType === 1) {
-          if (holdsControl(s)) { if (choice && s.tagName === node.tagName) continue; return '' }
+          if (holdsControl(s)) { if (choice && ofOneGroup(s, el)) continue; return '' }
           if (!visible(s)) continue
         } else if (s.nodeType !== 3) continue
+        if (choice && wordsOfTheOneBefore(s, el)) continue
         const said = clean(s.nodeType === 1 ? s.innerText : s.nodeValue)
         if (said && said.length <= HEADING_MAX) return said
       }

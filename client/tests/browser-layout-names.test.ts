@@ -35,6 +35,11 @@ test('a field with no name of its own takes the heading the layout gives it, in 
 
 test('no heading rather than another field\'s', () => {
   assert.deepEqual(told('<div><p>氏名</p><input><input></div>').map(e => e[1]), ['氏名', ''])
+  // Wrappers of one tag are not one group: another field's heading never goes to a tick box, nor one dropdown's to the next.
+  assert.deepEqual(told('<div><p>氏名</p><input></div><div><input type="checkbox" name="subscribe"></div>').map(e => e[1]), ['氏名', 'subscribe'])
+  assert.deepEqual(told('<div><div><span>費用区分</span><div tabindex="0">選ぶ</div></div><div><div tabindex="0">決める</div></div></div>').map(e => e[2]), ['費用区分', ''])
+  // Words after a radio are its own, not the next one's heading.
+  assert.deepEqual(told('<div><p>緊急度</p><input type="radio" name="u">通常<input type="radio" name="u">至急</div>').map(e => e[1]), ['緊急度', '緊急度'])
   assert.deepEqual(told('<div><div>品名</div><div><input></div></div><div><div></div><div><input></div></div>').map(e => e[1]), ['品名', ''])
   assert.deepEqual(told(`<div><p>${'長い説明の文章です。'.repeat(10)}</p><input></div>`).map(e => e[1]), [''])
 })
