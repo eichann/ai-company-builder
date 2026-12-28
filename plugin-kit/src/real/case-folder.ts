@@ -46,7 +46,7 @@ export function checkCaseFolder(dir: string, base: string | null): FolderCheck {
     if (!parsed.ok) { out.problems.push({ file, name: null, problems: parsed.problems }); continue }
     const c = parsed.value
     const problems = baseProblems(atBase.get(file) ?? null, c)
-    if (c.approval === 'changed') problems.push(`承認のあとで手順か期待する結果が変わっています。承認し直した人を approved に足してください（fingerprint: "${c.fingerprint}"）`)
+    if (c.approval === 'changed') problems.push(`承認のあとで中身が変わっています（手順・期待する結果・例・見本の会社のどれか）。承認し直した人を approved に足してください（fingerprint: "${c.fingerprint}"）`)
     if (problems.length) out.problems.push({ file, name: c.name, problems })
     else out.cases.push(c)
   }
