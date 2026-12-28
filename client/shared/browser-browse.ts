@@ -208,8 +208,9 @@ export type BrowserPlainKey = typeof PLAIN_KEYS[number]
 export type BrowserEditKey = typeof EDIT_KEYS[number]
 export type BrowserKey = typeof BROWSER_KEYS[number]
 export const isBrowserPlainKey = (key: BrowserKey): key is BrowserPlainKey => (PLAIN_KEYS as readonly string[]).includes(key)
+export const keyDeletes = (key: BrowserKey): boolean => key === 'Backspace' || key === 'Delete'
 /** Enter presses what has the focus, and a delete key may remove what a list holds: whether the page then wrote is told. */
-export const keyMayChangePage = (key: BrowserKey): boolean => key === 'Enter' || key === 'Backspace' || key === 'Delete'
+export const keyMayChangePage = (key: BrowserKey): boolean => key === 'Enter' || keyDeletes(key)
 
 export type BrowserBrowseAction =
   | { do: 'click'; ref: number }

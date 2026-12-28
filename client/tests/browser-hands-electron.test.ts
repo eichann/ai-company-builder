@@ -53,5 +53,6 @@ test('a drag selects words, slides and carries; one that may not be dropped or i
 })
 
 test('nothing of it reaches the app\'s menu, the clipboard or the keyboard\'s focus', { skip }, () => {
+  assert.deepEqual(r.unhandled, [11, 11])
   assert.deepEqual(r.app, { menu: [], focused: false, clipboardSame: true })
 })

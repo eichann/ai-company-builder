@@ -6,7 +6,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { dragAt, insertText, pressAt, pressEditKey, type InputPage } from '../../electron/browser-window-input'
 import { osAbilities } from '../../electron/os-abilities'
-import type { BrowserEditKey } from '../../shared/browser-browse'
+import { BROWSER_KEYS, isBrowserPlainKey, type BrowserEditKey } from '../../shared/browser-browse'
 
 const dir = process.env.HANDS_DIR!
 app.setPath('userData', path.join(dir, 'userData'))
@@ -16,9 +16,11 @@ const finish = (value: unknown) => { fs.writeFileSync(path.join(dir, 'result.jso
 const PAGE = `<!doctype html><meta charset="utf-8"><style>body{margin:0}#f{position:absolute;left:10px;top:10px;width:300px;height:80px;font:20px/24px monospace;padding:0;border:0}
 #d{position:absolute;left:350px;top:10px;width:60px;height:40px;background:#fcc}#t{position:absolute;left:500px;top:10px;width:120px;height:80px;background:#cfc}
 #m{position:absolute;left:350px;top:160px;width:40px;height:40px;background:#ccf;user-select:none}</style>
-<textarea id="f"></textarea><div id="d" draggable="true">札</div><div id="t">ここへ</div><div id="m">動く</div>
+<textarea id="f"></textarea><button id="b" style="position:absolute;left:10px;top:120px">押す</button><div id="d" draggable="true">札</div><div id="t">ここへ</div><div id="m">動く</div>
 <script>
 const log = []
+let heard = 0
+addEventListener('keydown', () => heard++)
 const f = document.getElementById('f')
 document.getElementById('d').addEventListener('dragstart', e => e.dataTransfer.setData('text/plain', '札'))
 const t = document.getElementById('t')
@@ -31,7 +33,7 @@ addEventListener('mouseup', e => log.push('up ' + e.clientX + ',' + e.clientY))
 async function main() {
   const menu: string[] = []
   const item = (accelerator: string) => ({ label: accelerator, accelerator, click: () => { menu.push(accelerator) } })
-  Menu.setApplicationMenu(Menu.buildFromTemplate([{ label: 'App', submenu: ['CommandOrControl+A', 'Backspace', 'Delete', 'Home', 'End', 'Shift+Home'].map(item) }]))
+  Menu.setApplicationMenu(Menu.buildFromTemplate([{ label: 'App', submenu: ['CommandOrControl+A', 'Backspace', 'Delete', 'Home', 'End', 'Shift+Left', 'Shift+Right', 'Shift+Up', 'Shift+Down', 'Shift+Home', 'Shift+End'].map(item) }]))
   const win = new BrowserWindow({ width: 900, height: 600, show: false, webPreferences: { sandbox: true, contextIsolation: true, backgroundThrottling: false } })
   await win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(PAGE))
   win.setAlwaysOnTop(true, 'normal', -1)
@@ -72,6 +74,15 @@ async function main() {
   said.toHome = await text('one\ntwo', 7, ['Shift+Home'])
   said.toEnd = await text('one\ntwo', 0, ['Shift+End'])
 
+  // Where nothing on the page does anything with them: the page hears each, and none is handed on to the menu.
+  const unhandled: number[] = []
+  for (const focus of ['document.activeElement.blur()', "document.getElementById('b').focus()"]) {
+    await js(`${focus}; heard = 0`)
+    for (const k of BROWSER_KEYS) if (!isBrowserPlainKey(k)) await pressEditKey(page, k, osAbilities().editsByCommand)
+    await wait(300)
+    unhandled.push(await js('heard') as number)
+  }
+  said.unhandled = unhandled
   const open = async () => true
   await js(`f.value = 'abcdef'; f.blur()`); await took()
   said.select = [await dragAt(page, { x: 11, y: 22 }, { x: 200, y: 22 }, open), await js('f.value.slice(f.selectionStart, f.selectionEnd)')]

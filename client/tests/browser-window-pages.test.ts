@@ -571,7 +571,7 @@ void test('a number of one page is no element\'s of the next, nor of the window 
 })
 
 /** A drag or a key on a page of one button (1): what of it went in, by the window's own input and by the gate's connection. */
-async function handed(action: BrowserBrowseAction, o: { drags?: boolean; stops?: boolean; shut?: boolean; stuck?: boolean; goneOn?: boolean; code?: (code: string) => unknown } = {}) {
+async function handed(action: BrowserBrowseAction, o: { drags?: boolean; stops?: boolean; shut?: boolean; stuck?: boolean; late?: boolean; goneOn?: boolean; code?: (code: string) => unknown } = {}) {
   const w = await operated()
   page(w.contents, '/')
   const { world } = w.contents
@@ -582,19 +582,24 @@ async function handed(action: BrowserBrowseAction, o: { drags?: boolean; stops?:
   await w.window.browse.snapshot()
   if (o.goneOn) w.contents.emit('did-navigate', {}, 'https://op.test/next')
   if (o.stuck) w.contents.debugger.answers = method => { if (method === 'Input.dispatchMouseEvent') throw new Error('not taken'); return {} }
+  const order: string[] = []
+  const answers = w.contents.debugger.answers
+  w.contents.debugger.answers = (method, params) => { if (method.startsWith('Input.')) order.push(method); return answers(method, params) }
   const stop = new AbortController()
   const { sendInputEvent } = w.contents
   w.contents.sendInputEvent = input => {
     sendInputEvent.call(w.contents, input)
+    order.push(String(input.type))
     if (input.type === 'mouseMove' && input.button === 'left' && !stop.signal.aborted) {
       if (o.drags) w.contents.debugger.tells('Input.dragIntercepted', { data: { items: [], dragOperationsMask: 1, files: ['/etc/hosts'] } })
       if (o.stops) stop.abort()
     }
+    if (o.late && input.type === 'mouseUp') w.contents.debugger.tells('Input.dragIntercepted', { data: { items: [], dragOperationsMask: 1 } })
   }
   const r = await w.window.browse.act(action, stop.signal)
   const sent = w.contents.debugger.sent.filter(c => c.method.startsWith('Input.')).map(c => ({ ...c.params, method: c.method.slice(6) }) as Record<string, unknown>)
   w.window.close()
-  return { ...r, inputs: w.contents.inputs, sent }
+  return { ...r, inputs: w.contents.inputs, sent, order }
 }
 
 void test('a drag is let go whatever happens: where it was meant, or outside the page when it is stopped or may not be dropped; a page\'s own drag never leaves the page, and carries no file of this computer', async () => {
@@ -612,11 +617,17 @@ void test('a drag is let go whatever happens: where it was meant, or outside the
     const up = cut.inputs.at(-1)!
     assert.deepEqual([cut.outcome, up.type, Number(up.x) < 0, of(cut.sent, 'dispatchDragEvent', 'type').includes('drop')], ['failed', 'mouseUp', true, false])
   }
+  // A drag the page only tells of as it takes the release is ended, not left held.
+  assert.deepEqual(of((await handed(drag, { late: true, stops: true })).sent, 'dispatchDragEvent', 'type'), ['dragCancel'])
   const shut = await handed(drag, { drags: true, shut: true })
   assert.deepEqual([shut.outcome, of(shut.sent, 'dispatchDragEvent', 'type'), Number(shut.inputs.at(-1)!.x) < 0], ['failed', ['dragCancel'], true])
-  // A page that never takes the moves is not taken to carry nothing.
+  // A page that never takes the moves is not taken to carry nothing, and one that has not taken the release keeps the
+  // computer's drag off.
   const stuck = await handed(drag, { stuck: true })
-  assert.deepEqual([stuck.outcome, Number(stuck.inputs.at(-1)!.x) < 0], ['failed', true])
+  assert.deepEqual([stuck.outcome, Number(stuck.inputs.at(-1)!.x) < 0, of(stuck.sent, 'setInterceptDrags', 'enabled')], ['failed', true, [true]])
+  const ordered = await handed(drag, {})
+  const release = ordered.order.indexOf('mouseUp')
+  assert.deepEqual(ordered.order.slice(release), ['mouseUp', 'Input.dispatchMouseEvent', 'Input.setInterceptDrags'])
   // The other end is looked at before anything goes in: another site's frame there takes nothing.
   const there = await handed(drag, { code: code => (/a\.at\(50, 60\)/.test(code) ? JSON.stringify({ ok: false, why: 'frame' }) : undefined) })
   assert.deepEqual([there.outcome, there.why, there.inputs], ['refused', 'frame', []])

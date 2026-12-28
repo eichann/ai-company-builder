@@ -72,6 +72,16 @@ const HELD: Array<'leftbuttondown'> = ['leftbuttondown']
 const DRAG_TOLD_MS = 200
 interface Point { x: number; y: number }
 const OUTSIDE: Point = { x: -20, y: -20 }
+/** A move there, answered once the page has taken everything that went in before it; false: not within the time it has. */
+async function taken({ debugger: held }: InputPage, at: Point, down: boolean): Promise<boolean> {
+  let slow: NodeJS.Timeout | undefined
+  const said = await Promise.race([
+    held.command('Input.dispatchMouseEvent', { type: 'mouseMoved', ...at, ...(down ? { button: 'left', buttons: 1 } : {}) }),
+    new Promise<false>(resolve => { slow = setTimeout(() => resolve(false), DRAG_TAKEN_MS) }),
+  ])
+  clearTimeout(slow)
+  return said
+}
 /**
  * Pressed at one point, moved to another and let go there. A page's own drag (`draggable`) stays in the page: the computer's
  * is never begun, so nothing is carried out of the window. Let go whatever happens: outside the page when it is stopped on the way
@@ -94,30 +104,30 @@ export async function dragAt(page: InputPage, from: Point, to: Point, open: () =
       ...Array.from({ length: DRAG_STEPS }, (_, i) => ({ type: 'mouseMove', ...on(i + 1), button: 'left', modifiers: HELD }) as const),
     ])
     if (!down) return NOT_PUT
-    // Answered once the page has taken everything before it: a busy page's drag has begun by then, and is not mistaken for none.
-    let slow: NodeJS.Timeout | undefined
-    const taken = await Promise.race([
-      page.debugger.command('Input.dispatchMouseEvent', { type: 'mouseMoved', ...to, button: 'left', buttons: 1 }),
-      new Promise<false>(resolve => { slow = setTimeout(() => resolve(false), DRAG_TAKEN_MS) }),
-    ])
-    clearTimeout(slow)
-    if (!taken) return false
+    // A busy page's drag has begun by the time it has taken the moves: it is not mistaken for none.
+    if (!(await taken(page, to, true))) return false
     if (carried === null) await new Promise<void>(resolve => { const timer = setTimeout(resolve, DRAG_TOLD_MS); told = () => { clearTimeout(timer); resolve() } })
     if (!page.still()) return false
     if (carried !== null) for (const type of ['dragEnter', 'dragOver', 'drop']) if (!(await open()) || !page.still() || !(await drag(type, to))) return false
     done = true
     return true
   } finally {
-    off()
+    let over = true
     if (down) {
-      if (carried !== null && !done) await drag('dragCancel', from)
+      const known = carried !== null
+      if (known && !done) await drag('dragCancel', from)
       const at = done ? to : OUTSIDE
       if (!page.contents.isDestroyed()) {
         if (!done) page.contents.sendInputEvent({ type: 'mouseMove', ...at, button: 'left', modifiers: HELD })
         page.contents.sendInputEvent({ type: 'mouseUp', ...at, button: 'left', clickCount: 1 })
+        over = await taken(page, at, false)
+        // A drag the page only told of as it took the release is ended too.
+        if (!known && carried !== null) await drag('dragCancel', from)
       }
     }
-    await page.debugger.command('Input.setInterceptDrags', { enabled: false })
+    off()
+    // Kept off until the page has taken the release: one still busy would begin the computer's drag. It goes with the connection.
+    if (over) await page.debugger.command('Input.setInterceptDrags', { enabled: false })
   }
 }
 
