@@ -1,5 +1,5 @@
 /**
- * Integration test: automatic work and a member's 「使う記録」 (owner decision 2026-12-17, F20; tasks.md "Each member's
+ * Integration test: automatic work and a member's 「画面に出す物」 (owner decision 2026-12-17, F20; tasks.md "Each member's
  * record switches" → "Automatic work"), over the composed services.
  *
  * Every automatic path that makes or acts on a record for a member (`AUTOMATIC_WORK_PATHS`, one key each — a new path
@@ -148,7 +148,7 @@ const SCENARIOS: Record<AutomaticWorkPath, Scenario | { walkedIn: string }> = {
       }
     },
   },
-  'plugin-step-turn': { walkedIn: 'plugin-steps.test.ts 「使う記録」 (F20)' },
+  'plugin-step-turn': { walkedIn: 'plugin-steps.test.ts 「画面に出す物」 (F20)' },
   'job-server-task': {
     async prepare() {
       const job = await runnableJob({

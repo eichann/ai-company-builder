@@ -464,7 +464,7 @@ const MATRIX: Row[] = [
   // 自分の設定 (受信を読む, AI が自動で進める; tasks.md): any member, their own only.
   r('GET /api/companies/:companyId/me/work-switches', w => ({ path: `${C(w)}/me/work-switches` }), MEMBERS),
   r('PUT /api/companies/:companyId/me/work-switches', w => ({ path: `${C(w)}/me/work-switches`, body: {} }), [400, 400, 400, 400, 404, 401]),
-  // 「使う記録」 (tasks.md "Each member's record switches"): a member's own; the company's 最初の値 by owners and admins only.
+  // 「画面に出す物」 (tasks.md "Each member's record switches"): a member's own; the company's 最初の値 by owners and admins only.
   r('GET /api/companies/:companyId/me/record-switches', w => ({ path: `${C(w)}/me/record-switches` }), MEMBERS),
   r('GET /api/companies/:companyId/me/affiliation', w => ({ path: `${C(w)}/me/affiliation` }), MEMBERS),
   r('PUT /api/companies/:companyId/me/record-switches', w => ({ path: `${C(w)}/me/record-switches`, body: {} }), [400, 400, 400, 400, 404, 401]),

@@ -95,8 +95,8 @@ test('a decision not confirmed yet is 「決めたことの案」 on every scree
   assert.equal(thingName({ type: 'decision', state: 'retracted' }), '決めたこと')
 })
 
-test('the empty やること says what will come there in the inbox\'s words (「動かすもの」, never 「押すもの」; 20番-8)', () => {
-  assert.equal(CALM.emptyTasks, 'まだやることはありません。ここに、あなたが動かすものが並びます')
+test('the empty やること says what will come there in plain words (20番-8)', () => {
+  assert.equal(CALM.emptyTasks, 'まだやることはありません。あなたが進めるものが、ここに並びます')
 })
 
 /** The sources a screen, a notice or the AI's words are made from, without tests. */

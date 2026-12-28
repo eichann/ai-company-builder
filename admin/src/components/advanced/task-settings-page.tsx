@@ -318,7 +318,7 @@ function SettingsForm({
               <Link className="text-link underline underline-offset-4 hover:text-link-hover" href={`/companies/${encodeURIComponent(companyId)}/advanced/features`}>
                 「使う機能」
               </Link>
-              と各自の「使う記録」に移ります。
+              と各自の「画面に出す物」に移ります。
             </Callout>
           )}
         </>

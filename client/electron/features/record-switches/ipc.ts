@@ -1,4 +1,4 @@
-// 「使う記録」 (shared/core/record-switches.ts; design 「左レールと記録のオンオフ」 §4): the member's own record switches, read
+// 「画面に出す物」 (shared/core/record-switches.ts; design 「左レールと記録のオンオフ」 §4): the member's own record switches, read
 // and changed with the member's **session**.
 //   recordSwitches:get   the member's switches (each with show / runs, the company's 最初の値)
 //   recordSwitches:set   one switch to a value { switch, value }

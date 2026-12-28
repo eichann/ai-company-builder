@@ -30,7 +30,7 @@ export interface MeetingsWiringDeps {
   /** 「使う機能」 会議と議事録 / プロジェクト (records.md "Features on and off"). */
   meetingsOn: (companyId: string) => boolean
   projectsOn: (companyId: string) => boolean
-  /** The member's own 会議 (「使う記録」, tasks.md). */
+  /** The member's own 会議 (「画面に出す物」, tasks.md). */
   meetingsRunFor: NonNullable<MinutesServiceDeps['runsFor']>
   typesNotSuggested: NonNullable<MinutesServiceDeps['typesNotSuggested']>
   resolveAddress: NonNullable<MinutesServiceDeps['resolveAddress']>

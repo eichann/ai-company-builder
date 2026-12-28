@@ -1245,10 +1245,10 @@ export function recordsInstructions(features: CompanyFeatures = DEFAULT_FEATURES
  * only when asked. Words only in a consultation — nobody can tell there what was asked; a run is refused by the server.
  */
 export function onlyWhenAskedInstructions(kinds: unknown): string {
-  // In the words of 「使う記録」, only the kinds an AI makes by itself (shared/core/record-switches.ts).
+  // In the words of 「画面に出す物」, only the kinds an AI makes by itself (shared/core/record-switches.ts).
   const words = Array.isArray(kinds) ? kinds.flatMap(k => (isRecordSwitch(k) && isAiMadeRecordSwitch(k) ? [RECORD_SWITCH_NAMES[k]] : [])) : []
   if (words.length === 0) return ''
-  return `\n\nメンバーは「使う記録」で${words.join('・')}をオフにしています。この種類の記録は、メンバーがはっきり頼んだときだけ作ってください。自分から作ったり、作りましょうかとすすめたりはしないでください。`
+  return `\n\nメンバーは「画面に出す物」で${words.join('・')}をオフにしています。この種類の記録は、メンバーがはっきり頼んだときだけ作ってください。自分から作ったり、作りましょうかとすすめたりはしないでください。`
 }
 
 export interface RecordTools {

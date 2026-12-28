@@ -25,7 +25,7 @@ import { recordUseOf, recordUsesOf } from '../../../../shared/core/record-use'
  *
  * One choice per kind of record: 最初から出す / 最初は出さない / 使わない, and for 会議 also 裏で読む (shared/core/record-use.ts).
  * Two stores answer it and nothing new is stored, and the server writes both of one choice together (`PUT …/record-use`): whether the company *can* use the kind is its feature (`features`, 使わない =
- * off), and what a member who never chose *sees* is the company's 最初の値 of 「使う記録」 (`record-switch-defaults`).
+ * off), and what a member who never chose *sees* is the company's 最初の値 of 「画面に出す物」 (`record-switch-defaults`).
  * A member's own choice always wins over the 最初の値, so a change asks first and says how many screens it changes
  * (the members who never chose: the server's `following`). Features without a record switch (「会議のあとの更新案」, 「仕事の説明」)
  * keep their on / off switch. Who may change them is the server's answer (`canEdit`); anyone else reads only.
@@ -63,7 +63,7 @@ const HIDDEN: Record<RecordSwitch, string> = {
 
 export function choiceHelp(which: RecordSwitch, choice: Choice): string {
   if (choice === 'unused') return `会社の全員が使えません。${FEATURE_WORDS[RECORD_SWITCH_FEATURE[which]].whenOff}`
-  if (choice === 'hidden') return '画面には出さず、会議を見つけて読みます（業務プラグインのため）。本人の「使う記録」に「画面に出さずに読んでいます」と出し、本人が止められます。'
+  if (choice === 'hidden') return '画面には出さず、会議を見つけて読みます（業務プラグインのため）。本人の「画面に出す物」に「画面に出さずに読んでいます」と出し、本人が止められます。'
   if (choice === 'off') return `${HIDDEN[which]}使いたい人は、自分の設定で出せます。`
   return '全員の画面に最初から出します。要らない人は、自分の設定で消せます。'
 }
@@ -126,13 +126,13 @@ export function FeaturesPage() {
       <AdvancedCrumb />
       <PageHeader
         title="使う機能"
-        description="会社で使う記録と、アプリに最初から出すメニューを選びます。設定を変えても、これまでの記録は消えません。"
+        description="会社で使う物と、アプリに最初から出すメニューを選びます。設定を変えても、これまでの内容は消えません。"
       />
       <Card>
         <CardHeader className="pb-4">
           <CardTitle className="flex items-center gap-2">
             <SquaresFour size={16} />
-            使う記録
+            画面に出す物
           </CardTitle>
           <CardDescription>
             {f && d && !canEdit
@@ -155,7 +155,7 @@ export function FeaturesPage() {
             />
           </div>
         ) : (
-          <ul aria-label="使う記録" className="divide-y border-t">
+          <ul aria-label="画面に出す物" className="divide-y border-t">
             {RECORD_SWITCHES.map((which) => {
               const current = recordUseOf(f.features, d.defaults, which)
               const name = RECORD_SWITCH_NAMES[which]

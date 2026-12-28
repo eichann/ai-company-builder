@@ -89,13 +89,13 @@ export interface InboxDeps {
    */
   enabled?: (companyId: string) => boolean
   /**
-   * The member's own 来た連絡 runs (「使う記録」, tasks.md "Each member's record switches"; 受信を読む is asked beside it, by the
+   * The member's own 来た連絡 runs (「画面に出す物」, tasks.md "Each member's record switches"; 受信を読む is asked beside it, by the
    * connector). Not: nothing that came to them is taken in — from their mailbox only what was sent to a department's shared
    * address is read, so the department loses nothing. `null` = the switch could not be read: nothing is read this time, and the
    * window stays where it was. Absent → it runs.
    */
   takesFor?: (companyId: string, userId: string) => boolean | null
-  /** The member's own 「使う記録」: what their AI, working by itself, may not pick out (services/own-ai-makes.ts). Absent → anything. */
+  /** The member's own 「画面に出す物」: what their AI, working by itself, may not pick out (services/own-ai-makes.ts). Absent → anything. */
   ownAiMakes?: OwnAiMakes
   clock: Clock
   ids: IdGenerator

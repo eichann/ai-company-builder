@@ -1,5 +1,5 @@
 /**
- * Which kinds of records a member uses (「使う記録」, design 「左レールと記録のオンオフ」 2026-12-11 §4, §4-2;
+ * Which kinds of records a member uses (「画面に出す物」, design 「左レールと記録のオンオフ」 2026-12-11 §4, §4-2;
  * `.claude/rules/tasks.md` "Each member's record switches") — one copy of the rule for the server, the app and the
  * admin console.
  *

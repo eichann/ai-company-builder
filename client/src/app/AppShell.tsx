@@ -208,7 +208,7 @@ export function AppShell({ inboxNewsSince, pluginPreview }: AppShellProps = {}) 
   // 「人に聞いて続ける」, whichever 受け箱 is on: its card opens in the middle, from its notice as from the やること list.
   const questions = useMyQuestions(currentCompany?.id)
   const openQuestion = (id: string) => { void runCommand('card.open', { kind: 'question', id }).catch(() => {}) }
-  // 「使う記録」 (features/settings): the server's `show` per kind, handed to what shows each kind.
+  // 「画面に出す物」 (features/settings): the server's `show` per kind, handed to what shows each kind.
   const recordSwitches = useRecordSwitches(currentCompany?.id)
   // やることの一覧 (features/tasks): read here for the tab's count and whether it shows.
   const taskList = useTaskList(currentCompany?.id)
@@ -523,12 +523,12 @@ export function AppShell({ inboxNewsSince, pluginPreview }: AppShellProps = {}) 
     belowList: () => currentCompany ? <Suspense fallback={null}><OutsideWorks key={currentCompany.id} companyId={currentCompany.id} inMotionOnly /></Suspense> : null,
     tasksOff: !recordSwitches.shows('tasks'),
   })
-  // What the screen shows of each kind (「使う記録」), worked out once before any part is made: やること is left out only
+  // What the screen shows of each kind (「画面に出す物」), worked out once before any part is made: やること is left out only
   // once 決めること takes 頼まれごと.
   const takesHanded = decide.takesHanded === true
   const shows = useMemo(() => screenShows(recordSwitches.shows, takesHanded), [recordSwitches.shows, takesHanded])
   // Shown while the list is still read (「読み込んでいます」 inside); hidden once an answer says it is off here (tasks-ui.md),
-  // or the member does not see やること (「使う記録」): then nothing opens, links to or lists by it either.
+  // or the member does not see やること (「画面に出す物」): then nothing opens, links to or lists by it either.
   const tasksShown = !!currentCompany && taskTabShown(taskList.tabFacts) && shows('tasks')
   // The task list turned off for the company: 「確かめること」, the small list of what only ACB can act on.
   const pressShown = !!taskList.data?.available && !features.taskList

@@ -747,7 +747,7 @@ export interface IpcInvokeChannels {
   'workSwitches:get': { args: [companyId: string]; result: WorkSwitchesResult }
   /** Turn one on / off (a switch the company does not allow cannot be turned on: `WORK_SWITCH_COMPANY_OFF`). */
   'workSwitches:set': { args: [companyId: string, which: WorkSwitch, on: boolean]; result: WorkSwitchesResult }
-  // 「使う記録」: the member's own record switches, with their session (an older server: `unsupported`).
+  // 「画面に出す物」: the member's own record switches, with their session (an older server: `unsupported`).
   'recordSwitches:get': { args: [companyId: string]; result: RecordSwitchesResult }
   'recordSwitches:set': { args: [companyId: string, which: RecordSwitch, value: RecordSwitchValue]; result: RecordSwitchesResult }
   // 見られる人 for the lists: the phrase per record id / company path, with the member's session.
@@ -1598,7 +1598,7 @@ export interface ElectronAPI {
   // AI に任せること → 「受信を読む」「AI が自動で進める」.
   getWorkSwitches: Invoke<'workSwitches:get'>
   setWorkSwitch: Invoke<'workSwitches:set'>
-  // 「使う記録」.
+  // 「画面に出す物」.
   getRecordSwitches: Invoke<'recordSwitches:get'>
   setRecordSwitch: Invoke<'recordSwitches:set'>
   // 見られる人 for the lists.

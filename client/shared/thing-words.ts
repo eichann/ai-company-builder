@@ -262,10 +262,10 @@ export function turnGroupLine(name: string, count: number, ask?: string): string
 // --- Waiting, empty, failing (6.) -------------------------------------------------------
 export const CALM = {
   loading: '読み込んでいます',
-  emptyTasks: 'まだやることはありません。ここに、あなたが動かすものが並びます',
+  emptyTasks: 'まだやることはありません。あなたが進めるものが、ここに並びます',
   emptyLinks: 'まだありません',
   notFound: '見つかりませんでした',
-  offline: 'サーバーにつながらないため、表示できません。つながると自動で読み直します',
+  offline: '通信できないため、表示できません。つながると自動で読み直します',
   failed: 'うまくいきませんでした。少し待ってから、もう一度押してください',
   notAllowed: (who?: string) => `このやることは、あなたには変えられません${who ? `（${who}さんに頼んでください）` : ''}`,
   changedFirst: (who?: string) => `${who ? `${who}さんが` : 'ほかの人が'}先に変えました。最新を読み込みました。もう一度押してください`,

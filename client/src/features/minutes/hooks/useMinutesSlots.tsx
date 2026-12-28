@@ -35,7 +35,7 @@ interface Args {
   /** ［表で見る］ in 「会議の記録」: 「記録の一覧」 of meetings (the records-table feature's, handed in). */
   showMeetingTable: () => void
   /**
-   * The member sees 会議 (「使う記録」, the server's `show`; true when not answered). Not shown — 画面に出さずに読む or off —:
+   * The member sees 会議 (「画面に出す物」, the server's `show`; true when not answered). Not shown — 画面に出さずに読む or off —:
    * no meeting rows in the inbox, no 今日の予定; what is read keeps being read (the server's `runs`).
    */
   shown?: boolean
@@ -121,7 +121,7 @@ export function useMinutesSlots({ companyId, features, taskItems, reloadTasks, a
       reloadTasks()
     },
     /**
-     * 「会議の記録」: its declaration, whether it has a place — none while the member does not see 会議 (「使う記録」; the
+     * 「会議の記録」: its declaration, whether it has a place — none while the member does not see 会議 (「画面に出す物」; the
      * frame only orders) — and its list (a row opens the meeting in a tab).
      */
     meetingRecords: {

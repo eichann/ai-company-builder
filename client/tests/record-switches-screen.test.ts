@@ -1,4 +1,4 @@
-// What the screen leaves out for 「使う記録」 (client/shared/record-switches.ts; design 「左レールと記録のオンオフ」 §4): only
+// What the screen leaves out for 「画面に出す物」 (client/shared/record-switches.ts; design 「左レールと記録のオンオフ」 §4): only
 // what the server's `show` says, やること only once 決めること takes 頼まれごと (notices are the server's alone). Which destination
 // goes is decided where each is made (AppShell, the inbox and minutes slots; tests/ui/rail-and-switches.spec.ts), never by
 // the frame, which only orders them.

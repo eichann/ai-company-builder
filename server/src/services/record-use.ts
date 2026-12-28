@@ -1,5 +1,5 @@
 /**
- * 「使う機能」 › 使う記録: one kind's choice (最初から出す / 裏で読む / 最初は出さない / 使わない) as ONE operation
+ * 「使う機能」 › 画面に出す物: one kind's choice (最初から出す / 裏で読む / 最初は出さない / 使わない) as ONE operation
  * (rule: shared/core/record-use.ts). It is two stores — the kind's feature (services/features.ts) and the company's
  * 最初の値 (services/record-switches.ts) — written in one transaction, so a choice never lands half-way (the feature on
  * with the old 最初の値) and no screen has to know their order. Both stores keep their own endpoints (an older admin

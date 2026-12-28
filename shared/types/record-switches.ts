@@ -1,5 +1,5 @@
 /**
- * Wire shapes of 「使う記録」 (which kinds of records a member uses; rule: shared/core/record-switches.ts).
+ * Wire shapes of 「画面に出す物」 (which kinds of records a member uses; rule: shared/core/record-switches.ts).
  *
  *   GET /api/companies/:id/me/record-switches                      → MyRecordSwitches (any member, their own)
  *   PUT /api/companies/:id/me/record-switches { switch, value }    → MyRecordSwitches (400 bad body)

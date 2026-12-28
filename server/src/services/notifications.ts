@@ -207,7 +207,7 @@ export interface NotificationServiceDeps {
    */
   typeRetirement?: (companyId: string, type: string) => TypeRetirementReason | null
   /**
-   * The recipient's own 「使う記録」 (tasks.md "Each member's record switches"; services/record-switch-notices.ts): is this
+   * The recipient's own 「画面に出す物」 (tasks.md "Each member's record switches"; services/record-switch-notices.ts): is this
    * notice about a record of a kind they do not have shown? Asked once per set of notices; its answer for each recipient, so nobody else's notice changes.
    * Absent → never.
    */
