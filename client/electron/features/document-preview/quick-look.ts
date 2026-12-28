@@ -7,8 +7,7 @@
 import fs from 'fs'
 import path from 'path'
 import { startHostProcess, stopHostProcess } from '../../host-process'
-import type { PreviewPart } from '../../../shared/document-preview'
-import type { DrawDocument } from './ipc'
+import type { PreviewedKind, PreviewPart } from '../../../shared/document-preview'
 import { letterFacts } from './letter-facts'
 import { sheetExtents, textOf, type ReadPart } from './sheet-extent'
 
@@ -27,6 +26,55 @@ function run(command: string, args: string[], cwd: string, signal: AbortSignal, 
       signal.removeEventListener('abort', stop)
       if (code === 0) resolve(); else reject(new Error(`ended with ${code}`))
     })
+  })
+}
+
+/**
+ * Calls the same work again when the first call does not end: measured Quick Look runs sometimes never end (8 of 416),
+ * while calling the same document again succeeds. The first call is never cut off; once both run, the first success wins
+ * and the other is aborted. A failure before the second starts is final.
+ */
+export function hedged<T>(attempt: (n: number, signal: AbortSignal) => Promise<T>, afterMs: number, signal: AbortSignal): Promise<T> {
+  signal.throwIfAborted()
+  return new Promise<T>((resolve, reject) => {
+    const controllers: AbortController[] = []
+    let started = 0
+    let failed = 0
+    let done = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+
+    function finish(settle: () => void, winner = -1, reason?: unknown) {
+      if (done) return
+      done = true
+      if (timer !== undefined) clearTimeout(timer)
+      signal.removeEventListener('abort', stopped)
+      controllers.forEach((controller, at) => {
+        if (at === winner || controller.signal.aborted) return
+        if (reason === undefined) controller.abort(); else controller.abort(reason)
+      })
+      settle()
+    }
+    function stopped() { finish(() => reject(signal.reason), -1, signal.reason) }
+
+    const launch = () => {
+      const at = started++
+      const controller = new AbortController()
+      controllers[at] = controller
+      let result: Promise<T>
+      try { result = Promise.resolve(attempt(at, controller.signal)) } catch (error) { result = Promise.reject(error) }
+      result.then(
+        value => finish(() => resolve(value), at),
+        error => {
+          if (done) return
+          failed++
+          if (started === 1 || failed === started) finish(() => reject(error))
+        },
+      )
+    }
+
+    signal.addEventListener('abort', stopped, { once: true })
+    launch()
+    if (!done) timer = setTimeout(() => { if (!done) launch() }, afterMs)
   })
 }
 
@@ -56,28 +104,40 @@ const letters = (text: string) => text.replace(/&(?:lt|gt|quot|apos|amp|#(\d+)|#
   dec ? String.fromCodePoint(Number(dec)) : hex ? String.fromCodePoint(parseInt(hex, 16))
     : ({ '&lt;': '<', '&gt;': '>', '&quot;': '"', '&apos;': "'", '&amp;': '&' } as Record<string, string>)[all.toLowerCase()])
 
+class NoDrawing extends Error {}
+
 /** A part of the file itself (it is a zip), piece by piece. A name with a pattern's sign would mean other parts: refused. */
-const partOf = (copy: string, cwd: string, signal: AbortSignal): ReadPart => (name, take) => {
+const partOf = (copy: string, cwd: string, signal: AbortSignal, runProgram: typeof run = run): ReadPart => (name, take) => {
   if (!/^[\w./-]+$/.test(name) || name.startsWith('-')) return Promise.reject(new Error('not a plain part name'))
-  return run('/usr/bin/unzip', ['-p', copy, name], cwd, signal, take)
+  return runProgram('/usr/bin/unzip', ['-p', copy, name], cwd, signal, take)
 }
 
-export const drawWithQuickLook: DrawDocument = async (copy, kind, workDir, signal) => {
-  await run('/usr/bin/qlmanage', ['-p', '-o', workDir, copy], workDir, signal)
-  const dir = path.join(workDir, `${path.basename(copy)}.qlpreview`)
-  // It ends well also when it drew nothing.
-  const page = await fs.promises.readFile(path.join(dir, 'Preview.html'), 'utf-8').catch(() => null)
-  if (page === null) return null
+export const drawWithQuickLook = async (copy: string, kind: PreviewedKind, workDir: string, signal: AbortSignal, runProgram: typeof run = run, hedgeMs = 5_000): Promise<PreviewPart[] | null> => {
+  const output = await hedged(async (n, drawSignal) => {
+    const one = path.join(workDir, `quick-look-${n}`)
+    await fs.promises.mkdir(one, { mode: 0o700 })
+    await runProgram('/usr/bin/qlmanage', ['-p', '-o', one, copy], workDir, drawSignal)
+    const dir = path.join(one, `${path.basename(copy)}.qlpreview`)
+    // It ends well also when it drew nothing: only a page that can be read is an answer.
+    const page = await fs.promises.readFile(path.join(dir, 'Preview.html'), 'utf-8').catch(() => null)
+    if (page === null) throw new NoDrawing()
+    return { dir, page }
+  }, hedgeMs, signal).catch(error => {
+    if (error instanceof NoDrawing) return null
+    throw error
+  })
+  if (output === null) return null
+  const { dir, page } = output
   if (kind !== 'xlsx') {
     // The older .doc is not a zip: nothing is known of it.
-    const xml = kind === 'docx' ? await textOf(partOf(copy, workDir, signal), 'word/document.xml', LETTER_MAX).catch(() => { signal.throwIfAborted(); return null }) : null
+    const xml = kind === 'docx' ? await textOf(partOf(copy, workDir, signal, runProgram), 'word/document.xml', LETTER_MAX).catch(() => { signal.throwIfAborted(); return null }) : null
     return [{ html: await whole(dir, 'Preview.html'), letter: xml === null ? null : letterFacts(xml, page, letters) }]
   }
 
   // One sheet is the page itself; more are pages of their own, under their names.
   const tabs = [...page.matchAll(/<div class="TabHeader">([^<]*)<\/div>\s*<a href="(Attachment\d+\.html)">/g)].map(([, name, file]) => ({ name: letters(name), file }))
   if (tabs.length === 0 && page.includes('TabHeader')) return null
-  const extents = await sheetExtents(partOf(copy, workDir, signal)).catch(() => { signal.throwIfAborted(); return null })
+  const extents = await sheetExtents(partOf(copy, workDir, signal, runProgram)).catch(() => { signal.throwIfAborted(); return null })
   const known = (at: number, name?: string) => {
     const sheet = extents?.length === (tabs.length || 1) ? extents[at] : undefined
     return sheet && (name === undefined || letters(sheet.name) === name) ? sheet.extent : null
