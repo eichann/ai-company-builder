@@ -12,14 +12,15 @@ import { readBrowserPageSnapshot } from '../shared/browser-browse'
 const HOST = 'app.example.test'
 
 /** jsdom has no layout: everything shown has a box; `cursor:pointer` in a style is read as it is written. */
-function look(body: string) {
+function open(body: string) {
   const w = new JSDOM(`<!doctype html><html><body>${body}</body></html>`, { runScripts: 'outside-only', url: `https://${HOST}/form` }).window
   Object.defineProperty(w.HTMLElement.prototype, 'innerText', { get(this: HTMLElement) { return this.textContent } })
   w.Element.prototype.getBoundingClientRect = () => ({ x: 10, y: 10, left: 10, top: 10, right: 210, bottom: 40, width: 200, height: 30 }) as DOMRect
   w.Element.prototype.getClientRects = function () { return [(this as Element).getBoundingClientRect()] as unknown as DOMRectList }
   w.document.elementFromPoint = () => null
-  return readBrowserPageSnapshot(w.eval(BROWSER_SNAPSHOT_SCRIPT), HOST)!.elements
+  return { w, elements: readBrowserPageSnapshot(w.eval(BROWSER_SNAPSHOT_SCRIPT), HOST)!.elements }
 }
+const look = (body: string) => open(body).elements
 const told = (body: string) => look(body).map(e => [e.role, e.name, e.row ?? ''])
 
 test('a field with no name of its own takes the heading the layout gives it, in any of these shapes', () => {
@@ -54,4 +55,13 @@ test('a choice is told with its group\'s heading, and lists that read alike are 
 
 test('the heading is page words: it is not the label the run keeps', () => {
   assert.deepEqual(look('<table><tr><th>見本商事 様</th><td><input></td></tr></table>').map(e => [e.name, e.logLabel]), [['見本商事 様', '']])
+})
+
+test('a choice whose group heading changed is not the one that was seen', () => {
+  const { w, elements } = open('<div><p id="h">見本A を削除しますか</p><div><label><input type="radio" name="a">はい</label><label><input type="radio" name="a">いいえ</label></div></div>')
+  const yes = elements.find(e => e.name === 'はい')!
+  assert.equal(yes.row, '見本A を削除しますか')
+  assert.equal(w.eval(`window.__acbAim.same(${yes.ref})`), true)
+  w.document.getElementById('h')!.textContent = '見本B を削除しますか'
+  assert.equal(w.eval(`window.__acbAim.same(${yes.ref})`), false)
 })

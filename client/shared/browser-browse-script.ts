@@ -162,6 +162,8 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
     }
     return ''
   }
+  // A choice says what it is, not what it is a choice of: its group's heading (a list's own items have their row).
+  const groupOf = (el, role) => (role === 'item' || role === 'checkbox' || role === 'radio') && !(el.parentElement && el.parentElement.closest('tr, li, [role=row], [role=listitem], [role=treeitem], [role=option]')) ? headingOf(el, true) : ''
   const nameOf = (el, role) => {
     const label = labelOf(el)
     if (label) return clean(label)
@@ -400,11 +402,8 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
       if (role === 'checkbox' || role === 'radio') { const on = stateOf(el); if (on !== undefined) item.checked = on }
       if (role === 'option') { const on = stateOf(el); if (on !== undefined) item.selected = on }
     }
-    // A choice says what it is, not what it is a choice of: its group's heading goes with it (a list's own items have their row).
-    if (['item', 'checkbox', 'radio'].includes(item.role) && !(el.parentElement && el.parentElement.closest('tr, li, [role=row], [role=listitem], [role=treeitem], [role=option]'))) {
-      const heading = headingOf(el, true)
-      if (heading && heading !== item.name) item.row = heading
-    }
+    const group = groupOf(el, item.role)
+    if (group && group !== item.name) item.row = group
     if (isOff(el)) item.disabled = true
     if (el === focusNow) item.focused = true
     const box = shownBox(c)
@@ -438,7 +437,12 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
   // The context's words whole (never cut: a long row whose start stays the same after a re-sort must not pass), kept as a
   // short hash (FNV-1a, 32 bits); null when there is none.
   const hashOf = s => { let h = 0x811c9dc5; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619) } return h >>> 0 }
-  const ctxKey = el => { const c = contextOf(el); return c ? hashOf(textOf(c)) : null }
+  // With a choice's group heading, which may stand further out than those words: what the operator was told is checked.
+  const ctxKey = el => {
+    const c = contextOf(el), group = groupOf(el, identityOf(el).role)
+    if (!c && !group) return null
+    return hashOf((c ? textOf(c) : '') + (group ? '\u0000' + group : ''))
+  }
   const itemSet = new Set(items.map(it => it.el))
   // The field being typed into (set by the checks before typing; read again once the page settled).
   let typing = null
@@ -456,7 +460,7 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
   for (const e of elements) if (e.name) names.set(e.name, (names.get(e.name) || 0) + 1)
   for (let i = 0; i < chosen.length; i++) {
     const el = chosen[i].el, context = contextOf(el)
-    const was = { role: elements[i].role, name: elements[i].name, ctx: context ? hashOf(textOf(context)) : null }
+    const was = { role: elements[i].role, name: elements[i].name, ctx: ctxKey(el) }
     seen.set(el, was)
     if ((names.get(elements[i].name) || 0) > 1 && context && !elements[i].row) {
       const row = clean(textOf(context))
