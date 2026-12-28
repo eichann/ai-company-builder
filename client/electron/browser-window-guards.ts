@@ -11,8 +11,8 @@ import { BrowserWindow, net as electronNet, session, type Session, type WebConte
 import type { BrowserSiteSetting } from '../../shared/core/browser-operation'
 import type { BrowserBlockedLoad } from '../../shared/core/browser-blocked-hosts'
 import {
-  BROWSER_WORDS, blockedLoadOf, browserProxyScript, createBlockedCollector, browserReadPartition, browserWritePartition, browserResponseHeaders, createRefusalTally, decideWindowRequest,
-  frameSeenByPageGate, hostForLog, isReadMethod, navigationAllowed, onSignInHost, proxyHelperHosts, proxyLetsSockets, windowNavigationAllowed,
+  blockedLoadOf, browserProxyScript, createBlockedCollector, browserReadPartition, browserWritePartition, browserResponseHeaders, createRefusalTally, decideWindowRequest,
+  frameSeenByPageGate, hostForLog, isReadMethod, navigationAllowed, offSite, onSignInHost, proxyHelperHosts, proxyLetsSockets, refusedMoveWords, windowNavigationAllowed,
   type BrowserWindowMode, type BrowserWindowState,
 } from '../shared/browser-operation'
 import type { ArrivingFile, BrowserFileDoor } from '../shared/browser-receive'
@@ -174,7 +174,7 @@ const REFUSAL_LOG_MS = 10_000
 export interface SignInHooks {
   /** The main frame is going to a sign-in page (allowed): a recording is discarded now. */
   reached(): void
-  /** A move of the main frame was refused while the person operates: tell them (words of `BROWSER_WORDS`). */
+  /** A move of the main frame was refused while the person operates: tell them (`refusedMoveWords`). */
   refused(words: string): void
   /** Where the main frame was last allowed to go (a move in progress). */
   mainTarget: string | null
@@ -478,8 +478,12 @@ export function createSiteGuards(log: Pick<Console, 'warn'>) {
       if (allowed(event.url, event.isMainFrame)) return
       event.preventDefault()
       refuse(state, hostForLog(event.url), event.isMainFrame ? 'navigation' : 'frame-navigation')
-      // Refused while the person logs in on a sign-in page: they are told, rather than left on a page that does nothing.
-      if (event.isMainFrame && state.mode === 'human' && onSignInHost(state.signIns, contents.getURL())) signIn.refused(BROWSER_WORDS.signInOff)
+      // Refused on a sign-in page, or a move to another site (a login a page's script starts): the person is told, rather
+      // than left on a page that does nothing, or on an empty one.
+      if (!event.isMainFrame || state.mode !== 'human') return
+      const onSignIn = onSignInHost(state.signIns, contents.getURL())
+      // http counts as another site too; an address for the computer's own apps (mailto: and so on) is left unsaid.
+      if (onSignIn || offSite(state, event.url.replace(/^http:/i, 'https:'))) signIn.refused(refusedMoveWords(state, event.url, onSignIn))
     })
     contents.on('will-redirect', event => {
       if (allowed(event.url, event.isMainFrame)) return
@@ -488,7 +492,7 @@ export function createSiteGuards(log: Pick<Console, 'warn'>) {
       if (event.isMainFrame) signIn.refusedTarget = event.url
       // The site (or a sign-in page) sent the window elsewhere — often a login screen not written yet: said, not a blank page.
       if (event.isMainFrame && state.mode === 'human') {
-        signIn.refused(onSignInHost(state.signIns, contents.getURL()) ? BROWSER_WORDS.signInOff : BROWSER_WORDS.redirectOff)
+        signIn.refused(refusedMoveWords(state, event.url, onSignInHost(state.signIns, contents.getURL())))
       }
     })
     // A page may write any address of its host in the bar without a request (the History API). While the AI operates, one
