@@ -199,6 +199,8 @@ export interface FrameWriterDeps {
   accountStop?(): Promise<AccountStop | null>
   /** The run's promise (absent or null: none — an older server; nothing is checked and only the old reports are sent). */
   promise?: () => WriterPromise | null
+  /** How many replies the person has given the operator since they entrusted the plan (absent: none): what follows one is shown whole. */
+  replies?: () => number
   /** The person's press for a `confirm: person` frame (absent or null: such a write is refused, never sent). */
   press?: () => WriterPress | null
   /** The one application this run sends (absent or null: none; its writes need no such say). */
@@ -305,6 +307,8 @@ export function createFrameWriter(deps: FrameWriterDeps) {
   interface Held { method: string; path: string; line: string; frame: number | null; recorded: boolean; write: number | null; permittedAt: string | null; afterAction: number; ofFill: boolean; asking: boolean; nth: number; pressed?: string; page?: HeldWritePage }
   type Kept = Omit<FrameWriteRecord, 'frame' | 'afterAction' | 'why' | 'pressed'> & { why?: WorkWriteWhy }
   const pending = new Set<Held>()
+  /** The replies whose following write the person was shown and let go. */
+  let repliesShown = 0
   /** A write the site answered with success, not told yet: the page after it was not looked at (`lookedAfter`). */
   let unseen: ((shown: AfterSendLook) => Promise<void>) | null = null
   let unseenHeld: Held | null = null
@@ -467,6 +471,7 @@ export function createFrameWriter(deps: FrameWriterDeps) {
     if (await otherAccount()) return fail
     // The run's promise: the core's rule before any permit (the server asks the same with the check this write carries).
     const promise = deps.promise?.() ?? null
+    const replied = deps.replies?.() ?? 0
     let check: BrowserPermitCheck | undefined
     if (promise) {
       const c = promiseCheckOf(frame, shape, promise.digest)
@@ -482,8 +487,11 @@ export function createFrameWriter(deps: FrameWriterDeps) {
         if (holder?.broke) holder.broke({ frame, shape, choices: await choicesOf(held.page) ?? undefined })
         return fail
       }
+      // The first write after a reply to the operator: every field it carries is shown, whatever the plan said. Counted
+      // when this write is read, so a reply given while its card is up is not taken for shown by it.
+      const afterReply = replied > repliesShown && frame.confirm !== 'person'
       // Every field of a write they send themselves is on its card already.
-      const compares = frame.confirm === 'person' ? undefined : deps.comparesEntered
+      const compares = frame.confirm === 'person' ? undefined : deps.comparesEntered ?? (replied > 0 ? () => {} : undefined)
       const entered = compares ? await held.page?.entered?.().catch(() => null) ?? [] : []
       const names = entered.length > 0 ? await held.page?.headings().catch(() => null) ?? null : null
       const unseen = unseenFields({
@@ -491,7 +499,12 @@ export function createFrameWriter(deps: FrameWriterDeps) {
         shape, known: deps.known ?? [], fixed: frame.fields, settled,
       })
       compares?.({ fields: Object.keys(c.fields).length, entered: entered.length, asked: unseen.length })
-      if (verdict.kind === 'ask' || unseen.length > 0) {
+      const whole = afterReply ? pressCardItems({ ...frame, showAll: true }, shape, deps.known, await held.page?.headings().catch(() => null) ?? null) : []
+      if (whole === null || pressHidesValue(whole)) {
+        keep({ line, outcome: 'refused', status: null, sent: null, path: null, answerText: null, why: 'not-all-shown' }, 'refused')
+        return fail
+      }
+      if (verdict.kind === 'ask' || unseen.length > 0 || afterReply) {
         const outside = verdict.kind === 'ask' ? verdict : { fields: [], targets: [], values: [] }
         // Asked once on the card while the page's request waits (no permit yet); only the person's 「書いてよい」 goes on.
         const segments = browserPathSegments(shape.path)
@@ -516,7 +529,7 @@ export function createFrameWriter(deps: FrameWriterDeps) {
         }
         h.asking = true
         asking++
-        const answer = await promise.ask({ frame: frame.frame, ...workWaitingLine(frame), items, addition, ...(unseen.length > 0 ? { unseen: unseen.map(({ label, shown, value }) => ({ label, shown, value })) } : {}) }).catch(() => 'failed' as const)
+        const answer = await promise.ask({ frame: frame.frame, ...workWaitingLine(frame), items, addition, ...(afterReply ? { afterReply: true as const } : {}), ...(whole.length > 0 ? { unseen: whole.map(({ label, value, sent }) => ({ label, shown: null, value: sent ?? value })) } : unseen.length > 0 ? { unseen: unseen.map(({ label, shown, value }) => ({ label, shown, value })) } : {}) }).catch(() => 'failed' as const)
         const allowed = answer === 'allowed'
         asking--
         askEnded = performance.now()
@@ -526,6 +539,7 @@ export function createFrameWriter(deps: FrameWriterDeps) {
           return fail
         }
         if (allowed) for (const u of unseen) settled.add(u.id)
+        if (allowed && afterReply) repliesShown = Math.max(repliesShown, replied)
         verdict = allowed ? verdictNow() : verdict
         if (!allowed || verdict.kind !== 'kept') {
           // The person's 「書かない」 is said so; a 「書いてよい」 the server did not take is no permit (never "the person said no").
@@ -595,6 +609,7 @@ export function createFrameWriter(deps: FrameWriterDeps) {
         return fail
       }
       pressRef = { seq: answer.seq, fingerprint }
+      repliesShown = Math.max(repliesShown, replied)
       h.pressed = frame.button ?? BROWSER_CONFIRM_BUTTON_DEFAULT
       }
     }

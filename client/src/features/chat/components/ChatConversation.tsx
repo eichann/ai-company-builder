@@ -54,6 +54,8 @@ import { Button, Callout } from '../../../shared/ui/primitives'
 import { appLineOf } from '../../../../shared/own-words'
 import { ToolApprovalBanner } from './ToolApprovalBanner'
 import { ChatInput } from './ChatComposer'
+import { OperatorReply } from '../../browser-plans/components/OperatorReply'
+import { useOperatorQuestion } from '../../browser-plans/hooks/useOperatorQuestion'
 import { useQueuedSendChips } from '../hooks/useQueuedSendChips'
 import { LongConsultationHint } from './LongConsultationHint'
 import { carryOnText, isLongConsultation } from '../consultationLength'
@@ -627,6 +629,11 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
   const tabBusy = () => running || preparingSendsRef.current > 0 || queuedSends.length > 0 || !!pendingApproval || !!currentInteraction
   const offeredSuggestion = !running && !currentInteraction && !pendingApproval ? suggestions.promptSuggestion : null
 
+  const operator = useOperatorQuestion({
+    companyId: currentCompany?.id, conversationId: () => appSessionIdRef.current, enabled: running && isShown,
+    writing: () => draftInputRef.current.trim() !== '' || unsentAttachmentsRef.current > 0,
+  })
+
   // What the tab holds, read live when an automatic run or its record ends (closing it must lose nothing).
   const readHold = () => ({
     ready: historyReadyRef.current && !deletedRef.current,
@@ -1032,11 +1039,15 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
           />
         )}
         {queuedChips.items.length > 0 && <Suspense fallback={null}><QueuedSendChips {...queuedChips} /></Suspense>}
-        <div className="px-3 pt-1 pb-3">
+        {operator.question && currentCompany?.id && currentSessionId && (
+          <OperatorReply key={operator.question.id} question={operator.question} companyId={currentCompany.id} conversationId={currentSessionId} replying={operator.replying} setAside={operator.setAside} />
+        )}
+        {/* Hidden, never unmounted: what the member wrote to the consultation stays theirs while they reply to the operator. */}
+        <div className="px-3 pt-1 pb-3" hidden={operator.replying}>
           <ChatInput
             initialDraft={draftInputRef.current}
             onDraftChange={handleDraftChange}
-            voiceActive={isShown}
+            voiceActive={isShown && !operator.replying}
             voicePane={paneId}
             voiceScope={appSessionIdRef.current ?? ''}
             onSend={handleSend}

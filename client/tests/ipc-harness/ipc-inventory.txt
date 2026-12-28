@@ -94,7 +94,9 @@ contract.invoke browserLines:confirmValue
 contract.invoke browserLines:confirmWrite
 contract.invoke browserLines:decide
 contract.invoke browserLines:pressWrite
+contract.invoke browserLines:question
 contract.invoke browserLines:reminder
+contract.invoke browserLines:reply
 contract.invoke browserLines:runWrite
 contract.invoke browserLines:waiting
 contract.invoke browserLines:writeCard
@@ -529,7 +531,9 @@ main.handle browserLines:confirmValue @ features/browser/write-lines.ts (company
 main.handle browserLines:confirmWrite @ features/browser/write-lines.ts (companyId, cardId, result)
 main.handle browserLines:decide @ features/browser/write-lines.ts (companyId, cardId, choice)
 main.handle browserLines:pressWrite @ features/browser/write-lines.ts (companyId, cardId, seq, pressed, choice)
+main.handle browserLines:question @ features/browser/write-lines.ts (companyId, conversationId)
 main.handle browserLines:reminder @ features/browser/write-lines.ts (companyId, cardId, act)
+main.handle browserLines:reply @ features/browser/write-lines.ts (companyId, conversationId, id, text)
 main.handle browserLines:runWrite @ features/browser/write-lines.ts (companyId, cardId, contentHash)
 main.handle browserLines:waiting @ features/browser/write-lines.ts (companyId)
 main.handle browserLines:writeCard @ features/browser/write-lines.ts (companyId, cardId)
@@ -1098,6 +1102,7 @@ preload getMyPrivateFolders -> invoke privateFolders:mine($0)
 preload getNotificationSettings -> invoke notifications:settings($0)
 preload getNotificationsState -> invoke notifications:state($0)
 preload getOkWaivers -> invoke okWaivers:list($0)
+preload getOperatorQuestion -> invoke browserLines:question($0, $1)
 preload getOutboundMail -> invoke outboundMail:get($0, $1)
 preload getOutboundMailRecipients -> invoke outboundMail:recipients($0, $1)
 preload getPermissionMode -> invoke config:getPermissionMode()
@@ -1280,6 +1285,7 @@ preload removeCalendarEntry -> invoke calendar:removeEntry($0, $1)
 preload removeOutboundMailAttachment -> invoke outboundMail:removeAttachment($0, $1, $2, $3)
 preload removeWritingStyle -> invoke writingStyle:remove($0, $1, $2)
 preload renameItem -> invoke fs:rename($0, $1)
+preload replyToOperator -> invoke browserLines:reply($0, $1, $2, $3)
 preload reportChatAttention -> invoke chatAttention:report($0, $1)
 preload reportChatWindowStatus -> invoke chatWindow:reportStatus($0)
 preload reportHeldChatSessions -> send chatHistory:holding($0, $1, $2, $3)

@@ -31,6 +31,7 @@ import {
   type BrowserLineWriters, type BrowserWriteCardValue, type BrowserWriteGetResult, type BrowserWriteResultView, type BrowserWriteView,
 } from '../../../shared/browser-line-writes'
 import type { BrowserPreviewSurface, BrowserRunSurface } from '../../../shared/browser-runner'
+import type { OperatorQuestions } from './operator-questions'
 import type { BrowserWaitingCard, BrowserWaitingListResult } from '../../../shared/browser-waiting-cards'
 import approved from '../../../../shared/browser-connectors/approved.json'
 import carried from '../../../../shared/browser-connectors/carried.json'
@@ -112,6 +113,8 @@ export interface BrowserWriteLinesDeps {
     /** The signed-in member's cards of the company that wait for them now (absent: none listed). */
     waiting?(companyId: string): BrowserWaitingCard[]
   }
+  /** The question of an operator still at work and the person's reply (operator-questions.ts): the same window rule. */
+  questions?: Pick<OperatorQuestions, 'shown' | 'reply'>
   /**
    * A stopped card's fixed answer (`bo_` / `bf_`, agent-browser.md "The stopped card's answer"): ［そのまま進める］ or ［やめる］,
    * kept by the work wiring for the request that continues it. The same window rule as every card (its consultation's).
@@ -495,6 +498,14 @@ export function wireBrowserWriteLines<E extends IpcInvokeEvent>(ipc: IpcRegistra
     if (!fromCardWindow(event, companyId, place.conversationId)) return { ok: false, message: MESSAGES.notMainWindow }
     return deps.stopCards.decide(companyId, cardId, choice) ?? { ok: false, message: CW.gone }
   })
+
+  // The question of an operator still at work and the reply that goes straight to it, from a window showing its consultation.
+  const asksIn = (event: E, companyId: unknown, conversationId: unknown): conversationId is string =>
+    typeof companyId === 'string' && BROWSER_COMPANY_ID_RE.test(companyId) && typeof conversationId === 'string' && fromCardWindow(event, companyId, conversationId)
+  ipc.handle('browserLines:question', async (event, companyId, conversationId) =>
+    (asksIn(event, companyId, conversationId) ? deps.questions?.shown(companyId, conversationId) ?? null : null))
+  ipc.handle('browserLines:reply', async (event, companyId, conversationId, id, text) =>
+    (asksIn(event, companyId, conversationId) && deps.questions ? deps.questions.reply(companyId, conversationId, id, text) : { ok: false as const, message: MESSAGES.notMainWindow }))
 
   // ［済んでいた］［されていなかった］: the write in doubt only, the person's answer to the server (it decides when).
   ipc.handle('browserLines:confirmWrite', async (event, companyId, cardId, result): Promise<BrowserWriteGetResult> => {

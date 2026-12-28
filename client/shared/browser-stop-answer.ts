@@ -44,7 +44,20 @@ const plain = (v: string): string => withoutIgnorable(v.normalize('NFKC')).repla
 /** Whether a value read off the site is one of the person's answers: it then stays on the card, never for an AI. */
 export const isStopAnswer = (value: string, answers: readonly string[]): boolean => {
   const v = plain(value)
-  return v !== '' && answers.some(a => plain(a) === v)
+  // One that holds the answer within it (「受付：銀行振込」) is one too; a letter or two stands in too much to say so.
+  return v !== '' && answers.some((a) => { const p = plain(a); return p === v || (p.length > 2 && v.includes(p)) })
+}
+
+/** The question of an operator that is still at work, as the window shows it (its words and options are outside text). */
+export interface OperatorQuestion {
+  id: string
+  host: string
+  question: string
+  options: string[]
+  /** No write was held when it was asked. */
+  nothingSent: boolean
+  /** When the operator stops waiting, ISO. */
+  until: string
 }
 
 export const BROWSER_STOP_ANSWER_WORDS = {
@@ -58,6 +71,16 @@ export const BROWSER_STOP_ANSWER_WORDS = {
   /** A second answer to the same card (another window, a second press). */
   answered: 'この質問には、もう返事をしています。',
   late: '返事を受け付ける時間が過ぎました。相談でもう一度頼んでください。',
+  /** While the operator waits with the page open (the reply goes straight to it). */
+  openHeld: '画面は開いたまま待っています。',
+  nothingSent: 'この作業では、まだ何も送っていません。',
+  toOperator: 'この返事は、作業中の AI にそのまま届きます',
+  replyPlaceholder: 'ここに書いて返事',
+  reply: '返事する',
+  toConsultation: '相談のほうに書く',
+  backToReply: 'この質問に返事する',
+  replyGone: 'この質問は、もう返事を待っていません。',
+  replyLong: '返事は200字までで書いてください。',
   /** The member's own message to the consultation: never the answer, never the question. */
   message: 'サイトを操作中の AI の質問に、カードで答えました。同じ頼みをもう一度進めてください。',
 } as const

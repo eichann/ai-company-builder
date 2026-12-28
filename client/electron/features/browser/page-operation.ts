@@ -128,6 +128,8 @@ export interface PageOperation {
   task: PageTask
   writes: PageWrites
   going: PageOperationGoing
+  /** Asks the person what the operator cannot find out, while the page stays as it is. True: they replied (the material holds it); absent: never asked here. */
+  askPerson?: (question: { question: string; options: readonly string[] }) => Promise<boolean>
   /** What is kept of it: the trail for the member's card only (its actions in the log's kept form, its reasons, notes and end), the run's log. */
   record: { trail: OperatorTrailRecorder; log: BrowserRunLogStep[] }
 }
@@ -366,6 +368,12 @@ async function operate(o: PageOperation, saw: (page: BrowserPageSnapshot) => voi
       if (!planLabelAsked && round < o.going.steps) { planLabelAsked = true; retry = workRetrySentence('plan-label'); continue }
       o.record.trail.problem('plan-label')
       return { kind: 'end', reason: 'bad-answer', end: stopped('operator') }
+    }
+    if (answer.do === 'stop' && answer.why === 'need-person' && answer.question && o.askPerson && round < o.going.steps) {
+      // Replied: on from the top, where the writes, the run, the page and its sign-in are all looked at anew.
+      if (await o.askPerson({ question: answer.question, options: answer.options ?? [] })) continue
+      if (o.writes.halted()) return writesHalted()
+      if (!o.going.current()) return { kind: 'end', reason: 'context-changed', end: stopped(o.going.whyNot()) }
     }
     if (answer.do === 'plan' || answer.do === 'done' || answer.do === 'stop') {
       o.record.trail.end(answer.do, parsed.reason)

@@ -174,7 +174,7 @@ export const BrowserWriteCard = memo(function BrowserWriteCard({ companyId, card
     const answer = (yes: boolean) => press(() => (ports.answers ? allowBrowserWrite(companyId, cardId, yes, ports.answers) : allowBrowserWrite(companyId, cardId, yes)))
     return (
       <InfoCard cardRef={waitRef} label={view.title} data={{ 'data-write-phase': view.phase, 'data-promise-ask': '' }} state="attention"
-        title={!alone ? WW.askTitle : UW.title(unseen)}
+        title={view.ask.afterReply ? WW.askAfterReply : !alone ? WW.askTitle : UW.title(unseen)}
         alerts={[...(problem ? [problem] : []), ...items.map((s, i) => <span key={i} className="whitespace-pre-wrap">{s}</span>)]}
         values={[
           ...unseen.map((u): InfoValue => ({ label: u.label, value: <span className="whitespace-pre-wrap">{UW.change(u.shown, u.value)}</span>, look: true })),
@@ -182,7 +182,7 @@ export const BrowserWriteCard = memo(function BrowserWriteCard({ companyId, card
         ]}
         primary={<SettledButton key={JSON.stringify([items, unseen])} disabled={busy} onPress={() => answer(true)}>{WW.askAllow}</SettledButton>}
         others={<Button disabled={busy} onClick={() => answer(false)}>{WW.askDeny}</Button>}
-        note={`${alone ? UW.waits : WW.askNote}${until ?? ''}`}
+        note={`${items.length === 0 ? UW.waits : WW.askNote}${until ?? ''}`}
         more={<><MoreSection title={W.address}>{`${view.siteLabel}${view.ask.address}`}</MoreSection>{plan}{addresses}{trail}</>}>
         {forRecord}
         {values}

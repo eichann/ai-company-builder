@@ -209,6 +209,7 @@ import { createStepSiteReads, type StepSiteReads } from './features/browser/step
 import { wireAlreadyThere } from './features/browser/already-there'
 import { readCsvTable } from '../shared/browser-csv'
 import { wireBrowserWork } from './features/browser/work'
+import { createOperatorQuestions } from './features/browser/operator-questions'
 import { createReceiveStore } from './features/browser/receive-file'
 import { createCarriedValues, workWithCarried } from './features/browser/carried-values'
 import { createRunAttachments } from './features/browser/attach-files'
@@ -1308,7 +1309,11 @@ const browserAttachments = (companyId: string, companyRoot: string | null) => {
 // The tables a member gives by their own hand, beside what the AI says of them.
 const memberGiven = createMemberGiven({ files: browserAttachments, readTable: readCsvTable, makerOf: madeFiles.makerOf })
 onSignOut.forget(() => memberGiven.clear())
+// What an operator still at work asks the member, and their reply (this app run's memory only).
+const operatorQuestions = createOperatorQuestions({ userId: session.userId })
+onSignOut.forget(() => operatorQuestions.clear())
 const browserWorks = wireBrowserWork({
+  questions: operatorQuestions,
   reminders: reminderDesk,
   carried: browserCarried,
   aiSwitch: browserAiSwitch,
@@ -1418,6 +1423,7 @@ const browserWrites = wireBrowserWriteLines(ipc, {
     placeOf: (companyId, runId) => browserWorks.placeOf(companyId, runId),
     waiting: companyId => [...browserWorks.waiting(companyId), ...browserLists.waiting(companyId)],
   },
+  questions: operatorQuestions,
   // A stopped card's ［そのまま進める］／［やめる］ (a `bo_` or `bf_` card) is the work wiring's too.
   stopCards: {
     decide: (companyId, cardId, choice) => {

@@ -202,3 +202,37 @@ test('a locked input takes no typing and cannot send until the parent unlocks it
   await page.keyboard.press('Meta+Enter')
   await expect(sentBubble(page, '打てる')).toBeVisible()
 })
+
+// An AI at work on a site asks (OperatorReply.tsx): its reply box stands in the input's place and is another thing.
+const replies = (page: Page) => page.evaluate(() => (window as unknown as { __replies: string[] }).__replies)
+const replyBox = (page: Page) => page.getByRole('textbox', { name: 'この返事は、作業中の AI にそのまま届きます' })
+
+test('a reply to the AI at work goes to it alone, and what was written to the consultation is still there afterwards', async ({ page }) => {
+  await openPreview(page, 'chat-composer', { question: '1', suggestion: '' })
+  await expect(page.getByText('承認者は、どちらにしますか？')).toBeVisible()
+  await expect(page.getByText('この作業では、まだ何も送っていません。画面は開いたまま待っています。')).toBeVisible()
+  await expect(input(page)).toBeHidden()
+  // Over to the consultation and back: the two boxes keep their own text.
+  await page.getByRole('button', { name: '相談のほうに書く' }).click()
+  await input(page).click()
+  await page.keyboard.type('memo')
+  await page.getByRole('button', { name: 'この質問に返事する' }).click()
+  await expect(input(page)).toBeHidden()
+  await expect(replyBox(page)).toHaveValue('')
+  await replyBox(page).fill('花子さんで')
+  await page.getByRole('button', { name: '返事する', exact: true }).click()
+  await expect(replyBox(page)).toHaveCount(0)
+  expect(await replies(page)).toEqual(['花子さんで'])
+  await expect(input(page)).toBeVisible()
+  await typed(page).toBe('memo')
+  await expect(page.getByTestId('composer-state')).not.toContainText('送信')
+})
+
+test('one press on a choice replies; a member in the middle of writing keeps the input', async ({ page }) => {
+  await openPreview(page, 'chat-composer', { question: '1', writing: '1' })
+  await expect(page.getByText('承認者は、どちらにしますか？')).toBeVisible()
+  await expect(input(page)).toBeVisible()
+  await page.getByRole('button', { name: '見本 太郎（部長）' }).click()
+  await expect(page.getByText('承認者は、どちらにしますか？')).toHaveCount(0)
+  expect(await replies(page)).toEqual(['見本 太郎（部長）'])
+})

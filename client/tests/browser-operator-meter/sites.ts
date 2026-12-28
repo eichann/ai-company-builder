@@ -64,6 +64,11 @@ const REQUEST = shell(
   `${FIELDS}<div><button id="send" type="button">申請する</button></div>`,
   jsonSend('/request/submit', ['title', 'kind', 'amount', 'due', 'reason']),
 )
+const ROUTE = shell(
+  '休暇を申請する',
+  `<label for="day">休む日</label><input id="day" name="day" type="date"><label for="route">承認者</label><select id="route" name="route"><option value="">選んでください</option><option>見本 花子（課長）</option><option>見本 太郎（部長）</option></select><div><button id="send" type="button">申請する</button></div>`,
+  jsonSend('/route/submit', ['day', 'route']),
+)
 export const CLIENTS = Array.from({ length: 60 }, (_, i) => `見本${'東西南北中'[i % 5]}商事 ${String(i + 1).padStart(2, '0')}`)
 const OPTIONS = shell(
   '取引先の見積もりを登録する',
@@ -242,6 +247,7 @@ export async function startSites(dir: string, port: number): Promise<MeterSites>
         if (u.pathname === '/apply') return html(APPLY)
         if (u.pathname === '/confirm') return html(CONFIRM)
         if (u.pathname === '/request') return html(REQUEST)
+        if (u.pathname === '/route') return html(ROUTE)
         if (u.pathname === '/options') return html(OPTIONS)
         if (u.pathname === '/loan') return html(PICK_LAYER)
         if (u.pathname === '/order') return html(PICK_WINDOW)

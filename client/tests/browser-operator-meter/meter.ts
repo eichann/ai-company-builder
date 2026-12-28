@@ -10,6 +10,7 @@ import { browserPartition } from '../../electron/features/browser/controller'
 import { browserLoginHelpers } from '../../shared/browser-checkers'
 import { wireBrowserWork } from '../../electron/features/browser/work'
 import { wireBrowserBrowse } from '../../electron/features/browser/browse'
+import { createOperatorQuestions } from '../../electron/features/browser/operator-questions'
 import { createBrowserContext } from '../../electron/features/browser/context'
 import { createRunAttachments } from '../../electron/features/browser/attach-files'
 import type { PreviewOperator } from '../../electron/features/browser/preview'
@@ -298,7 +299,9 @@ async function main() {
       const started = Date.now()
       let words = '',
         card = ''
-      const asks: string[] = []
+      const asks: string[] = [],
+        questions = createOperatorQuestions({ userId: () => 'u-1' }),
+        asked: string[] = []
       if (task.kind === 'browse') {
         const b = wireBrowserBrowse(base)
         const r = await b.browse({
@@ -314,6 +317,7 @@ async function main() {
       } else {
         const works = wireBrowserWork({
           ...base,
+          ...(task.reply ? { questions } : {}),
           reader: () => ({
             async read() {
               return { status: 404, body: '' }
@@ -332,7 +336,7 @@ async function main() {
         const working = works
           .work({
             companyId: 'company-1',
-            conversationId: null,
+            conversationId: task.reply ? 'conv-1' : null,
             companyRoot: path.join(dir, 'company'),
             site: 'op.test',
             task: task.task,
@@ -363,6 +367,11 @@ async function main() {
             asks.push(`${c.view.ask.address} ${c.view.ask.does}`)
             works.allow('company-1', RUN, true)
           }
+          const q = questions.shown('company-1', 'conv-1')
+          if (q) {
+            asked.push(q.question)
+            questions.reply('company-1', 'conv-1', q.id, task.reply)
+          }
           await wait(50)
         }
         words = (await working).words
@@ -373,7 +382,7 @@ async function main() {
       const seen = task.kind === 'browse' ? card : words
       fs.appendFileSync(
         OUT,
-        `${JSON.stringify({ at: new Date().toISOString(), mode: MODE, model: operator.model, task: task.id, label: task.label, n, ok: task.ok(sites, seen), ms: Date.now() - started, words, approvals, presses, asks: asks.length, writes: sites.writes.length, steps, ...(KEEP ? { card, got: sites.writes } : {}) })}\n`,
+        `${JSON.stringify({ at: new Date().toISOString(), mode: MODE, model: operator.model, task: task.id, label: task.label, n, ok: task.ok(sites, seen), ms: Date.now() - started, words, approvals, presses, asks: asks.length, questions: asked, writes: sites.writes.length, steps, ...(KEEP ? { card, got: sites.writes } : {}) })}\n`,
       )
       win.close()
       await wait(200)
