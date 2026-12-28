@@ -400,7 +400,7 @@ export function createSitePages<Window extends SiteWindow<Page>, Page extends Si
       const entering = operatorGate?.hold && does ? enteringOf(does) : null
       const before = entering && readBrowserEntering(await inWorldNow(browserEnteringScript(entering), on))
       if (before) entered.set(at, before.fields)
-      if (does?.do === 'click' && does.ref !== undefined) notePressed(under, lastShown.find(e => e.ref === does.ref))
+      if (does?.do === 'click' && 'ref' in does) notePressed(under, lastShown.find(e => e.ref === does.ref))
       makeReady(on)
       acting = on
       try { return await action() } finally {

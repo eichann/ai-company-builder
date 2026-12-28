@@ -4,8 +4,7 @@
  * press 「保存」: each write its page makes is **held** by the window, read here (method, path, the body's fields), matched
  * to one of the run's frames with the core's one rule (`browserFrameMismatch`), sent once by main under the server's
  * permit, and its answer handed back to the page. Pure: main's wiring (electron/features/browser/work.ts,
- * frame-writes.ts), the tool and tests import { headingShownBy, type ShownUnder } from './browser-shown-headings'
-import it. **Knows no site**: the frames are a company's data.
+ * frame-writes.ts), the tool and tests import it. **Knows no site**: the frames are a company's data.
  *
  * What may flow where:
  * - the page's text, the body's values and the site's answers: the operator (the page as it sees it) and the member's card
@@ -15,6 +14,7 @@ import it. **Knows no site**: the frames are a company's data.
  * - the run log: the method, the path as a pattern, the frame and the outcome (`workWriteLogStep`).
  * Cookies and CSRF values the page put in its request are sent as the page made them and never read into anything here.
  */
+import { headingShownBy, type ShownUnder } from './browser-shown-headings'
 import { outsideValue, type OutsideValue } from '../../shared/core/outside-text'
 import { browserFrameMismatch, browserFramePathFits, browserAdhocWritesProblem, type BrowserFrameMismatch, type BrowserFrameRequest, type BrowserMadeIds } from '../../shared/core/browser-frame-match'
 import { BROWSER_CONFIRM_BUTTON_DEFAULT, browserConfirmUnexplained, BROWSER_SKILL_LIMITS, browserReceiptIn, browserSkillDeclarationFrom, browserSkillQueryWords, browserSkillWriteDoes, browserSkillWriteLine, isBrowserSkillReceipt, type BrowserSkillWrite } from '../../shared/core/browser-skill'

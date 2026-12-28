@@ -533,3 +533,15 @@ test('a list\'s press stands for the person\'s own only where the company marked
   assert.deepEqual(await run({ listed: true, showAll: true, show: undefined }), [0, 1])
   assert.deepEqual(await run({ listed: true, showAll: true, show: undefined }, async () => null), [0, 0])
 })
+
+test('a field the page names nothing: the person\'s card says where its value was on screen, and nothing else is told it', async () => {
+  const LAST: WorkFrame = { frame: 1, method: 'POST', path: '/orders/submit', query: null, fields: {}, max: 1, left: 1, confirm: 'person', showAll: true }
+  const asked: PressAsk[] = []
+  const sent: string[] = []
+  const { writer } = world({ frames: [LAST], press: { ask: async (q) => { asked.push(q); return { kind: 'pressed', seq: 1 } }, sha256Hex: sha } })
+  const page = { headings: async () => new Map(), shown: () => [{ heading: '見本の見出し', value: 'ink' }], behind: () => false, gone: () => false, siteWindow: false, snapshot: async () => null }
+  await writer.hold({ ...held(sent, 'f0=ink'), page })
+  assert.deepEqual(asked[0].items.map(i => [i.label, i.value]), [[CW.pressOnScreen('f0', '見本の見出し'), 'ink']])
+  assert.equal(sent.join(), 'f0=ink', 'what is sent is what the page made')
+  assert.ok(!JSON.stringify(writer.records()).includes('見本の見出し'), 'not in the run\'s record of writes')
+})

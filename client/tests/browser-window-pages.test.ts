@@ -743,7 +743,7 @@ void test('while a form\'s write is held its page counts as loading, and all tha
   const pressed = press('f')
   await until(() => held.length === 1)
   const from = held[0].page!
-  assert.deepEqual(Object.keys(from).sort(), ['behind', 'choices', 'entered', 'gone', 'headings', 'siteWindow', 'snapshot', 'window', 'words'], 'a new reading is asked here too')
+  assert.deepEqual(Object.keys(from).sort(), ['behind', 'choices', 'entered', 'gone', 'headings', 'shown', 'siteWindow', 'snapshot', 'window', 'words'], 'a new reading is asked here too')
   assert.equal((await from.headings())?.get('title')?.heading, '件名')
   assert.equal((await from.words())?.lines[0].places[1], '1,200')
   assert.equal(typeof login, 'string')
