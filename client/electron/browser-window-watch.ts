@@ -147,6 +147,7 @@ export function createWindowWatch<View extends CoverView>({ windows, makeCover, 
      * call. The point is only asked to draw with: `act` finds and checks its own place afterwards, as ever.
      */
     before<T>(action: BrowserBrowseAction, page: () => { contents: unknown; ask(code: string): Promise<unknown> }, act: () => Promise<T>): Promise<T> {
+      sync()
       if (!ai || !watched || (action.do !== 'click' && action.do !== 'type' && action.do !== 'select')) return act()
       const show = async () => {
         const on = page()

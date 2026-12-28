@@ -119,7 +119,7 @@ void test('the person takes the window into their own hands: the next run is not
   w.watch.tookIt()
   w.watch.mode('ai')
   await w.watch.before({ do: 'click', ref: 1 }, w.page, w.act)
-  assert.deepEqual(w.order, ['act'])
+  assert.deepEqual(w.order, ['brought', 'act'], 'brought up in the run they asked in, not in the next')
 })
 
 void test('the layer is ACB\'s own page: the design tokens\' colours, nothing fetched, still for reduced motion', () => {
