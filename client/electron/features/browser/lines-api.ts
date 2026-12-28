@@ -21,6 +21,7 @@ import { BROWSER_LINE_PLAN_ID_RE } from '../../../shared/browser-inspection'
 import type { BrowserInspectionReport, BrowserLineReporter } from './read-line-runner'
 import { BROWSER_EXECUTION_HEADER } from './plans-api'
 import { BROWSER_DEVICE_HEADER } from '../../../../shared/core/browser-device'
+import type { BrowserResult } from '../../../../shared/core/browser-result'
 import { BROWSER_RUN_ID_RE } from '../../../../shared/core/browser-run-log'
 import type { BrowserRunFinish } from '../../../../shared/types/browser-runs'
 import type { BrowserPermitCheck, BrowserRunPromiseAddition, BrowserRunPromiseInput } from '../../../../shared/core/browser-run-promise'
@@ -95,7 +96,9 @@ const refusedLocally: BrowserLinesAnswer = { kind: 'refused', code: null }
  * in the approve body, from main's memory (never an AI tool's answer).
  */
 export interface BrowserFramesApi {
-  frameStart(companyId: string, body: { skill: string; conversationId?: string; press?: 1 | 2; trial?: 1 } | { draft: { id: string; version: string }; conversationId?: string; press?: 1 | 2 } | { plan: { domain: string; writes: unknown[] }; conversationId?: string; press?: 1 }): Promise<BrowserLinesAnswer>
+  /** How the work of a run marked for a business step's record ended (`on_result`; for-record.ts). */
+  stepResult(companyId: string, body: { conversationId: string; runId: string; result: BrowserResult }): Promise<BrowserLinesAnswer>
+  frameStart(companyId: string, body: { skill: string; conversationId?: string; press?: 1 | 2; trial?: 1; forStep?: { record: string; list?: { id: string; row: number } } } | { draft: { id: string; version: string }; conversationId?: string; press?: 1 | 2 } | { plan: { domain: string; writes: unknown[] }; conversationId?: string; press?: 1 }): Promise<BrowserLinesAnswer>
   frameApprove(companyId: string, runId: string, body: { planHash: string; approvalToken: string }): Promise<BrowserLinesAnswer>
   framePermit(companyId: string, runId: string, body: { frame: number; request: { method: string; path: string; fields: Record<string, string> }; check?: BrowserPermitCheck; press?: { seq: number; fingerprint: string }
     /** A write carrying files: the sha256 of each, by field (the server checks the frame declares each field). */
@@ -196,6 +199,7 @@ export function createBrowserLinesHttp(deps: BrowserLinesHttpDeps): BrowserLines
   const frameOk = (companyId: string, runId: string) => companyOk(companyId) && FRAME_RUN_ID_RE.test(runId)
 
   return {
+    stepResult: async (companyId, body) => frameOk(companyId, body.runId) ? post(`${company(companyId)}/me/plugin-steps/results`, body) : refusedLocally,
     frameStart: async (companyId, body) => companyOk(companyId) ? post(`${company(companyId)}/browser-frame-runs`, body, { device: true }) : refusedLocally,
     frameApprove: async (companyId, runId, body) => frameOk(companyId, runId) && HASH_RE.test(body.planHash) && APPROVAL_TOKEN_RE.test(body.approvalToken)
       ? post(`${company(companyId)}/browser-frame-runs/${runId}/approve`, { planHash: body.planHash, approvalToken: body.approvalToken }, { device: true }) : refusedLocally,

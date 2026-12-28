@@ -17,6 +17,7 @@
  *   AI's word or a page's text.
  * - **The AI's words** (`BROWSER_WRITE_WORDS`): fixed sentences; never a site's value, a plan's value or a result's detail.
  */
+import type { RecordLine } from './browser-for-record'
 import type { BrowserCard } from '../../shared/core/browser-card'
 import { BROWSER_PROMISE_LIMITS } from '../../shared/core/browser-run-promise'
 import type { BrowserMap } from '../../shared/core/browser-map'
@@ -401,6 +402,8 @@ export interface BrowserWriteView {
    * row as sent, the AI-entered ones marked (the person's card only; never the one-time value). Absent: none waiting.
    */
   press?: { seq: number; does: string; address: string; verb: string; items: PressRow[] }
+  /** The record of a business step the work is for, in one line (browser-for-record.ts). Absent: for none. */
+  about?: RecordLine
   /** 催促 that go with this card's request (reminder-views.ts). Absent: none, and no row about them. */
   reminders?: ReminderCard
 }
@@ -428,6 +431,7 @@ export function readBrowserWriteView(v: unknown, readCard: (c: unknown) => Brows
     if (!e || !isStrMax(e.name, 64) || !isStrMax(e.label, 200) || !isStrMax(e.value, 400) || typeof e.needsConfirm !== 'boolean' || typeof e.confirmed !== 'boolean') return null
     values.push({ name: e.name, label: e.label, value: e.value, needsConfirm: e.needsConfirm, confirmed: e.confirmed })
   }
+  const about = x.about as { line?: unknown; checking?: unknown } | null | undefined
   const card = x.card === null ? null : readCard(x.card)
   if (x.card !== null && !card) return null
   if (!(x.readAt === null || isStrMax(x.readAt, 40)) || !(x.contentHash === null || (typeof x.contentHash === 'string' && /^sha256:[0-9a-f]{64}$/.test(x.contentHash)))) return null
@@ -473,7 +477,7 @@ export function readBrowserWriteView(v: unknown, readCard: (c: unknown) => Brows
     title: x.title, siteLabel: x.siteLabel, ...(isStrMax(x.siteHost, 253) ? { siteHost: x.siteHost } : {}), phase: x.phase as BrowserWriteCardPhase, values, sentences: [...x.sentences], ...(planList(x.addresses) && x.addresses.length > 0 ? { addresses: [...x.addresses] } : {}), card,
     readAt: x.readAt as string | null, contentHash: x.contentHash as string | null, message: x.message as string | null, result,
     ...(x.cancellable === true ? { cancellable: true } : {}), ...(trail ? { trail } : {}), ...(next ? { next } : {}), ...(screen ? { screen } : {}),
-    ...(ask ? { ask } : {}), ...(press ? { press } : {}), ...(fixDraft ? { fixDraft } : {}), ...(mine ? { mine } : {}), ...(reminders ? { reminders } : {}),
+    ...(ask ? { ask } : {}), ...(press ? { press } : {}), ...(fixDraft ? { fixDraft } : {}), ...(mine ? { mine } : {}), ...(about && isStrMax(about.line, 400) && about.line !== '' ? { about: { line: about.line, ...(about.checking === true ? { checking: true as const } : {}) } } : {}), ...(reminders ? { reminders } : {}),
   }
 }
 

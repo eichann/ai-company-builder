@@ -35,3 +35,4 @@ client/electron/features/browser/list-work.ts#fact | アプリが書いた文の
 client/shared/browser-already-there.ts#readAlreadyThere | アプリが書いた区切りの文（何ページ目か）を、根拠の行に使わせない
 client/shared/browser-part-read.ts#dayMeant | 機械で言い切れる事：AI が読んだ日付の年・月・日が、画面の文字の数と合うか
 client/shared/browser-seen-after.ts#dayOf | 下の段の照合：マスの全部が日付の時だけ、年・月・日・曜日・時刻を数として比べる（機械で言い切れる事）
+client/electron/browser-request/inspect-tool.ts#browserWorkSchema.for_record | 下：その記録を進めてよいかはサーバーが決める（許可）

@@ -160,6 +160,52 @@ describe('one write task', () => {
     }
   })
 
+  it('more sent than this time was approved for is a person to check, never done nor a mere part', () => {
+    /** `n` writes of the same frame that went in, counted against what was decided and what the procedure allows. */
+    const of = (n: number, counts: Pick<WriteEnded, 'decided' | 'approved'>, end: 'done' | WorkStopReason = 'done') => {
+      const e = ended(Array.from({ length: n }, () => 'in' as const), end)
+      for (const w of e.outcome.done) { w.line = 'POST /items'; w.frame = 1 }
+      return writeResult({ ...e, ...counts })
+    }
+    const oneThisTime = {
+      decided: [{ line: 'POST /items', frame: 1, times: 1 }],
+      approved: [{ line: 'POST /items', frame: 1, max: 2 }],
+    }
+    assert.deepEqual(of(2, oneThisTime), { result: 'person', wait: 'unknown_write' })
+    assert.equal(of(1, oneThisTime)!.result, 'done')
+    // One more of another frame the procedure allows, but this time's card did not name, is over what was approved too.
+    const e = ended(['in', 'in'], 'done')
+    e.outcome.done[0].line = 'POST /items'
+    e.outcome.done[0].frame = 1
+    e.outcome.done[1].line = 'POST /items'
+    e.outcome.done[1].frame = 2
+    assert.deepEqual(writeResult({
+      ...e,
+      decided: [{ line: 'POST /items', frame: 1, times: 1 }],
+      approved: [{ line: 'POST /items', frame: 1, max: 1 }, { line: 'POST /items', frame: 2, max: 1 }],
+    }), { result: 'person', wait: 'unknown_write' })
+  })
+
+  it('two sends of one destination decided apart by their frames: the first twice is not both', () => {
+    const e = ended(['in', 'in'], 'done')
+    for (const w of e.outcome.done) w.line = 'POST /items'
+    e.outcome.done[0].frame = 1
+    e.outcome.done[1].frame = 1
+    const counts = {
+      decided: [{ line: 'POST /items', frame: 1, times: 1 }, { line: 'POST /items', frame: 2, times: 1 }],
+      approved: [{ line: 'POST /items', frame: 1, max: 2 }, { line: 'POST /items', frame: 2, max: 1 }],
+    }
+    assert.equal(writeResult({ ...e, ...counts })!.result, 'person', 'the first twice is more of it than this time approved')
+    const one = ended(['in'], 'done')
+    one.outcome.done[0].line = 'POST /items'
+    one.outcome.done[0].frame = 1
+    assert.equal(writeResult({ ...one, ...counts })!.result, 'partial', 'the first once leaves the second missing')
+    assert.equal(writeResult({ ...e, decided: [{ line: 'POST /items', times: 1 }, { line: 'POST /items', times: 1 }], approved: [{ line: 'POST /items', max: 2 }, { line: 'POST /items', max: 1 }] })!.result, 'partial', 'with nothing to tell the two apart')
+    assert.equal(writeResult({ ...e, decided: [{ line: 'POST /items', times: 1 }], approved: [{ line: 'POST /items', frame: 1, max: 1 }, { line: 'POST /items', frame: 2, max: 1 }] })!.result, 'partial', 'one send said with no frame of two')
+    e.outcome.done[1].frame = 2
+    assert.equal(writeResult({ ...e, ...counts })!.result, 'done')
+  })
+
   it('an answer lost and the write read back as in: all of it only where nothing else was approved', () => {
     const lost = (more: Array<{ line: string; max: number }>) => writeResult(ended(['in'], 'done', { ran: { kind: 'end', end: { kind: 'unknown' } }, landed: true, approved: [{ line: 'PUT /a0', max: 1 }, ...more] }))
     // The AI never came to say that it was through.

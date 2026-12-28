@@ -18,6 +18,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createBrowserWorkTool } from '../electron/browser-request/inspect-tool'
+import type { RunForRecord } from '../electron/features/browser/for-record'
 import { createCarriedValues, workWithCarried } from '../electron/features/browser/carried-values'
 import { createBrowserContext } from '../electron/features/browser/context'
 import { wireBrowserWork } from '../electron/features/browser/work'
@@ -35,6 +36,7 @@ import { CARRIED_WORDS } from '../shared/browser-carried'
 import { pointPage, readPointed } from '../shared/browser-point'
 import { BROWSER_WORK_CARD_WORDS as CW, BROWSER_WORK_LIMITS, BROWSER_WORK_WORDS as W, type BrowserWorkHooks, type WorkAnswered } from '../shared/browser-frame-writes'
 import { workEndOfRun, workMayAskAgain, workSettled } from '../shared/browser-work-outcome'
+import { readBrowserWriteView } from '../shared/browser-line-writes'
 import type { BrowserWriteSteps } from '../shared/browser-runner'
 
 /** Two unlike pairs: an application's number into another application, a parcel's into a ledger. */
@@ -138,7 +140,10 @@ const TYPE = '{"do":"type","ref":2,"text":"<<値1>>"}'
 const DONE = '{"do":"done","result":"登録しました","unread":[]}'
 
 /** Both sites' windows and one wiring. `first`: the first site's answer to its write (null: none came back). */
-function world(pair: typeof PAIRS[number], first: { status: number } | null = { status: 201 }, over: { steps?: string[]; stopWhenDone?: boolean; start?: BrowserLinesAnswer; after?: string[][]; point?: string; noReceipt?: true; before?: string[][]; later?: string[][]; cutAt?: number; detached?: true } = {}) {
+/** An operator's answer that also says how many writes this time is about. */
+const counted = (answer: string, times: number) => JSON.stringify({ ...JSON.parse(answer) as object, sends: [{ frame: 1, times }] })
+
+function world(pair: typeof PAIRS[number], first: { status: number } | null = { status: 201 }, over: { max?: number; steps?: string[]; stopWhenDone?: boolean; start?: BrowserLinesAnswer; after?: string[][]; point?: string; noReceipt?: true; before?: string[][]; later?: string[][]; cutAt?: number; detached?: true; forRecord?: RunForRecord; end?: () => Promise<void> } = {}) {
   const sent: string[] = []
   const typed: string[] = []
   const turn = new AbortController()
@@ -151,7 +156,7 @@ function world(pair: typeof PAIRS[number], first: { status: number } | null = { 
       async snapshot() {
         return readBrowserPageSnapshot(JSON.stringify({
           address: `https://${host}/new`, title: '登録', text: '登録', truncated: false,
-          elements: [{ ref: 1, role: 'button', name: '登録', logLabel: '登録' }, { ref: 2, role: 'textbox', name: '番号', value: '', logLabel: '番号' }],
+          elements: [{ ref: 1, role: 'button', name: '登録', logLabel: '登録' }, { ref: 2, role: 'textbox', name: '番号', value: '', logLabel: '番号' }, { ref: 3, role: 'textbox', name: '名前', value: '', logLabel: '名前' }],
         }), host)
       },
       async words() {
@@ -200,14 +205,14 @@ function world(pair: typeof PAIRS[number], first: { status: number } | null = { 
       return ok({
         runId: id('bf'), state: 'open', endReason: null, host, source: 'skill', skill: 'items', planHash: `sha256:${'c'.repeat(64)}`, needsApproval: host === pair.to, approval: null,
         createdAt: '', expiresAt: '', endedAt: null, writes: [], approvalToken: host === pair.to ? 'f'.repeat(64) : null, afterRead: [], neverRead: [], ...(body.trial ? { trial: true } : {}),
-        frames: [{ frame: 1, method: 'POST', path: '/items', fields: {}, max: 1, used: 0, left: 1, ...(host === pair.from && !over.noReceipt ? { receipt: pair.receipt } : {}) }],
+        frames: [{ frame: 1, method: 'POST', path: '/items', fields: {}, max: over.max ?? 1, used: 0, left: over.max ?? 1, ...(host === pair.from && !over.noReceipt ? { receipt: pair.receipt } : {}) }],
       })
     },
     async frameApprove() { return ok({}) },
     async framePermit(_c: string, _r: string, body: { frame: number }) { return ok({ write: 1, frame: body.frame, permittedAt: new Date().toISOString(), validMs: 5000 }) },
     async frameGet() { return { kind: 'no-answer' } as BrowserLinesAnswer },
     async frameReport() { return ok({}) },
-    async frameEnd() { return ok({}) },
+    async frameEnd() { await over.end?.(); return ok({}) },
     async frameTrialCheck() { return ok({ outcome: 'would_permit', code: null, card: null }) },
   }
   const answers = [...(over.steps ?? [SAVE, DONE]), '{"do":"plan","summary":"番号を入れて登録します","affects":"","values":[],"unread":[]}', TYPE, SAVE, DONE]
@@ -227,7 +232,7 @@ function world(pair: typeof PAIRS[number], first: { status: number } | null = { 
   const work = workWithCarried(wiring.work, carried, () => 'u-1')
   const tool = createBrowserWorkTool((input) => {
     asked.push(input.site)
-    return work({ ...input, companyId: 'co-1', conversationId: 'c-1', companyRoot: null, signal: turn.signal, onCard: c => cards.push(c) })
+    return work({ ...input, forRecord: over.forRecord, companyId: 'co-1', conversationId: 'c-1', companyRoot: null, signal: turn.signal, onCard: c => cards.push(c) })
   }, [pair.from, pair.to])
   return { tool, wiring, carried, cards, sent, typed, asked, stop: () => turn.abort() }
 }
@@ -246,6 +251,93 @@ test('one reply: the number the first site answered is typed into the second, af
     assert.ok((await second).startsWith(W.doneOnward(false)), await second)
     assert.deepEqual(w.typed, [`${pair.to} ${pair.value}`])
     assert.deepEqual(w.sent, [pair.from, pair.to])
+  }
+})
+
+test('work for a record: its start goes through the record\'s, its card says for what, and it is over at the server before the task answers', async () => {
+  for (const pair of PAIRS) {
+    const seen: string[] = []
+    const w = world(pair, undefined, {
+      steps: [counted(SAVE, 1), DONE],
+      end: async () => { await new Promise(resolve => setTimeout(resolve, 5)); seen.push('over') },
+      forRecord: { start: (body, send) => { seen.push(`start ${'skill' in body}`); return send(body) }, line: () => ({ line: `for it ${seen.length}`, checking: true as const }), ended: (o, { decided, approved }) => { seen.push(`ended ${o.standing} of ${approved?.map(a => `${a.line} ×${a.max}`)}`); assert.deepEqual(decided, [{ line: 'POST /items', frame: 1, times: 1 }]); assert.equal(o.done[0].line, approved?.[0].line, 'a write is counted by the very line it is approved under') } },
+    })
+    await w.tool.execute({ site: pair.from, task: '登録する', skill: 'items' })
+    assert.deepEqual(seen, ['start true', 'ended done of POST /items ×1', 'over'])
+    const card = w.wiring.card('co-1', w.cards[0])
+    // Read as it stands when the card is, and through what the renderer lets in.
+    assert.deepEqual(card.ok && readBrowserWriteView(card.view, () => ({}) as never)?.about, { line: 'for it 3', checking: true })
+  }
+  const w = world(PAIRS[0])
+  await w.tool.execute({ site: PAIRS[0].from, task: '登録する', skill: 'items' })
+  const card = w.wiring.card('co-1', w.cards[0])
+  assert.ok(card.ok && !('about' in card.view))
+})
+
+test('work for a record that starts without a card: how many go this time is said before anything is done, and never less later', async () => {
+  for (const pair of PAIRS) {
+    let counts: unknown
+    const w = world(pair, undefined, {
+      // The press without the count, or with one the procedure does not allow, is not made; saying it over with less changes nothing.
+      max: 5, steps: [SAVE, counted(SAVE, 6), counted(SAVE, 3), counted(DONE, 1)],
+      forRecord: { start: (body, send) => send(body), line: () => ({ line: 'x' }), ended: (o, c) => { counts = { ...c, went: o.done.length } } },
+    })
+    await w.tool.execute({ site: pair.from, task: '3件を登録する', skill: 'items' })
+    assert.deepEqual(counts, { decided: [{ line: 'POST /items', frame: 1, times: 3 }], approved: [{ line: 'POST /items', frame: 1, max: 5 }], went: 1 })
+    assert.deepEqual(w.sent, [pair.from], 'pressed once')
+  }
+})
+
+test('work for a record with a plan\'s card: how many go this time is always said, stands on the card, and is what the end is counted by', async () => {
+  for (const pair of PAIRS) {
+    const plan = (writes?: unknown) => JSON.stringify({ do: 'plan', summary: '3件を登録します', affects: '', values: [], ...(writes ? { writes } : {}), unread: [] })
+    let counts: unknown
+    const w = world(pair, undefined, {
+      max: 5, steps: [plan(), plan([{ frame: 2, times: 1 }]), plan([{ frame: 1, times: 3 }]), SAVE, DONE],
+      forRecord: { start: (body, send) => send(body), line: () => ({ line: 'x' }), ended: (o, c) => { counts = { ...c, went: o.done.map(d => d.line) } } },
+    })
+    const asked = w.tool.execute({ site: pair.to, task: '3件を登録する', skill: 'items' })
+    for (let i = 0; i < 400 && w.cards.length === 0; i++) await new Promise(resolve => setTimeout(resolve, 5))
+    const card = w.wiring.card('co-1', w.cards[0])
+    assert.ok(card.ok && /今回：[^"]* 3回/.test(JSON.stringify(card.view)), JSON.stringify(card))
+    await w.wiring.approve('co-1', w.cards[0], `sha256:${'c'.repeat(64)}`)
+    await asked
+    assert.deepEqual(counts, { decided: [{ line: 'POST /items', frame: 1, times: 3 }], approved: [{ line: 'POST /items', frame: 1, max: 5 }], went: ['POST /items'] })
+  }
+})
+
+test('work for a record with a plan\'s card: a write past this time\'s approved count is never sent', async () => {
+  for (const pair of PAIRS) {
+    const plan = JSON.stringify({ do: 'plan', summary: '1件を登録します', affects: '', values: [], writes: [{ frame: 1, times: 1 }], unread: [] })
+    let counts: unknown
+    const w = world(pair, undefined, {
+      max: 2, steps: [plan, SAVE, SAVE, DONE],
+      forRecord: { start: (body, send) => send(body), line: () => ({ line: 'x' }), ended: (o, c) => { counts = { ...c, went: o.done.length } } },
+    })
+    const asked = w.tool.execute({ site: pair.to, task: '1件を登録する', skill: 'items' })
+    for (let i = 0; i < 400 && w.cards.length === 0; i++) await new Promise(resolve => setTimeout(resolve, 5))
+    await w.wiring.approve('co-1', w.cards[0], `sha256:${'c'.repeat(64)}`)
+    await asked
+    assert.deepEqual(w.sent, [pair.to], 'the second press is kept back')
+    assert.deepEqual(counts, { decided: [{ line: 'POST /items', frame: 1, times: 1 }], approved: [{ line: 'POST /items', frame: 1, max: 2 }], went: 1 })
+  }
+})
+
+test('work for a record that starts without a card: a count inside a fill stands only after the whole answer is read', async () => {
+  for (const pair of PAIRS) {
+    const fill = (fields: unknown[], times: number) => JSON.stringify({ do: 'fill', fields, sends: [{ frame: 1, times }] })
+    let counts: unknown
+    const w = world(pair, undefined, {
+      max: 2,
+      steps: [
+        fill([{ ref: 2, text: '一' }, { ref: 99, text: '二' }], 1),
+        fill([{ ref: 2, text: '一' }, { ref: 3, text: '二' }], 2),
+        DONE,
+      ],
+      forRecord: { start: (body, send) => send(body), line: () => ({ line: 'x' }), ended: (_o, c) => { counts = c } },
+    })
+    await w.tool.execute({ site: pair.from, task: '2件を登録する', skill: 'items' })
+    assert.deepEqual(counts, { decided: [{ line: 'POST /items', frame: 1, times: 2 }], approved: [{ line: 'POST /items', frame: 1, max: 2 }] })
   }
 })
 
