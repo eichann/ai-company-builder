@@ -16,7 +16,7 @@ import { NO_PAGE_WRITES, operatePage, type PageAttach, type PageOperationEnd, ty
 import type { PreviewOperator, PreviewOperatorCli } from './preview'
 import type { Pointed } from '../../../shared/browser-point'
 import { safeLog, type SafeLog, logId, logCode } from '../../app-log'
-import { askSendMaterial, createStoppedSends, stoppedSendsMaterial } from '../../../shared/browser-work-tried'
+import { ASK_SEND_TOLD, askSendMaterial, createStoppedSends, stoppedSendsMaterial } from '../../../shared/browser-work-tried'
 import { runLogFor } from './run-log'
 
 export interface OperatorDeps {
@@ -322,7 +322,7 @@ export function createOperatorRuns(deps: OperatorDeps) {
             }
           },
           acting: (n, fill) => { if (o.actions) { o.actions.n = n; o.actions.fill = fill === true } },
-          fillLost: () => writer.fillLost(), askSend: n => writer.askSend(n),
+          fillLost: () => writer.fillLost(), askSend: async n => { const ready = await writer.askSend(n); return { ready, told: ASK_SEND_TOLD[ready ? 'ready' : 'no'] } },
         } : { ...NO_PAGE_WRITES, acting: n => { acting = n }, halted: () => (mayHaveLeft ? 'in-doubt' : null) },
         going: {
           current: o.current, whyNot: o.whyNot, steps: budget.steps, timeLeft: () => deadline - now(), signal: o.cut.signal, ...(deps.againMs ? { againMs: deps.againMs } : {}),

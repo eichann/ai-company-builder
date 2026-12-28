@@ -11,7 +11,6 @@ import {
   type BrowserFillLost, type BrowserBrowseAction, type BrowserBrowseHistoryEntry, type BrowserBrowseSurface, type BrowserOperatorImage, type BrowserPageSnapshot, type BrowserTypedNow,
 } from '../../../shared/browser-browse'
 import { workRetrySentence, workValueNamed, type PlanTimes, type WorkAnswer } from '../../../shared/browser-frame-writes'
-import { ASK_SEND_TOLD } from '../../../shared/browser-work-tried'
 import type { WorkEnd, WorkStopReason, WriterHalt } from '../../../shared/browser-work-outcome'
 import { answerProblemOf, type BrowserTrailFill, type TriedAction, type OperatorTrailRecorder } from '../../../shared/browser-operator-trail'
 import { operatorAnswerText, readFillAnswer, type BrowserFillField } from '../../../shared/browser-operator-answer'
@@ -87,8 +86,8 @@ export interface PageWrites {
   acting(n: number, fill?: true): void
   /** A write the page made of such an action is not known to be with the site, so what it entered may not all be there; so for the rest of the run. */
   fillLost(): BrowserFillLost | null
-  /** The operator's `ask_send`: held write `n` (its material's number) may be sent once the person pressed; false: it may not. Absent: this task has none. */
-  askSend?(n: number): Promise<boolean>
+  /** The operator's `ask_send`: held write `n` (its material's number) whether it may be sent once the person pressed, and what its history says of it. Absent: this task has none. */
+  askSend?(n: number): Promise<{ ready: boolean; told: string }>
 }
 
 /** A task whose page writes nothing (reading, the preview: every write is refused), so there is none to wait for. */
@@ -380,8 +379,8 @@ async function operate(o: PageOperation, history: BrowserBrowseHistoryEntry[], s
       return { kind: 'answer', answer, screen: image, signInAt: answer.do === 'stop' && answer.why === 'need-login' ? signInPlace(page.address, o.task.host) : null }
     }
     if (answer.do === 'ask_send') {
-      const ready = (await o.writes.askSend?.(answer.write)) ?? false
-      history.push({ do: 'ask_send', write: answer.write, outcome: ready ? 'ok' : 'refused', told: ASK_SEND_TOLD[ready ? 'ready' : 'no'] })
+      const asked = await o.writes.askSend?.(answer.write)
+      history.push({ do: 'ask_send', write: answer.write, outcome: asked?.ready ? 'ok' : 'refused', ...(asked ? { told: asked.told } : {}) })
       continue
     }
     if (answer.do === 'attach') {
