@@ -778,7 +778,7 @@ export function acting(ctx: EngineContext) {
       // 「OK を省く」: a waiver in force lets the write skip a rule's OK (judged in the write itself; `planned` asks the same).
       const waivers = ctx.companyData.forCompany(member.companyId).okWaivers
       const waiverFor = okWaiverFor(ctx, records, waivers, member.companyId, row, nextState !== current.state)
-      const writing = { recordId: row.id, words: wordsIn(def, entry) }
+      const writing = { recordId: row.id, words: wordsIn(def, entry), fieldsAfter: nextFields }
       return ok({
         unchanged: null,
         planned: (() => {

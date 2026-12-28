@@ -63,7 +63,7 @@ import { browserSkillSchema, migrateBrowserSkillTextVersions } from './schema/br
 import { browserRunSchema, migrateBrowserRunBudget, migrateBrowserRunPreviewBudget, migrateBrowserRunWriteSiteRefused } from './schema/browser-runs'
 import { browserFrameSchema, migrateBrowserFramePresses, migrateBrowserFrameTrials, migrateBrowserFrameDraftRuns, migrateBrowserFrameRunSteps, migrateBrowserRequests, migrateBrowserFramePromise, migrateBrowserFrameQuery, migrateBrowserFrameWriteRefused } from './schema/browser-frames'
 import { migrateOutsideWorkEvents, outsideWorkSchema } from './schema/outside-works'
-import { stepArrivalSchema } from './schema/step-arrivals'
+import { migrateStepArrivalReplies, stepArrivalSchema } from './schema/step-arrivals'
 // lane C ▲
 // The migrations tests run on their own against older databases.
 export { migrateCompanyFolderKind, migrateInvitationClaims } from './schema/company'
@@ -84,6 +84,7 @@ export { migrateBrowserExecutionMonotonic, migrateBrowserPlanSummary } from './s
 export { migrateBrowserRunBudget, migrateBrowserRunPreviewBudget, migrateBrowserRunWriteSiteRefused } from './schema/browser-runs'
 export { migrateBrowserFramePresses, migrateBrowserFrameTrials, migrateBrowserFrameDraftRuns, migrateBrowserFrameRunSteps, migrateBrowserRequests, migrateBrowserFramePromise, migrateBrowserFrameQuery, migrateBrowserFrameWriteRefused } from './schema/browser-frames'
 export { migrateInsightCheckedEvent } from './schema/insights'
+export { migrateStepArrivalReplies } from './schema/step-arrivals'
 import { logId, logInfo } from '../lib/error-log'
 
 // Ensure data directory exists
@@ -371,6 +372,8 @@ export function initDatabase(conn: Database.Database = sqlite) {
   migratePluginStepRequestCloser(conn)
   // An event's work and a stopped work's closing (outside-works.md "From an event to a work").
   migrateOutsideWorkEvents(conn)
+  // Answers taken before their send and Message-ID had a row of their own (step-arrivals.ts).
+  migrateStepArrivalReplies(conn)
   // lane C ▲
   // Each member's own switches (自分の設定); after the connector migrations (it reads their grants).
   migrateMemberWorkSwitches(conn)

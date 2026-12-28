@@ -19,7 +19,7 @@ import { AI_TURN_BASE_ROUTES, pluginStepWrite } from '../../../shared/core/ai-tu
 import { DEFAULT_COMPANY_TIME_ZONE, companyNow, companyTimeMs } from '../../../shared/core/calendar'
 import { jobStepRouteAllowed } from '../../../shared/core/jobs'
 import { isOutsideStep, isReplyStep, isSettledStep, type ArrivalStep, type OutsideStep, type PluginManifest, type PluginStep, type PluginStepProcedurePin, type ReplyStep, type SettledStep } from '../../../shared/core/plugins'
-import { doneByHand } from '../../../shared/core/record-ledger'
+import { doneByHand, type LedgerValue } from '../../../shared/core/record-ledger'
 import type { TypeDefinition } from '../../../shared/core/record-types'
 import { STEP_ARRIVAL_WAIT_MS } from '../../../shared/core/triggers'
 import type { AiRunView } from '../../../shared/types/ai-runs'
@@ -175,6 +175,8 @@ export interface StepArrivalDeps {
   readByAllReaders: (companyId: string) => (recordId: string, others: readonly string[]) => string[]
   /** Everyone who reads the record now (services/records.ts). */
   readersOf: (companyId: string, recordId: string) => string[]
+  /** Everyone who reads it after the write's fields stand (services/records.ts): a person field the write names included. */
+  readersAfter: (companyId: string, recordId: string, fieldsAfter: Readonly<Record<string, LedgerValue>>) => string[]
   /** services/ai-runs.ts `claimArrival`. */
   claimRun: (member: Member, asked: { arrivalId: string; step: string; deviceId: unknown; conversationId: unknown }, appBuild: string | null) => Promise<Outcome<{ run: AiRunView; created: boolean }>>
   /** The number ACB gives a mail it sends (services/mail/sent-numbers.ts). */
@@ -635,7 +637,9 @@ export function createStepArrivals(deps: StepArrivalDeps) {
       // The answer came to its person alone: what it says in words goes on no record another reads.
       if (stands.row.kind !== REPLY || !writing || writing.words.length === 0) return null
       const readers = deps.readersOf(member.companyId, writing.recordId)
-      return readers.length === 1 && readers[0] === member.userId ? null : refuse('forbidden', wordsToOthers(writing.words), { code: 'WORDS_TO_OTHERS' })
+      const sole = readers.length === 1 && readers[0] === member.userId
+      const after = sole ? deps.readersAfter(member.companyId, writing.recordId, writing.fieldsAfter) : []
+      return sole && after.length === 1 && after[0] === member.userId ? null : refuse('forbidden', wordsToOthers(writing.words), { code: 'WORDS_TO_OTHERS' })
     },
     renewRefusal: (member, run) => (runStands(member as Member, run, true) ? null : notNow()),
     hides(member, run) {
@@ -694,12 +698,9 @@ export function createStepArrivals(deps: StepArrivalDeps) {
       const row = { id: deps.ids.newId(), pluginId: s.pluginId, step: s.name, kind: REPLY, sourceId: replySource({ sendId: found.send.id, sourceRef: msg.sourceRef, messageId: msg.messageId }), occurredAt: msg.occurredAt, receivedAt: clock.now() }
       if (isLate({ ...row, recordId: null, state: 'waiting', reason: null, endedAt: null })) return
       transactions.run(() => {
-        // The same answer again under another name of the mailbox (forwarded to itself, delivered twice).
-        const again = handle.stepArrivals.ofRecord(row, found.recordId, ARRIVALS_LOOKED_BACK).some(id => {
-          const was = parseReplySource(handle.stepArrivals.byId(id)?.sourceId ?? '')
-          return was?.sendId === found.send.id && was.messageId === msg.messageId
-        })
-        if (!again && handle.stepArrivals.take(row)) handle.stepArrivals.about(row.id, found.recordId)
+        // The same answer again under another name of the mailbox (forwarded to itself, delivered twice): once by its
+        // send and Message-ID, however many arrivals of the record came meanwhile.
+        if (handle.stepArrivals.takeReply(row, { sendId: found.send.id, messageId: msg.messageId })) handle.stepArrivals.about(row.id, found.recordId)
       })
     },
 

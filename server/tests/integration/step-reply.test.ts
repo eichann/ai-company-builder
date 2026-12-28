@@ -257,6 +257,24 @@ describe('what is not such an answer', () => {
     expect(rows().length).toBe(1)
   })
 
+  it('the same answer again past two hundred arrivals of the record: once', async () => {
+    const record = await recordOf(VISIT.type)
+    const { id, number } = await mailed(record)
+    const messageId = '<same-old-answer@outside.example>'
+    await comes([number], { headers: { 'Message-ID': messageId } })
+    expect(rows().length).toBe(1)
+    const sendId = (db.prepare('SELECT id FROM outbound_sends WHERE company_id = ? AND message_id = ?').get(CO, id) as Json).id as string
+    const stamp = ++n
+    for (let i = 0; i < 200; i++) {
+      const at = new Date(Date.now() + (i + 1) * 1000).toISOString()
+      db.prepare(`INSERT INTO step_arrivals (company_id, id, plugin_id, step, kind, source_id, record_id, occurred_at, received_at, state, reason, ended_at)
+        VALUES (?, ?, ?, ?, 'mail_reply', ?, ?, ?, ?, 'done', NULL, ?)`)
+        .run(CO, `filler-${stamp}-${i}`, VISIT.plugin, VISIT.step, JSON.stringify([sendId, `old-pointer-${stamp}-${i}`, `<filler-${stamp}-${i}@outside.example>`]), record, at, at, at)
+    }
+    await comes([number], { headers: { 'Message-ID': messageId } })
+    expect(rows().length).toBe(201)
+  })
+
   it('a mail sent before the business had the step: its answer starts nothing', async () => {
     const record = await recordOf(VISIT.type)
     const { number } = await mailed(record)
@@ -494,6 +512,31 @@ describe('while its run is at work', () => {
     const wrote = await alone.ai('POST', `/item/${own}/actions/${VISIT.write}`, { expectedVersion: versionOf(own), args: { ...VISIT.args, wished_memo: words } })
     expect([wrote.status, fieldsOf(own).wished_memo], JSON.stringify(wrote.body)).toEqual([200, words])
     expect((await alone.finish()).status).toBe(200)
+  })
+
+  it('its write fence asks who reads the record after the write, not only before it', async () => {
+    const record = await recordOf(VISIT.type)
+    // Two are on the members-only list, but the type audience names only the assignee: writing the owner lets Tanaka read it too.
+    db.prepare("UPDATE records SET personal_owner = '@members' WHERE company_id = ? AND id = ?").run(CO, record)
+    for (const userId of [sato.userId, tanaka.userId]) db.prepare('INSERT INTO record_viewers (company_id, record_id, user_id, added_at, added_by) VALUES (?, ?, ?, ?, ?)').run(CO, record, userId, ts(), sato.userId)
+    const audienceWas = (db.prepare('SELECT audience FROM record_types WHERE company_id = ? AND name = ?').get(CO, VISIT.type) as Json).audience as string | null
+    const audience = JSON.stringify([{ type: 'field', id: 'assignee' }, { type: 'field', id: 'owner' }])
+    db.prepare('UPDATE record_types SET audience = ? WHERE company_id = ? AND name = ?').run(audience, CO, VISIT.type)
+    try {
+      await comes([(await mailed(record)).number])
+      const arrivalId = rows().at(-1)!.id as string
+      const b = await begin(arrivalId)
+      const run = { id: b.run.id, subject: { kind: 'step-arrival', id: arrivalId } }
+      const before = fieldsOf(record)
+      const writing = (fieldsAfter: Json) => ({ recordId: record, words: ['希望のメモ'], fieldsAfter })
+
+      expect(services.stepArrivals.runSubjects.writeRefusal(sato, run, writing({ ...before }))).toBeNull()
+      const widened = services.stepArrivals.runSubjects.writeRefusal(sato, run, writing({ ...before, owner: tanaka.userId }))
+      expect([widened?.kind, widened?.body?.code], JSON.stringify(widened)).toEqual(['forbidden', 'WORDS_TO_OTHERS'])
+      expect((await b.finish()).status).toBe(200)
+    } finally {
+      db.prepare('UPDATE record_types SET audience = ? WHERE company_id = ? AND name = ?').run(audienceWas, CO, VISIT.type)
+    }
   })
 
   it('a person did it themselves: it does not begin over that, nor write over it', async () => {

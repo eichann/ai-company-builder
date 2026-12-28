@@ -12,6 +12,7 @@
  */
 import type { AiRunSubjectKind } from '../../shared/core/ai-runs'
 import type { PluginStepProcedurePin } from '../../shared/core/plugins'
+import type { LedgerValue } from '../../shared/core/record-ledger'
 import type { Role } from '../../shared/core/roles'
 
 /**
@@ -92,7 +93,12 @@ export interface RunSubjectRun {
 export type RunSubjectAnswer<Refused> = { ok: true; value: RunSubjectResolution } | Refused
 
 /** An action on a record, as the run's write is about to do it: the labels of what it writes in free words (none: figures, days, choices). */
-export interface RunWriting { recordId: string; words: readonly string[] }
+export interface RunWriting {
+  recordId: string
+  words: readonly string[]
+  /** The record's fields as they stand after the write: who may read it is asked of these, not of what stood before. */
+  fieldsAfter: Readonly<Record<string, LedgerValue>>
+}
 
 /**
  * `Refused` is the service layer's refusal (services/outcome.ts `Refusal`): the API's answer,

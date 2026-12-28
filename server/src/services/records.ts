@@ -38,6 +38,8 @@ import { createWorkStories, type WorkStoryServiceDeps } from './work-stories'
 import { currentTypes, unusedTypeParts, type CurrentType, type RecordIndexer } from './record-index'
 import { SOURCE_FIELD_NAMES, sourceFieldsView, sourceFieldTypes } from './source-fields'
 import type { Role } from '../../shared/core/roles'
+import type { LedgerValue } from '../../shared/core/record-ledger'
+import { withFieldValues } from '../../shared/core/who-subjects'
 
 export const RECORDS_DISABLED = { error: 'この会社では記録の機能が有効になっていません', code: 'RECORDS_DISABLED' }
 export const RECORD_NOT_FOUND = { error: '記録が見つかりません', code: 'RECORD_NOT_FOUND' }
@@ -687,10 +689,20 @@ export function createRecordService(deps: RecordServiceDeps) {
     return own ? recordReaders(companyId, own, deps.membersOf?.(companyId) ?? [], scopes.listWithRules(), deps.concerned) : []
   }
 
+  /** Everyone who reads the record after these fields are written (its type's `field` subjects answer of them). */
+  function readersAfter(companyId: string, id: string, fieldsAfter: Readonly<Record<string, LedgerValue>>): string[] {
+    const { records, scopes } = deps.companyData.forCompany(companyId)
+    const own = records.byIds([id])[0]
+    if (!own) return []
+    const after = { ...own, typeAudience: own.typeAudience == null ? null : withFieldValues(own.typeAudience, fieldsAfter) }
+    return recordReaders(companyId, after, deps.membersOf?.(companyId) ?? [], scopes.listWithRules(), deps.concerned)
+  }
+
   return {
     readByAllReadersOf,
     readByAllReaders,
     readersOf,
+    readersAfter,
 
     /**
      * The record `id` and those one step from it that the member is shown: linked either way, or pointed at by a field — its
