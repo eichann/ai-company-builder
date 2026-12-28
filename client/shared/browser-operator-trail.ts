@@ -87,7 +87,7 @@ export const BROWSER_ANSWER_PROBLEM_WORDS: Readonly<Record<BrowserAnswerProblem,
   path: 'go の path が、このサイトのアドレスの形ではありませんでした',
   seconds: 'wait の seconds が 1〜5 ではないか、待つ言葉（text）が正しくありませんでした（どちらか1つだけ）',
   scroll: 'scroll は "to":"down" か "up"、または "text":"<言葉>" のどちらか1つです',
-  key: 'key は Enter・Escape・Tab・ArrowDown・ArrowUp・ArrowLeft・ArrowRight のどれか1つです',
+  key: 'key は、初めに書いてあるキーのどれか1つです',
   'fill-preview': '下見でまとめて入力しようとしました',
   fill: 'fill の fields が {"ref":…,"text":"…"} か {"ref":…,"option":"…"} の一覧（40個まで、同じ ref は1回だけ）ではありませんでした',
   done: 'done の形が決まりに合いませんでした',
@@ -108,7 +108,7 @@ export const answerProblemOf = (problem: string): BrowserAnswerProblem =>
   ((BROWSER_ANSWER_PROBLEMS as readonly string[]).includes(problem) ? problem as BrowserAnswerProblem : 'shape')
 
 /** What the card says was done: the stored log's words, and those only the card has. */
-const BROWSER_TRAIL_ACTIONS = [...BROWSER_RUN_ACTIONS, 'scroll', 'key', 'fill'] as const
+const BROWSER_TRAIL_ACTIONS = [...BROWSER_RUN_ACTIONS, 'scroll', 'key', 'fill', 'drag'] as const
 export type BrowserTrailAction = typeof BROWSER_TRAIL_ACTIONS[number]
 const trailAction = (v: unknown): BrowserTrailAction | null => ((BROWSER_TRAIL_ACTIONS as readonly unknown[]).includes(v) ? v as BrowserTrailAction : null)
 
@@ -140,7 +140,7 @@ export const BROWSER_TRAIL_WORDS = {
   heading: 'ブラウザ操作の係の AI のメモ（係の AI が書いたもの。確かめた事実ではありません）',
   open: '係の AI のメモを見る',
   phase: { browse: '読む作業', preview: '下見', work: '書く作業' } satisfies Record<BrowserTrailPhase, string>,
-  action: { click: '押した', type: '入力した', select: '選んだ', go: 'ページを開いた', back: '戻った', wait: '待った', scroll: '画面を送った', key: 'キーを押した', fill: 'まとめて入力' } satisfies Record<BrowserTrailAction, string>,
+  action: { click: '押した', type: '入力した', select: '選んだ', go: 'ページを開いた', back: '戻った', wait: '待った', scroll: '画面を送った', key: 'キーを押した', fill: 'まとめて入力', drag: '引っぱった' } satisfies Record<BrowserTrailAction, string>,
   fill: ({ names, of, gone = [], unsure = [], last }: BrowserTrailFill, label: string | null) => (last === 'unsaved' ? 'まとめて入れた時は、サイトに保存されない欄がありました'
     : last === 'unsure' ? 'まとめて入れた時は、サイトに保存されたか確かめられませんでした'
     : names.length === of ? `${of}個すべて入りました`

@@ -5,7 +5,7 @@
  * the same answers, one after the other. Remembering gives it no right: what may be sent, where it may go and what the
  * person sees are the app's, asked at every step as before.
  */
-import { OPERATOR_REASON_LINE } from './browser-browse'
+import { OPERATOR_HAND_LINES, OPERATOR_REASON_LINE } from './browser-browse'
 import { BROWSER_OPERATOR_WORK_PREVIEW_PROMPT, BROWSER_OPERATOR_WORK_PROMPT, WORK_GETS_BOTH } from './browser-frame-writes'
 
 /** What stands for `OPERATOR_REASON_LINE`: it remembers, so it writes itself no notes, and its picture comes when it is needed. */
@@ -25,6 +25,9 @@ export const BROWSER_OPERATOR_SESSION_PROMPT = [
   '',
   '# phase が work の間',
   lean(BROWSER_OPERATOR_WORK_PROMPT),
+  '',
+  '# どちらの間も使える、ほかの手',
+  ...OPERATOR_HAND_LINES,
 ].join('\n')
 
 /** Told every time, changed or not: the page as it is now, and which part of the work this is. */

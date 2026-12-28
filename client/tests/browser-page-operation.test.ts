@@ -249,6 +249,19 @@ test('a picture the operator was not sent: a press by position is refused, nothi
   assert.match(String((unsent.jobs[1].material as { retry?: string }).retry), /画像/)
 })
 
+test('a drag and a delete key are the staying operator\'s alone', async () => {
+  const acted = async (answer: string, stays: boolean) => {
+    const did: BrowserBrowseAction[] = []
+    await world({
+      answers: [answer, DONE], ...(stays ? { stays: true as const } : {}),
+      aim: () => ({ ok: true, role: 'textbox', logLabel: '名前' }), act: a => { did.push(a); return { outcome: 'ok' } },
+    }).run()
+    return did
+  }
+  assert.deepEqual(await acted('{"do":"key","key":"Delete"}', true), [{ do: 'key', key: 'Delete' }])
+  assert.deepEqual(await acted('{"do":"key","key":"Delete"}', false), [])
+})
+
 test('a stop between two calls does nothing further: no more reading, no answer asked for, no action done', async () => {
   // Where the AI stop comes (as this call is made) → the last call made.
   const points: Array<[string, string[]]> = [

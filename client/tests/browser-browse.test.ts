@@ -18,6 +18,8 @@
 import { BROWSER_OPERATOR_REFUSED_WORDS, type BrowserOperatorRefusal } from '../shared/browser-operator'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { JSDOM } from 'jsdom'
+import { browseAimScript, browseDropScript } from '../shared/browser-browse-script'
 import { createBrowserContext } from '../electron/features/browser/context'
 import { wireBrowserBrowse } from '../electron/features/browser/browse'
 import { wireAlreadyThere } from '../electron/features/browser/already-there'
@@ -698,6 +700,34 @@ test('a window without the hit-test refuses every press by position and typing w
   await run()
   assert.deepEqual(w.acted, [])
   assert.deepEqual((materials[2] as { history: unknown[] }).history, [{ do: 'click', outcome: 'refused', why: 'nothing' }, { do: 'type', outcome: 'refused', why: 'nothing' }])
+})
+
+test('a drag and the select and delete keys are answers of the operator that was told of them, and out of form for any other; no key of the clipboard\'s, the window\'s or the computer\'s is one', () => {
+  const p = pageWithScreen(readBrowserPageSnapshot(JSON.stringify({ address: 'https://op.example.test/a', title: '', text: '', viewport: [1000, 600], elements: [] }), 'op.example.test')!, shot())
+  const read = (said: string, hands?: boolean) => parseBrowseAnswer(said, { snapshot: p, items: 0, hands })
+  const key = (name: string) => JSON.stringify({ do: 'key', key: name })
+  for (const [said, answer] of [
+    ['{"do":"drag","x":0,"y":0,"to_x":250,"to_y":150}', { do: 'drag', x: 1, y: 1, toX: 501, toY: 301 }],
+    ...['Backspace', 'Delete', 'Home', 'End', 'Mod+A', 'Shift+ArrowLeft', 'Shift+ArrowRight', 'Shift+ArrowUp', 'Shift+ArrowDown', 'Shift+Home', 'Shift+End'].map(k => [key(k), { do: 'key', key: k }] as const),
+  ] as const) {
+    assert.deepEqual(read(said, true), { answer }, said)
+    assert.ok('problem' in read(said), said)
+  }
+  for (const bad of [
+    '{"do":"drag","x":0,"y":0,"to_x":500,"to_y":0}', '{"do":"drag","x":0,"y":0}', '{"do":"drag","ref":7}',
+    ...['Mod+C', 'Mod+X', 'Mod+V', 'Mod+Q', 'Mod+W', 'Mod+a', 'Ctrl+A', 'Shift+A', 'Shift+Enter', 'Mod+Enter', 'Mod+Backspace', 'Space', 'F5'].map(key),
+  ]) assert.ok('problem' in read(bad, true), bad)
+})
+
+test('nothing is let go into a password field: not where a drag is aimed, nor where one has got to by the time it drops', () => {
+  const w = new JSDOM('<!doctype html><body><input id="p" type="password"><label id="l" for="p">合言葉</label><input id="t">', { runScripts: 'outside-only' }).window
+  const run = (code: string) => w.eval(code) as unknown
+  ;(w as unknown as { __acbAim: unknown }).__acbAim = { at: (x: number) => ({ ok: true, role: 'textbox', logLabel: String(x) }) }
+  for (const [under, open] of [['p', false], ['l', false], ['t', true]] as const) {
+    w.document.elementFromPoint = x => w.document.getElementById(x === 50 ? under : 't')
+    assert.equal(run(browseDropScript(50, 60)), open, under)
+    assert.deepEqual(readBrowserAim(run(browseAimScript({ do: 'drag', x: 5, y: 6, toX: 50, toY: 60 })!)), open ? { ok: true, role: 'textbox', logLabel: '5' } : { ok: false, why: 'password' }, under)
+  }
 })
 
 test('the hit-test\'s answer is read strictly: an unknown refusal or shape is "nothing"; a label is one line, capped', () => {

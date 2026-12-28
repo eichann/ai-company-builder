@@ -399,7 +399,24 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
   // The context's words whole (never cut: a long row whose start stays the same after a re-sort must not pass), kept as a
   // short hash (FNV-1a, 32 bits); null when there is none.
   const hashOf = s => { let h = 0x811c9dc5; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619) } return h >>> 0 }
-  const ctxKey = el => { const c = contextOf(el); return c ? hashOf(textOf(c)) : null }
+  const ctxKey = el => { const c = contextOf(el), words = c ? textOf(c) : farTwins.has(el) ? farWordsOf(el, farTwins.get(el)) : null; return words === null ? null : hashOf(words) }
+  // A twin with no words near it (a box in deep wrappers, its heading in another column) is told apart by the words further
+  // out: all of its own part of the page (the widest element around it that holds no twin), and all of the widest one that
+  // does not hold them all (a block's heading over several of them). Twins that say the same in both are not told apart.
+  const farTwins = new Map()
+  const farWordsOf = (el, twins) => {
+    const inside = new Map()
+    const up = m => { const out = []; for (let p = m.parentElement; p && p !== document.body && p !== document.documentElement; p = p.parentElement) out.push(p); return out }
+    for (const m of twins) for (const p of up(m)) inside.set(p, (inside.get(p) || 0) + 1)
+    const heard = new Map(), words = p => { if (!heard.has(p)) heard.set(p, textOf(p)); return heard.get(p) }
+    const keyOf = m => {
+      const around = up(m), part = around.filter(p => inside.get(p) === 1).pop()
+      if (!part || !words(part) || words(part) === textOf(m)) return null
+      return JSON.stringify([words(part), words(around.filter(p => inside.get(p) < twins.length).pop())])
+    }
+    const key = keyOf(el)
+    return key && !twins.some(o => o !== el && keyOf(o) === key) ? key : null
+  }
   const itemSet = new Set(items.map(it => it.el))
   // The field being typed into (set by the checks before typing; read again once the page settled).
   let typing = null
@@ -415,9 +432,12 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
   // operator needs a row's words for. An empty name is no name.
   const names = new Map()
   for (const e of elements) if (e.name) names.set(e.name, (names.get(e.name) || 0) + 1)
+  const alike = new Map()
+  for (let i = 0; i < chosen.length; i++) { const k = elements[i].role + '\u0000' + elements[i].name; alike.set(k, (alike.get(k) || []).concat(chosen[i].el)) }
+  for (const same of alike.values()) if (same.length > 1) for (const el of same) if (!contextOf(el)) farTwins.set(el, same)
   for (let i = 0; i < chosen.length; i++) {
     const el = chosen[i].el, context = contextOf(el)
-    const was = { role: elements[i].role, name: elements[i].name, ctx: context ? hashOf(textOf(context)) : null }
+    const was = { role: elements[i].role, name: elements[i].name, ctx: ctxKey(el) }
     seen.set(el, was)
     if ((names.get(elements[i].name) || 0) > 1 && context) {
       const row = clean(textOf(context))
@@ -818,14 +838,25 @@ export const browserSnapshotFrom = (next: number): string => `window.__acbNumber
 window.__acbNumbers.next = Math.max(window.__acbNumbers.next, ${JSON.stringify(next)});
 ${BROWSER_SNAPSHOT_SCRIPT}`
 
+/** Whether a password field is at that point, one inside a part's own tree too, or a label that stands for one. */
+const passwordAt = (x: number, y: number): string => `(() => {
+  let t = document.elementFromPoint(${JSON.stringify(x)}, ${JSON.stringify(y)})
+  for (let i = 0; t && t.shadowRoot && i < 10; i++) { const inner = t.shadowRoot.elementFromPoint(${JSON.stringify(x)}, ${JSON.stringify(y)}); if (!inner || inner === t) break; t = inner }
+  return !!t && !!(t.closest('input[type=password i]') || t.closest('label')?.control?.matches('input[type=password i]'))
+})()`
+
 /**
  * The hit-test of a press by position (a point of the viewport, CSS pixels) or of typing without a ref (the focused
  * element), run in the isolated world against the last snapshot (`window.__acbAim`, made by `BROWSER_SNAPSHOT_SCRIPT`);
  * answers `{ ok, role, logLabel }` or `{ ok: false, why }` as JSON. Null for an action that is neither.
  */
-export function browseAimScript(action: { do: string; x?: number; y?: number; ref?: number; key?: string }): string | null {
+export function browseAimScript(action: { do: string; x?: number; y?: number; toX?: number; toY?: number; ref?: number; key?: string }): string | null {
   let call: string
-  if (action.do === 'click' && action.ref === undefined && Number.isFinite(action.x) && Number.isFinite(action.y)) call = `a.at(${JSON.stringify(action.x)}, ${JSON.stringify(action.y)})`
+  const at = (x?: number, y?: number) => `a.at(${JSON.stringify(x)}, ${JSON.stringify(y)})`
+  if (action.do === 'click' && action.ref === undefined && Number.isFinite(action.x) && Number.isFinite(action.y)) call = at(action.x, action.y)
+  // Where a drag is let go is looked at as well (an empty place is one to let go at); what is told is where it starts.
+  // Nothing is let go into a password field: what is carried would be typed there.
+  else if (action.do === 'drag' && [action.x, action.y, action.toX, action.toY].every(Number.isFinite)) call = `(to => ${passwordAt(action.toX!, action.toY!)} ? { ok: false, why: 'password' } : to.ok || to.why === 'nothing' ? ${at(action.x, action.y)} : to)(${at(action.toX, action.toY)})`
   else if (action.do === 'type' && action.ref === undefined) call = 'a.focus()'
   else if (action.do === 'key') call = `a.key(${JSON.stringify(action.key)})`
   else return null
@@ -1089,4 +1120,13 @@ export const BROWSER_FIELD_HEADINGS_SCRIPT = `(() => {
     if (heading || type === 'password') out.push([name, heading || '', type === 'password'])
   }
   return JSON.stringify(out)
+})()`
+
+/**
+ * Right before what a drag carries is handed over (`dragAt`): no frame, file field or password field is where it is let go
+ * now. Only those — the drag itself changes the page (a highlight, a gap made for it), which the hit-test before it would refuse.
+ */
+export const browseDropScript = (x: number, y: number): string => `(() => {
+  const t = document.elementFromPoint(${JSON.stringify(x)}, ${JSON.stringify(y)})
+  return !t || !(t.closest('iframe, frame, object, embed') || t.closest('input[type=file i]') || t.closest('label')?.control?.matches('input[type=file i]') || ${passwordAt(x, y)})
 })()`
