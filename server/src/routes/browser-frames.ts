@@ -11,6 +11,9 @@
  *   POST /browser-frame-runs/:runId/promise     { values, binds, decisions }: the run's promise, once, before its first
  *                                               permit (this PC's key; agent-browser.md "The run's promise")
  *   POST /browser-frame-runs/:runId/promise-add { frame, fields, targets, binds }: the person's 「書いてよい」 on the card
+ *   POST /browser-frame-runs/:runId/frame-add   { method, path, fields? }: one more target of a one-off plan's open run, as
+ *                                               the app saw the page send to it; nothing goes to it without the person's
+ *                                               press of that very write (this PC's key; never in AI_ROUTES)
  *   POST /browser-frame-runs/:runId/permit      { frame, request: { method, path, fields }, check?, press?, files? }: one
  *                                               write that fits that frame (and keeps the run's promise, when it has one; a
  *                                               `confirm: person` frame's needs `press: { seq, fingerprint }`, pressed;
@@ -74,6 +77,11 @@ browserFramesRoute.post('/browser-frame-runs/:runId/promise', companyMember, ser
 
 browserFramesRoute.post('/browser-frame-runs/:runId/promise-add', companyMember, serviceBody, (c) => {
   const r = browserFrames.promiseAdd(c.var.member, c.req.param('runId'), c.var.body, c.req.header(BROWSER_DEVICE_HEADER))
+  return r.ok ? c.json({ success: true, data: r.value }) : refusal(c, r)
+})
+
+browserFramesRoute.post('/browser-frame-runs/:runId/frame-add', companyMember, serviceBody, (c) => {
+  const r = browserFrames.frameAdd(c.var.member, c.req.param('runId'), c.var.body, c.req.header(BROWSER_DEVICE_HEADER))
   return r.ok ? c.json({ success: true, data: r.value }) : refusal(c, r)
 })
 
