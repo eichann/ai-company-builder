@@ -1074,3 +1074,15 @@ void test('what a field offers to choose from is as its page says it at the writ
   assert.deepEqual([...browse.choices!()], [], 'a new use knows none of it')
   w.window.close()
 })
+
+// Measured in Electron: sent 400,200 into a window at zoom 1.25, the page got 320,160 — a press checked on one thing landed
+// on another. A site's window keeps the zoom its member set (⌘+ / ⌘−).
+void test('a press is put where the page has the point, whatever the zoom of the window', async () => {
+  const w = await operated()
+  page(w.contents, '/')
+  w.contents.zoom = 1.25
+  await w.window.browse.snapshot()
+  assert.equal((await w.window.browse.act({ do: 'click', ref: 1 }, go())).outcome, 'ok')
+  assert.deepEqual(w.contents.inputs.map(i => [i.type, i.x, i.y]), ['mouseMove', 'mouseDown', 'mouseUp'].map(type => [type, Math.round(POINT.x * 1.25), Math.round(POINT.y * 1.25)]))
+  await w.window.browse.leave()
+})
