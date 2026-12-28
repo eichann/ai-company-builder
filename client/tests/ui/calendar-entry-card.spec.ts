@@ -18,6 +18,13 @@ test('the card shows what will be written, one press puts it, a redraw remembers
   await expect(card).toContainText('予定に入れてあります')
   await expect(card.getByRole('button', { name: '予定に入れる' })).toHaveCount(0)
   await card.getByRole('button', { name: '予定を取り消す' }).click()
+  // Nothing is deleted before the confirmation, whose focus is on ［やめる］.
+  const ask = page.getByRole('alertdialog')
+  await expect(ask.getByRole('button', { name: 'やめる' })).toBeFocused()
+  await ask.getByRole('button', { name: 'やめる' }).click()
+  await expect(acts(page)).toHaveCount(1)
+  await card.getByRole('button', { name: '予定を取り消す' }).click()
+  await ask.getByRole('button', { name: '予定を取り消す' }).click()
   await expect(card).toContainText('予定を取り消しました')
   await expect(acts(page)).toHaveText(['入れる 2026-12-23 14:00-15:00 見積もりの打ち合わせ', '取り消す'])
   expectNoPageErrors(state)

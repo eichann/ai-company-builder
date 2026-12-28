@@ -1,4 +1,5 @@
 import { memo, useRef, useState } from 'react'
+import { ConfirmDialog } from '../../../shared/ui/ConfirmDialog'
 import { Button } from '../../../shared/ui/primitives'
 import { InfoCard, type InfoCardState } from '../../../shared/ui/InfoCard'
 import { useWhenVisible } from '../../../shared/hooks/useWhenVisible'
@@ -38,6 +39,7 @@ export const CalendarEntryCard = memo(function CalendarEntryCard({ card, port }:
   const [shown, setShown] = useState<Shown>({ at: 'checking' })
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
+  const [removing, setRemoving] = useState(false)
   const asked = useRef(false)
 
   const check = () => {
@@ -66,7 +68,7 @@ export const CalendarEntryCard = memo(function CalendarEntryCard({ card, port }:
     }
   }
   const put = () => send(() => (port ? putCalendarEntry(card, port) : putCalendarEntry(card)), W.putUnknown, W.putFailed)
-  const remove = () => send(() => (port ? removeCalendarEntry(card, port) : removeCalendarEntry(card)), W.removeFailed, W.removeFailed)
+  const remove = () => (setRemoving(false), send(() => (port ? removeCalendarEntry(card, port) : removeCalendarEntry(card)), W.removeFailed, W.removeFailed))
   const consent = async () => {
     setBusy(true)
     setProblem(null)
@@ -89,20 +91,23 @@ export const CalendarEntryCard = memo(function CalendarEntryCard({ card, port }:
   const button = (label: string, onClick: () => void, variant: 'primary' | 'ghost' = 'primary') =>
     <Button size="sm" variant={variant} disabled={busy} onClick={onClick}>{label}</Button>
   return (
-    <InfoCard
-      cardRef={visibleRef} label={W.label} state={state} title={title} line={line} alerts={alerts}
-      data={{ 'data-calendar-entry': shown.at }}
-      values={[
-        { label: '件名', value: card.title },
-        { label: W.when, value: calendarEntryWhen(card) },
-        ...(card.location ? [{ label: W.where, value: card.location }] : []),
-        ...(card.memo ? [{ label: W.memo, value: card.memo, long: true }] : []),
-      ]}
-      primary={shown.at === 'ask' ? button(busy ? W.putting : W.put, () => void put())
-        : shown.at === 'consent' ? (shown.opened ? button(W.retry, check) : button(W.consent, () => void consent()))
-        : shown.at === 'cannot' ? button(W.retry, check) : undefined}
-      others={shown.at === 'added' ? button(busy ? W.removing : W.remove, () => void remove(), 'ghost') : undefined}
-      note={shown.at === 'ask' ? W.only : undefined}
-    />
+    <>
+      <InfoCard
+        cardRef={visibleRef} label={W.label} state={state} title={title} line={line} alerts={alerts}
+        data={{ 'data-calendar-entry': shown.at }}
+        values={[
+          { label: '件名', value: card.title },
+          { label: W.when, value: calendarEntryWhen(card) },
+          ...(card.location ? [{ label: W.where, value: card.location }] : []),
+          ...(card.memo ? [{ label: W.memo, value: card.memo, long: true }] : []),
+        ]}
+        primary={shown.at === 'ask' ? button(busy ? W.putting : W.put, () => void put())
+          : shown.at === 'consent' ? (shown.opened ? button(W.retry, check) : button(W.consent, () => void consent()))
+          : shown.at === 'cannot' ? button(W.retry, check) : undefined}
+        others={shown.at === 'added' ? button(busy ? W.removing : W.remove, () => setRemoving(true), 'ghost') : undefined}
+        note={shown.at === 'ask' ? W.only : undefined}
+      />
+      <ConfirmDialog isOpen={removing} title={W.removeAsk} message={W.removeDetail} confirmText={W.remove} cancelText={W.keep} danger onConfirm={() => void remove()} onCancel={() => setRemoving(false)} />
+    </>
   )
 }, (prev, next) => prev.card.id === next.card.id)
