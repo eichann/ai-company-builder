@@ -93,7 +93,7 @@ export interface SecondPage<Page extends SitePage> extends OperatedPage<Page> {
 /** One reading made ready in a page: `name` is called once and known to nobody before; `came`: it was answered. */
 interface HeldReading { readonly code: string; readonly name: string; came: boolean; readonly said: Promise<unknown> }
 
-export function createSitePages<Window extends SiteWindow<Page>, Page extends SitePage>({ contents, debugger: pageDebugger, state, refuse, closed, touch, usable, title, opensSecond, visible, develop }: {
+export function createSitePages<Window extends SiteWindow<Page>, Page extends SitePage>({ contents, debugger: pageDebugger, state, refuse, closed, touch, usable, title, opensSecond, visible, secondMade, develop }: {
   /** The window's own page and its gate. */
   contents: Page
   debugger: PageDebugger<Page>
@@ -113,6 +113,8 @@ export function createSitePages<Window extends SiteWindow<Page>, Page extends Si
   visible: boolean
   /** A screenshot (base64 PNG: the viewport, or the plan's own part) as the picture the plan asks for, covered and in memory only; null: none. */
   develop: (png: string, plan: FilledPicturePlan) => Exclude<FilledPicture, null | 'failed'> | null
+  /** A second window was just made, not yet on the screen. */
+  secondMade: () => void
 }) {
   /**
    * The site's own second window (a page or a picker it opens beside itself): one at a time, only while the operator has
@@ -242,6 +244,7 @@ export function createSitePages<Window extends SiteWindow<Page>, Page extends Si
         w.on('page-title-updated', event => event.preventDefault())
         w.on('closed', () => { if (second === page) { second = null; state.second = null } })
         // The AI's, whoever opened the first: behind every app's windows and without the keyboard. Out of sight when the shell's windows are.
+        secondMade()
         if (visible) page.showing.first()
       },
     }
@@ -468,6 +471,8 @@ export function createSitePages<Window extends SiteWindow<Page>, Page extends Si
     beside: openSecond,
     /** The second window while there is one, its page there or not. */
     second: (): SecondPage<Page> | null => second,
+    /** It with its window: what the watch covers. */
+    secondWindow: () => second && { win: second.win, showing: second.showing, contents: second.contents, shown: second.shown },
     /**
      * The page shown now, for one action or picture (ended by `signal`, or with the operator's use). What waited in between
      * asks `still` again; whatever goes into the page does by itself (`ask`, browser-window-input.ts).
