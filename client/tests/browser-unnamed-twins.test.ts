@@ -54,3 +54,17 @@ test('the heading of a record is checked even when the words beside the box diff
   first.textContent = '架空 太郎'; second.textContent = '架空 花子'
   assert.deepEqual(same(), [false, false])
 })
+
+test('two blocks of the same fields are told apart by the heading over each, and a box moved within or between them is not pressed', () => {
+  const block = (who: string) => `<div><h3>${who}</h3>${row('郵便番号')}${row('住所')}</div>`
+  const { w, same } = open(block('請求先') + block('送付先'))
+  assert.deepEqual(same(), [true, true, true, true])
+  const [first, second] = [...w.document.querySelectorAll('h3')]
+  first.textContent = '送付先'; second.textContent = '請求先'
+  assert.deepEqual(same(), [false, false, false, false])
+  const moved = open(block('請求先') + block('送付先'))
+  const [zip, street] = [...moved.w.document.querySelectorAll('input')]
+  const [zipAt, streetAt] = [zip.parentElement!, street.parentElement!]
+  zipAt.appendChild(street); streetAt.appendChild(zip)
+  assert.deepEqual(moved.same(), [false, false, true, true])
+})
