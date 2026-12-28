@@ -365,7 +365,7 @@ async function main() {
           }
           if (c?.ok && c.view.ask) {
             asks.push(`${c.view.ask.address} ${c.view.ask.does}`)
-            works.allow('company-1', RUN, true)
+            works.allow('company-1', RUN, c.view.ask.seq, true)
           }
           const q = questions.shown('company-1', 'conv-1')
           if (q) {

@@ -1205,7 +1205,7 @@ export interface IpcInvokeChannels {
   'browserLines:confirmWrite': { args: [companyId: string, cardId: string, result: 'done' | 'not_done']; result: BrowserWriteGetResult }
   'browserLines:cancelWrite': { args: [companyId: string, cardId: string]; result: BrowserWriteGetResult }
   /** ［書いてよい］／［書かない］ about a write outside the run's promise (agent-browser.md "The run's promise"; a window showing its consultation). */
-  'browserLines:allowWrite': { args: [companyId: string, cardId: string, allow: boolean]; result: BrowserWriteGetResult }
+  'browserLines:allowWrite': { args: [companyId: string, cardId: string, seq: number, allow: boolean]; result: BrowserWriteGetResult }
   'browserLines:pressWrite': { args: [companyId: string, cardId: string, seq: number, pressed: boolean, choice?: ReminderChoice]; result: BrowserWriteGetResult }
   /** 催促 beside the request on its card: changed, allowed, entrusted afterwards or stopped (a window showing its consultation). */
   'browserLines:reminder': { args: [companyId: string, cardId: string, act: ReminderCardAct]; result: BrowserWriteGetResult }

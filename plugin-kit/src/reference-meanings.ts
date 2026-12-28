@@ -278,6 +278,7 @@ export const REFERENCE_MEANINGS = {
     kind: 'example こうなる／counterexample こうならない',
     why: 'なぜ大事か',
     steps: '手順の並び。どのケースも見本の会社の最初の状態から始まる',
+    example: '本人が言った例（省ける）。例: { says: 10台のうち6台だけ届いた → 残り4台と出る, story: { id: 仕事の説明の名前, version: 3 }, start: <id>.sample.json }。承認は、手順・この例・説明の版・見本の会社の中身をまとめて守り、どれかが変わると認め直し',
     approved: '人が書く承認。AI は書かない',
   },
   case_step: {
@@ -303,6 +304,7 @@ export const REFERENCE_MEANINGS = {
     total: '件数',
     writes: 'このケースでつなぎ先に届いた書き込みの数',
     answer: '業務の関数の答え。全部がちょうど同じ',
+    fields: 'read した記録の欄の値。書いた欄だけを比べる。まだ空の欄は null。人と記録は見本の id で書く。例: { as: u-aoki, read: task-000001, expect: { fields: { hours: 4, assignee: u-aoki } } }',
   },
 } as const
 

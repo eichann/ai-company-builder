@@ -74,9 +74,9 @@ export function confirmBrowserWrite(companyId: string, cardId: string, result: '
   return answers.confirmBrowserWrite(companyId, cardId, result)
 }
 
-/** ［書いてよい］／［書かない］ about a write outside the run's promise (agent-browser.md "The run's promise"). */
-export function allowBrowserWrite(companyId: string, cardId: string, allow: boolean, answers: BrowserWriteAnswers = window.electronAPI) {
-  return answers.allowBrowserWrite(companyId, cardId, allow)
+/** ［書いてよい］／［書かない］ about a write outside the run's promise, for the question shown (`seq`; agent-browser.md "The run's promise"). */
+export function allowBrowserWrite(companyId: string, cardId: string, seq: number, allow: boolean, answers: BrowserWriteAnswers = window.electronAPI) {
+  return answers.allowBrowserWrite(companyId, cardId, seq, allow)
 }
 
 /** The card's 催促 row: entrusted with the request's one press, or changed, allowed, entrusted afterwards and stopped. */

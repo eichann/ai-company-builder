@@ -105,7 +105,7 @@ export interface BrowserWriteLinesDeps {
     /** ［済んでいた］／［されていなかった］ about its write in doubt (absent: the card offers no answer). */
     confirm?(companyId: string, runId: string, answer: unknown): Promise<BrowserWriteGetResult | null>
     /** ［書いてよい］／［書かない］ about a write outside the run's promise (absent: none asked). */
-    allow?(companyId: string, runId: string, allow: unknown): BrowserWriteGetResult | null
+    allow?(companyId: string, runId: string, seq: unknown, allow: unknown): BrowserWriteGetResult | null
     /** ［申請する］／［やめる］ for a write the person sends from ACB, naming the registration the card showed (absent: none asked). */
     press?(companyId: string, runId: string, seq: unknown, pressed: unknown, choice?: ReminderChoice): Promise<BrowserWriteGetResult | null>
     /** A press on the card's 催促 (absent: it has none). */
@@ -453,11 +453,11 @@ export function wireBrowserWriteLines<E extends IpcInvokeEvent>(ipc: IpcRegistra
   })
 
   // ［書いてよい］［書かない］ on a write run's card: a write outside the run's promise waits for it (the page's request held).
-  ipc.handle('browserLines:allowWrite', async (event, companyId, cardId, allow): Promise<BrowserWriteGetResult> => {
+  ipc.handle('browserLines:allowWrite', async (event, companyId, cardId, seq, allow): Promise<BrowserWriteGetResult> => {
     const framed = frameCard(event, companyId, cardId)
     if (!framed) return { ok: false, message: MESSAGES.badInput }
     if ('message' in framed) return { ok: false, message: framed.message }
-    return deps.frameCards!.allow ? gone(deps.frameCards!.allow(framed.companyId, framed.runId, allow)) : { ok: false, message: MESSAGES.badInput }
+    return deps.frameCards!.allow ? gone(deps.frameCards!.allow(framed.companyId, framed.runId, seq, allow)) : { ok: false, message: MESSAGES.badInput }
   })
 
   // ［申請する］［やめる］ on a write run's card: a write the person sends from ACB waits for it (the page's request held). Only

@@ -27,6 +27,7 @@ import type { BrowserGateDecision, BrowserRunGateHooks } from './browser-runner'
 import { readCarriedFrom, type WorkValue } from './browser-carried'
 import { readReminderCard, type ReminderCard } from './reminder-views'
 import { readBrowserOperatorTrail, readBrowserStopNext, readBrowserStopScreen, readFixDraft, type BrowserOperatorTrail, type BrowserStopNext, type BrowserStopScreen } from './browser-operator-trail'
+import { readFilledPicture, type FilledPicture } from './browser-filled-picture'
 
 /** A form write's value source: the written object's id, its parent's id, or the value the line adds. */
 export type BrowserFormValueSource = '{id}' | '{parent}' | '{value}'
@@ -395,13 +396,15 @@ export interface BrowserWriteView {
    * A write outside the run's promise waiting for the person's ［書いてよい］／［書かない］ (agent-browser.md "The run's promise"):
    * its line and what is outside the promise, in plain words (the person's card only); absent: none waiting.
    */
-  ask?: BrowserWriteAsk
+  ask?: BrowserWriteAsk & { seq: number }
   /**
    * A write the person sends from ACB (`confirm: person`) waiting for their ［申請する］ (or the target's own words, `verb`):
    * its registration's number (what the press names: a card replaced meanwhile is never pressed), the write's line and each
    * row as sent, the AI-entered ones marked (the person's card only; never the one-time value). Absent: none waiting.
    */
   press?: { seq: number; does: string; address: string; verb: string; items: PressRow[] }
+  /** The site's page as the AI filled it, beside `press` or `ask` only (memory only: browser-filled-picture.ts). Absent: nothing filled. */
+  picture?: Exclude<FilledPicture, null>
   /** The record of a business step the work is for, in one line (browser-for-record.ts). Absent: for none. */
   about?: RecordLine
   /** 催促 that go with this card's request (reminder-views.ts). Absent: none, and no row about them. */
@@ -463,13 +466,15 @@ export function readBrowserWriteView(v: unknown, readCard: (c: unknown) => Brows
   const unseen = Array.isArray(a?.unseen) && a.unseen.length > 0 && a.unseen.length <= 500
     && a.unseen.every((u: Record<string, unknown> | null) => u && text(u.label) && text(u.value) && (u.shown === null || text(u.shown)))
     ? a.unseen.map(({ label, shown, value }: NonNullable<BrowserWriteAsk['unseen']>[number]) => ({ label, shown, value })) : null
-  const ask = a && typeof a === 'object' && Object.keys(a).length === 3 + (a.unseen === undefined ? 0 : 1) + (a.afterReply === undefined ? 0 : 1) && (a.afterReply === undefined || a.afterReply === true) && isStrMax(a.does, 40) && isStrMax(a.address, 300) && askItems(a.items) && (a.unseen === undefined || unseen) ? { does: a.does, address: a.address, items: [...a.items], ...(unseen ? { unseen } : {}), ...(a.afterReply ? { afterReply: true as const } : {}) } : null
+  const ask = a && typeof a === 'object' && Object.keys(a).length === 4 + (a.unseen === undefined ? 0 : 1) + (a.afterReply === undefined ? 0 : 1) && (a.afterReply === undefined || a.afterReply === true) && Number.isSafeInteger(a.seq) && isStrMax(a.does, 40) && isStrMax(a.address, 300) && askItems(a.items) && (a.unseen === undefined || unseen) ? { seq: a.seq as number, does: a.does, address: a.address, items: [...a.items], ...(unseen ? { unseen } : {}), ...(a.afterReply ? { afterReply: true as const } : {}) } : null
   // The member's own values out of shape, or more than the card shows: no card to press, never a card without them.
   const mine = readMine(x.mine)
   if (x.mine !== undefined && !mine) return null
   // The person's press (a write sent from ACB) only in its exact shape (else left off: nothing can be pressed, the write
   // waits until the card's time and is not sent). Without this the card never shows its ［申請する］.
   const press = readPress(x.press)
+  // The picture only beside what is asked, and only in its exact shape (else left off; the question still stands).
+  const picture = press || ask ? readFilledPicture(x.picture) : null
   const fixDraft = readFixDraft(x.fixDraft)
   // 催促 out of shape are left off whole: no row, and the request goes as it always did.
   const reminders = readReminderCard(x.reminders)
@@ -477,7 +482,7 @@ export function readBrowserWriteView(v: unknown, readCard: (c: unknown) => Brows
     title: x.title, siteLabel: x.siteLabel, ...(isStrMax(x.siteHost, 253) ? { siteHost: x.siteHost } : {}), phase: x.phase as BrowserWriteCardPhase, values, sentences: [...x.sentences], ...(planList(x.addresses) && x.addresses.length > 0 ? { addresses: [...x.addresses] } : {}), card,
     readAt: x.readAt as string | null, contentHash: x.contentHash as string | null, message: x.message as string | null, result,
     ...(x.cancellable === true ? { cancellable: true } : {}), ...(trail ? { trail } : {}), ...(next ? { next } : {}), ...(screen ? { screen } : {}),
-    ...(ask ? { ask } : {}), ...(press ? { press } : {}), ...(fixDraft ? { fixDraft } : {}), ...(mine ? { mine } : {}), ...(about && isStrMax(about.line, 400) && about.line !== '' ? { about: { line: about.line, ...(about.checking === true ? { checking: true as const } : {}) } } : {}), ...(reminders ? { reminders } : {}),
+    ...(ask ? { ask } : {}), ...(press ? { press } : {}), ...(picture ? { picture } : {}), ...(fixDraft ? { fixDraft } : {}), ...(mine ? { mine } : {}), ...(about && isStrMax(about.line, 400) && about.line !== '' ? { about: { line: about.line, ...(about.checking === true ? { checking: true as const } : {}) } } : {}), ...(reminders ? { reminders } : {}),
   }
 }
 

@@ -12,6 +12,7 @@ import { writtenByMember } from '../../../../shared/written-values'
 import { useReminderChoice } from '../hooks/useReminderChoice'
 import { CarriedSource, CarriedValues } from './CarriedValues'
 import { ReminderAsk } from './ReminderAsk'
+import { FilledPicture } from './FilledPicture'
 import { inPieces, useAllSeen } from './SeenPieces'
 
 /**
@@ -47,9 +48,10 @@ const LONG = 60
  *   consultation (`writtenByMember`, compared by machine).
  * Key it by the registration: another write starts unseen.
  */
-export function PressAsk({ label, press, site, mine, readAt, written, until, problem, busy, blockRef, reminders, about, more, onAnswer }: {
+export function PressAsk({ label, press, picture, site, mine, readAt, written, until, problem, busy, blockRef, reminders, about, more, onAnswer }: {
   label: string
   press: NonNullable<BrowserWriteView['press']>
+  picture: BrowserWriteView['picture']
   /** The site it is sent to. */
   site: string
   /** The member's own values, with where the app read those it carried from another site. */
@@ -112,6 +114,7 @@ export function PressAsk({ label, press, site, mine, readAt, written, until, pro
         {more}
       </>}>
       {about}
+      <FilledPicture picture={picture} />
       <div ref={rows}>
         {large.length > 0 && <KeyValues values={large.map(row) as [InfoValue]} />}
         <Facts values={[

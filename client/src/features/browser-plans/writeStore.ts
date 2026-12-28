@@ -19,11 +19,16 @@ let generation = 0
 export const writeKey = (userId: string, companyId: string, cardId: string) => `${userId}|${companyId}|${cardId}`
 export const writeEntry = (key: string): WriteEntry => entries.get(key) ?? EMPTY
 
+/** What is kept of a card main did not give again: never the picture of the site's page, which goes with the question it stood beside. */
+const withoutPicture = (view: BrowserWriteView): BrowserWriteView => ({ ...view, picture: undefined })
+
 /** Take main's answer; a card is shown only in the shape the renderer checks. A refusal of a press keeps the card shown. */
 export function putWrite(key: string, r: BrowserWriteGetResult, unreadable: string): void {
+  // Nobody shows it any more: an answer still on its way leaves no copy behind.
+  if (!listeners.has(key)) return
   const view = r.ok ? readBrowserWriteView(r.view, readBrowserCard) : null
   const before = entries.get(key)
-  if (!view && before?.view && !r.ok) entries.set(key, { view: before.view, message: r.message })
+  if (!view && before?.view && !r.ok) entries.set(key, { view: withoutPicture(before.view), message: r.message })
   else entries.set(key, view ? { view, message: null } : { view: null, message: r.ok ? unreadable : r.message })
   loading.delete(key)
   for (const l of listeners.get(key) ?? []) l()

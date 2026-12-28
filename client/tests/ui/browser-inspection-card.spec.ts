@@ -361,7 +361,7 @@ test('an amount read on another site and sent as an amount is written as one aft
 })
 
 test('a write outside the promise: where it goes and what is written are in sight before ［書いてよい］; ［書かない］ says no', async ({ page }) => {
-  for (const [name, call] of [['書いてよい', 'allowBrowserWrite true'], ['書かない', 'allowBrowserWrite false']] as const) {
+  for (const [name, call] of [['書いてよい', 'allowBrowserWrite 4 true'], ['書かない', 'allowBrowserWrite 4 false']] as const) {
     await openPreview(page, 'browser-inspection-card', q({ frame: '1', ask: '1' }))
     const card = page.locator('[data-promise-ask]')
     await expect(card.getByText('この書き込みをしてよいですか？')).toBeVisible()
@@ -381,7 +381,7 @@ test('a value nobody was shown: one line, and the value seen beside the one that
   await expect(card.getByText('/coupons/3001')).toBeHidden()
   await expect(card.getByText('この作業の約束にない書き込みです。')).toHaveCount(0)
   await card.getByRole('button', { name: '書いてよい' }).click()
-  await expect.poll(() => calls(page)).toEqual(['allowBrowserWrite true'])
+  await expect.poll(() => calls(page)).toEqual(['allowBrowserWrite 4 true'])
 })
 
 test('values no other was shown of are asked about in one press, and never said to differ', async ({ page }) => {
@@ -392,7 +392,7 @@ test('values no other was shown of are asked about in one press, and never said 
   await expect(card.getByText('印を外しました', { exact: true })).toBeVisible()
   await expect(card.getByText(/違います/)).toHaveCount(0)
   await card.getByRole('button', { name: '書いてよい' }).click()
-  await expect.poll(() => calls(page)).toEqual(['allowBrowserWrite true'])
+  await expect.poll(() => calls(page)).toEqual(['allowBrowserWrite 4 true'])
 })
 
 test('a write that ended otherwise and asks to mend the draft has one main button', async ({ page }) => {

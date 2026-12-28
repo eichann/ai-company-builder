@@ -48,6 +48,10 @@ export interface BrowserTrailStep {
   label: string | null
   /** The operator's own words for the step (outside text), or null when it gave none. */
   reason: string | null
+  /** The app did not do it, and why. */
+  refused?: BrowserRefusal
+  /** What the page then tried to send was stopped: the person had not approved anything yet. */
+  sendStopped?: true
   /** The value was put again into a field that held it, and whether the site has it is not known. */
   saveUnknown?: true
   /** A `fill` (always there on one); `label` is then the field it stopped at. */
@@ -107,10 +111,36 @@ export const BROWSER_ANSWER_PROBLEM_WORDS: Readonly<Record<BrowserAnswerProblem,
 export const answerProblemOf = (problem: string): BrowserAnswerProblem =>
   ((BROWSER_ANSWER_PROBLEMS as readonly string[]).includes(problem) ? problem as BrowserAnswerProblem : 'shape')
 
+/** Why the app did not do an operator's action, in plain words (the operator itself reads the codes). */
+export const BROWSER_REFUSAL_WORDS = {
+  outside: '押す所が画面の外でした',
+  frame: '中を読めない枠の中でした',
+  file: 'ファイルを選ぶ所でした',
+  password: 'パスワードの欄でした',
+  'not-editable': '文字を入れられる所ではありませんでした',
+  nothing: 'そこに押せる物がありませんでした',
+  moved: '見た時から画面が変わっていました',
+  covered: '上に別の物が重なっていました',
+  'no-such-option': '同じ言葉の選択肢がありませんでした',
+  'several-options': '同じ言葉の選択肢がいくつもありました',
+  disabled: 'まだ使えない状態でした',
+  'no-such-text': '探した言葉が画面にありませんでした',
+  'use-select': '選択肢から選ぶ欄でした',
+  sending: '送っている途中でした',
+  label: 'ファイルの呼び名を入れようとしました',
+  'no-value': 'その番号の値がありませんでした',
+  'value-mixed': '値の番号が、ほかの文字と混ざっていました',
+  'one-by-one': '前にまとめて入れた時に、保存を確かめられない欄がありました',
+} as const
+export type BrowserRefusal = keyof typeof BROWSER_REFUSAL_WORDS
+
 /** What the card says was done: the stored log's words, and those only the card has. */
 const BROWSER_TRAIL_ACTIONS = [...BROWSER_RUN_ACTIONS, 'scroll', 'key', 'fill', 'drag'] as const
 export type BrowserTrailAction = typeof BROWSER_TRAIL_ACTIONS[number]
 const trailAction = (v: unknown): BrowserTrailAction | null => ((BROWSER_TRAIL_ACTIONS as readonly unknown[]).includes(v) ? v as BrowserTrailAction : null)
+
+/** The last thing the operator did, as the loop's history keeps it. */
+export interface TriedAction { do: BrowserTrailAction | 'attach'; outcome: 'ok' | 'failed' | 'refused' | 'stopped'; why?: BrowserRefusal }
 
 export interface BrowserTrailRun {
   phase: BrowserTrailPhase
@@ -150,6 +180,8 @@ export const BROWSER_TRAIL_WORDS = {
   filled: '入れた欄',
   gone: '入れた後に、消えたか変わった欄',
   unsure: '入ったか確かめられなかった欄',
+  refused: (why: BrowserRefusal) => `できませんでした：${BROWSER_REFUSAL_WORDS[why]}`,
+  sendStopped: 'この時、画面がサイトへ送ろうとした物を、アプリが止めました（［任せる］の前なので、送っていません）',
   saveUnknown: 'この時、画面には値がありましたが、サイトに保存されたかは分かりませんでした',
   noName: '名前のない欄',
   end: { done: '終えた', plan: '計画をまとめた', stop: '止まった' } satisfies Record<BrowserTrailEnd, string>,
@@ -211,6 +243,10 @@ export function createOperatorTrail(phase: BrowserTrailPhase) {
     fillLost(lost: BrowserFillLost): void { if (lastFill?.fill) lastFill.fill = { names: [], of: lastFill.fill.of, last: lost === 'unsure' ? 'unsure' : 'unsaved' } },
     /** Of the last step (one past what is shown says nothing). */
     saveUnknown(): void { if (more === 0 && steps.length > 0) steps[steps.length - 1].saveUnknown = true },
+    /** The last step was not done. */
+    refused(why: BrowserRefusal): void { if (more === 0 && steps.length > 0) steps[steps.length - 1].refused = why },
+    /** A send of the page was stopped before the approval, after the last step. */
+    sendStopped(): void { if (more === 0 && steps.length > 0) steps[steps.length - 1].sendStopped = true },
     end(kind: BrowserTrailEnd, reason: unknown): void { end = { kind, reason: trailLine(reason) } },
     notes(v: unknown): void { if (v !== undefined) notes = trailNotes(v) },
     /** The app ended the run on an answer out of its form (`bad-answer`): which rule, in fixed words. */
@@ -266,8 +302,9 @@ export function readBrowserOperatorTrail(v: unknown): BrowserOperatorTrail | nul
       if (!isMap(s) || trailAction(s.action) === null || typeof s.page !== 'string' || (s.page !== '' && !lineOrNull(s.page, L.label))) return null
       if (!lineOrNull(s.label, L.label) || !lineOrNull(s.reason, L.reason)) return null
       const fill = readTrailFill(s.fill)
-      if ((s.action === 'fill') !== (fill !== null) || (s.saveUnknown !== undefined && s.saveUnknown !== true)) return null
-      steps.push({ action: s.action as BrowserTrailAction, page: s.page, label: s.label, reason: s.reason, ...(s.saveUnknown === true ? { saveUnknown: true as const } : {}), ...(fill ? { fill } : {}) })
+      if ((s.action === 'fill') !== (fill !== null) || (s.saveUnknown !== undefined && s.saveUnknown !== true) || (s.sendStopped !== undefined && s.sendStopped !== true)) return null
+      if (s.refused !== undefined && !(typeof s.refused === 'string' && Object.prototype.hasOwnProperty.call(BROWSER_REFUSAL_WORDS, s.refused))) return null
+      steps.push({ action: s.action as BrowserTrailAction, page: s.page, label: s.label, reason: s.reason, ...(s.refused !== undefined ? { refused: s.refused as BrowserRefusal } : {}), ...(s.sendStopped === true ? { sendStopped: true as const } : {}), ...(s.saveUnknown === true ? { saveUnknown: true as const } : {}), ...(fill ? { fill } : {}) })
     }
     let end: BrowserTrailRun['end'] = null
     if (r.end !== null) {

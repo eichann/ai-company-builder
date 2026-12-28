@@ -12,7 +12,7 @@ import {
 } from '../../../shared/browser-browse'
 import { workRetrySentence, workValueNamed, type PlanTimes, type WorkAnswer } from '../../../shared/browser-frame-writes'
 import type { WorkEnd, WorkStopReason, WriterHalt } from '../../../shared/browser-work-outcome'
-import { answerProblemOf, type BrowserTrailFill, type OperatorTrailRecorder } from '../../../shared/browser-operator-trail'
+import { answerProblemOf, type BrowserTrailFill, type TriedAction, type OperatorTrailRecorder } from '../../../shared/browser-operator-trail'
 import { operatorAnswerText, readFillAnswer, type BrowserFillField } from '../../../shared/browser-operator-answer'
 import type { BrowserRunEndReason, BrowserRunLogStep } from '../../../../shared/core/browser-run-log'
 
@@ -135,7 +135,8 @@ export interface PageOperation {
 }
 
 /** `framesUnread`: the most frames it could not read on one page it saw (absent: none). */
-export type PageOperationEnd = { framesUnread?: number } & (
+/** `last`: the last thing the operator did, or was refused (null: nothing yet). `sendsStopped`: the page tried to send before the approval. */
+export type PageOperationEnd = { framesUnread?: number; last?: TriedAction | null; sendsStopped?: true } & (
   | { kind: 'answer'; answer: Extract<WorkAnswer, { do: 'plan' | 'done' | 'stop' }>; screen: BrowserOperatorImage | null; signInAt?: string | null }
   | { kind: 'end'; reason: BrowserRunEndReason; end: WorkEnd })
 
@@ -161,12 +162,14 @@ const decodedPath = (path: string) => path.replace(/\+/g, ' ').replace(/(?:%[0-9
  */
 export async function operatePage(o: PageOperation): Promise<PageOperationEnd> {
   let framesUnread = 0
-  const end = await operate(o, page => { framesUnread = Math.max(framesUnread, page.framesUnread ?? 0) })
-  return framesUnread > 0 ? { ...end, framesUnread } : end
+  const history: BrowserBrowseHistoryEntry[] = []
+  const end = await operate(o, history, page => { framesUnread = Math.max(framesUnread, page.framesUnread ?? 0) })
+  const did = history.at(-1)
+  const last = did ? { do: did.do, outcome: did.outcome, ...(did.why ? { why: did.why } : {}) } : null
+  return { ...end, last, ...(framesUnread > 0 ? { framesUnread } : {}) }
 }
 
-async function operate(o: PageOperation, saw: (page: BrowserPageSnapshot) => void): Promise<PageOperationEnd> {
-  const history: BrowserBrowseHistoryEntry[] = []
+async function operate(o: PageOperation, history: BrowserBrowseHistoryEntry[], saw: (page: BrowserPageSnapshot) => void): Promise<PageOperationEnd> {
   let notes = ''
   // What was wrong with the last answer, when it was out of its form (fixed words), or null: told with the next step.
   let retry: string | null = null
@@ -409,7 +412,12 @@ async function operate(o: PageOperation, saw: (page: BrowserPageSnapshot) => voi
     }
     // A press by position or a typing without a ref: what the window's hit-test finds there now; refused → nothing done.
     const aimed = aimedAction(action) ? (await o.win.aim?.(action)) ?? { ok: false as const, why: 'nothing' as const } : undefined
-    if (aimed && !aimed.ok) { history.push({ do: action.do, outcome: 'refused', why: aimed.why }); continue }
+    if (aimed && !aimed.ok) {
+      history.push({ do: action.do, outcome: 'refused', why: aimed.why })
+      o.record.trail.step(browseLogStep(action, page, o.task.host), parsed.reason, action.do)
+      o.record.trail.refused(aimed.why)
+      continue
+    }
     // The answer, and a wait for a write, may have taken what was left.
     if (o.going.timeLeft() <= 0) return outOfTime()
     const logStep = browseLogStep(action, page, o.task.host, aimed)
@@ -432,6 +440,7 @@ async function operate(o: PageOperation, saw: (page: BrowserPageSnapshot) => voi
     if (action.do === 'back') reopen = null
     acted = mayWrite
     const entry = browseHistoryEntry(action, done)
+    if (entry.outcome === 'refused' && entry.why) o.record.trail.refused(entry.why)
     if (again && done.outcome === 'ok' && !(await writeFirst()) && lastPress !== null && o.writes.heldCount() === lastPress.since) {
       Object.assign(entry, { outcome: 'stopped', saved: lost === 'kept-back' ? 'unknown-reopen' : 'unknown' })
       if (lost === 'kept-back') reopen = 'asked'

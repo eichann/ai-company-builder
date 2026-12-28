@@ -277,9 +277,9 @@ test('each stop says its own fixed words in the card and the AI\'s sentence', as
   assert.equal(await login.run(), workWordsForAi({ kind: 'stopped', why: 'need-login', nothingWritten: true }, [], [], [], 'login', [], { now: ['開いてログインする'], later: [] }))
   // The operator never answering in its form (told the rule at every step the run has), or not answering at all.
   const garbled = world({ answers: Array<string>(200).fill('not json') })
-  assert.equal(await garbled.run(), workWordsForAi({ kind: 'stopped', why: 'operator', nothingWritten: true }, [], [], [], false, [], { now: ['見る'], later: [] }))
+  assert.equal(await garbled.run(), workWordsForAi({ kind: 'stopped', why: 'operator', nothingWritten: true }, [], [], [], false, [], { now: ['見る'], later: [] }, false, { phase: 'work', last: null }))
   const silent = world({ stepFails: true })
-  assert.equal(await silent.run(), workWordsForAi({ kind: 'stopped', why: 'operator', nothingWritten: true }, [], [], [], false, [], { now: ['見る'], later: [] }))
+  assert.equal(await silent.run(), workWordsForAi({ kind: 'stopped', why: 'operator', nothingWritten: true }, [], [], [], false, [], { now: ['見る'], later: [] }, false, { phase: 'work', last: null }))
   // The server refusing to go on (a setting changed).
   const refused = world({ runContinue: () => ({ kind: 'refused', code: 'BROWSER_NOT_ALLOWED' }) })
   assert.equal(await refused.run(), workWordsForAi({ kind: 'stopped', why: 'server-refused', nothingWritten: true }, [], [], [], false, [], { now: ['見る'], later: [] }))

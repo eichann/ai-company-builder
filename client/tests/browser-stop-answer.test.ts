@@ -448,7 +448,7 @@ for (const [kind, skill] of [['a one-off request', null], ['a Skill', 'expenses'
     assert.equal(ask.afterReply, true)
     assert.deepEqual((ask.unseen ?? []).map(u => [u.label, u.value]).sort(), [['承認者', '見本 花子'], ['金額（サイトの欄：b）', '12000']])
     assert.equal(w.writes.length, 0, 'nothing is sent before it')
-    w.wiring.allow(COMPANY, FRAME_RUN, true)
+    w.wiring.allow(COMPANY, FRAME_RUN, askCard(w)!.seq, true)
     await working
     assert.deepEqual(w.writes, ['permit', 'permit'])
     assert.equal(askCard(w), null, 'asked once for one reply')
@@ -460,7 +460,7 @@ test('live: a write after a reply that is not let go, or cannot be shown whole, 
   const one = denied.work()
   await entrust(denied); await reply(denied)
   await until(() => askCard(denied) !== null)
-  denied.wiring.allow(COMPANY, FRAME_RUN, false)
+  denied.wiring.allow(COMPANY, FRAME_RUN, askCard(denied)!.seq, false)
   await one
   const unread = world([PLAN, ASK, CLICK, DONE], { live: true, receipt: 'R-0001', headings: null })
   const two = unread.work()

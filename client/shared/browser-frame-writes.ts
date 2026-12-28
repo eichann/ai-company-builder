@@ -27,10 +27,12 @@ import type { BrowserWriteOutcome, BrowserWriteSteps } from './browser-runner'
 import type { HeldPart } from './browser-attach'
 import type { PageChoices } from './browser-choices'
 import type { EnteredField } from './browser-entered'
+import type { FilledPicture } from './browser-filled-picture'
 import { pressValueShowable } from './shown-value'
 import { said } from './browser-point'
 import { BROWSER_WORDS } from './browser-operation'
 import { BROWSER_WRITE_CARD_WORDS, OWN_VALUES_MAX, type BrowserWriteView } from './browser-line-writes'
+import { workTriedWords, type WorkTried } from './browser-work-tried'
 import { BROWSER_STOP_ANSWER_WORDS, stopOptions } from './browser-stop-answer'
 import { BROWSER_ANSWER_PROBLEM_WORDS, BROWSER_STOP_WORDS, DRAFT_FIX_WORDS, stopQuestion, type BrowserAnswerProblem, type BrowserStopNext } from './browser-operator-trail'
 import {
@@ -116,6 +118,8 @@ export interface HeldWritePage {
   entered?(): Promise<EnteredField[]>
   /** What its fields one chooses from offer now, a field it no longer has as the run last saw it (browser-choices.ts). Null: it had some, and does not answer. */
   choices?(): Promise<PageChoices | null>
+  /** The part of it where the AI filled what this write carries (`sent`: its names), for the person's card only (browser-filled-picture.ts). */
+  picture?(sent: ReadonlySet<string>): Promise<FilledPicture>
   /** Its window is open while the operator is shown another one: the page shown says nothing of this write. */
   behind(): boolean
   /** Its window is gone: what the site did with the write can be told from no page of it. */
@@ -1219,6 +1223,8 @@ export function workMaterial(input: {
   files?: readonly string[]
   /** The work, while the app holds a write for the person's card: that card's buttons (`workPersonButtons`); none: nothing said. */
   personSends?: readonly string[]
+  /** The preview: what the page tried to send and the app stopped (`stoppedSendsMaterial`); none: nothing said. */
+  stoppedSends?: unknown
 }): unknown {
   const o = (s: string): OutsideValue => outsideValue(s)
   /** Outside text that may be typed: marked, its 【】 kept. */
@@ -1252,6 +1258,7 @@ export function workMaterial(input: {
       ...(w.state === WORK_WRITE_SENDING ? { sending: true } : {}),
       ...(w.why ? { why: WORK_WRITE_WHY_WORDS[w.why] } : {}),
     })),
+    ...(input.stoppedSends ? { stoppedSends: input.stoppedSends } : {}),
     notes: o(input.notes),
     round: input.round,
     roundsLeft: input.rounds - input.round,
@@ -1468,18 +1475,22 @@ const WW = BROWSER_WORK_WORDS
 /** Beside the outcome, for the consultation AI: fixed words, no name (the card has them). */
 export const SENT_EMPTY_FOR_AI = '渡した値のうち、空のまま送った欄があります（欄の名前はカードに出しています）。全部入ったとは言わず、ユーザーにサイトの画面で確かめてもらってください。'
 
+/** The stops that say nothing of what stopped them (the others are a person's, the server's or the login's). */
+const STUCK: ReadonlySet<WorkStopReason> = new Set(['blocked', 'not-found', 'refused', 'operator', 'rounds', 'timeout'])
 /**
  * The consultation AI's words for a write run: fixed sentences and headings the company or the chat AI itself wrote —
  * the chat AI's own `items` by number, and the Skill's `after_read` patterns that could not be read (company-reviewed text,
  * shown as written) — never anything of the page, nor the operator's question (`asked` only says the card asks one).
  * `onward`: the words for a turn that may go on (`WorkAnswered`): a task that surely finished, or one that may be asked again.
  */
-export function workWordsForAi(end: WorkEnd, items: readonly string[], unread: readonly number[], unreadAddresses: readonly string[] = [], asked: boolean | 'login' = false, receipts: readonly WorkReceipt[] = [], buttons: WorkCardButtons = { now: [], later: [] }, onward = false): string {
+export function workWordsForAi(end: WorkEnd, items: readonly string[], unread: readonly number[], unreadAddresses: readonly string[] = [], asked: boolean | 'login' = false, receipts: readonly WorkReceipt[] = [], buttons: WorkCardButtons = { now: [], later: [] }, onward = false, tried: WorkTried | null = null): string {
   const stoppedFooter = end.kind !== 'stopped' || !end.nothingWritten ? WW.stoppedFooter
     : `${WW.nothingWrittenFooter}${workMayAskAgain(end) ? (onward ? WW.askAgainNow : WW.askAgainLater) : ''}`
   const headings = [...unread.map(n => items[n - 1]).filter((h): h is string => typeof h === 'string'), ...unreadAddresses]
   const doneWords = end.kind === 'done' ? (onward ? WW.doneOnward(end.business === 'matched') : end.business === 'matched' ? WW.done : end.business === 'differs' ? WW.doneDiffers : end.business === 'still-before' ? WW.doneStillBefore : end.business === 'refused' ? WW.doneRefused : end.business === 'nothing-sent' ? (end.notReached?.length ? WW.doneNotReached(end.notReached) : WW.doneNothingSent) : WW.doneUnconfirmed) : ''
   const lines = end.kind === 'done' ? [doneWords] : end.kind === 'unknown' ? [WW.unknown, ...(end.signedOut ? [WW.unknownSignedOut] : [])] : [`${WW.stoppedBy[end.why]}${end.refusedWrite ? WW.alsoRefused : ''}`, asked === 'login' ? WW.loginFooter : asked ? WW.askedFooter : end.why === 'need-login' ? WW.loginAgainFooter : stoppedFooter]
+  // Where the work itself got stuck: what was tried last and what the app refused, so the next asking can be another one.
+  if (end.kind === 'stopped' && tried && STUCK.has(end.why)) lines.splice(1, 0, workTriedWords(tried))
   if (end.kind !== 'done' || buttons.now.length + buttons.later.length > 0) lines.push(WW.buttons(buttons))
   if (headings.length > 0) lines.push(WW.unread(headings))
   // Only a run that sent something: a receipt is the site's answer to a write it took.
@@ -1594,6 +1605,7 @@ export const BROWSER_WORK_CARD_WORDS = {
   askValue: (name: string, value: string) => `項目「${name}」に「${value}」を入れます（この作業で約束した値がありません）`,
   askAllow: '書いてよい',
   askDeny: '書かない',
+  askOther: '確かめる内容が新しくなりました。もう一度見てから答えてください。',
   askGone: '答えを受け取れませんでした（作業が終わったか、時間が過ぎました）。',
   /** The person's card before a write they send from ACB (`confirm: person`). */
   // The card is itself the confirmation (owner decision §8-3): one press sends, so the card says what pressing does.
