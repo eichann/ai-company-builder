@@ -30,14 +30,14 @@ import {
   BROWSER_TRIAL_WORDS as TW, SENT_EMPTY_FOR_AI, workTrialCard, workTrialSeenOf, type WorkTrialSeen, type WorkAnswer, type WorkAnswered, type WorkApprovedPlan, type WorkFrame, type WorkPerson, type PlanTimes,
 } from '../../../shared/browser-frame-writes'
 import { stillBefore, workMayAskAgain, workOutcomeOf, type AccountStop, type AfterReadResult, type WorkEnd, type WorkOutcome, type WorkStopReason } from '../../../shared/browser-work-outcome'
-import { browserNeverReadFits } from '../../../../shared/core/browser-frame-match'
+import { browserNeverReadFits, type BrowserFrameRequest } from '../../../../shared/core/browser-frame-match'
 import { browserSkillRef, parseBrowserSkillDeclaration } from '../../../../shared/core/browser-skill'
 import { BROWSER_SKILL_DRAFT_WORDS, browserSkillDraftWriteBodyNotes, browserSkillDraftWriteHeld, browserSkillDraftWriteMarks } from '../../../../shared/core/browser-skill-draft'
 import type { BrowserSkillDraftDetail } from '../../../../shared/types/browser-skill-drafts'
 import { browserSkillStepsCheck, browserSkillStepsText, type BrowserSkillStepsText } from '../../../../shared/core/browser-skill-steps'
 import type { BrowserRunLogStep } from '../../../../shared/core/browser-run-log'
 import { browserFrameApproveMs } from '../../../../shared/core/browser-run-budget'
-import type { BrowserFramePermitRequest, BrowserFrameRunStart, BrowserFrameView } from '../../../../shared/types/browser-frames'
+import type { BrowserFramePermitRequest, BrowserFrameRunStart, BrowserFrameRunView, BrowserFrameView } from '../../../../shared/types/browser-frames'
 import type { BrowserTrialStop } from '../../../../shared/core/browser-trial'
 import type { BrowserPermitCheck } from '../../../../shared/core/browser-run-promise'
 import type { BrowserPreviewSurface } from '../../../shared/browser-runner'
@@ -718,6 +718,14 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         },
         promise: () => writerPromise,
         press: () => writerPress,
+        // A page whose own program sends says nowhere where to: a target the plan could not name, for the person's press alone.
+        ...(run.source === 'adhoc' && draft === null && !trial && !input.row && writerPromise && deps.api.frameAdd && deps.api.framePressRegister && deps.api.framePress ? {
+          addFrame: async (q: BrowserFrameRequest) => {
+            const a = await deps.api.frameAdd!(companyId, run.runId, q)
+            const view = a.kind === 'ok' ? a.value as Partial<BrowserFrameRunView> | null : null
+            return Array.isArray(view?.frames) ? workFrames(view.frames).find(f => f.confirm === 'person' && f.method === q.method && f.path === q.path && f.fields._method === q.fields._method) ?? null : null
+          },
+        } : {}),
         ...(input.row ? { application: (row => () => row)(input.row) } : {}),
         given: input.values ?? [],
         known: [...(input.values ?? []), ...(plan ? workPlanPromiseValues(plan.values, input.values ?? []) : [])],

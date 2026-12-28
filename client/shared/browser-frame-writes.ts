@@ -791,6 +791,8 @@ export type WorkAnswer =
   | BrowserAttachAction
   /** The preview's plan for the card: what will be done, who else is affected, the key values read, and (ad hoc) the frames. */
   | { do: 'plan'; summary: string; affects: string; values: WorkPlanValue[]; writes: AdhocPlanWrite[] | null; /** Of a procedure's writes, those of this time and how often; absent: not said. */ times?: PlanTimes[]; unread: number[] }
+  /** A send the plan did not name is to be put before the person: which held write (the work only; browser-work-tried.ts). */
+  | { do: 'ask_send'; write: number }
   /** Done writing: the summary for the card, the headings not read, what the operator checked (AI が確かめた). */
   | { do: 'done'; result: string; unread: number[]; checks: WorkCheck[]; comparedName: string | null }
   /**
@@ -907,6 +909,10 @@ export function parseWorkAnswer(text: string, ctx: { /** A procedure's writes; `
     const times = ctx.adhoc || none ? null : planTimesOf(v.writes, ctx.frames ?? [])
     if (!ctx.adhoc && (none ? ctx.counted : !times)) return { problem: 'plan-writes' }
     return withNotes({ do: 'plan', summary, affects, values, writes, ...(times ? { times } : {}), unread })
+  }
+  if (v.do === 'ask_send') {
+    if (ctx.phase !== 'work' || !answerHasOnly(v, ['do', 'write']) || !Number.isSafeInteger(v.write)) return { problem: 'ask-send' }
+    return withNotes({ do: 'ask_send', write: v.write as number })
   }
   if (v.do === 'done') {
     if (ctx.phase !== 'work' || !answerHasOnly(v, ['do', 'result', 'unread', 'checks', 'compared_name'])) return { problem: 'done' }
@@ -1222,6 +1228,8 @@ export function workMaterial(input: {
   personSends?: readonly string[]
   /** The preview: what the page tried to send and the app stopped (`stoppedSendsMaterial`); none: nothing said. */
   stoppedSends?: unknown
+  /** The work of a one-off plan: held writes it did not name that may be put before the person (`askSendMaterial`); none: nothing said. */
+  askSend?: unknown
 }): unknown {
   const o = (s: string): OutsideValue => outsideValue(s)
   /** Outside text that may be typed: marked, its 【】 kept. */
@@ -1256,6 +1264,7 @@ export function workMaterial(input: {
       ...(w.why ? { why: WORK_WRITE_WHY_WORDS[w.why] } : {}),
     })),
     ...(input.stoppedSends ? { stoppedSends: input.stoppedSends } : {}),
+    ...(input.askSend ? { askSend: input.askSend } : {}),
     notes: o(input.notes),
     round: input.round,
     roundsLeft: input.rounds - input.round,

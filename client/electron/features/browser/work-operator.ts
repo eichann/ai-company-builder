@@ -16,7 +16,7 @@ import { NO_PAGE_WRITES, operatePage, type PageAttach, type PageOperationEnd, ty
 import type { PreviewOperator, PreviewOperatorCli } from './preview'
 import type { Pointed } from '../../../shared/browser-point'
 import { safeLog, type SafeLog, logId, logCode } from '../../app-log'
-import { createStoppedSends, stoppedSendsMaterial } from '../../../shared/browser-work-tried'
+import { askSendMaterial, createStoppedSends, stoppedSendsMaterial } from '../../../shared/browser-work-tried'
 import { runLogFor } from './run-log'
 
 export interface OperatorDeps {
@@ -302,7 +302,7 @@ export function createOperatorRuns(deps: OperatorDeps) {
           material: turn => workMaterial({
             phase: o.phase, request: o.task, person: o.person, skill: o.skill, items: o.items, steps: o.steps, plan: o.plan,
             frames: typeof o.frames === 'function' ? o.frames() : o.frames, writes: writer?.seen() ?? [], owesSends: o.sends?.said === null, files: o.attach?.labels ?? o.files,
-            personSends: o.holdsForPerson && writer ? personSendsNow(writer) : [], stoppedSends: stoppedSendsMaterial(stoppedSends.list()), ...turn,
+            personSends: o.holdsForPerson && writer ? personSendsNow(writer) : [], stoppedSends: stoppedSendsMaterial(stoppedSends.list()), askSend: askSendMaterial(writer?.askable() ?? []), ...turn,
           }),
           read: (text, page) => parseWorkAnswer(text, { snapshot: page, items: o.items.length, phase: o.phase, adhoc: o.adhoc, frames: typeof o.frames === 'function' ? o.frames() : o.frames, ...(o.counted ? { counted: true } : {}), domain: o.host, files: o.attach?.labels.length ?? 0, ...(o.sends ? { sends: o.sends.said ? 'said' as const : 'owed' as const } : {}), hands: o.operator.hands }),
           // The first count stands: less said later would pass a part for the whole. It is fixed only of a whole answer.
@@ -322,7 +322,7 @@ export function createOperatorRuns(deps: OperatorDeps) {
             }
           },
           acting: (n, fill) => { if (o.actions) { o.actions.n = n; o.actions.fill = fill === true } },
-          fillLost: () => writer.fillLost(),
+          fillLost: () => writer.fillLost(), askSend: n => writer.askSend(n),
         } : { ...NO_PAGE_WRITES, acting: n => { acting = n }, halted: () => (mayHaveLeft ? 'in-doubt' : null) },
         going: {
           current: o.current, whyNot: o.whyNot, steps: budget.steps, timeLeft: () => deadline - now(), signal: o.cut.signal, ...(deps.againMs ? { againMs: deps.againMs } : {}),

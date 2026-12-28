@@ -67,6 +67,10 @@ interface World {
   stays?: true
   /** The operator is not sent the picture. */
   unseen?: true
+  /** A one-off plan's run, on a server with the promise, the press and one more target. */
+  adhoc?: true
+  /** The same server, for a Skill's run. */
+  adds?: true
 }
 
 /** A pre-approved Skill's run (no card, no preview): only the work's loop. */
@@ -130,7 +134,7 @@ function world(o: World) {
     async runFinish(_c: string, _r: string, body: never) { logged.push(body); return ok({}) },
     async frameStart() {
       return ok({
-        runId: FRAME_RUN, state: o.preview ? 'waiting' : 'open', endReason: null, host: HOST, source: 'skill', skill: 'items', planHash: 'c'.repeat(64), needsApproval: o.preview ?? false, approval: o.preview ? null : 'pre_approved',
+        runId: FRAME_RUN, state: o.preview ? 'waiting' : 'open', endReason: null, host: HOST, source: o.adhoc ? 'adhoc' : 'skill', skill: 'items', planHash: 'c'.repeat(64), needsApproval: o.preview ?? false, approval: o.preview ? null : 'pre_approved',
         createdAt: '', expiresAt: '', endedAt: null, frames: o.frames ?? [{ frame: 1, method: 'POST', path: '/items', fields: {}, max: 1, used: 0, left: 1 }], writes: [], approvalToken: o.preview ? 'd'.repeat(64) : null, afterRead: [], neverRead: [],
       })
     },
@@ -139,6 +143,15 @@ function world(o: World) {
     async frameGet() { return { kind: 'no-answer' } as BrowserLinesAnswer },
     async frameApprove() { return ok({}) },
     async frameEnd() { return ok({}) },
+    ...(o.adhoc || o.adds ? {
+    async framePromise() { return ok({ made: true }) },
+    async framePressRegister() { return ok({ press: 1, pressToken: 'e'.repeat(64), expiresAt: new Date(Date.now() + 60_000).toISOString() }) },
+    async framePress() { return ok({ press: 1, expiresAt: new Date(Date.now() + 60_000).toISOString() }) },
+    async frameAdd(_c: string, _r: string, q: { method: string; path: string }) {
+      call(`add ${q.method} ${q.path}`)
+      return ok({ frames: [{ frame: 1, method: 'POST', path: '/items', fields: {}, max: 1, used: 0, left: 1 }, { frame: 2, ...q, max: 1, used: 0, left: 1, confirm: 'person', showAll: true }] })
+    },
+    } : {}),
   }
   let n = 0
   const operator: PreviewOperator = {
@@ -166,7 +179,9 @@ function world(o: World) {
   })).words
   const card = () => { const c = wiring.card(COMPANY, FRAME_RUN); assert.ok(c?.ok); return c.view }
   const trail = () => card().trail?.at(-1)
-  return { staying, calls, jobs, actSignals, logged, run, card, trail, ready: () => { const c = wiring.card(COMPANY, FRAME_RUN); return c?.ok === true && c.view.phase === 'ready' }, approve: () => wiring.approve(COMPANY, FRAME_RUN, 'c'.repeat(64)), previewCard: () => wiring.previewCard('u-1', COMPANY, RUN) }
+  const view = () => { const c = wiring.card(COMPANY, FRAME_RUN); return c?.ok ? c.view : null }
+  const press = (seq: number) => wiring.press(COMPANY, FRAME_RUN, seq, true)
+  return { view, press, staying, calls, jobs, actSignals, logged, run, card, trail, ready: () => { const c = wiring.card(COMPANY, FRAME_RUN); return c?.ok === true && c.view.phase === 'ready' }, approve: () => wiring.approve(COMPANY, FRAME_RUN, 'c'.repeat(64)), previewCard: () => wiring.previewCard('u-1', COMPANY, RUN) }
 }
 
 /** One small file, read by main (no disk). */
@@ -954,4 +969,28 @@ test('an action the app would not do is told: to the consultation AI in fixed wo
   const aimed = world({ answers: ['{"do":"click","x":5,"y":5}', '{"do":"stop","why":"blocked","unread":[]}'], aim: () => ({ ok: false, why: 'moved' }) })
   assert.ok((await aimed.run()).includes('見た時から画面が変わっていました'))
   assert.deepEqual(aimed.trail()?.steps.map(s => [s.action, s.refused]), [['click', 'moved']])
+})
+
+test('a one-off work: the send its plan did not name is put before the person when the operator says which, and goes with their press; a Skill\'s work is not told of it', async () => {
+  const other = (sent: string[]): HeldPageWrite => ({ ...save(0), url: `https://${HOST}/items/submit`, page: { headings: async () => new Map(), behind: () => false, gone: () => false, siteWindow: false, snapshot: async () => null, words: async () => null },
+    send: async steps => { const r = await save(0).send(steps); if (r.sent) sent.push('/items/submit'); return r } })
+  for (const adhoc of [true, undefined]) {
+    const sent: string[] = []
+    const w = world({ ...(adhoc ? { adhoc } : { adds: true }), answers: [CLICK, '{"do":"ask_send","write":1}', CLICK, DONE], on: (c, { hooks }) => { if (c.startsWith('act click')) void hooks.holdWrite(other(sent)) } })
+    const running = w.run()
+    let over = false
+    void running.finally(() => { over = true })
+    let card = null
+    while (!over && !card) { await new Promise(resolve => setTimeout(resolve, 5)); const c = w.view(); if (c?.press) card = c.press }
+    if (adhoc) {
+      assert.deepEqual([sent, card?.address], [[], '/items/submit'], 'nothing left before the press')
+      await w.press(card!.seq)
+    }
+    await running
+    const told = (n: number) => w.jobs[n].material as { askSend?: { writes: number[] }; history: Array<{ do: string; outcome: string }> }
+    assert.deepEqual(told(1).askSend?.writes, adhoc ? [1] : undefined)
+    assert.deepEqual(told(2).history.at(-1)?.outcome, adhoc ? 'ok' : 'refused')
+    assert.deepEqual(w.calls.filter(c => c.startsWith('add ')), adhoc ? ['add POST /items/submit'] : [])
+    assert.deepEqual(sent, adhoc ? ['/items/submit'] : [])
+  }
 })

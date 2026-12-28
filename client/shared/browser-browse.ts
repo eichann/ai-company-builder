@@ -1014,7 +1014,10 @@ export type BrowserFillLost = 'kept-back' | 'unsent' | 'unsure'
 
 export interface BrowserBrowseHistoryEntry {
   /** `fill`: many fields in one answer (browser-operator-answer.ts); `ref` is then the field it stopped at. */
-  do: BrowserBrowseAction['do'] | BrowserAttachAction['do'] | 'fill'
+  /** `ask_send`: a write run's own (browser-work-tried.ts); `write` is the one it named, `told` what came of it. */
+  do: BrowserBrowseAction['do'] | BrowserAttachAction['do'] | 'fill' | 'ask_send'
+  write?: number
+  told?: string
   ref?: number
   /**
    * `refused`: an action the window's check before acting refused (`why`), nothing done; or, in a write run, an action the
