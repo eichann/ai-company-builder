@@ -194,7 +194,7 @@ const PHASE_STATE: Record<BrowserListView['phase'], InfoCardState> = { first: 'a
  * each row stands, in words; a stop says which row, why, and what to do.
  * Draws what it is given: the rules are shared/browser-list.ts, what may be sent is the server's.
  */
-export const BrowserListCard = memo(function BrowserListCard({ title, siteLabel, verb, table, edits, states, phase, person, ended, stop, first, look, accountUnchecked, cameBack = false, beside = [], respelled = [], leftOut = [], file, checking, leaving, message, busy = false, onFirst, onSkip, onTakeBefore, onEdits, onPress, onCancel, onPause, onAnswer, onOpenSite, onGoOn, onOpenFile }: BrowserListCardProps) {
+export const BrowserListCard = memo(function BrowserListCard({ title, about, siteLabel, verb, table, edits, states, phase, person, ended, stop, first, look, accountUnchecked, cameBack = false, beside = [], respelled = [], leftOut = [], file, checking, leaving, message, busy = false, onFirst, onSkip, onTakeBefore, onEdits, onPress, onCancel, onPause, onAnswer, onOpenSite, onGoOn, onOpenFile }: BrowserListCardProps) {
   // A first row held for the member's press has gone nowhere yet, whatever the run calls it.
   const view = listTableView(table, edits, first?.places ? { ...states, [first.row]: { state: 'todo' } } : states, person)
   const v = listVerb(verb)
@@ -287,6 +287,7 @@ export const BrowserListCard = memo(function BrowserListCard({ title, siteLabel,
       }))}
       more={more.length > 0 ? more.map((m, i) => <p key={i} data-respelled={respelled.length > 0 && m === W.respelled(respelled) ? '' : undefined}>{m}</p>) : undefined}>
 
+      {about && <p data-for-record className="mt-2 break-words text-body text-text">{about.line}</p>}
       {ownCard && !ownCard.places && <p role="status" className="mt-2 flex items-center gap-1 text-body text-text"><CircleNotch size={15} weight="bold" aria-hidden className="animate-spin motion-reduce:animate-none" />{W.firstWorking}</p>}
 
       {choosing && odd.length > 0 && (
