@@ -16,7 +16,7 @@ import { tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 import { reaches } from '../contract'
 import { client, must, signIn, type Req, type Session } from './api'
-import { importedTitleProblems, importedTypesOf, loadFixture, madeNotes, mappingOf, mappingWithPeople, sinkSeed, type Fixture } from './fixture'
+import { importedTitleProblems, importedTypesOf, loadFixture, madeNotes, mappingOf, mappingWithPeople, sinkSeed, startMark, type Fixture } from './fixture'
 import { lateWords, waitMs } from './start-wait'
 import { claimPort } from './port-claim'
 import { CORE, startServer, startSink, type Running } from './processes'
@@ -68,6 +68,8 @@ export interface RealWorld {
   userIds: Record<string, string>
   /** Sample record id → the server's record id. */
   recordIds: Record<string, string>
+  /** The mark of what this company started with (`startMark`, fixture.ts). */
+  start: string | null
   /** False for a plugin in ACB only: no practice outside service runs (`sink` refuses, nothing can be sent out). */
   hasOutside: boolean
   /** Sample record id → the outside object's id in the sink (empty in ACB only). */
@@ -94,6 +96,7 @@ export interface RealWorld {
 
 export async function startRealWorld(opts: RealWorldOptions): Promise<RealWorld> {
   const say = opts.log ?? (() => {})
+  const start = startMark(opts.fixturePath)
   const fixture = loadFixture(opts.fixturePath)
   const check = checkFolder(opts.pluginDir, opts.fixturePath)
   const errors = check.findings.filter(f => f.severity === 'error')
@@ -227,6 +230,7 @@ export async function startRealWorld(opts: RealWorldOptions): Promise<RealWorld>
   }
   let closed = false
   return {
+    start,
     base,
     ...ids,
     pluginId: manifest.id,

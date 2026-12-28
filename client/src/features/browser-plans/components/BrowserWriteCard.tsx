@@ -169,10 +169,10 @@ export const BrowserWriteCard = memo(function BrowserWriteCard({ companyId, card
 
   // A write outside the run's promise waits for the person: nothing is sent until they answer.
   if (view.ask) {
-    const { unseen = [], items } = view.ask
+    const { seq, unseen = [], items } = view.ask
     // Values nobody was shown and nothing else: the line and the values, the rest folded.
     const alone = unseen.length > 0 && items.length === 0
-    const answer = (yes: boolean) => press(() => (ports.answers ? allowBrowserWrite(companyId, cardId, yes, ports.answers) : allowBrowserWrite(companyId, cardId, yes)))
+    const answer = (yes: boolean) => press(() => (ports.answers ? allowBrowserWrite(companyId, cardId, seq, yes, ports.answers) : allowBrowserWrite(companyId, cardId, seq, yes)))
     return (
       <InfoCard cardRef={waitRef} label={view.title} data={{ 'data-write-phase': view.phase, 'data-promise-ask': '' }} state="attention"
         title={!alone ? WW.askTitle : UW.title(unseen)}
@@ -181,7 +181,7 @@ export const BrowserWriteCard = memo(function BrowserWriteCard({ companyId, card
           ...unseen.map((u): InfoValue => ({ label: u.label, value: <span className="whitespace-pre-wrap">{UW.change(u.shown, u.value)}</span>, look: true })),
           ...(alone ? [] : [{ label: W.sendsTo, value: view.siteLabel, from: view.ask.does }]),
         ]}
-        primary={<SettledButton key={JSON.stringify([items, unseen])} disabled={busy} onPress={() => answer(true)}>{WW.askAllow}</SettledButton>}
+        primary={<SettledButton key={seq} disabled={busy} onPress={() => answer(true)}>{WW.askAllow}</SettledButton>}
         others={<Button disabled={busy} onClick={() => answer(false)}>{WW.askDeny}</Button>}
         note={`${alone ? UW.waits : WW.askNote}${until ?? ''}`}
         more={<><MoreSection title={W.address}>{`${view.siteLabel}${view.ask.address}`}</MoreSection>{plan}{addresses}{trail}</>}>

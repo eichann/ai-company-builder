@@ -198,9 +198,9 @@ const frameView = (): BrowserWriteView => ({
   // `?picture=1` | `cut` | `failed` (with `press=1` or `ask=unseen`): the site's page as the AI filled it, one with fields off it, none made.
   ...((pressView() || params.has('ask')) && params.has('picture') ? { picture: params.get('picture') === 'failed' ? 'failed' as const : { screen: { mediaType: 'image/jpeg' as const, base64: PICTURE }, missing: params.get('picture') === 'cut' ? 3 : 0 } } : {}),
   // `?ask=1`: a write outside the run's promise waits for ［書いてよい］; `unseen`: one whose value nobody was shown; `new`: two that no value was shown of.
-  ...(params.get('ask') === 'unseen' ? { phase: 'running' as const, contentHash: null, cancellable: false, ask: { does: '送る（作る・保存する）', address: '/coupons/3001', items: [], unseen: [{ label: '金額', shown: '12,000', value: '120,000' }] } } : {}),
-  ...(params.get('ask') === 'new' ? { phase: 'running' as const, contentHash: null, cancellable: false, ask: { does: '送る（作る・保存する）', address: '/coupons/3001', items: [], unseen: [{ label: '理由', shown: null, value: '在庫が少ないため' }, { label: '知らせる', shown: null, value: '印を外しました' }] } } : {}),
-  ...(params.get('ask') === '1' ? { phase: 'running' as const, contentHash: null, cancellable: false, ask: { does: '送る（作る・保存する）', address: '/coupons/3001/publish', items: ['状態：公開'] } } : {}),
+  ...(params.get('ask') === 'unseen' ? { phase: 'running' as const, contentHash: null, cancellable: false, ask: { seq: 4, does: '送る（作る・保存する）', address: '/coupons/3001', items: [], unseen: [{ label: '金額', shown: '12,000', value: '120,000' }] } } : {}),
+  ...(params.get('ask') === 'new' ? { phase: 'running' as const, contentHash: null, cancellable: false, ask: { seq: 4, does: '送る（作る・保存する）', address: '/coupons/3001', items: [], unseen: [{ label: '理由', shown: null, value: '在庫が少ないため' }, { label: '知らせる', shown: null, value: '印を外しました' }] } } : {}),
+  ...(params.get('ask') === '1' ? { phase: 'running' as const, contentHash: null, cancellable: false, ask: { seq: 4, does: '送る（作る・保存する）', address: '/coupons/3001/publish', items: ['状態：公開'] } } : {}),
   // `?own=16` | `40` | `41`: how the card holds many values the member gave, and more than it takes; the 20th left empty.
   ...(params.has('own') ? { mine: Array.from({ length: Number(params.get('own')) }, (_, i) => ({ label: `寸法 ${i + 1}`, value: i === 19 ? '' : String(1200 + i) })) } : {}),
   ...(params.get('carried') === 'calc' ? { mine: CALC_MINE } : {}),
@@ -274,7 +274,7 @@ installElectronAPI({
     calls.push(`decideBrowserStop ${id} ${typeof choice === 'string' ? choice : `answer:${choice.answer}`}`)
     return STILL_SIGN_IN && choice === 'returned' ? { ok: false, waiting: true, message: BROWSER_STOP_WORDS.loginNotYet } : { ok: true }
   },
-  allowBrowserWrite: async (_c, _id, yes) => { calls.push(`allowBrowserWrite ${yes}`); return { ok: false, message: 'x' } },
+  allowBrowserWrite: async (_c, _id, seq, yes) => { calls.push(`allowBrowserWrite ${seq} ${yes}`); return { ok: false, message: 'x' } },
   pressBrowserWrite: async (_c, _id, seq, yes) => { calls.push(`pressBrowserWrite ${seq} ${yes}`); pressed = yes; return { ok: true, view: frameView() } },
   getBrowserInspection: async () => (STOP ? { ok: true, view: stoppedPreview } : state === 'gone' ? { ok: false, message: BROWSER_INSPECTION_CARD_WORDS.gone }
     : state === 'other-window' ? { ok: false, message: BROWSER_INSPECTION_CARD_WORDS.notMainWindow } : { ok: true, view }),

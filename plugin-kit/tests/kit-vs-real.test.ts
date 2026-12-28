@@ -281,6 +281,10 @@ test('受け入れのケースの中で作った記録は、save の名前で、
   - { as: u-aoyama, screen: { op: records.get, args: { recordId: "{record:作った行}" } }, expect: { status: 200, state: recorded } }
 `)
   assert.deepEqual([good.pass, good.failure ?? null], [true, null])
+  // The row was made without a date: null, since its type has that field; a misspelt one is no empty field.
+  const blank = (field: string) => kase(`${create.replace('made-0001', `made-${field}`)}  - { as: u-aoyama, read: 作った行, expect: { fields: { hours: 2, member: u-aoyama, ${field}: null } } }\n`)
+  assert.deepEqual((await blank('work_date')).failure ?? null, null)
+  assert.equal((await blank('work_dat')).failure?.step, 2)
   // A name that holds an approval or nothing is not a record.
   const wrong = await kase('  - { as: u-aoyama, list: job, save: 一覧 }\n')
   assert.match(JSON.stringify(wrong.failure), /記録も返ってきませんでした/)

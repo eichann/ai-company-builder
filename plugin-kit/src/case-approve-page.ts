@@ -15,11 +15,11 @@ export interface ShownCase { c: AcceptanceCase; pass: boolean; failure: string |
 export interface PageAnswer { by: string; ok: Array<{ file: string; fingerprint: string }>; wrong: Array<{ file: string; note: string }> }
 export type ApprovePage = PressPage<PageAnswer>
 
-/** A step as one line close to how it is written (`{ as: u-tamura, compute: …, expect: {…} }`). */
+/** A step as one line close to how it is written (`{ as: u-tamura, compute: …, expect: {…} }`); a text that would read as a number or as empty is quoted. */
 export function stepLine(v: unknown): string {
   if (Array.isArray(v)) return `[${v.map(stepLine).join(', ')}]`
   if (v !== null && typeof v === 'object') return `{ ${Object.entries(v).map(([k, x]) => `${k}: ${stepLine(x)}`).join(', ')} }`
-  return typeof v === 'string' ? (v === '' ? '""' : v) : String(v)
+  return typeof v === 'string' ? (/^(?:|null|true|false|[-+]?[\d.]+)$/.test(v) ? JSON.stringify(v) : v) : String(v)
 }
 
 const KIND_WORDS: Record<AcceptanceCase['kind'], string> = { example: 'こうなる例', counterexample: 'こうならない例' }
@@ -28,8 +28,9 @@ export function pageHtml(shown: readonly ShownCase[], by: string, nonce: string)
   const rows = shown.map((s, i) => `
 <li class="case" data-file="${esc(s.c.file)}" data-fingerprint="${esc(s.c.fingerprint)}" data-pass="${s.pass}">
   <div class="head"><b>${esc(s.c.name)}</b><span class="tag">${KIND_WORDS[s.c.kind]}</span>${s.c.approval === 'changed' ? '<span class="tag warn">承認のあとで変わりました</span>' : ''}</div>
+  ${s.c.example ? `<p class="says">例：${esc(s.c.example.says)}<br><small>${esc(s.c.example.story.id)}（第 ${s.c.example.story.version} 版）・見本の会社 ${esc(s.c.example.start)}</small></p>` : ''}
   ${s.pass ? '<p class="ok">テスト会社で、このとおりに動きました。</p>' : `<p class="ng">テスト会社で、このとおりに動きませんでした。直してからでないと認められません。${s.failure ? `<br><small>${esc(s.failure)}</small>` : ''}</p>`}
-  <details><summary>手順と、期待する結果（${s.c.steps.length}）</summary><ol>${s.c.steps.map(st => `<li><code>${esc(stepLine(st.raw))}</code></li>`).join('')}</ol></details>
+  <details${s.c.example ? ' open' : ''}><summary>手順と、期待する結果（${s.c.steps.length}）</summary><ol>${s.c.steps.map(st => `<li><code>${esc(stepLine(st.raw))}</code></li>`).join('')}</ol></details>
   <label class="wrong"><input type="checkbox" id="w${i}"> 違う</label>
   <textarea id="n${i}" hidden placeholder="どこが違うか（AI が直すときに読みます）" maxlength="2000"></textarea>
 </li>`).join('')
@@ -41,7 +42,7 @@ body { font: 14px/1.6 system-ui, sans-serif; max-width: 860px; margin: 24px auto
 h1 { font-size: 18px; } ul { list-style: none; padding: 0; display: grid; gap: 10px; }
 .case { border: 1px solid #d7dde4; border-radius: 10px; padding: 10px 12px; } .case[data-pass="false"] { background: #f6f7f9; }
 .head { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; } .tag { font-size: 12px; color: #4a5666; border: 1px solid #d7dde4; border-radius: 999px; padding: 0 8px; }
-.warn { color: #92400e; border-color: #f2c98b; } .ok { color: #166534; margin: 4px 0; } .ng { color: #9f1239; margin: 4px 0; }
+.says { margin: 6px 0; white-space: pre-wrap; } .warn { color: #92400e; border-color: #f2c98b; } .ok { color: #166534; margin: 4px 0; } .ng { color: #9f1239; margin: 4px 0; }
 code { font-size: 12px; overflow-wrap: anywhere; } textarea { width: 100%; min-height: 56px; margin-top: 6px; }
 .bar { position: sticky; bottom: 0; background: #fff; padding: 12px 0; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; border-top: 1px solid #d7dde4; }
 button { font-size: 15px; font-weight: 700; padding: 8px 18px; border-radius: 8px; border: 0; background: #1d4ed8; color: #fff; cursor: pointer; } button:disabled { opacity: .5; cursor: default; }

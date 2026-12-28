@@ -3,7 +3,7 @@
 import { strict as assert } from 'node:assert'
 import { test } from 'node:test'
 import { parseCase } from '../src/real/cases'
-import { runCase } from '../src/real/run-cases'
+import { runCase, runCases } from '../src/real/run-cases'
 import type { RealWorld } from '../src/real/world'
 
 const DEAL = '0b7e5f7e-2f4c-4a53-9d0e-6a1f0a2c9d11'
@@ -52,4 +52,44 @@ test('ケースの中で作った記録は {record:名前} で書く。同じ名
   }
   assert.equal(await passes(made, '{record:月の行}'), true)
   assert.equal(await passes('月の行', '{record:月の行}'), false)
+})
+
+const DATA = { record: { id: DEAL, state: 'open', type: 'deal', fields: { amount: 1500000, owner: SATO } } }
+const TYPES = { types: [{ definition: { name: 'deal', fields: { amount: {}, owner: {}, memo: {} } } }] }
+async function reads(wanted: string, data: unknown = DATA) {
+  const parsed = parseCase('c.yaml', `name: 欄\nkind: example\nsteps:\n  - { as: u-sato, read: deal-000001, expect: { fields: ${wanted} } }\n`)
+  assert.ok(parsed.ok, JSON.stringify(parsed))
+  const req = async (_: string, path: string) => (path.endsWith('/records/types') ? { status: 200, body: {}, data: TYPES } : { status: 200, body: { success: true, data }, data })
+  return runCase({ ...companyAnswering(null), as: () => req } as unknown as RealWorld, parsed.value, '0.1.0')
+}
+
+test('read した記録の、書いた欄だけを比べる。人は見本の id で書く。違う値・型にない欄（null と書いても）は落ち、まだ空の欄は null と合う', async () => {
+  assert.equal((await reads('{ amount: 1500000, owner: u-sato }')).pass, true)
+  assert.equal((await reads('{ memo: null }')).pass, true, 'the type has it, no value yet')
+  assert.equal((await reads('{ memo: x }')).pass, false)
+  const wrong = await reads('{ amount: 1300000, owner: u-sato }')
+  assert.equal(wrong.pass, false)
+  assert.deepEqual(wrong.failure?.got.fields, { amount: 1500000, owner: 'u-sato' })
+  const spelt = { record: { id: DEAL, type: 'deal', fields: { owner: 'u-sato' } } }
+  for (const want of ['u-sato', '"{user:u-sato}"']) assert.equal((await reads(`{ owner: ${want} }`, spelt)).pass, false, 'a text that spells the id is not the person')
+  assert.equal((await reads('{ amount: "1500000" }')).pass, false, 'a text is not the number')
+  assert.equal((await reads('{ amont: null }')).pass, false, 'a misspelt field')
+  assert.equal((await reads('{ amount: 1500000 }', {})).pass, false, 'no record came')
+})
+
+test('fields は read の手順に、1つ以上の欄で書く（何も比べない書き方は断る）', () => {
+  for (const step of ['{ as: u-a, act: go, record: deal-000001, expect: { fields: { a: 1 } } }', '{ as: u-a, read: deal-000001, expect: { fields: {} } }', '{ as: u-a, read: deal-000001, expect: { fields: 3 } }']) {
+    assert.equal(parseCase('c.yaml', `name: 欄\nkind: example\nsteps:\n  - ${step}\n`).ok, false, step)
+  }
+})
+
+test('例のあるケースは、認めた時と同じ見本から始まるテスト会社でだけ動く', async () => {
+  const text = 'name: 例\nkind: example\nexample: { says: 計算が出る, story: { id: 説明, version: 1 }, start: p.sample.json }\nsteps:\n  - { as: u-sato, compute: f, expect: { answer: 1 } }\n'
+  const parsed = parseCase('c.yaml', text, () => 'sha256:this')
+  assert.ok(parsed.ok, JSON.stringify(parsed))
+  const runIn = async (start: string | null) => (await runCases({ ...companyAnswering(1), start } as unknown as RealWorld, [parsed.value], '0.1.0'))[0]
+  assert.equal((await runIn('sha256:this')).pass, true)
+  const other = await runIn('sha256:another')
+  assert.equal(other.pass, false)
+  assert.equal(other.failure?.step, 0)
 })

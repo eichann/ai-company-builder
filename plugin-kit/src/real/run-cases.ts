@@ -9,12 +9,13 @@ import { canonicalJson } from '../contract'
 import { APPROVING_APP, type Answer } from './api'
 import { parseCase, type AcceptanceCase, type Step } from './cases'
 import { fill } from './control'
+import { startsBeside } from './fixture'
 import type { RealWorld } from './world'
 
 export interface CaseResult {
   case: AcceptanceCase
   pass: boolean
-  /** The step that did not go as expected (1-based), what was expected and what came. */
+  /** The step that did not go as expected (1-based; 0: before the first), what was expected and what came. */
   failure?: { step: number; expected: Record<string, unknown>; got: Record<string, unknown>; body: string }
 }
 
@@ -22,7 +23,7 @@ export interface CaseResult {
 export function readCases(dir: string): Array<{ file: string; parsed: ReturnType<typeof parseCase> }> {
   let names: string[] = []
   try { names = readdirSync(dir).filter(n => n.endsWith('.yaml')).sort() } catch { return [] }
-  return names.map(n => ({ file: n, parsed: parseCase(n, readFileSync(join(dir, n), 'utf8')) }))
+  return names.map(n => ({ file: n, parsed: parseCase(n, readFileSync(join(dir, n), 'utf8'), startsBeside(dir)) }))
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v)
@@ -34,7 +35,7 @@ export async function writesOut(w: RealWorld): Promise<number> {
 }
 
 /** The values a step's answer is judged on (only those its `expect` names are compared). */
-function observed(a: Answer, writes: number): Record<string, unknown> {
+function observed(a: Answer, writes: number, fields: Record<string, unknown> | null): Record<string, unknown> {
   const d = a.data ?? {}
   return {
     status: a.status,
@@ -45,6 +46,7 @@ function observed(a: Answer, writes: number): Record<string, unknown> {
     writes,
     // A 業務の関数's answer, compared as one canonical text (key order does not matter).
     answer: d.answer !== undefined ? canonicalJson(d.answer) : null,
+    fields,
   }
 }
 
@@ -71,6 +73,11 @@ export async function runCase(w: RealWorld, c: AcceptanceCase, manifestVersion: 
     for (const [id, sample] of sampleOf) text = text.replaceAll(JSON.stringify(id).slice(1, -1), () => JSON.stringify(sample).slice(1, -1))
     return canonicalJson(JSON.parse(text))
   }
+  /** A record's field value a case wants, in the test company's own ids: a stored text that only spells a sample's id is not that person. */
+  const inCompanyIds = (want: unknown): unknown => {
+    const v = fill(want, names())
+    return v !== want || typeof v !== 'string' ? v : (Object.hasOwn(w.userIds, v) ? w.userIds[v] : Object.hasOwn(w.recordIds, v) ? w.recordIds[v] : v)
+  }
   const savedId = (name: unknown, kind: 'approval' | 'operation') => {
     const id = saved.get(String(name))?.[kind]
     if (!id) throw new Error(`「${String(name)}」に${kind === 'approval' ? '承認のお願い' : '操作'}は保存されていません`)
@@ -89,6 +96,19 @@ export async function runCase(w: RealWorld, c: AcceptanceCase, manifestVersion: 
     const r = await w.as(as)('GET', `${api}/records/item/${recordId}`)
     // Someone who cannot read the record sends the version they could not see (the server answers as it would).
     return r.data?.record?.version ?? 0
+  }
+
+  /**
+   * The named fields of the record an answer holds. The server leaves out a field that has no value yet: it is null here when
+   * the record's type has that field, and left out when it has not, so a misspelt name equals nothing, null neither.
+   */
+  async function fieldsNow(as: string, a: Answer | null, named: string[]): Promise<Record<string, unknown>> {
+    const record = a?.data?.record
+    if (!isObj(record)) return {}
+    const values = isObj(record.fields) ? record.fields : {}
+    const types = named.every(k => Object.hasOwn(values, k)) ? [] : (await w.as(as)('GET', `${api}/records/types`)).data?.types ?? []
+    const declared = (types as Array<{ definition: { name: string; fields: object } }>).find(t => t.definition.name === record.type)?.definition.fields ?? {}
+    return Object.fromEntries(named.flatMap(k => (Object.hasOwn(values, k) ? [[k, values[k]]] : Object.hasOwn(declared, k) ? [[k, null]] : [])))
   }
 
   async function act(s: Step): Promise<Answer | null> {
@@ -148,18 +168,19 @@ export async function runCase(w: RealWorld, c: AcceptanceCase, manifestVersion: 
     }
     // A request that names no status must succeed (2xx), whatever else its expect says.
     const expected = { ...(a && !(isObj(s.raw.expect) && 'status' in s.raw.expect) ? { status: '2xx' } : {}), ...(isObj(s.raw.expect) ? s.raw.expect : {}) } as Record<string, unknown>
-    const got = observed(a ?? { status: 0, data: null, body: null }, 'writes' in expected ? await writes() : 0)
+    const got = observed(a ?? { status: 0, data: null, body: null }, 'writes' in expected ? await writes() : 0, isObj(expected.fields) ? await fieldsNow(String(s.raw.as), a, Object.keys(expected.fields)) : null)
     if (typeof got.answer === 'string') got.answer = inSampleIds(got.answer)
     const bad = Object.entries(expected).filter(([k, want]) => {
       const v = got[k]
       if (k === 'status' && want === '2xx') return !(typeof v === 'number' && v >= 200 && v < 300)
+      if (k === 'fields') return canonicalJson(v) !== canonicalJson(Object.fromEntries(Object.entries(want as Record<string, unknown>).map(([f, x]) => [f, inCompanyIds(x)])))
       if (k === 'answer') return v !== inSampleIds(canonicalJson(fill(want, names())))
       return Array.isArray(want) ? !want.includes(v) : v !== want
     })
     if (bad.length) {
       return {
         case: c, pass: false,
-        failure: { step: n + 1, expected: Object.fromEntries(bad.map(([k]) => [k, expected[k]])), got: Object.fromEntries(bad.map(([k]) => [k, got[k]])), body: JSON.stringify(a?.body ?? null).slice(0, 300) },
+        failure: { step: n + 1, expected: Object.fromEntries(bad.map(([k]) => [k, expected[k]])), got: Object.fromEntries(bad.map(([k]) => [k, k === 'fields' ? JSON.parse(inSampleIds(canonicalJson(got[k]))) : got[k]])), body: JSON.stringify(a?.body ?? null).slice(0, 300) },
       }
     }
     if (typeof s.raw.save === 'string' && a) {
@@ -182,8 +203,13 @@ export async function runCase(w: RealWorld, c: AcceptanceCase, manifestVersion: 
 export async function runCases(w: RealWorld, cases: AcceptanceCase[], manifestVersion: string, onResult: (r: CaseResult) => void = () => {}): Promise<CaseResult[]> {
   const out: CaseResult[] = []
   for (const [i, c] of cases.entries()) {
-    if (i > 0) await w.reset()
-    const r = await runCase(w, c, manifestVersion)
+    // An example holds for the company it was approved in: run in another one, it would say nothing of the worker's words.
+    // (Here and not in runCase: a change of version or core runs the same steps in the older version's company on purpose.)
+    const elsewhere = c.example !== null && c.start !== w.start
+    if (i > 0 && !elsewhere) await w.reset()
+    const r: CaseResult = elsewhere
+      ? { case: c, pass: false, failure: { step: 0, expected: { start: c.example?.start }, got: { start: 'このテスト会社は、違う見本（か、変わった後の見本）から始まっています' }, body: '' } }
+      : await runCase(w, c, manifestVersion)
     out.push(r)
     onResult(r)
   }

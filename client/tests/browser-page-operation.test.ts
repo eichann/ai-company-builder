@@ -18,6 +18,7 @@ import type { BrowserLinesAnswer } from '../electron/features/browser/lines-api'
 import type { PreviewOperator } from '../electron/features/browser/preview'
 import { wireBrowserWork } from '../electron/features/browser/work'
 import { fieldNow, readBrowserPageSnapshot, typedResult, type BrowserActHow, type BrowserActResult, type BrowserAim, type BrowserBrowseAction, type BrowserBrowseSurface, type BrowserWorkHooks } from '../shared/browser-browse'
+import type { WorkTried } from '../shared/browser-work-tried'
 import { BROWSER_WORK_WORDS as WORK_WORDS, WORK_NOT_PRESSED_WHILE_SENDING, WORK_SAVE_UNKNOWN, workRetrySentence, workWordsForAi, type HeldPageWrite } from '../shared/browser-frame-writes'
 import type { WorkStopReason } from '../shared/browser-work-outcome'
 
@@ -186,7 +187,7 @@ const save = (ms: number): HeldPageWrite => ({
   },
 })
 
-const stoppedWords = (why: WorkStopReason) => workWordsForAi({ kind: 'stopped', why, nothingWritten: true }, ['番号'], [], [], false, [], { now: ['見る'], later: [] })
+const stoppedWords = (why: WorkStopReason, last: WorkTried['last'] = null) => workWordsForAi({ kind: 'stopped', why, nothingWritten: true }, ['番号'], [], [], false, [], { now: ['見る'], later: [] }, false, { phase: 'work', last })
 const GOLDEN = '{"phase":"work","person":{"said":["1つだけ"],"values":[{"number":1,"label":"名前","value":"冬の\\n箱"}]},"steps":null,"plan":null,"request":"品物を1つ登録する","items":[{"number":1,"heading":{"outside":"番号"}}],"frames":[{"frame":1,"method":"POST","path":"/items","fields":{},"left":1}],"page":{"address":{"outside":"/items/new?from=menu"},"title":{"outside":"品物の登録"},"text":{"outside":"品物を登録します"},"truncated":false,"elements":[{"ref":1,"role":"button","name":{"outside":"登録"}},{"ref":2,"role":"textbox","name":{"outside":"名前"}}],"screen":{"width":800,"height":600}},"history":[{"number":1,"do":"wait","outcome":"ok"},{"number":2,"do":"type","ref":2,"outcome":"ok"}],"writes":[],"notes":{"outside":"名前はまだ"},"round":3,"roundsLeft":17}'
 const GOLDEN_PREVIEW = '{"phase":"preview","person":{"said":["1つだけ"],"values":[{"number":1,"label":"名前","value":"冬の\\n箱"}]},"steps":null,"request":"品物を1つ登録する","items":[{"number":1,"heading":{"outside":"番号"}}],"frames":[{"frame":1,"method":"POST","path":"/items","fields":{},"left":1}],"page":{"address":{"outside":"/items/new?from=menu"},"title":{"outside":"品物の登録"},"text":{"outside":"品物を登録します"},"truncated":false,"elements":[{"ref":1,"role":"button","name":{"outside":"登録"}},{"ref":2,"role":"textbox","name":{"outside":"名前"}}],"screen":{"width":800,"height":600}},"history":[{"number":1,"do":"click","ref":1,"outcome":"ok"}],"writes":[],"notes":{"outside":""},"round":2,"roundsLeft":18}'
 const TRAIL = '{"phase":"work","steps":[{"action":"type","page":"/items/new?from","label":"名前","reason":"名前を入れる"}],"more":0,"end":{"kind":"stop","reason":"押せない"},"notes":"あと1つ","unlisted":"色の欄"}'
@@ -290,7 +291,7 @@ test('each way a step cannot go on: why the person is told, why the log says, an
   ]
   for (const [name, over, why, reason, after] of cases) {
     const w = world({ answers: ['{"do":"wait","seconds":1}', CLICK, DONE], ...over })
-    assert.equal(await w.run(), stoppedWords(why), name)
+    assert.equal(await w.run(), stoppedWords(why, { do: 'wait', outcome: 'ok' }), name)
     assert.deepEqual(w.calls, [...LOOK, 'act wait', ...after], name)
     assert.deepEqual(w.logged.map(l => [l.outcome, l.reason]), [['stopped', reason]], name)
   }
@@ -914,4 +915,43 @@ test('an answer that came after the time was up is not done, a file neither: the
     assert.equal(await w.run(), stoppedWords('timeout'))
     assert.deepEqual([w.calls.includes(act), w.logged[0].reason, w.logged[0].steps.length], [false, 'timeout', 0], act)
   }
+})
+
+const PAGE_SEND = (over: Partial<HeldPageWrite> = {}): HeldPageWrite => ({
+  method: 'POST', url: `https://${HOST}/api/items/check`, contentType: 'application/json', body: { kind: 'text', text: '{"name":"ひみつの箱"}' },
+  send: () => { throw new Error('a preview never sends') }, ...over,
+})
+
+test('what the page tries to send in the preview is failed and told to the operator: after which press, where to, never what', async () => {
+  let answered: unknown
+  const w = world({
+    preview: true, answers: [CLICK, '{"do":"stop","why":"blocked","unread":[]}'],
+    on: (c, { hooks }) => { if (c === 'act click 1') void hooks.holdWrite(PAGE_SEND()).then(a => { answered = a }) },
+  })
+  const words = await w.run()
+  assert.deepEqual(answered, { kind: 'fail' })
+  assert.equal('stoppedSends' in (w.jobs[0].material as object), false, 'nothing said while nothing was stopped')
+  const told = (w.jobs[1].material as { stoppedSends: { list: unknown[] } }).stoppedSends
+  assert.deepEqual(told.list, [{ afterAction: 1, method: 'POST', path: { outside: '/api/items/check' } }])
+  assert.equal(JSON.stringify(w.jobs[1].material).includes('ひみつの箱'), false)
+  // The consultation AI hears that it happened, in the app's words alone.
+  assert.ok(words.includes('計画を作る前の下見') && words.includes('最後の操作は「押した」で、できました') && words.includes('承認の前なのでアプリが止めています'), words)
+  assert.equal(words.includes('/api/'), false)
+})
+
+test('a preview whose page may have sent before its send was stopped ends as not known, and nothing is asked or done after it', async () => {
+  const w = world({ preview: true, answers: [CLICK, CLICK, DONE], on: (c, { hooks }) => { if (c === 'act click 1') hooks.detached?.(true) } })
+  assert.equal((await w.run()).startsWith(WORK_WORDS.unknown), true)
+  assert.deepEqual([w.jobs.length, w.calls.filter(c => c === 'act click').length], [1, 1])
+})
+
+test('an action the app would not do is told: to the consultation AI in fixed words, and on the card beside the step', async () => {
+  const w = world({ answers: [CLICK, '{"do":"stop","why":"blocked","unread":[]}'], act: () => ({ outcome: 'refused', why: 'covered' }) })
+  const words = await w.run()
+  assert.ok(words.includes('最後の操作は「押した」で、できませんでした（上に別の物が重なっていました）'), words)
+  assert.equal(words.includes('登録」'), false, 'no name of the page\'s')
+  assert.equal(w.trail()?.steps[0].refused, 'covered')
+  const aimed = world({ answers: ['{"do":"click","x":5,"y":5}', '{"do":"stop","why":"blocked","unread":[]}'], aim: () => ({ ok: false, why: 'moved' }) })
+  assert.ok((await aimed.run()).includes('見た時から画面が変わっていました'))
+  assert.deepEqual(aimed.trail()?.steps.map(s => [s.action, s.refused]), [['click', 'moved']])
 })
