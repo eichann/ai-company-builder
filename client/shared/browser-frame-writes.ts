@@ -31,6 +31,7 @@ import { pressValueShowable } from './shown-value'
 import { said } from './browser-point'
 import { BROWSER_WORDS } from './browser-operation'
 import { BROWSER_WRITE_CARD_WORDS, OWN_VALUES_MAX, type BrowserWriteView } from './browser-line-writes'
+import { BROWSER_STOP_ANSWER_WORDS, stopOptions } from './browser-stop-answer'
 import { BROWSER_ANSWER_PROBLEM_WORDS, BROWSER_STOP_WORDS, DRAFT_FIX_WORDS, stopQuestion, type BrowserAnswerProblem, type BrowserStopNext } from './browser-operator-trail'
 import {
   BROWSER_BROWSE_LIMITS, BROWSER_BROWSE_STOPS, OPERATOR_ACTION_LINES, OPERATOR_FILL_LINE, OPERATOR_LINK_LINE, OPERATOR_MEMO_KEYS, OPERATOR_OUTSIDE_LINE, OPERATOR_REASON_LINE, OPERATOR_SCREEN_LINES, browseHeading, framesUnreadOnCard, operatorReason, pageMaterial, parseBrowseAnswer,
@@ -795,7 +796,7 @@ export type WorkAnswer =
    * Stopped: the fixed word, the headings not read, and — for a person's decision — what to decide (`question`: outside text,
    * the person's card only, one clean line ≤ 300 or null; never the consultation AI's, a log's or the server's).
    */
-  | { do: 'stop'; why: BrowserBrowseStop; unread: number[]; question: string | null }
+  | { do: 'stop'; why: BrowserBrowseStop; unread: number[]; question: string | null; /** What the person may pick on the card (outside text, at most 6). */ options?: string[] }
 
 const isMap = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
 // eslint-disable-next-line no-control-regex
@@ -927,10 +928,11 @@ export function parseWorkAnswer(text: string, ctx: { /** A procedure's writes; `
   }
   if (v.do === 'stop') {
     const unread = unreadOf(v.unread ?? [], ctx.items)
-    if (!answerHasOnly(v, ['do', 'why', 'unread', 'question']) || !unread || !(BROWSER_BROWSE_STOPS as readonly unknown[]).includes(v.why)) return { problem: 'stop' }
+    if (!answerHasOnly(v, ['do', 'why', 'unread', 'question', 'options']) || !unread || !(BROWSER_BROWSE_STOPS as readonly unknown[]).includes(v.why)) return { problem: 'stop' }
     // The question: a string (made one clean line, cut at its cap — a long one costs its end, never the run) or none.
     if (v.question !== undefined && v.question !== null && typeof v.question !== 'string') return { problem: 'stop' }
-    return withNotes({ do: 'stop', why: v.why as BrowserBrowseStop, unread, question: stopQuestion(v.question) })
+    const options = stopOptions(v.options)
+    return withNotes({ do: 'stop', why: v.why as BrowserBrowseStop, unread, question: stopQuestion(v.question), ...(options.length > 0 ? { options } : {}) })
   }
   // A file the person sends (design 「ブラウザの添付」 12-23): only in the work, only one of the run's files (its number),
   // only into a file field of this page. The window gets the stand-in, never the file (attach-files.ts).
@@ -965,7 +967,7 @@ export function workRetrySentence(problem: BrowserAnswerProblem): string {
 }
 
 /** The `stop` answer of both write prompts (with the person's question for `need-person`). */
-const WORK_STOP_LINE = '{"do":"stop","why":"need-login|need-person|not-found|blocked","unread":[<番号>],"question":"<need-person のとき本人に決めてほしいこと。ほかは null>"}'
+const WORK_STOP_LINE = '{"do":"stop","why":"need-login|need-person|not-found|blocked","unread":[<番号>],"question":"<need-person のとき本人に決めてほしいこと。ほかは null>","options":["<本人が選べる物を画面の文字のまま、6個まで。なければ空>"]}'
 /**
  * What the operator works from, in order (agent-browser.md "The operator works from the approved steps"): the person's own
  * prohibitions and values first, then the company Skill's approved steps, then (the work) the plan the person approved on
@@ -1041,7 +1043,7 @@ export function workPlanPromiseValues(values: readonly WorkPlanValue[], person: 
   return out
 }
 /** When the operator may stop: these only (incident 2026-11-27: four stops, half of them on words the prompt itself gave). */
-const WORK_STOP_WHEN = (work: boolean) => `stop は、ログインが要る（need-login）、頼まれたものがない（not-found）、${work ? 'writes に「分からない」（blocked）、' : ''}どこにも答えのない分かれ道（need-person。question は「はい」で進められる問い）のときだけ。person.said と steps がぶつかるときは、書く前に一度だけ need-person で聞く。ほかは手順に沿って進める。`
+const WORK_STOP_WHEN = (work: boolean) => `stop は、ログインが要る（need-login）、頼まれたものがない（not-found）、${work ? 'writes に「分からない」（blocked）、' : ''}どこにも答えのない分かれ道（need-person。question は本人が選ぶか1行で答えられる問い）のときだけ。person.said と steps がぶつかるときは、書く前に一度だけ need-person で聞く。1回に聞くのは欄1つ（複数あれば先の1つ。残りは次の stop で）。必須の欄の値がどこにもないときは、推測で選ばない。person.decided は前の問いへの本人の返事：そのとおりに進め、答えてもらったことは聞き直さない。ほかは手順に沿って進める。`
 const COMMON_LINES = [OPERATOR_LINK_LINE, OPERATOR_OUTSIDE_LINE, ...OPERATOR_SCREEN_LINES, OPERATOR_REASON_LINE]
 /** What a fresh operator is told it gets; one that stays is told its own way (browser-operator-session.ts). */
 export const WORK_GETS_BOTH = '毎回 JSON と画面の画像を受け取り'
@@ -1169,7 +1171,8 @@ export interface WorkPerson {
   said: readonly string[]
   /** `outside`: the app carried it from a site or a computation (`WorkValue.from`) — a value to enter, not the person's words. */
   values: ReadonlyArray<{ label: string; value: string; outside?: true }>
-  decided?: ReadonlyArray<{ question: string; answer: 'proceed' }>
+  /** `answer`: ［そのまま進める］, or what they chose or wrote on the card (never one of their `said` or `values`). */
+  decided?: ReadonlyArray<{ question: string; answer: 'proceed' | { text: string } }>
 }
 
 /** The plan the person approved on the preview's card, for the work (its own words; null: no preview — a pre-approved Skill). */
@@ -1229,7 +1232,7 @@ export function workMaterial(input: {
     phase: input.phase,
     person: {
       said: [...input.person.said], values: input.person.values.map((v, i) => ({ number: i + 1, label: v.label, value: v.outside ? carried(v.value) : v.value })),
-      ...(input.person.decided && input.person.decided.length > 0 ? { decided: input.person.decided.map(d => ({ question: o(d.question), answer: DECIDED_WORDS[d.answer] })) } : {}),
+      ...(input.person.decided && input.person.decided.length > 0 ? { decided: input.person.decided.map(d => ({ question: o(d.question), answer: typeof d.answer === 'string' ? DECIDED_WORDS[d.answer] : carried(d.answer.text) })) } : {}),
     },
     steps: input.steps === null || input.steps === '' ? null : input.steps,
     ...(input.phase === 'work' && input.personSends?.length ? { send: WORK_PERSON_SENDS } : {}),
@@ -1439,7 +1442,7 @@ export const BROWSER_WORK_WORDS = {
    * In place of the footer when the card asks the member to decide (its question is never in these words). Only said for a
    * run that wrote nothing (`workStopNext`): a new request starts that work over from the site's own state.
    */
-  askedFooter: 'この作業では、サイトにまだ何も書いていません。カードに、人に決めてほしいことと［そのまま進める］［やめる］を出しました。ユーザーの返事を待ってください。ユーザーが［そのまま進める］を押すと、「同じ頼みをもう一度進めてください」という決まった言葉が届きます。そのときは同じ頼みを、同じ site・skill・task（同じ言葉）でもう一度してください（decision は入れなくてかまいません。押されたカードはアプリが見つけます）。［やめる］なら、続けないでください。',
+  askedFooter: 'この作業では、サイトにまだ何も書いていません。カードに、人に決めてほしいことを出しました。ユーザーの返事を待ってください。ユーザーがカードで答えるか［そのまま進める］を押すと、「同じ頼みをもう一度進めてください」という決まった言葉が届きます。そのときは同じ頼みを、同じ site・skill・task（同じ言葉）でもう一度してください（decision は入れなくてかまいません。押されたカードはアプリが見つけます）。［やめる］なら、続けないでください。',
   /** In place of the footer when the card offers ［開いてログインする］ and goes on after it (`resume`: a run that wrote nothing). */
   loginFooter: 'この作業では、サイトにまだ何も書いていません。カードに［開いてログインする］を出しました。ユーザーの返事を待ってください。ユーザーがログインして ACB の画面に戻ると、「続きから進めてください」という決まった言葉が届きます。そのときは同じ頼みをもう一度してください（decision は入れません）。',
   /** A login stop after a write was held: the card offers the window only; the member asks again (no going on by itself). */
@@ -1693,7 +1696,8 @@ export function workCardButtons(view: Partial<Pick<BrowserWriteView, 'next' | 'f
   const doubt = view.result?.confirm ? [BROWSER_WRITE_CARD_WORDS.confirmDone, BROWSER_WRITE_CARD_WORDS.confirmNotDone] : []
   return {
     now: [
-      ...(next?.kind === 'decide' ? [BROWSER_STOP_WORDS.proceed, BROWSER_STOP_WORDS.cancel] : []),
+      // A card offering choices has no ［そのまま進める］: there is nothing to go on with until one is picked.
+      ...(next?.kind === 'decide' ? [...(next.answer?.options.length ? [] : [BROWSER_STOP_WORDS.proceed]), ...(next.answer ? [BROWSER_STOP_ANSWER_WORDS.send] : []), BROWSER_STOP_WORDS.cancel] : []),
       ...(next?.kind === 'decide' || next?.kind === 'question' ? [BROWSER_WORDS.showWindow] : []),
       ...(next?.kind === 'login' ? [BROWSER_STOP_WORDS.openSite] : []),
       ...(view.fixDraft ? [DRAFT_FIX_WORDS.press] : []),

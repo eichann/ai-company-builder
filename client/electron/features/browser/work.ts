@@ -57,7 +57,8 @@ import { createFrameWriter, type FrameWriteRecord, type PressAsk, type PromiseAs
 import { BROWSER_PRESS_HOLD_MS } from '../../../../shared/core/browser-press'
 import { pressValueShowable, WORK_VALUE_ASK, workPlanPromiseValues, workValueQuestion } from '../../../shared/browser-frame-writes'
 import { browserPromiseState, browserPromiseValueKey, buildBrowserRunPromise, type BrowserRunPromiseAddition, type BrowserRunPromiseInput } from '../../../../shared/core/browser-run-promise'
-import { createWorkCards, stopAsks, type WorkCard, type WorkCardsDeps, type WorkRequest } from './work-cards'
+import { createWorkCards, stopAsks, type KeptRequest, type WorkCard, type WorkCardsDeps, type WorkRequest } from './work-cards'
+import { isStopAnswer, lastTouched } from '../../../shared/browser-stop-answer'
 import type { BrowserFramesApi, BrowserLinesAnswer, BrowserRunsApi } from './lines-api'
 import type { RunForRecord } from './for-record'
 import { createLookAgain } from './look-again'
@@ -248,6 +249,8 @@ const sha256 = (text: string) => createHash('sha256').update(text, 'utf8').diges
  */
 const operatorQuestion = (answer: { question: string | null }, trail: OperatorTrailRecorder): string | null =>
   answer.question ?? trail.view().end?.reason ?? null
+/** Where a stopped run was, from what the app itself last touched (never the operator's account of it). */
+const touchedBy = (end: WorkEnd | null, trail: OperatorTrailRecorder): string | null => (end?.kind === 'stopped' ? lastTouched(trail.view().steps) : null)
 
 export function wireBrowserWork(deps: BrowserWorkDeps) {
   const now = deps.now ?? Date.now
@@ -255,7 +258,9 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
   const cards = createWorkCards(deps)
   const runOperator = createOperatorRuns(deps)
   /** The consultation AI's write task. Off: nothing asked, started or sent. Its words only: never the page's text. */
-  async function work(input: BrowserWorkInput): Promise<WorkAnswered> {
+  async function work(asked: BrowserWorkInput): Promise<WorkAnswered> {
+    // A continuation goes on with the request its stopped card kept, not with what was passed now.
+    let input = asked
     const said = (words: string) => ({ words })
     // Refused before the site, the operator or the person was asked anything: only where that is sure.
     const refused = (words: string) => ({ words, notStarted: true as const })
@@ -273,12 +278,20 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
     const host = input.site
     if (!deps.registered(companyId, host)) return refused(W.notAllowed)
     if (deps.stopped(companyId)) return said(W.stopped)
-    const request: WorkRequest = { signIn: cards.signIn(), userId, companyId, host, conversationId: input.conversationId, follows, trial, task: input.task, ...(input.forRecord && !input.row ? { about: input.forRecord.line } : {}) }
+    const keep = (i: BrowserWorkInput): KeptRequest => ({ task: i.task, said: i.said, values: i.values, items: i.items, files: i.files, picked: i.picked, draft: i.draft, ownWords: i.ownWords, remind: i.remind, forRecord: i.forRecord })
+    const request: WorkRequest = { signIn: cards.signIn(), userId, companyId, host, conversationId: input.conversationId, follows, trial, task: input.task, kept: keep(input), answers: [], ...(input.forRecord && !input.row ? { about: input.forRecord.line } : {}) }
     // A stopped card this request continues, used once the run really starts (below): a refusal before that (no window,
     // busy, the Skill) keeps the member's answer.
     const goesOn = cards.continued(request, input.decision ?? null, input.row !== undefined)
     if (goesOn && 'refused' in goesOn) return refused(goesOn.refused)
-    const decided = goesOn && goesOn.question !== null ? { question: goesOn.question, answer: 'proceed' as const } : null
+    if (goesOn?.kept) {
+      input = { ...input, ...goesOn.kept }
+      Object.assign(request, { task: input.task, kept: goesOn.kept, ...(input.forRecord && !input.row ? { about: input.forRecord.line } : {}) })
+    }
+    const decided = goesOn?.answers ?? []
+    request.answers = decided
+    /** What the person chose or wrote: kept from everything the consultation AI is told or handed. */
+    const replies = decided.flatMap(d => (d.answer === 'proceed' ? [] : [d.answer.text]))
     const agent = deps.operator()
     if (!agent) return said(W.noOperator)
     // The context is taken before the wait for the window, so a sign-in or setting change meanwhile is seen (Codex review).
@@ -308,6 +321,8 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       : !stillCurrent() ? 'context-changed' : win.closed() || deps.window(companyId, host) !== win ? 'window-closed' : 'context-changed')
     let frameRun: BrowserFrameRunStart | null = null
     let card: WorkCard | null = null
+    // The card offers an answer: the server lets the domain go before the person can press, so the next run finds it free.
+    let takesAnswer = false
     // 事前テスト: what the first fitting write came to (`reached`: one was handed to the server) and how a test ended without one.
     const tried: { reached: boolean; result: WorkTrialSeen | null; line: string | null } = { reached: false, result: null, line: null }
     let trialStop: BrowserTrialStop | null = null
@@ -470,7 +485,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       goesOn?.use()
       // A value's label names a field, it is never typed: told to the operator with the files hidden like the request (Codex
       // review of #1629). The promise keeps the labels as said (a Skill's field binds by its label).
-      const person: WorkPerson = { said: (input.said ?? []).map(hide), values: (input.values ?? []).map(v => ({ label: hide(v.label), value: v.value, ...(v.from ? { outside: true as const } : {}) })), ...(decided ? { decided: [decided] } : {}) }
+      const person: WorkPerson = { said: (input.said ?? []).map(hide), values: (input.values ?? []).map(v => ({ label: hide(v.label), value: v.value, ...(v.from ? { outside: true as const } : {}) })), ...(decided.length > 0 ? { decided } : {}) }
       // The consultation AI's request is withheld only when the Skill's steps are what the operator works from: a Skill with
       // no steps here (none in it, or a company without the company folder) keeps the request, as before (Codex review).
       const skillRun = steps !== null
@@ -518,7 +533,10 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         let buttons: WorkCardButtons | undefined
         if (previewEnd && previewRan.runId && deps.userId() === userId) {
           const { screen, signInAt } = previewed.kind === 'answer' ? previewed : { screen: null, signInAt: null }
-          buttons = cards.previewStopped(request, previewRan.runId, { end: previewEnd, next: previewNext, trail: previewTrail, screen, signInAt, account: account.first ?? null, fromDraft: draft !== null, framesUnread: previewed.framesUnread }).buttons
+          // An answer is taken only where ［任せる］ still stands between it and a write (never a pre-approved Skill's run).
+          const options = previewNext?.kind === 'decide' && !trial && !input.row && deps.api.framePromise && previewed.kind === 'answer' && previewed.answer.do === 'stop' ? previewed.answer.options ?? [] : null
+          takesAnswer = options !== null
+          buttons = cards.previewStopped(request, previewRan.runId, { end: previewEnd, next: previewNext, options, touched: touchedBy(previewEnd, previewTrail), trail: previewTrail, screen, signInAt, account: account.first ?? null, fromDraft: draft !== null, framesUnread: previewed.framesUnread }).buttons
           input.onCard(previewRan.runId)
           asked = stopAsks(previewNext)
         }
@@ -565,7 +583,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       const digest = (v: string) => `hmac:${createHmac('sha256', runKey).update(browserPromiseValueKey(v), 'utf8').digest('hex')}`
       const built = buildBrowserRunPromise({
         // A plan exists only from a preview, which runs only for a run with a card: a pre-approved run promises nothing read.
-        frames: workFrames(run.frames), person: input.values ?? [], preview: plan ? workPlanPromiseValues(plan.values, input.values ?? []) : null, decisions: decided ? ['proceed'] : [], digest, ...(input.row?.sentFor ? { sentFor: input.row.sentFor } : {}),
+        frames: workFrames(run.frames), person: input.values ?? [], preview: plan ? workPlanPromiseValues(plan.values, input.values ?? []) : null, decisions: decided.length > 0 ? ['proceed'] : [], digest, ...(input.row?.sentFor ? { sentFor: input.row.sentFor } : {}),
       })
       let promised: BrowserRunPromiseInput | null = null
       const actions = { n: 0, fill: false }
@@ -835,7 +853,11 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       const answer = worked.kind === 'answer' ? worked.answer : null
       const checks = answer?.do === 'done' ? answer.checks : []
       // The numbers the site answered for what the run made, of the approved Skill's shape only (gap 20, 12/23).
-      const { receipts, seen } = oneValuePerLabel(workReceipts(records, workFrames(run.frames)), end.kind === 'done' ? [...pageValues].map(([i, read]) => ({ label: input.items[i], read })) : [])
+      const read = oneValuePerLabel(workReceipts(records, workFrames(run.frames)), end.kind === 'done' ? [...pageValues].map(([i, value]) => ({ label: input.items[i], read: value })) : [])
+      // A number or a value the site shows that reads as one of their answers stays on the card: never told, never carried.
+      const receipts = read.receipts
+      const forAi = receipts.filter(r => !isStopAnswer(r.value, replies))
+      const seen = read.seen.filter(s => !('value' in s.read.value && isStopAnswer(String(s.read.value.value), replies)))
       const framesUnread = worked.kind === 'refused' ? undefined : worked.framesUnread
       const missed = answer?.do === 'done' && answer.unread.length > 0
       // A row of a list is seen on the list's own table before it goes.
@@ -849,18 +871,20 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       // The operator's question (need-person) or the window (need-login) first on the card; the AI hears only that it asks.
       // After any held write the answers are not offered (a new run would start the work over: Codex review).
       const next = input.row ? null : workStopNext(end, answer?.do === 'stop' ? operatorQuestion(answer, workTrail) : null, records.length)
+      const options = next?.kind === 'decide' && !trial && run.needsApproval && promised && answer?.do === 'stop' ? answer.options ?? [] : null
+      takesAnswer = options !== null
       await up.finished({
         // Said once on the card, so the person knows the app (not the site's answer) found it done.
-        outcome, card: landed ? { ...told, headline: `${told.headline}${CW.readBackDone}` } : told, receipts, next, fromDraft: draft !== null,
+        outcome, card: landed ? { ...told, headline: `${told.headline}${CW.readBackDone}` } : { ...told, headline: `${told.headline}${touchedBy(end, workTrail) ?? ''}` }, receipts, next, options, fromDraft: draft !== null,
         screen: worked.kind === 'answer' ? worked.screen : null, signInAt: worked.kind === 'answer' ? worked.signInAt : null, account: account.first ?? null,
       })
       // A heading the page it ended on no longer shows, read off the one right after the send, was read.
       const unread = answer && answer.do !== 'plan' ? answer.unread.filter(n => (pageValues.get(n - 1)?.value.kind ?? 'unsure') === 'unsure') : []
       if (worked.kind === 'refused') return said(worked.words)
-      const wordsFor = (onward: boolean) => workWordsForAi(end, input.items, unread, unreadAddresses, stopAsks(next), receipts, up.buttons(), onward)
+      const wordsFor = (onward: boolean) => workWordsForAi(end, input.items, unread, unreadAddresses, stopAsks(next), forAi, up.buttons(), onward)
       // What the consultation's next site may need goes on by reference: the numbers the site answered (their source is the
       // app's word, never the answer's text), and the headings' values off the page.
-      const toCarry = [...receipts.map((r): { label: string; read: Pointed } => ({ label: r.label, read: { value: { kind: 'code', value: r.value }, line: r.asSent ? CARRIED_WORDS.answeredAsSent : CARRIED_WORDS.answered } })), ...seen]
+      const toCarry = [...forAi.map((r): { label: string; read: Pointed } => ({ label: r.label, read: { value: { kind: 'code', value: r.value }, line: r.asSent ? CARRIED_WORDS.answeredAsSent : CARRIED_WORDS.answered } })), ...seen]
       // A list's row: its number is that row's alone, and the AI is told of none of them.
       const onward = !input.row && toCarry.length > 0 && deps.userId() === userId ? deps.carried?.keep({ userId, companyId, conversationId: input.conversationId }, host, toCarry.map(c => c.label), toCarry.map(c => c.read)) ?? [] : null
       const carried = onward ? carriedWordsForAi(onward, seen.map(s => s.label).filter(l => !onward.some(c => c.label === l))) : ''
@@ -894,7 +918,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         const stopped = trialStop
         const told = sendEnd(deps.pendingEnds, { runId: ending.runId, userId, companyId, until: Number.isFinite(until) ? until : now() }, () => deps.api.frameEnd(companyId, ending.runId, stopped ? { stop: stopped } : undefined))
         // The next row's run starts right after this one: the domain must be free by then. A result is told after the end.
-        if (input.row || input.forRecord) await told
+        if (input.row || input.forRecord || takesAnswer) await told
       }
     }
   }
