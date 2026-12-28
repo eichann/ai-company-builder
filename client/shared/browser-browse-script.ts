@@ -449,7 +449,8 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
     const clocks = new Map()
     for (const k of ticks.in(part)) {
       const text = ticks.textIn(k.spot), at = text ? words.indexOf(text) : -1
-      if (at < 0) continue
+      // It is to be seen, and its text stands there once: else that number may be another's.
+      if (at < 0 || words.indexOf(text, at + 1) >= 0 || !visible(k.spot.nodeType === 1 ? k.spot : k.spot.parentElement)) continue
       clocks.set(words.slice(0, at).split(/(\\d+)/).length - 1 + k.run, k)
     }
     return after.every((part, i) => part === before[i] || (clocks.has(i) && ticks.onLine(clocks.get(i), Number(before[i]), was.at) && ticks.onLine(clocks.get(i), Number(part), now)))

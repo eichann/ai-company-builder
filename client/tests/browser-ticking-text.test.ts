@@ -12,7 +12,7 @@ import { readBrowserPageSnapshot } from '../shared/browser-browse'
 
 function open(body: string) {
   const w = new JSDOM(`<!doctype html><html><body>${body}</body></html>`, { runScripts: 'outside-only', url: 'https://app.example.test/form' }).window
-  Object.defineProperty(w.HTMLElement.prototype, 'innerText', { get(this: HTMLElement) { return this.textContent } })
+  Object.defineProperty(w.HTMLElement.prototype, 'innerText', { configurable: true, get(this: HTMLElement) { return this.textContent } })
   w.Element.prototype.getBoundingClientRect = () => ({ x: 10, y: 10, left: 10, top: 10, right: 210, bottom: 40, width: 200, height: 30 }) as DOMRect
   w.Element.prototype.getClientRects = function () { return [(this as Element).getBoundingClientRect()] as unknown as DOMRectList }
   w.document.elementFromPoint = () => w.document.querySelector('button')
@@ -113,6 +113,19 @@ test('only the number that was seen counting may differ: another that turned by 
   assert.equal(cut.p.same(cut.ref), true)
   cut.p.put('r', '')
   assert.equal(cut.p.same(cut.ref), false, 'gone from the end')
+  const hidden = open(`<div><b id="r">5</b><b id="t" style="display:none">4</b><button type="button">保存</button></div>`)
+  Object.defineProperty(hidden.w.HTMLElement.prototype, 'innerText', { get(this: HTMLElement) { return [...this.childNodes].filter(c => (c as HTMLElement).id !== 't').map(c => c.textContent).join('') } })
+  hidden.look()
+  await hidden.after(1, () => hidden.put('t', '5'))
+  const seen = button(hidden)
+  for (let n = 6; n <= 8; n++) await hidden.after(1, () => hidden.put('t', String(n)))
+  hidden.put('r', '8')
+  assert.equal(hidden.same(seen), false, 'a count nobody sees')
+  const alike = open(`<div><p id="r">記録 5</p><p id="t">記録 8</p><button type="button">保存</button></div>`)
+  const at = button(alike)
+  for (let n = 5; n <= 8; n++) await alike.after(1, () => alike.put('t', `記録 ${n}`))
+  alike.put('r', '記録 8')
+  assert.equal(alike.same(at), false, 'the same text twice')
   const elsewhere = await ticking(`<header><b id="t">0</b></header><div><b id="r">5</b><button type="button">保存</button></div>`, n => String(n))
   assert.equal(elsewhere.p.same(elsewhere.ref), true)
   elsewhere.p.put('r', '8')
