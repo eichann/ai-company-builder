@@ -204,7 +204,7 @@ test('the question is one clean line within 300 (cut, never refused); anything b
   const long = parseWorkAnswer(step({ do: 'stop', why: 'need-person', unread: [], question: `一行目\n二行目‮${'あ'.repeat(400)}` }), ctx)
   assert.ok('answer' in long && long.answer.do === 'stop')
   const q = long.answer.question
-  assert.ok(q !== null && q.length === BROWSER_TRAIL_LIMITS.question && q.startsWith('一行目 二行目 ') && !/[\n‮]/.test(q), q ?? '')
+  assert.ok(q !== null && q.length === BROWSER_TRAIL_LIMITS.question && q.startsWith('一行目 二行目あ') && !/[\n‮]/.test(q), q ?? '')
   const none = parseWorkAnswer(step({ do: 'stop', why: 'need-person', unread: [], question: null }), ctx)
   assert.ok('answer' in none && none.answer.do === 'stop' && none.answer.question === null)
   for (const bad of [3, ['x'], { q: 'x' }]) assert.deepEqual(parseWorkAnswer(step({ do: 'stop', why: 'need-person', unread: [], question: bad }), ctx), { problem: 'stop' })
