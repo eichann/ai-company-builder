@@ -162,7 +162,7 @@ test('an address that does not open at once is asked once more; the window is ne
   for (const [when, c] of Object.entries(result.notOpened)) {
     assert.equal(c.url, 'closed', when)
     // The known reason (the site sent the window elsewhere), then what happened to the window.
-    assert.match(c.told.at(-1)!, /^このサイトが、登録していないアドレスへ移ろうとしたため.*サイトの窓を閉じました/)
+    assert.match(c.told.at(-1)!, /^このサイトが、登録していないアドレス「evil\.test」へ移ろうとしたため.*サイトの窓を閉じました/)
     assert.deepEqual(c.reached, [], when)
   }
   assert.equal(result.notOpened.enter.entered, false)
@@ -214,7 +214,7 @@ test('after the AI acted, a window closed instead of handed back always tells th
     assert.deepEqual([c.pressed, c.url, c.told.length, c.reached], ['ok', 'closed', 1, []])
   }
   assert.equal(askLogin.told[0], `サイトへのログインが要りました。${CLOSED}`)
-  assert.match(notOpened.told[0]!, /^このサイトが、登録していないアドレスへ移ろうとしたため.*サイトの窓を閉じました/)
+  assert.match(notOpened.told[0]!, /^このサイトが、登録していないアドレス「evil\.test」へ移ろうとしたため.*サイトの窓を閉じました/)
   // Not known, or of an earlier move of the page's: none is given.
   for (const c of unknown) assert.equal(c.told[0], CLOSED)
 })
