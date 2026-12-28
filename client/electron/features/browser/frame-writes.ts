@@ -28,7 +28,7 @@
 // never sent. No Electron; the HTTP client and the clocks are injected.
 import {
   BROWSER_WORK_CARD_WORDS as CW, createdIdOf, leavesEmpty, pickFrame, pressCardItems, pressHidesValue, pressValueShowable, pressWithEarlier, sentEmptyAfter, sentEmptyNames, type PressCardItem, type SentEmpty, promiseCheckOf, readHeldWrite, sentBodyWhole, sentFields, workBrokenWriteLine, workRefusedWriteLine, workWaitingLine, workWriteLogStep, workWriteLine,
-  type HeldBody, type HeldPageWrite, type HeldPageWriteAnswer, type HeldWritePage, type HeldWriteShape, type WorkFrame, type WorkWriteSeen, type WorkWriteWhy,
+  type HeldBody, type HeldPageWrite, type HeldPageWriteAnswer, type HeldWritePage, type HeldWriteShape, type PlanTimes, type WorkFrame, type WorkWriteSeen, type WorkWriteWhy,
 } from '../../../shared/browser-frame-writes'
 import type { BrowserFieldHeading, BrowserFillLost } from '../../../shared/browser-browse'
 import { browserPathSegments, browserPromiseVerdict, browserValueText, type BrowserPermitCheck, type BrowserPromiseState, type BrowserRunPromiseAddition } from '../../../../shared/core/browser-run-promise'
@@ -166,6 +166,11 @@ export interface FrameWriterDeps {
   host: string
   /** The run's frames (the server's view at the start / approval); `left` is counted down here as permits are given. */
   frames: WorkFrame[]
+  /**
+   * How often each frame may go this time, as the person approved it (a frame not named: not at all); null while nobody
+   * has said it yet. Absent: this work has no narrower count than the procedure's own units. Asked of every write.
+   */
+  thisTime?: () => readonly PlanTimes[] | null
   api: FrameWritesApi
   /** The run still going: not stopped, not cut, the window open, the same context. Asked at every step and in the last check. */
   going(): boolean
@@ -273,6 +278,8 @@ export function createFrameWriter(deps: FrameWriterDeps) {
   const made = new Map<number, Set<string>>()
   /** Frames a later frame's `{made:<n>}` refers to: only their done writes report what they made. */
   const makers = new Set(deps.frames.map(f => browserMadeFrom(f.path)).filter((n): n is number => n !== null))
+  /** Each frame's units when this run began: how many this run itself has taken since (`thisTime` is of this run alone). */
+  const leftAtStart = new Map(deps.frames.map(f => [f.frame, f.left]))
 
   /** Every id this run's done writes made, as the server recorded it (the promise's "a target this run made"). */
   const madeAll = new Set<string>()
@@ -392,6 +399,15 @@ export function createFrameWriter(deps: FrameWriterDeps) {
     const line = workWriteLine(frame.method, frame.path, frame.query)
     h.line = line
     h.frame = frame.frame
+    // This time's own count is narrower than the procedure's units: past it is as used up, before any question or permit.
+    const thisTime = deps.thisTime?.() ?? null
+    if (thisTime !== null) {
+      const allowed = thisTime.find(t => t.frame === frame.frame)?.times ?? 0
+      if ((leftAtStart.get(frame.frame) ?? frame.left) - frame.left >= allowed) {
+        keep({ line, outcome: 'refused', status: null, sent: null, path: null, answerText: null, why: 'used-up' }, 'refused')
+        return fail
+      }
+    }
     // Between two of a `fill`'s fields the page does not wait for its own last save, as it does between two answers: a second
     // one to the same target may make the same thing twice. Only the first of the fill leaves; the rest is told as not saved.
     // The same target: the same frame, or the same method and address (two frames may fit one address).

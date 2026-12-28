@@ -3,6 +3,7 @@
  * `parseWorkAnswer`, `readFillAnswer`). Pure; knows no site.
  */
 import { OPERATOR_MEMO_KEYS, type BrowserBrowseAction, type BrowserBrowseHistoryEntry, type BrowserPageSnapshot } from './browser-browse'
+import type { PlanTimes } from './browser-frame-writes'
 import { parseStrictJson } from './browser-json'
 import { BROWSER_FILL_MAX } from './browser-operator-trail'
 
@@ -38,8 +39,8 @@ export type BrowserFillField = Extract<BrowserBrowseAction, { do: 'type' | 'sele
 
 const isMap = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
 
-export type ReadOne<A> = (text: string) => { answer: A; notes?: string; reason?: string; unlisted?: string } | { problem: string }
-export type BrowserFillRead = { fields: BrowserFillField[]; notes?: string; reason?: string; unlisted?: string } | { problem: string }
+export type ReadOne<A> = (text: string) => { answer: A; notes?: string; reason?: string; unlisted?: string; sends?: PlanTimes[] } | { problem: string }
+export type BrowserFillRead = { fields: BrowserFillField[]; notes?: string; reason?: string; unlisted?: string; sends?: PlanTimes[] } | { problem: string }
 
 /**
  * Many fields in one answer (`fill`): the app does it as that many of today's `type` and `select`, one after the other
@@ -65,8 +66,9 @@ export function readFillAnswer<A extends { do: string }>(text: string, readOne: 
   for (const f of v.fields) {
     const kind = isMap(f) && Object.keys(f).length === 2 && 'ref' in f ? ('text' in f ? 'type' : 'option' in f ? 'select' : null) : null
     if (!kind) return { problem: 'fill' }
-    // The memo goes with the first field, so its rules are the parser's too.
-    const one = readOne(JSON.stringify({ ...f, do: kind, ...(fields.length === 0 ? memo : {}) }))
+    // The memo goes with every field: nothing of the answer is fixed before every field is read, and one without it
+    // would otherwise fail a count that belongs to the answer as a whole. Its words are taken once, from the first.
+    const one = readOne(JSON.stringify({ ...f, do: kind, ...memo }))
     if ('problem' in one) return one
     const { answer, ...said } = one
     if (fields.length === 0) words = said

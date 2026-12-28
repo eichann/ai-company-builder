@@ -662,8 +662,10 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       /** The headings' values off the page after its last send and the one the work ended on, by the heading's place. */
       const pageValues = new Map<number, Pointed>()
       const sentPages = deps.carried && input.conversationId && !trial && input.items.length > 0 ? createSentPages(win) : null
+      const sends = input.forRecord && !input.row && !trial && !plan?.times ? { said: null as PlanTimes[] | null } : undefined
       const writer = createFrameWriter({
         companyId, runId: run.runId, host, frames: workFrames(run.frames), api: deps.api,
+        ...(plan?.times || sends ? { thisTime: () => plan?.times ?? sends?.said ?? null } : {}),
         going: current, stepsSoFar: () => workLog.length, actionsSoFar: () => actions.n, lastWasFill: () => actions.fill, now, ...(deps.monoMs ? { monoMs: deps.monoMs } : {}),
         lookedAfter: from => lookAfterSend(win, from, () => win.snapshot(), sentPages),
         // A pattern after-read address the held write fits is read right before it (its "before").
@@ -724,7 +726,6 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       const approvedPlan: WorkApprovedPlan | null = plan ? { summary: plan.summary, affects: plan.affects, values: plan.values } : null
       /** The site's confirm windows answered OK in the work, for the member's card (memory only, never logged). */
       const confirmed: string[] = []
-      const sends = input.forRecord && !input.row && !trial && !plan?.times ? { said: null as PlanTimes[] | null } : undefined
       const worked = await runOperator({
         ...(sends ? { sends } : {}),
         trial, ...(deps.carried && input.conversationId && !trial ? { pageValues, sentPages } : {}),

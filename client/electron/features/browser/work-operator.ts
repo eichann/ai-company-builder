@@ -294,12 +294,9 @@ export function createOperatorRuns(deps: OperatorDeps) {
             frames: typeof o.frames === 'function' ? o.frames() : o.frames, writes: writer?.seen() ?? [], owesSends: o.sends?.said === null, files: o.attach?.labels ?? o.files,
             personSends: o.holdsForPerson && writer ? personSendsNow(writer) : [], ...turn,
           }),
-          read: (text, page) => {
-            const got = parseWorkAnswer(text, { snapshot: page, items: o.items.length, phase: o.phase, adhoc: o.adhoc, frames: typeof o.frames === 'function' ? o.frames() : o.frames, ...(o.counted ? { counted: true } : {}), domain: o.host, files: o.attach?.labels.length ?? 0, ...(o.sends ? { sends: o.sends.said ? 'said' as const : 'owed' as const } : {}) })
-            // The first count stands: less said later would pass a part for the whole.
-            if ('sends' in got && got.sends && o.sends) o.sends.said ??= got.sends
-            return got
-          },
+          read: (text, page) => parseWorkAnswer(text, { snapshot: page, items: o.items.length, phase: o.phase, adhoc: o.adhoc, frames: typeof o.frames === 'function' ? o.frames() : o.frames, ...(o.counted ? { counted: true } : {}), domain: o.host, files: o.attach?.labels.length ?? 0, ...(o.sends ? { sends: o.sends.said ? 'said' as const : 'owed' as const } : {}) }),
+          // The first count stands: less said later would pass a part for the whole. It is fixed only of a whole answer.
+          sendCount: said => { if (o.sends) o.sends.said ??= said },
           ...(o.typesLabel ? { typesLabel: o.typesLabel } : {}), ...(o.attach ? { attach: o.attach } : {}),
         },
         writes: writer ? {
