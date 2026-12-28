@@ -17,9 +17,11 @@ import type { BrowserInspectionView } from '../../../shared/browser-inspection'
 import { BROWSER_STOP_WORDS, browserStopScreen, trailForCard, type BrowserStopNext, type BrowserStopScreen, type OperatorTrailRecorder } from '../../../shared/browser-operator-trail'
 import type { BrowserWaitingCard } from '../../../shared/browser-waiting-cards'
 import type { WorkValue } from '../../../shared/browser-carried'
+import { BROWSER_STOP_ANSWER_WORDS as AW, stopAnswerText } from '../../../shared/browser-stop-answer'
 import type { ReminderCard, ReminderCardAct, ReminderChoice } from '../../../shared/reminder-views'
 import type { BrowserFrameDoubt } from '../../../../shared/types/browser-frames'
 import type { ReminderDesk, RunReminder } from '../reminders/desk'
+import type { BrowserWorkInput } from './work'
 import type { FrameWriteRecord, PressAsk, PromiseAsk } from './frame-writes'
 import type { BrowserFramesApi, BrowserLinesAnswer } from './lines-api'
 import { pause, signInPlace } from './page-operation'
@@ -45,7 +47,22 @@ export interface WorkRequest {
   follows: string | null; trial: boolean; task: string
   /** The record the work is for, in one line as it stands now (for-record.ts). */
   about?: () => RecordLine
+  /** What a stopped card of it keeps to go on with: the request as made, and the answers of the stops before this one. */
+  kept: KeptRequest
+  /** The record it was asked for (for-record.ts), or null. */
+  record: string | null
+  answers: readonly StopAnswered[]
 }
+
+/** One stopped card's question and what the person answered it: ［そのまま進める］, or their choice or line. */
+export interface StopAnswered { question: string; answer: 'proceed' | { text: string } }
+
+/**
+ * The request a stopped card goes on with (work.ts `BrowserWorkInput`'s own parts): what the consultation AI passes when it
+ * asks again is not taken, so an answer can never become part of another piece of work. Data only: `forRecord` is the
+ * current call's own (its wrapper tells the record how that very run ended, for-record.ts).
+ */
+export type KeptRequest = Pick<BrowserWorkInput, 'task' | 'said' | 'values' | 'items' | 'files' | 'picked' | 'ownWords' | 'remind'>
 
 /** What a run's card starts with; the rest is empty until the run says so. */
 type CardStart = Pick<Entry, 'runId' | 'sentences'> & Partial<Pick<Entry, 'addresses' | 'values' | 'mine' | 'planHash' | 'approvalToken' | 'trails' | 'reminder' | 'noReminder'>> & { phase: 'preparing' | 'ready' | 'running' }
@@ -140,10 +157,16 @@ const PRESS_TRIES = 3
 interface Decidable {
   host: string; skill: string | null; conversationId: string | null; question: string; choice: 'proceed' | 'stop' | null; at: number; used: boolean
   /**
-   * The request the card stopped (its task, spaces folded): a request that names no card takes the member's ［そのまま進める］
-   * only when it is that same request again (Codex review of D-1: never another request in the same consultation).
+   * The request the card stopped, and its record: the card's answer goes on only when that same request is asked again
+   * (`sameRequest`, Codex review of D-1: never another request in the same consultation).
    */
-  task: string
+  kept: KeptRequest
+  record: string | null
+  answers: readonly StopAnswered[]
+  /** The card offered the answer field: only then is a choice or a line taken. */
+  answerable: boolean
+  /** What they chose or wrote (with `choice: 'proceed'`). */
+  answer?: string
   /** A 事前テスト card pressed, then a real request without its number: refused once with the trial words, then left alone. */
   warned?: true
   /**
@@ -170,6 +193,14 @@ interface Decidable {
 
 /** A request's task as a card keeps it: spaces folded (the same request asked again matches). */
 const sameTask = (task: string) => task.normalize('NFC').replace(/\s+/g, ' ').trim()
+/**
+ * What makes two requests the same piece of work: its words and everything it would write. The person's limits and this
+ * turn's words differ from turn to turn; the kept ones are used.
+ */
+const sameRequest = (a: KeptRequest, b: KeptRequest): boolean => {
+  const of = (r: KeptRequest) => JSON.stringify([sameTask(r.task), r.values ?? [], r.items ?? [], r.files ?? [], r.picked ?? [], r.remind ?? null])
+  return of(a) === of(b)
+}
 
 /** The screen the operator stopped on, as its card keeps it (memory only). */
 const stopScreen = (image: BrowserOperatorImage | null | undefined) => browserStopScreen(image, bytes => Buffer.from(bytes).toString('base64'))
@@ -240,6 +271,10 @@ export function workCardView(e: WorkCardShown, at: number, reminders: ReminderCa
 
 export function createWorkCards(deps: WorkCardsDeps) {
   const now = deps.now ?? Date.now
+  const decisionMs = () => deps.decisionMs ?? DECISION_MS
+  /** `next` with its answer field when the run may take one (`options` null: it may not): the deadline is set here, once. */
+  const offering = (next: BrowserStopNext | null, options: readonly string[] | null): BrowserStopNext | null =>
+    (next?.kind === 'decide' && options ? { ...next, answer: { options: [...options], until: new Date(now() + decisionMs()).toISOString() } } : next)
   const entries = new Map<string, Entry>()
   /**
    * The sign-in the cards kept now belong to; every sign-out (also the one before another server is saved) begins the next.
@@ -277,7 +312,7 @@ export function createWorkCards(deps: WorkCardsDeps) {
    */
   const decidableUntil = (d: Decidable): number | null => {
     if (d.used || d.choice !== null || d.login === 'returned') return null
-    const until = d.shownAt + (deps.decisionMs ?? DECISION_MS)
+    const until = d.shownAt + decisionMs()
     return d.login === 'waiting' ? Math.max(until, d.at + LOGIN_WAIT_MS) : until
   }
   /** Tells the window once when a card nobody answered stops waiting. */
@@ -291,11 +326,12 @@ export function createWorkCards(deps: WorkCardsDeps) {
   const keepDecidable = (of: WorkRequest, cardId: string, next: BrowserStopNext | null, signInAt: string | null | undefined, account: string | null) => {
     const asks = stopAsks(next)
     if (asks === false || of.signIn !== signIn) return
-    const { userId, companyId, host, follows, conversationId, trial, task } = of
+    const { userId, companyId, host, follows, conversationId, trial, kept: request, record, answers } = of
     const k = key(userId, companyId, cardId)
     decidables.delete(k)
     const kept: Decidable = {
-      host, skill: follows, conversationId, trial, task: sameTask(task), choice: null, at: now(), shownAt: now(), used: false, ...(account ? { account } : {}),
+      host, skill: follows, conversationId, trial, kept: request, record, answers, answerable: next?.kind === 'decide' && next.answer !== undefined,
+      choice: null, at: now(), shownAt: now(), used: false, ...(account ? { account } : {}),
       ...(next?.kind === 'decide' ? { question: next.question } : { question: '', login: 'shown' as const, ...(signInAt ? { signInAt } : {}) }),
     }
     decidables.set(k, kept)
@@ -476,9 +512,10 @@ export function createWorkCards(deps: WorkCardsDeps) {
        */
       async finished(got: {
         outcome: WorkOutcome<FrameWriteRecord>; card: NonNullable<Entry['card']>; receipts: ReadonlyArray<NonNullable<BrowserWriteResultView['receipts']>[number]>
-        next: BrowserStopNext | null; screen: BrowserOperatorImage | null | undefined; signInAt: string | null | undefined; account: string | null; fromDraft: boolean
+        next: BrowserStopNext | null; options: readonly string[] | null; screen: BrowserOperatorImage | null | undefined; signInAt: string | null | undefined; account: string | null; fromDraft: boolean
       }): Promise<void> {
-        const { outcome, next } = got
+        const { outcome } = got
+        const next = offering(got.next, got.options)
         e.unrecorded = outcome.unrecorded
         // The 催促 went with the person's press: where nothing pressed can have reached the site they go too, also with a draft
         // kept before it, which needed no press. In doubt, they wait (nothing goes without a number) until the person says of
@@ -514,42 +551,57 @@ export function createWorkCards(deps: WorkCardsDeps) {
   }
 
   /**
-   * The stopped card this request continues, answered by the member here: named by the AI (`cardId`), or — none named — the
-   * one card of this very consultation they pressed ［そのまま進める］ on. `question` goes back only to the next operator,
-   * never to the consultation AI (null: a login, which carries no decision); `account`: the site's account it goes on with. Null: it continues none; `refused`: not that one.
+   * The stopped card this request continues, answered by the member here: named by the AI (`cardId`), or — none named — a
+   * card of this very consultation they answered. `question` goes back only to the next operator, never to the consultation
+   * AI (null: a login, which carries no decision); `kept`: the request it goes on with; `answers`: every answer so far;
+   * `account`: the site's account it goes on with. Null: it continues none; `refused`: not that one.
    */
-  function continued(of: WorkRequest, cardId: string | null, ofRow: boolean): { refused: string } | { question: string | null; account: string | null; use(): void } | null {
-    const { userId, companyId, host, follows, trial } = of
-    const taking = (d: Decidable) => ({ question: d.login === undefined ? d.question : null, account: d.account ?? null, use: () => { d.used = true } })
+  function continued(of: WorkRequest, cardId: string | null, ofRow: boolean): { refused: string } | { kept: KeptRequest | null; answers: StopAnswered[]; account: string | null; use(): void } | null {
+    const { userId, companyId, host, follows, trial, kept: asked, record } = of
+    // A login card with no answer before it carries none: the request is taken as it is asked now.
+    const holds = (d: Decidable) => d.login === undefined || d.answers.length > 0
+    const taking = (d: Decidable) => ({
+      kept: holds(d) ? d.kept : null,
+      answers: [...d.answers, ...(d.login === undefined ? [{ question: d.question, answer: d.answer !== undefined ? { text: d.answer } : 'proceed' as const }] : [])],
+      account: d.account ?? null, use: () => { d.used = true },
+    })
+    // A decide card goes on only after ［そのまま進める］ or an answer; a login card only after the member came back to ACB
+    // from its ［開いてログインする］.
+    const pressed = (d: Decidable) => (d.login !== undefined ? d.login === 'returned' : d.choice === 'proceed')
     if (cardId !== null) {
+      // The AI naming a card is never enough: pressed, in time, and the very request it was asked for.
       const d = decidables.get(key(userId, companyId, cardId))
-      // A login card continues only after the member came back to ACB from its ［開いてログインする］; a decide card only
-      // after ［そのまま進める］. The AI naming a card is never enough.
-      const pressed = d ? (d.login !== undefined ? d.login === 'returned' : d.choice === 'proceed') : false
-      if (!d || d.used || !pressed || d.host !== host || d.skill !== follows || now() - d.at > DECISION_MS
-        || (d.conversationId !== null && d.conversationId !== of.conversationId)) return { refused: W.badDecision }
+      if (!d || d.used || !pressed(d) || d.host !== host || d.skill !== follows || now() - d.at > DECISION_MS
+        || (d.conversationId !== null && d.conversationId !== of.conversationId) || (holds(d) && !sameRequest(d.kept, asked))) return { refused: W.badDecision }
       // A 事前テスト's card goes on only as a 事前テスト (it never becomes a run that writes), and a real card never as one.
-      return d.trial === trial ? taking(d) : { refused: d.trial ? TW.decisionTrial : W.badDecision }
+      if (d.trial !== trial) return { refused: d.trial ? TW.decisionTrial : W.badDecision }
+      return holds(d) && d.record !== record ? { refused: W.decisionRecord } : taking(d)
     }
     if (!of.conversationId || ofRow) return null
-    // No card named: the member's ［そのまま進める］ in this very consultation is found here (whole-picture check 4, item 9:
-    // the member's bubble carries no card number and no tool word). Only the one card they pressed in this consultation,
-    // for this site, Skill and kind of run, unused and in time; two such cards: none is taken (the AI goes on without).
+    // No card named: the member's answer in this very consultation is found here (whole-picture check 4, item 9: the
+    // member's bubble carries no card number and no tool word). Only the same request again (Codex review of D-1);
+    // anything else is a new piece of work.
     const own = `${userId}|${companyId}|`
-    const task = sameTask(of.task)
-    const pressed = [...decidables.entries()].filter(([k, d]) => k.startsWith(own) && d.login === undefined && !d.used && d.choice === 'proceed'
-      && d.conversationId === of.conversationId && d.host === host && d.skill === follows && d.task === task && now() - d.at <= DECISION_MS)
-    const d = pressed.length === 1 ? pressed[0][1] : null
+    const same = [...decidables.entries()].filter(([k, d]) => k.startsWith(own) && !d.used && holds(d) && pressed(d) && d.conversationId === of.conversationId
+      && d.host === host && d.skill === follows && now() - d.at <= DECISION_MS && sameRequest(d.kept, asked)).map(([, d]) => d)
+    if (same.length === 0) return null
+    const here = same.filter(d => d.record === record)
+    // The same words for another record, or for none: the answer does not move there.
+    if (here.length === 0) return { refused: W.decisionRecord }
+    // Two such cards: none is taken (the AI goes on without).
+    const d = here.length === 1 ? here[0] : null
     // A 事前テスト's card goes on only as a 事前テスト: a real request right after it is stopped once with the trial words.
     if (d && d.trial && !trial && !d.warned) { d.warned = true; return { refused: TW.decisionTrialPressed } }
     return d && d.trial === trial ? taking(d) : null
   }
 
   /** A preview that ended without a plan: its card says why, what it asks of the member first and what the operator tried. */
-  function previewStopped(of: WorkRequest, runId: string, got: { end: WorkEnd; next: BrowserStopNext | null; trail: OperatorTrailRecorder; screen: BrowserOperatorImage | null | undefined; signInAt: string | null | undefined; account: string | null; fromDraft: boolean; framesUnread: number | undefined }): { buttons: WorkCardButtons } {
-    const view = previewStoppedView(of.host, got.end, now(), got.trail, got.next, stopScreen(got.screen), got.fromDraft, got.framesUnread)
+  function previewStopped(of: WorkRequest, runId: string, got: { end: WorkEnd; next: BrowserStopNext | null; options: readonly string[] | null; touched: string | null; trail: OperatorTrailRecorder; screen: BrowserOperatorImage | null | undefined; signInAt: string | null | undefined; account: string | null; fromDraft: boolean; framesUnread: number | undefined }): { buttons: WorkCardButtons } {
+    const next = offering(got.next, got.options)
+    const stopped = previewStoppedView(of.host, got.end, now(), got.trail, next, stopScreen(got.screen), got.fromDraft, got.framesUnread)
+    const view = got.touched ? { ...stopped, card: { ...stopped.card, headline: `${stopped.card.headline}${got.touched}` } } : stopped
     if (of.signIn === signIn) keepPreview(of.userId, of.companyId, runId, view)
-    keepDecidable(of, runId, got.next, got.signInAt, got.account)
+    keepDecidable(of, runId, next, got.signInAt, got.account)
     return { buttons: workCardButtons(view) }
   }
 
@@ -706,9 +758,13 @@ export function createWorkCards(deps: WorkCardsDeps) {
         }
         return { ok: false, message: BROWSER_STOP_WORDS.loginGone }
       }
-      if (choice !== 'proceed' && choice !== 'stop') return { ok: false, message: CW.askGone }
-      if (d.choice !== null && d.choice !== choice) return { ok: false, message: CW.askGone }
-      d.choice = choice
+      const text = choice !== null && typeof choice === 'object' && d.answerable ? stopAnswerText((choice as { answer?: unknown }).answer) : null
+      if (choice !== 'proceed' && choice !== 'stop' && text === null) return { ok: false, message: CW.askGone }
+      // One answer per card, whichever window sends it, and only before the deadline set when the card was put up.
+      if (d.used || d.choice !== null) return { ok: false, message: AW.answered }
+      if (now() > d.shownAt + decisionMs()) return { ok: false, message: AW.late }
+      d.choice = text === null ? choice as 'proceed' | 'stop' : 'proceed'
+      if (text !== null) d.answer = text
       d.at = now()
       deps.onWaiting?.(companyId)
       return { ok: true }

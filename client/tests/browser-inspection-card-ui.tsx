@@ -209,7 +209,7 @@ const WORK_STOP = STOP === 'work' || STOP === 'wrote' || DOUBT
 const STOP_ID = WORK_STOP ? `bf_${'5d'.repeat(16)}` : `bo_${'5d'.repeat(16)}`
 const QUESTION = '同じ名前のタグ「見本セミナー参加」がもうあります。そのタグを使ってよいですか？'
 const stopWhy = STOP === 'login' || STOP === 'look' || STOP === 'resume' ? 'need-login' : STOP === 'blocked' || STOP === 'fix' ? 'blocked' : 'need-person'
-const stopNext: BrowserStopNext | undefined = STOP === 'login' ? { kind: 'login' } : STOP === 'look' ? { kind: 'login', look: true } : STOP === 'resume' ? { kind: 'login', resume: true } : STOP === 'decide' || STOP === 'work' ? { kind: 'decide', question: QUESTION } : undefined
+const stopNext: BrowserStopNext | undefined = STOP === 'login' ? { kind: 'login' } : STOP === 'look' ? { kind: 'login', look: true } : STOP === 'resume' ? { kind: 'login', resume: true } : STOP === 'decide' || STOP === 'work' ? { kind: 'decide', question: QUESTION } : STOP === 'choose' ? { kind: 'decide', question: QUESTION, answer: { options: ['銀行振込', '法人カード'], until: '2027-01-01T06:30:00.000Z' } } : STOP === 'write-in' ? { kind: 'decide', question: QUESTION, answer: { options: [], until: '2027-01-01T06:30:00.000Z' } } : undefined
 const stopTrail: BrowserOperatorTrail = [{
   phase: WORK_STOP ? 'work' : 'preview', steps: [{ action: 'click', page: '/tags', label: 'タグを作る', reason: 'タグの一覧を開くため' }, { action: 'fill', page: '/tags/new', label: '色', reason: null, fill: { names: ['会社名', '金額', null], of: 12, gone: ['住所'], unsure: ['電話'], otherForm: 1, last: 'cut' } }, { action: 'type', page: '/tags/new', label: '電話', reason: null, saveUnknown: true }], more: 0,
   end: { kind: 'stop', reason: STOP === 'blocked' ? '保存ボタンが押せないため' : QUESTION }, notes: null,
@@ -254,7 +254,7 @@ installElectronAPI({
   // The stopped card's answer is kept in main, bound to the card (agent-browser.md "The stopped card's answer").
   // `?still=1` (with `stop=resume`): the site's window is still on its sign-in page when the member comes back (D-2).
   decideBrowserStop: async (_c, id, choice) => {
-    calls.push(`decideBrowserStop ${id} ${choice}`)
+    calls.push(`decideBrowserStop ${id} ${typeof choice === 'string' ? choice : `answer:${choice.answer}`}`)
     return STILL_SIGN_IN && choice === 'returned' ? { ok: false, waiting: true, message: BROWSER_STOP_WORDS.loginNotYet } : { ok: true }
   },
   allowBrowserWrite: async (_c, _id, yes) => { calls.push(`allowBrowserWrite ${yes}`); return { ok: false, message: 'x' } },

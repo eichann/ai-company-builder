@@ -9,21 +9,29 @@
  * - "Today" is the company's day (`timeZoneOf`, Japan time until a company
  *   setting exists); the next days are at most `CALENDAR_UPCOMING_MAX_DAYS` of them.
  * - Read now, **nothing stored**, nothing logged (no titles, no attendees).
+ * - An event a member puts on their calendar by pressing a consultation's card (`shared/core/calendar-entry.ts`):
+ *   written through the role 「予定を入れる」 with no guest, by the member's session only (no AI token reaches the
+ *   routes). The event's id is made from the card's: pressing twice, or again after a lost answer, is one event, and
+ *   one deleted since is never made again.
  * - Not being able to read (no permission, the connection off or stopped,
  *   the calendar not answering) is not an error: an empty list with a reason.
  */
 import { CALENDAR_UPCOMING_MAX_DAYS, dayWindow, daysWindow, type CalendarEvent } from '../../shared/core/calendar'
 import { BUSY_READ_MAX_DAYS, mergeBusy } from '../../shared/core/scheduling'
 import { SCHEDULE_LIMITS } from '../../shared/core/reply-schedule'
-import { companyNow } from '../../shared/core/calendar'
-import type { CalendarBusyView, CalendarToday, CalendarUpcoming, CalendarUpcomingEvent } from '../../shared/types/calendar'
-import type { CalendarRead, CalendarReadEvent, CalendarReader } from '../ports/calendar'
+import { companyNow, companyTimeMs } from '../../shared/core/calendar'
+import type { CalendarBusyView, CalendarEntryCheck, CalendarEntryWrite, CalendarToday, CalendarUpcoming, CalendarUpcomingEvent } from '../../shared/types/calendar'
+import { calendarEntryEventId, CALENDAR_ENTRY_ID_RE, parseCalendarEntry, type CalendarEntry } from '../../shared/core/calendar-entry'
+import type { CalendarRead, CalendarReadEvent, CalendarReader, CalendarWriter } from '../ports/calendar'
 import type { Clock } from '../ports/clock'
 import type { Member } from './access'
 import { ok, refuse, type Outcome } from './outcome'
 
 export interface CalendarServiceDeps {
   reader: CalendarReader
+  writer: CalendarWriter
+  /** Whether the member allowed putting events on their calendar (asked without a call). */
+  writable: (companyId: string, userId: string) => boolean
   clock: Clock
   /** The IANA time zone of the company's day. */
   timeZoneOf: (companyId: string) => string
@@ -48,10 +56,23 @@ const DAY_MS = 86_400_000
 const BUSY_REFUSED = `from and to must be instants (ISO 8601 with a zone), to after from, at most ${BUSY_READ_MAX_DAYS} days apart, from no earlier than yesterday and to within ${SCHEDULE_LIMITS.maxDaysAhead} days`
 const DAYS_REFUSED = `days must be an integer from 1 to ${CALENDAR_UPCOMING_MAX_DAYS}`
 
+const ENTRY_REFUSED = 'title, date (YYYY-MM-DD), start and end (HH:MM, end after start) are required'
+
 export function createCalendarService(deps: CalendarServiceDeps) {
   const read = (member: Member, from: number, to: number, timeZone: string): Promise<CalendarRead> =>
     deps.reader.eventsBetween(member.companyId, member.userId, from, to, timeZone)
       .catch(() => ({ ok: false as const, reason: 'unavailable' as const }))
+
+  const entryAt = (member: Member, entryId: string, raw: unknown) => {
+    const entry: CalendarEntry | null = parseCalendarEntry(raw)
+    if (!entry || !CALENDAR_ENTRY_ID_RE.test(entryId)) return null
+    const timeZone = deps.timeZoneOf(member.companyId)
+    return {
+      entry, timeZone, eventId: calendarEntryEventId(member.companyId, entryId),
+      startMs: companyTimeMs(`${entry.date}T${entry.start}`, timeZone),
+      endMs: companyTimeMs(`${entry.date}T${entry.end}`, timeZone),
+    }
+  }
 
   return {
     /** `GET /me/calendar/today`. Always answers (a member); an unreadable calendar is an empty list with a reason. */
@@ -105,6 +126,55 @@ export function createCalendarService(deps: CalendarServiceDeps) {
       if (!r.ok) return ok({ ...base, busy: [], reason: r.reason })
       const busy = mergeBusy(r.busy).map(b => ({ start: new Date(b.startMs).toISOString(), end: new Date(b.endMs).toISOString() }))
       return ok({ ...base, busy, reason: null })
+    },
+
+    /** Whether the member's AI may propose an event at all (a company that cannot write calendars gets no tool). */
+    async entriesOffered(companyId: string): Promise<boolean> {
+      return deps.writer.available(companyId).catch(() => false)
+    },
+
+    async checkEntry(member: Member, entryId: string, raw: unknown): Promise<Outcome<CalendarEntryCheck>> {
+      const at = entryAt(member, entryId, raw)
+      if (!at) return refuse('bad-request', ENTRY_REFUSED)
+      // By its id, not by its time: the member may have moved or edited it on their calendar since.
+      const found = await deps.writer.find(member.companyId, member.userId, at.eventId)
+      if (!found.ok) return ok({ state: found.reason === 'unknown' ? 'unavailable' : found.reason, overlap: null })
+      if (found.event === 'gone') return ok({ state: 'gone', overlap: null })
+      if (found.event !== 'none') {
+        const e = found.event
+        const same = e.startMs === at.startMs && e.endMs === at.endMs && e.title === at.entry.title
+          && e.location === (at.entry.location ?? '') && e.description === (at.entry.memo ?? '')
+        return ok({ state: same ? 'added' : 'changed', overlap: null })
+      }
+      if (!deps.writable(member.companyId, member.userId)) return ok({ state: 'not-allowed', overlap: null })
+      const busy = await deps.reader.busyBetween(member.companyId, member.userId, at.startMs, at.endMs, at.timeZone)
+      return ok({ state: 'ready', overlap: busy.ok ? busy.busy.some(b => b.startMs < at.endMs && b.endMs > at.startMs) : null })
+    },
+
+    async putEntry(member: Member, entryId: string, raw: unknown): Promise<Outcome<CalendarEntryWrite>> {
+      const at = entryAt(member, entryId, raw)
+      if (!at) return refuse('bad-request', ENTRY_REFUSED)
+      const made = await deps.writer.create(member.companyId, member.userId, {
+        eventId: at.eventId, title: at.entry.title, description: at.entry.memo ?? '',
+        ...(at.entry.location ? { location: at.entry.location } : {}),
+        startMs: at.startMs, endMs: at.endMs, timeZone: at.timeZone,
+      })
+      if (!made.ok) return ok({ outcome: 'failed', reason: made.reason })
+      return ok({ outcome: made.outcome === 'gone' ? 'gone' : 'added' })
+    },
+
+    /** Deletes only the event this card made (its id), never another. */
+    async removeEntry(member: Member, entryId: string): Promise<Outcome<CalendarEntryWrite>> {
+      if (!CALENDAR_ENTRY_ID_RE.test(entryId)) return refuse('bad-request', 'bad entry id')
+      const eventId = calendarEntryEventId(member.companyId, entryId)
+      // Read first: one with guests (added on the calendar since) is left alone — a delete that tells nobody would cancel
+      // their meeting without a word. Not readable: nothing is deleted.
+      const found = await deps.writer.find(member.companyId, member.userId, eventId)
+      if (!found.ok) return ok({ outcome: 'failed', reason: found.reason })
+      if (found.event === 'gone' || found.event === 'none') return ok({ outcome: 'removed' })
+      if (found.event.guests) return ok({ outcome: 'has-guests' })
+      const r = await deps.writer.remove(member.companyId, member.userId, eventId)
+      return ok(r.ok ? { outcome: 'removed' } : { outcome: 'failed', reason: r.reason })
     },
   }
 }

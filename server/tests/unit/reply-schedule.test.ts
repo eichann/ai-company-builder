@@ -116,7 +116,7 @@ describe('who ACB may put a time for (asked before her AI is)', () => {
 
 describe('reading around the slot', () => {
   it('an answer that does not read is no answer (never an empty list: their invitation could be missed)', async () => {
-    const writer = createGoogleCalendarWriter({ request: async () => ({ ok: true, status: 200, json: null, text: '' }) as never })
+    const writer = createGoogleCalendarWriter({ client: () => null, request: async () => ({ ok: true, status: 200, json: null, text: '' }) as never })
     expect(await writer.around('co', 'u', 0, 1, [])).toEqual({ ok: false, reason: 'unavailable' })
   })
 })

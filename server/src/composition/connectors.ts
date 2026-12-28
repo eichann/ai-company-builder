@@ -99,7 +99,13 @@ export function wireCoreConnectors(deps: CoreConnectorsWiringDeps) {
   const roleProviders = createRoleProviders(connectorRoles, {
     google: {
       calendar: createGoogleCalendar({ request, internalDomain: companyId => companyData.forCompany(companyId).connectors.client()?.domain ?? null }),
-      calendarWriter: createGoogleCalendarWriter({ request }),
+      calendarWriter: createGoogleCalendarWriter({
+        request,
+        client: companyId => {
+          const client = companyData.forCompany(companyId).connectors.client()
+          return client ? { ...client, readIncomingAllowed: false } : null
+        },
+      }),
       meetings: createGoogleMeetings(request),
       mailReader: googleMail,
       mailSender: googleMail,

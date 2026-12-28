@@ -23,6 +23,7 @@ import { wireBrowserWork } from '../electron/features/browser/work'
 import { doubtAskedAt, workCardView, type WorkCardShown } from '../electron/features/browser/work-cards'
 import { readBrowserPageSnapshot, type BrowserBrowseSurface, type BrowserWorkHooks } from '../shared/browser-browse'
 import { BROWSER_TRIAL_WORDS as TW, BROWSER_WORK_CARD_WORDS as CW, BROWSER_WORK_WORDS as W, workWordsForAi, type HeldPageWrite } from '../shared/browser-frame-writes'
+import { BROWSER_STOP_ANSWER_WORDS as AW } from '../shared/browser-stop-answer'
 import { BROWSER_WRITE_CARD_WORDS } from '../shared/browser-line-writes'
 import type { WorkStopReason } from '../shared/browser-work-outcome'
 import { BROWSER_FRAME_RUN_TIMES } from '../../shared/core/browser-run-budget'
@@ -654,9 +655,9 @@ test('a stopped card\'s question is answered once, the first answer stands, and 
   assert.deepEqual(view(w.wiring).next?.kind, 'decide')
   assert.deepEqual(w.wiring.decidePlace(COMPANY, RUN), { conversationId: 'conv-1' })
   for (const odd of [undefined, true, 'returned', 'login', 'yes']) assert.equal(w.wiring.decide(COMPANY, RUN, odd)?.ok, false, String(odd))
-  // The same press from a second window is the same answer; the other one does not turn it.
-  assert.deepEqual([w.wiring.decide(COMPANY, RUN, 'proceed'), w.wiring.decide(COMPANY, RUN, 'proceed')], [{ ok: true }, { ok: true }])
-  assert.deepEqual(w.wiring.decide(COMPANY, RUN, 'stop'), { ok: false, message: CW.askGone })
+  // One answer per card: a second press, the same or the other, from any window, is refused (so no second message goes).
+  assert.deepEqual([w.wiring.decide(COMPANY, RUN, 'proceed'), w.wiring.decide(COMPANY, RUN, 'proceed')], [{ ok: true }, { ok: false, message: AW.answered }])
+  assert.deepEqual(w.wiring.decide(COMPANY, RUN, 'stop'), { ok: false, message: AW.answered })
   // Continued only from its own consultation, and in time.
   assert.equal(await request(w, { decision: RUN, conversationId: 'conv-2' }).words, W.badDecision)
   assert.equal(await request(w, { decision: RUN, site: SKILLS.tickets.host }).words, W.badDecision, 'another site')
@@ -666,7 +667,7 @@ test('a stopped card\'s question is answered once, the first answer stands, and 
   const no = world({ card: 'none', answers: [ASKS] })
   await request(no).words
   assert.deepEqual(no.wiring.decide(COMPANY, RUN, 'stop'), { ok: true })
-  assert.deepEqual(no.wiring.decide(COMPANY, RUN, 'proceed'), { ok: false, message: CW.askGone })
+  assert.deepEqual(no.wiring.decide(COMPANY, RUN, 'proceed'), { ok: false, message: AW.answered })
   assert.equal(await request(no, { decision: RUN }).words, W.badDecision, '［やめる］ never goes on')
 })
 

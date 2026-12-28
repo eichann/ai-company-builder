@@ -150,7 +150,12 @@ export function diskKey(path: string): string {
  * (HFS+ and tools skip them). Not for telling two files apart.
  */
 export function lookalikeKey(path: string): string {
-  return diskKey(path.normalize('NFKC').replace(DEFAULT_IGNORABLE_RE, ''))
+  return diskKey(withoutIgnorable(path.normalize('NFKC')))
+}
+
+/** Without the code points that are drawn as nothing (Unicode `Default_Ignorable_Code_Point`). */
+export function withoutIgnorable(text: string): string {
+  return text.replace(DEFAULT_IGNORABLE_RE, '')
 }
 
 /**

@@ -787,7 +787,14 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   const coreConnectors = wireCoreConnectors({ ...shared, googleClient, googleConnector })
 
   // Meetings (composition/meetings.ts): the minutes intake (minutes.md), 「同じ…です」's meeting link, 「今日の予定」 (calendar.md).
+  // The member's own grant may put events on their calendar (asked without a call).
+  const calendarWritable = (companyId: string, userId: string): boolean => {
+    const connectors = shared.companyData.forCompany(companyId).connectors
+    const client = connectors.client()
+    return googleCalendarWritable(client ? { ...client, readIncomingAllowed: false } : null, connectors.grant('google', userId))
+  }
   const { minutes, calendar } = wireMeetings({
+    calendarWritable,
     shared, memberships: repos.memberships, serviceRecords, approvals, act: recordEngine.act,
     roleProviders: coreConnectors.roleProviders,
     meetingsOn: featureOn('meetings'),
@@ -1005,11 +1012,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     // 予定を入れる (inbox.md "A meeting time settled by her reply"): her own calendar, her own grant's write permission.
     calendarWriter: coreConnectors.roleProviders.calendarWriter,
     calendarReader: coreConnectors.roleProviders.calendar,
-    calendarWritable: (companyId, userId) => {
-      const connectors = shared.companyData.forCompany(companyId).connectors
-      const client = connectors.client()
-      return googleCalendarWritable(client ? { ...client, readIncomingAllowed: false } : null, connectors.grant('google', userId))
-    },
+    calendarWritable,
     // Notification mails of connected services (inbox.md): Slack's only for a member whose grant reads.
     connectorReadsFor: (companyId, userId, connectorId) =>
       connectorId === BUILTIN_CONNECTORS.slack.id && readingConnected(companyId, userId).chat && readIncoming.on(companyId, userId),

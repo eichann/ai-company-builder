@@ -438,10 +438,24 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
   }
   // The controls no other listed one shares a role and a name with (set with each snapshot).
   const alone = new Set()
+  // A twin with no words near it (a box in deep wrappers, its heading in another column) is told apart by all the words of
+  // its own part of the page: the widest element around it that holds no twin, so a record's heading is in them. Words
+  // that two twins' parts share tell nothing apart.
+  const farTwins = new Map()
+  const farContextOf = (el, twins) => {
+    const inside = new Map()
+    const up = m => { const out = []; for (let p = m.parentElement; p && p !== document.body && p !== document.documentElement; p = p.parentElement) out.push(p); return out }
+    for (const m of twins) for (const p of up(m)) inside.set(p, (inside.get(p) || 0) + 1)
+    const partOf = m => up(m).filter(p => inside.get(p) === 1).pop() || null
+    const part = partOf(el)
+    const words = part ? textOf(part) : ''
+    if (!words || words === textOf(el)) return null
+    return twins.some(o => o !== el && partOf(o) && textOf(partOf(o)) === words) ? null : part
+  }
   const ctxKey = el => {
     const form = alone.has(el) ? formOf(el) : null
     if (form) return hashOf('form ' + formWords(el, form))
-    const c = contextOf(el)
+    const c = contextOf(el) || (farTwins.has(el) ? farContextOf(el, farTwins.get(el)) : null)
     return c ? hashOf(textOf(c)) : null
   }
   const itemSet = new Set(items.map(it => it.el))
@@ -459,10 +473,12 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
   // operator needs a row's words for. An empty name is no name.
   const names = new Map()
   for (const e of elements) if (e.name) names.set(e.name, (names.get(e.name) || 0) + 1)
-  const kindOf = e => e.role + ' ' + e.name
-  const kinds = new Map()
-  for (const e of elements) kinds.set(kindOf(e), (kinds.get(kindOf(e)) || 0) + 1)
-  chosen.forEach((c, i) => { if (kinds.get(kindOf(elements[i])) === 1) alone.add(c.el) })
+  const alike = new Map()
+  for (let i = 0; i < chosen.length; i++) { const k = elements[i].role + '\u0000' + elements[i].name; alike.set(k, (alike.get(k) || []).concat(chosen[i].el)) }
+  for (const same of alike.values()) {
+    if (same.length === 1) alone.add(same[0])
+    else for (const el of same) if (!contextOf(el)) farTwins.set(el, same)
+  }
   for (let i = 0; i < chosen.length; i++) {
     const el = chosen[i].el, context = contextOf(el)
     const was = { role: elements[i].role, name: elements[i].name, ctx: ctxKey(el) }

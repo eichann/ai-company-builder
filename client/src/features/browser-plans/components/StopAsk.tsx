@@ -1,6 +1,7 @@
 import { useRef, useState, type ReactNode } from 'react'
 import { useEventListener } from '../../../shared/hooks/useEventListener'
-import { Button } from '../../../shared/ui/primitives'
+import { Button, Callout } from '../../../shared/ui/primitives'
+import { BROWSER_STOP_ANSWER_LIMITS, BROWSER_STOP_ANSWER_WORDS as AW } from '../../../../shared/browser-stop-answer'
 import { BROWSER_STOP_WORDS as W, loginResumeMessage, stopAnswerMessage, type BrowserStopNext, type BrowserStopScreen } from '../../../../shared/browser-operator-trail'
 import { BROWSER_SIGN_IN_PLACE } from '../../../../shared/browser-operation'
 import { OpenSiteWindow } from '../../../shared/ui/OpenSiteWindow'
@@ -22,42 +23,91 @@ export function StopAsk({ next, companyId, cardId, host, say, screen, decisions,
   blockRef?: (el: HTMLElement | null) => void
 }) {
   const [sent, setSent] = useState<'no' | 'pending' | 'sent' | 'failed'>('no')
+  const [failed, setFailed] = useState<string | null>(null)
   const shot = screen ? <StopScreen screen={screen} /> : null
   if (next.kind === 'login') {
     return <LoginAsk resume={next.resume === true} look={next.look === true} companyId={companyId} cardId={cardId} host={host} say={say} decisions={decisions} shot={shot} blockRef={blockRef} />
   }
-  const answer = (a: 'proceed' | 'cancel') => {
+  const answer = (choice: 'proceed' | 'stop' | { answer: string }) => {
     if (!say || !cardId || sent !== 'no') return
     setSent('pending')
-    void (decisions ? decideBrowserStop(companyId, cardId, a === 'proceed' ? 'proceed' : 'stop', decisions) : decideBrowserStop(companyId, cardId, a === 'proceed' ? 'proceed' : 'stop'))
+    void (decisions ? decideBrowserStop(companyId, cardId, choice, decisions) : decideBrowserStop(companyId, cardId, choice))
       .catch(() => ({ ok: false as const, message: W.notKept }))
       .then((r) => {
-        if (!r.ok) { setSent('failed'); return }
+        if (!r.ok) { setFailed(r.message); setSent('failed'); return }
         setSent('sent')
-        say(stopAnswerMessage(a))
+        say(choice === 'stop' ? stopAnswerMessage('cancel') : choice === 'proceed' ? stopAnswerMessage('proceed') : AW.message)
       })
+  }
+  const result = sent === 'sent'
+    ? <p role="status" className="mt-1 text-small text-text-muted">{W.sent}</p>
+    : sent === 'failed' ? <p role="status" className="mt-1 text-small text-text-muted">{failed ?? W.notKept}</p> : null
+  const site = <div className="mt-2 flex flex-wrap gap-2"><OpenSiteWindow open={() => openBrowserSite(companyId, host)} /></div>
+  if (next.kind === 'decide' && next.answer && say && cardId) {
+    return (
+      <div ref={blockRef} data-stop-ask className="mt-3">
+        <Callout tone="awaiting" title={AW.who}>
+          {result ?? <p className="text-small">{AW.waiting(new Date(next.answer.until).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' }))}</p>}
+          <p className="mt-2 break-words font-medium">{next.question}</p>
+          {!result && <AnswerForm options={next.answer.options} busy={sent === 'pending'} answer={answer} />}
+        </Callout>
+        <details className="mt-2">
+          <summary className="cursor-pointer text-small text-text-muted">{AW.details}</summary>
+          {site}
+          {shot}
+        </details>
+      </div>
+    )
   }
   return (
     <div ref={blockRef} data-stop-ask className="mt-3">
       <p className="break-words text-body font-medium text-text">{next.question}</p>
       {/* The run already wrote something: no answer button (it would start the work over as a new run). */}
       {next.kind === 'question' && <p className="mt-1 text-small text-text-muted">{W.askAgain}</p>}
-      {next.kind === 'decide' && say && cardId && (sent === 'sent'
-        ? <p role="status" className="mt-1 text-small text-text-muted">{W.sent}</p>
-        : sent === 'failed'
-          ? <p role="status" className="mt-1 text-small text-text-muted">{W.notKept}</p>
-          : (
-            <>
-              <div className="mt-3 flex flex-wrap gap-2">
-                <Button variant="primary" disabled={sent === 'pending'} onClick={() => answer('proceed')}>{W.proceed}</Button>
-                <Button disabled={sent === 'pending'} onClick={() => answer('cancel')}>{W.cancel}</Button>
-              </div>
-              <p className="mt-1 text-small text-text-muted">{W.sendsNote}</p>
-            </>
-          ))}
-      <div className="mt-2 flex flex-wrap gap-2"><OpenSiteWindow open={() => openBrowserSite(companyId, host)} /></div>
+      {next.kind === 'decide' && say && cardId && (result ?? (
+        <>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <Button variant="primary" disabled={sent === 'pending'} onClick={() => answer('proceed')}>{W.proceed}</Button>
+            <Button disabled={sent === 'pending'} onClick={() => answer('stop')}>{W.cancel}</Button>
+          </div>
+          <p className="mt-1 text-small text-text-muted">{W.sendsNote}</p>
+        </>
+      ))}
+      {site}
       {shot}
     </div>
+  )
+}
+
+/**
+ * The answer field of a question (design 「操作するAIと直接話す」 stage 1): an option answers with one press, the line with
+ * ［答える］ (or Enter); with no options and nothing written, ［そのまま進める］ goes on as before. Its own part, not the chat's
+ * input: what is written here is kept nowhere but main's memory.
+ */
+function AnswerForm({ options, busy, answer }: { options: readonly string[]; busy: boolean; answer: (choice: 'proceed' | 'stop' | { answer: string }) => void }) {
+  const [text, setText] = useState('')
+  const written = text.trim() !== ''
+  const proceeds = options.length === 0 && !written
+  return (
+    <form className="mt-2" onSubmit={(e) => { e.preventDefault(); if (written) answer({ answer: text }) }}>
+      {options.length > 0 && (
+        <div className="flex flex-wrap gap-2">
+          {options.map(o => <Button key={o} disabled={busy} onClick={() => answer({ answer: o })} className="break-words">{o}</Button>)}
+        </div>
+      )}
+      <label className="mt-2 block text-small">
+        {AW.other}
+        <input type="text" value={text} maxLength={BROWSER_STOP_ANSWER_LIMITS.answer} disabled={busy} onChange={e => setText(e.target.value)}
+          className="mt-1 w-full rounded-control border border-border bg-surface px-2 py-1 text-body text-text focus-visible:outline-none focus-visible:ring-focus focus-visible:ring-focus-ring" />
+      </label>
+      <div className="mt-2 flex flex-wrap gap-2">
+        {proceeds
+          ? <Button variant="primary" disabled={busy} onClick={() => answer('proceed')}>{W.proceed}</Button>
+          : <Button variant="primary" type="submit" disabled={busy || !written}>{AW.send}</Button>}
+        <Button disabled={busy} onClick={() => answer('stop')}>{W.cancel}</Button>
+      </div>
+      <p className="mt-2 text-small">{AW.note}</p>
+    </form>
   )
 }
 

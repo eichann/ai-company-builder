@@ -15,6 +15,7 @@
 import { BROWSER_RUN_ACTIONS, type BrowserRunLogStep } from '../../shared/core/browser-run-log'
 import type { BrowserFillLost } from './browser-browse'
 import { cleanLabel } from './browser-page'
+import { BROWSER_STOP_ANSWER_LIMITS, stopOptions, stopLine } from './browser-stop-answer'
 
 /** The most fields one answer may fill (`fill`, browser-operator-answer.ts). Here, so the prompts, the reading and the memo share it without a cycle. */
 export const BROWSER_FILL_MAX = 40
@@ -304,7 +305,11 @@ export function readBrowserOperatorTrail(v: unknown): BrowserOperatorTrail | nul
  *   a sign from the page (design memo 「ログインで止まったら続きから」 12-23, Codex review 2 and 5).
  * Any other stop asks nothing: its fixed words are the first line, and there is no button.
  */
-export type BrowserStopNext = { kind: 'decide' | 'question'; question: string } | { kind: 'login'; resume?: true; look?: true }
+export type BrowserStopNext =
+  /** `answer`: the card takes the person's answer until then (browser-stop-answer.ts); absent: ［そのまま進める］ alone. */
+  | { kind: 'decide'; question: string; answer?: { options: string[]; until: string } }
+  | { kind: 'question'; question: string }
+  | { kind: 'login'; resume?: true; look?: true }
 
 /**
  * The screen at the moment a write task stopped to ask (agent-browser.md "The stopped card shows the screen"): the image the
@@ -408,7 +413,15 @@ export function loginResumeMessage(site: string): string {
 
 /** The operator's question as the card may show it: one line, NFC, no control / bidirectional / zero-width character, ≤ 300; none → null. */
 export function stopQuestion(v: unknown): string | null {
-  return trailLine(v, L.question)
+  if (typeof v !== 'string') return null
+  return stopLine(v, L.question) || null
+}
+
+const readStopAnswerOffer = (v: unknown): { options: string[]; until: string } | null => {
+  if (!isMap(v) || Object.keys(v).length !== 2 || !Array.isArray(v.options) || v.options.length > BROWSER_STOP_ANSWER_LIMITS.options) return null
+  const options = stopOptions(v.options)
+  if (options.length !== v.options.length || options.some((o, i) => o !== (v.options as unknown[])[i])) return null
+  return typeof v.until === 'string' && Number.isFinite(Date.parse(v.until)) ? { options, until: v.until } : null
 }
 
 /** A stopped card's `next` as the renderer is handed it (exact keys, the question one clean line within its cap), or null. */
@@ -417,8 +430,10 @@ export function readBrowserStopNext(v: unknown): BrowserStopNext | null {
   if (v.kind === 'login' && Object.keys(v).length === 1) return { kind: 'login' }
   if (v.kind === 'login' && Object.keys(v).length === 2 && v.resume === true) return { kind: 'login', resume: true }
   if (v.kind === 'login' && Object.keys(v).length === 2 && v.look === true) return { kind: 'login', look: true }
-  if ((v.kind === 'decide' || v.kind === 'question') && Object.keys(v).length === 2 && typeof v.question === 'string' && stopQuestion(v.question) === v.question) {
-    return { kind: v.kind, question: v.question }
+  if ((v.kind === 'decide' || v.kind === 'question') && typeof v.question === 'string' && stopQuestion(v.question) === v.question) {
+    if (Object.keys(v).length === 2) return { kind: v.kind, question: v.question }
+    const answer = v.kind === 'decide' && Object.keys(v).length === 3 ? readStopAnswerOffer(v.answer) : null
+    if (answer) return { kind: 'decide', question: v.question, answer }
   }
   return null
 }
