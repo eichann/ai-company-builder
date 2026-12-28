@@ -411,8 +411,8 @@ export interface BrowserWriteView {
   reminders?: ReminderCard
 }
 
-/** `unseen`: each field going out with a value nobody was shown (browser-entered.ts), beside the one they saw (null: none has its name). */
-export interface BrowserWriteAsk { does: string; address: string; items: string[]; unseen?: Array<{ label: string; shown: string | null; value: string }> }
+/** `afterReply`: it goes on from the person's reply to the operator, so `unseen` is every field it carries. `unseen`: each field going out with a value nobody was shown (browser-entered.ts), beside the one they saw (null: none has its name). */
+export interface BrowserWriteAsk { does: string; address: string; items: string[]; unseen?: Array<{ label: string; shown: string | null; value: string }>; afterReply?: true }
 export type BrowserWriteGetResult = { ok: true; view: BrowserWriteView } | { ok: false; message: string }
 
 const isStrMax = (v: unknown, max: number): v is string => typeof v === 'string' && v.length <= max
@@ -466,7 +466,7 @@ export function readBrowserWriteView(v: unknown, readCard: (c: unknown) => Brows
   const unseen = Array.isArray(a?.unseen) && a.unseen.length > 0 && a.unseen.length <= 500
     && a.unseen.every((u: Record<string, unknown> | null) => u && text(u.label) && text(u.value) && (u.shown === null || text(u.shown)))
     ? a.unseen.map(({ label, shown, value }: NonNullable<BrowserWriteAsk['unseen']>[number]) => ({ label, shown, value })) : null
-  const ask = a && typeof a === 'object' && Object.keys(a).length === (a.unseen === undefined ? 4 : 5) && Number.isSafeInteger(a.seq) && isStrMax(a.does, 40) && isStrMax(a.address, 300) && askItems(a.items) && (a.unseen === undefined || unseen) ? { seq: a.seq as number, does: a.does, address: a.address, items: [...a.items], ...(unseen ? { unseen } : {}) } : null
+  const ask = a && typeof a === 'object' && Object.keys(a).length === 4 + (a.unseen === undefined ? 0 : 1) + (a.afterReply === undefined ? 0 : 1) && (a.afterReply === undefined || a.afterReply === true) && Number.isSafeInteger(a.seq) && isStrMax(a.does, 40) && isStrMax(a.address, 300) && askItems(a.items) && (a.unseen === undefined || unseen) ? { seq: a.seq as number, does: a.does, address: a.address, items: [...a.items], ...(unseen ? { unseen } : {}), ...(a.afterReply ? { afterReply: true as const } : {}) } : null
   // The member's own values out of shape, or more than the card shows: no card to press, never a card without them.
   const mine = readMine(x.mine)
   if (x.mine !== undefined && !mine) return null

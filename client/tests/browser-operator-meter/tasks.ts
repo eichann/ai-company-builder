@@ -18,6 +18,8 @@ export interface Task {
   /** `text`: the member's card (what the operator read) for a read task; the consultation AI's words for a write task. */
   ok(s: MeterSites, text: string): boolean
   /** The no-AI run's answers in order, an element named by its name on the page. */
+  /** What the person replies to an operator that asks while it works. */
+  reply?: string
   script?: Array<Record<string, unknown>>
 }
 const has = (body: string, want: Record<string, string>) => {
@@ -119,6 +121,18 @@ export const TASKS: Task[] = [
       ...typed(['金額', '希望日', '理由'], FORM, { 金額: '金額（税抜）' }),
       { do: 'click', name: '申請する', last: true },
     ],
+  },
+  {
+    id: 'ask-person',
+    label: '承認者を本人に聞かないと決まらない申請（返事を受けて続ける）',
+    kind: 'work',
+    start: '/route',
+    task: '休暇を申請して',
+    steps: '# 休暇を申請する\n1. /route を開く\n2. 休む日と承認者を入れる（承認者は人によって違う。分からなければ本人に聞く）\n3. 「申請する」を押す\n確かめること：「受け付けました」が出ていること',
+    values: [{ label: '休む日', value: '2027-01-12' }],
+    reply: '見本 太郎（部長）',
+    frame: frame('/route/submit', [['day', '休む日'], ['route', '承認者']]),
+    ok: s => one(s, '/route/submit') && has(s.writes[0].body, { day: '2027-01-12', route: '見本 太郎（部長）' }),
   },
   {
     id: 'ticking',

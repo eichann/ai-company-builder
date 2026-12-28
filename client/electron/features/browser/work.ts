@@ -58,6 +58,7 @@ import { BROWSER_PRESS_HOLD_MS } from '../../../../shared/core/browser-press'
 import type { WorkTried } from '../../../shared/browser-work-tried'
 import { pressValueShowable, WORK_VALUE_ASK, WORK_WRITE_WHY_WORDS, workPlanPromiseValues, workValueQuestion } from '../../../shared/browser-frame-writes'
 import { browserPromiseState, browserPromiseValueKey, buildBrowserRunPromise, type BrowserRunPromiseAddition, type BrowserRunPromiseInput } from '../../../../shared/core/browser-run-promise'
+import type { OperatorQuestions } from './operator-questions'
 import { createWorkCards, stopAsks, type KeptRequest, type WorkCard, type WorkCardsDeps, type WorkRequest } from './work-cards'
 import { isStopAnswer, lastTouched } from '../../../shared/browser-stop-answer'
 import type { BrowserFramesApi, BrowserLinesAnswer, BrowserRunsApi } from './lines-api'
@@ -72,6 +73,8 @@ import type { Pointed } from '../../../shared/browser-point'
 import { createOperatorRuns, lookAfterSend, type OperatorDeps, type WorkAttach } from './work-operator'
 
 export interface BrowserWorkDeps extends OperatorDeps, WorkCardsDeps {
+  /** Where an operator still at work asks the person (absent: its question ends the run, its card asks). */
+  questions?: Pick<OperatorQuestions, 'ask'>
   aiSwitch: BrowserAiSwitch
   context: BrowserContext
   /** The member's open window of the domain as the operator acts on it (controller `browseWindow`), or null. */
@@ -193,6 +196,10 @@ export interface BrowserWorkInput {
 const STOP_CHECK_MS = 500
 /** How long the card waits for the person's ［書いてよい］／［書かない］ about a write outside the promise (never past the run). */
 const ASK_MS = 10 * 60_000
+/** Less than this left: the person is not asked while the page waits, the run ends with the question on its card. */
+const ASK_LEAST_MS = 30_000
+/** What a question in the preview leaves of the plan's time for the person's ［任せる］. */
+const PRESS_ROOM_MS = 3 * 60_000
 /** The registration's answer (`POST …/presses`), read strictly; null when it is not one. */
 const pressRegisteredOf = (v: unknown): { press: number; pressToken: string; expiresAt: string } | null => {
   const r = v as Record<string, unknown> | null
@@ -289,10 +296,11 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       input = { ...input, ...goesOn.kept }
       Object.assign(request, { task: input.task, kept: goesOn.kept })
     }
-    const decided = goesOn?.answers ?? []
+    const decided = [...goesOn?.answers ?? []]
     request.answers = decided
+    const continues = decided.length > 0
     /** What the person chose or wrote: kept from everything the consultation AI is told or handed. */
-    const replies = decided.flatMap(d => (d.answer === 'proceed' ? [] : [d.answer.text]))
+    const replies = () => decided.flatMap(d => (d.answer === 'proceed' ? [] : [d.answer.text]))
     const agent = deps.operator()
     if (!agent) return said(W.noOperator)
     // The context is taken before the wait for the window, so a sign-in or setting change meanwhile is seen (Codex review).
@@ -448,7 +456,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       }
       // A typed answer never reaches a write without ［任せる］: the Skill may have been approved in advance since the
       // question was asked. The card is spent (the next request starts afresh, without the answer) and this run is let go.
-      if (replies.length > 0 && frameRun && !frameRun.needsApproval) {
+      if (replies().length > 0 && frameRun && !frameRun.needsApproval) {
         goesOn?.use()
         takesAnswer = true
         return said(W.answerNeedsPlan)
@@ -493,7 +501,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       goesOn?.use()
       // A value's label names a field, it is never typed: told to the operator with the files hidden like the request (Codex
       // review of #1629). The promise keeps the labels as said (a Skill's field binds by its label).
-      const person: WorkPerson = { said: (input.said ?? []).map(hide), values: (input.values ?? []).map(v => ({ label: hide(v.label), value: v.value, ...(v.from ? { outside: true as const } : {}) })), ...(decided.length > 0 ? { decided } : {}) }
+      const person: WorkPerson = { said: (input.said ?? []).map(hide), values: (input.values ?? []).map(v => ({ label: hide(v.label), value: v.value, ...(v.from ? { outside: true as const } : {}) })), decided }
       // The consultation AI's request is withheld only when the Skill's steps are what the operator works from: a Skill with
       // no steps here (none in it, or a company without the company folder) keeps the request, as before (Codex review).
       const skillRun = steps !== null
@@ -517,6 +525,23 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         if (account.first === undefined) account.first = await readAccount()
       }
       const seeAccountInPreview = async () => { if (marker()) { await seeAccount(); account.first ??= undefined } }
+      /** How many replies the person gave to the operator while it worked, once their plan was entrusted. */
+      let repliesInWork = 0
+      /** The operator's question to the person while the page stays open; `latest`: when it is of no use any more. */
+      const askLive = (phase: 'preview' | 'work', latest: () => number, nothingSent: () => boolean) => async (q: { question: string; options: readonly string[] }, runUntil: number): Promise<boolean> => {
+        const until = Math.min(now() + ASK_MS, runUntil, latest())
+        if (until - now() < ASK_LEAST_MS) return false
+        const text = await deps.questions!.ask({
+          companyId, conversationId: input.conversationId!, until, signal: cut.signal, current: () => deps.userId() === userId && current(),
+          shown: { host, question: q.question, options: [...q.options], nothingSent: nothingSent() },
+        })
+        if (text === null) return false
+        decided.push({ question: q.question, answer: { text } })
+        if (phase === 'work') repliesInWork++
+        return true
+      }
+      // As a stopped card's answer: only where ［任せる］ stands between it and a write, in a consultation the person has open to them.
+      const asksLive = deps.questions && deps.api.framePromise && input.conversationId && !input.row && !trial
       // The preview (read only): unless a pre-approved Skill version whose text nobody changed since.
       let plan: Extract<WorkAnswer, { do: 'plan' }> | null = null
       if (!frameRun || frameRun.needsApproval) {
@@ -527,6 +552,8 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
           adhoc: frameRun === null, counted: input.forRecord !== undefined && !input.row, frames: frameRun ? workFrames(frameRun.frames) : null, frameRunId: frameRun?.runId ?? null,
           cut, current, whyNot, conversation, neverReadFits, accountMarker: marker(), writer: null, trail: previewTrail, finished: previewFinished, ran: previewRan,
           onEntered: seeAccountInPreview,
+          // A Skill's plan waits for ［任せる］ from when its run was asked for: time to press it is kept.
+          ...(asksLive ? { askPerson: askLive('preview', () => (frameRun ? frameAskedAt + browserFrameApproveMs(frameRun.source, draft !== null) - PRESS_ROOM_MS : Infinity), () => true) } : {}),
         })
         if (previewed.kind === 'refused') return said(previewed.words)
         // A preview that ended without a plan still leaves the member a card: why it stopped (the fixed words) and what the
@@ -592,7 +619,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       const digest = (v: string) => `hmac:${createHmac('sha256', runKey).update(browserPromiseValueKey(v), 'utf8').digest('hex')}`
       const built = buildBrowserRunPromise({
         // A plan exists only from a preview, which runs only for a run with a card: a pre-approved run promises nothing read.
-        frames: workFrames(run.frames), person: input.values ?? [], preview: plan ? workPlanPromiseValues(plan.values, input.values ?? []) : null, decisions: decided.length > 0 ? ['proceed'] : [], digest, ...(input.row?.sentFor ? { sentFor: input.row.sentFor } : {}),
+        frames: workFrames(run.frames), person: input.values ?? [], preview: plan ? workPlanPromiseValues(plan.values, input.values ?? []) : null, decisions: continues ? ['proceed'] : [], digest, ...(input.row?.sentFor ? { sentFor: input.row.sentFor } : {}),
       })
       let promised: BrowserRunPromiseInput | null = null
       const actions = { n: 0, fill: false }
@@ -721,6 +748,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
           return readBackUnchanged(sent, was, (await readBoth(heldPath)).text) ? 'unchanged' : null
         },
         promise: () => writerPromise,
+        replies: () => repliesInWork,
         press: () => writerPress,
         ...(input.row ? { application: (row => () => row)(input.row) } : {}),
         given: input.values ?? [],
@@ -767,6 +795,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         adhoc: run.source === 'adhoc', frames: () => writer.frames(), frameRunId: run.runId, cut, current, whyNot, conversation,
         // A write to a `confirm: person` frame is held for the card only with these (frame-writes.ts); else it is refused.
         holdsForPerson: !trial && writerPromise !== null && !!deps.api.framePressRegister && !!deps.api.framePress,
+        ...(asksLive && run.needsApproval && promised ? { askPerson: askLive('work', () => Date.parse(run.expiresAt) || Infinity, () => writer.heldCount() === 0) } : {}),
         neverReadFits, accountMarker: marker(), writer, confirmed: text => { confirmed.push(text) }, log: workLog, trail: workTrail, actions, onDeadline: (at: number) => { workUntil.at = at },
         ...(runFiles && prepared.length > 0 ? { attach: attachOf(win, runFiles, prepared) } : {}),
         ...(typesLabel ? { typesLabel } : {}),
@@ -869,8 +898,9 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       const read = oneValuePerLabel(workReceipts(records, workFrames(run.frames)), end.kind === 'done' ? [...pageValues].map(([i, value]) => ({ label: input.items[i], read: value })) : [])
       // A number or a value the site shows that reads as one of their answers stays on the card: never told, never carried.
       const receipts = read.receipts
-      const forAi = receipts.filter(r => !isStopAnswer(r.value, replies))
-      const seen = read.seen.filter(s => !('value' in s.read.value && isStopAnswer(String(s.read.value.value), replies)))
+      const answers = replies()
+      const forAi = receipts.filter(r => !isStopAnswer(r.value, answers))
+      const seen = read.seen.filter(s => !('value' in s.read.value && isStopAnswer(String(s.read.value.value), answers)))
       const framesUnread = worked.kind === 'refused' ? undefined : worked.framesUnread
       const missed = answer?.do === 'done' && answer.unread.length > 0
       // A row of a list is seen on the list's own table before it goes.

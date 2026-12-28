@@ -1594,6 +1594,7 @@ export const BROWSER_WORK_CARD_WORDS = {
   promisedDiffers: '約束した値と、読み直した値が違う項目があります。サイトの画面で確かめてください。',
   /** The card asks before a write outside the run's promise is sent (agent-browser.md "The run's promise"). */
   askTitle: 'この書き込みをしてよいですか？',
+  askAfterReply: 'お返事のあとの内容です。このまま書いてよいですか？',
   askNote: 'この作業の約束にない書き込みです。答えるまで送りません。',
   /** After the line of a write refused at an approved address: the fixed fields that were not as approved (names only). */
   fieldsDiffer: (names: readonly string[]) => `：決めた値と違う項目${names.map(n => `「${n}」`).join('')}`,
