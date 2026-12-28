@@ -84,6 +84,9 @@ test('what turns by itself but does not count the seconds is refused: records sh
   assert.equal(p.same(ref), true)
   await p.after(1, () => p.put('t', ago(n + 5)))
   assert.equal(p.same(ref), false, 'a jump')
+  const still = await ticking(FORM(), ago)
+  await still.p.after(5)
+  assert.equal(still.p.same(still.ref), false, 'one that stopped')
   const back = await ticking(FORM(), ago)
   await back.p.after(1, () => back.p.put('t', ago(0)))
   assert.equal(back.p.same(back.ref), false, 'begun again: looked at once more')
@@ -174,6 +177,14 @@ test('a count once proven goes on through one field after another: by its own li
   p.touch('input')
   await p.after(1, () => p.put('t', ago(0)))
   assert.equal(p.same(ref), false, 'saved anew')
+  // Off its line once, or another text for a while: back on it, it is not the count it was.
+  for (const other of [ago(90), '見本B 6秒前に保存', '']) {
+    const t = await ticking(FORM(), ago, 0)
+    t.p.touch('input')
+    await t.p.after(1, () => t.p.put('t', other))
+    await t.p.after(1, () => t.p.put('t', ago(7)))
+    assert.equal(t.p.same(t.ref), false, other)
+  }
 })
 
 test('a row of a list is held to the same: one row\'s clock says nothing of another record in it', async () => {

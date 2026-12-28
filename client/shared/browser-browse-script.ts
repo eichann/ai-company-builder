@@ -405,7 +405,9 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
   if (!window.__acbTicks) {
     const spots = new Map(), MAX_SPOTS = 500, NOTES = 4
     // What was seen to count before the last touch: it goes on counting by the same line, or is let differ no more.
-    let proven = []
+    let proven = new Map()
+    const onLine = (k, v, t) => Math.abs(k.way * (v - k.v) - (t - k.t) / 1000) <= 1.1
+    const besides = (parts, run) => JSON.stringify(parts.filter((_, i) => i !== run))
     const textIn = n => String(n.textContent || '').replace(/\\s+/g, ' ').trim()
     const hear = list => {
       const t = performance.now()
@@ -414,6 +416,9 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
         const spot = own && !own.firstElementChild ? own : m.type === 'characterData' ? m.target : null
         if (!spot) continue
         const text = String(spot.textContent || '').length > 200 ? '' : textIn(spot)
+        const was = proven.get(spot), parts = text.split(/(\\d+)/)
+        // Once off its line, no more: what stands there now may be another's.
+        if (was && (besides(parts, was.run) !== was.besides || !onLine(was, Number(parts[was.run]), t))) proven.delete(spot)
         if (!text) { spots.delete(spot); continue }
         const notes = spots.get(spot) || []
         if (notes.length && notes[notes.length - 1].text === text) continue
@@ -426,21 +431,20 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
     watch.observe(document.documentElement, { subtree: true, childList: true, characterData: true })
     // Someone did something: a count half seen may be by that, and begins again.
     for (const kind of ['pointerdown', 'keydown', 'input', 'change']) window.addEventListener(kind, () => { proven = counting(); spots.clear() }, true)
-    const onLine = (k, v, t) => Math.abs(k.way * (v - k.v) - (t - k.t) / 1000) <= 1.1
     // The spots that count the seconds, each with its one number that does.
     const counting = () => {
       hear(watch.takeRecords())
-      const out = new Map(proven.filter(k => k.spot.isConnected).map(k => [k.spot, k]))
+      const out = new Map(Array.from(proven).filter(([spot]) => spot.isConnected))
       for (const [spot, notes] of spots) {
         if (!spot.isConnected) { spots.delete(spot); continue }
         if (notes.length < NOTES) continue
         const said = notes.map(n => n.text.split(/(\\d+)/)), last = said[NOTES - 1], run = said[0].findIndex((part, i) => part !== last[i])
-        const k = { spot, run, v: Number(said[0][run]), t: notes[0].t, way: Number(last[run]) > Number(said[0][run]) ? 1 : -1 }
+        const k = { spot, run, v: Number(said[0][run]), t: notes[0].t, besides: besides(said[0], run), way: Number(last[run]) > Number(said[0][run]) ? 1 : -1 }
         if (notes[NOTES - 1].t - k.t >= 2000 && notes.every((n, i) => onLine(k, Number(said[i][run]), n.t))) out.set(spot, k)
       }
-      return Array.from(out.values())
+      return out
     }
-    window.__acbTicks = { textIn, onLine, in: part => counting().filter(k => part.contains(k.spot)) }
+    window.__acbTicks = { textIn, onLine, in: part => Array.from(counting().values()).filter(k => part.contains(k.spot)) }
   }
   // The same words but for numbers that count the seconds by themselves, each now what the look's was and the time since.
   const tickedOnly = (was, words, part) => {
