@@ -129,38 +129,128 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
     if (el.labels && el.labels.length > 0) return el.labels[0].innerText
     return ''
   }
-  // ── The heading the layout gives a control that says nothing of itself (a column or a line of headings beside the fields, a
-  // term, a cell, a line above): the nearest words before it, at its own level or around it, with no other control between.
-  // Choices of one group are passed over to reach the group's heading: a sibling holding one choice of the same kind (a
-  // native one of the same name) and no words beside its own. No heading is better than another control's. Page words: the operator's alone, never a stored label (logLabelOf does not read it).
+  // ── The heading the layout gives a control that says nothing of itself (a column of headings beside the fields, a term, a
+  // cell, a line above). A wrong name is worse than none, so only: the words before the control inside the box that holds it
+  // (or its group of choices) and no other; else the nearest words before that box, with no other control before them (a
+  // term or a cell heading is one however it stands). Words that two fields would share are neither's name. Page words: the
+  // operator's alone, never a stored label (logLabelOf does not read it).
   const HEADING_MAX = 60
-  let controlEls = []
-  const holdsControl = n => controlEls.some(c => n === c || n.contains(c))
-  const ofOneGroup = (s, el) => {
-    const held = controlEls.filter(c => s === c || s.contains(c))
+  // Every control the page shows, the ones past the list's caps too: a field left out of the list still ends a heading.
+  let everyControl = []
+  let unsure = false
+  let heads = null
+  const fresh = () => { textCache.clear(); heads = null }
+  const kindOf = c => c.tagName + (c.tagName === 'INPUT' ? '|' + c.type + '|' + c.name : '')
+  // What a reader of the screen sees of it: nothing hidden, transparent, a pixel wide or off the side.
+  const seenWords = node => {
+    if (node.nodeType === 3) return node.nodeValue
+    if (node.nodeType !== 1 || node.matches('script, style, template, option')) return ''
+    const cs = getComputedStyle(node)
+    if (cs.display === 'none' || cs.visibility === 'hidden' || cs.opacity === '0') return ''
+    const r = node.getBoundingClientRect()
+    if (cs.display !== 'contents' && (r.width <= 1 || r.height <= 1 || r.right <= 0)) return ''
+    let out = ''
+    for (const c of node.childNodes) {
+      out += seenWords(c)
+      if (out.length > HEADING_MAX * 4) break
+    }
+    return cs.display === 'inline' ? out : ' ' + out + ' '
+  }
+  // A heading's words: some letters (a counter has none), short enough to be a name; '' none; null too long to take.
+  const saidBy = node => {
+    const said = clean(seenWords(node))
+    if (!/\\p{L}/u.test(said)) return ''
+    return said.length <= HEADING_MAX ? said : null
+  }
+  // By each node, the outermost controls under it (itself included).
+  const controlsUnder = () => {
+    const all = new Set(everyControl.filter(c => c.isConnected))
+    const under = new Map()
+    for (const c of all) {
+      let p = c.parentElement
+      while (p && !all.has(p)) p = p.parentElement
+      if (p) continue
+      for (let n = c; n; n = n.parentElement) { const list = under.get(n); if (list) list.push(c); else under.set(n, [c]) }
+    }
+    return under
+  }
+  // A child that is one choice and its own words, nothing more.
+  const bareChoice = (child, held) => {
     const c = held[0]
-    if (held.length !== 1 || c.tagName !== el.tagName || (el.tagName === 'INPUT' && (c.type !== el.type || c.name !== el.name))) return false
-    return s === c || Array.from(c.labels || []).includes(s) || clean(s.innerText) === clean(c.innerText)
+    return held.length === 1 && (child === c || Array.from(c.labels || []).includes(child) || clean(seenWords(child)) === clean(seenWords(c)))
   }
-  // A choice's words may stand after it, outside it: those are its own, never the next one's heading.
-  const wordsOfTheOneBefore = (s, el) => {
-    let p = s.previousSibling
-    while (p && p.nodeType === 3 && !p.nodeValue.trim()) p = p.previousSibling
-    return !!p && p.nodeType === 1 && holdsControl(p) && ofOneGroup(p, el)
+  // Whether all under a node is one group of choices, each bare; answered once per node.
+  const oneGroup = (p, under, known) => {
+    if (!known.has(p)) {
+      const held = under.get(p) || []
+      known.set(p, held.every(c => kindOf(c) === kindOf(held[0])) && Array.from(p.children).every(k => !under.has(k) || bareChoice(k, under.get(k))))
+    }
+    return known.get(p)
   }
-  const headingOf = (el, choice) => {
-    for (let node = el, i = 0; node && node !== document.body && i < 8; node = node.parentElement, i++) {
-      for (let s = node.previousSibling; s; s = s.previousSibling) {
-        if (s.nodeType === 1) {
-          if (holdsControl(s)) { if (choice && ofOneGroup(s, el)) continue; return '' }
-          if (!visible(s)) continue
-        } else if (s.nodeType !== 3) continue
-        if (choice && wordsOfTheOneBefore(s, el)) continue
-        const said = clean(s.nodeType === 1 ? s.innerText : s.nodeValue)
-        if (said && said.length <= HEADING_MAX) return said
+  // The heading of one control, and the box it is the heading of (one per field, or per group of choices). Siblings are
+  // walked backwards from the control and no further than needed: a long list is not read again for each of its rows.
+  const headingAt = (el, choice, under, known) => {
+    let node = el
+    while (node.parentElement && !under.has(node)) node = node.parentElement
+    let mine = (under.get(node) || []).length
+    let parts = []
+    let full = false
+    const take = from => {
+      for (let s = from; s && !full; s = s.previousSibling) {
+        const said = saidBy(s)
+        if (said === '') continue
+        if (said === null || [said, ...parts].join(' ').length > HEADING_MAX) { full = true; return }
+        parts.unshift(said)
       }
     }
-    return ''
+    for (let i = 0; i < 8 && node !== document.body && node.parentElement; i++) {
+      const p = node.parentElement
+      const held = under.get(p) || []
+      if (held.length === mine) take(node.previousSibling)
+      else if (choice && oneGroup(p, under, known)) {
+        parts = []
+        full = false
+        mine = held.length
+        let first = p.firstElementChild
+        while (first && !under.has(first)) first = first.nextElementSibling
+        take(first && first.previousSibling)
+      } else break
+      node = p
+    }
+    if (parts.length === 0 && !full) {
+      for (let s = node.previousSibling; s; s = s.previousSibling) {
+        if (s.nodeType === 1 && under.has(s)) break
+        const said = saidBy(s)
+        if (said === '') continue
+        const term = s.nodeType === 1 && s.matches('dt, th, [role=rowheader]')
+        const title = s.nodeType === 1 && s.matches('h1, h2, h3, h4, h5, h6, legend')
+        const after = () => { for (let x = s.previousElementSibling; x; x = x.previousElementSibling) if (under.has(x)) return true; return false }
+        if (said !== null && (term || ((choice || !title) && !after()))) parts = [said]
+        break
+      }
+    }
+    return { words: parts.join(' '), box: node }
+  }
+  const isChoice = role => role === 'item' || role === 'checkbox' || role === 'radio'
+  const headingOf = (el, choice) => {
+    if (unsure) return ''
+    if (!heads) {
+      const under = controlsUnder()
+      const at = new Map(), boxes = new Map(), known = new Map()
+      for (const c of everyControl) {
+        if (!c.isConnected || (!itemSet.has(c) && (labelOf(c) || c.getAttribute('placeholder') || c.getAttribute('title')))) continue
+        const role = itemSet.has(c) ? 'item' : roleOf(c)
+        if (!isChoice(role) && !['textbox', 'password', 'select', 'file'].includes(role)) continue
+        const found = headingAt(c, isChoice(role), under, known)
+        at.set(c, found)
+        if (!found.words) continue
+        const had = boxes.get(found.words)
+        if (had) had.add(found.box); else boxes.set(found.words, new Set([found.box]))
+      }
+      heads = { under, known, at, shared: new Set(Array.from(boxes).filter(([, b]) => b.size > 1).map(([w]) => w)) }
+    }
+    const found = heads.at.get(el) || headingAt(el, choice, heads.under, heads.known)
+    return heads.shared.has(found.words) ? '' : found.words
   }
   // A choice says what it is, not what it is a choice of: its group's heading (a list's own items have their row).
   const groupOf = (el, role) => (role === 'item' || role === 'checkbox' || role === 'radio') && !(el.parentElement && el.parentElement.closest('tr, li, [role=row], [role=listitem], [role=treeitem], [role=option]')) ? headingOf(el, true) : ''
@@ -349,6 +439,10 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
   pool.sort((a, b) => a.tier - b.tier || before(a.el, b.el))
   // What cannot be used now comes last, so it never takes the place of something that can.
   pool.sort((a, b) => Number(isOff(a.el)) - Number(isOff(b.el)))
+  const itemSet = new Set(items.map(it => it.el))
+  everyControl = Array.from(new Set(Array.from(document.querySelectorAll(sel)).filter(el => el.type !== 'hidden' && visible(el)).concat(pool.map(c => c.el))))
+  // Past what is looked at, a control nobody saw could stand between a heading and a field: no heading is taken then.
+  unsure = items.length >= MAX_POOL || (!!document.body && document.body.getElementsByTagName('*').length > MAX_SCAN + SCAN_TAIL)
   const chosen = []
   let clickables = 0
   for (const c of pool) {
@@ -384,7 +478,6 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
     try { return { href: new URL(said('formaction', 'action') || location.href, document.baseURI).href, as: as.length === 1 ? as[0].value : '' } } catch { return undefined }
   }
   const elements = []
-  controlEls = chosen.map(c => c.el)
   for (const c of chosen) {
     const el = c.el
     let item
@@ -443,7 +536,6 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
     if (!c && !group) return null
     return hashOf((c ? textOf(c) : '') + (group ? '\u0000' + group : ''))
   }
-  const itemSet = new Set(items.map(it => it.el))
   // The field being typed into (set by the checks before typing; read again once the page settled).
   let typing = null
   const identityOf = el => {
@@ -462,22 +554,25 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
     const el = chosen[i].el, context = contextOf(el)
     const was = { role: elements[i].role, name: elements[i].name, ctx: ctxKey(el) }
     seen.set(el, was)
-    if ((names.get(elements[i].name) || 0) > 1 && context && !elements[i].row) {
-      const row = clean(textOf(context))
-      if (row) elements[i].row = row
+    // Names that repeat are told apart by the words around them, as ever; a group's heading those words lack goes before them.
+    if ((names.get(elements[i].name) || 0) > 1 && context) {
+      const words = clean(textOf(context)), group = elements[i].row
+      const squash = v => v.replace(/\\s+/g, '')
+      if (words && words !== elements[i].name) elements[i].row = group && !squash(words).includes(squash(group)) ? group + ' ' + words : words
     }
+    was.bare = !context
     elements[i].ref = numberOf(el, was)
     refs[elements[i].ref] = el
     if (elements[i].disabled) continue
     const k = elements[i].role + '\u0000' + elements[i].name
     twins.set(k, (twins.get(k) || 0) + 1)
   }
-  textCache.clear()
+  fresh()
   const sameAsSeen = el => {
     const was = seen.get(el)
     if (!was || !el.isConnected) return false
-    if (was.ctx === null && (twins.get(was.role + '\u0000' + was.name) || 0) > 1) return false
-    textCache.clear()
+    if (was.bare && (twins.get(was.role + '\u0000' + was.name) || 0) > 1) return false
+    fresh()
     const now = identityOf(el)
     return now.role === was.role && now.name === was.name && ctxKey(el) === was.ctx
   }
@@ -652,7 +747,7 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
   // the snapshot's: a row re-used between the check and the press), else the control, else the element's own words.
   const judgeClick = t => {
     for (let p = t; p && p !== document.body && p !== document.documentElement; p = parentOf(p)) {
-      if (seen.has(p)) { textCache.clear(); return { el: identityOf(p), row: ctxKey(p) === seen.get(p).ctx ? 'same' : 'changed' } }
+      if (seen.has(p)) { fresh(); return { el: identityOf(p), row: ctxKey(p) === seen.get(p).ctx ? 'same' : 'changed' } }
       if (p.matches && p.matches(sel)) return { el: identityOf(p) }
     }
     return { el: { role: 'other', name: ownWords(t.nodeType === 1 ? t : t.parentElement || document.body) } }
