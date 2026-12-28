@@ -430,7 +430,8 @@ export function createPluginStepService(deps: PluginStepDeps) {
     if (!own) return null
     const { run, mark } = own
     if (run.state !== 'ended') return 'notEnded' as const
-    if (r.result !== 'done') browserFrames.setRunStepResult(runId, r.result)
+    // A `done` is kept as such only once borne out below; until then it is no list come through, yet still an answer.
+    browserFrames.setRunStepResult(runId, r.result === 'done' ? 'unknown' : r.result)
     const result = r.wait === undefined ? STEP_MOVING_RESULTS.find(x => x === r.result) : undefined
     const said = result && namedMove(member.companyId, mark.recordId, mark, s => s.onResult?.[result])
     if (!result || !said || said.stopped) return null

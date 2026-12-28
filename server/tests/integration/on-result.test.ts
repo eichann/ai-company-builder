@@ -453,6 +453,13 @@ describe('what the server holds of the work must bear the result out', () => {
     expect(await tell(conv, first, all), 'the same answer once the rows are there').toMatchObject({ moved: true })
   })
 
+  it('a done not borne out is still an answer: a later "not there" does not move the record', async () => {
+    const { id, conv } = await begun()
+    expect(await tell(conv, work(conv, ['done'], { list: { id: 'list-absent', row: 0 } }), { result: 'done', counts: counts({ done: 3, total: 3 }) })).toBeNull()
+    expect(await tell(conv, work(conv, []), { result: 'absent' })).toBeNull()
+    expect(stateOf(id)).toBe('to_register')
+  })
+
   it('after a list stood still, one thing done by itself does not move the record: the person can, and so can the list once it is through', async () => {
     const { id, conv } = await begun()
     const of = (i: number) => work(conv, ['done'], { list: { id: 'list-2', row: i } })
