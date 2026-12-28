@@ -1,5 +1,3 @@
-import type Database from 'better-sqlite3'
-
 /**
  * What arrived from outside for a business plugin's step (services/plugins/step-arrivals.ts). New tables only, so an
  * older server ignores them. Part of the one schema run by db/index.ts.
@@ -32,7 +30,7 @@ export const stepArrivalSchema = `
 
     -- One answer to one send starts a step once, however many times the mailbox is read again under another pointer
     -- (services/plugins/step-reply.ts: the send's id and the answer's Message-ID, never words or an address).
-    -- arrival_id says which row took it first; the rows from before this table are carried over by the migration below.
+    -- arrival_id says which row took it.
     CREATE TABLE IF NOT EXISTS step_arrival_replies (
       company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
       send_id TEXT NOT NULL,
@@ -49,18 +47,3 @@ export const stepArrivalSchema = `
       OR NEW.occurred_at IS NOT OLD.occurred_at OR NEW.received_at IS NOT OLD.received_at
     BEGIN SELECT RAISE(ABORT, 'an arrival of a step ends once'); END;
 `
-
-/**
- * The answers taken before there was a row of their send and Message-ID, carried over. Ids only; a duplicate keeps
- * every arrival row as it was (the first marks the answer, so nothing is lost and nothing new starts twice). Idempotent.
- */
-export function migrateStepArrivalReplies(conn: Database.Database): void {
-  conn.exec(`
-    INSERT OR IGNORE INTO step_arrival_replies (company_id, send_id, message_id, arrival_id)
-    SELECT company_id, json_extract(source_id, '$[0]'), json_extract(source_id, '$[2]'), id FROM step_arrivals
-    WHERE kind = 'mail_reply' AND json_valid(source_id) AND json_type(source_id) = 'array' AND json_array_length(source_id) = 3
-      AND json_type(source_id, '$[0]') = 'text' AND json_type(source_id, '$[1]') = 'text' AND json_type(source_id, '$[2]') = 'text'
-      AND json_extract(source_id, '$[0]') <> '' AND json_extract(source_id, '$[2]') <> ''
-    ORDER BY received_at, occurred_at, id
-  `)
-}
