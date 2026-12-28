@@ -12,7 +12,7 @@
  */
 import type { AiRunSubjectKind } from '../../shared/core/ai-runs'
 import type { PluginStepProcedurePin } from '../../shared/core/plugins'
-import type { LedgerValue } from '../../shared/core/record-ledger'
+import type { ActionDef, TypeDefinition } from '../../shared/core/record-types'
 import type { Role } from '../../shared/core/roles'
 
 /**
@@ -96,8 +96,9 @@ export type RunSubjectAnswer<Refused> = { ok: true; value: RunSubjectResolution 
 export interface RunWriting {
   recordId: string
   words: readonly string[]
-  /** The record's fields as they stand after the write: who may read it is asked of these, not of what stood before. */
-  fieldsAfter: Readonly<Record<string, LedgerValue>>
+  /** The definition in force that the write applies (it may be newer than what a plugin's package was checked against). */
+  type: TypeDefinition
+  action: ActionDef
 }
 
 /**

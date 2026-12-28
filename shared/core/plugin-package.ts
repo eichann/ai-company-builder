@@ -19,7 +19,7 @@ import { parsePluginManifest } from './plugin-manifest'
 import { MAPPING_SECTIONS, moneyPropertyProblems } from './plugin-mapping'
 import { workContextProblems } from './plugin-work-context'
 import type { PluginStepOutsideWhen } from './triggers'
-import { implementsInterface, isMoneyField, parseTypeFile, reaches, type FieldKind, type TypeDefinition } from './record-types'
+import { answerBreaches, implementsInterface, isMoneyField, parseTypeFile, reaches, type TypeDefinition } from './record-types'
 import { readOkBy } from './type-rules'
 import { isYamlMap, parseYamlLite } from './yaml-lite'
 
@@ -279,9 +279,6 @@ function settledProblems(name: string, step: SettledStep, owned: Record<string, 
   return errors
 }
 
-/** Fields whose value only says something: never who a record is for, what it points at, or a file. */
-const SAID_KINDS: readonly FieldKind[] = ['text', 'long_text', 'number', 'date', 'datetime', 'boolean', 'choice', 'tags']
-
 /**
  * A step started by an answer to a mail: anyone may write anything in an answer, so what it leads to is two things only —
  * words in the record's own fields, and a draft its person reads before it goes. It moves no record, makes none, and
@@ -304,10 +301,12 @@ function replyProblems(name: string, step: ReplyStep, owned: Record<string, Type
     if (type !== about) { errors.push(`${where}: この手順が書けるのは、はじまりの記録（${about}）だけです。actions から外してください：${a}`); continue }
     const def = own(t.actions, action)
     if (!def) continue
-    if (def.to !== null) errors.push(`${where}: 「${a}」は記録の状態を動かします。返信の中身だけで状態を動かさないでください（動かすのは人です）`)
-    const other = Object.entries(def.args).filter(([f, kind]) => !SAID_KINDS.includes(kind) || isMoneyField(t, f)).map(([f]) => f)
-    if (other.length > 0) errors.push(`${where}: 「${a}」が書く欄「${other.join('・')}」は、この手順では書けません（書けるのは、文字・数・日付・選ぶ欄・はい/いいえ だけです。人・ほかの記録・お金の欄は書けません）`)
-    if (def.handTo !== null || def.decision || def.approval === 'prior') errors.push(`${where}: 「${a}」は、番を渡す・決めた事として残す・承認が要る操作です。この手順では、欄を書くだけの操作にしてください`)
+    const does = answerBreaches(t, def)
+    if (!does) continue
+    if (does.state) errors.push(`${where}: 「${a}」は記録の状態を動かします。返信の中身だけで状態を動かさないでください（動かすのは人です）`)
+    if (does.fields.length > 0) errors.push(`${where}: 「${a}」が書く欄「${does.fields.join('・')}」は、この手順では書けません（書けるのは、文字・数・日付・選ぶ欄・はい/いいえ だけです。人・ほかの記録・お金の欄は書けません）`)
+    if (does.links) errors.push(`${where}: 「${a}」は記録どうしのつながりを変えます。返信の中身だけでつながりを変えないでください（変えるのは人です）`)
+    if (does.more) errors.push(`${where}: 「${a}」は、番を渡す・決めた事として残す・承認が要る・知らせを送る・ファイルを添える・経緯に書く、のどれかをする操作です。この手順では、欄を書くだけの操作にしてください`)
   }
   return errors
 }

@@ -514,29 +514,34 @@ describe('while its run is at work', () => {
     expect((await alone.finish()).status).toBe(200)
   })
 
-  it('its write fence asks who reads the record after the write, not only before it', async () => {
-    const record = await recordOf(VISIT.type)
-    // Two are on the members-only list, but the type audience names only the assignee: writing the owner lets Tanaka read it too.
-    db.prepare("UPDATE records SET personal_owner = '@members' WHERE company_id = ? AND id = ?").run(CO, record)
-    for (const userId of [sato.userId, tanaka.userId]) db.prepare('INSERT INTO record_viewers (company_id, record_id, user_id, added_at, added_by) VALUES (?, ?, ?, ?, ?)').run(CO, record, userId, ts(), sato.userId)
-    const audienceWas = (db.prepare('SELECT audience FROM record_types WHERE company_id = ? AND name = ?').get(CO, VISIT.type) as Json).audience as string | null
-    const audience = JSON.stringify([{ type: 'field', id: 'assignee' }, { type: 'field', id: 'owner' }])
-    db.prepare('UPDATE record_types SET audience = ? WHERE company_id = ? AND name = ?').run(audience, CO, VISIT.type)
-    try {
-      await comes([(await mailed(record)).number])
-      const arrivalId = rows().at(-1)!.id as string
-      const b = await begin(arrivalId)
-      const run = { id: b.run.id, subject: { kind: 'step-arrival', id: arrivalId } }
-      const before = fieldsOf(record)
-      const writing = (fieldsAfter: Json) => ({ recordId: record, words: ['希望のメモ'], fieldsAfter })
-
-      expect(services.stepArrivals.runSubjects.writeRefusal(sato, run, writing({ ...before }))).toBeNull()
-      const widened = services.stepArrivals.runSubjects.writeRefusal(sato, run, writing({ ...before, owner: tanaka.userId }))
-      expect([widened?.kind, widened?.body?.code], JSON.stringify(widened)).toEqual(['forbidden', 'WORDS_TO_OTHERS'])
-      expect((await b.finish()).status).toBe(200)
-    } finally {
-      db.prepare('UPDATE record_types SET audience = ? WHERE company_id = ? AND name = ?').run(audienceWas, CO, VISIT.type)
+  it('the type in force is newer than what the package was checked against, and its action does more: nothing is written', async () => {
+    const stored = db.prepare('SELECT definition FROM record_types WHERE company_id = ? AND name = ?').get(CO, VISIT.type) as { definition: string }
+    const newer = (change: (def: Json) => void) => {
+      const def = JSON.parse(stored.definition) as Json
+      change(def)
+      db.prepare('UPDATE record_types SET definition = ? WHERE company_id = ? AND name = ?').run(JSON.stringify(def), CO, VISIT.type)
     }
+    const { record } = await answeredOnce(VISIT)
+    const b = await begin()
+    const write = (body: Json) => b.ai('POST', `/item/${record}/actions/${VISIT.write}`, { expectedVersion: versionOf(record), ...body })
+    const was = [versionOf(record), fieldsOf(record)]
+    try {
+      for (const [change, body] of [
+        // A person written: who reads the record may follow from it, and no sentence has to be in this write for that.
+        [(d: Json) => { d.actions.note_day.args.owner = 'person' }, { args: { ...VISIT.args, owner: sato.userId } }],
+        [(d: Json) => { d.links.related = { label: '関係', target: VISIT.type, targetIsInterface: false, cardinality: 'many' }; d.actions.note_day.links = ['related'] }, { args: VISIT.args, links: { related: [record] } }],
+      ] as Array<[(d: Json) => void, Json]>) {
+        newer(change)
+        const refused = await write(body)
+        expect([refused.status, refused.body.code], JSON.stringify(refused.body)).toEqual([403, 'NOT_FROM_ANSWER'])
+        expect(refused.body.error).toMatch(/まだ何も書いていません/)
+        expect([versionOf(record), fieldsOf(record)]).toEqual(was)
+      }
+    } finally {
+      db.prepare('UPDATE record_types SET definition = ? WHERE company_id = ? AND name = ?').run(stored.definition, CO, VISIT.type)
+    }
+    expect((await write({ args: VISIT.args })).status).toBe(200)
+    expect((await b.finish()).status).toBe(200)
   })
 
   it('a person did it themselves: it does not begin over that, nor write over it', async () => {

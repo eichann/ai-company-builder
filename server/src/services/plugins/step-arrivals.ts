@@ -19,8 +19,8 @@ import { AI_TURN_BASE_ROUTES, pluginStepWrite } from '../../../shared/core/ai-tu
 import { DEFAULT_COMPANY_TIME_ZONE, companyNow, companyTimeMs } from '../../../shared/core/calendar'
 import { jobStepRouteAllowed } from '../../../shared/core/jobs'
 import { isOutsideStep, isReplyStep, isSettledStep, type ArrivalStep, type OutsideStep, type PluginManifest, type PluginStep, type PluginStepProcedurePin, type ReplyStep, type SettledStep } from '../../../shared/core/plugins'
-import { doneByHand, type LedgerValue } from '../../../shared/core/record-ledger'
-import type { TypeDefinition } from '../../../shared/core/record-types'
+import { doneByHand } from '../../../shared/core/record-ledger'
+import { answerBreaches, type TypeDefinition } from '../../../shared/core/record-types'
 import { STEP_ARRIVAL_WAIT_MS } from '../../../shared/core/triggers'
 import type { AiRunView } from '../../../shared/types/ai-runs'
 import type { PluginStepOnRecord } from '../../../shared/types/plugins'
@@ -39,7 +39,7 @@ import { ok, refuse, type Outcome, type Refusal } from '../outcome'
 import { parsePluginRunStep } from '../plugin-operation-checks'
 import { PLUGINS_FORBIDDEN } from './plugin-service-common'
 import type { PluginShelf } from './plugin-shelf'
-import { REPLY, wordsToOthers, alsoCame, answered, judgeReply, mailRouteAllowed, parseReplySource, replySource, wentTo } from './step-reply'
+import { REPLY, wordsToOthers, alsoCame, answered, judgeReply, mailRouteAllowed, NOT_FROM_ANSWER, parseReplySource, replySource, wentTo } from './step-reply'
 import { belongingTo, enteredAt, judgeSettled, settledSource, type Belonging, type SettledVerdict } from './step-settled'
 
 /** How many of a step's arrivals one person's AI starts in a company day; the rest wait. */
@@ -175,8 +175,6 @@ export interface StepArrivalDeps {
   readByAllReaders: (companyId: string) => (recordId: string, others: readonly string[]) => string[]
   /** Everyone who reads the record now (services/records.ts). */
   readersOf: (companyId: string, recordId: string) => string[]
-  /** Everyone who reads it after the write's fields stand (services/records.ts): a person field the write names included. */
-  readersAfter: (companyId: string, recordId: string, fieldsAfter: Readonly<Record<string, LedgerValue>>) => string[]
   /** services/ai-runs.ts `claimArrival`. */
   claimRun: (member: Member, asked: { arrivalId: string; step: string; deviceId: unknown; conversationId: unknown }, appBuild: string | null) => Promise<Outcome<{ run: AiRunView; created: boolean }>>
   /** The number ACB gives a mail it sends (services/mail/sent-numbers.ts). */
@@ -634,12 +632,13 @@ export function createStepArrivals(deps: StepArrivalDeps) {
     writeRefusal(member, run, writing) {
       const stands = runStands(member as Member, run, false)
       if (!stands) return notInStep('write')
+      if (stands.row.kind !== REPLY || !writing) return null
+      // The package was checked against its own types; the definition in force may do more.
+      if (answerBreaches(writing.type, writing.action)) return refuse('forbidden', NOT_FROM_ANSWER.error, { code: NOT_FROM_ANSWER.code })
       // The answer came to its person alone: what it says in words goes on no record another reads.
-      if (stands.row.kind !== REPLY || !writing || writing.words.length === 0) return null
+      if (writing.words.length === 0) return null
       const readers = deps.readersOf(member.companyId, writing.recordId)
-      const sole = readers.length === 1 && readers[0] === member.userId
-      const after = sole ? deps.readersAfter(member.companyId, writing.recordId, writing.fieldsAfter) : []
-      return sole && after.length === 1 && after[0] === member.userId ? null : refuse('forbidden', wordsToOthers(writing.words), { code: 'WORDS_TO_OTHERS' })
+      return readers.length === 1 && readers[0] === member.userId ? null : refuse('forbidden', wordsToOthers(writing.words), { code: 'WORDS_TO_OTHERS' })
     },
     renewRefusal: (member, run) => (runStands(member as Member, run, true) ? null : notNow()),
     hides(member, run) {

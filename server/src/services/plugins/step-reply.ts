@@ -119,6 +119,12 @@ export function judgeReply(f: ReplyFacts): ReplyVerdict {
 export const wordsToOthers = (labels: readonly string[]): string =>
   `この記録はほかの人も読むので、「${labels.join('・')}」に文は書けません。まだ何も書いていません。日付・数・選ぶ欄・はい/いいえ だけを入れて、もう一度実行してください（それを入れる操作がなければ、記録には書かずに進めてください）。文は返事の下書きか、最後の報告に書いてください`
 
+/** Told to the AI whose action would do more than write what the answer says: nothing was written. */
+export const NOT_FROM_ANSWER = {
+  error: 'この返信をきっかけにした仕事では、この操作はできません。まだ何も書いていません。文・日付・数・選ぶ欄などを書くだけの操作を使ってください（なければ、記録には書かずに返事の下書きか最後の報告に書いてください）',
+  code: 'NOT_FROM_ANSWER',
+}
+
 /** The routes such a run writes a mail by. A draft is read or changed only when the step made it for this record. */
 const DRAFT_ROUTES: readonly string[] = ['POST /outbound', 'POST /outbound-recipients']
 const ONE_DRAFT_ROUTES: readonly string[] = ['GET /outbound/:messageId', 'PUT /outbound/:messageId']

@@ -1,7 +1,8 @@
 /**
  * How a step that starts by an answer to a mail is declared (`when: { mail_reply: { about, personal_info: not_used } }`) and
  * when such an answer is one (services/plugins/step-reply.ts). Guards (each mutation-checked):
- * - it writes words on its own record and drafts, nothing else: no state, no person, no other record, no money;
+ * - it writes words on its own record and drafts, nothing else: no state, no person, no other record or tie, no money, no
+ *   notice — the one rule (`answerBreaches`), asked of the definition in force again at the write (step-reply.test.ts);
  * - only a business that says it uses no personal information of the answer may have one;
  * - an answer whose person changed, that was answered or taken up already, or that is a day old starts nothing;
  * - its run may write the drafts the step made for the record, and send nothing.
@@ -9,6 +10,7 @@
 import { readFileSync, readdirSync } from 'fs'
 import { join } from 'path'
 import { describe, expect, it } from 'vitest'
+import { answerBreaches } from '../../../shared/core/record-types'
 import { isArrivalStep, isReplyStep, isStateStep, isTriggeredStep, validatePluginPackage } from '../../../shared/core/plugins'
 import { alsoCame, judgeReply, mailRouteAllowed, parseReplySource, replySource, type ReplyFacts } from '../../src/services/plugins/step-reply'
 
@@ -55,7 +57,20 @@ describe('as declared', () => {
     ['the record moved on', ['plugin', 'entry.note_missing', 'entry.accept'], '記録の状態を動かします'],
     ['a person written', ['entry', ACTION, 'args: { missing: choice, helper: person } }'], '「helper」'],
     ['money written', ['entry', ACTION, 'args: { missing: choice, fee: number } }'], '「fee」'],
+    ['whom to tell', ['entry', ACTION, 'args: { missing: choice }, notify: [assignee] }'], '欄を書くだけの操作'],
+    ['a line in the history', ['entry', ACTION, 'args: { missing: choice }, history_line: true }'], '欄を書くだけの操作'],
   ] as Array<[string, Edit, string]>) it(`${what}: refused`, () => expect(errors(edit)).toContain(said))
+
+  it('a record tied to another: refused, though it writes no field', () => {
+    const linked: Edit = ['entry', 'states:', 'links:\n  related: { label: 関係, target: entry, cardinality: many }\nstates:']
+    expect(errors(linked)).toBe('')
+    expect(errors(linked, ['entry', ACTION, 'links: [related] }'])).toContain('つながりを変えます')
+  })
+
+  it('a key of an action this build does not know is refused', () => {
+    const action = { label: 'x', from: null, to: null, who: ['ai'], notify: [], attach: [], note: 'none', historyLine: false, decision: false, approval: 'none', args: {}, handTo: null } as const
+    expect([answerBreaches({ fields: {} }, { ...action } as never), answerBreaches({ fields: {} }, { ...action, sends: ['mail'] } as never)?.more]).toEqual([null, true])
+  })
 })
 
 describe('what it is now', () => {
