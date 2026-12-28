@@ -851,8 +851,8 @@ export interface IpcInvokeChannels {
   'aiTurns:settings': { args: [companyId: string]; result: AutoTurnSettings }
   /** The company's stop policy is confirmed by the server recently: without it no AI turn starts by itself (agent-stop.md). */
   'aiTurns:stopConfirmed': { args: [companyId: string]; result: boolean }
-  /** Take the record's AI turn for this hidden consultation (its first AI action at this version; one PC wins). */
-  'aiTurns:claim': { args: [companyId: string, recordId: string, expectedVersion: number, conversationId: string, companyRoot?: string, correction?: { words: string; run: string | null }]; result: AiTurnClaimResult }
+  /** Take the record's AI turn for this hidden consultation (its first AI action at this version; one PC wins). `siteWindows`: the sites whose open window the member pressed to let this run use. */
+  'aiTurns:claim': { args: [companyId: string, recordId: string, expectedVersion: number, conversationId: string, companyRoot?: string, correction?: { words: string; run: string | null }, siteWindows?: string[]]; result: AiTurnClaimResult }
   /** ［直すのをやめる］: `key` is the ask's `fix:<run id>`, `runId` the open correction as the card read it (null: none yet). */
   'aiTurns:stopCorrection': { args: [companyId: string, key: string, runId: string | null]; result: StopCorrectionResult }
   /** After the automatic turn: done / failed / still in progress → put back to 「AI の番」. */

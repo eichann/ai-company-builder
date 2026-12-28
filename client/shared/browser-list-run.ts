@@ -12,6 +12,7 @@
  */
 import { BROWSER_REQUEST_LIST } from '../../shared/core/browser-request'
 import type { PutRight } from './browser-already-there'
+import type { OnPage } from './browser-seen-after'
 import { sameSpelling } from './written-values'
 import { LIST_WORDS, NO_LIST_EDITS, listAlone, listEdited, listOdds, listTableView, rowOpen, type ListEdits, type ListPerson, type ListRowNow, type ListRowStates, type ListStop, type ListTable } from './browser-list'
 
@@ -206,6 +207,20 @@ export function putBack(run: ListRun, row: number): ListRun {
   else delete states[row]
   return { ...run, states }
 }
+
+/** Seen on the site's own list after they went: only rows the site took that nobody saw in; what was read otherwise stays. */
+export const seenIn = (run: ListRun, rows: Readonly<Record<number, OnPage>>, alike: readonly number[] = []): ListRun => ({
+  ...run, states: Object.fromEntries(Object.entries(run.states).map(([row, now]) => {
+    const page = rows[Number(row)]
+    if (!toSee(now)) return [row, now]
+    if (!page) return [row, alike.includes(Number(row)) ? { ...now, alike: true as const } : now]
+    const seen: ListRowNow = { ...now, page }
+    delete seen.unseen
+    return [row, seen]
+  })),
+})
+/** Taken by the site, and nobody saw it there yet. */
+export const toSee = (now: ListRowNow | undefined): boolean => now?.state === 'done' && now.unseen === true && now.read === undefined
 
 /** Stands still: the person, a login, or a reason of its own. What is on its way keeps its own end. */
 export const stopped = (run: ListRun, stop: ListStop): ListRun => ({ ...run, phase: 'stopped', stop })

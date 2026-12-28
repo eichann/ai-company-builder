@@ -10,7 +10,7 @@ import {
   BROWSER_BROWSE_LIMITS as BL, aimedAction, browseHistoryEntry, browserAllUnread, browserPageAsksSignIn, browseLogStep, fieldNow, pageWithScreen, typedIn,
   type BrowserFillLost, type BrowserBrowseAction, type BrowserBrowseHistoryEntry, type BrowserBrowseSurface, type BrowserOperatorImage, type BrowserPageSnapshot, type BrowserTypedNow,
 } from '../../../shared/browser-browse'
-import { workRetrySentence, workValueNamed, type WorkAnswer } from '../../../shared/browser-frame-writes'
+import { workRetrySentence, workValueNamed, type PlanTimes, type WorkAnswer } from '../../../shared/browser-frame-writes'
 import type { WorkEnd, WorkStopReason, WriterHalt } from '../../../shared/browser-work-outcome'
 import { answerProblemOf, type BrowserTrailFill, type OperatorTrailRecorder } from '../../../shared/browser-operator-trail'
 import { operatorAnswerText, readFillAnswer, type BrowserFillField } from '../../../shared/browser-operator-answer'
@@ -20,7 +20,8 @@ import type { BrowserRunEndReason, BrowserRunLogStep } from '../../../../shared/
 export interface PageOperator {
   /** What it is asked for: a write run's preview has no `fill`. */
   prompt: 'browse' | 'work-preview' | 'work'
-  ask(turn: { material: unknown; image: BrowserOperatorImage | null; timeoutMs: number; signal: AbortSignal }): Promise<{ ok: true; text: string } | { ok: false }>
+  /** `unseen`: the picture did not go along, so nothing is pointed at in it. */
+  ask(turn: { material: unknown; image: BrowserOperatorImage | null; timeoutMs: number; signal: AbortSignal }): Promise<{ ok: true; text: string; unseen?: true } | { ok: false }>
 }
 
 /** What the loop knows at one step, for the task's material. */
@@ -47,7 +48,9 @@ export interface PageTask {
   /** The person's own values: `<<値N>>` types the N-th. */
   values: ReadonlyArray<{ label: string; value: string }>
   material(turn: PageOperationTurn): unknown
-  read(text: string, page: BrowserPageSnapshot): { answer: WorkAnswer; notes?: string; reason?: string; unlisted?: string } | { problem: string }
+  read(text: string, page: BrowserPageSnapshot): { answer: WorkAnswer; notes?: string; reason?: string; unlisted?: string; sends?: PlanTimes[] } | { problem: string }
+  /** This time's send count, once one whole answer that carries it was read (a fill's fields, every one). */
+  sendCount?(said: PlanTimes[]): void
   /**
    * Whether `text` the operator would put into the site — typed, an address it goes to, a value of its plan — carries one
    * of the work's file labels or 「限られたフォルダ」 (`carriesFileLabel`): never done; absent: no files.
@@ -320,7 +323,7 @@ async function operate(o: PageOperation, saw: (page: BrowserPageSnapshot) => voi
     // The screen beside the text, its elements marked by number: for this step's operator only, then dropped. Its size
     // goes with the page (a press by position is measured in its pixels).
     const image = (await o.win.screenshot?.(shown)) ?? null
-    const page = pageWithScreen(shown, image)
+    let page = pageWithScreen(shown, image)
     if (!o.going.current()) return { kind: 'end', reason: 'context-changed', end: stopped(o.going.whyNot()) }
     const left = o.going.timeLeft()
     if (left <= 0) return outOfTime()
@@ -339,6 +342,7 @@ async function operate(o: PageOperation, saw: (page: BrowserPageSnapshot) => voi
       continue
     }
     unanswered = 0
+    if (step.unseen) page = pageWithScreen(shown, null)
     const text = operatorAnswerText(step.text, { page, history })
     const parsed = readFillAnswer(text, one => o.task.read(one, page), o.operator.prompt === 'work-preview') ?? o.task.read(text, page)
     if ('problem' in parsed) {
@@ -350,6 +354,7 @@ async function operate(o: PageOperation, saw: (page: BrowserPageSnapshot) => voi
       return { kind: 'end', reason: 'bad-answer', end: stopped('operator') }
     }
     retry = null
+    if (parsed.sends) o.task.sendCount?.(parsed.sends)
     if (parsed.notes !== undefined) notes = parsed.notes
     o.record.trail.notes(parsed.notes)
     o.record.trail.unlisted(parsed.unlisted)

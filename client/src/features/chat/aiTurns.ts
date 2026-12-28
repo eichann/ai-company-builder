@@ -4,7 +4,7 @@
 // becomes after a run. The hook (hooks/useAiTurnRunner.ts) only carries them out.
 import { agentCan } from '../../../shared/agents/registry'
 import { CLAUDE_LOGIN_REJECTED_WORDS } from '../../../shared/claude-sign-in'
-import type { AiTurnItemView, AutoTurnSettings } from '../../../shared/ai-turns'
+import type { AiTurnItemView, AutoTurnSettings, SiteWait } from '../../../shared/ai-turns'
 import type { AiTurnCandidate } from '../../../shared/ai-turn-steps/types'
 import type { RateLimitSnapshot } from '../../../shared/rate-limits'
 import type { ConsultationStatus } from './consultationStatus'
@@ -536,6 +536,13 @@ export function usagePauseUntil(snapshot: RateLimitSnapshot | undefined, now: nu
 /** What the member is told (null: nothing to say). Shown only while something waits for the AI. */
 /** No stop policy confirmed by the server (offline, or not answered yet since the app started). */
 export const STOP_UNCONFIRMED_TEXT = '止める設定をサーバーで確かめられないため、AI の番を自動では始めていません。サーバーにつながると自動で再開します。'
+
+/** What a timed step's run waits for at a site, and the one press that helps (null: none does). */
+export function siteWaitNotice(title: string, waits: SiteWait): { text: string; press: string | null } {
+  if (waits.for === 'window') return { text: `「${title}」は、${waits.host} の窓が開いているので待っています。窓を閉じても始まります。`, press: 'この窓で始める' }
+  if (waits.for === 'login') return { text: `「${title}」は、${waits.host} へのログインを待っています。`, press: '開いてログインする' }
+  return { text: `「${title}」は、${waits.host} がこの会社で使えるサイトに入っていないため、始められません。管理者に相談してください。`, press: null }
+}
 
 export function aiTurnNoticeText(wait: AiTurnWait, ctx: { log: AiTurnLog; settings: AutoTurnSettings | null }): string | null {
   switch (wait) {

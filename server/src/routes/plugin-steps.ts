@@ -16,6 +16,8 @@
  *   POST /me/plugin-steps/meetings/:recordId/start              ［もう一度］: move it, once: { notStarted, started }
  *   POST /me/plugin-steps/consultations                         { conversationId, recordId, pluginId, step }: that consultation's
  *                                                               plugin power is the step's, for good (the C4 gate)
+ *   POST /me/plugin-steps/results                               { conversationId, runId, result }: how the consultation's work on
+ *                                                               a site ended (the app's word, never the AI's: no AI route): `on_result`
  *   GET  /me/plugin-steps/consultations/:conversationId         the step a consultation is bound to + its deliverable folder (or null)
  *
  * The automatic steps are claimed through POST /ai-run-claims (routes/ai-runs.ts)
@@ -52,10 +54,10 @@ pluginStepsRoute.put('/plugins/:pluginId/step-skills/:step', companyMember, serv
 pluginStepsRoute.put('/plugins/:pluginId/step-settings/:step', companyMember, serviceBody, (c) =>
   answerNoStore(c, pluginSteps.setStepSettings(c.var.member, c.req.param('pluginId'), c.req.param('step'), c.var.body)))
 
-// `arrivals`: the member's steps started from outside (step-arrivals.ts), under a key an older app does not read.
+// `arrivals`, `settled`: the member's steps started by what happened for a record (step-arrivals.ts), each under a key an older app does not read.
 pluginStepsRoute.get('/me/plugin-step-turns', companyMember, async (c) => {
   const waiting = pluginSteps.turns(c.var.member)
-  return answerNoStore(c, waiting.ok ? { ok: true as const, value: { ...waiting.value, arrivals: await stepArrivals.turns(c.var.member) } } : waiting)
+  return answerNoStore(c, waiting.ok ? { ok: true as const, value: { ...waiting.value, ...await stepArrivals.turns(c.var.member) } } : waiting)
 })
 
 pluginStepsRoute.get('/me/plugin-steps/records/:recordId', companyMember, (c) =>
@@ -80,3 +82,6 @@ pluginStepsRoute.get('/me/plugin-steps/consultations/:conversationId', companyMe
 
 pluginStepsRoute.post('/me/plugin-steps/consultations', companyMember, serviceBody, (c) =>
   answerNoStore(c, pluginSteps.bindConsultation(c.var.member, c.var.body)))
+
+pluginStepsRoute.post('/me/plugin-steps/results', companyMember, serviceBody, async (c) =>
+  answerNoStore(c, await pluginSteps.moveOnResult(c.var.member, c.var.body)))

@@ -113,6 +113,8 @@ export interface ServerClockDeps {
   pollOutsideEvents?: (companyId: string) => Promise<number>
   /** Received events that start works (outside-works.md "From an event to a work"): the works made. Every company. */
   routeOutsideEvents?: (companyId: string) => Promise<number>
+  /** What starts a business plugin's step for one record (services/plugins/step-arrivals.ts): also when the outside's part of the pass failed. */
+  sweepStepArrivals?: (companyId: string) => number
   /** The holding place's retention (private-folders.md "Holding: the member's upload"): items expired or removed. Every company. */
   sweepHolding?: (companyId: string) => Promise<number>
   /** 「OK を省く」 (services/ok-waivers.ts `sweep`): lapsed waivers end, their givers and the day's digests are told. Every company. */
@@ -211,8 +213,12 @@ export function createServerClock(deps: ServerClockDeps) {
     if (deps.expireBrowserSkillDrafts) run.draftsDeleted += deps.expireBrowserSkillDrafts(companyId)
     if (deps.clearBrowserSkillRequests) run.draftsDeleted += deps.clearBrowserSkillRequests(companyId)
     if (deps.expireWebhookEvents) deps.expireWebhookEvents(companyId)
-    if (deps.pollOutsideEvents) await deps.pollOutsideEvents(companyId)
-    if (deps.routeOutsideEvents) await deps.routeOutsideEvents(companyId)
+    try {
+      if (deps.pollOutsideEvents) await deps.pollOutsideEvents(companyId)
+      if (deps.routeOutsideEvents) await deps.routeOutsideEvents(companyId)
+    } finally {
+      deps.sweepStepArrivals?.(companyId)
+    }
     if (deps.securitySweep) run.alerts += await deps.securitySweep(companyId)
     deps.driveSweep?.(companyId)
     deps.sheetSweep?.(companyId)

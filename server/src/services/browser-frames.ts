@@ -72,6 +72,7 @@ import {
 } from '../../shared/core/browser-frame-match'
 import { BROWSER_FRAME_RUN_TIMES, browserFrameApproveMs } from '../../shared/core/browser-run-budget'
 import { canonicalJson } from '../../shared/core/fixed-content'
+import { RECORD_ID_RE } from '../../shared/core/records'
 import {
   BROWSER_PROMISE_LIMITS, browserPathSegments, browserPromiseState, browserPromiseVerdict, readBrowserPermitCheck, readBrowserRunPromise, readBrowserRunPromiseAddition,
   type BrowserPromiseFrame, type BrowserRunPromiseAddition, type BrowserRunPromiseInput,
@@ -84,7 +85,7 @@ import type { TokenDigest } from '../ports/key-broker'
 import { BROWSER_REQUEST_MAX_PAGES } from '../../shared/core/browser-request'
 import { createBrowserRequests } from './browser-requests'
 import type { BrowserRequestPress, BrowserRequestPressRegistered, BrowserRequestView } from '../../shared/types/browser-requests'
-import type { BrowserFrameRepository, FramePressRow, FrameRow, FrameRunRow, FrameWriteRow } from '../ports/browser-frames'
+import type { BrowserFrameRepository, FramePressRow, FrameRow, FrameRunRow, FrameRunStep, FrameWriteRow } from '../ports/browser-frames'
 import { BROWSER_TRIAL_STOPS, browserTrialStopOutcome, type BrowserDraftTrialResult, type BrowserTrialResult, type BrowserTrialStop } from '../../shared/core/browser-trial'
 import type { Clock, IdGenerator, MonotonicClock } from '../ports/clock'
 import type { CompanyDataSource } from '../ports/company-data'
@@ -122,6 +123,8 @@ export interface BrowserFrameDeps {
    * frames run never starts while another run operates the domain. Absent: no operator runs (tests of ⑤a).
    */
   operatorRunOn?: (companyId: string, host: string) => { until: number } | null
+  /** Which wait of which plugin step work with `skill` for `recordId` in the member's consultation is (plugin-steps.ts `siteWorkFor`), or null. */
+  stepWorkOf?: (member: Member, conversationId: string, recordId: string, skill: string) => (Omit<FrameRunStep, 'list'> & { title: string }) | null
   /**
    * Whether the run's one work run (its `skill` operator run, services/browser-runs.ts `workRunOver`) was started and is
    * over — finished, refused, or past its lease or hard end. An open Skill run whose work is over and that has no write in
@@ -244,6 +247,14 @@ function requestOf(v: unknown): BrowserFrameRequest | null {
 }
 const isMap = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
 const own = (o: object, k: string) => Object.prototype.hasOwnProperty.call(o, k)
+/** `forStep` of a start, exactly in its form: the record the work is for and, for one row of a list, which row of which list. */
+function readForStep(v: unknown): { record: string; list: { id: string; row: number } | null } | null {
+  if (!isMap(v) || !keysWithin(v, ['record', 'list']) || typeof v.record !== 'string' || !RECORD_ID_RE.test(v.record)) return null
+  if (!own(v, 'list')) return { record: v.record, list: null }
+  const l = v.list
+  if (!isMap(l) || !keysWithin(l, ['id', 'row']) || typeof l.id !== 'string' || !/^[A-Za-z0-9_.:-]{1,100}$/.test(l.id) || !Number.isSafeInteger(l.row) || (l.row as number) < 0) return null
+  return { record: v.record, list: { id: l.id, row: l.row as number } }
+}
 const keysWithin = (o: Record<string, unknown>, allowed: readonly string[]) => Object.keys(o).every(k => allowed.includes(k))
 /** A permit's `application: { id, page, part }` (an application's page and the part held now), or null when malformed. */
 const applicationRefOf = (v: unknown): { id: string; page: number; part: string } | null => {
@@ -847,7 +858,7 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
     },
 
     /**
-     * POST /browser-frame-runs { skill } | { plan: { domain, writes } } (+ conversationId?) with the PC's key header: a
+     * POST /browser-frame-runs { skill } | { plan: { domain, writes } } (+ conversationId?, forStep?) with the PC's key header: a
      * run with its frames, built here. `waiting` until the person approves the plan on the card, or `open` at once for a
      * pre-approved Skill version whose text nobody changed since. A waiting run carries a **one-time approval value**
      * (`approvalToken`), answered here only — never by `get` or anything else — so only the app's main process that
@@ -855,7 +866,9 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
      * run: a new start ends the older one (`superseded`; its card can no longer approve).
      */
     async start(member: Member, body: unknown, deviceKey?: string): Promise<Outcome<BrowserFrameRunStart>> {
-      if (!isMap(body) || !keysWithin(body, ['skill', 'plan', 'draft', 'conversationId', 'press', 'trial'])) return bad()
+      if (!isMap(body) || !keysWithin(body, ['skill', 'plan', 'draft', 'conversationId', 'press', 'trial', 'forStep'])) return bad()
+      const forStep = own(body, 'forStep') ? readForStep(body.forStep) : null
+      if (own(body, 'forStep') && !forStep) return bad()
       if (own(body, 'press') && body.press !== 1 && body.press !== 2) return bad()
       // 事前テスト: a company Skill's run that writes nothing (never an ad-hoc plan: there is no reviewed version to vouch for).
       // A draft is run for real, never under test (owner decision 2026-12-23; no released app asks a draft's trial).
@@ -908,9 +921,12 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
         if (f.draft) r.insertDraftRun(run.id, f.draft.id, f.draft.version, iso(now))
         // Under test from its start, in the same transaction (the table refuses it later): it can never be given a permit.
         if (trial) r.insertTrial(run.id, iso(now))
+        // The business record it works for: this server says which wait of which step, or it is no step's work (it runs all the same).
+        const mark = forStep && f.source === 'skill' && !trial && run.conversationId !== null ? deps.stepWorkOf?.(member, run.conversationId, forStep.record, f.skill as string) ?? null : null
+        if (mark) r.insertRunStep(run.id, { recordId: mark.recordId, pluginId: mark.pluginId, step: mark.step, arrival: mark.arrival, list: forStep?.list ?? null }, iso(now))
         // The write ledger: earlier writes in doubt this run's frames may meet — the app asks the person before writing.
         const doubts = doubtsFor(member.companyId, f.host, member.userId, f.writes)
-        return ok({ ...view(member.companyId, run), approvalToken, afterRead: [...f.afterRead], neverRead: [...f.neverRead], ...(f.accountMarker ? { accountMarker: f.accountMarker } : {}), doubts, ...(f.steps ? { steps: f.steps } : {}) })
+        return ok({ ...view(member.companyId, run), approvalToken, afterRead: [...f.afterRead], neverRead: [...f.neverRead], ...(f.accountMarker ? { accountMarker: f.accountMarker } : {}), doubts, ...(f.steps ? { steps: f.steps } : {}), ...(mark ? { forStep: { record: mark.recordId, title: mark.title } } : {}) })
       })
     },
 

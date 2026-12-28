@@ -30,8 +30,8 @@ import { runCodexSecondOpinion } from './codex-second-opinion'
 import type { SecondOpinionJob, SecondOpinionRequest, SecondOpinionResult } from './second-opinion-runner'
 import { SECOND_OPINION_LIMITS } from '../../shared/agents/second-opinion'
 import {
-  resolveClaudeBrowserOperatorCli, runClaudeBrowserOperatorStep,
-  type BrowserOperatorResolved, type BrowserOperatorStepJob, type BrowserOperatorStepResult,
+  openClaudeBrowserOperator, resolveClaudeBrowserOperatorCli, runClaudeBrowserOperatorStep,
+  type BrowserOperatorResolved, type BrowserOperatorSession, type BrowserOperatorStepJob, type BrowserOperatorStepResult,
 } from './claude-browser-operator'
 
 /** What any connection may need from the app (the chat server's config is one). */
@@ -112,6 +112,8 @@ export interface AgentFactories {
   runSecondOpinion?: (job: SecondOpinionJob) => Promise<SecondOpinionResult>
   /** `capabilities.browserOperator`: one step of 「ブラウザ操作」's operator (claude-browser-operator.ts). */
   runBrowserOperatorStep?: (job: BrowserOperatorStepJob) => Promise<BrowserOperatorStepResult>
+  /** With `runBrowserOperatorStep`: the same operator kept for a whole piece of work (`browserOperatorCli.stays`). */
+  openBrowserOperator?: () => BrowserOperatorSession
   /** With `runBrowserOperatorStep`: the CLI fixed for one request (real path, version floor). */
   resolveBrowserOperatorCli?: (cliPath: string, parentEnv: BrowserOperatorStepJob['parentEnv']) => Promise<BrowserOperatorResolved>
 }
@@ -136,6 +138,7 @@ export const AGENT_FACTORIES: { readonly [K in AgentId]: AgentFactories } = {
     runWebReader: job => runClaudeWebReader(job),
     runSecondOpinion: job => runClaudeSecondOpinion(job),
     runBrowserOperatorStep: job => runClaudeBrowserOperatorStep(job),
+    openBrowserOperator: () => openClaudeBrowserOperator(),
     resolveBrowserOperatorCli: (cliPath, parentEnv) =>
       resolveClaudeBrowserOperatorCli(cliPath, AGENTS['claude-code'].browserOperatorCli?.min ?? '', parentEnv),
   },
@@ -240,9 +243,10 @@ export function browserOperatorOf(id: AgentId): {
   model: string
   resolve: NonNullable<AgentFactories['resolveBrowserOperatorCli']>
   step: NonNullable<AgentFactories['runBrowserOperatorStep']>
+  open?: NonNullable<AgentFactories['openBrowserOperator']>
 } | null {
   const factories = AGENT_FACTORIES[id]
   const model = AGENTS[id].tasks.browserOperator
   if (!AGENTS[id].capabilities.browserOperator || !factories.runBrowserOperatorStep || !factories.resolveBrowserOperatorCli || !model) return null
-  return { model, resolve: factories.resolveBrowserOperatorCli, step: factories.runBrowserOperatorStep }
+  return { model, resolve: factories.resolveBrowserOperatorCli, step: factories.runBrowserOperatorStep, ...(AGENTS[id].browserOperatorCli?.stays && factories.openBrowserOperator ? { open: factories.openBrowserOperator } : {}) }
 }

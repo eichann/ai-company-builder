@@ -8,6 +8,7 @@
  * file, the list card and what runs it.
  */
 import { sameSpelling } from './written-values'
+import type { OnPage } from './browser-seen-after'
 import { BROWSER_WAIT_LABELS, countBrowserRows, type BrowserResultCounts, type BrowserRowCounted, type BrowserWait } from '../../shared/core/browser-result'
 import { BROWSER_REQUEST_PRESSES } from '../../shared/core/browser-request'
 
@@ -31,9 +32,10 @@ export type ListRowState = 'todo' | 'sending' | 'done' | 'refused' | 'not-sent' 
  * own line (`fixed`: the member changed its values since); `read`: what was read back is another value than was sent; `earlier`: the
  * list that sent a `before` row knew it to be in (absent: it did not, or was kept before this); `other`: the member gave a
  * `before` row other values than went; `wait`: why it needs a person.
+ * `alike`: `unseen` because something alike stood at the site before it went.
  * Written by the app alone: no edit of the card's takes it off.
  */
-export interface ListRowNow { state: ListRowState; why?: string; byPerson?: true; unseen?: true; before?: true; other?: true; there?: { line: string; fixed?: true }; read?: 'differs'; earlier?: 'in'; wait?: BrowserWait; /** Goes on a card of its own after the press: what the site offers for it is to be seen on its own page. */ own?: true }
+export interface ListRowNow { state: ListRowState; why?: string; byPerson?: true; unseen?: true; before?: true; other?: true; there?: { line: string; fixed?: true }; read?: 'differs'; earlier?: 'in'; wait?: BrowserWait; /** Goes on a card of its own after the press: what the site offers for it is to be seen on its own page. */ own?: true; page?: OnPage; alike?: true }
 export type ListRowStates = Readonly<Record<number, ListRowNow>>
 
 /** Why a row looks unlike the others; `column` is the cell to look at. */
@@ -214,7 +216,7 @@ export function listAlone(table: ListTable, person: ListPerson, odds: ReadonlyMa
 }
 
 export interface ListCell { text: string; odd: boolean; /** Another value than the table gave: the member put it right here. */ edited: boolean }
-export interface ListRowView { row: number; cells: ListCell[]; state: ListRowState; unseen: boolean; before: boolean; /** Seen at the site: its line there. */ there: string | null; why: string | null; odds: ListOdd[]; goes: boolean; /** Goes on its own card, after the press, and why. */ alone: string[] | null; /** What it is counted as, everywhere it is counted. */ is: BrowserRowCounted; wait?: BrowserWait }
+export interface ListRowView { row: number; cells: ListCell[]; state: ListRowState; unseen: boolean; /** Seen on the site's own list after it went. */ page: OnPage | null; /** Not told apart from something alike that stood there before. */ alike: boolean; before: boolean; /** Seen at the site: its line there. */ there: string | null; why: string | null; odds: ListOdd[]; goes: boolean; /** Goes on its own card, after the press, and why. */ alone: string[] | null; /** What it is counted as, everywhere it is counted. */ is: BrowserRowCounted; wait?: BrowserWait }
 export interface ListTableView {
   columns: Array<{ label: string; amount: boolean; choices: string[] | null }>
   rows: ListRowView[]
@@ -279,7 +281,7 @@ export function listTableView(table: ListTable, edits: ListEdits, states: ListRo
     // One seen at the site is never one of many: the member looks at it on a card of its own.
     const there = state === 'todo' ? states[row]?.there : undefined
     const own = [...(there ? [there.fixed ? LIST_WORDS.thereFixed : LIST_WORDS.thereChosen] : []), ...(alone?.get(row) ?? [])]
-    return { row, state, ...listRowCounted(states[row], goes), alone: own.length > 0 ? own : state === 'todo' && states[row]?.own ? [] : null, there: there?.line ?? null, before: state === 'todo' && states[row]?.before === true, unseen: state === 'done' && states[row]?.unseen === true, why: states[row]?.why ?? null, odds: mine, goes, cells: cells.map((text, c) => ({ text, odd: mine.some(o => o.column === c), edited: text !== table.rows[row][c] })) }
+    return { row, state, ...listRowCounted(states[row], goes), alone: own.length > 0 ? own : state === 'todo' && states[row]?.own ? [] : null, there: there?.line ?? null, before: state === 'todo' && states[row]?.before === true, unseen: state === 'done' && states[row]?.unseen === true, page: states[row]?.page ?? null, alike: states[row]?.alike === true, why: states[row]?.why ?? null, odds: mine, goes, cells: cells.map((text, c) => ({ text, odd: mine.some(o => o.column === c), edited: text !== table.rows[row][c] })) }
   })
   const going = rows.filter(r => r.goes && r.alone === null)
   // Of the person's own list only what the Skill names an amount is added up, and only when every value is one.
@@ -396,6 +398,11 @@ export const LIST_WORDS = Object.freeze({
   unseenRest: 'まだ送っていません。表を下まで（横に続く時は右端まで）動かして見てから、もう一度押してください。',
   file: '元の表：',
   fileByAi: '（AI がこの相談で作りました）',
+  /** Which of a row's values were seen there: the names every one of these rows has in common. */
+  onPage: (n: number, saw: readonly string[]) => `${n}件は、サイトの画面で確かめました${saw.length > 0 ? `（${saw.join('・')}）` : ''}。`,
+  /** Taken by the site, and something alike was there already: what the member can look for. */
+  alike: (names: readonly string[]) => `${names.slice(0, 3).join('と')}${names.length > 3 ? `など ${names.length} 件` : ''}は、同じ中身の行が前からサイトにもあり、見分けられませんでした。サイトで1つ増えていれば、入っています。`,
+  checking: '送った行が入ったかを、サイトの画面で確かめています。',
   earlierUnknown: '前に送った分が、入ったか分かりません',
   sentBefore: '前の一覧で送った行と同じです。入れると二重になるかもしれません',
   /** On the card of its own of a row seen at the site, once the member put it right or chose it. */

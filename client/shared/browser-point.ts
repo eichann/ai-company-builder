@@ -472,22 +472,39 @@ export function wholeCode(cell: string): string | null {
   const text = cellWords(cell).replace(/^[『「〔]/, '').replace(/[』」〕]$/, '')
   return CODE.test(text) ? text : null
 }
-/** The day (YYYY-MM-DD) `cell` is the whole of, its weekday and time aside; null for one without a year, or told by the clock of elsewhere (…Z). */
-export function wholeDay(cell: string): string | null {
+/** What may stand after a day without making it another one: its weekday (or a holiday), and a time by the clock of here. */
+const DAY_REST = /^ ?日?(?: ?\((?:[日月火水木金土](?:[・/]?祝)?|祝日?)\))?(?:[T ]?(?:\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?<offset>[+-]\d{2}:?\d{2})?|\d{1,2}時(?:\d{1,2}分)?))?$/
+/** The day `cell` is the whole of, and what stands after it (`rest`: its weekday, a time); null for one without a year, or told by the clock of elsewhere (…Z, or an offset that is not this PC's). */
+function dayIn(cell: string): { day: string; rest: string } | null {
   const text = cellWords(cell)
-  const [day] = text.matchAll(DATE_RE)
-  return day?.index === 0 && /^ ?日?(?: ?\([日月火水木金土]\))?(?:[T ]?\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?)?$/.test(text.slice(day[0].length)) ? dateFieldValue('date', day[0]) : null
+  const [found] = text.matchAll(DATE_RE)
+  const rest = found?.index === 0 ? DAY_REST.exec(text.slice(found[0].length)) : null
+  const day = rest && dateFieldValue('date', found[0])
+  if (!day) return null
+  const [, sign, h, m] = /^([+-])(\d{2}):?(\d{2})$/.exec(rest.groups?.offset ?? '') ?? []
+  const here = !sign || new Date(`${day}T12:00:00`).getTimezoneOffset() === (sign === '-' ? 1 : -1) * (+h * 60 + +m)
+  return here ? { day, rest: rest[0].replace(/^ ?日/, '').trim() } : null
+}
+/** The day (YYYY-MM-DD) `cell` is the whole of, its weekday and time aside. */
+export const wholeDay = (cell: string): string | null => dayIn(cell)?.day ?? null
+
+/** All that is written in one go around the words (No.1042 around 1042); null: they stand in more than one such piece, or in none. */
+export function runAround(line: PointLine, words: string): string | null {
+  const own = said(words), runs = new Set([...line.text.matchAll(RUN_RE)].map(m => m[0]).filter(r => own !== '' && r.includes(own)))
+  return runs.size === 1 ? [...runs][0] : null
 }
 
 /** What the AI pointed at, as the line has it; unsure when it does not stand there whole, or reaches over two places. */
-function pointedValue(line: PointLine, pointed: string): PointValue {
+export function pointedValue(line: PointLine, pointed: string): PointValue {
   const [text, words] = [line.text, said(pointed)].map(t => t.replace(LINK_MARKS, '').trim())
   if (words === '' || words.length > L.evidence || words.includes(CELLS.trim()) || !spansOf(text, words).some(at => standsWhole(text, at))) return { kind: 'unsure' }
   const number = plainNumber(words)
   if (number !== null) return { kind: 'number', value: number }
-  const date = [...words.matchAll(DATE_RE)][0]?.[0] === words.replace(/日$/, '') ? dateFieldValue('date', words) : null
-  if (date) return { kind: 'date', value: date }
-  if (CODE.test(words)) return { kind: 'code', value: words }
+  // With a time or a weekday it is kept as it stands: nobody said that the day alone was asked for.
+  const date = dayIn(words)
+  if (date?.rest === '') return { kind: 'date', value: date.day }
+  const code = wholeCode(words)
+  if (code !== null) return { kind: 'code', value: code }
   const raw = rawWords(line.raw.replace(LINK_MARKS, ''), words)
   return raw === null ? { kind: 'unsure' } : { kind: 'text', value: raw }
 }
@@ -512,12 +529,23 @@ export function pointMaterial(target: string, items: readonly PointItem[], page:
   }
 }
 
+export type ByAi = 'whole' | 'part'
 /**
  * One item's value and the line it was read from (outside text, for the person's screen alone; null when unsure). `around`:
  * the whole line, and the words above the value that may be its heading (outside text too): only to judge what the value is,
  * never shown or handed on.
  */
-export interface Pointed { value: PointValue; line: string | null; around?: { line: string; over: string[] } }
+export interface Pointed {
+  value: PointValue; line: string | null; around?: { line: string; over: string[]; /** Over any place of the line: whether the line may be shown. */ row?: string[] }
+  /** Of a company's Skill (browser-part-read.ts): the AI's reading, which the app could not make sure of itself. `part`: something else stands with the words in their place. */
+  byAi?: ByAi
+  /** With `byAi`: what a procedure's words could put right (`words`), or how the value itself is written (`value`). */
+  byAiCause?: 'words' | 'value'
+  /** The same, where the value's own line says no number: the nearest ones before and after it, each with its heading alone (outside text, for the person's card). */
+  numbers?: string[]
+  /** The same: unread, for the page has two rows with the thing's number. */
+  twice?: true
+}
 
 /**
  * What stands above the pointed words and may head them: the top of their column, in rows of the same width and, for a table
@@ -542,7 +570,7 @@ function headsOver(page: PointPage, line: PointLine, words: string): string[] {
 }
 
 /** `Pointed.around` of a value read at these words. */
-export const aroundOf = (page: PointPage, line: PointLine, words: string) => ({ line: line.text.replace(LINK_MARKS, ''), over: headsOver(page, line, words) })
+export const aroundOf = (page: PointPage, line: PointLine, words: string) => ({ line: line.text.replace(LINK_MARKS, ''), over: headsOver(page, line, words), row: [...new Set(line.raw.split(CELLS).flatMap(p => headsOver(page, line, p)))] })
 
 /** The line as evidence: whole, or the part around the pointed words. */
 export function evidence(line: string, words: string): string {
@@ -552,8 +580,8 @@ export function evidence(line: string, words: string): string {
   return text.slice(from, from + L.evidence)
 }
 
-/** A line the AI pointed at and the words on it. */
-export interface PointedPlace { line: PointLine; words: string; plain: boolean }
+/** A line the AI pointed at and the words on it. `means`: what it takes them for, where it was asked to say (one of the choices, a day whose year is not written). */
+export interface PointedPlace { line: PointLine; words: string; plain: boolean; means?: string }
 /** Where the AI pointed for each item (null: nowhere, twice, or no such line); null when its answer is not in its form at all. `plain`: its word that nothing changes how a number there is read. */
 export function pointedPlaces(text: string, items: number, page: PointPage): Array<PointedPlace | null> | null {
   let v: unknown
@@ -561,10 +589,10 @@ export function pointedPlaces(text: string, items: number, page: PointPage): Arr
   const given = (v as { answers?: unknown } | null)?.answers
   if (!Array.isArray(given)) return null
   return Array.from({ length: items }, (_, i) => {
-    const own = given.filter(a => (a as { item?: unknown } | null)?.item === i + 1) as Array<{ line?: unknown; words?: unknown; altered?: unknown }>
+    const own = given.filter(a => (a as { item?: unknown } | null)?.item === i + 1) as Array<{ line?: unknown; words?: unknown; altered?: unknown; means?: unknown }>
     const [a] = own
     const line = own.length === 1 && Number.isSafeInteger(a.line) ? page.lines[(a.line as number) - 1] : undefined
-    return line && typeof a.words === 'string' ? { line, words: a.words, plain: a.altered === false } : null
+    return line && typeof a.words === 'string' ? { line, words: a.words, plain: a.altered === false, ...(typeof a.means === 'string' ? { means: a.means } : {}) } : null
   })
 }
 

@@ -13,7 +13,10 @@
  *   **Ordered before the cap** (production 2026-11-27: a row's popup menu, appended last in the page, got no ref): an open
  *   overlay's elements first (a menu, listbox, dialog, popover, a popper / portal container, a floating layer new since the
  *   previous snapshot), then what is on the screen, then the rest in document order, what is behind an open modal last;
- *   the refs follow that order, and an element an open overlay covers (or behind an open modal) gets no mark.
+ *   an element an open overlay covers (or behind an open modal) gets no mark.
+ * - A ref is given once: an element that is still the same (its role, name, row's words, link and the page's address) keeps
+ *   it, anything else gets a number never given before, in this document or (`browserSnapshotFrom`) one before it. So a
+ *   number remembered from an earlier screen means what it meant then, or nothing.
  * - The element scripts find an element by its number in that list, and answer null when it is gone (another page).
  * - Before acting on a number they check the element is still what the snapshot showed — its role, its name and the words of
  *   the row it sits in — and, for a press, that it is itself on top where it is pressed; a press by position compares the
@@ -37,8 +40,18 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
   const MAX_TEXT = ${L.pageText}, MAX_EL = ${L.elements}, MAX_NAME = ${L.name}, MAX_OPTIONS = ${L.options}
   const MAX_CLICKABLE = ${L.clickables}, MAX_SCAN = ${L.clickableScan}, MAX_POOL = ${L.elementPool}, SCAN_TAIL = ${L.scanTail}
   const vw = window.innerWidth, vh = window.innerHeight
-  const refs = []
+  // The elements of this snapshot by their number (numberOf): a number not in this one is no element's.
+  const refs = {}
   window.__acbBrowse = refs
+  const numbers = window.__acbNumbers = window.__acbNumbers || { next: 0, of: new WeakMap() }
+  const numberOf = (el, was) => {
+    const as = JSON.stringify([was.role, was.name, was.ctx, el.href ? String(el.href) : '', location.href])
+    const had = numbers.of.get(el)
+    if (had && had.as === as) return had.ref
+    const ref = numbers.next++
+    numbers.of.set(el, { as, ref })
+    return ref
+  }
   // The positioned layers the previous snapshot of this document saw (null on its first: nothing counts as new then).
   const seenLayers = window.__acbLayers || null
   const clean = s => String(s == null ? '' : s).replace(/\\s+/g, ' ').trim().slice(0, MAX_NAME)
@@ -319,13 +332,11 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
   const elements = []
   for (const c of chosen) {
     const el = c.el
-    const ref = refs.length
-    refs.push(el)
     let item
-    if (c.item) item = { ref, role: 'item', name: c.item.name, logLabel: controlLabel(el) }
+    if (c.item) item = { role: 'item', name: c.item.name, logLabel: controlLabel(el) }
     else {
       const role = roleOf(el)
-      item = { ref, role, name: nameOf(el, role), logLabel: logLabelOf(el, role) }
+      item = { role, name: nameOf(el, role), logLabel: logLabelOf(el, role) }
       if (role === 'link') item.href = el.href
       if (role === 'button') item.sends = sendsOf(el)
       if (role === 'textbox') item.value = clean(el.isContentEditable ? el.innerText : el.value)
@@ -381,8 +392,20 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
   const seen = new Map()
   // How many listed elements share a role and a name: one with no context words and a twin cannot be told apart from it.
   const twins = new Map()
+  // Every shown element with the same name (whatever its role, and whether it can be used now): those are the ones the
+  // operator needs a row's words for. An empty name is no name.
+  const names = new Map()
+  for (const e of elements) if (e.name) names.set(e.name, (names.get(e.name) || 0) + 1)
   for (let i = 0; i < chosen.length; i++) {
-    seen.set(chosen[i].el, { role: elements[i].role, name: elements[i].name, ctx: ctxKey(chosen[i].el) })
+    const el = chosen[i].el, context = contextOf(el)
+    const was = { role: elements[i].role, name: elements[i].name, ctx: context ? hashOf(textOf(context)) : null }
+    seen.set(el, was)
+    if ((names.get(elements[i].name) || 0) > 1 && context) {
+      const row = clean(textOf(context))
+      if (row) elements[i].row = row
+    }
+    elements[i].ref = numberOf(el, was)
+    refs[elements[i].ref] = el
     if (elements[i].disabled) continue
     const k = elements[i].role + '\u0000' + elements[i].name
     twins.set(k, (twins.get(k) || 0) + 1)
@@ -770,6 +793,11 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
   })()
   return JSON.stringify({ address: location.href, title: document.title, text: text.slice(cutFrom, cutFrom + MAX_TEXT), truncated: text.length > MAX_TEXT, textBefore: cutFrom, textAfter: Math.max(0, text.length - cutFrom - MAX_TEXT), elements, omitted: pool.length - chosen.length, viewport: [vw, vh], signIn, framesUnread })
 })()`
+
+/** The snapshot, with no number below `next`: what the documents before this one gave, their elements keep for good. */
+export const browserSnapshotFrom = (next: number): string => `window.__acbNumbers = window.__acbNumbers || { next: 0, of: new WeakMap() };
+window.__acbNumbers.next = Math.max(window.__acbNumbers.next, ${JSON.stringify(next)});
+${BROWSER_SNAPSHOT_SCRIPT}`
 
 /**
  * The hit-test of a press by position (a point of the viewport, CSS pixels) or of typing without a ref (the focused

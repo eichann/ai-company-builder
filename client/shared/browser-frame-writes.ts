@@ -33,7 +33,7 @@ import { BROWSER_WORDS } from './browser-operation'
 import { BROWSER_WRITE_CARD_WORDS, OWN_VALUES_MAX, type BrowserWriteView } from './browser-line-writes'
 import { BROWSER_ANSWER_PROBLEM_WORDS, BROWSER_STOP_WORDS, DRAFT_FIX_WORDS, stopQuestion, type BrowserAnswerProblem, type BrowserStopNext } from './browser-operator-trail'
 import {
-  BROWSER_BROWSE_LIMITS, BROWSER_BROWSE_STOPS, OPERATOR_ACTION_LINES, OPERATOR_FILL_LINE, OPERATOR_MEMO_KEYS, OPERATOR_OUTSIDE_LINE, OPERATOR_REASON_LINE, OPERATOR_SCREEN_LINES, browseHeading, framesUnreadOnCard, operatorReason, pageMaterial, parseBrowseAnswer,
+  BROWSER_BROWSE_LIMITS, BROWSER_BROWSE_STOPS, OPERATOR_ACTION_LINES, OPERATOR_FILL_LINE, OPERATOR_LINK_LINE, OPERATOR_MEMO_KEYS, OPERATOR_OUTSIDE_LINE, OPERATOR_REASON_LINE, OPERATOR_SCREEN_LINES, browseHeading, framesUnreadOnCard, operatorReason, pageMaterial, parseBrowseAnswer,
   type BrowserAttachAction, type BrowserBrowseAction, type BrowserBrowseStop, type BrowserFieldHeading, type BrowserBrowseHistoryEntry, type BrowserPageSnapshot, type BrowserPageWords,
 } from './browser-browse'
 
@@ -788,7 +788,7 @@ export type WorkAnswer =
   /** A file the person sends into a file field (a write run's work only). */
   | BrowserAttachAction
   /** The preview's plan for the card: what will be done, who else is affected, the key values read, and (ad hoc) the frames. */
-  | { do: 'plan'; summary: string; affects: string; values: WorkPlanValue[]; writes: AdhocPlanWrite[] | null; unread: number[] }
+  | { do: 'plan'; summary: string; affects: string; values: WorkPlanValue[]; writes: AdhocPlanWrite[] | null; /** Of a procedure's writes, those of this time and how often; absent: not said. */ times?: PlanTimes[]; unread: number[] }
   /** Done writing: the summary for the card, the headings not read, what the operator checked (AI が確かめた). */
   | { do: 'done'; result: string; unread: number[]; checks: WorkCheck[]; comparedName: string | null }
   /**
@@ -840,10 +840,33 @@ export type AdhocPlanWrite = Omit<BrowserSkillWrite, 'query'>
  * plan's frames are checked with the declaration's own rules and the ad-hoc one (every path begins with a literal); a Skill
  * run's plan names none (the server's frames are the only ones).
  */
-export function parseWorkAnswer(text: string, ctx: { snapshot: BrowserPageSnapshot | null; items: number; phase: 'preview' | 'work'; adhoc: boolean; domain: string; files?: number }): { answer: WorkAnswer; notes?: string; reason?: string; unlisted?: string } | { problem: string } {
+export interface PlanTimes { frame: number; times: number }
+/** Each of the procedure's writes at most once, for as often as it may still go; null: not in that form. */
+function planTimesOf(v: unknown, frames: readonly Pick<WorkFrame, 'frame' | 'left'>[]): PlanTimes[] | null {
+  if (!Array.isArray(v) || v.length === 0) return null
+  const out: PlanTimes[] = []
+  for (const w of v) {
+    if (!isMap(w) || !answerHasOnly(w, ['frame', 'times'])) return null
+    const f = frames.find(x => x.frame === w.frame)
+    if (!f || out.some(o => o.frame === f.frame) || !Number.isSafeInteger(w.times) || (w.times as number) < 1 || (w.times as number) > f.left) return null
+    out.push({ frame: f.frame, times: w.times as number })
+  }
+  return out
+}
+
+export function parseWorkAnswer(text: string, ctx: { /** A procedure's writes; `counted`: something goes on by how it ends, so a plan has to say how many it means. */ frames?: readonly Pick<WorkFrame, 'frame' | 'left'>[] | null; counted?: boolean; /** The work's own count (`WORK_SENDS`): `owed` until an answer has said it; `said`: said again, it changes nothing. */ sends?: 'owed' | 'said'; snapshot: BrowserPageSnapshot | null; items: number; phase: 'preview' | 'work'; adhoc: boolean; domain: string; files?: number }): { answer: WorkAnswer; notes?: string; reason?: string; unlisted?: string; sends?: PlanTimes[] } | { problem: string } {
   let v: unknown
   try { v = JSON.parse(text.trim()) } catch { return { problem: 'not-json' } }
   if (!isMap(v) || typeof v.do !== 'string') return { problem: 'shape' }
+  if (ctx.sends) {
+    const { sends: said, ...rest } = v
+    const got = parseWorkAnswer(JSON.stringify(rest), { ...ctx, sends: undefined })
+    if (ctx.sends === 'said' || 'problem' in got) return got
+    // Stopping before anything was sent owes no count.
+    if (said === undefined && got.answer.do === 'stop') return got
+    const sends = planTimesOf(said, ctx.frames ?? [])
+    return sends ? { ...got, sends } : { problem: 'sends' }
+  }
   const notes = v.notes === undefined ? undefined : clean(v.notes, BROWSER_BROWSE_LIMITS.notes)
   if (notes === null) return { problem: 'notes' }
   const reason = operatorReason(v.reason)
@@ -877,8 +900,11 @@ export function parseWorkAnswer(text: string, ctx: { snapshot: BrowserPageSnapsh
       const parsed = browserSkillDeclarationFrom({ domain: ctx.domain, writes: v.writes })
       if (!parsed.ok || browserAdhocWritesProblem(parsed.declaration.writes)) return { problem: 'plan-writes' }
       writes = parsed.declaration.writes.map(w => ({ method: w.method, path: w.path, max: w.max, fields: { ...w.fields } }))
-    } else if (v.writes !== undefined && v.writes !== null) return { problem: 'plan-writes' }
-    return withNotes({ do: 'plan', summary, affects, values, writes, unread })
+    }
+    const none = v.writes === undefined || v.writes === null
+    const times = ctx.adhoc || none ? null : planTimesOf(v.writes, ctx.frames ?? [])
+    if (!ctx.adhoc && (none ? ctx.counted : !times)) return { problem: 'plan-writes' }
+    return withNotes({ do: 'plan', summary, affects, values, writes, ...(times ? { times } : {}), unread })
   }
   if (v.do === 'done') {
     if (ctx.phase !== 'work' || !answerHasOnly(v, ['do', 'result', 'unread', 'checks', 'compared_name'])) return { problem: 'done' }
@@ -1016,8 +1042,10 @@ export function workPlanPromiseValues(values: readonly WorkPlanValue[], person: 
 }
 /** When the operator may stop: these only (incident 2026-11-27: four stops, half of them on words the prompt itself gave). */
 const WORK_STOP_WHEN = (work: boolean) => `stop は、ログインが要る（need-login）、頼まれたものがない（not-found）、${work ? 'writes に「分からない」（blocked）、' : ''}どこにも答えのない分かれ道（need-person。question は「はい」で進められる問い）のときだけ。person.said と steps がぶつかるときは、書く前に一度だけ need-person で聞く。ほかは手順に沿って進める。`
-const COMMON_LINES = [OPERATOR_OUTSIDE_LINE, ...OPERATOR_SCREEN_LINES, OPERATOR_REASON_LINE]
-const WORK_INTRO = (what: string) => `あなたは会社が登録したサイトで${what}係。毎回 JSON と画面の画像を受け取り、次の1つの JSON だけを返す。`
+const COMMON_LINES = [OPERATOR_LINK_LINE, OPERATOR_OUTSIDE_LINE, ...OPERATOR_SCREEN_LINES, OPERATOR_REASON_LINE]
+/** What a fresh operator is told it gets; one that stays is told its own way (browser-operator-session.ts). */
+export const WORK_GETS_BOTH = '毎回 JSON と画面の画像を受け取り'
+const WORK_INTRO = (what: string) => `あなたは会社が登録したサイトで${what}係。${WORK_GETS_BOTH}、次の1つの JSON だけを返す。`
 
 /**
  * The plan's card is where the person sees what goes in, once: a value left out of it is asked about later, a second press
@@ -1032,9 +1060,9 @@ export const BROWSER_OPERATOR_WORK_PREVIEW_PROMPT = [
   ...OPERATOR_ACTION_LINES,
   '{"do":"plan","summary":"<これからすること>","affects":"<ほかに影響する人・もの>","values":[{"label":"<欄の見出し>","value":"<入れる値>"}],"writes":<下>,"unread":[<読めなかった items の番号>]}',
   WORK_STOP_LINE,
-  '下見なので読むだけ。変えるボタンは押さない。',
+  '下見なので読むだけ。変えるボタンやリンクは押さない。',
   WORK_PLAN_VALUES_LINE,
-  'writes は frames が null のときだけ [{"method":"POST|PUT|PATCH|DELETE","path":"/<決まった語で始まる。数字は {n}、ほかの1区切りは {x}>","max":<1〜20>}]。書く画面を下見で開き、送るボタンの sendsTo（そのボタンの送り先）のとおりに書く。sendsTo に _method があれば "fields":{"_method":"<その値>"} も足す。',
+  'writes は frames が null のときだけ [{"method":"POST|PUT|PATCH|DELETE","path":"/<決まった語で始まる。数字は {n}、ほかの1区切りは {x}>","max":<1〜20>}]。書く画面を下見で開き、送るボタンの sendsTo（そのボタンの送り先）のとおりに書く。sendsTo に _method があれば "fields":{"_method":"<その値>"} も足す。frames があれば、今回送る物だけを [{"frame":<frames の番号>,"times":<今回送る回数>}]。',
   WORK_SOURCE_LINE(false),
   WORK_STOP_WHEN(false),
   ...COMMON_LINES,
@@ -1176,6 +1204,8 @@ export function workMaterial(input: {
   history: readonly BrowserBrowseHistoryEntry[]
   /** Each held write so far: the kept ones, then the ones still being sent (`sending`). */
   writes: readonly WorkWriteSeen[]
+  /** It has not said yet how many writes this time is about, and nothing the person pressed says it (`WORK_SENDS`). */
+  owesSends?: boolean
   notes: string
   round: number
   /** The run's budget of steps (the server's answer: browser-run-budget.ts). */
@@ -1203,6 +1233,7 @@ export function workMaterial(input: {
     },
     steps: input.steps === null || input.steps === '' ? null : input.steps,
     ...(input.phase === 'work' && input.personSends?.length ? { send: WORK_PERSON_SENDS } : {}),
+    ...(input.phase === 'work' && input.owesSends ? { count: WORK_SENDS } : {}),
     ...(input.phase === 'work' ? { plan: input.plan ? { summary: input.plan.summary, affects: input.plan.affects, values: input.plan.values.map(v => ({ label: v.label, value: theirs(v.value) ? v.value : carried(v.value) })) } : null } : {}),
     request: input.skill ? null : input.request,
     items: input.items.map((heading, i) => ({ number: i + 1, heading: o(heading) })),
@@ -1233,6 +1264,12 @@ export function workMaterial(input: {
  * ended the work before the press that brings the card up).
  */
 export const WORK_PERSON_SENDS = '画面の送るボタンは、steps に本人が押すとあっても、あなたが押してよい。送る前にアプリが止めて、本人に見せる。'
+
+/**
+ * A procedure that starts without a card: how many writes are meant this time is said before the first act, by the operator,
+ * and counted at the end. Said once; it cannot be lowered later.
+ */
+export const WORK_SENDS = 'この答えにだけ、今回送る物と回数を "sends":[{"frame":<frames の番号>,"times":<回数>}] で足す（"do" などと同じ段に書く）。person・steps・request から、今回する分を全部数える。frames の left は上限で、今回の回数ではない。'
 
 /**
  * How the operator puts one of the work's files into the page (fixed words): the person sees each file on the card and
@@ -1483,6 +1520,8 @@ export const BROWSER_WORK_CARD_WORDS = {
   plan: 'これからすること（AI が下見して書いたものです）',
   affects: (s: string) => `ほかに影響する人・もの：${s}`,
   does: (times: ReadonlyArray<readonly [string, number]>) => `サイトへ書くこと：${times.map(([what, n]) => `${what} ${n}回まで`).join('、')}`,
+  /** Of what may be written, what this time is about: the person presses for this many. */
+  thisTime: (times: ReadonlyArray<readonly [string, number]>) => `今回：${times.map(([what, n]) => `${what} ${n}回`).join('、')}`,
   /** One of a run's writes by its place among them: the same name where it is spoken of without its address. */
   frameAt: (i: number, all: number) => (all > 1 ? `${i + 1}つ目の書く先` : '書く先'),
   /** What a write sent on ［任せる］ alone carries: its fixed fields and the fields that take a promised value (a `_method` is said as what is done). */
@@ -1670,10 +1709,10 @@ export function workCardButtons(view: Partial<Pick<BrowserWriteView, 'next' | 'f
  * The plan card's sentences: what will be done, who else is affected, what is done at the site and how many times at most.
  * A write no card asks about again (not `confirm: person`) says here what it carries: ［任せる］ is the last look at it.
  */
-export function workPlanSentences(input: { summary: string; affects: string; frames: readonly WorkFrame[] }): string[] {
+export function workPlanSentences(input: { summary: string; affects: string; frames: readonly WorkFrame[]; times?: readonly PlanTimes[] }): string[] {
   const times = new Map<string, number>()
   for (const f of input.frames) times.set(browserSkillWriteDoes(f), (times.get(browserSkillWriteDoes(f)) ?? 0) + f.max)
-  return [input.summary, ...(input.affects.trim() ? [CW.affects(input.affects)] : []), ...(times.size > 0 ? [CW.does([...times])] : []),
+  return [input.summary, ...(input.affects.trim() ? [CW.affects(input.affects)] : []), ...(times.size > 0 ? [CW.does([...times])] : []), ...(input.times ? [CW.thisTime(input.times.flatMap(t => { const f = input.frames.find(x => x.frame === t.frame); return f ? [[browserSkillWriteDoes(f), t.times] as const] : [] }))] : []),
     ...input.frames.flatMap((f, i) => (f.confirm === 'person' || CW.carries(f) === '' ? [] : [`${CW.frameAt(i, input.frames.length)}の${CW.carries(f)}`]))]
 }
 /** Each frame whole — its address, its fixed fields, its count — and where the run reads after it: what the plan's check needs, folded. */

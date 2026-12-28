@@ -8,6 +8,7 @@ import { useSettledPress } from '../../../shared/hooks/useSettledPress'
 import { BROWSER_REQUEST_PRESSES } from '../../../../../shared/core/browser-request'
 import { LIST_STATE_WORDS, LIST_WORDS as W, listCounts, listCountsWords, listForeignAtOnce, listProgressWords, listStateWords, listStopWords, listTableView, listVerb, type ListEdits, type ListRowState, type ListRowView, type ListTableView, type ListVerb } from '../../../../shared/browser-list'
 import { ALREADY_THERE_WORDS as THERE, type ListLook } from '../../../../shared/browser-already-there'
+import { BROWSER_WORK_CARD_WORDS } from '../../../../shared/browser-frame-writes'
 import { BROWSER_LIST_TOOL_WORDS as T, type BrowserListView } from '../../../../shared/browser-list-card'
 
 export interface BrowserListCardProps extends Omit<BrowserListView, 'leftOut' | 'busy'> {
@@ -204,7 +205,7 @@ const PHASE_STATE: Record<BrowserListView['phase'], InfoCardState> = { first: 'a
  * each row stands, in words; a stop says which row, why, and what to do.
  * Draws what it is given: the rules are shared/browser-list.ts, what may be sent is the server's.
  */
-export const BrowserListCard = memo(function BrowserListCard({ title, siteLabel, verb, table, edits, states, phase, person, ended, stop, first, look, accountUnchecked, cameBack = false, beside = [], respelled = [], chosen = [], leftOut = [], file, leaving, message, busy = false, onFirst, onSkip, onTakeBefore, onEdits, onPress, onCancel, onPause, onAnswer, onOpenSite, onGoOn, onOpenFile }: BrowserListCardProps) {
+export const BrowserListCard = memo(function BrowserListCard({ title, about, siteLabel, verb, table, edits, states, phase, person, ended, stop, first, look, accountUnchecked, cameBack = false, beside = [], respelled = [], chosen = [], leftOut = [], file, checking, leaving, message, busy = false, onFirst, onSkip, onTakeBefore, onEdits, onPress, onCancel, onPause, onAnswer, onOpenSite, onGoOn, onOpenFile }: BrowserListCardProps) {
   // A first row held for the member's press has gone nowhere yet, whatever the run calls it.
   const view = listTableView(table, edits, first?.places ? { ...states, [first.row]: { state: 'todo' } } : states, person)
   const v = listVerb(verb)
@@ -231,6 +232,11 @@ export const BrowserListCard = memo(function BrowserListCard({ title, siteLabel,
   const setGo = (row: number, go: boolean) => onEdits({ ...edits, go: { ...edits.go, [row]: go } })
   const done = view.rows.filter(r => r.state === 'done').length
   const sentUnseen = view.rows.filter(r => r.state === 'done' && r.is === 'unknown').length
+  const onPage = view.rows.flatMap(r => (r.page ? [r.page] : []))
+  const notOnPage = view.columns.map(c => c.label).filter(label => onPage.some(p => p.not.includes(label)))
+  const pageLine = onPage.length > 0 ? W.onPage(onPage.length, view.columns.map(c => c.label).filter(label => onPage.every(p => p.saw.includes(label)))) : ''
+  const alike = view.rows.filter(r => r.alike).map(r => nameOf(r.row))
+  const alikeLine = alike.length > 0 ? W.alike(alike) : ''
   const differs = view.rows.filter(r => r.is === 'person' && r.wait === 'unknown_write').map(r => nameOf(r.row))
   const odd = view.rows.filter(r => r.state === 'todo' && !r.before && (r.there === null || r.goes) && (person || r.there !== null ? r.alone !== null : r.odds.length > 0 || r.why !== null))
   const before = view.rows.filter(r => r.before).length
@@ -257,9 +263,9 @@ export const BrowserListCard = memo(function BrowserListCard({ title, siteLabel,
   const whole = !folds || wholeIn === phase
   const rows = whole ? view.rows : phase === 'finished' && !ended ? notIn : []
 
-  const line = phase === 'stopped' ? words && `${stop?.kind === 'person' ? `${words.headline}。` : ''}${words.note}`
+  const line = phase === 'stopped' ? words && `${stop?.kind === 'person' ? `${words.headline}。` : ''}${words.note}${checking ? W.checking : `${pageLine}${alikeLine}`}`
     : looking ? THERE.looking
-    : phase === 'finished' ? [...(ended ? [W.moved] : []), ...(sentUnseen > 0 ? [`${W.finishedUnseen(sentUnseen)}。`] : []), ...(differs.length > 0 ? [W.finishedDiffers(differs)] : []), ...(byYou.length > 0 ? [W.seenByYou(byYou)] : [])].join('') || undefined
+    : phase === 'finished' ? [...(ended ? [W.moved] : []), ...(checking ? [W.checking] : pageLine ? [pageLine] : []), ...(sentUnseen > 0 && !checking ? [`${W.finishedUnseen(sentUnseen)}。${alikeLine}`] : []), ...(differs.length > 0 ? [W.finishedDiffers(differs)] : []), ...(byYou.length > 0 ? [W.seenByYou(byYou)] : [])].join('') || undefined
       : phase === 'running' ? W.running(done, view.rows.length, v)
         : ownCard ? (ownCard.of === undefined ? W.first(ownCard.nth, view.rows.length, v) : W.eachOne(ownCard.nth, ownCard.of)) : choosing ? W.rest({ going: view.going, each: view.each, left: view.left - before }, v) : undefined
   const alerts: ReactNode[] = [
@@ -271,7 +277,7 @@ export const BrowserListCard = memo(function BrowserListCard({ title, siteLabel,
   ]
   const more = [
     ...(ownCard && ownCard.of === undefined ? [W.firstNote] : []), ...(phase === 'running' ? [W.runningNote] : []), ...(choosing ? [W.sameOnly, W.editNote] : []),
-    ...(respelled.length > 0 ? [W.respelled(respelled)] : []), ...(leftOut.length > 0 ? [W.leftOut(leftOut)] : []),
+    ...(respelled.length > 0 ? [W.respelled(respelled)] : []), ...(leftOut.length > 0 ? [W.leftOut(leftOut)] : []), ...(notOnPage.length > 0 ? [BROWSER_WORK_CARD_WORDS.notShown(notOnPage)] : []),
   ]
 
   // One of the two is the card's main button: the login first, going on once they came back.
@@ -285,7 +291,7 @@ export const BrowserListCard = memo(function BrowserListCard({ title, siteLabel,
           : phase === 'finished' && notIn.length > 0 && !ended ? <Button variant="primary" disabled={busy} onClick={onGoOn}>{W.retry}</Button> : undefined
   const others = <>
     {ownCard?.places && <Button disabled={busy} onClick={onSkip}>{W.skip(v)}</Button>}
-    {(ownCard || phase === 'running' || looking) && <Button disabled={busy && !looking} onClick={onPause}>{W.pause}</Button>}
+    {(ownCard || phase === 'running' || looking || checking) && <Button disabled={busy && !looking && !checking} onClick={onPause}>{W.pause}</Button>}
     {choosing && <Button disabled={busy} onClick={onCancel}>{W.cancel}</Button>}
     {stop?.kind === 'login' && (goOnFirst ? signIn : goOnSigned)}
     {stop?.kind === 'could-not' && (stop.account || stop.openSite) && <Button disabled={busy} onClick={onOpenSite}>{W.openSite}</Button>}
@@ -305,6 +311,7 @@ export const BrowserListCard = memo(function BrowserListCard({ title, siteLabel,
       }))}
       more={more.length > 0 ? more.map((m, i) => <p key={i} data-respelled={respelled.length > 0 && m === W.respelled(respelled) ? '' : undefined}>{m}</p>) : undefined}>
 
+      {about && <p data-for-record className="mt-2 break-words text-body text-text">{about.line}</p>}
       {ownCard && !ownCard.places && <p role="status" className="mt-2 flex items-center gap-1 text-body text-text"><CircleNotch size={15} weight="bold" aria-hidden className="animate-spin motion-reduce:animate-none" />{W.firstWorking}</p>}
 
       {choosing && odd.length > 0 && (
