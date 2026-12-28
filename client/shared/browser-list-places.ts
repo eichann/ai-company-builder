@@ -51,7 +51,9 @@ const saidBy = (p: ListPlace): readonly string[] => (typeof p.words === 'string'
 /** Whether the place holds the cell: by the words of a choice, else letter by letter. */
 export const listHolds = (p: ListPlace, cell: string): boolean => (typeof p.words === 'string' && sameWords(p.words, cell)) || ((typeof p.words !== 'string' || p.byValue === true) && listSame(p.values, [cell]))
 /** Two places that hold the same, for the site and for a person. */
-const alike = (a: ListPlace, b: ListPlace): boolean => listSame(a.values, b.values) && listSame(saidBy(a), saidBy(b))
+const alike = (a: ListPlace, b: ListPlace): boolean =>
+  // What a chosen option sends is the site's own name for it: any other code point is another option.
+  (typeof a.words === 'string' || typeof b.words === 'string' ? a.values.length === b.values.length && a.values.every((v, i) => browserValueText(v) === browserValueText(b.values[i])) : listSame(a.values, b.values)) && listSame(saidBy(a), saidBy(b))
 
 /** What the first rows' fields offered to choose from, by place. */
 export type ListChoices = Readonly<Record<string, FieldChoices>>

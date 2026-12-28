@@ -800,14 +800,15 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
     set(l, markThere(after, there, row => row in changed), { look: { state: 'seen', at: new Date(now()).toISOString(), pages, all, upTo, changed: { ...Object.fromEntries(past), ...changed } } })
   }
 
-  /** A row's values as they left, by column; not sent in this app run, as the table has them. A choice's is the words the person read. */
-  function sentCells(l: Live, row: number, cells: readonly string[]): (string | null)[] {
+  /** A row's values as they left, by column; not sent in this app run, as the table has them. A choice's is the words the person read, and its column is told to `chosen`. */
+  function sentCells(l: Live, row: number, cells: readonly string[], chosen: Set<number>): (string | null)[] {
     const places = Object.values(l.went.get(row) ?? {})
     if (places.length === 0) return [...cells]
     const said = (p: (typeof places)[number]): string => (typeof p.words === 'string' ? p.words : p.values[0])
     return l.kept.task.columns.map((c, i) => {
       const named = places.filter(p => p.label === c.label)
       const own = named.length > 0 ? named : places.filter(p => listSame(p.values, [cells[i]]))
+      if (own.some(p => typeof p.words === 'string')) chosen.add(i)
       return own.length > 0 && own.every(p => p.values.length === 1 && listSame([said(p)], [said(own[0])])) && (said(own[0]).trim() !== '' || cells[i].trim() === '') ? said(own[0]) : null
     })
   }
@@ -834,7 +835,9 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
     l.checking = null
     if (cut.signal.aborted || lists.get(l.owner.cardId) !== l) return
     if (!after) return
-    const asked = { columns: table.columns, labels: task.columns.map(c => c.label), rows: table.rows.map((cells, row) => sentCells(l, row, cells)), targets, before, after }
+    const chosen = new Set<number>()
+    const rows = table.rows.map((cells, row) => sentCells(l, row, cells, chosen))
+    const asked = { columns: table.columns, labels: task.columns.map(c => c.label), rows, chosen, targets, before, after }
     set(l, seenIn(l.kept.run, rowsSeenAfter(asked), rowsAlikeBefore(asked)))
   }
 

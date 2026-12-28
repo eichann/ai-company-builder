@@ -288,6 +288,13 @@ it('a table of days alone: a new day is seen, one that stood there however it wa
   assert.deepEqual([at('2027/1/25'), at('2027年2月1日'), at('2/1')], [1, 0, 0])
 })
 
+it('a column picked from a list is seen only by the chosen words: a counter after them is another choice', () => {
+  const columns = ['品名', '区分', '数']
+  const rows = [['机', '10', '3']]
+  const at = (shown: string, chosen?: ReadonlySet<number>) => Object.keys(rowsSeenAfter({ columns, rows, chosen, targets: [0], before: look(['一覧\nなし']), after: look([`一覧\n${columns.join('\t')}\n机\t${shown}\t3`], { 0: '机' }) })).length
+  assert.deepEqual([at('10枚'), at('10枚', new Set([1])), at('10', new Set([1]))], [1, 0, 1])
+})
+
 it('only a row the site took and nobody saw is said to be in: one refused, in doubt, or read as another value stays as it is', () => {
   const page = { saw: ['a', 'b'], not: [] } as unknown as OnPage
   const run = (now: ListRowNow) => seenIn({ ...startList({ columns: ['a', 'b'], rows: [['1', '2']] }, () => 'x'), states: { 0: now } }, { 0: page }).states[0]
