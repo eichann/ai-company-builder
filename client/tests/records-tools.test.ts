@@ -480,8 +480,9 @@ test('minutes_read hands each model what fits its context: a 1M-token model the 
   assert.equal(JSON.parse(standard.outs[0].slice(standard.outs[0].lastIndexOf('\n') + 1)).truncated, true)
 })
 
-test('modelHasLargeContext: the registry\'s 1M models and the chat default; Sonnet, Haiku, Codex\'s live catalog and anything unknown are standard', () => {
+test('modelHasLargeContext: the registry\'s 1M models and the chat default; the Sonnet alias, Haiku, Codex\'s live catalog and anything unknown are standard', () => {
   assert.equal(modelHasLargeContext('claude-code', 'opus-5-6'), true)
+  assert.equal(modelHasLargeContext('claude-code', 'sonnet-5-6'), true)
   assert.equal(modelHasLargeContext('claude-code', 'opus-5-5'), true)
   assert.equal(modelHasLargeContext('claude-code', 'fable-5'), true)
   assert.equal(modelHasLargeContext('claude-code', undefined), true)

@@ -1,5 +1,5 @@
-// Owner request 2026-12-23: Opus 5.6 is the default, but an organisation that keeps no data gets a 400 for it, and a new
-// model may not have reached an account. The member reads which model to choose, never the provider's English.
+// Owner request 2026-12-28: Sonnet 5.6 is the default; a new model may not have reached an account, and a chosen Opus
+// can require data retention. The member reads which model to choose, never the provider's English.
 // The error texts are what CLI 2.1.347 / 2.1.357 handed on (a local fake API answering 400 and 404).
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -10,7 +10,7 @@ import { AGENTS } from '../shared/agents/registry'
 import type { AgentConnection } from '../electron/agents/connection'
 
 const RETENTION = 'API Error: 400 In order to access this model, your organization or workspace must have data retention enabled.'
-const NO_MODEL = "There's an issue with the selected model (claude-opus-5-6[1m]). It may not exist or you may not have access to it. Run --model to pick a different model."
+const NO_MODEL = "There's an issue with the selected model (claude-sonnet-5-6). It may not exist or you may not have access to it. Run --model to pick a different model."
 
 async function run(chunks: unknown[], modelId?: string) {
   const inner = { createChatModel: () => new MockLanguageModelV3({ doStream: async () => ({ stream: simulateReadableStream({ chunks: chunks as never }) }) }) }
@@ -33,7 +33,7 @@ test('an account that cannot use the default model is told to choose the one eve
     const out = await run(chunks)
     assert.equal(out.error, modelUnavailableWords(undefined))
     assert.equal(out.text, '', 'the CLI\'s English is not the reply')
-    assert.match(out.error!, /「Opus 5\.6」を使えません.*「Opus 5\.5」を選んで/)
+    assert.match(out.error!, /「Sonnet 5\.6」を使えません.*「Opus 5\.5」を選んで/)
   }
 })
 
