@@ -148,7 +148,7 @@ export function createWindowWatch<View extends CoverView>({ windows, makeCover, 
      */
     before<T>(action: BrowserBrowseAction, page: () => { contents: unknown; ask(code: string): Promise<unknown> }, act: () => Promise<T>): Promise<T> {
       sync()
-      if (!ai || !watched || (action.do !== 'click' && action.do !== 'type' && action.do !== 'select')) return act()
+      if (!ai || !watched || (action.do !== 'click' && action.do !== 'type' && action.do !== 'select' && action.do !== 'drag')) return act()
       const show = async () => {
         const on = page()
         const at = 'ref' in action && action.ref !== undefined ? readBrowserPressPoint(await on.ask(browsePointScript(action.ref)))
@@ -157,8 +157,11 @@ export function createWindowWatch<View extends CoverView>({ windows, makeCover, 
         const view = target && covers.get(target.win)?.view
         if (!at?.ok || !target || !view) return
         const zoom = target.contents.getZoomFactor()
-        view.webContents.executeJavaScript(`go(${Math.round(Number(at.x) * zoom)},${Math.round(Number(at.y) * zoom)})`).catch(() => { /* closed */ })
+        const go = (x: number, y: number) => { view.webContents.executeJavaScript(`go(${Math.round(x * zoom)},${Math.round(y * zoom)})`).catch(() => { /* closed */ }) }
+        go(Number(at.x), Number(at.y))
         await glide()
+        // A drag: on to where it is let go, while it is made.
+        if (action.do === 'drag') go(action.toX, action.toY)
       }
       // A pointer that could not be drawn never keeps the work from being done.
       return show().catch(() => {}).then(act)

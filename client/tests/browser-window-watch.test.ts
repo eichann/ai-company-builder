@@ -92,6 +92,14 @@ void test('watched: the pointer goes there first, scaled by the window\'s zoom, 
   assert.deepEqual(w.order, ['brought', 'asked', 'go(15,30)', 'glide', 'act'])
 })
 
+void test('watched drag: the pointer goes to where it begins, then on to where it is let go', async () => {
+  const w = world()
+  w.watch.mode('ai')
+  w.watch.see()
+  await w.watch.before({ do: 'drag', x: 10, y: 20, toX: 30, toY: 40 }, w.page, w.act)
+  assert.deepEqual(w.order, ['brought', 'go(15,30)', 'glide', 'go(45,60)', 'act'])
+})
+
 void test('an empty window is not brought up; once a page has come in it, it is, once', async () => {
   const w = world()
   w.window.shown = false
