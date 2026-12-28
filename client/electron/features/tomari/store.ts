@@ -35,6 +35,10 @@ import {
 } from '../../../shared/tomari-file'
 import type { AgentSession } from '../../../shared/agent'
 import { tomariAfterRestart, tomariPutAwayAllowed, type TomariLinkedRecordStatus } from '../../../shared/tomari-requests'
+import {
+  emptyTomariWorkStoryLineNote, isTomariWorkStoryLineDay, readTomariWorkStoryLineNote, TOMARI_WORK_STORY_LINE_DECLINED_MAX,
+  TOMARI_WORK_STORY_LINE_KEY, tomariWorkStoryLineName, type TomariWorkStoryLineNote,
+} from '../../../shared/tomari-work-story-line'
 import { safeLog, type SafeLog } from '../../app-log'
 
 /** How the file read: as saved; restored from its backup (the broken one kept aside); or neither (とまり starts empty). */
@@ -325,6 +329,45 @@ export function createTomariStore(deps: TomariStoreDeps) {
       /** This person's とまり, or null once the sign-in changed (or the file could not be read). */
       read: (): TomariView | null => readAt(at),
 
+      /**
+       * The 「仕事の説明」 line may be shown today: its day is written before the tool answers (false in `offered`:
+       * already shown today, with the note as read). Null: the note is unreadable, newer, malformed or not writable —
+       * the line is never shown then.
+       */
+      offerWorkStoryLine(day: string): { offered: boolean; note: TomariWorkStoryLineNote } | null {
+        if (!isTomariWorkStoryLineDay(day)) return null
+        const outcome: { value: { offered: boolean; note: TomariWorkStoryLineNote } | null } = { value: null }
+        const changed = change(at, 'state', e => {
+          if (e.health !== 'ok') return false
+          const note = readTomariWorkStoryLineNote(e.state.extra[TOMARI_WORK_STORY_LINE_KEY])
+          if (!note) return false
+          if (note.shownDay === day) {
+            outcome.value = { offered: false, note }
+            return false
+          }
+          const next = { ...note, shownDay: day }
+          e.state = { ...e.state, extra: { ...e.state.extra, [TOMARI_WORK_STORY_LINE_KEY]: next } }
+          outcome.value = { offered: true, note: next }
+          return true
+        })
+        if (!changed) return outcome.value?.offered === false ? outcome.value : null
+        return outcome.value
+      },
+
+      /** The member said no to this work's 「仕事の説明」 line: its short name and day only, newest first. */
+      declineWorkStoryLine(rawName: string, day: string): boolean {
+        const name = tomariWorkStoryLineName(rawName)
+        if (!name || !isTomariWorkStoryLineDay(day)) return false
+        return change(at, 'state', e => {
+          if (e.health !== 'ok') return false
+          const note = readTomariWorkStoryLineNote(e.state.extra[TOMARI_WORK_STORY_LINE_KEY])
+          if (!note) return false
+          const declined = [{ name, day }, ...note.declined.filter(d => d.name !== name)].slice(0, TOMARI_WORK_STORY_LINE_DECLINED_MAX)
+          e.state = { ...e.state, extra: { ...e.state.extra, [TOMARI_WORK_STORY_LINE_KEY]: { ...note, declined } } }
+          return true
+        })
+      },
+
       /** Adds a message at the end of the conversation (a message with the same id is refused). */
       appendMessage(message: TomariMessage): boolean {
         const added = change(at, 'conversation', e => {
@@ -553,6 +596,15 @@ export function createTomariStore(deps: TomariStoreDeps) {
           // Both files checked before either changes: a newer app's file, or an older view, leaves everything as it was.
           if (entry.state.newer || entry.conversation.newer || expectRevision !== entry.revision) return false
           const before = { state: entry.state, conversation: entry.conversation }
+          // 「全部忘れる」 forgets the declined works' names, but not today's anti-repeat day: even then the line never
+          // comes twice in one day. A note this version cannot read (a newer one's included) stays untouched.
+          const extra = { ...entry.state.extra }
+          const workStoryLine = readTomariWorkStoryLineNote(extra[TOMARI_WORK_STORY_LINE_KEY])
+          if (workStoryLine) {
+            if (workStoryLine.shownDay) extra[TOMARI_WORK_STORY_LINE_KEY] = { ...emptyTomariWorkStoryLineNote(), shownDay: workStoryLine.shownDay }
+            else delete extra[TOMARI_WORK_STORY_LINE_KEY]
+          }
+          entry.state = { ...entry.state, extra }
           // The sessions the agent held stay retired, and the next turn starts afresh whatever the chat holds (design §4-2).
           const c = entry.conversation.value
           entry.conversation = { ...entry.conversation, value: {

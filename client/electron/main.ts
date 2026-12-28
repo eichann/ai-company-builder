@@ -949,6 +949,7 @@ const tomari = wireTomari(ipc, {
   recordTopics: createRecordViewsApi({ baseUrl: getServerApiUrl, cookies: session.cookies }).topics,
   insightsTool: insightsListProvider({ insights: c => insights.refreshNow(c) }),
   calendarTool: calendarUpcomingProvider({ upcoming: calendarApi.upcoming, account: session.userId }),
+  workStoriesOn: turn => turn?.features.workStories === true,
 })
 handedInWindows = tomari.windowStatus
 // What keeps a consultation from being put away (chat history, above): each fact from the part that owns it.

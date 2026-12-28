@@ -51,6 +51,7 @@ import { createTomariSettings } from './settings'
 import { createTomariStore, type TomariMemberStore } from './store'
 import { tomariRequestsProvider } from './tools'
 import { tomariTurnNarrowing } from './turn'
+import { tomariWorkStoryLineProvider } from './work-story-line-tool'
 
 export interface TomariWiring<E> {
   serverUrl: () => string
@@ -89,11 +90,13 @@ export interface TomariWiring<E> {
   recordTopics: ReturnType<typeof createRecordViewsApi>['topics']
   insightsTool: (companyId: string) => RecordToolProvider
   calendarTool: (companyId: string) => RecordToolProvider
+  /** Whether the company turned 「仕事の説明」 on, read from the turn the record tools are made for. */
+  workStoriesOn: (turn: { features: { workStories: boolean } } | undefined) => boolean
 }
 
 export function wireTomari<E extends IpcInvokeEvent>(ipc: IpcRegistrar<E, IpcMessageEvent>, {
   serverUrl, session, userDataDir, config, apiKey, claudeCli, shellEnv, aiAllowed, lifecycle, onSignOut, window, mainWindow, showsConsultation, notify, openPath, openCloud,
-  paths, chatHistory, turns, mouth, targets, starts, redeem, privateMarks, privateReads, makerOf, recordTopics, insightsTool, calendarTool,
+  paths, chatHistory, turns, mouth, targets, starts, redeem, privateMarks, privateReads, makerOf, recordTopics, insightsTool, calendarTool, workStoriesOn,
 }: TomariWiring<E>) {
   // Live or put away, without reading an archived body when the archive's index is read (many requests list titles).
   const consultationTitle = (companyId: string, sessionId: string) => chatHistory.history.titleOf(companyId, sessionId)
@@ -257,6 +260,8 @@ export function wireTomari<E extends IpcInvokeEvent>(ipc: IpcRegistrar<E, IpcMes
     changed: companyId => window.send('tomari:changed', { companyId }),
   })
   registerTomariReviewIpc(ipc, { review: tomariReview, redeem, isMainWindow: mainWindow.isWindow })
+  // 「仕事の説明にしませんか」: the feature switch is main's answer; the once-a-day note is とまり's own file.
+  const workStoryLine = tomariWorkStoryLineProvider({ store: tomariStore, workStoriesOn })
   // とまり's turn in the chat (T5's narrowing): its tools, its reads (気づき, 「頼んだこと」), 「伝える」 and its session (T10);
   // and the consultations it handed work to (T8).
   const tomariNarrowing = tomariTurnNarrowing({
@@ -281,6 +286,7 @@ export function wireTomari<E extends IpcInvokeEvent>(ipc: IpcRegistrar<E, IpcMes
       store: tomariStore, consultation: (c, id) => chatHistory.history.get(c, id),
       memo: async (c, s) => (await readValidMemo(chatHistory.handoffStore, c, s))?.markdown,
     },
+    workStoryLine,
     prepare: (request, agent) => tomariSession.prepare(request, agent),
     inputMessages: (conversationId, messages) => tomariSession.inputMessages(conversationId, messages),
     safetyRefused: conversationId => tomariSession.safetyRefused(conversationId),
