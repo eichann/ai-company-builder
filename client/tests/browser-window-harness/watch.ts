@@ -26,8 +26,8 @@ const writeResult = (value: unknown) => {
 }
 setTimeout(() => { writeResult({ error: 'the harness timed out' }); app.exit(1) }, 200_000)
 
-const PAGE = `<!doctype html><meta charset="utf-8"><title>架空の受付</title><style>body{margin:0;background:#fff;font-size:20px}button{position:absolute;left:120px;top:160px;width:200px;height:60px}</style>
-<button>確かめる</button><script>window.seen={down:0,key:0,clicks:[]};addEventListener('mousedown',e=>{seen.down++;seen.clicks.push([e.clientX,e.clientY,e.isTrusted,e.target.tagName])},true);addEventListener('keydown',()=>seen.key++,true)</script>`
+const PAGE = `<!doctype html><meta charset="utf-8"><title>架空の受付</title><style>body{margin:0;background:#fff;font-size:20px}button{position:absolute;left:120px;top:160px;width:200px;height:60px}#list{left:700px;top:400px}dialog{width:600px;height:300px;border:0}dialog::backdrop{background:rgb(0 0 0/.5)}input{position:absolute;left:60px;top:120px;width:300px;height:40px;outline:none}</style>
+<button id="list">一覧</button><button id="open">確かめる</button><dialog><input aria-label="件名"></dialog><script>document.getElementById('open').onclick=()=>document.querySelector('dialog').showModal();window.seen={down:0,key:0,clicks:[]};addEventListener('mousedown',e=>{seen.down++;seen.clicks.push([e.clientX,e.clientY,e.isTrusted,e.target.tagName])},true);addEventListener('keydown',()=>seen.key++,true)</script>`
 https.createServer({ key: fs.readFileSync(path.join(dir, 'key.pem')), cert: fs.readFileSync(path.join(dir, 'cert.pem')) }, (_req, res) => {
   res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' })
   res.end(PAGE)
@@ -64,38 +64,77 @@ async function main() {
   answer.before = await seen()
   acb.focus()
   await wait(500)
+  /** The window as the person sees it, off the screen itself: how much of the light is along its edges, and around a point of the page. */
+  const pictures: Record<string, string> = {}
+  const lit = (bitmap: Buffer, size: { width: number; height: number }, scale: number, x: number, y: number, half: number) => {
+    let n = 0
+    for (let py = Math.max(0, Math.round((y - half) * scale)); py < Math.min(size.height, (y + half) * scale); py++) {
+      for (let px = Math.max(0, Math.round((x - half) * scale)); px < Math.min(size.width, (x + half) * scale); px++) {
+        const i = (py * size.width + px) * 4
+        if (bitmap[i]! - bitmap[i + 2]! > 100) n++
+      }
+    }
+    return Math.round(n / (scale * scale))
+  }
+  const look = async (name: string, at: { x: number; y: number }) => {
+    const b = win.getContentBounds()
+    const file = path.join(dir, `${name}.png`)
+    execFileSync('screencapture', ['-x', `-R${b.x},${b.y},${b.width},${b.height}`, file])
+    const image = nativeImage.createFromPath(file)
+    const size = image.getSize()
+    const bitmap = image.toBitmap()
+    const scale = size.width / b.width
+    pictures[name] = image.resize({ width: 1000 }).toJPEG(80).toString('base64')
+    const edges = [[4, b.height / 2], [b.width - 4, b.height / 2], [b.width / 2, 4]] as const
+    return { edges: edges.map(([x, y]) => lit(bitmap, size, scale, x, y, 4)), pointer: lit(bitmap, size, scale, at.x + 10, at.y + 14, 24), away: lit(bitmap, size, scale, 300, 500, 40) }
+  }
+  const middleOf = (selector: string) => contents.executeJavaScript(`(r => ({ x: r.x + r.width / 2, y: r.y + r.height / 2 }))(document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect())`) as Promise<{ x: number; y: number }>
   let left = 0
   const watching = setInterval(() => { if (BrowserWindow.getFocusedWindow() !== acb) left++ }, 20)
 
   answer.entered = await handle.browse.enter(() => false)
   answer.covered = { layers: win.contentView.children.length, focusable: win.isFocusable() }
+  const signal = new AbortController().signal
+  const press = async (name: string) => {
+    const button = (await handle.browse.snapshot())!.elements.find(e => e.name === name)!
+    return handle.browse.act({ do: 'click', ref: button.ref }, signal)
+  }
+  await wait(800)
+  const shown: Record<string, unknown> = {}
+  const size = win.getContentSize()
+  shown.start = await look('start', { x: size[0]! / 2, y: size[1]! / 2 })
+  // Nobody asked to watch yet.
+  await press('一覧')
+  await wait(1200)
+  shown.unwatched = await look('unwatched', await middleOf('#list'))
+
   handle.focus()
   await wait(1500)
   answer.asked = { visible: win.isVisible(), focused: win.isFocused(), left }
+  // Between two actions it is where the last one was.
+  shown.stays = await look('stays', await middleOf('#list'))
 
-  const signal = new AbortController().signal
-  const page = (await handle.browse.snapshot())!
-  const button = page.elements.find(e => e.name === '確かめる')!
-  const pressed = await handle.browse.act({ do: 'click', ref: button.ref }, signal)
-  await wait(800)
-  answer.pressed = { outcome: pressed.outcome, ...(await seen()), left }
+  const before = await seen()
+  const pressed = await press('確かめる')
+  await wait(1200)
+  const now = await seen()
+  answer.pressed = { outcome: pressed.outcome, ...now, down: Number(now.down) - Number(before.down), clicks: (now.clicks as unknown[]).slice(-1), left }
+  shown.pressed = await look('pressed', await middleOf('#open'))
 
-  // What the AI is shown of it: the pixels along the left edge and the bottom middle, where the person sees the glow and the line.
+  // Into a field of the page's own modal dialog, which is over everything else the page holds.
+  const field = (await handle.browse.snapshot())!.elements.find(e => e.name === '件名')!
+  answer.typed = (await handle.browse.act({ do: 'type', ref: field.ref, text: '備品の購入' }, signal)).outcome
+  await wait(1200)
+  shown.dialog = await look('dialog', await middleOf('input'))
+  answer.shown = shown
+  answer.pictures = pictures
+
+  // What the AI is shown of it: nothing of the light, anywhere in the picture.
   const shot = (await handle.browse.screenshot((await handle.browse.snapshot())!))!
-  const picture = nativeImage.createFromBuffer(Buffer.from(shot.data)).toBitmap()
-  const pixel = (bitmap: Buffer, width: number, x: number, y: number) => [...bitmap.subarray((y * width + x) * 4, (y * width + x) * 4 + 3)]
-  answer.aiSees = { edge: pixel(picture, shot.width, 2, Math.floor(shot.height / 2)), corner: pixel(picture, shot.width, shot.width - 3, 2) }
+  const picture = nativeImage.createFromBuffer(Buffer.from(shot.data))
+  answer.aiSees = lit(picture.toBitmap(), picture.getSize(), 1, shot.width / 2, shot.height / 2, shot.width)
 
-  // What the person sees, taken off the screen itself.
   const bounds = win.getContentBounds()
-  const file = path.join(dir, 'screen.png')
-  execFileSync('screencapture', ['-x', `-R${bounds.x},${bounds.y},${bounds.width},${bounds.height}`, file])
-  const screen = nativeImage.createFromPath(file)
-  const size = screen.getSize()
-  const bitmap = screen.toBitmap()
-  answer.personSees = { edge: pixel(bitmap, size.width, 2, Math.floor(size.height / 2)), middle: pixel(bitmap, size.width, Math.floor(size.width / 2), Math.floor(size.height / 2)) }
-  answer.picture = screen.resize({ width: 640 }).toJPEG(60).toString('base64')
-
   const at = { x: bounds.x + 500, y: bounds.y + 300 }
   const beforePerson = await seen()
   personPresses(at.x, at.y)

@@ -15,6 +15,7 @@ void test('the AI has the window: a layer lies over its page and the window take
   assert.deepEqual([w.win.keyboard, w.win.resizable], [['not focusable'], false])
   assert.equal(view.options.webPreferences?.preload, undefined)
   assert.equal(view.options.webPreferences?.sandbox, true)
+  assert.equal(view.options.webPreferences?.backgroundThrottling, false, 'painted behind other windows too: it is made there')
   assert.doesNotMatch(String(view.options.webPreferences?.partition), /^acb-browser-/, 'not a session the site is in')
   await w.window.browse.leave()
   assert.deepEqual([layer(w.win).length, view.closed, w.win.keyboard.at(-1), w.win.resizable], [0, true, 'focusable', true])
@@ -57,6 +58,7 @@ void test('the site\'s second window is covered too, and its layer goes with it'
 /** The watch alone, over plain things: what goes first, the pointer or the action. */
 function world() {
   const order: string[] = []
+  const asked: string[] = []
   const page2 = { shown: true }
   const view: CoverView = {
     setBounds: () => {}, setBackgroundColor: () => {},
@@ -71,17 +73,36 @@ function world() {
     windows: () => [{ win, showing: { toWatch: () => { order.push('brought') } }, contents, shown: page2.shown }], makeCover: () => view,
     glide: async () => { order.push('glide') },
   })
-  const page = () => ({ contents, ask: async () => { order.push('asked'); return JSON.stringify({ ok: true, x: 10, y: 20 }) } })
+  const page = () => ({ contents, ask: async (code: string) => { order.push('asked'); asked.push(code); return JSON.stringify({ ok: true, x: 10, y: 20 }) } })
   const act = async () => { order.push('act'); return 'done' }
-  return { order, watch, page, act, window: page2 }
+  return { order, asked, watch, page, act, window: page2 }
 }
 
-void test('not watched: the action starts in the same call, and the page is asked nothing for a pointer', async () => {
+void test('not watched: the pointer goes there too, and the action starts in the same call, waiting for nothing', async () => {
   const w = world()
   w.watch.mode('ai')
   const done = w.watch.before({ do: 'click', ref: 1 }, w.page, w.act)
-  assert.deepEqual(w.order, ['act'])
+  assert.deepEqual(w.order, ['asked', 'act'], 'the page is asked before the action (which may leave it), not waited for')
   assert.equal(await done, 'done')
+  await until(() => w.order.length > 2)
+  assert.deepEqual(w.order, ['asked', 'act', 'go(15,30)'])
+})
+
+void test('not watched: what the page is asked for the pointer changes nothing in it and leaves the check of a press alone', async () => {
+  const w = world()
+  w.watch.mode('ai')
+  await w.watch.before({ do: 'click', ref: 1 }, w.page, w.act)
+  assert.equal(w.asked.length, 1)
+  assert.doesNotMatch(w.asked[0]!, /__acbAim|__acbClick|scroll|focus|dispatch/)
+})
+
+void test('an action at no place of its own leaves the pointer where it was; a scroll at a point takes it there', async () => {
+  const w = world()
+  w.watch.mode('ai')
+  for (const action of [{ do: 'key', key: 'Enter' }, { do: 'wait', seconds: 0 }, { do: 'back' }, { do: 'type', text: 'a' }, { do: 'scroll', to: 'down' }] as const) await w.watch.before(action, w.page, w.act)
+  assert.deepEqual(w.order, ['act', 'act', 'act', 'act', 'act'])
+  await w.watch.before({ do: 'scroll', to: 'down', x: 2, y: 4 }, w.page, w.act)
+  assert.ok(w.order.includes('go(3,6)'))
 })
 
 void test('watched: the pointer goes there first, scaled by the window\'s zoom, then the action', async () => {
@@ -127,14 +148,15 @@ void test('the person takes the window into their own hands: the next run is not
   w.watch.tookIt()
   w.watch.mode('ai')
   await w.watch.before({ do: 'click', ref: 1 }, w.page, w.act)
-  assert.deepEqual(w.order, ['brought', 'act'], 'brought up in the run they asked in, not in the next')
+  assert.deepEqual(w.order.filter(did => did === 'brought' || did === 'glide'), ['brought'], 'brought up in the run they asked in; the next neither is nor waits')
 })
 
 void test('the layer is ACB\'s own page: the design tokens\' colours, nothing fetched, still for reduced motion', () => {
   const page = watchCoverPage()
   assert.match(page, /prefers-reduced-motion:reduce/)
   assert.doesNotMatch(page, /https?:|src=|url\(/)
-  assert.ok(page.includes('#1264a3') && page.includes('#b5d3ee'), 'the primary colour and its pale tint')
+  assert.ok(page.includes('oklch(from #1264a3'), 'the light is the primary colour\'s')
+  assert.doesNotMatch(page, /visibility:hidden|display:none/, 'the pointer is there before the AI\'s first action')
 })
 
 void test('the pointer is drawn on the layer alone, never put into the site\'s page', async () => {

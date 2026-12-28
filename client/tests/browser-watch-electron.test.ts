@@ -1,7 +1,7 @@
 /**
  * The person watching the AI work in a site's window, measured in a real window (tests/browser-window-harness/watch.ts): the
- * keyboard never leaves ACB, their own press and key do not reach the page, the AI's press does, the AI's picture does not
- * hold the glow that the screen does.
+ * keyboard never leaves ACB, their own press and key do not reach the page, the AI's press does; the glow and the pointer are on
+ * the screen from the AI's start to its end, watched or not, and in none of the AI's pictures.
  */
 import test, { before } from 'node:test'
 import assert from 'node:assert/strict'
@@ -17,10 +17,12 @@ import { electronPath, skip } from './real-electron'
 const clientDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
 
 type Seen = { down: number; clicks: unknown[][]; width: number; height: number; shown: string }
+/** Points of the light along three edges, around the pointer's place, and where neither is. */
+interface Lit { edges: number[]; pointer: number; away: number }
 interface Result {
-  error?: string; typing: boolean; entered: boolean; picture: string; before: Seen; pressed: Seen & { outcome: string; left: number }
+  error?: string; typing: boolean; entered: boolean; before: Seen; pressed: Seen & { outcome: string; left: number }; typed: string
   covered: unknown; asked: unknown; personWhileAi: unknown; after: unknown; personAfter: { down: number; key: number }
-  aiSees: { edge: number[]; corner: number[] }; personSees: { edge: number[]; middle: number[] }
+  shown: Record<'start' | 'unwatched' | 'stays' | 'pressed' | 'dialog', Lit>; pictures: Record<string, string>; aiSees: number
 }
 let result: Result
 
@@ -86,11 +88,23 @@ test('the person\'s own press and key do not reach the page while the AI has it,
   assert.ok(result.personAfter.down > 0 && result.personAfter.key > 0, `the system's press and key do reach an uncovered page (else the measure above says nothing): ${JSON.stringify(result.personAfter)}`)
 })
 
-test('the glow is on the screen and not in the AI\'s picture', { skip }, () => {
-  console.log(`[watch screen.jpg] ${result.picture}`)
-  const white = (p: number[]) => p.every(v => v > 248)
-  assert.ok(white(result.aiSees.edge) && white(result.aiSees.corner), `the AI's picture is the page alone: ${JSON.stringify(result.aiSees)}`)
-  const [blue, , red] = result.personSees.edge as [number, number, number]
-  assert.ok(blue - red > 15, `the edge on the screen is tinted: ${JSON.stringify(result.personSees)}`)
-  assert.ok(white(result.personSees.middle), `the page shows through the layer: ${JSON.stringify(result.personSees)}`)
+for (const [stage, words] of [
+  ['start', 'as the AI takes the window, before its first action'],
+  ['unwatched', 'at what it pressed, though nobody pressed ［見る］'],
+  ['stays', 'still there between two actions, once ［見る］ is pressed'],
+  ['pressed', 'at the button it pressed'],
+  ['dialog', 'at the field it typed into, over the page\'s own modal dialog'],
+] as const) {
+  test(`on the screen: the bright frame, and the pointer ${words}`, { skip }, () => {
+    if (result.pictures[stage]) console.log(`[watch ${stage}.jpg] ${result.pictures[stage]}`)
+    const { edges, pointer, away } = result.shown[stage]
+    // Of the 8 x 8 points looked at on each edge, the frame's bright line is at least half.
+    assert.ok(edges.every(n => n >= 32), `the frame is bright on every side: ${JSON.stringify(result.shown[stage])}`)
+    assert.ok(pointer >= 100, `the pointer is there: ${JSON.stringify(result.shown[stage])}`)
+    assert.equal(away, 0, 'the page shows through elsewhere')
+  })
+}
+
+test('the AI\'s picture of the page holds neither the frame nor the pointer', { skip }, () => {
+  assert.equal(result.aiSees, 0)
 })
