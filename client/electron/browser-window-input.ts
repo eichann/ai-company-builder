@@ -18,7 +18,7 @@ type RealInput =
 export interface InputPage {
   /** The operator still has the window, nothing stopped the action, and this page, not gone on to another, is the one shown. */
   still(): boolean
-  readonly contents: { isDestroyed(): boolean; sendInputEvent(event: RealInput): void }
+  readonly contents: { isDestroyed(): boolean; sendInputEvent(event: RealInput): void; getZoomFactor(): number }
   readonly debugger: { command(method: string, params: Record<string, unknown>): Promise<boolean> }
 }
 
@@ -28,7 +28,11 @@ export interface InputPage {
  */
 function enter({ contents, still }: InputPage, events: readonly RealInput[]): boolean {
   if (!still()) return false
-  for (const event of events) if (!contents.isDestroyed()) contents.sendInputEvent(event)
+  // A point is the caller's in the page's CSS pixels; the shell takes it in the window's, which a zoomed window (⌘+ / ⌘−,
+  // kept per site) makes another: unscaled, the press lands on something other than what was checked.
+  const zoom = contents.getZoomFactor()
+  const placed = (event: RealInput): RealInput => ('x' in event ? { ...event, x: Math.round(event.x * zoom), y: Math.round(event.y * zoom) } : event)
+  for (const event of events) if (!contents.isDestroyed()) contents.sendInputEvent(placed(event))
   return true
 }
 

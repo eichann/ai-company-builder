@@ -742,6 +742,8 @@ export function createBrowserWindowShell(options: {
             const appStopped = [...stoppedNow]
             stoppedNow.clear()
             const window = pages.newlyShown()
+            // The one lasting trace of why nothing was done (a run's answers are not kept): fixed words only, nothing of the page.
+            if (r.outcome !== 'ok' || appStopped.length > 0) log.warn(`[browser] an action was not done as asked (do=${action.do} outcome=${r.outcome} why=${r.why ?? '-'} stopped=${appStopped.join(',') || '-'})`)
             return { ...r, ...(dialogs.length > 0 ? { dialogs } : {}), ...(appStopped.length > 0 ? { appStopped } : {}), ...(window ? { window } : {}) }
           }
           const failed = () => result({ outcome: 'failed' })
