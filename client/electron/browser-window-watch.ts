@@ -120,6 +120,8 @@ export function createWindowWatch<View extends CoverView>({ windows, makeCover, 
       if (ai) sync()
       else for (const { end } of [...covers.values()]) end()
     },
+    /** A window the site has just made: covered before it is on the screen. */
+    sync,
     /** The person's ［見る］: true when the AI has the window (it is then only shown, without the keyboard); false: theirs to use. */
     see(): boolean {
       if (!ai) return false
@@ -136,10 +138,7 @@ export function createWindowWatch<View extends CoverView>({ windows, makeCover, 
      * call. The point is only asked to draw with: `act` finds and checks its own place afterwards, as ever.
      */
     before<T>(action: BrowserBrowseAction, page: () => { contents: unknown; ask(code: string): Promise<unknown> }, act: () => Promise<T>): Promise<T> {
-      sync()
-      // A window the action had the site open is covered as soon as the action is over.
-      const run = () => act().finally(sync)
-      if (!ai || !watched || (action.do !== 'click' && action.do !== 'type' && action.do !== 'select')) return run()
+      if (!ai || !watched || (action.do !== 'click' && action.do !== 'type' && action.do !== 'select')) return act()
       const show = async () => {
         const on = page()
         const at = 'ref' in action && action.ref !== undefined ? readBrowserPressPoint(await on.ask(browsePointScript(action.ref)))
@@ -152,7 +151,7 @@ export function createWindowWatch<View extends CoverView>({ windows, makeCover, 
         await glide()
       }
       // A pointer that could not be drawn never keeps the work from being done.
-      return show().catch(() => {}).then(run)
+      return show().catch(() => {}).then(act)
     },
   }
 }

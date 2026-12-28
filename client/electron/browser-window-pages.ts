@@ -92,7 +92,7 @@ export interface SecondPage<Page extends SitePage> extends OperatedPage<Page> {
 /** One reading made ready in a page: `name` is called once and known to nobody before; `came`: it was answered. */
 interface HeldReading { readonly code: string; readonly name: string; came: boolean; readonly said: Promise<unknown> }
 
-export function createSitePages<Window extends SiteWindow<Page>, Page extends SitePage>({ contents, debugger: pageDebugger, state, refuse, closed, touch, usable, title, opensSecond, visible }: {
+export function createSitePages<Window extends SiteWindow<Page>, Page extends SitePage>({ contents, debugger: pageDebugger, state, refuse, closed, touch, usable, title, opensSecond, visible, secondMade }: {
   /** The window's own page and its gate. */
   contents: Page
   debugger: PageDebugger<Page>
@@ -110,6 +110,8 @@ export function createSitePages<Window extends SiteWindow<Page>, Page extends Si
   opensSecond: boolean
   /** The shell's windows are on the screen. */
   visible: boolean
+  /** A second window was just made, not yet on the screen. */
+  secondMade: () => void
 }) {
   /**
    * The site's own second window (a page or a picker it opens beside itself): one at a time, only while the operator has
@@ -234,6 +236,7 @@ export function createSitePages<Window extends SiteWindow<Page>, Page extends Si
         w.on('page-title-updated', event => event.preventDefault())
         w.on('closed', () => { if (second === page) { second = null; state.second = null } })
         // The AI's, whoever opened the first: behind every app's windows and without the keyboard. Out of sight when the shell's windows are.
+        secondMade()
         if (visible) page.showing.first()
       },
     }

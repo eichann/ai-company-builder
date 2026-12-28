@@ -46,8 +46,9 @@ void test('［見る］ while the AI has it: shown over the others without the k
 void test('the site\'s second window is covered too, and its layer goes with it', async () => {
   const w = await operated()
   const second = w.second('https://op.test/pick')
-  await w.window.browse.act({ do: 'wait', seconds: 0 }, new AbortController().signal)
+  // As soon as it is made: no action of the AI's has come since (a page may open it on its own time).
   assert.equal(layer(second.win).length, 1)
+  assert.deepEqual(second.win.keyboard, ['not focusable'])
   const view = layer(second.win)[0]!
   second.win.destroy()
   assert.equal(view.closed, true)

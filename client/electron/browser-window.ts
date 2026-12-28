@@ -219,12 +219,15 @@ export function createBrowserWindowShell(options: {
       const closed = () => state.contentsId !== contentsId || win.isDestroyed() || !state.site
       let browsing = false
       const browseReady = () => browsing && !closed() && !contents.isDestroyed() && state.mode === 'ai' && state.aiGateReady
+      // Set once the watch is there (below): no window is made before.
+      let secondMade = () => {}
       const pages = createSitePages<BrowserWindow, WebContents>({
         contents, debugger: pageDebugger, state, refuse, closed, touch, usable: browseReady,
         title: `${BROWSER_WORDS.section} — ${spec.site.host}${BROWSER_WORDS.siteWindowTitle}`,
         // Never beside a held window (`spec.loginFrom`): one window is what it promises to hold. Nor beside a look's, which presses nothing.
         opensSecond: !spec.loginFrom && !spec.look,
         visible: options.show !== false,
+        secondMade: () => secondMade(),
       })
       const { first, operated, inWorld } = pages
       beside = pages.beside
@@ -236,6 +239,7 @@ export function createBrowserWindowShell(options: {
           return [{ win, showing, contents }, ...(second ? [second] : [])]
         },
       })
+      secondMade = watch.sync
       win.on('focus', () => watch.tookIt())
       /**
        * The mode, and the proxy to match: entering `ai` the request rule and the frames' navigation
