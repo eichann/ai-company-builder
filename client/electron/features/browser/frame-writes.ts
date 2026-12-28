@@ -560,7 +560,7 @@ export function createFrameWriter(deps: FrameWriterDeps) {
           return fail
         }
       }
-      const fields = pressCardItems(frame, shape, deps.known, headings)
+      const fields = pressCardItems(frame, shape, deps.known, headings, held.page?.shown?.())
       // Each file under the target's heading for its field: its name, size, folder and date (and who may read it, when
       // only some may). A name the card cannot show as it is (a character that hides or turns text) is refused.
       const fileRows = (built?.files ?? []).map(f => (pressValueShowable(f.file.name) && pressValueShowable(f.file.folder) ? attachCardItem((frame.files as Record<string, string>)[f.field], f.file) : null))
@@ -623,7 +623,7 @@ export function createFrameWriter(deps: FrameWriterDeps) {
     let told: PressCardItem[] | null = null
     if (deps.frames.some(f => f.showAll && f.left > (f === frame ? 1 : 0))) {
       headings ??= (await held.page?.headings().catch(() => null)) ?? null
-      const rows = pressCardItems({ path: frame.path, showAll: true }, shape, deps.known, headings)
+      const rows = pressCardItems({ path: frame.path, showAll: true }, shape, deps.known, headings, held.page?.shown?.())
       told = rows && [...rows, ...attached]
     }
     // Its own names of its fields, where it leaves one empty and the person sees it on no card before it goes.

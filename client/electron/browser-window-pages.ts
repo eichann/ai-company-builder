@@ -8,6 +8,7 @@ import {
   browserHeldCallScript, browserHeldReadScript, browserHeldWaitScript, browserSnapshotFrom,
 } from '../shared/browser-browse-script'
 import { joinFieldHeadings, readBrowserFieldHeadings, readBrowserPageSnapshot, type BrowserActResult, type BrowserBrowseAction, type BrowserFieldHeading, type BrowserPageSnapshot } from '../shared/browser-browse'
+import { notePressed, noteShown, type ShownMemory } from '../shared/browser-shown-headings'
 import { BROWSER_CHOICES_SCRIPT, choicesAfter, readPageChoices, type ChoicesSeen, type PageChoices } from '../shared/browser-choices'
 import { BROWSER_ENTERED_TOOK_SCRIPT, browserEnteredFromScript, browserEnteringScript, enteringOf, readBrowserEntered, readBrowserEntering, type EnteredField } from '../shared/browser-entered'
 import type { HeldWritePage } from '../shared/browser-frame-writes'
@@ -133,6 +134,9 @@ export function createSitePages<Window extends SiteWindow<Page>, Page extends Si
   interface SeenDocument { headings: ReadonlyMap<string, BrowserFieldHeading> | null; ready: HeldReading[] }
   /** What the operator's use entered in each document so far, the documents in the order it met them (memory only: browser-entered.ts). */
   const entered = new Map<SeenDocument, readonly EnteredField[]>()
+  /** What stood under which heading on the screens shown in this use, and the last of them (memory only: browser-shown-headings.ts). */
+  const under: ShownMemory = new Map()
+  let lastShown: BrowserPageSnapshot['elements'] = []
   /** What the fields one chooses from offered when last looked at in the operator's use, by name (`choicesAfter`), and as each document last had them. */
   let choices: PageChoices = new Map()
   const choicesAt = new WeakMap<SeenDocument, PageChoices>()
@@ -372,6 +376,7 @@ export function createSitePages<Window extends SiteWindow<Page>, Page extends Si
         if (now) noteChoices(at, now)
         return now ? new Map(choices) : was.size === 0 && choices.size === 0 ? new Map() : null
       },
+      shown: () => [...under.values()],
       behind: () => !on.isDestroyed() && operated().contents !== on,
       gone: () => on.isDestroyed(),
       siteWindow: on !== contents,
@@ -395,6 +400,7 @@ export function createSitePages<Window extends SiteWindow<Page>, Page extends Si
       const entering = operatorGate?.hold && does ? enteringOf(does) : null
       const before = entering && readBrowserEntering(await inWorldNow(browserEnteringScript(entering), on))
       if (before) entered.set(at, before.fields)
+      if (does?.do === 'click' && does.ref !== undefined) notePressed(under, lastShown.find(e => e.ref === does.ref))
       makeReady(on)
       acting = on
       try { return await action() } finally {
@@ -421,6 +427,8 @@ export function createSitePages<Window extends SiteWindow<Page>, Page extends Si
       operatorGate = gate
       heldCodes = [BROWSER_FIELD_HEADINGS_SCRIPT, BROWSER_POINT_SCRIPT, BROWSER_ENTERED_TOOK_SCRIPT, BROWSER_CHOICES_SCRIPT, ...asks]
       entered.clear()
+      under.clear()
+      lastShown = []
       choices = new Map()
       // A press before this use is not one in it.
       lastInput = -Infinity
@@ -431,6 +439,7 @@ export function createSitePages<Window extends SiteWindow<Page>, Page extends Si
     end() {
       operatorGate = null
       entered.clear()
+      under.clear()
       closeSecond()
     },
     /** The page shown now, looked at: its numbers and points count until another one is shown. */
@@ -447,6 +456,7 @@ export function createSitePages<Window extends SiteWindow<Page>, Page extends Si
       if (offered) noteChoices(at, offered)
       if (fields && documents.get(page) === at) at.headings = joinFieldHeadings(at.headings, fields)
       shownDocument = at
+      if (shown) { noteShown(under, shown.elements); lastShown = shown.elements }
       return shown
     },
     /** What the fields one chooses from offered in the operator's use (kept until the next one begins). */

@@ -1086,3 +1086,20 @@ void test('a press is put where the page has the point, whatever the zoom of the
   assert.deepEqual(w.contents.inputs.map(i => [i.type, i.x, i.y]), ['mouseMove', 'mouseDown', 'mouseUp'].map(type => [type, Math.round(POINT.x * 1.25), Math.round(POINT.y * 1.25)]))
   await w.window.browse.leave()
 })
+
+void test('a held write\'s page tells the person\'s card what stood under which heading: the boxes as last seen and the choice pressed, of this use alone', async () => {
+  const { held, work } = holding()
+  const w = await operated(work)
+  const c = w.contents
+  const radio = (word: string) => `<x-radio style="cursor:pointer"><label><i tabindex="-1"></i>${word}</label></x-radio>`
+  const doc = realPage(c, `<div><div>品名</div><div><input></div></div><div><div>緊急度</div><div>${radio('通常')}${radio('至急')}</div></div>`)
+  doc.defaultView!.Element.prototype.getBoundingClientRect = () => ({ x: 10, y: 10, left: 10, top: 10, right: 30, bottom: 20, width: 20, height: 10 }) as DOMRect
+  doc.defaultView!.document.elementFromPoint = () => null
+  doc.querySelector('input')!.value = '継ぎ手'
+  const seen = (await w.window.browse.snapshot())!
+  await w.window.browse.act({ do: 'click', ref: seen.elements.find(e => e.name === '至急')!.ref }, go())
+  sends(c, '1', false)
+  await new Promise(resolve => setTimeout(resolve, 20))
+  assert.deepEqual(held[0].page!.shown!().map(s => `${s.heading}=${s.value}`), ['品名=継ぎ手', '緊急度=至急'])
+  w.window.close()
+})

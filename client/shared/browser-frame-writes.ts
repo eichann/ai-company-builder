@@ -4,7 +4,8 @@
  * press 「保存」: each write its page makes is **held** by the window, read here (method, path, the body's fields), matched
  * to one of the run's frames with the core's one rule (`browserFrameMismatch`), sent once by main under the server's
  * permit, and its answer handed back to the page. Pure: main's wiring (electron/features/browser/work.ts,
- * frame-writes.ts), the tool and tests import it. **Knows no site**: the frames are a company's data.
+ * frame-writes.ts), the tool and tests import { headingShownBy, type ShownUnder } from './browser-shown-headings'
+import it. **Knows no site**: the frames are a company's data.
  *
  * What may flow where:
  * - the page's text, the body's values and the site's answers: the operator (the page as it sees it) and the member's card
@@ -115,6 +116,8 @@ export interface HeldWritePage {
   entered?(): Promise<EnteredField[]>
   /** What its fields one chooses from offer now, a field it no longer has as the run last saw it (browser-choices.ts). Null: it had some, and does not answer. */
   choices?(): Promise<PageChoices | null>
+  /** What stood under which heading on the screens the operator was shown: for the person's card alone (browser-shown-headings.ts). */
+  shown?(): readonly ShownUnder[]
   /** Its window is open while the operator is shown another one: the page shown says nothing of this write. */
   behind(): boolean
   /** Its window is gone: what the site did with the write can be told from no page of it. */
@@ -369,6 +372,8 @@ export function pressMoneyText(value: string): string {
 }
 
 
+const FIELD_HEADING_SHOWN_MAX = 64
+
 /**
  * What the person's card shows of a held write to a `confirm: person` frame: the address's open parts (which record it
  * writes to), then every body field it carries that is bound or shown, in the order the page sent them, with the value as
@@ -376,8 +381,8 @@ export function pressMoneyText(value: string): string {
  * fields are left out; a field nobody can explain never gets here (the promise refused it first). Null when a value
  * cannot be shown as it is sent (`pressValueShowable`): such a write is refused, never pressed.
  */
-export function pressCardItems(frame: Pick<WorkFrame, 'path' | 'bind' | 'show' | 'showAll' | 'money'>, shape: HeldWriteShape, known: ReadonlyArray<{ label: string; value: string }> = [], headings: ReadonlyMap<string, BrowserFieldHeading> | null = new Map()): PressCardItem[] | null {
-  if (frame.showAll) return pressEveryField(frame, shape, known, headings)
+export function pressCardItems(frame: Pick<WorkFrame, 'path' | 'bind' | 'show' | 'showAll' | 'money'>, shape: HeldWriteShape, known: ReadonlyArray<{ label: string; value: string }> = [], headings: ReadonlyMap<string, BrowserFieldHeading> | null = new Map(), screen: readonly ShownUnder[] = []): PressCardItem[] | null {
+  if (frame.showAll) return pressEveryField(frame, shape, known, headings, screen)
   const own = (o: Readonly<Record<string, string>> | undefined, k: string) => o !== undefined && Object.prototype.hasOwnProperty.call(o, k)
   const money = new Set(frame.money ?? [])
   const items: PressCardItem[] = []
@@ -430,9 +435,10 @@ export function withoutSecrets(value: string): string {
  * name is another thing the person asked for, the row says it may be the wrong field, before all others. Any other field has
  * the site's own name and is marked as not the person's; a password's or a session's value is not shown. When the page could
  * not be asked (`asked` null) which field is a password's is not known: only a value the person gave is shown. Null when a
- * name or a value cannot be shown as it is sent: refused, never pressed.
+ * name or a value cannot be shown as it is sent: refused, never pressed. A field the page calls nothing also says which
+ * heading the same value stood under on screen (`screen`) — only where that value is one field's and under one heading.
  */
-function pressEveryField(frame: Pick<WorkFrame, 'path'>, shape: HeldWriteShape, known: ReadonlyArray<{ label: string; value: string }>, asked: ReadonlyMap<string, BrowserFieldHeading> | null): PressCardItem[] | null {
+function pressEveryField(frame: Pick<WorkFrame, 'path'>, shape: HeldWriteShape, known: ReadonlyArray<{ label: string; value: string }>, asked: ReadonlyMap<string, BrowserFieldHeading> | null, screen: readonly ShownUnder[]): PressCardItem[] | null {
   const headings = asked ?? new Map<string, BrowserFieldHeading>()
   // Where it goes: a part the plan left open, and one it wrote out itself that holds a number (which record; not an address's `v2`).
   const open = frame.path.split('/').map(seg => (/\d/.test(seg) && !/^v\d+$/i.test(seg) ? '{x}' : seg)).join('/')
@@ -451,14 +457,20 @@ function pressEveryField(frame: Pick<WorkFrame, 'path'>, shape: HeldWriteShape, 
     const heading = headings.get(name)?.heading ?? null
     return heading !== null && pressValueShowable(heading) ? heading : null
   }
-  const fieldOf = (name: string): string => {
-    const heading = headingOf(name)
-    if (heading === null) return name
-    return rows.some(o => o.name !== name && headingOf(o.name) === heading) ? `${heading}・${name}` : heading
+  // Where a field the page calls nothing had its value on screen: by the value alone, so it warns of nothing and renames nothing.
+  const onScreen = (r: { name: string; value: string }): string | null => {
+    if (headingOf(r.name) !== null || rows.filter(o => key(o.value) === key(r.value)).length !== 1) return null
+    const under = headingShownBy(screen, r.value)
+    return under !== null && under.length <= FIELD_HEADING_SHOWN_MAX && pressValueShowable(under) ? under : null
+  }
+  const fieldOf = (r: { name: string; value: string }): string => {
+    const heading = headingOf(r.name), under = onScreen(r)
+    if (heading === null) return under === null ? r.name : BROWSER_WORK_CARD_WORDS.pressOnScreen(r.name, under)
+    return rows.some(o => o.name !== r.name && headingOf(o.name) === heading) ? `${heading}・${r.name}` : heading
   }
   const items = rows.map((r) => {
-    const field = fieldOf(r.name)
-    if ([r.name, headingOf(r.name) ?? ''].some(isSecretFieldName) || headings.get(r.name)?.secret) return { rank: 2, label: field, value: BROWSER_WORK_CARD_WORDS.pressSecret, byAi: true }
+    const field = fieldOf(r)
+    if ([r.name, headingOf(r.name) ?? '', onScreen(r) ?? ''].some(isSecretFieldName) || headings.get(r.name)?.secret) return { rank: 2, label: field, value: BROWSER_WORK_CARD_WORDS.pressSecret, byAi: true }
     const label = named(r.value)
     if (asked === null && label === null && r.value !== '') return { rank: 2, label: field, value: BROWSER_WORK_CARD_WORDS.pressUnread, byAi: true }
     const heading = headingOf(r.name) ?? r.name
@@ -1598,6 +1610,8 @@ export const BROWSER_WORK_CARD_WORDS = {
   pressEmpty: '（空）',
   /** A row of a write nobody declared the fields of: the person's own name for the value, and the site's name of its field. */
   pressField: (label: string, field: string, wrong: boolean) => `${label}（サイトの欄：${field}${wrong ? '。欄が違うかもしれません' : ''}）`,
+  /** Beside a field's name: the heading the same value stood under on the page's screen. */
+  pressOnScreen: (field: string, heading: string) => `${field}・画面の「${heading}」と同じ値`,
   /** In place of the value of a password, token or session field on that card. */
   pressSecret: '（パスワードなどの欄なので、表示しません）',
   /** In place of a value the person did not give, when the page can no longer say which field is a password's. */
