@@ -146,7 +146,9 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
     if (node.nodeType === 3) return node.nodeValue
     if (node.nodeType !== 1 || node.matches('script, style, template, option')) return ''
     const cs = getComputedStyle(node)
-    if (cs.display === 'none' || cs.visibility === 'hidden' || cs.opacity === '0') return ''
+    if (cs.display === 'none' || cs.visibility === 'hidden' || cs.opacity === '0' || parseFloat(cs.fontSize) === 0) return ''
+    // Clipped away whole or in part: not taken either way.
+    if ((cs.clipPath && cs.clipPath !== 'none') || (cs.clip && cs.clip !== 'auto')) return ''
     const r = node.getBoundingClientRect()
     if (cs.display !== 'contents' && (r.width <= 1 || r.height <= 1 || r.right <= 0)) return ''
     let out = ''
@@ -162,6 +164,8 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
     if (!/\\p{L}/u.test(said)) return ''
     return said.length <= HEADING_MAX ? said : null
   }
+  // Words that are the label of a control outside this box.
+  const anothers = (node, own) => node.nodeType === 1 && [node, ...node.querySelectorAll('label')].some(l => l.tagName === 'LABEL' && l.control && !own.includes(l.control))
   // By each node, the outermost controls under it (itself included).
   const controlsUnder = () => {
     const all = new Set(everyControl.filter(c => c.isConnected))
@@ -197,7 +201,7 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
     let full = false
     const take = from => {
       for (let s = from; s && !full; s = s.previousSibling) {
-        const said = saidBy(s)
+        const said = anothers(s, under.get(node) || []) ? null : saidBy(s)
         if (said === '') continue
         if (said === null || [said, ...parts].join(' ').length > HEADING_MAX) { full = true; return }
         parts.unshift(said)
@@ -220,7 +224,7 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
     if (parts.length === 0 && !full) {
       for (let s = node.previousSibling; s; s = s.previousSibling) {
         if (s.nodeType === 1 && under.has(s)) break
-        const said = saidBy(s)
+        const said = anothers(s, under.get(node) || []) ? null : saidBy(s)
         if (said === '') continue
         const term = s.nodeType === 1 && s.matches('dt, th, [role=rowheader]')
         const title = s.nodeType === 1 && s.matches('h1, h2, h3, h4, h5, h6, legend')
@@ -258,7 +262,7 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
     const label = labelOf(el)
     if (label) return clean(label)
     if (role === 'textbox' || role === 'password' || role === 'select' || role === 'checkbox' || role === 'radio' || role === 'file') {
-      return clean(el.getAttribute('placeholder') || el.getAttribute('title') || '') || headingOf(el, role === 'checkbox' || role === 'radio') || clean(el.getAttribute('name') || '')
+      return clean(el.getAttribute('placeholder') || el.getAttribute('title') || el.getAttribute('name') || '') || headingOf(el, role === 'checkbox' || role === 'radio')
     }
     if (el.tagName.toLowerCase() === 'input') return clean(role === 'button' ? (el.value || el.getAttribute('alt') || el.getAttribute('title') || '') : (el.getAttribute('alt') || el.getAttribute('title') || ''))
     return clean(el.innerText || el.getAttribute('title') || el.getAttribute('alt') || '')
