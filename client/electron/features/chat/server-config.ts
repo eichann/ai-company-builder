@@ -129,6 +129,8 @@ export interface ChatServerConfigDeps {
   drivePicking?: Pick<DrivePicking, 'pick'>
   /** The member's own writing-style summary beside a thread read for a reply (features/writing-style); absent = none. */
   writingStyle?: RecordToolProviderDeps['writingStyle']
+  /** 「仕事の説明」の small offer (features/work-stories/offer-tool.ts), composed in main. Absent: none. */
+  workStoryOffer?: RecordToolProviderDeps['workStoryOffer']
   /** A scheduled job's run held for a consultation: its `job_report` (features/ai-turns/job-runs.ts); null otherwise. */
   jobReport?: (conversationId: string) => ((result: unknown) => Promise<string | null>) | null
   /** An `auto` job's run held for this consultation (クラウド実行 Level 2–3): its `job_step`; null otherwise. */
@@ -340,8 +342,9 @@ export function createChatServerConfig(deps: ChatServerConfigDeps) {
       // A company without the shared folder: its folder is the member's own working folder (Drive's words say so).
       const workingFolder = !!companyRoot && deps.workingFolders?.has(companyRoot) === true
       const tools = toolsOf(conversationId)
-      const reads = deps.narrowing?.turnOf(conversationId)?.reads?.(companyId, { conversationId, ownWords: ownWords ?? null, memberMessageId: memberMessageId ?? null, readOnly, ...(onAppCard ? { onAppCard } : {}), ...(onConsultationRead ? { onConsultationRead } : {}) })
-      const toolProviders = recordToolProviders(deps, { companyId, companyRoot: companyRoot ?? null, topicTask, conversationId, ...(onAppCard ? { onAppCard } : {}), workingFolder, tools, ...(reads ? { reads } : {}), memberPresent: jobProposals === true && !readOnly })
+      const narrowedTurn = deps.narrowing?.turnOf(conversationId) ?? null
+      const reads = narrowedTurn?.reads?.(companyId, { conversationId, ownWords: ownWords ?? null, memberMessageId: memberMessageId ?? null, readOnly, ...(onAppCard ? { onAppCard } : {}), ...(onConsultationRead ? { onConsultationRead } : {}) })
+      const toolProviders = recordToolProviders(deps, { companyId, companyRoot: companyRoot ?? null, topicTask, conversationId, ...(onAppCard ? { onAppCard } : {}), workingFolder, tools, ...(reads ? { reads } : {}), memberPresent: jobProposals === true && !readOnly, ordinary: narrowedTurn === null })
       const onRecordChanged = deps.recordsChanged ? () => deps.recordsChanged?.(companyId) : undefined
       // A task the AI makes in a consultation without a topic becomes its topic (consultation-task.ts).
       const onRecordCreated = (made: { id: unknown; type: unknown }) => {

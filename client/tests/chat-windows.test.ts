@@ -155,8 +155,9 @@ test('sign-out / company switch closes every window without asking, even mid-tur
 
 test('what a page hands over is checked field by field', () => {
   assert.equal(parseOpenRequest({ companyId: 'a', companyName: 'A' }), null)
-  const parsed = parseOpenRequest({ companyId: 'a', companyName: 'A', rootPath: '/r', extra: 'x', slashCommands: [{ command: 'c', name: 'C', script: 'x' }, 5] })
-  assert.deepEqual(parsed, { companyId: 'a', companyName: 'A', rootPath: '/r', slashCommands: [{ command: 'c', name: 'C' }] })
+  const parsed = parseOpenRequest({ companyId: 'a', companyName: 'A', rootPath: '/r', extra: 'x', slashCommands: [{ command: 'c', name: 'C', script: 'x' }, 5], workStories: true })
+  assert.deepEqual(parsed, { companyId: 'a', companyName: 'A', rootPath: '/r', slashCommands: [{ command: 'c', name: 'C' }], workStories: true })
+  assert.equal(parseOpenRequest({ companyId: 'a', companyName: 'A', rootPath: '/r', workStories: false })?.workStories, false)
   assert.equal(parseWindowStatus({ state: 'busy', line: '' }), null)
   assert.equal(parseWindowStatus({ state: 'working', line: 'x'.repeat(500) })?.line.length, 200)
   assert.equal(closeStopsTheAI({ state: 'needs-you', kind: 'approve', line: '' }), true)

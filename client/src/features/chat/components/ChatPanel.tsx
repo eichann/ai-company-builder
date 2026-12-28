@@ -189,10 +189,13 @@ function CompanyChatPanel({ userId, departmentPath, activeDepartment, slashComma
   const chatWindows = useChatWindows(companyId, returnFromWindow)
   const tabsRef = useRef(tabs)
   tabsRef.current = tabs
+  const handedByPinned = (sessionId: string | null | undefined) => !!sessionId && pinned?.started?.ids.has(sessionId) === true
   const moveToWindow = useMoveToWindow({
     company: currentCompany ? { id: currentCompany.id, name: currentCompany.name, rootPath: currentCompany.rootPath } : null,
     department: activeDepartment,
     slashCommands,
+    workStories: features?.workStories === true,
+    handed: handedByPinned,
     windows: chatWindows,
     tabOf: sessionId => {
       const tab = tabsRef.current.find(candidate => candidate.sessionId === sessionId)
@@ -202,6 +205,8 @@ function CompanyChatPanel({ userId, departmentPath, activeDepartment, slashComma
     reopen: sessionId => openSession(sessionId, { activate: false }),
   })
   useCommandHandler('chat.openInWindow', ({ sessionId }) => moveToWindow(sessionId), { target: paneId })
+
+  const workStoriesOn = features?.workStories === true
   // A consultation another window shows is brought to the front there, never opened here too.
   // True when it is shown in this pane.
   const openOrFocus = useCallback((sessionId: string): boolean => {
@@ -502,6 +507,8 @@ function CompanyChatPanel({ userId, departmentPath, activeDepartment, slashComma
                 onToggleSidebar={toggleSidebar}
                 sidebarOpen={sidebarOpen}
                 initialSessionId={tab.sessionId}
+                workStories={workStoriesOn}
+                workStoryComposer={!handedByPinned(tab.sessionId)}
                 onSessionIdChange={tabCallbacks(tab.id).sessionId}
                 onLeftBlank={tabCallbacks(tab.id).close}
                 inputRequest={behind.requestFor(tab.id) ?? (tab.id === activeTabId && !showPinned ? inputRequest : null)}
@@ -535,6 +542,8 @@ function CompanyChatPanel({ userId, departmentPath, activeDepartment, slashComma
                 onToggleSidebar={toggleSidebar}
                 sidebarOpen={sidebarOpen}
                 initialSessionId={pinned.conversationId}
+                workStories={workStoriesOn}
+                workStoryComposer
                 inputRequest={pinned.request ?? (showPinned && inputRequest && PINNED_TAKES.has(inputRequest.kind) ? inputRequest : null)}
                 onInputRequestConsumed={pinned.request ? pinned.onRequestTaken : consumeInputRequest}
                 kept={pinned.kept}

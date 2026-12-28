@@ -1,5 +1,6 @@
 import type { UIMessage } from 'ai'
 import { browserNotOpenedLine } from '../../../shared/browser-not-ready'
+import { appCardKindOf } from '../../../shared/app-card-kinds'
 import { RESTORED_TOOL_PART_TYPE, failureOf, readToolLine, toolLineOf, type ToolLine } from '../../../shared/tool-display'
 
 /**
@@ -296,7 +297,13 @@ export function planParts(parts: readonly Part[]): PlanItem[] {
     plan.push({ kind: 'part', key: `part:${index}`, index, part })
   }
   flush()
-  return plan
+  const afterReply: PlanItem[] = []
+  const ordinary: PlanItem[] = []
+  for (const item of plan) {
+    if (item.kind === 'part' && appCardKindOf(item.part.type)?.afterReply) afterReply.push(item)
+    else ordinary.push(item)
+  }
+  return afterReply.length > 0 ? [...ordinary, ...afterReply] : plan
 }
 
 /**

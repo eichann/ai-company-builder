@@ -172,7 +172,7 @@ export const ACB_TOOL_DISPLAYS: Readonly<Record<string, ToolDisplay>> = {
   [records('works_propose')]: say('任せる案をカードにしました', '任せる案を用意しています', '任せる案を {n} 件カードにしました'),
   [records('nudge_text_draft')]: say('ひとことの案をカードにしました', 'ひとことの案を用意しています', 'ひとことの案を {n} 件カードにしました'),
   [records('nudge_propose')]: say('知らせる案をカードにしました', '知らせる案を用意しています', '知らせる案を {n} 件カードにしました'),
-  [records('tomari_work_story_line')]: say('仕事の説明の1行を確かめました', '仕事の説明の1行を確かめています', '仕事の説明の1行を {n} 回確かめました', input => input.do === 'declined' ? '断った仕事' : '出してよいか'),
+  [records('work_story_offer')]: say('仕事の説明のボタンを確かめました', '仕事の説明のボタンを確かめています', '仕事の説明のボタンを {n} 回確かめました', input => input.do === 'declined' ? '断った仕事' : input.do === 'read' ? '断った仕事を読む' : '出してよいか'),
   [records('records_propose_settle')]: say('まとめて片づける案をカードにしました', 'まとめて片づける案を用意しています', 'まとめて片づける案を {n} 回カードにしました'),
   [records('records_undo')]: say('頼まれた変更を取り消しました', '頼まれた変更を取り消しています', '頼まれた変更を {n} 件取り消しました'),
   [records('records_unlink_file')]: say('記録からファイルを外しました', '記録からファイルを外しています', '記録からファイルを {n} 件外しました', input => companyPath(input.path)),

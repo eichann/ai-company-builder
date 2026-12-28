@@ -15,6 +15,8 @@ export interface ChatWindowOpenRequest {
   /** The department the main window showed (the AI's working context); none = company-wide. */
   department?: { name: string; folder: string }
   slashCommands?: ChatWindowSkillCommand[]
+  /** 「仕事の説明」 is on for this company and this consultation may offer its composer entrance. */
+  workStories?: boolean
   /** The window's first title, until the page names it after the consultation. */
   title?: string
 }
@@ -85,6 +87,7 @@ export function parseOpenRequest(value: unknown): ChatWindowOpenRequest | null {
       return [{ command, name, ...(description !== undefined ? { description } : {}), ...(color !== undefined ? { color } : {}) }]
     })
   }
+  if (typeof raw.workStories === 'boolean') request.workStories = raw.workStories
   const title = text(raw.title)
   if (title) request.title = title
   return request

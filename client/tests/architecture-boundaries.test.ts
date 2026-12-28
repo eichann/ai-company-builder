@@ -503,6 +503,8 @@ const FEATURE_IMPORT_EXCEPTIONS: Record<string, string> = {
   'chat -> browser-show/ShowExampleCard.tsx': 'a reply whose AI asked the member to show the work draws 「やって見せてください」, owned by the browser show module (one place for the 見本→手順 flow, deletable as one)',
   'chat -> settings/components/BrowserPcCard.tsx': 'a reply whose AI was asked for 「ブラウザ操作」 on a PC not registered yet draws ［この PC を登録する］, owned by settings beside 「この PC」: one registration, the same hook and words',
   'chat -> browser-access/BrowserAccessAskCard.tsx': 'a reply whose AI needs a site the company has not registered draws 「サイトを使えるようにするお願い」, owned by browser-access beside the card the 受け箱 decides on (one place, deletable as one)',
+  'chat -> work-story/offer.tsx': 'the reply’s small 「仕事の説明」 button and the composer’s one are owned by work-story beside the feature’s screen: one fixed press, no server reach from the card',
+  'chat -> work-story/offer-context.ts': 'the conversation hands 「仕事の説明」’s entrance its feature switch and ordinary send; the card never reaches the chat or the server',
   'browser-show -> settings/components/BrowserRecordingSection.tsx': 'the consultation\'s 「やって見せてください」 shows the recording\'s lines for checking before ［送る］ with the same Review Settings uses (one screen for one recording)',
   'chat -> browser-show/CompanySkillCard.tsx': 'a reply whose AI turned a shown example into a Skill draws 「手順ができました」 with ［会社で使えるようにする］, owned by the browser show module (one place for the 見本→手順 flow, deletable as one)',
   'chat -> browser-plans/components/BrowserPlanCard.tsx':'a reply that made a 「ブラウザ操作」 plan shows its approval card, owned by browser-plans because the inbox opens the same card by plan id (agent-browser.md)',

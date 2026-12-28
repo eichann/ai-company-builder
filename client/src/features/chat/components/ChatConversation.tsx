@@ -81,6 +81,9 @@ import { isAutomaticConsultation } from '../automaticConsultationsStore'
 import { useAuthStore } from '../../../stores/authStore'
 import { relayMarkOfId, type RelayOffer } from '../../../../shared/relay'
 import { withQuote } from '../composerQuote'
+import { WorkStoryComposerButton } from '../../work-story/offer'
+import { WorkStoryOfferContext } from '../../work-story/offer-context'
+import { WORK_STORY_START_MESSAGE } from '../../../../shared/work-story-offer'
 
 // Shown only now and then (sends while the AI works, ⌘F): loaded when first needed, not at start (the startup bundle's
 // budget, testing.md). The long-consultation line stays: arriving late it would move a restored conversation's view.
@@ -143,6 +146,10 @@ export interface ChatPanelChatProps {
   ownDepartments?: () => readonly string[]
   /** A conversation kept elsewhere and pinned (`KeptConversation`); absent = an ordinary consultation. */
   kept?: KeptConversation
+  /** The company has 「仕事の説明」 on: the small offer buttons may show. Absent = off. */
+  workStories?: boolean
+  /** The composer may offer its always-there 「仕事を説明する」 (never in a consultation とまり handed on). */
+  workStoryComposer?: boolean
 }
 
 /**
@@ -218,7 +225,7 @@ export type ChatInputRequest =
 
 // Memoised: every tab stays mounted, and the parent re-renders on any tab's
 // title change or tab switch. Its props are stable (see CompanyChatPanel).
-export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, departmentPath, activeDepartment, chatServer, authMode, codexStatus, slashCommands, onShowSettings, onTitleChange: reportTitle, onNewTab, onToggleSidebar, sidebarOpen, initialSessionId, initialTopicRecordId, onSessionIdChange, onLeftBlank, inputRequest, onInputRequestConsumed, onOpenInWindow: openInWindowProp, standalone, paneId = 'chat', todayFolder, ownDepartments, kept, waitingCards }: ChatPanelChatProps) {
+export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, departmentPath, activeDepartment, chatServer, authMode, codexStatus, slashCommands, onShowSettings, onTitleChange: reportTitle, onNewTab, onToggleSidebar, sidebarOpen, initialSessionId, initialTopicRecordId, onSessionIdChange, onLeftBlank, inputRequest, onInputRequestConsumed, onOpenInWindow: openInWindowProp, standalone, paneId = 'chat', todayFolder, ownDepartments, kept, waitingCards, workStories = false, workStoryComposer = false }: ChatPanelChatProps) {
   // A kept conversation never moves to a window of its own (it is pinned in this one).
   const onOpenInWindow = kept ? undefined : openInWindowProp
   const { t } = useTranslation()
@@ -878,11 +885,14 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
     if (currentCompany?.id && sessionId) void patchChatSession(currentCompany.id, sessionId, { topicRecordId: null }).catch(() => {})
   }, [setTopic, appSessionIdRef, currentCompany?.id])
 
-  // The usage meter and the model switch in the input's row. Memoised: ChatInput is, and a streamed chunk re-renders this tab.
+  const startWorkStory = useCallback(() => handleSend(WORK_STORY_START_MESSAGE), [handleSend])
+  // The usage meter, the model switch and 仕事の説明's small entrance in the input's row. Memoised: ChatInput is,
+  // and a streamed chunk re-renders this tab.
   const composerTools = useMemo(() => <>
+    {workStories && workStoryComposer && <WorkStoryComposerButton disabled={isRestoringSession || models.agentUnavailable} onPress={startWorkStory} />}
     {hasRateLimits(authMode) && <RateLimitMeter provider={authMode} size="compact" />}
     <ModelMenu authMode={authMode} codexStatus={codexStatus} models={models} modelLocked={modelLocked} replyStyle={replyStyle} onReplyStyle={setReplyStyle} />
-  </>, [authMode, codexStatus, models, modelLocked, replyStyle, setReplyStyle])
+  </>, [workStories, workStoryComposer, isRestoringSession, models, startWorkStory, authMode, codexStatus, modelLocked, replyStyle, setReplyStyle])
 
   // A kept conversation never goes on by itself: a turn that failed, or one the app closed in the middle of (the member's
   // words are last, with no reply), shows 止まりました until the member presses ［続ける］.
@@ -899,11 +909,13 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
     void kept?.beforeContinue().then(go => { if (go) void handleRegenerate() })
   }, [kept, handleRegenerate])
 
+  const workStoryOfferActions = useMemo(() => ({ enabled: workStories && workStoryComposer, say: reviewActions.say }), [workStories, workStoryComposer, reviewActions])
   const messagesArea = isRestoringSession ? (
     <div className="flex-1 flex items-center justify-center">
       <CircleNotch size={24} className="text-ink-muted animate-spin" />
     </div>
   ) : (
+    <WorkStoryOfferContext.Provider value={workStoryOfferActions}>
     <ReviewActionsContext.Provider value={reviewActions}>
       <CardWaitContext.Provider value={cardWait}>
       <ReplyPagesContext.Provider value={replyPages}>
@@ -931,6 +943,7 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
       </ReplyPagesContext.Provider>
       </CardWaitContext.Provider>
     </ReviewActionsContext.Provider>
+    </WorkStoryOfferContext.Provider>
   )
 
   // ============================================================================

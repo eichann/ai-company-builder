@@ -198,6 +198,8 @@ import { createShowExample, registerShowExampleIpc } from './features/browser/sh
 import { createBrowserAccess, fileAskedCards, registerBrowserAccessIpc } from './features/browser/access'
 import { createRunQuestionsHttp, registerRunQuestionsIpc } from './features/run-questions/ipc'
 import { createWorkStoryHttp, registerWorkStoryIpc } from './features/work-stories/ipc'
+import { createWorkStoryOfferStore } from './features/work-stories/offer-store'
+import { workStoryOfferProvider } from './features/work-stories/offer-tool'
 import { HELD_SEND_WORDS } from '../shared/browser-show/example-card'
 import { lstepConnector } from '../connectors/lstep'
 import { lstepReadLines } from '../connector-maps/lstep'
@@ -924,6 +926,12 @@ registerContactIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cookies, ch
 // The new 受け箱's 「決めること」 (features/inbox/decide-watch.ts): read on the title bar's watcher's moments, only while the switch is on.
 registerDecideIpc(ipc, decideWatch, decideReads, { isMainWindow: senderId => mainWindowHost.isWindow(senderId) })
 registerInsightsIpc(ipc, insights, insightTuning)
+// 「仕事の説明」の small offer (features/work-stories): one provider, handed both to とまり and to ordinary consultations.
+// Its note is per account × company on this PC; nothing of it reaches the server.
+const workStoryOfferStore = createWorkStoryOfferStore({
+  dir: () => path.join(userDataDir(), 'work-story-offers'), userId: session.userId, session: session.cookies,
+})
+const workStoryOffer = workStoryOfferProvider({ store: workStoryOfferStore, workStoriesOn: turn => turn?.features.workStories === true })
 // とまり (features/tomari/wire.ts), with the other features' parts it uses.
 let privateReadsNow: Pick<PrivateFolderGuards, 'readableFresh'> | null = null
 // The private-read mark kept with each consultation (restart, closed tab; とまり's hand-offs named after 「全部忘れる」).
@@ -949,7 +957,7 @@ const tomari = wireTomari(ipc, {
   recordTopics: createRecordViewsApi({ baseUrl: getServerApiUrl, cookies: session.cookies }).topics,
   insightsTool: insightsListProvider({ insights: c => insights.refreshNow(c) }),
   calendarTool: calendarUpcomingProvider({ upcoming: calendarApi.upcoming, account: session.userId }),
-  workStoriesOn: turn => turn?.features.workStories === true,
+  workStoryOffer,
 })
 handedInWindows = tomari.windowStatus
 // What keeps a consultation from being put away (chat history, above): each fact from the part that owns it.
@@ -1797,6 +1805,7 @@ app.whenReady().then(async () => {
       reminders: { items: companyId => reminderDesk.items(companyId), userId: session.userId },
       myTurnBeside: companyId => decideForAi(companyId, { decide: decideReads.decide, notices: notices.refreshNow, userId: session.userId }),
       writingStyle: companyId => writingStyles.forTurn(companyId),
+      workStoryOffer,
       paths: allowedRoots,
       // Where each turn works: a registered root that is this account's folder of the company (features/chat/place.ts).
       companyFolderRefusal: (companyId, folder) => companyRootRefusal(companyRoots, companyId, folder).then(refusal => refusal?.error ?? null),

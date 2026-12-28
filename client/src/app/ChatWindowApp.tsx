@@ -76,6 +76,8 @@ function ChatWindowChat({ context }: { context: ChatWindowContext }) {
               onToggleSidebar={noop}
               sidebarOpen={false}
               initialSessionId={context.sessionId}
+              workStories={context.workStories === true}
+              workStoryComposer={context.workStories === true}
             /></ClaudeSignInContext.Provider>
           : <ChatSetupNeeded claudeSetupShown={auth.claudeSetupShown} claudeStatus={auth.claudeStatus} claudeRoot={auth.root} onRecheck={auth.recheck} claudeCodeAvailable={auth.claudeCodeAvailable} claudeCodeError={auth.claudeCodeError} onOpenSettings={openSettings} />}
       </div>

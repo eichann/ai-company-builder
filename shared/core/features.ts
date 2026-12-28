@@ -110,7 +110,7 @@ export const FEATURE_TOOLS: Readonly<Record<FeatureId, readonly string[]>> = Obj
   decisions: Object.freeze(['decisions_record']),
   projects: Object.freeze([]),
   afterMeeting: Object.freeze([]),
-  workStories: Object.freeze(['work_story_read', 'work_story_write']),
+  workStories: Object.freeze(['work_story_read', 'work_story_write', 'work_story_offer']),
 })
 
 /** True when a tool belongs to no feature, or to one that is on. */

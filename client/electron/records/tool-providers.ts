@@ -6,6 +6,7 @@ import { createDriveTools, type DrivePicking } from '../features/google/drive'
 import { createInboxTools } from '../features/inbox/tools'
 import { createFreeSlotsTools } from '../features/calendar/free-slots-tool'
 import { createWorkStoryTools } from '../features/work-stories/tools'
+import type { WorkStoryOfferProviderFactory } from '../features/work-stories/offer-tool'
 import { createTaskWaitTools } from '../features/ai-turns/task-wait-tools'
 import { createJobReportTools, createJobStepTools } from '../features/ai-turns/job-report-tool'
 import { createOutsideWorkTools } from '../features/ai-turns/outside-work-tools'
@@ -64,6 +65,8 @@ export interface RecordToolProviderDeps {
   paragraphRewrites?: Pick<ParagraphRewrites, 'read' | 'propose'>
   /** 任せた催促 (features/reminders/tools.ts), read and shown in the member's own turns. Absent: neither tool. */
   reminders?: ReminderToolDeps
+  /** 「仕事の説明」の small offer (features/work-stories/offer-tool.ts), made per turn by the composition root. Absent: none. */
+  workStoryOffer?: WorkStoryOfferProviderFactory
 }
 
 /** The turn the tools are for: its company and the consultation's company folder. */
@@ -84,6 +87,8 @@ export interface RecordToolTurn {
   reads?: readonly RecordToolProvider[]
   /** The member is in this consultation now (never an unattended step or run, never a turn that only reads); absent = no. */
   memberPresent?: boolean
+  /** No narrowing holds this conversation (とまり's own turn, a handed consultation and a held finishing are not ordinary). Absent = ordinary. */
+  ordinary?: boolean
 }
 
 /** The same token seen as a read token: a provider then offers its reads only (the server still decides each call). */
@@ -144,6 +149,11 @@ export function recordToolProviders(deps: RecordToolProviderDeps, turn: RecordTo
   // lane C ▲
   // 「仕事の説明」. Only in a company that turned it on: `FEATURE_TOOLS.workStories` (shared/core/features.ts) keeps them out elsewhere.
   providers.push((access, signal) => Promise.resolve(createWorkStoryTools(access, signal)))
+  // Its small offer is a card the member may press: only in an ordinary consultation they are in (never とまり's narrowed
+  // turn here — とまり gets the same provider through its reads — never a handed one, never an unattended run).
+  if (deps.workStoryOffer && turn.onAppCard && turn.memberPresent && turn.ordinary !== false) {
+    providers.push(deps.workStoryOffer(turn.companyId, { conversationId: turn.conversationId ?? null, onAppCard: turn.onAppCard }))
+  }
   // Examples of what the tools make together. Not in a run: its step already says what to do.
   providers.push(access => Promise.resolve(access.boundToRun === true ? null : createWorkCombinationsTool()))
   // The turn's own reads, handed in with its narrowing (features/chat/narrowed-turn.ts: とまり's and a handed consultation's
