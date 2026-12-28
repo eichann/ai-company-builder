@@ -167,7 +167,7 @@ function mappedUse(): { manifest: PluginManifest; types: Record<string, TypeDefi
 }
 const parseMapping = (d: Doc) => parsePluginMapping(document(d), mappedUse())
 
-const EXAMPLE_CASE: Doc = { name: '見本', kind: 'example', why: '見本', steps: [{ as: 'u-a', act: 'finish', record: 'order-000001' }], approved: [] }
+const EXAMPLE_CASE: Doc = { name: '見本', kind: 'example', why: '見本', steps: [{ as: 'u-a', act: 'finish', record: 'order-000001' }], example: { says: '見本', story: { id: '見本', version: 1 }, start: 'order.sample.json' }, approved: [] }
 
 const asYaml = (v: Value): string => (Array.isArray(v) ? `[${v.map(asYaml).join(', ')}]`
   : v !== null && typeof v === 'object' ? `{ ${Object.entries(v).map(([k, x]) => `${k}: ${asYaml(x)}`).join(', ')} }`
