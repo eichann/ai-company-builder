@@ -1442,7 +1442,7 @@ export const BROWSER_WORK_WORDS = {
    * In place of the footer when the card asks the member to decide (its question is never in these words). Only said for a
    * run that wrote nothing (`workStopNext`): a new request starts that work over from the site's own state.
    */
-  askedFooter: 'この作業では、サイトにまだ何も書いていません。カードに、人に決めてほしいことを出しました。ユーザーの返事を待ってください。ユーザーがカードで答えるか［そのまま進める］を押すと、「同じ頼みをもう一度進めてください」という決まった言葉が届きます。そのときは同じ頼みを、同じ site・skill・task（同じ言葉）でもう一度してください（decision は入れなくてかまいません。押されたカードはアプリが見つけます）。［やめる］なら、続けないでください。',
+  askedFooter: 'この作業では、サイトにまだ何も書いていません。カードに、人に決めてほしいことを出しました。ユーザーの返事を待ってください。ユーザーがカードで答えるか［そのまま進める］を押すと、「同じ頼みをもう一度進めてください」という決まった言葉が届きます。そのときは同じ頼みを、同じ site・skill・task（同じ言葉）・values・items・files・picked・remind・for_record のまま、何も変えずにもう一度してください（decision は入れなくてかまいません。押されたカードはアプリが見つけます。中身を変えると、答えを使わない別の仕事になります）。［やめる］なら、続けないでください。',
   /** In place of the footer when the card offers ［開いてログインする］ and goes on after it (`resume`: a run that wrote nothing). */
   loginFooter: 'この作業では、サイトにまだ何も書いていません。カードに［開いてログインする］を出しました。ユーザーの返事を待ってください。ユーザーがログインして ACB の画面に戻ると、「続きから進めてください」という決まった言葉が届きます。そのときは同じ頼みをもう一度してください（decision は入れません）。',
   /** A login stop after a write was held: the card offers the window only; the member asks again (no going on by itself). */
@@ -1455,6 +1455,10 @@ export const BROWSER_WORK_WORDS = {
   },
   /** A `decision` that names no stopped card the member answered here (or one already used, or of another site or Skill). */
   badDecision: 'decision のカードの番号は、ユーザーが［そのまま進める］を押した、または［開いてログインする］から戻ったカードのものではありません（もう使った、別のサイトや Skill のもの、時間が過ぎたなど）。何もしていません。ユーザーにカードで答えてもらうか、新しく頼み直してください。',
+  /** A continuation naming another record than the stopped request, or none. */
+  decisionRecord: 'このカードの答えは、頼んだ時と同じ記録（for_record）を指定した時だけ続けられます。何もしていません。同じ頼みを、同じ for_record でもう一度してください。',
+  /** A typed answer, and the Skill no longer asks for ［任せる］: it is not used for a write. */
+  answerNeedsPlan: 'この手順は、聞いた後に「前もって承認済み」になりました。カードで書いた答えは、［任せる］を押す前の確かめなしには使いません。何も書いていません。同じ頼みをもう一度すると、答えを使わずに最初から進めます。',
   unread: (headings: readonly string[]) => `読めなかったもの：${headings.map(h => `「${h}」`).join('、')}`,
   /** A receipt the app read from the site's answer by the approved Skill's shape: the one site value the AI is told. */
   receipt: (r: WorkReceipt) => `サイトが答えた「${r.label}」：${r.value}（手順の書き込みの形に合うものだけを、ACB がサイトの答えから読みました。この値は記録に入れてかまいません。手順で記録に残すことになっていれば、本人に聞かずに入れてください）${r.asSent ? 'この番号は、こちらが送った値と同じ番号です。「新しく付いた番号」とは言わないでください。' : ''}`,

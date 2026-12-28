@@ -7,14 +7,21 @@
  *
  * Pure; no site word.
  */
+import { withoutIgnorable } from '../../shared/core/paths'
 import { cleanLabel } from './browser-page'
 
 export const BROWSER_STOP_ANSWER_LIMITS = Object.freeze({ options: 6, option: 80, answer: 200, label: 40 })
 const L = BROWSER_STOP_ANSWER_LIMITS
 
-/** One clean line as the card shows an option (cut at its cap), or null. */
+/**
+ * One line of outside text as a card shows it: nothing invisible, cut at its cap, then trimmed again (a cut that ends on
+ * a space would not survive the renderer's exact-shape reading, which drops the whole offer).
+ */
+export const stopLine = (v: string, max: number): string => cleanLabel(withoutIgnorable(v), max).trim()
+
+/** One option as the card shows it, or null. */
 const stopOption = (v: unknown): string | null => {
-  const s = typeof v === 'string' ? cleanLabel(v, L.option) : ''
+  const s = typeof v === 'string' ? stopLine(v, L.option) : ''
   return s === '' ? null : s
 }
 
@@ -26,13 +33,13 @@ export function stopOptions(v: unknown): string[] {
 
 /** The person's answer as the app keeps it: one clean line within its cap; a longer or empty one is refused, never cut. */
 export function stopAnswerText(v: unknown): string | null {
-  if (typeof v !== 'string' || [...v].length > L.answer) return null
-  const s = cleanLabel(v, L.answer)
+  if (typeof v !== 'string' || v.length > L.answer) return null
+  const s = stopLine(v, L.answer)
   return s === '' ? null : s
 }
 
 /** The same letters, however wide or spaced: what a site may echo of an answer (a changed form is not caught). */
-const plain = (v: string): string => v.normalize('NFKC').replace(/\s+/g, '').toLowerCase()
+const plain = (v: string): string => withoutIgnorable(v.normalize('NFKC')).replace(/\s+/g, '').toLowerCase()
 
 /** Whether a value read off the site is one of the person's answers: it then stays on the card, never for an AI. */
 export const isStopAnswer = (value: string, answers: readonly string[]): boolean => {
@@ -69,7 +76,7 @@ export function lastTouched(steps: readonly TouchedStep[]): string | null {
     if (!press && s.action !== 'type' && s.action !== 'select' && s.action !== 'fill') continue
     // A `fill`'s label is the field it stopped at; all in: its last one.
     const label = s.label ?? (s.fill && s.fill.names.length === s.fill.of ? s.fill.names[s.fill.names.length - 1] ?? null : null)
-    const name = label === null ? '' : cleanLabel(label, L.label)
+    const name = label === null ? '' : stopLine(label, L.label)
     if (name === '') continue
     return press ? `最後に押したのは「${name}」です。` : `最後にさわった欄は「${name}」です。`
   }

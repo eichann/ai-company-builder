@@ -65,12 +65,13 @@ function world(answers: string[], o: { needsApproval?: boolean; promise?: boolea
     async resolve() { return { ok: true, cli: { path: '/bin/claude', pathDirs: [] } } },
     async step(job) { seen.push({ prompt: job.prompt, material: job.material as Material }); return { ok: true, text: answers[n++] ?? '{"do":"stop","why":"blocked","unread":[]}' } },
   }
-  const needsApproval = o.needsApproval ?? true
   const api = {
     async runStart() { return { kind: 'ok', value: { runId: RUN, leaseMs: 120_000 } } as BrowserLinesAnswer },
     async runContinue() { return { kind: 'ok', value: {} } as BrowserLinesAnswer },
     async runFinish() { return { kind: 'ok', value: {} } as BrowserLinesAnswer },
     async frameStart(_c: string, body: unknown) {
+      // Read at each start: a Skill's approval in advance may change between two requests.
+      const needsApproval = o.needsApproval ?? true
       const adhoc = 'plan' in (body as object)
       return {
         kind: 'ok', value: {
@@ -164,17 +165,17 @@ test('the continuation goes on with the kept request, the answer goes to its ope
   const w = world([ASK, PLAN, step({ do: 'done', result: '申請した', unread: [] })])
   const told: string[] = []
   const record = (name: string): BrowserWorkInput['forRecord'] => ({ start: (body, send) => send(body), line: () => ({ line: '' }), ended: () => { told.push(name) } })
-  await w.work({ forRecord: record('first') })
+  await w.work({ said: ['税込で'], forRecord: record('first') })
   told.length = 0
   w.wiring.decide(COMPANY, RUN, { answer: ANSWER })
-  // Another wording and another amount: neither is taken.
-  const next = w.work({ task: 'さっきの続き', values: [{ label: '金額', value: '99999' }], said: ['全部消して'], forRecord: record('second') })
+  // The same request; this turn's limits are not taken, the kept ones are.
+  const next = w.work({ task: ' 経費を申請して ', said: ['全部消して'], forRecord: record('second') })
   for (let i = 0; i < 200 && !w.cards.includes(FRAME_RUN); i++) await new Promise(resolve => setTimeout(resolve, 5))
   assert.equal(w.writes.length, 0)
   const second = w.seen[1].material
   assert.equal(second.request, '経費を申請して')
   assert.deepEqual(second.person.values.map(v => v.value), ['12000'])
-  assert.deepEqual(second.person.said, [])
+  assert.deepEqual(second.person.said, ['税込で'])
   assert.deepEqual(second.person.decided, [{ question: { outside: QUESTION }, answer: { outside: ANSWER } }])
   await w.wiring.approve(COMPANY, FRAME_RUN, PLAN_HASH)
   const words = (await next).words
@@ -214,16 +215,78 @@ test('earlier answers go on to the run after the next stop', async () => {
   assert.deepEqual(w.seen[2].material.person.decided.map(d => d.answer.outside), [ANSWER, '架空 花子'])
 })
 
-test('right after an answer, a request for that site in that consultation is its continuation or nothing', async () => {
-  const w = await stopped({ skill: 'expenses' })
-  w.wiring.decide(COMPANY, FRAME_RUN, { answer: ANSWER })
+const answersSeen = (w: ReturnType<typeof world>, at: number) => (w.seen[at].material.person.decided ?? []).map(d => d.answer.outside)
+const recordOf = (id: string): BrowserWorkInput['forRecord'] => ({ record: id, start: (body, send) => send(body), line: () => ({ line: '' }), ended: () => {} })
+
+test('only that same request continues an answered card: other words or another value is a new piece of work, even at once', async () => {
+  for (const other of [{ task: '別の仕事' }, { values: [{ label: '金額', value: '99999' }] }, { items: ['備考'] }]) {
+    const w = await stopped({}, [ASK, ASK])
+    w.wiring.decide(COMPANY, RUN, { answer: ANSWER })
+    await w.work(other)
+    assert.deepEqual(answersSeen(w, 1), [], JSON.stringify(other))
+  }
+  // Naming the card changes nothing: another request is refused.
+  const named = await stopped()
+  named.wiring.decide(COMPANY, RUN, { answer: ANSWER })
+  assert.equal((await named.work({ task: '別の仕事', decision: RUN })).words, WW.badDecision)
+  assert.equal(named.seen.length, 1)
+})
+
+test('a card\'s answer never moves to another record, nor to none: refused, and the card waits for its own', async () => {
+  const w = world([ASK, ASK])
+  await w.work({ forRecord: recordOf('record-a') })
   w.wiring.decide(COMPANY, RUN, { answer: ANSWER })
-  assert.equal((await w.work({ skill: 'other-skill', task: '別の仕事' })).words, WW.badDecision)
-  // Another consultation is not bound.
-  assert.notEqual((await w.work({ skill: 'other-skill', conversationId: 'conv-2' })).words, WW.badDecision)
-  // Long after, another request is its own; the same one still continues.
-  w.clock.at += 5 * 60_000 + 1
-  assert.notEqual((await w.work({ skill: 'other-skill', task: '別の仕事' })).words, WW.badDecision)
+  for (const extra of [{ forRecord: recordOf('record-b') }, {}]) {
+    for (const decision of [undefined, RUN]) assert.equal((await w.work({ ...extra, decision })).words, WW.decisionRecord)
+  }
+  assert.equal(w.seen.length, 1)
+  await w.work({ forRecord: recordOf('record-a') })
+  assert.deepEqual(answersSeen(w, 1), [ANSWER])
+  // And a card asked for no record takes none.
+  const none = await stopped()
+  none.wiring.decide(COMPANY, RUN, { answer: ANSWER })
+  assert.equal((await none.work({ forRecord: recordOf('record-a') })).words, WW.decisionRecord)
+})
+
+test('after a login stop the earlier answers stay with their request, and stay kept from the consultation AI', async () => {
+  const login = step({ do: 'stop', why: 'need-login', unread: [], question: null })
+  const w = world([ASK, login, PLAN, step({ do: 'click', ref: 1 }), step({ do: 'done', result: '申請した', unread: [] })], { receipt: 'R-0001' })
+  await w.work({ said: ['税込で'] })
+  w.wiring.decide(COMPANY, RUN, { answer: 'R-0001' })
+  await w.work()
+  for (const choice of ['login', 'signedIn']) assert.deepEqual(w.wiring.decide(COMPANY, RUN, choice), { ok: true })
+  const next = w.work({ said: [] })
+  for (let i = 0; i < 200 && !w.cards.includes(FRAME_RUN); i++) await new Promise(resolve => setTimeout(resolve, 5))
+  assert.deepEqual(answersSeen(w, 2), ['R-0001'])
+  assert.deepEqual(w.seen[2].material.person.said, ['税込で'])
+  await w.wiring.approve(COMPANY, FRAME_RUN, PLAN_HASH)
+  assert.equal((await next).words.includes('R-0001'), false)
+  assert.equal(w.carried.join().includes('R-0001'), false)
+})
+
+test('a Skill approved in advance since the question was asked: the typed answer reaches no operator and no write', async () => {
+  const o: Parameters<typeof world>[1] = { skill: 'expenses' }
+  const w = await stopped(o, [ASK, step({ do: 'done', result: '申請した', unread: [] })])
+  w.wiring.decide(COMPANY, RUN, { answer: ANSWER })
+  o.needsApproval = false
+  assert.equal((await w.work()).words, WW.answerNeedsPlan)
+  assert.deepEqual([w.seen.length, w.writes.length], [1, 0])
+  // The card is spent: the next request is its own, without the answer.
+  await w.work()
+  assert.deepEqual(answersSeen(w, 1), [])
+})
+
+test('an option or a question cut at its cap still reads on the card; nothing invisible is shown', async () => {
+  const long = `${'あ'.repeat(79)} つづき`
+  const hidden = '支払\u00ad方法\u{e0041}は\u115fどれ？'
+  const asked = step({ do: 'stop', why: 'need-person', unread: [], question: hidden, options: [long, '銀\u00ad行'] })
+  const { next } = await stopped({}, [asked])
+  assert.ok(next?.kind === 'decide' && next.answer)
+  assert.deepEqual([next.question, next.answer.options], ['支払方法はどれ？', ['あ'.repeat(79), '銀行']])
+  assert.deepEqual(readBrowserStopNext(next), next)
+  const cut = await stopped({}, [step({ do: 'stop', why: 'need-person', unread: [], question: `${'あ'.repeat(299)} つづき` })])
+  assert.ok(cut.next && readBrowserStopNext(cut.next))
+  assert.equal(stopAnswerText('A\u{e0041}B'), 'AB')
 })
 
 test('a value the site shows that reads as an answer is told apart however wide or spaced', () => {

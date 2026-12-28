@@ -279,7 +279,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
     if (!deps.registered(companyId, host)) return refused(W.notAllowed)
     if (deps.stopped(companyId)) return said(W.stopped)
     const keep = (i: BrowserWorkInput): KeptRequest => ({ task: i.task, said: i.said, values: i.values, items: i.items, files: i.files, picked: i.picked, ownWords: i.ownWords, remind: i.remind })
-    const request: WorkRequest = { signIn: cards.signIn(), userId, companyId, host, conversationId: input.conversationId, follows, trial, task: input.task, kept: keep(input), answers: [], ...(input.forRecord && !input.row ? { about: input.forRecord.line } : {}) }
+    const request: WorkRequest = { signIn: cards.signIn(), userId, companyId, host, conversationId: input.conversationId, follows, trial, task: input.task, kept: keep(input), record: input.forRecord?.record ?? null, answers: [], ...(input.forRecord && !input.row ? { about: input.forRecord.line } : {}) }
     // A stopped card this request continues, used once the run really starts (below): a refusal before that (no window,
     // busy, the Skill) keeps the member's answer.
     const goesOn = cards.continued(request, input.decision ?? null, input.row !== undefined)
@@ -444,6 +444,13 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         // Exactly the draft asked for, never pre-approved, never under test (an older server only tried a draft).
         if (!frameRun || frameRun.host !== host || !frameRun.needsApproval || frameRun.trial === true
           || frameRun.draft?.id !== draft.id || frameRun.draft?.version !== draft.version) return said(W.failed)
+      }
+      // A typed answer never reaches a write without ［任せる］: the Skill may have been approved in advance since the
+      // question was asked. The card is spent (the next request starts afresh, without the answer) and this run is let go.
+      if (replies.length > 0 && frameRun && !frameRun.needsApproval) {
+        goesOn?.use()
+        takesAnswer = true
+        return said(W.answerNeedsPlan)
       }
       // Checked before anything is asked of the member (an earlier write in doubt), so nobody answers for a run that cannot start.
       // The steps of exactly the Skill the server's frames come from (never the name the AI typed), and only exactly the text

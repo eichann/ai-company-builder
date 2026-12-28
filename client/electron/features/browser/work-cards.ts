@@ -49,6 +49,8 @@ export interface WorkRequest {
   about?: () => RecordLine
   /** What a stopped card of it keeps to go on with: the request as made, and the answers of the stops before this one. */
   kept: KeptRequest
+  /** The record it was asked for (for-record.ts), or null. */
+  record: string | null
   answers: readonly StopAnswered[]
 }
 
@@ -72,11 +74,6 @@ const STOP_CHECK_MS = 500
 const KEPT_CARDS = 100
 /** How long a stopped card's answer may be continued (the member's ［そのまま進める］ → the AI's new request). */
 const DECISION_MS = 30 * 60_000
-/**
- * How long after an answer in words or a choice every request for that site in that consultation is taken as its
- * continuation, however the AI words it; later, only the same request asked again is.
- */
-const BOUND_MS = 5 * 60_000
 /** How long a login card waits, after ［開いてログインする］, for the member to come back to ACB (then they ask again). */
 const LOGIN_WAIT_MS = 10 * 60_000
 /** A permit's 5 s and the 30 s after it (the server's window before a write in doubt can be answered about). */
@@ -160,11 +157,11 @@ const PRESS_TRIES = 3
 interface Decidable {
   host: string; skill: string | null; conversationId: string | null; question: string; choice: 'proceed' | 'stop' | null; at: number; used: boolean
   /**
-   * The request the card stopped (its task, spaces folded): a request that names no card takes the member's ［そのまま進める］
-   * only when it is that same request again (Codex review of D-1: never another request in the same consultation).
+   * The request the card stopped, and its record: the card's answer goes on only when that same request is asked again
+   * (`sameRequest`, Codex review of D-1: never another request in the same consultation).
    */
-  task: string
   kept: KeptRequest
+  record: string | null
   answers: readonly StopAnswered[]
   /** The card offered the answer field: only then is a choice or a line taken. */
   answerable: boolean
@@ -196,6 +193,14 @@ interface Decidable {
 
 /** A request's task as a card keeps it: spaces folded (the same request asked again matches). */
 const sameTask = (task: string) => task.normalize('NFC').replace(/\s+/g, ' ').trim()
+/**
+ * What makes two requests the same piece of work: its words and everything it would write. The person's limits and this
+ * turn's words differ from turn to turn; the kept ones are used.
+ */
+const sameRequest = (a: KeptRequest, b: KeptRequest): boolean => {
+  const of = (r: KeptRequest) => JSON.stringify([sameTask(r.task), r.values ?? [], r.items ?? [], r.files ?? [], r.picked ?? [], r.remind ?? null])
+  return of(a) === of(b)
+}
 
 /** The screen the operator stopped on, as its card keeps it (memory only). */
 const stopScreen = (image: BrowserOperatorImage | null | undefined) => browserStopScreen(image, bytes => Buffer.from(bytes).toString('base64'))
@@ -321,11 +326,11 @@ export function createWorkCards(deps: WorkCardsDeps) {
   const keepDecidable = (of: WorkRequest, cardId: string, next: BrowserStopNext | null, signInAt: string | null | undefined, account: string | null) => {
     const asks = stopAsks(next)
     if (asks === false || of.signIn !== signIn) return
-    const { userId, companyId, host, follows, conversationId, trial, task, kept: request, answers } = of
+    const { userId, companyId, host, follows, conversationId, trial, kept: request, record, answers } = of
     const k = key(userId, companyId, cardId)
     decidables.delete(k)
     const kept: Decidable = {
-      host, skill: follows, conversationId, trial, task: sameTask(task), kept: request, answers, answerable: next?.kind === 'decide' && next.answer !== undefined,
+      host, skill: follows, conversationId, trial, kept: request, record, answers, answerable: next?.kind === 'decide' && next.answer !== undefined,
       choice: null, at: now(), shownAt: now(), used: false, ...(account ? { account } : {}),
       ...(next?.kind === 'decide' ? { question: next.question } : { question: '', login: 'shown' as const, ...(signInAt ? { signInAt } : {}) }),
     }
@@ -552,36 +557,39 @@ export function createWorkCards(deps: WorkCardsDeps) {
    * `account`: the site's account it goes on with. Null: it continues none; `refused`: not that one.
    */
   function continued(of: WorkRequest, cardId: string | null, ofRow: boolean): { refused: string } | { kept: KeptRequest | null; answers: StopAnswered[]; account: string | null; use(): void } | null {
-    const { userId, companyId, host, follows, trial } = of
+    const { userId, companyId, host, follows, trial, kept: asked, record } = of
+    // A login card with no answer before it carries none: the request is taken as it is asked now.
+    const holds = (d: Decidable) => d.login === undefined || d.answers.length > 0
     const taking = (d: Decidable) => ({
-      kept: d.login === undefined ? d.kept : null,
+      kept: holds(d) ? d.kept : null,
       answers: [...d.answers, ...(d.login === undefined ? [{ question: d.question, answer: d.answer !== undefined ? { text: d.answer } : 'proceed' as const }] : [])],
       account: d.account ?? null, use: () => { d.used = true },
     })
+    // A decide card goes on only after ［そのまま進める］ or an answer; a login card only after the member came back to ACB
+    // from its ［開いてログインする］.
+    const pressed = (d: Decidable) => (d.login !== undefined ? d.login === 'returned' : d.choice === 'proceed')
     if (cardId !== null) {
+      // The AI naming a card is never enough: pressed, in time, and the very request it was asked for.
       const d = decidables.get(key(userId, companyId, cardId))
-      // A login card continues only after the member came back to ACB from its ［開いてログインする］; a decide card only
-      // after ［そのまま進める］ or an answer. The AI naming a card is never enough.
-      const pressed = d ? (d.login !== undefined ? d.login === 'returned' : d.choice === 'proceed') : false
-      if (!d || d.used || !pressed || d.host !== host || d.skill !== follows || now() - d.at > DECISION_MS
-        || (d.conversationId !== null && d.conversationId !== of.conversationId)) return { refused: W.badDecision }
+      if (!d || d.used || !pressed(d) || d.host !== host || d.skill !== follows || now() - d.at > DECISION_MS
+        || (d.conversationId !== null && d.conversationId !== of.conversationId) || (holds(d) && !sameRequest(d.kept, asked))) return { refused: W.badDecision }
       // A 事前テスト's card goes on only as a 事前テスト (it never becomes a run that writes), and a real card never as one.
-      return d.trial === trial ? taking(d) : { refused: d.trial ? TW.decisionTrial : W.badDecision }
+      if (d.trial !== trial) return { refused: d.trial ? TW.decisionTrial : W.badDecision }
+      return holds(d) && d.record !== record ? { refused: W.decisionRecord } : taking(d)
     }
     if (!of.conversationId || ofRow) return null
     // No card named: the member's answer in this very consultation is found here (whole-picture check 4, item 9: the
-    // member's bubble carries no card number and no tool word). For this site, unused and in time.
+    // member's bubble carries no card number and no tool word). Only the same request again (Codex review of D-1);
+    // anything else is a new piece of work.
     const own = `${userId}|${companyId}|`
-    const task = sameTask(of.task)
-    const answered = [...decidables.entries()].filter(([k, d]) => k.startsWith(own) && d.login === undefined && !d.used && d.choice === 'proceed'
-      && d.conversationId === of.conversationId && d.host === host && now() - d.at <= DECISION_MS).map(([, d]) => d)
-    // Right after an answer in words or a choice, whatever the AI asks for this site is that card's continuation: with the
-    // kept request, or refused — never a new piece of work beside the one the person just answered.
-    const bound = answered.filter(d => d.answer !== undefined && now() - d.at <= BOUND_MS).sort((a, b) => b.at - a.at)[0]
-    if (bound) return bound.skill === follows && bound.trial === trial ? taking(bound) : { refused: bound.trial && !trial ? TW.decisionTrialPressed : W.badDecision }
-    // Otherwise only the same request again (Codex review of D-1); two such cards: none is taken (the AI goes on without).
-    const same = answered.filter(d => d.skill === follows && d.task === task)
-    const d = same.length === 1 ? same[0] : null
+    const same = [...decidables.entries()].filter(([k, d]) => k.startsWith(own) && !d.used && holds(d) && pressed(d) && d.conversationId === of.conversationId
+      && d.host === host && d.skill === follows && now() - d.at <= DECISION_MS && sameRequest(d.kept, asked)).map(([, d]) => d)
+    if (same.length === 0) return null
+    const here = same.filter(d => d.record === record)
+    // The same words for another record, or for none: the answer does not move there.
+    if (here.length === 0) return { refused: W.decisionRecord }
+    // Two such cards: none is taken (the AI goes on without).
+    const d = here.length === 1 ? here[0] : null
     // A 事前テスト's card goes on only as a 事前テスト: a real request right after it is stopped once with the trial words.
     if (d && d.trial && !trial && !d.warned) { d.warned = true; return { refused: TW.decisionTrialPressed } }
     return d && d.trial === trial ? taking(d) : null

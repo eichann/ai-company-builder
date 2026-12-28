@@ -15,7 +15,7 @@
 import { BROWSER_RUN_ACTIONS, type BrowserRunLogStep } from '../../shared/core/browser-run-log'
 import type { BrowserFillLost } from './browser-browse'
 import { cleanLabel } from './browser-page'
-import { BROWSER_STOP_ANSWER_LIMITS, stopOptions } from './browser-stop-answer'
+import { BROWSER_STOP_ANSWER_LIMITS, stopOptions, stopLine } from './browser-stop-answer'
 
 /** The most fields one answer may fill (`fill`, browser-operator-answer.ts). Here, so the prompts, the reading and the memo share it without a cycle. */
 export const BROWSER_FILL_MAX = 40
@@ -413,7 +413,8 @@ export function loginResumeMessage(site: string): string {
 
 /** The operator's question as the card may show it: one line, NFC, no control / bidirectional / zero-width character, ≤ 300; none → null. */
 export function stopQuestion(v: unknown): string | null {
-  return trailLine(v, L.question)
+  if (typeof v !== 'string') return null
+  return stopLine(v, L.question) || null
 }
 
 const readStopAnswerOffer = (v: unknown): { options: string[]; until: string } | null => {
