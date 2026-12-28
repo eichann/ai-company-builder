@@ -16,6 +16,7 @@ import { driveLinkFileId, fileLinkKind, fileLinkShown, localLinkPath, RECORD_ID_
 import { isOrderedField, parseRecordQuery, queryProblem } from '../../shared/core/record-query'
 import { pathKey } from '../../shared/core/paths'
 import { turnsOf } from '../../shared/core/record-turns'
+import type { LedgerEntry } from '../../shared/core/record-ledger'
 import { enteredByWaitOver, SERVICE_STATE_TYPES, TASK_WAIT_OVER_STEP, WAIT_OVER, waitCameBack } from '../../shared/core/core-types'
 import { featuresFrom, typeGiven, type CompanyFeatures } from '../../shared/core/features'
 import { recordTypeViewOnly, type TypeRetirements } from '../../shared/core/type-retirement'
@@ -86,6 +87,11 @@ export interface RecordServiceDeps {
    * for `decisionChecks` (decision version 6). Without it the detail carries none.
    */
   whoMay?: (member: Member, recordId: string, actions: readonly string[]) => { may: Record<string, boolean>; responsible: string[]; cannotRead: string[] } | null
+  /**
+   * The record's ledger exactly as this member is shown it (record-engine `shownHistory`), for the one place a detail
+   * repeats a ledger reason. Without it the detail carries none; never the stored ledger read past this judgement.
+   */
+  shownHistory?: (member: Member, recordId: string) => Outcome<{ entries: Array<Pick<LedgerEntry, 'action' | 'toState' | 'actorId' | 'at' | 'note'>> }>
   /**
    * 「使う機能」 (records.md "Features on and off"): the company's features, answered with the type
    * definitions (`GET /records/types`, session and the AI's token), and whether records of a type are
@@ -432,6 +438,19 @@ export function createRecordService(deps: RecordServiceDeps) {
   }
 
   /**
+   * The send-back still in effect on an approval request, copied only from the entries `shownHistory` says this member
+   * is shown now. A blank note is how that judgement says the reason is not theirs to read, so nothing of it is repeated.
+   */
+  function sendBackShown(member: Member, row: RecordRow, state: string | null): RecordDetail['sentBack'] | undefined {
+    if (row.type !== 'approval' || state !== 'sent_back' || !deps.shownHistory) return undefined
+    const shown = deps.shownHistory(member, row.id)
+    if (!shown.ok) return undefined
+    const entry = [...shown.value.entries].reverse().find(e => e.action === 'send_back' && e.toState === 'sent_back')
+    if (!entry || entry.note.trim() === '') return undefined
+    return { by: entry.actorId, at: entry.at, reason: entry.note }
+  }
+
+  /**
    * The detail from one synchronous read (`readDetail`'s two halves; `detailNow` for a record-only projection):
    * `files` are the linked paths' facts looked up meanwhile (null = not looked up), `filePaths` the company paths
    * shown to this reader, which `readDetail` looks up.
@@ -494,11 +513,15 @@ export function createRecordService(deps: RecordServiceDeps) {
         cannotRead: readsBundle ? answer.cannotRead : [],
       }
     }
+    const summary = sums.get(row.id)!
+    // Only for one record being opened: a batch or a projection does not read a ledger per request.
+    const sentBack = extras ? sendBackShown(member, row, summary.state) : undefined
     const detail: RecordDetail = {
-      record: sums.get(row.id)!,
+      record: summary,
       ...(own ? { privateFolder: { scopeId: own.id, path: own.path } } : {}),
       ...(Object.keys(decisionChecks).length > 0 ? { decisionChecks } : {}),
       ...(first.more ? { linksMore: true as const } : {}),
+      ...(sentBack ? { sentBack } : {}),
       links: links.map((l): RecordLinkView => ({
         ...(l.id
           ? { name: l.name, direction: l.direction, record: sums.get(l.id)! }

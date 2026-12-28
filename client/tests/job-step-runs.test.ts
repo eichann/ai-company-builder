@@ -16,6 +16,7 @@ import { createRecordsApi } from '../electron/records/api'
 import { createRunRegistry } from '../electron/records/runs'
 import { createJobReportTools } from '../electron/features/ai-turns/job-report-tool'
 import { jobStepFirstMessage, jobStepToolAccess, parseJobTurn } from '../shared/ai-turn-steps/job'
+import { registerAiTurnsIpc } from '../electron/features/ai-turns/ipc'
 
 const COMPANY = 'acme'
 const OCC = `occ.${'3'.repeat(32)}`
@@ -51,7 +52,7 @@ function fakeServer(over: Record<string, unknown> = {}, claimed: Record<string, 
   return { calls, fetch }
 }
 
-function claimsFor(server: ReturnType<typeof fakeServer>, text: string | null = TEXT, reads = true, awake?: { held: number; released: number }) {
+function claimsFor(server: ReturnType<typeof fakeServer>, text: string | null = TEXT, reads = true, awake?: { held: number; released: number }, siteReads?: Record<string, unknown>) {
   const base = { baseUrl: () => 'https://acb.example', cookies: () => ['s=1'] }
   const runs = createRunRegistry()
   const read: unknown[] = []
@@ -60,6 +61,7 @@ function claimsFor(server: ReturnType<typeof fakeServer>, text: string | null = 
     renewEveryMs: 3_600_000, fetch: server.fetch, agent: () => 'claude-code', windowOpen: () => true, aiAllowed: () => true, stopPolicyConfirmed: async () => true,
     log: { warn: () => {} }, ...(reads ? { readProcedure: async (_c: string, pin: unknown, file: string) => { read.push({ pin, file }); return text } } : {}),
     jobs: { readShelfSkill: async () => null, fetchMark: async () => 'mark-0', checkPoint: async () => ({ commit: 'c'.repeat(40) }), newFiles: async () => [], stopTurn: () => {},
+      ...(siteReads ? { siteReads: () => siteReads } : {}),
       ...(awake ? { keepAwake: () => { awake.held += 1; return () => { awake.released += 1 } } } : {}) } as NonNullable<Parameters<typeof createAiTurnClaims>[0]['jobs']>,
   })
   return { claims, read }
@@ -238,4 +240,94 @@ test('a claim answering a timed step for a listed minutes step (or the reverse) 
     assert.equal(r.claimed, false)
     assert.match(JSON.stringify(server.calls.find(c => c.path === '/ai-runs/run-s1/finish')?.body), /TURN_NOT_READABLE/)
   }
+})
+
+const SITE_READS = [{ skill: 'delivery-check', site: 'supplier.example.com', record: 'order', takes: { code: 'note' }, gives: { arrives_on: 'due' } }]
+const READING = { step: { ...STEP, siteReads: SITE_READS } }
+test('a step that reads a site: named and claimed only where a site can be read, and its one tool is that run\'s alone', async () => {
+  const asked: unknown[] = []
+  const tool = async () => null
+  const port = { able: async () => true, wait: async (_c: string, reads: unknown) => { asked.push(reads); return null }, toolOf: (run: unknown) => { asked.push(run); return { tool, left: () => null } } }
+  const server = fakeServer(READING)
+  const { claims } = claimsFor(server, TEXT, true, undefined, port)
+  await claims.jobTurns(COMPANY)
+  assert.match(server.calls.find(c => c.path === '/me/job-turns')?.query ?? '', /plugin_step_site/)
+  const r = await claims.claim(COMPANY, OCC, 1, 'conv-step-0009')
+  assert.ok(r.claimed, JSON.stringify(r))
+  assert.ok((server.calls.find(c => c.path === '/job-run-claims')?.body.checks as string[]).includes('plugin_step_site'))
+  assert.match(r.message ?? '', /site_read[^\n]*「delivery-check」で種類「order」/)
+  assert.match(r.message ?? '', /まだサイトに載っていなかった記録は変えず、「まだ載っていません」と1行/)
+  assert.match(r.message ?? '', /読みに行かなかった記録は「見ていません」に数え/)
+  assert.deepEqual(asked, [SITE_READS, { companyId: COMPANY, conversationId: 'conv-step-0009', reads: SITE_READS, lent: new Set() }])
+  assert.equal(claims.runTools('conv-step-0009'), tool)
+  assert.equal(claims.runTools('conv-other-0001'), null)
+  assert.ok(claims.jobTools('conv-step-0009', 'job-procedure')?.allowsRecordTool('site_read'))
+  // A step that reads none has neither the tool nor the word of it.
+  assert.ok(!jobStepToolAccess(STEP as never).allowsRecordTool('site_read'))
+  assert.doesNotMatch(jobStepFirstMessage({ name: 'x', procedure: 'y', step: STEP as never, deadline: '9:00' }), /site_read/)
+})
+
+test('a step that reads a site is not taken while a site is in use or its login is gone, nor where none can be read: no try is spent', async () => {
+  const cases: Array<[Record<string, unknown> | undefined, unknown, boolean]> = [
+    [{ able: async () => true, wait: async () => ({ retryAfterMs: 600_000, waits: { host: 'supplier.example.com', for: 'window' } }), toolOf: () => null },
+      { claimed: false, reason: 'unavailable', retryAfterMs: 600_000, waits: { host: 'supplier.example.com', for: 'window' } }, true],
+    [{ able: async () => false, wait: async () => null, toolOf: () => null }, { claimed: false, reason: 'not-allowed' }, false],
+    [undefined, { claimed: false, reason: 'not-allowed' }, false],
+  ]
+  for (const [port, answer, named] of cases) {
+    const server = fakeServer(READING)
+    const { claims } = claimsFor(server, TEXT, true, undefined, port)
+    await claims.jobTurns(COMPANY)
+    assert.equal(/plugin_step_site/.test(server.calls[0].query), named)
+    assert.deepEqual(await claims.claim(COMPANY, OCC, 1, 'conv-step-0010'), answer)
+    assert.equal(server.calls.some(c => c.path === '/job-run-claims'), false)
+  }
+})
+
+test('a run that did not finish a read it asked for is not done: given back when a login is all it takes and nothing may have been written, else a person looks; when every record is absent from the site, a person looks', async () => {
+  for (const [left, wrote, failure, settled] of [
+    [null, true, undefined, 'done'],
+    ['signed-out', false, 'temporary', 'put-back'], ['signed-out', true, 'bad-input', 'failed'], ['unread', false, 'bad-input', 'failed'],
+    ['not-found-only', false, 'bad-input', 'failed'],
+  ] as const) {
+    const lent: unknown[] = []
+    const port = { able: async () => true, wait: async (_c: string, _r: unknown, l: unknown) => { lent.push(l); return null }, toolOf: (run: { lent: unknown }) => { lent.push(run.lent); return { tool: async () => null, left: () => left } } }
+    const server = fakeServer(READING)
+    const { claims } = claimsFor(server, TEXT, true, undefined, port)
+    await claims.jobTurns(COMPANY)
+    assert.ok((await claims.claim(COMPANY, OCC, 1, 'conv-step-0011', null, null, ['supplier.example.com'])).claimed)
+    assert.deepEqual(lent, [new Set(['supplier.example.com']), new Set(['supplier.example.com'])], 'the window they pressed for, in the wait and in the run')
+    const tools = claims.jobTools('conv-step-0011', 'job-procedure')!
+    // Reading, and a call that is refused, write nothing.
+    for (const [name, allowed] of [['records_get', true], ['records_query', true], ['site_read', true], ['task__close', false]] as const) assert.equal(tools.allowsRecordCall!(name, {}), allowed, name)
+    if (wrote) assert.ok(tools.allowsRecordCall!('task__set_due', {}))
+    const said = await claims.jobReporter('conv-step-0011')!({ title: '確かめました', summary: '2件' })
+    assert.equal(said === null, left === null, String(said))
+    // Never a dead end: its person writes in the consultation, and the site is read again by the very names the step gives.
+    if (left === 'unread') assert.match(said as string, /この相談に『続けて』と書くと.*\n.*\{"part":"delivery-check","with":\{"code":"note","arrives_on":"due"\}\}/)
+    if (left === 'not-found-only') assert.match(said as string, /読みに行った記録は、どれもまだサイトに載っていませんでした/)
+    const finish = server.calls.filter(c => /finish/.test(c.path))
+    assert.equal(finish.length, 1)
+    assert.equal((finish[0].body.failure as { class?: string } | undefined)?.class, failure)
+    assert.equal((finish[0].body.failure as { code?: string } | undefined)?.code, left === 'signed-out' && !wrote ? 'SITE_SIGNED_OUT' : left === 'not-found-only' ? 'SITE_NOT_FOUND' : left === null ? undefined : 'SITE_NOT_READ')
+    assert.equal((await claims.settle(COMPANY, OCC)).outcome, settled)
+    // What is written there next is an ordinary turn of its person: nothing of the run is over it any more.
+    assert.deepEqual([claims.jobTools('conv-step-0011', 'job-procedure'), claims.runTools('conv-step-0011'), claims.jobWriteArea('conv-step-0011'), claims.jobReporter('conv-step-0011')], [null, null, null, null])
+  }
+})
+
+test('the window the member let a run use reaches its claim from the main window alone, and only as names of sites', async () => {
+  const handlers = new Map<string, (...args: unknown[]) => unknown>()
+  const lent: unknown[] = []
+  registerAiTurnsIpc({ handle: (channel: string, fn: (...args: unknown[]) => unknown) => { handlers.set(channel, fn) } } as never, {
+    claims: { claim: async (...args: unknown[]) => { lent.push(args[6]); return { claimed: false, reason: 'taken' } } } as never,
+    isMainWindow: id => id === 1, paths: { validate: (p: string) => p } as never,
+  })
+  const claim = (sender: number, windows?: unknown) => handlers.get('aiTurns:claim')!({ sender: { id: sender } }, COMPANY, OCC, 1, 'conv-step-0012', null, null, windows)
+  await claim(1, ['supplier.example.com', 7, null])
+  await claim(1)
+  await claim(1, 'supplier.example.com')
+  assert.deepEqual(lent, [['supplier.example.com'], [], []])
+  assert.deepEqual(await claim(2, ['supplier.example.com']), { claimed: false, reason: 'not-allowed' })
+  assert.equal(lent.length, 3)
 })

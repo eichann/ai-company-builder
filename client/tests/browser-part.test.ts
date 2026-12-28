@@ -341,7 +341,7 @@ test('the AI\'s word that a value is not what it says as it stands stops a day, 
   assert.deepEqual(read(true), [null, 'altered', 'altered', 'altered'])
 })
 
-test('a page made in another way is read by the AI: other headings, a card of headings and values, a sentence, other words for a choice', () => {
+test('a page made in another way is read by the AI, and wording the procedure can learn is told apart from the value\'s form', () => {
   const op = operationOf(MADE_SITES.orders)
   const pages: Array<[PointPage, Array<[line: number, words: string]>]> = [
     [page(['番号', '配送ステータス', '発送日', '数量'], ['42', 'お届け中', '2026/12/20', '3個']), [[2, 'お届け中'], [2, '2026/12/20'], [2, '3']]],
@@ -352,7 +352,9 @@ test('a page made in another way is read by the AI: other headings, a card of he
   const names = Object.keys(op.gives)
   const answer = (at: Array<[number, string]>, choice = 'shipped') => JSON.stringify({ answers: at.map(([line, words], i) => ({ item: i + 1, line, words, altered: false, ...(i === 0 ? { means: choice } : {}) })) })
   for (const [p, at] of pages) {
-    assert.deepEqual(readPart(answer(at), op, names, p, '42')!.map(r => [(r.value as { value?: unknown }).value, !!r.byAi]), [['shipped', true], ['2026-12-20', true], [3, true]], p.lines[0].text)
+    const read = readPart(answer(at), op, names, p, '42')!
+    assert.deepEqual(read.map(r => [(r.value as { value?: unknown }).value, !!r.byAi]), [['shipped', true], ['2026-12-20', true], [3, true]], p.lines[0].text)
+    assert.deepEqual(read.map(r => r.byAiCause), p.lines.length === 1 ? ['value', 'value', 'value'] : ['words', 'words', 'words'], p.lines[0].text)
     // Held to the page: words that are not there, a choice the company does not have, a number that is not on the page.
     assert.equal(readPart(answer([[at[0][0], '配達済み'], ...at.slice(1)] as typeof at), op, names, p, '42')![0].value.kind, 'unsure')
     assert.equal(readPart(answer(at, 'lost'), op, names, p, '42')![0].value.kind, 'unsure')
@@ -410,7 +412,7 @@ test('a row of another thing and a scale over the number are refused however the
 test('a day without its year is the AI\'s reading: its month and day are those written, and never another year than the one there', () => {
   const op = operationOf(MADE_SITES.papers)
   const day = (words: string, means?: string) => readPart(JSON.stringify({ answers: [{ item: 1, line: 2, words, altered: false, ...(means ? { means } : {}) }] }), op, ['passed_on'], page(['受講番号', 'T-1'], ['認定', words]), 'T-1')![0]
-  for (const words of ['12月20日(日)', '12/20', '令和8年12月20日', '20/12']) assert.deepEqual([(day(words, '2026-12-20').value as { value?: string }).value, day(words, '2026-12-20').byAi], ['2026-12-20', 'whole'], words)
+  for (const words of ['12月20日(日)', '12/20', '令和8年12月20日', '20/12']) assert.deepEqual([(day(words, '2026-12-20').value as { value?: string }).value, day(words, '2026-12-20').byAi, day(words, '2026-12-20').byAiCause], ['2026-12-20', 'whole', 'value'], words)
   for (const [words, means] of [['12/20', undefined], ['12/20', '2026-12-21'], ['12/20', '2026-11-20'], ['3月4日', '2026-04-03'], ['2/30', '2026-02-30'], ['12/12', '2026-12-11'], ['2025年度の12/20', '2026-12-20'], ['12', '2026-12-12'], ['あした', '2026-12-28']] as const) assert.equal(day(words, means).value.kind, 'unsure', words)
 })
 

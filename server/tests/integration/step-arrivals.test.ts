@@ -657,6 +657,14 @@ describe('while its run is going', () => {
     expect((await note('読み直して', versionOf(b.recordId))).status).toBe(200)
   })
 
+  it('a field its person wrote themselves after it arrived keeps their words', async () => {
+    const b = await begun(ORDER)
+    at(Date.now() + 60_000)
+    await byHand(b.recordId, 'note_contents', { contents: '人が書いた' })
+    expect((await b.ai('POST', `/item/${b.recordId}/actions/note_contents`, { expectedVersion: versionOf(b.recordId), args: { contents: 'AI が書いた' } })).status).toBe(403)
+    expect(contentsOf(b.recordId)).toBe('人が書いた')
+  })
+
   it('what its person did themselves since it arrived is not written over: begun it ends, not begun it does not start; what they did before counts for nothing', async () => {
     const b = await begun(ORDER)
     at(Date.now() + 60_000)

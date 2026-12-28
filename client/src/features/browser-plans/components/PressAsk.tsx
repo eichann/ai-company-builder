@@ -47,7 +47,7 @@ const LONG = 60
  *   consultation (`writtenByMember`, compared by machine).
  * Key it by the registration: another write starts unseen.
  */
-export function PressAsk({ label, press, site, mine, readAt, written, until, problem, busy, blockRef, reminders, more, onAnswer }: {
+export function PressAsk({ label, press, site, mine, readAt, written, until, problem, busy, blockRef, reminders, about, more, onAnswer }: {
   label: string
   press: NonNullable<BrowserWriteView['press']>
   /** The site it is sent to. */
@@ -63,6 +63,8 @@ export function PressAsk({ label, press, site, mine, readAt, written, until, pro
   blockRef: (el: HTMLElement | null) => void
   /** 催促 that can go with the request, and the calls behind the row; absent: no row. */
   reminders?: { card: NonNullable<BrowserWriteView['reminders']>; ports: ReminderPorts }
+  /** The record the work is for. */
+  about?: ReactNode
   /** Behind ［くわしく］, after the address. */
   more: ReactNode
   /** `choice`: whether the 催促 shown go with it; absent when the card offers none. */
@@ -109,6 +111,7 @@ export function PressAsk({ label, press, site, mine, readAt, written, until, pro
         <MoreSection title={W.address}>{`${site}${press.address}`}</MoreSection>
         {more}
       </>}>
+      {about}
       <div ref={rows}>
         {large.length > 0 && <KeyValues values={large.map(row) as [InfoValue]} />}
         <Facts values={[

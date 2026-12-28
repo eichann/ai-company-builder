@@ -73,13 +73,14 @@ export interface BrowserBrowseDeps {
 
 /** A read run for the app itself: every page as the operator saw it, then one step of a tool-less AI. No card, and no word of it to an AI. */
 export interface BrowseLook {
-  page(page: BrowserPageSnapshot): void
+  /** `opened`: loaded since the operator took the window: by an address it gave, or at another one than it stood on. A press alone may have loaded nothing. */
+  page(page: BrowserPageSnapshot, opened: boolean): void
   /** The operator is through (`whole`: it said it saw all it was asked to), before the window is given back. */
-  then(o: { step(turn: Pick<Parameters<PreviewOperator['step']>[0], 'prompt' | 'material' | 'timeoutMs'>): ReturnType<PreviewOperator['step']>; whole: boolean; timeLeft(): number }): Promise<void>
+  then(o: { step(turn: Pick<Parameters<PreviewOperator['step']>[0], 'prompt' | 'material' | 'timeoutMs'>): ReturnType<PreviewOperator['step']>; /** The site's account as the page's own mark says it (`BrowserBrowseSurface.accountMarker`). */ account(meta: string): Promise<string | null>; whole: boolean; timeLeft(): number }): Promise<void>
 }
 
 export type BrowserBrowseOutcome =
-  | { kind: 'card'; runId: string; words: string }
+  | { kind: 'card'; runId: string; words: string; /** Two things on the site have the record's number: none was read. */ twice?: true }
   | { kind: 'refused'; words: string }
 
 /** How often the AI stop is asked while a run goes on (an emergency stop ends the operator's step within this). */
@@ -203,8 +204,24 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
       // Two things on the site have the record's number: by the operator where it stops, by the app on the page it ended on.
       let twice = false
       // The same window, its every page handed on as the operator sees it.
+      let went = false
+      let stood: string | null = null
       const watched = !look ? win : Object.assign(Object.create(win) as typeof win, {
-        async snapshot() { const page = await win.snapshot(); if (page) look.page(page); return page },
+        async snapshot() {
+          const page = await win.snapshot()
+          if (!page) return page
+          stood ??= page.address
+          went ||= page.address !== stood
+          look.page(page, went)
+          return page
+        },
+        async act(...[action, ...rest]: Parameters<typeof win.act>) {
+          const did = await win.act(action, ...rest)
+          if (action.do === 'go' && did.outcome === 'ok') went = true
+          // Back may show a page again as it was left (the sent form): it is stood on, not opened.
+          if (action.do === 'back') { went = false; stood = null }
+          return did
+        },
       })
       const got = await operatePage({
         win: watched,
@@ -232,7 +249,7 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
       })
       const ended = got.kind === 'answer' ? got.answer : null
       if (look && current() && !(ended?.do === 'stop' && ended.why === 'need-login') && (await mayGoOn()) === null && current()) {
-        await look.then({ step: turn => operator.step({ cli: resolved.cli, model: operator.model, parentEnv, signal: cut.signal, ...turn }), whole: ended?.do === 'done', timeLeft: () => deadline - now() })
+        await look.then({ step: turn => operator.step({ cli: resolved.cli, model: operator.model, parentEnv, signal: cut.signal, ...turn }), account: async meta => await win.accountMarker?.(meta).catch(() => null) ?? null, whole: ended?.do === 'done', timeLeft: () => deadline - now() })
       }
       if (got.kind === 'end') {
         outcome = got.reason === 'operator-failed' || got.reason === 'bad-answer' || got.reason === 'blocked' ? 'failed' : 'stopped'
@@ -281,7 +298,7 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
       keep(k, view(carried, reading))
       // The card's copy of the values goes when they do, and the reading with them; the rest of the card stays.
       if (carried.length > 0 || reading) deps.carried?.whenGone(() => { if (cards.has(k)) cards.set(k, view([], null)) })
-      return { kind: 'card', runId, words: [browseWordsForAi(end.kind === 'done' ? { kind: 'done' } : end, items, unread, twice), !got.framesUnread ? '' : readAllAsked(end.kind === 'done', items, unread) ? FRAMES_UNREAD_ALL_READ_FOR_AI : FRAMES_UNREAD_FOR_AI, carriedWordsForAi(carried, missing), readingWordsForAi(reading, answers.length > 0)].filter(w => w !== '').join('\n') }
+      return { kind: 'card', runId, ...(twice ? { twice: true as const } : {}), words: [browseWordsForAi(end.kind === 'done' ? { kind: 'done' } : end, items, unread, twice), !got.framesUnread ? '' : readAllAsked(end.kind === 'done', items, unread) ? FRAMES_UNREAD_ALL_READ_FOR_AI : FRAMES_UNREAD_FOR_AI, carriedWordsForAi(carried, missing), readingWordsForAi(reading, answers.length > 0)].filter(w => w !== '').join('\n') }
     } finally {
       clearTimeout(timer)
       clearInterval(watchStop)

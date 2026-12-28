@@ -28,7 +28,7 @@ import type { PreviewOperator } from '../electron/features/browser/preview'
 import { browserInspectForTurn, browserBrowseDescription } from '../electron/browser-request/inspect-tool'
 import { readBrowserInspectionView } from '../shared/browser-inspection'
 import {
-  BROWSER_BROWSE_LIMITS, BROWSER_BROWSE_WORDS as W, BROWSER_OPERATOR_BROWSE_PROMPT, FRAMES_UNREAD_ALL_READ_FOR_AI, FRAMES_UNREAD_FOR_AI, browseHistoryEntry, browseLogStep, browserPageAsksSignIn, pageMaterial, browserDialog, pageWithScreen, parseBrowseAnswer, readBrowserAim, readBrowserPageSnapshot, readBrowserPressPoint, sameButForm, typedResult,
+  BROWSER_BROWSE_LIMITS, BROWSER_BROWSE_WORDS as W, BROWSER_OPERATOR_BROWSE_PROMPT, FRAMES_UNREAD_ALL_READ_FOR_AI, FRAMES_UNREAD_FOR_AI, OPERATOR_LINK_LINE, browseHistoryEntry, browseLogStep, browserPageAsksSignIn, pageMaterial, browserDialog, pageWithScreen, parseBrowseAnswer, readBrowserAim, readBrowserPageSnapshot, readBrowserPressPoint, sameButForm, typedResult,
   type BrowserActResult, type BrowserAim, type BrowserBrowseAction, type BrowserBrowseSurface, type BrowserPageSnapshot,
 } from '../shared/browser-browse'
 import { BROWSER_OPERATOR_WORK_PREVIEW_PROMPT, BROWSER_OPERATOR_WORK_PROMPT } from '../shared/browser-frame-writes'
@@ -714,6 +714,12 @@ test('the hit-test\'s answer is read strictly: an unknown refusal or shape is "n
   }
 })
 
+test('the operator is told in every kind of work that a link is judged by where it goes too, and one that changes something is opened once', () => {
+  for (const p of [BROWSER_OPERATOR_BROWSE_PROMPT, BROWSER_OPERATOR_WORK_PREVIEW_PROMPT, BROWSER_OPERATOR_WORK_PROMPT]) assert.ok(p.split('\n').includes(OPERATOR_LINK_LINE))
+  // While it only looks, links are named beside buttons.
+  for (const p of [BROWSER_OPERATOR_BROWSE_PROMPT, BROWSER_OPERATOR_WORK_PREVIEW_PROMPT]) assert.match(p, /変えるボタンやリンクは押さない/)
+})
+
 test('a sign-in page (a password field) stops the reading before its screen is taken: no image, no operator step, the card says to sign in', async () => {
   const signIn = world()
   let shots = 0
@@ -944,6 +950,29 @@ test('a look for the app itself: every page as the operator saw it, then one ste
   assert.deepEqual([prompts.at(-1), materials.at(-1), w.finished.length, w.left], ['already-there', { m: 1 }, 1, 1])
 })
 
+test('a page counts as opened only when it was loaded since: by an address, or at another one; a press that stays, or back to where the window stood, opens nothing', async () => {
+  const click = JSON.stringify({ do: 'click', ref: 1 })
+  const go = JSON.stringify({ do: 'go', path: '/items' })
+  const back = JSON.stringify({ do: 'back' })
+  const cases: Array<[string[], string[], boolean[]]> = [
+    [[click], ['/items', '/items'], [false, false]],
+    [[click, click], ['/items/new', '/items', '/items/new'], [false, true, true]],
+    [[go], ['/items', '/items'], [false, true]],
+    [[click, back], ['/items/new', '/items', '/items/new'], [false, true, false]],
+    [[click, click, back], ['/items/new', '/items', '/items/9', '/items'], [false, true, true, false]],
+    [[click, back, click], ['/items/new', '/items', '/items/new', '/items'], [false, true, false, true]],
+  ]
+  for (const [answers, addresses, want] of cases) {
+    const { w, wiring } = world({ answers: [...answers, done('見ました')] })
+    let n = 0
+    const plain = w.window!
+    w.window = { ...plain, async snapshot() { const p = await plain.snapshot(); return p && { ...p, address: addresses[Math.min(n++, addresses.length - 1)] } } }
+    const opened: boolean[] = []
+    await wiring.browse({ companyId: COMPANY, conversationId: null, site: HOST, task: '一覧を見る', items: [], signal: new AbortController().signal, look: { page: (_p, o) => opened.push(o), async then() {} } })
+    assert.deepEqual(opened, want, answers.join(' '))
+  }
+})
+
 test('a look that meets a sign-in reads nothing of it with the AI', async () => {
   const { w, wiring } = world({ answers: [JSON.stringify({ do: 'stop', why: 'need-login', unread: [] })] })
   let asked = 0
@@ -959,7 +988,7 @@ test('which rows are there already, when the operator gave up on the way: what i
       const got = await wireAlreadyThere(wiring.browse)({ companyId: COMPANY, conversationId: null, site: HOST, task: '登録する', table: { columns: ['名前'], rows: [['a']] }, signal: new AbortController().signal })
       const whole = i === 3
       if (there.length === 0 && !whole) assert.equal(got, null, end)
-      else assert.deepEqual([Object.keys(got?.there ?? {}), got?.all], [there.length ? ['0'] : [], whole], end)
+      else assert.deepEqual([Object.keys(got?.seen.there ?? {}), got?.seen.all], [there.length ? ['0'] : [], whole], end)
     }
   }
 })

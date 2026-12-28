@@ -229,6 +229,7 @@ function readBackOf(done: number, reads: readonly AfterReadResult[]): WorkBusine
 /** A held write as its outcome is judged (`FrameWriteRecord` of frame-writes.ts holds more). */
 export interface WorkWrite {
   line: string
+  frame?: number | null
   outcome: BrowserRunWriteOutcome
   path: string | null
   /** What it changed, as the server's ledger keys it (`browserWriteTarget`); absent: the site gave no answer to it. One the app kept back for its values: what it would have changed. */

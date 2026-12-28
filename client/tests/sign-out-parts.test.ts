@@ -17,6 +17,7 @@ const LETS_GO = /^(signedOut|clear|forget|stop|close|reset|advance)(All|Everythi
 
 /** Parts that could be cleared and are not at a sign-out. A name that no longer applies fails too. */
 const NOT_THE_PERSONS: Record<string, string> = {
+  browserBrowseDeps: 'only hands parts to two readers; what of it can be forgotten is cleared under its own name (browserPlans, browserCarried)',
   claudeSignIn: 'the sign-in of Claude Code on this computer, not of an ACB account',
   session: 'the sign-in itself: the sign-out clears it (features/auth/ipc.ts)',
   tomariOnScreen: 'kept with its person, and answered to that person only',

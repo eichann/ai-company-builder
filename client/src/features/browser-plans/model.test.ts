@@ -90,6 +90,9 @@ test('a write card reads itself again while its run goes on, and while answer bu
   assert.deepEqual(WRITE_CARD_UNSETTLED_REFRESH, { firstMs: 15_000, firstReads: 8, laterMs: 60_000, laterReads: 8 })
   assert.equal(writeCardRefreshMs(bf, card({ result: result({ from: null, canNow: true }) }), true), null)
   assert.equal(writeCardRefreshMs(bf, card({ result: result(null) }), false), null)
+  // Over, and whether its record moved is still being checked: read on until main says it is not.
+  assert.equal(writeCardRefreshMs(bf, card({ result: result(null), about: { line: 'x', checking: true } }), false), WRITE_CARD_LIVE_REFRESH_MS)
+  assert.equal(writeCardRefreshMs(bf, card({ result: result(null), about: { line: 'x' } }), false), null)
   assert.equal(writeCardRefreshMs(`bl_${'1'.repeat(32)}`, card({ phase: 'running' }), false), null)
 })
 

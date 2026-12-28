@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState } from 'react'
-import type { AiTurnClaimResult, AiTurnItemsView, AiTurnItemView, AiTurnSettleResult, AutoTurnSettings } from '../../../../shared/ai-turns'
+import type { AiTurnClaimResult, AiTurnItemsView, AiTurnItemView, AiTurnSettleResult, AutoTurnSettings, SiteWait } from '../../../../shared/ai-turns'
 import { pluginStepConsultationTitle } from '../../../../shared/ai-turn-steps/plugin'
 import { JOB_PC_STEP, jobConsultationTitle } from '../../../../shared/ai-turn-steps/job'
 import { OUTSIDE_WORK_RUN_STEP } from '../../../../shared/ai-turn-steps/outside-work'
@@ -11,10 +11,10 @@ import { useLatestRef } from '../../../shared/hooks/useLatestRef'
 import { rateLimitsOf } from '../agentStatusStore'
 import { consultationStatusOf } from '../consultationStatusStore'
 import { consultationHoldOf, rememberAutomaticConsultation } from '../automaticConsultationsStore'
-import { claimAiTurn, deleteChatSession, getAiTurnStopConfirmed, getAutoTurnSettings, getChatSessionSummaries, patchChatSession, retryAiTurn, settleAiTurn } from '../api'
+import { claimAiTurn, deleteChatSession, getAiTurnStopConfirmed, getAutoTurnSettings, getChatSessionSummaries, openBrowserSite, patchChatSession, retryAiTurn, settleAiTurn } from '../api'
 import {
   AI_TURN_PASS_INTERVAL_MS, CLAIM_RETRY_MS, aiTurnItems, notDeferred, aiTurnNoticeText, askedAgain, canResumeAiTurns, handUrgent, handedOver, logForToday, movedOn,
-  closesWhenRunEnds, isTurnOf, jobOutcome, mayStartAiTurns, nextAiTurn, recordOutcome, recordStarted, resumed, retitledConsultation, retried, turnKey, usageLimitReached, usagePause, usagePauseLifted, withoutEarlierTurns,
+  closesWhenRunEnds, isTurnOf, jobOutcome, mayStartAiTurns, nextAiTurn, recordOutcome, recordStarted, resumed, retitledConsultation, retried, siteWaitNotice, turnKey, usageLimitReached, usagePause, usagePauseLifted, withoutEarlierTurns,
   type AiTurnLog, type AiTurnOutcome,
 } from '../aiTurns'
 import { correctedRunOf } from '../../../../shared/ai-turn-steps/correction'
@@ -90,7 +90,7 @@ function writeLog(key: string, log: AiTurnLog): void {
  * the record's version first, saved like any other consultation. The rules
  * are in aiTurns.ts; this hook carries them out on a timer.
  */
-export function useAiTurnRunner(options: AiTurnRunnerOptions): { notice: string | null; canResume: boolean; resume: () => void; heldTabId: () => string | null } {
+export function useAiTurnRunner(options: AiTurnRunnerOptions): { notice: string | null; canResume: boolean; resume: () => void; sitePress: { label: string; press: () => void } | null; heldTabId: () => string | null } {
   const latest = useLatestRef(options)
   const key = storageKey(options.companyId, options.userId)
   const memoryLog = useRef<AiTurnLog | null>(null)
@@ -101,12 +101,15 @@ export function useAiTurnRunner(options: AiTurnRunnerOptions): { notice: string 
   const taken = useRef(new Set<string>())
   // A claim not won is no start: the same one waits a while before it is asked again (`turnKey` → not before).
   const deferred = useRef(new Map<string, number>())
+  // What a turn not won waits for at a site, and the sites whose open window the member let it use (`turnKey` →; this screen's only).
+  const siteWaits = useRef(new Map<string, SiteWait>())
+  const lentWindows = useRef(new Map<string, Set<string>>())
   const ticking = useRef(false)
   const cameFor = useRef<string | null>(null)
   // The chosen AI and whether it is signed in, as last seen (a change lifts Claude's usage pause).
   const lastAgent = useRef<string | null>(null)
   const published = useRef('')
-  const [notice, setNotice] = useState<{ text: string | null; canResume: boolean }>({ text: null, canResume: false })
+  const [notice, setNotice] = useState<{ text: string | null; canResume: boolean; site?: { key: string; waits: SiteWait; label: string } }>({ text: null, canResume: false })
 
   const loadLog = useCallback((now: number) => memoryLog.current ? logForToday(memoryLog.current, now) : readLog(key, now), [key])
   const saveLog = useCallback((log: AiTurnLog) => { memoryLog.current = log; writeLog(key, log) }, [key])
@@ -159,7 +162,7 @@ export function useAiTurnRunner(options: AiTurnRunnerOptions): { notice: string 
       ...(step?.linksMinutes ? { minutesId: notice.id } : {}),
       claim: async (conversationId: string) => {
         // Stopped while its tab opened: nothing starts.
-        const result: AiTurnClaimResult = notice.correction && !correctionWaits(o.companyId, notice.id, notice.version) ? { claimed: false, reason: 'taken' } : await claimAiTurn(o.companyId, notice.id, notice.version, conversationId, o.companyRoot, notice.correction).catch(() => ({ claimed: false as const, reason: 'unavailable' as const }))
+        const result: AiTurnClaimResult = notice.correction && !correctionWaits(o.companyId, notice.id, notice.version) ? { claimed: false, reason: 'taken' } : await claimAiTurn(o.companyId, notice.id, notice.version, conversationId, o.companyRoot, notice.correction, [...lentWindows.current.get(turnKey(notice)) ?? []]).catch(() => ({ claimed: false as const, reason: 'unavailable' as const }))
         // The set's card says what became of the press (correctionAsks.ts), and the ask leaves the queue: never tried again by itself.
         if (notice.correction) correctionClaimed(o.companyId, notice.id, notice.version, result, conversationId)
         // The hidden consultation never ran: closed, and its empty stored copy deleted (none pile up).
@@ -174,7 +177,9 @@ export function useAiTurnRunner(options: AiTurnRunnerOptions): { notice: string 
           void deleteChatSession(o.companyId, conversationId).catch(() => undefined)
           return null
         }
+        siteWaits.current.delete(turnKey(notice))
         if (!result.claimed) {
+          if (result.waits) siteWaits.current.set(turnKey(notice), result.waits)
           if (result.reason === 'taken') taken.current.add(turnKey(notice))
           // Not a start: it does not count toward the pass cap, and waits before it is asked again.
           else deferred.current.set(turnKey(notice), Date.now() + (result.retryAfterMs ?? CLAIM_RETRY_MS))
@@ -182,6 +187,7 @@ export function useAiTurnRunner(options: AiTurnRunnerOptions): { notice: string 
           discard()
           return null
         }
+        lentWindows.current.delete(turnKey(notice))
         // A start: counted toward this pass now that the claim won.
         const at = Date.now()
         if (!pass.current || at - pass.current.startedAt >= AI_TURN_PASS_INTERVAL_MS) pass.current = { startedAt: at, started: 0 }
@@ -282,9 +288,15 @@ export function useAiTurnRunner(options: AiTurnRunnerOptions): { notice: string 
         busy: current !== null, log, queue, pass: pass.current, now,
       })
       const wait = 'wait' in decision ? decision.wait : null
-      const text = wait ? aiTurnNoticeText(wait, { log, settings: settings.current?.value ?? null }) : null
+      const own = wait ? aiTurnNoticeText(wait, { log, settings: settings.current?.value ?? null }) : null
+      // Nothing else in the way: what the first turn held up at a site waits for, and the press that helps.
+      const heldUp = own === null ? o.queue.find(n => siteWaits.current.has(turnKey(n))) : undefined
+      const waits = heldUp && siteWaits.current.get(turnKey(heldUp))
+      const said = heldUp && waits ? siteWaitNotice(heldUp.title, waits) : null
+      const site = heldUp && waits && said?.press ? { key: turnKey(heldUp), waits, label: said.press } : undefined
+      const text = own ?? said?.text ?? null
       const canResume = canResumeAiTurns(wait)
-      setNotice(prev => prev.text === text && prev.canResume === canResume ? prev : { text, canResume })
+      setNotice(prev => prev.text === text && prev.canResume === canResume && prev.site?.key === site?.key ? prev : { text, canResume, ...(site ? { site } : {}) })
       const items = aiTurnItems({ queue, log, wait, noticeText: text, running: current && { id: current.recordId, needsYou: current.needsYou }, autoOff: settings.current ? !settings.current.value.enabled : false })
       const correction = items.find(i => correctedRunOf(i.recordId) !== null)
       noteCorrectionWait(correction?.state === 'not-allowed' || (correction && wait !== null && wait !== 'busy' && wait !== 'pass-cap') ? correction.reason : null)
@@ -306,7 +318,19 @@ export function useAiTurnRunner(options: AiTurnRunnerOptions): { notice: string 
     setNotice({ text: null, canResume: false })
   }, [loadLog, saveLog])
 
+  // The member's press on that notice: this turn may start despite the window they have open, or the site opens for them to log in.
+  // Either way it is asked for again at once; the window they logged in at is theirs until they press again or close it.
+  const pressSite = useCallback(async ({ key, waits }: { key: string; waits: SiteWait }) => {
+    if (waits.for === 'window') lentWindows.current.set(key, new Set([...lentWindows.current.get(key) ?? [], waits.host]))
+    else if (!(await openBrowserSite(latest.current.companyId, waits.host).catch(() => null))?.ok) return
+    siteWaits.current.delete(key)
+    deferred.current.delete(key)
+    setNotice({ text: null, canResume: false })
+  }, [latest])
+  const site = notice.site
+  const sitePress = site ? { label: site.label, press: () => { void pressSite(site) } } : null
+
   // The tab of the run in hand (claimed, running or being settled): nothing else closes it meanwhile.
   const heldTabId = useCallback(() => running.current?.tabId ?? null, [])
-  return { notice: notice.text, canResume: notice.canResume, resume, heldTabId }
+  return { notice: notice.text, canResume: notice.canResume, resume, sitePress, heldTabId }
 }

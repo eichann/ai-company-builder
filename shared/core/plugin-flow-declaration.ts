@@ -56,6 +56,7 @@ import { parseDocuments } from './plugin-documents-declaration'
 import { parseHands } from './plugin-hands-declaration'
 import { parseSettings } from './plugin-settings'
 import { interfaceNameProblem, isInterfaceName, ONTOLOGY_NAME_RE } from './record-types'
+import { MAX_STEP_SITE_READS, readStepSiteReads, type StepSiteRead } from './step-site-reads'
 import { parseTimeTrigger, STEP_EVENT_MISSED_DEFAULT, STEP_TIME_MISSED_DEFAULT, type JobMissed, type PluginStepWhen } from './triggers'
 import { isYamlMap, type YamlValue } from './yaml-lite'
 
@@ -273,6 +274,20 @@ function parseBrowserSkills(where: string, v: YamlValue | undefined, byPerson: b
   return list
 }
 
+/**
+ * A step's `site_reads` (step-site-reads.ts): what a run started by a time or a meeting's minutes may read on a site. Only
+ * there: a person's step names `browser_skills`, a record's own turn and one started from outside read no site yet.
+ */
+function parseSiteReads(where: string, v: YamlValue | undefined, timed: boolean, tools: readonly string[], types: readonly string[], err: (m: string) => void): StepSiteRead[] | undefined {
+  if (v === undefined) return undefined
+  if (!timed) { err(`${where}の site_reads は、時刻か議事録で始まる手順（when）だけに書けます。人が始める手順では browser_skills を使います`); return undefined }
+  const reads = readStepSiteReads(v)
+  if (!reads) { err(`${where}の site_reads は、サイトを読む会社の Skill と、読む相手の記録の並びです（例：- { skill: delivery-check, site: supplier.example.com, record: order, takes: { code: order_no } }）。takes には、サイトに渡す項目を全部（Skill の項目: 記録の欄）、gives には、返る項目のうち欄の名前が違う物だけを書きます。同じ Skill と型の組は1回、${MAX_STEP_SITE_READS} つまで`); return undefined }
+  for (const r of reads) if (!types.includes(r.record)) err(`${where}の site_reads の record「${r.record}」という型は、この業務プラグインにありません`)
+  if (!tools.includes('records')) err(`${where}の site_reads を書くときは、tools に records も書いてください（読んだ値は記録に残します）`)
+  return reads
+}
+
 /** Most slots one step's `sends:` may have (a press sends a handful; more is a sign it is several pieces of work). */
 export const MAX_STEP_SENDS = 10
 
@@ -435,7 +450,7 @@ function parseSteps(v: YamlValue | undefined, roles: Record<string, PluginRoleDe
     const where = `手順「${name}」`
     if (!ONTOLOGY_NAME_RE.test(name)) { err(`手順の名前「${name}」は英小文字・数字・_ で書いてください`); continue }
     if (!isYamlMap(s)) { err(`${where}は { label, for, start, procedure, tools } の形で書いてください`); continue }
-    unknownKeys(`${where}: `, s, ['label', 'for', 'when', 'missed', 'start', 'procedure', 'tools', 'connector_roles', 'actions', 'creates', 'computes', 'browser_skills', 'runs_as', 'sends', 'opens_on', 'on_sent', 'on_result'], err, NOT_IN_STEP)
+    unknownKeys(`${where}: `, s, ['label', 'for', 'when', 'missed', 'start', 'procedure', 'tools', 'connector_roles', 'actions', 'creates', 'computes', 'browser_skills', 'site_reads', 'runs_as', 'sends', 'opens_on', 'on_sent', 'on_result'], err, NOT_IN_STEP)
     if (!isStr(s.label)) err(`${where}の label（画面に出す名前）を書いてください`)
     // `for` (a record's state) or `when` (a time), exactly one.
     const byWhen = s.when !== undefined
@@ -491,6 +506,7 @@ function parseSteps(v: YamlValue | undefined, roles: Record<string, PluginRoleDe
       if (tools?.includes('records') && (s.actions === undefined || s.creates === undefined)) err(`${where}は when の手順なので、AI が押してよい操作（actions）と作ってよい型（creates）を書いてください（無ければ []）`)
     }
     const browserSkills = parseBrowserSkills(where, s.browser_skills, s.start === 'person', err)
+    const siteReads = parseSiteReads(where, s.site_reads, byWhen && !arrival, tools ?? [], types, err)
     const runsAs = parseRunsAs(where, s.runs_as, roles, err)
     const sends = parseSends(where, s.sends, tools ?? [], err)
     const opensOn = parseOpensOn(where, s.opens_on, !byWhen && s.start === 'ai_turn', err)
@@ -499,7 +515,7 @@ function parseSteps(v: YamlValue | undefined, roles: Record<string, PluginRoleDe
     const common = {
       label: typeof s.label === 'string' ? s.label : '', start: s.start as PluginStepStart, procedure: procedure as PluginStep['procedure'],
       tools: tools ?? [], connectorRoles: connectorRoles ?? [],
-      ...(actions ? { actions } : {}), ...(creates ? { creates } : {}), ...(computes ? { computes } : {}), ...(browserSkills ? { browserSkills } : {}),
+      ...(actions ? { actions } : {}), ...(creates ? { creates } : {}), ...(computes ? { computes } : {}), ...(browserSkills ? { browserSkills } : {}), ...(siteReads ? { siteReads } : {}),
       ...(runsAs ? { runsAs } : {}), ...(sends ? { sends } : {}), ...(opensOn ? { opensOn } : {}), ...(onSent ? { onSent } : {}), ...(onResult ? { onResult } : {}),
     }
     if (!procedure) continue

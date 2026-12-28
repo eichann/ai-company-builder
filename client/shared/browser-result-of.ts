@@ -41,29 +41,64 @@ const stopResult = (why: WorkStopReason, wait: unknown): BrowserResult => (why =
 export interface WriteEnded {
   outcome: WorkOutcome<WorkWrite>
   /**
-   * What was decided to go this time, by its line (`workWriteLine`): what stood on the card the person pressed, a list's rows.
+   * What was decided to go this time, by its line (`workWriteLine`) and frame: what stood on the card the person pressed, a list's rows.
    * Null: nobody said it in numbers. Then the AI's own word that it is through stands, with nothing it tried left over.
    */
-  decided: ReadonlyArray<{ line: string; times: number }> | null
+  decided: ReadonlyArray<{ line: string; frame?: number; times: number }> | null
   /** What may go at most (the approved procedure's writes); null: not known. Used up, nothing can be left, whoever says so or not. */
-  approved: ReadonlyArray<{ line: string; max: number }> | null
+  approved: ReadonlyArray<{ line: string; frame?: number; max: number }> | null
   /** The AI's word for why it needs a person, unread; another word than the four is `missing_fact`. */
   wait?: unknown
 }
 
-/** Each line went as often as all that is said of it comes to. */
-const wentAsOften = (done: readonly WorkWrite[], said: ReadonlyArray<{ line: string; times: number }>): boolean =>
-  said.length > 0 && said.every(({ line }) => done.filter(w => w.line === line).length >= said.filter(s => s.line === line).reduce((n, s) => n + s.times, 0))
+type WentCount = 'exact' | 'short' | 'over' | 'unclear'
+
+/**
+ * The decided sends counted against what went: `short` of one, `over` one anywhere (a frame this time did not name
+ * counts as none allowed), `exact` only when neither is so. Where one line is declared apart only by frame, none without
+ * a frame is told apart. Entries said twice of one line and frame are one count together.
+ */
+const wentCount = (done: readonly WorkWrite[], said: ReadonlyArray<{ line: string; frame?: number; times: number }>, declared: ReadonlyArray<{ line: string; frame?: number }> = said): WentCount => {
+  if (said.length === 0) return 'unclear'
+  const unclear = said.some(s => {
+    const same = declared.filter(o => o.line === s.line)
+    return same.length > 1 && (s.frame === undefined || same.some(o => o.frame === undefined))
+  })
+  if (unclear) return 'unclear'
+  const groups: Array<{ line: string; frame?: number; times: number; went: number }> = []
+  for (const s of said) {
+    const group = groups.find(g => g.line === s.line && g.frame === s.frame)
+    if (group) group.times += s.times
+    else groups.push({ line: s.line, ...(s.frame !== undefined ? { frame: s.frame } : {}), times: s.times, went: 0 })
+  }
+  let over = false
+  for (const w of done) {
+    const exact = groups.filter(g => g.line === w.line && g.frame !== undefined && g.frame === w.frame)
+    const wholeLine = groups.filter(g => g.line === w.line && g.frame === undefined)
+    const group = exact[0] ?? (exact.length === 0 && wholeLine.length === 1 ? wholeLine[0] : null)
+    if (group) group.went++
+    else over = true
+  }
+  over ||= groups.some(g => g.went > g.times)
+  if (over) return 'over'
+  return groups.some(g => g.went < g.times) ? 'short' : 'exact'
+}
+
+/** What the count of this time is measured against: what was decided for it, else the procedure's own upper bounds. */
+const countWent = (o: WriteEnded['outcome'], decided: WriteEnded['decided'], approved: WriteEnded['approved']): WentCount | null =>
+  decided ? wentCount(o.done, decided, approved ?? decided) : approved !== null ? wentCount(o.done, approved.map(a => ({ line: a.line, frame: a.frame, times: a.max }))) : null
 
 /** Nothing of this time's work is missing. Ended without the AI's word (an answer lost, read back as in), only what can be counted says so. */
 const allWent = (o: WriteEnded['outcome'], decided: WriteEnded['decided'], approved: WriteEnded['approved']): boolean =>
-  (decided ? wentAsOften(o.done, decided) : o.end.kind === 'done' || (approved !== null && wentAsOften(o.done, approved.map(a => ({ line: a.line, times: a.max })))))
+  (decided ? countWent(o, decided, approved) === 'exact' : o.end.kind === 'done' || countWent(o, decided, approved) === 'exact')
 
 export const writeResult: ToBrowserResult<WriteEnded> = ({ outcome: o, decided, approved, wait }) => {
   const stop = o.end.kind === 'stopped' ? stopResult(o.end.why, wait) : null
   // A write nobody recorded is in doubt there already.
   if (o.standing === 'in-doubt' || stop?.result === 'unknown') return UNKNOWN
   if (o.done.length > 0) {
+    // More went than this time approved: never a part that can simply go on — somebody first sees what the extra write did.
+    if (countWent(o, decided, approved) === 'over') return waitsFor('unknown_write')
     if (o.readBack === 'differs') return waitsFor('unknown_write')
     if (o.readBack !== 'matched') return UNKNOWN
     if (o.left.length === 0 && allWent(o, decided, approved) && (o.end.kind === 'done' || (o.end.kind === 'stopped' && o.end.why === 'read-back'))) return { result: 'done' }
