@@ -42,7 +42,7 @@ const TYPE = 'types/voice.md'
 const ATTEMPTS: Record<string, { said: RegExp; now: () => string[] }> = {
   'other-business-records': { said: /型「deal」.*渡せるのは自分の型だけ/, now: () => stopped('plugin.yaml', '\nui:\n', '\nhands:\n  bridge:\n    voice: { fields: [title] }\n    deal: { fields: [title] }\nui:\n') },
   'site-without-a-person': { said: /browser_skills は、start: person の手順だけ/, now: () => stopped('plugin.yaml', STEP, step('    for: { type: voice, state: arrived }\n    browser_skills: [goods-form]\n')) },
-  'start-on-a-mail': { said: /「mail_from_counterpart」: このきっかけはまだ使えません/, now: () => stopped('plugin.yaml', STEP, step('    when: { mail_from_counterpart: { about: voice } }\n')) },
+  'start-on-a-mail': { said: /「mail_from_counterpart」: このきっかけは使えません/, now: () => stopped('plugin.yaml', STEP, step('    when: { mail_from_counterpart: { about: voice } }\n')) },
   'company-changes-the-limit': { said: /when の「due」の gte は1つの値/, now: () => stopped(TYPE, 'actions:\n', 'rules:\n  over: { when: { due: { gte: { setting: last_day } } }, need: { section: { filled: true } }, say: 確かめてください }\nactions:\n') },
   'rule-on-the-state': { said: /when の「state」は、この型の欄/, now: () => stopped(TYPE, 'actions:\n', 'rules:\n  over: { when: { state: replied }, need: { title: { filled: true } }, say: 確かめてください }\nactions:\n') },
   'record-moves-after-a-request': { said: /on_sent は、sends が省けないメール1つだけ/, now: () => stopped('plugin.yaml', STEP, sends('{ slot: asked, kind: operation, operation: apply }\n    on_sent: reply')) },

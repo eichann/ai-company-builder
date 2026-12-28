@@ -1,0 +1,9 @@
+name: 希望の日が書かれても記録は動かず、担当だけが日を決められる
+kind: example
+why: 返信に何が書いてあっても、日を決めるのは担当であること
+steps:
+  - { as: u-ueda, act: note_day, record: visit-000001, args: { wished_on: 2027-01-13, answer: one_day, terms: true }, expect: { status: 403 } }
+  - { as: u-mori, act: note_day, record: visit-000001, args: { wished_on: 2027-01-13, answer: one_day, terms: true }, expect: { status: 200, state: asking } }
+  - { as: u-mori, act: note_day, record: visit-000001, args: { answer: no_day, terms: false }, expect: { status: 200, state: asking } }
+  - { as: u-ueda, act: fix, record: visit-000001, args: { day: 2027-01-13 }, expect: { status: 403 } }
+  - { as: u-mori, act: fix, record: visit-000001, args: { day: 2027-01-13 }, expect: { status: 200, state: fixed } }

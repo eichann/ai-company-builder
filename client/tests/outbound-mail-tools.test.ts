@@ -216,6 +216,7 @@ test('a stored card keeps 「返事を待つ」 as offered; one stored before (o
 })
 
 test('the record a mail moves is kept as the server said it; malformed says nothing', () => {
+  assert.deepEqual([readMailDraft({ ...draft(), answerRead: true })?.answerRead, readMailDraft({ ...draft(), answerRead: 'yes' })?.answerRead], [true, undefined])
   const afterSent = { record: 'さくら商事', action: 'お礼を送った', state: null }
   assert.deepEqual(readMailDraft({ ...draft(), afterSent })?.afterSent, afterSent)
   assert.equal(readMailDraft({ ...draft(), afterSent: { ...afterSent, state: 3 } })?.afterSent, undefined)

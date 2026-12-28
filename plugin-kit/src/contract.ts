@@ -15,7 +15,7 @@ export {
   validatePluginPackage, parsePluginManifest, settingValueProblem, PLUGIN_PACKAGE_DIR_RE, isPluginPackagePath,
 } from '../../shared/core/plugins'
 export type { PluginCallRequest, PluginManifest, PluginPackage, PluginReturn, PluginSetting, OperationUse, PluginStep } from '../../shared/core/plugin-declaration'
-export { asksFirst, comparePluginVersions, roleOfWho, PLUGIN_ACTORS, isArrivalStep, isSettledStep, isTriggeredStep } from '../../shared/core/plugin-declaration'
+export { asksFirst, comparePluginVersions, roleOfWho, PLUGIN_ACTORS, isArrivalStep, isReplyStep, isSettledStep, isTriggeredStep } from '../../shared/core/plugin-declaration'
 export { combineUse } from '../../shared/core/plugin-package'
 export { approverFor } from '../../shared/core/plugin-policies'
 export { DEFAULT_APPROVERS, parsePluginMapping, type PluginMapping } from '../../shared/core/plugin-mapping'
@@ -68,7 +68,7 @@ export { parsePluginStepTurns, parsePluginStepsOn, parseProcedurePin, pluginStep
 export type { PluginStepToolAccess, QueuedPluginStep } from '../../client/shared/ai-turn-steps/plugin'
 export { computeAnswerForAi, computeInputNote, computeOfTool, computeRefusalForAi, computeRequest, computeToolDescription, computeToolName } from '../../shared/core/plugin-compute-tools'
 export type { PluginAiCompute, PluginAiOperation, PluginAiTools } from '../../shared/types/plugins'
-export { isSystemOnly } from '../../shared/core/record-types'
+export { holdsWords, isSystemOnly } from '../../shared/core/record-types'
 // When the member's AI may make a record: the server asks the same one.
 export { aiMayPlace, type AiMade } from '../../shared/core/bundle-place'
 export { argDefaultOf, isActorArg, SERVICE_OWNED_TYPES, SERVICE_STATE_TYPES, SLOT_FIELDS } from '../../shared/core/core-types'

@@ -40,6 +40,7 @@ import { createInboxPolling } from './inbox-polling'
 import { createInboxSettings } from './inbox-settings'
 import { createInboxThreadTidy, REPLIED_ELSEWHERE_NOTE } from './inbox-thread-tidy'
 import { createInboxTriage } from './inbox-triage'
+import { threadPointerOf } from './threads'
 
 export { INBOX_LIMITS, NOT_AI_TURN, type InboxDeps } from './inbox-core'
 export { AWAITED_END_CONDITION, type OwnMessageAwaiting } from './inbox-intake'
@@ -110,6 +111,12 @@ export function createInboxService(deps: InboxDeps) {
     claim: lists.claim,
     item: triage.item,
     judge: triage.judge,
+    drafted: triage.drafted,
+    /** The mail service's own id of the mail a message came as; null for a chat. */
+    mailAt(sourceRef: string): string | null {
+      const at = threadPointerOf({ source_ref: sourceRef })
+      return at?.kind === 'mail' ? at.messageId : null
+    },
     afterFailedTriage: triage.afterFailedTriage,
     settleStuck: triage.settleStuck,
     needsReply: triage.needsReply,

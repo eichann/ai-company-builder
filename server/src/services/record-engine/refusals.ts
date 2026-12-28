@@ -4,6 +4,7 @@ import { NO_COMPANY_FOLDER_FILE_LINK } from '../../../shared/core/company-folder
 import { FEATURE_OFF } from '../../../shared/core/features'
 import { TYPE_RETIREMENT_WORDS } from '../../../shared/core/type-retirement'
 import { refuse, type Refusal } from '../outcome'
+import type { RunWriting } from '../../ports/run-subjects'
 import type { Member } from '../access'
 import type { ActorInput, RecordEngineDeps } from './types'
 
@@ -174,7 +175,7 @@ export class ClosedAtWrite extends Error {
  * The execution run's fence at the write (records.md "Execution runs"): only for the AI acting with a token bound to
  * a run. Called inside the write's transaction, after every await of the operation.
  */
-export function runFenceRefusal(deps: Pick<RecordEngineDeps, 'runFence'>, member: Member, actor: ActorInput): Refusal | null {
+export function runFenceRefusal(deps: Pick<RecordEngineDeps, 'runFence'>, member: Member, actor: ActorInput, writing?: RunWriting): Refusal | null {
   if (actor.kind !== 'ai' || !actor.runId || typeof actor.runGeneration !== 'number' || !deps.runFence) return null
-  return deps.runFence(member, { id: actor.runId, generation: actor.runGeneration })
+  return deps.runFence(member, { id: actor.runId, generation: actor.runGeneration }, writing)
 }

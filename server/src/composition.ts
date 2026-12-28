@@ -158,6 +158,7 @@ import { wireOutboundMail } from './composition/outbound-mail'
 import { parsePluginRunStep } from './services/plugins'
 import { sendsOneMail } from '../shared/core/plugin-declaration'
 import { meetsMinimumAppVersion } from '../shared/core/client-version'
+import { MAIL_REPLY_APP_VERSION } from '../shared/core/triggers'
 import { RUN_QUESTIONS_APP_VERSION } from '../shared/core/run-questions'
 import { wireJobOccurrences, wireJobRetry, wireJobs } from './composition/jobs'
 
@@ -656,7 +657,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     // 「AI に完了を頼めるようにする」: the member's own switch (records.md "The AI at the member's request").
     aiAskedOn: (companyId, userId) => workSwitches.isOn(companyId, userId, 'aiCompletes'),
     // The execution run's fence at the write (records.md "Execution runs"; built below, called only after construction).
-    runFence: (member, run) => aiRuns.writeFence(member, run),
+    runFence: (member, run, writing) => aiRuns.writeFence(member, run, writing),
     // 全社 is a choice: nothing given is refused once every active member's app names 全社 explicitly (records.md);
     // never while no released app does (the cutoff unset), whoever is active.
     placeRequired: companyId => explicitPlaceClientCutoff() !== null && clientActivity.activeMembersSupport(companyId, v => sendsExplicitPlace(v)),
@@ -830,9 +831,13 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     oneMailOfRun: async (companyId, runId) => {
       const run = shared.companyData.forCompany(companyId).aiRuns.byId(runId)
       const bound = run ? parsePluginRunStep(run.step) : null
-      if (!bound) return false
+      if (!run || !bound) return false
+      // The answer to one answer.
+      if (stepArrivals.replyBound({ companyId, userId: run.userId }, runId)) return true
       return sendsOneMail((await plugins.stepSends(companyId, bound.pluginId).catch(() => null))?.sends(bound.step))
     },
+    replyBound: (member, runId) => stepArrivals.replyBound(member, runId),
+    readsAnswers: (member, recordId) => stepArrivals.readsAnswers(member, recordId),
     reviewDoneAwaited: (companyId, userId) => jobs.awaitsReviewDone(companyId, userId),
     sentOfRun: (member, runId) => pluginsLane.pluginSteps.pressed(member, { runId }),
     onSent: { tells: (member, id) => pluginsLane.pluginSteps.afterSent(member, id), moves: (member, id) => pluginsLane.pluginSteps.moveSent(member, id) },
@@ -852,7 +857,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
         && (work === null || recordSwitchWork.stops(member.companyId, member.userId, s, work)))
     },
     // A meeting's reading with nobody present follows the member's own 会議 (「画面に出す物」), unless they pressed ［AI に読ませる］.
-    aiTakesUp: (member, record) => minutes.aiTakesUp(member, record),
+    // An answer a business's step is about to read, or reads, is left to it.
+    aiTakesUp: (member, record) => minutes.aiTakesUp(member, record) && !stepArrivals.holds(member, record),
     // A 相手 across 案件 (query `actor`): its 名寄せ as the caller sees it (the lane is built below, called only after construction).
     sameActor: (member, ids, leaveOut) => inboxLane.identities.sameActor(member, ids, leaveOut),
   })
@@ -991,6 +997,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     inboxOn: featureOn('inbox'),
     takesFor: recordSwitches.takesMessages,
     ownAiMakes,
+    replyCame: (companyId, reporterId, msg) => stepArrivals.replyCame(companyId, reporterId, msg),
     roles: connectorsLane.connectorRoles,
     onSlackSignal: listen => connectorsLane.onSlackSignal(listen),
     inboxSources: coreConnectors.inboxSources,
@@ -1032,9 +1039,17 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     hasCompanyFolder: companyFolders.has,
     switchStops: stepSwitchStops,
     arrivals: {
-      ids: shared.ids, transactions: shared.transactions, oneStepFrom: records.oneStepFrom, readByAllReaders: records.readByAllReaders, claimRun: aiRuns.claimArrival,
+      ids: shared.ids, transactions: shared.transactions, oneStepFrom: records.oneStepFrom, readByAllReaders: records.readByAllReaders, readersOf: records.readersOf, claimRun: aiRuns.claimArrival,
       runsByItself: (companyId, userId, stepKey) => autoRunOf(companyId, userId) === 'on' && !stepSwitchStops(companyId, userId, stepKey),
       tell: (companyId, notices) => { notifications.tellStepNotStarted(companyId, notices) },
+      ourNumber: (sendId, from) => outboundMail.numberOf(sendId, from),
+      readMail: async (companyId, userId, sourceRef) => {
+        const id = inboxLane.inbox.mailAt(sourceRef)
+        return id ? coreConnectors.roleProviders.mailReader.getMessage(companyId, userId, id) : { ok: false }
+      },
+      sentWords: (companyId, messageId, version) => outboundMail.wordsOf(companyId, messageId, version),
+      appTakesReplies: (companyId, userId) => meetsMinimumAppVersion(repos.clientActivity.forCompany(companyId).get(userId)?.client_version, MAIL_REPLY_APP_VERSION),
+      drafted: (member, interactionId, draftId) => inboxLane.inbox.drafted(member, interactionId, draftId),
     },
     standing: aiRuns.waits.standing,
     pluginsDir: options.pluginsDir !== undefined ? options.pluginsDir : PLUGINS_DIR, publicUrl, pluginTrustNow: options.pluginTrustNow,

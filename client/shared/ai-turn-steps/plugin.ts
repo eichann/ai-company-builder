@@ -59,7 +59,7 @@ export interface QueuedPluginStep {
   goesOnFrom?: string
   /** What happened for the record started it (step-arrival.ts): the server's id of it, and which kind it was. */
   arrivalId?: string
-  startedBy?: 'arrivals' | 'settled'
+  startedBy?: 'arrivals' | 'settled' | 'replies'
 }
 
 /** The step's deliverable folder from the server's answer, else the core's default from its label. */

@@ -85,6 +85,8 @@ export interface InboxLaneDeps {
   threadUnreadable?: InboxDeps['threadUnreadable']
   /** Whether the AI's run on a record stopped (the sweep of stuck messages). */
   stoppedRun?: InboxDeps['stoppedRun']
+  /** An answer to a member's mail may start a business's step. */
+  replyCame?: InboxDeps['replyCame']
 }
 
 /**
@@ -188,6 +190,7 @@ export function wireInboxLane(deps: InboxLaneDeps) {
     pluginNotifiers: deps.pluginShelf ? pluginNotifiersOf(deps.companyData, deps.pluginShelf) : undefined,
     threadUnreadable: deps.threadUnreadable,
     stoppedRun: deps.stoppedRun,
+    replyCame: deps.replyCame,
     sentMailNumber: async (companyId, userId, providerMessageId) => {
       const copy = await deps.mailReader.getMessage(companyId, userId, providerMessageId)
       return copy.ok ? { ok: true, number: copy.value.messageIdHeader } : copy

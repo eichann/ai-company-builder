@@ -1,0 +1,4 @@
+{ "kind": "acb-kit/ai-output", "recorded": { "from": "手書き", "on": "2026-12-27" },
+  "record": "visit-000001", "action": "note_day",
+  "args": { "wished_on": "2027-01-13", "answer": "one_day", "terms": true },
+  "says": "見本ホールからの返信を読み、希望の日を訪問に書きました。" }

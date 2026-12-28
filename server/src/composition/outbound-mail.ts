@@ -56,6 +56,9 @@ export interface OutboundMailWiringDeps {
   concerned: OutboundMailDeps['concerned']
   /** Whether a run's step sends one mail (its `sends:` as the plugin is installed now). */
   oneMailOfRun: OutboundMailDeps['oneMailOfRun']
+  /** What an answer to a mail starts (services/plugins/step-arrivals.ts, built later: called only after construction). */
+  replyBound: NonNullable<OutboundMailDeps['replyBound']>
+  readsAnswers: NonNullable<OutboundMailDeps['readsAnswers']>
   /** Whether a job of the member waits for them to finish their meeting's review themselves (the jobs' own answer). */
   reviewDoneAwaited: OutboundMailDeps['reviewDoneAwaited']
   /** The plugins' steps hear that the member sent what a run drafted. */
@@ -124,6 +127,8 @@ export function wireOutboundMail(deps: OutboundMailWiringDeps) {
     corrections: deps.corrections,
     openBefore: deps.openBefore,
     oneMailOfRun: deps.oneMailOfRun,
+    replyBound: deps.replyBound,
+    readsAnswers: deps.readsAnswers,
     linked: { ...deps.linked, memberOf: deps.memberOf },
   })
 

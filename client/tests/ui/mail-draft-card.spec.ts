@@ -778,3 +778,13 @@ for (const [width, height] of [[1280, 800], [1280, 420], [420, 520], [420, 300]]
     expectNoPageErrors(state)
   })
 }
+
+test('a mail whose answer a business\'s step reads says so in one line before it is sent, and no more once it went', async ({ page }) => {
+  const state = await openPreview(page, 'mail-draft-card', { answerRead: '1' })
+  const card = page.getByRole('group', { name: 'メール：本日はありがとうございました' })
+  await expect(card.getByText('返信が届いたら、あなたの AI が読んで、次の用意をします。')).toBeVisible()
+  await pressMailSend(card.getByRole('button', { name: 'この内容で送る' }))
+  await expect(card).toHaveAttribute('data-state', 'sent')
+  await expect(card.locator('[data-answer-read]')).toHaveCount(0)
+  expectNoPageErrors(state)
+})

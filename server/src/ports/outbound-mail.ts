@@ -140,6 +140,7 @@ export interface OutboundMailRepository {
   setSentNumber(id: string, number: string): void
   /** The sends whose real number is one of these, with the address each went from. */
   sendsNumbered(numbers: readonly string[]): Array<{ id: string; fromEmail: string }>
+  send(id: string): OutboundSendRow | null
   /** The latest send of a draft. */
   lastSend(messageId: string): OutboundSendRow | null
   /**

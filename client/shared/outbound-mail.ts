@@ -162,6 +162,8 @@ export const MAIL_WORDS = {
   awaitReply: (day: string) => `返事を待つ（来なければ ${day}の朝に知らせる）`,
   /** What the mail's sending moves with it; once sent, that it did not (`OutboundMailView.afterSent`). */
   afterSent: (a: MailAfterSent) => (a.state ? `送ると、「${a.record}」を「${a.state}」に進めます。` : `送ると、「${a.record}」の［${a.action}］も一緒に行います。`),
+  /** Before it is sent: a business's step reads its answer (`OutboundMailView.answerRead`). */
+  answerRead: '返信が届いたら、あなたの AI が読んで、次の用意をします。',
   afterKnownSent: (a: MailAfterSent) => `［送られていた］を押すと、「${a.record}」${a.state ? `を「${a.state}」に進めます` : `の［${a.action}］も一緒に行います`}。`,
   notMoved: (a: MailAfterSent) => `メールは送れましたが、「${a.record}」はまだ進んでいません。開いて［${a.action}］を押してください。押せない時は、担当の人に頼んでください。`,
   awaitReplyTitle: '返事を待つと',
@@ -305,6 +307,7 @@ export function readMailDraft(data: unknown): OutboundMailView | undefined {
     attachments: readAttachments(d.attachments),
     ...readSchedule(d.schedule),
     ...readAfterSent(d.afterSent),
+    ...(d.answerRead === true ? { answerRead: true as const } : {}),
     ...(typeof d.scheduleOnCalendar === 'boolean' ? { scheduleOnCalendar: d.scheduleOnCalendar } : {}),
     ...readBasis(d.basis),
     ...readEarlierToSame(d.earlierToSame),

@@ -78,6 +78,8 @@ export interface InboxDeps {
    * and such a reply keeps the AI's check (`shared/core/reply-seen.ts`). Absent → only the flag on ACB's own report.
    */
   sentByAcb?: (companyId: string, userId: string, msg: IncomingMessage) => boolean
+  /** A message of theirs came in and is on a 来た連絡 now: a step it may start puts itself down in the same stretch (services/plugins/step-arrivals.ts). */
+  replyCame?: (companyId: string, reporterId: string, msg: IncomingMessage) => void
   /** Reads a sent mail's copy in the member's own mailbox, for its real number (sent-numbers.ts). Absent → never read. */
   sentMailNumber?: SentMailNumber
   companyData: CompanyDataSource

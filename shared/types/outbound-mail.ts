@@ -78,6 +78,8 @@ export interface OutboundMailView {
   state: OutboundMailState
   /** The content's version (1, 2, …): every change makes a new one. */
   version: number
+  /** A draft whose answer a step of its business reads (`when: { mail_reply }`): said before it is sent. Absent otherwise. */
+  answerRead?: true
   /** `sha256:<hex>` of this version's canonical content; the send carries it back. */
   hash: string
   /** email: a mail (Gmail); slack: a reply in a Slack thread (no recipients, no subject). */

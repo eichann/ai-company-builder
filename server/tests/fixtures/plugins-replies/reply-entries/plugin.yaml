@@ -1,0 +1,16 @@
+# Papers missing from an entry asked for by mail: its step reads the answer and drafts the next mail.
+id: reply-entries
+label: 見本の応募の書類
+version: 1.0.0
+kind: official
+contract: 3
+types: [entry]
+steps:
+  answer:
+    label: 返事を用意する
+    when: { mail_reply: { about: entry, personal_info: not_used } }
+    start: ai_turn
+    procedure: { default: steps/answer.md, overridable: true }
+    tools: [records, outbound_draft]
+    actions: [entry.note_missing]
+    creates: []
