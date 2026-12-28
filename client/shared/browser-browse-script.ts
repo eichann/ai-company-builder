@@ -399,7 +399,41 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
   // The context's words whole (never cut: a long row whose start stays the same after a re-sort must not pass), kept as a
   // short hash (FNV-1a, 32 bits); null when there is none.
   const hashOf = s => { let h = 0x811c9dc5; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619) } return h >>> 0 }
-  const ctxKey = el => { const c = contextOf(el); return c ? hashOf(textOf(c)) : null }
+  // **A control in a form one is filling** says which one it is by the form's title and headings and which fields it has, not
+  // by every word in it: a form writes text of its own while it waits (a save's time, a count, a message beside a field),
+  // and by all its words every button in it would be another thing each time it is looked at. A form: the dialog or <form>
+  // around it — else the words' own container — that holds two or more fields one fills (a question with one box, or with
+  // none, is not one: its words are what is asked). Only for a control whose role and name no other listed one has (twins
+  // are told apart by what stands around them), and never one in a row or a list item.
+  const FILLS = 'input:not([type=hidden]):not([type=button]):not([type=submit]):not([type=reset]):not([type=image]), textarea, select, [role=combobox], [role=textbox], [role=radio], [role=checkbox], [contenteditable=""], [contenteditable=true], [contenteditable=plaintext-only]'
+  const BOUNDARY = 'form, dialog, [role=dialog], [role=alertdialog], [aria-modal="true"]'
+  const HEADING = ['h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'legend', '[role=heading]'].map(h => ':scope > ' + h + ', :scope > * > ' + h).join(', ')
+  // Its fields, a group of radios as the one question it is.
+  const fieldsOf = form => {
+    const found = new Map()
+    for (const f of form.querySelectorAll(FILLS)) if (visible(f)) found.set(f.getAttribute('type') === 'radio' && f.getAttribute('name') ? 'radio ' + f.getAttribute('name') : f, f)
+    return Array.from(found.values())
+  }
+  const formOf = el => {
+    if (el.parentElement && el.parentElement.closest(ROW)) return null
+    const around = el.parentElement ? el.parentElement.closest(BOUNDARY) : null
+    const form = around || contextOf(el)
+    return form && form !== document.body && fieldsOf(form).length >= 2 ? form : null
+  }
+  const formWords = (el, form) => {
+    const said = [clean(labelOf(form))]
+    for (let p = el.parentElement; p; p = p === form ? null : p.parentElement) for (const h of p.querySelectorAll(HEADING)) said.push(textOf(h))
+    // Of the fields, what they are alone: never a label (a count may stand in it), what they hold or what they offer.
+    return JSON.stringify([said, fieldsOf(form).map(f => [f.tagName, f.getAttribute('type'), f.getAttribute('name')])])
+  }
+  // The controls no other listed one shares a role and a name with (set with each snapshot).
+  const alone = new Set()
+  const ctxKey = el => {
+    const form = alone.has(el) ? formOf(el) : null
+    if (form) return hashOf('form ' + formWords(el, form))
+    const c = contextOf(el)
+    return c ? hashOf(textOf(c)) : null
+  }
   const itemSet = new Set(items.map(it => it.el))
   // The field being typed into (set by the checks before typing; read again once the page settled).
   let typing = null
@@ -415,9 +449,13 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
   // operator needs a row's words for. An empty name is no name.
   const names = new Map()
   for (const e of elements) if (e.name) names.set(e.name, (names.get(e.name) || 0) + 1)
+  const kindOf = e => e.role + ' ' + e.name
+  const kinds = new Map()
+  for (const e of elements) kinds.set(kindOf(e), (kinds.get(kindOf(e)) || 0) + 1)
+  chosen.forEach((c, i) => { if (kinds.get(kindOf(elements[i])) === 1) alone.add(c.el) })
   for (let i = 0; i < chosen.length; i++) {
     const el = chosen[i].el, context = contextOf(el)
-    const was = { role: elements[i].role, name: elements[i].name, ctx: context ? hashOf(textOf(context)) : null }
+    const was = { role: elements[i].role, name: elements[i].name, ctx: ctxKey(el) }
     seen.set(el, was)
     if ((names.get(elements[i].name) || 0) > 1 && context) {
       const row = clean(textOf(context))
