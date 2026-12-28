@@ -156,12 +156,14 @@ contract.invoke config:getAgentEnvPassthrough
 contract.invoke config:getApiKeyStatus
 contract.invoke config:getAuthMode
 contract.invoke config:getClaudeCodeStatus
+contract.invoke config:getHelperModel
 contract.invoke config:getPermissionMode
 contract.invoke config:getServerUrl
 contract.invoke config:hasApiKey
 contract.invoke config:setAgentEnvPassthrough
 contract.invoke config:setApiKey
 contract.invoke config:setAuthMode
+contract.invoke config:setHelperModel
 contract.invoke config:setPermissionMode
 contract.invoke config:setServerUrl
 contract.invoke config:validateServerUrl
@@ -586,12 +588,14 @@ main.handle config:getAgentEnvPassthrough @ features/settings/ipc.ts ()
 main.handle config:getApiKeyStatus @ features/settings/ipc.ts ()
 main.handle config:getAuthMode @ features/settings/ipc.ts ()
 main.handle config:getClaudeCodeStatus @ features/settings/ipc.ts (root?: string)
+main.handle config:getHelperModel @ features/settings/ipc.ts ()
 main.handle config:getPermissionMode @ features/settings/ipc.ts ()
 main.handle config:getServerUrl @ features/settings/ipc.ts ()
 main.handle config:hasApiKey @ features/settings/ipc.ts ()
 main.handle config:setAgentEnvPassthrough @ features/settings/ipc.ts (names: string[])
 main.handle config:setApiKey @ features/settings/ipc.ts (apiKey: string)
 main.handle config:setAuthMode @ features/settings/ipc.ts (mode: 'claude-code' | 'codex' | 'api-key')
+main.handle config:setHelperModel @ features/settings/ipc.ts (model: ClaudeModelId)
 main.handle config:setPermissionMode @ features/settings/ipc.ts (mode: PermissionMode)
 main.handle config:setServerUrl @ features/settings/server-address-ipc.ts (url: string)
 main.handle config:validateServerUrl @ features/settings/server-address-ipc.ts (url: string)
@@ -1064,6 +1068,8 @@ preload getGoogleRelay -> invoke google:relay($0)
 preload getGoogleStatus -> invoke google:status($0)
 preload getHandedConsultations -> invoke tomari:handedConsultations($0)
 preload getHandoff -> invoke handoff:get($0, $1)
+preload getHelperModel -> invoke config:getHelperModel()
+preload getHelperModel : () => Promise<"fable-5" | "opus-5-6" | "sonnet-5-6" | "opus-5-5" | "opus-5" | "opus-4-8" | "opus-4-6" | "sonnet" | "haiku">
 preload getInsightTuning -> invoke insights:tuning($0)
 preload getInsightsState -> invoke insights:state($0)
 preload getInviteChoices -> invoke minutes:inviteChoices($0, $1)
@@ -1316,6 +1322,8 @@ preload setGoogleArchive -> invoke google:setArchive($0, $1)
 preload setGoogleDrive -> invoke google:setDrive($0, $1)
 preload setGoogleRelay -> invoke google:setRelay($0, $1, $2)
 preload setGoogleRelay : (companyId: string, on: boolean, service?: "sheets" | "docs" | undefined) => Promise<GoogleRelayResult>
+preload setHelperModel -> invoke config:setHelperModel($0)
+preload setHelperModel : (model: "fable-5" | "opus-5-6" | "sonnet-5-6" | "opus-5-5" | "opus-5" | "opus-4-8" | "opus-4-6" | "sonnet" | "haiku") => Promise<boolean>
 preload setInsightTuning -> invoke insights:setTuning($0, $1)
 preload setJobRepeatAsk -> invoke jobRepeatAsks:set($0, $1)
 preload setMeetingAutoRead -> invoke minutes:setAutoRead($0, $1)

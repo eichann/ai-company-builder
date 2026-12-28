@@ -17,6 +17,7 @@ import type { StartupRendererReport } from '../shared/startup-timeline'
 import type { EditorEditsReason } from '../shared/editor-disk-state'
 import type { AgentInteractionResponse } from '../shared/agent-interaction'
 import type { PermissionMode } from '../shared/permission-mode'
+import type { ClaudeModelId } from '../shared/agents/registry'
 import type { CreatePrivateFolderRequest, SetPrivateFolderMembersRequest } from '../shared/private-folder-ui'
 import type { GoogleFeature, GoogleRelayService } from '../shared/google'
 import type { MailAwaitReply, MailDraftEdit, MailReplyInput } from '../shared/outbound-mail'
@@ -464,6 +465,8 @@ const api: ElectronAPI = {
   getPermissionMode: () => invoke('config:getPermissionMode'),
   setPermissionMode: (mode: PermissionMode) =>
     invoke('config:setPermissionMode', mode),
+  getHelperModel: () => invoke('config:getHelperModel'),
+  setHelperModel: (model: ClaudeModelId) => invoke('config:setHelperModel', model),
 
   // Server URL config
   getServerUrl: () => invoke('config:getServerUrl'),

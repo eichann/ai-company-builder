@@ -41,7 +41,7 @@ export const BROWSER_OPERATOR_LIMITS = {
 
 /** Why the operator could not run, in fixed words (design memo §33 1-6). */
 export const BROWSER_OPERATOR_FAILURES = [
-  'cli-missing', 'cli-too-old', 'cli-slow', 'cli-unusable', 'not-signed-in', 'init-mismatch', 'tool-asked', 'timeout', 'bad-answer', 'start-failed',
+  'cli-missing', 'cli-too-old', 'cli-slow', 'cli-unusable', 'not-signed-in', 'model-unavailable', 'init-mismatch', 'tool-asked', 'timeout', 'bad-answer', 'start-failed',
 ] as const
 export type BrowserOperatorFailure = typeof BROWSER_OPERATOR_FAILURES[number]
 /**

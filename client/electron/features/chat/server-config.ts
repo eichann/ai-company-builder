@@ -386,14 +386,14 @@ export function createChatServerConfig(deps: ChatServerConfigDeps) {
       tools: createWebResearchTools({
         budget: webResearchBudget, conversationId, signal,
         // The member's own agent, read when the call runs (CLI path, environment).
-        run: (input, readerSignal) => runWebReader(agent, { input, signal: readerSignal, host: { getCli: deps.claudeCli.path, env: deps.shellEnv.env() } }),
+        run: (input, readerSignal) => runWebReader(agent, { input, signal: readerSignal, host: { getCli: deps.claudeCli.path, env: deps.shellEnv.env() } }, deps.config.load().helperModel),
       }),
       instructions: WEB_RESEARCH_INSTRUCTIONS,
     }),
     // 「もう一方の AI に聞く」: the other agent's own CLI and login on this computer, read when asked.
     runSecondOpinion: (target, request) => runSecondOpinion(target, {
       ...request, host: { getCli: deps.claudeCli.path, env: deps.shellEnv.env(), claudeInstalled: deps.claudeCli.isInstalled },
-    }),
+    }, deps.config.load().helperModel),
     createReferences: (company, id, signal, onRead) => new ConsultationReferences(deps.history, deps.handoffStore).forTurn(company, id, signal, onRead),
     prepareRecovery: (company, id, messages) => recoveryContext(deps.history.get(company, id), deps.handoffStore.read(company, id), messages),
     onRecovery: (company, id, recovery) => deps.handoffs.recordRecovery(company, id, recovery),
