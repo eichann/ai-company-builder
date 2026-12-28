@@ -855,7 +855,7 @@ function planTimesOf(v: unknown, frames: readonly Pick<WorkFrame, 'frame' | 'lef
   return out
 }
 
-export function parseWorkAnswer(text: string, ctx: { /** A procedure's writes; `counted`: something goes on by how it ends, so a plan has to say how many it means. */ frames?: readonly Pick<WorkFrame, 'frame' | 'left'>[] | null; counted?: boolean; /** The work's own count (`WORK_SENDS`): `owed` until an answer has said it; `said`: said again, it changes nothing. */ sends?: 'owed' | 'said'; snapshot: BrowserPageSnapshot | null; items: number; phase: 'preview' | 'work'; adhoc: boolean; domain: string; files?: number }): { answer: WorkAnswer; notes?: string; reason?: string; unlisted?: string; sends?: PlanTimes[] } | { problem: string } {
+export function parseWorkAnswer(text: string, ctx: { /** A procedure's writes; `counted`: something goes on by how it ends, so a plan has to say how many it means. */ frames?: readonly Pick<WorkFrame, 'frame' | 'left'>[] | null; counted?: boolean; /** The work's own count (`WORK_SENDS`): `owed` until an answer has said it; `said`: said again, it changes nothing. */ sends?: 'owed' | 'said'; snapshot: BrowserPageSnapshot | null; items: number; phase: 'preview' | 'work'; adhoc: boolean; domain: string; files?: number; hands?: boolean }): { answer: WorkAnswer; notes?: string; reason?: string; unlisted?: string; sends?: PlanTimes[] } | { problem: string } {
   let v: unknown
   try { v = JSON.parse(text.trim()) } catch { return { problem: 'not-json' } }
   if (!isMap(v) || typeof v.do !== 'string') return { problem: 'shape' }
@@ -945,7 +945,7 @@ export function parseWorkAnswer(text: string, ctx: { /** A procedure's writes; `
     return withNotes({ do: 'attach', ref: e.ref, file: v.file as number })
   }
   // An action: exactly the window tools' rules (the same element refs, roles, paths).
-  const parsed = parseBrowseAnswer(text, { snapshot: ctx.snapshot, items: ctx.items })
+  const parsed = parseBrowseAnswer(text, { snapshot: ctx.snapshot, items: ctx.items, hands: ctx.hands })
   if ('problem' in parsed) return parsed
   if (parsed.answer.do === 'done' || parsed.answer.do === 'stop') return { problem: 'shape' }
   return {

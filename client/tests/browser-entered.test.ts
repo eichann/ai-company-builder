@@ -19,7 +19,7 @@ function page(body: string) {
   const took = () => (entered = readBrowserEntered(run(BROWSER_ENTERED_TOOK_SCRIPT))!)
   const heard = (e: Element, type: string) => e.dispatchEvent(new w.Event(type, { bubbles: true }))
   return {
-    w, took,
+    w, took, el,
     type(ref: number, text: string) {
       number()
       assert.ok(readBrowserEntering(run(browserEnteringScript({ do: 'enter', ref, text }))))
@@ -238,6 +238,34 @@ test('a field that hides what is typed is not read; one named as such is told wi
   const told = p.unseen(p.form(), [{ label: '暗証番号', value: '1111' }])
   assert.deepEqual([told.length, told[0].secret, JSON.stringify(told).includes('1111')], [1, true, false])
   assert.equal(told[0].value.includes('4821'), false)
+})
+
+test('what a delete key or a drag leaves is the AI\'s own, nothing at all included: an emptied or cut field is told before it goes', () => {
+  /** The action as the window sends it to the page, then what the page does of it. */
+  const act = (p: ReturnType<typeof page>, action: object, focus: number, does: () => void) => {
+    (p.el(focus) as HTMLInputElement).focus()
+    assert.ok(readBrowserEntering(p.w.eval(browserEnteringScript(enteringOf(action as BrowserBrowseAction)!))))
+    does(); p.took()
+  }
+  const known = [{ label: '納期', value: '2027-01-10' }]
+  for (const [key, left] of [['Delete', ''], ['Backspace', '000'], ['Delete', '']] as const) {
+    const p = page(CUSTOMER)
+    act(p, { do: 'key', key }, 3, () => { p.el(3).value = left })
+    assert.deepEqual(said(p.unseen(p.form(), known)), [['金額', null, left || UNSEEN_WORDS.empty]], key)
+  }
+  // Typed by the AI and then emptied: still told.
+  const emptied = page(CUSTOMER)
+  emptied.type(3, '1200000')
+  act(emptied, { do: 'key', key: 'Delete' }, 3, () => { emptied.el(3).value = '' })
+  assert.deepEqual(said(emptied.unseen(emptied.form(), known)), [['金額', null, UNSEEN_WORDS.empty]])
+  // Words moved by a drag: where they left and where they came.
+  const moved = page(CUSTOMER)
+  act(moved, { do: 'drag', x: 1, y: 1, toX: 2, toY: 2 }, 1, () => { moved.el(1).value = ''; moved.el(2).value = '前の会社' })
+  assert.deepEqual(said(moved.unseen(moved.form(), known)), [['会社名', null, UNSEEN_WORDS.empty], ['電話', null, '前の会社']])
+  // What a delete key makes the page change elsewhere stays the page's, as after any press.
+  const beside = page(CUSTOMER)
+  act(beside, { do: 'key', key: 'Delete' }, 1, () => { beside.el(1).value = ''; beside.el(2).value = '0' })
+  assert.deepEqual(said(beside.unseen(beside.form(), known)), [['会社名', null, UNSEEN_WORDS.empty]])
 })
 
 test('the card\'s line says 「違います」 only of values another was shown of', () => {

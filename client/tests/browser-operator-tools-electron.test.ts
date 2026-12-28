@@ -30,6 +30,7 @@ interface Result {
   asked: Array<{ kind: string; text: string; answered?: string }>; askedPage: string[]; askedInPreview: [string[], string[]]; password: string
   heldFirst: number; reachedWhileHeld: string[]; appHeard: number; askedPressed: unknown; heldForm: Array<[string, boolean]>
   pressed: string[]; scrolledAfterOk: string; held: string[]; reached: string[]
+  hands: { did: Array<[string, string]>; held: string[] }
 }
 let r: Result
 
@@ -118,6 +119,13 @@ test('what a scroll makes the page write is held like any write, and a scroll le
   assert.deepEqual(r.pressed, ['ok'])
   assert.equal(r.scrolledAfterOk, 'ok')
   assert.deepEqual(r.held, ['POST /seen'])
+  assert.deepEqual(r.reached, [])
+})
+
+test('whatever a drag or a delete key made the page send, it is held like any write: nothing of it reaches the site', { skip }, () => {
+  const all = ['drop', 'slide', 'delete']
+  assert.deepEqual(r.hands.did, all.map(what => [what, 'ok']))
+  assert.deepEqual([...new Set(r.hands.held)], all.map(what => `/did/${what}`))
   assert.deepEqual(r.reached, [])
 })
 

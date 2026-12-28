@@ -540,6 +540,13 @@ export function createPageDebugger<Page extends GatedPage>(
   }
   /** `commandAnswer`, saying only whether it was done. */
   const command = async (method: string, params: Record<string, unknown>): Promise<boolean> => (await commandAnswer(method, params)) !== null
+  /** What the page's connection tells by this name, until the answer is called. */
+  const told = (name: string, listener: (params: Record<string, unknown>) => void): (() => void) => {
+    const dbg = contents.debugger
+    const heardOf = (_event: unknown, method: string, params: Record<string, unknown>) => { if (method === name) listener(params) }
+    dbg.on('message', heardOf)
+    return () => { if (!contents.isDestroyed()) dbg.removeListener('message', heardOf) }
+  }
   /** What the page reported before now has been heard: its answer comes by the same connection, after them. */
   const heard = async (): Promise<void> => { try { await contents.debugger.sendCommand('Runtime.evaluate', { expression: '0' }) } catch { /* gone */ } }
   /** The page's first load (the one an `ai` gate waits for before attaching): true once it happened, false at `ms` or the signal. */
@@ -560,7 +567,7 @@ export function createPageDebugger<Page extends GatedPage>(
     contents.once('destroyed', onAbort)
     firstLoad.push(() => done(true))
   })
-  return { setMode, record, command, commandAnswer, holding: () => heldIds.size > 0, heard, firstLoaded, windowClosed: () => endRecording('closed'), endForSignIn }
+  return { setMode, record, command, commandAnswer, told, holding: () => heldIds.size > 0, heard, firstLoaded, windowClosed: () => endRecording('closed'), endForSignIn }
 }
 
 export type PageDebugger<Page extends GatedPage> = ReturnType<typeof createPageDebugger<Page>>

@@ -838,14 +838,25 @@ export const browserSnapshotFrom = (next: number): string => `window.__acbNumber
 window.__acbNumbers.next = Math.max(window.__acbNumbers.next, ${JSON.stringify(next)});
 ${BROWSER_SNAPSHOT_SCRIPT}`
 
+/** Whether a password field is at that point, one inside a part's own tree too, or a label that stands for one. */
+const passwordAt = (x: number, y: number): string => `(() => {
+  let t = document.elementFromPoint(${JSON.stringify(x)}, ${JSON.stringify(y)})
+  for (let i = 0; t && t.shadowRoot && i < 10; i++) { const inner = t.shadowRoot.elementFromPoint(${JSON.stringify(x)}, ${JSON.stringify(y)}); if (!inner || inner === t) break; t = inner }
+  return !!t && !!(t.closest('input[type=password i]') || t.closest('label')?.control?.matches('input[type=password i]'))
+})()`
+
 /**
  * The hit-test of a press by position (a point of the viewport, CSS pixels) or of typing without a ref (the focused
  * element), run in the isolated world against the last snapshot (`window.__acbAim`, made by `BROWSER_SNAPSHOT_SCRIPT`);
  * answers `{ ok, role, logLabel }` or `{ ok: false, why }` as JSON. Null for an action that is neither.
  */
-export function browseAimScript(action: { do: string; x?: number; y?: number; ref?: number; key?: string }): string | null {
+export function browseAimScript(action: { do: string; x?: number; y?: number; toX?: number; toY?: number; ref?: number; key?: string }): string | null {
   let call: string
-  if (action.do === 'click' && action.ref === undefined && Number.isFinite(action.x) && Number.isFinite(action.y)) call = `a.at(${JSON.stringify(action.x)}, ${JSON.stringify(action.y)})`
+  const at = (x?: number, y?: number) => `a.at(${JSON.stringify(x)}, ${JSON.stringify(y)})`
+  if (action.do === 'click' && action.ref === undefined && Number.isFinite(action.x) && Number.isFinite(action.y)) call = at(action.x, action.y)
+  // Where a drag is let go is looked at as well (an empty place is one to let go at); what is told is where it starts.
+  // Nothing is let go into a password field: what is carried would be typed there.
+  else if (action.do === 'drag' && [action.x, action.y, action.toX, action.toY].every(Number.isFinite)) call = `(to => ${passwordAt(action.toX!, action.toY!)} ? { ok: false, why: 'password' } : to.ok || to.why === 'nothing' ? ${at(action.x, action.y)} : to)(${at(action.toX, action.toY)})`
   else if (action.do === 'type' && action.ref === undefined) call = 'a.focus()'
   else if (action.do === 'key') call = `a.key(${JSON.stringify(action.key)})`
   else return null
@@ -1109,4 +1120,13 @@ export const BROWSER_FIELD_HEADINGS_SCRIPT = `(() => {
     if (heading || type === 'password') out.push([name, heading || '', type === 'password'])
   }
   return JSON.stringify(out)
+})()`
+
+/**
+ * Right before what a drag carries is handed over (`dragAt`): no frame, file field or password field is where it is let go
+ * now. Only those — the drag itself changes the page (a highlight, a gap made for it), which the hit-test before it would refuse.
+ */
+export const browseDropScript = (x: number, y: number): string => `(() => {
+  const t = document.elementFromPoint(${JSON.stringify(x)}, ${JSON.stringify(y)})
+  return !t || !(t.closest('iframe, frame, object, embed') || t.closest('input[type=file i]') || t.closest('label')?.control?.matches('input[type=file i]') || ${passwordAt(x, y)})
 })()`
