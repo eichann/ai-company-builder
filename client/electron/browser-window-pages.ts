@@ -406,6 +406,8 @@ export function createSitePages<Window extends SiteWindow<Page>, Page extends Si
     beside: openSecond,
     /** The second window while there is one, its page there or not. */
     second: (): SecondPage<Page> | null => second,
+    /** It with its window: what the watch covers. */
+    secondWindow: () => second && { win: second.win, showing: second.showing, contents: second.contents },
     /**
      * The page shown now, for one action or picture (ended by `signal`, or with the operator's use). What waited in between
      * asks `still` again; whatever goes into the page does by itself (`ask`, browser-window-input.ts).

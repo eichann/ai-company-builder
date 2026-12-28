@@ -175,6 +175,22 @@ export class FakeContents extends EventEmitter {
   }
 }
 
+export class WebContentsView {
+  static readonly made: WebContentsView[] = []
+  bounds: { x: number; y: number; width: number; height: number } | null = null
+  readonly ran: string[] = []
+  readonly loads: string[] = []
+  closed = false
+  readonly webContents = {
+    loadURL: async (url: string) => { this.loads.push(url) },
+    executeJavaScript: async (code: string) => { this.ran.push(code) },
+    close: () => { this.closed = true },
+  }
+  constructor(readonly options: { webPreferences?: Record<string, unknown> }) { WebContentsView.made.push(this) }
+  setBounds(bounds: { x: number; y: number; width: number; height: number }) { this.bounds = bounds }
+  setBackgroundColor() {}
+}
+
 export class BrowserWindow extends EventEmitter {
   static readonly made: BrowserWindow[] = []
   readonly webContents: FakeContents
@@ -185,7 +201,23 @@ export class BrowserWindow extends EventEmitter {
     BrowserWindow.made.push(this)
   }
   isDestroyed() { return this.destroyed }
-  isFocused() { return false }
+  /** Whether the person is typing in it. */
+  typingIn = false
+  isFocused() { return this.typingIn }
+  blur() { this.typingIn = false; this.keyboard.push('given up') }
+  /** What was said of its keyboard and size. */
+  readonly keyboard: string[] = []
+  setFocusable(on: boolean) { this.keyboard.push(on ? 'focusable' : 'not focusable') }
+  resizable = true
+  setResizable(on: boolean) { this.resizable = on }
+  getContentSize() { return [800, 600] }
+  /** The layers lying over its page. */
+  readonly layers: WebContentsView[] = []
+  readonly contentView = {
+    addChildView: (view: WebContentsView) => { this.layers.push(view) },
+    removeChildView: (view: WebContentsView) => { this.layers.splice(this.layers.indexOf(view), 1) },
+  }
+  moveTop() { this.shown.push('over the others') }
   isMinimized() { return false }
   setTitle() {}
   /** How it came on the screen, each time. */

@@ -12,6 +12,7 @@ export interface ShowableWindow {
   restore(): void
   show(): void
   showInactive(): void
+  moveTop(): void
   focus(): void
   setBounds(bounds: Rect): void
   setAlwaysOnTop(flag: boolean, level?: 'normal', relativeLevel?: number): void
@@ -23,6 +24,8 @@ export interface WindowShowing {
   first(): void
   /** The person asked for this window: in front, with the keyboard. Only ever called for a press of theirs. */
   toFront(): void
+  /** The person asked to watch the AI in it: on the screen and over the other windows, the keyboard left where it is. */
+  toWatch(): void
 }
 
 /** `place`: where it goes when the person first asks for a window the AI opened (null: it stays where it is). */
@@ -59,6 +62,15 @@ export function windowShowing(win: ShowableWindow, how: { openedBy: BrowserWindo
       if (win.isMinimized()) win.restore()
       win.show()
       win.focus()
+    },
+    toWatch() {
+      if (win.isDestroyed()) return
+      const at = unasked ? how.place() : null
+      raise()
+      if (at) win.setBounds(at)
+      if (win.isMinimized()) win.restore()
+      win.showInactive()
+      win.moveTop()
     },
   }
 }
