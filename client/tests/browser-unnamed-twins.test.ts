@@ -34,3 +34,14 @@ test('twins that share every word around them are still not pressed', () => {
   assert.deepEqual(open(`<div><p>見本</p><div>${deep('<input>')}${deep('<input>')}</div></div>`).same(), [false, false])
   assert.deepEqual(open(deep('<input>') + deep('<input>')).same(), [false, false])
 })
+
+test('words two twins share tell neither apart: the words further out that are their own do', () => {
+  const record = (who: string) => `<article><h2>${who}</h2><section>備考${deep('<input>')}</section></article>`
+  const { w, same } = open(record('架空 花子') + record('架空 太郎'))
+  assert.deepEqual(same(), [true, true])
+  const [a, b] = [...w.document.querySelectorAll('input')]
+  const [first, second] = [a.parentElement!, b.parentElement!]
+  first.appendChild(b); second.appendChild(a)
+  assert.deepEqual(same(), [false, false], 'each box now stands in the other record')
+  assert.deepEqual(open(record('同じ') + record('同じ')).same(), [false, false])
+})

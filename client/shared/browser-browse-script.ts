@@ -401,16 +401,17 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
   const hashOf = s => { let h = 0x811c9dc5; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619) } return h >>> 0 }
   const ctxKey = el => { const c = contextOf(el) || (farTwins.has(el) ? farContextOf(el, farTwins.get(el)) : null); return c ? hashOf(textOf(c)) : null }
   // A twin with no words near it (a box in deep wrappers, its heading in another column) is told apart by the nearest words
-  // further out, as long as no twin of it stands inside them too: by each such element, the others of its role and name.
+  // further out that no twin has at any depth of its own: words two of them share (a column's 「備考」) tell nothing apart.
   const farTwins = new Map()
-  const farContextOf = (el, others) => {
-    const own = textOf(el)
-    for (let p = el.parentElement; p && p !== document.body && p !== document.documentElement; p = p.parentElement) {
-      if (others.some(o => p.contains(o))) return null
-      const t = textOf(p)
-      if (t && t !== own) return p
-    }
-    return null
+  const farContextOf = (el, twins) => {
+    const inside = new Map(), texts = new Map(), heard = new Map()
+    const words = p => { if (!texts.has(p)) texts.set(p, textOf(p)); return texts.get(p) }
+    const up = m => { const out = []; for (let p = m.parentElement; p && p !== document.body && p !== document.documentElement; p = p.parentElement) out.push(p); return out }
+    for (const m of twins) for (const p of up(m)) inside.set(p, (inside.get(p) || 0) + 1)
+    const own = m => up(m).filter(p => inside.get(p) === 1)
+    for (const m of twins) for (const t of new Set(own(m).map(words))) heard.set(t, (heard.get(t) || 0) + 1)
+    const mine = words(el)
+    return own(el).find(p => { const t = words(p); return t && t !== mine && heard.get(t) === 1 }) || null
   }
   const itemSet = new Set(items.map(it => it.el))
   // The field being typed into (set by the checks before typing; read again once the page settled).
@@ -429,7 +430,7 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
   for (const e of elements) if (e.name) names.set(e.name, (names.get(e.name) || 0) + 1)
   const alike = new Map()
   for (let i = 0; i < chosen.length; i++) { const k = elements[i].role + '\u0000' + elements[i].name; alike.set(k, (alike.get(k) || []).concat(chosen[i].el)) }
-  for (const same of alike.values()) if (same.length > 1) for (const el of same) if (!contextOf(el)) farTwins.set(el, same.filter(o => o !== el))
+  for (const same of alike.values()) if (same.length > 1) for (const el of same) if (!contextOf(el)) farTwins.set(el, same)
   for (let i = 0; i < chosen.length; i++) {
     const el = chosen[i].el, context = contextOf(el)
     const was = { role: elements[i].role, name: elements[i].name, ctx: ctxKey(el) }
