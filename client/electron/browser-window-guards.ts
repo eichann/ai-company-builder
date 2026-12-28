@@ -7,7 +7,7 @@
 //
 // Electron keeps only the last listener of each of a session's hooks, so they are installed here and nowhere else.
 import net from 'node:net'
-import { BrowserWindow, net as electronNet, session, type Session, type WebContents, type WebFrameMain } from 'electron'
+import { BrowserWindow, WebContentsView, net as electronNet, session, type Session, type WebContents, type WebFrameMain } from 'electron'
 import type { BrowserSiteSetting } from '../../shared/core/browser-operation'
 import type { BrowserBlockedLoad } from '../../shared/core/browser-blocked-hosts'
 import {
@@ -549,6 +549,9 @@ export function createSiteGuards(log: Pick<Console, 'warn'>) {
     }
   }
 
+  /** The view ACB's own layer over a site's page is drawn in while the AI has it (browser-window-watch.ts): no preload, its own memory session, nothing of the site's. */
+  const cover = () => new WebContentsView({ webPreferences: { partition: 'acb-watch-layer', sandbox: true, contextIsolation: true, nodeIntegration: false } })
+
   function site(partition: string): SiteGuards {
     const { ses, state } = guarded(partition)
     const readKey = browserReadPartition(partition)
@@ -593,6 +596,7 @@ export function createSiteGuards(log: Pick<Console, 'warn'>) {
 
   return {
     site,
+    cover,
     refuse,
     flush,
     /** The login of that partition, gone: cookies, storage, caches and workers. */

@@ -124,7 +124,8 @@ void test('the site opens its second window: the operator reads, sees and presse
   assert.deepEqual([w, s].map(x => x.contents.debugger.commands.includes('Input.insertText')), [false, true])
   assert.equal(w.win.focused + s.win.focused, 0)
   w.window.focus()
-  assert.deepEqual([w.win.focused, s.win.focused], [1, 1], 'the person asks for it: they see where the AI is')
+  assert.deepEqual([w.win.focused, s.win.focused], [0, 0], 'the person asks while the AI has it: never the keyboard')
+  assert.deepEqual([w.win.shown.at(-1), s.win.shown.at(-1)], ['over the others', 'over the others'], 'they see where the AI is')
 
   // It closes itself between a look and a press.
   s.win.destroy()

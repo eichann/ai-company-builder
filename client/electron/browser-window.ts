@@ -29,7 +29,7 @@ import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import path from 'node:path'
-import { dialog, nativeImage, screen, type BrowserWindow, type WebContents } from 'electron'
+import { dialog, nativeImage, screen, type BrowserWindow, type WebContents, type WebContentsView } from 'electron'
 import { createSiteGuards, receiveFiles, type SecondWindow, type SignInHooks } from './browser-window-guards'
 import { createPageDebugger, type PageGate } from './browser-window-gate'
 import { createSitePages, EMPTY_PAGE, NOT_PUT, type OperatedPage } from './browser-window-pages'
@@ -37,6 +37,7 @@ import { dragAt, insertText, pressAt, pressEditKey, pressKey } from './browser-w
 import { osAbilities } from './os-abilities'
 import { SITE_WINDOW_MIN, SITE_WINDOW_SIZE, siteWindowPlace, type Rect } from './browser-window-place'
 import { windowShowing } from './browser-window-show'
+import { createWindowWatch } from './browser-window-watch'
 import { HELD_WINDOW_TITLES } from '../shared/browser-show/example-card'
 import { HELD_WINDOW_LOGIN_SCRIPT, heldWindow, type HeldQuestion } from './browser-send-hold'
 import { browserStartUrl, type BrowserSiteSetting } from '../../shared/core/browser-operation'
@@ -219,15 +220,28 @@ export function createBrowserWindowShell(options: {
       const closed = () => state.contentsId !== contentsId || win.isDestroyed() || !state.site
       let browsing = false
       const browseReady = () => browsing && !closed() && !contents.isDestroyed() && state.mode === 'ai' && state.aiGateReady
+      // Set once the watch is there (below): no window is made before.
+      let secondMade = () => {}
       const pages = createSitePages<BrowserWindow, WebContents>({
         contents, debugger: pageDebugger, state, refuse, closed, touch, usable: browseReady,
         title: `${BROWSER_WORDS.section} — ${spec.site.host}${BROWSER_WORDS.siteWindowTitle}`,
         // Never beside a held window (`spec.loginFrom`): one window is what it promises to hold. Nor beside a look's, which presses nothing.
         opensSecond: !spec.loginFrom && !spec.look,
         visible: options.show !== false,
+        secondMade: () => secondMade(),
       })
       const { first, operated, inWorld } = pages
       beside = pages.beside
+      // The layer over the page while the AI has the window, and what ［見る］ shows then (browser-window-watch.ts).
+      const watch = createWindowWatch<WebContentsView>({
+        makeCover: guards.cover,
+        windows: () => {
+          const second = pages.secondWindow()
+          return [{ win, showing, contents, shown: true }, ...(second ? [second] : [])]
+        },
+      })
+      secondMade = watch.sync
+      win.on('focus', () => watch.tookIt())
       /**
        * The mode, and the proxy to match: entering `ai` the request rule and the frames' navigation
        * refuse the login helpers at once (`state.mode` is set before any await), then the proxy drops
@@ -237,6 +251,8 @@ export function createBrowserWindowShell(options: {
       const setMode = async (mode: BrowserWindowMode, gate?: BrowserAiGate) => {
         if (mode === 'human') pages.closeSecond()
         await pageDebugger.setMode(mode, gate)
+        // A look's window is never on the screen: nothing to show or keep the person's hands off.
+        if (!spec.look) watch.mode(state.mode)
         await site.matchMode(contentsId, mode)
       }
       // The run's gate for its own requests (read and write sessions); none outside a run.
@@ -612,7 +628,7 @@ export function createBrowserWindowShell(options: {
       }
       /** Whatever the operator does in the page may have it send: what is asked of it then is made ready first (`during`). */
       const readyFor = (does: BrowserBrowseSurface & Required<Pick<BrowserBrowseSurface, 'attach'>>): BrowserBrowseSurface =>
-        ({ ...does, act: (...a) => { sentSinceActed = false; return pages.during(() => does.act(...a), a[0]) }, attach: (...a) => { sentSinceActed = false; return pages.during(() => does.attach(...a)) } })
+        ({ ...does, act: (...a) => { sentSinceActed = false; return pages.during(() => watch.before(a[0], () => pages.aimed(a[1]), () => does.act(...a)), a[0]) }, attach: (...a) => { sentSinceActed = false; return pages.during(() => does.attach(...a)) } })
       const browse: BrowserBrowseSurface = readyFor({
         async enter(stopped, work, files) {
           finished = false
@@ -1096,7 +1112,8 @@ export function createBrowserWindowShell(options: {
       return {
         webContents: contents,
         // The person's own press: the site's second window comes with it once it has a page, so they see where the AI is.
-        focus: () => { touch(); showing.toFront(); const second = pages.second(); if (second?.shown) second.showing.toFront() },
+        // While the AI has it, ［見る］ only shows it: the keyboard stays where it is.
+        focus: () => { touch(); if (watch.see()) return; showing.toFront(); const second = pages.second(); if (second?.shown) second.showing.toFront() },
         // The app closes it: the session refuses everything at once, and no page handler
         // (beforeunload) can keep the window open.
         close() {

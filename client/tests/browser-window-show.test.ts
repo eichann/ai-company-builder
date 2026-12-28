@@ -13,7 +13,7 @@ function world(openedBy: 'person' | 'ai', platform: NodeJS.Platform = 'darwin') 
   let focused: () => void = () => {}
   const win: ShowableWindow = {
     isDestroyed: () => false, isMinimized: () => false, restore: () => calls.push('restore'),
-    show: () => calls.push('show'), showInactive: () => calls.push('showInactive'), focus: () => calls.push('focus'),
+    show: () => calls.push('show'), showInactive: () => calls.push('showInactive'), focus: () => calls.push('focus'), moveTop: () => calls.push('moveTop'),
     setBounds: at => calls.push(`at ${at.x}`), setAlwaysOnTop: (on, _level, step) => calls.push(on ? `level ${step}` : 'ordinary'),
     once: (_event, listener) => { focused = listener },
   }
@@ -51,6 +51,14 @@ void test('not on a Mac: the level is never touched (there it would keep the win
   const w = world('ai', 'win32')
   w.showing.first()
   assert.deepEqual(w.calls, ['showInactive'])
+})
+
+void test('asked to watch the AI: over the other windows and beside ACB, never with the keyboard', () => {
+  const w = world('ai')
+  w.showing.first()
+  w.calls.length = 0
+  w.showing.toWatch()
+  assert.deepEqual(w.calls, ['ordinary', 'at 1', 'showInactive', 'moveTop'])
 })
 
 void test('the person\'s window comes in front', () => {

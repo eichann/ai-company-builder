@@ -54,6 +54,8 @@ const MACOS = {
   // the test skips itself there and would pass without guarding anything.
   'tests/browser-window-electron.test.ts': 'launches the real Electron app, which needs a display',
   'tests/browser-second-window-electron.test.ts': 'launches the real Electron app, which needs a display',
+  // Watching the AI: whose keyboard it is and whose presses get in are the system's to say.
+  'tests/browser-watch-electron.test.ts': 'launches the real Electron app, which needs a display',
   // The same input for each row of a table, through the app's window to the last row: same reason.
   'tests/browser-list-electron.test.ts': 'launches the real Electron app, which needs a display',
   // One row read off a page, entered into another once, and read back there: same reason.
