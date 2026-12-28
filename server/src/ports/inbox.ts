@@ -33,6 +33,8 @@ export interface InboxMessageRow {
    * and rows made before 2026-12-17.
    */
   fromDigest?: string | null
+  /** It came in by itself (an automatic reply, a list mail): nobody wrote it in answer to anything. */
+  automatic?: boolean
 }
 
 export interface InboxConnectionRow {

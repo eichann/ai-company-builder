@@ -116,7 +116,7 @@ let unreadable = new Map<string, ThreadUnavailableReason>()
 /** The messages whose AI run stopped, and the messages whose thread was asked for, in order. */
 let stopped = new Set<string>()
 let threadAsked: string[] = []
-/** Members whose own 来た連絡 is off (「使う記録」, the composition's `takesFor`), and whose 返事のお願い is (`ownAiMakes`). */
+/** Members whose own 来た連絡 is off (「画面に出す物」, the composition's `takesFor`), and whose 返事のお願い is (`ownAiMakes`). */
 let messagesOff = new Set<string>()
 /** Whose 来た連絡 could not be read (`takesFor` null). */
 let messagesUnread = new Set<string>()
@@ -782,7 +782,7 @@ describe('polling through the role, reconnecting', () => {
   })
 })
 
-describe('a member\'s own 「使う記録」 (tasks.md "Each member\'s record switches")', () => {
+describe('a member\'s own 「画面に出す物」 (tasks.md "Each member\'s record switches")', () => {
   const taken = () => interactions().map(r => r.personalOwner ?? r.folder)
 
   it('来た連絡 off: their mailbox is not read and no message becomes theirs, also by another\'s mailbox; the others\' are', async () => {

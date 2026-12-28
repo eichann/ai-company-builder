@@ -1,5 +1,5 @@
 /**
- * 「使う記録」 (which kinds of records a member uses; shared/core/record-switches.ts, services/record-switches.ts) on the
+ * 「画面に出す物」 (which kinds of records a member uses; shared/core/record-switches.ts, services/record-switches.ts) on the
  * real schema.
  *
  * What it protects (each mutation-checked):

@@ -132,7 +132,7 @@ export interface PluginStepDeps {
    */
   skillsTakenOver?: (companyId: string) => ReadonlyMap<string, string>
   /**
-   * 「使う記録」 (owner decision 2026-12-17, F20): a step run by itself for `userId` (`<pluginId>__<step>`) does not run while
+   * 「画面に出す物」 (owner decision 2026-12-17, F20): a step run by itself for `userId` (`<pluginId>__<step>`) does not run while
    * their やること is off — unless the company marked the step as required (record-switch-work.ts `stops`). Never listed,
    * never claimed for them; a person's own start (［ボタン］, 「続きをする」) is theirs and unchanged. Absent: never stopped.
    */
@@ -150,7 +150,7 @@ export interface PluginStepDeps {
   /** The emergency stop in force for the member (`agentStops.policyFor`): while it covers an unattended run, the clock begins and tells nothing. */
   aiStops?: (member: Member) => AiStopPolicyLike
   /** The steps started by what arrives from outside (`when: { outside }`, step-arrivals.ts): how one runs, for whom, and who is told. */
-  arrivals: Pick<StepArrivalDeps, 'ids' | 'transactions' | 'oneStepFrom' | 'readByAllReaders' | 'runsByItself' | 'claimRun' | 'tell'>
+  arrivals: Pick<StepArrivalDeps, 'ids' | 'transactions' | 'oneStepFrom' | 'readByAllReaders' | 'readersOf' | 'runsByItself' | 'claimRun' | 'tell' | 'ourNumber' | 'readMail' | 'sentWords' | 'appTakesReplies' | 'drafted'>
   /** What a step's `opens_on` needs. Absent: nothing opens by itself. */
   opening?: {
     /** The record engine's create (its `create_who`, places and audiences) under the id given; an id already taken makes nothing. */
@@ -1151,7 +1151,7 @@ export function createPluginStepService(deps: PluginStepDeps) {
           else if (startsByItself(member.companyId, i.pluginId, name, step)) byItself.push({ pluginId: i.pluginId, name, step })
         }
       }
-      // 「使う記録」 (F20): a step that does not run for this member while their やること is off is not theirs to run.
+      // 「画面に出す物」 (F20): a step that does not run for this member while their やること is off is not theirs to run.
       const off = (st: { pluginId: string; name: string }) => deps.switchStops?.(member.companyId, member.userId, `${st.pluginId}__${st.name}`) === true
       for (const list of [steps, byItself]) list.splice(0, list.length, ...list.filter(st => !off(st)))
       // Read once for the whole list (the turns are polled): the Skills a set watch takes over (§3 ④).

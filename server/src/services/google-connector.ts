@@ -403,7 +403,11 @@ export function createGoogleConnector(deps: GoogleConnectorDeps) {
       // nothing the company turned off.
       // A scope already granted stays asked while the company offers it (受信を読む switched off by
       // the member keeps its scope: their switch, not Google's, decides).
-      const features = googleFeaturesToAsk(requested, companyOffers, active ? googleFeaturesOf(grant!.scopes) : [])
+      // 受信を読む is kept while the member's switch is on (`offered` holds it only then, the company's too): a grant
+      // that ended (revoked at Google) leaves nothing "already allowed", and a reconnect for another feature would
+      // silently drop it.
+      const kept = offered.filter(f => f === 'inbox')
+      const features = googleFeaturesToAsk([...requested, ...kept], companyOffers, active ? googleFeaturesOf(grant!.scopes) : [])
       const scopes = googleScopesFor(features)
       // Shown once: whatever the member allows or declines on Google's page, the screen
       // does not come back for these (never a loop).

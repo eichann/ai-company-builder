@@ -1,7 +1,7 @@
-// 「使う記録」 held once in the window per account × company (design 「左レールと記録のオンオフ」 §4): the settings' section
+// 「画面に出す物」 held once in the window per account × company (design 「左レールと記録のオンオフ」 §4): the settings' section
 // changes it, the screen (AppShell) reads `show` from it to leave out what the member turned off. Kept the one way such a
 // copy is kept (`stores/accountCompanyReads.ts`): nothing on this PC, nothing outliving the account, read again when the
-// company's records signal comes (a change of 「使う記録」 sends it) and when the window comes back to the front, and an
+// company's records signal comes (a change of 「画面に出す物」 sends it) and when the window comes back to the front, and an
 // answer to a read begun before the latest change is older than it and dropped (Codex review of #1191).
 // A failed read is not the answer: it is read again when asked again (`retry`: the settings opened, the company shown
 // again) and when the PC is back on line (`retryFailed`); meanwhile nothing is hidden.

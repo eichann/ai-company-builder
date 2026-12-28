@@ -120,8 +120,8 @@ function parseStatePoint(where: string, v: YamlValue | undefined, err: (m: strin
   return { type: v.type, state: v.state }
 }
 
-/** The event kinds `when:` will take (design §7), refused until each is opened (`minutes_read` opened in 2c, `outside` next). */
-const WHEN_EVENTS_LATER = ['mail_from_counterpart']
+/** Never opened under this name (it sounds like any mail of theirs): what there is, is the answer to one's own mail. */
+const WHEN_NAMES_REFUSED: Record<string, string> = { mail_from_counterpart: 'mail_reply（担当者が ACB から送ったメールへの返信）' }
 /** What each time code of `parseTimeTrigger` means to the FDE writing `when`. */
 const WHEN_TIME_PROBLEMS: Record<string, string> = {
   'trigger.at.BAD': 'at は 5 分きざみの "時:分" です（例："08:00"）',
@@ -140,13 +140,23 @@ const WHEN_TIME_PROBLEMS: Record<string, string> = {
  * first read, about the one open record of `about` (one of the plugin's own `types`) the meeting is linked to. And
  * `{ outside: { event, about, match } }`: an event of the plugin's connector, about the one open record of `about` whose
  * field `match` holds the event's value of the same name. And `{ all_settled: { of, by, about, state } }`: every record of
- * `of` that points at one of `about` by its field `by` is over, while that one is in `state`. `mail_from_counterpart` is
- * refused until it is opened.
+ * `of` that points at one of `about` by its field `by` is over, while that one is in `state`. And
+ * `{ mail_reply: { about, personal_info: not_used } }`: an answer to a mail the assignee of one of `about` sent from ACB about it.
  */
 function parseWhen(where: string, v: YamlValue | undefined, types: readonly string[], err: (m: string) => void): PluginStepWhen | null {
   if (!isYamlMap(v)) { err(`${where}の when は { every: day, at: "08:00" } の形で書いてください`); return null }
-  for (const k of WHEN_EVENTS_LATER) {
-    if (Object.prototype.hasOwnProperty.call(v, k)) { err(`${where}の when「${k}」: このきっかけはまだ使えません。今は時刻（every）、議事録（minutes_read）、外の合図（outside）、全部そろった時（all_settled）だけです`); return null }
+  for (const [k, instead] of Object.entries(WHEN_NAMES_REFUSED)) {
+    if (Object.prototype.hasOwnProperty.call(v, k)) { err(`${where}の when「${k}」: このきっかけは使えません。使えるのは ${instead} です`); return null }
+  }
+  if (Object.prototype.hasOwnProperty.call(v, 'mail_reply')) {
+    let unknown = false
+    unknownKeys(`${where}の when: `, v, ['mail_reply'], m => { unknown = true; err(m) })
+    const e = v.mail_reply
+    if (unknown || !isYamlMap(e)) { if (!unknown) err(`${where}の when は { mail_reply: { about: 型, personal_info: not_used } } の形で書いてください`); return null }
+    unknownKeys(`${where}の when の mail_reply: `, e, ['about', 'personal_info'], err)
+    if (typeof e.about !== 'string' || !types.includes(e.about)) err(`${where}の when の mail_reply の about は、このプラグインの型（types）の1つです。その記録から送ったメールへの返信で始まります`)
+    if (e.personal_info !== 'not_used') err(`${where}の when の mail_reply には personal_info: not_used（この業務では、返信の中の個人情報を使わない）を書いてください。個人情報を扱う業務では、このきっかけは使えません`)
+    return typeof e.about === 'string' && e.personal_info === 'not_used' ? { kind: 'mail_reply', about: e.about, personalInfo: 'not_used' } : null
   }
   if (Object.prototype.hasOwnProperty.call(v, 'minutes_read')) {
     let unknown = false
@@ -450,7 +460,8 @@ function parseSteps(v: YamlValue | undefined, roles: Record<string, PluginRoleDe
     if (!byWhen && s.missed !== undefined) err(`${where}の missed は when を書いた手順だけに書きます`)
     // How long it waits and whose it is (its record's assignee's) are not the plugin's to say.
     const arrival = when?.kind === 'outside' ? { words: '外の合図で始まる手順', waits: '24時間を過ぎたら始めません' }
-      : when?.kind === 'all_settled' ? { words: '全部そろったら始まる手順', waits: '親がその状態にいる間は待ちます' } : null
+      : when?.kind === 'all_settled' ? { words: '全部そろったら始まる手順', waits: '親がその状態にいる間は待ちます' }
+        : when?.kind === 'mail_reply' ? { words: '返信で始まる手順', waits: '24時間を過ぎたら始めません' } : null
     if (arrival && s.missed !== undefined) err(`${where}の missed は、${arrival.words}には書けません（${arrival.waits}）`)
     if (arrival && s.runs_as !== undefined) err(`${where}の runs_as は、${arrival.words}には書けません（動くのは、その記録の担当（assignee）の人の AI です）`)
     const missed = byWhen && !arrival ? parseMissedWords(where, s.missed, err, when?.kind === 'event') : null
@@ -508,7 +519,7 @@ function parseSteps(v: YamlValue | undefined, roles: Record<string, PluginRoleDe
       ...(runsAs ? { runsAs } : {}), ...(sends ? { sends } : {}), ...(opensOn ? { opensOn } : {}), ...(onSent ? { onSent } : {}), ...(onResult ? { onResult } : {}),
     }
     if (!procedure) continue
-    if (when?.kind === 'outside' || when?.kind === 'all_settled') steps[name] = { ...common, when }
+    if (when?.kind === 'outside' || when?.kind === 'all_settled' || when?.kind === 'mail_reply') steps[name] = { ...common, when }
     else if (byWhen) { if (when && missed) steps[name] = { ...common, when, missed } }
     else if (target) steps[name] = { ...common, for: target }
   }

@@ -219,6 +219,7 @@ import { createForRecord } from './features/browser/for-record'
 import { registerBrowserListIpc, startListFromFile } from './features/browser/list-ipc'
 import { createMemberGiven } from './features/browser/member-given'
 import { createBrowserListStore } from './features/browser/list-store'
+import { wireChoiceMatch } from './features/browser/choice-match'
 import { wireBrowserLists, type KeptList } from './features/browser/list-work'
 import { createOpenPart } from './features/browser/part'
 import { sharedSkillPart, skillStepsHereOrShared } from './features/browser/skill-steps'
@@ -1350,6 +1351,10 @@ const browserLists = wireBrowserLists({
   look: wireAlreadyThere(browserBrowses.browse),
   api: browserRunsHttp,
   store: browserListStore,
+  match: wireChoiceMatch({
+    aiSwitch: browserAiSwitch, stopped: companyId => browserAiStopped(agentControl.policy.stop(companyId)),
+    operator: () => browserOperatorOf(config.authMode()), cliPath: () => claudeCli.path(), parentEnv: () => shellEnv.env(),
+  }),
   changed: companyId => appWindow.send('browserLines:waitingChanged', { companyId }),
 })
 onSignOut.forget(() => browserLists.clear())

@@ -14,9 +14,9 @@ import { withoutComments } from '../../shared/testing/module-imports'
 import type * as Fake from './browser-window-fake/electron'
 import { engine, newPartition, opened, operated, until } from './browser-window-fake/window'
 import { BROWSE_CLICKED_SCRIPT, BROWSE_DATE_KIND_SCRIPT, BROWSER_FIELD_HEADINGS_SCRIPT, BROWSER_SNAPSHOT_SCRIPT, browseAimScript, browseFileFieldScript, browseFileHeldScript, browseFocusScript, browsePointScript, browsePutDateScript, browseScrollScript, browseSelectScript } from '../shared/browser-browse-script'
-import type { BrowserPageSnapshot } from '../shared/browser-browse'
+import { BROWSER_CHOICES_SCRIPT } from '../shared/browser-choices'
 import { BROWSER_POINT_SCRIPT, browserPointMarkScript } from '../shared/browser-point'
-import { browserAccountMarkerScript } from '../shared/browser-browse'
+import { browserAccountMarkerScript, type BrowserPageSnapshot } from '../shared/browser-browse'
 import { BROWSER_ENTERED_TOOK_SCRIPT, browserEnteredFromScript, browserEnteringScript, type EnteredField } from '../shared/browser-entered'
 import type { HeldPageWrite } from '../shared/browser-frame-writes'
 
@@ -743,7 +743,7 @@ void test('while a form\'s write is held its page counts as loading, and all tha
   const pressed = press('f')
   await until(() => held.length === 1)
   const from = held[0].page!
-  assert.deepEqual(Object.keys(from).sort(), ['behind', 'entered', 'gone', 'headings', 'siteWindow', 'snapshot', 'window', 'words'], 'a new reading is asked here too')
+  assert.deepEqual(Object.keys(from).sort(), ['behind', 'choices', 'entered', 'gone', 'headings', 'siteWindow', 'snapshot', 'window', 'words'], 'a new reading is asked here too')
   assert.equal((await from.headings())?.get('title')?.heading, '件名')
   assert.equal((await from.words())?.lines[0].places[1], '1,200')
   assert.equal(typeof login, 'string')
@@ -1030,5 +1030,47 @@ void test('a choice made in the site\'s second window, which closes over it, is 
   sends(w.contents, 'p', false)
   await until(() => held.length === 1)
   assert.deepEqual(await held[0].page!.entered!(), [picked])
+  w.window.close()
+})
+
+void test('what a field offers to choose from is as its page says it at the write; a page that only repeats the choice has the last one seen, and a page that does not answer has none', { timeout: 10_000 }, async () => {
+  const { held, work } = holding()
+  const w = await operated(work)
+  const { browse } = w.window
+  const offers = (c: Fake.FakeContents, answer: string | null) => {
+    page(c, '/')
+    const { world } = c
+    c.world = code => (code === BROWSER_CHOICES_SCRIPT ? answer : world(code))
+  }
+  const now = async () => { const v = await held.at(-1)!.page!.choices!(); return v && [...v] }
+  offers(w.contents, '{"offers":[["what",[["前の言葉","1"]]]],"repeats":[]}')
+  await browse.snapshot()
+  offers(w.contents, '{"offers":[["what",[["安全の基本","1"]]]],"repeats":[]}')
+  sends(w.contents, 'a', false)
+  await until(() => held.length === 1)
+  assert.deepEqual(await now(), [['what', [['安全の基本', '1']]]])
+  offers(w.contents, null)
+  assert.equal(await now(), null, 'it has a choice, and does not say what it offers')
+  offers(w.contents, '{"offers":[],"repeats":[]}')
+  assert.deepEqual(await now(), [], 'it had the field as its write was held, and has it no more')
+  offers(w.contents, '{"offers":[["what",[["安全の基本","1"]]]],"repeats":[]}')
+  await browse.snapshot()
+  // Its confirmation only repeats it.
+  w.contents.emit('did-navigate', {}, 'https://op.test/confirm')
+  offers(w.contents, '{"offers":[],"repeats":["what"]}')
+  await browse.snapshot()
+  sends(w.contents, 'b', false)
+  await until(() => held.length === 2)
+  assert.deepEqual(await now(), [['what', [['安全の基本', '1']]]])
+  assert.deepEqual([...browse.choices!()], [['what', [['安全の基本', '1']]]])
+  // A later page with a field of its own by that name, which offers nothing.
+  w.contents.emit('did-navigate', {}, 'https://op.test/other')
+  offers(w.contents, '{"offers":[],"repeats":[]}')
+  sends(w.contents, 'c', false)
+  await until(() => held.length === 3)
+  assert.deepEqual(await now(), [], 'what another page offered is not taken for it')
+  await browse.leave()
+  assert.equal(await browse.enter(() => false, work), true)
+  assert.deepEqual([...browse.choices!()], [], 'a new use knows none of it')
   w.window.close()
 })

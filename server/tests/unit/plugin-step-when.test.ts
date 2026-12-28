@@ -93,7 +93,7 @@ describe('a step started by when: (the time)', () => {
     expect(errorsOf(swap(when, 'when: { every: week, weekday: someday, at: "08:00" }'))).toMatch(/weekday は mon/)
     expect(errorsOf(swap(when, 'when: { every: day, at: "08:00", weekday: mon }'))).toMatch(/知らない項目「weekday」/)
     expect(errorsOf(swap(when, 'when: "0 8 * * *"'))).toMatch(/when は \{ every: day/)
-    expect(errorsOf(swap(when, 'when: { mail_from_counterpart: {} }'))).toMatch(/このきっかけはまだ使えません/)
+    expect(errorsOf(swap(when, 'when: { mail_from_counterpart: {} }'))).toMatch(/このきっかけは使えません/)
     expect(errorsOf(`${MORNING}\nfor: { type: deal, state: open }`)).toMatch(/for と when のどちらか一方/)
     expect(errorsOf(swap('start: ai_turn', 'start: person'))).toMatch(/when は start: ai_turn の手順だけ/)
   })

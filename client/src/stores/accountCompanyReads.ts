@@ -1,4 +1,4 @@
-// What the window holds once per account × company and reads from the server (「使う記録」, 所属): the one way such a
+// What the window holds once per account × company and reads from the server (「画面に出す物」, 所属): the one way such a
 // copy is kept, so its rules hold for each the same way (review of #1185–#1194: two stores had each its own copy).
 //   - Reading is never done while drawing: `get` only looks; `ensure` (from a subscription) starts the first read.
 //   - Nothing outlives the account: a sign-out or another account forgets everything (`forget`, made by

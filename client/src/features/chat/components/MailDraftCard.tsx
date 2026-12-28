@@ -3,7 +3,7 @@
 import { memo, useCallback, useImperativeHandle, useRef, useState, type MutableRefObject, type ReactNode } from 'react'
 import { FilePdf, LinkSimple, Warning } from '@phosphor-icons/react'
 import {
-  DOCUMENT_CHANGED, SEND_RESULT_LOST, SEND_RESULT_LOST_TEXT, SEND_SETTLES_MS, UNFILLED_LEFT, MAIL_STATE_LABELS, MAIL_WORDS, awaitDayLabel, awaitReplyDefault, localDay, fileSizeLabel, recipientLine, replyNeedsConfirm, settledInSlackSettings, sourceLabel, whomTitled, type MailDraftCard as Card, type OutboundMailResult,
+  DOCUMENT_CHANGED, SEND_RESULT_LOST, SEND_RESULT_LOST_TEXT, SEND_SETTLES_MS, UNFILLED_LEFT, MAIL_STATE_LABELS, MAIL_WORDS, awaitDayLabel, awaitReplyDefault, localDay, fileSizeLabel, recipientLine, replyNeedsConfirm, settledInSlackSettings, sourceLabel, whomTitled, type MailConsent, type MailDraftCard as Card, type OutboundMailResult,
 } from '../../../../shared/outbound-mail'
 import { linksIn, RESEND_REASON_MAX } from '../../../../../shared/core/mail'
 import { bodyGoneText, earlierShown, outboundWords, sendNamesWhomShown, unknownText, whomShown, type EarlierToSame } from '../../../../../shared/core/outbound-words'
@@ -32,6 +32,11 @@ type Step = 'view' | 'edit' | 'confirm'
 interface Notice { tone: 'ok' | 'warn' | 'error' | 'info'; text: string }
 
 const NOTICE_CLASS = STATE_BOX
+const CONSENT_WORDS: Record<MailConsent, { note: string; button: string }> = {
+  mail: { note: MAIL_WORDS.consentNote, button: MAIL_WORDS.consent },
+  inbox: { note: MAIL_WORDS.consentInboxNote, button: MAIL_WORDS.consentInbox },
+  minutes: { note: MAIL_WORDS.consentMinutesNote, button: MAIL_WORDS.consentMinutes },
+}
 /** What a line says beyond the title it stands under. */
 const belowTitle = (text: string, title: string) => (text.startsWith(`${title}。`) ? text.slice(title.length + 1) : text)
 const FIELD = 'mt-0.5 w-full rounded-small border border-border-control bg-bg px-2 py-1 text-body text-text focus:border-focus-border'
@@ -139,6 +144,7 @@ function MailContent({ row, draft, body, fills, onFill, busy, whomRef }: { row: 
         <ul aria-label="リンク" className="pl-4">{linksIn(draft.body ?? '').map((url, i) => <li key={i} className="break-all">{url}</li>)}</ul>
       </div>}
       {draft.state === 'draft' && draft.schedule && <p className="mt-2 text-small text-text-muted">{MAIL_WORDS.schedule(draft.schedule, draft.scheduleOnCalendar)}</p>}
+      {draft.state === 'draft' && draft.answerRead && <p data-answer-read className="mt-2 text-small text-text-muted">{MAIL_WORDS.answerRead}</p>}
       {!row && <AfterSentNote draft={draft} />}
     </>
   )
@@ -295,7 +301,7 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
   const [notice, setNotice] = useState<Notice | null>(unsent?.moved ? { tone: 'warn', text: MAIL_WORDS.replyBoxChangedKept } : null)
   // The draft as it is now, changed under what the member is writing: said, and shown when they ask for it.
   const [newer, setNewer] = useState<OutboundMailView | null>(null)
-  const [needsConsent, setNeedsConsent] = useState(false)
+  const [needsConsent, setNeedsConsent] = useState<MailConsent | null>(null)
   const [needsSlack, setNeedsSlack] = useState(false)
   // Edit step.
   const [subject, setSubject] = useState(draft.subject)
@@ -354,7 +360,7 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
     }
     // Something in its set comes first: the card says so where the send button was (`draft.first`).
     if (r.draft?.first) { setStep('view'); return }
-    if (r.needsGoogleConsent === 'mail') setNeedsConsent(true)
+    if (r.needsGoogleConsent) setNeedsConsent(r.needsGoogleConsent)
     setNeedsSlack(settledInSlackSettings(r.code))
     // ATTACHMENT_GONE: back to the draft, whose list (read again) says which file to attach again.
     if (r.code === 'CONTENT_CHANGED' || r.code === 'ATTACHMENT_GONE') setStep('view')
@@ -362,6 +368,8 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
     if (r.code === 'CONTENT_CHANGED' && r.draft && r.draft.hash !== draft.hash) { setNotice({ tone: 'warn', text: toMoved ? MAIL_WORDS.recipientsChangedShown : MAIL_WORDS.changedShown }); return }
     // The reply box itself has no room for the earlier send and its reason box: they are shown in its confirm step.
     if (r.alreadySent) { setEarlier(r.alreadySent); if (replyBox) setStep('confirm'); return }
+    // A permission to read is asked by the button below: the server's sentence sends older apps to the settings.
+    if (r.needsGoogleConsent && r.needsGoogleConsent !== 'mail') { setNotice(null); return }
     setNotice(toMoved ? { tone: 'warn', text: `${MAIL_WORDS.recipientsChanged}${r.error}` } : { tone: r.offline ? 'info' : 'error', text: r.error })
   }
   const asOfShown = (list: readonly MailAttachmentView[] = []) => list.filter(f => f.made?.asOf).map(f => f.sha256)
@@ -679,12 +687,13 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
     setDraft(r.draft)
     setNotice({ tone: 'ok', text: `「${f.name}」を外しました。` })
   })
-  const consent = async () => {
+  const consent = async (feature: MailConsent) => {
     setBusy(true)
     try {
-      await outbound.connectGoogle(card.companyId, ['mail'])
+      const r = await outbound.connectGoogle(card.companyId, [feature])
+      if (!r.success) { setNotice({ tone: 'error', text: r.error }); return }
       setNotice({ tone: 'info', text: 'ブラウザで Google の画面を開きました。許可したら、もう一度送るボタンを押してください。' })
-      setNeedsConsent(false)
+      setNeedsConsent(null)
     } finally {
       setBusy(false)
     }
@@ -824,8 +833,8 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
         {held === 'lost' ? SEND_RESULT_LOST_TEXT : held === 'sending' ? MAIL_WORDS.sendingNow : draft.first!.waitsFor !== undefined ? MAIL_WORDS.setWaits(draft.first!.waitsFor) : MAIL_WORDS.setFirst}
       </p>}
       {needsConsent && <div className="mt-3 flex flex-wrap items-center gap-2 text-body text-text">
-        <span>{MAIL_WORDS.consentNote}</span>
-        <Button disabled={busy} onClick={() => void consent()}>{MAIL_WORDS.consent}</Button>
+        <span>{CONSENT_WORDS[needsConsent].note}</span>
+        <Button disabled={busy} onClick={() => void consent(needsConsent)}>{CONSENT_WORDS[needsConsent].button}</Button>
       </div>}
       {needsSlack && draft.state === 'draft' && <div className="mt-3"><OpenSlackSettings /></div>}
     </InfoCard>

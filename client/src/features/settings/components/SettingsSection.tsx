@@ -48,7 +48,7 @@ export interface SettingsSectionProps {
   focusService?: string
   /** 「AI に任せること」's rows the screen composes (今日のフォルダ, 前の日のタブ). */
   mineRows?: ReactNode
-  /** The company's 「使う機能」: 「使う記録」 offers only the kinds the company uses. */
+  /** The company's 「使う機能」: 「画面に出す物」 offers only the kinds the company uses. */
   features: CompanyFeatures
 }
 

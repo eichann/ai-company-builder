@@ -64,7 +64,7 @@ export interface WorksWiringDeps {
   agentStops: Pick<AgentStopService, 'policyFor'>
   /** access.ts's own: null when they are not in the company. */
   memberOf: (companyId: string, userId: string) => Member | null
-  /** The member's own 「使う記録」 answer. */
+  /** The member's own 「画面に出す物」 answer. */
   recordRuns: (companyId: string, userId: string, which: RecordSwitch) => boolean
   /** Built later; called only after construction. */
   serviceRecords: () => Pick<ServiceRecordWriter, 'create' | 'transition'>

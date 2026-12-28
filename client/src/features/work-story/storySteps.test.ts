@@ -1,11 +1,16 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { WorkStory } from '../../../../shared/core/work-story'
-import { storyView } from './storySteps'
+import { counted, storyView } from './storySteps'
 
 const story = (flow: string, part: Partial<WorkStory> = {}): WorkStory =>
   ({ format: 1, title: '発注', trouble: '', flow: `flowchart TD\n${flow}`, notes: [], open: [], from: [], ...part })
 const order = (flow: string, base?: WorkStory, part?: Partial<WorkStory>) => storyView(story(flow, part), base).steps.map(s => s.at)
+
+void test('the steps are counted as 手順: one digit with つ, two digits with 個', () => {
+  assert.equal(counted(3), '3つの手順')
+  assert.equal(counted(12), '12個の手順')
+})
 
 void test('the steps read as the picture does, start to end, one branch after the other, whatever order its text is in', () => {
   assert.deepEqual(order('s1[a] --> s3[c]\ns3 -->|はい| s4[d]\ns3 -->|いいえ| s7[g]\ns4 --> s5[e]\ns5 --> s7'), ['s1', 's3', 's4', 's5', 's7'])

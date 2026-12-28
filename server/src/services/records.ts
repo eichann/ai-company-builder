@@ -68,7 +68,7 @@ export interface RecordServiceDeps {
    */
   recordFiles?: Pick<RecordFileSource, 'existing'>
   /**
-   * The kinds the member turned off in 「使う記録」: their AI makes one only when they ask (tasks.md). None without it.
+   * The kinds the member turned off in 「画面に出す物」: their AI makes one only when they ask (tasks.md). None without it.
    * `runId`: the run the AI's token is bound to — work the company requires is not told so for its kinds (F20).
    */
   onlyWhenAsked?: (member: Member, runId?: string) => RecordSwitch[]
@@ -703,9 +703,17 @@ export function createRecordService(deps: RecordServiceDeps) {
     }
   }
 
+  /** Everyone who reads the record now. */
+  function readersOf(companyId: string, id: string): string[] {
+    const { records, scopes } = deps.companyData.forCompany(companyId)
+    const own = records.byIds([id])[0]
+    return own ? recordReaders(companyId, own, deps.membersOf?.(companyId) ?? [], scopes.listWithRules(), deps.concerned) : []
+  }
+
   return {
     readByAllReadersOf,
     readByAllReaders,
+    readersOf,
 
     /**
      * The record `id` and those one step from it that the member is shown: linked either way, or pointed at by a field — its
@@ -805,7 +813,7 @@ export function createRecordService(deps: RecordServiceDeps) {
         definition: t.definition, source: t.source, versions: versions.get(name) ?? [t.version],
       }))
       // 「使う機能」 rides along (an older app ignores it): the app's tools and screens follow it.
-      // So do the kinds the member's AI makes only when they ask (「使う記録」), when there is one.
+      // So do the kinds the member's AI makes only when they ask (「画面に出す物」), when there is one.
       const onlyWhenAsked = deps.onlyWhenAsked?.(member, runId) ?? []
       // The types a migration keeps 「見るだけ」, and why, ride along too (an older app ignores them; the server refuses any change anyway).
       const retiredTypes = retiredOf(member)

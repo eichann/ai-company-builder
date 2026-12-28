@@ -1,6 +1,6 @@
 // 「詳しい設定 › 使う機能」 (records.md "Features on and off"; design 「左レールと記録のオンオフ」 4-2 / 4-3): one choice per
 // kind of record — 最初から出す / 最初は出さない / 使わない, 会議 also 裏で読む — read from the company's feature (can it use
-// it) and its 「使う記録」 最初の値 (what a member who never chose sees); nothing else is stored. Every change asks first
+// it) and its 「画面に出す物」 最初の値 (what a member who never chose sees); nothing else is stored. Every change asks first
 // and says how many screens it changes (the members who never chose); 使わない says past records stay and stops the
 // kinds that share the feature; someone the server does not let change them reads only.
 import { screen, waitFor, within } from '@testing-library/react'
@@ -83,7 +83,8 @@ describe('使う機能', () => {
   it('reads each kind from the feature and the 最初の値: 使わない when the feature is off (both of the inbox\'s kinds), else the value', async () => {
     stubApi(ownerCapabilities, featuresOf({ inbox: false }), defaultsOf({ tasks: 'off', meetings: 'hidden' }))
     renderInCompany(<FeaturesSettingsPage />)
-    await screen.findByRole('list', { name: '使う記録' })
+    await screen.findByRole('list', { name: '画面に出す物' })
+    expect(screen.getByText('会社で使う物と、アプリに最初から出すメニューを選びます。設定を変えても、これまでの内容は消えません。')).toBeInTheDocument()
     expect(row('tasks')).toHaveTextContent('最初は出さない')
     expect(row('meetings')).toHaveTextContent('裏で読む')
     expect(row('messages')).toHaveTextContent('使わない')
@@ -96,7 +97,7 @@ describe('使う機能', () => {
   it('only 会議 offers 裏で読む', async () => {
     stubApi(ownerCapabilities, featuresOf(), defaultsOf())
     renderInCompany(<FeaturesSettingsPage />)
-    await screen.findByRole('list', { name: '使う記録' })
+    await screen.findByRole('list', { name: '画面に出す物' })
     await userEvent.click(row('tasks'))
     expect((await screen.findAllByRole('option')).map((o) => o.textContent)).toEqual(['最初から出す', '最初は出さない', '使わない'])
     await userEvent.keyboard('{Escape}')
@@ -107,7 +108,7 @@ describe('使う機能', () => {
   it('a change of the 最初の値 says how many screens change and is sent only after 「変更する」', async () => {
     const calls = stubApi(ownerCapabilities, featuresOf(), defaultsOf({}, true, 4))
     renderInCompany(<FeaturesSettingsPage />)
-    await screen.findByRole('list', { name: '使う記録' })
+    await screen.findByRole('list', { name: '画面に出す物' })
 
     await choose('tasks', '最初は出さない')
     let dialog = await screen.findByRole('dialog')
@@ -127,7 +128,7 @@ describe('使う機能', () => {
   it('使わない turns the feature off (asking as a danger, saying past records stay and what stops with it) and keeps the 最初の値', async () => {
     const calls = stubApi(ownerCapabilities, featuresOf(), defaultsOf())
     renderInCompany(<FeaturesSettingsPage />)
-    await screen.findByRole('list', { name: '使う記録' })
+    await screen.findByRole('list', { name: '画面に出す物' })
     await choose('messages', '使わない')
     const dialog = await screen.findByRole('alertdialog')
     expect(within(dialog).getByText(FEATURE_OFF_CONFIRM)).toBeInTheDocument()
@@ -142,7 +143,7 @@ describe('使う機能', () => {
   it('使わない ↔ 使う is counted over the whole company, also when everyone chose for themselves', async () => {
     stubApi(ownerCapabilities, featuresOf({ decisions: false }), defaultsOf({}, true, 0))
     renderInCompany(<FeaturesSettingsPage />)
-    await screen.findByRole('list', { name: '使う記録' })
+    await screen.findByRole('list', { name: '画面に出す物' })
     await choose('decisions', '最初から出す')
     const on = await screen.findByRole('dialog')
     expect(on).toHaveTextContent('会社の全員（5人）が使えるようになります')
@@ -158,7 +159,7 @@ describe('使う機能', () => {
   it('from 使わない: one request per choice — the server turns the feature on and sets the 最初の値 together', async () => {
     const calls = stubApi(ownerCapabilities, featuresOf({ decisions: false, projects: false }), defaultsOf())
     renderInCompany(<FeaturesSettingsPage />)
-    await screen.findByRole('list', { name: '使う記録' })
+    await screen.findByRole('list', { name: '画面に出す物' })
     await choose('decisions', '最初から出す')
     await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '変更する' }))
     await waitFor(() => expect(row('decisions')).toHaveTextContent('最初から出す'))
@@ -188,7 +189,7 @@ describe('使う機能', () => {
   it('someone the server does not let change them reads them only and sends nothing', async () => {
     const calls = stubApi(managerCapabilities, featuresOf({}, false), defaultsOf({}, false))
     renderInCompany(<FeaturesSettingsPage />)
-    await screen.findByRole('list', { name: '使う記録' })
+    await screen.findByRole('list', { name: '画面に出す物' })
     for (const which of RECORD_SWITCHES) expect(row(which)).toBeDisabled()
     expect(screen.getByRole('switch', { name: FEATURE_WORDS.afterMeeting.name })).toBeDisabled()
     expect(screen.getByText('変えられるのはオーナーと管理者だけです。')).toBeInTheDocument()

@@ -29,7 +29,7 @@ stepArrivalsRoute.get('/plugins/:pluginId/step-arrivals', companyMember, (c) => 
 
 export const recordsAiArrivalRoute = new Hono<RecordTokenEnv>()
 
-recordsAiArrivalRoute.get('/', aiReads, (c) => {
+recordsAiArrivalRoute.get('/', aiReads, async (c) => {
   const h = c.var.holder
-  return answerNoStore(c, stepArrivals.signal(h.member, h.run?.id ?? null))
+  return answerNoStore(c, await stepArrivals.signal(h.member, h.run?.id ?? null))
 })

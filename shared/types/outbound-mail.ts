@@ -37,7 +37,8 @@
  * Refusal codes: MAIL_NOT_FOUND (404, also another company's / another member's
  * draft), RECIPIENT_NOT_OFFERED (400: a ref not from a source), MAIL_INVALID (400,
  * `problems`), VERSION_CONFLICT (409), NOT_DRAFT (409), CONTENT_CHANGED (409, with
- * `draft`), RECIPIENTS_UNVERIFIABLE (409), RECIPIENT_GONE (409, `goneRefs`),
+ * `draft`), RECIPIENTS_UNVERIFIABLE (409; `needsGoogleConsent: 'inbox' | 'minutes'` when a permission is what is
+ * missing), RECIPIENT_GONE (409, `goneRefs`),
  * GOOGLE_CONSENT_NEEDED (409, `needsGoogleConsent: 'mail'`), GOOGLE_UNAVAILABLE (503),
  * SEND_REFUSED (409), SEND_IN_PROGRESS (409), RECORDS_DISABLED (404).
  *
@@ -77,6 +78,8 @@ export interface OutboundMailView {
   state: OutboundMailState
   /** The content's version (1, 2, …): every change makes a new one. */
   version: number
+  /** A draft whose answer a step of its business reads (`when: { mail_reply }`): said before it is sent. Absent otherwise. */
+  answerRead?: true
   /** `sha256:<hex>` of this version's canonical content; the send carries it back. */
   hash: string
   /** email: a mail (Gmail); slack: a reply in a Slack thread (no recipients, no subject). */

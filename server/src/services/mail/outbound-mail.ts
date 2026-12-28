@@ -54,7 +54,7 @@ import type { MailAfterSent, MailAlreadySent, MailAttachmentView, MailRecipients
 import type { FilledDocument } from '../../../shared/types/plugin-bridge-answers'
 import type { Clock, IdGenerator } from '../../ports/clock'
 import type { ChatSender, ChatSendResult } from '../../ports/chat'
-import type { MailReader, MailSendResult, MailSender, MailThread } from '../../ports/mail'
+import type { MailReader, MailReadFailure, MailSendResult, MailSender, MailThread } from '../../ports/mail'
 import type { CompanyDataSource } from '../../ports/company-data'
 import type { OutboundMailRow, OutboundRecipientRow, OutboundSendRow } from '../../ports/outbound-mail'
 import type { RecordRow } from '../../ports/records'
@@ -74,6 +74,7 @@ import { findMeetingOutput } from '../meeting-outputs'
 import { MEETING_OUTPUT_REUSED_NOTE } from '../../../shared/core/meeting-outputs'
 import { createSourceSlots, type SourceSlots } from '../source-slots'
 import { fieldsOf, mailThreadIdOf, replyPointerOf, type ThreadPointer } from './threads'
+import { writerKey } from './writer-key'
 import { implementsInterface } from '../../../shared/core/record-types'
 import { draftScheduleSlot, parseDraftSchedule, type DraftSchedule } from '../../../shared/core/reply-schedule'
 import { parseDraftBasis, type StoredDraftBasis } from '../../../shared/core/reply-context'
@@ -119,9 +120,12 @@ export const SEND_INTERRUPTED_AFTER_MS = 15 * 60_000
 export const SEND_INTERRUPTED_NOTE = '送っている途中でサーバーが止まったため、届いたか分かりません'
 
 /** A draft is seen by no more people than its sources; its author is not among them (a source changed meanwhile). */
-const MAIL_NARROWER_PLACE_REFUSED = 'この下書きは、もとの記録を見られる人だけに見えるように作ります。あなたはその中に入っていないため作れません。'
+const MAIL_NARROWER_PLACE_REFUSED = 'この下書きは、元の仕事を見られる人だけに見えるように作ります。あなたはその中に入っていないため作れません。'
 /** A list-only draft that also comes from a record some of that list cannot read (names neither). */
-const MAIL_LIST_WIDER_REFUSED = 'もとの記録の中に、この下書きを見る人たちの一部が見られないものがあるため、下書きを作れません。どの記録についてのメールかを見直してください。'
+const MAIL_LIST_WIDER_REFUSED = '元の仕事の中に、この下書きを見る人たちの一部が見られないものがあるため、下書きを作れません。何についてのメールかを見直してください。'
+/** To the AI of a run an answer started: its draft is the reply to that answer, to those the first mail went to. */
+const NOT_THIS_REPLY_TEXT = 'この仕事で作れるのは、届いた返信への返事の下書きだけです。会議・やること・ほかの連絡は指定しないでください。'
+const BEYOND_REPLY_TEXT = 'この宛先には送れません。返事の宛先は、はじめのメールを送った相手の中だけです。人が足した宛先がある下書きは、そのままにしてください。'
 export const MAIL_NOT_FOUND = { error: 'メールの下書きが見つかりません', code: 'MAIL_NOT_FOUND' }
 export const MAIL_UNKNOWN_TEXT = OUTBOUND_CHANNEL_WORDS.email.unknown
 /**
@@ -153,9 +157,37 @@ const ATTACHMENT_CHANGED_TEXT = '付いているファイルが、確かめた�
 const SEND_NOT_BUILT_TEXT = '送る準備ができませんでした。何も送っていません。もう一度押してください。'
 const MAIL_UNAVAILABLE = 'いまは Google でメールを送れません（止められているか、つながりません）。何も送っていません。'
 const MAIL_TURNED_OFF = '「メールを送る」をオフにしています。アプリの「設定」→「Google」でオンにしてから、もう一度押してください。何も送っていません。'
-/** The sources named when a recipient cannot be checked: the calendar and each connector that can provide contacts. */
-const unverifiableText = (contactSources: string[]) =>
-  `いまは宛先の出どころ（${['カレンダー', ...contactSources].join('・')}）を読めず、宛先を確かめられないため送れません。少し待ってから、もう一度送ってください。`
+/** Why `collect` could not read a source, where waiting may not help. */
+interface ReadStops {
+  thread?: MailReadFailure
+  calendarNotAllowed?: true
+}
+/** A reply's thread that waiting will not bring back. Null: temporary (`not-connected`: only while the permission still holds). */
+const THREAD_STOP_TEXTS: Record<Exclude<MailReadFailure, 'not-connected'>, string | null> = {
+  'turned-off': '返事の宛先を確かめるには「受信を読む」が要ります。「設定」の「AI に任せること」で「受信を読む」をオンにしてから、もう一度送ってください。何も送っていません。',
+  stopped: 'メールを読むことが止まっているため、返事の宛先を確かめられず送れません。管理者に相談してください。何も送っていません。',
+  'choice-needed': 'どのサービスでメールを読むかを管理者が選ぶまで、返事の宛先を確かめられず送れません。何も送っていません。',
+  'not-found': '返事をする元のメールが見つからないため（あなたのメールボックスにないか、消されています）、宛先を確かめられず送れません。何も送っていません。',
+  unavailable: null,
+}
+const THREAD_CONSENT_TEXT = '返事の宛先を確かめるには、Google で「受信を読む」の許可が要ります。「設定」→「Google」の［受信を読む許可も足す］を押してから、もう一度送ってください。何も送っていません。'
+const CALENDAR_CONSENT_TEXT = '宛先を確かめるには、Google で「予定と議事録を読む」の許可が要ります。許可してから、もう一度送ってください。何も送っていません。'
+/**
+ * A recipient's source could not be read, so nothing is sent: says the permission the member lacks (and asks the app
+ * for it, `needsGoogleConsent`), or what else waiting will not fix, else names the sources that failed.
+ */
+function unverifiable(failed: readonly RecipientSource[], stops: ReadStops, mayReadMail: boolean, contactSources: string[]): Refusal {
+  const code = 'RECIPIENTS_UNVERIFIABLE'
+  const thread = failed.includes('thread') ? stops.thread : undefined
+  if (thread === 'not-connected' && !mayReadMail) return refuse('conflict', THREAD_CONSENT_TEXT, { code, needsGoogleConsent: 'inbox' })
+  const stopped = thread && thread !== 'not-connected' ? THREAD_STOP_TEXTS[thread] : null
+  if (stopped) return refuse('conflict', stopped, { code })
+  if (failed.includes('calendar') && stops.calendarNotAllowed) return refuse('conflict', CALENDAR_CONSENT_TEXT, { code, needsGoogleConsent: 'minutes' })
+  const names = [...new Set(failed.flatMap(s => s === 'calendar' ? ['カレンダー']
+    : s === 'thread' ? ['返事をするメール']
+      : s === CONTACTS_SOURCE && contactSources.length > 0 ? contactSources : ['連絡先']))]
+  return refuse('conflict', `いまは宛先の出どころ（${names.join('・')}）を読めず、宛先を確かめられないため送れません。少し待ってから、もう一度送ってください。`, { code })
+}
 const recipientGoneText = (contactSources: string[]) =>
   `宛先の中に、もう出どころ（${['カレンダーの参加者', ...contactSources.map(s => `${s} の連絡先`)].join('・')}など）にない人がいます。宛先を直してから、もう一度確かめてください。`
 
@@ -172,7 +204,7 @@ const SET_FIRST_TEXT = '先に確かめる物があります。一緒に用意�
 
 /** One answer for a record not there, not theirs to read, and a plugin turned off: none of them is told apart. */
 const NO_DOCUMENT = () => refuse('not-found', 'この記録から作れる資料が見つかりません。記録と、資料を作る道具が使えるかを確かめてください。', { code: 'DOCUMENT_NOT_FOUND' })
-const RECORD_CHANGED_TEXT = 'もとの記録が変わったため、まだ送っていません。付いているファイルを確かめてから、もう一度押してください。新しい PDF にならないときは、ファイルを外すと、メールだけを送れます。'
+const RECORD_CHANGED_TEXT = '元の仕事の内容が変わったため、まだ送っていません。付いているファイルを確かめてから、もう一度押してください。新しい PDF にならないときは、ファイルを外すと、メールだけを送れます。'
 
 export interface OutboundMailDeps {
   /** 「直す」 (prepared-press.ts): nothing of a set being corrected is sent. */
@@ -238,10 +270,11 @@ export interface OutboundMailDeps {
   /** What a mail's going out moves (a plugin step's `on_sent`): told on its card, and done once it is sent (plugin-steps.ts). Absent: nothing. */
   onSent?: { tells: (member: Member, messageId: string) => MailAfterSent | null; moves: (member: Member, messageId: string) => Promise<void> }
   /**
-   * The meeting's calendar attendees, re-read from Google now; null when they cannot be read (minutes, G7). `still`: the
+   * The meeting's calendar attendees, re-read from Google now; null when they cannot be read (minutes, G7),
+   * 'not-allowed' when that is for want of the member's own permission. `still`: the
    * right they were read with, asked again synchronously after every later await (minutes.ts `attendsNow`).
    */
-  meetingAttendees: (companyId: string, userId: string, meetingId: string) => Promise<{ attendees: Array<{ email: string; name: string | null; organizer: boolean }>; still: () => boolean } | null>
+  meetingAttendees: (companyId: string, userId: string, meetingId: string) => Promise<{ attendees: Array<{ email: string; name: string | null; organizer: boolean }>; still: () => boolean } | 'not-allowed' | null>
   /**
    * The まとまり's contacts in its outside system, read now through the plugin connector (plugin-import.ts `recordContacts`);
    * `still` as for the attendees.
@@ -251,6 +284,13 @@ export interface OutboundMailDeps {
    * one mail, so a draft it makes again revises its own earlier one. Absent, or false: every draft is a mail of its own.
    */
   oneMailOfRun?: (companyId: string, runId: string) => Promise<boolean>
+  /**
+   * What a draft of the AI run `runId` is held to, when an answer to a mail started that run (services/plugins/step-arrivals.ts):
+   * the message it answers, and only those the first mail went to. Null: no such run.
+   */
+  replyBound?: (member: Member, runId: string) => { interactionId: string; bundleId: string; messageId: string; only: ReadonlySet<string> } | null
+  /** Whether the answer to a mail its author sends about this record starts a step of theirs (said on the draft before it is sent). */
+  readsAnswers?: (member: Member, recordId: string) => boolean
   bundleContacts: (member: Member, bundleId: string) => Promise<{ ok: true; contacts: Array<{ email: string | null; name: string | null }>; still: () => boolean } | { ok: false; reason: string }>
   /** The display names of the company's connectors that can provide contacts (`plugins.contactProviders`); absent → none. */
   contactSources?: (companyId: string) => string[]
@@ -322,6 +362,8 @@ export interface ReplySent {
 /** What the AI is told when it drafted again the one mail of its run (`runsOwnDraft`). */
 const RUN_DRAFT_REVISED_NOTE =
   'この手順のメールは1通です。前に作った下書きを、今回の内容に直しました（新しくは作っていません）。 / This step sends one mail: your earlier draft was revised to this content; nothing new was made.'
+const RUN_DRAFT_THERE_TEXT =
+  'この手順のメールは1通です。下書きはもう1つ作ってあるので、新しくは作っていません。 / This step sends one mail and its draft is there already: nothing new was made.'
 const RUN_DRAFT_KEPT_TEXT =
   'この手順のメールは1通です。前の下書きは本人が直しているので、そのまま残しました（上書きも、ファイルを付けることも、新しく作ることもしていません）。このメールはこれで用意できています。作り直さず、残りの作業を続けて終えてください。 / This step sends one mail and its draft was edited by the person: it was kept as it is; nothing was written over, attached or made. The mail is ready as it is: do not make it again; go on with the rest of the work and finish it.'
 /** …when its draft was edited by the person: their words are theirs. */
@@ -461,14 +503,15 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
   }
 
   /** The reply's mail thread in the member's own mailbox, read now (null: cannot be read). */
-  async function mailThreadOf(member: Member, interactionId: string): Promise<MailThread | null> {
+  async function mailThreadOf(member: Member, interactionId: string, unread?: (why: MailReadFailure) => void): Promise<MailThread | null> {
     const reader = deps.mailReader
     const { pointer } = pointerOf(member.companyId, interactionId)
     if (!reader || pointer?.kind !== 'mail') return null
     try {
       const id = await mailThreadIdOf(reader, member, pointer)
-      if (!id.ok) return null
+      if (!id.ok) { unread?.(id.reason); return null }
       const t = await reader.getThread(member.companyId, member.userId, id.threadId)
+      if (!t.ok) unread?.(t.reason)
       return t.ok ? t.value : null
     } catch (err) {
       logError('outbound-mail', 'thread could not be read', err)
@@ -476,9 +519,11 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     }
   }
 
-  /** In-Reply-To / References of a reply: the thread's newest message and its ids (well-formed ones only). */
-  function replyHeadersOf(thread: MailThread): MailReplyHeaders | null {
-    const ids = thread.messages.map(m => m.messageIdHeader).filter((m): m is string => m !== null && MESSAGE_ID_RE.test(m))
+  /** In-Reply-To / References of a reply: the thread's newest message (or the one given) and its ids (well-formed ones only). */
+  function replyHeadersOf(thread: MailThread, to: string | null = null): MailReplyHeaders | null {
+    // `to`: the one message its writer read — a newer one that came meanwhile is not what it answers.
+    const upTo = to === null ? thread.messages.length - 1 : thread.messages.findIndex(m => m.messageIdHeader === to)
+    const ids = thread.messages.slice(0, upTo + 1).map(m => m.messageIdHeader).filter((m): m is string => m !== null && MESSAGE_ID_RE.test(m))
     if (ids.length === 0) return null
     return { threadId: thread.id, inReplyTo: ids[ids.length - 1], references: ids.slice(-REPLY_REFERENCES_MAX) }
   }
@@ -519,6 +564,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
   async function collect(
     member: Member, ctx: Ctx,
     need: ReadonlySet<RecipientSource> | null = null,
+    stops: ReadStops = {},
   ): Promise<{ recipients: OutboundRecipientRow[]; unreadable: RecipientSource[]; thread: MailThread | null; still: (chosen: readonly OutboundRecipientRow[]) => boolean }> {
     const scope = contextScope(member.userId, ctx.meetingId, ctx.bundleId, ctx.interactionId)
     const out: OutboundRecipientRow[] = []
@@ -538,8 +584,10 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     if (ctx.meetingId && wants('calendar')) {
       let got: Awaited<ReturnType<OutboundMailDeps['meetingAttendees']>> = null
       try { got = await deps.meetingAttendees(member.companyId, member.userId, ctx.meetingId) } catch (err) { logError('outbound-mail', 'calendar attendees could not be read', err) }
-      if (got === null) unreadable.push('calendar')
-      else {
+      if (got === null || got === 'not-allowed') {
+        unreadable.push('calendar')
+        if (got === 'not-allowed') stops.calendarNotAllowed = true
+      } else {
         rights.push({ source: 'calendar', still: got.still })
         const internal = internalDomains(member.companyId, ctx.from)
         for (const a of got.attendees) if (normalizeEmail(a.email) && isExternalAddress(normalizeEmail(a.email)!, internal)) add('calendar', a.email, a.name)
@@ -565,7 +613,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     // A reply: everyone on the thread in the member's own mailbox, read now (the member left out).
     let thread: MailThread | null = null
     if (ctx.interactionId && wants('thread')) {
-      thread = await mailThreadOf(member, ctx.interactionId)
+      thread = await mailThreadOf(member, ctx.interactionId, why => { stops.thread = why })
       if (thread === null) unreadable.push('thread')
       else {
         rights.push({ source: 'thread', still: () => deps.mailReadNow?.(member.companyId, member.userId) ?? false })
@@ -592,7 +640,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       for (const t of companyData.forCompany(member.companyId).outbound.typedRecipients(ctx.messageId)) add('typed', t.email, t.name, `typed|${ctx.messageId}`)
     }
     const lost = new Set(rights.filter(r => !r.still()).map(r => r.source))
-    const recipients = lost.size === 0 ? out : out.filter(r => !lost.has(r.source))
+    const recipients = out.filter(r => !lost.has(r.source) && mayGetIt(ctx, r))
     return { recipients, unreadable: lost.size === 0 ? unreadable : [...unreadable, ...lost], thread, still: chosen => recipientsStill(member, chosen, rights) }
   }
 
@@ -623,7 +671,16 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     return { ...member, role }
   }
 
-  interface Ctx { meetingId: string | null; bundleId: string | null; interactionId: string | null; messageId: string | null; from: string }
+  interface Ctx { meetingId: string | null; bundleId: string | null; interactionId: string | null; messageId: string | null; from: string; only?: ReadonlySet<string> }
+  /** Whether a recipient is one this draft may have at all (`replyBound`; anyone offered, for any other). */
+  const mayGetIt = (ctx: Ctx, r: OutboundRecipientRow): boolean => !ctx.only || ctx.only.has(r.email)
+  const boundOf = (member: Member, runId: string | null | undefined) => (runId ? deps.replyBound?.(member, runId) ?? null : null)
+  /** What a draft of such a run is about is the server's to say: another message, record or a chat is refused (null). */
+  function aboutBound(bound: NonNullable<ReturnType<typeof boundOf>>, body: Record<string, unknown>): Record<string, unknown> | null {
+    const same = (['interactionId', 'bundleId'] as const).every(k => body[k] === undefined || body[k] === null || body[k] === bound[k])
+    const other = (['meetingId', 'taskId', 'toMember'] as const).some(k => body[k] !== undefined && body[k] !== null)
+    return same && !other ? { ...body, interactionId: bound.interactionId, bundleId: bound.bundleId } : null
+  }
   const draftCtx = (companyId: string, mail: OutboundMailRow): Ctx => ({
     meetingId: mail.meetingId, bundleId: mail.bundleId, interactionId: interactionOf(companyId, mail.messageId), messageId: mail.messageId, from: mail.fromEmail,
   })
@@ -693,6 +750,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       subject,
       body,
       bodyDeleted: body === null,
+      ...(s.state === 'draft' && !isChat(fields) && mail.bundleId && deps.readsAnswers?.(member, mail.bundleId) ? { answerRead: true as const } : {}),
       linkCount: body === null ? 0 : countLinks(body),
       meetingId: mail.meetingId,
       bundleId: mail.bundleId,
@@ -875,6 +933,9 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     }
     const to = refs.to.map(r => byRef.get(r)!)
     const cc = refs.cc.map(r => byRef.get(r)!)
+    // Asked of kept ones too: a person may have added someone to the draft.
+    const beyond = [...to, ...cc].filter(r => !mayGetIt(ctx, r))
+    if (beyond.length > 0) return bad(BEYOND_REPLY_TEXT, 'RECIPIENT_NOT_OFFERED', { refs: beyond.map(r => r.ref) })
     return { to, cc, still: () => rightsOf([...to, ...cc]) }
   }
 
@@ -914,7 +975,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
    * ［開く］ only when the sender reads that mail (all of it or 「送ったことだけ」) — else the anonymous answer.
    */
   function earlierSend(member: Member, source: Source, ownId: string): MailAlreadySent | null {
-    const rows = companyData.forCompany(member.companyId).outbound.sendsForSource(sourceKey(source)).filter(r => r.messageId !== ownId)
+    const rows = unanswered(member.companyId, source, companyData.forCompany(member.companyId).outbound.sendsForSource(sourceKey(source)).filter(r => r.messageId !== ownId))
     const seen = slots.heldBy(member, source, rows.map(r => ({ recordId: r.messageId, by: r.by, ...toldOf(r) })))
     const first = seen.find(c => !c.unknown) ?? seen[0]
     if (!first) return null
@@ -926,6 +987,26 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     if (named.length === 0) return { messageId: null, by: null, byName: null, at: null, kind: source.kind, message: alreadySentHiddenText(source.kind), hidden: true }
     const shown = named.find(c => !c.unknown) ?? named[0]
     return namedSend(member, source, shown)
+  }
+
+  /**
+   * The sends on `source` that still stand in the way of another. On a thread, a send is done with once someone it was
+   * written to (the To of the version sent; not Cc, not the sender) wrote into that 連絡 after it: the next reply answers
+   * something new. Anyone else's mail, one from before the send, one that came by itself (an automatic reply) or one whose
+   * writer was not kept (chat, old rows) changes nothing, and a send still going always counts. A meeting's and a follow-up's sends are never done with.
+   */
+  function unanswered(companyId: string, source: Source, sends: OutboundSendRow[]): OutboundSendRow[] {
+    if (source.kind !== 'thread') return sends
+    const { outbound, inbox } = companyData.forCompany(companyId)
+    const incoming = inbox.messagesOf(source.id).filter(m => m.direction === 'in')
+    return sends.filter(send => {
+      if (send.outcome === 'sending') return true
+      const own = normalizeEmail(outbound.mail(send.messageId)?.fromEmail)
+      const addressees = (outbound.version(send.messageId, send.version)?.to ?? []).filter(r => normalizeEmail(r.email) !== own)
+      const written = new Set(addressees.map(r => writerKey(r.email)))
+      const sentAt = Date.parse(send.startedAt)
+      return !incoming.some(m => !m.automatic && !!m.fromDigest && written.has(m.fromDigest) && Date.parse(m.occurredAt) > sentAt)
+    })
   }
 
   /** What is told of a send that started: whether nobody knows it went, and when it was sent — not when someone answered 「送られていた」 for it. */
@@ -1175,9 +1256,11 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     // 3. Every recipient is still at its source right now.
     const all = [...v.to, ...v.cc]
     const need = new Set(all.map(r => r.source))
-    const fresh = await collect(member, draftCtx(member.companyId, d.mail), need)
+    const stops: ReadStops = {}
+    const fresh = await collect(member, draftCtx(member.companyId, d.mail), need, stops)
     const contactSources = deps.contactSources?.(member.companyId) ?? []
-    if (all.some(r => fresh.unreadable.includes(r.source))) return refuse('conflict', unverifiableText(contactSources), { code: 'RECIPIENTS_UNVERIFIABLE' })
+    const failed = fresh.unreadable.filter(s => all.some(r => r.source === s))
+    if (failed.length > 0) return unverifiable(failed, stops, deps.mailReadNow?.(member.companyId, member.userId) ?? false, contactSources)
     const now = new Set(fresh.recipients.map(atSource))
     const gone = all.filter(r => !now.has(atSource(r))).map(r => r.ref)
     if (gone.length > 0) {
@@ -1310,7 +1393,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     for (const { name, record } of files) {
       if (!record) continue
       const now = await documentNow(member, record)
-      if (!now.ok) return refuse('conflict', `「${name}」を、もとの記録から作り直せないため、まだ送っていません。${now.body.error}ファイルを外すと、メールだけを送れます。`, { code: 'DOCUMENT_NOT_MADE' })
+      if (!now.ok) return refuse('conflict', `「${name}」を、元の仕事から作り直せないため、まだ送っていません。${now.body.error}ファイルを外すと、メールだけを送れます。`, { code: 'DOCUMENT_NOT_MADE' })
       if (now.value.record.digest !== record.digest) return refuse('conflict', RECORD_CHANGED_TEXT, { code: 'DOCUMENT_CHANGED' })
     }
     return null
@@ -2180,20 +2263,35 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       return mailLines({ canonical: text, schedule: scheduleIn(text), to: row.to, cc: row.cc, files: row.attachments ?? [] })
     },
 
+    /** The number (Message-ID) ACB gives a send. */
+    numberOf: ourMessageId,
+
+    /** The words of one version of a mail as it went out; null once retention cleared them. For a step an answer to it started. */
+    wordsOf(companyId: string, messageId: string, version: number): string | null {
+      try {
+        const c = JSON.parse(deps.payloads.at(companyId, KIND, messageId, version)?.canonical ?? '') as { body?: unknown }
+        return typeof c.body === 'string' ? c.body : null
+      } catch { return null }
+    },
+
     /** Verified recipients of a context (POST /outbound-recipients; the AI's mail_recipients). */
-    async recipients(member: Member, rawBody: unknown): Promise<Outcome<MailRecipientsView>> {
+    async recipients(member: Member, rawBody: unknown, runId: string | null = null): Promise<Outcome<MailRecipientsView>> {
       const off = enabled(member.companyId)
       if (off) return off
-      const ctx = contextOf(member, isObj(rawBody) ? rawBody : {})
+      const bound = boundOf(member, runId)
+      const given = isObj(rawBody) ? rawBody : {}
+      const asked = bound ? aboutBound(bound, given) : given
+      if (!asked) return refuse('forbidden', NOT_THIS_REPLY_TEXT, { code: 'NOT_IN_STEP' })
+      const ctx = contextOf(member, asked)
       if ('ok' in ctx) return ctx
       const from = fromOf(member)
       if (!from) return notFound()
-      const got = await collect(member, { meetingId: ctx.meetingId, bundleId: ctx.bundleId, interactionId: ctx.interactionId, messageId: null, from })
+      const got = await collect(member, { meetingId: ctx.meetingId, bundleId: ctx.bundleId, interactionId: ctx.interactionId, messageId: null, from, ...(bound ? { only: bound.only } : {}) })
       // The outside sources were awaited: the context is read again for the member as they are now (second authorization
       // review #3, Codex round 1); one they no longer read, or a member removed, gets the ordinary missing answer.
       const role = deps.roleOf(member.companyId, member.userId)
       if (role === null) return notFound()
-      const again = contextOf({ ...member, role }, isObj(rawBody) ? rawBody : {})
+      const again = contextOf({ ...member, role }, asked)
       if ('ok' in again) return again
       if (again.meetingId !== ctx.meetingId || again.bundleId !== ctx.bundleId || again.interactionId !== ctx.interactionId) return notFound()
       const sent = sentDomainsFor(member)
@@ -2239,7 +2337,10 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     async create(asked: Member, actor: ActorInput, rawBody: unknown): Promise<Outcome<{ draft: OutboundMailView; reused?: true; note?: string; alreadySent?: MailAlreadySent }>> {
       const off = enabled(asked.companyId)
       if (off) return off
-      const body = isObj(rawBody) ? rawBody : {}
+      const bound = actor.kind === 'ai' ? boundOf(asked, actor.runId) : null
+      const said = isObj(rawBody) ? rawBody : {}
+      const body = bound ? aboutBound(bound, said) : said
+      if (!body) return refuse('forbidden', NOT_THIS_REPLY_TEXT, { code: 'NOT_IN_STEP' })
       const ctx = contextOf(asked, body)
       if ('ok' in ctx) return ctx
       if (body.toMember !== undefined && body.toMember !== null) return createChatStart(asked, actor, body, ctx)
@@ -2278,12 +2379,12 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       if (!Array.isArray(cc)) return cc
       const from = fromOf(asked)
       if (!from) return notFound()
-      const resolved = await resolveRefs(asked, { to, cc }, [], { meetingId: ctx.meetingId, bundleId: ctx.bundleId, interactionId: ctx.interactionId, messageId: null, from })
+      const resolved = await resolveRefs(asked, { to, cc }, [], { meetingId: ctx.meetingId, bundleId: ctx.bundleId, interactionId: ctx.interactionId, messageId: null, from, ...(bound ? { only: bound.only } : {}) })
       if ('ok' in resolved) return resolved
       let reply: MailReplyHeaders | undefined
       if (ctx.interactionId) {
         const thread = await mailThreadOf(asked, ctx.interactionId)
-        reply = thread ? replyHeadersOf(thread) ?? undefined : undefined
+        reply = thread ? replyHeadersOf(thread, bound?.messageId ?? null) ?? undefined : undefined
         if (!reply) return refuse('conflict', 'いまは返事をするメールのスレッドを読めません。少し待ってから、もう一度作ってください。', { code: 'THREAD_UNREADABLE' })
       }
       // Everything after the awaits is decided for the member (and their AI's token) as they are now: the token, the
@@ -2309,6 +2410,8 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
           return answer.ok ? ok({ ...answer.value, reused: true as const, note: MEETING_OUTPUT_REUSED_NOTE }) : answer
         }
       }
+      // Two calls of such a run at once: both found no draft before they waited; here, in the stretch that writes, the second finds it.
+      if (bound && actor.runId && handle.records.madeByRuns([actor.runId], 20).some(id => ownDraft(member, id)?.state === 'draft')) return refuse('conflict', RUN_DRAFT_THERE_TEXT, { code: 'RUN_DRAFT_KEPT' })
       const messageId = `outbound_message-${deps.ids.newToken().slice(0, 16)}`
       const at = deps.clock.now()
       // The content (its hash goes into the record), the record and the rows: all or nothing.
@@ -2441,13 +2544,14 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
         if (!chatBasis.ok) return chatBasis
         return newVersion(member, actor, d, version, chatChecked.canonical, '', [], [], {}, { list: [] }, chatBasis.value)
       }
+      const bound = actor.kind === 'ai' ? boundOf(member, actor.runId) : null
       // The card sends the subject and the body with every save: only words that differ are written now.
       const rewritten = (['subject', 'body'] as const).some(k => typeof body[k] === 'string' && canonicalMailText(body[k]) !== old[k])
       const { files: kept, moved } = dropFiles ? { files: [] as MailAttachment[], moved: new Map<string, string>() }
         : !rewritten ? { files: current.attachments ?? [], moved: new Map<string, string>() } : await besideWords(member, actor, current.attachments ?? [], body.documentsRead)
       const resolved = await resolveRefs(member, { to: toRefs ?? current.to.map(r => r.ref), cc: ccRefs ?? current.cc.map(r => r.ref) },
         [...current.to, ...current.cc, ...handle.outbound.typedRecipients(d.mail.messageId)],
-        draftCtx(member.companyId, d.mail))
+        { ...draftCtx(member.companyId, d.mail), ...(bound ? { only: bound.only } : {}) })
       if ('ok' in resolved) return resolved
       // After the sources' awaits: the token, the role, the recipients' rights and the draft itself, as they are now.
       const now = draftAfterAwait(member, actor, resolved.still)

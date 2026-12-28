@@ -275,6 +275,8 @@ export function buildBrowserRunPromise(input: {
   preview: ReadonlyArray<{ label: string; value: string }> | null
   decisions: readonly BrowserPromiseDecision[]
   digest: (value: string) => string
+  /** What the site is sent for a value chosen by its words, by field: the app read it off the page's own field. */
+  sentFor?: Readonly<Record<string, string>>
 }): { promise: BrowserRunPromiseInput; plain: Map<string, string> } {
   const plain = new Map<string, string>()
   const all: BrowserRunPromiseInput['values'] = []
@@ -288,12 +290,20 @@ export function buildBrowserRunPromise(input: {
   }
   for (const v of input.person) add(v, 'person')
   for (const v of input.preview ?? []) add(v, 'preview')
-  const bound = new Set(input.frames.flatMap(f => Object.values(f.bind ?? {}).map(label => byLabel.get(browserPromiseLabelKey(label)))))
+  const digestOf = (field: string, label: string): string | undefined => {
+    const given = byLabel.get(browserPromiseLabelKey(label))
+    return given !== undefined && input.sentFor && Object.prototype.hasOwnProperty.call(input.sentFor, field) ? input.digest(input.sentFor[field]) : given
+  }
+  for (const f of input.frames) for (const [field, label] of Object.entries(f.bind ?? {})) {
+    const d = digestOf(field, label)
+    if (d !== undefined && !all.some(x => x.digest === d)) { all.push({ digest: d, source: 'person' }); plain.set(d, input.sentFor?.[field] ?? '') }
+  }
+  const bound = new Set(input.frames.flatMap(f => Object.entries(f.bind ?? {}).map(([field, label]) => digestOf(field, label))))
   const values = all.length <= L.values ? all : [...all.filter(x => bound.has(x.digest)), ...all.filter(x => !bound.has(x.digest))].slice(0, L.values)
   const binds: BrowserRunPromiseInput['binds'] = []
   input.frames.forEach((f, i) => {
     for (const [field, label] of Object.entries(f.bind ?? {})) {
-      const d = byLabel.get(browserPromiseLabelKey(label))
+      const d = digestOf(field, label)
       if (d !== undefined && values.some(x => x.digest === d)) binds.push({ frame: i + 1, field, digest: d })
     }
   })

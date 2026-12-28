@@ -206,8 +206,8 @@ export const CONCEPTS: readonly Concept[] = [
     tables: ['webhook_endpoints', 'outside_events', 'outside_poll_cursors', 'outside_poll_runs'],
   },
   {
-    id: 'step-arrivals', label: '知らせで始まる手順', area: 'plugins', tables: ['step_arrivals'],
-    definition: '外から届いた知らせ1件が、業務プラグインの手順1つを始めたか・待っているか・なぜ始めなかったか（知らせの中身は outside_events のまま）。実行は ai_runs（対象 step-arrival）。',
+    id: 'step-arrivals', label: '知らせで始まる手順', area: 'plugins', tables: ['step_arrivals', 'step_arrival_replies'],
+    definition: '外から届いた知らせ1件が、業務プラグインの手順1つを始めたか・待っているか・なぜ始めなかったか（知らせの中身は outside_events のまま）。メールの返信は送信×Message-IDでもう始めない控え。実行は ai_runs（対象 step-arrival）。',
     differsFrom: { 'outside-works': '外の仕事は外のサービスの1件に紐づく下書きで、決まった1人の物。こちらは会社の記録1件の、いまの担当の AI の番。', 'outside-events': '届いた知らせそのもの。ここは手順ごとの行き先だけを持つ。' },
   },
   // ── APIキーの預かり ──

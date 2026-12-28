@@ -44,7 +44,7 @@ import type { AgentStopPolicy } from '../../shared/types/agent-stop'
 import { aiStopCovers } from '../../shared/core/agent-stop'
 import { isCloudDevice } from '../../shared/core/cloud-continue'
 import type { AiRunEventRow, AiRunOperationRow, AiRunRepository, AiRunRow } from '../ports/ai-runs'
-import type { RunSubject, RunSubjects } from '../ports/run-subjects'
+import type { RunSubject, RunSubjects, RunWriting } from '../ports/run-subjects'
 import type { Clock, IdGenerator } from '../ports/clock'
 import type { CompanyDataSource } from '../ports/company-data'
 import type { TokenDigest } from '../ports/key-broker'
@@ -897,11 +897,11 @@ export function createAiRunService(deps: AiRunDeps) {
      * `AI_STOPPED` (the whole AI stopped for the member, the company's stop included): both 4xx, so a keyed
      * operation is freed (nothing happened), never left `unknown`.
      */
-    writeFence(member: Member, run: { id: string; generation: number }): Refusal | null {
+    writeFence(member: Member, run: { id: string; generation: number }, writing?: RunWriting): Refusal | null {
       const row = repo(member.companyId).byId(run.id)
       if (!row || row.userId !== member.userId || !held(row, run.generation, clock.nowMs())) return refuse('conflict', RUN_SUPERSEDED.error, { code: RUN_SUPERSEDED.code })
       if (aiStopCovers(deps.aiStops(member), 'run-token')) return refuse('forbidden', AI_RUN_STOPPED.error, { code: AI_RUN_STOPPED.code })
-      return subjects.writeRefusal?.(member, liveRun(row)) ?? null
+      return subjects.writeRefusal?.(member, liveRun(row), writing) ?? null
     },
 
     /**

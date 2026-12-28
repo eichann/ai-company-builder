@@ -4,6 +4,7 @@ import { NO_COMPANY_FOLDER_FILE_LINK } from '../../../shared/core/company-folder
 import { FEATURE_OFF } from '../../../shared/core/features'
 import { TYPE_RETIREMENT_WORDS } from '../../../shared/core/type-retirement'
 import { refuse, type Refusal } from '../outcome'
+import type { RunWriting } from '../../ports/run-subjects'
 import type { Member } from '../access'
 import type { ActorInput, RecordEngineDeps } from './types'
 
@@ -111,7 +112,7 @@ export const AI_ASKS_BY_CARD = {
  * the record screen's buttons, like `AI_ASKS_BY_CARD` names the task list's ［頼む］ (structure check 3, item 5). Names no one.
  */
 export const AI_HANDS_BY_CARD = {
-  error: 'AI はほかの人に記録を渡せません（担当を替える・見てもらう・確かめる人や責任者を決める）。メンバーに頼まれたときは「渡す案」のカード（records_propose_hand）を出してメンバーに押してもらうか、メンバーに記録の画面のボタン（担当を替える・見てもらう など）から渡してもらってください。',
+  error: 'AI はほかの人に記録を渡せません（担当を替える・見てもらう・確かめる人や責任者を決める）。メンバーに頼まれたときは「渡す案」のカード（records_propose_hand）を出してメンバーに押してもらうか、メンバーに、その仕事を開いて、ボタン（担当を替える・見てもらう など）から渡してもらってください。',
   code: 'AI_HANDS_BY_CARD',
 } as const
 /**
@@ -174,7 +175,7 @@ export class ClosedAtWrite extends Error {
  * The execution run's fence at the write (records.md "Execution runs"): only for the AI acting with a token bound to
  * a run. Called inside the write's transaction, after every await of the operation.
  */
-export function runFenceRefusal(deps: Pick<RecordEngineDeps, 'runFence'>, member: Member, actor: ActorInput): Refusal | null {
+export function runFenceRefusal(deps: Pick<RecordEngineDeps, 'runFence'>, member: Member, actor: ActorInput, writing?: RunWriting): Refusal | null {
   if (actor.kind !== 'ai' || !actor.runId || typeof actor.runGeneration !== 'number' || !deps.runFence) return null
-  return deps.runFence(member, { id: actor.runId, generation: actor.runGeneration })
+  return deps.runFence(member, { id: actor.runId, generation: actor.runGeneration }, writing)
 }

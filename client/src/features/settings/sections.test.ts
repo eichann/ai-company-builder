@@ -35,7 +35,7 @@ test('every former settings item has a section the member reaches (nothing dropp
 test('each section is in exactly one group, and every section is listed', () => {
   const ids = SETTINGS_GROUPS.flatMap(group => group.items.map(item => item.id))
   assert.equal(new Set(ids).size, ids.length)
-  // 使う記録 (2026-12-12) and クラウドで動かす (2026-12-21) are new.
+  // 画面に出す物 (2026-12-12) and クラウドで動かす (2026-12-21) are new.
   assert.deepEqual([...new Set([...Object.values(BEFORE), 'records', 'cloud'])].sort(), [...ids].sort())
 })
 

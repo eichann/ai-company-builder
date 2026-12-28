@@ -120,7 +120,7 @@ interface InboxSlotInput {
    * and あなた待ち, so the title bar, the strip and the 決めること tab say the same number; 「お知らせ」 has a dot only.
    */
   decideCount?: number
-  /** What the member sees of each kind of record (「使う記録」, the screen's answer): 連絡 has no tab while it shows none of its kinds. */
+  /** What the member sees of each kind of record (「画面に出す物」, the screen's answer): 連絡 has no tab while it shows none of its kinds. */
   shows?: (which: RecordSwitch) => boolean
 }
 

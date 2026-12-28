@@ -235,7 +235,7 @@ export function requestLines(v: Pick<ApprovalView, 'create' | 'changes' | 'propo
 
 const BEING_CORRECTED = { error: 'AI がこの内容を直しています。終わってから、直した内容を確かめて送ってください。何も送っていません', code: 'BEING_CORRECTED' } as const
 /** The same refusal once nobody is at it: said to whoever presses, the person who asked for the correction or their approver. */
-const CORRECTION_HALTED = { error: 'AI の直しが途中で止まっているので、まだ送れません。直しを頼んだ人が、元の記録のカードで［続きを直してもらう］か［直すのをやめる］を押すと、先へ進めます。何も送っていません', code: BEING_CORRECTED.code } as const
+const CORRECTION_HALTED = { error: 'AI の直しが途中で止まっているので、まだ送れません。直しを頼んだ人が、元の仕事のカードで［続きを直してもらう］か［直すのをやめる］を押すと、先へ進めます。何も送っていません', code: BEING_CORRECTED.code } as const
 const ALREADY_DECIDED = {
   error: 'この件はもう決まったか、送ったあとなので、この直しでは変えられません。何も作っていません。直っていない所として本人に伝えてください。 / Already decided or sent: this correction cannot change it. Nothing was made; report it as not corrected.',
   code: 'CORRECTION_TOO_LATE',

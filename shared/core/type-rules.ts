@@ -351,7 +351,7 @@ const ruleWords = (b: UnmetRule) => `${b.say}（${[
 ].join('。')}）`
 
 /** Said in place of the rules a screen may not be told about: that the type has some, and where the person can see them. */
-export const RULES_NOT_SHOWN = 'この画面に出ていない欄にも決まりがあります。当たっていないか、ACB で記録を開いて確かめてください。'
+export const RULES_NOT_SHOWN = 'この画面に出ていない欄にも決まりがあります。当たっていないか、ACB でこの仕事を開いて確かめてください。'
 
 /**
  * A rule refusal passed on to a screen that is shown only some fields (`shows`): a rule is told only when every field

@@ -134,11 +134,19 @@ export interface PluginStepOutsideWhen { kind: 'outside'; event: string; about: 
  * is at least one, while that record is in `state`: once each time an action brought it into `state`.
  */
 export interface PluginStepSettledWhen { kind: 'all_settled'; of: string; by: string; about: string; state: string }
+/**
+ * An answer came to a mail the record's `assignee` sent from ACB about that record (a まとまり): the answer to that one mail,
+ * nothing else of the mailbox. `personalInfo` is always written: only a business that says it uses none has this start.
+ */
+export interface PluginStepReplyWhen { kind: 'mail_reply'; about: string; personalInfo: 'not_used' }
 /** What happens for one record (`about`), run for that record's `assignee` (never one chosen person: no job is made of it). */
-export type PluginStepArrivalWhen = PluginStepOutsideWhen | PluginStepSettledWhen
+export type PluginStepArrivalWhen = PluginStepOutsideWhen | PluginStepSettledWhen | PluginStepReplyWhen
 export type PluginStepWhen = PluginStepJobWhen | PluginStepArrivalWhen
-/** How long what arrived from outside may wait for its person's PC, counted from when it happened. After that it is never started. */
+/** How long what arrived (from outside, an answer to a mail) may wait for its person's PC, counted from when it happened. After that it is never started. */
 export const STEP_ARRIVAL_WAIT_MS = 24 * 3_600_000
+
+/** The first app version whose AI takes a turn an answer to a mail started. Until a member's app does, such an answer is an ordinary message to them. */
+export const MAIL_REPLY_APP_VERSION = '0.13.0'
 
 /**
  * How long a step's time occurrence waits for the responsible person's PC by default (design §4, owner decision 2026-12-22):

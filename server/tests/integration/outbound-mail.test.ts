@@ -463,12 +463,32 @@ describe('outbound mail', () => {
     expect(stateOf(made.body.data.draft.id).state).toBe('draft')
   })
 
+  it('the calendar cannot be read for want of the permission: says which, and asks the app for it', async () => {
+    const made = await person('m-sato', 'POST', '/outbound', { meetingId, toRefs: [pick(recipients, 'calendar', GOOGLE_SEED.customerSuzuki).ref], subject: 'ご連絡', body: '本文' })
+    expect([200, 201], made.text).toContain(made.status)
+    const before = sentCount()
+    // Connected again without 予定と議事録を読む (a grant that ended, then allowed for sending alone).
+    await services.memberOAuth.disconnect('google', { companyId: CO, userId: 'm-sato', role: 'member' })
+    await allow('m-sato', ['mail'])
+    const r = await person('m-sato', 'POST', `/outbound/${made.body.data.draft.id}/send`, { hash: made.body.data.draft.hash })
+    expect([r.status, r.body.code, r.body.needsGoogleConsent]).toEqual([409, 'RECIPIENTS_UNVERIFIABLE', 'minutes'])
+    expect(r.body.error).toBe('宛先を確かめるには、Google で「予定と議事録を読む」の許可が要ります。許可してから、もう一度送ってください。何も送っていません。')
+    expect(sentCount()).toBe(before)
+    await allow('m-sato', ['minutes', 'mail'])
+    // Turned off by the member: allowing again would not turn it back on, so nothing is asked for.
+    expect((await person('m-sato', 'PUT', '/me/google/features', { feature: 'minutes', on: false })).status).toBe(200)
+    const off = await person('m-sato', 'POST', `/outbound/${made.body.data.draft.id}/send`, { hash: made.body.data.draft.hash })
+    expect([off.status, off.body.code, off.body.needsGoogleConsent]).toEqual([409, 'RECIPIENTS_UNVERIFIABLE', undefined])
+    expect(sentCount()).toBe(before)
+    expect((await person('m-sato', 'PUT', '/me/google/features', { feature: 'minutes', on: true })).status).toBe(200)
+  })
+
   it('a source that cannot be read right now: 「確かめられないため送れません」, nothing sent', async () => {
     expect((await services.plugins.setEnabled(owner, 'sample-hub', { enabled: false })).ok).toBe(true)
     const now = (await person('m-sato', 'GET', `/outbound/${draft.id}`)).body.data.draft
     const r = await person('m-sato', 'POST', `/outbound/${draft.id}/send`, { hash: now.hash })
     expect([r.status, r.body.code]).toEqual([409, 'RECIPIENTS_UNVERIFIABLE'])
-    expect(r.body.error).toBe('いまは宛先の出どころ（カレンダー・HubSpot）を読めず、宛先を確かめられないため送れません。少し待ってから、もう一度送ってください。')
+    expect(r.body.error).toBe('いまは宛先の出どころ（HubSpot）を読めず、宛先を確かめられないため送れません。少し待ってから、もう一度送ってください。')
     expect(sentCount()).toBe(0)
     expect((await services.plugins.setEnabled(owner, 'sample-hub', { enabled: true })).ok).toBe(true)
   })
@@ -2050,6 +2070,166 @@ describe('one send per source: what was already sent is shown, a reason lets it 
       const r = await send('m-tanaka', made.draft)
       expect(r.body.data?.outcome, r.text).toBe('sent')
       expect(JSON.stringify(r.body)).not.toContain(hidden.id)
+    })
+  })
+
+  describe('a reply in a thread: done with once someone it was written to writes back', () => {
+    const CLIENT = 'client@acme.example'
+    const BOSS = 'boss@acme.example'
+    let conversations = 0
+
+    beforeAll(async () => {
+      expect((await person('m-owner', 'PUT', '/google/features', { feature: 'inbox', on: true })).status).toBe(200)
+      await allow('m-sato', ['inbox'])
+    })
+    afterAll(async () => {
+      expect((await person('m-owner', 'PUT', '/google/features', { feature: 'inbox', on: false })).status).toBe(200)
+    })
+
+    /** 来た連絡 of 佐藤's own: the client wrote (Cc their boss). `arrives` brings one more mail of the thread in, written now. */
+    async function conversation() {
+      const n = ++conversations
+      const threadId = `threply000${n}`
+      const ids: string[] = []
+      const arrives = async (from: string, writtenAt?: string, outcome: 'created' | 'continued' | 'skipped' = ids.length === 0 ? 'created' : 'continued', more: Json = {}) => {
+        // The clock is in milliseconds: what is written here is strictly after a send before it and before one after it.
+        await new Promise(r => setTimeout(r, 5))
+        const at = writtenAt ?? new Date().toISOString()
+        const id = `reply${n}msg${ids.length}`
+        const messageId = `<${id}@acme.example>`
+        const headers = { From: from, To: GOOGLE_SEED.member, Subject: '見積について', 'Message-ID': messageId, ...(ids.length === 0 ? { Cc: BOSS } : { 'In-Reply-To': ids.at(-1)! }) }
+        google.deliver({ id, threadId, account: GOOGLE_SEED.member, headers, labelIds: ['INBOX'], receivedAt: at, text: 'よろしくお願いします。' })
+        expect(services.inbox.receive(CO, 'm-sato', {
+          channel: 'email', messageId, references: [...ids], threadRef: `gmail:${threadId}`, sourceRef: `gmail:${id}`,
+          occurredAt: at, subject: '見積について', from: { address: from }, to: [{ address: GOOGLE_SEED.member }], ...more,
+        })).toBe(outcome)
+        ids.push(messageId)
+        await new Promise(r => setTimeout(r, 5))
+      }
+      await arrives(CLIENT)
+      const interactionId = (db.prepare('SELECT interaction_id FROM inbox_messages WHERE company_id = ? AND message_id = ?').get(CO, ids[0]) as Json).interaction_id as string
+      /** 佐藤's AI drafts a reply to the client, their boss in Cc. */
+      const reply = async () => {
+        const refs = (await ai(satoToken, 'POST', '/outbound-recipients', { interactionId })).body.data.recipients as Json[]
+        const made = await ai(satoToken, 'POST', '/outbound', {
+          interactionId, toRefs: [pick(refs, 'thread', CLIENT).ref], ccRefs: [pick(refs, 'thread', BOSS).ref], subject: 'Re: 見積について', body: '承知しました。',
+        })
+        expect(made.status, made.text).toBe(201)
+        return made.body.data as Json
+      }
+      const sentReply = async () => {
+        const made = await reply()
+        const r = await send('m-sato', made.draft)
+        expect(r.body.data?.outcome, r.text).toBe('sent')
+        return made.draft as Json
+      }
+      return { interactionId, arrives, reply, sentReply }
+    }
+
+    /** The next reply is warned about `first`, and nothing goes without a reason. */
+    async function stillWarns(c: Awaited<ReturnType<typeof conversation>>, first: Json) {
+      const made = await c.reply()
+      expect(made.alreadySent).toMatchObject({ messageId: first.id, kind: 'thread' })
+      const before = sentCount()
+      const r = await send('m-sato', made.draft)
+      expect([r.status, r.body.code], r.text).toEqual([409, 'ALREADY_SENT_FOR_SOURCE'])
+      expect(sentCount()).toBe(before)
+    }
+
+    it('the addressee wrote again: the next reply shows nothing and goes without a reason; it then counts itself', async () => {
+      const c = await conversation()
+      await c.sentReply()
+      await c.arrives(CLIENT)
+      const next = await c.reply()
+      expect(next.alreadySent).toBeUndefined()
+      const r = await send('m-sato', next.draft)
+      expect(r.body.data?.outcome, r.text).toBe('sent')
+      expect(sendRow(next.draft.id)).toMatchObject({ source_key: `thread:${c.interactionId}`, resend_reason: null })
+      await stillWarns(c, next.draft)
+    })
+
+    it('nothing new from the addressee: warned, and stopped without a reason', async () => {
+      const c = await conversation()
+      await stillWarns(c, await c.sentReply())
+    })
+
+    it('a mail of someone the reply was not addressed to (Cc, a third person, a colleague) changes nothing', async () => {
+      const c = await conversation()
+      const first = await c.sentReply()
+      await c.arrives(BOSS)
+      await c.arrives('someone.else@acme.example')
+      // A member's mail in another's mailbox is not taken in at all (inbox-intake.ts: a From naming a member proves nothing).
+      await c.arrives(GOOGLE_SEED.colleague, undefined, 'skipped')
+      await stillWarns(c, first)
+    })
+
+    it('an automatic reply of the addressee, or a list mail from their address, changes nothing', async () => {
+      const c = await conversation()
+      const first = await c.sentReply()
+      await c.arrives(CLIENT, undefined, 'continued', { automated: true })
+      await c.arrives(CLIENT, undefined, 'continued', { bulk: true })
+      await stillWarns(c, first)
+    })
+
+    it('the addressee\'s mail written before the send, reported only after it, changes nothing', async () => {
+      const c = await conversation()
+      const earlier = new Date().toISOString()
+      await new Promise(r => setTimeout(r, 5))
+      const first = await c.sentReply()
+      await c.arrives(CLIENT, earlier)
+      await stillWarns(c, first)
+    })
+
+    it('a mail whose writer was not kept (rows from before) changes nothing', async () => {
+      const c = await conversation()
+      const first = await c.sentReply()
+      await c.arrives(CLIENT)
+      db.prepare("UPDATE inbox_messages SET from_digest = NULL WHERE company_id = ? AND interaction_id = ? AND direction = 'in'").run(CO, c.interactionId)
+      await stillWarns(c, first)
+    })
+
+    it('the address the send went from is never an addressee who can answer it', async () => {
+      const c = await conversation()
+      const first = await c.sentReply()
+      const row = db.prepare('SELECT to_json FROM outbound_mail_versions WHERE company_id = ? AND message_id = ?').get(CO, first.id) as Json
+      const to = JSON.parse(row.to_json) as Json[]
+      db.prepare('UPDATE outbound_mail_versions SET to_json = ? WHERE company_id = ? AND message_id = ?').run(JSON.stringify([...to, { ...to[0], email: GOOGLE_SEED.member }]), CO, first.id)
+      // A mail from that address is not taken in as 佐藤's own here (he is a member), so the writer is set on a third one's.
+      await c.arrives('someone.else@acme.example')
+      const { writerKey } = await import('../../src/services/mail/writer-key')
+      db.prepare("UPDATE inbox_messages SET from_digest = ? WHERE company_id = ? AND interaction_id = ? AND direction = 'in'").run(writerKey(GOOGLE_SEED.member), CO, c.interactionId)
+      await stillWarns(c, first)
+    })
+
+    it('a send still going counts, though the addressee has written since', async () => {
+      const c = await conversation()
+      const first = await c.sentReply()
+      await c.arrives(CLIENT)
+      db.prepare("UPDATE outbound_sends SET outcome = 'sending' WHERE company_id = ? AND message_id = ?").run(CO, first.id)
+      await stillWarns(c, first)
+      db.prepare("UPDATE outbound_sends SET outcome = 'sent' WHERE company_id = ? AND message_id = ?").run(CO, first.id)
+    })
+
+    it('a send whose result is unknown is done with the same way', async () => {
+      const c = await conversation()
+      const made = await c.reply()
+      google.faults.dropAnswerAfterSend(1)
+      expect((await send('m-sato', made.draft)).body.data?.outcome).toBe('unknown')
+      await stillWarns(c, made.draft)
+      await c.arrives(CLIENT)
+      const next = await c.reply()
+      expect(next.alreadySent).toBeUndefined()
+      expect((await send('m-sato', next.draft)).body.data?.outcome).toBe('sent')
+    })
+
+    it('any number of answered sends never hides a newer one nobody answered', async () => {
+      const c = await conversation()
+      const first = await c.sentReply()
+      const copy = db.prepare(`INSERT INTO outbound_sends (company_id, id, message_id, version, hash, by_user, started_at, outcome, source_key)
+        SELECT company_id, id || ?, message_id, version, hash, by_user, started_at, outcome, source_key FROM outbound_sends WHERE company_id = ? AND message_id = ? LIMIT 1`)
+      for (let i = 0; i < 50; i++) copy.run(`-${i}`, CO, first.id)
+      await c.arrives(CLIENT)
+      await stillWarns(c, await c.sentReply())
     })
   })
 })

@@ -83,12 +83,12 @@ const isSame = (sent: string, shown: string): boolean =>
 const mayBeSame = (a: string, b: string): boolean => sameSpelling(a) === sameSpelling(b) || equal(wholeNumber(a), wholeNumber(b)) || sameDay(a, b) !== null
 
 /** The columns whose value stands in a cell of its own, never one that says it is another column's: one cell stands for one column. `before`: what may have stood there already, under any heading. */
-function standing(cells: readonly Cell[], values: readonly (string | null)[], columns: number, before = false): Set<number> {
+function standing(cells: readonly Cell[], values: readonly (string | null)[], columns: number, before = false, chosen: ReadonlySet<number> = new Set()): Set<number> {
   const left = [...cells]
   const seen = new Set<number>()
   const take = (c: number, of: number | null) => {
     const v = values[c]
-    const at = v === null || flat(v) === '' || seen.has(c) ? -1 : left.findIndex(x => x.of === of && (before ? mayBeSame(v, x.text) : of !== null && of !== OTHER ? isSame(v, x.text) : x.text === flat(v)))
+    const at = v === null || flat(v) === '' || seen.has(c) ? -1 : left.findIndex(x => x.of === of && (before ? mayBeSame(v, x.text) : of !== null && of !== OTHER && !chosen.has(c) ? isSame(v, x.text) : x.text === flat(v)))
     if (at < 0) return
     left.splice(at, 1)
     seen.add(c)
@@ -108,6 +108,8 @@ export interface SeenAfterAsk {
   rows: ReadonlyArray<readonly (string | null)[]>
   /** The rows to tell: the site took them, and nobody saw them in. */
   targets: readonly number[]
+  /** Columns picked from a site's list of choices: under their headings only the chosen words themselves stand for them. */
+  chosen?: ReadonlySet<number>
   /** The number the site gave a row when it took it: one more thing to find on its line, never needed there and never enough alone. */
   given?: Readonly<Record<number, string>>
   before: LookedThere
@@ -119,7 +121,7 @@ export const rowsSeenAfter = (ask: SeenAfterAsk): Readonly<Record<number, OnPage
 /** Of the others, those that stand there now with all that was sent, as something alike did before: a person can count them, nothing here can. */
 export const rowsAlikeBefore = (ask: SeenAfterAsk): readonly number[] => judge(ask).alike
 
-function judge({ columns, labels, rows, targets, given = {}, before, after }: SeenAfterAsk): { seen: Readonly<Record<number, OnPage>>; alike: readonly number[] } {
+function judge({ columns, labels, rows, targets, given = {}, chosen = new Set<number>(), before, after }: SeenAfterAsk): { seen: Readonly<Record<number, OnPage>>; alike: readonly number[] } {
   if (!before.seen.all || !after.seen.all) return { seen: {}, alike: [] }
   const alike: number[] = []
   const { lines, opened, at } = after.copy
@@ -135,7 +137,7 @@ function judge({ columns, labels, rows, targets, given = {}, before, after }: Se
     const from = opened.has(line) ? line : lines.findIndex((l, i) => opened.has(i) && l === lines[line])
     if (from < 0 || rows[row] === undefined) return []
     const cells = told(lines, from, names)
-    return [{ row, line: lines[from], cells, seen: standing(cells, sent[row], NUMBER) }]
+    return [{ row, line: lines[from], cells, seen: standing(cells, sent[row], NUMBER, false, chosen) }]
   })
   const shown = new Set(pointed.flatMap(p => [...p.seen]))
   const blank = (v: string | null) => v !== null && flat(v) === ''
@@ -148,7 +150,7 @@ function judge({ columns, labels, rows, targets, given = {}, before, after }: Se
     const filled = columns.flatMap((_, c) => (blank(values[c]) ? [] : [c]))
     /** What stands under the column's own heading. */
     const under = (c: number) => cells.filter(x => x.of === c && x.text !== '')
-    if (filled.some(c => under(c).some(x => !isSame(values[c]!, x.text) && sameDay(values[c]!, x.text) !== 'maybe'))) return []
+    if (filled.some(c => under(c).some(x => (chosen.has(c) ? x.text !== flat(values[c]!) : !isSame(values[c]!, x.text) && sameDay(values[c]!, x.text) !== 'maybe')))) return []
     // What the list shows of other rows in this form it has to show of this one.
     if ([...filled, ...(blank(values[NUMBER]) ? [] : [NUMBER])].some(c => shown.has(c) && !seen.has(c))) return []
     if (!filled.some(c => seen.has(c)) || !seenEnough(seen.size, filled.length)) return []

@@ -15,7 +15,7 @@
  */
 import { resolve } from 'node:path'
 import { byAPerson, fromStates, stateProblems } from './checker'
-import { aiTurnStates, isArrivalStep, isSettledStep, isTriggeredStep, parsePluginManifest, parseTypeFile, readOkBy, roleOfWho, validatePluginPackage, type ActionDef, type PluginManifest, type TypeDefinition } from './contract'
+import { aiTurnStates, isArrivalStep, isReplyStep, isSettledStep, isTriggeredStep, parsePluginManifest, parseTypeFile, readOkBy, roleOfWho, validatePluginPackage, type ActionDef, type PluginManifest, type TypeDefinition } from './contract'
 import { readPackageFolder } from './package-files'
 import { kitText } from './parts'
 import { esc } from './press-page'
@@ -258,6 +258,7 @@ const EVENT_WORDS: Record<Extract<NonNullable<Step['when']>, { kind: 'event' }>[
 function startWords(s: Step, types: Record<string, TypeDefinition>): string {
   if (s.opensOn) return `${EVENT_WORDS[s.opensOn.event]}：AI が「${s.label}」を始める`
   if (isSettledStep(s)) return `「${own(types, s.when.about)?.label ?? s.when.about}」に属する「${own(types, s.when.of)?.label ?? s.when.of}」が、登録した分は全部済んだ時：AI が「${s.label}」を始める`
+  if (isReplyStep(s)) return `担当者が「${own(types, s.when.about)?.label ?? s.when.about}」について ACB から送ったメールに、返信が届いた時：AI が「${s.label}」を始める`
   if (isArrivalStep(s)) return `外のサービスから合図が届いた時：AI が「${s.label}」を始める`
   if (!isTriggeredStep(s)) return s.label
   if (s.when.kind === 'event') return `${EVENT_WORDS[s.when.event]}：AI が「${s.label}」を始める`

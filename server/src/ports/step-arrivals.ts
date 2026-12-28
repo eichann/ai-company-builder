@@ -27,6 +27,11 @@ export interface StepArrivalRepository {
   untaken(at: { pluginId: string; step: string }, from: StepSignalSource, since: { received: string; occurred: string }, limit: number): Array<{ id: string; occurredAt: string; receivedAt: string }>
   /** False when this arrival was taken for the step already. */
   take(row: Pick<StepArrivalRow, 'id' | 'pluginId' | 'step' | 'kind' | 'sourceId' | 'occurredAt' | 'receivedAt'>): boolean
+  /**
+   * `take` of one answer to a mail, once for the send and the answer's Message-ID however often the mailbox is read
+   * again under another pointer. False when either the arrival or the answer was taken already; all or nothing.
+   */
+  takeReply(row: Pick<StepArrivalRow, 'id' | 'pluginId' | 'step' | 'kind' | 'sourceId' | 'occurredAt' | 'receivedAt'>, key: { sendId: string; messageId: string }): boolean
   /** Whether this was taken for the step already. */
   taken(at: Pick<StepArrivalRow, 'pluginId' | 'step' | 'kind' | 'sourceId'>): boolean
   /**

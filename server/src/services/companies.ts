@@ -223,7 +223,7 @@ export function createCompanyService(deps: CompanyServiceDeps) {
         // minutes and tasks need it). Existing companies keep theirs; the admin console's
         // 「仕事の進め方」 has the switch (records.md "Off per company").
         companyData.forCompany(id).records.setEnabled(true, ownerId, timestamp)
-        // 「最初の形」 (shared/core/record-use.ts): the 「使う記録」 最初の値 the creator picked, with the company or not at all.
+        // 「最初の形」 (shared/core/record-use.ts): the 「画面に出す物」 最初の値 the creator picked, with the company or not at all.
         // None picked (an older admin console) = nothing stored: every kind on, as before.
         if (startingShape) companyData.forCompany(id).tasks.saveCompanyRecordSwitches(JSON.stringify(STARTING_SHAPES[startingShape].defaults), ownerId, timestamp)
       })

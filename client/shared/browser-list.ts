@@ -35,7 +35,7 @@ export type ListRowState = 'todo' | 'sending' | 'done' | 'refused' | 'not-sent' 
  * `alike`: `unseen` because something alike stood at the site before it went.
  * Written by the app alone: no edit of the card's takes it off.
  */
-export interface ListRowNow { state: ListRowState; why?: string; byPerson?: true; unseen?: true; before?: true; other?: true; there?: { line: string; fixed?: true }; read?: 'differs'; earlier?: 'in'; wait?: BrowserWait; page?: OnPage; alike?: true }
+export interface ListRowNow { state: ListRowState; why?: string; byPerson?: true; unseen?: true; before?: true; other?: true; there?: { line: string; fixed?: true }; read?: 'differs'; earlier?: 'in'; wait?: BrowserWait; /** Goes on a card of its own after the press: what the site offers for it is to be seen on its own page. */ own?: true; page?: OnPage; alike?: true }
 export type ListRowStates = Readonly<Record<number, ListRowNow>>
 
 /** Why a row looks unlike the others; `column` is the cell to look at. */
@@ -281,7 +281,7 @@ export function listTableView(table: ListTable, edits: ListEdits, states: ListRo
     // One seen at the site is never one of many: the member looks at it on a card of its own.
     const there = state === 'todo' ? states[row]?.there : undefined
     const own = [...(there ? [there.fixed ? LIST_WORDS.thereFixed : LIST_WORDS.thereChosen] : []), ...(alone?.get(row) ?? [])]
-    return { row, state, ...listRowCounted(states[row], goes), alone: own.length > 0 ? own : null, there: there?.line ?? null, before: state === 'todo' && states[row]?.before === true, unseen: state === 'done' && states[row]?.unseen === true, page: states[row]?.page ?? null, alike: states[row]?.alike === true, why: states[row]?.why ?? null, odds: mine, goes, cells: cells.map((text, c) => ({ text, odd: mine.some(o => o.column === c), edited: text !== table.rows[row][c] })) }
+    return { row, state, ...listRowCounted(states[row], goes), alone: own.length > 0 ? own : state === 'todo' && states[row]?.own ? [] : null, there: there?.line ?? null, before: state === 'todo' && states[row]?.before === true, unseen: state === 'done' && states[row]?.unseen === true, page: states[row]?.page ?? null, alike: states[row]?.alike === true, why: states[row]?.why ?? null, odds: mine, goes, cells: cells.map((text, c) => ({ text, odd: mine.some(o => o.column === c), edited: text !== table.rows[row][c] })) }
   })
   const going = rows.filter(r => r.goes && r.alone === null)
   // Of the person's own list only what the Skill names an amount is added up, and only when every value is one.
@@ -375,7 +375,7 @@ export const LIST_WORDS = Object.freeze({
     return `${all}${others.length > 0 ? `（${others.join('・')}）` : ''}`
   },
   oddMore: (n: number) => `ほか ${n} 件も見る`,
-  oddHeadline: (n: number) => `いつもと違う行が ${n} つあります`,
+  oddHeadline: (n: number) => `いつもと違う行が ${n} 件あります`,
   oddNote: (v: ListVerb) => `選ばなければ${v.never}。`,
   rowName: (row: number, name = '') => `${row + 1}行目${name ? `\u3000${name}` : ''}`,
   take: (v: ListVerb) => `この行も${v.go}`,
@@ -393,7 +393,7 @@ export const LIST_WORDS = Object.freeze({
   pressNote: (total: { label: string; text: string } | undefined, minutes: number) => `${total ? `${total.label}の合計 ${total.text}。` : ''}${minutes} 分ほどかかる見込みです。`,
   sameOnly: '1件ずつ、この表と同じ値の時だけ送ります。',
   press: (n: number, verb: string) => `${n}件を${verb}`,
-  tooMany: `一度に任せられるのは ${BROWSER_REQUEST_PRESSES.list.max} 件までです。入れない行を選ぶと進めます。`,
+  tooMany: `一度に任せられるのは ${BROWSER_REQUEST_PRESSES.list.max} 件までです。入れない行を選ぶと、先に進めます。`,
   cancel: 'やめる',
   unseenRest: 'まだ送っていません。表を下まで（横に続く時は右端まで）動かして見てから、もう一度押してください。',
   file: '元の表：',
@@ -430,6 +430,7 @@ export const LIST_WORDS = Object.freeze({
   changedSince: '表が、相談を始めた後に変わっています。表を開いて中身を確かめてから、新しい相談で付けると、まとめて押せます。',
   otherShape: '最初の2件と、値のある欄が違います',
   alone: (n: number) => `次の ${n} 件は、あとで1件ずつ確かめます`,
+  oddAndAlone: (v: ListVerb) => `選ばなければ${v.never}。「あとで1件ずつ」の行は、まとめては送らず、1件ずつカードを出します。`,
   aloneNote: 'まとめては送りません。1件ずつカードを出すので、中身を見て押してください。',
   eachPress: (n: number) => `${n}件を1件ずつ確かめる`,
   eachOne: (n: number, of: number) => `1件ずつ確かめる行です（${n}／${of} 件）`,
@@ -437,12 +438,12 @@ export const LIST_WORDS = Object.freeze({
   skip: (v: ListVerb) => `この行は${v.not}`,
   noSum: '合計は出せません（金額の列だと言い切れません）',
   leftOutByYou: (v: ListVerb) => `${v.not}ことにした行です`,
-  wasIn: (name: string) => `${name}は、サイトに入った記録が残っていたので、入った行にしました。もう送りません。`,
+  wasIn: (name: string) => `${name}は、前にサイトに入ったことが分かっているので、入った行にしました。もう送りません。`,
   /** The member's own earlier answer is on the record, and another one was pressed after another look. */
-  saidIn: (name: string) => `${name}は、前に「入っていた」と答えた記録が残っていたので、入った行にしました。もう送りません。`,
+  saidIn: (name: string) => `${name}は、前に「入っていた」と答えているので、入った行にしました。もう送りません。`,
   saidNotIn: (name: string) => `${name}は、今の答えのとおり、入った行にしました。もう送りません。前に「入っていなかった」と答えた記録は、そのまま残っています。`,
-  wasTaken: (name: string) => `${name}は、サイトが受け取った記録が残っていたので、もう送りません。入ったかは確かめられていません。`,
-  wasNotIn: (name: string) => `${name}は、送られていない記録が残っていたので、入っていない行にしました。`,
+  wasTaken: (name: string) => `${name}は、サイトが受け取ったことが分かっているので、もう送りません。入ったかは確かめられていません。`,
+  wasNotIn: (name: string) => `${name}は、送られていないと分かったので、入っていない行にしました。`,
   tooEarly: 'まだ送っていません。表を見てから、もう一度押してください。',
   running: (done: number, all: number, v: ListVerb) => `${v.going}（${done}／${all} 件）`,
   runningNote: 'ほかの仕事をしていて大丈夫です。PC は開いたままにしてください。',
@@ -469,6 +470,15 @@ export const LIST_WORDS = Object.freeze({
   notKept: 'まとめて任せるには、どこまで入れたかをこの PC に残す必要がありますが、この PC では安全に残せません。',
   openPlace: (name: string) => `サイトに入る「${name}」の値が、表のどの列から来るか分かりません。`,
   heldOther: (name: string) => `「${name}」に、表と違う値が入っていました`,
+  /** A cell that is no choice of the site's field, with what can be chosen there. */
+  noChoice: ({ name, cell, why, offers }: { name: string; cell: string; why: 'none' | 'twice'; offers: readonly string[] }) =>
+    (why === 'twice' ? `サイトの「${name}」では、「${cell}」がどの候補のことか1つに決まりません。` : `サイトの「${name}」に、「${cell || '（空）'}」はありません。選べるのは、${offers.slice(0, 8).map(o => `「${o}」`).join('')}${offers.length > 8 ? `など ${offers.length} 個` : ''}です。`),
+  /** A row whose cell the pages seen so far did not offer: another page, or a later one, may. */
+  ownPage: ({ name, cell, offers }: { name: string; cell: string; offers: readonly string[] }) =>
+    `最初に見た画面の「${name}」に、「${cell || '（空）'}」はありませんでした（あったのは、${offers.slice(0, 8).map(o => `「${o}」`).join('')}${offers.length > 8 ? `など ${offers.length} 個` : ''}）。1件ずつ、その時の画面で確かめます。`,
+  /** The first rows were not offered the same: what the others will be offered is not known. */
+  ownOffers: (name: string) => `サイトの「${name}」は、選べる物が行によって変わります。1件ずつ、その時の画面で確かめます。`,
+  choiceTwice: (name: string) => `サイトの「${name}」は、同じ言葉か同じ値の候補が2つあり、どれを入れるか1つに決まりません。`,
   badValue: '送る前に見せられない文字か、長すぎる値があります',
   first: (n: number, all: number, v: ListVerb) => `${n}件目を${v.goes}（${all} 件のうち）`,
   firstWorking: 'AI がサイトに入れています。送る前に止めて、ここでお見せします。',
@@ -477,6 +487,10 @@ export const LIST_WORDS = Object.freeze({
   firstNoColumn: '表にない値',
   firstPress: (verb: string) => `この1件を${verb}`,
   beside: (places: ReadonlyArray<{ name: string } & ({ column: string } | { value: string })>, past: boolean) => `どの行にも、次も${past ? '入れました' : '入ります'}：${places.map(p => ('column' in p ? `${p.name}（「${p.column}」と同じ値）` : `${p.name}「${p.value || '（空）'}」`)).join('・')}`,
+  /** Always in sight, never behind [くわしく]: another word than the table's. */
+  chosen: '表の言葉を、サイトの候補に合わせました。',
+  chosenPair: (p: { column: string; from: string; to: string }) => `${p.column}：${p.from} → ${p.to}`,
+  chosenUnseen: 'まだ送っていません。サイトの候補に合わせた言葉を、最後まで見てから、もう一度押してください。',
   respelled: (columns: ReadonlyArray<{ column: string; from: string; to: string }>) => `${columns.map(c => `${c.column}（${c.from} → ${c.to}）`).join('・')}は、サイトの書き方で入れます。`,
   leftOut: (columns: readonly string[]) => `ファイルの${columns.map(c => `「${c}」`).join('・')}の列は、サイトに入れません。`,
   again: '残りをもう一度確かめる',
