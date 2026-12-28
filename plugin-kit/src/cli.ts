@@ -119,6 +119,7 @@ import { claudeCode } from './real/step-ai'
 import { setWait } from './real/start-wait'
 import { startRealWorld, WORLD_MARK } from './real/world'
 import { WAIVERS_FILE, applyWaiverFile, waiversPathFor, type Waived } from './waivers'
+import { workCombinationsText } from '../../shared/core/work-combinations'
 
 const KIT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -273,6 +274,7 @@ async function run(argv: string[]): Promise<number> {
   // Before anything is started: a wrong ACB_KIT_WAIT too.
   setWait(flags.wait)
   switch (cmd) {
+    case 'combinations': { console.log(workCombinationsText()); return 0 }
     case 'connectors': {
       const at = (flag: string | true | undefined) => (typeof flag === 'string' ? flag : null)
       const found = findConnectors(process.cwd(), at(flags.connectors))
@@ -289,7 +291,7 @@ async function run(argv: string[]): Promise<number> {
       }
       if (part) { const spec = partSpec(part, parts); console.log(flags.json ? JSON.stringify(spec, null, 2) : partSpecLines(spec).join('\n')); return 0 }
       if (flags.json) console.log(JSON.stringify(one ? connectorSpec(one.manifest) : { ...found, found: found.found.map(c => ({ dir: c.dir, ...connectorSpec(c.manifest) })), acbTools: acbTools(), browserSkills: { ...parts, found: parts.found.map(p => ({ dir: p.dir, ...partSpec(p, parts) })) } }, null, 2))
-      else console.log((one ? specLines(connectorSpec(one.manifest)) : [...listLines(found), '', ...partListLines(parts), '', ...acbToolLines()]).join('\n'))
+      else console.log((one ? specLines(connectorSpec(one.manifest)) : [...listLines(found), '', ...partListLines(parts), '', ...acbToolLines(), '', '道具を組み合わせてできる仕事の例と、今は足りない部品: acb-kit combinations']).join('\n'))
       return 0
     }
     case 'create': {
@@ -650,7 +652,7 @@ async function run(argv: string[]): Promise<number> {
     case 'browser':
       return browserCommand(pos, flags)
     default:
-      console.log('acb-kit create | try | finish | check | preview [--real] | real | inspect | compute | test | upgrade-test | core-test | run-step | cases | test-ui | look | export-demo | beside | build-ui | reference | ui add | sync-parts（くわしくは plugin-kit/src/cli.ts の先頭）')
+      console.log('acb-kit combinations | create | try | finish | check | preview [--real] | real | inspect | compute | test | upgrade-test | core-test | run-step | cases | test-ui | look | export-demo | beside | build-ui | reference | ui add | sync-parts（くわしくは plugin-kit/src/cli.ts の先頭）')
       return cmd ? 2 : 0
   }
 }
