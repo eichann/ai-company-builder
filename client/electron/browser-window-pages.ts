@@ -133,7 +133,12 @@ export function createSitePages<Window extends SiteWindow<Page>, Page extends Si
    * `headings`: what it called its fields when the operator last looked (no value; memory only): a held write's card needs
    * them once that page is gone or does not answer. `ready`: what can still be read of it while its write is held.
    */
-  interface SeenDocument { headings: ReadonlyMap<string, BrowserFieldHeading> | null; ready: HeldReading[] }
+  interface SeenDocument {
+    headings: ReadonlyMap<string, BrowserFieldHeading> | null
+    ready: HeldReading[]
+    /** `closedNodes` as the action now began, once the use entered something here; null: not asked. */
+    closed: Promise<number[] | null> | null
+  }
   /** What the operator's use entered in each document so far, the documents in the order it met them (memory only: browser-entered.ts). */
   const entered = new Map<SeenDocument, readonly EnteredField[]>()
   /** What the fields one chooses from offered when last looked at in the operator's use, by name (`choicesAfter`), and as each document last had them. */
@@ -142,7 +147,7 @@ export function createSitePages<Window extends SiteWindow<Page>, Page extends Si
   const noteChoices = (at: SeenDocument, now: ChoicesSeen) => { choices = choicesAfter(choices, now); choicesAt.set(at, choices) }
   const documents = new WeakMap<Page, SeenDocument>()
   const documentOf = (on: Page): SeenDocument => {
-    const at = documents.get(on) ?? { headings: null, ready: [] }
+    const at = documents.get(on) ?? { headings: null, ready: [], closed: null }
     documents.set(on, at)
     return at
   }
@@ -277,13 +282,18 @@ export function createSitePages<Window extends SiteWindow<Page>, Page extends Si
   }
   /** What this use asks of a page while a write is held: told as it begins, so no order of asking matters. */
   let heldCodes: readonly string[] = []
-  const holds = (on: Page): boolean => (on === contents ? pageDebugger : second?.contents === on ? second.debugger : null)?.holding() === true
+  const debuggerOf = (on: Page) => (on === contents ? pageDebugger : second?.contents === on ? second.debugger : null)
+  const holds = (on: Page): boolean => debuggerOf(on)?.holding() === true
+  /** The fields in parts of a page that no script of it can look into (closed shadow roots); null: not known. */
+  const closedNodes = async (on: Page) => closedFieldNodes((await debuggerOf(on)?.commandAnswer('DOM.getDocument', { depth: -1, pierce: true }) as { root?: unknown } | null | undefined)?.root)
   /**
    * Before an action: what will be asked of the page if a form of it is held then, made ready while the page still takes
    * scripts. Not waited for: whatever the action asks of the page comes after it.
    */
   const makeReady = (on: Page) => {
     if (!operatorGate?.hold || !usable() || on.isDestroyed() || on.isLoadingMainFrame()) return
+    const at = documentOf(on)
+    at.closed = (entered.get(at)?.length ?? 0) > 0 ? closedNodes(on) : null
     const run = (code: string) => on.executeJavaScriptInIsolatedWorld(BROWSER_BROWSE_WORLD, [{ code }]).catch(() => null)
     void run(BROWSER_HELD_READS_SCRIPT)
     for (const code of heldCodes) void run(browserHeldReadScript(code))
@@ -355,10 +365,12 @@ export function createSitePages<Window extends SiteWindow<Page>, Page extends Si
    * once more, then none is. Nothing of the page is changed, and nothing of the write waits for it but its card.
    */
   const pictureOf = async (on: Page, at: SeenDocument, read: (code: string) => Promise<unknown>, sent: ReadonlySet<string>): Promise<FilledPicture> => {
-    const held = on === contents ? pageDebugger : second?.contents === on ? second.debugger : null
+    const held = debuggerOf(on)
     // The fields no script can look into; null: they are not all known, and no picture is taken past them.
     const closed = async () => {
-      const nodes = closedFieldNodes((await held?.commandAnswer('DOM.getDocument', { depth: -1, pierce: true }) as { root?: unknown } | null)?.root)
+      // A page whose form is held answers nothing of itself: what was seen before the action, enough when there is none.
+      if (on.isLoadingMainFrame()) return (await at.closed)?.length === 0 ? [] : null
+      const nodes = await closedNodes(on)
       if (!nodes || (nodes.length > 0 && on.getZoomFactor() !== 1)) return null
       const boxes = await Promise.all(nodes.map(async backendNodeId => borderBox(await held?.commandAnswer('DOM.getBoxModel', { backendNodeId }))))
       return boxes.every(b => b !== null) ? boxes : null

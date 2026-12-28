@@ -33,10 +33,13 @@ const css = '<style>body{margin:0;background:#fff}.f{position:absolute;left:300p
 const fields = (second: number) => `<p style="top:100px">氏名</p><input class="f" id="a" name="who" style="top:100px"><p style="top:${second}px">日付</p><input class="f" id="b" name="when" style="top:${second}px">`
 const secret = '<p style="top:220px">暗証番号</p><input class="f" aria-label="暗証番号" name="pin" value="MMMMMMMM" style="top:220px;color:#f0f">'
 const send = '<button type="submit" style="position:absolute;left:300px;top:300px">送る</button>'
+/** A secret in a part no script of the page can look into, whose host has words of its own. */
+const CLOSED = `<div id="c" style="position:absolute;left:0;top:0">見本</div>${send}</form><script>document.getElementById('c').attachShadow({mode:'closed'}).innerHTML=${JSON.stringify(css + secret).replace(/<\//g, '<\\/')}</script>`
 const PAGES: Record<string, string> = {
   '/form': `${css}<form method="post" action="/save">${fields(160)}${secret}${send}</form>`,
   '/fetch': `${css}<form onsubmit="event.preventDefault();fetch('/save',{method:'POST',body:new URLSearchParams(new FormData(this))}).catch(()=>{})">${fields(160)}${secret}${send}</form>`,
-  '/closed': `${css}<form method="post" action="/save">${fields(160)}<div id="c" style="position:absolute;left:0;top:0">見本</div>${send}</form><script>document.getElementById('c').attachShadow({mode:'closed'}).innerHTML=${JSON.stringify(css + secret).replace(/<\//g, '<\\/')}</script>`,
+  '/closed': `${css}<form onsubmit="event.preventDefault();fetch('/save',{method:'POST',body:new URLSearchParams(new FormData(this))}).catch(()=>{})">${fields(160)}${CLOSED}`,
+  '/closed-form': `${css}<form method="post" action="/save">${fields(160)}${CLOSED}`,
   '/long': `${css}<form method="post" action="/save">${fields(1700)}${send}<div style="height:2400px"></div></form>`,
   '/long-secret': `${css}<form method="post" action="/save">${fields(1700)}${secret}${send}<div style="height:2400px"></div></form>`,
 }
@@ -106,7 +109,7 @@ async function scenario(at: string) {
 
 app.on('window-all-closed', () => {})
 app.whenReady().then(async () => {
-  for (const at of ['form', 'fetch', 'closed', 'long', 'long-secret']) out[at] = await scenario(`/${at}`)
+  for (const at of ['form', 'fetch', 'closed', 'closed-form', 'long', 'long-secret']) out[at] = await scenario(`/${at}`)
   writeResult(out)
   app.exit(0)
 }).catch(error => { writeResult({ ...out, error: error instanceof Error ? error.stack : String(error) }); app.exit(1) })

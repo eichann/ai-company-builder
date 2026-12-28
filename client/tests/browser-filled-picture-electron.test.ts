@@ -17,8 +17,8 @@ import { electronPath, skip } from './real-electron'
 const clientDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
 
 interface Seen { width: number; height: number; missing: number; bytes: number; share: { black: number; green: number; cover: number; line: number; secret: number } }
-interface Case { entered: boolean; ms: number; before: string; after: string; picture: Seen }
-type Result = { error?: string } & Record<'form' | 'fetch' | 'closed' | 'long' | 'long-secret', Case>
+interface Case { entered: boolean; ms: number; before: string; after: string; picture: Seen | 'failed' }
+type Result = { error?: string } & Record<'form' | 'fetch' | 'closed' | 'closed-form' | 'long' | 'long-secret', Case>
 let result: Result
 
 function freePort(): Promise<number> {
@@ -78,6 +78,11 @@ test('a form held as it sends, and a page that sends by itself: the filled field
     // Cut to the fields: far less than the window.
     assert.ok(picture.height / picture.width < 0.6, JSON.stringify(picture))
   }
+})
+
+test('a form held with a field in a closed part: where that stands cannot be asked, and no picture is taken', { skip }, () => {
+  assert.equal(result['closed-form'].picture, 'failed')
+  assert.ok(result['closed-form'].ms < 3_000, 'said at once')
 })
 
 test('a field past the screen is on it too; with a secret on the way there only the screen is, and the rest is counted', { skip }, () => {

@@ -842,16 +842,36 @@ void test('while a form\'s write is held its page counts as loading, and all tha
   shows('u2', '9,999')
   assert.notEqual(await browse.accountMarker!('login'), login)
   assert.equal((await from.words())?.lines[0].places[1], '9,999')
-  const { world } = c
-  c.world = code => (code === BROWSER_FILLED_PLACES_SCRIPT ? JSON.stringify({ view: [400, 300], scroll: [0, 0], fields: [{ name: 'title', box: [10, 10, 100, 20], around: null }], hidden: [] }) : world(code))
-  c.debugger.answers = method => (method === 'Page.captureScreenshot' ? { data: 'AAAA' } : method === 'DOM.getDocument' ? { root: { localName: '' } } : {})
-  assert.equal(typeof (await from.picture!(new Set(['title'])) as { screen: unknown }).screen, 'object')
   // What was not made ready is not read, and nothing waits for it.
   assert.equal(await from.snapshot(), null)
   assert.equal(await browse.accountMarker!('another'), null)
   c.loaded()
   await pressed.stop()
   w.window.close()
+})
+
+void test('the picture of a page whose form is held: closed parts are told from before the press, for the page answers nothing of itself then; one with fields in them, or never looked at, gives none', { timeout: 20_000 }, async () => {
+  const input = { localName: 'input', backendNodeId: 7 }
+  for (const [root, filled, shown] of [
+    [{ localName: 'html', children: [input] }, true, true],
+    [{ localName: 'div', shadowRoots: [{ shadowRootType: 'closed', children: [input] }] }, true, false],
+    [{ localName: 'html' }, false, false],
+  ] as const) {
+    const { w, c, held, press } = await heldForm()
+    const { world } = c
+    const fields: EnteredField[] = filled ? [{ key: 'title', name: 'title', heading: '件名', how: 'typed', value: 'a', words: 'a', here: true }] : []
+    c.world = code => (code === BROWSER_FILLED_PLACES_SCRIPT ? JSON.stringify({ view: [400, 300], scroll: [0, 0], fields: [{ name: 'title', box: [10, 10, 100, 20], around: null }], hidden: [] })
+      : code === browserEnteringScript({ do: 'press', ref: 1 }) ? JSON.stringify({ fields, words: '' }) : world(code))
+    // Chromium keeps what is asked of a page itself until its held navigation is over.
+    c.debugger.answers = method => (method === 'Page.captureScreenshot' ? { data: 'AAAA' } : method !== 'DOM.getDocument' ? {} : c.loading ? new Promise(() => {}) : { root })
+    const pressed = press('f')
+    await until(() => held.length === 1)
+    const picture = await held[0].page!.picture!(new Set(['title']))
+    assert.equal(typeof picture === 'object' && picture !== null, shown, JSON.stringify(picture))
+    c.loaded()
+    await pressed.stop()
+    w.window.close()
+  }
 })
 
 void test('what a page does with the call for a reading: kept, too late, or guessed before it came, nothing is read; what the page answers itself is used for nothing', async () => {
