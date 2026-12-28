@@ -7,8 +7,7 @@
 import fs from 'fs'
 import path from 'path'
 import { startHostProcess, stopHostProcess } from '../../host-process'
-import type { PreviewPart } from '../../../shared/document-preview'
-import type { DrawDocument } from './ipc'
+import type { PreviewedKind, PreviewPart } from '../../../shared/document-preview'
 import { letterFacts } from './letter-facts'
 import { sheetExtents, textOf, type ReadPart } from './sheet-extent'
 
@@ -105,33 +104,40 @@ const letters = (text: string) => text.replace(/&(?:lt|gt|quot|apos|amp|#(\d+)|#
   dec ? String.fromCodePoint(Number(dec)) : hex ? String.fromCodePoint(parseInt(hex, 16))
     : ({ '&lt;': '<', '&gt;': '>', '&quot;': '"', '&apos;': "'", '&amp;': '&' } as Record<string, string>)[all.toLowerCase()])
 
+class NoDrawing extends Error {}
+
 /** A part of the file itself (it is a zip), piece by piece. A name with a pattern's sign would mean other parts: refused. */
-const partOf = (copy: string, cwd: string, signal: AbortSignal): ReadPart => (name, take) => {
+const partOf = (copy: string, cwd: string, signal: AbortSignal, runProgram: typeof run = run): ReadPart => (name, take) => {
   if (!/^[\w./-]+$/.test(name) || name.startsWith('-')) return Promise.reject(new Error('not a plain part name'))
-  return run('/usr/bin/unzip', ['-p', copy, name], cwd, signal, take)
+  return runProgram('/usr/bin/unzip', ['-p', copy, name], cwd, signal, take)
 }
 
-export const drawWithQuickLook: DrawDocument = async (copy, kind, workDir, signal) => {
+export const drawWithQuickLook = async (copy: string, kind: PreviewedKind, workDir: string, signal: AbortSignal, runProgram: typeof run = run, hedgeMs = 5_000): Promise<PreviewPart[] | null> => {
   const output = await hedged(async (n, drawSignal) => {
     const one = path.join(workDir, `quick-look-${n}`)
     await fs.promises.mkdir(one, { mode: 0o700 })
-    await run('/usr/bin/qlmanage', ['-p', '-o', one, copy], workDir, drawSignal)
-    return one
-  }, 5_000, signal)
-  const dir = path.join(output, `${path.basename(copy)}.qlpreview`)
-  // It ends well also when it drew nothing.
-  const page = await fs.promises.readFile(path.join(dir, 'Preview.html'), 'utf-8').catch(() => null)
-  if (page === null) return null
+    await runProgram('/usr/bin/qlmanage', ['-p', '-o', one, copy], workDir, drawSignal)
+    const dir = path.join(one, `${path.basename(copy)}.qlpreview`)
+    // It ends well also when it drew nothing: only a page that can be read is an answer.
+    const page = await fs.promises.readFile(path.join(dir, 'Preview.html'), 'utf-8').catch(() => null)
+    if (page === null) throw new NoDrawing()
+    return { dir, page }
+  }, hedgeMs, signal).catch(error => {
+    if (error instanceof NoDrawing) return null
+    throw error
+  })
+  if (output === null) return null
+  const { dir, page } = output
   if (kind !== 'xlsx') {
     // The older .doc is not a zip: nothing is known of it.
-    const xml = kind === 'docx' ? await textOf(partOf(copy, workDir, signal), 'word/document.xml', LETTER_MAX).catch(() => { signal.throwIfAborted(); return null }) : null
+    const xml = kind === 'docx' ? await textOf(partOf(copy, workDir, signal, runProgram), 'word/document.xml', LETTER_MAX).catch(() => { signal.throwIfAborted(); return null }) : null
     return [{ html: await whole(dir, 'Preview.html'), letter: xml === null ? null : letterFacts(xml, page, letters) }]
   }
 
   // One sheet is the page itself; more are pages of their own, under their names.
   const tabs = [...page.matchAll(/<div class="TabHeader">([^<]*)<\/div>\s*<a href="(Attachment\d+\.html)">/g)].map(([, name, file]) => ({ name: letters(name), file }))
   if (tabs.length === 0 && page.includes('TabHeader')) return null
-  const extents = await sheetExtents(partOf(copy, workDir, signal)).catch(() => { signal.throwIfAborted(); return null })
+  const extents = await sheetExtents(partOf(copy, workDir, signal, runProgram)).catch(() => { signal.throwIfAborted(); return null })
   const known = (at: number, name?: string) => {
     const sheet = extents?.length === (tabs.length || 1) ? extents[at] : undefined
     return sheet && (name === undefined || letters(sheet.name) === name) ? sheet.extent : null

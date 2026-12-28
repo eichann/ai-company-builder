@@ -2,7 +2,10 @@
 // more without cutting off a document that is only slow, and the first successful answer is used.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { hedged } from '../electron/features/document-preview/quick-look.ts'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { drawWithQuickLook, hedged } from '../electron/features/document-preview/quick-look.ts'
 
 type Control<T> = { promise: Promise<T>; resolve: (value: T) => void; reject: (error?: unknown) => void }
 
@@ -135,4 +138,36 @@ test('an outside stop aborts both attempts and fails with its reason', async () 
   outer.abort(reason)
   await assert.rejects(within(answer), error => error === reason)
   assert.deepEqual(signals.map(signal => signal.aborted), [true, true])
+})
+
+test('an empty drawing that finishes first does not stop the later one', async () => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'acb-quick-look-')))
+  const copy = path.join(root, 'document.doc')
+  fs.writeFileSync(copy, 'the document')
+  const secondStarted = deferred<void>()
+  const finishSecond = deferred<void>()
+  let started = 0
+  let firstEnded = false
+  const run = async (command: string, args: string[]) => {
+    assert.equal(command, '/usr/bin/qlmanage')
+    started++
+    const preview = path.join(args[2], 'document.doc.qlpreview')
+    fs.mkdirSync(preview, { recursive: true })
+    if (started === 1) {
+      await secondStarted.promise
+      firstEnded = true
+      return
+    }
+    secondStarted.resolve(undefined)
+    await finishSecond.promise
+    fs.writeFileSync(path.join(preview, 'Preview.html'), '<html><body>後の結果</body></html>')
+  }
+
+  const answer = drawWithQuickLook(copy, 'doc', root, outerSignal(), run, 2)
+  await within(secondStarted.promise)
+  assert.equal(firstEnded, true)
+  finishSecond.resolve(undefined)
+  const parts = await within(answer)
+  assert.equal(started, 2)
+  assert.ok(parts?.[0].html.includes('後の結果'))
 })
