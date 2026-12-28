@@ -63,7 +63,7 @@ export const AUTOMATION_NAMES = Object.freeze({
 /** The names those replaced, kept off every screen (`thing-words.test.ts` reads the sources). */
 export const RETIRED_AUTOMATION_NAMES: readonly string[] = ['定期の仕事', '時刻で動く手順', 'つなぎ先の手順', '自動（いまはクラウド）', '入力・保存まで']
 /** What a member cannot tell the meaning of (owner 2026-12-27): say the work's title or its kind's name instead. */
-export const RETIRED_RECORD_WORDS: readonly string[] = ['記録を開く', '記録を開いて', '記録の画面', '元の記録']
+export const RETIRED_RECORD_WORDS: readonly string[] = ['記録を開く', '記録を開いて', '記録の画面', '元の記録', 'もとの記録']
 
 /** A record as far as its look goes: its type, the type's label and interfaces, its state. */
 export interface ThingRecord {

@@ -133,12 +133,10 @@ test('a button that opens something says its title, and 「元の仕事」 when 
 
 // Owner 2026-12-27: a member cannot tell what 「記録を開く」 opens. Where 記録 truly means a record of something it stays:
 // a meeting's, a recording of how a site was used, and what a type's author is told of its own fields.
-test('no sentence a member reads says 「記録を開く」, 「記録の画面」 or 「元の記録」', () => {
+test('no sentence a member reads says 「記録を開く」, 「記録の画面」, 「元の記録」 or 「もとの記録」', () => {
   const MEANT = ['会議の記録を開く', '元の記録を読める人にだけ見せる欄', '記録の画面から押せない操作']
   const NOT_A_RECORDS = new Set([
     'client/shared/thing-words.ts', 'client/shared/browser-skill-drafts.ts',
-    // Reworded by work under way on the same lines; each leaves this list with it.
-    'client/shared/outbound-mail.ts', 'server/src/services/plugins/plugin-ai-tools.ts', 'server/src/services/plugins/step-arrivals.ts',
   ])
   const found = wordSources(['client/src', 'client/shared', 'client/electron', 'admin/src', 'shared', 'server/src']).filter(f => !NOT_A_RECORDS.has(f.at)).flatMap(f => {
     const said = MEANT.reduce((text, words) => text.replaceAll(words, ''), f.text)
