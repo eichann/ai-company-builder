@@ -28,6 +28,8 @@ type ForStep = { record: string; list?: { id: string; row: number } }
 
 /** What a work asks of the record it is for; `work.ts` and `list-work.ts` hold nothing else of it. */
 export interface RunForRecord {
+  /** The record named: a stopped card's answer goes on only for the same one. */
+  record: string
   /** The run's start with the record named; once more without it where this server does not know the name (nothing began). */
   start(body: Start, send: (body: Start) => Promise<BrowserLinesAnswer>): Promise<BrowserLinesAnswer>
   /** The card's line as it stands now. */
@@ -101,6 +103,7 @@ export function createForRecord(deps: ForRecordDeps) {
       let result: BrowserResult | null = null
       const start = conversationId === null || !RECORD_ID_RE.test(record) ? undefined : runFor({ record }, (stands, run) => { Object.assign(of, { stands, run }) })
       const got = await work({ ...input, forRecord: {
+        record,
         start: (body, send) => (start ? start(body, send) : send(body)),
         line: () => lineOf(of),
         ended: (outcome, counts) => {
@@ -122,6 +125,7 @@ export function createForRecord(deps: ForRecordDeps) {
     row(owner: ListOwner, record: string | undefined, row: number): RunForRecord | undefined {
       if (record === undefined) return undefined
       return {
+        record,
         start: runFor({ record, list: { id: owner.cardId, row } }, (stands, run) => {
           // Anew: a late answer about the end before this row says nothing of it.
           lists.set(owner.cardId, { run, stands, at: 0 })
