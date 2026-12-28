@@ -612,9 +612,11 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       /** The card's question about a write outside the promise: true once the person said 「書いてよい」 and the server took it. */
       const askPerson = async (q: PromiseAsk): Promise<'allowed' | 'denied' | 'failed'> => {
         if (!promised || (q.addition && !deps.api.framePromiseAdd)) return 'failed'
+        const picture = await q.picture?.().catch(() => 'failed' as const) ?? null
+        if (cut.signal.aborted || !current()) return 'denied'
         // Never past the work's own operating time: an answer after it could no longer be sent (independent review).
         const until = Math.min(now() + ASK_MS, Date.parse(run.expiresAt) || now() + ASK_MS, workUntil.at)
-        if (!(await up.mayWrite(q, { until, signal: cut.signal }))) return 'denied'
+        if (!(await up.mayWrite(q, picture, { until, signal: cut.signal }))) return 'denied'
         if (!q.addition || !deps.api.framePromiseAdd) return 'allowed'
         const a = await deps.api.framePromiseAdd(companyId, run.runId, q.addition).catch((): BrowserLinesAnswer => ({ kind: 'no-answer' }))
         if (a.kind !== 'ok') return 'failed'
@@ -631,13 +633,15 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         if (!api.framePressRegister || !api.framePress) return { kind: 'failed' }
         // Whom the site itself says it goes through, before the press is registered: a card already up is not changed under the person.
         if (reminder) await reminder.page((await q.page?.words().catch(() => null)) ?? null, actions.n).catch(() => {})
+        // Before the press is registered: none of its time goes by for it.
+        const picture = await q.picture?.().catch(() => 'failed' as const) ?? null
         const reg = await api.framePressRegister(companyId, run.runId, { frame: q.frame, fingerprint: q.fingerprint }).catch((): BrowserLinesAnswer => ({ kind: 'no-answer' }))
         const r = reg.kind === 'ok' ? pressRegisteredOf(reg.value) : null
         if (!r) return { kind: 'failed' }
         if (cut.signal.aborted || !current()) return { kind: 'denied' }
         const token = r.pressToken
         const until = Math.min(Date.parse(r.expiresAt), now() + BROWSER_PRESS_HOLD_MS, Date.parse(run.expiresAt) || now() + BROWSER_PRESS_HOLD_MS, workUntil.at)
-        return up.pressed(q, r.press, { until, signal: cut.signal }, () => api.framePress!(companyId, run.runId, r.press, { pressToken: token, fingerprint: q.fingerprint }).catch((): BrowserLinesAnswer => ({ kind: 'no-answer' })))
+        return up.pressed(q, picture, r.press, { until, signal: cut.signal }, () => api.framePress!(companyId, run.runId, r.press, { pressToken: token, fingerprint: q.fingerprint }).catch((): BrowserLinesAnswer => ({ kind: 'no-answer' })))
       }
       const writerPress: WriterPress = { ask: askPress, sha256Hex: (d) => createHash('sha256').update(d).digest('hex') }
       const writerPromise: WriterPromise | null = promised

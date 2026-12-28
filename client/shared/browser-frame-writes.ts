@@ -27,6 +27,7 @@ import type { BrowserWriteOutcome, BrowserWriteSteps } from './browser-runner'
 import type { HeldPart } from './browser-attach'
 import type { PageChoices } from './browser-choices'
 import type { EnteredField } from './browser-entered'
+import type { FilledPicture } from './browser-filled-picture'
 import { pressValueShowable } from './shown-value'
 import { said } from './browser-point'
 import { BROWSER_WORDS } from './browser-operation'
@@ -117,6 +118,8 @@ export interface HeldWritePage {
   entered?(): Promise<EnteredField[]>
   /** What its fields one chooses from offer now, a field it no longer has as the run last saw it (browser-choices.ts). Null: it had some, and does not answer. */
   choices?(): Promise<PageChoices | null>
+  /** The part of it where the AI filled what this write carries (`sent`: its names), for the person's card only (browser-filled-picture.ts). */
+  picture?(sent: ReadonlySet<string>): Promise<FilledPicture>
   /** Its window is open while the operator is shown another one: the page shown says nothing of this write. */
   behind(): boolean
   /** Its window is gone: what the site did with the write can be told from no page of it. */

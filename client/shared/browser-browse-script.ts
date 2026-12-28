@@ -1149,12 +1149,8 @@ export const BROWSER_AI_PAGE_SCRIPT = `(() => {
   quiet(window)
 })()`
 
-/**
- * What the page calls each named field of its forms, for the person's card alone (never the operator or a log): JSON of
- * `[name, heading, secret]`, no value read. A field's own aria-label or label, else the cell or term it stands beside (a form
- * laid out as a table), else its placeholder or title; a tick box or radio by its group's heading, never by a choice's words.
- */
-export const BROWSER_FIELD_HEADINGS_SCRIPT = `(() => {
+/** What a page calls one of its fields (`headingOf`, in a script of main's own world): one way for the card's names and for what its picture covers. */
+export const FIELD_HEADING_OF = `
   const clean = s => String(s == null ? '' : s).replace(/\\s+/g, ' ').trim()
   const words = el => {
     if (!el) return ''
@@ -1171,16 +1167,27 @@ export const BROWSER_FIELD_HEADINGS_SCRIPT = `(() => {
     while (t && t.tagName !== 'TH') t = t.previousElementSibling
     return words(t)
   }
+  const headingOf = el => {
+    const choice = ['radio', 'checkbox'].includes((el.getAttribute('type') || '').toLowerCase())
+    const group = choice ? el.closest('[role=radiogroup], [role=group], fieldset') : null
+    return choice
+      ? (group && (named(group) || words(group.querySelector('legend')))) || beside(el)
+      : named(el) || (el.labels && words(el.labels[0])) || beside(el) || clean(el.getAttribute('placeholder')) || clean(el.getAttribute('title'))
+  }`
+
+/**
+ * What the page calls each named field of its forms, for the person's card alone (never the operator or a log): JSON of
+ * `[name, heading, secret]`, no value read. A field's own aria-label or label, else the cell or term it stands beside (a form
+ * laid out as a table), else its placeholder or title; a tick box or radio by its group's heading, never by a choice's words.
+ */
+export const BROWSER_FIELD_HEADINGS_SCRIPT = `(() => {
+${FIELD_HEADING_OF}
   const out = []
   for (const el of Array.from(document.querySelectorAll('input, select, textarea')).slice(0, 500)) {
     const type = (el.getAttribute('type') || '').toLowerCase()
     const name = el.getAttribute('name') || el.id
     if (!name || ['hidden', 'submit', 'button', 'reset', 'image'].includes(type)) continue
-    const choice = type === 'radio' || type === 'checkbox'
-    const group = choice ? el.closest('[role=radiogroup], [role=group], fieldset') : null
-    const heading = choice
-      ? (group && (named(group) || words(group.querySelector('legend')))) || beside(el)
-      : named(el) || (el.labels && words(el.labels[0])) || beside(el) || clean(el.getAttribute('placeholder')) || clean(el.getAttribute('title'))
+    const heading = headingOf(el)
     if (heading || type === 'password') out.push([name, heading || '', type === 'password'])
   }
   return JSON.stringify(out)

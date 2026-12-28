@@ -38,7 +38,8 @@ import { browserWriteAnswerKind, browserWriteTarget } from '../../../../shared/c
 import type { BrowserFramePermit, BrowserFramePermitRequest } from '../../../../shared/types/browser-frames'
 import type { BrowserLinesAnswer } from './lines-api'
 import { choicesAgree, type PageChoices } from '../../../shared/browser-choices'
-import { unseenFields } from '../../../shared/browser-entered'
+import { sentUnder, unseenFields } from '../../../shared/browser-entered'
+import type { FilledPicture } from '../../../shared/browser-filled-picture'
 import type { BrowserWriteAsk } from '../../../shared/browser-line-writes'
 import { browserHeldWriteFingerprint } from '../../../../shared/core/browser-press'
 import { BROWSER_CONFIRM_BUTTON_DEFAULT } from '../../../../shared/core/browser-skill'
@@ -53,7 +54,7 @@ export interface FrameWritesApi {
 
 /** What the card asks before a write outside the run's promise is sent: its line and each item in plain words (the person's card only). */
 /** `addition`: what the answer adds to the server's promise; null: nothing (`unseen` alone is the app's own to know). */
-export interface PromiseAsk extends BrowserWriteAsk { frame: number; addition: BrowserRunPromiseAddition | null }
+export interface PromiseAsk extends BrowserWriteAsk { frame: number; addition: BrowserRunPromiseAddition | null; picture?: () => Promise<FilledPicture> }
 
 /**
  * The run's promise as the writer uses it (the work wiring holds it): the promise in force, the run's keyed digest, and the
@@ -72,7 +73,7 @@ export interface WriterPromise {
  * write's line, each row as sent, the button's words and the held write's fingerprint (what the press is registered for).
  */
 /** `page`: the very page that makes the write (another may be the one shown), where the window tells it. */
-export interface PressAsk { frame: number; does: string; address: string; items: PressCardItem[]; verb: string; fingerprint: string; page?: HeldWritePage }
+export interface PressAsk { frame: number; does: string; address: string; items: PressCardItem[]; verb: string; fingerprint: string; page?: HeldWritePage; picture?: () => Promise<FilledPicture> }
 
 /**
  * The person's press as the writer uses it (the work wiring holds it): it registers the held write with the server, shows
@@ -465,6 +466,8 @@ export function createFrameWriter(deps: FrameWriterDeps) {
       return true
     }
     if (await otherAccount()) return fail
+    /** The page as the AI filled it, for the person's card alone: asked by the wiring right before the card goes up. */
+    const pictured = held.page?.picture ? { picture: () => held.page!.picture!(new Set(sentUnder(shape).keys())) } : {}
     // The run's promise: the core's rule before any permit (the server asks the same with the check this write carries).
     const promise = deps.promise?.() ?? null
     let check: BrowserPermitCheck | undefined
@@ -516,7 +519,7 @@ export function createFrameWriter(deps: FrameWriterDeps) {
         }
         h.asking = true
         asking++
-        const answer = await promise.ask({ frame: frame.frame, ...workWaitingLine(frame), items, addition, ...(unseen.length > 0 ? { unseen: unseen.map(({ label, shown, value }) => ({ label, shown, value })) } : {}) }).catch(() => 'failed' as const)
+        const answer = await promise.ask({ frame: frame.frame, ...workWaitingLine(frame), items, addition, ...(unseen.length > 0 ? { unseen: unseen.map(({ label, shown, value }) => ({ label, shown, value })), ...pictured } : {}) }).catch(() => 'failed' as const)
         const allowed = answer === 'allowed'
         asking--
         askEnded = performance.now()
@@ -581,7 +584,7 @@ export function createFrameWriter(deps: FrameWriterDeps) {
       if (!byList && pressPort && fingerprint !== null) {
       h.asking = true
       asking++
-      const answer = await pressPort.ask({ frame: frame.frame, ...workWaitingLine(frame), items: held.page?.siteWindow ? [{ label: CW.pressFrom, value: CW.pressFromSiteWindow, byAi: false }, ...items] : items, verb: frame.button ?? BROWSER_CONFIRM_BUTTON_DEFAULT, fingerprint, ...(held.page ? { page: held.page } : {}) })
+      const answer = await pressPort.ask({ frame: frame.frame, ...workWaitingLine(frame), items: held.page?.siteWindow ? [{ label: CW.pressFrom, value: CW.pressFromSiteWindow, byAi: false }, ...items] : items, verb: frame.button ?? BROWSER_CONFIRM_BUTTON_DEFAULT, fingerprint, ...(held.page ? { page: held.page } : {}), ...pictured })
         .catch(() => ({ kind: 'failed' as const }))
       asking--
       askEnded = performance.now()
