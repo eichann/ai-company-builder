@@ -34,12 +34,15 @@ https.createServer({ key: fs.readFileSync(path.join(dir, 'key.pem')), cert: fs.r
 }).listen(port, '127.0.0.1')
 app.on('window-all-closed', () => {})
 
-/** The person's own press and key, as the system delivers them. */
+/**
+ * The person's own press and key, as the system delivers them. Pressed twice, a while apart: a Mac gives a window that has
+ * not the keyboard no first press, only the keyboard — one press alone would reach no page, covered or not.
+ */
 function personPresses(x: number, y: number) {
   execFileSync('osascript', ['-l', 'JavaScript', '-e', `ObjC.import('CoreGraphics')
 const at = { x: ${x}, y: ${y} }
 const mouse = type => { $.CGEventPost(0, $.CGEventCreateMouseEvent($(), type, at, 0)); delay(0.1) }
-mouse(5); mouse(1); mouse(2)
+for (let i = 0; i < 2; i++) { mouse(5); mouse(1); mouse(2); delay(0.8) }
 for (const down of [true, false]) { $.CGEventPost(0, $.CGEventCreateKeyboardEvent($(), 0, down)); delay(0.1) }`])
 }
 
@@ -107,7 +110,8 @@ async function main() {
   // The same press reaches the page once it is the person's again: it was the layer that kept it out, not the test.
   personPresses(at.x, at.y)
   await wait(800)
-  answer.personAfter = { down: Number((await seen()).down) }
+  const after = await seen()
+  answer.personAfter = { down: Number(after.down), key: Number(after.key) }
   handle.close()
   return answer
 }

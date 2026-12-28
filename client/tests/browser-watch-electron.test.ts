@@ -19,7 +19,7 @@ const clientDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
 type Seen = { down: number; clicks: unknown[][]; width: number; height: number; shown: string }
 interface Result {
   error?: string; typing: boolean; entered: boolean; picture: string; before: Seen; pressed: Seen & { outcome: string; left: number }
-  covered: unknown; asked: unknown; personWhileAi: unknown; after: unknown; personAfter: { down: number }
+  covered: unknown; asked: unknown; personWhileAi: unknown; after: unknown; personAfter: { down: number; key: number }
   aiSees: { edge: number[]; corner: number[] }; personSees: { edge: number[]; middle: number[] }
 }
 let result: Result
@@ -83,7 +83,7 @@ test('the AI presses the button through the layer, and the page is laid out as b
 test('the person\'s own press and key do not reach the page while the AI has it, and do once it is theirs', { skip }, () => {
   assert.deepEqual(result.personWhileAi, { down: 0, key: 0, focused: false, appKeeps: true })
   assert.deepEqual(result.after, { layers: 0, focusable: true })
-  assert.ok(result.personAfter.down > 0, 'the system\'s press does reach an uncovered page (else the measure above says nothing)')
+  assert.ok(result.personAfter.down > 0 && result.personAfter.key > 0, `the system's press and key do reach an uncovered page (else the measure above says nothing): ${JSON.stringify(result.personAfter)}`)
 })
 
 test('the glow is on the screen and not in the AI\'s picture', { skip }, () => {
