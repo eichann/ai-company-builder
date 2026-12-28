@@ -233,6 +233,9 @@ test('the AI settings offer one model for the helper AIs, saved only when the me
   await field.selectOption({ label: 'Opus 5.5' })
   await page.getByRole('button', { name: '保存' }).click()
   await expect.poll(saved).toEqual([['setHelperModel', 'opus-5-5']])
+  await field.selectOption({ label: 'Opus 5.6' })
+  await page.getByRole('button', { name: '保存' }).click()
+  await expect.poll(saved).toEqual([['setHelperModel', 'opus-5-5'], ['setHelperModel', 'opus-5-6']])
   // An agent with no such choice has no field.
   await openPreview(page, 'sign-in', { screen: 'chat-settings', mode: 'codex' })
   await expect(page.getByRole('button', { name: '保存' })).toBeVisible()

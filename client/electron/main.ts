@@ -1353,7 +1353,7 @@ const browserLists = wireBrowserLists({
   store: browserListStore,
   match: wireChoiceMatch({
     aiSwitch: browserAiSwitch, stopped: companyId => browserAiStopped(agentControl.policy.stop(companyId)),
-    operator: () => browserOperatorOf(config.authMode()), cliPath: () => claudeCli.path(), parentEnv: () => shellEnv.env(),
+    operator: () => browserOperatorOf(config.authMode(), config.load().helperModel), cliPath: () => claudeCli.path(), parentEnv: () => shellEnv.env(),
   }),
   changed: companyId => appWindow.send('browserLines:waitingChanged', { companyId }),
 })

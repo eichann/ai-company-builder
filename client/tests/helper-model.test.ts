@@ -66,6 +66,17 @@ test('the choices are Claude Code\'s exact models, and no other agent offers one
   assert.deepEqual([...helperModelChoices(AGENTS.codex), ...helperModelChoices(AGENTS['api-key'])], [])
 })
 
+test('Opus 5.6 can be chosen by its exact id, stays in the chat\'s menu, and is redone on Opus 5.5 when unusable', async () => {
+  // The id the CLI reports back in `init` (checked headless 2026-12-28: `claude-opus-5-6`), which the operator compares.
+  assert.equal(helperModelOf('claude-code', 'browserOperator', 'opus-5-6'), 'claude-opus-5-6[1m]')
+  assert.ok(claude.models.some(m => m.id === 'opus-5-6'), 'the chat\'s model menu')
+  assert.equal(claude.defaultHelperModel, 'sonnet-5-6')
+  const cli = account('opus', ['claude-opus-5-6[1m]'])
+  assert.equal((await read(cli.path, 'opus-5-6')).answer, `answered by ${OPUS}`)
+  assert.equal(OPUS, 'claude-opus-5-5[1m]')
+  assert.deepEqual(cli.asked(), ['claude-opus-5-6[1m]', OPUS])
+})
+
 test('an account that cannot use the model has the reading and the second opinion redone on the fallback', async () => {
   const cli = account('redo', [SONNET])
   assert.equal((await read(cli.path)).answer, `answered by ${OPUS}`)
