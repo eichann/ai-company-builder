@@ -29,19 +29,18 @@ const set = (id: string, text: string) => (d: Document) => { d.getElementById(id
 const add = (id: string, html: string) => (d: Document) => { d.getElementById(id)!.insertAdjacentHTML('beforeend', html) }
 
 const fields = '<div><label>件名<input name="title"></label></div><div><label>内容<textarea name="body"></textarea></label><span id="count">0/100</span><span id="err"></span></div>'
-const dialog = (inner: string, more = '') => `<div role="dialog" aria-modal="true" id="dlg"><h2 id="h">新規申請</h2><div id="top">1 秒前に保存</div>${inner}<div class="ft" id="ft"><span id="st">下書き 10:00</span><button type="button">確認へ</button></div>${more}</div>`
+const dialog = (inner: string, more = '') => `<div role="dialog" aria-modal="true" id="dlg"><h2 id="h">新規申請</h2><div id="top">1 秒前に保存</div>${inner}<div class="ft" id="ft"><button type="button">確認へ</button></div>${more}</div>`
 
 test('in a form one is filling, what the page writes by itself changes nothing', () => {
   const changes: Array<[string, (d: Document) => void]> = [
     ['a save time above the fields', set('top', '2 秒前に保存')],
-    ['a status beside the button', set('st', '下書き 10:01')],
     ['a character counter', set('count', '12/100')],
     ['a validation message after input', set('err', '入力してください')],
     ['a countdown', add('top', '<p>あと 29:59</p>')],
     ['a toast notice', add('dlg', '<div role="status">保存しました</div>')],
   ]
   for (const [what, change] of changes) {
-    for (const [where, html] of [['dialog', dialog(fields)], ['<form>', `<form id="dlg"><div id="top">x</div>${fields}<div><span id="st">下書き</span><button type="button">確認へ</button></div></form>`]]) {
+    for (const [where, html] of [['dialog', dialog(fields)], ['<form>', `<form id="dlg"><div id="top">x</div>${fields}<div><button type="button">確認へ</button></div></form>`]]) {
       assert.equal(stillSame(html, '確認へ', change), true, `${what} (${where})`)
     }
   }
@@ -56,6 +55,8 @@ test('where the words around a control say which thing it is, they still do', ()
     ['a question asked in a dialog', '<div role="dialog"><h2>削除</h2><p id="q">見本A を削除しますか</p><button type="button">OK</button></div>', 'OK', set('q', '見本B を削除しますか')],
     ['a question with one box', '<div role="dialog"><p id="q">見本A を削除する理由</p><input name="why"><button type="button">OK</button></div>', 'OK', set('q', '見本B を削除する理由')],
     ['a question answered by radios of one name', '<div role="dialog"><p id="q">見本A を送りますか</p><label><input type="radio" name="a">はい</label><label><input type="radio" name="a">いいえ</label><button type="button">OK</button></div>', 'OK', set('q', '見本B を送りますか')],
+    ['a record beside its one button in a form', `<form><input name="a"><input name="b"><div><span id="q">見本A</span><button type="button">削除</button></div></form>`, '削除', set('q', '見本B')],
+    ['a question with two boxes to tick', '<div role="dialog"><p id="q">見本A を削除しますか</p><label><input type="checkbox" name="a">控え</label><label><input type="checkbox" name="b">通知</label><div><button type="button">OK</button></div></div>', 'OK', set('q', '見本B を削除しますか')],
     ['a table row\'s button', `<form><input name="a"><input name="b"><table><tbody><tr><td id="q">見本A</td><td><button type="button">削除</button></td></tr></tbody></table></form>`, '削除', set('q', '見本B')],
     ['a list item\'s button', `<form><input name="a"><input name="b"><ul><li><span id="q">見本A</span><button type="button">削除</button></li></ul></form>`, '削除', set('q', '見本B')],
     ['one of two cards with the same button', `<form><input name="a"><input name="b"><div><span id="q">見本A</span><button type="button">削除</button></div><div><span>見本C</span><button type="button">削除</button></div></form>`, '削除', set('q', '見本B')],

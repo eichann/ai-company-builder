@@ -418,7 +418,14 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
     if (el.parentElement && el.parentElement.closest(ROW)) return null
     const around = el.parentElement ? el.parentElement.closest(BOUNDARY) : null
     const form = around || contextOf(el)
-    return form && form !== document.body && fieldsOf(form).length >= 2 ? form : null
+    // Boxes that are only ticked do not make a form: what they are ticked about is in the words.
+    if (!form || form === document.body || fieldsOf(form).filter(f => roleOf(f) !== 'checkbox').length < 2) return null
+    // The words right around it may name a record (a card with its one button): kept, unless they are the form's own, a
+    // field's (one field, nothing to press beside it) or a part of the form with fields of its own.
+    const near = contextOf(el)
+    if (!near || near.contains(form)) return form
+    const held = fieldsOf(near).length
+    return held >= 2 || (held === 1 && !near.querySelector('button, a[href], [role=button]')) ? form : null
   }
   const formWords = (el, form) => {
     const said = [clean(labelOf(form))]
