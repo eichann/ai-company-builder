@@ -82,10 +82,6 @@ export const BROWSER_WORDS = {
   none: 'いま開けるサイトはありません。',
   clearFailed: 'ログインを消せませんでした。もう一度お試しください。',
   notAllowed: 'このサイトは、いまは開けません。会社の設定が変わった可能性があります。',
-  /** The window refused a move while its page was on a company account screen (「ログインの時に移る先」). */
-  signInOff: 'ログインの途中で、登録していないアドレスへ移ろうとしたため、止めました。続けるには、管理者に「ログインの時に移る先」へ足してもらってください。',
-  /** The site itself redirected the window to an address not registered (often its login screen elsewhere). */
-  redirectOff: 'このサイトが、登録していないアドレスへ移ろうとしたため、止めました。会社のアカウントでログインするサイトなら、管理者に「ログインの時に移る先」を書いてもらってください。',
   /** An AI run could not start: the window is on a company account screen, or still moving. */
   signingIn: 'サイトの窓がログインの途中です。ログインが済んでから、もう一度頼んでください。',
   closeNotice: '閉じる',
@@ -331,6 +327,33 @@ export function onSignInHost(signIns: readonly BrowserSignInProvider[] | undefin
   let host: string | undefined
   try { host = normalizeBrowserHost(new URL(url).hostname) } catch { return false }
   return !!host && signIns.some(p => p.host === host)
+}
+
+/** A host longer than this is shown by its end, which says whose it is. */
+const SHOWN_HOST_MAX = 100
+const SHOWN_HOST_END = 80
+
+/**
+ * What the person is told when their window refused to move to `url` (a redirect, a link, a script of the page); which
+ * moves are refused is `windowNavigationAllowed`'s alone. Of the address only the host is ever said, in its one checked
+ * spelling (`normalizeBrowserHost` over the parsed address: ASCII, a name in other letters as punycode): a path or query can
+ * carry a token or a person's id. 「足してください」 only where adding the host is what would let it through.
+ * `onSignIn`: the page it was leaving is a company account screen.
+ */
+export function refusedMoveWords(state: Pick<BrowserWindowState, 'site' | 'signIns' | 'helpers'>, url: string, onSignIn: boolean): string {
+  let parsed: URL | null = null
+  try { parsed = new URL(url) } catch { /* said without a name */ }
+  const addable = parsed && parsed.protocol === 'https:' && parsed.port === '' && !parsed.username && !parsed.password
+  const host = addable ? normalizeBrowserHost(parsed!.hostname) : undefined
+  if (!host) return '開けない形のアドレスへ移ろうとしたため、止めました。管理者に相談してください。'
+  if (host === state.site?.host) return 'このサイトの、使えると決めた範囲の外のページへ移ろうとしたため、止めました。管理者に相談してください。'
+  const shown = `「${host.length > SHOWN_HOST_MAX ? `…${host.slice(-SHOWN_HOST_END)}` : host}」`
+  if (signInOf(state.signIns ?? [], url)) return `${shown}の、登録した範囲の外のページへ移ろうとしたため、止めました。管理者に「ログインの時に移る先」の範囲を確かめてもらってください。`
+  // A host the site already uses for its parts or a login helper cannot be written there (`parseBrowserSignIns`).
+  if (state.site?.assetHosts.includes(host) || state.helpers.some(h => h.host === host)) return `${shown}は別の使い方で登録してあるアドレスのため、そこへ移るのを止めました。管理者に相談してください。`
+  return onSignIn
+    ? `ログインの途中で、登録していないアドレス${shown}へ移ろうとしたため、止めました。続けるには、管理者に「ログインの時に移る先」へ足してもらってください。`
+    : `このサイトが、登録していないアドレス${shown}へ移ろうとしたため、止めました。会社のアカウントでログインするサイトなら、管理者に「ログインの時に移る先」へ足してもらってください。`
 }
 
 const SIGN_IN_READ_TYPES = new Set(['script', 'stylesheet', 'image', 'font', 'xhr', 'media', 'other'])

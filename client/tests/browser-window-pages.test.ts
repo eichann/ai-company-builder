@@ -571,9 +571,10 @@ void test('a number of one page is no element\'s of the next, nor of the window 
 })
 
 /** A drag or a key on a page of one button (1): what of it went in, by the window's own input and by the gate's connection. */
-async function handed(action: BrowserBrowseAction, o: { drags?: boolean; stops?: boolean; shut?: boolean; stuck?: boolean; late?: boolean; goneOn?: boolean; code?: (code: string) => unknown } = {}) {
+async function handed(action: BrowserBrowseAction, o: { drags?: boolean; stops?: boolean; shut?: boolean; stuck?: boolean; late?: boolean; goneOn?: boolean; zoom?: number; code?: (code: string) => unknown } = {}) {
   const w = await operated()
   page(w.contents, '/')
+  w.contents.zoom = o.zoom ?? 1
   const { world } = w.contents
   w.contents.world = code => {
     if (code.includes(browseDropScript(50, 60))) return !o.shut
@@ -617,6 +618,10 @@ void test('a drag is let go whatever happens: where it was meant, or outside the
     const up = cut.inputs.at(-1)!
     assert.deepEqual([cut.outcome, up.type, Number(up.x) < 0, of(cut.sent, 'dispatchDragEvent', 'type').includes('drop')], ['failed', 'mouseUp', true, false])
   }
+  // A zoomed window: every event of a drag, its release too, at the window's point; the page's own stay as they were.
+  const zoomed = await handed(drag, { drags: true, zoom: 2 })
+  assert.deepEqual([zoomed.inputs.at(0)!.x, zoomed.inputs.at(-1)!.type, zoomed.inputs.at(-1)!.x, zoomed.inputs.at(-1)!.y], [10, 'mouseUp', 100, 120])
+  assert.deepEqual(of(zoomed.sent, 'dispatchDragEvent', 'x'), [50, 50, 50])
   // A drag the page only tells of as it takes the release is ended, not left held.
   assert.deepEqual(of((await handed(drag, { late: true, stops: true })).sent, 'dispatchDragEvent', 'type'), ['dragCancel'])
   const shut = await handed(drag, { drags: true, shut: true })
@@ -1157,4 +1162,16 @@ void test('what a field offers to choose from is as its page says it at the writ
   assert.equal(await browse.enter(() => false, work), true)
   assert.deepEqual([...browse.choices!()], [], 'a new use knows none of it')
   w.window.close()
+})
+
+// Measured in Electron: sent 400,200 into a window at zoom 1.25, the page got 320,160 — a press checked on one thing landed
+// on another. A site's window keeps the zoom its member set (⌘+ / ⌘−).
+void test('a press is put where the page has the point, whatever the zoom of the window', async () => {
+  const w = await operated()
+  page(w.contents, '/')
+  w.contents.zoom = 1.25
+  await w.window.browse.snapshot()
+  assert.equal((await w.window.browse.act({ do: 'click', ref: 1 }, go())).outcome, 'ok')
+  assert.deepEqual(w.contents.inputs.map(i => [i.type, i.x, i.y]), ['mouseMove', 'mouseDown', 'mouseUp'].map(type => [type, Math.round(POINT.x * 1.25), Math.round(POINT.y * 1.25)]))
+  await w.window.browse.leave()
 })

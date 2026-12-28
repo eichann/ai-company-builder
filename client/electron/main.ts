@@ -1177,7 +1177,7 @@ const browserPlans = wireBrowserPlans(ipc, {
   windows: browser,
   stopped: companyId => browserAiStopped(agentControl.policy.stop(companyId)),
   connectors: { declarations: [lstep.declaration], checkers: lstep.checkers, readers: lstep.readers },
-  operator: () => browserOperatorOf(config.authMode()),
+  operator: () => browserOperatorOf(config.authMode(), config.load().helperModel),
   cliPath: () => claudeCli.path(),
   parentEnv: () => shellEnv.env(),
 })
@@ -1211,7 +1211,7 @@ const browserBrowseDeps = {
   // A window closed meanwhile opens again by itself while this app run holds the login (agent-browser.md "The window a run needs").
   openWindow: (companyId: string, host: string, signal: AbortSignal) => browser.windowForRun(companyId, host, signal),
   api: browserLoginWaits.watching(browserRunsHttp),
-  operator: () => browserOperatorOf(config.authMode()),
+  operator: () => browserOperatorOf(config.authMode(), config.load().helperModel),
   cliPath: () => claudeCli.path(),
   parentEnv: () => shellEnv.env(),
   busyWindows: browserPlans.busyWindows,
@@ -1244,7 +1244,7 @@ const seenOnSite = createSeenOnSite({
     openPage: (companyId, host, at, signal) => browser.lookWindow(companyId, host, at, signal),
     windowOpen: (companyId, host) => browser.windowOpen(companyId, host),
     api: browserRunsHttp,
-    operator: () => browserOperatorOf(config.authMode()),
+    operator: () => browserOperatorOf(config.authMode(), config.load().helperModel),
     cliPath: () => claudeCli.path(),
     parentEnv: () => shellEnv.env(),
     busyWindows: browserPlans.busyWindows,
@@ -1320,7 +1320,7 @@ const browserWorks = wireBrowserWork({
   registered: (companyId, host) => browser.siteNow(companyId, host) !== null,
   openWindow: (companyId, host, signal) => browser.windowForRun(companyId, host, signal),
   api: browserLoginWaits.watching(browserRunsHttp),
-  operator: () => browserOperatorOf(config.authMode()),
+  operator: () => browserOperatorOf(config.authMode(), config.load().helperModel),
   cliPath: () => claudeCli.path(),
   parentEnv: () => shellEnv.env(),
   // A Skill's steps from the member's own company folder, or the server's when this PC has none yet (the name is a valid Skill name; every path through the allowed roots).
@@ -1353,7 +1353,7 @@ const browserLists = wireBrowserLists({
   store: browserListStore,
   match: wireChoiceMatch({
     aiSwitch: browserAiSwitch, stopped: companyId => browserAiStopped(agentControl.policy.stop(companyId)),
-    operator: () => browserOperatorOf(config.authMode()), cliPath: () => claudeCli.path(), parentEnv: () => shellEnv.env(),
+    operator: () => browserOperatorOf(config.authMode(), config.load().helperModel), cliPath: () => claudeCli.path(), parentEnv: () => shellEnv.env(),
   }),
   changed: companyId => appWindow.send('browserLines:waitingChanged', { companyId }),
 })

@@ -43,7 +43,7 @@ import { browserStartUrl, type BrowserSiteSetting } from '../../shared/core/brow
 import type { BrowserSignInProvider } from '../../shared/core/browser-sign-ins'
 import { exploreAddressProblem, type BrowserLoginHelper } from '../../shared/core/plugin-browser-declaration'
 import {
-  BROWSER_WORDS, foreignFrameCount, isReadMethod, navigationAllowed, offSite, onSignInHost, type BrowserReadDecider, type BrowserWindowMode,
+  BROWSER_WORDS, foreignFrameCount, isReadMethod, navigationAllowed, offSite, onSignInHost, refusedMoveWords, type BrowserReadDecider, type BrowserWindowMode,
 } from '../shared/browser-operation'
 import type { BrowserGateDecision, BrowserPreviewSurface, BrowserRunSurface, BrowserSessionRequest } from '../shared/browser-runner'
 import type { BrowserShell, BrowserWindowHandle, BrowserWindowSpec } from './features/browser/controller'
@@ -198,12 +198,24 @@ export function createBrowserWindowShell(options: {
       const pageDebugger = createPageDebugger(contents, state, refuse, { onRecordingEnded: () => { if (!win.isDestroyed()) win.setTitle(`${BROWSER_WORDS.section} — ${spec.site.host}`) } })
       signIn.reached = () => pageDebugger.endForSignIn()
       let lastNotice = 0
+      // Told while the person was not in the window (a first load's redirect comes before the window is on the screen): the
+      // notification may never be seen, so it is said over the window as they get to it, unless another page opened meanwhile.
+      let unseen: string | null = null
       signIn.refused = words => {
         const now = Date.now()
-        if (win.isDestroyed() || now - lastNotice < SIGN_IN_NOTICE_MS) return
+        if (win.isDestroyed()) return
+        // The latest is what is kept for them, also one not told now.
+        unseen = win.isFocused() ? null : words
+        if (now - lastNotice < SIGN_IN_NOTICE_MS) return
         lastNotice = now
         tell(win, words)
       }
+      win.on('focus', () => {
+        const words = unseen
+        unseen = null
+        if (words !== null && state.mode === 'human') tell(win, words)
+      })
+      contents.on('did-navigate', () => { unseen = null })
       const closed = () => state.contentsId !== contentsId || win.isDestroyed() || !state.site
       let browsing = false
       const browseReady = () => browsing && !closed() && !contents.isDestroyed() && state.mode === 'ai' && state.aiGateReady
@@ -523,7 +535,7 @@ export function createBrowserWindowShell(options: {
       let actedOnPage = false
       /** Why the page did not open, only when it is known: the site asked for a login, or sent the window to an address not registered. */
       const whyNotOpened = (): string => (signIn.refusedTarget === null ? ''
-        : onSignInHost(state.signIns, signIn.refusedTarget) ? SITE_ASKED_LOGIN : BROWSER_WORDS.redirectOff)
+        : onSignInHost(state.signIns, signIn.refusedTarget) ? SITE_ASKED_LOGIN : refusedMoveWords(state, signIn.refusedTarget, false))
       /** The window goes instead of being handed back with its page (its login stays: the next run opens it again), and the person is told. */
       const closeInstead = () => {
         log.warn('[browser] the page could not be loaded afresh around the operator; the window is closed')
@@ -731,6 +743,8 @@ export function createBrowserWindowShell(options: {
             const appStopped = [...stoppedNow]
             stoppedNow.clear()
             const window = pages.newlyShown()
+            // The one lasting trace of why nothing was done (a run's answers are not kept): fixed words only, nothing of the page.
+            if (r.outcome !== 'ok' || appStopped.length > 0) log.warn(`[browser] an action was not done as asked (do=${action.do} outcome=${r.outcome} why=${r.why ?? '-'} stopped=${appStopped.join(',') || '-'})`)
             return { ...r, ...(dialogs.length > 0 ? { dialogs } : {}), ...(appStopped.length > 0 ? { appStopped } : {}), ...(window ? { window } : {}) }
           }
           const failed = () => result({ outcome: 'failed' })

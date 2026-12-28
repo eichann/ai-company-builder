@@ -37,7 +37,7 @@ type RealInput =
 export interface InputPage {
   /** The operator still has the window, nothing stopped the action, and this page, not gone on to another, is the one shown. */
   still(): boolean
-  readonly contents: { isDestroyed(): boolean; sendInputEvent(event: RealInput): void }
+  readonly contents: { isDestroyed(): boolean; sendInputEvent(event: RealInput): void; getZoomFactor(): number }
   readonly debugger: {
     command(method: string, params: Record<string, unknown>): Promise<boolean>
     /** Told of each thing of this name the page's connection says, until the answer is called. */
@@ -49,10 +49,20 @@ export interface InputPage {
  * All of `events` in this one call, or none (false) when the page is not the one aimed at any more. A page that went at one
  * of them (a press may close its window) is asked nothing more; what went down comes up whatever else happens at it.
  */
-function enter({ contents, still }: InputPage, events: readonly RealInput[]): boolean {
-  if (!still()) return false
-  for (const event of events) if (!contents.isDestroyed()) contents.sendInputEvent(event)
+function enter(page: InputPage, events: readonly RealInput[]): boolean {
+  if (!page.still()) return false
+  for (const event of events) send(page, event)
   return true
+}
+
+/** One event into the page, while it is there. */
+function send({ contents }: InputPage, event: RealInput): void {
+  if (contents.isDestroyed()) return
+  // A point is the caller's in the page's CSS pixels; the shell takes it in the window's, which a zoomed window (⌘+ / ⌘−,
+  // kept per site) makes another: unscaled, the press lands on something other than what was checked.
+  const zoom = contents.getZoomFactor()
+  const placed = (event: RealInput): RealInput => ('x' in event ? { ...event, x: Math.round(event.x * zoom), y: Math.round(event.y * zoom) } : event)
+  contents.sendInputEvent(placed(event))
 }
 
 /** A real press of the page's own input (trusted, as a person's) at a point of its viewport. */
@@ -118,8 +128,8 @@ export async function dragAt(page: InputPage, from: Point, to: Point, open: () =
       if (known && !done) await drag('dragCancel', from)
       const at = done ? to : OUTSIDE
       if (!page.contents.isDestroyed()) {
-        if (!done) page.contents.sendInputEvent({ type: 'mouseMove', ...at, button: 'left', modifiers: HELD })
-        page.contents.sendInputEvent({ type: 'mouseUp', ...at, button: 'left', clickCount: 1 })
+        if (!done) send(page, { type: 'mouseMove', ...at, button: 'left', modifiers: HELD })
+        send(page, { type: 'mouseUp', ...at, button: 'left', clickCount: 1 })
         over = await taken(page, at, false)
         // A drag the page only told of as it took the release is ended too.
         if (!known && carried !== null) await drag('dragCancel', from)

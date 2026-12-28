@@ -5,6 +5,7 @@ import fs from 'fs'
 import { atomicWrite } from '../chat-history-store'
 import type { AuthMode } from '../../shared/agent'
 import type { PermissionMode } from '../../shared/permission-mode'
+import type { ClaudeModelId } from '../../shared/agents/registry'
 
 export interface AppConfig {
   /**
@@ -17,6 +18,8 @@ export interface AppConfig {
   anthropicApiKeyEncrypted?: string
   authMode?: AuthMode
   permissionMode?: PermissionMode
+  /** The helper jobs' model (「裏で働くAIのモデル」): unset means the registry default. */
+  helperModel?: ClaudeModelId
   serverUrl?: string
   docbaseCookie?: string
   /** Extra environment variable names passed to AI processes (agents/agent-env.ts). */

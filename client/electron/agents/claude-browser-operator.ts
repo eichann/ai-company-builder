@@ -29,6 +29,7 @@ import {
 } from '../../shared/browser-operator'
 import { operatorSessionMaterial, operatorSessionShows, operatorSightAfter, withoutPicture, type OperatorSight } from '../../shared/browser-operator-session'
 import { isFullPath, isProgramFile, neverRan, onInputRefused, startHostProcess, stopHostProcess } from '../host-process'
+import { isClaudeModelUnavailableText } from './model-unavailable'
 
 /** The CLI fixed for one request: its real path and the folders its PATH needs. */
 export interface BrowserOperatorCli {
@@ -181,6 +182,7 @@ export function readOperatorMessage(
   if (m.type === 'result') {
     if (m.is_error || m.subtype !== 'success' || typeof m.result !== 'string') {
       const text = typeof m.result === 'string' ? m.result : ''
+      if (isClaudeModelUnavailableText(text)) return 'model-unavailable'
       return /log ?in|authenticat|api key/i.test(text) ? 'not-signed-in' : 'bad-answer'
     }
     state.text = m.result

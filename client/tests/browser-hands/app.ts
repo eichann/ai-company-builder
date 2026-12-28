@@ -94,6 +94,11 @@ async function main() {
   said.cut = [await cut, await took()]
   stopped = false
   pressAt(page, 370, 180); said.after = await took()
+  // Zoomed (⌘+, kept per site): a drag's points are still the page's own.
+  win.webContents.setZoomFactor(1.25)
+  await wait(300); await took()
+  said.zoomed = [await dragAt(page, { x: 370, y: 180 }, { x: 600, y: 300 }, open), await took(), await dragAt(page, { x: 380, y: 30 }, { x: 550, y: 50 }, open), await took()]
+  win.webContents.setZoomFactor(1)
   said.app = { menu, focused: win.isFocused(), clipboardSame: await clipboard.readText() === copied }
   finish(said)
 }

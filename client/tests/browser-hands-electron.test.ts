@@ -50,6 +50,8 @@ test('a drag selects words, slides and carries; one that may not be dropped or i
   assert.ok(!(r.cut as [boolean, string[]])[1].includes('up 600,300'))
   // Nothing is left held down: the press after them is an ordinary one.
   assert.deepEqual(r.after, ['held', 'up 370,180'])
+  const [slid, slidSaid, took, tookSaid] = r.zoomed as [boolean, string[], boolean, string[]]
+  assert.deepEqual([slid, slidSaid, took, tookSaid.filter(l => l.startsWith('drop'))], [true, ['held', 'up 600,300'], true, ['drop 札']])
 })
 
 test('nothing of it reaches the app\'s menu, the clipboard or the keyboard\'s focus', { skip }, () => {
