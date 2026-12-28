@@ -12,12 +12,13 @@ import { readBrowserPageSnapshot } from '../shared/browser-browse'
 const HOST = 'app.example.test'
 
 /** The page looked at, changed, and asked whether the control of this name is still what was seen. jsdom has no layout: everything shown has a box. */
-function stillSame(body: string, name: string, change: (d: Document) => void, nth = 0): boolean {
+function stillSame(body: string, name: string, change: (d: Document) => void, nth = 0, before?: (d: Document) => void): boolean {
   const w = new JSDOM(`<!doctype html><html><body>${body}</body></html>`, { runScripts: 'outside-only', url: `https://${HOST}/form` }).window
   Object.defineProperty(w.HTMLElement.prototype, 'innerText', { get(this: HTMLElement) { return this.textContent } })
   w.Element.prototype.getBoundingClientRect = () => ({ x: 10, y: 10, left: 10, top: 10, right: 210, bottom: 40, width: 200, height: 30 }) as DOMRect
   w.Element.prototype.getClientRects = function () { return [(this as Element).getBoundingClientRect()] as unknown as DOMRectList }
   w.document.elementFromPoint = () => null
+  before?.(w.document)
   const page = readBrowserPageSnapshot(w.eval(BROWSER_SNAPSHOT_SCRIPT), HOST)!
   const found = page.elements.filter(e => e.name === name)[nth]
   assert.ok(found, `no control named ${name}`)
@@ -68,4 +69,11 @@ test('where the words around a control say which thing it is, they still do', ()
     ['the control\'s own words', dialog(fields), '確認へ', d => { d.querySelector('button')!.textContent = '削除' }],
   ]
   for (const [what, html, name, change] of kept) assert.equal(stillSame(html, name, change), false, what)
+})
+
+test('a form whose field is named like one of its methods is still looked at', () => {
+  // A browser puts such a field in the method's place on the form; jsdom does not, so it is put there here.
+  const html = `<form id="dlg"><input name="a"><input name="b"><button type="button">確認へ</button></form>`
+  const shadow = (w: any) => { for (const m of ['querySelectorAll', 'querySelector', 'contains']) Object.defineProperty(w.getElementById('dlg'), m, { value: w.querySelector('input'), configurable: true }) }
+  assert.equal(stillSame(html, '確認へ', () => {}, 0, shadow), true)
 })

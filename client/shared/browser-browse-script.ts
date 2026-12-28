@@ -409,9 +409,11 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
   const BOUNDARY = 'form, dialog, [role=dialog], [role=alertdialog], [aria-modal="true"]'
   const HEADING = ['h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'legend', '[role=heading]'].map(h => ':scope > ' + h + ', :scope > * > ' + h).join(', ')
   // Its fields, a group of radios as the one question it is.
+  // Asked through the prototype: a form's field named like a method stands in its place on the form itself.
+  const allOf = (el, selector) => Element.prototype.querySelectorAll.call(el, selector)
   const fieldsOf = form => {
     const found = new Map()
-    for (const f of form.querySelectorAll(FILLS)) if (visible(f)) found.set(f.getAttribute('type') === 'radio' && f.getAttribute('name') ? 'radio ' + f.getAttribute('name') : f, f)
+    for (const f of allOf(form, FILLS)) if (visible(f)) found.set(f.getAttribute('type') === 'radio' && f.getAttribute('name') ? 'radio ' + f.getAttribute('name') : f, f)
     return Array.from(found.values())
   }
   const formOf = el => {
@@ -423,13 +425,14 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
     // The words right around it may name a record (a card with its one button): kept, unless they are the form's own, a
     // field's (one field, nothing to press beside it) or a part of the form with fields of its own.
     const near = contextOf(el)
-    if (!near || near.contains(form)) return form
+    if (!near || Node.prototype.contains.call(near, form)) return form
     const held = fieldsOf(near).length
-    return held >= 2 || (held === 1 && !near.querySelector('button, a[href], [role=button]')) ? form : null
+    return held >= 2 || (held === 1 && !allOf(near, 'button, a[href], [role=button]').length) ? form : null
   }
   const formWords = (el, form) => {
-    const said = [clean(labelOf(form))]
-    for (let p = el.parentElement; p; p = p === form ? null : p.parentElement) for (const h of p.querySelectorAll(HEADING)) said.push(textOf(h))
+    const titled = (attrOf(form, 'aria-labelledby') || '').split(/\s+/).map(id => id && document.getElementById(id))
+    const said = [clean(attrOf(form, 'aria-label') || titled.map(n => (n ? textOf(n) : '')).join(' '))]
+    for (let p = el.parentElement; p; p = p === form ? null : p.parentElement) for (const h of allOf(p, HEADING)) said.push(textOf(h))
     // Of the fields, what they are alone: never a label (a count may stand in it), what they hold or what they offer.
     return JSON.stringify([said, fieldsOf(form).map(f => [f.tagName, f.getAttribute('type'), f.getAttribute('name')])])
   }
