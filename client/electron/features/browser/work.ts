@@ -55,7 +55,8 @@ import { isOwnWordsFragment, type OwnWords } from '../../../shared/own-words'
 import type { ChoiceQuestion, ChoiceResult } from '../../../shared/choice-prompt'
 import { createFrameWriter, type FrameWriteRecord, type PressAsk, type PromiseAsk, type WriterApplication, type WriterPress, type WriterPromise } from './frame-writes'
 import { BROWSER_PRESS_HOLD_MS } from '../../../../shared/core/browser-press'
-import { pressValueShowable, WORK_VALUE_ASK, workPlanPromiseValues, workValueQuestion } from '../../../shared/browser-frame-writes'
+import type { WorkTried } from '../../../shared/browser-work-tried'
+import { pressValueShowable, WORK_VALUE_ASK, WORK_WRITE_WHY_WORDS, workPlanPromiseValues, workValueQuestion } from '../../../shared/browser-frame-writes'
 import { browserPromiseState, browserPromiseValueKey, buildBrowserRunPromise, type BrowserRunPromiseAddition, type BrowserRunPromiseInput } from '../../../../shared/core/browser-run-promise'
 import { createWorkCards, stopAsks, type KeptRequest, type WorkCard, type WorkCardsDeps, type WorkRequest } from './work-cards'
 import { isStopAnswer, lastTouched } from '../../../shared/browser-stop-answer'
@@ -549,9 +550,10 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         }
         // The preview's run must have let the domain go before the frames run starts (one lock across both, Codex review).
         if (!previewFinished.ok) return said(W.offline)
+        const tried: WorkTried = { phase: 'preview', last: previewed.last ?? null, ...(previewed.sendsStopped ? { stopped: true as const } : {}) }
         const withFrames = (words: string) => said(previewed.framesUnread ? `${words}\n${FRAMES_UNREAD_FOR_AI}` : words)
-        if (previewed.kind === 'end') return withFrames(workWordsForAi(previewed.end, input.items, [], [], false, [], buttons))
-        if (previewed.answer.do === 'stop') return withFrames(workWordsForAi({ kind: 'stopped', why: previewed.answer.why }, input.items, previewed.answer.unread, [], asked, [], buttons))
+        if (previewed.kind === 'end') return withFrames(workWordsForAi(previewed.end, input.items, [], [], false, [], buttons, false, tried))
+        if (previewed.answer.do === 'stop') return withFrames(workWordsForAi({ kind: 'stopped', why: previewed.answer.why }, input.items, previewed.answer.unread, [], asked, [], buttons, false, tried))
         if (previewed.answer.do !== 'plan') return said(W.failed)
         plan = previewed.answer
         // The page it opened on showed no account: the one it ended on. Neither does: the work's own first reading decides.
@@ -888,7 +890,9 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       // A heading the page it ended on no longer shows, read off the one right after the send, was read.
       const unread = answer && answer.do !== 'plan' ? answer.unread.filter(n => (pageValues.get(n - 1)?.value.kind ?? 'unsure') === 'unsure') : []
       if (worked.kind === 'refused') return said(worked.words)
-      const wordsFor = (onward: boolean) => workWordsForAi(end, input.items, unread, unreadAddresses, stopAsks(next), forAi, up.buttons(), onward)
+      const refusedFor = records.filter(r => r.outcome === 'refused').at(-1)?.why
+      const lastTried: WorkTried = { phase: 'work', last: worked.last ?? null, ...(refusedFor ? { stopped: WORK_WRITE_WHY_WORDS[refusedFor] } : {}) }
+      const wordsFor = (onward: boolean) => workWordsForAi(end, input.items, unread, unreadAddresses, stopAsks(next), forAi, up.buttons(), onward, lastTried)
       // What the consultation's next site may need goes on by reference: the numbers the site answered (their source is the
       // app's word, never the answer's text), and the headings' values off the page.
       const toCarry = [...forAi.map((r): { label: string; read: Pointed } => ({ label: r.label, read: { value: { kind: 'code', value: r.value }, line: r.asSent ? CARRIED_WORDS.answeredAsSent : CARRIED_WORDS.answered } })), ...seen]
