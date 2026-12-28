@@ -271,17 +271,23 @@ const CLAUDE_MODELS = [
 
 export type ClaudeModelId = typeof CLAUDE_MODELS[number]['id']
 
-/** Whether the value is one of Claude Code's registry model keys. */
-export function isClaudeModelId(value: unknown): value is ClaudeModelId {
-  return typeof value === 'string' && CLAUDE_MODELS.some(model => model.id === value)
+/**
+ * What 「裏で働くAIのモデル」 offers for an agent ([] = no such choice): its models that name an exact version. A bare
+ * alias (`sonnet`, `haiku`) is left out — the browser operator's closed start refuses a model named otherwise than it
+ * was asked for (shared/browser-operator.ts `operatorInitProblem`).
+ */
+export function helperModelChoices(agent: AgentDescriptor): readonly AgentModel[] {
+  return agent.defaultHelperModel ? agent.models.filter(model => model.cliModel.startsWith('claude-')) : []
+}
+
+/** Whether the value is one of Claude Code's helper choices. */
+export function isClaudeHelperModel(value: unknown): value is ClaudeModelId {
+  return helperModelChoices(CLAUDE_CODE).some(model => model.id === value)
 }
 
 /** The helper setting's model key: the stored choice, or the registry default when unset or no longer offered. */
 export function normalizeClaudeHelperModel(value: unknown): ClaudeModelId {
-  if (isClaudeModelId(value)) return value
-  const configured = CLAUDE_CODE.defaultHelperModel
-  if (!configured) throw new Error('Claude helper model default missing from the registry')
-  return configured
+  return isClaudeHelperModel(value) ? value : CLAUDE_HELPER_MODEL_KEY
 }
 
 /** UI model key → exact CLI `--model` string; anything unknown passes through (an id the CLI knows). */

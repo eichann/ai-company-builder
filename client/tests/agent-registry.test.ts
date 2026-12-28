@@ -44,13 +44,9 @@ test('Claude Code: xhigh is demoted to high where the CLI model does not take it
 })
 
 test('per-feature models are unchanged', () => {
-  // The jobs that never see the member's choice run on the model every account has, not the chat's default: a member who
-  // moved the chat to it (their organisation cannot use the default) would otherwise keep losing them (2026-12-23).
-  const claude = AGENTS['claude-code']
-  const everyAccount = claude.models.find(m => m.id === claude.fallbackModel)!.cliModel
-  for (const job of ['webReader', 'secondOpinion', 'browserOperator'] as const) assert.equal(claude.tasks[job], everyAccount, job)
-  // The Web reader and a second opinion: Claude on a strong Opus; Codex on its catalog default (owner decision 2026-10-29).
-  assert.deepEqual(AGENTS['claude-code'].tasks, { chat: 'claude-sonnet-5-6', title: 'haiku', commitMessage: 'haiku', voice: 'haiku', writingStyle: 'haiku', tomariMemo: 'haiku', handoff: 'haiku', webReader: 'claude-opus-5-5[1m]', secondOpinion: 'claude-opus-5-5[1m]', browserOperator: 'claude-opus-5-5[1m]' })
+  // The helper jobs start on Sonnet 5.6 (owner request 2026-12-28); the member's choice and the redo on
+  // `fallbackModel` are tests/helper-model.test.ts. Codex keeps its catalog default (owner decision 2026-10-29).
+  assert.deepEqual(AGENTS['claude-code'].tasks, { chat: 'claude-sonnet-5-6', title: 'haiku', commitMessage: 'haiku', voice: 'haiku', writingStyle: 'haiku', tomariMemo: 'haiku', handoff: 'haiku', webReader: 'claude-sonnet-5-6', secondOpinion: 'claude-sonnet-5-6', browserOperator: 'claude-sonnet-5-6' })
   assert.deepEqual(AGENTS.codex.tasks, { commitMessage: 'gpt-5.6-luna', voice: 'gpt-5.6-luna', writingStyle: 'gpt-5.6-luna', tomariMemo: 'gpt-5.6-luna', handoff: 'gpt-5.6-luna' })
   assert.deepEqual(AGENTS['api-key'].tasks, {
     chat: 'claude-sonnet-5-6', title: 'claude-haiku-4-5-20251001',

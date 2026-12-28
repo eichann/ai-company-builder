@@ -243,7 +243,7 @@ export function secondOpinionMessage(target: AgentId, code: SecondOpinionErrorCo
   const failed = SECOND_OPINION_FAILED(target)
   switch (code) {
     case 'unavailable': return `${name} がこの PC で使えないので聞けませんでした（${name} が入っていないか、ログインしていません）。そのことをメンバーに一言伝えてください。もう一度呼ばないでください。`
-    case 'model-unavailable': return `${failed}${name} のアカウントでは、裏で働く AI のモデルを使えませんでした。相談の設定でほかのモデルを選ぶよう、メンバーに伝えてください。`
+    case 'model-unavailable': return `${failed}${name} のアカウントでは、裏で働く AI のモデルを使えませんでした。「認証設定」の「裏で働くAIのモデル」でほかのモデルを選ぶよう、メンバーに伝えてください。`
     case 'timeout': return `${failed}時間切れになりました（${SECOND_OPINION_LIMITS.timeoutMs / 60_000}分）。そのことをメンバーに伝えてください。`
     case 'cancelled': return `${failed}止めました。`
     case 'limited': return `${failed}${name} の利用上限に達しているようです。しばらくしてから聞くよう、メンバーに伝えてください。`

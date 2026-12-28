@@ -3,9 +3,11 @@ import type { AuthMode, CodexStatus } from '../../../../shared/agent'
 import type { ApiKeyStatus, ClaudeCodeStatus } from '../../../../shared/ipc-contract'
 import { ClaudeSignInCard } from './ClaudeSignInCard'
 import { DEFAULT_PERMISSION_MODE, type PermissionMode } from '../../../../shared/permission-mode'
+import { AGENTS, helperModelChoices } from '../../../../shared/agents/registry'
+import type { AIModel } from '../../../shared/lib/aiModels'
 import { VoiceShortcutSettings } from '../../voice/components/VoiceShortcutSettings'
-import { getApiKeyStatus, getCodexStatus, getPermissionMode, saveApiKey, saveAuthMode, savePermissionMode } from '../api'
-import { useState, useEffect, useRef } from 'react'
+import { getApiKeyStatus, getCodexStatus, getHelperModel, getPermissionMode, saveApiKey, saveHelperModel, saveAuthMode, savePermissionMode } from '../api'
+import { useState, useEffect, useRef, useId } from 'react'
 import { useTranslation } from 'react-i18next'
 import { GearSix, Check, Lightning, CaretDown } from '@phosphor-icons/react'
 import { PRIMARY_ACTION } from '../../../shared/ui/buttonStyles'
@@ -36,6 +38,7 @@ interface AuthSettingsProps {
 export function AuthSettings({ authMode: initialAuthMode, claudeCodeAvailable, claudeStatus, claudeRoot, onRecheck, onClose }: AuthSettingsProps) {
   const { t } = useTranslation()
   const [authMode, setAuthMode] = useState<AuthMode>(initialAuthMode)
+  const helperModelId = useId()
   const [codexStatus, setCodexStatus] = useState<CodexStatus | null>(null)
   const [checkingCodex, setCheckingCodex] = useState(false)
   const [saveError, setSaveError] = useState('')
@@ -55,11 +58,16 @@ export function AuthSettings({ authMode: initialAuthMode, claudeCodeAvailable, c
   // Only persist a mode the user actually picked, so an unset mode keeps following the default.
   const loadedPermissionModeRef = useRef<PermissionMode | null>(null)
 
+  // Nothing is chosen until the saved value is read: the field is not offered with a guess in it.
+  const [helperModel, setHelperModel] = useState<AIModel | null>(null)
+  const loadedHelperModelRef = useRef<AIModel | null>(null)
+
   const keyLoadedRef = useRef(false)
   if (!keyLoadedRef.current) {
     keyLoadedRef.current = true
     loadCurrentKey()
     loadPermissionMode()
+    loadHelperModel()
   }
 
   async function loadCurrentKey() {
@@ -70,6 +78,12 @@ export function AuthSettings({ authMode: initialAuthMode, claudeCodeAvailable, c
     const mode = await getPermissionMode()
     loadedPermissionModeRef.current = mode
     setPermissionMode(mode)
+  }
+
+  async function loadHelperModel() {
+    const model = await getHelperModel()
+    loadedHelperModelRef.current = model
+    setHelperModel(model)
   }
 
   async function handleSave() {
@@ -84,6 +98,7 @@ export function AuthSettings({ authMode: initialAuthMode, claudeCodeAvailable, c
       }
       await saveAuthMode(authMode)
       if (permissionMode !== loadedPermissionModeRef.current) await savePermissionMode(permissionMode)
+      if (helperModel && helperModel !== loadedHelperModelRef.current) await saveHelperModel(helperModel)
       onClose()
     } catch (error) {
       setSaveError(error instanceof Error ? error.message : String(error))
@@ -239,6 +254,25 @@ export function AuthSettings({ authMode: initialAuthMode, claudeCodeAvailable, c
           <p className="text-small text-warning-text">
             この PC に Git for Windows が入っていないため、AI はコマンドを使う作業ができません（ファイルの読み書きはできます）。必要なときは、管理者に相談して入れてもらい、アプリを開き直してください。
           </p>
+        )}
+
+        {/* The model of the helper AIs, for an agent that offers the choice */}
+        {helperModelChoices(AGENTS[authMode]).length > 0 && claudeCodeAvailable && helperModel && (
+          <div className="space-y-2 pt-2 animate-fade-in">
+            <label htmlFor={helperModelId} className="block text-xs font-medium tracking-wide uppercase text-text-muted">
+              裏で働くAIのモデル
+            </label>
+            <select
+              id={helperModelId}
+              value={helperModel}
+              onChange={(e) => setHelperModel(e.target.value as AIModel)}
+              aria-describedby={`${helperModelId}-note`}
+              className="w-full bg-bg border border-border-control rounded-control px-3 py-2 text-sm text-text focus:outline-none focus:border-focus-border"
+            >
+              {helperModelChoices(AGENTS[authMode]).map(m => <option key={m.id} value={m.id}>{m.label}</option>)}
+            </select>
+            <p id={`${helperModelId}-note`} className="text-xs text-text-muted">ブラウザの操作や調べものなど、裏で手伝う AI に使います。使えないアカウントでは、別のモデルに切り替えます。</p>
+          </div>
         )}
 
         {/* Permission Mode Toggle (Claude Code mode only) */}

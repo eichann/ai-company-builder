@@ -5,7 +5,7 @@
 //   config:*, codex:status
 
 import type { CodexStatus } from '../../../shared/agent'
-import { isAgentId, isClaudeModelId, normalizeClaudeHelperModel, type ClaudeModelId } from '../../../shared/agents/registry'
+import { isAgentId, isClaudeHelperModel, normalizeClaudeHelperModel, type ClaudeModelId } from '../../../shared/agents/registry'
 import { normalizePermissionMode, PERMISSION_MODES, type PermissionMode } from '../../../shared/permission-mode'
 import { normalizePassthroughNames, refusedPassthroughNames } from '../../agents/agent-env'
 import type { IpcRegistrar } from '../../ipc/registrar'
@@ -87,7 +87,7 @@ export function registerSettingsIpc(ipc: IpcRegistrar, deps: SettingsDeps): void
   ipc.handle('config:getHelperModel', () => normalizeClaudeHelperModel(config.load().helperModel))
 
   ipc.handle('config:setHelperModel', (_, model: ClaudeModelId) => {
-    if (!isClaudeModelId(model)) return false
+    if (!isClaudeHelperModel(model)) return false
     const current = config.load()
     current.helperModel = model
     config.save(current)

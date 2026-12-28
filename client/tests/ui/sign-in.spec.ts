@@ -220,3 +220,21 @@ test('the AI settings say that Git for Windows is missing, only with Claude Code
     await expect(line).toHaveCount(0)
   }
 })
+
+test('the AI settings offer one model for the helper AIs, saved only when the member changes it', async ({ page }) => {
+  await openPreview(page, 'sign-in', { screen: 'chat-settings' })
+  const field = page.getByLabel('裏で働くAIのモデル')
+  await expect(field).toHaveValue('sonnet-5-6')
+  await expect(page.getByText('ブラウザの操作や調べものなど、裏で手伝う AI に使います。使えないアカウントでは、別のモデルに切り替えます。')).toBeVisible()
+  const saved = async () => (await calls(page)).filter(c => c[0] === 'setHelperModel')
+  await page.getByRole('button', { name: '保存' }).click()
+  await expect(page.getByRole('button', { name: '保存' })).toBeEnabled()
+  expect(await saved()).toEqual([])
+  await field.selectOption({ label: 'Opus 5.5' })
+  await page.getByRole('button', { name: '保存' }).click()
+  await expect.poll(saved).toEqual([['setHelperModel', 'opus-5-5']])
+  // An agent with no such choice has no field.
+  await openPreview(page, 'sign-in', { screen: 'chat-settings', mode: 'codex' })
+  await expect(page.getByRole('button', { name: '保存' })).toBeVisible()
+  await expect(field).toHaveCount(0)
+})
