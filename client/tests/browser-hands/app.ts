@@ -57,7 +57,7 @@ async function main() {
     return js('f.value')
   }
   // Only compared: what is on this computer's clipboard is neither written over nor kept.
-  const copied = clipboard.readText()
+  const copied = await clipboard.readText()
   const said: Record<string, unknown> = {}
   said.all = await text('one\ntwo', 7, ['Mod+A'])
   said.cleared = await text('one\ntwo', 7, ['Mod+A', 'Backspace'], '')
@@ -83,7 +83,7 @@ async function main() {
   said.cut = [await cut, await took()]
   stopped = false
   pressAt(page, 370, 180); said.after = await took()
-  said.app = { menu, focused: win.isFocused(), clipboardSame: clipboard.readText() === copied }
+  said.app = { menu, focused: win.isFocused(), clipboardSame: await clipboard.readText() === copied }
   finish(said)
 }
 void app.whenReady().then(main).catch(error => finish({ error: String(error?.stack ?? error) }))
