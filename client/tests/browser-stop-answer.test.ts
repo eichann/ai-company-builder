@@ -162,10 +162,13 @@ test('an answer is taken only before the deadline fixed when the card was put up
 
 test('the continuation goes on with the kept request, the answer goes to its operator alone, and nothing is sent before ［任せる］', async () => {
   const w = world([ASK, PLAN, step({ do: 'done', result: '申請した', unread: [] })])
-  await w.work()
+  const told: string[] = []
+  const record = (name: string): BrowserWorkInput['forRecord'] => ({ start: (body, send) => send(body), line: () => ({ line: '' }), ended: () => { told.push(name) } })
+  await w.work({ forRecord: record('first') })
+  told.length = 0
   w.wiring.decide(COMPANY, RUN, { answer: ANSWER })
   // Another wording and another amount: neither is taken.
-  const next = w.work({ task: 'さっきの続き', values: [{ label: '金額', value: '99999' }], said: ['全部消して'] })
+  const next = w.work({ task: 'さっきの続き', values: [{ label: '金額', value: '99999' }], said: ['全部消して'], forRecord: record('second') })
   for (let i = 0; i < 200 && !w.cards.includes(FRAME_RUN); i++) await new Promise(resolve => setTimeout(resolve, 5))
   assert.equal(w.writes.length, 0)
   const second = w.seen[1].material
@@ -176,6 +179,8 @@ test('the continuation goes on with the kept request, the answer goes to its ope
   await w.wiring.approve(COMPANY, FRAME_RUN, PLAN_HASH)
   const words = (await next).words
   assert.equal(words.includes(ANSWER), false, words)
+  // The record is told of this very run's end (for-record.ts wraps each call), never of the kept card's.
+  assert.deepEqual(told, ['second'])
 })
 
 test('a number the site answers that reads as what the person wrote stays on the card: not told, not carried', async () => {

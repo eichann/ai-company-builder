@@ -278,7 +278,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
     const host = input.site
     if (!deps.registered(companyId, host)) return refused(W.notAllowed)
     if (deps.stopped(companyId)) return said(W.stopped)
-    const keep = (i: BrowserWorkInput): KeptRequest => ({ task: i.task, said: i.said, values: i.values, items: i.items, files: i.files, picked: i.picked, draft: i.draft, ownWords: i.ownWords, remind: i.remind, forRecord: i.forRecord })
+    const keep = (i: BrowserWorkInput): KeptRequest => ({ task: i.task, said: i.said, values: i.values, items: i.items, files: i.files, picked: i.picked, ownWords: i.ownWords, remind: i.remind })
     const request: WorkRequest = { signIn: cards.signIn(), userId, companyId, host, conversationId: input.conversationId, follows, trial, task: input.task, kept: keep(input), answers: [], ...(input.forRecord && !input.row ? { about: input.forRecord.line } : {}) }
     // A stopped card this request continues, used once the run really starts (below): a refusal before that (no window,
     // busy, the Skill) keeps the member's answer.
@@ -286,7 +286,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
     if (goesOn && 'refused' in goesOn) return refused(goesOn.refused)
     if (goesOn?.kept) {
       input = { ...input, ...goesOn.kept }
-      Object.assign(request, { task: input.task, kept: goesOn.kept, ...(input.forRecord && !input.row ? { about: input.forRecord.line } : {}) })
+      Object.assign(request, { task: input.task, kept: goesOn.kept })
     }
     const decided = goesOn?.answers ?? []
     request.answers = decided

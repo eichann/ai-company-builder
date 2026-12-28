@@ -57,9 +57,10 @@ export interface StopAnswered { question: string; answer: 'proceed' | { text: st
 
 /**
  * The request a stopped card goes on with (work.ts `BrowserWorkInput`'s own parts): what the consultation AI passes when it
- * asks again is not taken, so an answer can never become part of another piece of work.
+ * asks again is not taken, so an answer can never become part of another piece of work. Data only: `forRecord` is the
+ * current call's own (its wrapper tells the record how that very run ended, for-record.ts).
  */
-export type KeptRequest = Pick<BrowserWorkInput, 'task' | 'said' | 'values' | 'items' | 'files' | 'picked' | 'draft' | 'ownWords' | 'remind' | 'forRecord'>
+export type KeptRequest = Pick<BrowserWorkInput, 'task' | 'said' | 'values' | 'items' | 'files' | 'picked' | 'ownWords' | 'remind'>
 
 /** What a run's card starts with; the rest is empty until the run says so. */
 type CardStart = Pick<Entry, 'runId' | 'sentences'> & Partial<Pick<Entry, 'addresses' | 'values' | 'mine' | 'planHash' | 'approvalToken' | 'trails' | 'reminder' | 'noReminder'>> & { phase: 'preparing' | 'ready' | 'running' }
