@@ -33,7 +33,8 @@ import { dialog, nativeImage, screen, type BrowserWindow, type WebContents } fro
 import { createSiteGuards, receiveFiles, type SecondWindow, type SignInHooks } from './browser-window-guards'
 import { createPageDebugger, type PageGate } from './browser-window-gate'
 import { createSitePages, EMPTY_PAGE, NOT_PUT, type OperatedPage } from './browser-window-pages'
-import { insertText, pressAt, pressKey } from './browser-window-input'
+import { dragAt, insertText, pressAt, pressEditKey, pressKey } from './browser-window-input'
+import { osAbilities } from './os-abilities'
 import { SITE_WINDOW_MIN, SITE_WINDOW_SIZE, siteWindowPlace, type Rect } from './browser-window-place'
 import { windowShowing } from './browser-window-show'
 import { HELD_WINDOW_TITLES } from '../shared/browser-show/example-card'
@@ -50,11 +51,11 @@ import type { LookPage } from '../shared/browser-look'
 import { BROWSER_RECORDING_WINDOW_TITLE, type BrowserRecordSurface } from '../shared/browser-recorder'
 import {
   browserStoppedWord, type BrowserStoppedWord,
-  browserAccountMarkerScript, browserDialog, readBrowserAim, readBrowserFieldsNow, readBrowserFileField, readBrowserPressed, readBrowserPressPoint, readBrowserScrolled, readBrowserState, readBrowserDateKind, dateFieldValue, readBrowserTypedValue, sameDomainPath, typedResult, fieldNow, BROWSER_ACT_LIMITS, BROWSER_BROWSE_LIMITS,
+  browserAccountMarkerScript, browserDialog, isBrowserPlainKey, keyMayChangePage, readBrowserAim, readBrowserFieldsNow, readBrowserFileField, readBrowserPressed, readBrowserPressPoint, readBrowserScrolled, readBrowserState, readBrowserDateKind, dateFieldValue, readBrowserTypedValue, sameDomainPath, typedResult, fieldNow, BROWSER_ACT_LIMITS, BROWSER_BROWSE_LIMITS,
   type BrowserActDialog, type BrowserActResult, type BrowserAim, type BrowserAimRefusal, type BrowserBrowseAction, type BrowserBrowseSurface,
 } from '../shared/browser-browse'
 import {
-  BROWSE_CLICKED_SCRIPT, BROWSE_SCROLLED_SCRIPT, BROWSE_TYPED_VALUE_SCRIPT, browseAimScript, browseFieldsNowScript, browseFileFieldScript, browseFileHeldScript, browseFocusScript, browseHasWordsScript, browsePointScript, browseScrollScript, browseSelectScript, browseStateScript, browsePutDateScript, BROWSE_DATE_KIND_SCRIPT,
+  BROWSE_CLICKED_SCRIPT, BROWSE_SCROLLED_SCRIPT, BROWSE_TYPED_VALUE_SCRIPT, browseAimScript, browseDropScript, browseFieldsNowScript, browseFileFieldScript, browseFileHeldScript, browseFocusScript, browseHasWordsScript, browsePointScript, browseScrollScript, browseSelectScript, browseStateScript, browsePutDateScript, BROWSE_DATE_KIND_SCRIPT,
 } from '../shared/browser-browse-script'
 import { drawScreenMarks, screenMarks } from '../shared/browser-screen-marks'
 import { settlePage } from './features/browser/page-settle'
@@ -784,6 +785,19 @@ export function createBrowserWindowShell(options: {
           let typed: string | null = null
           const writesBefore = pageWrites
           switch (action.do) {
+            case 'drag': {
+              const aimed = await aimNow(action)
+              if (!aimed.ok) return at.still() ? refused(aimed.why) : lost()
+              // A drag is a press: its confirm, what it sends and whether it wrote are a press's.
+              pressMayOk = at.contents
+              const from = { x: Math.round(action.x), y: Math.round(action.y) }
+              const to = { x: Math.round(action.toX), y: Math.round(action.toY) }
+              state.files?.press(at.contents.id, 'mouse')
+              const went = await dragAt(at, from, to, async () => (await at.ask(browseDropScript(to.x, to.y))) === true)
+              if (went === NOT_PUT) state.files?.over()
+              if (went !== true) return unsure(went)
+              break
+            }
             case 'click': {
               if (!('ref' in action)) {
                 // By position: hit-tested again right before the press; the press lands on that very point.
@@ -861,7 +875,15 @@ export function createBrowserWindowShell(options: {
               if (!aimed.ok) return at.still() ? refused(aimed.why) : lost()
               const enter = action.key === 'Enter'
               if (enter) pressMayOk = at.contents
-              if (!pressing('key', () => pressKey(at, action.key))) return lost()
+              const { key } = action
+              if (isBrowserPlainKey(key)) {
+                if (!pressing('key', () => pressKey(at, key))) return lost()
+              } else {
+                state.files?.press(at.contents.id, 'key')
+                const went = await pressEditKey(at, key, osAbilities().editsByCommand)
+                if (went === NOT_PUT) state.files?.over()
+                if (went !== true) return unsure(went)
+              }
               // The button Enter pressed (a form's own too), when it pressed one.
               const clicked = enter ? await reached() : undefined
               if (clicked !== 'none') pressed = clicked
@@ -898,7 +920,9 @@ export function createBrowserWindowShell(options: {
               await pause(Math.min(action.seconds, BROWSER_BROWSE_LIMITS.waitSeconds) * 1000, signal)
               return browseReady() ? result({ outcome: 'ok' }) : failed()
           }
-          await settle(signal, action.do === 'click' || action.do === 'back' || (action.do === 'key' && action.key === 'Enter'), at)
+          // Deleting can change what the site holds as a press can (a list's own delete key): waited for and told of the same way.
+          const mayWrite = action.do === 'drag' || (action.do === 'key' && keyMayChangePage(action.key))
+          await settle(signal, mayWrite || action.do === 'click' || action.do === 'back', at)
           if (!browseReady()) return failed()
           const done: BrowserActResult = { outcome: 'ok' }
           if (action.do === 'scroll') done.scrolled = readBrowserScrolled(await inWorld(BROWSE_SCROLLED_SCRIPT))
@@ -907,7 +931,7 @@ export function createBrowserWindowShell(options: {
           if (pressed === 'none') pressed = readBrowserPressed(await inWorld(BROWSE_CLICKED_SCRIPT, at.contents))
           if (pressed !== undefined) done.pressed = pressed
           // No click told: whether the page wrote meanwhile (so the operator does not press again blindly).
-          if (pressed === 'none' || (action.do === 'key' && action.key === 'Enter')) done.pageWrite = pageWrites > writesBefore
+          if (pressed === 'none' || mayWrite) done.pageWrite = pageWrites > writesBefore
           // What the field holds once the page settled, against what was typed (a cut, an empty date field, a refusal).
           if (typed !== null) done.typed = typedResult(typed, readBrowserTypedValue(await inWorld(BROWSE_TYPED_VALUE_SCRIPT, at.contents)))
           // A choice too: the page may have put the select back, or taken it away.

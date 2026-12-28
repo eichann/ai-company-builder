@@ -54,6 +54,16 @@ const PAGES: Record<string, string> = {
     document.getElementById('tag').addEventListener('keydown', e => { got.push(e.key); if (e.key === 'Enter') { document.getElementById('tags').textContent += '[' + e.target.value + ']'; e.target.value = '' } })
     document.getElementById('file').onclick = () => got.push('file')`),
   '/sent': page('送りました'),
+  // A drag of each kind and a delete key make the page send something of its own.
+  '/hands': page(`<style>body > * { position: absolute; margin: 0; width: 90px; height: 40px; user-select: none }</style>
+    <div id="card" draggable="true" style="left:10px;top:10px;background:#fcc">札</div><div id="box" style="left:210px;top:10px;background:#cfc">箱</div>
+    <div id="slot" style="left:10px;top:70px;width:300px;background:#ccf">枠</div>
+    <button id="row" style="left:10px;top:130px">行</button>`, `
+    const did = what => fetch('/did/' + what, { method: 'POST', body: '{}' }).catch(() => {}), on = (id, type, what, more) => document.getElementById(id).addEventListener(type, e => { more?.(e); did(what) })
+    document.getElementById('card').addEventListener('dragstart', e => e.dataTransfer.setData('text/plain', '札'))
+    document.getElementById('box').addEventListener('dragover', e => e.preventDefault()); on('box', 'drop', 'drop', e => e.preventDefault())
+    let held = false; document.getElementById('slot').addEventListener('mousedown', () => { held = true }); addEventListener('mouseup', () => { if (held) did('slide'); held = false })
+    document.getElementById('row').addEventListener('keydown', e => { if (e.key === 'Delete') did('delete') })`),
   '/login': page('<input aria-label="合言葉" type="password" id="pw">'),
   // A scroll that writes; a confirm whose OK leads to a plain address a while later.
   '/writes': page('<div style="height:3000px"><button id="del">削除する</button></div>', `
@@ -225,6 +235,24 @@ async function main() {
     await l.js(`document.getElementById('pw').focus()`); await l.look()
     out.password = (await l.act({ do: 'key', key: 'Enter' })).why
     await l.close()
+  }
+  {
+    const held: string[] = []
+    const o = await open('/hands', { holdWrite: async w => { held.push(new URL(w.url).pathname); return { kind: 'fail' } }, neverRead: () => false })
+    const did: Array<[string, string]> = []
+    const hand = async (what: string, action: BrowserBrowseAction) => {
+      await o.look()
+      const before = held.length
+      const r = await o.act(action)
+      for (let i = 0; i < 40 && held.length === before; i++) await wait(50)
+      did.push([what, r.why ?? r.outcome])
+    }
+    await hand('drop', { do: 'drag', x: 50, y: 30, toX: 250, toY: 30 })
+    await hand('slide', { do: 'drag', x: 30, y: 90, toX: 280, toY: 90 })
+    await o.js(`document.getElementById('row').focus()`)
+    await hand('delete', { do: 'key', key: 'Delete' })
+    out.hands = { did, held }
+    await o.close()
   }
   out.reached = reached
   writeResult(out)
