@@ -82,6 +82,8 @@ interface ChatPanelProps {
    * deleted, not one of the tabs (never remembered or closed with them). Its row opens it in this pane.
    */
   pinned?: PinnedConversation | null
+  /** Whether a consultation is one とまり handed on; undefined until the app has read that list. */
+  handedConsultation?: (sessionId: string) => boolean | undefined
   /** The app's cards that wait for the member's press now (the app's one list, 受け箱's too): the consultation holding one is 「あなたの番」. */
   waitingCards: readonly WaitingCard[]
   /**
@@ -106,7 +108,7 @@ export interface PinnedConversation {
    */
   request?: Extract<ChatInputRequest, { kind: 'pressedSend' | 'appSend' }> | null
   onRequestTaken?: () => void
-  /** The consultations it started: their rows in the list carry its tag (とまり's 「とまりから」). */
+  /** The consultations it started: their rows in the list carry its tag. Present once that list is read, empty included. */
   started?: PinnedStarted
   /** Told whether it is the one shown and in view now (とまり's Mac notification waits meanwhile, T15); false when it goes. */
   onShown?: (shown: boolean) => void
@@ -130,7 +132,7 @@ export function ChatPanel(props: ChatPanelProps) {
   return <CompanyChatPanel key={`${userId}:${companyId}`} userId={userId} {...props} />
 }
 
-function CompanyChatPanel({ userId, departmentPath, activeDepartment, slashCommands, paneId = 'chat', aiTurnQueue = NO_AI_TURNS, onAiTurnItems, features, focus, todayFolder, ownDepartments, listOpenAtStart = false, consultationList, pinned, full = false, waitingCards }: ChatPanelProps & { userId: string }) {
+function CompanyChatPanel({ userId, departmentPath, activeDepartment, slashCommands, paneId = 'chat', aiTurnQueue = NO_AI_TURNS, onAiTurnItems, features, focus, todayFolder, ownDepartments, listOpenAtStart = false, consultationList, pinned, handedConsultation, full = false, waitingCards }: ChatPanelProps & { userId: string }) {
   const { t } = useTranslation()
   const chatServer = useChatServer()
   const currentCompany = useAppStore((s) => s.currentCompany)
@@ -189,13 +191,13 @@ function CompanyChatPanel({ userId, departmentPath, activeDepartment, slashComma
   const chatWindows = useChatWindows(companyId, returnFromWindow)
   const tabsRef = useRef(tabs)
   tabsRef.current = tabs
-  const handedByPinned = (sessionId: string | null | undefined) => !!sessionId && pinned?.started?.ids.has(sessionId) === true
+  const handedNow = (sessionId: string | null | undefined) => sessionId ? handedConsultation?.(sessionId) : false
   const moveToWindow = useMoveToWindow({
     company: currentCompany ? { id: currentCompany.id, name: currentCompany.name, rootPath: currentCompany.rootPath } : null,
     department: activeDepartment,
     slashCommands,
     workStories: features?.workStories === true,
-    handed: handedByPinned,
+    handed: handedNow,
     windows: chatWindows,
     tabOf: sessionId => {
       const tab = tabsRef.current.find(candidate => candidate.sessionId === sessionId)
@@ -508,7 +510,7 @@ function CompanyChatPanel({ userId, departmentPath, activeDepartment, slashComma
                 sidebarOpen={sidebarOpen}
                 initialSessionId={tab.sessionId}
                 workStories={workStoriesOn}
-                workStoryComposer={!handedByPinned(tab.sessionId)}
+                workStoryComposer={handedNow(tab.sessionId) === false}
                 onSessionIdChange={tabCallbacks(tab.id).sessionId}
                 onLeftBlank={tabCallbacks(tab.id).close}
                 inputRequest={behind.requestFor(tab.id) ?? (tab.id === activeTabId && !showPinned ? inputRequest : null)}

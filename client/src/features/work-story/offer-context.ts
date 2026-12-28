@@ -5,8 +5,8 @@ import { createContext } from 'react'
 /** What the conversation offers this module: the feature switch, and its ordinary send for a pressed card. */
 export interface WorkStoryOfferActions {
   enabled: boolean
-  /** Sends fixed words as the member's message, exactly as if they typed them. Absent outside a conversation. */
-  say?: (text: string) => void
+  /** Sends fixed words beside the member's draft; true once the consultation took them, false when nothing went. */
+  say?: (text: string) => Promise<boolean>
 }
 
 export const WorkStoryOfferContext = createContext<WorkStoryOfferActions>({ enabled: false })

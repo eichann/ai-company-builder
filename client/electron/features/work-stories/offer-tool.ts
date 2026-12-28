@@ -56,6 +56,9 @@ export function workStoryOfferProvider(deps: WorkStoryOfferToolDeps): WorkStoryO
     // The work-story tools' own shape (tools.ts): not in a run, writing needs an act token, and without the reply's card
     // place there is no button to offer — so no tool or instructions either.
     if (access.boundToRun === true || access.scope !== 'act' || !onAppCard || !deps.workStoriesOn(turn)) return Promise.resolve(null)
+    // Bound once, as the turn's tools are made: a sign-in change in the middle never becomes another account's note here.
+    const handle = deps.store.forSignedIn(companyId)
+    if (!handle) return Promise.resolve(null)
     let offered = false
     return Promise.resolve({
       specs: [SPEC],
@@ -65,8 +68,6 @@ export function workStoryOfferProvider(deps: WorkStoryOfferToolDeps): WorkStoryO
         const parsed = SPEC.schema.safeParse(raw ?? {})
         if (!parsed.success) return JSON.stringify({ error: '入力が正しくありません。', code: 'BAD_INPUT' })
         const input = parsed.data as { do: 'read' | 'offer' | 'declined'; work?: string }
-        const handle = deps.store.forSignedIn(companyId)
-        if (!handle) return JSON.stringify({ error: '控えを確かめられないので、このボタンは出さないでください。', code: 'NOTE_UNREADABLE' })
         const note = handle.read()
         if (!note) return JSON.stringify({ error: '控えを確かめられないので、このボタンは出さないでください。', code: 'NOTE_UNREADABLE' })
         if (input.do === 'read') return JSON.stringify({ outsideNote: OUTSIDE_VALUE_NOTE, declined: declinedJson(note.declined) })
@@ -78,6 +79,8 @@ export function workStoryOfferProvider(deps: WorkStoryOfferToolDeps): WorkStoryO
             ? JSON.stringify({ noted: true })
             : JSON.stringify({ error: '断った仕事を控えられませんでした。', code: 'NOTE_UNWRITABLE' })
         }
+        // Exact sameness is a fact the app can check even when the AI skips read; resemblance stays the AI's call.
+        if (input.do === 'offer' && note.declined.some(entry => entry.name === work)) return JSON.stringify({ offered: false, code: 'DECLINED_WORK' })
         if (!offered) {
           onAppCard(appCardPart(WORK_STORY_OFFER_CARD, {
             id: `wso-${newId()}`, companyId, conversationId: place.conversationId ?? null, at: new Date(now()).toISOString(),

@@ -127,12 +127,22 @@ const keys: TomariKeyReads = {
 }
 // T15: what the chat said of とまり being in front of the member (main holds its Mac notification meanwhile).
 const screen: TomariScreenPort = { setTomariOnScreen: async companyId => { calls.onScreen.push(companyId) } }
+// ?handedHold=1: the hand-off list's first read waits until __acbTomariHandedAnswer(ids), as a slow main read would.
+const previewParams = new URLSearchParams(location.search)
+let handedAnswer: string[] = []
+let releaseHanded: () => void = () => {}
+const handedRead = new Promise<void>(resolve => { releaseHanded = resolve })
+;(window as unknown as { __acbTomariHandedAnswer: (ids: string[]) => void }).__acbTomariHandedAnswer = ids => { handedAnswer = ids; releaseHanded() }
+const readHanded = async () => {
+  if (previewParams.get('handedHold') === '1') await handedRead
+  return handedAnswer
+}
 // 「頼んだこと」 (T12) for the conversation's lines: group `msg-g`'s ［まとめを聞く］ offered, as main does, until its
 // message is in the conversation.
 const asked: { reads: TomariAskedReads; writes: TomariAskedWrites } = {
   reads: {
     getTomariAsked: async () => ({ conversationId: ID, items: [], lastClosedAt: null, summaries: (session.messages.some(m => m.id === 'ts-msg-g') ? {} : { 'msg-g': 2 }) as Record<string, number> }),
-    onTomariChanged: reads.onTomariChanged, getConsultationTopics: reads.getConsultationTopics, getHandedConsultations: async () => [], getTomariHandedCards: async () => ({}), onChatHistoryChanged: () => () => {}, getTomariMade: async () => ({}),
+    onTomariChanged: reads.onTomariChanged, getConsultationTopics: reads.getConsultationTopics, getHandedConsultations: readHanded, getTomariHandedCards: async () => ({}), onChatHistoryChanged: () => () => {}, getTomariMade: async () => ({}),
   },
   writes: {
     markOwnWords: async () => ({ mark: 'mark-summary' }),

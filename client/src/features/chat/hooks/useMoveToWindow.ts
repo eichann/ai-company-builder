@@ -11,8 +11,8 @@ interface Options {
   slashCommands?: ChatWindowOpenRequest['slashCommands']
   /** The company's 「仕事の説明」 switch now: the window's composer carries the same entrance. */
   workStories?: boolean
-  /** Consultations とまり handed on: their window never carries the composer entrance. */
-  handed?: (sessionId: string) => boolean
+  /** Consultations とまり handed on: true/false once the list is read, undefined while that is not known. */
+  handed?: (sessionId: string) => boolean | undefined
   /** Consultations other windows show (useChatWindows). */
   windows: ReadonlyMap<string, ChatWindowStatus>
   /** This window's tab showing a consultation, with its status now. */
@@ -47,7 +47,8 @@ export async function moveConsultationToWindow(options: Options, sessionId: stri
     companyId: company.id, companyName: company.name, rootPath: company.rootPath,
     ...(department ? { department } : {}),
     ...(slashCommands?.length ? { slashCommands } : {}),
-    ...(workStories === true && handed?.(sessionId) !== true ? { workStories: true } : {}),
+    // Not known yet is not ordinary: the entrance crosses only once the handed list says this consultation is outside it.
+    ...(workStories === true && handed?.(sessionId) === false ? { workStories: true } : {}),
     title: stored.title,
   }, views).catch(() => ({ ok: false as const, error: '別ウィンドウで開けませんでした。' }))
   if (!result.ok) {

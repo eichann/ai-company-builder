@@ -139,6 +139,52 @@ test('a read answer marks the declined names as outside words; declined writes b
   assert.equal(JSON.parse(await tools.execute(WORK_STORY_OFFER_TOOL, { do: 'read', extra: true })).code, 'BAD_INPUT')
 })
 
+test('a work whose normalized name was already declined gets no card even when read is skipped', async () => {
+  const memory = memoryStore({ version: 1, declined: [{ name: '備品 の注文', day: DAY }] })
+  const cards: AppCardPart[] = []
+  const tools = await madeTool(offerFactory(memory.store), cards, noteAccess().access)
+  assert.ok(tools)
+  assert.deepEqual(JSON.parse(await tools.execute(WORK_STORY_OFFER_TOOL, { do: 'offer', work: '  備品   の注文  ' })), { offered: false, code: 'DECLINED_WORK' })
+  assert.equal(cards.length, 0)
+  assert.deepEqual(JSON.parse(await tools.execute(WORK_STORY_OFFER_TOOL, { do: 'offer', work: '備品 の注文を引き継ぐ' })), { offered: true })
+  assert.equal(cards.length, 1, 'only exact sameness is decided by the app; resemblance stays the AI\'s call')
+})
+
+test('the note handle is bound once when the turn tools are made; after a sign-in change neither account is read or written', async () => {
+  let signedIn = 'old-user'
+  const reads: string[] = []
+  const writes: string[] = []
+  const empty = { version: 1 as const, declined: [] }
+  const store = {
+    forSignedIn: (companyId: string) => {
+      const bound = signedIn
+      return companyId !== 'co' ? null : {
+        userId: bound, companyId,
+        read: () => {
+          if (bound !== signedIn) return null
+          reads.push(bound)
+          return empty
+        },
+        decline: () => {
+          if (bound !== signedIn) return false
+          writes.push(bound)
+          return true
+        },
+      }
+    },
+  }
+  const cards: AppCardPart[] = []
+  const tools = await madeTool(offerFactory(store), cards, noteAccess().access)
+  assert.ok(tools)
+  signedIn = 'new-user'
+  assert.equal(JSON.parse(await tools.execute(WORK_STORY_OFFER_TOOL, { do: 'read' })).code, 'NOTE_UNREADABLE')
+  assert.equal(JSON.parse(await tools.execute(WORK_STORY_OFFER_TOOL, { do: 'offer', work: '備品の注文' })).code, 'NOTE_UNREADABLE')
+  assert.equal(JSON.parse(await tools.execute(WORK_STORY_OFFER_TOOL, { do: 'declined', work: '備品の注文' })).code, 'NOTE_UNREADABLE')
+  assert.equal(cards.length, 0)
+  assert.deepEqual(reads, [], 'neither the old nor the new account\'s note is read')
+  assert.deepEqual(writes, [], 'neither the old nor the new account\'s note is written')
+})
+
 test('the tool is absent with the feature off, on a read token or in a run; an unreadable note gives no card', async () => {
   const memory = memoryStore()
   const cards: AppCardPart[] = []

@@ -7,6 +7,7 @@
 // together on screen, which is what the ChatPanel split (R3) can break.
 import { test, expect, type Page } from '@playwright/test'
 import { openPreview } from './helpers'
+import { WORK_STORY_START_MESSAGE } from '../../shared/work-story-offer'
 
 type Control = {
   requests: Array<{ path: string; body: Record<string, unknown> | null }>
@@ -745,6 +746,30 @@ test('a new conversation left for another with nothing typed goes away; one with
   await sent.click()
   await expect(rows).toHaveCount(1)
   await expect(sent).toHaveAttribute('aria-current', 'page')
+})
+
+test('「仕事を説明する」 goes beside the member\'s draft; even when the send fails the draft is never replaced by the fixed words', async ({ page }) => {
+  await openPreview(page, 'chat-header', { list: 'open', turn: 'manual', workStories: '1' })
+  const button = composer(page).getByRole('button', { name: '仕事を説明する' })
+  await expect(button).toBeVisible()
+  const draft = '書きかけの相談文'
+  await input(page).click()
+  await page.keyboard.insertText(draft)
+
+  await button.click()
+  await turnStarted(page)
+  await typed(page).toBe(draft)
+  const flushed = await chat(page, c => c.requests.filter(r => r.path === 'flushChatSession').at(-1)?.body)
+  expect(flushed?.draftInput).toBe(draft)
+  expect(JSON.stringify(flushed?.messages)).toContain(WORK_STORY_START_MESSAGE)
+  await chat(page, c => c.finish())
+
+  await chat(page, c => { c.failNextFlush = true })
+  const before = (await chatRequestBodies(page)).length
+  await button.click()
+  await page.waitForTimeout(500)
+  expect((await chatRequestBodies(page)).length).toBe(before)
+  await typed(page).toBe(draft, 'a failed send neither clears the draft nor replaces it with the fixed words')
 })
 
 test('a first message with an image still goes out when the member moves to another conversation while the image is read', async ({ page }) => {

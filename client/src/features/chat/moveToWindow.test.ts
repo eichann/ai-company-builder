@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { moveConsultationToWindow } from './hooks/useMoveToWindow'
 import type { ChatWindowOpenRequest } from '../../../shared/chat-windows'
 
-async function requestFor(sessionId: string, options: { workStories?: boolean; handed?: (id: string) => boolean }) {
+async function requestFor(sessionId: string, options: { workStories?: boolean; handed?: (id: string) => boolean | undefined }) {
   const requests: ChatWindowOpenRequest[] = []
   await moveConsultationToWindow({
     company: { id: 'co', name: '会社', rootPath: '/company' },
@@ -26,4 +26,5 @@ test('a consultation window carries the composer entrance only with the feature 
   assert.equal((await requestFor('handed', { workStories: true, handed: id => id === 'handed' })).workStories, undefined)
   assert.equal((await requestFor('ordinary', { workStories: false, handed: () => false })).workStories, undefined)
   assert.equal((await requestFor('ordinary', { handed: () => false })).workStories, undefined)
+  assert.equal((await requestFor('unknown', { workStories: true, handed: () => undefined })).workStories, undefined, 'not known yet is never treated as ordinary')
 })

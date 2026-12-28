@@ -40,18 +40,21 @@ async function harness() {
 
 const CARD = { id: 'wso-one', companyId: 'co', conversationId: 'conv-1', at: '2027-01-02T01:00:00.000Z' }
 
-test('the card button is absent when the feature is off or the conversation cannot send; one press sends the fixed words once', async () => {
+test('the card button is absent when the feature is off or the conversation cannot send; sent shows only once the send is taken', async () => {
   const h = await harness()
   try {
     const card = h.React.createElement(h.mod.WorkStoryOfferCard, { card: CARD })
-    await h.render(h.React.createElement(h.context.WorkStoryOfferContext.Provider, { value: { enabled: false, say: () => {} } }, card))
+    await h.render(h.React.createElement(h.context.WorkStoryOfferContext.Provider, { value: { enabled: false, say: async () => true } }, card))
     assert.equal(h.container.querySelector('button'), null)
 
     await h.render(h.React.createElement(h.context.WorkStoryOfferContext.Provider, { value: { enabled: true } }, card))
     assert.equal(h.container.querySelector('button'), null)
 
     const sent: string[] = []
-    await h.render(h.React.createElement(h.context.WorkStoryOfferContext.Provider, { value: { enabled: true, say: (text: string) => sent.push(text) } }, card))
+    let taken: (ok: boolean) => void = () => {}
+    await h.render(h.React.createElement(h.context.WorkStoryOfferContext.Provider, {
+      value: { enabled: true, say: (text: string) => { sent.push(text); return new Promise<boolean>(resolve => { taken = resolve }) } },
+    }, card))
     const button = h.container.querySelector('[data-work-story-offer] button')!
     assert.equal(button.textContent, 'この仕事を説明する')
     const classes = button.getAttribute('class') ?? ''
@@ -62,9 +65,36 @@ test('the card button is absent when the feature is off or the conversation cann
     await h.click(button)
     assert.deepEqual(sent, [WORK_STORY_OFFER_START_MESSAGE])
     assert.equal((button as HTMLButtonElement).disabled, true)
-    assert.equal(button.textContent, '相談に送りました')
+    assert.equal(button.textContent, '送っています…', 'not said before the consultation took it')
     await h.click(button)
-    assert.deepEqual(sent, [WORK_STORY_OFFER_START_MESSAGE], 'a second press sends nothing twice')
+    assert.deepEqual(sent, [WORK_STORY_OFFER_START_MESSAGE], 'a second press while sending sends nothing twice')
+    await h.act(async () => { taken(true) })
+    assert.equal((button as HTMLButtonElement).disabled, true)
+    assert.equal(button.textContent, '相談に送りました')
+  } finally {
+    await h.close()
+  }
+})
+
+test('a failed card send returns to the pressable button, so it can be pressed again', async () => {
+  const h = await harness()
+  try {
+    const sent: string[] = []
+    const answers: Array<(ok: boolean) => void> = []
+    const card = h.React.createElement(h.mod.WorkStoryOfferCard, { card: CARD })
+    await h.render(h.React.createElement(h.context.WorkStoryOfferContext.Provider, {
+      value: { enabled: true, say: (text: string) => { sent.push(text); return new Promise<boolean>(resolve => answers.push(resolve)) } },
+    }, card))
+    const button = h.container.querySelector('[data-work-story-offer] button')!
+    await h.click(button)
+    assert.equal((button as HTMLButtonElement).disabled, true)
+    await h.act(async () => { answers.shift()?.(false) })
+    assert.equal((button as HTMLButtonElement).disabled, false)
+    assert.equal(button.textContent, 'この仕事を説明する')
+    await h.click(button)
+    assert.deepEqual(sent, [WORK_STORY_OFFER_START_MESSAGE, WORK_STORY_OFFER_START_MESSAGE], 'the retry sends the same fixed words')
+    await h.act(async () => { answers.shift()?.(true) })
+    assert.equal(button.textContent, '相談に送りました')
   } finally {
     await h.close()
   }

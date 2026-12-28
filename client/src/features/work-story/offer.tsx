@@ -13,13 +13,19 @@ const SMALL_GHOST = 'shrink-0'
 export const WorkStoryOfferCard = memo(function WorkStoryOfferCard({ card }: { card: WorkStoryOfferCardRef }) {
   void card
   const actions = useContext(WorkStoryOfferContext)
-  const [sent, setSent] = useState(false)
+  const [state, setState] = useState<'ready' | 'sending' | 'sent'>('ready')
   if (!actions.enabled || !actions.say) return null
+  const press = () => {
+    if (state !== 'ready' || !actions.say) return
+    setState('sending')
+    void actions.say(WORK_STORY_OFFER_START_MESSAGE)
+      .then(ok => setState(ok ? 'sent' : 'ready'))
+      .catch(() => setState('ready'))
+  }
   return (
     <div className="my-1 flex" data-work-story-offer>
-      <Button size="sm" variant="ghost" className={SMALL_GHOST} disabled={sent}
-        onClick={() => { actions.say?.(WORK_STORY_OFFER_START_MESSAGE); setSent(true) }}>
-        {sent ? '相談に送りました' : 'この仕事を説明する'}
+      <Button size="sm" variant="ghost" className={SMALL_GHOST} disabled={state !== 'ready'} onClick={press}>
+        {state === 'sent' ? '相談に送りました' : state === 'sending' ? '送っています…' : 'この仕事を説明する'}
       </Button>
     </div>
   )
