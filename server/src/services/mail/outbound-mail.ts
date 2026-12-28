@@ -74,6 +74,7 @@ import { findMeetingOutput } from '../meeting-outputs'
 import { MEETING_OUTPUT_REUSED_NOTE } from '../../../shared/core/meeting-outputs'
 import { createSourceSlots, type SourceSlots } from '../source-slots'
 import { fieldsOf, mailThreadIdOf, replyPointerOf, type ThreadPointer } from './threads'
+import { writerKey } from './writer-key'
 import { implementsInterface } from '../../../shared/core/record-types'
 import { draftScheduleSlot, parseDraftSchedule, type DraftSchedule } from '../../../shared/core/reply-schedule'
 import { parseDraftBasis, type StoredDraftBasis } from '../../../shared/core/reply-context'
@@ -974,7 +975,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
    * ［開く］ only when the sender reads that mail (all of it or 「送ったことだけ」) — else the anonymous answer.
    */
   function earlierSend(member: Member, source: Source, ownId: string): MailAlreadySent | null {
-    const rows = companyData.forCompany(member.companyId).outbound.sendsForSource(sourceKey(source)).filter(r => r.messageId !== ownId)
+    const rows = unanswered(member.companyId, source, companyData.forCompany(member.companyId).outbound.sendsForSource(sourceKey(source)).filter(r => r.messageId !== ownId))
     const seen = slots.heldBy(member, source, rows.map(r => ({ recordId: r.messageId, by: r.by, ...toldOf(r) })))
     const first = seen.find(c => !c.unknown) ?? seen[0]
     if (!first) return null
@@ -986,6 +987,26 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     if (named.length === 0) return { messageId: null, by: null, byName: null, at: null, kind: source.kind, message: alreadySentHiddenText(source.kind), hidden: true }
     const shown = named.find(c => !c.unknown) ?? named[0]
     return namedSend(member, source, shown)
+  }
+
+  /**
+   * The sends on `source` that still stand in the way of another. On a thread, a send is done with once someone it was
+   * written to (the To of the version sent; not Cc, not the sender) wrote into that 連絡 after it: the next reply answers
+   * something new. Anyone else's mail, one from before the send, one that came by itself (an automatic reply) or one whose
+   * writer was not kept (chat, old rows) changes nothing, and a send still going always counts. A meeting's and a follow-up's sends are never done with.
+   */
+  function unanswered(companyId: string, source: Source, sends: OutboundSendRow[]): OutboundSendRow[] {
+    if (source.kind !== 'thread') return sends
+    const { outbound, inbox } = companyData.forCompany(companyId)
+    const incoming = inbox.messagesOf(source.id).filter(m => m.direction === 'in')
+    return sends.filter(send => {
+      if (send.outcome === 'sending') return true
+      const own = normalizeEmail(outbound.mail(send.messageId)?.fromEmail)
+      const addressees = (outbound.version(send.messageId, send.version)?.to ?? []).filter(r => normalizeEmail(r.email) !== own)
+      const written = new Set(addressees.map(r => writerKey(r.email)))
+      const sentAt = Date.parse(send.startedAt)
+      return !incoming.some(m => !m.automatic && !!m.fromDigest && written.has(m.fromDigest) && Date.parse(m.occurredAt) > sentAt)
+    })
   }
 
   /** What is told of a send that started: whether nobody knows it went, and when it was sent — not when someone answered 「送られていた」 for it. */

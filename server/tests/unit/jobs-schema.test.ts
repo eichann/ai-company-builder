@@ -92,7 +92,7 @@ const LATER_COLUMNS: Record<string, string[]> = {
   // 「返事の下調べ」: what the AI looked up for a draft, per version (never sent).
   outbound_mail_versions: ['basis_json TEXT'],
   // inbox.md "A meeting time settled by her reply": who wrote each mail that came in.
-  inbox_messages: ['from_digest TEXT'],
+  inbox_messages: ['from_digest TEXT', 'automatic INTEGER'],
   // services/mail/sent-numbers.ts: the number a sent mail really has.
   outbound_sends: ['sent_number TEXT'],
   // The outside object an update is still open on, one at a time (services/plugins/plugin-operation-sending.ts).
