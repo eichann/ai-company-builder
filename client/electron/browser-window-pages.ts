@@ -12,7 +12,7 @@ import { BROWSER_CHOICES_SCRIPT, choicesAfter, readPageChoices, type ChoicesSeen
 import { BROWSER_ENTERED_TOOK_SCRIPT, browserEnteredFromScript, browserEnteringScript, enteringOf, readBrowserEntered, readBrowserEntering, type EnteredField } from '../shared/browser-entered'
 import type { HeldWritePage } from '../shared/browser-frame-writes'
 import { isReadMethod, navigationAllowed } from '../shared/browser-operation'
-import { BROWSER_FILLED_PLACES_SCRIPT, FILLED_PICTURE_LIMITS, filledPicturePlan, readFilledPlaces, type FilledPicture, type FilledPicturePlan } from '../shared/browser-filled-picture'
+import { BROWSER_FILLED_PLACES_SCRIPT, borderBox, closedFieldNodes, FILLED_PICTURE_LIMITS, filledPicturePlan, readFilledPlaces, type FilledPicture, type FilledPicturePlan } from '../shared/browser-filled-picture'
 import { BROWSER_POINT_SCRIPT, readBrowserPageWords } from '../shared/browser-point'
 import { createPageDebugger, type GatedPage, type PageDebugger, type PageGate } from './browser-window-gate'
 import type { SecondWindowState, SessionState } from './browser-window-guards'
@@ -355,8 +355,22 @@ export function createSitePages<Window extends SiteWindow<Page>, Page extends Si
    * once more, then none is. Nothing of the page is changed, and nothing of the write waits for it but its card.
    */
   const pictureOf = async (on: Page, at: SeenDocument, read: (code: string) => Promise<unknown>, sent: ReadonlySet<string>): Promise<FilledPicture> => {
-    const planned = async () => { const places = readFilledPlaces(await read(BROWSER_FILLED_PLACES_SCRIPT)); return places ? { places, plan: filledPicturePlan(places, sent) } : null }
     const held = on === contents ? pageDebugger : second?.contents === on ? second.debugger : null
+    // The fields no script can look into; null: they are not all known, and no picture is taken past them.
+    const closed = async () => {
+      const nodes = closedFieldNodes((await held?.commandAnswer('DOM.getDocument', { depth: -1, pierce: true }) as { root?: unknown } | null)?.root)
+      if (!nodes || (nodes.length > 0 && on.getZoomFactor() !== 1)) return null
+      const boxes = await Promise.all(nodes.map(async backendNodeId => borderBox(await held?.commandAnswer('DOM.getBoxModel', { backendNodeId }))))
+      return boxes.every(b => b !== null) ? boxes : null
+    }
+    const planned = async () => {
+      const seen = readFilledPlaces(await read(BROWSER_FILLED_PLACES_SCRIPT))
+      if (!seen || seen.fields.length === 0) return seen && { places: seen, plan: null }
+      const more = await closed()
+      if (!more) return null
+      const places = { ...seen, covers: [...seen.covers, ...more] }
+      return { places, plan: filledPicturePlan(places, sent) }
+    }
     for (let tries = 0; held && tries < 2; tries++) {
       const before = await planned()
       if (!before) return 'failed'

@@ -87,7 +87,7 @@ export const BROWSER_FILLED_PLACES_SCRIPT = `(() => {${FIELD_HEADING_OF}
       if (--left < 0) return
       if (el.shadowRoot) walk(el.shadowRoot)
       const tag = el.localName
-      if (['iframe', 'frame', 'object', 'embed'].includes(tag) || (tag.includes('-') && !el.shadowRoot && !el.childNodes.length)) { hidden.push({ whole: true, names: [], box: box(el) }); continue }
+      if (['iframe', 'frame', 'object', 'embed'].includes(tag)) { hidden.push({ whole: true, names: [], box: box(el) }); continue }
       if (!['input', 'textarea', 'select'].includes(tag)) continue
       const type = (el.type || '').toLowerCase(), auto = (el.getAttribute('autocomplete') || '').toLowerCase()
       if (['hidden', 'submit', 'button', 'reset', 'image'].includes(type)) continue
@@ -116,6 +116,36 @@ export function readFilledPlaces(text: unknown): FilledPlaces | null {
   }
 }
 
+/**
+ * The fields inside the page's closed parts (closed shadow roots), which no script of the page's own document can look
+ * into: every one is covered, whatever it is. From DevTools' `DOM.getDocument` with `pierce`; null when that is no tree.
+ */
+export function closedFieldNodes(root: unknown): number[] | null {
+  const found: number[] = []
+  let whole = true
+  const walk = (v: unknown, closed: boolean): void => {
+    if (!isMap(v)) { whole = false; return }
+    const tag = String(v.localName ?? '')
+    if (closed && ['input', 'textarea', 'select', 'iframe', 'frame', 'object', 'embed'].includes(tag)) {
+      if (typeof v.backendNodeId === 'number') found.push(v.backendNodeId)
+      else whole = false
+      return
+    }
+    for (const child of Array.isArray(v.children) ? v.children : []) walk(child, closed)
+    // The browser's own parts of a field are not the page's.
+    for (const r of Array.isArray(v.shadowRoots) ? v.shadowRoots : []) if (!isMap(r) || r.shadowRootType !== 'user-agent') walk(r, closed || !isMap(r) || r.shadowRootType !== 'open')
+  }
+  walk(root, false)
+  return whole ? found : null
+}
+/** The box around `DOM.getBoxModel`'s border; null when it gave none. */
+export function borderBox(answer: unknown): PageBox | null {
+  const border = isMap(answer) && isMap(answer.model) ? answer.model.border : null
+  if (!numbers(border, 8)) return null
+  const xs = border.filter((_, i) => i % 2 === 0), ys = border.filter((_, i) => i % 2 === 1)
+  return joined([[Math.min(...xs), Math.min(...ys), Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)]])
+}
+
 const overlap = (a: PageBox, b: PageBox): PageBox | null => {
   const x = Math.max(a[0], b[0]), y = Math.max(a[1], b[1]), r = Math.min(a[0] + a[2], b[0] + b[2]), t = Math.min(a[1] + a[3], b[1] + b[3])
   return r > x && t > y ? [x, y, r - x, t - y] : null
@@ -126,6 +156,12 @@ const joined = (all: readonly PageBox[]): PageBox => {
 }
 const grown = (b: PageBox, [l, t, r, d]: readonly [number, number, number, number]): PageBox => [b[0] - l, b[1] - t, b[2] + l + r, b[3] + t + d]
 
+/** Where a field's words are looked for: in the element that holds it and them, or all about it where its page places each by itself. */
+const wordsOf = (box: PageBox, around: PageBox | null): PageBox => {
+  const near = grown(box, L.reach)
+  const holds = around && around[0] <= box[0] && around[1] <= box[1] && around[0] + around[2] >= box[0] + box[2] && around[1] + around[3] >= box[1] + box[3]
+  return (holds && overlap(around, near)) || near
+}
 /**
  * What part of the page is taken. `sent`: the names the held write carries — a field of another form on the page, whose
  * name it does not have, is left out; one with no name stays. Past the viewport only with nothing to cover in it: a page
@@ -137,7 +173,7 @@ export function filledPicturePlan(places: FilledPlaces, sent: ReadonlySet<string
   if (fields.length === 0) return null
   const there = fields.flatMap(f => (f.box ? [{ box: f.box, around: f.around }] : []))
   if (there.length === 0) return 'failed'
-  const all = grown(joined(there.flatMap(({ box, around }) => [box, (around && overlap(around, grown(box, L.reach))) ?? box])), [L.edge, L.edge, L.edge, L.edge])
+  const all = grown(joined(there.flatMap(({ box, around }) => [box, wordsOf(box, around)])), [L.edge, L.edge, L.edge, L.edge])
   const view: PageBox = [0, 0, places.view[0], places.view[1]]
   const inView = overlap(all, view)
   // The page's own start; never wider than the viewport, never taller than one picture holds.

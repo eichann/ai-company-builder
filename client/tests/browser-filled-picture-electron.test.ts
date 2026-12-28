@@ -18,7 +18,7 @@ const clientDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
 
 interface Seen { width: number; height: number; missing: number; bytes: number; share: { black: number; green: number; cover: number; line: number; secret: number } }
 interface Case { entered: boolean; ms: number; before: string; after: string; picture: Seen }
-type Result = { error?: string } & Record<'form' | 'fetch' | 'long' | 'long-secret', Case>
+type Result = { error?: string } & Record<'form' | 'fetch' | 'closed' | 'long' | 'long-secret', Case>
 let result: Result
 
 function freePort(): Promise<number> {
@@ -65,7 +65,7 @@ before(async () => {
 
 test('a form held as it sends, and a page that sends by itself: the filled fields and their values are on the picture, the secret is covered', { skip }, t => {
   t.diagnostic(JSON.stringify(result))
-  for (const at of ['form', 'fetch'] as const) {
+  for (const at of ['form', 'fetch', 'closed'] as const) {
     const { entered, picture, ms } = result[at]
     assert.equal(entered, true)
     assert.ok(typeof picture === 'object' && picture !== null, `${at}: ${JSON.stringify(picture)}`)
@@ -73,6 +73,8 @@ test('a form held as it sends, and a page that sends by itself: the filled field
     assert.ok(picture.share.green > 0.005 && picture.share.black > 0.05 && picture.share.line > 0.005, JSON.stringify(picture))
     assert.ok(picture.share.cover > 0.01 && picture.share.secret === 0, JSON.stringify(picture))
     assert.ok(ms < 3_000)
+    // The label left of the field is on it.
+    assert.ok(picture.width > 500, JSON.stringify(picture))
     // Cut to the fields: far less than the window.
     assert.ok(picture.height / picture.width < 0.6, JSON.stringify(picture))
   }

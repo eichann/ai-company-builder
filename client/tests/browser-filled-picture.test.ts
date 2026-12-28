@@ -7,7 +7,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { JSDOM } from 'jsdom'
 import { operated, until } from './browser-window-fake/window'
-import { BROWSER_FILLED_PLACES_SCRIPT, FILLED_PICTURE_LIMITS, filledPicturePlan, paintFilledPicture, readFilledPicture, readFilledPlaces, type FilledPlaces } from '../shared/browser-filled-picture'
+import { BROWSER_FILLED_PLACES_SCRIPT, closedFieldNodes, FILLED_PICTURE_LIMITS, filledPicturePlan, paintFilledPicture, readFilledPicture, readFilledPlaces, type FilledPlaces } from '../shared/browser-filled-picture'
 import { browserEnteringScript } from '../shared/browser-entered'
 import type { HeldPageWrite } from '../shared/browser-frame-writes'
 
@@ -22,6 +22,7 @@ test('the part taken is the filled fields with the words around them, not the wh
   const p = plan()
   assert.deepEqual([p.part, p.beyond, p.missing], [[88, 78, 444, 74], false, 0])
   assert.deepEqual(plan({ fields: [{ name: 'who', box: [300, 100, 200, 30], around: [0, 0, 1000, 5000] }] }).part, [8, 8, 664, 174], 'words around it that hold the whole page')
+  assert.deepEqual(plan({ fields: [{ name: 'who', box: [300, 100, 200, 30], around: [0, 0, 1000, 0] }] }).part, [8, 8, 664, 174], 'a page that places each element by itself: its label is on it all the same')
 })
 
 test('a field of another form on the page is left out; one with no name stays; nothing filled is no picture', () => {
@@ -84,7 +85,7 @@ test('a secret is covered by every way the card knows one: its kind, its name, a
     `<input type="password" ${at}>`, `<input name="user_password" ${at}>`, `<input autocomplete="one-time-code" ${at}>`, `<input autocomplete="billing cc-number" ${at}>`,
     `<label>暗証番号<input name="x" ${at}></label>`, `<table><tr><th>パスワード</th><td><input name="x" ${at}></td></tr></table>`, `<dl><dt>パスワード</dt><dd><input name="x" ${at}></dd></dl>`,
     `<span id="h">トークン</span><input aria-labelledby="h" ${at}>`, `<input placeholder="パスコード" ${at}>`, `<input title="APIキー" ${at}>`, `<label>暗証番号<input aria-label="番号" ${at}></label>`,
-    `<iframe ${at}></iframe>`, `<x-secret ${at}></x-secret>`,
+    `<iframe ${at}></iframe>`,
   ]) {
     const p = open(`<input id="a" name="who" data-at="100,100,200,30">${secret}`)
     p.type('a', '見本')
@@ -136,12 +137,14 @@ test('what is out of shape is no picture: nothing is covered by guess', () => {
   for (const bad of [{ screen }, { screen, missing: -1 }, { screen, missing: 0, path: '/x' }, { screen: { ...screen, mediaType: 'image/svg+xml' }, missing: 0 }, 'x', null]) assert.equal(readFilledPicture(bad), null)
 })
 
+/** What the page's own connection answers: a drawing, and a page with no closed part. */
+const drawn = (method: string): unknown => (method === 'Page.captureScreenshot' ? { data: 'AAAA' } : method === 'DOM.getDocument' ? { root: { localName: '' } } : {})
 /** A window whose page holds a write, its fields standing where `at` says at each asking. */
 async function held(at: () => unknown) {
   const held: HeldPageWrite[] = []
   const w = await operated({ holdWrite: h => { held.push(h); return new Promise(() => {}) }, neverRead: () => false })
   w.contents.world = code => (code === BROWSER_FILLED_PLACES_SCRIPT ? JSON.stringify(at()) : null)
-  w.contents.debugger.answers = method => (method === 'Page.captureScreenshot' ? { data: 'AAAA' } : {})
+  w.contents.debugger.answers = drawn
   w.contents.debugger.tells('Fetch.requestPaused', { requestId: 'a', request: { url: 'https://op.test/save', method: 'POST', headers: {}, postData: 'who=a' }, resourceType: 'XHR' })
   w.contents.debugger.tells('Fetch.requestPaused', { requestId: 'a', request: {}, responseErrorReason: 'UnsafePort' })
   await until(() => held.length > 0)
@@ -172,20 +175,55 @@ test('past the screen the part is asked for by its place in the document; a zoom
   assert.notEqual(await w.picture(), 'failed')
   const [{ params }] = w.shots()
   assert.equal(params.captureBeyondViewport, true)
-  assert.deepEqual(params.clip, { x: 288, y: 128, width: 224, height: 1454, scale: 1 })
+  assert.deepEqual(params.clip, { x: 8, y: 48, width: 664, height: 1574, scale: 1 })
   w.w.contents.zoom = 1.25
   assert.equal(await w.picture(), 'failed')
   assert.equal(w.shots().length, 1)
   w.w.window.close()
 })
 
+test('every field inside a closed part of the page is covered, a part with other children and a plain element\'s too; one whose place is not known gives no picture', async () => {
+  const input = (backendNodeId: number) => ({ localName: 'input', backendNodeId })
+  const root = { localName: 'html', children: [
+    input(1),
+    { localName: 'x-login', children: [{ localName: 'span' }], shadowRoots: [{ shadowRootType: 'closed', children: [{ localName: 'p', children: [input(2)] }, { localName: 'x-in', shadowRoots: [{ shadowRootType: 'open', children: [input(3)] }] }] }] },
+    { localName: 'div', shadowRoots: [{ shadowRootType: 'closed', children: [{ localName: 'iframe', backendNodeId: 4 }] }] },
+    { localName: 'x-open', shadowRoots: [{ shadowRootType: 'open', children: [input(5)] }] },
+    { localName: 'video', shadowRoots: [{ shadowRootType: 'user-agent', children: [input(6)] }] },
+  ] }
+  assert.deepEqual(closedFieldNodes(root), [2, 3, 4])
+  for (const bad of [undefined, null, 'x', { children: [null] }]) assert.equal(closedFieldNodes(bad), null)
+  const w = await held(() => raw())
+  let box: unknown = { model: { border: [300, 150, 360, 150, 360, 170, 300, 170] } }
+  w.w.contents.debugger.answers = method => (method === 'DOM.getDocument' ? { root } : method === 'DOM.getBoxModel' ? box : drawn(method))
+  w.w.contents.zoom = 1.25
+  assert.equal(await w.picture(), 'failed', 'a zoomed page\'s places are not told alike by both')
+  w.w.contents.zoom = 1
+  assert.notEqual(await w.picture(), 'failed')
+  assert.deepEqual(w.w.contents.debugger.sent.filter(c => c.method === 'DOM.getBoxModel').slice(0, 3).map(c => c.params), [2, 3, 4].map(backendNodeId => ({ backendNodeId })))
+  const shots = w.shots().length
+  // It moved between the two readings, each time.
+  let x = 0
+  w.w.contents.debugger.answers = method => (method === 'DOM.getDocument' ? { root } : method === 'DOM.getBoxModel' ? { model: { border: [++x, 150, 360, 150, 360, 170, x, 170] } } : drawn(method))
+  assert.equal(await w.picture(), 'failed')
+  const moved = w.shots().length
+  assert.equal(moved, shots + 2)
+  box = null
+  w.w.contents.debugger.answers = method => (method === 'DOM.getDocument' ? { root } : method === 'DOM.getBoxModel' ? box : drawn(method))
+  assert.equal(await w.picture(), 'failed')
+  w.w.contents.debugger.answers = method => (method === 'DOM.getDocument' ? null : drawn(method))
+  assert.equal(await w.picture(), 'failed')
+  assert.equal(w.shots().length, moved, 'none is even drawn')
+  w.w.window.close()
+})
+
 test('a page that went on, or a drawing that does not come, gives no picture and keeps nobody waiting', { timeout: 10_000 }, async () => {
   const gone = await held(() => raw())
-  gone.w.contents.debugger.answers = method => { if (method === 'Page.captureScreenshot') gone.w.contents.emit('did-navigate', {}, 'https://op.test/next'); return { data: 'AAAA' } }
+  gone.w.contents.debugger.answers = method => { if (method === 'Page.captureScreenshot') gone.w.contents.emit('did-navigate', {}, 'https://op.test/next'); return drawn(method) }
   assert.equal(await gone.picture(), 'failed')
   gone.w.window.close()
   const hung = await held(() => raw())
-  hung.w.contents.debugger.answers = method => (method === 'Page.captureScreenshot' ? new Promise(() => {}) : {})
+  hung.w.contents.debugger.answers = method => (method === 'Page.captureScreenshot' ? new Promise(() => {}) : drawn(method))
   const began = performance.now()
   assert.equal(await hung.picture(), 'failed')
   assert.ok(performance.now() - began < FILLED_PICTURE_LIMITS.ms + 1_000)

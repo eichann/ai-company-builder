@@ -844,7 +844,7 @@ void test('while a form\'s write is held its page counts as loading, and all tha
   assert.equal((await from.words())?.lines[0].places[1], '9,999')
   const { world } = c
   c.world = code => (code === BROWSER_FILLED_PLACES_SCRIPT ? JSON.stringify({ view: [400, 300], scroll: [0, 0], fields: [{ name: 'title', box: [10, 10, 100, 20], around: null }], hidden: [] }) : world(code))
-  c.debugger.answers = drawn
+  c.debugger.answers = method => (method === 'Page.captureScreenshot' ? { data: 'AAAA' } : method === 'DOM.getDocument' ? { root: { localName: '' } } : {})
   assert.equal(typeof (await from.picture!(new Set(['title'])) as { screen: unknown }).screen, 'object')
   // What was not made ready is not read, and nothing waits for it.
   assert.equal(await from.snapshot(), null)

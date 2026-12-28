@@ -36,6 +36,7 @@ const send = '<button type="submit" style="position:absolute;left:300px;top:300p
 const PAGES: Record<string, string> = {
   '/form': `${css}<form method="post" action="/save">${fields(160)}${secret}${send}</form>`,
   '/fetch': `${css}<form onsubmit="event.preventDefault();fetch('/save',{method:'POST',body:new URLSearchParams(new FormData(this))}).catch(()=>{})">${fields(160)}${secret}${send}</form>`,
+  '/closed': `${css}<form method="post" action="/save">${fields(160)}<div id="c" style="position:absolute;left:0;top:0">見本</div>${send}</form><script>document.getElementById('c').attachShadow({mode:'closed'}).innerHTML=${JSON.stringify(css + secret).replace(/<\//g, '<\\/')}</script>`,
   '/long': `${css}<form method="post" action="/save">${fields(1700)}${send}<div style="height:2400px"></div></form>`,
   '/long-secret': `${css}<form method="post" action="/save">${fields(1700)}${secret}${send}<div style="height:2400px"></div></form>`,
 }
@@ -105,7 +106,7 @@ async function scenario(at: string) {
 
 app.on('window-all-closed', () => {})
 app.whenReady().then(async () => {
-  for (const at of ['form', 'fetch', 'long', 'long-secret']) out[at] = await scenario(`/${at}`)
+  for (const at of ['form', 'fetch', 'closed', 'long', 'long-secret']) out[at] = await scenario(`/${at}`)
   writeResult(out)
   app.exit(0)
 }).catch(error => { writeResult({ ...out, error: error instanceof Error ? error.stack : String(error) }); app.exit(1) })
