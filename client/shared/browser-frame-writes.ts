@@ -1593,6 +1593,7 @@ export const BROWSER_WORK_CARD_WORDS = {
   askValue: (name: string, value: string) => `項目「${name}」に「${value}」を入れます（この作業で約束した値がありません）`,
   askAllow: '書いてよい',
   askDeny: '書かない',
+  askOther: '確かめる内容が新しくなりました。もう一度見てから答えてください。',
   askGone: '答えを受け取れませんでした（作業が終わったか、時間が過ぎました）。',
   /** The person's card before a write they send from ACB (`confirm: person`). */
   // The card is itself the confirmation (owner decision §8-3): one press sends, so the card says what pressing does.

@@ -200,12 +200,14 @@ function request(w: ReturnType<typeof world>, over: { skill?: string | null; sit
   }).then(r => r.words)
   return { words, stop: () => turn.abort() }
 }
+/** The number of the question on the card now, as its buttons send it. */
+const askSeq = (wiring: Wiring, run: string) => { const c = wiring.card(COMPANY, run); return c?.ok ? c.view.ask?.seq : undefined }
 /** The run's words, which must come by themselves: a card that waits on is let go with 「いいえ」, and the test fails. */
 async function endsItself(w: ReturnType<typeof world>, words: Promise<string>, what: string): Promise<string> {
   let timer: ReturnType<typeof setTimeout> | undefined
   const late = await Promise.race([words.then(() => false), new Promise<boolean>(resolve => { timer = setTimeout(() => resolve(true), 5_000) })])
   clearTimeout(timer)
-  if (late) { w.wiring.cancel(COMPANY, RUN); w.wiring.allow(COMPANY, RUN, false); await w.wiring.press(COMPANY, RUN, 3, false) }
+  if (late) { w.wiring.cancel(COMPANY, RUN); w.wiring.allow(COMPANY, RUN, askSeq(w.wiring, RUN), false); await w.wiring.press(COMPANY, RUN, 3, false) }
   const said = await words
   assert.equal(late, false, `${what}: the card waited on`)
   return said
@@ -216,13 +218,13 @@ const view = (wiring: Wiring, run = RUN) => { const c = wiring.card(COMPANY, run
 /** The person's 「はい」 on each card, as its button sends it. */
 const yes: Record<Kind, (wiring: Wiring, run?: string) => ReturnType<Wiring['approve']>> = {
   approve: (wiring, run = RUN) => wiring.approve(COMPANY, run, PLAN_HASH),
-  ask: async (wiring, run = RUN) => wiring.allow(COMPANY, run, true),
+  ask: async (wiring, run = RUN) => wiring.allow(COMPANY, run, askSeq(wiring, run), true),
   press: (wiring, run = RUN) => wiring.press(COMPANY, run, 3, true),
 }
 /** Every press there is on a run's card, none of which it waits for now: refused, or (`null`) not a card here. */
 async function nothingToPress(wiring: Wiring, expected: 'refused' | 'unknown', run = RUN) {
   for (const answer of [
-    await wiring.approve(COMPANY, run, PLAN_HASH), wiring.allow(COMPANY, run, true), wiring.allow(COMPANY, run, false),
+    await wiring.approve(COMPANY, run, PLAN_HASH), wiring.allow(COMPANY, run, askSeq(wiring, run), true), wiring.allow(COMPANY, run, askSeq(wiring, run), false),
     await wiring.press(COMPANY, run, 3, true), await wiring.press(COMPANY, run, 3, false), await wiring.confirm(COMPANY, run, 'not_done'), await wiring.confirm(COMPANY, run, 'done'),
   ]) assert.equal(answer === null ? 'unknown' : answer.ok ? 'taken' : 'refused', expected)
 }
@@ -261,7 +263,7 @@ test('a press out of its shape answers nothing: the card waits on', async () => 
     const { words } = request(w)
     await cardUp(w, kind)
     for (const v of odd) {
-      const a = kind === 'approve' ? await w.wiring.approve(COMPANY, RUN, v) : kind === 'ask' ? w.wiring.allow(COMPANY, RUN, v) : await w.wiring.press(COMPANY, RUN, 3, v)
+      const a = kind === 'approve' ? await w.wiring.approve(COMPANY, RUN, v) : kind === 'ask' ? w.wiring.allow(COMPANY, RUN, askSeq(w.wiring, RUN), v) : await w.wiring.press(COMPANY, RUN, 3, v)
       assert.equal(a?.ok, false, `${kind} ${String(v)}`)
     }
     if (kind === 'press') for (const seq of [2, 4, '3', undefined]) assert.equal((await w.wiring.press(COMPANY, RUN, seq, true))?.ok, false, `seq ${String(seq)}`)

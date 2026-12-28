@@ -2472,6 +2472,8 @@ const BOUND = (over: Partial<ReturnType<typeof started>['frames'][number]> & { b
   ({ ...started({ needsApproval: false }), frames: [{ frame: 1, method: 'POST', path: '/coupons', fields: {}, max: 2, used: 0, left: 2, bind: { title: '名前' }, ...over }] })
 const PERSON = [{ label: '名前', value: '冬のクーポン' }]
 /** Waits until the card asks about a write outside the promise (or gives up). */
+/** The number of the question on the card now, as its buttons send it. */
+const askSeq = (wiring: ReturnType<typeof workWorld>['wiring'], run: string) => { const c = wiring.card(COMPANY, run); return c?.ok ? c.view.ask?.seq : undefined }
 async function untilPromiseAsk(wiring: ReturnType<typeof workWorld>['wiring']): Promise<BrowserWriteView | null> {
   for (let i = 0; i < 400; i++) {
     const v = viewOf(wiring)
@@ -2534,7 +2536,7 @@ test('not in the promise yet is asked once on the card while the page waits: ［
   assert.ok(asked?.ask, 'the card asks')
   assert.deepEqual(asked.ask.items, [CW.askField('memo'), CW.askValue('title', '冬のクーポン')])
   assert.equal(deny.w.calls.includes('framePermit'), false)
-  deny.wiring.allow(COMPANY, FRAME_RUN, false)
+  deny.wiring.allow(COMPANY, FRAME_RUN, askSeq(deny.wiring, FRAME_RUN), false)
   await denied
   assert.equal(deny.w.calls.includes('framePermit'), false)
   assert.equal(deny.w.site.requests.length, 0)
@@ -2546,7 +2548,7 @@ test('not in the promise yet is asked once on the card while the page waits: ［
   assert.ok((await untilPromiseAsk(allow.wiring))?.ask)
   await new Promise(resolve => setTimeout(resolve, 200))
   assert.ok(viewOf(allow.wiring)?.ask, 'still asking after the limit')
-  allow.wiring.allow(COMPANY, FRAME_RUN, true)
+  allow.wiring.allow(COMPANY, FRAME_RUN, askSeq(allow.wiring, FRAME_RUN), true)
   await allowed
   assert.deepEqual(allow.w.calls.filter(c => c === 'framePromiseAdd' || c === 'framePermit'), ['framePromiseAdd', 'framePermit'])
   const addition = allow.w.promises[1] as { frame: number; fields: string[]; binds: Array<{ field: string }> }
@@ -2557,10 +2559,30 @@ test('not in the promise yet is asked once on the card while the page waits: ［
   assert.equal(allow.w.calls.some(c => c.startsWith('frameReport unknown')), false)
 })
 
+test('an answer is taken for the question it was shown with alone: one meant for an earlier question, or for none, writes nothing and the card asks on', async () => {
+  const t = workWorld({
+    promise: true, answers: [CLICK_SAVE, CLICK_SAVE, DONE_PLAIN], saveBody: '{"title":"冬のクーポン","memo":"x"}',
+    frameStart: () => ({ kind: 'ok', value: { ...BOUND({ body: ['title'], max: 2, left: 2 }) } }),
+  })
+  const done = t.tool.execute({ site: HOST, task: 'いつものクーポン', skill: 'coupons' })
+  const first = (await untilPromiseAsk(t.wiring))!.ask!.seq
+  assert.equal(t.wiring.allow(COMPANY, FRAME_RUN, first, false)?.ok, true)
+  let next: number | undefined
+  for (let i = 0; i < 400 && (next === undefined || next === first); i++) { await new Promise(resolve => setTimeout(resolve, 5)); next = viewOf(t.wiring)?.ask?.seq }
+  assert.ok(next !== undefined && next !== first, 'it asks again, by another number')
+  for (const seq of [first, next + 1, String(next), undefined, null]) for (const yes of [true, false]) {
+    assert.deepEqual(t.wiring.allow(COMPANY, FRAME_RUN, seq, yes), { ok: false, message: CW.askOther }, String(seq))
+  }
+  assert.deepEqual([viewOf(t.wiring)?.ask?.seq, t.w.site.requests.length, t.w.calls.includes('framePermit')], [next, 0, false])
+  t.wiring.allow(COMPANY, FRAME_RUN, next, true)
+  await done
+  assert.equal(t.w.site.requests.length, 1)
+})
+
 /** The run ends by itself: a card that asks instead is refused at once (it would wait for minutes) and fails the test. */
 async function endsUnasked(wiring: ReturnType<typeof workWorld>['wiring'], done: Promise<unknown>) {
   const asked = await Promise.race([done.then(() => null), untilPromiseAsk(wiring)])
-  if (asked) { wiring.allow(COMPANY, FRAME_RUN, false); await done }
+  if (asked) { wiring.allow(COMPANY, FRAME_RUN, askSeq(wiring, FRAME_RUN), false); await done }
   assert.equal(asked, null)
 }
 /** A one-off run on the card's plan, whose page says these were entered, begun and approved. */
@@ -2585,7 +2607,7 @@ test('a one-off request: a value the AI entered as given goes without a question
     const asked = await untilPromiseAsk(t.wiring)
     assert.deepEqual(asked?.ask?.unseen, [{ label: '名前', shown: '冬のクーポン 88123', value: '夏のクーポン' }])
     assert.deepEqual([asked?.ask?.items, t.w.site.requests.length, t.w.calls.includes('framePermit')], [[], 0, false])
-    t.wiring.allow(COMPANY, FRAME_RUN, yes)
+    t.wiring.allow(COMPANY, FRAME_RUN, askSeq(t.wiring, FRAME_RUN), yes)
     await t.done
     assert.equal(t.w.site.requests.length, yes ? 1 : 0)
     // The app's own question: the server is told nothing of it, and the operator and the material no value.
@@ -2594,7 +2616,7 @@ test('a one-off request: a value the AI entered as given goes without a question
   }
   const again = await oneOff({ saveBody: body, answers: [PLAN, CLICK_SAVE, CLICK_SAVE, DONE_PLAIN], frameStart: () => ({ kind: 'ok', value: { ...started({ needsApproval: true, adhoc: true }), frames: [{ frame: 1, method: 'POST', path: '/coupons', fields: {}, max: 2, used: 0, left: 2 }] } }) }, other)
   assert.ok(await untilPromiseAsk(again.wiring))
-  again.wiring.allow(COMPANY, FRAME_RUN, true)
+  again.wiring.allow(COMPANY, FRAME_RUN, askSeq(again.wiring, FRAME_RUN), true)
   await again.done
   assert.equal(again.w.site.requests.length, 2, 'the same value again is not asked again')
 })
@@ -2906,7 +2928,7 @@ test('a question answered just before the send limit: the send after it gets its
   const words = world.tool.execute({ site: HOST, task: 'いつものクーポン', skill: 'coupons' })
   assert.ok((await untilPromiseAsk(world.wiring))?.ask)
   await new Promise(resolve => setTimeout(resolve, 150))
-  world.wiring.allow(COMPANY, FRAME_RUN, true)
+  world.wiring.allow(COMPANY, FRAME_RUN, askSeq(world.wiring, FRAME_RUN), true)
   await words
   assert.deepEqual(world.w.calls.filter(c => c.startsWith('frameReport')), ['frameReport done'])
   assert.equal(world.w.site.requests.length, 1)
@@ -4367,7 +4389,7 @@ test('the ［書いてよい］ card shows a value\'s line breaks and refuses a 
   const running = shown.tool.execute({ site: HOST, task: 'いつものクーポン', skill: 'coupons' })
   const asked = await untilPromiseAsk(shown.wiring)
   assert.deepEqual(asked?.ask?.items, [CW.askField('memo'), CW.askValue('title', '一行目\n二行目')])
-  shown.wiring.allow(COMPANY, FRAME_RUN, false)
+  shown.wiring.allow(COMPANY, FRAME_RUN, askSeq(shown.wiring, FRAME_RUN), false)
   await running
 
   for (const hidden of ['冬の\u2028クーポン', '冬の\u00adクーポン', '冬の\u2060クーポン', '\u061c冬のクーポン', '冬の\u200dクーポン']) {
@@ -4410,7 +4432,7 @@ test('a draft run meets the long-text road: "<<値N>>" types the person\'s text 
   assert.deepEqual(asked?.ask?.items, [CW.askField('title')])
   assert.deepEqual([asked?.ask?.does, asked?.ask?.address], ['送る（作る・保存する）', '/coupons'])
   assert.deepEqual(t.w.site.requests, [])
-  t.wiring.allow(COMPANY, FRAME_RUN, true)
+  t.wiring.allow(COMPANY, FRAME_RUN, askSeq(t.wiring, FRAME_RUN), true)
   await running
   assert.ok(t.w.calls.includes('framePermit'), t.w.calls.join(' / '))
   assert.equal(t.w.site.requests.length, 1)

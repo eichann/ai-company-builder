@@ -395,7 +395,7 @@ export interface BrowserWriteView {
    * A write outside the run's promise waiting for the person's ［書いてよい］／［書かない］ (agent-browser.md "The run's promise"):
    * its line and what is outside the promise, in plain words (the person's card only); absent: none waiting.
    */
-  ask?: BrowserWriteAsk
+  ask?: BrowserWriteAsk & { seq: number }
   /**
    * A write the person sends from ACB (`confirm: person`) waiting for their ［申請する］ (or the target's own words, `verb`):
    * its registration's number (what the press names: a card replaced meanwhile is never pressed), the write's line and each
@@ -463,7 +463,7 @@ export function readBrowserWriteView(v: unknown, readCard: (c: unknown) => Brows
   const unseen = Array.isArray(a?.unseen) && a.unseen.length > 0 && a.unseen.length <= 500
     && a.unseen.every((u: Record<string, unknown> | null) => u && text(u.label) && text(u.value) && (u.shown === null || text(u.shown)))
     ? a.unseen.map(({ label, shown, value }: NonNullable<BrowserWriteAsk['unseen']>[number]) => ({ label, shown, value })) : null
-  const ask = a && typeof a === 'object' && Object.keys(a).length === (a.unseen === undefined ? 3 : 4) && isStrMax(a.does, 40) && isStrMax(a.address, 300) && askItems(a.items) && (a.unseen === undefined || unseen) ? { does: a.does, address: a.address, items: [...a.items], ...(unseen ? { unseen } : {}) } : null
+  const ask = a && typeof a === 'object' && Object.keys(a).length === (a.unseen === undefined ? 4 : 5) && Number.isSafeInteger(a.seq) && isStrMax(a.does, 40) && isStrMax(a.address, 300) && askItems(a.items) && (a.unseen === undefined || unseen) ? { seq: a.seq as number, does: a.does, address: a.address, items: [...a.items], ...(unseen ? { unseen } : {}) } : null
   // The member's own values out of shape, or more than the card shows: no card to press, never a card without them.
   const mine = readMine(x.mine)
   if (x.mine !== undefined && !mine) return null
