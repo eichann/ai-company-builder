@@ -232,7 +232,8 @@ export const stopAsks = (next: BrowserStopNext | null): boolean | 'login' => (ne
 function resultOf(outcome: WorkOutcome<FrameWriteRecord>, headline: string): BrowserWriteResultView {
   const lines = (records: readonly FrameWriteRecord[]) => records.map(r => r.line)
   const unknown = lines(outcome.inDoubt)
-  return { outcome: outcome.result, headline, done: lines(outcome.done), notDone: lines(outcome.notDone), unknown, byHand: unknown.map(CW.byHand), confirm: null }
+  const tried = [...new Set(outcome.notDone.flatMap(r => r.contents ?? []))].slice(0, 5)
+  return { ...(tried.length > 0 ? { tried } : {}), outcome: outcome.result, headline, done: lines(outcome.done), notDone: lines(outcome.notDone), unknown, byHand: unknown.map(CW.byHand), confirm: null }
 }
 
 /** The result of a run that stopped before its work began (no write was held). */

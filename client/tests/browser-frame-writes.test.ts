@@ -27,7 +27,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
 import {
   workPlanAddresses, workPlanSentences, workWordsShown, BROWSER_WORK_CARD_WORDS as CW, BROWSER_WORK_LIMITS, WORK_NOT_PRESSED_WHILE_SENDING, WORK_PERSON_SENDS, WORK_LABEL_NOT_TYPED, WORK_PREVIEW_FILES, WORK_VALUE_NOT_TYPED, BROWSER_WORK_WORDS as W, afterReadAddress, beforeReadAddress, createdIdOf, frameRequestFor, parseWorkAnswer, readBackUnchanged,
-  WORK_WRITE_SENDING, WORK_WRITE_SENDING_WORDS, WORK_WRITE_WHY_WORDS, WORK_WRITE_WORDS, workPersonPressed, pickFrame, readBackLanded, readBackStillBefore, readHeldWrite, sentBodyWhole, sentFields, workMaterial, workFrameOf, workRefusedWriteLine, workResultCard, workRetrySentence, workStopNext, workWordsForAi, 
+  WORK_WRITE_SENDING, WORK_WRITE_SENDING_WORDS, WORK_WRITE_WHY_WORDS, WORK_WRITE_WORDS, workPersonPressed, pickFrame, readBackLanded, readBackStillBefore, readHeldWrite, sentBodyWhole, sentFields, workMaterial, workFrameOf, workRefusedWriteLine, workResultCard, workRetrySentence, stoppedSendContents, workStopNext, workWordsForAi, 
   type HeldBody, type HeldPageWrite, type HeldPageWriteAnswer, type PlanTimes, type WorkFrame,
   BROWSER_TRIAL_WORDS as TW, SENT_EMPTY_FOR_AI, workTrialCard, workTrialSeenOf, workWindowSend,
 } from '../shared/browser-frame-writes'
@@ -1325,6 +1325,34 @@ test('a pre-approved Skill runs without the card or a preview; one whose text ch
   assert.equal(changed.w.calls.some(c => c.startsWith('framePermit')), false)
   await changed.wiring.approve(COMPANY, FRAME_RUN, PLAN_HASH)
   assert.equal((await words).startsWith(W.doneOnward(false)), true)
+})
+
+test('a stopped send\'s card says only the person\'s own values, under their own names; whatever else the page put in is counted, never named or shown', () => {
+  const read = readHeldWrite({ method: 'POST', url: `https://${HOST}/coupons`, host: HOST, contentType: JSON_TYPE, body: text(JSON.stringify({ t: '秋の割引', hidden_no: 'P-99', customer: '別の会社', password: 'pw-1234', again: '秋の割引き' })) })
+  assert.ok(read.ok)
+  const said = [{ label: 'クーポン名', value: '秋の割引' }, { label: 'パスワード', value: 'pw-1234' }]
+  const got = stoppedSendContents(read.shape, said)
+  assert.equal(got, `クーポン名「秋の割引」（${CW.stoppedOthers(4)}）`)
+  for (const not of ['P-99', 'hidden_no', '別の会社', 'customer', 'pw-1234', 'password', 'again']) assert.ok(!got!.includes(not), not)
+  assert.equal(stoppedSendContents(read.shape, []), null)
+  assert.equal(stoppedSendContents(read.shape, [{ label: 'A', value: '秋の割引' }, { label: 'B', value: '秋の割引' }]), null, 'two names for one value: neither is said')
+})
+
+test('a send the app stopped: the card says nothing reached the site and what the send held; the AI is handed neither the card\'s line nor a request to go and check', async () => {
+  const world = workWorld({
+    answers: ['{"do":"click","ref":2}'], frameStart: () => ({ kind: 'ok', value: started({ needsApproval: false }) }),
+  })
+  world.w.saveBody = '{"other":"秋の割引","page_no":"P-99"}'
+  const said = await world.tool.execute({ site: HOST, task: 'いつものクーポン', skill: 'coupons', values: [{ label: 'クーポン名', value: '秋の割引' }] })
+  const got = world.wiring.card(COMPANY, FRAME_RUN)
+  assert.ok(got?.ok && got.view.result)
+  assert.equal(world.w.site.requests.length, 0)
+  assert.deepEqual(got.view.result.tried, [`クーポン名「秋の割引」（${CW.stoppedOthers(1)}）`])
+  assert.ok(got.view.result.headline.includes(CW.stoppedNothingReached), got.view.result.headline)
+  assert.ok(!got.view.result.headline.includes(CW.stoppedSplit))
+  assert.deepEqual(readBrowserWriteView(JSON.parse(JSON.stringify(got.view)), () => got.view.card)?.result?.tried, got.view.result.tried)
+  assert.ok(!said.includes('P-99') && !said.includes(CW.stoppedOthers(1)), said)
+  assert.ok(!said.includes(W.stoppedFooter), said)
 })
 
 test('the number a site answered to a write goes on to the next site by its reference, its source in the app\'s word; none when nothing was sent, and none of the answer\'s text', async () => {

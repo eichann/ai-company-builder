@@ -228,7 +228,8 @@ async function nothingToPress(wiring: Wiring, expected: 'refused' | 'unknown', r
     await wiring.press(COMPANY, run, 3, true), await wiring.press(COMPANY, run, 3, false), await wiring.confirm(COMPANY, run, 'not_done'), await wiring.confirm(COMPANY, run, 'done'),
   ]) assert.equal(answer === null ? 'unknown' : answer.ok ? 'taken' : 'refused', expected)
 }
-const stopped = (why: WorkStopReason) => workWordsForAi({ kind: 'stopped', why }, [], [], [], false, [], { now: ['見る'], later: [] })
+// The `ask` and `press` cards wait with the page's write held: stopped there, the app knows nothing reached the site.
+const stopped = (why: WorkStopReason, card: Kind = 'approve') => workWordsForAi({ kind: 'stopped', why, ...(card === 'approve' ? {} : { nothingReached: true as const }) }, [], [], [], false, [], { now: ['見る'], later: [] })
 
 test('each card comes up, is listed as what it is, takes only its own press, once, and is gone: one write leaves, after the press', async () => {
   for (const kind of KINDS) {
@@ -337,7 +338,7 @@ test('whatever ends the run while a card waits, nothing is sent, the card goes a
     const { words, stop } = request(w)
     await cardUp(w, kind)
     end(w, stop)
-    assert.equal(await endsItself(w, words, `${kind}, ${what}`), stopped(why), `${kind}, ${what}`)
+    assert.equal(await endsItself(w, words, `${kind}, ${what}`), stopped(why, kind), `${kind}, ${what}`)
     assert.deepEqual([w.sent, w.calls.includes('permit'), w.wiring.waiting(COMPANY)], [[], false, []], `${kind}, ${what}`)
     // The end of the wait is never told to the server as the person's 「はい」.
     assert.deepEqual(w.calls.filter(c => /^(approve|allowAdd|press)/.test(c)), [], `${kind}, ${what}`)
@@ -356,7 +357,7 @@ test('the site\'s window closed or a setting changed while a card waits: the pre
     await cardUp(w, kind)
     end(w)
     await yes[kind](w.wiring)
-    assert.equal(await words, stopped(why), `${kind}, ${what}`)
+    assert.equal(await words, stopped(why, kind), `${kind}, ${what}`)
     assert.deepEqual([w.sent, w.calls.includes('permit'), w.wiring.waiting(COMPANY)], [[], false, []], `${kind}, ${what}`)
     await nothingToPress(w.wiring, 'refused')
   }
@@ -390,7 +391,7 @@ test('an answer on its way when the run is stopped sends nothing, and the card s
     await until('the answer on its way', () => w.calls.some(c => c.startsWith(kind === 'ask' ? 'allowAdd' : kind)))
     stop()
     // The plan's and the press's wait end with the stop; an ask's answer was already given (its card is gone).
-    if (kind !== 'ask') assert.equal(await words, stopped('stop-button'), kind)
+    if (kind !== 'ask') assert.equal(await words, stopped('stop-button', kind), kind)
     release()
     const answer = await pressing
     await words

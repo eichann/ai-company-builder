@@ -321,6 +321,29 @@ export const workPersonButtons = (frames: readonly Pick<WorkFrame, 'confirm' | '
  * what was entered): handed on, and never called a number the site has just given.
  */
 export interface WorkReceipt { label: string; value: string; asSent?: true }
+/** What the card shows of one stopped send at most. */
+export const STOPPED_SEND_SHOWN = { fields: 8, chars: 60 } as const
+/**
+ * What a send the app stopped held, for the person's card alone (never an AI's words, a log or the server). **Only what the
+ * person said themselves**: a field is named when its value is one of theirs, under their own name for it. Whatever else
+ * the page put in (a token, a hidden value, somebody else's row) is counted, never named or shown. Null: none of the person's values is in it.
+ */
+export function stoppedSendContents(shape: Pick<HeldWriteShape, 'fields' | 'nested'>, said: ReadonlyArray<{ label: string; value: string }>): string | null {
+  const shown: string[] = []
+  let others = 0
+  for (const [name, sent] of shape.fields) {
+    if (browserPromiseImplicitField(name)) continue
+    const value = sent.map(browserValueText).join('、')
+    const labels = new Set(said.filter(k => k.value !== '' && browserPromiseValueKey(k.value) === browserPromiseValueKey(value)).map(k => k.label))
+    const label = labels.size === 1 ? [...labels][0] : null
+    if (label === null || shown.length >= STOPPED_SEND_SHOWN.fields || shape.nested?.has(name) || [name, label].some(isSecretFieldName)
+      || !pressValueShowable(label) || !pressValueShowable(value)) { others++; continue }
+    shown.push(`${label}「${value.length > STOPPED_SEND_SHOWN.chars ? `${value.slice(0, STOPPED_SEND_SHOWN.chars)}…` : value}」`)
+  }
+  if (shown.length === 0) return null
+  return `${shown.join('、')}${others > 0 ? `（${BROWSER_WORK_CARD_WORDS.stoppedOthers(others)}）` : ''}`
+}
+
 /** One or two digits are as likely a quantity that happens to be the same: nothing is said of them. */
 const tellsAsSent = (value: string): boolean => /\D/.test(value) || value.length >= 3
 const MAX_RECEIPTS = 4
@@ -1484,7 +1507,7 @@ const STUCK: ReadonlySet<WorkStopReason> = new Set(['blocked', 'not-found', 'ref
  * `onward`: the words for a turn that may go on (`WorkAnswered`): a task that surely finished, or one that may be asked again.
  */
 export function workWordsForAi(end: WorkEnd, items: readonly string[], unread: readonly number[], unreadAddresses: readonly string[] = [], asked: boolean | 'login' = false, receipts: readonly WorkReceipt[] = [], buttons: WorkCardButtons = { now: [], later: [] }, onward = false, tried: WorkTried | null = null): string {
-  const stoppedFooter = end.kind !== 'stopped' || !end.nothingWritten ? WW.stoppedFooter
+  const stoppedFooter = end.kind !== 'stopped' || !(end.nothingWritten || end.nothingReached) ? WW.stoppedFooter
     : `${WW.nothingWrittenFooter}${workMayAskAgain(end) ? (onward ? WW.askAgainNow : WW.askAgainLater) : ''}`
   const headings = [...unread.map(n => items[n - 1]).filter((h): h is string => typeof h === 'string'), ...unreadAddresses]
   const doneWords = end.kind === 'done' ? (onward ? WW.doneOnward(end.business === 'matched') : end.business === 'matched' ? WW.done : end.business === 'differs' ? WW.doneDiffers : end.business === 'still-before' ? WW.doneStillBefore : end.business === 'refused' ? WW.doneRefused : end.business === 'nothing-sent' ? (end.notReached?.length ? WW.doneNotReached(end.notReached) : WW.doneNothingSent) : WW.doneUnconfirmed) : ''
@@ -1637,6 +1660,9 @@ export const BROWSER_WORK_CARD_WORDS = {
   unknown: '届いたか分かりません。サイトの画面で、入っているか見てください。もう一度頼むと、二重になるおそれがあります。',
   /** After a stop's fixed reason: what the card then shows (nothing sent at all, or the sent and not sent apart). */
   stoppedNothingSent: 'サイトには何も書いていません。',
+  /** Sends were made by the page and every one was stopped by the app. */
+  stoppedNothingReached: '今回の操作では、サイトには何も届いていません。',
+  stoppedOthers: (n: number): string => `ほかの${n}項目は出していません`,
   stoppedSplit: '送ったものと送っていないものを下に分けています。',
   compare: (name: string) => `「${name}」と違う項目があります。意図した変更か確かめてください。`,
   /** Also said of a list's rows. What a site writes another way (12,000 for 12000) is there, so never 「出ていません」 alone. */
@@ -1845,7 +1871,7 @@ export function workResultCard(input: WorkCardInput): BrowserCard {
     // A stop: its fixed reason once, then whether anything was sent at all (`nothingWritten`, as the AI is told it).
     headline: input.end.kind === 'done' ? (business === 'refused' ? CW.doneRefused : business === 'matched' ? `${CW.done}${receiptsLine(input.receipts)}` : business === 'differs' ? `${CW.doneDiffers}${receiptsLine(input.receipts)}` : business === 'still-before' ? `${CW.doneStillBefore}${receiptsLine(input.receipts)}` : business === 'nothing-sent' ? (input.end.notReached?.length ? CW.doneNotReached(input.end.notReached) : CW.doneNothingSent)
       : input.receipts?.length ? CW.doneReceipt(input.receipts) : CW.doneUnconfirmed) : input.end.kind === 'unknown' ? CW.unknown
-      : `${WW.stoppedBy[input.end.why]}${input.end.refusedWrite ? WW.alsoRefused : ''}${input.end.nothingWritten ? CW.stoppedNothingSent : CW.stoppedSplit}`,
+      : `${WW.stoppedBy[input.end.why]}${input.end.refusedWrite ? WW.alsoRefused : ''}${input.end.nothingWritten ? CW.stoppedNothingSent : input.end.nothingReached ? CW.stoppedNothingReached : CW.stoppedSplit}`,
     sections,
     checks: framesInSight ? [...checks, { label: frames, mark: 'unreadable', fields: [] }] : checks,
     notes: [...input.inDoubt.map(CW.byHand), ...(frames !== null && !framesInSight ? [frames] : [])],
