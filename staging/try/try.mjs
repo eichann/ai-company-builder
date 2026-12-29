@@ -340,6 +340,10 @@ async function main() {
     return
   }
   ensurePrivateDir(root)
+  await takeLock()
+  // Stopping comes before every check of the folder: nothing may keep a running trial from being stopped.
+  if (cmd === 'stop') { await stopAll(); return say('試し場を止めました（データは残っています）。') }
+  assertNoLinksOut(root)
   // Registering talks to the running trial only, as its owner would in the admin console; nothing is restarted.
   if (cmd === 'practice') {
     if (!ours('server')) throw new Error('試し場が動いていません（pnpm try で開いてください）')
@@ -347,11 +351,7 @@ async function main() {
     await registerPractice({ base: URL_OF_TRIAL, host: PRACTICE.host, accounts: loadAccounts(p.accounts) })
     return say(`練習用のサイトを登録しました: https://${PRACTICE.host}/`)
   }
-  await takeLock()
-  // Stopping comes before every check of the folder: nothing may keep a running trial from being stopped.
-  if (cmd === 'stop') { await stopAll(); return say('試し場を止めました（データは残っています）。') }
-  assertNoLinksOut(root)
-  if (cmd === 'open') { const source = lastSource(); prepare(source); return bring(source) }
+  if (cmd === 'open') { const source = lastSource(); prepare(source); copyTool(repo, t.tool); return bring(source) }
   if (cmd === 'reset') {
     const source = lastSource()
     if (!(await confirm('練習用の会社、登録したサイト、試し場のログインをすべて消して、作り直します。'))) return
