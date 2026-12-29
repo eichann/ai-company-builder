@@ -207,6 +207,7 @@ import { LINES as LSTEP_LINES } from '../browser-lines/lstep'
 import { wireBrowserInspections } from './features/browser/inspect'
 import { wireBrowserWriteLines } from './features/browser/write-lines'
 import { wireBrowserBrowse } from './features/browser/browse'
+import { browseAcrossSites, readWindows } from './features/browser/other-site'
 import { createStepSiteReads, type StepSiteReads } from './features/browser/step-site-reads'
 import { wireAlreadyThere } from './features/browser/already-there'
 import { readCsvTable } from '../shared/browser-csv'
@@ -1210,10 +1211,9 @@ const browserBrowseDeps = {
   userId: session.userId,
   context: browserPlans.context,
   stopped: (companyId: string) => browserAiStopped(agentControl.policy.stop(companyId)),
-  window: (companyId: string, host: string) => browser.browseWindow(companyId, host),
   registered: (companyId: string, host: string) => browser.siteNow(companyId, host) !== null,
-  // A window that is not there opens by itself, without the keyboard (agent-browser.md "The window a run needs").
-  openWindow: (companyId: string, host: string, signal: AbortSignal) => browser.windowForRun(companyId, host, signal),
+  // The window of a read: one that is not there opens by itself, without the keyboard (agent-browser.md "The window a run needs").
+  ...readWindows(() => browser),
   api: browserLoginWaits.watching(browserRunsHttp),
   operator: () => browserOperatorOf(config.authMode(), config.load().helperModel),
   cliPath: () => claudeCli.path(),
@@ -1806,7 +1806,7 @@ app.whenReady().then(async () => {
       browserBrowses: {
         available: browserBrowses.available,
         domains: companyId => browser.sites(companyId).sites.map(s => s.host),
-        browse: input => browserBrowses.browse(input),
+        browse: browseAcrossSites<Parameters<typeof browserBrowses.browse>[0]>(input => browserBrowses.browse(input), browser.otherSite),
       },
       browserWorks: {
         available: browserWorks.available, work: browserForRecord.work(workWithCarried(browserWorks.work, browserCarried, session.userId)),
