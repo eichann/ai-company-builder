@@ -7,6 +7,8 @@ import '../src/index.css'
 import i18n from '../src/i18n'
 import { AssistantMessageParts } from '../src/features/chat/components/MessageParts'
 import { ChatInput } from '../src/features/chat/components/ChatComposer'
+import { OperatorReply } from '../src/features/browser-plans/components/OperatorReply'
+import { useOperatorQuestion } from '../src/features/browser-plans/hooks/useOperatorQuestion'
 import type { SlashCommandItem } from '../src/features/chat/components/SlashCommandDropdown'
 import { STEER_PART_TYPE } from '../shared/steer'
 
@@ -16,6 +18,7 @@ import { STEER_PART_TYPE } from '../shared/steer'
 // only; no Electron API is used. `?theme=dark` for dark mode,
 // `?suggestion=<text>` to change the suggestion, `?disabled=1` to start with
 // the input locked (「入力を有効にする」 unlocks it). Three skills answer `/`;
+// `?question=1`: an AI at work on a site waits with a question (`&writing=1`: while the member writes);
 // what was sent and how many attachments wait are shown under the input.
 
 const params = new URLSearchParams(location.search)
@@ -36,7 +39,17 @@ const slashCommands: SlashCommandItem[] = [
   { command: 'press-release', name: 'プレスリリース' },
 ]
 
+let waits = params.get('question') === '1'
+const replies: string[] = []
+;(window as unknown as { __replies: string[] }).__replies = replies
+const operatorPort = {
+  getOperatorQuestion: async (_c: string, s: string) => (s !== 's' ? new Promise<null>(() => {}) : waits ? { id: 'q-1', host: 'yasumi.example.test', question: '承認者は、どちらにしますか？', options: ['見本 花子（課長）', '見本 太郎（部長）'], nothingSent: true, until: '' } : null),
+  replyToOperator: async (_c: string, _s: string, _id: string, text: string) => { replies.push(text); waits = false; return { ok: true as const } },
+}
+
 function Preview() {
+  const [conversation, setConversation] = useState('s')
+  const operator = useOperatorQuestion({ companyId: 'c', conversationId: conversation, enabled: true, writing: () => params.get('writing') === '1', port: operatorPort })
   const [suggestion, setSuggestion] = useState<string | null>(params.get('suggestion') ?? 'はい、本文まで書いてください')
   const [sent, setSent] = useState<string | null>(null)
   const [sentWith, setSentWith] = useState('')
@@ -51,7 +64,8 @@ function Preview() {
         {sent && <div className="flex justify-end"><div className="rounded-2xl rounded-br-md px-4 py-3 text-[14px] bg-primary text-on-primary">{sent}</div></div>}
       </div>
       <div className="max-w-3xl w-full mx-auto border-t border-gray-200 dark:border-zinc-800">
-        <div className="p-4 pb-7">
+        {operator.question && <OperatorReply question={operator.question} companyId="c" conversationId="s" replying={operator.replying} setAside={operator.setAside} port={operatorPort} />}
+        <div className="p-4 pb-7" hidden={operator.replying}>
           <ChatInput
             onSend={(text, images, paths) => {
               setSent(text)
@@ -69,6 +83,7 @@ function Preview() {
           <p className="mt-6 text-xs text-gray-500 dark:text-zinc-400" data-testid="composer-state">
             添付 {attachments} 件{sentWith && `／送信：${sentWith}`}
           </p>
+          {params.get('question') === '1' && <button type="button" className="text-xs underline" onClick={() => setConversation('s2')}>別の相談へ</button>}
           {disabled && <button type="button" className="text-xs underline" onClick={() => setDisabled(false)}>入力を有効にする</button>}
         </div>
       </div>

@@ -99,6 +99,17 @@ export function decideBrowserStop(companyId: string, cardId: string, choice: Bro
   return decisions.decideBrowserStop(companyId, cardId, choice)
 }
 
+/** The question of an operator still at work in a consultation, and the member's reply straight to it. */
+export type OperatorQuestionPort = ElectronPort<'getOperatorQuestion' | 'replyToOperator'>
+
+export function getOperatorQuestion(companyId: string, conversationId: string, port: OperatorQuestionPort = window.electronAPI) {
+  return port.getOperatorQuestion(companyId, conversationId)
+}
+
+export function replyToOperator(companyId: string, conversationId: string, id: string, text: string, port: OperatorQuestionPort = window.electronAPI) {
+  return port.replyToOperator(companyId, conversationId, id, text)
+}
+
 export function runBrowserWrite(companyId: string, cardId: string, contentHash: string, outbound: BrowserWriteOutbound = window.electronAPI) {
   return outbound.runBrowserWrite(companyId, cardId, contentHash)
 }

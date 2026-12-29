@@ -340,8 +340,11 @@ export function createChatServerConfig(deps: ChatServerConfigDeps) {
       // A company without the shared folder: its folder is the member's own working folder (Drive's words say so).
       const workingFolder = !!companyRoot && deps.workingFolders?.has(companyRoot) === true
       const tools = toolsOf(conversationId)
-      const reads = deps.narrowing?.turnOf(conversationId)?.reads?.(companyId, { conversationId, ownWords: ownWords ?? null, memberMessageId: memberMessageId ?? null, readOnly, ...(onAppCard ? { onAppCard } : {}), ...(onConsultationRead ? { onConsultationRead } : {}) })
-      const toolProviders = recordToolProviders(deps, { companyId, companyRoot: companyRoot ?? null, topicTask, conversationId, ...(onAppCard ? { onAppCard } : {}), workingFolder, tools, ...(reads ? { reads } : {}), memberPresent: jobProposals === true && !readOnly })
+      const narrowed = deps.narrowing?.turnOf(conversationId) ?? null
+      // Never an unattended step or run, nor a turn that only reads.
+      const memberPresent = jobProposals === true && !readOnly
+      const reads = narrowed?.reads?.(companyId, { conversationId, ownWords: ownWords ?? null, memberMessageId: memberMessageId ?? null, readOnly, ...(onAppCard ? { onAppCard } : {}), ...(onConsultationRead ? { onConsultationRead } : {}) })
+      const toolProviders = recordToolProviders(deps, { companyId, companyRoot: companyRoot ?? null, topicTask, conversationId, ...(onAppCard ? { onAppCard } : {}), workingFolder, tools, ...(reads ? { reads } : {}), memberPresent, mayOfferWork: memberPresent && (narrowed === null || narrowed.mayOfferWork === true) })
       const onRecordChanged = deps.recordsChanged ? () => deps.recordsChanged?.(companyId) : undefined
       // A task the AI makes in a consultation without a topic becomes its topic (consultation-task.ts).
       const onRecordCreated = (made: { id: unknown; type: unknown }) => {

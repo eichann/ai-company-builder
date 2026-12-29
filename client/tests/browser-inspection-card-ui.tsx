@@ -142,6 +142,21 @@ const CALC_MINE: NonNullable<BrowserWriteView['mine']> = [
   { label: '件名', value: '冬の研修の申し込み' },
 ]
 let pressed: boolean | null = null
+/** A made-up form as main takes it. */
+const PICTURE = drawnForm()
+function drawnForm(): string {
+  const c = document.createElement('canvas')
+  c.width = 900; c.height = 420
+  const g = c.getContext('2d')!
+  g.fillStyle = 'white'; g.fillRect(0, 0, 900, 420)
+  g.font = '26px sans-serif'
+  ;['見本 花子', '2027/01/12', '私用のため'].forEach((v, i) => {
+    const y = 40 + i * 120
+    g.fillStyle = 'black'; g.fillText(['承認者', '日付', '理由'][i], 40, y + 45); g.fillText(v, 280, y + 45)
+    g.strokeStyle = 'lightskyblue'; g.lineWidth = 6; g.strokeRect(260, y, 560, 70)
+  })
+  return c.toDataURL('image/jpeg').split(',')[1]
+}
 const pressView = (): BrowserWriteView['press'] => (PRESS && pressed === null ? {
   seq: 7, does: '送る（作る・保存する）', address: '/api/orders/register', verb: '申請する',
   items: ROWS ? pressRows(ROWS) : [{ label: '金額', value: '12,000 円', byAi: false, money: true, sent: '12000' }, { label: '件名', value: '冬の研修の申し込み', byAi: false }, { label: '承認経路', value: '部長', byAi: true }, ...(params.get('carried') === '1' ? [{ label: '申請番号', value: 'R-1042', byAi: false }] : [])],
@@ -180,6 +195,8 @@ const frameView = (): BrowserWriteView => ({
   result: frameStep === 'finished' ? { outcome: 'succeeded', headline: afterCard.headline, done: ['POST /coupons'], notDone: [], unknown: [], byHand: [], confirm: null } : null,
   ...(frameStep === 'ready' ? { cancellable: true } : {}),
   ...(pressView() ? { press: pressView() } : {}),
+  // `?picture=1` | `cut` | `failed` (with `press=1` or `ask=unseen`): the site's page as the AI filled it, one with fields off it, none made.
+  ...((pressView() || params.has('ask')) && params.has('picture') ? { picture: params.get('picture') === 'failed' ? 'failed' as const : { screen: { mediaType: 'image/jpeg' as const, base64: PICTURE }, missing: params.get('picture') === 'cut' ? 3 : 0 } } : {}),
   // `?ask=1`: a write outside the run's promise waits for ［書いてよい］; `unseen`: one whose value nobody was shown; `new`: two that no value was shown of.
   ...(params.get('ask') === 'unseen' ? { phase: 'running' as const, contentHash: null, cancellable: false, ask: { seq: 4, does: '送る（作る・保存する）', address: '/coupons/3001', items: [], unseen: [{ label: '金額', shown: '12,000', value: '120,000' }] } } : {}),
   ...(params.get('ask') === 'new' ? { phase: 'running' as const, contentHash: null, cancellable: false, ask: { seq: 4, does: '送る（作る・保存する）', address: '/coupons/3001', items: [], unseen: [{ label: '理由', shown: null, value: '在庫が少ないため' }, { label: '知らせる', shown: null, value: '印を外しました' }] } } : {}),

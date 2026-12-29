@@ -9,6 +9,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { createOperatorQuestions } from '../electron/features/browser/operator-questions'
 import { createBrowserContext } from '../electron/features/browser/context'
 import { wireBrowserWork, type BrowserWorkInput } from '../electron/features/browser/work'
 import type { BrowserLinesAnswer } from '../electron/features/browser/lines-api'
@@ -16,6 +17,7 @@ import type { PreviewOperator } from '../electron/features/browser/preview'
 import { readBrowserPageSnapshot, type BrowserBrowseSurface } from '../shared/browser-browse'
 import { BROWSER_WORK_WORDS as WW, parseWorkAnswer, workCardButtons, type BrowserWorkHooks } from '../shared/browser-frame-writes'
 import { BROWSER_STOP_ANSWER_WORDS as AW, isStopAnswer, lastTouched, stopAnswerText, stopOptions } from '../shared/browser-stop-answer'
+import { readBrowserWriteView } from '../shared/browser-line-writes'
 import { BROWSER_STOP_WORDS, readBrowserStopNext } from '../shared/browser-operator-trail'
 
 const HOST = 'shop.example.test'
@@ -37,8 +39,10 @@ const page = () => readBrowserPageSnapshot(JSON.stringify({
 const step = (o: Record<string, unknown>) => JSON.stringify(o)
 const ASK = step({ do: 'stop', why: 'need-person', unread: [], question: QUESTION, options: ['銀行振込', ANSWER] })
 const PLAN = step({ do: 'plan', summary: '申請します', affects: '', values: [], writes: [{ method: 'POST', path: '/expenses', max: 1 }], unread: [] })
+const PLAN_TWICE = PLAN.replace('"max":1', '"max":2')
 
-function world(answers: string[], o: { needsApproval?: boolean; promise?: boolean; decisionMs?: number; skill?: string | null; receipt?: string } = {}) {
+function world(answers: string[], o: { needsApproval?: boolean; promise?: boolean; decisionMs?: number; skill?: string | null; receipt?: string; live?: true; continued?: () => BrowserLinesAnswer; leaseMs?: number; bodies?: string[]; headings?: null } = {}) {
+  const user: { id: string | null } = { id: 'u-1' }
   const clock = { at: Date.parse('2027-01-01T09:00:00Z') }
   const seen: Array<{ prompt: string; material: Material }> = []
   const writes: string[] = []
@@ -51,14 +55,18 @@ function world(answers: string[], o: { needsApproval?: boolean; promise?: boolea
       if (o.receipt && hooks) {
         const body = `<p>番号：${o.receipt}</p>`
         await hooks.holdWrite({
-          method: 'POST', url: `https://${HOST}/expenses`, contentType: 'application/json', body: { kind: 'text', text: '{"a":"b"}' },
-          send: async () => ({ sent: true, answer: { status: 200, body, headers: [], bytes: new TextEncoder().encode(body) } }),
+          method: 'POST', url: `https://${HOST}/expenses`, contentType: 'application/json', body: { kind: 'text', text: o.bodies?.shift() ?? '{"a":"b"}' },
+          ...(o.live ? { page: { headings: async () => (o.headings === null ? null : new Map([['a', { heading: '承認者' }]])), entered: async () => [], behind: () => false, gone: () => false, siteWindow: false, snapshot: async () => page(), words: async () => null, window: {} } } : {}),
+          send: async (steps: { ready(): Promise<boolean> }) => (o.live && !(await steps.ready()) ? { sent: false, stage: 'ready' } : { sent: true, answer: { status: 200, body, headers: [], bytes: new TextEncoder().encode(body) } }),
         } as never)
       }
       return { outcome: 'ok' }
     },
     pageClean: () => true, closed: () => false,
   }
+  /** The question on the screen at each renewal of the run's lease. */
+  const kept: Array<string | null> = []
+  const questions = createOperatorQuestions({ userId: () => user.id, now: () => clock.at, checkMs: 5 })
   let n = 0
   const operator: PreviewOperator = {
     model: 'm',
@@ -66,8 +74,8 @@ function world(answers: string[], o: { needsApproval?: boolean; promise?: boolea
     async step(job) { seen.push({ prompt: job.prompt, material: job.material as Material }); return { ok: true, text: answers[n++] ?? '{"do":"stop","why":"blocked","unread":[]}' } },
   }
   const api = {
-    async runStart() { return { kind: 'ok', value: { runId: RUN, leaseMs: 120_000 } } as BrowserLinesAnswer },
-    async runContinue() { return { kind: 'ok', value: {} } as BrowserLinesAnswer },
+    async runStart() { return { kind: 'ok', value: { runId: RUN, leaseMs: o.leaseMs ?? 120_000 } } as BrowserLinesAnswer },
+    async runContinue(_c: string, _r: string, opts?: { wait: true }) { if (opts?.wait) kept.push(questions.shown(COMPANY, 'conv-1')?.question ?? null); return o.continued?.() ?? { kind: 'ok', value: {} } as BrowserLinesAnswer },
     async runFinish() { return { kind: 'ok', value: {} } as BrowserLinesAnswer },
     async frameStart(_c: string, body: unknown) {
       // Read at each start: a Skill's approval in advance may change between two requests.
@@ -76,7 +84,7 @@ function world(answers: string[], o: { needsApproval?: boolean; promise?: boolea
       return {
         kind: 'ok', value: {
           runId: FRAME_RUN, state: 'waiting', endReason: null, host: HOST, source: adhoc ? 'adhoc' : 'skill', skill: adhoc ? null : 'expenses', planHash: PLAN_HASH,
-          needsApproval, approval: null, createdAt: '', expiresAt: '', endedAt: null, frames: [{ frame: 1, method: 'POST', path: '/expenses', fields: {}, max: 1, used: 0, left: 1, ...(o.receipt ? { receipt: { label: '受付番号', number: 'R-{n}' } } : {}) }],
+          ...((body as { trial?: 1 }).trial ? { trial: true } : {}), needsApproval, approval: null, createdAt: '', expiresAt: '', endedAt: null, frames: [{ frame: 1, method: 'POST', path: '/expenses', fields: {}, max: o.bodies ? 2 : 1, used: 0, left: o.bodies ? 2 : 1, ...(o.receipt ? { receipt: { label: '受付番号', number: 'R-{n}' } } : {}) }],
           writes: [], approvalToken: needsApproval ? 'f'.repeat(64) : null, afterRead: [], neverRead: [],
         },
       } as BrowserLinesAnswer
@@ -90,7 +98,7 @@ function world(answers: string[], o: { needsApproval?: boolean; promise?: boolea
     async frameEnd() { return { kind: 'ok', value: {} } as BrowserLinesAnswer },
   }
   const wiring = wireBrowserWork({
-    aiSwitch: () => true, userId: () => 'u-1', context: createBrowserContext({ userId: () => 'u-1', aiSwitch: () => true }), stopped: () => false,
+    aiSwitch: () => true, userId: () => user.id, context: createBrowserContext({ userId: () => user.id, aiSwitch: () => true }), ...(o.live ? { questions } : {}), stopped: () => false,
     window: () => surface, registered: () => true, reader: () => ({ async read() { return { status: 404, body: '' } }, closed: () => false }),
     api: api as never, operator: () => operator, cliPath: () => '/bin/claude', parentEnv: () => ({}), now: () => clock.at,
     ...(o.decisionMs ? { decisionMs: o.decisionMs } : {}),
@@ -101,7 +109,7 @@ function world(answers: string[], o: { needsApproval?: boolean; promise?: boolea
     companyId: COMPANY, conversationId: 'conv-1', companyRoot: null, site: HOST, task: '経費を申請して', skill: o.skill ?? null, items: [],
     values: [{ label: '金額', value: '12000' }], signal: new AbortController().signal, onCard: id => cards.push(id), ...extra,
   })
-  return { wiring, cards, seen, writes, carried, work, clock }
+  return { wiring, cards, seen, writes, carried, work, clock, questions, kept, user }
 }
 
 const stopped = async (o: Parameters<typeof world>[1] = {}, answers: string[] = [ASK]) => {
@@ -293,6 +301,8 @@ test('a value the site shows that reads as an answer is told apart however wide 
   assert.equal(isStopAnswer('ＡＢ-１２ ３', ['ab-123']), true)
   assert.equal(isStopAnswer('AB-124', ['AB-123']), false)
   assert.equal(isStopAnswer('', ['']), false)
+  assert.ok(isStopAnswer('支払：法人カード', ['法人カード']))
+  assert.equal(isStopAnswer('R-0012', ['12']), false)
 })
 
 test('where it stopped is what the app last touched: a field, else what was pressed, never a move of the page', () => {
@@ -309,4 +319,152 @@ test('a stopped card says where it was in the app\'s words, never the operator\'
   const headline = w.wiring.previewCard('u-1', COMPANY, RUN)!.card.headline
   assert.ok(headline.endsWith('最後に押したのは「新規申請」です。'), headline)
   assert.equal(headline.includes('秘密'), false)
+})
+
+// Stage 2: the operator waits with the page open, and the reply goes straight to it.
+
+const until = async (what: () => boolean) => { for (let i = 0; i < 400 && !what(); i++) await new Promise(resolve => setTimeout(resolve, 5)); assert.ok(what()) }
+const CLICK = step({ do: 'click', ref: 1 })
+const DONE = step({ do: 'done', result: '申請した', unread: [] })
+const asked = (w: ReturnType<typeof world>) => w.questions.shown(COMPANY, 'conv-1')
+const reply = async (w: ReturnType<typeof world>, text = ANSWER) => { await until(() => asked(w) !== null); return w.questions.reply(COMPANY, 'conv-1', asked(w)!.id, text) }
+const entrust = async (w: ReturnType<typeof world>) => { await until(() => w.cards.includes(FRAME_RUN)); await w.wiring.approve(COMPANY, FRAME_RUN, PLAN_HASH) }
+const askCard = (w: ReturnType<typeof world>) => { const c = w.wiring.card(COMPANY, FRAME_RUN); return c?.ok ? c.view.ask ?? null : null }
+
+test('live: the reply reaches the same operator run, no card of a stopped run is made, and the plan still waits for ［任せる］', async () => {
+  const w = world([ASK, PLAN, DONE], { live: true })
+  const working = w.work()
+  await until(() => asked(w) !== null)
+  assert.deepEqual({ ...asked(w), id: '', until: '' }, { id: '', until: '', host: HOST, question: QUESTION, options: ['銀行振込', ANSWER], nothingSent: true })
+  assert.deepEqual(await reply(w), { ok: true })
+  await until(() => w.cards.length > 0)
+  assert.deepEqual(w.cards, [FRAME_RUN], 'not the stopped run\'s card')
+  assert.deepEqual(w.seen[1].material.person.decided, [{ question: { outside: QUESTION }, answer: { outside: ANSWER } }])
+  assert.equal(w.seen.length, 2, 'the work waits for ［任せる］')
+  await w.wiring.approve(COMPANY, FRAME_RUN, PLAN_HASH)
+  const { words } = await working
+  for (const part of [ANSWER, QUESTION]) assert.equal(words.includes(part), false, words)
+})
+
+test('live: one reply, to the very question shown, in time and within its cap; another consultation or another member has no question', async () => {
+  const w = world([ASK, ASK, PLAN], { live: true })
+  void w.work()
+  await until(() => asked(w) !== null)
+  const first = asked(w)!.id
+  assert.equal(w.questions.shown(COMPANY, 'conv-2'), null)
+  assert.deepEqual(w.questions.reply(COMPANY, 'conv-2', first, ANSWER), { ok: false, message: AW.replyGone })
+  assert.deepEqual(w.questions.reply(COMPANY, 'conv-1', first, 'あ'.repeat(201)), { ok: false, message: AW.replyLong })
+  assert.deepEqual(w.questions.reply(COMPANY, 'conv-1', first, '  '), { ok: false, message: AW.replyLong })
+  assert.deepEqual(w.questions.reply(COMPANY, 'conv-1', first, ANSWER), { ok: true })
+  await until(() => asked(w) !== null)
+  assert.deepEqual(w.questions.reply(COMPANY, 'conv-1', first, ANSWER), { ok: false, message: AW.replyGone }, 'the question before')
+  w.user.id = 'u-2'
+  assert.equal(asked(w), null)
+  w.user.id = 'u-1'
+  w.clock.at += 10 * 60_000
+  await until(() => asked(w) === null)
+})
+
+test('live: a second question of the consultation is not put up, and does not touch the one that is', async () => {
+  const questions = createOperatorQuestions({ userId: () => 'u-1', checkMs: 5 })
+  const ask = (question: string, signal = new AbortController().signal, current = () => true) => questions.ask({ companyId: COMPANY, conversationId: 'c', shown: { host: HOST, question, options: [], nothingSent: true }, until: Date.now() + 60_000, signal, current })
+  const turn = new AbortController()
+  const first = ask('一', turn.signal)
+  assert.equal(await ask('二'), null)
+  assert.equal(questions.shown(COMPANY, 'c')?.question, '一')
+  turn.abort()
+  assert.equal(await first, null)
+  // The window closed, the company changed, the AI stopped: nobody can answer it any more.
+  let open = true
+  const second = ask('三', undefined, () => open)
+  open = false
+  assert.equal(await second, null)
+  assert.equal(questions.shown(COMPANY, 'c'), null)
+  const third = ask('四')
+  questions.clear()
+  assert.equal(await third, null)
+})
+
+test('live: no reply in time: the run ends and its card asks, as before', async () => {
+  const w = world([ASK], { live: true })
+  const working = w.work()
+  await until(() => asked(w) !== null)
+  w.clock.at += 10 * 60_000
+  await working
+  assert.equal(w.wiring.previewCard('u-1', COMPANY, RUN)?.next?.kind, 'decide')
+  assert.deepEqual(w.wiring.decide(COMPANY, RUN, { answer: ANSWER }), { ok: true })
+})
+
+test('live: stopped while the question is up: the run says it was stopped, and leaves no question behind', async () => {
+  const turn = new AbortController()
+  const w = world([ASK, PLAN], { live: true })
+  const working = w.work({ signal: turn.signal })
+  await until(() => asked(w) !== null)
+  turn.abort()
+  await working
+  assert.equal(asked(w), null)
+  assert.equal(w.wiring.previewCard('u-1', COMPANY, RUN)?.next, undefined)
+  assert.equal(w.seen.length, 1)
+})
+
+test('live: the run is kept while the person thinks; one that was let go meanwhile does nothing after the reply', async () => {
+  let over = false
+  const w = world([ASK, PLAN], { live: true, leaseMs: 30, continued: () => (over ? { kind: 'refused', code: 'BROWSER_RUN_ENDED', message: '' } as unknown as BrowserLinesAnswer : { kind: 'ok', value: {} }) })
+  const working = w.work()
+  await until(() => w.kept.length > 1)
+  assert.deepEqual([...new Set(w.kept)], [QUESTION])
+  over = true
+  await reply(w)
+  await working
+  assert.equal(w.seen.length, 1, 'the operator is not asked again')
+})
+
+test('live: not asked where nothing stands between the reply and a write (a pre-approved Skill, a server without the promise), in a trial, for a row of a list, nor outside a consultation', async () => {
+  const preapproved = world([ASK], { live: true, needsApproval: false, skill: 'expenses' })
+  await preapproved.work()
+  const alone = world([ASK], { live: true })
+  await alone.work({ conversationId: null })
+  const noPromise = world([ASK], { live: true, promise: false })
+  await noPromise.work()
+  for (const extra of [{ trial: true, skill: 'expenses' }, { row: { ended() {} } as never }]) {
+    const w = world([ASK], { live: true, skill: extra.trial ? 'expenses' : null })
+    await w.work(extra)
+    assert.equal(w.seen.length, 1)
+  }
+  assert.deepEqual([preapproved.seen.length, alone.seen.length, noPromise.seen.length], [1, 1, 1])
+})
+
+for (const [kind, skill] of [['a one-off request', null], ['a Skill', 'expenses']] as const) {
+  test(`live: after a reply during the work, the first write is shown whole and waits for ［書いてよい］ (${kind})`, async () => {
+    const plan = skill ? step({ do: 'plan', summary: '申請します', affects: '', values: [], unread: [] }) : PLAN_TWICE
+    const w = world([plan, ASK, CLICK, CLICK, DONE], { live: true, skill, receipt: 'R-0001', bodies: ['{"a":"見本 花子","b":"12000"}', '{"a":"見本 花子"}'] })
+    const working = w.work()
+    await entrust(w)
+    await reply(w, '見本 花子')
+    await until(() => askCard(w) !== null)
+    const ask = askCard(w)!
+    const view = w.wiring.card(COMPANY, FRAME_RUN)
+    assert.deepEqual(view?.ok ? readBrowserWriteView(JSON.parse(JSON.stringify(view.view)))?.ask : null, ask, 'the window reads the card as main made it')
+    assert.equal(ask.afterReply, true)
+    assert.deepEqual((ask.unseen ?? []).map(u => [u.label, u.value]).sort(), [['承認者', '見本 花子'], ['金額（サイトの欄：b）', '12000']])
+    assert.equal(w.writes.length, 0, 'nothing is sent before it')
+    w.wiring.allow(COMPANY, FRAME_RUN, askCard(w)!.seq, true)
+    await working
+    assert.deepEqual(w.writes, ['permit', 'permit'])
+    assert.equal(askCard(w), null, 'asked once for one reply')
+  })
+}
+
+test('live: a write after a reply that is not let go, or cannot be shown whole, is not sent', async () => {
+  const denied = world([PLAN, ASK, CLICK, DONE], { live: true, receipt: 'R-0001' })
+  const one = denied.work()
+  await entrust(denied); await reply(denied)
+  await until(() => askCard(denied) !== null)
+  denied.wiring.allow(COMPANY, FRAME_RUN, askCard(denied)!.seq, false)
+  await one
+  const unread = world([PLAN, ASK, CLICK, DONE], { live: true, receipt: 'R-0001', headings: null })
+  const two = unread.work()
+  await entrust(unread); await reply(unread)
+  await two
+  assert.deepEqual([denied.writes, unread.writes], [[], []])
 })

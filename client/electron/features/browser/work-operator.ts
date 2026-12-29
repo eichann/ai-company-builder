@@ -71,6 +71,8 @@ export interface OperatorRun {
   onDeadline?: (at: number) => void
   /** Awaited once the window is entered, before the operator's first look (the work reads the account marker here). */
   onEntered?: () => Promise<void>
+  /** Asks the person while the page stays open, no later than `until`; true: they replied. Absent: a question ends the run. */
+  askPerson?: (question: { question: string; options: readonly string[] }, until: number) => Promise<boolean>
   cut: AbortController
   current: () => boolean
   whyNot: () => WorkStopReason
@@ -100,6 +102,9 @@ export interface OperatorRun {
   /** Set to the operator run's id once the server gave it (a stopped preview's card is named by it). */
   ran?: { runId: string | null }
 }
+
+/** What is left of the run for the work after a reply: a question is up no later than this before its end. */
+const AFTER_REPLY_MS = 60_000
 
 /** A refusal of the operator run's continue → why the card and the AI say it stopped. */
 const continueStop = (a: Exclude<BrowserLinesAnswer, { kind: 'ok' }>): WorkStopReason =>
@@ -247,8 +252,10 @@ export function createOperatorRuns(deps: OperatorDeps) {
     const leaseMs = typeof (answered as { leaseMs?: unknown } | null)?.leaseMs === 'number' && Number.isFinite((answered as { leaseMs: number }).leaseMs) && (answered as { leaseMs: number }).leaseMs > 0
       ? (answered as { leaseMs: number }).leaseMs : BROWSER_RUN_LIMITS.leaseMs
     let keeping = false
-    const keepLease = writer ? setInterval(() => {
-      if (keeping || writer.asking() === 0) return
+    /** The person is asked by the operator itself (`askPerson`): no step is taken meanwhile either. */
+    let waiting = false
+    const keepLease = writer || o.askPerson ? setInterval(() => {
+      if (keeping || !(waiting || (writer && writer.asking() > 0))) return
       keeping = true
       void deps.api.runContinue(o.companyId, browseRunId, { wait: true }).catch(() => {}).finally(() => { keeping = false })
     }, Math.max(1, Math.floor(leaseMs / 3))) : null
@@ -328,6 +335,10 @@ export function createOperatorRuns(deps: OperatorDeps) {
           current: o.current, whyNot: o.whyNot, steps: budget.steps, timeLeft: () => deadline - now(), signal: o.cut.signal, ...(deps.againMs ? { againMs: deps.againMs } : {}),
           nextStep: () => mayGoOn(), nextField: () => mayGoOn({ wait: true }),
         },
+        ...(o.askPerson ? { askPerson: async (q: { question: string; options: readonly string[] }) => {
+          waiting = true
+          try { return await o.askPerson!(q, deadline - AFTER_REPLY_MS) } finally { waiting = false }
+        } } : {}),
         record: { trail: o.trail, log },
       })
       if (got.kind === 'end') {

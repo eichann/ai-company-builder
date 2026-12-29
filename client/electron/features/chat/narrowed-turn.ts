@@ -41,6 +41,8 @@ export interface NarrowedTurnContext {
 /** One conversation's narrowed turn. */
 export interface NarrowedTurn {
   tools: TurnTools
+  /** The member talks here themselves, so the AI may bring up new work as in an ordinary consultation (`RecordToolTurn.mayOfferWork`). Absent = no. */
+  mayOfferWork?: boolean
   /** Why an agent with these capabilities cannot run it (null: it can). Asked besides `agentCanNarrowTo`. */
   refusedFor(can: AgentCapabilities): string | null
   /**

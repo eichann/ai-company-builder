@@ -19,6 +19,7 @@ import { CarriedValues } from './CarriedValues'
 import { OperatorTrail } from './OperatorTrail'
 import { OpenSiteWindow } from '../../../shared/ui/OpenSiteWindow'
 import { BROWSER_WORDS } from '../../../../shared/browser-operation'
+import { FilledPicture } from './FilledPicture'
 import { PressAsk, SettledButton } from './PressAsk'
 import { TextValue } from './TextValue'
 import { inPieces, useAllSeen } from './SeenPieces'
@@ -155,7 +156,7 @@ export const BrowserWriteCard = memo(function BrowserWriteCard({ companyId, card
   // fingerprint is the one pressed.
   if (view.press) {
     return (
-      <PressAsk key={view.press.seq} label={view.title} press={view.press} site={view.siteLabel} mine={mine} readAt={dayTime} written={wait?.written() ?? null} until={until} problem={problem} busy={busy} blockRef={waitRef} reminders={reminders} about={forRecord}
+      <PressAsk key={view.press.seq} label={view.title} press={view.press} picture={view.picture} site={view.siteLabel} mine={mine} readAt={dayTime} written={wait?.written() ?? null} until={until} problem={problem} busy={busy} blockRef={waitRef} reminders={reminders} about={forRecord}
         onAnswer={(pressed, choice) => sendPress(view.press!.seq, pressed, choice)}
         more={<>
           {view.sentences[0] && <MoreSection title={W.aiWords}>{view.sentences[0]}</MoreSection>}
@@ -174,7 +175,7 @@ export const BrowserWriteCard = memo(function BrowserWriteCard({ companyId, card
     const answer = (yes: boolean) => press(() => (ports.answers ? allowBrowserWrite(companyId, cardId, seq, yes, ports.answers) : allowBrowserWrite(companyId, cardId, seq, yes)))
     return (
       <InfoCard cardRef={waitRef} label={view.title} data={{ 'data-write-phase': view.phase, 'data-promise-ask': '' }} state="attention"
-        title={!alone ? WW.askTitle : UW.title(unseen)}
+        title={view.ask.afterReply ? WW.askAfterReply : !alone ? WW.askTitle : UW.title(unseen)}
         alerts={[...(problem ? [problem] : []), ...items.map((s, i) => <span key={i} className="whitespace-pre-wrap">{s}</span>)]}
         values={[
           ...unseen.map((u): InfoValue => ({ label: u.label, value: <span className="whitespace-pre-wrap">{UW.change(u.shown, u.value)}</span>, look: true })),
@@ -182,9 +183,10 @@ export const BrowserWriteCard = memo(function BrowserWriteCard({ companyId, card
         ]}
         primary={<SettledButton key={seq} disabled={busy} onPress={() => answer(true)}>{WW.askAllow}</SettledButton>}
         others={<Button disabled={busy} onClick={() => answer(false)}>{WW.askDeny}</Button>}
-        note={`${alone ? UW.waits : WW.askNote}${until ?? ''}`}
+        note={`${items.length === 0 ? UW.waits : WW.askNote}${until ?? ''}`}
         more={<><MoreSection title={W.address}>{`${view.siteLabel}${view.ask.address}`}</MoreSection>{plan}{addresses}{trail}</>}>
         {forRecord}
+        <FilledPicture picture={view.picture} />
         {values}
       </InfoCard>
     )
