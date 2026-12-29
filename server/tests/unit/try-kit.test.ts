@@ -259,6 +259,23 @@ describe('what each process is given', () => {
   })
 })
 
+describe('the trial’s own checkout', () => {
+  it('runs none of the person’s git hooks', () => {
+    const repo = path.join(home, 'repo')
+    const hooks = path.join(home, 'hooks')
+    const ran = path.join(home, 'hook-ran')
+    fs.mkdirSync(hooks)
+    fs.writeFileSync(path.join(hooks, 'post-checkout'), `#!/bin/sh\ntouch '${ran}'\n`, { mode: 0o755 })
+    fs.writeFileSync(path.join(home, '.gitconfig'), `[core]\n\thooksPath = ${hooks}\n`)
+    const env = lib.isolatedGitEnv({ PATH: process.env.PATH ?? '', HOME: home })
+    const git = (...a: string[]) => expect(spawnSync('git', a, { env, encoding: 'utf8' }).status).toBe(0)
+    git('init', '-q', repo)
+    git('-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-q', '--allow-empty', '-m', 'one')
+    git('-C', repo, 'checkout', '-q', '--detach')
+    expect(fs.existsSync(ran)).toBe(false)
+  })
+})
+
 describe('real sites', () => {
   const merged = { state: { ready: true, commit: 'aaa', builtCommit: 'aaa' }, head: 'aaa', dirty: false, merged: true }
   it('open only for exactly the merged code that is built and running', () => {

@@ -15,7 +15,7 @@ import readline from 'node:readline/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { assertKitHome, createLogger, ensurePrivateDir, kitPaths, loadAccounts, portalPractice, prepareSecrets, writePrivateFile } from '../lib/kit.mjs'
 import {
-  MIN_FREE_BYTES, PORTS, adminEnv, appArgs, appEnv, assertNoLinksOut, assertRoot, copyTool, fakesEnv, isOurs, needsFreshData,
+  MIN_FREE_BYTES, PORTS, adminEnv, appArgs, appEnv, assertNoLinksOut, assertRoot, copyTool, fakesEnv, isOurs, isolatedGitEnv, needsFreshData,
   publicUrlOf, serverEnv, takeLock, trialPaths, trialRoot, whySitesStayClosed, writeLaunchers,
 } from './lib.mjs'
 
@@ -32,15 +32,18 @@ const args = process.argv.slice(2)
 const flags = new Set(args.filter(a => a.startsWith('--')))
 const words = args.filter(a => !a.startsWith('--'))
 
-// The seed's git (and the clone below) must not read the person's git settings, hooks or credential helpers.
+// The person's repository, with their own settings (the fetch from origin needs their sign-in).
 const git = (cwd, ...a) => execFileSync('git', ['-C', cwd, ...a], {
   encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
   env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
 }).trim()
 const tryGit = (cwd, ...a) => { try { return git(cwd, ...a) } catch { return null } }
+// The trial's own checkout.
+const appGit = (...a) => execFileSync('git', ['-C', t.app, ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: isolatedGitEnv(process.env) }).trim()
+const tryAppGit = (...a) => { try { return appGit(...a) } catch { return null } }
 
-function run(cmd, a, cwd) {
-  const r = spawnSync(cmd, a, { cwd, stdio: 'inherit' })
+function run(cmd, a, cwd, env = process.env) {
+  const r = spawnSync(cmd, a, { cwd, env, stdio: 'inherit' })
   if (r.status !== 0) throw new Error(`${cmd} ${a.join(' ')} が失敗しました`)
 }
 
@@ -149,11 +152,11 @@ function commitOf(branch) {
 function checkout(sha) {
   if (!fs.existsSync(path.join(t.app, '.git'))) {
     const common = path.resolve(repo, git(repo, 'rev-parse', '--git-common-dir'))
-    run('git', ['clone', '--quiet', '--no-checkout', common, t.app], root)
+    run('git', ['clone', '--quiet', '--no-checkout', common, t.app], root, isolatedGitEnv(process.env))
   }
-  git(t.app, 'fetch', '--quiet', repo, '+refs/heads/*:refs/remotes/src/*', '+refs/remotes/origin/*:refs/remotes/up/*')
-  git(t.app, '-c', 'advice.detachedHead=false', 'checkout', '--quiet', '--force', '--detach', sha)
-  git(t.app, 'clean', '-qfd')
+  appGit('fetch', '--quiet', repo, '+refs/heads/*:refs/remotes/src/*', '+refs/remotes/origin/*:refs/remotes/up/*')
+  appGit('-c', 'advice.detachedHead=false', 'checkout', '--quiet', '--force', '--detach', sha)
+  appGit('clean', '-qfd')
   refuseSecretsInCheckout()
 }
 
@@ -164,7 +167,7 @@ function electronBinary() {
 
 function build(sha) {
   const s = state()
-  const deps = git(t.app, 'rev-parse', 'HEAD:pnpm-lock.yaml')
+  const deps = appGit('rev-parse', 'HEAD:pnpm-lock.yaml')
   if (s.deps !== deps || !fs.existsSync(path.join(t.app, 'node_modules'))) {
     say('依存パッケージを入れています…')
     run('pnpm', ['install', '--frozen-lockfile'], t.app)
@@ -253,7 +256,7 @@ async function confirm(word, message) {
 
 async function bring({ fresh = false, sitesOpen = false }) {
   const s = state()
-  const fingerprint = git(t.app, 'rev-parse', 'HEAD:server/src/db', 'HEAD:server/package.json')
+  const fingerprint = appGit('rev-parse', 'HEAD:server/src/db', 'HEAD:server/package.json')
   await stopAll()
   await assertPortsFree()
   if (needsFreshData({ recorded: s.fingerprint, fingerprint, fresh, keep: flags.has('--keep-data') })) {
@@ -296,9 +299,9 @@ async function openSites() {
   const s = state()
   const why = whySitesStayClosed({
     state: s,
-    head: tryGit(t.app, 'rev-parse', 'HEAD'),
-    dirty: git(t.app, 'status', '--porcelain', '--untracked-files=no') !== '',
-    merged: tryGit(t.app, 'merge-base', '--is-ancestor', 'HEAD', 'refs/remotes/up/main') !== null,
+    head: tryAppGit('rev-parse', 'HEAD'),
+    dirty: appGit('status', '--porcelain', '--untracked-files=no') !== '',
+    merged: tryAppGit('merge-base', '--is-ancestor', 'HEAD', 'refs/remotes/up/main') !== null,
   })
   if (why) throw new Error(`本物のサイトは開けません。${why}`)
   const ok = await confirm('open', '本物のサイトも開けるようにして開きます。そこで送った物は本物です（止めると閉じます）。')

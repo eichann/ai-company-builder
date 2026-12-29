@@ -37,6 +37,12 @@ export const trialPaths = root => ({
   tryState: path.join(root, 'try.json'),
 })
 
+/**
+ * For git on the trial's own checkout: none of the person's settings, so none of their hooks or templates
+ * runs in the branch's files. (Fetching from origin stays in their repository, with their own sign-in.)
+ */
+export const isolatedGitEnv = env => ({ ...env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_TEMPLATE_DIR: '', GIT_TERMINAL_PROMPT: '0' })
+
 const BASE_PATH = ['/usr/local/bin', '/opt/homebrew/bin', '/usr/bin', '/bin', '/usr/sbin', '/sbin']
 
 /** Every process of the trial gets only these: nothing the person's shell exports (keys, server addresses). */
