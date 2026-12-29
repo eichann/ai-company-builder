@@ -37,3 +37,7 @@ client/shared/browser-part-read.ts#dayMeant | 機械で言い切れる事：AI �
 client/shared/browser-seen-after.ts#dayOf | 下の段の照合：マスの全部が日付の時だけ、年・月・日・曜日・時刻を数として比べる（機械で言い切れる事）
 client/electron/browser-request/inspect-tool.ts#browserWorkSchema.for_record | 下：その記録を進めてよいかはサーバーが決める（許可）
 client/electron/features/browser/page-values.ts#SECRET_WORDS | 下：秘密らしい行は、送った後の画面の文をカードに出す時に落とす
+client/shared/browser-file-words.ts#SCALED | 下の段の照合：合計に付ける単位の字が、決まった形かを確かめてから別のサイトへ運ぶ
+client/shared/browser-table-reading.ts#marked | 機械で言い切れる事：アプリが足す時の、数の前の▲▼の符号
+client/shared/browser-table-reading.ts#NOTE | 下の段の照合：自分で注記と書いてある1欄の行は、件数に入れない
+client/shared/browser-table-reading.ts#factorsGrounded | 下の段の照合：AI の言う倍率は、表に単位の字がある時だけ使う
