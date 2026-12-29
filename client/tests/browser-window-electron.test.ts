@@ -213,9 +213,10 @@ test('a refusal is logged by host and reason only, never the address\'s path, qu
   assert.doesNotMatch(result.refusalLog.join('\n'), /secret|\/fetch|\?/)
 })
 
-test('an asset host gets only GET of scripts, styles and images (no fetch, frame or POST)', { skip }, () => {
+test('a parts host: the member\'s page reaches it as any browser; while the AI operates it is only read (no send, no frame)', { skip }, () => {
   const paths = [...new Set(hitsTo('assets.test').map(h => `${h.method} ${h.path}`))].sort()
-  assert.deepEqual(paths, ['GET /a.css', 'GET /a.js', 'GET /a.png'])
+  for (const want of ['GET /a.css', 'GET /a.js', 'GET /a.png', 'POST /post']) assert.ok(paths.includes(want), `${want} in ${paths.join(', ')}`)
+  assert.deepEqual(paths.filter(p => p.includes('ai=1')), ['GET /data.json?ai=1'])
   assert.equal(result.assetScriptRan, true, 'the site still draws itself from its parts host')
 })
 
@@ -275,7 +276,7 @@ test('a certificate the system does not trust is refused, never bypassed', { ski
 
 const helperHits = () => [...hitsTo('helper.test'), ...hitsTo('helper-parts.test')].map(h => `${h.host} ${h.method} ${h.path}`)
 
-test('while the member logs in, the declared login helpers work: the frame, its part and its check by POST, only under their path', { skip }, () => {
+test('while the member logs in, the declared login helpers work (the frame, its part, its check by POST), and so does the rest of their host', { skip }, () => {
   const h = result.helpers
   assert.equal(h.humanApiScript, true)
   assert.equal(h.humanFrameDone, 'checked:200', 'the frame loaded its part and its POST was answered')
@@ -283,10 +284,8 @@ test('while the member logs in, the declared login helpers work: the frame, its 
   for (const want of ['helper.test GET /recaptcha/api.js', 'helper.test GET /recaptcha/anchor?k=1', 'helper-parts.test GET /recaptcha/frame.js', 'helper.test POST /recaptcha/reload?k=1']) {
     assert.ok(hits.includes(want), `${want} in ${hits.join(', ')}`)
   }
-  // Outside the prefix, a frame of the parts helper and a beacon reach nothing.
-  assert.equal(hits.some(x => x.includes('/other') || x.includes('/recaptcha/framed') || x.includes('/recaptcha/beacon')), false, hits.join(', '))
-  assert.match(result.refusalLog.join('\n'), /to helper\.test \(login-helper-path\)/)
-  assert.match(result.refusalLog.join('\n'), /to helper-parts\.test \(frame-navigation\)/)
+  // Outside the written paths too: the member's browsing is not limited to them.
+  assert.ok(hits.includes('helper.test GET /other?outside=1'), hits.join(', '))
 })
 
 test('a helper\'s frame left in the page makes it not clean for the AI, and while the AI operates no helper is reached by frame, script or fetch; back with the member they work again', { skip }, () => {
@@ -294,7 +293,8 @@ test('a helper\'s frame left in the page makes it not clean for the AI, and whil
   assert.ok((h.humanFrames as string[]).some(u => u.startsWith('https://helper.test/recaptcha/anchor')), String(h.humanFrames))
   assert.equal(h.cleanWithFrameInHuman, false)
   assert.equal(h.enteredWithFrame, true)
-  assert.equal(h.cleanWithFrameInAi, false, 'a run stops at its next check')
+  assert.equal(h.cleanWithFrameInAi, true, 'the page was loaded again under the AI\'s rule')
+  assert.equal((h.framesAfterEnter as string[]).some(u => u.includes('helper.test')), false, String(h.framesAfterEnter))
   assert.equal(h.enterClean, true)
   assert.equal(h.cleanAfterLogin, true)
   // Frames the window refused stay empty documents of the site: they do not keep the AI from operating.
@@ -833,8 +833,8 @@ test('a sign-in page (「ログインの時に移る先」): the person moves th
   assert.equal(s.backOnSite, 'https://op.test/after-login', 'its form sends, and the site takes the window back')
   assert.equal(s.enterOnSite, true)
   assert.equal(s.aiUrl, 'https://op.test/after-login', 'in ai mode the main page never moves to it')
-  assert.equal(s.outsidePathUrl, 'https://op.test/after-login', 'outside the written paths: refused for the person too')
-  assert.deepEqual(hitsTo('idp.test').filter(h => /ai=1|outside=1/.test(h.path)), [], 'nothing reached it in ai mode or outside its paths')
+  assert.equal(s.outsidePathUrl, 'https://idp.test/other/?outside=1', 'the member moves to any public address')
+  assert.deepEqual(hitsTo('idp.test').filter(h => /ai=1/.test(h.path)), [], 'nothing reached it in ai mode')
   assert.deepEqual(s.recordingEnded, ['sign-in'])
   assert.equal(s.recordingActive, false)
   assert.equal(JSON.stringify(s.recorded).includes('idp.test'), false, 'the recording observed nothing of the sign-in page')

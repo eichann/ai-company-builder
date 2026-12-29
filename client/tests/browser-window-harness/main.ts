@@ -170,7 +170,9 @@ async function run() {
   await wait(1500)
   const js = (code: string) => page.executeJavaScript(code, true).catch((error: unknown) => { throw new Error(`${String(error)} in: ${code.slice(0, 80)}`) })
 
-  // The member clicks every way out (a user gesture each).
+  // Every way out, clicked while the AI operates (a user gesture each): none of them moves or opens anything.
+  // (The member's own browsing may follow such a link: a login moves where it moves.)
+  await win.setMode('ai', { stopped: () => false })
   // A click that cannot run (the page was left) is recorded, and the run goes on to count what leaked.
   const clicksNotRun: string[] = []
   for (const id of ['popup', 'js', 'nav', 'redirect-nav', 'download', 'download-evil']) {
@@ -178,9 +180,13 @@ async function run() {
     await wait(400)
   }
   await js(`window.open('https://evil.test/window-open'); 1`).catch(() => { clicksNotRun.push('window.open') })
+  // Frames of other sites made now are refused too.
+  await js(`for (const u of ['https://evil.test/iframe', 'https://assets.test/frame']) { const f = document.createElement('iframe'); f.src = u; document.body.appendChild(f) } 1`).catch(() => { clicksNotRun.push('frames') })
+  await wait(800)
   result.clicksNotRun = clicksNotRun
   result.urlDuringClicks = page.getURL()
   if (clicksNotRun.length > 0) { await page.loadURL('https://op.test/').catch(() => {}); await wait(500) }
+  await win.setMode('human')
   result.notificationPermission = await js(`Notification.requestPermission()`)
   result.geolocation = await js(`new Promise(r => navigator.geolocation.getCurrentPosition(() => r('granted'), e => r('denied:' + e.code)))`)
   result.assetScriptRan = await js(`window.assetScript === true`)
@@ -204,6 +210,9 @@ async function run() {
     read: await js(`fetch('/ai-read').then(r => r.status, () => 'refused')`),
   })
   result.aiWithoutStep = await aiWrites()
+  // A host the site does not work on, while the AI operates: its parts are read, nothing is sent or framed there.
+  await js(`fetch('https://assets.test/data.json?ai=1', { mode: 'no-cors' }).catch(() => {}); fetch('https://assets.test/post?ai=1', { method: 'POST', body: 'x', mode: 'no-cors' }).catch(() => {}); navigator.sendBeacon('https://assets.test/beacon?ai=1', 'x'); const f = document.createElement('iframe'); f.src = 'https://assets.test/frame?ai=1'; document.body.appendChild(f); 1`)
+  await wait(800)
   await js(`document.getElementById('form').submit()`)
   await wait(1000)
   result.urlAfterForm = page.getURL()
@@ -1210,6 +1219,7 @@ async function helperScenarios(win: BrowserShellWindow, js: (code: string) => Pr
   // helpers are shut meanwhile.
   out.enteredWithFrame = await win.run.enterAi(hooks)
   out.cleanWithFrameInAi = win.run.pageClean()
+  out.framesAfterEnter = subframes()
   out.helperFetchInAiWithFrame = await js(`fetch('https://helper.test/recaptcha/api.js?during=1').then(r => r.status, () => 'refused')`)
   await win.run.leaveAi()
   // A page without the frame: the AI starts; nothing the page does reaches a helper meanwhile.
@@ -1266,8 +1276,10 @@ async function signInScenarios(win: BrowserShellWindow, site: BrowserSiteSetting
   await wait(500)
   await win.run.leaveAi()
   await js(`location.href = 'https://idp.test/other/?outside=1'; 1`)
-  await wait(1200)
+  await arrived('https://idp.test/other/?outside=1')
   out.outsidePathUrl = page.getURL()
+  await page.loadURL('https://op.test/after-login').catch(() => {})
+  await wait(300)
   // A recording on the site, then the move to the sign-in page.
   const recorded: unknown[] = []
   const ended: string[] = []

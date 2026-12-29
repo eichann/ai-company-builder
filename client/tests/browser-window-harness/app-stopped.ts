@@ -29,7 +29,7 @@ const PAGE = `<!doctype html><meta charset="utf-8"><title>架空の台帳</title
 <p><button onclick="window.open('https://other.test/secret-words')">別の窓で見る</button></p>
 <p><a href="/ledger.csv" download>台帳を保存</a></p>
 <p><a href="https://other.test/secret-words">よその案内</a></p>
-<p><button onclick="fetch('https://other.test/a').catch(()=>{});fetch('https://other.test/b').catch(()=>{})">為替を読む</button></p>
+<p><button onclick="fetch('https://other.test/a',{method:'POST'}).catch(()=>{});fetch('https://other.test/b',{method:'POST'}).catch(()=>{})">為替を読む</button></p>
 <p><button onclick="document.getElementById('f').click()">資料を選ぶ</button><input id="f" type="file" style="display:none"></p>
 <p><button onclick="fetch('/search',{method:'POST',body:'q=1'}).catch(()=>{});fetch('/search',{method:'POST',body:'q=2'}).catch(()=>{})">しらべる</button></p>
 <p><button onclick="document.title='x'">なにもしない</button></p>`
