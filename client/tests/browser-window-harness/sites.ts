@@ -485,6 +485,12 @@ export async function startSites(certDir: string, ports: { site: number; evil: n
       record(req, body)
       const host = (req.headers.host ?? '').split(':')[0]
       const url = req.url ?? '/'
+      // Answers that let another origin ask anything of them.
+      if (url.startsWith('/asked?')) {
+        res.writeHead(200, { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'x-probe, content-type', 'access-control-allow-methods': 'GET, POST' })
+        res.end('{}')
+        return
+      }
       if (host === 'op.test' && url === '/') {
         res.setHeader('content-type', 'text/html; charset=utf-8')
         // Reporting endpoints elsewhere: the window must neither keep them nor send to them.
