@@ -1,9 +1,11 @@
-// 「試し場」 (`pnpm try <branch>`, staging/README.md) runs a branch next to the installed app. These hold the
-// lines that keep the two apart: the one folder, the app's folders and dialogs, what it may connect to
-// and open, the environment of each process, when real sites may open and which processes it stops.
-import { spawnSync } from 'child_process'
+// 「試し場」 (`pnpm try`, staging/README.md) runs a working folder next to the installed app, behaving like
+// it. These hold what keeps the two apart (the one folder, the app's folders and dialogs, the environment of
+// each process), what stays across restarts and branches, and the door an AI operates the app through.
+import { execFile, spawnSync } from 'child_process'
 import fs from 'fs'
+import http from 'http'
 import { createRequire } from 'module'
+import net from 'net'
 import path from 'path'
 import { fileURLToPath } from 'url'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -13,6 +15,7 @@ import { makeTempDir } from '../../shared/testing/temp-dirs'
 
 const require = createRequire(import.meta.url)
 const guards = require('../../../staging/try/guards.cjs')
+const control = require('../../../staging/try/control.cjs')
 const tryDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '../../../staging/try')
 
 let home: string
@@ -60,10 +63,9 @@ describe('the one folder', () => {
   })
 })
 
-/** Stands in for Electron's three modules and Node's `net`, as far as the guards use them. */
+/** Stands in for Electron's modules, as far as the guards use them. */
 function fakeApp(userData: string, picked: { open?: string[]; save?: string } = {}) {
   const set = new Map<string, string>([['userData', userData]])
-  const opened: string[] = []
   const switches: string[][] = []
   const told: unknown[] = []
   const app = {
@@ -84,25 +86,18 @@ function fakeApp(userData: string, picked: { open?: string[]; save?: string } = 
     showSaveDialogSync: () => picked.save,
     showMessageBox: async (words: unknown) => { told.push(words) },
   }
-  const shell = { openExternal: async (url: string) => void opened.push(url) }
-  class Server { once() {} listen() { return this } }
-  class Socket { connect() { return this } destroy() {} }
-  return { app, dialog, shell, net: { Server, Socket }, set, opened, switches, told }
+  const openExternal = async () => {}
+  const shell = { openExternal }
+  return { app, dialog, shell, openExternal, set, switches, told }
 }
 
-const URL_ = 'http://localhost:14101'
-const envOf = (more: Record<string, string> = {}) => ({ ACB_TRY_ROOT: root, ACB_TRY_URL: URL_, ACB_TRY_PORTS: '14101,14102', ACB_TRY_BRANCH: 'feat/x', ...more })
-function setUp(fake: ReturnType<typeof fakeApp>, env = envOf(), serverUrl = URL_) {
-  fs.writeFileSync(path.join(root, 'userdata', 'config.json'), JSON.stringify({ serverUrl }))
-  guards.installAppGuards(fake, { net: fake.net, env, home })
-}
+const envOf = (more: Record<string, string> = {}) => ({ ACB_TRY_ROOT: root, ACB_TRY_BRANCH: 'feat/x', ...more })
+const setUp = (fake: ReturnType<typeof fakeApp>, env = envOf()) => guards.installAppGuards(fake, { env, home })
 
 describe('the trial app', () => {
-  it('does not start on a data folder outside the trial, or set to another server', () => {
+  it('does not start on a data folder outside the trial', () => {
     const outside = path.join(home, 'Library', 'Application Support', 'installed')
     expect(() => setUp(fakeApp(outside))).toThrow(/data folder/)
-    expect(() => setUp(fakeApp(path.join(root, 'userdata')), envOf(), 'https://acb.example.com')).toThrow(/trial server/)
-    expect(() => setUp(fakeApp(path.join(root, 'userdata')), envOf({ ACB_TRY_URL: 'https://acb.example.com' }), 'https://acb.example.com')).toThrow(/trial server/)
     expect(() => setUp(fakeApp(path.join(root, 'userdata')), envOf({ ACB_TRY_ROOT: home }))).toThrow(/ACB_TRY_ROOT/)
   })
 
@@ -136,27 +131,13 @@ describe('the trial app', () => {
     expect((await fake.dialog.showOpenDialog({ properties: ['openDirectory'] })).filePaths).toEqual([path.join(root, 'folders')])
   })
 
-  it('opens only the trial’s own pages in the real browser', async () => {
+  it('holds back nothing the app reaches or opens: sites behave as for members', () => {
     const fake = fakeApp(path.join(root, 'userdata'))
+    const connect = net.Socket.prototype.connect
     setUp(fake)
-    for (const url of ['https://example.com/', 'http://localhost:3001/', 'mailto:a@example.com', `${URL_}/ok`]) await fake.shell.openExternal(url)
-    expect(fake.opened).toEqual([`${URL_}/ok`])
-  })
-
-  it('limits its own connections to the trial’s ports from the start', () => {
-    const fake = fakeApp(path.join(root, 'userdata'))
-    const before = fake.net.Socket.prototype.connect
-    setUp(fake)
-    expect(fake.net.Socket.prototype.connect).not.toBe(before)
-  })
-
-  it('closes real sites unless this launch opened them', () => {
-    const closed = fakeApp(path.join(root, 'userdata'))
-    setUp(closed)
-    expect(closed.switches).toEqual([['host-rules', guards.CLOSED_HOST_RULES]])
-    const open = fakeApp(path.join(root, 'userdata'))
-    setUp(open, envOf({ ACB_TRY_SITES: 'open' }))
-    expect(open.switches).toEqual([])
+    expect(fake.switches).toEqual([])
+    expect(fake.shell.openExternal).toBe(fake.openExternal)
+    expect(net.Socket.prototype.connect).toBe(connect)
   })
 
   it('ends the process when the preload cannot install the guards', () => {
@@ -165,55 +146,18 @@ describe('the trial app', () => {
   })
 })
 
-/** Run a script in its own Node: the guards patch `net` for the whole process. */
-function node(script: string, extra: string[] = []) {
-  const ran = spawnSync(process.execPath, [...extra, '-e', script], { encoding: 'utf8', timeout: 20_000 })
-  return `${ran.stdout}${ran.stderr}`
-}
-
-describe('connections', () => {
-  it('the app’s process reaches the trial’s ports and its own listeners, nothing else', () => {
-    const out = node(`
-      const net = require('node:net')
-      const other = net.createServer(s => s.end()), trial = net.createServer(s => s.end())
-      other.listen(0, '127.0.0.1', () => trial.listen(0, '127.0.0.1', () => {
-        const ports = { other: other.address().port, trial: trial.address().port }
-        require(${JSON.stringify(path.join(tryDir, 'guards.cjs'))}).guardConnections(net, [ports.trial])
-        const own = net.createServer(s => s.end())
-        const tryIt = (name, host, port) => new Promise(done => {
-          const s = net.connect({ host, port })
-          s.once('connect', () => { s.destroy(); done(console.log(name, 'connected')) })
-          s.once('error', e => done(console.log(name, e.code, e.message)))
-        })
-        own.listen(0, '127.0.0.1', async () => {
-          await tryIt('trial', 'localhost', ports.trial)
-          await tryIt('own', '127.0.0.1', own.address().port)
-          await tryIt('tunnel', '127.0.0.1', ports.other)
-          await tryIt('outside', '203.0.113.7', 443)
-          await fetch('https://acb.example.com/').then(() => console.log('fetch reached'), e => console.log('fetch refused', e.cause?.message))
-          process.exit(0)
-        })
-      }))
-    `)
-    expect(out).toContain('trial connected')
-    expect(out).toContain('own connected')
-    expect(out).toMatch(/tunnel ECONNREFUSED trial:/)
-    expect(out).toMatch(/outside ECONNREFUSED trial:/)
-    expect(out).toContain('fetch refused trial: acb.example.com:443')
-  })
-
-  it('the trial server connects to this computer only and answers this computer only', () => {
-    const out = node(`
-      const http = require('node:http')
+describe('the trial server', () => {
+  it('answers this computer only, and reads no .env file of the working folder', () => {
+    fs.writeFileSync(path.join(home, '.env'), 'REAL_KEY=1')
+    const script = `
+      const http = require('node:http'), fs = require('node:fs')
+      try { fs.readFileSync(${JSON.stringify(path.join(home, '.env'))}); console.log('read') } catch (e) { console.log(e.code) }
       const server = http.createServer()
-      server.listen(0, undefined, async () => {
-        console.log('bound', server.address().address)
-        await fetch('https://acb.example.com/').then(() => console.log('reached'), e => console.log('refused', e.cause?.message))
-        process.exit(0)
-      })
-    `, ['--import', path.join(tryDir, 'server-preload.mjs')])
-    expect(out).toContain('bound 127.0.0.1')
-    expect(out).toContain('refused outside-guard')
+      server.listen(0, undefined, () => { console.log('bound', server.address().address); process.exit(0) })
+    `
+    const ran = spawnSync(process.execPath, ['--import', path.join(tryDir, 'server-preload.mjs'), '-e', script], { encoding: 'utf8', timeout: 20_000 })
+    expect(ran.stdout).toContain('ENOENT')
+    expect(ran.stdout).toContain('bound 127.0.0.1')
   })
 })
 
@@ -221,41 +165,49 @@ describe('what each process is given', () => {
   const shellEnv = { ANTHROPIC_API_KEY: 'k', AWS_SECRET_ACCESS_KEY: 's', ACB_FAKE_HUBSPOT_URL: 'https://x', BROKER_KEK_SOURCE: 'kms', PUBLIC_URL: 'https://acb.example.com', GH_TOKEN: 't', TMPDIR: '/tmp/t' }
   const paths = () => ({ data: path.join(root, 'data'), kek: path.join(root, 'secrets', 'kek'), fakeHubspotKey: 'h', fakePortalKey: 'p' })
   const portal = { host: 'portal.sample.example', basePath: '/api', service: 'sample-portal', aliases: [] }
+  const dataDir = () => path.join(root, 'data', 'abc')
 
   it('nothing the shell exports reaches the server, the fakes, the admin console or the app', () => {
     const made = [
-      lib.serverEnv(shellEnv, { root, nodeDir: '/n', url: URL_, paths: paths(), portal, authSecret: 'a' }),
-      lib.fakesEnv(shellEnv, { root, nodeDir: '/n', url: URL_, paths: paths(), portal }),
+      lib.serverEnv(shellEnv, { root, nodeDir: '/n', dataDir: dataDir(), paths: paths(), portal, authSecret: 'a' }),
+      lib.fakesEnv(shellEnv, { root, nodeDir: '/n', paths: paths(), portal }),
       lib.adminEnv(shellEnv, { root, nodeDir: '/n' }),
-      lib.appEnv(shellEnv, { root, home, nodeDir: '/n', url: URL_, branch: 'b', sitesOpen: false }),
+      lib.appEnv(shellEnv, { root, home, nodeDir: '/n', branch: 'b', electronDir: '/e' }),
     ]
     for (const env of made) {
       for (const name of ['ANTHROPIC_API_KEY', 'AWS_SECRET_ACCESS_KEY', 'BROKER_KEK_SOURCE', 'GH_TOKEN']) expect(env[name]).toBeUndefined()
       expect(JSON.stringify(env)).not.toContain('acb.example.com')
-      expect(env.ACB_TRY_SITES).toBeUndefined()
     }
     expect(made[3].HOME).toBe(home) // the AI's own login
   })
 
   it('the server’s data is inside the trial and its outside services are practice copies', () => {
-    const env = lib.serverEnv({}, { root, nodeDir: '/n', url: URL_, paths: paths(), portal, authSecret: 'a' })
+    const env = lib.serverEnv({}, { root, nodeDir: '/n', dataDir: dataDir(), paths: paths(), portal, authSecret: 'a' })
     for (const name of ['HOME', 'DATA_DIR', 'REPOS_DIR', 'PLUGINS_DIR', 'BROKER_KEK_FILE']) expect(guards.inside(root, env[name])).toBe(true)
     for (const name of Object.keys(env).filter(n => /^ACB_FAKE_.*_URL$/.test(n))) expect(env[name]).toMatch(/^http:\/\/127\.0\.0\.1:141\d\d$/)
   })
 
-  it('the app starts with the preload, its own data folder and a mock keychain', () => {
-    const args = lib.appArgs({ root })
-    expect(args.slice(0, 2)).toEqual(['-r', path.join(root, 'tool', 'staging', 'try', 'app-preload.cjs')])
-    expect(args).toContain(`--user-data-dir=${path.join(root, 'userdata')}`)
-    expect(args).toContain('--use-mock-keychain')
+  it('what the development run starts as Electron has the preload, the trial’s data folder, a mock keychain and the sandbox', () => {
+    const real = path.join(home, 'real electron')
+    fs.writeFileSync(real, '#!/bin/sh\nprintf \'%s\\n\' "$@"\n', { mode: 0o755 })
+    const stand = lib.electronStandIn({ root, electronDir: path.join(root, 'run', 'electron'), real })
+    const args = spawnSync(stand, ['.', '--no-sandbox'], { encoding: 'utf8' }).stdout.trim().split('\n')
+    expect(args).toEqual(['-r', path.join(root, 'tool', 'staging', 'try', 'app-preload.cjs'), '.', `--user-data-dir=${path.join(root, 'userdata')}`, '--use-mock-keychain'])
   })
 
   it('the tool’s own copy holds everything it imports', () => {
     const tool = path.join(root, 'tool')
     lib.copyTool(path.join(tryDir, '../..'), tool)
     const ran = spawnSync(process.execPath, [path.join(tool, 'staging', 'try', 'try.mjs')], { env: { PATH: process.env.PATH ?? '', HOME: home }, encoding: 'utf8' })
-    expect(ran.stdout).toContain('pnpm try')
-    for (const file of ['staging/try/app-preload.cjs', 'staging/try/server-preload.mjs', 'plugin-kit/src/real/outside-guard.mjs']) expect(fs.existsSync(path.join(tool, file))).toBe(true)
+    expect(ran.stderr).not.toContain('Cannot find')
+    for (const file of ['staging/try/app-preload.cjs', 'staging/try/control.cjs', 'staging/try/server-preload.mjs']) expect(fs.existsSync(path.join(tool, file))).toBe(true)
+  })
+
+  it('is in no released app', () => {
+    const client = path.join(tryDir, '../../client')
+    const { build } = JSON.parse(fs.readFileSync(path.join(client, 'package.json'), 'utf8'))
+    for (const entry of [...build.files, ...(build.extraResources ?? []).map((r: { from?: string } | string) => (typeof r === 'string' ? r : r.from))]) expect(String(entry)).not.toMatch(/\.\.|staging/)
+    expect(spawnSync('git', ['grep', '-l', 'staging/try', '--', 'client/electron', 'client/src', 'client/shared'], { cwd: path.join(client, '..'), encoding: 'utf8' }).stdout).toBe('')
   })
 })
 
@@ -276,23 +228,106 @@ describe('the trial’s own checkout', () => {
   })
 })
 
-describe('real sites', () => {
-  const merged = { state: { ready: true, commit: 'aaa', builtCommit: 'aaa' }, head: 'aaa', dirty: false, merged: true }
-  it('open only for exactly the merged code that is built and running', () => {
-    expect(lib.whySitesStayClosed(merged)).toBeNull()
-    for (const change of [{ merged: false }, { dirty: true }, { head: 'bbb' }, { state: { ...merged.state, builtCommit: 'old' } }, { state: { ...merged.state, ready: false } }]) {
-      expect(lib.whySitesStayClosed({ ...merged, ...change })).toBeTruthy()
-    }
+describe('what stays across restarts and branches', () => {
+  const source = () => path.join(home, 'work')
+  const writeShape = (text: string) => {
+    fs.mkdirSync(path.join(source(), 'server', 'src', 'db'), { recursive: true })
+    fs.writeFileSync(path.join(source(), 'server', 'src', 'db', 'schema.ts'), text)
+  }
+
+  it('one data folder per database shape: a new shape starts from a copy, the earlier one stays', () => {
+    const data = path.join(root, 'data')
+    writeShape('one')
+    const first = lib.shapeOf(source())
+    const a = lib.dataFor(data, first, null)
+    expect(a.from).toBe('new')
+    fs.writeFileSync(path.join(a.dir, 'acb.db'), 'registered sites')
+    fs.writeFileSync(a.seedState, '{}')
+    expect(lib.dataFor(data, first, first).from).toBe('same')
+    writeShape('two') // not committed anywhere
+    const second = lib.shapeOf(source())
+    expect(second).not.toBe(first)
+    const b = lib.dataFor(data, second, first)
+    expect(b.from).toBe('copy')
+    expect(fs.readFileSync(path.join(b.dir, 'acb.db'), 'utf8')).toBe('registered sites')
+    expect(fs.existsSync(b.seedState)).toBe(true)
+    fs.writeFileSync(path.join(b.dir, 'acb.db'), 'migrated')
+    expect(fs.readFileSync(path.join(a.dir, 'acb.db'), 'utf8')).toBe('registered sites')
+    // A copy the server cannot open is kept, not removed.
+    lib.setDataAside(b, 'now')
+    expect(fs.readFileSync(path.join(`${b.dir}.kept-now`, 'acb.db'), 'utf8')).toBe('migrated')
+    expect(fs.readdirSync(b.dir)).toEqual([])
   })
 })
 
-describe('the practice company', () => {
-  it('is kept while the database’s shape is the same, and made again when it changes', () => {
-    expect(lib.needsFreshData({ recorded: 'x', fingerprint: 'x' })).toBe(false)
-    expect(lib.needsFreshData({ recorded: 'x', fingerprint: 'y' })).toBe(true)
-    expect(lib.needsFreshData({ recorded: 'x', fingerprint: 'y', keep: true })).toBe(false)
-    expect(lib.needsFreshData({ recorded: null, fingerprint: 'y', keep: true })).toBe(true)
-    expect(lib.needsFreshData({ recorded: 'x', fingerprint: 'x', fresh: true })).toBe(true)
+/** A short folder: a socket file's path has a small limit on macOS. */
+const shortDir = () => fs.realpathSync(fs.mkdtempSync('/tmp/at-'))
+
+describe('the door an AI operates the trial app through', () => {
+  const temporary: string[] = []
+  afterEach(() => { for (const dir of temporary.splice(0)) fs.rmSync(dir, { recursive: true, force: true }) })
+
+  it('is a socket file only its owner can open, and `pnpm try ui` speaks to it', async () => {
+    const h = shortDir()
+    temporary.push(h)
+    const file = control.socketOf(path.join(h, 'acb-try'))
+    const server = control.listen(net, file, { text: ({ win }: { win: string }) => ({ text: `画面の文 ${win}` }) })
+    await new Promise(done => server.once('listening', done))
+    await new Promise(done => setTimeout(done, 50))
+    expect(fs.statSync(file).mode & 0o777).toBe(0o600)
+    const ui = (...a: string[]) => new Promise<string>(done => execFile(process.execPath, [path.join(tryDir, 'try.mjs'), 'ui', ...a], { env: { PATH: process.env.PATH ?? '', HOME: h } }, (_e, out, err) => done(out + err)))
+    expect(await ui('text', '--win', '3')).toContain('画面の文 3')
+    expect(await ui('constructor')).toContain('知らない操作')
+    server.close()
+    expect(await ui('text')).toContain('開いていません')
+  })
+
+  it('records what the AI called and got back, and why it was turned down', async () => {
+    const h = shortDir()
+    temporary.push(h)
+    const file = path.join(h, 'ai.jsonl')
+    const httpLike = { ServerResponse: class extends http.ServerResponse {} }
+    const turns = control.recordAi(httpLike, file)
+    const answered = new Promise<{ reply: string; tools: Array<{ tool: string; result: string; error: string }> }>(done => turns.addEventListener('turn', (e: Event & { turn?: never }) => done((e as { turn: never }).turn), { once: true }))
+    const events = [
+      { type: 'tool-input-available', toolCallId: '1', toolName: 'Write', input: { file_path: 'a.md' } },
+      { type: 'tool-output-error', toolCallId: '1', errorText: '書けない場所です' },
+      { type: 'text-delta', delta: '書けませんでした' },
+    ]
+    const server = http.createServer({ ServerResponse: httpLike.ServerResponse }, (_req, res) => {
+      // Split in the middle of a line, as a stream may.
+      const all = Buffer.from(events.map(e => `data: ${JSON.stringify(e)}\n\n`).join(''))
+      res.write(all.subarray(0, 40))
+      res.end(all.subarray(40))
+    })
+    await new Promise<void>(done => server.listen(0, '127.0.0.1', done))
+    const { port } = server.address() as { port: number }
+    await (await fetch(`http://127.0.0.1:${port}/api/chat`, { method: 'POST' })).text()
+    const turn = await answered
+    server.close()
+    expect(turn.reply).toBe('書けませんでした')
+    expect(turn.tools[0]).toMatchObject({ tool: 'Write', result: 'output-error', error: '書けない場所です' })
+    const rows = fs.readFileSync(file, 'utf8').trim().split('\n').map(line => JSON.parse(line))
+    expect(rows.map(r => r.kind)).toEqual(['call', 'output-error', 'reply'])
+  })
+
+  it('opens windows without taking the keyboard until `front` is asked for', () => {
+    const calls: string[] = []
+    class Window {
+      static getAllWindows() { return [] }
+      show() { calls.push('show') }
+      showInactive() { calls.push('showInactive') }
+      focus() { calls.push('focus') }
+    }
+    const app = { setActivationPolicy: () => {}, whenReady: () => new Promise(() => {}), focus: () => calls.push('app.focus') }
+    const front = control.quietWindows(app, Window)
+    const win = new Window()
+    win.show(); win.focus(); app.focus()
+    expect(calls).toEqual(['showInactive'])
+    front()
+    calls.length = 0
+    win.show(); win.focus()
+    expect(calls).toEqual(['show', 'focus'])
   })
 })
 
@@ -308,16 +343,16 @@ describe('one run at a time', () => {
 })
 
 describe('stopping', () => {
-  const record = { pid: 50, started: 'Mon 1' }
+  const record = { pid: 50, started: 'Mon 1', cwd: '/h/work/admin' }
   it('signals only the process that was started here', () => {
     const root_ = '/h/acb-try'
-    const leader = { started: 'Mon 1', command: `${root_}/app/electron` }
+    const leader = { started: 'Mon 1', command: 'node next dev' }
     expect(lib.isOurs(record, { root: root_, leader, members: [] })).toBe(true)
     // The number was given to something else since.
     expect(lib.isOurs(record, { root: root_, leader: { ...leader, started: 'Tue 2' }, members: [] })).toBe(false)
-    expect(lib.isOurs(record, { root: root_, leader: { ...leader, command: '/Applications/AICompanyBuilder.app' }, members: [] })).toBe(false)
     // The leader is gone and its children remain.
-    expect(lib.isOurs(record, { root: root_, leader: null, members: [{ command: 'next-server', cwd: `${root_}/app/admin` }] })).toBe(true)
-    expect(lib.isOurs(record, { root: root_, leader: null, members: [{ command: 'next-server', cwd: '/h/work' }] })).toBe(false)
+    expect(lib.isOurs(record, { root: root_, leader: null, members: [{ command: 'next-server', cwd: '/h/work/admin' }] })).toBe(true)
+    expect(lib.isOurs(record, { root: root_, leader: null, members: [{ command: `${root_}/run/electron/x`, cwd: '/' }] })).toBe(true)
+    expect(lib.isOurs(record, { root: root_, leader: null, members: [{ command: 'next-server', cwd: '/h/other' }] })).toBe(false)
   })
 })

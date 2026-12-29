@@ -1,7 +1,15 @@
-// Loaded into the trial server before its own code (`node --import <this>`): it connects to this computer
-// only (the plugin kit's guard, so a branch cannot reach a real service), and answers this computer only.
+// Loaded into the trial server before its own code (`node --import <this>`).
+// - It answers this computer only.
+// - It reads no `.env` file: the working folder it runs from may hold real keys, and the trial gets none.
+import fs from 'node:fs'
 import net from 'node:net'
-import '../../plugin-kit/src/real/outside-guard.mjs'
+import path from 'node:path'
+
+const read = fs.readFileSync
+fs.readFileSync = function withoutEnvFiles(file, ...rest) {
+  if (typeof file === 'string' && path.basename(file) === '.env') throw Object.assign(new Error(`ENOENT: ${file}`), { code: 'ENOENT' })
+  return read.call(this, file, ...rest)
+}
 
 const listen = net.Server.prototype.listen
 net.Server.prototype.listen = function localOnly(...args) {

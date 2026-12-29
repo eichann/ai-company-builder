@@ -1,0 +1,262 @@
+// The trial app's door for an AI working on a branch (`pnpm try ui …`, staging/README.md): see and operate the
+// app's and the sites' windows, and record what the AI in the app called and got back. Loaded by
+// app-preload.cjs only, so it is in no released app. A socket file in the trial's folder, no port: no web
+// page reaches it, any program of this computer's user does (a development door, not a boundary).
+'use strict'
+const fs = require('node:fs')
+const path = require('node:path')
+
+const socketOf = root => path.join(root, 'run', 'control.sock')
+
+// ------------------------------------------------------------------ what runs in a page
+
+/** Finds by the words on screen (label, text, placeholder) or `css:<selector>`, then acts. Sent as text. */
+function inPage({ act, target, text, nth }) {
+  const shown = el => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden'
+  const FIELDS = 'input:not([type=hidden]),textarea,select,[contenteditable=true]'
+  const PRESSABLE = `button,a[href],summary,label,[role=button],[role=tab],[role=menuitem],[role=option],[role=checkbox],[role=radio],[role=switch],[role=link],[role=row],${FIELDS}`
+  const clean = s => (s ?? '').replace(/\s+/g, ' ').trim()
+  const namesOf = el => [el.getAttribute('aria-label'), el.matches(FIELDS) ? '' : el.innerText, el.getAttribute('placeholder'), el.getAttribute('aria-placeholder'), el.querySelector?.('.cm-placeholder')?.textContent, el.getAttribute('name'), el.getAttribute('title'), el.type === 'submit' || el.type === 'button' ? el.value : '', ...[...(el.labels ?? [])].map(l => l.innerText)].map(clean).filter(Boolean)
+  const all = [...document.querySelectorAll(act === 'type' ? FIELDS : PRESSABLE)].filter(shown)
+  let found
+  if (target.startsWith('css:')) found = [...document.querySelectorAll(target.slice(4))]
+  else if (act === 'type' && target === 'focused') found = document.activeElement ? [document.activeElement] : []
+  else {
+    const exact = all.filter(el => namesOf(el).includes(target))
+    found = exact.length ? exact : all.filter(el => namesOf(el).some(n => n.includes(target)))
+    if (!found.length && act === 'click') found = [...document.querySelectorAll('body *')].filter(el => shown(el) && clean(el.innerText) === target).reverse()
+  }
+  const el = found[nth ?? 0]
+  if (!el) return { ok: false, near: all.flatMap(e => namesOf(e).slice(0, 1)).slice(0, 60) }
+  if (el.disabled) return { ok: false, disabled: true }
+  el.scrollIntoView({ block: 'center' })
+  el.focus()
+  if (act === 'click') {
+    // Menus of the app open on pointer down, not on click.
+    const at = { bubbles: true, cancelable: true, button: 0, pointerType: 'mouse' }
+    el.dispatchEvent(new PointerEvent('pointerdown', at))
+    el.dispatchEvent(new MouseEvent('mousedown', at))
+    el.dispatchEvent(new PointerEvent('pointerup', at))
+    el.dispatchEvent(new MouseEvent('mouseup', at))
+    el.click()
+  } else {
+    if (el.select) el.select()
+    else getSelection().selectAllChildren(el)
+    const inserted = text ? document.execCommand('insertText', false, text) : document.execCommand('delete')
+    if (!inserted && 'value' in el) {
+      Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value').set.call(el, text)
+      el.dispatchEvent(new Event('input', { bubbles: true }))
+    }
+  }
+  return { ok: true, matched: found.length, name: namesOf(el)[0] ?? el.tagName }
+}
+
+/** Types into the box beside the visible 「送る」 button and presses it (the AI's chat, とまり included). */
+function sendToChat(text) {
+  const button = [...document.querySelectorAll('[aria-label="送る"]')].find(b => b.getClientRects().length > 0)
+  if (!button) return { ok: false, why: '「送る」ボタンが画面にありません（相談の画面を開いてください）' }
+  let box = button.parentElement
+  while (box && !box.querySelector('[contenteditable=true],textarea')) box = box.parentElement
+  const field = box?.querySelector('[contenteditable=true],textarea')
+  if (!field) return { ok: false, why: '入力欄が見つかりません' }
+  field.focus()
+  if (field.select) field.select()
+  else getSelection().selectAllChildren(field)
+  document.execCommand('insertText', false, text)
+  return new Promise(resolve => setTimeout(() => { if (button.disabled) return resolve({ ok: false, why: '「送る」が押せない状態です' }); button.click(); resolve({ ok: true }) }, 200))
+}
+
+// ------------------------------------------------------------------ what the AI called and got back
+
+const cut = v => {
+  const s = typeof v === 'string' ? v : JSON.stringify(v)
+  return s && s.length > 4000 ? `${s.slice(0, 4000)}…（${s.length}文字）` : s
+}
+
+/** Reads the app's own chat stream (`data: {…}` lines) as the chat server writes it. */
+function recordAi(http, file) {
+  const turns = new EventTarget()
+  const open = new WeakMap()
+  const note = row => fs.appendFileSync(file, `${JSON.stringify({ at: new Date().toISOString(), ...row })}\n`, { mode: 0o600 })
+  const feed = (res, chunk) => {
+    if (!res.req?.url?.startsWith('/api/chat') || !chunk || typeof chunk === 'function') return
+    let turn = open.get(res)
+    if (!turn) {
+      turn = { rest: '', text: '', tools: [], errors: [], decoder: new TextDecoder() }
+      open.set(res, turn)
+      res.once('close', () => {
+        if (!turn.text && !turn.tools.length && !turn.errors.length) return
+        if (turn.text) note({ kind: 'reply', text: cut(turn.text) })
+        turns.dispatchEvent(Object.assign(new Event('turn'), { turn: { reply: turn.text, tools: turn.tools, errors: turn.errors } }))
+      })
+    }
+    turn.rest += typeof chunk === 'string' ? chunk : turn.decoder.decode(chunk, { stream: true })
+    const lines = turn.rest.split('\n')
+    turn.rest = lines.pop()
+    for (const line of lines) {
+      if (!line.startsWith('data: ')) continue
+      let e
+      try { e = JSON.parse(line.slice(6)) } catch { continue }
+      if (e.type === 'text-delta') turn.text += e.delta ?? ''
+      else if (e.type === 'tool-input-available' || e.type === 'tool-input-error') {
+        turn.tools.push({ id: e.toolCallId, tool: e.toolName, input: cut(e.input) })
+        note({ kind: 'call', id: e.toolCallId, tool: e.toolName, input: cut(e.input), ...(e.errorText ? { error: cut(e.errorText) } : {}) })
+      } else if (/^tool-(output-|approval-request)/.test(e.type ?? '')) {
+        const row = { kind: e.type.replace(/^tool-/, ''), id: e.toolCallId, ...(e.output !== undefined ? { output: cut(e.output) } : {}), ...(e.errorText ? { error: cut(e.errorText) } : {}) }
+        const call = turn.tools.find(t => t.id === e.toolCallId)
+        if (call) Object.assign(call, { result: row.kind, ...(row.error ? { error: row.error } : {}) })
+        note({ ...row, tool: call?.tool })
+      } else if (e.type === 'error') {
+        turn.errors.push(cut(e.errorText))
+        note({ kind: 'error', error: cut(e.errorText) })
+      }
+    }
+  }
+  for (const name of ['write', 'end']) {
+    const own = http.ServerResponse.prototype[name]
+    http.ServerResponse.prototype[name] = function recorded(chunk, ...rest) {
+      try { feed(this, chunk) } catch { /* the record never breaks the chat */ }
+      return own.call(this, chunk, ...rest)
+    }
+  }
+  return turns
+}
+
+// ------------------------------------------------------------------ windows
+
+/**
+ * Windows open without taking the keyboard from whatever the person is doing (restarts after a change
+ * included), until `front` is asked for (the owner's launcher does).
+ */
+function quietWindows(app, BrowserWindow) {
+  let front = false
+  app.setActivationPolicy?.('accessory')
+  void app.whenReady().then(() => setTimeout(() => app.setActivationPolicy?.('regular'), 3000))
+  const { show, focus } = BrowserWindow.prototype
+  const appFocus = app.focus.bind(app)
+  BrowserWindow.prototype.show = function () { return front ? show.call(this) : this.showInactive() }
+  BrowserWindow.prototype.focus = function () { if (front) focus.call(this) }
+  app.focus = options => { if (front) appFocus(options) }
+  return () => {
+    front = true
+    app.setActivationPolicy?.('regular')
+    appFocus({ steal: true })
+    for (const win of BrowserWindow.getAllWindows()) if (win.isVisible()) { show.call(win); focus.call(win) }
+  }
+}
+
+function commands({ webContents, root, devServerUrl, turns, bringFront }) {
+  const isApp = wc => Boolean(devServerUrl) && wc.getURL().startsWith(devServerUrl)
+  const pages = () => webContents.getAllWebContents().filter(wc => !wc.isDestroyed() && !wc.getURL().startsWith('devtools://'))
+  const pick = win => {
+    const all = pages()
+    const found = win === undefined ? all.find(isApp) : all.find(wc => String(wc.id) === String(win)) ?? all.find(wc => wc.getURL().includes(win) || wc.getTitle().includes(win))
+    if (!found) throw new Error(`窓がありません${win === undefined ? '（アプリの画面がまだ開いていません）' : `: ${win}`}`)
+    return found
+  }
+  const run = (frame, fn, arg) => frame.executeJavaScript(`(${fn})(${JSON.stringify(arg)})`, true)
+  const framesOf = wc => wc.mainFrame.framesInSubtree
+  const act = async (win, arg) => {
+    let near = []
+    for (const frame of framesOf(pick(win))) {
+      let result
+      try { result = await run(frame, inPage, arg) } catch { continue }
+      if (result.ok || result.disabled) return result
+      near = near.concat(result.near ?? [])
+    }
+    throw new Error(`見つかりません: ${arg.target}\n画面にある物: ${near.slice(0, 60).join(' / ')}`)
+  }
+  return {
+    ping: () => ({ pid: process.pid }),
+    windows: () => pages().map(wc => ({ id: wc.id, kind: isApp(wc) ? 'app' : 'other', title: wc.getTitle(), url: wc.getURL() })),
+    shot: async ({ win }) => {
+      const wc = pick(win)
+      const image = await wc.capturePage(undefined, { stayHidden: true, stayAwake: true })
+      if (image.isEmpty()) throw new Error('この窓は写真が撮れませんでした（画面に出ていない窓）')
+      const file = path.join(root, 'shots', `${new Date().toISOString().replace(/[:.]/g, '-')}-${wc.id}.png`)
+      fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 })
+      fs.writeFileSync(file, image.toPNG(), { mode: 0o600 })
+      return { file }
+    },
+    text: async ({ win }) => {
+      const out = []
+      for (const frame of framesOf(pick(win))) {
+        try {
+          const text = await frame.executeJavaScript('document.body?.innerText ?? ""')
+          if (text.trim()) out.push(text)
+        } catch { /* a frame that is going away */ }
+      }
+      return { text: out.join('\n--- frame ---\n') }
+    },
+    click: ({ win, args: [target], nth }) => act(win, { act: 'click', target, nth }),
+    type: ({ win, args: [target, text = ''], nth }) => act(win, { act: 'type', target, text, nth }),
+    press: ({ win, args: [keyCode, ...modifiers] }) => {
+      const wc = pick(win)
+      for (const type of ['keyDown', 'char', 'keyUp']) if (type !== 'char' || keyCode === 'Enter') wc.sendInputEvent({ type, keyCode: type === 'char' ? '\r' : keyCode, modifiers })
+      return { ok: true }
+    },
+    js: async ({ win, args: [code] }) => ({ value: await pick(win).executeJavaScript(code, true) }),
+    ask: async ({ win, args: [text], timeout = 300 }) => {
+      let done
+      const answered = new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error(`${timeout}秒待っても返事が終わりません（pnpm try logs ai と ui shot で確かめてください）`)), timeout * 1000)
+        done = e => { clearTimeout(timer); resolve(e.turn) }
+        turns.addEventListener('turn', done, { once: true })
+      })
+      answered.catch(() => {})
+      const sent = await run(pick(win).mainFrame, sendToChat, text)
+      if (!sent.ok) { turns.removeEventListener('turn', done); throw new Error(sent.why) }
+      return answered
+    },
+    front: () => { bringFront(); return { ok: true } },
+  }
+}
+
+function listen(net, file, table) {
+  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 })
+  fs.rmSync(file, { force: true })
+  const server = net.createServer(socket => {
+    let buffered = ''
+    socket.on('error', () => {})
+    socket.on('data', async data => {
+      buffered += data
+      const end = buffered.indexOf('\n')
+      if (end < 0) return
+      const line = buffered.slice(0, end)
+      buffered = ''
+      try {
+        const { cmd, ...request } = JSON.parse(line)
+        if (!Object.hasOwn(table, cmd)) throw new Error(`知らない操作です: ${cmd}`)
+        socket.end(JSON.stringify({ ok: true, result: await table[cmd]({ args: [], ...request }) }))
+      } catch (err) {
+        socket.end(JSON.stringify({ ok: false, error: err.message }))
+      }
+    })
+  })
+  server.listen(file, () => fs.chmodSync(file, 0o600))
+  server.unref()
+  return server
+}
+
+function installControl({ app, BrowserWindow, webContents }, { root, env }) {
+  const logs = path.join(root, 'logs')
+  fs.mkdirSync(logs, { recursive: true, mode: 0o700 })
+  const turns = recordAi(require('node:http'), path.join(logs, 'ai.jsonl'))
+  const bringFront = quietWindows(app, BrowserWindow)
+  // As the installed app names itself to sites (a development run uses the package's name).
+  app.userAgentFallback = app.userAgentFallback.replace(/ \S*ai-company-builder\S*\/(\S+)/i, ' AICompanyBuilder/$1')
+  // A restart after a change ends the app abruptly: what a login leaves behind is written at once.
+  app.on('session-created', ses => {
+    let pending = null
+    ses.cookies.on('changed', () => { pending ??= setTimeout(() => { pending = null; void ses.cookies.flushStore(); ses.flushStorageData() }, 200) })
+  })
+  app.on('web-contents-created', (_event, wc) => {
+    const say = words => fs.appendFileSync(path.join(logs, 'renderer.log'), `${new Date().toISOString()} [${wc.id}] ${cut(words)}\n`, { mode: 0o600 })
+    wc.on('console-message', e => { if (e.level === 'error' || e.level === 'warning') say(`${e.level}: ${e.message}`) })
+    wc.on('render-process-gone', (_e, details) => say(`画面が落ちました: ${details.reason}`))
+    wc.on('did-fail-load', (_e, code, description, url) => { if (code !== -3) say(`読み込めませんでした: ${code} ${description} ${url}`) })
+  })
+  void app.whenReady().then(() => listen(require('node:net'), socketOf(root), commands({ webContents, root, devServerUrl: env.VITE_DEV_SERVER_URL, turns, bringFront })))
+}
+
+module.exports = { socketOf, inPage, sendToChat, recordAi, quietWindows, commands, listen, installControl }

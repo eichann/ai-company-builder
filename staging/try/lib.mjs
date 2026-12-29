@@ -1,5 +1,5 @@
-// The trial's decisions, without side effects beyond the files named (server/tests/unit/try-kit.test.ts).
-// Nothing here starts a process.
+// The trial's decisions (server/tests/unit/try-kit.test.ts). Nothing here starts a process.
+import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import { createRequire } from 'node:module'
 import net from 'node:net'
@@ -8,12 +8,26 @@ import path from 'node:path'
 const guards = createRequire(import.meta.url)('./guards.cjs')
 export const { trialRoot, inside, assertRoot, assertNoLinksOut } = guards
 
-/** Beside the staging kit (14001, 14010-) and the hand-made trials, so none of them answers for another. */
-export const PORTS = Object.freeze({ server: 14101, admin: 14102, hubspot: 14110, google: 14111, slack: 14112, portal: 14113 })
+/** Beside the staging kit (14001, 14010-), `pnpm dev` (5173) and the hand-made trials. */
+export const PORTS = Object.freeze({ server: 14101, admin: 14102, renderer: 14103, hubspot: 14110, google: 14111, slack: 14112, portal: 14113 })
+
+/** The address of the trial is the admin console's (it passes /api on), so that a login and a registered site always have one place. */
+export const URL_OF_TRIAL = `http://localhost:${PORTS.admin}`
+
+/** Where `pnpm try` keeps things beyond what the staging kit's kitPaths names. */
+export const trialPaths = root => ({
+  checkout: path.join(root, 'app'),
+  tool: path.join(root, 'tool'),
+  home: path.join(root, 'home'),
+  shelf: path.join(root, 'shelf'),
+  data: path.join(root, 'data'),
+  electron: path.join(root, 'run', 'electron'),
+  tryState: path.join(root, 'try.json'),
+})
 
 /**
- * One run at a time: two would switch the checkout and the data under each other. The lock is a port:
- * taking it is one step, and it is let go when the process ends however it ends (no stale file).
+ * One run at a time: two would switch the data under each other. The lock is a port: taking it is one
+ * step, and it is let go when the process ends however it ends (no stale file).
  */
 export function takeLock(port = 14109) {
   return new Promise((resolve, reject) => {
@@ -23,25 +37,55 @@ export function takeLock(port = 14109) {
   })
 }
 
-export const MIN_FREE_BYTES = 5 * 1024 ** 3
+// ------------------------------------------------------------------ the data
 
-/** The address of the trial: the server's, or the admin console's when it runs (it passes /api on). */
-export const publicUrlOf = ({ admin }) => `http://localhost:${admin ? PORTS.admin : PORTS.server}`
-
-/** Where `pnpm try` keeps things beyond what the staging kit's kitPaths names. */
-export const trialPaths = root => ({
-  app: path.join(root, 'app'),
-  tool: path.join(root, 'tool'),
-  home: path.join(root, 'home'),
-  shelf: path.join(root, 'shelf'),
-  tryState: path.join(root, 'try.json'),
-})
+/** The shape of the database as the working folder has it now, uncommitted changes included. */
+export function shapeOf(source) {
+  const hash = createHash('sha256')
+  const walk = dir => {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))) {
+      const at = path.join(dir, e.name)
+      if (e.isDirectory()) walk(at)
+      else hash.update(`${path.relative(source, at)}\0`).update(fs.readFileSync(at)).update('\0')
+    }
+  }
+  walk(path.join(source, 'server', 'src', 'db'))
+  return hash.digest('hex').slice(0, 12)
+}
 
 /**
- * For git on the trial's own checkout: none of the person's settings, so none of their hooks or templates
- * runs in the branch's files. (Fetching from origin stays in their repository, with their own sign-in.)
+ * One data folder per shape of the database. A new shape starts from a copy of what was used last, so
+ * logins and registered sites come along and the server migrates the copy; going back to an earlier shape
+ * finds its own data again. Nothing is deleted here (only 「最初に戻す」 does).
  */
-export const isolatedGitEnv = env => ({ ...env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_TEMPLATE_DIR: '', GIT_TERMINAL_PROMPT: '0' })
+export function dataFor(data, shape, last) {
+  const dir = path.join(data, shape)
+  const seedState = path.join(data, `${shape}.seed.json`)
+  if (fs.existsSync(dir)) return { dir, seedState, from: 'same' }
+  fs.mkdirSync(data, { recursive: true })
+  if (last && fs.existsSync(path.join(data, last))) {
+    // Copied beside, then renamed: a copy cut short is never taken for the data.
+    const part = `${dir}.part`
+    fs.rmSync(part, { recursive: true, force: true })
+    fs.cpSync(path.join(data, last), part, { recursive: true })
+    const lastSeed = path.join(data, `${last}.seed.json`)
+    if (fs.existsSync(lastSeed)) fs.copyFileSync(lastSeed, seedState)
+    fs.renameSync(part, dir)
+    return { dir, seedState, from: 'copy' }
+  }
+  fs.rmSync(seedState, { force: true })
+  fs.mkdirSync(dir)
+  return { dir, seedState, from: 'new' }
+}
+
+/** A copy the branch's server cannot open is put aside (kept), for a practice company made again. */
+export function setDataAside({ dir, seedState }, stamp) {
+  fs.renameSync(dir, `${dir}.kept-${stamp}`)
+  if (fs.existsSync(seedState)) fs.renameSync(seedState, `${dir}.kept-${stamp}.seed.json`)
+  fs.mkdirSync(dir)
+}
+
+// ------------------------------------------------------------------ environments
 
 const BASE_PATH = ['/usr/local/bin', '/opt/homebrew/bin', '/usr/bin', '/bin', '/usr/sbin', '/sbin']
 
@@ -52,12 +96,11 @@ function baseEnv(env, { home, nodeDir, extraPath = [] }) {
     PATH: [...new Set([nodeDir, ...extraPath, ...BASE_PATH])].join(':'),
     TMPDIR: env.TMPDIR ?? '/tmp',
     LANG: 'ja_JP.UTF-8',
-    GIT_TERMINAL_PROMPT: '0',
   }
 }
 
 /** The practice services (staging/fakes.ts). */
-export function fakesEnv(env, { root, nodeDir, url, paths, portal }) {
+export function fakesEnv(env, { root, nodeDir, paths, portal }) {
   return {
     ...baseEnv(env, { home: path.join(root, 'home'), nodeDir }),
     NODE_ENV: 'development',
@@ -69,25 +112,25 @@ export function fakesEnv(env, { root, nodeDir, url, paths, portal }) {
     FAKE_PORTAL_KEY_FILE: paths.fakePortalKey,
     FAKE_PORTAL_BASE_PATH: portal.basePath,
     FAKE_PORTAL_ALIASES: portal.aliases.join(','),
-    ACB_PUBLIC_URL: url,
+    ACB_PUBLIC_URL: URL_OF_TRIAL,
   }
 }
 
-/** The branch's server, from source: its data inside the trial, every outside service a practice copy. */
-export function serverEnv(env, { root, nodeDir, url, paths, portal, authSecret }) {
+/** The branch's server, from source: its data inside the trial, the practice company's services as copies. */
+export function serverEnv(env, { root, nodeDir, dataDir, paths, portal, authSecret }) {
   const at = port => `http://127.0.0.1:${port}`
   return {
     ...baseEnv(env, { home: path.join(root, 'home'), nodeDir }),
     NODE_ENV: 'development',
     PORT: String(PORTS.server),
-    PUBLIC_URL: url,
+    PUBLIC_URL: URL_OF_TRIAL,
     AUTH_SECRET: authSecret,
-    DATA_DIR: paths.data,
-    REPOS_DIR: path.join(paths.data, 'repos'),
+    DATA_DIR: dataDir,
+    REPOS_DIR: path.join(dataDir, 'repos'),
     PLUGINS_DIR: path.join(root, 'shelf'),
     BROKER_KEK_FILE: paths.kek,
     BROKER_KEY_CHECK: 'off',
-    PUSH_MIN_FREE_DISK: '2GB',
+    PUSH_MIN_FREE_DISK: '1GB',
     COMPANY_CREATION_POLICY: 'operator',
     ACB_ALLOW_FAKE_UPSTREAMS: '1',
     ACB_FAKE_HUBSPOT_URL: at(PORTS.hubspot),
@@ -108,66 +151,56 @@ export function adminEnv(env, { root, nodeDir }) {
 }
 
 /**
- * The trial app's environment. HOME stays the person's: the AI in the trial signs in with their own
- * Claude login. The preload moves the app's own notion of home and documents into the trial.
+ * The app's development run (Vite starts Electron and hands it this environment). HOME stays the
+ * person's, as for the installed app: the AI signs in with their own Claude login and git reads their
+ * settings. The preload moves the app's own notion of home and documents into the trial.
  */
-export function appEnv(env, { root, home, nodeDir, url, branch, sitesOpen }) {
-  const gitConfig = path.join(root, 'home', '.gitconfig')
+export function appEnv(env, { root, home, nodeDir, branch, electronDir }) {
   return {
     ...baseEnv(env, { home, nodeDir, extraPath: [path.join(home, '.local', 'bin')] }),
     USER: env.USER ?? '',
     LOGNAME: env.LOGNAME ?? env.USER ?? '',
     SHELL: env.SHELL ?? '/bin/zsh',
-    GIT_CONFIG_GLOBAL: gitConfig,
-    NODE_ENV: 'production',
-    API_URL: url,
+    // The `electron` package starts what is here instead of its own binary (electronStandIn).
+    ELECTRON_OVERRIDE_DIST_PATH: electronDir,
     ACB_TRY_ROOT: root,
-    ACB_TRY_URL: url,
-    ACB_TRY_PORTS: Object.values(PORTS).join(','),
     ACB_TRY_BRANCH: branch,
-    ...(sitesOpen ? { ACB_TRY_SITES: 'open' } : {}),
   }
 }
 
-/** The preload first; its own data folder; never the Mac's real keychain. */
-export function appArgs({ root }) {
-  return [
-    '-r', path.join(root, 'tool', 'staging', 'try', 'app-preload.cjs'),
-    '.',
-    `--user-data-dir=${path.join(root, 'userdata')}`,
-    '--use-mock-keychain',
-  ]
-}
+// ------------------------------------------------------------------ the Electron stand-in
+
+const quoted = s => `'${s.replace(/'/g, `'\\''`)}'`
 
 /**
- * Whether the practice company is made again. Data made under another shape of the database is never
- * reused (unless the person says --keep-data): the fingerprint is of the branch's schema and server
- * package, not of its name, so a fix on top of a trial keeps the login and what was typed.
+ * What the development run starts as "Electron": the real one with the preload, the trial's data folder
+ * and a mock keychain, and without `--no-sandbox` (the Vite plugin adds it; the installed app runs its
+ * pages sandboxed). `exec` keeps the process the plugin restarts and stops.
  */
-export function needsFreshData({ recorded, fingerprint, fresh = false, keep = false }) {
-  if (fresh || !recorded) return true
-  return recorded !== fingerprint && !keep
+export function electronStandIn({ root, electronDir, real }) {
+  const file = path.join(electronDir, 'Electron.app', 'Contents', 'MacOS', 'Electron')
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  fs.writeFileSync(file, [
+    '#!/bin/zsh',
+    'args=()',
+    'for a in "$@"; do [[ $a == --no-sandbox ]] || args+=("$a"); done',
+    `exec ${quoted(real)} -r ${quoted(path.join(root, 'tool', 'staging', 'try', 'app-preload.cjs'))} "\${args[@]}" ${quoted(`--user-data-dir=${path.join(root, 'userdata')}`)} --use-mock-keychain`,
+    '',
+  ].join('\n'), { mode: 0o755 })
+  fs.chmodSync(file, 0o755)
+  return file
 }
 
-/**
- * Real sites open only for code that is exactly what is merged into main: the checked-out commit is the
- * one recorded and built, nothing in it was changed, and main holds it. Returns why not, or null.
- */
-export function whySitesStayClosed({ state, head, dirty, merged }) {
-  if (!state?.ready) return '試し場の準備ができていません'
-  if (head !== state.commit || state.builtCommit !== state.commit) return '動かしている版と組み立てた版がそろっていません。もう一度 pnpm try してください'
-  if (dirty) return '試し場のコードが手で変えられています'
-  if (!merged) return 'main に取り込まれる前の版では、本物のサイトは開けません'
-  return null
-}
+/** The trial's own checkout takes none of the person's git hooks or settings. */
+export const isolatedGitEnv = env => ({ ...env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_TEMPLATE_DIR: '', GIT_TERMINAL_PROMPT: '0' })
 
 /** A recorded process group is signalled only while it is still the one that was started here. */
 export function isOurs(record, { root, leader, members }) {
-  if (leader) return leader.started === record.started && leader.command.includes(root)
-  return members.some(m => m.command.includes(root) || (m.cwd ?? '').startsWith(root + path.sep))
+  if (leader) return leader.started === record.started
+  return members.some(m => m.command.includes(root) || (record.cwd && (m.cwd ?? '').startsWith(record.cwd)))
 }
 
-const TOOL_FILES = ['staging/try/try.mjs', 'staging/try/lib.mjs', 'staging/try/guards.cjs', 'staging/try/app-preload.cjs', 'staging/try/server-preload.mjs', 'staging/lib/kit.mjs', 'plugin-kit/src/real/outside-guard.mjs']
+const TOOL_FILES = ['staging/try/try.mjs', 'staging/try/lib.mjs', 'staging/try/guards.cjs', 'staging/try/control.cjs', 'staging/try/app-preload.cjs', 'staging/try/server-preload.mjs', 'staging/lib/kit.mjs']
 
 /** Keep the tool in the trial's own folder, so the launchers outlive the worktree that made them. */
 export function copyTool(repo, tool) {
@@ -179,18 +212,16 @@ export function copyTool(repo, tool) {
 }
 
 export const LAUNCHERS = Object.freeze({
-  '試し場を開く.command': ['open'],
+  '試し場を開く.command': ['open', '--front'],
   '試し場を止める.command': ['stop'],
   '試し場を最初に戻す.command': ['reset'],
-  '本物のサイトも開けて開く.command': ['sites', 'open'],
   '試し場を全部消す.command': ['delete'],
 })
-
-const quoted = s => `'${s.replace(/'/g, `'\\''`)}'`
 
 /** Double-clickable files in the trial's folder. They name node by its path: Finder's shell has no nvm. */
 export function writeLaunchers(root, node) {
   const tool = path.join(root, 'tool', 'staging', 'try', 'try.mjs')
+  fs.rmSync(path.join(root, '本物のサイトも開けて開く.command'), { force: true })
   for (const [name, args] of Object.entries(LAUNCHERS)) {
     const file = path.join(root, name)
     fs.writeFileSync(file, `#!/bin/zsh\n${quoted(node)} ${quoted(tool)} ${args.join(' ')}\necho\nread "?Enter を押すと閉じます"\n`, { mode: 0o755 })
