@@ -104,7 +104,7 @@ CLIENT_MAC=(
   client/tests/browser-held-window-electron.test.ts client/tests/browser-held-window/
   client/tests/browser-window-electron.test.ts client/tests/browser-list-electron.test.ts client/tests/browser-one-row-electron.test.ts client/tests/browser-reading-electron.test.ts client/tests/browser-sample-through-electron.test.ts client/tests/browser-window-harness/ client/tests/browser-operator.test.ts
   client/tests/browser-after-send-electron.test.ts client/tests/browser-look-electron.test.ts client/tests/browser-held-reads-electron.test.ts
-  client/tests/browser-operator-session.test.ts client/tests/browser-write-detach-electron.test.ts client/tests/browser-receive-electron.test.ts client/tests/browser-app-stopped-electron.test.ts client/tests/browser-operator-tools-electron.test.ts client/tests/browser-row-picture-electron.test.ts
+  client/tests/browser-operator-session.test.ts client/tests/browser-write-detach-electron.test.ts client/tests/browser-receive-electron.test.ts client/tests/browser-app-stopped-electron.test.ts client/tests/browser-operator-tools-electron.test.ts client/tests/browser-row-picture-electron.test.ts client/tests/browser-other-site-electron.test.ts
   client/tests/browser-hands-electron.test.ts client/tests/browser-hands/ client/tests/browser-watch-electron.test.ts client/tests/browser-filled-picture-electron.test.ts
   client/tests/document-preview-mac.test.ts
   client/tests/doc-frame-electron.test.ts client/tests/doc-frame-harness/

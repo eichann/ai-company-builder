@@ -74,6 +74,8 @@ const MACOS = {
   'tests/browser-write-detach-electron.test.ts': 'launches the real Electron app, which needs a display',
   // A file a site hands out, received or refused by the window: same reason.
   'tests/browser-receive-electron.test.ts': 'launches the real Electron app, which needs a display',
+  // A receipt a site opens on another site's host, opened by that site's own window and received there: same reason.
+  'tests/browser-other-site-electron.test.ts': 'launches the real Electron app, which needs a display',
   // A page still loading while its form's send is held answers no question: only a real window shows it.
   'tests/browser-after-send-electron.test.ts': 'launches the real Electron app, which needs a display',
   // What the app still reads of a page whose send is held: same reason.

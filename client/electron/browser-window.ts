@@ -291,6 +291,7 @@ export function createBrowserWindowShell(options: {
         title: `${BROWSER_WORDS.section} — ${spec.site.host}${BROWSER_WORDS.siteWindowTitle}`,
         // Never beside a held window (`spec.loginFrom`): one window is what it promises to hold. Nor beside a look's, which presses nothing.
         opensSecond: !spec.loginFrom && !spec.look,
+        elsewhere: spec.onElsewhere,
         visible: options.show !== false,
         develop: developFilled,
         secondMade: () => secondMade(),
@@ -775,9 +776,15 @@ export function createBrowserWindowShell(options: {
           // The page is loaded afresh under the gate before the operator sees it (independent review): what the page held
           // open from the member's time — a WebSocket, a stream, a timer — is gone, so no press of the operator's can write
           // through it. A GET of the address it shows (else the site's start page); a load that does not end refuses the run.
-          const url = spec.look ? `https://${state.site.host}${spec.look.path}` : shownOrStart(state.site, contents.getURL())
+          // A page another site asked for (other-site.ts) is taken here alone, with the gate on; a run that may write never has it.
+          const asked = work ? null : spec.startAt?.()
+          // The page it was opened for is gone (too old, replaced): no other page is read in its place.
+          if (spec.startAt && !work && !asked) return (browsing = false)
+          const url = spec.look ? `https://${state.site.host}${spec.look.path}` : asked ?? shownOrStart(state.site, contents.getURL())
           const kept = contents.navigationHistory.getActiveIndex()
           const opened = await openForOperator(url, stopped)
+          // A window of one run is never given to the person with a page another site chose: `leave` closes it.
+          if (opened === 'emptied' && spec.startAt) return (browsing = false)
           if (opened === 'emptied') {
             // The AI does not start; the person gets the address back as they would open it (a login can go on there). The
             // earlier page is gone and nothing was done in this one, so `human` mode comes first: the site may ask them to sign in.
@@ -803,6 +810,8 @@ export function createBrowserWindowShell(options: {
           state.onRefused = null
           confirmed = null
           okUnsent = null
+          // A window of one run goes with it, the gate still on: nothing of that page runs as the person's.
+          if (spec.startAt) { actedOnPage = browsing = false; revoke(); if (!win.isDestroyed()) win.destroy(); return }
           // What the operator's presses started on the page (a timer that sends later, an autosave, a retry) must not go out
           // once the member has the window back: while the write gate still holds, the page is loaded afresh (a GET of the
           // address it shows, else the site's start page) — that document and its timers are gone. A load that does not end
