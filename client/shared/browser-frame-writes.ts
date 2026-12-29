@@ -1484,7 +1484,7 @@ const STUCK: ReadonlySet<WorkStopReason> = new Set(['blocked', 'not-found', 'ref
  * `onward`: the words for a turn that may go on (`WorkAnswered`): a task that surely finished, or one that may be asked again.
  */
 /** After the done words when the card shows the site's lines from after the send: the lines themselves are never told. */
-export const AFTER_SEND_FOR_AI = '送ったあとの画面に新しく出た文は、ユーザーのカードに出しました（受付番号などがあれば、そこにあります）。その文はあなたには渡していません。内容を推測して書かず、番号などを聞かれたら、サイトを開き直すより先にカードを見るよう伝えてください。'
+export const AFTER_SEND_FOR_AI = '送ったあとの画面に新しく出た文は、ユーザーのカードに出しました（受付番号などがあるかもしれません）。その文はあなたには渡していません。内容を推測して書かず、番号などを聞かれたら、サイトを開き直すより先にカードを見るよう伝えてください。'
 
 export function workWordsForAi(end: WorkEnd, items: readonly string[], unread: readonly number[], unreadAddresses: readonly string[] = [], asked: boolean | 'login' = false, receipts: readonly WorkReceipt[] = [], buttons: WorkCardButtons = { now: [], later: [] }, onward = false, tried: WorkTried | null = null): string {
   const stoppedFooter = end.kind !== 'stopped' || !end.nothingWritten ? WW.stoppedFooter
@@ -1584,7 +1584,7 @@ export const BROWSER_WORK_CARD_WORDS = {
   doneUnconfirmed: '送りました（サイトは受け付けました）。済んだかは、読み直して確かめられませんでした。サイトの画面で確かめてください。',
   receipt: (r: WorkReceipt) => `${r.label} ${r.value}${r.asSent ? '（送った値と同じ番号です）' : ''}`,
   /** The same, with the site's lines from after the send below. */
-  doneShown: '送りました（サイトは受け付けました）。読み直して確かめてはいません。送ったあとの画面に出た文を下に出しています。',
+  doneShown: '送りました（サイトは受け付けました）。読み直して確かめてはいません。送ったあとの画面に出た文を下に出しています。違っていたらサイトの画面で確かめてください。',
   /** Sent, and the site answered a receipt of the approved shape (12/23 gap 19: not 「確かめられませんでした」 beside it). */
   doneReceipt: (receipts: readonly WorkReceipt[]): string => `送りました。${receipts.map(CW.receipt).join('、')}`,
   /** The write the person sends never came up as a card (`WorkEnd.notReached`). */

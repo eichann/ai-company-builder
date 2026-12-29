@@ -1349,6 +1349,33 @@ test('what the site\'s page showed after the send is on the person\'s card, as t
   for (const where of [said, JSON.stringify(world.w.calls), JSON.stringify(got.view.card)]) assert.ok(!where.includes('R-0001'), where)
 })
 
+test('no lines of the page on the card of a list\'s row, of a run read back as promised, or beside the site\'s own number', async () => {
+  const pageLines = (sent: number) => (sent === 0 ? ['クーポンの登録'] : ['クーポンの登録', '登録しました。受付番号 R-0001'])
+  const resultOfCard = (w: ReturnType<typeof workWorld>) => {
+    const got = w.wiring.card(COMPANY, FRAME_RUN)
+    assert.ok(got?.ok && got.view.result, 'a finished card')
+    return got.view.result
+  }
+
+  const row = rowRun({}, { pageLines, carried: createCarriedValues({ first: 1 }) }, new AbortController().signal, ['受付番号'])
+  await row.run
+  assert.equal(row.w.site.requests.length, 1)
+  assert.equal(resultOfCard(row).afterSend, undefined)
+
+  const matched = workWorld({ pageLines, promise: true, answers: [CLICK_SAVE, DONE_PLAIN], reads: { '/coupons/4242': '{"title":"冬のクーポン"}' }, frameStart: () => ({ kind: 'ok', value: { ...BOUND(), afterRead: ['/coupons/{created}'] } }) })
+  await matched.tool.execute({ site: HOST, task: 'いつものクーポン', skill: 'coupons', values: PERSON })
+  assert.ok(resultOfCard(matched).headline.startsWith(CW.done), resultOfCard(matched).headline)
+  assert.equal(resultOfCard(matched).afterSend, undefined)
+
+  const numbered = workWorld({
+    pageLines, answers: [CLICK_SAVE, DONE_PLAIN], site: { requests: [], answer: () => ({ status: 201, body: '<b>R-2041</b>', headers: [['content-type', 'text/html']] }) },
+    frameStart: () => { const f = started({ needsApproval: false }); return { kind: 'ok', value: { ...f, frames: [{ ...f.frames[0], receipt: { label: '受付番号', number: 'R-{n}' } }] } } },
+  })
+  await numbered.tool.execute({ site: HOST, task: 'いつものクーポン', skill: 'coupons' })
+  assert.equal(resultOfCard(numbered).receipts?.[0].value, 'R-2041')
+  assert.equal(resultOfCard(numbered).afterSend, undefined)
+})
+
 test('the number a site answered to a write goes on to the next site by its reference, its source in the app\'s word; none when nothing was sent, and none of the answer\'s text', async () => {
   // Two unlike subjects: an application's number, a parcel's.
   for (const s of [
@@ -4508,12 +4535,12 @@ test('a draft run meets the long-text road: "<<値N>>" types the person\'s text 
 
 // ── One row of a list (work.ts `row`; list-work.ts asks the member on its own card) ───────────────────────────────────
 
-const rowRun = (row: Partial<BrowserWorkRow>, over: Partial<WorkWorld> = {}, signal = new AbortController().signal) => {
+const rowRun = (row: Partial<BrowserWorkRow>, over: Partial<WorkWorld> = {}, signal = new AbortController().signal, items: string[] = []) => {
   const t = workWorld({ promise: true, answers: [CLICK_SAVE, DONE_PLAIN], frameStart: () => ({ kind: 'ok', value: BOUND({ max: 1, left: 1 }) }), ...over })
   const seen: Array<Parameters<BrowserWorkRow['ended']>[0] & { ends: number }> = []
   const ends = () => t.w.calls.filter(c => c.startsWith('frameEnd')).length
   const run = t.wiring.work({
-    companyId: COMPANY, conversationId: 'c-1', companyRoot: null, site: HOST, task: '一覧の1行', skill: 'coupons', said: [], values: PERSON, items: [], signal, onCard: () => {},
+    companyId: COMPANY, conversationId: 'c-1', companyRoot: null, site: HOST, task: '一覧の1行', skill: 'coupons', said: [], values: PERSON, items, signal, onCard: () => {},
     row: { unfit: () => null, waits: true, sameAccount: () => true, let: async () => ({ id: 'br_1', part: 'p' }), ask: async () => 'denied', ended: e => { seen.push({ ...e, ends: ends() }) }, ...row },
   })
   return { ...t, run, seen, ends }
