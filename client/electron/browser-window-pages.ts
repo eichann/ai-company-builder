@@ -14,6 +14,7 @@ import type { HeldWritePage } from '../shared/browser-frame-writes'
 import { isReadMethod, navigationAllowed } from '../shared/browser-operation'
 import { BROWSER_FILLED_PLACES_SCRIPT, borderBox, closedFieldNodes, FILLED_PICTURE_LIMITS, filledPicturePlan, readFilledPlaces, type FilledPicture, type FilledPicturePlan } from '../shared/browser-filled-picture'
 import { BROWSER_POINT_SCRIPT, readBrowserPageWords } from '../shared/browser-point'
+import { browserRowScript, readRowPlace, type RowAt } from '../shared/browser-row-picture'
 import { createPageDebugger, type GatedPage, type PageDebugger, type PageGate } from './browser-window-gate'
 import type { SecondWindowState, SessionState } from './browser-window-guards'
 import { windowShowing, type ShowableWindow, type WindowShowing } from './browser-window-show'
@@ -367,16 +368,20 @@ export function createSitePages<Window extends SiteWindow<Page>, Page extends Si
    * That part of a page as drawn, with what stands where asked before and after it: a page that moved meanwhile is taken
    * once more, then none is. Nothing of the page is changed, and nothing of the write waits for it but its card.
    */
+  /** The boxes of the fields no script can look into; null: they are not all known, and no picture is taken past them. */
+  const closedBoxes = async (on: Page) => {
+    const nodes = await closedNodes(on)
+    if (!nodes || (nodes.length > 0 && on.getZoomFactor() !== 1)) return null
+    const boxes = await Promise.all(nodes.map(async backendNodeId => borderBox(await debuggerOf(on)?.commandAnswer('DOM.getBoxModel', { backendNodeId }))))
+    return boxes.every(b => b !== null) ? boxes : null
+  }
   const pictureOf = async (on: Page, at: SeenDocument, read: (code: string) => Promise<unknown>, sent: ReadonlySet<string>): Promise<FilledPicture> => {
     const held = debuggerOf(on)
     // The fields no script can look into; null: they are not all known, and no picture is taken past them.
     const closed = async () => {
       // A page whose form is held answers nothing of itself: what was seen before the action, enough when there is none.
       if (on.isLoadingMainFrame()) return (await at.closed)?.length === 0 ? [] : null
-      const nodes = await closedNodes(on)
-      if (!nodes || (nodes.length > 0 && on.getZoomFactor() !== 1)) return null
-      const boxes = await Promise.all(nodes.map(async backendNodeId => borderBox(await held?.commandAnswer('DOM.getBoxModel', { backendNodeId }))))
-      return boxes.every(b => b !== null) ? boxes : null
+      return closedBoxes(on)
     }
     const planned = async () => {
       const seen = readFilledPlaces(await read(BROWSER_FILLED_PLACES_SCRIPT))
@@ -447,8 +452,28 @@ export function createSitePages<Window extends SiteWindow<Page>, Page extends Si
   }
   /** The document the operator was last shown: its numbers and points mean nothing on another one. */
   let shownDocument: SeenDocument | null = null
+  /** The row an element of the page shown stands in (browser-row-picture.ts): its own box alone, the same before and after the picture. */
+  const rowPicture = async (named: RowAt): Promise<{ jpeg: Uint8Array; text: string } | null> => {
+    const { contents: on, debugger: held } = operated()
+    const at = documentOf(on)
+    const still = () => usable() && !on.isDestroyed() && operated().contents === on && documentOf(on) === at && shownDocument === at
+    const look = async () => {
+      if (!still()) return null
+      const row = readRowPlace(await inWorld(browserRowScript(named), on))
+      const closed = row && await closedBoxes(on)
+      return row && closed ? { ...row, covers: [...row.covers, ...closed] } : null
+    }
+    const before = await look()
+    if (!before) return null
+    const answer = await held.commandAnswer('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false }) as { data?: unknown } | null
+    if (typeof answer?.data !== 'string' || JSON.stringify(await look()) !== JSON.stringify(before) || !still()) return null
+    // A pixel inside its box on every side: no neighbouring row's edge is taken.
+    const [x, y, w, h] = before.box
+    const drawn = develop(answer.data, { view: before.view, part: [x + 1, y + 1, w - 2, h - 2], beyond: false, lines: [], covers: before.covers, missing: 0 })
+    return drawn ? { jpeg: Buffer.from(drawn.screen.base64, 'base64'), text: before.text } : null
+  }
   return {
-    first, operated, inWorld, inWorldNow, whileHeld, heldPage, closeSecond,
+    first, operated, inWorld, inWorldNow, whileHeld, heldPage, closeSecond, rowPicture,
     /** No write of that page is held any more. */
     heldOver: tidy,
     /** One action of the operator, with what may be asked of its page while a write is held made ready before it. */

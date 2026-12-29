@@ -838,6 +838,7 @@ export function createBrowserWindowShell(options: {
           return typeof v === 'string' && v !== '' && v.length <= 512 ? createHash('sha256').update(v, 'utf8').digest('hex') : null
         },
         snapshot: () => pages.look(),
+        rowPicture: async at => (browseReady() && !pages.changed() ? pages.rowPicture(at).catch(() => null) : null),
         // The screen for the operator (agent-browser.md "The operator sees the screen"): the page's viewport as drawn
         // (DevTools `Page.captureScreenshot` over the gate's connection), made at most `imageWidth` wide, the snapshot's numbered marks drawn onto the pixels (never into the page),
         // as JPEG — in memory only: never written to disk, logged or sent anywhere but the operator's stdin.

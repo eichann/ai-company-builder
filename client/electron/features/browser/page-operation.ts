@@ -128,6 +128,8 @@ export type NextStep = { end: true } | { press: string } | null
 type FileWord = NonNullable<BrowserBrowseHistoryEntry['file']>
 /** What the operator's loop asks of the run's files. */
 export interface FileNews {
+  /** A row of the page kept as a picture (browser-row-picture.ts). */
+  row(asked: Extract<WorkAnswer, { do: 'keep_row' }>): Promise<NonNullable<BrowserBrowseHistoryEntry['file']>>
   /** Before the operator's answer is followed: what came of a file it does not know of yet (the answer is then out of date), or null. Waits for one the site may still be making only before an end or the same press again. */
   before(next: NextStep): Promise<FileWord | null>
   /** Right after an action: what came of a file it brought already. */
@@ -189,7 +191,8 @@ export async function operatePage(o: PageOperation): Promise<PageOperationEnd> {
   const history: BrowserBrowseHistoryEntry[] = []
   const end = await operate(o, history, page => { framesUnread = Math.max(framesUnread, page.framesUnread ?? 0) })
   const did = history.at(-1)
-  const last = did ? { do: did.do, outcome: did.outcome, ...(did.why ? { why: did.why } : {}) } : null
+  // A row's picture changes nothing of the page: not an action a stop is told by.
+  const last = did && did.do !== 'keep_row' ? { do: did.do, outcome: did.outcome, ...(did.why ? { why: did.why } : {}) } : null
   return { ...end, last, ...(framesUnread > 0 ? { framesUnread } : {}) }
 }
 
@@ -427,6 +430,11 @@ async function operate(o: PageOperation, history: BrowserBrowseHistoryEntry[], s
     if (answer.do === 'ask_send') {
       const asked = await o.writes.askSend?.(answer.write)
       history.push({ do: 'ask_send', write: answer.write, outcome: asked?.ready ? 'ok' : 'refused', ...(asked ? { told: asked.told } : {}) })
+      continue
+    }
+    if (answer.do === 'keep_row') {
+      const word = await o.files?.row(answer)
+      history.push({ do: 'keep_row', ...('ref' in answer ? { ref: answer.ref } : {}), ...(word === 'row-picture-kept' ? { outcome: 'ok' as const } : { outcome: 'refused' as const }), ...(word ? { file: word } : {}) })
       continue
     }
     if (answer.do === 'attach') {

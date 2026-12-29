@@ -206,6 +206,7 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
         items: input.items.length > 0 ? input.items : [ROWS_LABEL], today: localMinute(new Date(now()).toISOString()).slice(0, 10),
         renew: async () => (await deps.api.runContinue(companyId, runId, { wait: true })).kind === 'ok', signal: cut.signal, current, timeLeft: () => deadline - now(),
         ...(input.companyRoot ? { keep: file => keepFile(input.companyRoot!, { host, ...file }) } : {}),
+        ...(win.rowPicture ? { shoot: at => win.rowPicture!(at) } : {}),
         ask: async (prompt, material, signal, timeoutMs) => {
           const step = await operator.step({ cli: resolved.cli, model: operator.model, parentEnv, prompt, material, signal, timeoutMs: Math.min(L.roundMs, timeoutMs) })
           return step.ok ? step.text : null

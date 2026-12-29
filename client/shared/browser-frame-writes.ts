@@ -37,7 +37,7 @@ import { BROWSER_STOP_ANSWER_WORDS, stopOptions } from './browser-stop-answer'
 import { BROWSER_ANSWER_PROBLEM_WORDS, BROWSER_STOP_WORDS, DRAFT_FIX_WORDS, stopQuestion, type BrowserAnswerProblem, type BrowserStopNext } from './browser-operator-trail'
 import {
   BROWSER_BROWSE_LIMITS, BROWSER_BROWSE_STOPS, OPERATOR_ACTION_LINES, OPERATOR_FILL_LINE, OPERATOR_LINK_LINE, OPERATOR_MEMO_KEYS, OPERATOR_OUTSIDE_LINE, OPERATOR_REASON_LINE, OPERATOR_SCREEN_LINES, browseHeading, framesUnreadOnCard, operatorReason, pageMaterial, parseBrowseAnswer,
-  type BrowserAttachAction, type BrowserBrowseAction, type BrowserBrowseStop, type BrowserFieldHeading, type BrowserBrowseHistoryEntry, type BrowserPageSnapshot, type BrowserPageWords,
+  type BrowserAttachAction, type BrowserBrowseAction, type BrowserBrowseAnswer, type BrowserBrowseStop, type BrowserFieldHeading, type BrowserBrowseHistoryEntry, type BrowserPageSnapshot, type BrowserPageWords,
 } from './browser-browse'
 
 /** The chat AI's one generic write tool (`mcp__acb_browser__browser_work`). */
@@ -822,6 +822,8 @@ export interface WorkCheck { item: string; before: string | null; after: string;
 
 export type WorkAnswer =
   | BrowserBrowseAction
+  /** A reading run's picture of a row (browser-browse.ts `keep_row`); a write run receives nothing, and it is refused there. */
+  | Extract<BrowserBrowseAnswer, { do: 'keep_row' }>
   /** A file the person sends into a file field (a write run's work only). */
   | BrowserAttachAction
   /** The preview's plan for the card: what will be done, who else is affected, the key values read, and (ad hoc) the frames. */
