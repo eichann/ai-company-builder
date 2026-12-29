@@ -27,8 +27,9 @@ ui click 'css:button[type=submit]' || fail submit
 until_text 'すべての部署' || fail 'no department screen'
 ui click 'すべての部署' || fail departments
 sleep 1; ui click 'すべての部署にする' || ui text
-sleep 25; ui text | head -40; ui shot
-echo "--- ask"; ui ask '「試し」とだけ返してください' --timeout 60; ui text | head -40; $T logs ai --lines 10
+sleep 8; ui click '始める' || fail 'start button'
+sleep 45; ui text | head -60; ui shot
+echo "--- ask"; S=$(ms); ui ask '「試し」とだけ返してください' --timeout 90; echo "ask took $(( $(ms)-S ))ms"; ui text | head -40; ui shot; $T logs ai --lines 10; $T logs app --lines 15
 ui js 'document.cookie="trial=kept; max-age=3600"; localStorage.setItem("trial","kept"); 1'
 echo "--- a site window's cookie survives a restart"
 echo "--- edits"
