@@ -374,6 +374,19 @@ describe('the door an AI operates the trial app through', () => {
   })
 })
 
+describe('a port somebody else has', () => {
+  it('is seen on either loopback address', async () => {
+    for (const host of ['127.0.0.1', '::1']) {
+      const other = net.createServer()
+      await new Promise<void>(done => other.listen(0, host, done))
+      const { port } = other.address() as { port: number }
+      expect(await lib.listening(port)).toBe(true)
+      await new Promise(done => other.close(done))
+      expect(await lib.listening(port)).toBe(false)
+    }
+  })
+})
+
 describe('one run at a time', () => {
   it('refuses a second run while the first holds the lock, and frees it afterwards', async () => {
     const first = await lib.takeLock(0)

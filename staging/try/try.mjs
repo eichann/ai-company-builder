@@ -17,7 +17,7 @@ import readline from 'node:readline/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { assertKitHome, createLogger, ensurePrivateDir, kitPaths, loadAccounts, portalPractice, prepareSecrets, writePrivateFile } from '../lib/kit.mjs'
 import {
-  PORTS, URL_OF_TRIAL, adminEnv, appEnv, assertNoLinksOut, assertRoot, copyTool, dataFor, electronStandIn, fakesEnv, isOurs,
+  PORTS, URL_OF_TRIAL, adminEnv, appEnv, assertNoLinksOut, assertRoot, copyTool, dataFor, electronStandIn, fakesEnv, isOurs, listening,
   isolatedGitEnv, serverEnv, setDataAside, shapeOf, takeLock, trialPaths, trialRoot, writeLaunchers,
 } from './lib.mjs'
 
@@ -94,13 +94,6 @@ const PARTS = ['app', 'admin', 'server', 'fakes']
 async function stopAll() {
   for (const name of PARTS) await stop(name)
 }
-
-const listening = port => new Promise(resolve => {
-  const sock = net.connect({ host: '127.0.0.1', port })
-  sock.once('connect', () => { sock.destroy(); resolve(true) })
-  sock.once('error', () => resolve(false))
-  sock.setTimeout(1000, () => { sock.destroy(); resolve(false) })
-})
 
 /** After stopAll: a port still answering is somebody else's, and the trial must not talk to it. */
 async function assertPortsFree() {

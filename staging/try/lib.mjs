@@ -37,6 +37,17 @@ export function takeLock(port = 14109) {
   })
 }
 
+/** Whether anything answers on this computer's port: `localhost` is either loopback address. */
+export async function listening(port) {
+  const at = host => new Promise(resolve => {
+    const sock = net.connect({ host, port })
+    sock.once('connect', () => { sock.destroy(); resolve(true) })
+    sock.once('error', () => resolve(false))
+    sock.setTimeout(1000, () => { sock.destroy(); resolve(false) })
+  })
+  return (await Promise.all([at('127.0.0.1'), at('::1')])).some(Boolean)
+}
+
 // ------------------------------------------------------------------ the data
 
 /** The shape of the database as the working folder has it now, uncommitted changes included. */
