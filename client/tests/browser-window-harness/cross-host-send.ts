@@ -12,7 +12,9 @@ const dir = process.env.BROWSER_TEST_DIR!
 const port = Number(process.env.BROWSER_TEST_PORT)
 const PAGE_HOST = 'www.example.test'
 const DATA_HOST = 'data.example.test'
-const HOSTS = [PAGE_HOST, DATA_HOST]
+// Two companies under one public suffix: the last two labels are the same, the owners are not.
+const SUFFIX_PAGE_HOST = 'www.alpha.co.jp'
+const HOSTS = [PAGE_HOST, DATA_HOST, 'data.other.test', SUFFIX_PAGE_HOST, 'data.alpha.co.jp', 'data.beta.co.jp']
 // Never the app in front on the Mac it runs on.
 if (process.platform === 'darwin') app.setActivationPolicy('prohibited')
 app.commandLine.appendSwitch('host-rules', HOSTS.map(h => `MAP ${h} 127.0.0.1:${port}`).join(', '))
@@ -62,7 +64,7 @@ function startServer() {
       const host = String(req.headers.host ?? '').split(':')[0]!
       const url = req.url ?? '/'
       hits.push({ method: req.method ?? '', host, path: url, body: body.slice(0, 200) })
-      res.setHeader('access-control-allow-origin', `https://${PAGE_HOST}`)
+      res.setHeader('access-control-allow-origin', String(req.headers.origin ?? `https://${PAGE_HOST}`))
       res.setHeader('access-control-allow-credentials', 'true')
       res.setHeader('access-control-allow-headers', 'content-type, x-extra, x-http-method-override')
       if (req.method === 'OPTIONS') { res.writeHead(204); res.end(); return }
@@ -172,6 +174,15 @@ async function main() {
   // A 307 to another path of the same host, and to the page's host: what is judged again.
   await one('redirect-same', () => post('/redirect-same/x', form))
   await one('redirect-back', () => post('/redirect-back/x', form))
+
+  // Whose address the browser takes each to be (`sec-fetch-site`): another owner's, and under a public suffix.
+  const to = (host: string) => (p: string) => shapes.form!(p).replace(DATA_HOST, host)
+  await one('other-owner', to('data.other.test'))
+  await contents.loadURL(`https://${SUFFIX_PAGE_HOST}/`)
+  await one('suffix-own', to('data.alpha.co.jp'))
+  await one('suffix-other', to('data.beta.co.jp'))
+  await contents.loadURL(`https://${PAGE_HOST}/`)
+  top = contents.mainFrame
 
   // The DevTools connection goes while a send is paused there. Racy, so each is run many times.
   const TIMES = 20
