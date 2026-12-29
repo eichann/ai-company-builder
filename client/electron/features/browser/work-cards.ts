@@ -536,7 +536,7 @@ export function createWorkCards(deps: WorkCardsDeps) {
        * waiting while it is in doubt), what the card asks of the member next, and the write they may answer about.
        */
       async finished(got: {
-        outcome: WorkOutcome<FrameWriteRecord>; card: NonNullable<Entry['card']>; receipts: ReadonlyArray<NonNullable<BrowserWriteResultView['receipts']>[number]>
+        outcome: WorkOutcome<FrameWriteRecord>; card: NonNullable<Entry['card']>; receipts: ReadonlyArray<NonNullable<BrowserWriteResultView['receipts']>[number]>; afterSend?: readonly string[]
         next: BrowserStopNext | null; options: readonly string[] | null; screen: BrowserOperatorImage | null | undefined; signInAt: string | null | undefined; account: string | null; fromDraft: boolean
       }): Promise<void> {
         const { outcome } = got
@@ -550,7 +550,7 @@ export function createWorkCards(deps: WorkCardsDeps) {
         e.card = got.card
         e.readAt = new Date(now()).toISOString()
         e.phase = 'finished'
-        e.result = { ...resultOf(outcome, got.card.headline), ...(got.receipts.length > 0 && outcome.end.kind === 'done' ? { receipts: got.receipts.map(r => ({ ...r })) } : {}) }
+        e.result = { ...resultOf(outcome, got.card.headline), ...(got.afterSend ? { afterSend: [...got.afterSend] } : {}), ...(got.receipts.length > 0 && outcome.end.kind === 'done' ? { receipts: got.receipts.map(r => ({ ...r })) } : {}) }
         e.next = next
         keepDecidable(of, e.runId, next, got.signInAt, got.account)
         // The screen it stopped on goes beside what the card asks (memory only, this member's card).

@@ -263,3 +263,41 @@ test('the site\'s answer and its page under one heading: the same value goes on 
     assert.deepEqual(oneValuePerLabel(receipts, [{ label, read: none } as never]), { receipts, seen: [{ label, read: none }] })
   }
 })
+
+const shownWorld = () => {
+  const at = { words: '' as string | null, truncated: false, frames: false }
+  const sent = createSentPages({ words: async () => (at.words === null ? null : { ...pageOf(at.words.split('\n').map(l => [l])), truncated: at.truncated, frames: at.frames }) } as unknown as BrowserBrowseSurface)
+  return { at, sent, see: async (words: string | null, afterSend = false) => { at.words = words; await sent.looked(afterSend) } }
+}
+
+test('the card\'s lines after a send: only what no earlier page showed, the last send\'s own, and nothing that names a password or a key', async () => {
+  const { sent, see } = shownWorld()
+  await see('練習用の申請\n前回の受付番号 R-0000')
+  await see('入力内容の確認\n件名 出張')
+  assert.deepEqual(sent.shownAfterLastSend(0), [], 'nothing was sent yet')
+  await see('練習用の申請\n前回の受付番号 R-0000\n申請しました。受付番号 R-0001\n仮パスワード abc123\nkey Ab3dEf6hIj9kLm2nOp5qRs', true)
+  assert.deepEqual(sent.shownAfterLastSend(1), ['申請しました。受付番号 R-0001'])
+  assert.deepEqual(sent.shownAfterLastSend(2), [], 'the site took a later send that was not looked after')
+  // A later send whose page shows nothing new takes the earlier lines off.
+  await see('練習用の申請', true)
+  assert.deepEqual(sent.shownAfterLastSend(2), [])
+})
+
+test('no lines when a page before the send, or the page after it, was not read whole: an old line could pass for a new one', async () => {
+  for (const spoil of [{ truncated: true }, { frames: true }, { words: null }] as const) {
+    const before = shownWorld()
+    await before.see('a')
+    Object.assign(before.at, spoil)
+    await before.sent.looked(false)
+    Object.assign(before.at, { truncated: false, frames: false })
+    await before.see('b')
+    await before.see('申請しました', true)
+    assert.deepEqual(before.sent.shownAfterLastSend(1), [], `before: ${JSON.stringify(spoil)}`)
+
+    const after = shownWorld()
+    await after.see('a')
+    Object.assign(after.at, { words: '申請しました', ...spoil })
+    await after.sent.looked(true)
+    assert.deepEqual(after.sent.shownAfterLastSend(1), [], `after: ${JSON.stringify(spoil)}`)
+  }
+})
