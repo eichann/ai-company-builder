@@ -27,7 +27,7 @@
 // page's own retry is a new hold that needs a new unit. A write held when the run stops or the window goes is failed,
 // never sent. No Electron; the HTTP client and the clocks are injected.
 import {
-  BROWSER_WORK_CARD_WORDS as CW, createdIdOf, leavesEmpty, pickFrame, pressCardItems, pressHidesValue, pressValueShowable, pressWithEarlier, sentEmptyAfter, sentEmptyNames, type PressCardItem, type SentEmpty, promiseCheckOf, readHeldWrite, sentBodyWhole, sentFields, workBrokenWriteLine, workRefusedWriteLine, workWaitingLine, workWriteLogStep, workWriteLine,
+  BROWSER_WORK_CARD_WORDS as CW, createdIdOf, leavesEmpty, pickFrame, pressCardItems, pressAlone, pressHidesValue, pressValueShowable, pressWithEarlier, sentEmptyAfter, sentEmptyNames, type PressCardItem, type SentEmpty, promiseCheckOf, readHeldWrite, sentBodyWhole, sentFields, workBrokenWriteLine, workRefusedWriteLine, workWaitingLine, workWriteLogStep, workWriteLine,
   type HeldBody, type HeldPageWrite, type HeldPageWriteAnswer, type HeldWritePage, type HeldWriteShape, type PlanTimes, type WorkFrame, type WorkWriteSeen, type WorkWriteWhy,
 } from '../../../shared/browser-frame-writes'
 import type { BrowserFieldHeading, BrowserFillLost } from '../../../shared/browser-browse'
@@ -74,7 +74,7 @@ export interface WriterPromise {
  * write's line, each row as sent, the button's words and the held write's fingerprint (what the press is registered for).
  */
 /** `page`: the very page that makes the write (another may be the one shown), where the window tells it. */
-export interface PressAsk { frame: number; does: string; address: string; items: PressCardItem[]; verb: string; fingerprint: string; page?: HeldWritePage; picture?: () => Promise<FilledPicture> }
+export interface PressAsk { frame: number; does: string; address: string; items: PressCardItem[]; verb: string; fingerprint: string; /** A send the plan did not name (`askSend`): the card says so and opens where it goes. */ unplanned?: true; page?: HeldWritePage; picture?: () => Promise<FilledPicture> }
 
 /**
  * The person's press as the writer uses it (the work wiring holds it): it registers the held write with the server, shows
@@ -619,7 +619,11 @@ export function createFrameWriter(deps: FrameWriterDeps) {
       const fileRows = (built?.files ?? []).map(f => (pressValueShowable(f.file.name) && pressValueShowable(f.file.folder) ? attachCardItem((frame.files as Record<string, string>)[f.field], f.file) : null))
       const rows = fields === null || fileRows.some(r => r === null) ? null : [...fields, ...(fileRows as PressCardItem[])]
       attached = fileRows.flatMap(x => (x === null ? [] : [x]))
-      const items = rows !== null && frame.showAll ? pressWithEarlier(rows, lastSent) : rows
+      // Nobody approved an added target's address: its card claims no action (the method does not say what the site does
+      // there), shows nothing but this write's own content and opens the address.
+      const unplanned = asked.has(frame.frame)
+      const verb = unplanned ? CW.pressUnplannedVerb : frame.button ?? BROWSER_CONFIRM_BUTTON_DEFAULT
+      const items = rows === null ? null : unplanned ? pressAlone(rows) : frame.showAll ? pressWithEarlier(rows, lastSent) : rows
       // Nothing to show, or a value the person would not see: never pressed.
       if (rows !== null && (items === null || pressHidesValue(items))) {
         keep({ line, outcome: 'refused', status: null, sent: null, path: null, answerText: null, why: items === null ? 'nothing-to-show' : 'not-all-shown' }, 'refused')
@@ -634,7 +638,7 @@ export function createFrameWriter(deps: FrameWriterDeps) {
       if (!byList && pressPort && fingerprint !== null) {
       h.asking = true
       asking++
-      const answer = await pressPort.ask({ frame: frame.frame, ...workWaitingLine(frame), items: held.page?.siteWindow ? [{ label: CW.pressFrom, value: CW.pressFromSiteWindow, byAi: false }, ...items] : items, verb: frame.button ?? BROWSER_CONFIRM_BUTTON_DEFAULT, fingerprint, ...(held.page ? { page: held.page } : {}), ...pictured })
+      const answer = await pressPort.ask({ frame: frame.frame, ...workWaitingLine(frame), ...(unplanned ? { does: verb, unplanned: true as const } : {}), items: held.page?.siteWindow ? [{ label: CW.pressFrom, value: CW.pressFromSiteWindow, byAi: false }, ...items] : items, verb, fingerprint, ...(held.page ? { page: held.page } : {}), ...pictured })
         .catch(() => ({ kind: 'failed' as const }))
       asking--
       askEnded = performance.now()
@@ -651,7 +655,7 @@ export function createFrameWriter(deps: FrameWriterDeps) {
       }
       pressRef = { seq: answer.seq, fingerprint }
       repliesShown = Math.max(repliesShown, replied)
-      h.pressed = frame.button ?? BROWSER_CONFIRM_BUTTON_DEFAULT
+      h.pressed = verb
       }
     }
     // A run for one application: only a write the application's holder lets go, named in the permit.

@@ -37,8 +37,8 @@ const LONG = 60
 
 /**
  * A write the person sends from ACB (confirm: person): the amount and a value carried from another site large, where it goes,
- * then every other row as the page holds it, whole — no row folds; the address, the characters as they are typed and the AI's
- * words about the work do. Nothing is sent until they press. The card is the confirmation (owner 12-23 §8-3: one press): the
+ * then every other row as the page holds it, whole — no row folds; the address (not for a send the plan did not name), the
+ * characters as they are typed and the AI's words about the work do. Nothing is sent until they press. The card is the confirmation (owner 12-23 §8-3: one press): the
  * press names the registration it shows (a card replaced meanwhile is never pressed), and main sends only the write whose
  * fingerprint is the one pressed.
  *
@@ -103,14 +103,14 @@ export function PressAsk({ label, press, picture, site, mine, readAt, written, u
   const carried = mine.filter(v => v.from && !items.some(item => carriedFrom(item, [v])))
   return (
     <InfoCard cardRef={blockRef} label={label} data={{ 'data-press-card': '', 'data-write-phase': 'running' }} state="ask" title={WW.pressHeadline(press.verb)}
-      alerts={[...(problem ? [problem] : []), ...(leftOut.length > 0 ? [W.pressLeftOut(leftOut)] : []), ...(items.some(item => item.wrongField) ? [W.pressWrongField] : []), ...(look.length > 0 ? [<span key="look" data-press-look>{written ? W.pressNotWritten(look) : W.pressNotGiven(look)}</span>] : [])]}
+      alerts={[...(press.unplanned ? [WW.pressUnplanned] : []), ...(problem ? [problem] : []), ...(leftOut.length > 0 ? [W.pressLeftOut(leftOut)] : []), ...(items.some(item => item.wrongField) ? [W.pressWrongField] : []), ...(look.length > 0 ? [<span key="look" data-press-look>{written ? W.pressNotWritten(look) : W.pressNotGiven(look)}</span>] : [])]}
       // Another content to entrust is a new button: it too stands on screen a moment before a press counts.
       primary={<SendButton key={reminders?.card.is === 'offer' ? reminders.card.offer.hash : ''} disabled={busy} onPress={send} onEarly={() => setEarly(W.pressTooEarly)}>{press.verb}</SendButton>}
       others={<Button disabled={busy} onClick={() => onAnswer(false)}>{WW.pressCancel}</Button>}
       note={<>{early && <span role="status" className="block font-strong text-warning-text">{early}</span>}{WW.pressNote}{until}</>}
       more={<>
         {typed.length > 0 && <MoreSection title={W.pressSent}>{typed.join('\n')}</MoreSection>}
-        <MoreSection title={W.address}>{`${site}${press.address}`}</MoreSection>
+        {!press.unplanned && <MoreSection title={W.address}>{`${site}${press.address}`}</MoreSection>}
         {more}
       </>}>
       {about}
@@ -118,7 +118,8 @@ export function PressAsk({ label, press, picture, site, mine, readAt, written, u
       <div ref={rows}>
         {large.length > 0 && <KeyValues values={large.map(row) as [InfoValue]} />}
         <Facts values={[
-          { label: W.sendsTo, value: inPieces(site), from: press.does },
+          // A send the plan did not name: its whole address, never folded.
+          press.unplanned ? { label: W.sendsTo, value: inPieces(`${site}${press.address}`), long: true } : { label: W.sendsTo, value: inPieces(site), from: press.does },
           ...rest.map(row),
           ...(empty.length > 0 ? [{ label: W.pressEmptyRow, value: inPieces(empty.map(i => items[i].label).join('・')), data: { 'data-press-empty': '' } }] : []),
         ]} />

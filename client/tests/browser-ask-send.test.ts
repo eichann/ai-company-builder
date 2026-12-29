@@ -4,12 +4,13 @@
  * - the page's own send never brings a card by itself, and `ask_send` alone sends nothing;
  * - the target is what the app saw, never the operator's words; only one the app refused for fitting no target;
  * - it goes once, only with the person's press of the write held then, whose every field was on the card;
+ * - its card says it was not planned, shows the address, claims no action, and never rows of what was sent before;
  * - ［やめる］ holds for the rest of the run; an app or server without the way keeps today's refusal.
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { parseWorkAnswer, type HeldPageWrite, type WorkFrame } from '../shared/browser-frame-writes'
+import { BROWSER_WORK_CARD_WORDS as CW, parseWorkAnswer, type HeldPageWrite, type WorkFrame } from '../shared/browser-frame-writes'
 import { ASK_SEND_MAX, askSendMaterial } from '../shared/browser-work-tried'
 import { browserPromiseState } from '../../shared/core/browser-run-promise'
 import type { BrowserFrameRequest } from '../../shared/core/browser-frame-match'
@@ -19,13 +20,13 @@ const HOST = 'shinsei.example.test'
 const PLANNED: WorkFrame = { frame: 1, method: 'POST', path: '/api/check', query: null, fields: {}, max: 1, left: 1 }
 const added = (n: number, r: BrowserFrameRequest): WorkFrame => ({ frame: n, method: r.method as WorkFrame['method'], path: r.path, query: null, fields: { ...r.fields }, max: 1, left: 1, confirm: 'person', showAll: true })
 
-function world(o: { answer?: 'pressed' | 'denied'; server?: (r: BrowserFrameRequest, n: number) => WorkFrame | null; old?: true } = {}) {
+function world(o: { frames?: WorkFrame[]; answer?: 'pressed' | 'denied'; server?: (r: BrowserFrameRequest, n: number) => WorkFrame | null; old?: true } = {}) {
   const sent: string[] = []
   const cards: PressAsk[] = []
   const asked: BrowserFrameRequest[] = []
   const permits: Array<{ frame: number; press?: unknown }> = []
   const writer = createFrameWriter({
-    companyId: 'company-1', runId: `bf_${'b'.repeat(32)}`, host: HOST, frames: [{ ...PLANNED }], going: () => true, stepsSoFar: () => 0,
+    companyId: 'company-1', runId: `bf_${'b'.repeat(32)}`, host: HOST, frames: (o.frames ?? [PLANNED]).map(f => ({ ...f })), going: () => true, stepsSoFar: () => 0,
     api: {
       async framePermit(_c, _r, body) { permits.push(body); return { kind: 'ok', value: { write: permits.length, frame: body.frame, permittedAt: new Date().toISOString(), validMs: 5000 } } },
       async frameReport() { return { kind: 'ok', value: {} } },
@@ -61,6 +62,32 @@ test('a send the plan did not name: refused, asked for by its number, and on the
   // Sent once: another try is refused, and cannot be asked for again.
   assert.equal((await w.send('/api/submit')).kind, 'fail')
   assert.deepEqual([w.sent.length, w.writer.askable()], [1, []])
+})
+
+test('its card says it was not planned and claims no action; a planned one keeps the target\'s words', async () => {
+  const w = world()
+  await w.send('/api/submit')
+  await w.writer.askSend(1)
+  await w.send('/api/submit')
+  const c = w.cards[0]
+  assert.deepEqual([c.unplanned, c.verb, c.does, c.address], [true, '送る', '送る', '/api/submit'])
+  assert.equal(w.writer.records().at(-1)!.outcome, 'done')
+})
+
+test('a send the plan did not name with nothing to show: said so with where it goes, never the values sent before it', async () => {
+  const before: WorkFrame = { frame: 1, method: 'POST', path: '/api/check', query: null, fields: {}, max: 1, left: 1, confirm: 'person', showAll: true }
+  for (const body of ['', '{}', '{"password":"mihon"}']) {
+    const w = world({ frames: [before] })
+    await w.send('/api/check')
+    await w.send('/api/requests/41/cancel', body)
+    assert.equal(await w.writer.askSend(2), true)
+    await w.send('/api/requests/41/cancel', body)
+    const c = w.cards[1]
+    assert.equal(c.items[0].label, CW.pressNoFields, body)
+    assert.ok(!c.items.some(i => i.value === '見本の件' || i.label.startsWith(CW.pressBeforeTitle)), body)
+    assert.equal(c.address, '/api/requests/41/cancel')
+    assert.deepEqual(w.sent.at(-1), '/api/requests/41/cancel')
+  }
 })
 
 test('［やめる］ sends nothing, and holds for the rest of the run: the page trying again brings no card, and it is not asked for again', async () => {
