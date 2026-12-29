@@ -62,6 +62,8 @@ export function tomariTurnNarrowing(deps: TomariTurnDeps): TurnNarrowing {
   const inputMessages = deps.inputMessages
   const turn: NarrowedTurn = {
     tools: TOMARI_TOOLS, refusedFor: tomariAgentRefusal,
+    // The member talks to とまり themselves; a handed consultation and a finishing (below) do not get this.
+    mayOfferWork: true,
     // ［まとめを聞く］'s turn (stage 1b): read only — its token is a read one, and handing on and passing on refuse.
     readOnlyFor: memberMessageId => tomariSummaryGroupOf(memberMessageId) !== null,
     reads: (companyId: string, context: NarrowedTurnContext) => [
