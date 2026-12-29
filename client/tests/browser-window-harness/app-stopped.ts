@@ -32,7 +32,8 @@ const PAGE = `<!doctype html><meta charset="utf-8"><title>架空の台帳</title
 <p><button onclick="fetch('https://other.test/a',{method:'POST'}).catch(()=>{});fetch('https://other.test/b',{method:'POST'}).catch(()=>{})">為替を読む</button></p>
 <p><button onclick="document.getElementById('f').click()">資料を選ぶ</button><input id="f" type="file" style="display:none"></p>
 <p><button onclick="fetch('/search',{method:'POST',body:'q=1'}).catch(()=>{});fetch('/search',{method:'POST',body:'q=2'}).catch(()=>{})">しらべる</button></p>
-<p><button onclick="document.title='x'">なにもしない</button></p>`
+<p><button onclick="document.title='x'">なにもしない</button></p>
+<iframe src="https://other.test/frame"></iframe>`
 const posts: string[] = []
 https.createServer({ key: fs.readFileSync(path.join(dir, 'key.pem')), cert: fs.readFileSync(path.join(dir, 'cert.pem')) }, (req, res) => {
   if (req.method === 'POST') posts.push(String(req.url))
@@ -47,6 +48,8 @@ app.whenReady().then(async () => {
   const win = shell.open({ partition: browserPartition('user-1', 'company-1', 'op.test'), site: { host: 'op.test', level: 'read', assetHosts: [] }, onClosed: () => {} })
   await new Promise<void>(resolve => { if (!win.webContents.isLoading() && win.webContents.getURL()) resolve(); else win.webContents.once('did-stop-loading', () => resolve()) })
   await win.browse.enter(() => false)
+  await wait(1000)
+  const clean = win.browse.pageClean()
   const signal = new AbortController().signal
   const told: Record<string, unknown> = {}
   const press = async (name: string) => {
@@ -59,6 +62,6 @@ app.whenReady().then(async () => {
   for (const name of ['別の窓で見る', '台帳を保存', 'よその案内', '為替を読む', '資料を選ぶ', 'しらべる', 'なにもしない']) told[name] = await press(name)
   told['為替を読む（2回目）'] = await press('為替を読む')
   await wait(500)
-  writeResult({ told, posts, windows: BrowserWindow.getAllWindows().length })
+  writeResult({ clean, told, posts, windows: BrowserWindow.getAllWindows().length })
   app.exit(0)
 }).catch(error => { writeResult({ error: error instanceof Error ? error.stack : String(error) }); app.exit(1) })

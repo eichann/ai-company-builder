@@ -208,8 +208,8 @@ test('the window itself refuses popups, navigations and frames off the operated 
 
 test('a refusal is logged by host and reason only, never the address\'s path, query or a body', { skip }, () => {
   assert.ok(result.refusalLog.length > 0)
-  // Two kinds of line, both of fixed words and hosts only: requests refused, and an AI action not done as asked.
-  for (const line of result.refusalLog) assert.match(line, /^\[browser\] (refused \d+ request\(s\) to [a-z0-9.-]+ \([a-z:-]+\)|an action was not done as asked \(do=[a-z-]+ outcome=[a-z-]+ why=[a-z-]+ stopped=[a-z0-9:,.-]+\))$/, line)
+  // Three kinds of line, all of fixed words and hosts only: requests refused, an AI action not done as asked, a frame that stops the AI.
+  for (const line of result.refusalLog) assert.match(line, /^\[browser\] (refused \d+ request\(s\) to [a-z0-9.-]+ \([a-z:-]+\)|an action was not done as asked \(do=[a-z-]+ outcome=[a-z-]+ why=[a-z-]+ stopped=[a-z0-9:,.-]+\)|a frame the write gate does not see \((opaque|other-origin) [a-z0-9.()-]+\))$/, line)
   assert.doesNotMatch(result.refusalLog.join('\n'), /secret|\/fetch|\?/)
 })
 

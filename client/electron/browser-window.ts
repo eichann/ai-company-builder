@@ -46,7 +46,7 @@ import { browserStartUrl, type BrowserSiteSetting } from '../../shared/core/brow
 import type { BrowserSignInProvider } from '../../shared/core/browser-sign-ins'
 import { exploreAddressProblem, type BrowserLoginHelper } from '../../shared/core/plugin-browser-declaration'
 import {
-  BROWSER_WORDS, foreignFrameCount, isReadMethod, navigationAllowed, offSite, onSignInHost, refusedMoveWords, type BrowserReadDecider, type BrowserWindowMode,
+  BROWSER_WORDS, foreignFrameCount, frameSeenByPageGate, hostForLog, isReadMethod, navigationAllowed, offSite, onSignInHost, refusedMoveWords, type BrowserReadDecider, type BrowserWindowMode,
 } from '../shared/browser-operation'
 import type { BrowserGateDecision, BrowserPreviewSurface, BrowserRunSurface, BrowserSessionRequest } from '../shared/browser-runner'
 import type { BrowserShell, BrowserWindowHandle, BrowserWindowSpec } from './features/browser/controller'
@@ -298,6 +298,8 @@ export function createBrowserWindowShell(options: {
       const revoke = () => {
         if (site.shut(contentsId, pages.closeSecond)) runGate = null
       }
+      /** The unseen frames already written to the log: the runner asks many times a run. */
+      const unseenFrames = new Set<string>()
       /** No frame but ones the page's write gate sees (`foreignFrameCount`); a closed window or a failed look: not clean. */
       const pageClean = (): boolean => {
         try {
@@ -305,7 +307,12 @@ export function createBrowserWindowShell(options: {
           const second = pages.second()
           return [contents, ...(second ? [second.contents] : [])].every(c => {
             const main = c.mainFrame
-            const subframes = main.framesInSubtree.filter(f => f !== main).map(f => ({ origin: f.origin, processId: f.processId }))
+            const subframes = main.framesInSubtree.filter(f => f !== main).map(f => ({ origin: f.origin, processId: f.processId, url: f.url }))
+            // Which frame stopped the AI (its kind and host, never the address): nothing else says it.
+            if (state.mode === 'ai') for (const f of subframes.filter(f => !frameSeenByPageGate(state.site!, main.processId, f))) {
+              const line = `[browser] a frame the write gate does not see (${f.origin === 'null' ? 'opaque' : 'other-origin'} ${hostForLog(f.url)})`
+              if (!unseenFrames.has(line)) { unseenFrames.add(line); log.warn(line) }
+            }
             return foreignFrameCount(state.site!, main.processId, subframes) === 0
           })
         } catch {
