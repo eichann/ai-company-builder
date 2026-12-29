@@ -533,3 +533,12 @@ test('a list\'s press stands for the person\'s own only where the company marked
   assert.deepEqual(await run({ listed: true, showAll: true, show: undefined }), [0, 1])
   assert.deepEqual(await run({ listed: true, showAll: true, show: undefined }, async () => null), [0, 0])
 })
+
+test('a file the app keeps is handed to the card to be shown; one of the company folder is not', async () => {
+  for (const [more, want] of [[{ kept: true as const }, ['AQ==']], [{}, []]] as const) {
+    const copy = { ...COPY, ...more, bytes: COPY.bytes }
+    const { writer, asked } = fileWorld({ approved: new Map([['contract', copy]]) })
+    assert.equal((await writer.hold(heldParts([]))).kind, 'fulfill')
+    assert.equal(((asked[0] as PressAsk).kept ?? []).length, want.length)
+  }
+})

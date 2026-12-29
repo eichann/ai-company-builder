@@ -115,6 +115,12 @@ export function PressAsk({ label, press, picture, site, mine, readAt, written, u
       </>}>
       {about}
       <FilledPicture picture={picture} />
+      {press.shots?.map(shot => (
+        <div key={shot.name} data-sent-file="" className="mt-3">
+          <p className="text-small text-text-muted">{shot.screen ? `${shot.name}（添付するファイルの画像）` : `${shot.name}は画像にできませんでした。中身はサイトの画面で確かめてください`}</p>
+          {shot.screen && <img src={`data:${shot.screen.mediaType};base64,${shot.screen.base64}`} alt={shot.name} className="max-h-80 w-auto max-w-full rounded-control border border-border" />}
+        </div>
+      ))}
       <div ref={rows}>
         {large.length > 0 && <KeyValues values={large.map(row) as [InfoValue]} />}
         <Facts values={[

@@ -287,7 +287,7 @@ test('a PDF is not read: it is kept by the app, the AI gets its name only, and a
   assert.doesNotMatch(JSON.stringify([answer.words, card, r.materials, r.finished]), new RegExp(SECRET))
   assert.deepEqual(r.left(), [], 'nothing stays where it was received')
   const attach = createRunAttachments({ companyRoot: null, tempRoot: makeTempDir('acb-kept-stand-in-'), readers: async () => [], kept: (name, max) => kept.files.read('company-1', name, max) })
-  const prepared = await attach.prepare(ref)
+  const prepared = await attach.prepareSend(ref)
   assert.ok(prepared.ok)
   assert.deepEqual(Buffer.from(prepared.prepared.file.bytes), PDF)
   assert.match(prepared.prepared.file.from!, /受け取った物（op\.test）/)

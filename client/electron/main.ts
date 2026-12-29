@@ -1324,6 +1324,8 @@ onSignOut.forget(() => memberGiven.clear())
 // What an operator still at work asks the member, and their reply (this app run's memory only).
 const operatorQuestions = createOperatorQuestions({ userId: session.userId })
 onSignOut.forget(() => operatorQuestions.clear())
+// A PDF's pages as pictures: for a mail's card, and a browser send's.
+const pdfPages = createPdfPagesShell()
 const browserWorks = wireBrowserWork({
   questions: operatorQuestions,
   reminders: reminderDesk,
@@ -1352,6 +1354,7 @@ const browserWorks = wireBrowserWork({
   // A card began or stopped waiting for the member: 受け箱 and a business plugin's screen read the list again.
   onWaiting: companyId => appWindow.send('browserLines:waitingChanged', { companyId }),
   attachments: browserAttachments,
+  pagesOfPdf: pdfPages,
 })
 onSignOut.forget(() => browserWorks.clear())
 browserLoginAsk = browserWorks.loginAsk
@@ -1682,7 +1685,7 @@ const madePdfs = createMadePdfs({
   },
 })
 // The chat's mail card: drafts edited and sent by the person, with the session.
-registerOutboundMailIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cookies, shell: desktopShell, madePdfs, pagePdf, pdfPages: createPdfPagesShell() })
+registerOutboundMailIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cookies, shell: desktopShell, madePdfs, pagePdf, pdfPages })
 // The task list (features/tasks): read and changed with the session here; the server decides who may.
 registerTasksIpc(ipc, {
   baseUrl: getServerApiUrl, cookies: session.cookies,

@@ -4073,6 +4073,7 @@ function runFiles(refuse: Record<string, AttachRefusal> = {}, privateFolders: Re
   const kept: string[] = []
   let disposed = false
   const make = (): RunAttachments => ({
+    prepareSend(p) { return this.prepare(p) },
     async prepare(p) {
       if (refuse[p]) return { ok: false, why: refuse[p] }
       const file: AttachedFile = { name: p.split('/').pop()!, type: 'application/pdf', bytes: new Uint8Array([1]), sha256: 'a'.repeat(64), folder: '', modified: '2026-12-20T00:00:00.000Z' }

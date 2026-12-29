@@ -1,3 +1,4 @@
+import { keptShots } from '../electron/features/browser/kept-shots'
 /**
  * Files the person sends with a write (design 「ブラウザの添付」 12-23): how the app builds the body from what Chromium held
  * (`assembleHeldParts`, client/shared/browser-attach.ts) and where main reads a file from (`createRunAttachments`,
@@ -476,4 +477,20 @@ test('the operator is told neither a picked file\'s id nor its title before the 
   // A bare ordinary word in the request stays (「契約書」 must not rewrite what was asked).
   const contract = [{ path: '', name: '契約書.pdf', label: 'ファイル1（.pdf・1 KB）', alsoTitles: ['契約書'] }]
   assert.equal(withFileLabels('契約書の欄に添付する', contract), '契約書の欄に添付する')
+})
+
+test('a file the app keeps is read only to be sent: a table or a list is never handed it', async () => {
+  const kept = async () => ({ name: 'a.jpg', bytes: new Uint8Array([1]), modified: '', host: 'op.test' })
+  const run = createRunAttachments({ companyRoot: null, tempRoot: makeTempDir('acb-kept-only-'), readers: async () => [], kept })
+  assert.deepEqual(await run.prepare('acb-kept:a.jpg'), { ok: false, why: 'place' })
+  const sent = await run.prepareSend('acb-kept:a.jpg')
+  assert.ok(sent.ok && sent.prepared.file.kept)
+  await run.dispose()
+})
+
+test('the send\'s card shows a kept file as a picture, a PDF by its first page, and says when it cannot', async () => {
+  const file = (type: string, name: string) => ({ name, type, bytes: new Uint8Array([1, 2, 3]), sha256: '', folder: '', modified: '', kept: true as const })
+  const shots = await keptShots([file('image/jpeg', 'a.jpg'), file('application/pdf', 'b.pdf')], async () => [{ src: 'data:image/jpeg;base64,AAAA', width: 1, height: 1 }])
+  assert.deepEqual(shots.map(s => [s.name, s.screen?.base64]), [['a.jpg', 'AQID'], ['b.pdf', 'AAAA']])
+  assert.deepEqual(await keptShots([file('application/pdf', 'b.pdf')], async () => null), [{ name: 'b.pdf', screen: null }])
 })
