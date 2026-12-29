@@ -10,6 +10,7 @@
 // (never on disk, the server, a log or the consultation AI). No Electron: main.ts hands in the window controller's
 // `browseWindow`, the policy store's stop, the session's HTTP client, the context and the operator.
 import type { BrowserPageSnapshot } from '../../../shared/browser-browse'
+import type { OtherSiteRead } from './other-site'
 import { BROWSER_COMPANY_ID_RE } from '../../../shared/browser-plans'
 import {
   BROWSER_BROWSE_LIMITS as L, BROWSER_BROWSE_WORDS as W, browseCard, browseMaterial, browseWordsForAi, FRAMES_UNREAD_ALL_READ_FOR_AI, FRAMES_UNREAD_FOR_AI, parseBrowseAnswer, readAllAsked,
@@ -44,15 +45,15 @@ export interface BrowserBrowseDeps {
   /** `browserAiStopped(policy.stop(companyId))`. */
   stopped(companyId: string): boolean
   /** The member's open window of the domain as the window tools act on it (controller `browseWindow`), or null. */
-  /** `asking`: the consultation reading, for a window opened for it alone (other-site.ts). */
-  window(companyId: string, host: string, asking?: string | null): BrowserBrowseSurface | null
+  /** `asking`: this one read, for a window opened for it alone (other-site.ts). */
+  window(companyId: string, host: string, asking?: OtherSiteRead): BrowserBrowseSurface | null
   /** Whether the company registered the domain (its current valid policy, controller `siteNow`). */
   registered(companyId: string, host: string): boolean
   /**
    * The window a run needs (controller `windowForRun`, agent-browser.md "The window a run needs"): asked before the run
    * looks for it, so the member never opens it themselves.
    */
-  openWindow?(companyId: string, host: string, signal: AbortSignal, asking?: string | null): Promise<BrowserRunWindow>
+  openWindow?(companyId: string, host: string, signal: AbortSignal, asking?: OtherSiteRead): Promise<BrowserRunWindow>
   /**
    * The card of a run that met the site's login takes ［開いてログインする］ and goes on once the member is back (work-cards.ts
    * `loginAsk`); false, or absent (a step with nobody there): the card only says a login is needed.
@@ -120,7 +121,7 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
 
   /** The consultation AI's read task: a card for the member, fixed words for the AI. Off: nothing read, started or sent. */
   async function browse(input: {
-    companyId: string; conversationId: string | null; site: string; task: string; items: readonly string[]; answers?: readonly string[]; signal: AbortSignal; /** Instead of the site, the task and the items: the Skill and the record say them. */ part?: PartAsk; look?: BrowseLook
+    companyId: string; conversationId: string | null; site: string; task: string; items: readonly string[]; answers?: readonly string[]; signal: AbortSignal; /** Instead of the site, the task and the items: the Skill and the record say them. */ part?: PartAsk; look?: BrowseLook; /** Only `browseAcrossSites` gives it: no other read opens a page another site asked for. */ asking?: OtherSiteRead
   }): Promise<BrowserBrowseOutcome> {
     const { look } = input
     const refused = (words: string): BrowserBrowseOutcome => ({ kind: 'refused', words })
@@ -143,8 +144,7 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
     if (!operator) return refused(W.noOperator)
     // The context is taken before the wait for the window, so a sign-in or setting change meanwhile is seen (Codex review).
     const stillCurrent = deps.context.capture({ companyId, signal: input.signal })
-    // A Skill's part reads its own pages.
-    const asking = part ? null : input.conversationId
+    const { asking } = input
     const found = await deps.openWindow?.(companyId, host, input.signal, asking)
     if (found && deps.stopped(companyId)) return refused(W.stopped)
     if (found?.kind === 'none' && found.notForMember) return refused(W.notAllowed)

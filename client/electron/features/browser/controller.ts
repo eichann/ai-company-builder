@@ -23,7 +23,7 @@
 //   asks for it adds (`developerAssetHosts`; "Asset hosts").
 import { createHash, randomUUID } from 'node:crypto'
 import { browserLoginStorage, type BrowserSiteSetting } from '../../../../shared/core/browser-operation'
-import { createOtherSiteAsks, otherSiteOf, type OtherSiteDoor } from './other-site'
+import { createOtherSiteAsks, otherSiteOf, type OtherSiteDoor, type OtherSiteRead } from './other-site'
 import { turnEnclosesKeptLogins, type AiTurnFacts, type KeptLogins } from './kept-logins'
 import type { AgentPolicy } from '../../../../shared/types/agent-sandbox'
 import type { BrowserLoginHelper } from '../../../../shared/core/plugin-browser-declaration'
@@ -164,8 +164,8 @@ interface OpenWindow {
   host: string
   partition: string
   handle: BrowserWindowHandle
-  /** Opened for one consultation's read of a page another site asked for (other-site.ts): nobody else's to use. */
-  onlyFor?: string
+  /** Opened for one read of a page another site asked for (other-site.ts): nobody else's to use. */
+  onlyFor?: OtherSiteRead
 }
 
 export function createBrowserController(deps: BrowserControllerDeps) {
@@ -285,7 +285,7 @@ export function createBrowserController(deps: BrowserControllerDeps) {
    * Opens the member's window of a site their current valid policy lists (false: not listed). 'person': they pressed for it
    * (「開いてログインする」) — a window already open comes forward and a new one takes the keyboard; 'ai' (a run): neither.
    */
-  const openWindow = (companyId: string, host: string, openedBy: BrowserWindowOpener, only?: { conversationId: string; startAt: () => string | null }): boolean => {
+  const openWindow = (companyId: string, host: string, openedBy: BrowserWindowOpener, only?: { read: OtherSiteRead; startAt: () => string | null }): boolean => {
     const user = deps.userId()
     const site = sitesOf(companyId)?.find(s => s.host === host)
     if (!user || !site) return false
@@ -304,7 +304,7 @@ export function createBrowserController(deps: BrowserControllerDeps) {
     const { partition, kept: keptPartition } = partitionOf(user, companyId, host)
     if (!keptPartition) partitions.set(partition, { userId: user, companyId, host })
     const entry: OpenWindow = {
-      userId: user, companyId, host, partition, ...(only ? { onlyFor: only.conversationId } : {}),
+      userId: user, companyId, host, partition, ...(only ? { onlyFor: only.read } : {}),
       handle: deps.shell.open({
         partition, site, openedBy,
         ...(only ? { startAt: only.startAt } : {}),
@@ -337,16 +337,16 @@ export function createBrowserController(deps: BrowserControllerDeps) {
       const user = deps.userId()
       return user ? asks.claim(user, companyId, from, conversationId, since) : null
     },
-    inTheWay(companyId, host, conversationId) {
+    inTheWay(companyId, host, read) {
       const user = deps.userId()
-      if (!user || !asks.find(user, companyId, host, conversationId)) return false
+      if (!user || !asks.find(user, companyId, host, read.conversationId)) return false
       const win = openOf(user, companyId, host)
-      return !!win && win.onlyFor !== conversationId && !leftOver(win)
+      return !!win && win.onlyFor !== read && !leftOver(win)
     },
-    close(companyId, host, conversationId) {
+    close(companyId, host, read) {
       const user = deps.userId()
       const win = user ? openOf(user, companyId, host) : undefined
-      if (win?.onlyFor === conversationId) closeWindow(win)
+      if (win && win.onlyFor === read) closeWindow(win)
     },
   }
 
@@ -535,7 +535,7 @@ export function createBrowserController(deps: BrowserControllerDeps) {
      * that opened. Opening one with no login held is no login: a run with nobody there still waits for one (`siteForRun`)
      * until the person uses the window.
      */
-    async windowForRun(companyId: string, host: string, signal: AbortSignal, asking?: string | null): Promise<BrowserRunWindow> {
+    async windowForRun(companyId: string, host: string, signal: AbortSignal, asking?: OtherSiteRead): Promise<BrowserRunWindow> {
       const user = deps.userId()
       if (!user || !sitesOf(companyId)?.some(s => s.host === host)) return { kind: 'none' }
       // 「使わない」 is this member's own level: no window of it is opened or lent to their run.
@@ -543,7 +543,7 @@ export function createBrowserController(deps: BrowserControllerDeps) {
       const find = () => openOf(user, companyId, host)
       let win = find()
       let kind: 'open' | 'opened' = 'open'
-      const asked = asking && !signal.aborted ? askedFor(user, companyId, host, asking) : null
+      const asked = asking && !signal.aborted ? askedFor(user, companyId, host, asking.conversationId) : null
       // The person's own window, or one at work, is left as it is; the page stays asked for.
       if (asked && win && win.onlyFor !== asking) {
         if (!leftOver(win)) return { kind: 'none' }
@@ -552,7 +552,7 @@ export function createBrowserController(deps: BrowserControllerDeps) {
       }
       if (win?.onlyFor && win.onlyFor !== asking) return { kind: 'none' }
       if (!win) {
-        const only = asked && asking ? { conversationId: asking, startAt: () => (deps.userId() === user ? asks.take(user, companyId, host, asking)?.url ?? null : null) } : undefined
+        const only = asked && asking ? { read: asking, startAt: () => (deps.userId() === user ? asks.take(user, companyId, host, asking.conversationId)?.url ?? null : null) } : undefined
         if (!openForRun(user, companyId, host, only)) return { kind: 'none' }
         log.warn('[browser] a run opened the window it needs', { host: logId(host) })
         win = find()
@@ -682,12 +682,12 @@ export function createBrowserController(deps: BrowserControllerDeps) {
     },
 
     /** The signed-in member's open window of a site their current policy lists, as the operator's window tools act on it, or null. */
-    browseWindow(companyId: string, host: string, asking?: string | null): BrowserBrowseSurface | null {
+    browseWindow(companyId: string, host: string, asking?: OtherSiteRead): BrowserBrowseSurface | null {
       const user = deps.userId()
       if (!user || !sitesOf(companyId)?.some(s => s.host === host)) return null
       const win = openOf(user, companyId, host)
-      // A window of one read is its consultation's; while a page is asked for it, no other window stands in for it.
-      if (win?.onlyFor ? win.onlyFor !== asking : !!asking && !!askedFor(user, companyId, host, asking)) return null
+      // A window of one read is that read's alone; while a page is asked for it, no other window stands in for it.
+      if (win?.onlyFor ? win.onlyFor !== asking : !!asking && !!askedFor(user, companyId, host, asking.conversationId)) return null
       return win?.handle.browse ?? null
     },
 

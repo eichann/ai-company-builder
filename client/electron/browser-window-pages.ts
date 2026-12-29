@@ -163,6 +163,8 @@ export function createSitePages<Window extends SiteWindow<Page>, Page extends Si
   watchDocument(contents)
   /** The last real press or key in the first window (a page's script makes none). */
   let lastInput = -Infinity
+  /** The press an address of another host was last told for (`elsewhere`). */
+  let toldInput = -Infinity
   contents.on('input-event', (_event, input) => { if (input.type === 'mouseDown' || input.type === 'rawKeyDown' || input.type === 'keyDown') lastInput = performance.now() })
   function closeSecond() {
     const s = second
@@ -176,8 +178,9 @@ export function createSitePages<Window extends SiteWindow<Page>, Page extends Si
     // A form sent into a new window would set out before its gate is on.
     if (details.postBody) return null
     const empty = details.url === '' || details.url === EMPTY_PAGE
+    // Refused here as ever (the press is not spent), and told once for one press.
+    if (!empty && !navigationAllowed(state.site!, details.url, true)) { if (toldInput !== lastInput) { toldInput = lastInput; elsewhere?.(details.url) } return null }
     // One window for one press.
-    if (!empty && !navigationAllowed(state.site!, details.url, true)) { lastInput = -Infinity; elsewhere?.(details.url); return null }
     lastInput = -Infinity
     return {
       title,

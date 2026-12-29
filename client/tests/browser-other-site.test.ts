@@ -10,7 +10,7 @@ import type { AgentPolicy } from '../../shared/types/agent-sandbox'
 import type { BrowserSiteSetting } from '../../shared/core/browser-operation'
 import { parseAgentPolicy } from '../electron/services/agent-policy-store'
 import { createBrowserController, type BrowserWindowSpec } from '../electron/features/browser/controller'
-import { browseAcrossSites, createOtherSiteAsks, otherSiteOf, OTHER_SITE_LIMITS, OTHER_SITE_WORDS, type OtherSiteDoor } from '../electron/features/browser/other-site'
+import { browseAcrossSites, createOtherSiteAsks, otherSiteOf, OTHER_SITE_LIMITS, OTHER_SITE_WORDS, type OtherSiteDoor, type OtherSiteRead } from '../electron/features/browser/other-site'
 import { engine, opened, operated } from './browser-window-fake/window'
 
 const PAY = 'pay.example.com'
@@ -73,6 +73,14 @@ const policy = (sites: string[]) => parseAgentPolicy({
   browser: { mode: 'on', sites: sites.map(host => ({ host, level: 'write', assetHosts: [] })), source: 'company' },
 }) as AgentPolicy
 
+test('a read that is not the consultation\'s own call (a list\'s check) takes no asked page', async () => {
+  const w = world()
+  w.ask()
+  const got = await w.browser.windowForRun('c1', BILL, new AbortController().signal)
+  assert.equal(got.kind, 'opened')
+  assert.equal(w.windows[1]!.spec.startAt, undefined)
+})
+
 /** The controller over a shell that only notes what it was asked; `left`: the AI's windows are left over. */
 function world() {
   const windows: Array<{ spec: BrowserWindowSpec; closed: boolean }> = []
@@ -99,9 +107,9 @@ function world() {
 
 const signal = () => new AbortController().signal
 /** That consultation's read of the billing site, up to its window: the spec the shell was given, or null for no new one. */
-async function reads(w: ReturnType<typeof world>, talk: string | null = 'talk-1', at = signal()) {
+async function reads(w: ReturnType<typeof world>, read: OtherSiteRead | undefined = { conversationId: 'talk-1' }, at = signal()) {
   const before = w.windows.length
-  const found = await w.browser.windowForRun('c1', BILL, at, talk)
+  const found = await w.browser.windowForRun('c1', BILL, at, read)
   return { found, spec: w.windows[before]?.spec ?? null }
 }
 
@@ -109,16 +117,18 @@ test('the other site\'s window opens for that consultation\'s read alone, gives 
   const w = world()
   assert.equal(w.ask(), BILL)
   assert.equal(w.windows.length, 1, 'nothing is opened or loaded when it is asked')
-  const { spec } = await reads(w)
+  const mine = { conversationId: 'talk-1' }
+  const { spec } = await reads(w, mine)
   assert.deepEqual([spec!.site.host, spec!.openedBy, spec!.partition === w.windows[0]!.spec.partition], [BILL, 'ai', false])
-  assert.ok(w.browser.browseWindow('c1', BILL, 'talk-1') === null, 'the stand-in shell has no operator surface')
-  assert.equal((await reads(w, 'talk-2')).found.kind, 'none', 'another consultation\'s run has no window of it')
-  assert.equal((await reads(w, null)).found.kind, 'none')
+  // The same consultation's second call is another read.
+  for (const other of [{ conversationId: 'talk-2' }, { conversationId: 'talk-1' }]) {
+    assert.equal((await reads(w, other)).found.kind, 'none')
+    w.browser.otherSite.close('c1', BILL, other)
+  }
+  assert.equal(w.windows[1]!.closed, false, 'a refused read closes nothing of the one at work')
   assert.equal(spec!.startAt!(), MARK)
   assert.equal(spec!.startAt!(), null, 'once')
-  w.browser.otherSite.close('c1', BILL, 'talk-2')
-  assert.equal(w.windows[1]!.closed, false)
-  w.browser.otherSite.close('c1', BILL, 'talk-1')
+  w.browser.otherSite.close('c1', BILL, mine)
   assert.equal(w.windows[1]!.closed, true)
   assert.equal(w.windows[0]!.closed, false)
 })
@@ -134,10 +144,11 @@ test('no other accessor and no other consultation is handed the window of one re
   browser.open('c1', PAY)
   opened[0]!.onElsewhere!(MARK)
   browser.otherSite.claim('c1', PAY, 'talk-1', 0)
-  await browser.windowForRun('c1', BILL, signal(), 'talk-1')
+  const mine = { conversationId: 'talk-1' }
+  await browser.windowForRun('c1', BILL, signal(), mine)
   opened[1]!.startAt!()
-  assert.equal(browser.browseWindow('c1', BILL, 'talk-1'), surface, 'also once the address was taken')
-  assert.deepEqual([browser.browseWindow('c1', BILL, 'talk-2'), browser.browseWindow('c1', BILL), browser.runWindow('c1', BILL), browser.previewWindow('c1', BILL), browser.recordWindow('c1', BILL)], [null, null, null, null, null])
+  assert.equal(browser.browseWindow('c1', BILL, mine), surface, 'also once the address was taken')
+  assert.deepEqual([browser.browseWindow('c1', BILL, { conversationId: 'talk-1' }), browser.browseWindow('c1', BILL), browser.runWindow('c1', BILL), browser.previewWindow('c1', BILL), browser.recordWindow('c1', BILL)], [null, null, null, null, null])
   browser.open('c1', BILL)
   assert.equal(opened.length, 3, 'the person\'s press opens theirs')
   assert.equal(opened[2]!.startAt, undefined)
@@ -148,7 +159,7 @@ test('the person\'s window of that site is left as it is and never read in the p
   w.ask()
   w.browser.open('c1', BILL)
   assert.equal((await reads(w)).found.kind, 'none')
-  assert.equal(w.browser.otherSite.inTheWay('c1', BILL, 'talk-1'), true)
+  assert.equal(w.browser.otherSite.inTheWay('c1', BILL, { conversationId: 'talk-1' }), true)
   assert.equal(w.windows[1]!.closed, false)
   w.state.left = true
   const { spec } = await reads(w)
@@ -161,7 +172,7 @@ test('a run that was stopped opens no window of the page', async () => {
   w.ask()
   const cut = new AbortController()
   cut.abort()
-  const { spec } = await reads(w, 'talk-1', cut.signal)
+  const { spec } = await reads(w, { conversationId: 'talk-1' }, cut.signal)
   assert.equal(spec?.startAt, undefined)
 })
 

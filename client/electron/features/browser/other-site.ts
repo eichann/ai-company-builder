@@ -73,33 +73,37 @@ export function createOtherSiteAsks(now: () => number = Date.now) {
   }
 }
 
+/** One call of the reading task: the owner of the window opened for it, told apart by being this very object. */
+export interface OtherSiteRead { readonly conversationId: string }
+
 /** The controller's side of it (controller.ts). The window itself opens where any run's does (`windowForRun`), once the run may read. */
 export interface OtherSiteDoor {
   claim(companyId: string, from: string, conversationId: string, since: number): string | null
-  /** A page is asked for this consultation there, and the person's own (or a working) window of the site is in the way. */
-  inTheWay(companyId: string, host: string, conversationId: string): boolean
-  /** The window opened for this consultation alone, if it is still there. */
-  close(companyId: string, host: string, conversationId: string): void
+  /** A page is asked for this consultation there, and another window of the site is in the way. */
+  inTheWay(companyId: string, host: string, read: OtherSiteRead): boolean
+  /** The window opened for this read alone, if it is still there. */
+  close(companyId: string, host: string, read: OtherSiteRead): void
 }
 
 /** The reading task, telling of a page another site asked for, and putting away the window one was opened in. */
 export function browseAcrossSites<Input extends { companyId: string; conversationId: string | null; site: string; part?: unknown }>(
-  browse: (input: Input) => Promise<BrowserBrowseOutcome>, sites: OtherSiteDoor, now: () => number = Date.now,
+  browse: (input: Input & { asking?: OtherSiteRead }) => Promise<BrowserBrowseOutcome>, sites: OtherSiteDoor, now: () => number = Date.now,
 ): (input: Input) => Promise<BrowserBrowseOutcome> {
   return async input => {
     const { companyId, conversationId, site } = input
     // A Skill's part names its own site and pages.
     if (!conversationId || input.part) return browse(input)
     const since = now()
+    const read: OtherSiteRead = { conversationId }
     try {
-      const outcome = await browse(input)
+      const outcome = await browse({ ...input, asking: read })
       if (outcome.kind !== 'card') {
-        return sites.inTheWay(companyId, site, conversationId) ? { kind: 'refused', words: OTHER_SITE_WORDS.windowOpen(site) } : outcome
+        return sites.inTheWay(companyId, site, read) ? { kind: 'refused', words: OTHER_SITE_WORDS.windowOpen(site) } : outcome
       }
       const asked = sites.claim(companyId, site, conversationId, since)
       return asked ? { ...outcome, words: `${outcome.words}\n${OTHER_SITE_WORDS.asked(asked)}` } : outcome
     } finally {
-      sites.close(companyId, site, conversationId)
+      sites.close(companyId, site, read)
     }
   }
 }
