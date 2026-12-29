@@ -318,9 +318,10 @@ async function main() {
     return
   }
   ensurePrivateDir(root)
-  assertNoLinksOut(root)
   await takeLock()
+  // Stopping comes before every check of the folder: nothing may keep a running trial from being stopped.
   if (cmd === 'stop') { await stopAll(); return say('試し場を止めました（データは残っています）。') }
+  assertNoLinksOut(root)
   if (cmd === 'open') { assertReady(); return bring({}) }
   if (cmd === 'reset') {
     assertReady()

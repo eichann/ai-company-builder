@@ -42,6 +42,14 @@ describe('the one folder', () => {
     expect(() => guards.assertNoLinksOut(root)).toThrow()
   })
 
+  it('accepts the links a running Electron keeps in its data folder, and no other', () => {
+    for (const name of ['SingletonSocket', 'SingletonLock', 'SingletonCookie']) fs.symlinkSync(path.join(home, 'tmp', name), path.join(root, 'userdata', name))
+    expect(() => guards.assertNoLinksOut(root)).not.toThrow()
+    fs.mkdirSync(path.join(root, 'folders'))
+    fs.symlinkSync(path.join(home, 'x'), path.join(root, 'folders', 'SingletonLock'))
+    expect(() => guards.assertNoLinksOut(root)).toThrow()
+  })
+
   it('knows a path through a link for where it really is', () => {
     fs.mkdirSync(path.join(home, 'real'))
     fs.symlinkSync(path.join(home, 'real'), path.join(root, 'door'))

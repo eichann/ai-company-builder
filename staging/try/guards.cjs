@@ -44,6 +44,10 @@ function assertRoot(root, home = os.homedir()) {
   if (stat.isSymbolicLink() || !stat.isDirectory()) throw new Error(`${root} がフォルダではない（別の場所への近道の）ため、止めました`)
 }
 
+// A running Electron keeps these links (into the system's temporary folder) in its data folder. Nothing
+// is read or written through them, and removing the folder removes the link, not what it names.
+const ELECTRON_LINKS = ['SingletonSocket', 'SingletonLock', 'SingletonCookie'].map(name => path.join('userdata', name))
+
 /**
  * No link inside the trial may lead out of it: the tool and the kit read, write and delete through these
  * paths. `app/` (the checkout, whose node_modules link into pnpm's store) is the one part not walked.
@@ -55,6 +59,7 @@ function assertNoLinksOut(root) {
     for (const e of entries) {
       const at = path.join(dir, e.name)
       if (e.isSymbolicLink()) {
+        if (ELECTRON_LINKS.includes(path.relative(root, at))) continue
         if (top && e.name === 'app') throw new Error(`${at} が別の場所への近道になっているため、止めました`)
         if (!inside(root, at)) throw new Error(`${at} が試し場の外への近道になっているため、止めました`)
       } else if (e.isDirectory() && !(top && e.name === 'app')) walk(at, false)
