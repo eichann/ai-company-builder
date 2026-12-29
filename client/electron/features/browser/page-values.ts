@@ -42,28 +42,66 @@ export interface SentPages {
    */
   looked(afterSend: boolean, from?: Pick<HeldWritePage, 'gone' | 'words' | 'window'>): Promise<void>
   last(): AfterLastSend
+  /**
+   * The lines the page right after the last send shows and no page before it did, for the person's card alone (never an
+   * AI's words, a carried value, a log or the server). `sends`: how many sends the site took; fewer were looked after
+   * and a later one was not, so an earlier one's lines would pass for its own. Empty too unless every look before that
+   * send read its page whole (no frame left out, nothing cut): else an old line could pass for a new one.
+   */
+  shownAfterLastSend(sends: number): string[]
 }
+/** What the card shows of the page after a send at most. */
+export const AFTER_SEND_SHOWN = { lines: 6, chars: 120 } as const
+/** A line that names or holds something like a password or a key is left off (best effort; the card is the person's own). */
+const SECRET_WORDS = /パスワード|暗証|認証コード|password|passcode|token|トークン|secret/i
+const KEY_LIKE = /(?=[A-Za-z0-9_-]*\d)(?=[A-Za-z0-9_-]*[a-z])(?=[A-Za-z0-9_-]*[A-Z])[A-Za-z0-9_-]{20,}/
 /** `words()` itself is bounded (a page too long gives null) and reads the run's own site only; the looks are the run's steps. */
 export function createSentPages(win: Pick<BrowserBrowseSurface, 'words' | 'signingIn' | 'shownWindow'>): SentPages {
   const seen = new Map<string, PointPage>()
   let before: { window: object; page: PointPage } | null = null
   let last: AfterLastSend = { page: null, earlier: [] }
+  /** The pages read with a frame's words left out. */
+  const partial = new WeakSet<PointPage>()
+  /** False once a look before a send could not read its page whole. */
+  let whole = true
+  let looksAfter = 0
+  let shownAfter: string[] = []
+  const newLines = (page: PointPage): string[] => {
+    const before = new Set([...seen.values()].flatMap(p => p.lines.map(l => l.text.trim())))
+    return [...new Set(page.lines.map(l => l.text.trim()))]
+      .filter(t => t !== '' && !before.has(t) && !SECRET_WORDS.test(t) && !KEY_LIKE.test(t))
+      .slice(0, AFTER_SEND_SHOWN.lines)
+      .map(t => (t.length > AFTER_SEND_SHOWN.chars ? `${t.slice(0, AFTER_SEND_SHOWN.chars)}…` : t))
+  }
+  const complete = (p: PointPage | null | undefined): boolean => !!p && !p.truncated && !partial.has(p)
   return {
     async looked(afterSend, from) {
       const read = async (words: Promise<BrowserPageWords | null> | undefined) => {
         const w = await words?.catch(() => null)
-        return w && !win.signingIn?.() ? pointPage(w) : null
+        if (!w || win.signingIn?.()) return null
+        const page = pointPage(w)
+        if (w.frames) partial.add(page)
+        return page
       }
       const window = win.shownWindow?.() ?? win
       const other = from !== undefined && from.window !== window
       const [page, sender] = await Promise.all([read(win.words?.()), other && !from.gone() ? read(from.words()) : null])
       // The page the send was made on must be known whole: a number that stood there could pass for a new one.
       const known = before !== null && before.window === (from?.window ?? window) && !before.page.truncated
-      if (afterSend) last = { page: known ? (other ? sender : page) : null, earlier: [...seen.values()] }
+      if (afterSend) {
+        last = { page: known ? (other ? sender : page) : null, earlier: [...seen.values()] }
+        looksAfter++
+        // Before the pages of this look are added to the seen ones.
+        const after = last.page
+        shownAfter = whole && known && complete(after) ? newLines(after!) : []
+      }
+      if (!complete(page) && !(afterSend && other)) whole = false
+      if (sender && !complete(sender)) whole = false
       for (const p of [sender, page]) if (p) seen.set(JSON.stringify(p), p)
       before = page && { window, page }
     },
     last: () => last,
+    shownAfterLastSend: sends => (sends === looksAfter ? shownAfter : []),
   }
 }
 

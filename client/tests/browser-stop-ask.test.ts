@@ -264,3 +264,15 @@ test('the buttons\' words: fixed plain words only — no card number, no tool wo
   assert.equal(stop.includes(QUESTION), false)
   assert.match(stop, /やめます/)
 })
+
+test('a read run\'s login card is taken like a write run\'s: it waits, goes on once when the person is back, and only with a consultation', () => {
+  const w = workWorld([], null)
+  const of = { companyId: COMPANY, conversationId: 'conv-1', host: HOST }
+  assert.equal(w.wiring.loginAsk(of, RUN, null), true)
+  assert.deepEqual(w.wiring.waiting(COMPANY).map(c => [c.cardId, c.kind]), [[RUN, 'login']])
+  assert.equal(w.wiring.decide(COMPANY, RUN, 'returned')?.ok, false, 'not before ［開いてログインする］')
+  assert.deepEqual(w.wiring.decide(COMPANY, RUN, 'login'), { ok: true })
+  assert.deepEqual(w.wiring.decide(COMPANY, RUN, 'returned'), { ok: true })
+  assert.equal(w.wiring.decide(COMPANY, RUN, 'returned')?.ok, false, 'one continuation')
+  assert.deepEqual(w.writes, [])
+})

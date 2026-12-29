@@ -11,8 +11,8 @@
 //   validate = off for the AI until the next valid one; the member's open windows stay (a brief network
 //   drop must not cost them their window, owner 2026-11-27). A refusal (the server says this account may not
 //   have this company's policy) closes the company's windows and removes its kept logins.
-// - A run that needs a site's window opens it again by itself (`windowForRun`) while this app run holds the
-//   member's login for the site, through the same path as 「開いてログインする」 (agent-browser.md "The window a run needs").
+// - A run that needs a site's window opens it by itself (`windowForRun`), through the same path as 「開いてログインする」
+//   but without the keyboard (agent-browser.md "The window a run needs"); a login it meets there is the person's to do.
 // - A valid answer that drops a site or turns the mode off closes its window and clears its login; one
 //   whose site is no longer to be kept (sandbox or level) removes its kept login (the window closes).
 // - Signing out clears every login, kept ones included; signing in as another account clears the others'.
@@ -254,7 +254,9 @@ export function createBrowserController(deps: BrowserControllerDeps) {
   const cameBack = (win: OpenWindow) => {
     const key = siteKey(win.userId, win.companyId, win.host)
     const at = signedOutAt.get(key)
-    if (at !== undefined && win.handle.person?.(at) === true) signedOutAt.delete(key)
+    if (at === undefined || win.handle.person?.(at) !== true) return
+    signedOutAt.delete(key)
+    deps.kept?.signedIn(win.userId, win.companyId, win.host)
   }
   const openOf = (userId: string, companyId: string, host: string) => [...windows.values()].find(w => w.userId === userId && w.companyId === companyId && w.host === host)
   /** The site's session: kept on this PC when the current answer and this run allow it (`keepsNow`), else in memory. */
@@ -275,8 +277,12 @@ export function createBrowserController(deps: BrowserControllerDeps) {
     const user = deps.userId()
     const site = sitesOf(companyId)?.find(s => s.host === host)
     if (!user || !site) return false
-    loginRemoved.delete(siteKey(user, companyId, host))
-    if (openedBy === 'person') signedOutAt.delete(siteKey(user, companyId, host))
+    // Why a kept login is gone stays to be told until the person opens the window themselves: a run's opening is not that.
+    if (openedBy === 'person') {
+      loginRemoved.delete(siteKey(user, companyId, host))
+      signedOutAt.delete(siteKey(user, companyId, host))
+      deps.kept?.signedIn(user, companyId, host)
+    }
     const existing = openOf(user, companyId, host)
     if (existing) { if (openedBy === 'person') existing.handle.focus(); return true }
     // The two never share the session: a look refuses the writes of all of it, and could be written through by the other's page.
@@ -465,27 +471,34 @@ export function createBrowserController(deps: BrowserControllerDeps) {
 
     /**
      * A run needs the site's window (agent-browser.md "The window a run needs"; asked before the run looks for it): the
-     * open one; else — only while this app run holds the member's login for a site their current valid policy lists (its
-     * memory session used this run and not cleared, or a kept login on this PC) — one opened now through `open`'s own path,
-     * every check of it included. Waits (bounded, and never past the signal) until its page has loaded once. A login form
-     * there is the run's to meet (its `need-login` stop): the member logs in in the window that opened.
+     * open one; else one opened now through `open`'s own path, every check of it included, for any site the member's
+     * current valid policy lists, without taking the keyboard. Waits (bounded, and never past the signal) until its page
+     * has loaded once. A login form there is the run's to meet (its `need-login` stop): the member logs in in the window
+     * that opened. Opening one with no login held is no login: a run with nobody there still waits for one (`siteForRun`)
+     * until the person uses the window.
      */
     async windowForRun(companyId: string, host: string, signal: AbortSignal): Promise<BrowserRunWindow> {
       const user = deps.userId()
-      if (!user || !sitesOf(companyId)?.some(s => s.host === host)) return { kind: 'none', loginRemoved: false }
+      if (!user || !sitesOf(companyId)?.some(s => s.host === host)) return { kind: 'none' }
+      // 「使わない」 is this member's own level: no window of it is opened or lent to their run.
+      if (notForMember.get(keyOf(user, companyId))?.has(host)) return { kind: 'none', notForMember: true }
       const find = () => openOf(user, companyId, host)
       let win = find()
       let kind: 'open' | 'opened' = 'open'
       if (!win) {
-        // A memory login made before keeping was allowed counts too (the window then opens kept: one login there).
-        if (!loginHeld(user, companyId, host)) return { kind: 'none', loginRemoved: loginRemoved.has(siteKey(user, companyId, host)) }
-        if (!openWindow(companyId, host, 'ai')) return { kind: 'none', loginRemoved: false }
-        log.warn('[browser] the window a run needs was opened again (its login is still held)', { host: logId(host) })
+        const held = loginHeld(user, companyId, host)
+        if (!openWindow(companyId, host, 'ai')) return { kind: 'none' }
+        if (!held) {
+          signedOutAt.set(siteKey(user, companyId, host), Date.now())
+          // On disk too: the folder this window makes would read as a held login after a restart.
+          if (keepsNow(user, companyId, host)) deps.kept!.notSignedIn(user, companyId, host)
+        }
+        log.warn('[browser] a run opened the window it needs', { host: logId(host) })
         win = find()
         kind = 'opened'
       }
       if (win?.handle.whenLoaded) await win.handle.whenLoaded(signal).catch(() => false)
-      return { kind }
+      return { kind, ...(loginRemoved.has(siteKey(user, companyId, host)) ? { loginRemoved: true as const } : {}) }
     },
 
     /**
@@ -500,7 +513,7 @@ export function createBrowserController(deps: BrowserControllerDeps) {
       const existing = openOf(user, companyId, host)
       if (existing && !leftOver(existing)) return 'window-open'
       if (existing) closeWindow(existing)
-      if (!loginHeld(user, companyId, host)) return 'need-login'
+      if (!loginHeld(user, companyId, host) || signedOutAt.has(siteKey(user, companyId, host))) return 'need-login'
       const { partition } = partitionOf(user, companyId, host)
       if ([...heldWindows].some(w => w.look === partition)) return null
       const entry: ApartWindow = { userId: user, companyId, site, handle: null, look: partition }

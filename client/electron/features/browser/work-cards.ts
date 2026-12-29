@@ -232,7 +232,15 @@ export const stopAsks = (next: BrowserStopNext | null): boolean | 'login' => (ne
 function resultOf(outcome: WorkOutcome<FrameWriteRecord>, headline: string): BrowserWriteResultView {
   const lines = (records: readonly FrameWriteRecord[]) => records.map(r => r.line)
   const unknown = lines(outcome.inDoubt)
-  return { outcome: outcome.result, headline, done: lines(outcome.done), notDone: lines(outcome.notDone), unknown, byHand: unknown.map(CW.byHand), confirm: null }
+  // Shown only when nothing was written at all (a later write that went would hold the same values), and not for what the
+  // person's own stop kept back: that is not the app stopping a send.
+  const { end } = outcome
+  const byStop = end.kind === 'stopped' && (end.why === 'stop-button' || end.why === 'ai-stopped')
+  const nothingWritten = !byStop && end.kind !== 'unknown' && outcome.done.length === 0 && outcome.inDoubt.length === 0 && outcome.notDone.every(r => r.outcome === 'refused' || r.outcome === 'not-sent')
+  // A send outside the plan that was then put to the person and refused by them: theirs, not the app's.
+  const theyRefused = outcome.notDone.some(r => r.why === 'not-pressed')
+  const tried = nothingWritten ? [...new Set(outcome.notDone.flatMap(r => (theyRefused && r.unplanned ? [] : r.contents ?? [])))].slice(0, 5) : []
+  return { ...(tried.length > 0 ? { tried } : {}), outcome: outcome.result, headline, done: lines(outcome.done), notDone: lines(outcome.notDone), unknown, byHand: unknown.map(CW.byHand), confirm: null }
 }
 
 /** The result of a run that stopped before its work began (no write was held). */
@@ -343,6 +351,18 @@ export function createWorkCards(deps: WorkCardsDeps) {
     while (decidables.size > KEPT_CARDS) decidables.delete(decidables.keys().next().value as string)
     deps.onWaiting?.(companyId)
     tellExpiry(companyId, kept)
+  }
+
+  /**
+   * A read run (features/browser/browse.ts) met the site's login: its card's ［開いてログインする］ is taken here like a
+   * write run's, so the member's coming back goes on once. It read and wrote nothing, so it keeps nothing but the site and
+   * the consultation. False: the card offers nothing.
+   */
+  const loginAsk = (of: { companyId: string; conversationId: string; host: string }, cardId: string, signInAt: string | null): boolean => {
+    const userId = deps.userId()
+    if (!userId) return false
+    keepDecidable({ ...of, signIn, userId, follows: null, trial: false, task: '', kept: { task: '', said: [], values: [], items: [] }, record: null, answers: [] }, cardId, { kind: 'login', resume: true }, signInAt, null)
+    return true
   }
 
   // A stopped preview's card (no plan, so no frames run card): named by the preview's operator run (`bo_…`), shown by the
@@ -518,7 +538,7 @@ export function createWorkCards(deps: WorkCardsDeps) {
        * waiting while it is in doubt), what the card asks of the member next, and the write they may answer about.
        */
       async finished(got: {
-        outcome: WorkOutcome<FrameWriteRecord>; card: NonNullable<Entry['card']>; receipts: ReadonlyArray<NonNullable<BrowserWriteResultView['receipts']>[number]>
+        outcome: WorkOutcome<FrameWriteRecord>; card: NonNullable<Entry['card']>; receipts: ReadonlyArray<NonNullable<BrowserWriteResultView['receipts']>[number]>; afterSend?: readonly string[]
         next: BrowserStopNext | null; options: readonly string[] | null; screen: BrowserOperatorImage | null | undefined; signInAt: string | null | undefined; account: string | null; fromDraft: boolean
       }): Promise<void> {
         const { outcome } = got
@@ -532,7 +552,7 @@ export function createWorkCards(deps: WorkCardsDeps) {
         e.card = got.card
         e.readAt = new Date(now()).toISOString()
         e.phase = 'finished'
-        e.result = { ...resultOf(outcome, got.card.headline), ...(got.receipts.length > 0 && outcome.end.kind === 'done' ? { receipts: got.receipts.map(r => ({ ...r })) } : {}) }
+        e.result = { ...resultOf(outcome, got.card.headline), ...(got.afterSend ? { afterSend: [...got.afterSend] } : {}), ...(got.receipts.length > 0 && outcome.end.kind === 'done' ? { receipts: got.receipts.map(r => ({ ...r })) } : {}) }
         e.next = next
         keepDecidable(of, e.runId, next, got.signInAt, got.account)
         // The screen it stopped on goes beside what the card asks (memory only, this member's card).
@@ -829,7 +849,7 @@ export function createWorkCards(deps: WorkCardsDeps) {
     clear: () => { signIn++; entries.clear(); previews.clear(); decidables.clear() },
   }
 
-  return { signIn: () => signIn, open, continued, previewStopped, memberSide }
+  return { signIn: () => signIn, open, continued, previewStopped, loginAsk, memberSide }
 }
 
 export type WorkCards = ReturnType<typeof createWorkCards>

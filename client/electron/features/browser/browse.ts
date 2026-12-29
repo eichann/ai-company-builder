@@ -22,12 +22,12 @@ import type { BrowserInspectionView } from '../../../shared/browser-inspection'
 import type { WorkAnswer } from '../../../shared/browser-frame-writes'
 import { BROWSER_OPERATOR_REFUSED_WORDS } from '../../../shared/browser-operator'
 import { createOperatorTrail } from '../../../shared/browser-operator-trail'
-import { BROWSER_WORDS, noWindowWords, type BrowserRunWindow } from '../../../shared/browser-operation'
+import { BROWSER_WORDS, afterLoginRemoved, type BrowserRunWindow } from '../../../shared/browser-operation'
 import { BROWSER_RUN_ID_RE, BROWSER_RUN_LIMITS, type BrowserRunEndReason, type BrowserRunLogStep, type BrowserRunOutcome } from '../../../../shared/core/browser-run-log'
 import type { BrowserAiSwitch } from './ai-switch'
 import type { BrowserContext } from './context'
 import type { BrowserLinesAnswer, BrowserRunsApi } from './lines-api'
-import { NO_PAGE_WRITES, operatePage } from './page-operation'
+import { NO_PAGE_WRITES, operatePage, signInPlace } from './page-operation'
 import { readPageValues } from './page-values'
 import { PART_WORDS, type OpenPart, type PartAsk } from './part'
 import { readForPerson } from './reading'
@@ -49,9 +49,14 @@ export interface BrowserBrowseDeps {
   registered(companyId: string, host: string): boolean
   /**
    * The window a run needs (controller `windowForRun`, agent-browser.md "The window a run needs"): asked before the run
-   * looks for it, so a window closed meanwhile opens again by itself while this app run holds the member's login.
+   * looks for it, so the member never opens it themselves.
    */
   openWindow?(companyId: string, host: string, signal: AbortSignal): Promise<BrowserRunWindow>
+  /**
+   * The card of a run that met the site's login takes ［開いてログインする］ and goes on once the member is back (work-cards.ts
+   * `loginAsk`); false, or absent (a step with nobody there): the card only says a login is needed.
+   */
+  loginAsk?(of: { companyId: string; conversationId: string; host: string }, runId: string, signInAt: string | null): boolean
   api: BrowserRunsApi
   /** The member's agent's operator (`browserOperatorOf`), its CLI and the app's environment. */
   operator(): PreviewOperator | null
@@ -139,8 +144,9 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
     const stillCurrent = deps.context.capture({ companyId, signal: input.signal })
     const found = await deps.openWindow?.(companyId, host, input.signal)
     if (found && deps.stopped(companyId)) return refused(W.stopped)
+    if (found?.kind === 'none' && found.notForMember) return refused(W.notAllowed)
     const win = deps.window(companyId, host)
-    if (!win || win.closed()) return refused(noWindowWords(W.noWindow, found))
+    if (!win || win.closed()) return refused(W.noWindow)
     const windowKey = `${companyId}\0${host}`
     if (busyWindows.has(windowKey)) return refused(W.busy)
     if (!stillCurrent()) return refused(W.interrupted)
@@ -188,7 +194,20 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
       // Left in `finally` whatever `enter` answers or throws (a gate attached late must not keep the window in `ai` mode).
       entered = true
       // On a company account screen (or moving there) the AI never starts: the person finishes the login first.
-      if (!(await win.enter(() => deps.stopped(companyId) || !current()))) { reason = win.signingIn?.() ? 'need-login' : 'refused'; return refused(win.signingIn?.() ? BROWSER_WORDS.signingIn : W.failed) }
+      /** The member's ［開いてログインする］ on this run's card: only a consultation of theirs can go on after it. */
+      const offerLogin = (signInAt: string | null): boolean => !look && !!input.conversationId && deps.userId() === userId
+        && deps.loginAsk?.({ companyId, conversationId: input.conversationId, host }, runId, signInAt) === true
+      if (!(await win.enter(() => deps.stopped(companyId) || !current()))) {
+        if (!win.signingIn?.()) { reason = 'refused'; return refused(W.failed) }
+        reason = 'need-login'
+        // A company account's screen before the AI ever started: the same card, so the press is there too.
+        if (!offerLogin(signInPlace(win.address?.() ?? null, host))) return refused(afterLoginRemoved(BROWSER_WORDS.signingIn, found))
+        keep(key(userId, companyId, runId), {
+          card: browseCard({ host, items, outcome: { kind: 'stopped', why: 'need-login' }, unread: items.map((_, i) => i + 1), login: true }),
+          readAt: new Date(now()).toISOString(), siteLabel: host, next: { kind: 'login', resume: true },
+        })
+        return { kind: 'card', runId, words: afterLoginRemoved(browseWordsForAi({ kind: 'stopped', why: 'need-login' }, items, [], false, true), found) }
+      }
 
       // Its trail for the member's card only (outside text: never the chat AI's words or the server's log).
       const trail = createOperatorTrail('browse')
@@ -284,6 +303,8 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
       twice ||= !!part && read.some(r => r.twice)
       // Kept for this member only, in memory: the card is the one place what the operator read is shown.
       if (deps.userId() !== userId) { outcome = 'stopped'; reason = 'context-changed'; return refused(W.interrupted) }
+      const needsLogin = end.kind === 'stopped' && end.why === 'need-login'
+      const login = needsLogin && offerLogin((got.kind === 'answer' ? got.signInAt : null) ?? null)
       const carried = deps.carried?.keep({ userId, companyId, conversationId: input.conversationId }, host, labels, read, part ? asked.map(i => part.gives[i]) : []) ?? []
       // Asked for and not held (not read for certain, or a secret): said, so the AI does not look for its number.
       const missing = !part && read.length > 0 ? labels.filter(l => !carried.some(c => c.label === l)) : []
@@ -292,13 +313,14 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
       const k = key(userId, companyId, runId)
       const readAt = new Date(now()).toISOString()
       const view = (values: typeof carried, seen: typeof reading): BrowserInspectionView => ({
-        card: browseCard({ host, items, outcome: end, unread, carried: values, reading: !!seen, twice, ...(got.framesUnread ? { framesUnread: got.framesUnread } : {}) }),
+        card: browseCard({ host, items, outcome: end, unread, carried: values, reading: !!seen, twice, login, ...(got.framesUnread ? { framesUnread: got.framesUnread } : {}) }),
+        ...(login ? { next: { kind: 'login' as const, resume: true as const } } : {}),
         readAt, siteLabel: host, trail: [trail.view()], ...(seen ? { reading: { ...seen, ...(seen.answer === null && end.kind === 'done' && end.result.trim() !== '' ? { soFar: end.result } : {}) } } : {}),
       })
       keep(k, view(carried, reading))
       // The card's copy of the values goes when they do, and the reading with them; the rest of the card stays.
       if (carried.length > 0 || reading) deps.carried?.whenGone(() => { if (cards.has(k)) cards.set(k, view([], null)) })
-      return { kind: 'card', runId, ...(twice ? { twice: true as const } : {}), words: [browseWordsForAi(end.kind === 'done' ? { kind: 'done' } : end, items, unread, twice), !got.framesUnread ? '' : readAllAsked(end.kind === 'done', items, unread) ? FRAMES_UNREAD_ALL_READ_FOR_AI : FRAMES_UNREAD_FOR_AI, carriedWordsForAi(carried, missing), readingWordsForAi(reading, answers.length > 0)].filter(w => w !== '').join('\n') }
+      return { kind: 'card', runId, ...(twice ? { twice: true as const } : {}), words: [needsLogin ? afterLoginRemoved(browseWordsForAi(end, items, unread, twice, login), found) : browseWordsForAi(end.kind === 'done' ? { kind: 'done' } : end, items, unread, twice), !got.framesUnread ? '' : readAllAsked(end.kind === 'done', items, unread) ? FRAMES_UNREAD_ALL_READ_FOR_AI : FRAMES_UNREAD_FOR_AI, carriedWordsForAi(carried, missing), readingWordsForAi(reading, answers.length > 0)].filter(w => w !== '').join('\n') }
     } finally {
       clearTimeout(timer)
       clearInterval(watchStop)

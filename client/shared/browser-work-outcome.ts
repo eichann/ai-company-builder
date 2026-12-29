@@ -77,7 +77,8 @@ export type WorkEnd =
    * `nothingWritten`: the app knows nothing of the run went to the site. Set by `workEndOfRun` alone; the card and the
    * consultation AI both read it here, neither works it out.
    */
-  | { kind: 'stopped'; why: WorkStopReason; refusedWrite?: true; nothingWritten?: true }
+  /** `nothingReached`: the page made writes and the app stopped every one: nothing is at the site either. Never widens what may be asked again (`workMayAskAgain`). */
+  | { kind: 'stopped'; why: WorkStopReason; refusedWrite?: true; nothingWritten?: true; nothingReached?: true }
 
 /**
  * Whether anything of a run may have reached the site, decided here once. `held`: the writes the window handed to the app
@@ -345,7 +346,8 @@ export function workOutcomeOf<W extends WorkWrite>(input: WorkOutcomeInput<W>): 
   }
   // A write may have gone out with nobody told: it hides behind no other write's record, and nobody can be asked about it.
   const unseen = input.leftUnrecorded || (input.inDoubt && writes.length === 0)
-  const end = workEndOfRun(own(), forAccount ? 0 : writes.length, unseen)
+  const ended = workEndOfRun(own(), forAccount ? 0 : writes.length, unseen)
+  const end: WorkEnd = ended.kind === 'stopped' && !ended.nothingWritten && !unseen && reached === 0 ? { ...ended, nothingReached: true } : ended
   const pressed = told.filter(t => t.w.pressed)
   const asked = pressed.length > 0 ? pressed : told
   const askedInDoubt = asked.filter(t => t.is === 'in-doubt').map(t => t.w)
