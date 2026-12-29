@@ -44,14 +44,15 @@ export interface BrowserBrowseDeps {
   /** `browserAiStopped(policy.stop(companyId))`. */
   stopped(companyId: string): boolean
   /** The member's open window of the domain as the window tools act on it (controller `browseWindow`), or null. */
-  window(companyId: string, host: string): BrowserBrowseSurface | null
+  /** `asking`: the consultation reading, for a window opened for it alone (other-site.ts). */
+  window(companyId: string, host: string, asking?: string | null): BrowserBrowseSurface | null
   /** Whether the company registered the domain (its current valid policy, controller `siteNow`). */
   registered(companyId: string, host: string): boolean
   /**
    * The window a run needs (controller `windowForRun`, agent-browser.md "The window a run needs"): asked before the run
    * looks for it, so the member never opens it themselves.
    */
-  openWindow?(companyId: string, host: string, signal: AbortSignal): Promise<BrowserRunWindow>
+  openWindow?(companyId: string, host: string, signal: AbortSignal, asking?: string | null): Promise<BrowserRunWindow>
   /**
    * The card of a run that met the site's login takes ［開いてログインする］ and goes on once the member is back (work-cards.ts
    * `loginAsk`); false, or absent (a step with nobody there): the card only says a login is needed.
@@ -142,10 +143,12 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
     if (!operator) return refused(W.noOperator)
     // The context is taken before the wait for the window, so a sign-in or setting change meanwhile is seen (Codex review).
     const stillCurrent = deps.context.capture({ companyId, signal: input.signal })
-    const found = await deps.openWindow?.(companyId, host, input.signal)
+    // A Skill's part reads its own pages.
+    const asking = part ? null : input.conversationId
+    const found = await deps.openWindow?.(companyId, host, input.signal, asking)
     if (found && deps.stopped(companyId)) return refused(W.stopped)
     if (found?.kind === 'none' && found.notForMember) return refused(W.notAllowed)
-    const win = deps.window(companyId, host)
+    const win = deps.window(companyId, host, asking)
     if (!win || win.closed()) return refused(W.noWindow)
     const windowKey = `${companyId}\0${host}`
     if (busyWindows.has(windowKey)) return refused(W.busy)
@@ -181,10 +184,10 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
     // The emergency stop ends the operator's step at once (its CLI killed), not only after its answer (review L5).
     const watchStop = setInterval(() => { if (deps.stopped(companyId)) cut.abort() }, STOP_CHECK_MS)
     const current = () => !cut.signal.aborted && stillCurrent() && !deps.stopped(companyId)
-      && !win.closed() && deps.window(companyId, host) === win
+      && !win.closed() && deps.window(companyId, host, asking) === win
     const whyNot = (): BrowserRunEndReason => (input.signal.aborted ? 'stopped-by-person' : deps.stopped(companyId) ? 'ai-stopped'
       : !stillCurrent() ? 'context-changed'
-        : win.closed() || deps.window(companyId, host) !== win ? 'window-closed' : now() >= deadline ? 'timeout' : 'context-changed')
+        : win.closed() || deps.window(companyId, host, asking) !== win ? 'window-closed' : now() >= deadline ? 'timeout' : 'context-changed')
     try {
       const parentEnv = deps.parentEnv()
       const resolved = await operator.resolve(deps.cliPath(), parentEnv)

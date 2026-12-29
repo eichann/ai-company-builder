@@ -706,7 +706,10 @@ export function createBrowserWindowShell(options: {
           // open from the member's time — a WebSocket, a stream, a timer — is gone, so no press of the operator's can write
           // through it. A GET of the address it shows (else the site's start page); a load that does not end refuses the run.
           // A page another site asked for (other-site.ts) is taken here alone, with the gate on; a run that may write never has it.
-          const url = spec.look ? `https://${state.site.host}${spec.look.path}` : (work ? null : spec.startAt?.()) ?? shownOrStart(state.site, contents.getURL())
+          const asked = work ? null : spec.startAt?.()
+          // The page it was opened for is gone (too old, replaced): no other page is read in its place.
+          if (spec.startAt && !work && !asked) return (browsing = false)
+          const url = spec.look ? `https://${state.site.host}${spec.look.path}` : asked ?? shownOrStart(state.site, contents.getURL())
           const kept = contents.navigationHistory.getActiveIndex()
           const opened = await openForOperator(url, stopped)
           // A window of one run is never given to the person with a page another site chose: `leave` closes it.

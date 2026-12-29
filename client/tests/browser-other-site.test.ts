@@ -52,10 +52,7 @@ test('an asked page is one consultation\'s, once, for a short time, and never an
 
 test('the reading task tells the consultation the other site\'s name and never the address; the window it opened goes with the run', async () => {
   const events: string[] = []
-  const door: OtherSiteDoor = {
-    claim: () => BILL,
-    open: (_company, host) => (host === BILL ? { close: () => { events.push('closed') } } : null),
-  }
+  const door: OtherSiteDoor = { claim: () => BILL, inTheWay: () => false, close: (_company, host) => { events.push(`close ${host}`) } }
   const read = browseAcrossSites<{ companyId: string; conversationId: string | null; site: string; part?: unknown }>(async input => {
     events.push(`read ${input.site}`)
     return { kind: 'card', runId: 'r', words: '読みました。' }
@@ -63,11 +60,10 @@ test('the reading task tells the consultation the other site\'s name and never t
   const got = await read({ companyId: 'c1', conversationId: 'talk-1', site: PAY })
   assert.equal(got.kind === 'card' && got.words, `読みました。\n${OTHER_SITE_WORDS.asked(BILL)}`)
   assert.ok(!JSON.stringify(got).includes('MARK-77') && !JSON.stringify(got).includes('/receipt'))
-  await read({ companyId: 'c1', conversationId: 'talk-1', site: BILL })
-  assert.deepEqual(events.slice(1), ['read bill.example.net', 'closed'])
+  assert.deepEqual(events, ['read pay.example.com', 'close pay.example.com'])
 
   const busy = browseAcrossSites<{ companyId: string; conversationId: string | null; site: string }>(
-    async () => assert.fail('nothing is read'), { claim: () => null, open: () => 'window-open' })
+    async () => ({ kind: 'refused', words: '窓がありません。' }), { claim: () => null, inTheWay: () => true, close: () => {} })
   assert.deepEqual(await busy({ companyId: 'c1', conversationId: 'talk-1', site: BILL }), { kind: 'refused', words: OTHER_SITE_WORDS.windowOpen(BILL) })
 })
 
@@ -101,33 +97,76 @@ function world() {
   return { browser, windows, state, ask, signIn: (id: string | null) => { user = id } }
 }
 
-test('the other site\'s window opens only for that consultation, gives the address out once, and is closed with the run', () => {
+const signal = () => new AbortController().signal
+/** That consultation's read of the billing site, up to its window: the spec the shell was given, or null for no new one. */
+async function reads(w: ReturnType<typeof world>, talk: string | null = 'talk-1', at = signal()) {
+  const before = w.windows.length
+  const found = await w.browser.windowForRun('c1', BILL, at, talk)
+  return { found, spec: w.windows[before]?.spec ?? null }
+}
+
+test('the other site\'s window opens for that consultation\'s read alone, gives the address out once, and is closed with it', async () => {
   const w = world()
   assert.equal(w.ask(), BILL)
   assert.equal(w.windows.length, 1, 'nothing is opened or loaded when it is asked')
-  assert.equal(w.browser.otherSite.open('c1', BILL, 'talk-2'), null)
-  const got = w.browser.otherSite.open('c1', BILL, 'talk-1')
-  assert.ok(got && got !== 'window-open')
-  const { spec } = w.windows[1]!
-  assert.deepEqual([spec.site.host, spec.openedBy, spec.partition === w.windows[0]!.spec.partition], [BILL, 'ai', false])
-  assert.equal(spec.startAt!(), MARK)
-  assert.equal(spec.startAt!(), null, 'once')
-  got.close()
+  const { spec } = await reads(w)
+  assert.deepEqual([spec!.site.host, spec!.openedBy, spec!.partition === w.windows[0]!.spec.partition], [BILL, 'ai', false])
+  assert.ok(w.browser.browseWindow('c1', BILL, 'talk-1') === null, 'the stand-in shell has no operator surface')
+  assert.equal((await reads(w, 'talk-2')).found.kind, 'none', 'another consultation\'s run has no window of it')
+  assert.equal((await reads(w, null)).found.kind, 'none')
+  assert.equal(spec!.startAt!(), MARK)
+  assert.equal(spec!.startAt!(), null, 'once')
+  w.browser.otherSite.close('c1', BILL, 'talk-2')
+  assert.equal(w.windows[1]!.closed, false)
+  w.browser.otherSite.close('c1', BILL, 'talk-1')
   assert.equal(w.windows[1]!.closed, true)
   assert.equal(w.windows[0]!.closed, false)
 })
 
-test('the person\'s window of that site is left as it is; one left over gives way', () => {
+test('no other accessor and no other consultation is handed the window of one read', async () => {
+  const opened: BrowserWindowSpec[] = []
+  const surface = {} as never
+  const browser = createBrowserController({
+    shell: { open(spec) { opened.push(spec); return { focus() {}, updateSite() {}, close() { spec.onClosed() }, run: surface, preview: surface, record: surface, browse: surface } }, clearPartition: async () => {} },
+    userId: () => 'user-1', log: { warn() {} },
+  })
+  browser.policyAnswered('c1', policy([PAY, BILL]))
+  browser.open('c1', PAY)
+  opened[0]!.onElsewhere!(MARK)
+  browser.otherSite.claim('c1', PAY, 'talk-1', 0)
+  await browser.windowForRun('c1', BILL, signal(), 'talk-1')
+  opened[1]!.startAt!()
+  assert.equal(browser.browseWindow('c1', BILL, 'talk-1'), surface, 'also once the address was taken')
+  assert.deepEqual([browser.browseWindow('c1', BILL, 'talk-2'), browser.browseWindow('c1', BILL), browser.runWindow('c1', BILL), browser.previewWindow('c1', BILL), browser.recordWindow('c1', BILL)], [null, null, null, null, null])
+  browser.open('c1', BILL)
+  assert.equal(opened.length, 3, 'the person\'s press opens theirs')
+  assert.equal(opened[2]!.startAt, undefined)
+})
+
+test('the person\'s window of that site is left as it is and never read in the page\'s place; one left over gives way', async () => {
   const w = world()
   w.ask()
   w.browser.open('c1', BILL)
-  assert.equal(w.browser.otherSite.open('c1', BILL, 'talk-1'), 'window-open')
+  assert.equal((await reads(w)).found.kind, 'none')
+  assert.equal(w.browser.otherSite.inTheWay('c1', BILL, 'talk-1'), true)
   assert.equal(w.windows[1]!.closed, false)
   w.state.left = true
-  const got = w.browser.otherSite.open('c1', BILL, 'talk-1')
-  assert.ok(got && got !== 'window-open', 'the page stayed asked for')
+  const { spec } = await reads(w)
+  assert.equal(spec!.startAt!(), MARK, 'the page stayed asked for')
   assert.equal(w.windows[1]!.closed, true)
 })
+
+test('a run that was stopped opens no window of the page', async () => {
+  const w = world()
+  w.ask()
+  const cut = new AbortController()
+  cut.abort()
+  const { spec } = await reads(w, 'talk-1', cut.signal)
+  assert.equal(spec?.startAt, undefined)
+})
+
+/** What the read of that consultation would open. */
+const asksFor = async (w: ReturnType<typeof world>) => (await reads(w)).spec?.startAt?.() ?? null
 
 test('nothing asked for before a sign-out, a cleared login or a changed list of sites is opened after it', async () => {
   for (const change of [
@@ -139,13 +178,29 @@ test('nothing asked for before a sign-out, a cleared login or a changed list of 
     const w = world()
     w.ask()
     await change(w)
-    assert.equal(w.browser.otherSite.open('c1', BILL, 'talk-1'), null)
+    assert.equal(await asksFor(w), null)
   }
   const other = world()
   other.ask()
-  const startAt = (() => { const got = other.browser.otherSite.open('c1', BILL, 'talk-1'); assert.ok(got && got !== 'window-open'); return other.windows[1]!.spec.startAt! })()
+  const { spec } = await reads(other)
   other.signIn('user-2')
-  assert.equal(startAt(), null, 'not for whoever is signed in when the run comes')
+  assert.equal(spec!.startAt!(), null, 'not for whoever is signed in when the run comes')
+})
+
+test('an address past its time is not held any more, and is not claimed', () => {
+  let at = 0
+  const asks = createOtherSiteAsks(() => at)
+  asks.asked('u1', 'c1', PAY, BILL, MARK)
+  at = OTHER_SITE_LIMITS.keptMs
+  assert.equal(asks.claim('u1', 'c1', PAY, 'talk-1', 0), null)
+  assert.equal(asks.size(), 0)
+})
+
+test('a window whose page is gone reads no other page in its place', async () => {
+  const w = await opened({ openedBy: 'ai', startAt: () => null })
+  const before = w.contents.loads.length
+  assert.equal(await w.window.browse.enter(() => false), false)
+  assert.equal(w.contents.loads.length, before)
 })
 
 test('a press on another site\'s address is told and refused; without a press, or a form sent, nothing is told', async () => {
@@ -197,13 +252,14 @@ test('an asked address that does not open is never opened again in a window give
   assert.equal(tries, 2, 'asked twice under the gate, never a third time for the person')
 })
 
-test('a site that is 「使わない」 for the member is neither kept as asked nor opened', () => {
+test('a site that is 「使わない」 for the member is neither kept as asked nor opened', async () => {
+  const none = (w: ReturnType<typeof world>) => w.browser.policyAnswered('c1', { ...policy([PAY, BILL]), browserLevels: [{ host: BILL, level: 'none' }] } as AgentPolicy)
   const w = world()
-  w.browser.policyAnswered('c1', { ...policy([PAY, BILL]), browserLevels: [{ host: BILL, level: 'none' }] } as AgentPolicy)
+  none(w)
   assert.equal(w.ask(), null)
-  assert.equal(w.browser.otherSite.open('c1', BILL, 'talk-1'), null)
   const later = world()
   later.ask()
-  later.browser.policyAnswered('c1', { ...policy([PAY, BILL]), browserLevels: [{ host: BILL, level: 'none' }] } as AgentPolicy)
-  assert.equal(later.browser.otherSite.open('c1', BILL, 'talk-1'), null, 'also one asked for before')
+  none(later)
+  assert.equal((await reads(later)).found.kind, 'none')
+  assert.equal(later.windows.length, 1)
 })

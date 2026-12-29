@@ -35,13 +35,22 @@ interface Ask {
 export function createOtherSiteAsks(now: () => number = Date.now) {
   const asks = new Map<string, Ask>()
   const keyOf = (userId: string, companyId: string, to: string) => `${userId}\0${companyId}\0${to}`
-  const live = (ask: Ask | undefined): ask is Ask => !!ask && now() - ask.at < OTHER_SITE_LIMITS.keptMs
+  /** An address is not held past its time: gone at the next look, and by a timer of its own when nobody looks. */
+  const sweep = () => { for (const [key, ask] of asks) if (now() - ask.at >= OTHER_SITE_LIMITS.keptMs) asks.delete(key) }
+  const find = (userId: string, companyId: string, to: string, conversationId: string): { from: string; url: string } | null => {
+    sweep()
+    const ask = asks.get(keyOf(userId, companyId, to))
+    return ask && ask.conversationId === conversationId ? { from: ask.from, url: ask.url } : null
+  }
   return {
     asked(userId: string, companyId: string, from: string, to: string, url: string): void {
+      sweep()
       asks.set(keyOf(userId, companyId, to), { userId, companyId, from, url, at: now(), conversationId: null })
+      setTimeout(sweep, OTHER_SITE_LIMITS.keptMs + 1_000).unref()
     },
     /** A run of that consultation on `from` ended: what it met since `since` is that consultation's. Answers its destination. */
     claim(userId: string, companyId: string, from: string, conversationId: string, since: number): string | null {
+      sweep()
       for (const [key, ask] of asks) {
         if (ask.userId !== userId || ask.companyId !== companyId || ask.from !== from || ask.conversationId !== null || ask.at < since) continue
         asks.set(key, { ...ask, conversationId })
@@ -49,13 +58,10 @@ export function createOtherSiteAsks(now: () => number = Date.now) {
       }
       return null
     },
-    find(userId: string, companyId: string, to: string, conversationId: string): { from: string; url: string } | null {
-      const ask = asks.get(keyOf(userId, companyId, to))
-      return live(ask) && ask.conversationId === conversationId ? { from: ask.from, url: ask.url } : null
-    },
+    find,
     /** `find`, once. */
     take(userId: string, companyId: string, to: string, conversationId: string): { from: string; url: string } | null {
-      const found = this.find(userId, companyId, to, conversationId)
+      const found = find(userId, companyId, to, conversationId)
       if (found) asks.delete(keyOf(userId, companyId, to))
       return found
     },
@@ -63,17 +69,20 @@ export function createOtherSiteAsks(now: () => number = Date.now) {
     forget(userId: string, companyId: string): void {
       for (const [key, ask] of asks) if (ask.userId === userId && ask.companyId === companyId) asks.delete(key)
     },
+    size: (): number => asks.size,
   }
 }
 
-/** The controller's side of it (controller.ts). */
+/** The controller's side of it (controller.ts). The window itself opens where any run's does (`windowForRun`), once the run may read. */
 export interface OtherSiteDoor {
   claim(companyId: string, from: string, conversationId: string, since: number): string | null
-  /** A window of `host` for this one run, when the consultation has a page to open there. */
-  open(companyId: string, host: string, conversationId: string): { close(): void } | 'window-open' | null
+  /** A page is asked for this consultation there, and the person's own (or a working) window of the site is in the way. */
+  inTheWay(companyId: string, host: string, conversationId: string): boolean
+  /** The window opened for this consultation alone, if it is still there. */
+  close(companyId: string, host: string, conversationId: string): void
 }
 
-/** The reading task, with a page another site asked for: opened for it, and told of when a run meets one. */
+/** The reading task, telling of a page another site asked for, and putting away the window one was opened in. */
 export function browseAcrossSites<Input extends { companyId: string; conversationId: string | null; site: string; part?: unknown }>(
   browse: (input: Input) => Promise<BrowserBrowseOutcome>, sites: OtherSiteDoor, now: () => number = Date.now,
 ): (input: Input) => Promise<BrowserBrowseOutcome> {
@@ -81,16 +90,16 @@ export function browseAcrossSites<Input extends { companyId: string; conversatio
     const { companyId, conversationId, site } = input
     // A Skill's part names its own site and pages.
     if (!conversationId || input.part) return browse(input)
-    const opened = sites.open(companyId, site, conversationId)
-    if (opened === 'window-open') return { kind: 'refused', words: OTHER_SITE_WORDS.windowOpen(site) }
     const since = now()
     try {
       const outcome = await browse(input)
-      if (outcome.kind !== 'card') return outcome
+      if (outcome.kind !== 'card') {
+        return sites.inTheWay(companyId, site, conversationId) ? { kind: 'refused', words: OTHER_SITE_WORDS.windowOpen(site) } : outcome
+      }
       const asked = sites.claim(companyId, site, conversationId, since)
       return asked ? { ...outcome, words: `${outcome.words}\n${OTHER_SITE_WORDS.asked(asked)}` } : outcome
     } finally {
-      opened?.close()
+      sites.close(companyId, site, conversationId)
     }
   }
 }

@@ -1208,10 +1208,10 @@ const browserBrowseDeps = {
   userId: session.userId,
   context: browserPlans.context,
   stopped: (companyId: string) => browserAiStopped(agentControl.policy.stop(companyId)),
-  window: (companyId: string, host: string) => browser.browseWindow(companyId, host),
+  window: (companyId: string, host: string, asking?: string | null) => browser.browseWindow(companyId, host, asking),
   registered: (companyId: string, host: string) => browser.siteNow(companyId, host) !== null,
   // A window that is not there opens by itself, without the keyboard (agent-browser.md "The window a run needs").
-  openWindow: (companyId: string, host: string, signal: AbortSignal) => browser.windowForRun(companyId, host, signal),
+  openWindow: (companyId: string, host: string, signal: AbortSignal, asking?: string | null) => browser.windowForRun(companyId, host, signal, asking),
   api: browserLoginWaits.watching(browserRunsHttp),
   operator: () => browserOperatorOf(config.authMode(), config.load().helperModel),
   cliPath: () => claudeCli.path(),
