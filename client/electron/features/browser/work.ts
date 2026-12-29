@@ -307,6 +307,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
     const stillCurrent = deps.context.capture({ companyId, signal: input.signal })
     const found = await deps.openWindow?.(companyId, host, input.signal)
     if (found && deps.stopped(companyId)) return said(W.stopped)
+    if (found?.kind === 'none' && found.notForMember) return refused(W.notAllowed)
     const win = deps.window(companyId, host)
     const reader = deps.reader(companyId, host)
     if (!win || win.closed() || !reader) return refused(W.noWindow)

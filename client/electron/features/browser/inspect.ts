@@ -197,6 +197,7 @@ export function wireBrowserInspections<E extends IpcInvokeEvent>(ipc: IpcRegistr
     const stillCurrent = deps.context.capture({ companyId: input.companyId, signal: input.signal })
     const windowFound = await deps.openWindow?.(input.companyId, site.host, input.signal)
     if (windowFound && deps.stopped(input.companyId)) return refused(W.stopped)
+    if (windowFound?.kind === 'none' && windowFound.notForMember) return refused(W.notAllowed)
     const win = deps.window(input.companyId, site.host)
     if (!win || win.closed()) return refused(W.noWindow)
 

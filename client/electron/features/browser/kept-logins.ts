@@ -89,6 +89,7 @@ function treeIsPlain(p: string): boolean {
 }
 
 const PREFIX = 'acb-browser-keep-'
+const NOT_SIGNED_IN = 'acb-not-signed-in'
 /** A kept login's folder name, exactly (lower-case hex as written: anything else of the family is a leftover). */
 export const KEPT_LOGIN_FOLDER_RE = /^acb-browser-keep-([0-9a-f]{16})-([0-9a-f]{16})-([0-9a-f]{16})$/
 
@@ -237,8 +238,30 @@ export function createKeptLogins(deps: KeptLoginsDeps) {
      */
     held(userId: string, companyId: string, host: string): boolean {
       const name = keptLoginFolder(userId, companyId, host)
+      if (fs.existsSync(path.join(deps.partitionsDir(), name, NOT_SIGNED_IN))) return false
       if (loaded.has(name)) return true
       try { return fs.lstatSync(path.join(deps.partitionsDir(), name)).isDirectory() } catch { return false }
+    },
+
+    /**
+     * The folder is there and no person has signed in to it (a run opened the window first): not a held login, after a
+     * restart too. Written only into a place `partition` has just checked; it goes with the folder.
+     */
+    notSignedIn(userId: string, companyId: string, host: string): void {
+      const dir = path.join(deps.partitionsDir(), keptLoginFolder(userId, companyId, host))
+      try {
+        fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
+        fs.writeFileSync(path.join(dir, NOT_SIGNED_IN), '', { mode: 0o600 })
+      } catch (error) {
+        log.warn('[browser] a site not signed in to could not be marked', { error: logErrorKind(error) })
+      }
+    },
+
+    /** The person came to the site's window: what is kept of it is theirs to have held. */
+    signedIn(userId: string, companyId: string, host: string): void {
+      try { fs.rmSync(path.join(deps.partitionsDir(), keptLoginFolder(userId, companyId, host), NOT_SIGNED_IN), { force: true }) } catch (error) {
+        log.warn('[browser] a site\'s not-signed-in mark could not be taken off', { error: logErrorKind(error) })
+      }
     },
 
     /** Could a kept login be on disk (see `maybeOnDisk`)? */

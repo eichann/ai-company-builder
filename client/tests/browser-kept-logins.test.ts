@@ -681,3 +681,46 @@ test('another limit begins from nothing: the window closes, its session is clear
     assert.notEqual(w.opened.at(-1)!.partition, now.partition)
   }
 })
+
+test('a window a run opened that nobody signed in to is no held login, after a restart too; the person\'s own opening makes it one', async () => {
+  const signal = new AbortController().signal
+  const first = world()
+  first.browser.policyAnswered('c1', policy('enforce', [SITE], [{ host: SITE.host, level: 'write' }]))
+  assert.equal((await first.browser.windowForRun('c1', SITE.host, signal)).kind, 'opened')
+  assert.equal(first.opened[0].partition.startsWith('persist:'), true)
+  first.opened[0].close()
+  assert.equal(await first.browser.lookWindow('c1', SITE.host, '/', signal), 'need-login', 'the same app run')
+
+  // The app starts again over the same disk.
+  const again = () => {
+    const w = world({ partitionsDir: path.join(first.userData, 'Partitions') })
+    w.browser.policyAnswered('c1', policy('enforce', [SITE], [{ host: SITE.host, level: 'write' }]))
+    return w
+  }
+  const second = again()
+  assert.equal(second.browser.siteForRun('c1', SITE.host), 'need-login')
+  assert.equal(await second.browser.lookWindow('c1', SITE.host, '/', signal), 'need-login')
+  second.browser.open('c1', SITE.host)
+  assert.equal(again().browser.siteForRun('c1', SITE.host), 'free')
+})
+
+test('a site whose level is 「使わない」 for this member gets no window from a run, the one they had open included', async () => {
+  const signal = new AbortController().signal
+  const w = world()
+  w.browser.policyAnswered('c1', policy('enforce', [SITE], [{ host: SITE.host, level: 'write' }]))
+  w.browser.open('c1', SITE.host)
+  w.browser.policyAnswered('c1', policy('enforce', [SITE], [{ host: SITE.host, level: 'none' }]))
+  const before = w.opened.length
+  assert.deepEqual(await w.browser.windowForRun('c1', SITE.host, signal), { kind: 'none', notForMember: true })
+  assert.equal(w.opened.length, before)
+})
+
+test('a look takes no login from a window a run opened in memory: the person has not signed in to it', async () => {
+  const signal = new AbortController().signal
+  const w = world()
+  w.browser.policyAnswered('c1', policy('observe', [SITE], [{ host: SITE.host, level: 'write' }]))
+  await w.browser.windowForRun('c1', SITE.host, signal)
+  w.opened[0].close()
+  assert.equal(await w.browser.lookWindow('c1', SITE.host, '/', signal), 'need-login')
+  assert.equal(w.opened.length, 1)
+})

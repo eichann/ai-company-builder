@@ -835,6 +835,12 @@ test('a look takes no press: nothing of it is a card, so none is offered for its
   assert.deepEqual([r, asked], [{ kind: 'refused', words: BROWSER_WORDS.signingIn }, 0])
 })
 
+test('a site that is not for this member (「使わない」): refused in its own words before the server is asked, a window left open or not', async () => {
+  const { w, run, prompts } = world({ openWindow: () => ({ kind: 'none', notForMember: true }) })
+  assert.deepEqual(await run(), { kind: 'refused', words: W.notAllowed })
+  assert.deepEqual([w.calls, prompts], [[], []])
+})
+
 // ── Values carried to another site (shared/browser-carried.ts) ──────────────────────────────────────────────────────
 
 const ROWS = `合計\t1,200,000円\n申請日\t2026年12月24日\n申請番号\tR-1042\n会社名\t株式会社みほん\n${INJECTION}`
