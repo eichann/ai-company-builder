@@ -18,4 +18,5 @@ if (process.env.MODE === 'cache') {
   console.log('[probe] cache keys with electron', Object.keys(require.cache).filter(k => /electron/i.test(k)).join())
   require.cache.electron.exports = new Proxy(electron, { get: (t, k) => (k === 'BrowserWindow' ? Quiet : t[k]), getOwnPropertyDescriptor: (t, k) => Reflect.getOwnPropertyDescriptor(t, k) })
 }
+if (process.env.MODE === 'set') { try { electron.BrowserWindow = Quiet; console.log('[probe] set took', electron.BrowserWindow === Quiet) } catch (e) { console.log('[probe] set threw', e.message) } }
 globalThis.__real = Real
