@@ -39,6 +39,8 @@ export interface BrowserReadSendDeps {
   ids: IdGenerator
   /** May this member use the domain now, at least 見るだけ (browser-site-grants.ts `allows`)? */
   mayUse(member: Member, site: string): boolean
+  /** The member as their membership reads now (services/access.ts), or null. */
+  memberOf(companyId: string, userId: string): Member | null
   /** This PC's check (browser-devices.ts), built later than this. */
   devices(): Pick<BrowserDeviceGate, 'check'>
   settingsOf(companyId: string): BrowserOperationSettings
@@ -116,7 +118,8 @@ export function createBrowserReadSendService(deps: BrowserReadSendDeps) {
       if (rows.length === 0) return []
       const settings = deps.settingsOf(member.companyId)
       const closed = closedHosts(member.companyId)
-      const who: Member = { ...member, role: 'member' }
+      const who = deps.memberOf(member.companyId, member.userId)
+      if (!who) return []
       const grants: BrowserReadSendGrant[] = []
       for (const r of rows) {
         const rule = readRule(r)

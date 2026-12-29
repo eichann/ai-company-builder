@@ -64,7 +64,7 @@ export interface AgentBrowserDeps {
    */
   blockedHosts: Pick<BrowserBlockedHostDeps, 'repo' | 'companyData' | 'mayUse' | 'noticesChanged'>
   /** The sends members showed for reading (browser-read-sends.ts): forgotten with their site, so built here too. */
-  readSends: Pick<BrowserReadSendDeps, 'repo' | 'mayUse' | 'devices'>
+  readSends: Pick<BrowserReadSendDeps, 'repo' | 'mayUse' | 'memberOf' | 'devices'>
   log?: Pick<SafeLog, 'warn'>
 }
 

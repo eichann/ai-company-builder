@@ -24,7 +24,7 @@ import type { BrowserOpenedListSource } from '../ports/browser-lines'
 import type { BrowserConnectorCatalog } from '../ports/browser-plans'
 import type { MembershipRepository } from '../ports/memberships'
 import type { NotificationRow } from '../ports/notifications'
-import type { Member } from '../services/access'
+import { memberNow, type Member } from '../services/access'
 import { createAgentBrowserService } from '../services/agent-browser'
 import type { AgentPolicyService } from '../services/agent-policy'
 import type { AgentStopService } from '../services/agent-stops'
@@ -79,6 +79,7 @@ export function wireAgentBrowser(deps: AgentBrowserWiringDeps): AgentBrowser {
     readSends: {
       repo: sqliteBrowserReadSendRepository(conn),
       mayUse: (member, site) => deps.siteGrants().allows(member, site, 'read'),
+      memberOf: (companyId, userId) => memberNow((c, u) => repos.memberships.roleOf(c, u), companyId, userId),
       devices: deps.devices,
     },
   })
