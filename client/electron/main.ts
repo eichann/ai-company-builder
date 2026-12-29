@@ -205,6 +205,7 @@ import { LINES as LSTEP_LINES } from '../browser-lines/lstep'
 import { wireBrowserInspections } from './features/browser/inspect'
 import { wireBrowserWriteLines } from './features/browser/write-lines'
 import { wireBrowserBrowse } from './features/browser/browse'
+import { browseAcrossSites } from './features/browser/other-site'
 import { createStepSiteReads, type StepSiteReads } from './features/browser/step-site-reads'
 import { wireAlreadyThere } from './features/browser/already-there'
 import { readCsvTable } from '../shared/browser-csv'
@@ -1778,7 +1779,7 @@ app.whenReady().then(async () => {
       browserBrowses: {
         available: browserBrowses.available,
         domains: companyId => browser.sites(companyId).sites.map(s => s.host),
-        browse: input => browserBrowses.browse(input),
+        browse: browseAcrossSites<Parameters<typeof browserBrowses.browse>[0]>(input => browserBrowses.browse(input), browser.otherSite),
       },
       browserWorks: {
         available: browserWorks.available, work: browserForRecord.work(workWithCarried(browserWorks.work, browserCarried, session.userId)),
