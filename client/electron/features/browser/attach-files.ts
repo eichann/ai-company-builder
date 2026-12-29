@@ -99,6 +99,11 @@ export interface RunAttachments {
   /** Reads `companyPath` (a company path, `/`-separated) once and makes its stand-in; counts toward the run's limit. */
   prepare(companyPath: string): Promise<{ ok: true; prepared: PreparedAttach } | { ok: false; why: AttachRefusal }>
   /**
+   * The same for a file to be put into a site's file field, the one door that also takes a file the app keeps, by its
+   * reference. `prepare` never does: what reads a file's content (a table, a list) is handed company files only.
+   */
+  prepareSend(file: string): Promise<{ ok: true; prepared: PreparedAttach } | { ok: false; why: AttachRefusal }>
+  /**
    * A file the person picked in a connected service (its id there): a copy made by the server with their own permission,
    * checked here (a plain name, the size, its sha256 counted again), and its stand-in; counts toward the same limit.
    */
@@ -121,17 +126,19 @@ export function createRunAttachments(deps: { companyRoot: string | null; tempRoo
   let dir: string | null = null
 
   async function read(companyPath: string): Promise<AttachedFile | AttachRefusal> {
-    if (isKeptRef(companyPath)) {
-      const own = await deps.kept?.(companyPath, BROWSER_ATTACH_LIMITS.fileBytes) ?? 'not-file'
-      if (typeof own === 'string') return own
-      const sha256 = createHash('sha256').update(own.bytes).digest('hex')
-      // It is in no folder of the company's: where it came from is said instead.
-      return { name: own.name, type: attachContentType(own.name), bytes: own.bytes, sha256, folder: '', modified: own.modified, from: `このPCに受け取った物（${own.host === 'made' ? '受け取った物から作成' : own.host}）` }
-    }
     const got = await readCompanyFile(deps.companyRoot, companyPath, BROWSER_ATTACH_LIMITS.fileBytes)
     if (typeof got === 'string') return got
     const { name, folder, bytes, modified, changed } = got
     return { name, type: attachContentType(name), bytes, sha256: createHash('sha256').update(bytes).digest('hex'), folder, modified, changed }
+  }
+
+  /** A file the app keeps (keep-received.ts). */
+  async function readKept(ref: string): Promise<AttachedFile | AttachRefusal> {
+    const own = await deps.kept?.(ref, BROWSER_ATTACH_LIMITS.fileBytes) ?? 'not-file'
+    if (typeof own === 'string') return own
+    const sha256 = createHash('sha256').update(own.bytes).digest('hex')
+    // It is in no folder of the company's: where it came from is said instead. `kept`: the send's card shows what it is.
+    return { name: own.name, type: attachContentType(own.name), bytes: own.bytes, sha256, folder: '', modified: own.modified, from: `このPCに受け取った物（${own.host === 'made' ? '受け取った物から作成' : own.host}）`, kept: true }
   }
 
   /** The private folders, asked once per run (the first file that needs them). */
@@ -157,9 +164,9 @@ export function createRunAttachments(deps: { companyRoot: string | null; tempRoo
     return (privates ?? []).filter(p => key === pathKey(p.path) || key.startsWith(`${pathKey(p.path)}/`)).map(p => p.path)
   }
 
-  async function prepareNow(companyPath: string): Promise<{ ok: true; prepared: PreparedAttach } | { ok: false; why: AttachRefusal }> {
+  async function prepareNow(companyPath: string, from: (p: string) => Promise<AttachedFile | AttachRefusal> = read): Promise<{ ok: true; prepared: PreparedAttach } | { ok: false; why: AttachRefusal }> {
     if (prepared >= BROWSER_ATTACH_LIMITS.perRun) return { ok: false, why: 'too-many' }
-    const read1 = await read(companyPath)
+    const read1 = await from(companyPath)
     if (typeof read1 === 'string') return { ok: false, why: read1 }
     const readers = await readersOf(read1.folder)
     if (readers === null) return { ok: false, why: 'offline' }
@@ -206,6 +213,11 @@ export function createRunAttachments(deps: { companyRoot: string | null; tempRoo
   return {
     prepare(companyPath) {
       const turn = line.then(() => prepareNow(companyPath))
+      line = turn.catch(() => undefined)
+      return turn
+    },
+    prepareSend(file) {
+      const turn = line.then(() => prepareNow(file, isKeptRef(file) ? readKept : read))
       line = turn.catch(() => undefined)
       return turn
     },

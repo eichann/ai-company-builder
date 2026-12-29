@@ -43,6 +43,8 @@ export interface AttachedFile {
    * `folder` is then ''). Absent: a file of the company folder.
    */
   from?: string
+  /** A file the app keeps where the person cannot open it: the send's card shows a picture of it. */
+  kept?: true
   /**
    * A copy of a file the person's own put made in the service, from a receipt too old to say whether it came from a private
    * folder: the card says that is not known. Absent otherwise.
