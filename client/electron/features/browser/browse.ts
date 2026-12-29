@@ -10,7 +10,7 @@
 // (never on disk, the server, a log or the consultation AI). No Electron: main.ts hands in the window controller's
 // `browseWindow`, the policy store's stop, the session's HTTP client, the context and the operator.
 import type { BrowserPageSnapshot } from '../../../shared/browser-browse'
-import type { OtherSiteRead } from './other-site'
+import { OTHER_SITE_WORDS, type OtherSiteRead } from './other-site'
 import { BROWSER_COMPANY_ID_RE } from '../../../shared/browser-plans'
 import {
   BROWSER_BROWSE_LIMITS as L, BROWSER_BROWSE_WORDS as W, browseCard, browseMaterial, browseWordsForAi, FRAMES_UNREAD_ALL_READ_FOR_AI, FRAMES_UNREAD_FOR_AI, parseBrowseAnswer, readAllAsked,
@@ -162,6 +162,8 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
     const found = await deps.openWindow?.(companyId, host, input.signal, asking)
     if (found && deps.stopped(companyId)) return refused(W.stopped)
     if (found?.kind === 'none' && found.notForMember) return refused(W.notAllowed)
+    // A window of one read goes with the run: no ［開いてログインする］ for it, and no login told as missing.
+    const oneRead = !!found && found.kind !== 'none' && !!found.oneRead
     const win = deps.window(companyId, host, asking)
     if (!win || win.closed()) return refused(W.noWindow)
     const windowKey = `${companyId}\0${host}`
@@ -228,6 +230,7 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
       const offerLogin = (signInAt: string | null): boolean => !look && !!input.conversationId && deps.userId() === userId
         && deps.loginAsk?.({ companyId, conversationId: input.conversationId, host }, runId, signInAt) === true
       if (!(await win.enter(() => deps.stopped(companyId) || !current(), undefined, files?.door))) {
+        if (oneRead) { reason = 'refused'; return refused(afterLoginRemoved(OTHER_SITE_WORDS.notOpened(host), found)) }
         if (!win.signingIn?.()) { reason = 'refused'; return refused(W.failed) }
         reason = 'need-login'
         // A company account's screen before the AI ever started: the same card, so the press is there too.
@@ -337,6 +340,7 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
       // Kept for this member only, in memory: the card is the one place what the operator read is shown.
       if (deps.userId() !== userId) { outcome = 'stopped'; reason = 'context-changed'; return refused(W.interrupted) }
       const needsLogin = end.kind === 'stopped' && end.why === 'need-login'
+      if (needsLogin && oneRead) { reason = 'refused'; return refused(afterLoginRemoved(OTHER_SITE_WORDS.notOpened(host), found)) }
       const login = needsLogin && offerLogin((got.kind === 'answer' ? got.signInAt : null) ?? null)
       const carried = deps.carried?.keep({ userId, companyId, conversationId: input.conversationId }, host, labels, read, part ? asked.map(i => part.gives[i]) : []) ?? []
       // Asked for and not held (not read for certain, or a secret): said, so the AI does not look for its number.
