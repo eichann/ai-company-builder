@@ -4,9 +4,9 @@
 // as it is saved, and the app and the server restart by themselves. Everything it keeps is in ~/acb-try.
 //
 //   pnpm try [<branch or folder>] [--no-app]        (nothing named: this working folder)
-//   pnpm try open | stop | reset | delete | status
-//   pnpm try ui windows|shot|text|click|type|press|js|ask|front … [--win <id or words>]   (the open app)
-//   pnpm try logs [app|server|admin|renderer|ai|refused] [--lines N]
+//   pnpm try open | stop | reset | delete | status | practice (register the practice site)
+//   pnpm try ui windows|shot|text|click|type|press|press-practice|js|ask|front … [--win <id or words>]   (the open app)
+//   pnpm try logs [app|server|admin|renderer|ai|practice|refused] [--lines N]
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import net from 'node:net'
@@ -17,8 +17,8 @@ import readline from 'node:readline/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { assertKitHome, createLogger, ensurePrivateDir, kitPaths, loadAccounts, portalPractice, prepareSecrets, writePrivateFile } from '../lib/kit.mjs'
 import {
-  PORTS, URL_OF_TRIAL, adminEnv, appEnv, assertNoLinksOut, assertRoot, copyTool, dataFor, electronStandIn, fakesEnv, isOurs, listening,
-  isolatedGitEnv, serverEnv, setDataAside, shapeOf, takeLock, trialPaths, trialRoot, writeLaunchers,
+  PORTS, PRACTICE, URL_OF_TRIAL, adminEnv, appEnv, assertNoLinksOut, assertRoot, copyTool, dataFor, electronStandIn, fakesEnv, isOurs, listening,
+  isolatedGitEnv, practiceCert, serverEnv, setDataAside, shapeOf, takeLock, trialPaths, trialRoot, writeLaunchers,
 } from './lib.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
@@ -90,7 +90,7 @@ async function stop(name) {
   fs.rmSync(recordFile(name), { force: true })
 }
 
-const PARTS = ['app', 'admin', 'server', 'fakes']
+const PARTS = ['app', 'admin', 'server', 'fakes', 'practice']
 async function stopAll() {
   for (const name of PARTS) await stop(name)
 }
@@ -183,6 +183,10 @@ async function startServices(source, data) {
   start('fakes', process.execPath, ['--import', 'tsx', path.join(source, 'staging', 'fakes.ts')], { cwd: server, env: fakesEnv(process.env, { root, nodeDir, paths: p, portal }) })
   await waitFor(async () => (await Promise.all([PORTS.hubspot, PORTS.google, PORTS.slack, PORTS.portal].map(listening))).every(Boolean), 'fakes', 60)
 
+  const cert = practiceCert(t.practice)
+  start('practice', process.execPath, [path.join(t.tool, 'staging', 'try', 'practice.mjs'), cert.keyFile, cert.certFile, path.join(p.logs, 'practice.jsonl')], { cwd: t.tool, env: { PATH: process.env.PATH ?? '' } })
+  await waitFor(() => listening(PORTS.practice), 'practice', 30)
+
   // --watch: a saved change under the server or shared/ restarts it.
   start('server', process.execPath, ['--watch', '--import', pathToFileURL(path.join(t.tool, 'staging', 'try', 'server-preload.mjs')).href, '--import', 'tsx', 'src/index.ts'], {
     cwd: server, env: serverEnv(process.env, { root, nodeDir, dataDir: data.dir, paths: p, portal, authSecret }),
@@ -204,7 +208,7 @@ async function startServices(source, data) {
 function launchApp(source) {
   const config = path.join(p.userdata, 'config.json')
   writePrivateFile(config, JSON.stringify({ ...readJson(config, {}), serverUrl: URL_OF_TRIAL }, null, 2) + '\n')
-  electronStandIn({ root, electronDir: t.electron, real: electronOf(source) })
+  electronStandIn({ root, electronDir: t.electron, real: electronOf(source), spki: practiceCert(t.practice).spki })
   const client = path.join(source, 'client')
   const vite = path.join(path.dirname(createRequire(path.join(client, 'package.json')).resolve('vite/package.json')), 'bin', 'vite.js')
   start('app', process.execPath, [vite, '--port', String(PORTS.renderer), '--strictPort'], {
@@ -255,13 +259,13 @@ async function ui([cmd, ...rest]) {
   process.stdout.write(`${cmd === 'text' ? result.text : JSON.stringify(result, null, 2)}\n`)
 }
 
-const LOGS = ['app', 'server', 'admin', 'renderer', 'ai']
+const LOGS = ['app', 'server', 'admin', 'renderer', 'ai', 'practice']
 
 /** What an AI needs to find a cause, all from inside the trial's folder. */
 function showLogs(which) {
   const count = Number(args[args.indexOf('--lines') + 1]) || 80
   const linesOf = name => {
-    const file = path.join(p.logs, name === 'ai' ? 'ai.jsonl' : `${name}.log`)
+    const file = path.join(p.logs, name === 'ai' || name === 'practice' ? `${name}.jsonl` : `${name}.log`)
     try { return fs.readFileSync(file, 'utf8').split('\n').filter(Boolean) } catch { return [] }
   }
   const out = which === 'refused'
@@ -336,6 +340,13 @@ async function main() {
     return
   }
   ensurePrivateDir(root)
+  // Registering talks to the running trial only, as its owner would in the admin console; nothing is restarted.
+  if (cmd === 'practice') {
+    if (!ours('server')) throw new Error('試し場が動いていません（pnpm try で開いてください）')
+    const { registerPractice } = await import('./register.mjs')
+    await registerPractice({ base: URL_OF_TRIAL, host: PRACTICE.host, accounts: loadAccounts(p.accounts) })
+    return say(`練習用のサイトを登録しました: https://${PRACTICE.host}/`)
+  }
   await takeLock()
   // Stopping comes before every check of the folder: nothing may keep a running trial from being stopped.
   if (cmd === 'stop') { await stopAll(); return say('試し場を止めました（データは残っています）。') }

@@ -1,15 +1,18 @@
 // The trial's decisions (server/tests/unit/try-kit.test.ts). Nothing here starts a process.
-import { createHash } from 'node:crypto'
+import { spawnSync } from 'node:child_process'
+import { createHash, X509Certificate } from 'node:crypto'
 import fs from 'node:fs'
 import { createRequire } from 'node:module'
 import net from 'node:net'
 import path from 'node:path'
 
 const guards = createRequire(import.meta.url)('./guards.cjs')
+const { PRACTICE } = createRequire(import.meta.url)('./press.cjs')
+export { PRACTICE }
 export const { trialRoot, inside, assertRoot, assertNoLinksOut } = guards
 
 /** Beside the staging kit (14001, 14010-), `pnpm dev` (5173) and the hand-made trials. */
-export const PORTS = Object.freeze({ server: 14101, admin: 14102, renderer: 14103, hubspot: 14110, google: 14111, slack: 14112, portal: 14113 })
+export const PORTS = Object.freeze({ server: 14101, admin: 14102, renderer: 14103, hubspot: 14110, google: 14111, slack: 14112, portal: 14113, practice: PRACTICE.port })
 
 /** The address of the trial is the admin console's (it passes /api on), so that a login and a registered site always have one place. */
 export const URL_OF_TRIAL = `http://localhost:${PORTS.admin}`
@@ -22,6 +25,7 @@ export const trialPaths = root => ({
   shelf: path.join(root, 'shelf'),
   data: path.join(root, 'data'),
   electron: path.join(root, 'run', 'electron'),
+  practice: path.join(root, 'run', 'practice'),
   tryState: path.join(root, 'try.json'),
 })
 
@@ -180,6 +184,32 @@ export function appEnv(env, { root, home, nodeDir, branch, electronDir, version 
   }
 }
 
+// ------------------------------------------------------------------ the practice site
+
+/**
+ * The practice site's own certificate, made once in the trial's folder. `spki` is what the trial app is
+ * told to accept: this key and no other.
+ */
+export function practiceCert(dir, openssl = '/usr/bin/openssl') {
+  const keyFile = path.join(dir, 'key.pem')
+  const certFile = path.join(dir, 'cert.pem')
+  const fresh = () => {
+    try { return new X509Certificate(fs.readFileSync(certFile)).validToDate.getTime() > Date.now() + 86_400_000 && fs.existsSync(keyFile) } catch { return false }
+  }
+  if (!fresh()) {
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
+    const config = path.join(dir, 'req.cnf')
+    fs.writeFileSync(config, ['[req]', 'distinguished_name=dn', 'x509_extensions=ext', 'prompt=no', '[dn]', `CN=${PRACTICE.host}`, '[ext]', `subjectAltName=DNS:${PRACTICE.host}`, 'basicConstraints=CA:FALSE', 'extendedKeyUsage=serverAuth', ''].join('\n'))
+    const made = spawnSync(openssl, ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '365', '-config', config, '-keyout', keyFile, '-out', certFile], { stdio: 'ignore' })
+    if (made.status !== 0) throw new Error('練習用のサイトの証明書を作れませんでした')
+  }
+  const key = new X509Certificate(fs.readFileSync(certFile)).publicKey.export({ type: 'spki', format: 'der' })
+  return { keyFile, certFile, spki: createHash('sha256').update(key).digest('base64') }
+}
+
+/** Chromium's own switches for the trial app: the practice name leads to this computer, its key is accepted. */
+const practiceArgs = spki => [`--host-resolver-rules=MAP ${PRACTICE.host} 127.0.0.1:${PRACTICE.port}`, `--ignore-certificate-errors-spki-list=${spki}`]
+
 // ------------------------------------------------------------------ the Electron stand-in
 
 const quoted = s => `'${s.replace(/'/g, `'\\''`)}'`
@@ -192,7 +222,7 @@ const quoted = s => `'${s.replace(/'/g, `'\\''`)}'`
  * A restart after a change does not wait for the old app to end, and a new one that finds the data folder
  * still held quits at once, taking the development run with it: so it waits, then ends a holder that stays.
  */
-export function electronStandIn({ root, electronDir, real }) {
+export function electronStandIn({ root, electronDir, real, spki }) {
   const file = path.join(electronDir, 'Electron.app', 'Contents', 'MacOS', 'Electron')
   fs.mkdirSync(path.dirname(file), { recursive: true })
   fs.writeFileSync(file, [
@@ -205,7 +235,7 @@ export function electronStandIn({ root, electronDir, real }) {
     'old=$(holder); [[ -n $old ]] && kill -9 $old',
     'args=()',
     'for a in "$@"; do [[ $a == --no-sandbox ]] || args+=("$a"); done',
-    `exec ${quoted(real)} -r ${quoted(path.join(root, 'tool', 'staging', 'try', 'app-preload.cjs'))} "\${args[@]}" "$data" --use-mock-keychain`,
+    `exec ${quoted(real)} -r ${quoted(path.join(root, 'tool', 'staging', 'try', 'app-preload.cjs'))} "\${args[@]}" "$data" --use-mock-keychain${spki ? practiceArgs(spki).map(a => ` ${quoted(a)}`).join('') : ''}`,
     '',
   ].join('\n'), { mode: 0o755 })
   fs.chmodSync(file, 0o755)
@@ -221,7 +251,7 @@ export function isOurs(record, { root, leader, members }) {
   return members.some(m => m.command.includes(root) || (record.cwd && (m.cwd ?? '').startsWith(record.cwd)))
 }
 
-const TOOL_FILES = ['staging/try/try.mjs', 'staging/try/lib.mjs', 'staging/try/guards.cjs', 'staging/try/control.cjs', 'staging/try/app-preload.cjs', 'staging/try/server-preload.mjs', 'staging/lib/kit.mjs']
+const TOOL_FILES = ['staging/try/try.mjs', 'staging/try/lib.mjs', 'staging/try/guards.cjs', 'staging/try/control.cjs', 'staging/try/app-preload.cjs', 'staging/try/server-preload.mjs', 'staging/try/press.cjs', 'staging/try/practice.mjs', 'staging/try/register.mjs', 'staging/lib/kit.mjs']
 
 /** Keep the tool in the trial's own folder, so the launchers outlive the worktree that made them. */
 export function copyTool(repo, tool) {

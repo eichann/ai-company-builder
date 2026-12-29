@@ -5,13 +5,14 @@
 'use strict'
 const fs = require('node:fs')
 const path = require('node:path')
+const { CARD_BUTTONS, pressPractice } = require('./press.cjs')
 
 const socketOf = root => path.join(root, 'run', 'control.sock')
 
 // ------------------------------------------------------------------ what runs in a page
 
 /** Finds by the words on screen (label, text, placeholder) or `css:<selector>`, then acts. Sent as text. */
-function inPage({ act, target, text, nth }) {
+function inPage({ act, target, text, nth, keep }) {
   const shown = el => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden'
   const FIELDS = 'input:not([type=hidden]),textarea,select,[contenteditable=true]'
   const PRESSABLE = `button,a[href],summary,label,[role=button],[role=tab],[role=menuitem],[role=option],[role=checkbox],[role=radio],[role=switch],[role=link],[role=row],${FIELDS}`
@@ -29,6 +30,8 @@ function inPage({ act, target, text, nth }) {
   const el = found[nth ?? 0]
   if (!el) return { ok: false, near: all.flatMap(e => namesOf(e).slice(0, 1)).slice(0, 60) }
   if (el.disabled) return { ok: false, disabled: true }
+  // A browser card's buttons may send to a real site: only `press-practice` presses them (press.cjs).
+  if (act === 'click' && keep && el.closest(keep) && !['やめる', 'くわしく'].includes(clean(el.textContent))) return { ok: false, card: true }
   el.scrollIntoView({ block: 'center' })
   el.focus()
   if (act === 'click') {
@@ -237,7 +240,8 @@ function commands({ webContents, root, devServerUrl, turns, bringFront }) {
     let near = []
     for (const frame of framesOf(pick(win))) {
       let result
-      try { result = await run(frame, inPage, arg) } catch { continue }
+      try { result = await run(frame, inPage, { ...arg, keep: CARD_BUTTONS }) } catch { continue }
+      if (result.card) throw new Error(`ブラウザ操作のカードのボタンは ui click では押しません。練習用のサイトなら pnpm try ui press-practice "${arg.target}"`)
       if (result.ok || result.disabled) return result
       near = near.concat(result.near ?? [])
     }
@@ -267,8 +271,12 @@ function commands({ webContents, root, devServerUrl, turns, bringFront }) {
     },
     click: ({ win, args: [target], nth }) => act(win, { act: 'click', target, nth }),
     type: ({ win, args: [target, text = ''], nth }) => act(win, { act: 'type', target, text, nth }),
-    press: ({ win, args: [keyCode, ...modifiers] }) => {
+    press: async ({ win, args: [keyCode, ...modifiers] }) => {
       const wc = pick(win)
+      // A key that presses the focused button follows the same rule as `click`.
+      if (/^(enter|return|space| )$/i.test(keyCode ?? '') && await wc.executeJavaScript(`Boolean(document.activeElement?.closest(${JSON.stringify(CARD_BUTTONS)}))`)) {
+        throw new Error('ブラウザ操作のカードのボタンはキーでは押しません。練習用のサイトなら pnpm try ui press-practice')
+      }
       for (const type of ['keyDown', 'char', 'keyUp']) if (type !== 'char' || keyCode === 'Enter') wc.sendInputEvent({ type, keyCode: type === 'char' ? '\r' : keyCode, modifiers })
       return { ok: true }
     },
@@ -285,6 +293,7 @@ function commands({ webContents, root, devServerUrl, turns, bringFront }) {
       if (!sent.ok) { turns.removeEventListener('turn', done); throw new Error(sent.why) }
       return answered
     },
+    'press-practice': ({ args: [label] }) => pressPractice({ appWc: pick(), contents: pages, isApp, label }),
     front: () => { bringFront(); return { ok: true } },
   }
 }

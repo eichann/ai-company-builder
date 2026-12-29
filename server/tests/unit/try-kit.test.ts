@@ -4,6 +4,8 @@
 import { execFile, spawn, spawnSync } from 'child_process'
 import fs from 'fs'
 import http from 'http'
+import https from 'https'
+import { X509Certificate } from 'crypto'
 import { createRequire } from 'module'
 import net from 'net'
 import path from 'path'
@@ -11,6 +13,7 @@ import { fileURLToPath } from 'url'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 // @ts-expect-error -- plain ESM modules without type declarations (staging/ is not a package)
 import * as lib from '../../../staging/try/lib.mjs'
+import * as practice from '../../../staging/try/practice.mjs'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
 
 const require = createRequire(import.meta.url)
@@ -194,6 +197,11 @@ describe('what each process is given', () => {
     const stand = lib.electronStandIn({ root, electronDir: path.join(root, 'run', 'electron'), real })
     const args = spawnSync(stand, ['.', '--no-sandbox'], { encoding: 'utf8' }).stdout.trim().split('\n')
     expect(args).toEqual(['-r', path.join(root, 'tool', 'staging', 'try', 'app-preload.cjs'), '.', `--user-data-dir=${path.join(root, 'userdata')}`, '--use-mock-keychain'])
+
+    // With the practice site: that one name leads to this computer and that one key is accepted, nothing wider.
+    lib.electronStandIn({ root, electronDir: path.join(root, 'run', 'electron'), real, spki: 'a+b/c=' })
+    const withSite = spawnSync(stand, ['.'], { encoding: 'utf8' }).stdout.trim().split('\n')
+    expect(withSite.slice(args.length)).toEqual(['--host-resolver-rules=MAP shinsei.practice.test 127.0.0.1:14120', '--ignore-certificate-errors-spki-list=a+b/c='])
   })
 
   it('a restart ends an old trial app that still holds the data folder, and nothing else', async () => {
@@ -219,7 +227,7 @@ describe('what each process is given', () => {
     lib.copyTool(path.join(tryDir, '../..'), tool)
     const ran = spawnSync(process.execPath, [path.join(tool, 'staging', 'try', 'try.mjs')], { env: { PATH: process.env.PATH ?? '', HOME: home }, encoding: 'utf8' })
     expect(ran.stderr).not.toContain('Cannot find')
-    for (const file of ['staging/try/app-preload.cjs', 'staging/try/control.cjs', 'staging/try/server-preload.mjs']) expect(fs.existsSync(path.join(tool, file))).toBe(true)
+    for (const file of ['staging/try/app-preload.cjs', 'staging/try/control.cjs', 'staging/try/server-preload.mjs', 'staging/try/press.cjs', 'staging/try/practice.mjs', 'staging/try/register.mjs']) expect(fs.existsSync(path.join(tool, file))).toBe(true)
   })
 
   it('is in no released app', () => {
@@ -424,6 +432,42 @@ describe('the door an AI operates the trial app through', () => {
     win.show(); win.focus()
     expect(calls).toEqual(['show', 'focus'])
   })
+})
+
+describe('the practice site', () => {
+  const get = (port: number, ca: string, method: string, at: string, body?: Record<string, string>) => new Promise<{ status: number; text: string }>((resolve, reject) => {
+    const req = https.request({ host: '127.0.0.1', port, path: at, method, ca, servername: 'shinsei.practice.test', agent: false }, res => {
+      let text = ''
+      res.on('data', d => { text += d })
+      res.on('end', () => resolve({ status: res.statusCode ?? 0, text }))
+    })
+    req.on('error', reject)
+    req.end(body ? new URLSearchParams(body).toString() : undefined)
+  })
+
+  it('has a certificate for its own name only, kept across starts, and logs what really arrived', async () => {
+    const cert = lib.practiceCert(path.join(root, 'run', 'practice'))
+    expect(lib.practiceCert(path.join(root, 'run', 'practice')).spki).toBe(cert.spki)
+    const ca = fs.readFileSync(cert.certFile, 'utf8')
+    expect(new X509Certificate(ca).subjectAltName).toBe('DNS:shinsei.practice.test')
+
+    const logFile = path.join(root, 'logs', 'practice.jsonl')
+    const server = await practice.startPracticeSite({ ...cert, logFile, port: 0 })
+    const { port } = server.address() as { port: number; address: string }
+    expect((server.address() as { address: string }).address).toBe('127.0.0.1')
+    const form = await get(port, ca, 'GET', '/')
+    for (const word of ['<dialog', '<select', 'type="radio"', '<textarea', '入力内容の確認', '>申請する</button>']) expect(form.text).toContain(word)
+    expect(form.text).not.toContain('<form')
+
+    const values = { subject: '名刺の印刷', amount: '3000', category: '備品', pay: '立替', reason: '名刺が足りないため\n2行目' }
+    expect((await get(port, ca, 'POST', '/api/check', { ...values, amount: '' })).status).toBe(400)
+    const { token } = JSON.parse((await get(port, ca, 'POST', '/api/check', values)).text)
+    expect(JSON.parse((await get(port, ca, 'POST', '/api/apply', { ...values, token })).text)).toEqual({ number: 'R-0001' })
+    expect((await get(port, ca, 'POST', '/api/apply', { ...values, token })).status).toBe(409)
+    server.close()
+    const rows = fs.readFileSync(logFile, 'utf8').trim().split('\n').map(line => JSON.parse(line))
+    expect(rows.filter(r => r.path === '/api/apply')[0].fields).toEqual({ ...values, token })
+  }, 30_000)
 })
 
 describe('a port somebody else has', () => {
