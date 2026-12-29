@@ -70,7 +70,8 @@ export async function seedStaging({ base, paths, logger, hubspotKey }) {
     return r.status === 200 ? sessionFrom(r.res, r.json) : null
   }
   function newAccount(person) {
-    const password = newPassword()
+    // A password already in the file is kept: a company made again (「試し場」) keeps the same logins.
+    const password = accounts.get(person.email)?.password ?? newPassword()
     logger.addSecret(password)
     accounts.set(person.email, { password, role: person.role })
     saveAccounts(paths.accounts, accounts) // before the sign-up, so a password is never lost
