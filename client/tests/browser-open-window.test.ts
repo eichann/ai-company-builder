@@ -1,0 +1,108 @@
+/**
+ * The person's window may be anywhere public (browser-open-network.test.ts); what happens as that meets the AI and a
+ * recording. The shell's real code over the stand-in for Electron: each line fails when its guard goes.
+ */
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import net from 'node:net'
+import vm from 'node:vm'
+import { opened, until } from './browser-window-fake/window'
+import type { BrowserRecordingObserver } from '../shared/browser-recorder'
+
+const AWAY = 'https://login.vendor.net/authorize'
+const hooks = { stopped: () => false, pageRead: () => true, sessionRequest: () => ({ allow: true }) as const }
+
+void test('the AI takes the window from the person\'s way out: every connection open to an unlisted host is closed', async () => {
+  const w = await opened()
+  const port = Number([...w.ses.proxies.at(-1)!.script.matchAll(/PROXY 127\.0\.0\.1:(\d+)/g)].at(-1)![1])
+  const socket = net.connect(port, '127.0.0.1')
+  let closed = false
+  socket.on('error', () => {})
+  socket.once('close', () => { closed = true })
+  await new Promise<void>(resolve => socket.once('connect', resolve))
+  await new Promise(resolve => setTimeout(resolve, 20))
+  assert.equal(closed, false)
+  await w.window.setMode('ai', { stopped: () => false })
+  await until(() => closed)
+  w.window.close()
+})
+
+void test('left on another site by the person, the window goes back to its own before the AI has it; on a listed sign-in screen the AI does not start', async () => {
+  const w = await opened()
+  w.contents.url = AWAY
+  assert.equal(await w.window.browse.enter(() => false), true)
+  assert.equal(w.contents.getURL(), 'https://op.test/')
+  w.window.close()
+
+  const signingIn = await opened()
+  signingIn.contents.url = 'https://idp.test/login'
+  assert.equal(await signingIn.window.browse.enter(() => false), false)
+  assert.equal(signingIn.contents.getURL(), 'https://idp.test/login')
+  signingIn.window.close()
+})
+
+void test('a run begins on a fresh page when a frame of another site was left in it, and not otherwise', async () => {
+  const clean = await opened()
+  const before = clean.contents.loads.length
+  assert.equal(await clean.window.run.enterAi(hooks), true)
+  assert.equal(clean.contents.loads.length, before)
+  clean.window.close()
+
+  const w = await opened()
+  const frames = w.contents.mainFrame.framesInSubtree
+  frames.push({ origin: 'https://widgets.vendor.net', processId: 9 })
+  const loads = w.contents.loads.length
+  assert.equal(await w.window.run.enterAi(hooks), true)
+  assert.deepEqual(w.contents.loads.slice(loads), ['https://op.test/'])
+  w.window.close()
+})
+
+async function recording() {
+  const w = await opened()
+  const ended: string[] = []
+  const observer: BrowserRecordingObserver = { observe() {}, ended: reason => { ended.push(reason) } }
+  assert.equal(await w.window.record.start(observer), true)
+  return { ...w, ended }
+}
+
+void test('a recording is discarded before the window moves to another site, however the move is heard of', async () => {
+  const moved = await recording()
+  moved.contents.tells('will-frame-navigate', { url: AWAY, isMainFrame: false })
+  assert.deepEqual(moved.ended, [], 'a frame of the page')
+  assert.equal(moved.contents.tells('will-frame-navigate', { url: AWAY, isMainFrame: true }), false, 'the person may go')
+  assert.deepEqual(moved.ended, ['sign-in'])
+  moved.window.close()
+
+  const seen = await recording()
+  seen.contents.debugger.tells('Page.frameNavigated', { frame: { id: 'f', parentId: 'p', url: AWAY } })
+  assert.deepEqual(seen.ended, [])
+  seen.contents.debugger.tells('Page.frameNavigated', { frame: { id: 'm', url: AWAY } })
+  assert.deepEqual(seen.ended, ['sign-in'])
+  seen.window.close()
+})
+
+void test('the recording\'s page script runs in the site\'s own documents only: nothing typed in another host\'s frame is heard', async () => {
+  const w = await recording()
+  const source = String(w.contents.debugger.sent.find(c => c.method === 'Page.addScriptToEvaluateOnNewDocument')!.params.source)
+  /** Whether the script began to look at the document of a page of this origin. */
+  const runsOn = (origin: string): boolean => {
+    let looked = false
+    const touch: object = new Proxy(function () {}, { get: () => { looked = true; return touch }, apply: () => touch })
+    try { vm.runInNewContext(source, { self: { origin }, document: touch, window: touch, addEventListener: touch }) } catch { /* no real page here */ }
+    return looked
+  }
+  assert.equal(runsOn('https://op.test'), true)
+  assert.equal(runsOn('https://sub.op.test'), false)
+  w.window.close()
+})
+
+void test('the title says the address whenever the window is on another site', async () => {
+  const w = await opened()
+  const titles: string[] = []
+  w.win.setTitle = (title: string) => { titles.push(title) }
+  await w.contents.loadURL(AWAY)
+  assert.match(titles.at(-1)!, /^今のアドレス: login\.vendor\.net — /)
+  await w.contents.loadURL('https://op.test/home')
+  assert.doesNotMatch(titles.at(-1)!, /今のアドレス/)
+  w.window.close()
+})

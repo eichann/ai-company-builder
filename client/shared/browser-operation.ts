@@ -5,7 +5,7 @@
  * rules are tested under Node and the real-Electron test checks the wiring.
  */
 import {
-  browserAiStopped, decideBrowserRequest, normalizeBrowserHost, underPaths, withinSite,
+  browserAiStopped, decideBrowserRequest, normalizeBrowserHost, withinSite,
   type BrowserRequest, type BrowserRequestRefusal, type BrowserSiteSetting,
 } from '../../shared/core/browser-operation'
 import { METHOD_OVERRIDE_HEADERS, type BrowserLoginHelper } from '../../shared/core/plugin-browser-declaration'
@@ -83,6 +83,8 @@ export const BROWSER_WORDS = {
   clearFailed: 'ログインを消せませんでした。もう一度お試しください。',
   notAllowed: 'このサイトは、いまは開けません。会社の設定が変わった可能性があります。',
   /** An AI run could not start: the window is on a company account screen, or still moving. */
+  /** Before the address, in the title of a window that is on another site. */
+  addressNow: '今のアドレス: ',
   signingIn: 'サイトの窓がログインの途中です。ログインが済んでから、もう一度頼んでください。',
   closeNotice: '閉じる',
 } as const
@@ -92,10 +94,9 @@ export const BROWSER_WORDS = {
 // ---------------------------------------------------------------------------
 
 /**
- * - `human`: the member operates (browses, logs in); their own writes to the operated host go out as in
- *   any browser, and the site's declared login helpers work (`decideLoginHelper`).
- * - `ai`: every write to the operated host must pass the write gate (`decideAiWrite`); login helpers
- *   and sign-in providers are refused entirely.
+ * - `human`: the member operates (browses, logs in): any public https address, as in any browser.
+ * - `ai`: every write to the operated host must pass the write gate (`decideAiWrite`), no write goes anywhere else, the
+ *   window moves only within the site, and the registered login helpers and sign-in providers are refused entirely.
  */
 export type BrowserWindowMode = 'human' | 'ai'
 
@@ -103,6 +104,8 @@ export interface BrowserWindowState {
   /** The window's site; null once the window is closed (its session then refuses everything). */
   site: BrowserSiteSetting | null
   mode: BrowserWindowMode
+  /** False: a window opened to show work without sending it, which stays with its site (`personBrowses`). Absent: true. */
+  readonly sockets?: boolean
   /** `ai` mode: the write gate (DevTools Fetch interception) is attached and sees the window's requests. */
   readonly aiGateReady: boolean
   /** The site's declared login helpers (its bundled declaration's `login_helpers`; none = none). */
@@ -133,9 +136,32 @@ const READ_METHODS = new Set(['GET', 'HEAD'])
 export const isReadMethod = (method: string): boolean => READ_METHODS.has(method.toUpperCase())
 
 /**
+ * A public web address by its name, and its host: https or wss, the default port, no user in it, a domain name (no IP
+ * address, no single label) that is not one of this computer's or a private network's. Where the name really leads is
+ * asked at the connection itself (electron/browser-public-proxy.ts), so a name that points inside is refused there.
+ */
+export function publicHostOf(url: string): string | null {
+  let parsed: URL
+  try { parsed = new URL(url) } catch { return null }
+  if ((parsed.protocol !== 'https:' && parsed.protocol !== 'wss:') || parsed.port !== '' || parsed.username || parsed.password) return null
+  const host = normalizeBrowserHost(parsed.hostname)
+  return host && !PRIVATE_NAME.test(host) ? host : null
+}
+const PRIVATE_NAME = /\.(localhost|local|internal|intranet|lan|home\.arpa)$/
+
+/** The person's own browsing: their ordinary window, not one opened to show work without sending it. */
+export const personBrowses = (state: Pick<BrowserWindowState, 'mode' | 'sockets'>): boolean => state.mode === 'human' && state.sockets !== false
+
+/** A host the company registered for a login (a sign-in provider, a login helper): the person reaches it, a name inside a network too. */
+const forLogin = (state: Pick<BrowserWindowState, 'signIns' | 'helpers'>, url: string): boolean => !!signInOf(state.signIns ?? [], url) || !!loginHelperOf(state.helpers, url)
+
+/**
  * Every request of a browser window's session passes here (the session's one
- * `onBeforeRequest`). The site's rule (`decideBrowserRequest`) first; then in
- * `ai` mode no WebSocket to the operated host (no operation type declares one);
+ * `onBeforeRequest`). The operated host has the site's rule (`decideBrowserRequest`): under its limit
+ * any method, else nothing. Another public host (`publicHostOf`): the person's own browsing reaches it
+ * with any method (a login moves where it moves); the AI's page only reads the page's parts from it
+ * (GET / HEAD by the window's own page, never a move, a frame or a WebSocket) — so a send goes to the
+ * operated host alone. In `ai` mode also no WebSocket to the operated host (no operation type declares one);
  * nothing at all from outside the window's page (a service worker, which the
  * page's gate does not see: main never uses this session — its reads and writes
  * go through page-less sessions of their own, `browserReadPartition` /
@@ -143,27 +169,28 @@ export const isReadMethod = (method: string): boolean => READ_METHODS.has(method
  * write of the page the gate cannot see (before the gate is attached), nor any
  * request of a frame the gate does not see (another origin or process: its own
  * DevTools target; the main frame's navigation is the page's own). In
- * `human` mode the site's rule alone: the member's own browsing, a worker's
- * request included, is theirs. A request to a sign-in provider's host is the
- * sign-in rule's before anything else (`decideSignIn`): in `ai` mode refused,
- * whatever else would let it through.
+ * `human` mode a worker's request is the member's too. A registered sign-in
+ * provider's host is refused in `ai` mode whatever else would let it through,
+ * a registered login helper's beyond what the site's rule lets through.
  */
 export function decideWindowRequest(state: BrowserWindowState, request: BrowserWindowRequest): BrowserWindowDecision {
   if (!state.site) return { allow: false, reason: 'closed' }
-  const signIn = signInOf(state.signIns ?? [], request.url)
-  if (signIn) return decideSignIn(state.mode, signIn, request)
+  const ai = state.mode === 'ai'
+  if (ai && signInOf(state.signIns ?? [], request.url)) return { allow: false, reason: 'ai-sign-in' }
   const decided = decideBrowserRequest(state.site, request)
-  // What the site's rule refuses on a login helper's host is the helper rule's (human mode, under its
-  // path), whatever the refusal: a host the site does not list, or a host the admin also lists as an
-  // asset host (its GET of parts was already allowed above and stays so; the rest, such as the
-  // CAPTCHA's frame, is the helper's). In ai mode the helper rule refuses all, so ai mode gets
-  // nothing beyond the site's rule (agent-browser.md "Login helpers").
-  if (!decided.allow) {
-    const helper = loginHelperOf(state.helpers, request.url)
-    return helper ? decideLoginHelper(state.mode, helper, request) : decided
+  const socket = request.resourceType === 'webSocket' || /^wss:/i.test(request.url)
+  const operated = decided.allow ? decided.use === 'operate' : decided.reason === 'outside-limit'
+  if (!operated) {
+    if (ai && !decided.allow && loginHelperOf(state.helpers, request.url)) return { allow: false, reason: 'ai-login-helper' }
+    if (decided.allow) return { allow: true }
+    if (personBrowses(state) && (publicHostOf(request.url) || forLogin(state, request.url))) return { allow: true }
+    if (!publicHostOf(request.url)) return decided
+    const partRead = isReadMethod(request.method) && !socket && !DOCUMENT_TYPES.has(request.resourceType) && (!ai || request.fromWindow)
+    return partRead ? { allow: true } : decided
   }
-  if (state.mode === 'ai' && decided.use === 'operate') {
-    if (request.resourceType === 'webSocket' || /^wss:/i.test(request.url)) return { allow: false, reason: 'ai-websocket' }
+  if (!decided.allow) return decided
+  if (ai) {
+    if (socket) return { allow: false, reason: 'ai-websocket' }
     // Same path as main's read or not: a page-less session reads for main, never this one (design memo §33 2-4).
     if (!request.fromWindow) return { allow: false, reason: isReadMethod(request.method) ? 'ai-outside' : 'ai-unchecked-write' }
     if (request.resourceType !== 'mainFrame' && !request.pageFrame) return { allow: false, reason: 'ai-other-frame' }
@@ -172,13 +199,15 @@ export function decideWindowRequest(state: BrowserWindowState, request: BrowserW
   return { allow: true }
 }
 
+const DOCUMENT_TYPES = new Set(['mainFrame', 'subFrame'])
+
 const BLOCKED_PART_TYPES = new Set(['image', 'stylesheet', 'font'])
 
 /**
  * A refused request the admin could decide to allow (「外部の読み込み先」, shared/core/browser-blocked-hosts.ts), or null.
  * Only what a domain's 「詳しい設定」 can add: a GET / HEAD of a program, a picture, a style or a font, by the window's own
  * page, refused because its host is not listed (`host`) or not for that use (`asset-use`: a program from a host listed
- * for pictures only). Never a fetch, a frame, a page, a write or a worker's request (no setting lets those through), never
+ * for pictures only). A public host's parts load without being listed, so there is seldom one. Never a fetch, a frame, a page, a write or a worker's request (no setting lets those through), never
  * a refusal for another reason (closed, the AI's gate, a login helper's rule), never the path.
  */
 export function blockedLoadOf(decision: BrowserWindowDecision, request: Pick<BrowserWindowRequest, 'url' | 'method' | 'resourceType' | 'fromWindow'>): BrowserBlockedLoad | null {
@@ -223,69 +252,26 @@ export function offSite(state: Pick<BrowserWindowState, 'site'>, url: string): b
 // Login helpers (agent-browser.md "Login helpers")
 // ---------------------------------------------------------------------------
 
-export type LoginHelperRefusal = 'ai-login-helper' | 'login-helper-path' | 'login-helper-use'
+export type LoginHelperRefusal = 'ai-login-helper'
 
-/** Is the address on a declared helper's host, https and its default port, without a user? Then that helper. */
-function helperHostOf(helpers: readonly BrowserLoginHelper[], url: string): { helper: BrowserLoginHelper; path: string } | null {
+/** The declared helper an address is on (https, its default port, without a user), or null. */
+export function loginHelperOf(helpers: readonly BrowserLoginHelper[], url: string): BrowserLoginHelper | null {
   let parsed: URL
   try { parsed = new URL(url) } catch { return null }
   if (parsed.protocol !== 'https:' || parsed.port !== '' || parsed.username || parsed.password) return null
   const host = normalizeBrowserHost(parsed.hostname)
-  const helper = host ? helpers.find(h => h.host === host) : undefined
-  return helper ? { helper, path: parsed.pathname } : null
+  return (host ? helpers.find(h => h.host === host) : undefined) ?? null
 }
 
 /**
- * The helper an address belongs to, or null. A helper's host outside its path prefix is still that
- * helper's host: `decideLoginHelper` then refuses it (`login-helper-path`), so the log says why.
- */
-export function loginHelperOf(helpers: readonly BrowserLoginHelper[], url: string): (BrowserLoginHelper & { inPrefix: boolean }) | null {
-  const found = helperHostOf(helpers, url)
-  if (!found) return null
-  const inPrefix = underPaths([found.helper.pathPrefix], found.path)
-  return { ...found.helper, inPrefix }
-}
-
-const HELPER_READ_TYPES = new Set(['script', 'stylesheet', 'image', 'font', 'xhr', 'media', 'other'])
-
-/**
- * One request to a declared login helper (the window's one rule for them; table-tested in
- * browser-login-helpers.test.ts). Only in `human` mode — while the AI operates every helper request
- * is refused (`ai-login-helper`) —, only from the window's own page, only under the path prefix; then
- * GET / HEAD of a page's parts and fetches, a frame only where the helper says `frame`, a POST only by
- * fetch / XHR and only where it says `post`. Never a top-level navigation, a WebSocket, a beacon or a
- * plug-in object.
- */
-export function decideLoginHelper(
-  mode: BrowserWindowMode,
-  helper: BrowserLoginHelper & { inPrefix: boolean },
-  request: { method: string; resourceType: string; fromWindow: boolean },
-): BrowserWindowDecision {
-  if (mode !== 'human') return { allow: false, reason: 'ai-login-helper' }
-  if (!helper.inPrefix) return { allow: false, reason: 'login-helper-path' }
-  if (!request.fromWindow) return { allow: false, reason: 'login-helper-use' }
-  const method = request.method.toUpperCase()
-  const type = request.resourceType
-  if (type === 'subFrame') return helper.frame && method === 'GET' ? { allow: true } : { allow: false, reason: 'login-helper-use' }
-  if (method === 'POST') return helper.post && type === 'xhr' ? { allow: true } : { allow: false, reason: 'login-helper-use' }
-  if ((method === 'GET' || method === 'HEAD') && HELPER_READ_TYPES.has(type)) return { allow: true }
-  return { allow: false, reason: 'login-helper-use' }
-}
-
-/**
- * Where a frame of the window may navigate now: the site's rule (`navigationAllowed`); in `human` mode
- * also any frame — the main one included — to a sign-in provider under one of its paths, and a subframe
- * to a login helper that may be framed, under its prefix. In `ai` mode nothing more.
+ * Where a frame of the window may navigate now: the site's rule (`navigationAllowed`); the person's own browsing also to
+ * any other public https address, the main page and frames alike. The AI's window goes nowhere else.
  */
 export function windowNavigationAllowed(state: BrowserWindowState, url: string, mainFrame: boolean): boolean {
   if (!state.site) return false
   if (navigationAllowed(state.site, url, mainFrame)) return true
-  if (state.mode !== 'human') return false
-  const signIn = signInOf(state.signIns ?? [], url)
-  if (signIn) return signIn.inPrefix
-  if (mainFrame) return false
-  const helper = loginHelperOf(state.helpers, url)
-  return !!helper && helper.frame && helper.inPrefix
+  if (!personBrowses(state) || !/^https:/i.test(url) || !(publicHostOf(url) || forLogin(state, url))) return false
+  return offSite(state, url)
 }
 
 /**
@@ -308,17 +294,15 @@ export function proxyLetsSockets(state: Pick<BrowserWindowState, 'mode'> & { soc
 // Sign-in providers (「ログインの時に移る先」, shared/core/browser-sign-ins.ts)
 // ---------------------------------------------------------------------------
 
-export type SignInRefusal = 'ai-sign-in' | 'sign-in-path' | 'sign-in-use'
+export type SignInRefusal = 'ai-sign-in'
 
-/** The sign-in provider an address belongs to (https, default port, no user), or null; `inPrefix`: under one of its paths. */
-export function signInOf(signIns: readonly BrowserSignInProvider[], url: string): (BrowserSignInProvider & { inPrefix: boolean }) | null {
+/** The sign-in provider an address belongs to (https, default port, no user), or null. */
+export function signInOf(signIns: readonly BrowserSignInProvider[], url: string): BrowserSignInProvider | null {
   let parsed: URL
   try { parsed = new URL(url) } catch { return null }
   if (parsed.protocol !== 'https:' || parsed.port !== '' || parsed.username || parsed.password) return null
   const host = normalizeBrowserHost(parsed.hostname)
-  const provider = host ? signIns.find(p => p.host === host) : undefined
-  if (!provider) return null
-  return { ...provider, inPrefix: underPaths(provider.pathPrefixes, parsed.pathname) }
+  return (host ? signIns.find(p => p.host === host) : undefined) ?? null
 }
 
 /** Is this address on a sign-in provider's host (any path)? The window is then on, or going to, a company account screen. */
@@ -337,10 +321,9 @@ const SHOWN_HOST_END = 80
  * What the person is told when their window refused to move to `url` (a redirect, a link, a script of the page); which
  * moves are refused is `windowNavigationAllowed`'s alone. Of the address only the host is ever said, in its one checked
  * spelling (`normalizeBrowserHost` over the parsed address: ASCII, a name in other letters as punycode): a path or query can
- * carry a token or a person's id. 「足してください」 only where adding the host is what would let it through.
- * `onSignIn`: the page it was leaving is a company account screen.
+ * carry a token or a person's id.
  */
-export function refusedMoveWords(state: Pick<BrowserWindowState, 'site' | 'signIns' | 'helpers'>, url: string, onSignIn: boolean): string {
+export function refusedMoveWords(state: Pick<BrowserWindowState, 'site'>, url: string): string {
   let parsed: URL | null = null
   try { parsed = new URL(url) } catch { /* said without a name */ }
   const addable = parsed && parsed.protocol === 'https:' && parsed.port === '' && !parsed.username && !parsed.password
@@ -348,38 +331,8 @@ export function refusedMoveWords(state: Pick<BrowserWindowState, 'site' | 'signI
   if (!host) return '開けない形のアドレスへ移ろうとしたため、止めました。管理者に相談してください。'
   if (host === state.site?.host) return 'このサイトの、使えると決めた範囲の外のページへ移ろうとしたため、止めました。管理者に相談してください。'
   const shown = `「${host.length > SHOWN_HOST_MAX ? `…${host.slice(-SHOWN_HOST_END)}` : host}」`
-  if (signInOf(state.signIns ?? [], url)) return `${shown}の、登録した範囲の外のページへ移ろうとしたため、止めました。管理者に「ログインの時に移る先」の範囲を確かめてもらってください。`
-  // A host the site already uses for its parts or a login helper cannot be written there (`parseBrowserSignIns`).
-  if (state.site?.assetHosts.includes(host) || state.helpers.some(h => h.host === host)) return `${shown}は別の使い方で登録してあるアドレスのため、そこへ移るのを止めました。管理者に相談してください。`
-  return onSignIn
-    ? `ログインの途中で、登録していないアドレス${shown}へ移ろうとしたため、止めました。続けるには、管理者に「ログインの時に移る先」へ足してもらってください。`
-    : `このサイトが、登録していないアドレス${shown}へ移ろうとしたため、止めました。会社のアカウントでログインするサイトなら、管理者に「ログインの時に移る先」へ足してもらってください。`
-}
-
-const SIGN_IN_READ_TYPES = new Set(['script', 'stylesheet', 'image', 'font', 'xhr', 'media', 'other'])
-
-/**
- * One request to a sign-in provider (the window's one rule for them; table-tested in browser-sign-ins.test.ts).
- * Only in `human` mode — while the AI operates every request there is refused (`ai-sign-in`) —, only from the
- * window's own page, only under one of its paths; then the page's move there (GET) and its form's send (POST), a
- * frame (GET), a fetch / XHR (GET, HEAD, POST) and the screen's parts (GET, HEAD). Never a WebSocket, a beacon or a
- * plug-in object.
- */
-export function decideSignIn(
-  mode: BrowserWindowMode,
-  provider: BrowserSignInProvider & { inPrefix: boolean },
-  request: { method: string; resourceType: string; fromWindow: boolean },
-): BrowserWindowDecision {
-  if (mode !== 'human') return { allow: false, reason: 'ai-sign-in' }
-  if (!provider.inPrefix) return { allow: false, reason: 'sign-in-path' }
-  if (!request.fromWindow) return { allow: false, reason: 'sign-in-use' }
-  const method = request.method.toUpperCase()
-  const type = request.resourceType
-  if (type === 'mainFrame') return method === 'GET' || method === 'POST' ? { allow: true } : { allow: false, reason: 'sign-in-use' }
-  if (type === 'subFrame') return method === 'GET' ? { allow: true } : { allow: false, reason: 'sign-in-use' }
-  if (type === 'xhr' && method === 'POST') return { allow: true }
-  if ((method === 'GET' || method === 'HEAD') && SIGN_IN_READ_TYPES.has(type)) return { allow: true }
-  return { allow: false, reason: 'sign-in-use' }
+  if (PRIVATE_NAME.test(host)) return `${shown}は、この PC や社内のネットワークの中を指すアドレスのため、開きません。`
+  return `このサイトが、別のアドレス${shown}へ移ろうとしたため、止めました。ログインが要るときは、サイトの窓で済ませてから、もう一度頼んでください。`
 }
 
 /** A frame as the window sees it: its origin (`null` when opaque) and its renderer process. */
@@ -411,20 +364,21 @@ export function foreignFrameCount(site: BrowserSiteSetting, mainProcessId: numbe
 
 /**
  * The window's session proxy (a PAC script): the site's hosts go DIRECT, everything else to the
- * shell's own refusing proxy on 127.0.0.1 (`refusePort`). It reaches what the request hook cannot
- * see — preconnect, the Reporting API / NEL, WebRTC's TCP — since every connection of the session
+ * shell's own proxy on 127.0.0.1 (`otherPort`): for a window's own session the one that connects only to public
+ * addresses (browser-public-proxy.ts), for a page-less session the refusing one (`refusePort`). It reaches what the
+ * request hook cannot see — preconnect, the Reporting API / NEL, WebRTC's TCP — since every connection of the session
  * asks the proxy. Hosts are the setting's (`normalizeBrowserHost`: [a-z0-9.-]) and are embedded as
- * JSON, so the script is data, never the setting's code. `sockets`: whether a new WebSocket (ws / wss) may go to them.
+ * JSON, so the script is data, never the setting's code. `sockets`: whether a new WebSocket (ws / wss) may go anywhere.
  */
-export function browserProxyScript(site: BrowserSiteSetting, refusePort: number, helperHosts: readonly string[], sockets: boolean): string {
-  if (!Number.isInteger(refusePort) || refusePort <= 0 || refusePort > 65535) throw new Error('bad refusing proxy port')
+export function browserProxyScript(site: BrowserSiteSetting, refusePort: number, helperHosts: readonly string[], sockets: boolean, otherPort: number = refusePort): string {
+  for (const port of [refusePort, otherPort]) if (!Number.isInteger(port) || port <= 0 || port > 65535) throw new Error('bad proxy port')
   const hosts = [site.host, ...site.assetHosts, ...helperHosts].map(h => normalizeBrowserHost(h)).filter((h): h is string => !!h)
   return `var DIRECT_HOSTS = ${JSON.stringify(hosts)};
 function FindProxyForURL(url, host) {${!sockets ? "\n  if (/^wss?:/i.test(url)) return 'PROXY 127.0.0.1:" + refusePort + "';" : ''}
   host = String(host).toLowerCase();
   if (host.charAt(host.length - 1) === '.') host = host.slice(0, -1);
   for (var i = 0; i < DIRECT_HOSTS.length; i++) if (DIRECT_HOSTS[i] === host) return 'DIRECT';
-  return 'PROXY 127.0.0.1:${refusePort}';
+  return 'PROXY 127.0.0.1:${otherPort}';
 }`
 }
 

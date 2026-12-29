@@ -54,8 +54,8 @@ void test('nothing loads before the session is guarded and its connections are l
 void test('the session refuses another host, and everything once its window is closed', async () => {
   const w = await opened()
   assert.equal((await w.ses.asks(w.from({ url: 'https://op.test/a' }))).cancel, false)
-  assert.equal((await w.ses.asks(w.from({ url: 'https://evil.test/a' }))).cancel, true)
-  assert.match(refusals(w), /to evil\.test \(host\)/)
+  assert.equal((await w.ses.asks(w.from({ url: 'http://evil.test/a' }))).cancel, true)
+  assert.match(refusals(w), /to evil\.test \(scheme\)/)
   assert.equal((await w.ses.asks(w.from({ url: 'https://op.test/a' }))).cancel, true, 'a worker left running reaches nowhere')
 })
 
@@ -173,13 +173,13 @@ void test('a window that was closed no longer has a say in the one opened after 
   const again = w.shell.open({ partition: w.partition, site: SITE, openedBy: 'person', onClosed: () => {}, onBlocked: found => { told.push(...found.map(f => f.host)) } }) as BrowserShellWindow
   const contents = again.webContents as unknown as Fake.FakeContents
   await until(() => contents.loads.length > 0)
-  await w.ses.asks({ url: 'https://cdn.test/a.js', resourceType: 'script', webContentsId: contents.id, webContents: contents })
+  await w.ses.asks({ url: 'https://cdn.lan/a.js', resourceType: 'script', webContentsId: contents.id, webContents: contents })
   w.win.emit('closed')
   w.window.close()
   assert.equal((await w.ses.asks({ url: 'https://op.test/a', webContentsId: contents.id, webContents: contents })).cancel, false)
   assert.deepEqual(told, [])
   again.close()
-  assert.deepEqual(told, ['cdn.test'], 'what the one open now was refused is told to its own')
+  assert.deepEqual(told, ['cdn.lan'], 'what the one open now was refused is told to its own')
 })
 
 void test('a window opened while another one still has the login starts without a gate: nothing its page sends leaves before its own is on', async () => {

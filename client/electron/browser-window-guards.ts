@@ -19,6 +19,7 @@ import type { ArrivingFile, BrowserFileDoor } from '../shared/browser-receive'
 import type { BrowserSessionRequest, BrowserWriteOutcome, BrowserWriteSteps } from '../shared/browser-runner'
 import { BROWSER_RECORDING_BODY_MAX } from '../shared/browser-recorder'
 import type { SendHold } from './browser-send-hold'
+import { startPublicProxy, type PublicProxy } from './browser-public-proxy'
 import { BrowserNotSentError, createSessionLanes, throughSession, writeThroughSession, type PagelessSession, type SessionAnswer, type SessionRequest } from './features/browser/read-session'
 
 const RUN_REQUEST_MS = 30_000
@@ -288,15 +289,28 @@ export function createSiteGuards(log: Pick<Console, 'warn'>) {
     state.flushTimer ??= setTimeout(() => flush(state), REFUSAL_LOG_MS)
   }
 
+  /** The way out to unlisted public hosts, one per window session: cut as that window goes to the AI. */
+  const publicProxies = new Map<OwnedState, Promise<PublicProxy>>()
+  const publicProxy = (state: SessionState) => {
+    let proxy = publicProxies.get(state as OwnedState)
+    if (!proxy) {
+      proxy = startPublicProxy({ refused: host => refuse(state, host, 'private-address') })
+      publicProxies.set(state as OwnedState, proxy)
+    }
+    return proxy
+  }
+  const cutPublic = async (state: SessionState) => (await publicProxies.get(state as OwnedState))?.cut()
   /**
-   * Points the session's proxy at the site's hosts (DIRECT) and the refusing proxy (the rest). The
-   * window's own session (`state` given) also sends its login helpers and the connections kept open DIRECT, in
-   * `human` mode only, as the mode is when the script is made (after the wait for the port); a page-less session never.
+   * Points the session's proxy at the site's hosts (DIRECT) and, for the rest, at the refusing proxy — or, for the
+   * window's own session (`state` given), at the one that connects to public addresses only. That session also sends its
+   * login helpers and sign-in hosts DIRECT and lets new WebSockets through, in `human` mode only, as the mode is when the
+   * script is made (after the waits for the ports); a page-less session never.
    */
   async function routeOnly(ses: Session, site: BrowserSiteSetting, state?: SessionState) {
     refusingProxy ??= startRefusingProxy()
     const port = await refusingProxy
-    const script = browserProxyScript(site, port, state ? proxyHelperHosts(state) : [], state ? proxyLetsSockets(state) : false)
+    const others = state ? (await publicProxy(state)).port : port
+    const script = browserProxyScript(site, port, state ? proxyHelperHosts(state) : [], state ? proxyLetsSockets(state) : false, others)
     await ses.setProxy({ mode: 'pac_script', pacScript: `data:application/x-ns-proxy-autoconfig;base64,${Buffer.from(script).toString('base64')}` })
   }
 
@@ -461,8 +475,8 @@ export function createSiteGuards(log: Pick<Console, 'warn'>) {
     const allowed = (url: string, mainFrame: boolean) => {
       const ok = windowNavigationAllowed(state, url, mainFrame)
       if (ok && mainFrame) signIn.mainTarget = url
-      // Before the request leaves: a recording never observes a sign-in page (what is typed there).
-      if (ok && onSignInHost(state.signIns, url)) signIn.reached()
+      // Before the request leaves: a recording never observes a sign-in page (what is typed there), nor any other site's.
+      if (ok && (onSignInHost(state.signIns, url) || (mainFrame && offSite(state, url)))) signIn.reached()
       return ok
     }
     // WebRTC never sends UDP itself; its TCP goes through the session's proxy (refused off the site).
@@ -478,12 +492,11 @@ export function createSiteGuards(log: Pick<Console, 'warn'>) {
       if (allowed(event.url, event.isMainFrame)) return
       event.preventDefault()
       refuse(state, hostForLog(event.url), event.isMainFrame ? 'navigation' : 'frame-navigation')
-      // Refused on a sign-in page, or a move to another site (a login a page's script starts): the person is told, rather
-      // than left on a page that does nothing, or on an empty one.
+      // A move to another site refused (also one tried without https): the person is told, rather than left on a page that
+      // does nothing, or on an empty one.
       if (!event.isMainFrame || state.mode !== 'human') return
-      const onSignIn = onSignInHost(state.signIns, contents.getURL())
       // http counts as another site too; an address for the computer's own apps (mailto: and so on) is left unsaid.
-      if (onSignIn || offSite(state, event.url.replace(/^http:/i, 'https:'))) signIn.refused(refusedMoveWords(state, event.url, onSignIn))
+      if (offSite(state, event.url.replace(/^http:/i, 'https:'))) signIn.refused(refusedMoveWords(state, event.url))
     })
     contents.on('will-redirect', event => {
       if (allowed(event.url, event.isMainFrame)) return
@@ -491,9 +504,7 @@ export function createSiteGuards(log: Pick<Console, 'warn'>) {
       refuse(state, hostForLog(event.url), 'redirect')
       if (event.isMainFrame) signIn.refusedTarget = event.url
       // The site (or a sign-in page) sent the window elsewhere — often a login screen not written yet: said, not a blank page.
-      if (event.isMainFrame && state.mode === 'human') {
-        signIn.refused(refusedMoveWords(state, event.url, onSignInHost(state.signIns, contents.getURL())))
-      }
+      if (event.isMainFrame && state.mode === 'human') signIn.refused(refusedMoveWords(state, event.url))
     })
     // A page may write any address of its host in the bar without a request (the History API). While the AI operates, one
     // outside the site's limit ends the window: nothing it shows is taken for a page of the limit.
@@ -584,9 +595,9 @@ export function createSiteGuards(log: Pick<Console, 'warn'>) {
       async matchMode(contentsId, mode) {
         if (state.contentsId !== contentsId || !state.site) return
         await routeOnly(ses, state.site, state)
-        if (mode === 'ai') await ses.closeAllConnections()
+        if (mode === 'ai') { await ses.closeAllConnections(); await cutPublic(state) }
       },
-      routeNowhere: () => routeNowhere(ses),
+      routeNowhere: async () => { await routeNowhere(ses); await cutPublic(state) },
       carryLogin: (from, host) => carryLogin(from, ses, host),
       forgetWorker: () => ses.clearStorageData({ storages: ['serviceworkers'] }),
       read: (request, allow, signal, stillOpen) => throughSession(lanes, readKey, reads, request, allow, signal, stillOpen),

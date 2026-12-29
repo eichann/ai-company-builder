@@ -156,7 +156,9 @@ export function createPageDebugger<Page extends GatedPage>(
     const seen = method === 'Network.requestWillBeSent' ? (params.request as { url?: unknown } | undefined)?.url
       : method === 'Page.frameNavigated' ? (params.frame as { url?: unknown } | undefined)?.url
         : method === 'Page.navigatedWithinDocument' ? params.url : undefined
-    if (typeof seen === 'string' && onSignInHost(state.signIns, seen)) { endForSignIn(); return }
+    // Another site's page as the window's own is never observed either.
+    const page = method === 'Page.navigatedWithinDocument' || (method === 'Page.frameNavigated' && !(params.frame as { parentId?: string } | undefined)?.parentId)
+    if (typeof seen === 'string' && (onSignInHost(state.signIns, seen) || (page && offSite(state, seen)))) { endForSignIn(); return }
     const observe = (o: BrowserRecordingObservation) => { try { r.observe(o) } catch { /* left out */ } }
     switch (method) {
       case 'Runtime.executionContextCreated': {
@@ -514,7 +516,9 @@ export function createPageDebugger<Page extends GatedPage>(
         // The main frame's id now: a page already loaded navigates within itself (History API) before any new load.
         const tree = await dbg.sendCommand('Page.getFrameTree') as { frameTree?: { frame?: { id?: string } } }
         mainFrameId = tree.frameTree?.frame?.id ?? null
-        await dbg.sendCommand('Page.addScriptToEvaluateOnNewDocument', { source: BROWSER_RECORDING_SCRIPT, worldName: BROWSER_RECORDING_WORLD, runImmediately: true })
+        // In the site's own documents only: a frame of another host records nothing of what is typed in it.
+        const own = JSON.stringify(`https://${state.site!.host}`)
+        await dbg.sendCommand('Page.addScriptToEvaluateOnNewDocument', { source: `if (self.origin === ${own}) {\n${BROWSER_RECORDING_SCRIPT}\n}`, worldName: BROWSER_RECORDING_WORLD, runImmediately: true })
         await dbg.sendCommand('Network.enable', { maxPostDataSize: BROWSER_RECORDING_BODY_MAX })
         // A held window's sends are the page's own, never passed on by the site's background program: held and recorded as one.
         if (state.hold) await dbg.sendCommand('Network.setBypassServiceWorker', { bypass: true })

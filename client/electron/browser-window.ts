@@ -8,8 +8,10 @@
 // app in reach: no preload, no IPC, sandboxed. Its session has ONE request hook and ONE response
 // header hook (Electron keeps only the last listener of each, so browser-window-guards.ts alone
 // installs them) and a proxy that sends every connection not to the site's hosts to a local
-// refusing proxy (what the request hook cannot see: preconnect, reporting, WebRTC's TCP). Popups,
-// downloads, permissions, client certificates, navigations off the operated host and certificate
+// proxy of the app's own, which connects to public addresses only (browser-public-proxy.ts; what the
+// request hook cannot see: preconnect, reporting, WebRTC's TCP). The person browses any public https
+// address, as their login moves; the AI's window stays on the site, reads the page's parts from anywhere
+// public and sends only to the site. Popups, downloads, permissions, client certificates and certificate
 // errors are refused, and nothing is handed to the system browser or another app. In `ai` mode
 // every request of the page is paused through DevTools Fetch: a write goes out only when the
 // injected decider says yes (a run's never does), a read of the operated host only when the run's
@@ -19,10 +21,10 @@
 // operator and the preview"); in `ai` mode the window's session refuses every request from outside
 // its page. A site's declared login helpers (a CAPTCHA) work only in `human` mode: entering `ai` mode
 // shuts them (the request rule, the frames' navigation and the proxy) and refuses to start while a
-// frame of another origin is still in the page (agent-browser.md "Login helpers"). A site's sign-in providers (「ログインの
-// 時に移る先」: the company account screens its login moves to) likewise only in `human` mode, the main page included: a
-// recording is discarded before the window reaches one (what is typed there is never observed), an AI run does not start
-// while the window is on one or moving there, and a move the window refuses from one is told to the person.
+// frame of another origin is still in the page (agent-browser.md "Login helpers"). A recording is discarded before the
+// window reaches another site or a sign-in provider (「ログインの時に移る先」: what is typed there is never observed), and an
+// AI run does not start while the window is on a sign-in provider or moving off the site; left on another site, the window
+// is taken back to its own first.
 // The window's DevTools connection has one holder at a time (browser-window-gate.ts): the `ai`-mode gate, or a recording
 // the person makes (agent-browser.md "Recording": observe only, the person's requests go out as in `human` mode).
 import { createHash } from 'node:crypto'
@@ -220,9 +222,18 @@ export function createBrowserWindowShell(options: {
       const showing = windowShowing(win, { openedBy: spec.openedBy, place: () => placeBeside(options.appWindow?.()) })
       const contents = win.webContents
       const contentsId = contents.id
+      // The title says whose window it is, and first of all where it is whenever that is another site (the person's login
+      // moving, or a page that led them away): there is no address bar to say it.
+      let titled = `${BROWSER_WORDS.section} — ${spec.site.host}`
+      const retitle = (words = titled) => {
+        titled = words
+        if (win.isDestroyed()) return
+        const at = offSite(state, contents.getURL()) ? new URL(contents.getURL()).host : null
+        win.setTitle(at ? `${BROWSER_WORDS.addressNow}${at} — ${words}` : words)
+      }
       // The AI's own presses and keys come here as well, while it has the window; it never turns a wheel or uses a trackpad.
       contents.on('input-event', (_event, input) => { if (/^(mouseWheel|gesture|touch)/.test(input.type) || (state.mode === 'human' && /^(mouseDown|rawKeyDown|keyDown|char)$/.test(input.type))) touch() })
-      const pageDebugger = createPageDebugger(contents, state, refuse, { onRecordingEnded: () => { if (!win.isDestroyed()) win.setTitle(`${BROWSER_WORDS.section} — ${spec.site.host}`) } })
+      const pageDebugger = createPageDebugger(contents, state, refuse, { onRecordingEnded: () => retitle(`${BROWSER_WORDS.section} — ${spec.site.host}`) })
       signIn.reached = () => pageDebugger.endForSignIn()
       let lastNotice = 0
       // Told while the person was not in the window (a first load's redirect comes before the window is on the screen): the
@@ -242,7 +253,7 @@ export function createBrowserWindowShell(options: {
         unseen = null
         if (words !== null && state.mode === 'human') tell(win, words)
       })
-      contents.on('did-navigate', () => { unseen = null })
+      contents.on('did-navigate', () => { unseen = null; retitle() })
       const closed = () => state.contentsId !== contentsId || win.isDestroyed() || !state.site
       let browsing = false
       const browseReady = () => browsing && !closed() && !contents.isDestroyed() && state.mode === 'ai' && state.aiGateReady
@@ -316,6 +327,9 @@ export function createBrowserWindowShell(options: {
           return true
         }
       }
+      // Both written below, with the window's own loading.
+      let backToSite: () => Promise<unknown> = async () => {}
+      let loadAfresh: () => Promise<unknown> = async () => {}
       /**
        * Before the AI gets the window: a move off the site in progress settles first (at most `settleMs`), then the window
        * must not be off the site. The mode is set right after, with no wait between: a move the person starts then is the
@@ -324,6 +338,10 @@ export function createBrowserWindowShell(options: {
       const offSignIn = async (): Promise<boolean> => {
         const until = Date.now() + BROWSER_BROWSE_LIMITS.settleMs
         while (!closed() && signingIn() && contents.isLoading() && Date.now() < until) await new Promise(resolve => setTimeout(resolve, 100))
+        // Left on another site by the person's browsing (not a sign-in screen the company listed): back to the site first.
+        if (!closed() && state.mode === 'human' && !contents.isLoading() && offSite(state, contents.getURL()) && !onSignInHost(state.signIns, contents.getURL())) {
+          await backToSite()
+        }
         return !closed() && !signingIn()
       }
       /** Entered `ai` mode but a move that was already on its way reached a sign-in page: back to the person. */
@@ -338,6 +356,12 @@ export function createBrowserWindowShell(options: {
           if (!(await offSignIn())) return false
           // The run's gate on its own requests (through the read and write sessions), then the page's gate.
           runGate = hooks.sessionRequest
+          // A frame the person's browsing left in the page goes with its document: loaded afresh under the gate, where
+          // no frame of another site is let in again.
+          if (!pageClean() && state.site) {
+            await setMode('ai', { decide: () => false, stopped: hooks.stopped })
+            await loadAfresh()
+          }
           await setMode('ai', { decide: () => false, decideRead: hooks.pageRead, stopped: hooks.stopped })
           if (await leftForSignIn()) { runGate = null; return false }
           // Frames the gate does not see are the runner's to ask (`pageClean`, at every check up to the send).
@@ -532,6 +556,8 @@ export function createBrowserWindowShell(options: {
         tidyBack(url, kept)
         return true
       })
+      backToSite = () => navigate(() => contents.loadURL(browserStartUrl(state.site!)), AbortSignal.timeout(BROWSER_BROWSE_LIMITS.settleMs))
+      loadAfresh = () => openAfresh(shownOrStart(state.site!, contents.getURL()))
       /** The page's dialogs since the last action's result, told with the next result ("What a press did"). */
       const dialogsSeen: BrowserActDialog[] = []
       /** The write run's own record of a confirm answered OK (`BrowserWorkHooks.confirmed`); null: every confirm is cancelled. */
@@ -578,7 +604,7 @@ export function createBrowserWindowShell(options: {
       let actedOnPage = false
       /** Why the page did not open, only when it is known: the site asked for a login, or sent the window to an address not registered. */
       const whyNotOpened = (): string => (signIn.refusedTarget === null ? ''
-        : onSignInHost(state.signIns, signIn.refusedTarget) ? SITE_ASKED_LOGIN : refusedMoveWords(state, signIn.refusedTarget, false))
+        : onSignInHost(state.signIns, signIn.refusedTarget) ? SITE_ASKED_LOGIN : refusedMoveWords(state, signIn.refusedTarget))
       /** The window goes instead of being handed back with its page (its login stays: the next run opens it again), and the person is told. */
       const closeInstead = () => {
         log.warn('[browser] the page could not be loaded afresh around the operator; the window is closed')
@@ -1079,18 +1105,18 @@ export function createBrowserWindowShell(options: {
         }
       }
       const title = spec.loginFrom ? `${HELD_WINDOW_TITLES.notYet} — ${spec.site.host}` : `${BROWSER_WORDS.section} — ${spec.site.host}`
-      if (spec.loginFrom) win.setTitle(title)
+      if (spec.loginFrom) retitle(title)
       // The title says while the window records (the page cannot change it: page-title-updated is refused).
       const record: BrowserRecordSurface = {
         async start(observer) {
           if (closed()) return false
           const ok = await pageDebugger.record.start(observer)
-          if (ok && !spec.loginFrom && !win.isDestroyed()) win.setTitle(`${title}${BROWSER_RECORDING_WINDOW_TITLE}`)
+          if (ok && !spec.loginFrom) retitle(`${title}${BROWSER_RECORDING_WINDOW_TITLE}`)
           return ok
         },
         async stop() {
           await pageDebugger.record.stop()
-          if (!win.isDestroyed()) win.setTitle(title)
+          retitle(title)
         },
         active: () => pageDebugger.record.active(),
         signingIn,
@@ -1123,7 +1149,7 @@ export function createBrowserWindowShell(options: {
           async start(observer) {
             const ok = await held.record.start(observer)
             // Its title is how the person tells it from their ordinary window of the site, where a press really sends.
-            if (ok && !win.isDestroyed()) win.setTitle(`${HELD_WINDOW_TITLES.holding} — ${spec.site.host}`)
+            if (ok) retitle(`${HELD_WINDOW_TITLES.holding} — ${spec.site.host}`)
             return ok
           },
           // Not known (the page did not open): asked for, never taken as logged in.
@@ -1152,11 +1178,6 @@ export function createBrowserWindowShell(options: {
           state.site = changed
           state.helpers = helpersOf(changed)
           state.signIns = signInsOf(changed)
-          // A sign-in page the admin has just removed: no recording goes on there, and the window goes back to the site.
-          if (!contents.isDestroyed() && offSite(state, contents.getURL()) && !onSignInHost(state.signIns, contents.getURL())) {
-            pageDebugger.endForSignIn()
-            void contents.loadURL(browserStartUrl(changed)).catch(() => { /* refused or offline: the window says so */ })
-          }
           void site.route(changed).catch(() => {
             log.warn('[browser] the window\'s connections could not be limited to the changed site; closed')
             revoke()

@@ -21,8 +21,9 @@ const DESK = 'desk.example.com'
 const LEGACY = 'legacy.example.com'
 
 test('only a refused GET of a program or a part by the window\'s own page is collected; the request stays refused', () => {
-  const site: BrowserSiteSetting & { scriptHosts: string[] } = { host: SHOP, level: 'write', assetHosts: ['img.example.net'], scriptHosts: [] }
+  const site: BrowserSiteSetting & { scriptHosts: string[] } = { host: SHOP, level: 'write', assetHosts: ['img.lan'], scriptHosts: [] }
   for (const mode of ['human', 'ai'] as const) {
+    // A public host's parts load without being listed, so only a name inside a network is ever refused for its host.
     const state: BrowserWindowState = { site, mode, aiGateReady: true, helpers: [] }
     const seen = (url: string, resourceType: string, method = 'GET', fromWindow = true) => {
       const request = { url, method, resourceType, fromWindow, pageFrame: true }
@@ -31,28 +32,28 @@ test('only a refused GET of a program or a part by the window\'s own page is col
       if (found) assert.equal(decision.allow, false, 'collected only when refused')
       return found
     }
-    assert.deepEqual(seen('https://cdn.example.net/app.js?x=1', 'script'), { host: 'cdn.example.net', kind: 'script' }, mode)
-    assert.deepEqual(seen('https://fonts.example.net/a.woff2', 'font'), { host: 'fonts.example.net', kind: 'part' }, mode)
-    assert.deepEqual(seen('https://css.example.net/a.css', 'stylesheet', 'HEAD'), { host: 'css.example.net', kind: 'part' }, mode)
+    assert.deepEqual(seen('https://cdn.lan/app.js?x=1', 'script'), { host: 'cdn.lan', kind: 'script' }, mode)
+    assert.deepEqual(seen('https://fonts.lan/a.woff2', 'font'), { host: 'fonts.lan', kind: 'part' }, mode)
+    assert.deepEqual(seen('https://css.lan/a.css', 'stylesheet', 'HEAD'), { host: 'css.lan', kind: 'part' }, mode)
     // A parts host's program is refused for its use: it may be asked for as a program.
-    assert.deepEqual(seen('https://img.example.net/x.js', 'script'), { host: 'img.example.net', kind: 'script' }, mode)
+    assert.deepEqual(seen('https://img.lan/x.js', 'script'), { host: 'img.lan', kind: 'script' }, mode)
     // Allowed: nothing to collect.
-    assert.equal(seen('https://img.example.net/a.png', 'image'), null, mode)
+    assert.equal(seen('https://img.lan/a.png', 'image'), null, mode)
     // What no setting can let through: a fetch, a frame, a page, a write, a worker's request.
-    assert.equal(seen('https://api.example.net/x', 'xhr'), null, mode)
-    assert.equal(seen('https://frame.example.net/', 'subFrame'), null, mode)
-    assert.equal(seen('https://other.example.net/', 'mainFrame'), null, mode)
-    assert.equal(seen('https://cdn.example.net/app.js', 'script', 'POST'), null, mode)
-    assert.equal(seen('https://cdn.example.net/app.js', 'script', 'GET', false), null, mode)
+    assert.equal(seen('https://api.lan/x', 'xhr'), null, mode)
+    assert.equal(seen('https://frame.lan/', 'subFrame'), null, mode)
+    assert.equal(seen('https://other.lan/', 'mainFrame'), null, mode)
+    assert.equal(seen('https://cdn.lan/app.js', 'script', 'POST'), null, mode)
+    assert.equal(seen('https://cdn.lan/app.js', 'script', 'GET', false), null, mode)
     // Not https, another port, an address, a user in it: never.
-    assert.equal(seen('http://cdn.example.net/app.js', 'script'), null, mode)
+    assert.equal(seen('http://cdn.lan/app.js', 'script'), null, mode)
     assert.equal(seen('https://cdn.example.net:8443/app.js', 'script'), null, mode)
     assert.equal(seen('https://10.0.0.1/app.js', 'script'), null, mode)
-    assert.equal(seen('https://u:p@cdn.example.net/app.js', 'script'), null, mode)
+    assert.equal(seen('https://u:p@cdn.lan/app.js', 'script'), null, mode)
   }
   // A closed window refuses everything: nothing is collected.
   const closed: BrowserWindowState = { site: null, mode: 'human', aiGateReady: false, helpers: [] }
-  const request = { url: 'https://cdn.example.net/app.js', method: 'GET', resourceType: 'script', fromWindow: true, pageFrame: true }
+  const request = { url: 'https://cdn.lan/app.js', method: 'GET', resourceType: 'script', fromWindow: true, pageFrame: true }
   assert.equal(blockedLoadOf(decideWindowRequest(closed, request), request), null)
 })
 

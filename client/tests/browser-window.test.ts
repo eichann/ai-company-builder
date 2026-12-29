@@ -36,10 +36,8 @@ test('a window\'s session with no window open refuses every request (a service w
   assert.deepEqual(decideWindowRequest(state({ site: null }), req('https://manager.example.net/x')), { allow: false, reason: 'closed' })
 })
 
-test('the window applies the site\'s rule: another host, http or an asset host\'s fetch are refused', () => {
-  assert.equal(decideWindowRequest(state(), req('https://evil.example.org/x')).allow, false)
+test('the window applies the site\'s rule: http is refused; the person\'s own write goes out', () => {
   assert.equal(decideWindowRequest(state(), req('http://manager.example.net/x')).allow, false)
-  assert.equal(decideWindowRequest(state(), req('https://cdn.example.net/data.json', 'GET', 'xhr')).allow, false)
   assert.equal(decideWindowRequest(state(), req('https://cdn.example.net/a.js', 'GET', 'script')).allow, true)
   // The member's own write in human mode goes out, as in any browser.
   assert.equal(decideWindowRequest(state(), req('https://manager.example.net/save', 'POST')).allow, true)

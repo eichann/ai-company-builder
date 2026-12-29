@@ -153,7 +153,7 @@ void test('many fields filled in one answer end the press before like any other 
 void test('a read that was let go is told with its window and its end; one refused, and a write, are not', async () => {
   const w = await reading()
   assert.equal((await w.ses.asks(w.from({ id: 71, url: 'https://op.test/export', resourceType: 'mainFrame' }))).cancel, false)
-  await w.ses.asks(w.from({ url: 'https://evil.test/x' }))
+  await w.ses.asks(w.from({ url: 'http://evil.test/x' }))
   await w.ses.asks(w.from({ url: 'https://op.test/save', method: 'POST' }))
   w.ses.hooks.onCompleted({ id: 71 }, () => {})
   w.ses.hooks.onErrorOccurred({ id: 72 }, () => {})
