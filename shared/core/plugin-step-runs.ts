@@ -89,6 +89,20 @@ export function stepMayCompute(step: Pick<PluginStep, 'tools' | 'computes'>, nam
   return step.tools.includes('records') && (step.computes ?? []).includes(name)
 }
 
+/** May the AI of this step run the plugin's program `name`: only one the step names in `programs`, with `records`. */
+export function stepMayRunProgram(step: Pick<PluginStep, 'tools' | 'programs'>, name: string): boolean {
+  return step.tools.includes('records') && (step.programs ?? []).includes(name)
+}
+
+/**
+ * The same with no person there, where words from outside may be steering the AI: the program opens whichever files the
+ * AI names and writes what it makes, so the step must declare both reading and writing files. The app also holds what
+ * such a run may name to its record's linked files and the step's deliverable folder (features/plugins/programs.ts).
+ */
+export function stepRunMayRunProgram(step: Pick<PluginStep, 'tools' | 'programs'>, name: string): boolean {
+  return stepMayRunProgram(step, name) && step.tools.includes('files_read') && step.tools.includes('files_write')
+}
+
 /** Why a deliverable folder's name cannot be used (Japanese), or null. One folder name: no `/`, never hidden. */
 export function deliverableFolderProblem(name: unknown): string | null {
   if (typeof name !== 'string' || name.length === 0) return '置き場所のフォルダ名を入れてください'

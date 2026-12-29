@@ -152,7 +152,7 @@ export function createAiTurnClaims(deps: AiTurnClaimsDeps) {
    */
   const pluginStarts = new Map<string, { runId: string; conversationId: string; state: string; at: string; auto: boolean; arrival: boolean; goesOn: { before: string | null } | null; said: string | null }>()
   /** The tool ceiling and deliverable folder of each plugin step's consultation (the chat server asks them). */
-  const pluginTools = new Map<string, { step: string; access: PluginStepToolAccess; deliverableFolder: string }>()
+  const pluginTools = new Map<string, { step: string; access: PluginStepToolAccess; deliverableFolder: string; files: readonly string[] }>()
   // A plugin step's AI asks a colleague (ask-person.ts). Only where a turn can be stopped (jobs' `stopTurn`).
   const asking = deps.jobs ? createAskPerson({ session, runNow, stopTurn: deps.jobs.stopTurn }) : null
   // lane C ▲
@@ -219,11 +219,13 @@ export function createAiTurnClaims(deps: AiTurnClaimsDeps) {
     return { claimed: false, reason: 'unavailable', retryAfterMs: Math.min(AI_RUN_CLAIM_TTL_MS, Math.max(RETRY_AGAIN_MIN_MS, Number.isNaN(left) ? 0 : left)) }
   }
 
-  async function recordOf(companyId: string, recordId: string): Promise<{ state: string; version: number; type: string | null; title: string | null } | null> {
+  async function recordOf(companyId: string, recordId: string): Promise<{ state: string; version: number; type: string | null; title: string | null; files: string[] } | null> {
     const r = await session(companyId, 'GET', `/records/item/${encodeURIComponent(recordId)}`)
     const record = (r?.status === 200 ? (r.data as { record?: { state?: unknown; version?: unknown; type?: unknown; title?: unknown } } | undefined)?.record : undefined)
+    const links = (r?.data as { links?: unknown } | undefined)?.links
+    const files = (Array.isArray(links) ? links as Array<{ path?: unknown } | null> : []).flatMap(l => typeof l?.path === 'string' ? [l.path] : [])
     return record && typeof record.state === 'string' && typeof record.version === 'number'
-      ? { state: record.state, version: record.version, type: typeof record.type === 'string' ? record.type : null, title: typeof record.title === 'string' && record.title.trim() ? record.title : null } : null
+      ? { state: record.state, version: record.version, type: typeof record.type === 'string' ? record.type : null, title: typeof record.title === 'string' && record.title.trim() ? record.title : null, files } : null
   }
 
   /** The settle's answer, with the record's title as last read (the run may have named it: the runner renames the consultation). */
@@ -401,7 +403,7 @@ export function createAiTurnClaims(deps: AiTurnClaimsDeps) {
     // The server keeps such a run's reads near its record, a search too.
     const access = readsArrival(turn.startedBy) ? { ...ofStep, allowsRecordTool: (name: string) => name === ARRIVAL_READ_TOOL || ofStep.allowsRecordTool(name) } : ofStep
     const mayAsk = !!asking && typeof given.questionsLeft === 'number' && given.questionsLeft > 0
-    pluginTools.set(conversationId, { step: turn.runStep, access: mayAsk ? asking.starts(conversationId, { companyId, runId: run.id, generation: run.generation }, access) : access, deliverableFolder })
+    pluginTools.set(conversationId, { step: turn.runStep, access: mayAsk ? asking.starts(conversationId, { companyId, runId: run.id, generation: run.generation }, access) : access, deliverableFolder, files: now.files })
     return {
       claimed: true, version: now.version,
       message: pluginStepFirstMessage({ label: step.label, recordId, version: now.version, procedure: text, source: pin.source, deliverableFolder, auto, mayAsk, ...(goesOn ? { goesOn } : {}), ...(turn.startedBy ? { startedBy: startedByWords(turn.startedBy) } : {}) }),
@@ -580,6 +582,10 @@ export function createAiTurnClaims(deps: AiTurnClaimsDeps) {
     /** The deliverable folder of a plugin step's run this app holds (its writes go only there); null for any other consultation. */
     pluginStepWriteArea(conversationId: string): string | null {
       return pluginTools.get(conversationId)?.deliverableFolder ?? corrections?.writeAreaOf(conversationId) ?? null
+    },
+    /** The files linked to the run's record as they were before its AI started; empty for any other run. */
+    pluginStepRunFiles(conversationId: string): readonly string[] {
+      return pluginTools.get(conversationId)?.files ?? []
     },
     // lane C ▲
 

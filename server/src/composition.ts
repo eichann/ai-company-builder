@@ -1063,6 +1063,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   // lanes ▲
   approvals.useSteps({ callOf: (member, actor) => pluginsLane.pluginSteps.callOf(member, actor), pressed: (member, by) => pluginsLane.pluginSteps.pressed(member, by) })
   plugins.useComputeGate((member, actor, pluginId) => pluginsLane.pluginRunGate.mayCompute(member, actor, pluginId))
+  plugins.useProgramGate((member, actor, pluginId) => pluginsLane.pluginRunGate.mayRunProgram(member, actor, pluginId))
   // A business plugin's step started by `when:` (schema 7): its one job, its responsible person chosen by an owner / admin.
   const { stepJobs, arrivals: stepArrivals } = pluginsLane.pluginSteps
   const approvalBatches = createApprovalBatches({
