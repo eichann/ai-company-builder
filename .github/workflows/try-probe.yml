@@ -11,9 +11,4 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - run: cd "$RUNNER_TEMP" && npm i --silent electron@45.2.1 && npx --no install-electron
-      - run: |
-          E=$(cd "$RUNNER_TEMP" && node -e 'process.stdout.write(require("electron"))')
-          for m in none accessory accessory:ready prohibited prohibited:ready; do
-            open -a TextEdit; sleep 2
-            MODE=$m "$E" .github/try-probe.cjs 2>/dev/null | grep probe || echo "[probe] $m failed"
-          done
+      - run: bash .github/try-probe.sh
