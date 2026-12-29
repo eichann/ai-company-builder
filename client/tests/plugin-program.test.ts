@@ -289,7 +289,7 @@ test("one allocation past the limit is refused by the engine, whatever the WebAs
 test('one run at a time; a stopped one kills its process and the next still runs', async () => {
   const started: Array<{ answer: (m: unknown) => void; killed: boolean }> = []
   const fake = createProgramRunner({ wasm, start: () => {
-    const p = { answer: (_: unknown) => {}, killed: false }
+    const p = { answer: (() => {}) as (m: unknown) => void, killed: false }
     started.push(p)
     return { send() {}, onMessage: f => { p.answer = f }, onExit() {}, kill: () => { p.killed = true }, memoryBytes: () => null }
   } })
