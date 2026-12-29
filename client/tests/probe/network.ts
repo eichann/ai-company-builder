@@ -6,6 +6,8 @@ import { browserPartition } from '../../electron/features/browser/controller'
 import { port, prepare, tls, wait } from './common'
 
 prepare(['op.test'])
+process.on('uncaughtException', error => { console.log('PROBE network uncaught', error.stack); app.exit(1) })
+console.log('PROBE network start')
 const hits: string[] = []
 const attempts = (t: string) => `<form id="s" method="post" action="https://op.test/p/${t}-form-self"></form><script>
 const u = n => 'https://op.test/p/${t}-' + n
@@ -36,7 +38,8 @@ app.whenReady().then(async () => {
   const page = win.webContents
   const add = (sandbox: string, html: string) => page.executeJavaScript(`{ const f = document.createElement('iframe'); f.setAttribute('sandbox', ${JSON.stringify(sandbox)}); f.srcdoc = ${JSON.stringify(html).replace(/</g, '\\u003c')}; document.body.appendChild(f) } 1`, true)
   const run = async (name: string, sandbox: string, html: string) => {
-    await win.browse.enter(() => false)
+    console.log('PROBE network entering', name)
+    console.log('PROBE network entered', name, await win.browse.enter(() => false))
     hits.length = 0
     await add(sandbox, html)
     await wait(3000)
