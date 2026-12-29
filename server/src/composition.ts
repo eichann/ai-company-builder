@@ -325,7 +325,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   const push = createPushChannel()
   const agentSandbox = createAgentSandboxService({ ...repos, ...shared })
   // 「ブラウザ操作」 (composition/browser.ts): the company's setting, handed to the apps in their policy; its services below.
-  const agentBrowser = wireAgentBrowser({ conn, repos, shared, push, siteGrants: () => browserSiteGrants })
+  const agentBrowser = wireAgentBrowser({ conn, repos, shared, push, siteGrants: () => browserSiteGrants, devices: () => browser.browserDevices.gate })
   const agentStops = createAgentStopService({
     ...repos, ...shared,
     brokerEnabled: () => brokerVault.status().enabled,

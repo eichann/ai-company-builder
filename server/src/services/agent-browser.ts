@@ -40,6 +40,7 @@ import { ok, refuse, type Outcome } from './outcome'
 import { logId, safeLog, type SafeLog } from '../lib/error-log'
 import { sha256Hex } from '../lib/content-hash'
 import { createBrowserBlockedHostService, type BrowserBlockedHostDeps } from './browser-blocked-hosts'
+import { createBrowserReadSendService, type BrowserReadSendDeps } from './browser-read-sends'
 
 export const AGENT_BROWSER_FORBIDDEN = 'Only owners and admins can manage browser operation'
 const HISTORY_LIMIT = 20
@@ -62,6 +63,8 @@ export interface AgentBrowserDeps {
    * domain's 「詳しい設定」, so they are built here, on this setting's own reads and save.
    */
   blockedHosts: Pick<BrowserBlockedHostDeps, 'repo' | 'companyData' | 'mayUse' | 'noticesChanged'>
+  /** The sends members showed for reading (browser-read-sends.ts): forgotten with their site, so built here too. */
+  readSends: Pick<BrowserReadSendDeps, 'repo' | 'mayUse' | 'memberOf' | 'devices'>
   log?: Pick<SafeLog, 'warn'>
 }
 
@@ -265,6 +268,16 @@ export function createAgentBrowserService(deps: AgentBrowserDeps) {
     return applies(own, memberships.joinedAt(companyId, userId)) ? own.mode as BrowserOperationMode : null
   }
 
+  const readSends = createBrowserReadSendService({
+    ...deps.readSends, accounts, clock, ids,
+    settingsOf: companyId => settingsOf(companyId).settings,
+    sitePartsOf: companyId => sitePartsOf(companyId, settingsOf(companyId).settings),
+    signInsOf: companyId => {
+      const { settings } = settingsOf(companyId)
+      return signInsOf(companyId, settings, sitePartsOf(companyId, settings))
+    },
+  })
+
   const service = {
     /** GET …/agent-browser (owner/admin). */
     get(member: Member): Outcome<AgentBrowserView> {
@@ -294,6 +307,7 @@ export function createAgentBrowserService(deps: AgentBrowserDeps) {
           )
           const narrowed = hostsNoLongerWritable(before, after)
           if (narrowed.length > 0) deps.writeNoLongerAllowed?.(member.companyId, narrowed)
+          readSends.settingsChanged(member.companyId, before, after)
         })
         pruneSignIns(member.companyId, member.userId)
       }
@@ -369,6 +383,7 @@ export function createAgentBrowserService(deps: AgentBrowserDeps) {
           { settings: JSON.stringify(browserSettingsWire(after)), updatedAt: at, updatedBy: member.userId },
           { id: ids.newId(), changedAt: at, changedBy: member.userId, change: JSON.stringify({ target: 'company', before, after, ...(input.run ? { run: input.run } : {}) }) },
         )
+        readSends.settingsChanged(member.companyId, before, after)
         return ok({ changed: true })
       })
       // A domain registered here may be a stored sign-in provider: removed, as `update` does.
@@ -503,6 +518,9 @@ export function createAgentBrowserService(deps: AgentBrowserDeps) {
       return signInsOf(member.companyId, settings, sitePartsOf(member.companyId, settings))
     },
 
+    /** The sends the caller's app may let through for reading (`/me/agent-policy` `browserReadSends`): their own. */
+    readSendsFor: readSends.forMember,
+
     /** The caller's browser policy: the company setting with their own override's mode. */
     policyFor(member: Pick<Member, 'companyId' | 'userId'>): AgentBrowserPolicy {
       const { settings } = settingsOf(member.companyId)
@@ -514,6 +532,7 @@ export function createAgentBrowserService(deps: AgentBrowserDeps) {
 
   return {
     ...service,
+    readSends,
     /** 「外部の読み込み先」 waiting for an owner / admin: added through `setSiteParts`, like the form's save. */
     blockedHosts: createBrowserBlockedHostService({
       ...deps.blockedHosts, memberships, accounts, clock, ids,

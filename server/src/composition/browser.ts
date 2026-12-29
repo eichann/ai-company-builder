@@ -17,13 +17,14 @@ import { gitBrowserSkillWriter } from '../adapters/browser-skill-writer'
 import { sqliteBrowserBlockedHostRepository } from '../adapters/sqlite/browser-blocked-hosts'
 import { sqliteBrowserLineExecutionLookup } from '../adapters/sqlite/browser-lines'
 import { sqliteBrowserExecutionLookup } from '../adapters/sqlite/browser-plans'
+import { sqliteBrowserReadSendRepository } from '../adapters/sqlite/browser-read-sends'
 import { sha256TokenDigest, systemMonotonicClock } from '../adapters/system'
 import type { AgentBrowserRepository } from '../ports/agent-browser'
 import type { BrowserOpenedListSource } from '../ports/browser-lines'
 import type { BrowserConnectorCatalog } from '../ports/browser-plans'
 import type { MembershipRepository } from '../ports/memberships'
 import type { NotificationRow } from '../ports/notifications'
-import type { Member } from '../services/access'
+import { memberNow, type Member } from '../services/access'
 import { createAgentBrowserService } from '../services/agent-browser'
 import type { AgentPolicyService } from '../services/agent-policy'
 import type { AgentStopService } from '../services/agent-stops'
@@ -56,6 +57,8 @@ export interface AgentBrowserWiringDeps {
   push: Push
   /** 「使える人」 (built later: `wireBrowser`); called only after construction. */
   siteGrants: () => ReturnType<typeof createBrowserSiteGrants>
+  /** This PC's check (built later: `wireBrowser`); called only after construction. */
+  devices: () => ReturnType<typeof createBrowserDeviceService>['gate']
 }
 
 export function wireAgentBrowser(deps: AgentBrowserWiringDeps): AgentBrowser {
@@ -72,6 +75,12 @@ export function wireAgentBrowser(deps: AgentBrowserWiringDeps): AgentBrowser {
       repo: sqliteBrowserBlockedHostRepository(conn), companyData: shared.companyData,
       mayUse: (member, site) => deps.siteGrants().allows(member, site, 'read'),
       noticesChanged: noticesChanged(shared, push),
+    },
+    readSends: {
+      repo: sqliteBrowserReadSendRepository(conn),
+      mayUse: (member, site) => deps.siteGrants().allows(member, site, 'read'),
+      memberOf: (companyId, userId) => memberNow((c, u) => repos.memberships.roleOf(c, u), companyId, userId),
+      devices: deps.devices,
     },
   })
 }
@@ -108,6 +117,7 @@ export function wireBrowser(deps: BrowserWiringDeps) {
   const browserSiteGrants = createBrowserSiteGrants({
     ...shared, memberships, browserPolicy: member => agentBrowser.policyFor(member),
     onChange: companyId => agentPolicy.announce(companyId),
+    stoppedUsing: (companyId, userId, host) => agentBrowser.readSends.forgetOfMember(companyId, userId, host),
   })
   // 「サイトを使えるようにする」: a member's sites, their level and their PC, decided with one press through the three above.
   const browserAccessRequests = createBrowserAccessRequestService({
@@ -135,6 +145,7 @@ export function wireBrowser(deps: BrowserWiringDeps) {
     noticesChanged: tellChanged,
   })
   const browserBlockedHosts = agentBrowser.blockedHosts
+  const browserReadSends = agentBrowser.readSends
   // Writes within frames (agent-browser.md "Writes within frames"): the frames from an approved Skill or the card's plan.
   const browserFrames = createBrowserFrameService({
     ...shared, monotonic: systemMonotonicClock, tokenDigest: sha256TokenDigest, skills: browserSkills, drafts: browserSkillDrafts, devices: browserDevices.gate, siteGrants: browserSiteGrants,
@@ -187,7 +198,7 @@ export function wireBrowser(deps: BrowserWiringDeps) {
 
   return {
     browserPlans, browserLines, browserSiteGrants, browserDevices, browserRecordings, browserSkillDrafts, browserAccessRequests, browserSkills,
-    browserBlockedHosts, browserRuns, browserFrames,
+    browserBlockedHosts, browserReadSends, browserRuns, browserFrames,
   }
 }
 

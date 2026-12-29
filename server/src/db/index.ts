@@ -55,6 +55,7 @@ import { browserPlanSchema, migrateBrowserExecutionMonotonic, migrateBrowserPlan
 import { browserLineSchema } from './schema/browser-lines'
 import { browserDeviceSchema } from './schema/browser-devices'
 import { browserBlockedHostSchema } from './schema/browser-blocked-hosts'
+import { browserReadSendSchema } from './schema/browser-read-sends'
 import { browserRecordingSchema } from './schema/browser-recordings'
 import { browserSkillDraftRecordingsSchema, browserSkillDraftSchema, migrateBrowserSkillDraftRecordings } from './schema/browser-skill-drafts'
 import { browserAccessRequestSchema } from './schema/browser-access-requests'
@@ -193,6 +194,7 @@ const SCHEMA = [
   browserFrameSchema,
   // 「外部の読み込み先」 the members' windows refused, for an owner / admin to decide: a new table only.
   browserBlockedHostSchema,
+  browserReadSendSchema,
   // Outside works: one work about one outside subject, and its writes (outside-works.md).
   outsideWorkSchema,
   stepArrivalSchema,
