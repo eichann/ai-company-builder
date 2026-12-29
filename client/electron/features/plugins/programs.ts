@@ -13,11 +13,12 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { PROGRAM_LIMITS } from '../../../../shared/core/plugin-program-declaration'
 import { ATTACH_LIMITS } from '../../../../shared/core/attach-limits'
-import { diskKey, pathKey } from '../../../../shared/core/paths'
+import { diskKey, normalizeRepoPath, pathKey } from '../../../../shared/core/paths'
 import type { ProgramInput } from '../../../../shared/core/plugin-program-run'
 import type { PluginAiProgram } from '../../../../shared/types/plugins'
 import { readCompanyFile, type CompanyFileRefusal } from '../../company-file'
 import { linkOnTheWay } from '../../file-guards'
+import { checkDeliverableFolder, type WriteArea } from '../../write-guard'
 import { deepestPrivateFolder } from '../../private-origin'
 import { notDownloadedFolderFor } from '../../sync/not-downloaded'
 import { readVerifiedFile } from '../../verified-files'
@@ -31,10 +32,16 @@ export interface PluginProgramsDeps {
   /** The private folders the member reads now (company paths); null: it could not be asked. */
   privateFolders: (companyId: string) => Promise<readonly string[] | null>
   run: ProgramRunner
+  /**
+   * Where this consultation may write when it is a step's (write-guard.ts `writeArea`; a string: its deliverable folder);
+   * null: an ordinary one. What a program makes is held to it like any other write.
+   */
+  writeArea: (companyId: string, conversationId: string) => Promise<string | WriteArea | null>
 }
 
 export interface ProgramCall {
   companyId: string
+  conversationId: string
   companyRoot: string | null
   pluginId: string
   program: PluginAiProgram
@@ -83,12 +90,15 @@ export function createPluginPrograms(deps: PluginProgramsDeps) {
         privates ??= await deps.privateFolders(call.companyId).catch(() => null)
         if (privates === null) return { error: '見られるフォルダを確かめられませんでした。つながってから、もう一度お試しください。' }
         const listed = privates.map(p => ({ path: p }))
-        const folderAsked = asked.normalize('NFC').split('/').slice(0, -1).join('/')
+        // One spelling for the check of who may read and for the read (`\` is a separator too).
+        const rel = normalizeRepoPath(asked)
+        if (rel === null) return { error: `${at}${UNREADABLE.place}` }
+        const folderAsked = rel.split('/').slice(0, -1).join('/')
         // Who may read it is settled before a byte is read: a checkout of its own the server does not list for this member
         // (a private folder taken away, still on this PC) is not read.
         const own = nestedCheckout(root, folderAsked)
         if (own !== null && !privates.some(p => pathKey(p) === pathKey(own))) return { error: `${at}ファイルは、いまは使えないフォルダにあります。` }
-        const got = await readCompanyFile(root, asked, ATTACH_LIMITS.fileBytes)
+        const got = await readCompanyFile(root, rel, ATTACH_LIMITS.fileBytes)
         if (typeof got === 'string') return { error: `${at}${UNREADABLE[got]}` }
         total += got.bytes.length
         if (total > PROGRAM_LIMITS.inBytes) return { error: `ファイルが合わせて ${PROGRAM_LIMITS.inBytes / 1024 / 1024} MB を超えます。` }
@@ -115,18 +125,23 @@ export function createPluginPrograms(deps: PluginProgramsDeps) {
     }
   }
 
-  async function publish(root: string, base: string, made: ReadonlyArray<{ name: string; bytes: Uint8Array }>): Promise<string[] | null> {
+  async function publish(root: string, base: string, made: ReadonlyArray<{ name: string; bytes: Uint8Array }>, area: string | WriteArea | null): Promise<string[] | 'area' | null> {
     if (new Set(made.map(f => diskKey(f.name))).size !== made.length) return null
     const mark = createHash('sha256')
     for (const f of made) mark.update(`${f.name}\0${f.bytes.length}\0`).update(f.bytes)
-    const parent = [...(base === '' ? [] : base.split('/')), '.personal', PROGRAM_OUTPUT_FOLDER]
+    const writeArea: WriteArea | null = typeof area === 'string' ? { folder: area } : area
+    // A step's consultation writes in its deliverable folder, under the same base.
+    const deliverable = writeArea && 'folder' in writeArea ? [writeArea.folder] : []
+    const parent = [...(base === '' ? [] : base.split('/')), '.personal', ...deliverable, PROGRAM_OUTPUT_FOLDER]
     const rel = [...parent, mark.digest('hex').slice(0, 12)].join('/')
     const dir = path.join(root, ...rel.split('/'))
+    const paths = made.map(f => `${rel}/${f.name}`)
+    // The one judgement of a step's writes (write-guard.ts): refused here as an ordinary write there would be.
+    if (writeArea && paths.some(p => checkDeliverableFolder({ root, writeArea } as Parameters<typeof checkDeliverableFolder>[0], path.join(root, ...p.split('/'))).deny)) return 'area'
     // No link on the way (one into a shared folder would be synced): before anything is made, and once it is there.
     if (notDownloadedFolderFor(dir) !== null || await linkOnTheWay(root, rel)) return null
     await fs.promises.mkdir(path.join(root, ...parent), { recursive: true })
     if (await linkOnTheWay(root, rel)) return null
-    const paths = made.map(f => `${rel}/${f.name}`)
     if (fs.existsSync(dir)) return await same(dir, made) ? paths : null
     const stage = path.join(root, ...parent, `.tmp-${randomBytes(6).toString('hex')}`)
     try {
@@ -144,6 +159,9 @@ export function createPluginPrograms(deps: PluginProgramsDeps) {
     if (root === null) return refused('会社のフォルダがこのPCにありません。')
     const source = await deps.source(call.companyId, { id: call.pluginId, version: call.program.version }, call.program.file)
     if (source === null) return refused('このプラグインのプログラムは、いまは使えません。')
+    // Not knowable: nothing is run (a step's consultation would otherwise write anywhere).
+    const area = await deps.writeArea(call.companyId, call.conversationId).then(a => ({ a }), () => null)
+    if (area === null) return refused('保存できる場所を確かめられませんでした。')
     const got = await gather(call, root)
     if ('error' in got) return refused(got.error)
     const ran = await deps.run(source, got.input, call.signal)
@@ -154,7 +172,8 @@ export function createPluginPrograms(deps: PluginProgramsDeps) {
       return refused(`プラグインのプログラムが止まりました${ran.message ? `（プログラムの言葉: ${ran.message}）` : ''}。`)
     }
     if (call.signal?.aborted) return refused('止めました。')
-    const made = await publish(root, got.base, ran.files).catch(() => null)
+    const made = await publish(root, got.base, ran.files, area.a).catch(() => null)
+    if (made === 'area') return refused('この手順で保存できる場所の外になるため、作れません。')
     if (made === null) return refused('ファイルを置けませんでした。')
     for (const p of made) call.onFileMade?.(p)
     return { outcome: 'made', files: made, note: ran.note }

@@ -44,6 +44,12 @@ describe('plugin programs', () => {
     expect(check(step('[join]'), {}).ok).toBe(false)
   })
 
+  it('refuses what could never be a tool: too long a name, or a step without records', () => {
+    const long = manifest('').replace('id: sample-x', `id: ${'a'.repeat(40)}`).replace('  join:', `  ${'b'.repeat(20)}:`)
+    expect(validatePluginPackage({ manifest: long, types: { thing: TYPE }, programs: { 'programs/join.js': 'function main() {}' } }).ok).toBe(false)
+    expect(check(step('[join]').replace('tools: [records]', 'tools: []')).ok).toBe(false)
+  })
+
   it('a step AI runs only what its step names, with records among its tools', () => {
     expect(stepMayRunProgram({ tools: ['records'], programs: ['join'] } as never, 'join')).toBe(true)
     expect(stepMayRunProgram({ tools: ['records'] } as never, 'join')).toBe(false)

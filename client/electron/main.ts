@@ -1725,6 +1725,19 @@ registerManualIpc(ipc, {
 // Startup runs last, once every store and service above is initialised: the
 // chat server config below captures them, and keeping the use after the
 // declaration makes no-use-before-define (TDZ) hold by construction.
+/** Where a consultation may write when it is a step's (plugin-steps.md, jobs.md); null: an ordinary one. */
+function writeAreaOfConsultation(companyId: string, conversationId: string) {
+  // とまり's finishing started without a press (stage 2a, D-N5): only inside its folder, or nowhere when it writes
+  // no files. Not knowable: no area (its turn still has no shell: turn.ts counts that as held).
+  const finishing = tomari.finishing(conversationId)
+  // Its file reads stay in the company folder too (`reads: ['']`): outside text it was made from cannot send it to ~/.ssh.
+  if (finishing?.enforced) return Promise.resolve(finishing.folder ? { within: finishing.folder, reads: [''] } : { nowhere: true as const, reads: [''] })
+  const job = aiTurnClaims.jobWriteArea(conversationId)
+  // An outside work's run writes nowhere on this PC (its one draft goes through the work's route).
+  if (!job && aiTurnClaims.outsideWorkOf(conversationId)) return Promise.resolve({ nowhere: true as const, reads: [] })
+  return job ? Promise.resolve(job) : stepWriteAreas.areaOf(companyId, conversationId)
+}
+
 // A business plugin's programs (features/plugins/programs.ts): the plugin's verified file, run in a process of its own.
 const runPluginProgram = createPluginPrograms({
   source: async (companyId, plugin, file) => (await pluginFiles.file(companyId, plugin, file))?.toString('utf8') ?? null,
@@ -1732,6 +1745,7 @@ const runPluginProgram = createPluginPrograms({
     const mine = await browserPrivateFolders.mine(companyId)
     return mine.success ? mine.folders.map(f => f.path) : null
   },
+  writeArea: writeAreaOfConsultation,
   run: createProgramRunner({
     start: () => forkProgramProcess(path.join(__dirname, 'program-child.js')),
     wasm: async () => fs.promises.readFile(createRequire(import.meta.url).resolve('@jitl/quickjs-wasmfile-release-sync/wasm')),
@@ -1887,17 +1901,7 @@ app.whenReady().then(async () => {
       // their private-read mark comes along (chat-server.ts `wordsFrom`; a throw counts as words from one not known).
       wordsFrom: (companyId, conversationId, messages) => tomari.wordsFrom(companyId, conversationId, messages),
       privateMarks,
-      stepWriteArea: (companyId, conversationId) => {
-        // とまり's finishing started without a press (stage 2a, D-N5): only inside its folder, or nowhere when it writes
-        // no files. Not knowable: no area (its turn still has no shell: turn.ts counts that as held).
-        const finishing = tomari.finishing(conversationId)
-        // Its file reads stay in the company folder too (`reads: ['']`): outside text it was made from cannot send it to ~/.ssh.
-        if (finishing?.enforced) return Promise.resolve(finishing.folder ? { within: finishing.folder, reads: [''] } : { nowhere: true as const, reads: [''] })
-        const job = aiTurnClaims.jobWriteArea(conversationId)
-        // An outside work's run writes nowhere on this PC (its one draft goes through the work's route).
-        if (!job && aiTurnClaims.outsideWorkOf(conversationId)) return Promise.resolve({ nowhere: true as const, reads: [] })
-        return job ? Promise.resolve(job) : stepWriteAreas.areaOf(companyId, conversationId)
-      },
+      stepWriteArea: writeAreaOfConsultation,
     }))
     chatServerInfo = { port: result.port, authToken: result.authToken }
     chatTurns = result.turns

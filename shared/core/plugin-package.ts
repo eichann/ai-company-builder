@@ -12,7 +12,7 @@ import {
 } from './plugin-declaration'
 import { MEETING_TYPE } from './minutes'
 import { computeProblems } from './plugin-compute-declaration'
-import { programProblems } from './plugin-program-declaration'
+import { programProblems, programToolName } from './plugin-program-declaration'
 import { sheetsProblems } from './plugin-sheets-declaration'
 import { documentsProblems } from './plugin-documents-declaration'
 import { handedTypes, handsProblems } from './plugin-hands-declaration'
@@ -115,6 +115,7 @@ export function validatePluginPackage(input: {
     const bridgeTypes = manifest.hands?.bridge !== undefined ? new Set(handedTypes(manifest, 'bridge').keys()) : null
     errors.push(...computeProblems(manifest.compute, manifest.ui?.bridge ?? null, manifest.types, bridgeTypes, input.functions ?? {}))
     errors.push(...programProblems(manifest.programs, input.programs ?? {}))
+    for (const name of Object.keys(manifest.programs ?? {})) if (programToolName(manifest.id, name) === null) errors.push(`プログラム「${name}」: プラグインの id と合わせて長すぎて、AI の道具にできません（短くしてください）`)
     errors.push(...sheetsProblems(manifest.sheets, owned))
     errors.push(...documentsProblems(manifest.documents, manifest.ui?.bridge ?? null, owned, handedTypes(manifest, 'bridge'), manifest.compute ?? {}, input.pages ?? {}))
     if (input.mapping != null) errors.push(...mappingMoneyProblems(manifest, owned, input.mapping))
@@ -357,6 +358,7 @@ function flowProblems(manifest: PluginManifest, owned: Record<string, TypeDefini
     if (step.creates && step.start === 'person' && step.tools.includes('records') && !step.creates.includes('task')) errors.push(`手順「${name}」の creates に task も書いてください（自動で進んだ時は、用意した物を「やること」にまとめて渡します）`)
     for (const c of step.creates ?? []) if (!typeOf(c)) errors.push(`手順「${name}」の creates「${c}」は、このプラグインの types にも本体の型にもありません`)
     for (const c of step.computes ?? []) if (!Object.prototype.hasOwnProperty.call(manifest.compute ?? {}, c)) errors.push(`手順「${name}」の computes「${c}」は、compute にない業務の関数です`)
+    if (step.programs?.length && !step.tools.includes('records')) errors.push(`手順「${name}」の programs は、tools に records が要ります`)
     for (const c of step.programs ?? []) if (!Object.prototype.hasOwnProperty.call(manifest.programs ?? {}, c)) errors.push(`手順「${name}」の programs「${c}」は、programs にないプログラムです`)
     // The plugin's own procedure is always there, also when a company may use its Skill instead.
     if (!stepFiles.includes(step.procedure.default)) errors.push(`手順「${name}」の手順書 ${step.procedure.default} が包みにありません`)

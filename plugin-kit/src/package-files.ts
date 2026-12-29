@@ -139,7 +139,8 @@ export function readPackageFolder(dir: string): PackageFiles {
     if (name === 'scripts') { problem('scripts/ は置けません（包みはプログラムを持ちません）'); continue }
     problem(`${name}: 包みに置けるのは plugin.yaml・mapping.yaml・types/・steps/・functions/・programs/・ui/・signature.yaml だけです`)
   }
-  if (uiBytes > SHELF_LIMITS.uiBytes) problem('ui/ が合わせて 10 MB を超えています')
+  const programBytes = out.files.filter(f => f.path.startsWith('programs/')).reduce((n, f) => n + f.bytes.length, 0)
+  if (uiBytes + programBytes > SHELF_LIMITS.uiBytes) problem('ui/ と programs/ が合わせて 10 MB を超えています')
   if (out.manifest === null) problem('plugin.yaml がありません')
   return out
 }

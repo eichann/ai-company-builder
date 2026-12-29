@@ -85,6 +85,7 @@ async function readPackage(root: string, dir: string): Promise<{ package: Plugin
   const ui: string[] = []
   const pages: Record<string, string> = {}
   let uiBytes = 0
+  let programBytes = 0
   const text = async (rel: string, inV1: boolean): Promise<string> => {
     const bytes = await readSmallBytes(join(base, rel))
     const t = bytes.toString('utf8')
@@ -149,6 +150,8 @@ async function readPackage(root: string, dir: string): Promise<{ package: Plugin
       for (const f of entries) {
         if (!PROGRAM_FILE_RE.test(`programs/${f}`)) throw new ShelfProblem('programs/ holds only <name>.js files')
         const bytes = await readSmallBytes(join(base, 'programs', f), MAX_PROGRAM_BYTES)
+        // One budget with the screens: the app refuses a package over 12 MB whole (features/plugins/protocol.ts).
+        programBytes += bytes.length
         all.push({ path: `programs/${f}`, bytes })
         programs[`programs/${f}`] = bytes.toString('utf8')
       }
@@ -159,6 +162,7 @@ async function readPackage(root: string, dir: string): Promise<{ package: Plugin
     throw new ShelfProblem('unexpected file in the package (only plugin.yaml, mapping.yaml, types/, steps/, functions/, programs/, ui/ and signature.yaml)')
   }
   if (manifest === null) throw new ShelfProblem('plugin.yaml is missing')
+  if (uiBytes + programBytes > MAX_UI_BYTES) throw new ShelfProblem('ui/ and programs/ together are over 10 MB')
   const hash = createHash('sha256')
   for (const [path, t] of v1) hash.update(path).update('\0').update(t).update('\0')
   return {

@@ -129,12 +129,12 @@ function company() {
   return { root, put, checkout }
 }
 
-function programs(privates: readonly string[] | null = []) {
-  return createPluginPrograms({ source: async () => JOIN, privateFolders: async () => privates, run })
+function programs(privates: readonly string[] | null = [], area: () => string | { nowhere: true } | null = () => null) {
+  return createPluginPrograms({ source: async () => JOIN, privateFolders: async () => privates, run, writeArea: async () => area() })
 }
 
 const call = (root: string, files: string[], seen: string[] = []): ProgramCall =>
-  ({ companyId: 'c', companyRoot: root, pluginId: 'p', program: PROGRAM, input: { files }, onPrivateRead: f => seen.push(f) })
+  ({ companyId: 'c', conversationId: 'conv', companyRoot: root, pluginId: 'p', program: PROGRAM, input: { files }, onPrivateRead: f => seen.push(f) })
 
 test('what is made goes under the .personal of the first file department, in order, and the same run again finds it', async () => {
   const c = company()
@@ -165,7 +165,7 @@ test('a private folder file keeps what is made inside that folder, and marks the
 test('two private folders are not mixed; a folder taken away, or unknown readers, is not read', async () => {
   const c = company()
   c.checkout('甲'); c.put('甲/a.txt'); c.checkout('乙'); c.put('乙/b.txt'); c.put('営業/c.txt')
-  for (const [privates, files] of [[['甲', '乙'], ['甲/a.txt', '乙/b.txt']], [[], ['甲/a.txt']], [null, ['営業/c.txt']]] as const) {
+  for (const [privates, files] of [[['甲', '乙'], ['甲/a.txt', '乙/b.txt']], [[], ['甲/a.txt']], [[], ['甲\\a.txt']], [null, ['営業/c.txt']]] as const) {
     assert.equal((await programs(privates)(call(c.root, [...files]))).outcome, 'refused')
   }
   assert.equal(fs.existsSync(path.join(c.root, '甲/.personal')), false)
@@ -220,4 +220,27 @@ test('a program is a tool only in a turn that may write, and is asked for again 
     assert.equal(JSON.parse(await acting.made.execute('p__run-join', { files: ['営業/a.txt'] })).outcome, 'refused')
   }
   assert.deepEqual(acting.ran, ['join'])
+})
+
+test("a step's consultation writes only inside its deliverable folder; where it may write unknown, nothing runs", async () => {
+  const c = company()
+  c.put('営業/a.txt'); c.checkout('営業/限定'); c.put('営業/限定/b.txt')
+  const got = await programs([], () => '経費')(call(c.root, ['営業/a.txt']))
+  assert.equal(got.outcome, 'made')
+  if (got.outcome === 'made') assert.ok(got.files[0].startsWith('営業/.personal/経費/作ったファイル/'), got.files[0])
+  // A private folder's file would be kept inside that folder, which is not the step's place: both cannot hold.
+  assert.equal((await programs(['営業/限定'], () => '経費')(call(c.root, ['営業/限定/b.txt']))).outcome, 'refused')
+  assert.equal((await programs([], () => ({ nowhere: true }))(call(c.root, ['営業/a.txt']))).outcome, 'refused')
+  assert.equal((await programs([], () => { throw new Error('unknown') })(call(c.root, ['営業/a.txt']))).outcome, 'refused')
+  assert.equal(fs.existsSync(path.join(c.root, '営業/限定/.personal')), false)
+})
+
+test('the number of files made is judged outside the program', async () => {
+  const got = await answer(`
+    const six = Array.from({ length: 6 }, (_, i) => ({ name: i + '.txt', data: new Uint8Array([1]) }))
+    let asked = 0
+    // Says none when the driver asks how many, six after.
+    return { files: new Proxy(six, { get: (a, k) => k === 'length' && asked++ === 0 ? 0 : Reflect.get(a, k) }) }
+  `)
+  assert.equal(got.ok === false && got.reason, 'output')
 })
