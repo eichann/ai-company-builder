@@ -40,7 +40,7 @@ export interface PluginProgramsDeps {
   writeArea: (companyId: string, conversationId: string) => Promise<string | WriteArea | null>
   /**
    * Null: a person is in this consultation. Else nobody is (words from outside may be steering the AI), and these are
-   * the files of its record: with its own deliverables, all a program may be handed.
+   * the files linked to its record: with what is in the step's deliverable folder, all a program may be handed.
    */
   unattendedFiles: (conversationId: string) => readonly string[] | null
 }
@@ -106,7 +106,7 @@ export function createPluginPrograms(deps: PluginProgramsDeps) {
         const rel = normalizeRepoPath(asked)
         if (rel === null) return { error: `${at}${UNREADABLE.place}` }
         const linked = deps.unattendedFiles(call.conversationId)
-        if (linked !== null && !ofTheRun(rel, linked, area)) return { error: `${at}ファイルは、人がいない回では使えません（使えるのは、その記録につながったファイルと、この回の保存先のファイルだけです）。` }
+        if (linked !== null && !ofTheRun(rel, linked, area)) return { error: `${at}ファイルは、人がいない回では使えません（使えるのは、その記録につながったファイルと、手順の保存先フォルダのファイルです）。` }
         const folderAsked = rel.split('/').slice(0, -1).join('/')
         // Who may read it is settled before a byte is read: a checkout of its own the server does not list for this member
         // (a private folder taken away, still on this PC) is not read.

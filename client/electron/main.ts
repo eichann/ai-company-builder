@@ -158,8 +158,7 @@ import { createPluginBridgeApi, registerPluginBridgeIpc } from './features/plugi
 import { fieldsOfRecordAnswer } from '../shared/screen-events'
 import { createPluginRuns } from './features/plugin-steps/runs'
 import { createPluginDocuments } from './features/plugins/documents'
-import { createPluginPrograms } from './features/plugins/programs'
-import { createProgramRunner } from './features/plugins/program-process'
+import { wirePluginPrograms } from './features/plugins/wire-programs'
 import { createParagraphRewrites, registerParagraphRewritesIpc } from './features/plugins/paragraph-rewrites'
 import { createPluginFileServer } from './features/plugins/protocol'
 import { registerPluginScreensIpc } from './features/plugins/screens'
@@ -1739,19 +1738,14 @@ function writeAreaOfConsultation(companyId: string, conversationId: string) {
 }
 
 // A business plugin's programs (features/plugins/programs.ts): the plugin's verified file, run in a process of its own.
-const runPluginProgram = createPluginPrograms({
-  source: async (companyId, plugin, file) => (await pluginFiles.file(companyId, plugin, file))?.toString('utf8') ?? null,
-  privateFolders: async companyId => {
-    const mine = await browserPrivateFolders.mine(companyId)
-    return mine.success ? mine.folders.map(f => f.path) : null
-  },
+const runPluginProgram = wirePluginPrograms({
+  files: pluginFiles,
+  privateFolders: browserPrivateFolders,
   writeArea: writeAreaOfConsultation,
-  // A run this app holds, or とまり's finishing started without a press: nobody is there.
-  unattendedFiles: conversationId => aiTurnClaims.runsConversation(conversationId) || tomari.finishing(conversationId)?.enforced ? aiTurnClaims.pluginStepRunFiles(conversationId) : null,
-  run: createProgramRunner({
-    start: () => forkProgramProcess(path.join(__dirname, 'program-child.js')),
-    wasm: async () => fs.promises.readFile(createRequire(import.meta.url).resolve('@jitl/quickjs-wasmfile-release-sync/wasm')),
-  }),
+  runs: aiTurnClaims,
+  finishing: conversationId => tomari.finishing(conversationId),
+  start: () => forkProgramProcess(path.join(__dirname, 'program-child.js')),
+  wasm: async () => fs.promises.readFile(createRequire(import.meta.url).resolve('@jitl/quickjs-wasmfile-release-sync/wasm')),
 })
 
 startup.mark('main.wired')
