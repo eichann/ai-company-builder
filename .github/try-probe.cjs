@@ -19,4 +19,15 @@ if (process.env.MODE === 'cache') {
   require.cache.electron.exports = new Proxy(electron, { get: (t, k) => (k === 'BrowserWindow' ? Quiet : t[k]), getOwnPropertyDescriptor: (t, k) => Reflect.getOwnPropertyDescriptor(t, k) })
 }
 if (process.env.MODE === 'set') { try { electron.BrowserWindow = Quiet; console.log('[probe] set took', electron.BrowserWindow === Quiet) } catch (e) { console.log('[probe] set threw', e.message) } }
+if (process.env.MODE === 'hooks') {
+  globalThis.__e = new Proxy({}, { get: (_t, k) => (k === 'BrowserWindow' ? Quiet : electron[k]) })
+  const source = `const e = globalThis.__e; export default e; ${Object.keys(electron).map(k => `export const ${k} = e.${k};`).join(' ')}`
+  try {
+    Module.registerHooks({
+      resolve: (spec, ctx, next) => (spec === 'electron' ? { url: 'acb-try:electron', shortCircuit: true } : next(spec, ctx)),
+      load: (url, ctx, next) => (url === 'acb-try:electron' ? { format: 'module', source, shortCircuit: true } : next(url, ctx)),
+    })
+    console.log('[probe] hooks registered; keys', Object.keys(electron).length)
+  } catch (e) { console.log('[probe] hooks threw', e.message) }
+}
 globalThis.__real = Real
