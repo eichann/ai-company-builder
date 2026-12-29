@@ -159,7 +159,7 @@ const HELD_APART_FRAMES_SCRIPT = `(() => {
       if (!el.matches('iframe, frame, object, embed') || el.contentDocument) continue
       const src = el.getAttribute('src') || ''
       const kind = el.hasAttribute('srcdoc') ? 'srcdoc' : src === '' ? 'none' : /^about:/i.test(src) ? 'about' : /^data:/i.test(src) ? 'data' : /^blob:/i.test(src) ? 'blob' : /^https:|^\\/\\//i.test(src) ? 'https' : 'other'
-      const sandbox = !el.hasAttribute('sandbox') ? 'no' : el.sandbox.contains('allow-same-origin') ? 'same-origin' : el.sandbox.contains('allow-scripts') ? 'scripts-apart' : 'apart'
+      const sandbox = el.hasAttribute('sandbox') ? 'yes' : 'no'
       const box = el.getBoundingClientRect(), style = getComputedStyle(el)
       const size = box.width <= 1 || box.height <= 1 || style.display === 'none' || style.visibility === 'hidden' ? 'zero' : 'drawn'
       found.push('src=' + kind + ' sandbox=' + sandbox + ' size=' + size)
