@@ -883,7 +883,7 @@ function parseAnswerBody(v: Record<string, unknown>, kind: keyof typeof KEYS, ct
       const at = e ? { ref: e.ref } : { words: (v.words as string).trim() }
       const date = v.date ?? null, amount = v.amount ?? null
       if (date !== null && !(typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date))) return { problem: 'row' }
-      if (amount !== null && !(typeof amount === 'number' && Number.isFinite(amount) && amount >= 0)) return { problem: 'row' }
+      if (amount !== null && !(typeof amount === 'number' && Number.isFinite(amount))) return { problem: 'row' }
       return date === null && amount === null ? { problem: 'row' } : { answer: { do: 'keep_row', ...at, date, amount } }
     }
     case 'type': {
@@ -1285,7 +1285,9 @@ export const BROWSER_BROWSE_CARD_WORDS = {
   /** A value the app read off the page itself, where the AI pointed. */
   readFrom: (text: string, line: string) => `${text}（画面の行：「${line}」）`,
   fileLost: 'サイトのファイルは受け取れませんでした',
-  kept: (n: number) => `受け取ったファイル${n}件を、あなただけのフォルダに置きました（7日を過ぎると、次に AI がサイトを使うときに消えます）`,
+  keptRows: (n: number) => `一覧の行の画像${n}件を、このPCのアプリの中に置きました（ここからは開けません。送る作業に添付できます。7日で使えなくなります）`,
+  rowAmountUnsure: '行の画像の金額は、AI の読みです（行にほかの数もあります）。サイトの画面で確かめてください',
+  kept: (n: number) => `受け取ったファイル${n}件を、このPCのアプリの中に置きました（ここからは開けません。送る作業に添付できます。7日で使えなくなります）`,
   /** A number the app counted in a file the site handed out. */
   countedIn: (text: string, line: string) => `${text}（${line}）`,
   toldAi: '「頼んだもの」のうち、数字と日付は相談の AI にも渡しました。番号と画面の行は渡していません。',
@@ -1312,6 +1314,8 @@ export function browseCard(input: {
   fileLost?: boolean
   /** How many files of the site's now lie in the member's own folder. */
   kept?: number
+  keptRows?: number
+  rowAmountUnsure?: boolean
   /** They were counted in a file, not read off the page. */
   counted?: boolean
   /** Two rows had the number that was asked for (`BROWSER_BROWSE_WORDS.twice`). */
@@ -1345,7 +1349,7 @@ export function browseCard(input: {
     ],
     checks: [],
     // A number the app counted: `note` would be untrue of it, and what the consultation AI was told is no warning.
-    notes: [...(input.counted || input.reading ? [] : [C.note]), ...(input.counted ? [] : told), ...(input.fileLost ? [C.fileLost] : []), ...(input.kept ? [C.kept(input.kept)] : []), ...(aside ? [] : frames)],
+    notes: [...(input.counted || input.reading ? [] : [C.note]), ...(input.counted ? [] : told), ...(input.fileLost ? [C.fileLost] : []), ...(input.kept ? [C.kept(input.kept)] : []), ...(input.keptRows ? [C.keptRows(input.keptRows)] : []), ...(input.rowAmountUnsure ? [C.rowAmountUnsure] : []), ...(aside ? [] : frames)],
     ...(asides.length > 0 ? { asides } : {}),
   }
 }

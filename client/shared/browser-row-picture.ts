@@ -28,7 +28,9 @@ export const browserRowScript = (at: RowAt): string => `(() => {${FIELD_HEADING_
   } else {
     const el = (window.__acbBrowse || [])[at.ref]
     if (!el || !el.isConnected) return 'null'
-    row = el.closest(ROW) || el
+    row = el.closest(ROW)
+    // One row and nothing else: not a box outside any, nor one that holds rows of its own.
+    if (!row || row.querySelector(ROW)) return 'null'
   }
   row.scrollIntoView({ block: 'center', inline: 'nearest' })
   const box = el => { const r = el.getBoundingClientRect(); return [r.left, r.top, r.width, r.height] }
@@ -67,14 +69,27 @@ export interface RowClaim { date: string | null; amount: number | null }
 
 const DAY = /(?<!\d)(?:(\d{4})\s*[-/.年]\s*)?(\d{1,2})\s*[/月]\s*(\d{1,2})日?(?!\d)|(?<!\d)(\d{4})[-.](\d{1,2})[-.](\d{1,2})(?!\d)/g
 
-/** Both, where given, stand in the row's own words. A number that is a day's is no amount. */
-export function rowSays(text: string, claim: RowClaim): boolean {
-  if (claim.date === null && claim.amount === null) return false
+// A number standing as a word of its own, its sign and its yen with it: never part of a card number, a code or a name.
+const AMOUNT = /^([-−▲△]?)¥?([-−]?)(\d+(?:\.\d+)?)円?$/
+
+function amountsIn(plain: string): number[] {
+  const words = plain.replace(DAY, ' ').replace(/\d{4}(?: \d{4}){2,}/g, ' ').replace(/([-−▲△¥])\s+(?=[¥\d])/g, '$1').split(/[\s|、。:]+/)
+  return words.flatMap(word => { const m = AMOUNT.exec(word); return m ? [(m[1] || m[2] ? -1 : 1) * Number(m[3])] : [] })
+}
+
+/**
+ * Both, where given, stand in the row's own words: null if not. `sure`: the row has no other number the amount could be
+ * taken for; with a balance or a number of something beside it, which one is the amount is the AI's reading.
+ */
+export function rowSays(text: string, claim: RowClaim): { sure: boolean } | null {
+  if (claim.date === null && claim.amount === null) return null
   const plain = text.normalize('NFKC').replace(/(?<=\d),(?=\d{3})/g, '')
   const days = [...plain.matchAll(DAY)].map(m => ({ year: m[1] ?? m[4], month: Number(m[2] ?? m[5]), day: Number(m[3] ?? m[6]) }))
   if (claim.date !== null) {
     const [year, month, day] = claim.date.split('-').map(Number)
-    if (!days.some(d => d.month === month && d.day === day && (d.year === undefined || Number(d.year) === year))) return false
+    if (!days.some(d => d.month === month && d.day === day && (d.year === undefined || Number(d.year) === year))) return null
   }
-  return claim.amount === null || (plain.replace(DAY, ' ').match(/\d+(\.\d+)?/g) ?? []).some(n => Number(n) === claim.amount)
+  if (claim.amount === null) return { sure: true }
+  const amounts = amountsIn(plain)
+  return amounts.includes(claim.amount) ? { sure: amounts.length === 1 } : null
 }

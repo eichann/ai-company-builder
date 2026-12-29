@@ -3,20 +3,17 @@
 // and size holding zeros — to put into the page's file field. The page never holds the real content; what is sent is
 // built from the copy (browser-attach.ts) and goes only with the person's press on the card that shows it.
 //
-// Where a file may come from: inside the company folder, downloaded on this PC, a regular file with one name, no link on
-// the way, not inside `.git`, at most 10 MB, at most 8 per run. The copy is read bound to the checked location
-// (verified-files.ts): a link swapped in meanwhile, or a hard link, is refused.
+// Where a file may come from: company-file.ts (`readCompanyFile`), at most 10 MB, at most 8 per run.
 
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
-import { normalizeRepoPath, lookalikeKey, pathKey } from '../../../../shared/core/paths'
+import { pathKey } from '../../../../shared/core/paths'
 import { isAttachFileName } from '../../../../shared/core/attach-limits'
 import { attachContentType, BROWSER_ATTACH_LIMITS, type AttachedFile } from '../../../shared/browser-attach'
-import { linkOnTheWay } from '../../file-guards'
+import { readCompanyFile } from '../../company-file'
+import { isKeptRef, type KeptReader } from '../../../shared/browser-kept'
 import { deepestPrivateCopy, deepestPrivateFolder } from '../../private-origin'
-import { notDownloadedFolderFor } from '../../sync/not-downloaded'
-import { withVerifiedFile } from '../../verified-files'
 
 /** Why a file cannot go: each read as the operator's fixed words, never with the path. */
 export type AttachRefusal = 'place' | 'not-downloaded' | 'not-file' | 'too-large' | 'too-many' | 'moved' | 'offline' | 'not-listed'
@@ -118,35 +115,23 @@ export interface RunAttachments {
 }
 
 /** `tempRoot`: a folder of main's own (not the company folder); each run makes and removes one folder inside it. */
-export function createRunAttachments(deps: { companyRoot: string | null; tempRoot: string; readers: PrivateReaders; picked?: PickedCopy }): RunAttachments {
+export function createRunAttachments(deps: { companyRoot: string | null; tempRoot: string; readers: PrivateReaders; picked?: PickedCopy; /** A file the app kept, named by its reference (keep-received.ts). */ kept?: KeptReader }): RunAttachments {
   const fields = new Map<string, AttachedFile>()
   let prepared = 0
   let dir: string | null = null
 
   async function read(companyPath: string): Promise<AttachedFile | AttachRefusal> {
-    const rel = normalizeRepoPath(companyPath)
-    // Not inside `.git`, nor in the backup history (`.backups/` may hold copies of private folders' files).
-    if (rel === null || rel === '' || rel.split('/').some(seg => lookalikeKey(seg) === '.git' || lookalikeKey(seg) === '.backups')) return 'place'
-    if (deps.companyRoot === null) return 'place'
-    const root = deps.companyRoot
-    const target = path.join(root, ...rel.split('/'))
-    if (notDownloadedFolderFor(target) !== null) return 'not-downloaded'
-    try {
-      return await withVerifiedFile(target, async (handle, stat) => {
-        // Looked at while the file is open: the real location cannot change meanwhile (withVerifiedFile reads it again
-        // after), so a link put on the way before the open and taken away after is still seen.
-        if (await linkOnTheWay(root, rel)) return 'place' as const
-        if (stat.size > BROWSER_ATTACH_LIMITS.fileBytes) return 'too-large' as const
-        const bytes = new Uint8Array(await handle.readFile())
-        if (bytes.length > BROWSER_ATTACH_LIMITS.fileBytes || bytes.length !== stat.size) return 'moved' as const
-        const name = rel.split('/').pop() as string
-        const folder = rel.split('/').slice(0, -1).join('/')
-        return { name, type: attachContentType(name), bytes, sha256: createHash('sha256').update(bytes).digest('hex'), folder, modified: stat.mtime.toISOString(), changed: stat.ctime.toISOString() }
-      })
-    } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code
-      return code === 'ENOENT' || code === 'ENOTDIR' || (error instanceof Error && error.message.startsWith('Not a file')) ? 'not-file' : 'moved'
+    if (isKeptRef(companyPath)) {
+      const own = await deps.kept?.(companyPath, BROWSER_ATTACH_LIMITS.fileBytes) ?? 'not-file'
+      if (typeof own === 'string') return own
+      const sha256 = createHash('sha256').update(own.bytes).digest('hex')
+      // It is in no folder of the company's: where it came from is said instead.
+      return { name: own.name, type: attachContentType(own.name), bytes: own.bytes, sha256, folder: '', modified: own.modified, from: `このPCに受け取った物（${own.host === 'made' ? '受け取った物から作成' : own.host}）` }
     }
+    const got = await readCompanyFile(deps.companyRoot, companyPath, BROWSER_ATTACH_LIMITS.fileBytes)
+    if (typeof got === 'string') return got
+    const { name, folder, bytes, modified, changed } = got
+    return { name, type: attachContentType(name), bytes, sha256: createHash('sha256').update(bytes).digest('hex'), folder, modified, changed }
   }
 
   /** The private folders, asked once per run (the first file that needs them). */

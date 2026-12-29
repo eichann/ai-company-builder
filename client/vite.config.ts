@@ -41,6 +41,11 @@ export default defineConfig(({ command }) => ({
           },
         },
       },
+      // A plugin's program runs in this process of its own (features/plugins/program-process.ts).
+      {
+        entry: 'electron/program-child.ts',
+        vite: { build: { outDir: 'dist-electron' } },
+      },
       {
         entry: 'electron/preload.ts',
         onstart(args) {

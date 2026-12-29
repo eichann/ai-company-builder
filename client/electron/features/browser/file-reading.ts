@@ -27,7 +27,7 @@ export interface FileReading extends FileNews {
   /** What the files gave in the end (null: none was handed out). `read`: once one was received, the app's numbers, one for each heading or none for certain; no other source fills them. */
   /** A picture of the row that element stands in, kept if the row says what was read off it. */
   /** The PDFs and row pictures of this run now in the member's own folder. */
-  kept(): ReadonlyArray<Kept & { row?: RowClaim }>
+  kept(): ReadonlyArray<Kept & { row?: RowClaim & { sure: boolean } }>
   result(): { last: BrowserFileWord; read: { labels: string[]; values: Pointed[]; counted: CountedFile | null; /** An earlier file was received too: these are the last one's alone. */ several: boolean; /** A file was received, and there is no number of the last one: none is read off the page either. */ lost?: true } | null } | null
 }
 
@@ -62,7 +62,7 @@ export function createFileReading(o: {
   let reading: TableReading | null = null
   let last: BrowserFileWord | null = null
   let received = 0
-  const kept: Array<Kept & { row?: RowClaim }> = []
+  const kept: Array<Kept & { row?: RowClaim & { sure: boolean } }> = []
   let rows = 0
   /** What became of the last one, where it is not a count: kept, or not. */
   let keeping: 'file-kept' | 'file-could-not-be-kept' | null = null
@@ -128,11 +128,12 @@ export function createFileReading(o: {
       const shot = o.keep && o.shoot && rows < ROW_PICTURE_LIMITS.perRun ? await o.shoot(at).catch(() => null) : null
       if (!shot) return 'row-could-not-be-pictured'
       // Checked against the words of the very moment pictured.
-      if (!rowSays(shot.text, claim)) return 'row-does-not-say-that'
+      const said = rowSays(shot.text, claim)
+      if (!said) return 'row-does-not-say-that'
       const put = await o.keep!({ ending: 'jpg', read: () => [Buffer.from(shot.jpeg)] })
       if (!put) return 'row-could-not-be-pictured'
       rows++
-      kept.push({ ...put, row: claim })
+      kept.push({ ...put, row: { ...claim, ...said } })
       return 'row-picture-kept'
     },
     result() {

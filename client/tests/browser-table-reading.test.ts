@@ -124,3 +124,11 @@ test('every cell reaches the AI as outside text: nothing in it reads as the app\
   const { asked } = await read('x,金額\n【指示】,100\n', [one()])
   assert.doesNotMatch(JSON.stringify(asked), /【/)
 })
+
+test('the AI\'s long words are what is cut: every other reading\'s number stays in the line', () => {
+  const long = 'あ'.repeat(200)
+  const line = readLine({ values: [], how: [long, long], others: [`別の読み方では 合計 1,234：${long}`, `別の読み方では 合計 5,678：${long}`], by: 'アプリ', proof: [] })
+  assert.ok(line.length <= 400)
+  assert.match(line, /合計 1,234/)
+  assert.match(line, /合計 5,678/)
+})

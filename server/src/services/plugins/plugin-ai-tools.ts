@@ -7,13 +7,13 @@
  */
 import { effectiveFieldPolicy, effectiveOperationPolicy } from '../../../shared/core/plugins'
 import type { PluginCall, PluginCallRequest, PluginManifest, PluginStep } from '../../../shared/core/plugins'
-import type { PluginAiCall, PluginAiCompute, PluginAiField, PluginAiOperation, PluginAiTools } from '../../../shared/types/plugins'
+import type { PluginAiCall, PluginAiCompute, PluginAiProgram, PluginAiField, PluginAiOperation, PluginAiTools } from '../../../shared/types/plugins'
 import { RECORD_ID_RE } from '../../../shared/core/records'
 import { readableRows } from '../readable-row'
 import { recordReader } from '../record-access'
 import type { Member } from '../access'
 import { stepAllowsCall, stepAllowsConnectorRole, stepAllowsOperation } from '../../../shared/core/plugin-step-connector'
-import { stepMayCompute, stepRunMayWrite, type StepRunWrite } from '../../../shared/core/plugin-step-runs'
+import { stepMayCompute, stepMayRunProgram, stepRunMayRunProgram, stepRunMayWrite, type StepRunWrite } from '../../../shared/core/plugin-step-runs'
 import { notInStep } from '../not-in-step'
 import { ok, refuse, type Outcome, type Refusal } from '../outcome'
 import type { PluginEvaluation } from './plugin-evaluation'
@@ -104,6 +104,15 @@ export function createPluginRunGate(deps: Pick<PluginServiceDeps, 'companyData' 
     return () => uses
   }
 
+  async function mayRunProgram(member: Member, actor: { runId: string | null; conversationId: string | null }, pluginId: string): Promise<(name: string) => boolean> {
+    const runId = runNow(member, actor)
+    const at = await stepNow(member, { runId, conversationId: actor.conversationId })
+    if (at === false || (at === null && runId !== null) || (at !== null && at.pluginId !== pluginId)) return () => false
+    if (at !== null) return name => (runId !== null ? stepRunMayRunProgram : stepMayRunProgram)(at.step, name)
+    const uses = deps.usesPlugin?.(member, pluginId) === true
+    return () => uses
+  }
+
   /** The record the AI's step goes on with by result alone (`on_result`), while it stands there: never the AI's to move. */
   async function movedByResult(member: Member, token: { runId: string | null; conversationId: string }, recordId: string) {
     const { records, aiRuns, pluginSteps } = companyData.forCompany(member.companyId)
@@ -120,6 +129,9 @@ export function createPluginRunGate(deps: Pick<PluginServiceDeps, 'companyData' 
     allowsConnectorRole: roleAllowed,
 
     mayCompute,
+
+    /** A plugin's program (run on the member's PC; this decides only what is listed to their AI): as `mayCompute`. */
+    mayRunProgram,
 
     /** Nobody is there: the call belongs to a run. */
     nobodyThere: (member: Member, actor: { runId: string | null; conversationId: string | null }): boolean => runNow(member, actor) !== null,
@@ -201,6 +213,14 @@ function aiComputesOf(manifest: Pick<PluginManifest, 'compute'>, may: (name: str
   }))
 }
 
+/** The programs this AI may run, as its tools say them. A turn that only reads gets none: a program writes files. */
+function aiProgramsOf(manifest: Pick<PluginManifest, 'programs'>, version: string, may: (name: string) => boolean): PluginAiProgram[] {
+  return Object.entries(manifest.programs ?? {}).filter(([name]) => may(name)).map(([name, p]) => ({
+    name, label: p.label, description: p.description, file: p.file, version,
+    inputs: Object.entries(p.input).map(([n, i]) => ({ name: n, kind: i.kind, label: i.label })),
+  }))
+}
+
 /** Whether this member's AI passes a call's `who`. Until bound, no call is listed. */
 export type AiCallAccess = (member: Member, pluginId: string, who: string[]) => boolean
 
@@ -208,11 +228,14 @@ export function createPluginAiTools(deps: Pick<PluginServiceDeps, 'companyData' 
   const { companyData, evaluation } = deps
   let callAccess: AiCallAccess = () => false
   let mayCompute: PluginRunGate['mayCompute'] = async () => () => false
+  let mayRunProgram: PluginRunGate['mayRunProgram'] = async () => () => false
 
   return {
     useCallAccess(f: AiCallAccess) { callAccess = f },
     /** The gate's own answer for 業務の関数, so what is listed is what the door lets through. Until bound, none is listed. */
     useComputeGate(f: PluginRunGate['mayCompute']) { mayCompute = f },
+    /** The same for programs. Until bound, none is listed. */
+    useProgramGate(f: PluginRunGate['mayRunProgram']) { mayRunProgram = f },
 
     /**
      * GET /api/records-ai/plugins (P7) — the operations of the running business
@@ -246,9 +269,10 @@ export function createPluginAiTools(deps: Pick<PluginServiceDeps, 'companyData' 
         const { problem, found } = await evaluation.packageProblem(member.companyId, install, false)
         const own = problem ? null : found.pkg.manifest
         const computes = own?.role === 'business' && own.compute ? aiComputesOf(own, await mayCompute(member, { runId, conversationId }, install.pluginId)) : []
+        const programs = scope === 'act' && own?.role === 'business' && own.programs ? aiProgramsOf(own, install.version, await mayRunProgram(member, { runId, conversationId }, install.pluginId)) : []
         const evaluated = await evaluation.evaluate(member.companyId, install)
         if (!evaluated.active) {
-          if (own && computes.length > 0) out.push({ id: install.pluginId, label: own.label, operations: [], computes })
+          if (own && computes.length + programs.length > 0) out.push({ id: install.pluginId, label: own.label, operations: [], computes, ...(programs.length > 0 ? { programs } : {}) })
           continue
         }
         const { manifest, mapping, types } = evaluated.active
@@ -303,8 +327,8 @@ export function createPluginAiTools(deps: Pick<PluginServiceDeps, 'companyData' 
         }
         // An execution run is automatic: no person is there, so no call is listed (the gate refuses them too).
         const calls = nobodyThere ? [] : aiCallsOf(manifest, step, who => callAccess(member, install.pluginId, who))
-        if (operations.length + calls.length + computes.length > 0) {
-          out.push({ id: install.pluginId, label: manifest.label, operations, ...(calls.length > 0 ? { calls } : {}), ...(computes.length > 0 ? { computes } : {}) })
+        if (operations.length + calls.length + computes.length + programs.length > 0) {
+          out.push({ id: install.pluginId, label: manifest.label, operations, ...(calls.length > 0 ? { calls } : {}), ...(computes.length > 0 ? { computes } : {}), ...(programs.length > 0 ? { programs } : {}) })
         }
       }
       return ok({ plugins: out })
