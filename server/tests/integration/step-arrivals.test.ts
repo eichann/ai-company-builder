@@ -689,6 +689,18 @@ describe('its AI asks a person', () => {
     }
   })
 
+  it('over while its AI was still at work: it asks nobody, and no question is left that an answer would start nothing from', async () => {
+    const q = asks()
+    const b = await begun(ORDER)
+    at(Date.now() + 60_000)
+    await deliver(ORDER, b.number)
+    sweep()
+    expect(rows().find(r => r.id === b.arrivalId).reason).toBe('NEWER')
+    const asked = await q.ask(mika.userId, b.run)
+    expect([asked.status, asked.code]).toEqual([403, 'RUN_CANNOT_WAIT'])
+    expect(db.prepare('SELECT COUNT(*) AS n FROM run_waits WHERE company_id = ? AND run_id = ?').get(CO, b.run.id)).toEqual({ n: 0 })
+  })
+
   it('taken back by its person: over, theirs to do, and nobody is told that it stopped', async () => {
     const q = asks()
     const b = await begun(ORDER)

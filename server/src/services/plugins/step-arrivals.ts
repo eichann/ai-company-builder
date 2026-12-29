@@ -586,6 +586,14 @@ export function createStepArrivals(deps: StepArrivalDeps) {
    */
   let found: { rowId: string; matches: readonly string[] } | null = null
 
+  /** A row just ended: an answer its runs drafted a reply to waits for its person now — the member's own AI would write another. */
+  function leaveDraft(member: Member, row: StepArrivalRow): void {
+    const handle = companyData.forCompany(member.companyId)
+    const interactionId = row.kind === REPLY ? messageOf(handle, row) : null
+    const draft = interactionId && row.recordId ? draftsFor(member, row, row.recordId, handle.aiRuns.idsOn('step-arrival', [row.id])).find(id => handle.records.states([id])[0]?.state === 'draft') : undefined
+    if (interactionId && draft) deps.drafted(member, interactionId, draft)
+  }
+
   const runSubjects: RunSubjects<Refusal> = {
     async resolve(member, subject, step) {
       const row = rowOf(member.companyId, subject.id)
@@ -614,10 +622,7 @@ export function createStepArrivals(deps: StepArrivalDeps) {
       const newer = answer !== null && newerThan(handle, row, answer)
       const as = run.state !== 'done' ? { state: 'stopped' as const, reason: 'RUN_STOPPED' } : newer ? { state: 'stopped' as const, reason: 'NEWER' } : { state: 'done' as const, reason: null }
       if (!handle.stepArrivals.end(row.id, as, clock.now())) return null
-      // An answer it drafted a reply to waits for its person now, with the row's end: the member's AI would write another.
-      const interactionId = newer ? null : answer
-      const draft = interactionId && row.recordId ? draftsFor(member as Member, row, row.recordId, handle.aiRuns.idsOn('step-arrival', [row.id])).find(id => handle.records.states([id])[0]?.state === 'draft') : undefined
-      if (interactionId && draft) deps.drafted(member as Member, interactionId, draft)
+      if (!newer) leaveDraft(member as Member, row)
       return null
     },
     routeRefusal(member, run, route, params) {
@@ -750,7 +755,17 @@ export function createStepArrivals(deps: StepArrivalDeps) {
     givenUp(companyId: string, runId: string): boolean {
       const handle = companyData.forCompany(companyId)
       const run = handle.aiRuns.byId(runId)
-      return run?.subject.kind === 'step-arrival' && handle.stepArrivals.end(run.subject.id, { state: 'stopped', reason: 'TAKEN_BACK' }, clock.now())
+      const row = run?.subject.kind === 'step-arrival' ? rowOf(companyId, run.subject.id) : null
+      if (!run || !row || !handle.stepArrivals.end(row.id, { state: 'stopped', reason: 'TAKEN_BACK' }, clock.now())) return false
+      const member = deps.memberOf(companyId, run.userId)
+      if (member) leaveDraft(member, row)
+      return true
+    },
+
+    /** Whether what the run's AI read is in its person's own mailbox: what it wrote from that is theirs alone until a person sends or answers it. */
+    fromOwnMail(companyId: string, runId: string): boolean {
+      const run = companyData.forCompany(companyId).aiRuns.byId(runId)
+      return run?.subject.kind === 'step-arrival' && rowOf(companyId, run.subject.id)?.kind === REPLY
     },
 
     /** What the draft of this run answers and may go to; null: no run an answer started. */

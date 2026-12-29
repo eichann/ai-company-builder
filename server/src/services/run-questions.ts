@@ -17,6 +17,7 @@
  *   taken back, starts nothing.
  * - **Only words a person has read change hands**: a sent question and its answer go with the work; one not sent yet stays
  *   with the member whose AI wrote it, and the member they stood in for; the AI's own note (`soFar`) with the run's person.
+ *   Written from that member's own mailbox (a run a mail's answer started), it stays with them alone until then.
  *
  * Whom ACB cannot ask — someone who does not use it, a member whose app cannot show it, nobody the AI could name — the
  * work's person asks or looks by themselves and puts the answer in (`answerSelf`, `heard`): it is kept as put in by them,
@@ -72,6 +73,8 @@ export interface RunQuestionDeps {
   timeZoneOf: (companyId: string) => string
   /** The company's own holidays. */
   holidaysOf: (companyId: string) => string[]
+  /** The run's AI read its person's own mailbox: what it wrote is nobody else's to read before a person sends or answers it. */
+  fromOwnMail: (companyId: string, runId: string) => boolean
   /** The work's person gave up on what this run waited for: whether what started the run is over by it (it has no 「もう一度」). In that change's transaction. */
   givenUp: (companyId: string, runId: string) => boolean
   /** Something changed for these members: their apps read again. */
@@ -143,12 +146,13 @@ export function createRunQuestions(deps: RunQuestionDeps) {
   /**
    * The question's words for a member who goes on with the work; null: withheld from them, or erased. Its writer's own
    * always. Another's: once a person sent or answered it, and before that — still the AI's own words, written from what
-   * the writer reads — only for whom the writer stood in, or whoever stands in for the writer. Never with a folder's name they cannot see.
+   * the writer reads — only for whom the writer stood in, or whoever stands in for the writer, and nobody when it was written
+   * from the writer's own mailbox. Never with a folder's name they cannot see.
    */
   function textFor(member: Member, q: RunQuestionRow, wait: RunWaitRow): string | null {
     if (q.question === null || wait.userId === member.userId) return q.question
     const theirs = q.pressedBy !== null || q.state === 'answered'
-      || people(member).some(p => p === wait.userId || deps.stoodInFor(member.companyId, p, q.createdAt) === wait.userId)
+      || (!deps.fromOwnMail(member.companyId, wait.runId) && people(member).some(p => p === wait.userId || deps.stoodInFor(member.companyId, p, q.createdAt) === wait.userId))
     // The name of someone outside is the AI's words too.
     return theirs && !namesHidden(member.companyId, deps.memberOf(member.companyId, wait.userId), member, `${q.question}\n${nameAsked(q.asked) ?? ''}`) ? q.question : null
   }

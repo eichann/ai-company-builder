@@ -48,9 +48,12 @@ export function createRunWaits(deps: RunWaitDeps) {
     return true
   }
 
-  /** The record a run works on: its subject, or the one what happened was about; null: none now. */
-  const workOf = (companyId: string, run: AiRunRow): string | null =>
-    (run.subject.kind === 'step-arrival' ? companyData.forCompany(companyId).stepArrivals.byId(run.subject.id)?.recordId ?? null : run.subject.id)
+  /** The record a run works on: its subject, or the one what happened was about; null: none, also once that is over (no answer would start it again). */
+  function workOf(companyId: string, run: AiRunRow): string | null {
+    if (run.subject.kind !== 'step-arrival') return run.subject.id
+    const row = companyData.forCompany(companyId).stepArrivals.byId(run.subject.id)
+    return row?.state === 'waiting' ? row.recordId : null
+  }
 
   return {
     /** Whether the work stands still for this wait now. */

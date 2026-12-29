@@ -19,7 +19,7 @@ import { join } from 'path'
 import type { FakeGoogle } from '../fakes/google/fake-google'
 import { GOOGLE_SEED } from '../fakes/google/seed'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
-import { stepAsks } from '../helpers/step-asks'
+import { ASKED, stepAsks } from '../helpers/step-asks'
 import { startPracticeGoogle } from '../helpers/practice-google'
 import { addCompany } from '../helpers/company-rows'
 import { MAIL_REPLY_APP_VERSION } from '../../../shared/core/triggers'
@@ -503,6 +503,35 @@ describe('its AI asks a person', () => {
     // The mailbox's read-in is one look; what it brought is weighed on the next.
     await poll()
     expect([await q.withThem(), waits()[0]]).toEqual([[], [record, 'stopped', 'NEWER']])
+  })
+
+  it('taken back after it drafted: the draft is the person\'s to look at, and their own AI writes no other', async () => {
+    const q = stepAsks({ call, db, company: CO, to: tanaka.userId })
+    const { message } = await answeredOnce(ENTRY)
+    const b = await begin()
+    const [to] = (await b.ai('POST', '/outbound-recipients', {})).body.data.recipients
+    expect((await b.ai('POST', '/outbound', { toRefs: [to.ref], subject: 'Re: お伺い', body: 'お送りください。' })).status).toBeLessThan(300)
+    const asked = await q.ask(sato.userId, b.run)
+    expect(await q.takeBack(sato.userId, asked.id)).toBe(200)
+    expect([waits().at(-1)?.slice(1), stateOf(message), await theirAi(message)]).toEqual([['stopped', 'TAKEN_BACK'], 'handled', 409])
+  })
+
+  it('what its AI wrote and nobody sent is its mailbox\'s reader\'s alone: whoever stands in for them does not read it', async () => {
+    const q = stepAsks({ call, db, company: CO, to: owner.userId })
+    const { record } = await answeredOnce(VISIT)
+    const b = await begin()
+    const asked = await q.ask(sato.userId, b.run)
+    expect(asked.status).toBe(201)
+    const day = (n: number) => new Date(Date.now() + n * 24 * HOUR).toISOString().slice(0, 10)
+    db.prepare('INSERT INTO member_absences (company_id, id, user_id, from_day, until_day, delegate_id, set_by, set_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(CO, `away-${++n}`, sato.userId, day(-1), day(1), tanaka.userId, sato.userId, ts())
+    const theirs = async (user: typeof sato.userId) => ((await good(user, 'GET', '/run-questions')).waiting as Json[]).find(w => w.recordId === record)
+    expect((await theirs(sato.userId))?.question).toBe(ASKED)
+    const stoodIn = await theirs(tanaka.userId)
+    // Nor is it offered to them as something the AI goes on with once taken back: what started it is over then.
+    expect([stoodIn?.question, stoodIn?.canSend, stoodIn?.soFar, stoodIn?.aiGoesOn], JSON.stringify(stoodIn)).toEqual([null, false, null, false])
+    expect(await q.takeBack(tanaka.userId, asked.id)).toBe(200)
+    expect([waits().at(-1)?.slice(1), await repliesOf()]).toEqual([['stopped', 'TAKEN_BACK'], []])
   })
 })
 
