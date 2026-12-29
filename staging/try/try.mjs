@@ -216,7 +216,7 @@ function launchApp(source) {
   const vite = path.join(path.dirname(createRequire(path.join(client, 'package.json')).resolve('vite/package.json')), 'bin', 'vite.js')
   start('app', process.execPath, [vite, '--port', String(PORTS.renderer), '--strictPort'], {
     cwd: client,
-    env: appEnv(process.env, { root, home: os.homedir(), nodeDir, branch: labelOf(source), electronDir: t.electron }),
+    env: appEnv(process.env, { root, home: os.homedir(), nodeDir, branch: labelOf(source), electronDir: t.electron, version: readJson(path.join(client, 'package.json'), {}).version }),
   })
 }
 

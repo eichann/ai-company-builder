@@ -126,23 +126,41 @@ function recordAi(http, file) {
 
 /**
  * Windows open without taking the keyboard from whatever the person is doing (restarts after a change
- * included), until `front` is asked for (the owner's launcher does).
+ * included), until `front` is asked for (the owner's launcher does). macOS takes the front when a window
+ * is created shown, so it is made hidden and then shown inactive (measured on a Mac, 2026-12-29).
  */
-function quietWindows(app, BrowserWindow) {
+function quietWindows(electron) {
+  const Real = electron.BrowserWindow
   let front = false
-  app.setActivationPolicy?.('accessory')
-  void app.whenReady().then(() => setTimeout(() => app.setActivationPolicy?.('regular'), 3000))
-  const { show, focus } = BrowserWindow.prototype
-  const appFocus = app.focus.bind(app)
-  BrowserWindow.prototype.show = function () { return front ? show.call(this) : this.showInactive() }
-  BrowserWindow.prototype.focus = function () { if (front) focus.call(this) }
-  app.focus = options => { if (front) appFocus(options) }
-  return () => {
-    front = true
-    app.setActivationPolicy?.('regular')
-    appFocus({ steal: true })
-    for (const win of BrowserWindow.getAllWindows()) if (win.isVisible()) { show.call(win); focus.call(win) }
+  const { show, focus } = Real.prototype
+  const appFocus = electron.app.focus.bind(electron.app)
+  Real.prototype.show = function () { return front ? show.call(this) : this.showInactive() }
+  Real.prototype.focus = function () { if (front) focus.call(this) }
+  electron.app.focus = options => { if (front) appFocus(options) }
+  class Quiet extends Real {
+    static [Symbol.hasInstance](value) { return value instanceof Real }
+    constructor(options = {}) {
+      super(front ? options : { ...options, show: false })
+      if (!front && options.show !== false) this.showInactive()
+    }
   }
+  const bringFront = () => {
+    front = true
+    appFocus({ steal: true })
+    for (const win of Real.getAllWindows()) if (win.isVisible()) { show.call(win); focus.call(win) }
+  }
+  return { Window: Quiet, bringFront }
+}
+
+/** The app's ES modules import `electron` after this preload: give them the same module with one class swapped. */
+function swapWindowClass(electron, Window) {
+  const swapped = new Proxy({}, { get: (_t, name) => (name === 'BrowserWindow' ? Window : electron[name]) })
+  globalThis.__acbTryElectron = swapped
+  const source = `const e = globalThis.__acbTryElectron; export default e; ${Object.keys(electron).map(name => `export const ${name} = e.${name};`).join(' ')}`
+  require('node:module').registerHooks({
+    resolve: (specifier, context, next) => (specifier === 'electron' ? { url: 'acb-try:electron', shortCircuit: true } : next(specifier, context)),
+    load: (url, context, next) => (url === 'acb-try:electron' ? { format: 'module', source, shortCircuit: true } : next(url, context)),
+  })
 }
 
 function commands({ webContents, root, devServerUrl, turns, bringFront }) {
@@ -238,13 +256,17 @@ function listen(net, file, table) {
   return server
 }
 
-function installControl({ app, BrowserWindow, webContents }, { root, env }) {
+function installControl(electron, { root, env }) {
+  const { app, webContents } = electron
   const logs = path.join(root, 'logs')
   fs.mkdirSync(logs, { recursive: true, mode: 0o700 })
   const turns = recordAi(require('node:http'), path.join(logs, 'ai.jsonl'))
-  const bringFront = quietWindows(app, BrowserWindow)
-  // As the installed app names itself to sites (a development run uses the package's name).
-  app.userAgentFallback = app.userAgentFallback.replace(/ \S*ai-company-builder\S*\/(\S+)/i, ' AICompanyBuilder/$1')
+  const { Window, bringFront } = quietWindows(electron)
+  swapWindowClass(electron, Window)
+  // As the installed app names itself to sites (a development run leaves its name out).
+  app.once('ready', () => {
+    if (!app.userAgentFallback.includes('AICompanyBuilder/')) app.userAgentFallback = app.userAgentFallback.replace(' Chrome/', ` AICompanyBuilder/${env.ACB_TRY_VERSION} Chrome/`)
+  })
   // A restart after a change ends the app abruptly: what a login leaves behind is written at once.
   app.on('session-created', ses => {
     let pending = null

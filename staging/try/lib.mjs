@@ -155,7 +155,7 @@ export function adminEnv(env, { root, nodeDir }) {
  * person's, as for the installed app: the AI signs in with their own Claude login and git reads their
  * settings. The preload moves the app's own notion of home and documents into the trial.
  */
-export function appEnv(env, { root, home, nodeDir, branch, electronDir }) {
+export function appEnv(env, { root, home, nodeDir, branch, electronDir, version }) {
   return {
     ...baseEnv(env, { home, nodeDir, extraPath: [path.join(home, '.local', 'bin')] }),
     USER: env.USER ?? '',
@@ -165,6 +165,7 @@ export function appEnv(env, { root, home, nodeDir, branch, electronDir }) {
     ELECTRON_OVERRIDE_DIST_PATH: electronDir,
     ACB_TRY_ROOT: root,
     ACB_TRY_BRANCH: branch,
+    ACB_TRY_VERSION: version,
   }
 }
 
@@ -176,15 +177,24 @@ const quoted = s => `'${s.replace(/'/g, `'\\''`)}'`
  * What the development run starts as "Electron": the real one with the preload, the trial's data folder
  * and a mock keychain, and without `--no-sandbox` (the Vite plugin adds it; the installed app runs its
  * pages sandboxed). `exec` keeps the process the plugin restarts and stops.
+ *
+ * A restart after a change does not wait for the old app to end, and a new one that finds the data folder
+ * still held quits at once, taking the development run with it: so it waits, then ends a holder that stays.
  */
 export function electronStandIn({ root, electronDir, real }) {
   const file = path.join(electronDir, 'Electron.app', 'Contents', 'MacOS', 'Electron')
   fs.mkdirSync(path.dirname(file), { recursive: true })
   fs.writeFileSync(file, [
     '#!/bin/zsh',
+    `lock=${quoted(path.join(root, 'userdata', 'SingletonLock'))}`,
+    `data=${quoted(`--user-data-dir=${path.join(root, 'userdata')}`)}`,
+    '# The pid holding the data folder, only while it is this trial\'s app.',
+    'holder() { local at=$(readlink $lock 2>/dev/null); local pid=${at##*-}; [[ -n $pid && $(ps -p $pid -o command= 2>/dev/null) == *"$data"* ]] && print $pid }',
+    'for i in {1..30}; do [[ -z $(holder) ]] && break; sleep 0.1; done',
+    'old=$(holder); [[ -n $old ]] && kill -9 $old',
     'args=()',
     'for a in "$@"; do [[ $a == --no-sandbox ]] || args+=("$a"); done',
-    `exec ${quoted(real)} -r ${quoted(path.join(root, 'tool', 'staging', 'try', 'app-preload.cjs'))} "\${args[@]}" ${quoted(`--user-data-dir=${path.join(root, 'userdata')}`)} --use-mock-keychain`,
+    `exec ${quoted(real)} -r ${quoted(path.join(root, 'tool', 'staging', 'try', 'app-preload.cjs'))} "\${args[@]}" "$data" --use-mock-keychain`,
     '',
   ].join('\n'), { mode: 0o755 })
   fs.chmodSync(file, 0o755)

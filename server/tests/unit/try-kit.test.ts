@@ -1,7 +1,7 @@
 // 「試し場」 (`pnpm try`, staging/README.md) runs a working folder next to the installed app, behaving like
 // it. These hold what keeps the two apart (the one folder, the app's folders and dialogs, the environment of
 // each process), what stays across restarts and branches, and the door an AI operates the app through.
-import { execFile, spawnSync } from 'child_process'
+import { execFile, spawn, spawnSync } from 'child_process'
 import fs from 'fs'
 import http from 'http'
 import { createRequire } from 'module'
@@ -173,7 +173,7 @@ describe('what each process is given', () => {
       lib.serverEnv(shellEnv, { root, nodeDir: '/n', dataDir: dataDir(), paths: paths(), portal, authSecret: 'a' }),
       lib.fakesEnv(shellEnv, { root, nodeDir: '/n', paths: paths(), portal }),
       lib.adminEnv(shellEnv, { root, nodeDir: '/n' }),
-      lib.appEnv(shellEnv, { root, home, nodeDir: '/n', branch: 'b', electronDir: '/e' }),
+      lib.appEnv(shellEnv, { root, home, nodeDir: '/n', branch: 'b', electronDir: '/e', version: '1.0.0' }),
     ]
     for (const env of made) {
       for (const name of ['ANTHROPIC_API_KEY', 'AWS_SECRET_ACCESS_KEY', 'BROKER_KEK_SOURCE', 'GH_TOKEN']) expect(env[name]).toBeUndefined()
@@ -195,6 +195,24 @@ describe('what each process is given', () => {
     const args = spawnSync(stand, ['.', '--no-sandbox'], { encoding: 'utf8' }).stdout.trim().split('\n')
     expect(args).toEqual(['-r', path.join(root, 'tool', 'staging', 'try', 'app-preload.cjs'), '.', `--user-data-dir=${path.join(root, 'userdata')}`, '--use-mock-keychain'])
   })
+
+  it('a restart ends an old trial app that still holds the data folder, and nothing else', async () => {
+    const userData = path.join(root, 'userdata')
+    const hold = (arg: string) => spawn(process.execPath, ['-e', 'process.on("SIGTERM", () => {}); setInterval(() => {}, 1000)', '--', arg], { stdio: 'ignore' })
+    const stand = lib.electronStandIn({ root, electronDir: path.join(root, 'run', 'electron'), real: '/usr/bin/true' })
+    for (const [arg, ends] of [[`--user-data-dir=${userData}`, true], ['--user-data-dir=/elsewhere', false]] as const) {
+      const old = hold(arg)
+      const gone = new Promise<string | null>(done => old.once('exit', (_code, signal) => done(signal)))
+      fs.rmSync(path.join(userData, 'SingletonLock'), { force: true })
+      fs.symlinkSync(`this-mac-${old.pid}`, path.join(userData, 'SingletonLock'))
+      expect(spawnSync(stand, ['.'], { timeout: 20_000 }).status).toBe(0)
+      if (ends) expect(await gone).toBe('SIGKILL')
+      else {
+        expect(old.exitCode === null && old.signalCode === null).toBe(true)
+        old.kill('SIGKILL')
+      }
+    }
+  }, 40_000)
 
   it('the tool’s own copy holds everything it imports', () => {
     const tool = path.join(root, 'tool')
@@ -316,17 +334,25 @@ describe('the door an AI operates the trial app through', () => {
     const calls: string[] = []
     class Window {
       static getAllWindows() { return [] }
+      constructor(public options: { show?: boolean } = {}) {}
       show() { calls.push('show') }
       showInactive() { calls.push('showInactive') }
       focus() { calls.push('focus') }
     }
-    const app = { setActivationPolicy: () => {}, whenReady: () => new Promise(() => {}), focus: () => calls.push('app.focus') }
-    const front = control.quietWindows(app, Window)
-    const win = new Window()
+    const app = { focus: () => calls.push('app.focus') }
+    const quiet = control.quietWindows({ app, BrowserWindow: Window })
+    // Made as the app makes its main window (shown at once): created hidden, then shown inactive.
+    const win = new quiet.Window()
+    expect(win.options.show).toBe(false)
     win.show(); win.focus(); app.focus()
-    expect(calls).toEqual(['showInactive'])
-    front()
+    expect(calls).toEqual(['showInactive', 'showInactive'])
     calls.length = 0
+    expect(new quiet.Window({ show: false }) instanceof quiet.Window).toBe(true)
+    expect(new Window() instanceof quiet.Window).toBe(true)
+    expect(calls).toEqual([])
+    quiet.bringFront()
+    calls.length = 0
+    expect(new quiet.Window().options.show).toBeUndefined()
     win.show(); win.focus()
     expect(calls).toEqual(['show', 'focus'])
   })

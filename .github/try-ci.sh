@@ -24,7 +24,10 @@ echo "::add-mask::$2"
 ui type 'css:input[type=email]' "$1" || fail email
 ui type 'css:input[type=password]' "$2" >/dev/null || fail password
 ui click 'css:button[type=submit]' || fail submit
-sleep 8; ui text | head -40; ui shot
+until_text 'すべての部署' || fail 'no department screen'
+ui click 'すべての部署' || fail departments
+sleep 1; ui click 'ダウンロード' || ui text
+sleep 25; ui text | head -40; ui shot
 echo "--- ask"; ui ask '「試し」とだけ返してください' --timeout 60; ui text | head -40; $T logs ai --lines 10
 ui js 'document.cookie="trial=kept; max-age=3600"; localStorage.setItem("trial","kept"); 1'
 echo "--- a site window's cookie survives a restart"
@@ -42,6 +45,8 @@ for i in $(seq 1 600); do ui js 'document.documentElement.dataset.editPreload' 2
 P=$(ui ping | grep pid); S=$(ms)
 printf '\nprocess.env.ACB_EDIT_MAIN = "1"\n' >> client/electron/main.ts
 for i in $(seq 1 900); do N=$(ui ping 2>/dev/null | grep pid); [ -n "$N" ] && [ "$N" != "$P" ] && break; sleep 0.1; done; echo "main: app restarted in $(( $(ms)-S ))ms"
+[ -n "$N" ] && [ "$N" != "$P" ] || { $T logs app --lines 40; fail "no restart after a main edit"; }
+echo "frontmost at restart: $(front)"
 until_text '試' >/dev/null; for i in $(seq 1 300); do ui text 2>/dev/null | grep -q . && break; sleep 0.1; done; echo "main: screen back in $(( $(ms)-S ))ms"
 echo "frontmost after restart: $(front)"
 sleep 3; ui js '[document.cookie, localStorage.getItem("trial")]'; ui text | head -15
