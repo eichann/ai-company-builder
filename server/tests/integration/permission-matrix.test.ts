@@ -1051,6 +1051,8 @@ const MATRIX: Row[] = [
   r('POST /api/companies/:companyId/browser-runs/:runId/finish', w => ({ path: `${C(w)}/browser-runs/${NO_SUCH_RUN}/finish`, body: { outcome: 'done', steps: [] } }), [404, 404, 404, 404, 404, 401]),
   r('POST /api/companies/:companyId/browser-runs/:runId/login-wait', w => ({ path: `${C(w)}/browser-runs/${NO_SUCH_RUN}/login-wait` }), [404, 404, 404, 404, 404, 401]),
   r('GET /api/companies/:companyId/browser-runs', w => ({ path: `${C(w)}/browser-runs` }), MEMBERS),
+  // What a dead app of the caller's PC left: their own PC's runs only, so no key → no answer.
+  r('GET /api/companies/:companyId/browser-runs-left-behind', w => ({ path: `${C(w)}/browser-runs-left-behind` }), [403, 403, 403, 403, 404, 401]),
   // Writes within frames (agent-browser.md "Writes within frames"): a run is its member's own (anyone else's: 404).
   r('POST /api/companies/:companyId/browser-frame-runs', w => ({ path: `${C(w)}/browser-frame-runs`, body: 'x' }), [400, 400, 400, 400, 404, 401]),
   r('GET /api/companies/:companyId/browser-frame-runs/:runId', w => ({ path: `${C(w)}/browser-frame-runs/${NO_SUCH_FRAME_RUN}` }), [404, 404, 404, 404, 404, 401]),
