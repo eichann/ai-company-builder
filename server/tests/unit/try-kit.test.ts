@@ -301,6 +301,22 @@ describe('the door an AI operates the trial app through', () => {
     expect(await ui('text')).toContain('開いていません')
   })
 
+  it('remembers the account signed in with, and forgets it on sign-out', async () => {
+    const file = path.join(root, 'sign-in.json')
+    const handlers = new Map<string, (event: unknown, ...args: unknown[]) => Promise<unknown>>()
+    const ipcMain = { handle: (channel: string, listener: (event: unknown, ...args: unknown[]) => Promise<unknown>) => void handlers.set(channel, listener) }
+    control.rememberSignIn(ipcMain, file)
+    ipcMain.handle('auth:signIn', async (_e, _email, password) => (password === 'right' ? { success: true } : { success: false }))
+    ipcMain.handle('auth:signOut', async () => {})
+    await handlers.get('auth:signIn')!(null, 'a@example.invalid', 'wrong')
+    expect(fs.existsSync(file)).toBe(false)
+    await handlers.get('auth:signIn')!(null, 'a@example.invalid', 'right')
+    expect(JSON.parse(fs.readFileSync(file, 'utf8'))).toEqual({ email: 'a@example.invalid', password: 'right' })
+    expect(fs.statSync(file).mode & 0o777).toBe(0o600)
+    await handlers.get('auth:signOut')!(null)
+    expect(fs.existsSync(file)).toBe(false)
+  })
+
   it('records what the AI called and got back, and why it was turned down', async () => {
     const h = shortDir()
     temporary.push(h)

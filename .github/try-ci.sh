@@ -26,7 +26,7 @@ ui type 'css:input[type=password]' "$2" >/dev/null || fail password
 ui click 'css:button[type=submit]' || fail submit
 until_text 'すべての部署' || fail 'no department screen'
 ui click 'すべての部署' || fail departments
-sleep 1; ui click 'ダウンロード' || ui text
+sleep 1; ui click 'すべての部署にする' || ui text
 sleep 25; ui text | head -40; ui shot
 echo "--- ask"; ui ask '「試し」とだけ返してください' --timeout 60; ui text | head -40; $T logs ai --lines 10
 ui js 'document.cookie="trial=kept; max-age=3600"; localStorage.setItem("trial","kept"); 1'
@@ -39,6 +39,8 @@ S=$(ms); python3 - <<'PY'
 p='client/src/index.css'; open(p,'a').write('\nbody::before{content:"EDIT-CSS";position:fixed;bottom:0;left:0;z-index:99}\n')
 PY
 for i in $(seq 1 300); do ui js 'getComputedStyle(document.body,"::before").content' 2>/dev/null | grep -q EDIT-CSS && break; sleep 0.1; done; echo "screen (css) visible in $(( $(ms)-S ))ms"
+S=$(ms); echo 'body::after{content:"EDIT-TWO" !important}' >> client/src/index.css
+for i in $(seq 1 300); do ui js 'getComputedStyle(document.body,"::after").content' 2>/dev/null | grep -q EDIT-TWO && break; sleep 0.1; done; echo "screen (css, second edit) visible in $(( $(ms)-S ))ms"
 S=$(ms); O=$(ui js 'performance.timeOrigin' | grep value)
 printf '\nwindow.addEventListener("DOMContentLoaded", () => { document.documentElement.dataset.editPreload = "1" })\n' >> client/electron/preload.ts
 for i in $(seq 1 600); do ui js 'document.documentElement.dataset.editPreload' 2>/dev/null | grep -q '"1"' && break; sleep 0.1; done; echo "preload visible in $(( $(ms)-S ))ms"
@@ -47,7 +49,8 @@ printf '\nprocess.env.ACB_EDIT_MAIN = "1"\n' >> client/electron/main.ts
 for i in $(seq 1 900); do N=$(ui ping 2>/dev/null | grep pid); [ -n "$N" ] && [ "$N" != "$P" ] && break; sleep 0.1; done; echo "main: app restarted in $(( $(ms)-S ))ms"
 [ -n "$N" ] && [ "$N" != "$P" ] || { $T logs app --lines 40; fail "no restart after a main edit"; }
 echo "frontmost at restart: $(front)"
-until_text '試' >/dev/null; for i in $(seq 1 300); do ui text 2>/dev/null | grep -q . && break; sleep 0.1; done; echo "main: screen back in $(( $(ms)-S ))ms"
+for i in $(seq 1 300); do ui text 2>/dev/null | grep -q . && break; sleep 0.1; done; echo "main: screen back in $(( $(ms)-S ))ms"
+sleep 20; echo '--- after the restart'; ui text | head -20
 echo "frontmost after restart: $(front)"
 sleep 3; ui js '[document.cookie, localStorage.getItem("trial")]'; ui text | head -15
 S=$(ms); A=$(lsof -nP -iTCP:14101 -sTCP:LISTEN -t | head -1)

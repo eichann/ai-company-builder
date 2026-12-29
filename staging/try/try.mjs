@@ -352,7 +352,7 @@ async function main() {
     const source = lastSource()
     if (!(await confirm('練習用の会社、登録したサイト、試し場のログインをすべて消して、作り直します。'))) return
     await stopAll()
-    for (const x of [t.data, p.userdata, p.folders]) fs.rmSync(x, { recursive: true, force: true })
+    for (const x of [t.data, p.userdata, p.folders, path.join(p.run, 'sign-in.json')]) fs.rmSync(x, { recursive: true, force: true })
     saveState({ ...state(), dataKey: null })
     return bring(source)
   }

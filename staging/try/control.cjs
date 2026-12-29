@@ -122,6 +122,35 @@ function recordAi(http, file) {
   return turns
 }
 
+// ------------------------------------------------------------------ the app's sign-in
+
+/**
+ * The app keeps its sign-in in memory only, as the released one does, so every restart would ask again. The
+ * trial remembers the practice account last signed in with (until signed out) and signs in with it on screen.
+ */
+function rememberSignIn(ipcMain, file) {
+  const handle = ipcMain.handle.bind(ipcMain)
+  ipcMain.handle = (channel, listener) => handle(channel, async (event, ...args) => {
+    const result = await listener(event, ...args)
+    if (channel === 'auth:signOut') fs.rmSync(file, { force: true })
+    else if (channel === 'auth:signIn' && !result?.error && result?.success !== false) fs.writeFileSync(file, JSON.stringify({ email: args[0], password: args[1] }), { mode: 0o600 })
+    return result
+  })
+  return async wc => {
+    let account
+    try { account = JSON.parse(fs.readFileSync(file, 'utf8')) } catch { return }
+    for (let i = 0; i < 100 && !wc.isDestroyed(); i++) {
+      const field = (selector, text) => wc.executeJavaScript(`(${inPage})(${JSON.stringify({ act: 'type', target: `css:${selector}`, text })})`, true)
+      if ((await field('input[type=password]', account.password)).ok) {
+        await field('input[type=email]', account.email)
+        await wc.executeJavaScript(`(${inPage})(${JSON.stringify({ act: 'click', target: 'css:button[type=submit]' })})`, true)
+        return
+      }
+      await new Promise(done => setTimeout(done, 200))
+    }
+  }
+}
+
 // ------------------------------------------------------------------ windows
 
 /**
@@ -257,15 +286,18 @@ function listen(net, file, table) {
 }
 
 function installControl(electron, { root, env }) {
-  const { app, webContents } = electron
+  const { app, webContents, ipcMain } = electron
   const logs = path.join(root, 'logs')
   fs.mkdirSync(logs, { recursive: true, mode: 0o700 })
   const turns = recordAi(require('node:http'), path.join(logs, 'ai.jsonl'))
   const { Window, bringFront } = quietWindows(electron)
   swapWindowClass(electron, Window)
+  fs.mkdirSync(path.join(root, 'run'), { recursive: true, mode: 0o700 })
+  const signInAgain = rememberSignIn(ipcMain, path.join(root, 'run', 'sign-in.json'))
   // As the installed app names itself to sites (a development run leaves its name out).
   app.once('ready', () => {
-    if (!app.userAgentFallback.includes('AICompanyBuilder/')) app.userAgentFallback = app.userAgentFallback.replace(' Chrome/', ` AICompanyBuilder/${env.ACB_TRY_VERSION} Chrome/`)
+    const bare = app.userAgentFallback.replace(/ (\S*ai-company-builder\S*|AICompanyBuilder)\/\S+/gi, '')
+    app.userAgentFallback = bare.replace(' Chrome/', ` AICompanyBuilder/${env.ACB_TRY_VERSION} Chrome/`)
   })
   // A restart after a change ends the app abruptly: what a login leaves behind is written at once.
   app.on('session-created', ses => {
@@ -275,10 +307,17 @@ function installControl(electron, { root, env }) {
   app.on('web-contents-created', (_event, wc) => {
     const say = words => fs.appendFileSync(path.join(logs, 'renderer.log'), `${new Date().toISOString()} [${wc.id}] ${cut(words)}\n`, { mode: 0o600 })
     wc.on('console-message', e => { if (e.level === 'error' || e.level === 'warning') say(`${e.level}: ${e.message}`) })
+    // Once per start: the app's first page. A sign-in screen reached later is the person's own.
+    let first = true
+    wc.on('did-finish-load', () => {
+      if (!first || !env.VITE_DEV_SERVER_URL || !wc.getURL().startsWith(env.VITE_DEV_SERVER_URL)) return
+      first = false
+      signInAgain(wc).catch(() => {})
+    })
     wc.on('render-process-gone', (_e, details) => say(`画面が落ちました: ${details.reason}`))
     wc.on('did-fail-load', (_e, code, description, url) => { if (code !== -3) say(`読み込めませんでした: ${code} ${description} ${url}`) })
   })
   void app.whenReady().then(() => listen(require('node:net'), socketOf(root), commands({ webContents, root, devServerUrl: env.VITE_DEV_SERVER_URL, turns, bringFront })))
 }
 
-module.exports = { socketOf, inPage, sendToChat, recordAi, quietWindows, commands, listen, installControl }
+module.exports = { socketOf, inPage, sendToChat, rememberSignIn, recordAi, quietWindows, commands, listen, installControl }
