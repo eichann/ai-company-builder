@@ -9,8 +9,13 @@ import assert from 'node:assert/strict'
 import type { AgentPolicy } from '../../shared/types/agent-sandbox'
 import type { BrowserSiteSetting } from '../../shared/core/browser-operation'
 import { parseAgentPolicy } from '../electron/services/agent-policy-store'
+import fs from 'node:fs'
+import path from 'node:path'
+import { BROWSER_BROWSE_WORDS, readBrowserPageSnapshot, type BrowserBrowseSurface } from '../shared/browser-browse'
+import { wireBrowserBrowse } from '../electron/features/browser/browse'
+import { createBrowserContext } from '../electron/features/browser/context'
 import { createBrowserController, type BrowserWindowSpec } from '../electron/features/browser/controller'
-import { browseAcrossSites, createOtherSiteAsks, otherSiteOf, OTHER_SITE_LIMITS, OTHER_SITE_WORDS, type OtherSiteDoor, type OtherSiteRead } from '../electron/features/browser/other-site'
+import { browseAcrossSites, createOtherSiteAsks, otherSiteOf, readWindows, OTHER_SITE_LIMITS, OTHER_SITE_WORDS, type OtherSiteDoor, type OtherSiteRead } from '../electron/features/browser/other-site'
 import { engine, opened, operated } from './browser-window-fake/window'
 
 const PAY = 'pay.example.com'
@@ -35,7 +40,7 @@ test('an asked page is one consultation\'s, once, for a short time, and never an
   assert.equal(asks.find('u1', 'c1', BILL, 'talk-1'), null, 'nobody\'s until the run that met it ended')
   assert.equal(asks.claim('u1', 'c1', PAY, 'talk-1', 2_000), null, 'met before this run began')
   assert.equal(asks.claim('u1', 'c1', BILL, 'talk-1', 0), null, 'met on another site')
-  assert.equal(asks.claim('u1', 'c1', PAY, 'talk-1', 1_000), BILL)
+  assert.equal(asks.claim('u1', 'c1', PAY, 'talk-1', 1_000)?.to, BILL)
   assert.equal(asks.claim('u1', 'c1', PAY, 'talk-2', 0), null, 'already one consultation\'s')
   for (const [user, company, talk] of [['u2', 'c1', 'talk-1'], ['u1', 'c2', 'talk-1'], ['u1', 'c1', 'talk-2']] as const) assert.equal(asks.take(user, company, BILL, talk), null)
   assert.deepEqual(asks.take('u1', 'c1', BILL, 'talk-1'), { from: PAY, url: MARK })
@@ -52,7 +57,7 @@ test('an asked page is one consultation\'s, once, for a short time, and never an
 
 test('the reading task tells the consultation the other site\'s name and never the address; the window it opened goes with the run', async () => {
   const events: string[] = []
-  const door: OtherSiteDoor = { claim: () => BILL, inTheWay: () => false, close: (_company, host) => { events.push(`close ${host}`) } }
+  const door: OtherSiteDoor = { begin: () => {}, lost: () => null, claim: () => ({ to: BILL, earlier: false }), inTheWay: () => false, close: (_company, host) => { events.push(`close ${host}`) } }
   const read = browseAcrossSites<{ companyId: string; conversationId: string | null; site: string; part?: unknown }>(async input => {
     events.push(`read ${input.site}`)
     return { kind: 'card', runId: 'r', words: '読みました。' }
@@ -63,8 +68,13 @@ test('the reading task tells the consultation the other site\'s name and never t
   assert.deepEqual(events, ['read pay.example.com', 'close pay.example.com'])
 
   const busy = browseAcrossSites<{ companyId: string; conversationId: string | null; site: string }>(
-    async () => ({ kind: 'refused', words: '窓がありません。' }), { claim: () => null, inTheWay: () => true, close: () => {} })
+    async () => ({ kind: 'refused', words: BROWSER_BROWSE_WORDS.noWindow }), { ...door, claim: () => null, inTheWay: () => true, close: () => {} })
   assert.deepEqual(await busy({ companyId: 'c1', conversationId: 'talk-1', site: BILL }), { kind: 'refused', words: OTHER_SITE_WORDS.windowOpen(BILL) })
+
+  // A stop or a setting says its own: no window to close would help.
+  const stopped = browseAcrossSites<{ companyId: string; conversationId: string | null; site: string }>(
+    async () => ({ kind: 'refused', words: BROWSER_BROWSE_WORDS.stopped }), { ...door, inTheWay: () => true })
+  assert.deepEqual(await stopped({ companyId: 'c1', conversationId: 'talk-1', site: BILL }), { kind: 'refused', words: BROWSER_BROWSE_WORDS.stopped })
 })
 
 const policy = (sites: string[]) => parseAgentPolicy({
@@ -101,7 +111,7 @@ function world() {
   browser.open('c1', PAY)
   const pay = windows[0]!
   /** A press in the payment site's window asked for that address, and its run ended. */
-  const ask = (url = MARK) => { pay.spec.onElsewhere!(url); return browser.otherSite.claim('c1', PAY, 'talk-1', 0) }
+  const ask = (url = MARK) => { pay.spec.onElsewhere!(url); return browser.otherSite.claim('c1', PAY, 'talk-1', 0)?.to ?? null }
   return { browser, windows, state, ask, signIn: (id: string | null) => { user = id } }
 }
 
@@ -273,4 +283,105 @@ test('a site that is 「使わない」 for the member is neither kept as asked 
   none(later)
   assert.equal((await reads(later)).found.kind, 'none')
   assert.equal(later.windows.length, 1)
+})
+
+/** The reading task as main.ts wires it: the real controller, reading task and wrapper; the shell and the operator stand in. */
+function wired(end = '{"do":"done","result":"見ました","unread":[]}') {
+  const specs: BrowserWindowSpec[] = []
+  const read: string[] = []
+  const state = { at: 0 }
+  const surfaceOf = (spec: BrowserWindowSpec) => ({
+    async enter() { read.push(spec.startAt ? `${spec.site.host} ${spec.startAt()}` : `${spec.site.host} start`); return true },
+    async leave() {}, finished() {}, pageClean: () => true, closed: () => false,
+    async snapshot() { return readBrowserPageSnapshot(JSON.stringify({ address: `https://${spec.site.host}/`, title: 't', text: 'x', truncated: false, elements: [] }), spec.site.host)! },
+    async act() { return { outcome: 'ok' } },
+  }) as unknown as BrowserBrowseSurface
+  const browser = createBrowserController({
+    shell: {
+      open(spec) { specs.push(spec); const surface = surfaceOf(spec); return { focus() {}, updateSite() {}, close() { spec.onClosed() }, leftOver: () => false, browse: surface } },
+      clearPartition: async () => {},
+    },
+    userId: () => 'user-1', log: { warn() {} },
+  })
+  browser.policyAnswered('c1', policy([PAY, BILL]))
+  browser.open('c1', PAY)
+  const wiring = wireBrowserBrowse({
+    aiSwitch: () => true, userId: () => 'user-1', context: createBrowserContext({ userId: () => 'user-1', aiSwitch: () => true }), stopped: () => false,
+    ...readWindows(() => browser), registered: () => true, cliPath: () => '/bin/claude', parentEnv: () => ({}), log: { info() {}, warn() {} },
+    api: { runStart: async () => ({ kind: 'ok', value: { runId: `bo_${'a'.repeat(32)}`, leaseMs: 120_000 } }), runContinue: async () => ({ kind: 'ok', value: {} }), runFinish: async () => ({ kind: 'ok', value: {} }) } as never,
+    operator: () => ({ model: 'm', resolve: async () => ({ ok: true, cli: { path: '/bin/claude', pathDirs: [] } }), async step() { return { ok: true, text: end } } }) as never,
+  })
+  const call = browseAcrossSites<Parameters<typeof wiring.browse>[0]>(input => wiring.browse(input), browser.otherSite)
+  const run = async (site: string) => (await call({ companyId: 'c1', conversationId: 'talk-1', site, task: '領収書', items: [], signal: new AbortController().signal })).words
+  /** The payment site's read, during which a press asked for those addresses. */
+  const press = async (...urls: string[]) => {
+    const pay = specs[0]!
+    const before = read.length
+    const surface = browser.browseWindow('c1', PAY)!
+    const enter = surface.enter.bind(surface)
+    surface.enter = async (...a: Parameters<typeof enter>) => { const ok = await enter(...a); if (read.length > before) for (const url of urls) pay.onElsewhere!(url); return ok }
+    const words = await run(PAY)
+    surface.enter = enter
+    return words
+  }
+  return { browser, specs, read, run, press, state }
+}
+
+test('the asking read\'s page is read by the next read of that site, through the task as it is wired', async () => {
+  const w = wired()
+  assert.ok((await w.press(MARK)).includes(OTHER_SITE_WORDS.asked(BILL)))
+  await w.run(BILL)
+  assert.deepEqual(w.read.slice(1), [`${BILL} ${MARK}`])
+})
+
+test('the person\'s window of the site is never read in the asked page\'s place', async () => {
+  const w = wired()
+  await w.press(MARK)
+  w.browser.open('c1', BILL)
+  assert.equal(await w.run(BILL), OTHER_SITE_WORDS.windowOpen(BILL))
+  assert.equal(w.browser.browseWindow('c1', BILL, { conversationId: 'talk-1' }), null)
+  assert.equal(w.read.length, 1, 'their window was not entered')
+})
+
+test('a later window in the same read, and a later read before the first page was read, replace nothing', async () => {
+  const w = wired()
+  await w.press(MARK, `${MARK}-second`)
+  assert.ok((await w.press(`${MARK}-third`)).includes(OTHER_SITE_WORDS.earlier(BILL)))
+  await w.run(BILL)
+  assert.equal(w.read.at(-1), `${BILL} ${MARK}`)
+})
+
+test('once the asked page cannot be opened, the next read of the site says why instead of reading its start page', async () => {
+  const used = wired('{"do":"stop","why":"need-login","unread":[]}')
+  await used.press(MARK)
+  await used.run(BILL)
+  const reads = used.read.length
+  assert.equal(await used.run(BILL), OTHER_SITE_WORDS.lost.used(PAY), 'also after a login screen')
+  assert.equal(used.read.length, reads)
+  await used.run(BILL)
+  assert.equal(used.read.at(-1), `${BILL} start`, 'told once; after that the site is read as usual')
+
+  const forgotten = wired()
+  await forgotten.press(MARK)
+  await forgotten.browser.clearLogin('c1', BILL)
+  assert.equal(await forgotten.run(BILL), OTHER_SITE_WORDS.lost.forgotten(PAY))
+
+  let at = 0
+  const asks = createOtherSiteAsks(() => at)
+  asks.asked('u1', 'c1', PAY, BILL, MARK)
+  asks.claim('u1', 'c1', PAY, 'talk-1', 0)
+  at = OTHER_SITE_LIMITS.keptMs
+  assert.deepEqual(asks.lost('u1', 'c1', BILL, 'talk-1'), { from: PAY, why: 'expired' })
+  assert.equal(asks.lost('u1', 'c1', BILL, 'talk-1'), null)
+})
+
+test('an address that ends a login is not opened with the other site\'s', () => {
+  for (const path of ['logout', 'users/sign_out', 'a/Log-Off', 'x?action=doLogout', 'x?p=%E3%83%AD%E3%82%B0%E3%82%A2%E3%82%A6%E3%83%88']) assert.equal(otherSiteOf(SITES, PAY, `https://${BILL}/${path}`), null, path)
+  assert.equal(otherSiteOf(SITES, PAY, `https://${BILL}/catalog-outlet/1`), BILL)
+})
+
+test('main.ts hands a consultation\'s read through both', () => {
+  const main = fs.readFileSync(path.join(import.meta.dirname, '../electron/main.ts'), 'utf8')
+  assert.match(main, /\.\.\.readWindows\(\(\) => browser\)/)
+  assert.match(main, /browseAcrossSites[^\n]*browser\.otherSite/)
 })

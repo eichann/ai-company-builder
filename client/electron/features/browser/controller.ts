@@ -333,6 +333,14 @@ export function createBrowserController(deps: BrowserControllerDeps) {
   }
 
   const otherSite: OtherSiteDoor = {
+    begin(companyId, from) {
+      const user = deps.userId()
+      if (user) asks.begin(user, companyId, from)
+    },
+    lost(companyId, to, conversationId) {
+      const user = deps.userId()
+      return user ? asks.lost(user, companyId, to, conversationId) : null
+    },
     claim(companyId, from, conversationId, since) {
       const user = deps.userId()
       return user ? asks.claim(user, companyId, from, conversationId, since) : null
