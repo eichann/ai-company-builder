@@ -342,7 +342,8 @@ test('after a file was received, a later one that is not: no number, and never t
   assert.ok(answer.kind === 'card')
   assert.doesNotMatch(answer.words, /99|1500/); assert.match(answer.words, /Excel のファイルでした/)
   const card = JSON.stringify(r.card(answer.runId))
-  assert.doesNotMatch(card, /99|1500/); assert.match(card, /サイトのファイルは受け取れませんでした/)
+  // Without the times on the card: their digits are anything.
+  assert.doesNotMatch(card.replace(/\d{4}-\d\d-\d\dT[\d:.]+Z/g, ''), /99|1500/); assert.match(card, /サイトのファイルは受け取れませんでした/)
 })
 
 test('a value that may not be carried: the card shows no table of numbers that leaves it out of step', async () => {
