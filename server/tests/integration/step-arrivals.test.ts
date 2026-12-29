@@ -646,13 +646,13 @@ describe('its AI asks a person', () => {
     day += 3
     sweep()
     expect([last().state, await turns(), await q.withThem()]).toEqual(['waiting', [], [ASKED]])
-    expect(await q.answer(asked.id, '森本さんです')).toBe(true)
+    expect(await q.answer(asked.id, '見本さんです')).toBe(true)
     sweep()
     expect(await turns()).toMatchObject([{ arrivalId: b.arrivalId, recordId: b.recordId, goesOnFrom: expect.any(String) }])
     // An app that would not hand the answer to the AI does not take it.
     expect(await q.claim(mika.userId, b.arrivalId, {})).toMatchObject({ status: 409, body: { code: 'RUN_NEEDS_NEWER_APP' } })
     const on = await q.claim(mika.userId, b.arrivalId)
-    expect(on, JSON.stringify(on.body)).toMatchObject({ status: 200, body: { data: { recordId: b.recordId, step: { step: x.step }, run: { id: b.run.id, generation: 2 }, continues: { soFar: SO_FAR, answers: [{ question: ASKED, answer: '森本さんです', by: ren.userId }] } } } })
+    expect(on, JSON.stringify(on.body)).toMatchObject({ status: 200, body: { data: { recordId: b.recordId, step: { step: x.step }, run: { id: b.run.id, generation: 2 }, continues: { soFar: SO_FAR, answers: [{ question: ASKED, answer: '見本さんです', by: ren.userId }] } } } })
     expect((await finish({ run: on.body.data.run })).status).toBe(200)
     expect([rows().length, last().state, await turns()]).toEqual([1, 'done', []])
   })
