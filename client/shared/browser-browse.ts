@@ -21,6 +21,7 @@ import { BROWSER_REQUEST_SERVER } from './browser-plans'
 import { BROWSER_FILL_MAX, trailLine } from './browser-operator-trail'
 import type { BrowserWorkHooks } from './browser-frame-writes'
 import type { BrowserFileDoor } from './browser-receive'
+import type { BrowserFileWord } from './browser-file-words'
 
 /** The chat AI's one generic tool (`mcp__acb_browser__browser_browse`). */
 export const BROWSER_BROWSE_TOOL = 'browser_browse'
@@ -1051,6 +1052,8 @@ export interface BrowserBrowseHistoryEntry {
   dialogs?: Array<{ said: BrowserDialogWord; text: OutsideValue }>
   /** What the app stopped meanwhile (`BrowserStoppedWord`): its own words, no page text. */
   appStopped?: BrowserStoppedWord[]
+  /** What became of a file the site handed out: the app's own words, nothing of the file. */
+  file?: BrowserFileWord
   typed?: BrowserTypedResult
   value?: OutsideValue
   scrolled?: BrowserScrolled['result']
@@ -1146,6 +1149,8 @@ export function browseMaterial(input: {
   round: number
   /** What was wrong with its last answer (the app's fixed sentence), or null: none. */
   retry?: string | null
+  /** The run can receive a file: the app's fixed sentence. */
+  files?: string
   /** The company's own steps of this site (its shared Skill), or absent: the operator finds the way. */
   steps?: string | null
 }): unknown {
@@ -1159,6 +1164,7 @@ export function browseMaterial(input: {
     notes: o(input.notes ?? ''),
     round: input.round,
     roundsLeft: L.rounds - input.round,
+    ...(input.files ? { files: input.files } : {}),
     ...(input.retry ? { retry: input.retry } : {}),
   }
 }
@@ -1262,6 +1268,9 @@ export const BROWSER_BROWSE_CARD_WORDS = {
   readOk: '読めました（AI の判断です）',
   /** A value the app read off the page itself, where the AI pointed. */
   readFrom: (text: string, line: string) => `${text}（画面の行：「${line}」）`,
+  fileLost: 'サイトのファイルは受け取れませんでした',
+  /** A number the app counted in a file the site handed out. */
+  countedIn: (text: string, line: string) => `${text}（${line}）`,
   toldAi: '「頼んだもの」のうち、数字と日付は相談の AI にも渡しました。番号と画面の行は渡していません。',
   toldAiChoice: '「頼んだもの」のうち、数字と日付と、会社が決めた選択肢のどれかは、相談の AI にも渡しました。番号と画面の行は渡していません。',
   note: 'AI がサイトの画面を読んでまとめたものです。機械で確かめた値ではありません。大事な値は、サイトの画面で確かめてください。',
@@ -1282,6 +1291,10 @@ export function browseCard(input: {
   reading?: boolean
   /** The most frames it could not read on one page it saw. */
   framesUnread?: number
+  /** A file the site handed out was not received: what is read is the page's. */
+  fileLost?: boolean
+  /** They were counted in a file, not read off the page. */
+  counted?: boolean
   /** Two rows had the number that was asked for (`BROWSER_BROWSE_WORDS.twice`). */
   twice?: boolean
   /** The card offers ［開いてログインする］. */
@@ -1294,6 +1307,8 @@ export function browseCard(input: {
   // A map or an advertisement is a frame too: with all that was asked for read, it is no warning.
   const aside = readAllAsked(done, input.items, input.unread)
   const carriedOf = (h: string) => input.carried?.find(v => v.label === h)
+  const told = input.carried?.length ? [input.carried.some(v => v.shown !== undefined) ? C.toldAiChoice : C.toldAi] : []
+  const asides = [...(input.counted ? told : []), ...(aside ? frames : [])]
   const result = input.outcome.kind === 'done' && input.outcome.result.trim() !== '' ? input.outcome.result : null
   return {
     title: C.title,
@@ -1305,13 +1320,14 @@ export function browseCard(input: {
         heading: C.asked,
         rows: input.items.map((h, i) => ({
           label: h,
-          value: done && !input.unread.includes(i + 1) ? { status: 'read' as const, text: carriedOf(h) ? C.readFrom(carriedOf(h)!.shown ?? carriedOf(h)!.text, carriedOf(h)!.from.line) : C.readOk } : { status: 'unreadable' as const },
+          value: done && !input.unread.includes(i + 1) ? { status: 'read' as const, text: carriedOf(h) ? (input.counted ? C.countedIn : C.readFrom)(carriedOf(h)!.shown ?? carriedOf(h)!.text, carriedOf(h)!.from.line) : C.readOk } : { status: 'unreadable' as const },
         })),
       }] : []),
     ],
     checks: [],
-    notes: [...(input.reading ? [] : [C.note]), ...(input.carried?.length ? [input.carried.some(v => v.shown !== undefined) ? C.toldAiChoice : C.toldAi] : []), ...(aside ? [] : frames)],
-    ...(aside && frames.length > 0 ? { asides: frames } : {}),
+    // A number the app counted: `note` would be untrue of it, and what the consultation AI was told is no warning.
+    notes: [...(input.counted || input.reading ? [] : [C.note]), ...(input.counted ? [] : told), ...(input.fileLost ? [C.fileLost] : []), ...(aside ? [] : frames)],
+    ...(asides.length > 0 ? { asides } : {}),
   }
 }
 

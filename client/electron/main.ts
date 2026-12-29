@@ -1204,6 +1204,7 @@ const browserRunsHttp = createBrowserLinesHttp({ baseUrl: getServerApiUrl, cooki
 const browserLoginWaits = createLoginWaits({ userId: session.userId, person: personAtApp, tell: browserRunsHttp.runLoginWait })
 onSignOut.forget(() => browserLoginWaits.clear())
 const browserBrowseDeps = {
+  receive: () => receiveStore,
   carried: browserCarried,
   part: createOpenPart({ records: recordsApi, agent: () => config.authMode(), skill: (companyId, skill) => sharedSkillPart(companyFilesApi, companyId, skill) }),
   aiSwitch: browserAiSwitch,

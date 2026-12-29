@@ -16,7 +16,7 @@ import {
   BROWSER_BROWSE_LIMITS as L, BROWSER_BROWSE_WORDS as W, browseCard, browseMaterial, browseWordsForAi, FRAMES_UNREAD_ALL_READ_FOR_AI, FRAMES_UNREAD_FOR_AI, parseBrowseAnswer, readAllAsked,
   type BrowserBrowseSurface,
 } from '../../../shared/browser-browse'
-import { carriedWordsForAi } from '../../../shared/browser-carried'
+import { carriedWordsForAi, localMinute } from '../../../shared/browser-carried'
 import type { CarriedValues } from './carried-values'
 import { readingWordsForAi } from '../../../shared/browser-reading'
 import type { BrowserInspectionView } from '../../../shared/browser-inspection'
@@ -28,6 +28,9 @@ import { BROWSER_RUN_ID_RE, BROWSER_RUN_LIMITS, type BrowserRunEndReason, type B
 import type { BrowserAiSwitch } from './ai-switch'
 import type { BrowserContext } from './context'
 import type { BrowserLinesAnswer, BrowserRunsApi } from './lines-api'
+import { createFileReading } from './file-reading'
+import { FILE_NOTE, fileWordsForAi, LAST_FILE_ONLY, ROWS_LABEL } from '../../../shared/browser-file-words'
+import type { ReceiveStore } from './receive-file'
 import { NO_PAGE_WRITES, operatePage, signInPlace } from './page-operation'
 import { readPageValues } from './page-values'
 import { PART_WORDS, type OpenPart, type PartAsk } from './part'
@@ -72,6 +75,8 @@ export interface BrowserBrowseDeps {
   pendingEnds?: PendingEnds
   /** Where the values read for the consultation's headings are held for its next write task; absent: none is read. */
   carried?: CarriedValues
+  /** Where a file the site hands out lies while it is read (receive-file.ts); absent, or no `carried`: every download stays refused. */
+  receive?: () => ReceiveStore
   /** What a company's Skill reads for one of its records (part.ts); absent: no Skill can be named. */
   part?: OpenPart
   /** The waits before the operator is asked again after no answer (tests shorten them). */
@@ -196,11 +201,22 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
       // `ai` mode: every write the page makes is refused, whatever the operator presses (step ⑤ adds writes).
       // Left in `finally` whatever `enter` answers or throws (a gate attached late must not keep the window in `ai` mode).
       entered = true
+      // A Skill's reading of a page is declared: a file is no answer to it; nor to a look at what is there.
+      const files = deps.receive && deps.carried && input.conversationId && !part && !look ? createFileReading({
+        store: deps.receive(), companyId, target: input.task,
+        // How many rows, where nothing was asked for: a file is said to be of something.
+        items: input.items.length > 0 ? input.items : [ROWS_LABEL], today: localMinute(new Date(now()).toISOString()).slice(0, 10),
+        renew: async () => (await deps.api.runContinue(companyId, runId, { wait: true })).kind === 'ok', signal: cut.signal, current, timeLeft: () => deadline - now(),
+        ask: async (prompt, material, signal, timeoutMs) => {
+          const step = await operator.step({ cli: resolved.cli, model: operator.model, parentEnv, prompt, material, signal, timeoutMs: Math.min(L.roundMs, timeoutMs) })
+          return step.ok ? step.text : null
+        },
+      }) : null
       // On a company account screen (or moving there) the AI never starts: the person finishes the login first.
       /** The member's ［開いてログインする］ on this run's card: only a consultation of theirs can go on after it. */
       const offerLogin = (signInAt: string | null): boolean => !look && !!input.conversationId && deps.userId() === userId
         && deps.loginAsk?.({ companyId, conversationId: input.conversationId, host }, runId, signInAt) === true
-      if (!(await win.enter(() => deps.stopped(companyId) || !current()))) {
+      if (!(await win.enter(() => deps.stopped(companyId) || !current(), undefined, files?.door))) {
         if (!win.signingIn?.()) { reason = 'refused'; return refused(W.failed) }
         reason = 'need-login'
         // A company account's screen before the AI ever started: the same card, so the press is there too.
@@ -250,7 +266,7 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
         operator: { prompt: 'browse', ask: turn => operator.step({ cli: resolved.cli, model: operator.model, parentEnv, prompt: 'browse', ...turn }) },
         task: {
           host, items: items.length, values: [],
-          material: turn => browseMaterial({ task, items, ...(part ? { steps: part.steps } : {}), ...turn }),
+          material: turn => browseMaterial({ task, items, ...(part ? { steps: part.steps } : {}), ...(files ? { files: FILE_NOTE } : {}), ...turn }),
           read: (text, page) => {
             const parsed = parseBrowseAnswer(text, { snapshot: page, items: items.length })
             if ('problem' in parsed) return parsed
@@ -261,6 +277,7 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
           },
         },
         writes: NO_PAGE_WRITES,
+        ...(files ? { files } : {}),
         going: {
           // `whyNot` is told in this run's own reasons below; the loop only passes it on.
           current, whyNot: () => 'context-changed', steps: L.rounds, timeLeft: () => deadline - now(), signal: cut.signal,
@@ -288,10 +305,12 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
       // The headings' values off the page the operator ended on (page-values.ts), what a stop meanwhile leaves out aside: what
       // the operator had read by then is still the member's card.
       const asked = items.flatMap((_, i) => (answer.unread.includes(i + 1) ? [] : [i]))
-      const labels = asked.map(i => items[i])
+      // Once a file was read, its numbers are the answer or there is none: never one of the screen's in their place.
+      const file = answer.do === 'done' ? files?.result() ?? null : null
+      const labels = file?.read ? file.read.labels : asked.map(i => items[i])
       const reader = part?.reader(asked)
       const renew = async () => (await deps.api.runContinue(companyId, runId)).kind === 'ok'
-      const read = deps.carried && input.conversationId && answer.do === 'done' ? await readPageValues({
+      const read = file?.read ? file.read.values : deps.carried && input.conversationId && answer.do === 'done' ? await readPageValues({
         runId, ...(deps.log ? { log: deps.log } : {}), win, task, labels, ...(reader ? { by: reader } : {}), operator, cli: resolved.cli, parentEnv, signal: cut.signal, current, timeLeft: () => deadline - now(),
         renew,
       }) : []
@@ -299,7 +318,7 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
       // hours it is kept for: without it nothing is read.
       const answers = input.answers ?? []
       // A Skill's own answers are declared: nothing is left to understand.
-      const reading = deps.carried && !part && answer.do === 'done' ? await readForPerson({
+      const reading = deps.carried && !part && !file?.read && answer.do === 'done' ? await readForPerson({
         win, task: input.task, answers, operator, cli: resolved.cli, parentEnv, signal: cut.signal, renew, current, timeLeft: () => deadline - now(),
         none: why => (deps.log ?? safeLog).info('[browser] page not read for the person', { run: logId(runId), why: logCode(why) }),
       }) : null
@@ -310,20 +329,23 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
       const login = needsLogin && offerLogin((got.kind === 'answer' ? got.signInAt : null) ?? null)
       const carried = deps.carried?.keep({ userId, companyId, conversationId: input.conversationId }, host, labels, read, part ? asked.map(i => part.gives[i]) : []) ?? []
       // Asked for and not held (not read for certain, or a secret): said, so the AI does not look for its number.
-      const missing = !part && read.length > 0 ? labels.filter(l => !carried.some(c => c.label === l)) : []
+      const missing = !part && !file?.read && read.length > 0 ? labels.filter(l => !carried.some(c => c.label === l)) : []
       // A Skill's answer the app could not make sure of is unread, whatever the operator said of it.
-      const unread = part ? items.flatMap((label, i) => (carried.some(c => c.label === label) ? [] : [i + 1])) : answer.unread
+      const unread = part ? items.flatMap((label, i) => (carried.some(c => c.label === label) ? [] : [i + 1]))
+        : file?.read ? file.read.values.flatMap((v, i) => (v.value.kind === 'unsure' ? [i + 1] : [])) : answer.unread
+      const shown = file?.read ? file.read.labels : items
       const k = key(userId, companyId, runId)
       const readAt = new Date(now()).toISOString()
       const view = (values: typeof carried, seen: typeof reading): BrowserInspectionView => ({
-        card: browseCard({ host, items, outcome: end, unread, carried: values, reading: !!seen, twice, login, ...(got.framesUnread ? { framesUnread: got.framesUnread } : {}) }),
+        card: browseCard({ host, items: shown, outcome: end, unread, carried: values, reading: !!seen, twice, login, ...(file?.read ? { counted: true, ...(file.read.lost ? { fileLost: true } : {}) } : file ? { fileLost: true } : {}), ...(got.framesUnread ? { framesUnread: got.framesUnread } : {}) }),
         ...(login ? { next: { kind: 'login' as const, resume: true as const } } : {}),
-        readAt, siteLabel: host, trail: [trail.view()], ...(seen ? { reading: { ...seen, ...(seen.answer === null && end.kind === 'done' && end.result.trim() !== '' ? { soFar: end.result } : {}) } } : {}),
+        readAt, siteLabel: host, trail: [trail.view()],
+        ...(file?.read?.counted && values.length > 0 && values.length === read.filter(r => r.line !== null).length ? { counted: file.read.counted } : {}), ...(seen ? { reading: { ...seen, ...(seen.answer === null && end.kind === 'done' && end.result.trim() !== '' ? { soFar: end.result } : {}) } } : {}),
       })
       keep(k, view(carried, reading))
       // The card's copy of the values goes when they do, and the reading with them; the rest of the card stays.
       if (carried.length > 0 || reading) deps.carried?.whenGone(() => { if (cards.has(k)) cards.set(k, view([], null)) })
-      return { kind: 'card', runId, ...(twice ? { twice: true as const } : {}), ...(end.kind === 'done' ? {} : { unfinished: true as const }), words: [needsLogin ? afterLoginRemoved(browseWordsForAi(end, items, unread, twice, login), found) : browseWordsForAi(end.kind === 'done' ? { kind: 'done' } : end, items, unread, twice), !got.framesUnread ? '' : readAllAsked(end.kind === 'done', items, unread) ? FRAMES_UNREAD_ALL_READ_FOR_AI : FRAMES_UNREAD_FOR_AI, carriedWordsForAi(carried, missing), readingWordsForAi(reading, answers.length > 0)].filter(w => w !== '').join('\n') }
+      return { kind: 'card', runId, ...(twice ? { twice: true as const } : {}), ...(end.kind === 'done' ? {} : { unfinished: true as const }), words: [needsLogin ? afterLoginRemoved(browseWordsForAi(end, shown, unread, twice, login), found) : browseWordsForAi(end.kind === 'done' ? { kind: 'done' } : end, shown, unread, twice), !got.framesUnread ? '' : readAllAsked(end.kind === 'done', shown, unread) ? FRAMES_UNREAD_ALL_READ_FOR_AI : FRAMES_UNREAD_FOR_AI, carriedWordsForAi(carried, missing), file ? fileWordsForAi(file.last) : '', file?.read?.several ? `${LAST_FILE_ONLY}。ユーザーにもそう伝えてください。` : '', readingWordsForAi(reading, answers.length > 0 && !file?.read)].filter(w => w !== '').join('\n') }
     } finally {
       clearTimeout(timer)
       clearInterval(watchStop)

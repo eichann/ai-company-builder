@@ -160,6 +160,9 @@ interface Press {
   reads: Set<string>
   /** Its page asked the site something at once: what it does with the answer is the press's too. */
   asked: boolean
+  /** Its page's questions the site has not answered, and when the last answer came: the page may make the file of it. */
+  open: Set<number>
+  answeredAt: number
   /** The AI's own input that has not been told yet. */
   own: 'mouse' | 'key' | null
   /** The person was at the window shortly before the press, or after it. Asked when a file starts to come, not after. */
@@ -201,7 +204,7 @@ export function createFileReceiver(deps: {
   timeLeft: () => number
   now?: () => number
   log?: Pick<SafeLog, 'info'>
-}): { door: BrowserFileDoor; outcome(): Promise<BrowserDownloadWord | null> } {
+}): { door: BrowserFileDoor; outcome(patient?: boolean): Promise<BrowserDownloadWord | null>; tooSlow(): boolean } {
   const { store } = deps
   const now = deps.now ?? (() => performance.now())
   let ended = false
@@ -296,7 +299,7 @@ export function createFileReceiver(deps: {
     press(window, by) {
       if (ended) return
       door.over()
-      press = { at: now(), windows: new Set([window]), reads: new Set(), asked: false, own: by, person: now() - personAt < L.personMs, spent: false }
+      press = { at: now(), windows: new Set([window]), reads: new Set(), asked: false, open: new Set(), answeredAt: -Infinity, own: by, person: now() - personAt < L.personMs, spent: false }
     },
     opened(window) {
       if (press && now() - press.at <= L.answerMs) press.windows.add(window)
@@ -307,12 +310,17 @@ export function createFileReceiver(deps: {
       // A window opened for the press is there with its gate only a moment later.
       const opened = window !== press.windows.values().next().value
       if (!(opened ? now() - press.at <= L.startMs : ofPress(press))) return
-      if (type === 'xhr') { press.asked = true; return }
+      if (type === 'xhr') {
+        press.asked = true
+        // Asked for the press, or with an answer to it: not what the page asks by its own clock.
+        if (now() - Math.max(press.at, press.answeredAt) <= L.answerMs) press.open.add(id)
+        return
+      }
       if (!BRINGS_FILE.has(type)) return
       press.reads.add(withoutFragment(url))
       waiting.set(id, { url: withoutFragment(url), press })
     },
-    answered(id) { waiting.delete(id) },
+    answered(id) { waiting.delete(id); if (press?.open.delete(id)) press.answeredAt = now() },
     input(window, type) {
       const by = inputBy(type)
       if (!by) return
@@ -373,8 +381,10 @@ export function createFileReceiver(deps: {
     }
   }
 
-  async function outcome(): Promise<BrowserDownloadWord | null> {
-    while (!ended && press && !press.spent && now() - press.at <= L.startMs && deps.current() && [...waiting.values()].some(w => w.press === press)) {
+  /** The site has not answered the press yet; `patient`: nor has its page had the time to make a file of an answer. */
+  const making = (p: Press, patient: boolean) => [...waiting.values()].some(w => w.press === p) || (patient && (p.open.size > 0 || now() - p.answeredAt <= L.answerMs))
+  async function outcome(patient: boolean): Promise<BrowserDownloadWord | null> {
+    while (!ended && press && !press.spent && now() - press.at <= L.startMs && deps.current() && making(press, patient)) {
       await new Promise(resolve => setTimeout(resolve, WATCH_MS))
     }
     const one = arrival
@@ -390,8 +400,10 @@ export function createFileReceiver(deps: {
     door,
     /**
      * What became of the press's file, once it is over; null: none came. Waits for one that has started, and for one the press
-     * asked the site for and has no answer to yet. Asked twice at once, one answer: a file is read once.
+     * asked the site for and has no answer to yet; `patient`: for one its page may still make, too. Asked twice at once, one answer: a file is read once.
      */
-    outcome: () => (asking ??= outcome().finally(() => { asking = null })),
+    outcome: (patient = false) => (asking ??= outcome(patient).finally(() => { asking = null })),
+    /** The press's time is over and the site is still at it: a file that comes now is nobody's. */
+    tooSlow: () => press !== null && !press.spent && now() - press.at > L.startMs && making(press, true),
   }
 }

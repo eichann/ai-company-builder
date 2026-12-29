@@ -6,6 +6,8 @@
  * Reading and checking are main's; the operator only chooses. Pure (no Node, DOM or Electron): the
  * launch is `electron/agents/claude-browser-operator.ts`, the step loop `electron/features/browser/preview.ts`.
  */
+import { TABLE_COUNT_PROMPT } from './browser-table-count'
+import { TABLE_READING_PROMPT } from './browser-table-reading'
 import { outsideValue, type OutsideValue } from '../../shared/core/outside-text'
 import {
   BROWSER_ID_VALUE_RE, browserPlanProblem, explorePath, isPlainBrowserText,
@@ -72,15 +74,18 @@ export const BROWSER_OPERATOR_SYSTEM_PROMPT = [
 /**
  * Which of the operator's fixed system prompts a step starts with: the preview's (choose from the readers' items), the
  * window tools' (agent-browser.md "The operator's window tools"), or a write run's preview and work (step ⑤b, "Writes
- * within frames, in the app"), the one that points at values on a page (browser-point.ts), or the one that reads a page for
- * the person (browser-reading.ts), or the one that says which rows of a table are at the site already
- * (browser-already-there.ts), the one that says which of a field's choices a table's words mean (browser-choice-match.ts), or the one that stays for a write run's preview and work both (browser-operator-session.ts).
+ * within frames, in the app"), the ones that point at values on a page (browser-point.ts) and in a file
+ * (browser-table-count.ts) or say how its rows are to be taken (browser-table-reading.ts), the one that reads a page for the
+ * person (browser-reading.ts), the one that says which rows of a table are at the site already (browser-already-there.ts),
+ * the one that says which of a field's choices a table's words mean (browser-choice-match.ts), or the one that stays for a
+ * write run's preview and work both (browser-operator-session.ts).
  * A closed choice: nothing else can be passed.
  */
-export type BrowserOperatorPrompt = 'preview' | 'point' | 'reading' | 'already-there' | 'choice-match' | 'browse' | 'work-preview' | 'work' | 'work-session'
+export type BrowserOperatorPrompt = 'preview' | 'point' | 'reading' | 'already-there' | 'choice-match' | 'table' | 'rows' | 'browse' | 'work-preview' | 'work' | 'work-session'
 
 const SYSTEM_PROMPTS: Readonly<Record<BrowserOperatorPrompt, string>> = {
-  preview: BROWSER_OPERATOR_SYSTEM_PROMPT, point: BROWSER_POINT_PROMPT, reading: BROWSER_READING_PROMPT, 'already-there': BROWSER_ALREADY_THERE_PROMPT, 'choice-match': BROWSER_CHOICE_MATCH_PROMPT, browse: BROWSER_OPERATOR_BROWSE_PROMPT,
+  preview: BROWSER_OPERATOR_SYSTEM_PROMPT, point: BROWSER_POINT_PROMPT, reading: BROWSER_READING_PROMPT, 'already-there': BROWSER_ALREADY_THERE_PROMPT, 'choice-match': BROWSER_CHOICE_MATCH_PROMPT,
+  table: TABLE_COUNT_PROMPT, rows: TABLE_READING_PROMPT, browse: BROWSER_OPERATOR_BROWSE_PROMPT,
   'work-preview': BROWSER_OPERATOR_WORK_PREVIEW_PROMPT, work: BROWSER_OPERATOR_WORK_PROMPT, 'work-session': BROWSER_OPERATOR_SESSION_PROMPT,
 }
 

@@ -123,6 +123,17 @@ export interface PageOperationGoing {
   againMs?: readonly number[]
 }
 
+/** What the operator is about to do: end, press that (a name of the thing pressed), or anything else (null). */
+export type NextStep = { end: true } | { press: string } | null
+type FileWord = NonNullable<BrowserBrowseHistoryEntry['file']>
+/** What the operator's loop asks of the run's files. */
+export interface FileNews {
+  /** Before the operator's answer is followed: what came of a file it does not know of yet (the answer is then out of date), or null. Waits for one the site may still be making only before an end or the same press again. */
+  before(next: NextStep): Promise<FileWord | null>
+  /** Right after an action: what came of a file it brought already. */
+  after(): Promise<FileWord | null>
+}
+
 export interface PageOperation {
   /** The page's window: looked at and acted in, never entered, left or given a way to send here. */
   win: Pick<BrowserBrowseSurface, 'pageClean' | 'dropRefusedFrames' | 'snapshot' | 'screenshot' | 'aim' | 'act' | 'fieldsNow' | 'inSiteWindow'>
@@ -130,6 +141,8 @@ export interface PageOperation {
   task: PageTask
   writes: PageWrites
   going: PageOperationGoing
+  /** The files the site hands out to the run (file-reading.ts); absent: none is received. */
+  files?: FileNews
   /** Asks the person what the operator cannot find out, while the page stays as it is. True: they replied (the material holds it); absent: never asked here. */
   askPerson?: (question: { question: string; options: readonly string[] }) => Promise<boolean>
   /** What is kept of it: the trail for the member's card only (its actions in the log's kept form, its reasons, notes and end), the run's log. */
@@ -156,6 +169,15 @@ export function signInPlace(address: string | null, host: string): string | null
  * the others encoded), `+` as a space.
  */
 const decodedPath = (path: string) => path.replace(/\+/g, ' ').replace(/(?:%[0-9A-Fa-f]{2})+/g, run => { try { return decodeURIComponent(run) } catch { return run } })
+
+/** What the answer is to a file the press before it may still bring: a press by what it is on and, of several alike, which. */
+function nextStep(answer: WorkAnswer, page: BrowserPageSnapshot): NextStep {
+  if (answer.do === 'done' || answer.do === 'stop' || answer.do === 'plan') return { end: true }
+  if (answer.do !== 'click' && answer.do !== 'key') return null
+  const at = 'ref' in answer ? page.elements.find(e => e.ref === answer.ref) : undefined
+  if (!at) return { press: JSON.stringify([page.address, { ...answer, reason: undefined }]) }
+  return { press: JSON.stringify([page.address, at.role, at.name, page.elements.filter(e => e.role === at.role && e.name === at.name).indexOf(at)]) }
+}
 
 /**
  * One operator loop in the member's window (the preview, read only; or the work, writes held): before every step the
@@ -380,6 +402,16 @@ async function operate(o: PageOperation, history: BrowserBrowseHistoryEntry[], s
       o.record.trail.problem('plan-label')
       return { kind: 'end', reason: 'bad-answer', end: stopped('operator') }
     }
+    // A file that came while the operator thought: its answer is of before it, and is not followed.
+    const next = nextStep(answer, page)
+    const news = await o.files?.before(next)
+    if (news) {
+      const of = history.at(-1)
+      if ('ref' in answer || !of) history.push({ do: answer.do as BrowserBrowseAction['do'], ...('ref' in answer && typeof answer.ref === 'number' ? { ref: answer.ref } : {}), outcome: 'refused', file: news })
+      else of.file = news
+      // An end on the last step stands: what the file gave is the app's to say.
+      if (round < o.going.steps || !(next && 'end' in next)) continue
+    }
     if (answer.do === 'stop' && answer.why === 'need-person' && answer.question && o.askPerson && round < o.going.steps) {
       // Replied: on from the top, where the writes, the run, the page and its sign-in are all looked at anew.
       if (await o.askPerson({ question: answer.question, options: answer.options ?? [] })) continue
@@ -459,6 +491,8 @@ async function operate(o: PageOperation, history: BrowserBrowseHistoryEntry[], s
       if (lost === 'kept-back') reopen = 'asked'
       o.record.trail.saveUnknown()
     }
+    const file = await o.files?.after()
+    if (file) entry.file = file
     history.push(entry)
   }
   return { kind: 'end', reason: 'rounds', end: stopped('rounds') }
