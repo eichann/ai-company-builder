@@ -51,6 +51,7 @@ import {
 import { isStr, strList, unknownKeys } from './plugin-declaration-rules'
 import { PLUGIN_FILE_KINDS } from './plugin-file-kinds'
 import { parseCompute } from './plugin-compute-declaration'
+import { parsePrograms } from './plugin-program-declaration'
 import { parseSheets } from './plugin-sheets-declaration'
 import { parseDocuments } from './plugin-documents-declaration'
 import { parseHands } from './plugin-hands-declaration'
@@ -61,7 +62,7 @@ import { parseTimeTrigger, STEP_EVENT_MISSED_DEFAULT, STEP_TIME_MISSED_DEFAULT, 
 import { isYamlMap, type YamlValue } from './yaml-lite'
 
 /** Top-level keys only a contract-2 business plugin may write. */
-export const FLOW_KEYS: readonly string[] = ['roles', 'settings', 'steps', 'ui', 'upgrade', 'hands', 'compute', 'sheets', 'documents']
+export const FLOW_KEYS: readonly string[] = ['roles', 'settings', 'steps', 'ui', 'upgrade', 'hands', 'compute', 'programs', 'sheets', 'documents']
 
 /**
  * What a step may be given (design 節目5 §4-2, 統合版 §5-4: the step's ACB
@@ -450,7 +451,7 @@ function parseSteps(v: YamlValue | undefined, roles: Record<string, PluginRoleDe
     const where = `手順「${name}」`
     if (!ONTOLOGY_NAME_RE.test(name)) { err(`手順の名前「${name}」は英小文字・数字・_ で書いてください`); continue }
     if (!isYamlMap(s)) { err(`${where}は { label, for, start, procedure, tools } の形で書いてください`); continue }
-    unknownKeys(`${where}: `, s, ['label', 'for', 'when', 'missed', 'start', 'procedure', 'tools', 'connector_roles', 'actions', 'creates', 'computes', 'browser_skills', 'site_reads', 'runs_as', 'sends', 'opens_on', 'on_sent', 'on_result'], err, NOT_IN_STEP)
+    unknownKeys(`${where}: `, s, ['label', 'for', 'when', 'missed', 'start', 'procedure', 'tools', 'connector_roles', 'actions', 'creates', 'computes', 'programs', 'browser_skills', 'site_reads', 'runs_as', 'sends', 'opens_on', 'on_sent', 'on_result'], err, NOT_IN_STEP)
     if (!isStr(s.label)) err(`${where}の label（画面に出す名前）を書いてください`)
     // `for` (a record's state) or `when` (a time), exactly one.
     const byWhen = s.when !== undefined
@@ -487,7 +488,7 @@ function parseSteps(v: YamlValue | undefined, roles: Record<string, PluginRoleDe
     if (!connectorRoles || !connectorRoles.every(r => CONNECTOR_ROLE_NAME_RE.test(r))) err(`${where}の connector_roles は、つなぎ先の役目の名前の並びです（例：mail.send）`)
     else if (new Set(connectorRoles).size !== connectorRoles.length) err(`${where}の connector_roles に同じ役目が2回書かれています`)
     // What a run with no person there may do to records (`PluginStep.actions` / `creates`); `[]` = nothing.
-    const said = (key: 'actions' | 'creates' | 'computes', shape: RegExp, example: string): string[] | undefined => {
+    const said = (key: 'actions' | 'creates' | 'computes' | 'programs', shape: RegExp, example: string): string[] | undefined => {
       if (s[key] === undefined) return undefined
       const list = strList(s[key])
       if (!list || !list.every(n => shape.test(n))) { err(`${where}の ${key} は${example}の並びです`); return undefined }
@@ -498,6 +499,9 @@ function parseSteps(v: YamlValue | undefined, roles: Record<string, PluginRoleDe
     const actions = said('actions', STEP_ACTION_RE, '「型の名前.操作の名前」')
     const creates = said('creates', ONTOLOGY_NAME_RE, '型の名前')
     const computes = said('computes', ONTOLOGY_NAME_RE, '業務の関数（compute）の名前')
+    const programs = said('programs', ONTOLOGY_NAME_RE, 'プログラム（programs）の名前')
+    // A job writes no file (plugin-step-jobs.ts).
+    if (byWhen && programs?.length) err(`${where}の programs: when の手順には書けません（人がいない回はファイルを作りません）`)
     if (byWhen) {
       // No person is there and no key is handed over (design §6): nothing that goes outside, no connector.
       for (const t of tools ?? []) if (Object.prototype.hasOwnProperty.call(WHEN_STEP_TOOLS_REFUSED, t)) err(`${where}の tools「${t}」: when の手順には書けません（${WHEN_STEP_TOOLS_REFUSED[t]}）`)
@@ -515,7 +519,7 @@ function parseSteps(v: YamlValue | undefined, roles: Record<string, PluginRoleDe
     const common = {
       label: typeof s.label === 'string' ? s.label : '', start: s.start as PluginStepStart, procedure: procedure as PluginStep['procedure'],
       tools: tools ?? [], connectorRoles: connectorRoles ?? [],
-      ...(actions ? { actions } : {}), ...(creates ? { creates } : {}), ...(computes ? { computes } : {}), ...(browserSkills ? { browserSkills } : {}), ...(siteReads ? { siteReads } : {}),
+      ...(actions ? { actions } : {}), ...(creates ? { creates } : {}), ...(computes ? { computes } : {}), ...(programs ? { programs } : {}), ...(browserSkills ? { browserSkills } : {}), ...(siteReads ? { siteReads } : {}),
       ...(runsAs ? { runsAs } : {}), ...(sends ? { sends } : {}), ...(opensOn ? { opensOn } : {}), ...(onSent ? { onSent } : {}), ...(onResult ? { onResult } : {}),
     }
     if (!procedure) continue
@@ -625,12 +629,14 @@ export function parseFlow(raw: { [k: string]: YamlValue }, err: (m: string) => v
   }
   const hands = parseHands(raw.hands, strList(raw.types) ?? [], err)
   const compute = parseCompute(raw.compute, err)
+  const programs = parsePrograms(raw.programs, err)
   const sheets = parseSheets(raw.sheets, err)
   const documents = parseDocuments(raw.documents, err)
   return {
     roles, settings: parseSettings(raw.settings, roles, err), steps: parseSteps(raw.steps, roles, strList(raw.types) ?? [], err), ui: parseUi(raw.ui, err), upgrade: parseUpgrade(raw.upgrade, raw.version, err),
     ...(hands !== undefined ? { hands } : {}),
     ...(compute !== undefined ? { compute } : {}),
+    ...(programs !== undefined ? { programs } : {}),
     ...(sheets !== undefined ? { sheets } : {}),
     ...(documents !== undefined ? { documents } : {}),
   }

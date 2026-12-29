@@ -111,7 +111,7 @@ export function readFlow(dir: string): Flow {
   // A type that cannot be read would leave a hole in the flow nobody sees.
   if (wrong.length > 0) throw new FlowRefused(['読めない型があるので、流れの図は作りません:', ...wrong.map(w => `- ${w}`)].join('\n'))
   if (Object.keys(types).length === 0) throw new FlowRefused('流れを書いた型（types/<名前>.md）がまだありません')
-  const whole = pkg.manifest === null ? null : validatePluginPackage({ manifest: pkg.manifest, types: pkg.types, mapping: pkg.mapping, steps: pkg.steps, ui: pkg.ui, functions: pkg.functions, pages: pkg.pages, typeRules: true })
+  const whole = pkg.manifest === null ? null : validatePluginPackage({ manifest: pkg.manifest, types: pkg.types, mapping: pkg.mapping, steps: pkg.steps, ui: pkg.ui, functions: pkg.functions, programs: pkg.programs, pages: pkg.pages, typeRules: true })
   return flowOf(manifest, types, {
     draft: manifest === null ? '作っている途中の下書きです。AI がする仕事と、役割の名前は、まだ読めていません。' : whole?.ok ? null : '作っている途中の下書きです。まだ書き終わっていない所があります。',
     why: whole?.ok ? [] : whole ? whole.errors : ['plugin.yaml がまだありません'],

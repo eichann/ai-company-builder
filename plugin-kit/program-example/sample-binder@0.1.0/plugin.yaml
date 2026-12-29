@@ -1,0 +1,16 @@
+# 見本の書類まとめ: a plugin whose own program joins PDFs and JPEG images, in order, into one PDF. The program is
+# built from ../join.entry.js (pdf-lib, MIT) into programs/join.js — see plugin-kit/README.md. Fictional data only.
+id: sample-binder
+label: 見本の書類まとめ
+version: 0.1.0
+kind: official
+contract: 2
+description: 領収書の PDF と画像を順番どおりに1つの PDF にまとめる（見本）
+types: [binder_note]
+programs:
+  join:
+    label: 1つの PDF にまとめる
+    description: files に渡した PDF と JPEG を、その順で1つの PDF にする
+    input:
+      files: { kind: files, label: まとめるファイル }
+    function: programs/join.js

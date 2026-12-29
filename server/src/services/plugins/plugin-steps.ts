@@ -212,6 +212,7 @@ function narrowed(installed: PluginStep, pinned: PluginStep | null): PluginStep 
     connectorRoles: installed.connectorRoles.filter(r => pinned.connectorRoles.includes(r)),
     // A 業務の関数 both name (a version that names none allows none).
     computes: (installed.computes ?? []).filter(c => pinned.computes?.includes(c)),
+    programs: (installed.programs ?? []).filter(c => pinned.programs?.includes(c)),
     ...(actions ? { actions } : {}), ...(creates ? { creates } : {}),
   }
 }
@@ -771,7 +772,7 @@ export function createPluginStepService(deps: PluginStepDeps) {
 
   const stepView = (companyId: string, pluginId: string, name: string, step: PluginStep): PluginStepView => ({
     pluginId, step: name, label: step.label, start: step.start, procedure: step.procedure.default, tools: [...step.tools], connectorRoles: [...step.connectorRoles],
-    ...(step.actions ? { actions: [...step.actions] } : {}), ...(step.creates ? { creates: [...step.creates] } : {}), ...(step.computes?.length ? { computes: [...step.computes] } : {}),
+    ...(step.actions ? { actions: [...step.actions] } : {}), ...(step.creates ? { creates: [...step.creates] } : {}), ...(step.computes?.length ? { computes: [...step.computes] } : {}), ...(step.programs?.length ? { programs: [...step.programs] } : {}),
     deliverableFolder: deliverableFolderOf(name, step.label, settingOf(companyId, pluginId, name).deliverableFolder),
   })
 
@@ -1122,7 +1123,7 @@ export function createPluginStepService(deps: PluginStepDeps) {
       const onRecord = run.subject ? handle.aiRuns.recordOf({ subject: run.subject }) : null
       const stands = onRecord === null
         || openingStands(companyId, bound.pluginId, inst.step, records.byIds([onRecord])[0], parseFields(records.states([onRecord])[0]?.fields))
-      const ceiling = (s: PluginStep): PluginStep => !stands ? { ...s, tools: s.tools.filter(t => t === 'records'), connectorRoles: [], creates: [], computes: [], ...(s.actions ? { actions: s.actions.filter(x => x.startsWith(`${s.for?.type ?? (isArrivalStep(s) ? s.when.about : '')}.`)) } : {}) }
+      const ceiling = (s: PluginStep): PluginStep => !stands ? { ...s, tools: s.tools.filter(t => t === 'records'), connectorRoles: [], creates: [], computes: [], programs: [], ...(s.actions ? { actions: s.actions.filter(x => x.startsWith(`${s.for?.type ?? (isArrivalStep(s) ? s.when.about : '')}.`)) } : {}) }
         : s.start === 'person' || inst.step.start === 'person' ? automaticStepCeiling(s) : s
       const pin = parseAiRunProcedure(run.procedure)?.pin
       if (!pin || pin.source !== 'plugin' || pin.version === inst.version) return ceiling(inst.step)

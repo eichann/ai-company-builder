@@ -206,6 +206,11 @@ let nextBlocker = 1
 /** Nobody has been away from the keyboard. */
 export const powerMonitor = { getSystemIdleTime: () => 0 }
 
+// A plugin's program process: no handler the harness drives starts one.
+export const utilityProcess = {
+  fork(): never { throw new Error('the harness starts no utility process') },
+}
+
 export const powerSaveBlocker = {
   start: () => { const id = nextBlocker++; awake.add(id); return id },
   stop: (id: number) => { awake.delete(id) },
@@ -325,5 +330,5 @@ function removeRendererListener(channel: string, listener: unknown) {
 
 export default {
   app, BrowserWindow, ipcMain, dialog, shell, net, protocol, nativeImage, Notification, session, systemPreferences, contextBridge, ipcRenderer, webUtils, screen,
-  WebContentsView, webContents, powerMonitor, powerSaveBlocker,
+  WebContentsView, webContents, powerMonitor, powerSaveBlocker, utilityProcess,
 }

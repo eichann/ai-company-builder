@@ -4,6 +4,8 @@
  * accepts is one the shelf accepts (tests/server-contract.test.ts reads the sample with both).
  * Unlike the shelf it does not stop at the first problem: every one is listed for the FDE.
  */
+import { PACKAGE_MAX_BYTES } from '../../shared/core/plugin-package-paths'
+import { PROGRAM_FILE_RE, PROGRAM_LIMITS } from '../../shared/core/plugin-program-declaration'
 import { createHash } from 'node:crypto'
 import { lstatSync, readdirSync, readFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
@@ -35,6 +37,8 @@ export interface PackageFiles {
   steps: Record<string, string>
   /** `functions/<file>.js` → its text (the 業務の関数). */
   functions: Record<string, string>
+  /** `programs/<file>.js` → its text (run on a member's PC). */
+  programs: Record<string, string>
   /** Paths under `ui/` (`ui/index.html`…). */
   ui: string[]
   /** The text of the `ui/` pages (`documents` fills the ones it names). */
@@ -49,7 +53,7 @@ const sha256Hex = (data: Uint8Array | string): string => createHash('sha256').up
 
 export function readPackageFolder(dir: string): PackageFiles {
   const out: PackageFiles = {
-    dir, folderName: basename(dir.replace(/\/+$/, '')), manifest: null, mapping: null, types: {}, steps: {}, functions: {}, ui: [], pages: {}, files: [], layoutProblems: [],
+    dir, folderName: basename(dir.replace(/\/+$/, '')), manifest: null, mapping: null, types: {}, steps: {}, functions: {}, programs: {}, ui: [], pages: {}, files: [], layoutProblems: [],
   }
   const problem = (m: string) => out.layoutProblems.push(m)
   if (!PLUGIN_PACKAGE_DIR_RE.test(out.folderName)) problem(`フォルダ名「${out.folderName}」は <id>@<版>（例: sample-sales@0.1.0）にしてください`)
@@ -124,11 +128,21 @@ export function readPackageFolder(dir: string): PackageFiles {
       }
       continue
     }
+    if (name === 'programs') {
+      for (const f of folder(name)) {
+        if (!PROGRAM_FILE_RE.test(`programs/${f}`)) { problem(`programs/${f}: programs/ に置けるのは <名前>.js だけです`); continue }
+        const bytes = read(`programs/${f}`, PROGRAM_LIMITS.sourceBytes)
+        if (bytes) out.programs[`programs/${f}`] = Buffer.from(bytes).toString('utf8')
+      }
+      continue
+    }
     if (name === 'ui') { walkUi('ui', 0); continue }
     if (name === 'scripts') { problem('scripts/ は置けません（包みはプログラムを持ちません）'); continue }
-    problem(`${name}: 包みに置けるのは plugin.yaml・mapping.yaml・types/・steps/・functions/・ui/・signature.yaml だけです`)
+    problem(`${name}: 包みに置けるのは plugin.yaml・mapping.yaml・types/・steps/・functions/・programs/・ui/・signature.yaml だけです`)
   }
-  if (uiBytes > SHELF_LIMITS.uiBytes) problem('ui/ が合わせて 10 MB を超えています')
+  const programBytes = out.files.filter(f => f.path.startsWith('programs/')).reduce((n, f) => n + f.bytes.length, 0)
+  if (uiBytes + programBytes > SHELF_LIMITS.uiBytes) problem('ui/ と programs/ が合わせて 10 MB を超えています')
+  if (programBytes > 0 && out.files.reduce((n, f) => n + f.bytes.length, 0) > PACKAGE_MAX_BYTES) problem('包みが合わせて 12 MB を超えています')
   if (out.manifest === null) problem('plugin.yaml がありません')
   return out
 }

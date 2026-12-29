@@ -8,6 +8,7 @@ import path from 'path'
 import os from 'node:os'
 import fs, { existsSync } from 'node:fs'
 import { createHash, randomUUID } from 'node:crypto'
+import { createRequire } from 'node:module'
 import { fileURLToPath } from 'url'
 
 import { startChatServer } from './chat-server'
@@ -27,7 +28,7 @@ import { spawnAgentProcess } from './agents/process'
 import { stopHostProcess } from './host-process'
 import { createClaudeCli } from './services/claude-cli'
 import { createClaudeSignIn } from './services/claude-sign-in'
-import { applyBlinkSettings, closeAppSessionExits, createAppPages, createBroadcastPort, createChatWindowHost, createMainWindowHost, createMessageBoxHost, desktopShell, guardEverySession, keepAwake, personAtApp, receiveAppLinks, secretBox, registerLocalFileScheme, serveLocalFiles, startDownloadsIn } from './electron-adapter'
+import { forkProgramProcess, applyBlinkSettings, closeAppSessionExits, createAppPages, createBroadcastPort, createChatWindowHost, createMainWindowHost, createMessageBoxHost, desktopShell, guardEverySession, keepAwake, personAtApp, receiveAppLinks, secretBox, registerLocalFileScheme, serveLocalFiles, startDownloadsIn } from './electron-adapter'
 import { createDocViewShell, createDrivePlayerShell, createPdfPagesShell } from './doc-view'
 import { createDocFrames } from './features/doc-frames/protocol'
 import { createDocViews } from './features/doc-frames/views'
@@ -157,6 +158,7 @@ import { createPluginBridgeApi, registerPluginBridgeIpc } from './features/plugi
 import { fieldsOfRecordAnswer } from '../shared/screen-events'
 import { createPluginRuns } from './features/plugin-steps/runs'
 import { createPluginDocuments } from './features/plugins/documents'
+import { wirePluginPrograms } from './features/plugins/wire-programs'
 import { createParagraphRewrites, registerParagraphRewritesIpc } from './features/plugins/paragraph-rewrites'
 import { createPluginFileServer } from './features/plugins/protocol'
 import { registerPluginScreensIpc } from './features/plugins/screens'
@@ -1722,6 +1724,30 @@ registerManualIpc(ipc, {
 // Startup runs last, once every store and service above is initialised: the
 // chat server config below captures them, and keeping the use after the
 // declaration makes no-use-before-define (TDZ) hold by construction.
+/** Where a consultation may write when it is a step's (plugin-steps.md, jobs.md); null: an ordinary one. */
+function writeAreaOfConsultation(companyId: string, conversationId: string) {
+  // とまり's finishing started without a press (stage 2a, D-N5): only inside its folder, or nowhere when it writes
+  // no files. Not knowable: no area (its turn still has no shell: turn.ts counts that as held).
+  const finishing = tomari.finishing(conversationId)
+  // Its file reads stay in the company folder too (`reads: ['']`): outside text it was made from cannot send it to ~/.ssh.
+  if (finishing?.enforced) return Promise.resolve(finishing.folder ? { within: finishing.folder, reads: [''] } : { nowhere: true as const, reads: [''] })
+  const job = aiTurnClaims.jobWriteArea(conversationId)
+  // An outside work's run writes nowhere on this PC (its one draft goes through the work's route).
+  if (!job && aiTurnClaims.outsideWorkOf(conversationId)) return Promise.resolve({ nowhere: true as const, reads: [] })
+  return job ? Promise.resolve(job) : stepWriteAreas.areaOf(companyId, conversationId)
+}
+
+// A business plugin's programs (features/plugins/programs.ts): the plugin's verified file, run in a process of its own.
+const runPluginProgram = wirePluginPrograms({
+  files: pluginFiles,
+  privateFolders: browserPrivateFolders,
+  writeArea: writeAreaOfConsultation,
+  runs: aiTurnClaims,
+  finishing: conversationId => tomari.finishing(conversationId),
+  start: () => forkProgramProcess(path.join(__dirname, 'program-child.js')),
+  wasm: async () => fs.promises.readFile(createRequire(import.meta.url).resolve('@jitl/quickjs-wasmfile-release-sync/wasm')),
+})
+
 startup.mark('main.wired')
 app.whenReady().then(async () => {
   if (!hasInstanceLock) return
@@ -1740,6 +1766,7 @@ app.whenReady().then(async () => {
       madeFiles: { note: (companyId, conversationId, companyPath) => { madeFiles.note(companyId, conversationId, companyPath); tomari.made.fileMade(companyId, conversationId, companyPath) } },
       driveMade: (companyId, conversationId, put) => tomari.made.cloudMade(companyId, conversationId, put),
       paragraphRewrites,
+      runPluginProgram,
       recordMade: (companyId, conversationId, recordId) => tomari.made.recordMade(companyId, conversationId, recordId),
       cardShown: (conversationId, part) => pluginRuns.cardShown(conversationId, part),
       aiWriteKeeper: createAiWriteKeeper({ paths: allowedRoots }),
@@ -1870,17 +1897,7 @@ app.whenReady().then(async () => {
       // their private-read mark comes along (chat-server.ts `wordsFrom`; a throw counts as words from one not known).
       wordsFrom: (companyId, conversationId, messages) => tomari.wordsFrom(companyId, conversationId, messages),
       privateMarks,
-      stepWriteArea: (companyId, conversationId) => {
-        // とまり's finishing started without a press (stage 2a, D-N5): only inside its folder, or nowhere when it writes
-        // no files. Not knowable: no area (its turn still has no shell: turn.ts counts that as held).
-        const finishing = tomari.finishing(conversationId)
-        // Its file reads stay in the company folder too (`reads: ['']`): outside text it was made from cannot send it to ~/.ssh.
-        if (finishing?.enforced) return Promise.resolve(finishing.folder ? { within: finishing.folder, reads: [''] } : { nowhere: true as const, reads: [''] })
-        const job = aiTurnClaims.jobWriteArea(conversationId)
-        // An outside work's run writes nowhere on this PC (its one draft goes through the work's route).
-        if (!job && aiTurnClaims.outsideWorkOf(conversationId)) return Promise.resolve({ nowhere: true as const, reads: [] })
-        return job ? Promise.resolve(job) : stepWriteAreas.areaOf(companyId, conversationId)
-      },
+      stepWriteArea: writeAreaOfConsultation,
     }))
     chatServerInfo = { port: result.port, authToken: result.authToken }
     chatTurns = result.turns

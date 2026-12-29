@@ -6,6 +6,7 @@
  */
 import type { JobState } from './jobs'
 import type { ComputeItemKind, ComputeValueKind } from '../core/plugin-compute-declaration'
+import type { ProgramInputKind } from '../core/plugin-program-declaration'
 import type { PluginWriteState, SendFailureKind } from '../core/send-outcome'
 import type { FieldPolicy, OperationKind, OperationReach, PluginKind, PluginRole, PluginStepProcedurePin, PluginStepStart, UndoKind } from '../core/plugins'
 
@@ -318,9 +319,19 @@ export interface PluginAiCompute {
 }
 
 /** The company's running connector plugins, as the member's AI may use them (GET /api/records-ai/plugins). */
+/** A plugin's program the member's AI may run (plugin-program-declaration.ts): the app runs `file` of its kept package of `version`. */
+export interface PluginAiProgram {
+  name: string
+  label: string
+  description: string | null
+  inputs: Array<{ name: string; kind: ProgramInputKind; label: string | null }>
+  file: string
+  version: string
+}
+
 export interface PluginAiTools {
   /** `calls`, `computes`: absent from an older server, ignored by an older app. */
-  plugins: Array<{ id: string; label: string; operations: PluginAiOperation[]; calls?: PluginAiCall[]; computes?: PluginAiCompute[] }>
+  plugins: Array<{ id: string; label: string; operations: PluginAiOperation[]; calls?: PluginAiCall[]; computes?: PluginAiCompute[]; programs?: PluginAiProgram[] }>
 }
 
 /** What came back from one read of a contract-3 call. Only what the declaration's `returns` names. */
@@ -421,6 +432,7 @@ export interface PluginStepView {
   creates?: string[]
   /** The plugin's 業務の関数 the step's AI may ask. Absent: none, or an older server. */
   computes?: string[]
+  programs?: string[]
   /**
    * The step's deliverable folder (plugin-steps.md "The deliverable folder"): whatever runs the
    * step writes files only under `<department>/.personal/<this>/`. Absent from an older server.
