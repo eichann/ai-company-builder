@@ -125,7 +125,7 @@ export interface PageOperationGoing {
 
 export interface PageOperation {
   /** The page's window: looked at and acted in, never entered, left or given a way to send here. */
-  win: Pick<BrowserBrowseSurface, 'pageClean' | 'snapshot' | 'screenshot' | 'aim' | 'act' | 'fieldsNow' | 'inSiteWindow'>
+  win: Pick<BrowserBrowseSurface, 'pageClean' | 'dropRefusedFrames' | 'snapshot' | 'screenshot' | 'aim' | 'act' | 'fieldsNow' | 'inSiteWindow'>
   operator: PageOperator
   task: PageTask
   writes: PageWrites
@@ -310,7 +310,13 @@ async function operate(o: PageOperation, history: BrowserBrowseHistoryEntry[], s
     // A write that may have been sent without an answer: nothing more in this run.
     if (o.writes.halted()) return writesHalted()
     if (!o.going.current()) return { kind: 'end', reason: 'context-changed', end: stopped(o.going.whyNot()) }
-    if (!o.win.pageClean()) return { kind: 'end', reason: 'other-frames', end: stopped('blocked') }
+    if (!o.win.pageClean()) {
+      // One try at what may be taken out, then the same question again: the guard decides.
+      await o.win.dropRefusedFrames?.()
+      // Stopped meanwhile: that is why it ends, not the frame.
+      if (!o.going.current()) return { kind: 'end', reason: 'context-changed', end: stopped(o.going.whyNot()) }
+      if (!o.win.pageClean()) return { kind: 'end', reason: 'other-frames', end: stopped('blocked') }
+    }
     const refused = refusedBetween ?? await o.going.nextStep()
     if (refused) return { kind: 'end', reason: refused.reason, end: stopped(refused.why) }
     const looked = o.writes.look()

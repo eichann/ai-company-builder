@@ -650,6 +650,8 @@ export interface BrowserBrowseSurface {
   accountMarker?(meta: string): Promise<string | null>
   /** No frame the write gate does not see (as a run's `pageClean`). */
   pageClean(): boolean
+  /** Asked when `pageClean` said no: takes out empty frames the app refused to load (browser-refused-frames.ts), if any. */
+  dropRefusedFrames?(): Promise<void>
   /** What the pages' fields one chooses from offered in the last write run (browser-choices.ts); memory only. Absent: not known. */
   choices?(): PageChoices
   /** The operator is shown a window the site opened, not the window's own page: it goes with the operator's use, a login in it too. */
