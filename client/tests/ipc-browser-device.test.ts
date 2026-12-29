@@ -63,7 +63,7 @@ test('registering through the app: the key only in the PC routes\' header, never
   await fromMain('browser:sites', CO).catch(() => undefined)
   assert.ok(h.server.requests.length > 4)
   for (const r of h.server.requests) {
-    assert.equal(r.headers.has(BROWSER_DEVICE_HEADER), /\/browser-devices(-me)?$/.test(r.path.split('?')[0]), `${r.method} ${r.path}`)
+    assert.equal(r.headers.has(BROWSER_DEVICE_HEADER), /\/(browser-devices(-me)?|browser-runs-left-behind)$/.test(r.path.split('?')[0]), `${r.method} ${r.path}`)
     assert.ok(!r.path.includes(secret) && !(r.body ?? '').includes(secret))
   }
 })
