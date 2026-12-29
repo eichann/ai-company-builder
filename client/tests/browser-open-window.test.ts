@@ -45,7 +45,9 @@ void test('the person\'s earlier move does not keep the AI out once the app has 
   const w = await opened()
   w.contents.tells('will-frame-navigate', { url: AWAY, isMainFrame: true })
   w.contents.url = AWAY
-  w.contents.loading = true
+  // The site's page the app brings back is still loading its parts when the AI is let in.
+  const load = w.contents.loadURL.bind(w.contents)
+  w.contents.loadURL = async url => { await load(url); w.contents.loading = true }
   assert.equal(await w.window.run.enterAi(hooks), true)
   assert.equal(w.contents.getURL(), 'https://op.test/')
   w.window.close()
