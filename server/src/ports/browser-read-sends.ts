@@ -22,6 +22,7 @@ export interface BrowserReadSendRepository {
   ofCompany(companyId: string): BrowserReadSendRow[]
   byId(companyId: string, id: string): BrowserReadSendRow | null
   remove(companyId: string, id: string): void
+  forgetOfMember(companyId: string, userId: string, site: string): void
   /** Everyone's rows of these sites, and every row that sends to one of these hosts. */
   forget(companyId: string, sites: readonly string[], hosts: readonly string[]): void
 }

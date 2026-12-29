@@ -176,6 +176,14 @@ describe('what takes them along', () => {
     expect(await handed(hana)).toEqual([])
   })
 
+  it('the person\'s own use of the site taken away: giving it back brings none back', async () => {
+    await keep(hana); await keep(ken); await keep(hana, rule(), DESK)
+    value(services.browserSiteGrants.set(owner, hana.userId, { host: SITE, level: 'none' }))
+    value(services.browserSiteGrants.set(owner, hana.userId, { host: SITE, level: 'read' }))
+    expect((await handed(hana)).map(g => g.site)).toEqual([DESK])
+    expect(await handed(ken)).toHaveLength(1)
+  })
+
   it('a part switched off hands out nothing and keeps the rows', async () => {
     await keep(hana)
     setting([{ host: SITE }, { host: DESK }], 'off')

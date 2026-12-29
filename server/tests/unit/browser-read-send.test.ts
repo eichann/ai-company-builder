@@ -112,9 +112,41 @@ describe('two showings make the rule', () => {
     expect([fits(none, `${DATA}/n`, ''), fits(none, `${DATA}/n`, 'a=1')]).toEqual([true, false])
   })
 
+  it('holds a token to one text of the characters shown and a length', () => {
+    const hex = learn(form('/s', 'csrf_token=ab12&page=1'), form('/s', 'csrf_token=cd34&page=1'))!
+    const sent = (token: string) => fits(hex, `${DATA}/s`, `csrf_token=${token}&page=1`)
+    expect([sent('ef56ef56'), sent('ef56ef567'), sent('zz99'), sent('ab%2012'), sent('ab%0A12'), sent('')]).toEqual([true, false, false, false, false, false])
+    const long = learn(form('/s', `_token=${'a'.repeat(3000)}`), form('/s', `_token=${'b'.repeat(3000)}`))!
+    expect([fits(long, `${DATA}/s`, `_token=${'c'.repeat(4096)}`), fits(long, `${DATA}/s`, `_token=${'c'.repeat(4097)}`)]).toEqual([true, false])
+    const base64 = learn(form('/s', '_token=a%2Bb%3D'), form('/s', '_token=c%2Fd%3D'))!
+    expect(fits(base64, `${DATA}/s`, '_token=e%2Ff%2B%3D')).toBe(true)
+    const same = learn(json('/a', { csrfToken: 'ab12' }), json('/a', { csrfToken: 'ab12' }))!
+    expect([fits(same, `${DATA}/a`, '{"csrfToken":"cd34"}'), fits(same, `${DATA}/a`, `{"csrfToken":"${'a'.repeat(9)}"}`)]).toEqual([true, false])
+  })
+
+  it.each<[string, BrowserShownRead, BrowserShownRead]>([
+    ['a list under a token name', json('/a', { _token: ['a1'] }), json('/a', { _token: ['b2'] })],
+    ['an object under a token name', json('/a', { csrf: { a: 'a1' } }), json('/a', { csrf: { a: 'a1' } })],
+    ['a token name twice', form('/s', '_token=a1&_token=b2'), form('/s', '_token=c3&_token=d4')],
+    ['a token with a space', form('/s', '_token=a+1'), form('/s', '_token=b+2')],
+    ['a token past the limit', form('/s', `_token=${'a'.repeat(4097)}`), form('/s', '_token=b')],
+    ['a % that starts no byte', form('/s', 'q=%zz'), form('/s', 'q=%zz')],
+    ['a part with no =', form('/s', 'q'), form('/s', 'q')],
+  ])('keeps nothing from %s', (_name, a, b) => {
+    expect(learn(a, b)).toBeNull()
+  })
+
+  it('compares a fixed form or query value byte for byte', () => {
+    // Bytes that are not UTF-8 (a site of another character set): kept, and told apart.
+    const r = learn(form('/s?k=%82%A0', 'q=%82%A0&n=1'), form('/s?k=%82%A0', 'q=%82%A0&n=2'))!
+    const sent = (query: string, q: string) => fits(r, `${DATA}/s?k=${query}`, `q=${q}&n=3`)
+    expect(sent('%82%A0', '%82%A0')).toBe(true)
+    expect([sent('%82%A0', '%82%A2'), sent('%82%A2', '%82%A0'), sent('%82%A0', '%FF%A0'), sent('%82%A0', '%82%a0'), sent('%82%A0', '%82%A0%')]).toEqual([false, false, false, false, false])
+  })
+
   it('leaves free only the value of a known anti-forgery field, never _method', () => {
     const f = learn(form('/s', 'authenticity_token=aaa&page=1'), form('/s', 'authenticity_token=bbb&page=1'))!
-    expect(fits(f, `${DATA}/s`, 'authenticity_token=zzz&page=1')).toBe(true)
+    expect(fits(f, `${DATA}/s`, 'authenticity_token=ccc&page=1')).toBe(true)
     expect(learn(form('/s', 'session_ref=aaa'), form('/s', 'session_ref=bbb'))).toBeNull()
   })
 })
@@ -135,7 +167,8 @@ describe('what may be kept', () => {
     change(r)
     return parseBrowserReadSendRule(r)
   }
-  const FREE = { t: 's', is: 'secret' }
+  const FREE = { t: 's', is: 'secret', chars: 'token', max: 64 }
+  const token = learn(form('/s', '_token=a1'), form('/s', '_token=b2'))!
 
   it('takes the rule as learnt', () => {
     expect(kept(() => {})).toEqual(rule)
@@ -154,5 +187,16 @@ describe('what may be kept', () => {
     ['no body', r => { delete r.body }],
   ])('refuses %s', (_name, change) => {
     expect(kept(change)).toBeNull()
+  })
+
+  it('refuses a token rule without its limits, twice over, or in a list', () => {
+    const field = token.body.kind === 'form' ? token.body.fields[0]! : null
+    const of = (body: unknown) => parseBrowserReadSendRule({ ...token, body })
+    expect(of({ kind: 'form', fields: [field] })).toEqual(token)
+    for (const change of [{ max: 4097 }, { max: 0 }, { max: 1.5 }, { chars: 'any' }, { max: undefined }]) {
+      expect(of({ kind: 'form', fields: [['_token', { ...field![1], ...change }]] })).toBeNull()
+    }
+    expect(of({ kind: 'form', fields: [field, field] })).toBeNull()
+    expect(of({ kind: 'json', value: { object: [['_token', { array: [field![1]] }]] } })).toBeNull()
   })
 })

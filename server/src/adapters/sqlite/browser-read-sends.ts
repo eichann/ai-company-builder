@@ -31,6 +31,9 @@ export function sqliteBrowserReadSendRepository(conn: Database.Database): Browse
     remove(companyId, id) {
       conn.prepare('DELETE FROM browser_read_sends WHERE company_id = ? AND id = ?').run(companyId, id)
     },
+    forgetOfMember(companyId, userId, site) {
+      conn.prepare('DELETE FROM browser_read_sends WHERE company_id = ? AND user_id = ? AND site = ?').run(companyId, userId, site)
+    },
     forget(companyId, sites, hosts) {
       const bySite = conn.prepare('DELETE FROM browser_read_sends WHERE company_id = ? AND site = ?')
       const byHost = conn.prepare('DELETE FROM browser_read_sends WHERE company_id = ? AND host = ?')

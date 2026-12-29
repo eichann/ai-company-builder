@@ -126,6 +126,11 @@ export function createBrowserReadSendService(deps: BrowserReadSendDeps) {
       return grants
     },
 
+    /** In the person's-level save's transaction: they may no longer use the site, so what they showed there goes. */
+    forgetOfMember(companyId: string, userId: string, site: string): void {
+      repo.forgetOfMember(companyId, userId, site)
+    },
+
     /** In the save of the registered sites: what a removed or re-limited site, or a newly registered address, takes with it. */
     settingsChanged(companyId: string, before: BrowserOperationSettings, after: BrowserOperationSettings): void {
       const sites = before.sites.filter(b => !after.sites.some(a => a.host === b.host && JSON.stringify(a.within ?? []) === JSON.stringify(b.within ?? []))).map(s => s.host)

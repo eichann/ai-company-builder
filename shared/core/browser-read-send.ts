@@ -20,6 +20,8 @@ export const BROWSER_READ_SEND_LIMITS = Object.freeze({
   /** A kept rule, as JSON. */
   rule: 32 * 1024,
   path: 300,
+  /** A token's value, at most. */
+  secret: 4096,
   /** Values in one rule (query and body together). */
   values: 200,
   depth: 8,
@@ -40,14 +42,50 @@ const DATE_FORMATS: ReadonlyArray<readonly [BrowserReadSendDateFormat, RegExp]> 
 const dateFormatOf = (v: string): BrowserReadSendDateFormat | null => DATE_FORMATS.find(([, re]) => re.test(v))?.[0] ?? null
 const DIGITS_RE = /^\d{1,64}$/
 
+/** The kinds of characters of a token, narrowest first. None holds a space or a line break. */
+export type BrowserReadSendChars = 'hex' | 'word' | 'token'
+const CHARS: ReadonlyArray<readonly [BrowserReadSendChars, RegExp]> = [
+  ['hex', /^[0-9A-Fa-f]+$/],
+  ['word', /^[0-9A-Za-z]+$/],
+  ['token', /^[0-9A-Za-z._~+/=:%|-]+$/],
+]
+
+/** How a value reads: a JSON value as it is; a query or form value as sent, decoded (null: not UTF-8). */
+type Read = (v: unknown) => unknown
+const asIs: Read = v => v
+const formDecoded: Read = v => {
+  try { return decodeURIComponent((v as string).replace(/\+/g, ' ')) } catch { return null }
+}
+
+/**
+ * The names and values of a query or a form body as sent: a name decoded, a value not (fixed values are compared byte for
+ * byte). Null: a `%` that starts no byte, a part with no `=`, or a name that is not a plain one.
+ */
+function sentPairs(text: string): Array<[string, string]> | null {
+  if (text === '') return []
+  if (/%(?![0-9A-Fa-f]{2})/.test(text)) return null
+  const out: Array<[string, string]> = []
+  for (const part of text.split('&')) {
+    const eq = part.indexOf('=')
+    const name = eq < 0 ? null : formDecoded(part.slice(0, eq))
+    if (typeof name !== 'string' || !nameOk(name)) return null
+    out.push([name, part.slice(eq + 1)])
+  }
+  return out
+}
+
+/** A token's name twice in one list is more than one token. */
+const tokenTwice = (names: readonly string[]) => names.some((n, i) => isSecretName(n) && names.indexOf(n) !== i)
+
 /** `s` text, `n` number, `b` true / false, `z` null. */
 type ValueType = 's' | 'n' | 'b' | 'z'
 export type BrowserReadSendValue =
   | { t: ValueType; is: 'fixed'; d: string }
   | { t: 's' | 'n'; is: 'digits' }
   | { t: 's'; is: 'date'; format: BrowserReadSendDateFormat }
-  /** An anti-forgery token the page puts in (the run promise's own list): its name must match, its value is not compared. */
-  | { t: 's'; is: 'secret' }
+  /** An anti-forgery token the page puts in (the run promise's own list): one text, never compared, of the kind of
+   *  characters shown and no longer than `max`. */
+  | { t: 's'; is: 'secret'; chars: BrowserReadSendChars; max: number }
 export type BrowserReadSendNode = BrowserReadSendValue | { object: Array<[string, BrowserReadSendNode]> } | { array: BrowserReadSendNode[] }
 export type BrowserReadSendPairs = Array<[string, BrowserReadSendValue]>
 export type BrowserReadSendBody = { kind: 'none' } | { kind: 'form'; fields: BrowserReadSendPairs } | { kind: 'json'; value: BrowserReadSendNode }
@@ -93,8 +131,8 @@ function parseAddress(url: string): Parsed | null {
   if (u.protocol !== 'https:' || u.port !== '' || u.username || u.password || !host) return null
   // An encoded slash, backslash or dot can be read differently by the site than here.
   if (u.pathname.length > L.path || /%(2f|5c|2e)/i.test(u.pathname)) return null
-  const query = [...u.searchParams]
-  if (query.some(([name]) => !nameOk(name))) return null
+  const query = sentPairs(u.search.slice(1))
+  if (!query) return null
   return { host, segments: u.pathname.split('/'), query }
 }
 
@@ -107,8 +145,8 @@ function parseBody(body: string | null, kind: BrowserReadSendBody['kind']): Pars
   if (kind === 'none') return body === '' ? { kind } : null
   if (body === '') return null
   if (kind === 'form') {
-    const fields = [...new URLSearchParams(body)]
-    return fields.every(([name]) => nameOk(name)) ? { kind, fields } : null
+    const fields = sentPairs(body)
+    return fields ? { kind, fields } : null
   }
   let value: unknown
   try {
@@ -125,25 +163,38 @@ const typeOf = (v: unknown): ValueType | null =>
 /** Is a number one the digits rule takes: a whole one, not negative. */
 const wholeNumber = (v: unknown) => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0
 
-function learnValue(name: string, a: unknown, b: unknown, digest: BrowserReadSendDigest): BrowserReadSendValue | null {
+function learnToken(a: unknown, b: unknown): BrowserReadSendValue | null {
+  if (typeof a !== 'string' || typeof b !== 'string') return null
+  const chars = CHARS.find(([, re]) => re.test(a) && re.test(b))?.[0]
+  const longest = Math.max(a.length, b.length)
+  return chars && longest <= L.secret ? { t: 's', is: 'secret', chars, max: Math.min(L.secret, longest * 2) } : null
+}
+
+function learnValue(name: string, a: unknown, b: unknown, digest: BrowserReadSendDigest, read: Read = asIs): BrowserReadSendValue | null {
   const t = typeOf(a)
   if (t === null || typeOf(b) !== t) return null
-  if (t === 's' && isSecretName(name)) return { t, is: 'secret' }
+  // A token is never fixed, the same both times or not: it changes with the login.
+  if (isSecretName(name)) return learnToken(read(a), read(b))
   if (a === b) return { t, is: 'fixed', d: digest(JSON.stringify(a)) }
   if (t === 'n') return wholeNumber(a) && wholeNumber(b) ? { t, is: 'digits' } : null
   if (t !== 's') return null
-  if (DIGITS_RE.test(a as string) && DIGITS_RE.test(b as string)) return { t, is: 'digits' }
-  const format = dateFormatOf(a as string)
-  return format !== null && dateFormatOf(b as string) === format ? { t, is: 'date', format } : null
+  const [one, two] = [read(a), read(b)]
+  if (typeof one !== 'string' || typeof two !== 'string') return null
+  if (DIGITS_RE.test(one) && DIGITS_RE.test(two)) return { t, is: 'digits' }
+  const format = dateFormatOf(one)
+  return format !== null && dateFormatOf(two) === format ? { t, is: 'date', format } : null
 }
 
-function fitsValue(rule: BrowserReadSendValue, value: unknown, digest: BrowserReadSendDigest): boolean {
+function fitsValue(rule: BrowserReadSendValue, value: unknown, digest: BrowserReadSendDigest, read: Read = asIs): boolean {
   if (typeOf(value) !== rule.t) return false
+  if (rule.is === 'fixed') return digest(JSON.stringify(value)) === rule.d
+  if (rule.t === 'n') return wholeNumber(value)
+  const text = read(value)
+  if (typeof text !== 'string') return false
   switch (rule.is) {
-    case 'fixed': return digest(JSON.stringify(value)) === rule.d
-    case 'secret': return true
-    case 'digits': return rule.t === 'n' ? wholeNumber(value) : DIGITS_RE.test(value as string)
-    case 'date': return dateFormatOf(value as string) === rule.format
+    case 'secret': return text.length <= rule.max && CHARS.some(([kind, re]) => kind === rule.chars && re.test(text))
+    case 'digits': return DIGITS_RE.test(text)
+    case 'date': return dateFormatOf(text) === rule.format
   }
 }
 
@@ -152,14 +203,14 @@ function learnPairs(a: Array<[string, string]>, b: Array<[string, string]>, dige
   const out: BrowserReadSendPairs = []
   for (const [i, [name, first]] of a.entries()) {
     const [other, second] = b[i]!
-    const value = other === name ? learnValue(name, first, second, digest) : null
+    const value = other === name ? learnValue(name, first, second, digest, formDecoded) : null
     if (!value) return null
     out.push([name, value])
   }
   return out
 }
 const fitsPairs = (rule: BrowserReadSendPairs, sent: Array<[string, string]>, digest: BrowserReadSendDigest) =>
-  rule.length === sent.length && rule.every(([name, value], i) => sent[i]![0] === name && fitsValue(value, sent[i]![1], digest))
+  rule.length === sent.length && rule.every(([name, value], i) => sent[i]![0] === name && fitsValue(value, sent[i]![1], digest, formDecoded))
 
 const isRecord = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
 
@@ -257,7 +308,7 @@ export function learnBrowserReadSend(first: BrowserShownRead, second: BrowserSho
   }
   if (!body) return null
   const rule: BrowserReadSendRule = { host: a.host, path: segments.join('/'), query, body }
-  // Only what the server would keep.
+  // Only what the server would keep: the strict reader is the one place that refuses a token as a list or twice.
   return parseBrowserReadSendRule(rule)
 }
 
@@ -297,11 +348,13 @@ function parseValue(name: string, v: unknown): BrowserReadSendValue | null {
     return onlyKeys(v, ['t', 'is', 'format']) && t === 's' && format ? { t, is: 'date', format } : null
   }
   // Free of any comparison only under a token's own name.
-  return v.is === 'secret' && onlyKeys(v, ['t', 'is']) && t === 's' && isSecretName(name) ? { t, is: 'secret' } : null
+  if (v.is !== 'secret' || !onlyKeys(v, ['t', 'is', 'chars', 'max']) || t !== 's' || !isSecretName(name)) return null
+  const chars = CHARS.find(([kind]) => kind === v.chars)?.[0]
+  return chars && typeof v.max === 'number' && Number.isInteger(v.max) && v.max >= 1 && v.max <= L.secret ? { t, is: 'secret', chars, max: v.max } : null
 }
 
 function parsePairs(input: unknown): BrowserReadSendPairs | null {
-  if (!Array.isArray(input) || input.length > L.values) return null
+  if (!Array.isArray(input) || input.length > L.values || tokenTwice(input.map(p => String(Array.isArray(p) ? p[0] : '')))) return null
   const out: BrowserReadSendPairs = []
   for (const pair of input) {
     if (!Array.isArray(pair) || pair.length !== 2 || typeof pair[0] !== 'string' || !nameOk(pair[0])) return null
@@ -315,6 +368,7 @@ function parsePairs(input: unknown): BrowserReadSendPairs | null {
 
 function parseNode(name: string, input: unknown, depth: number): BrowserReadSendNode | null {
   if (depth > L.depth || !isRecord(input)) return null
+  if (isSecretName(name) && ('array' in input || 'object' in input)) return null
   if ('array' in input) {
     if (!onlyKeys(input, ['array']) || !Array.isArray(input.array) || input.array.length > L.values) return null
     const array = input.array.map(item => parseNode(name, item, depth + 1))

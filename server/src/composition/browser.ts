@@ -116,6 +116,7 @@ export function wireBrowser(deps: BrowserWiringDeps) {
   const browserSiteGrants = createBrowserSiteGrants({
     ...shared, memberships, browserPolicy: member => agentBrowser.policyFor(member),
     onChange: companyId => agentPolicy.announce(companyId),
+    stoppedUsing: (companyId, userId, host) => agentBrowser.readSends.forgetOfMember(companyId, userId, host),
   })
   // 「サイトを使えるようにする」: a member's sites, their level and their PC, decided with one press through the three above.
   const browserAccessRequests = createBrowserAccessRequestService({
