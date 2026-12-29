@@ -614,12 +614,12 @@ export function createBrowserWindowShell(options: {
       let frames: { of: ReturnType<typeof createRefusedFrames>; unhear: () => void } | null = null
       const endFrames = () => { frames?.unhear(); frames = null }
       // After the guards' own listener: what it refused is prevented by now.
-      contents.on('will-frame-navigate', event => { if (!event.isMainFrame && event.defaultPrevented) frames?.of.refusedFrame(event.url) })
+      contents.on('will-frame-navigate', event => { frames?.of.navigated(event) })
       /** `openAfresh`, then the empty frames that load was left with are taken out (`browser-refused-frames.ts`). */
-      const openForOperator = async (url: string): Promise<'fresh' | 'kept' | 'emptied'> => {
+      const openForOperator = async (url: string, stopped: () => boolean): Promise<'fresh' | 'kept' | 'emptied'> => {
         endFrames()
         // A page that saw an element go is loaded afresh before the member gets it back, as one the operator acted on.
-        const of = createRefusedFrames({ command: pageDebugger.commandAnswer, heard: pageDebugger.heard, removing: () => { actedOnPage = true }, log: line => log.warn(line) })
+        const of = createRefusedFrames({ command: pageDebugger.commandAnswer, heard: pageDebugger.heard, removing: () => { actedOnPage = true }, log: line => log.warn(line), stopped })
         frames = { of, unhear: pageDebugger.told('Page.frameRequestedNavigation', params => of.asked(String(params.frameId), String(params.url))) }
         const opened = await openAfresh(url)
         if (opened === 'fresh' && browseReady()) await of.afterLoad()
@@ -706,7 +706,7 @@ export function createBrowserWindowShell(options: {
           // through it. A GET of the address it shows (else the site's start page); a load that does not end refuses the run.
           const url = spec.look ? `https://${state.site.host}${spec.look.path}` : shownOrStart(state.site, contents.getURL())
           const kept = contents.navigationHistory.getActiveIndex()
-          const opened = await openForOperator(url)
+          const opened = await openForOperator(url, stopped)
           if (opened === 'emptied') {
             // The AI does not start; the person gets the address back as they would open it (a login can go on there). The
             // earlier page is gone and nothing was done in this one, so `human` mode comes first: the site may ask them to sign in.

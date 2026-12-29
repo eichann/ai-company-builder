@@ -49,6 +49,7 @@ interface World {
   uncleanFrom?: number
   /** What the window's try at the frames leaves: true = the page is clean after it. Absent: the window has no such try. */
   drops?: boolean
+  stoppedInDrop?: true
   signInFrom?: number
   /** The operator is shown a window the site opened. */
   siteWindow?: true
@@ -126,7 +127,7 @@ function world(o: World) {
     ...(o.attach ? { async attach() { call('attach'); return o.attach!() } } : {}),
     async fieldsNow(refs) { call('fields now'); return o.fieldsNow ? o.fieldsNow(refs) : refs.map(r => holds.get(r) ?? null) },
     pageClean: () => o.uncleanFrom === undefined || cleared || ++cleanAsked < o.uncleanFrom,
-    ...(o.drops === undefined ? {} : { async dropRefusedFrames() { call('drop frames'); cleared = o.drops! } }),
+    ...(o.drops === undefined ? {} : { async dropRefusedFrames() { call('drop frames'); cleared = o.drops!; if (o.stoppedInDrop) turn.abort() } }),
     ...(o.siteWindow ? { inSiteWindow: () => true } : {}),
     closed: () => false,
   }
@@ -320,6 +321,14 @@ test('each way a step cannot go on: why the person is told, why the log says, an
   const failed = world({ answers: [], operatorFails: true })
   assert.equal(await failed.run(), stoppedWords('operator'))
   assert.deepEqual([failed.calls, failed.logged.map(l => l.reason)], [[...LOOK, ...LOOK, ...LOOK], ['operator-failed']])
+})
+
+test('a use stopped while the frames are looked at ends as stopped, not on the frame', async () => {
+  const w = world({ answers: ['{"do":"wait","seconds":1}', CLICK, DONE], uncleanFrom: 2, drops: false, stoppedInDrop: true })
+  await w.run().catch(() => {})
+  const said = JSON.stringify(w.logged)
+  assert.match(said, /context-changed/)
+  assert.doesNotMatch(said, /other-frames/)
 })
 
 test('the guard stopping on a frame asks the window once to take it out, then asks the guard again: the guard decides', async () => {

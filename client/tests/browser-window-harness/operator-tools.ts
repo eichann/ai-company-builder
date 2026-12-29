@@ -66,6 +66,8 @@ const PAGES: Record<string, string> = {
     document.getElementById('row').addEventListener('keydown', e => { if (e.key === 'Delete') did('delete') })`),
   // Frames of another host, which the window refuses, in a sandbox without an origin: not drawn (one more on a press) or drawn.
   '/frames': page('<iframe sandbox="allow-scripts" src="https://other.test/first" width="0" height="0"></iframe><button>使える</button>'),
+  // An allowed frame the site answers nothing for stays as empty as a refused one.
+  '/frames-empty': page('<iframe sandbox="allow-scripts" src="/nothing" width="0" height="0"></iframe>'),
   '/frames-drawn': page('<iframe sandbox="allow-scripts" src="https://other.test/drawn" width="200" height="100"></iframe>'),
   '/login': page('<input aria-label="合言葉" type="password" id="pw">'),
   // A scroll that writes; a confirm whose OK leads to a plain address a while later.
@@ -74,11 +76,14 @@ const PAGES: Record<string, string> = {
     document.getElementById('del').onclick = () => { if (confirm('削除しますか？')) setTimeout(() => fetch('/delete?id=1'), 2500) }`),
 }
 const reached: string[] = []
+let framesLoads = 0
 
 async function main() {
   const server = https.createServer({ key: fs.readFileSync(path.join(dir, 'key.pem')), cert: fs.readFileSync(path.join(dir, 'cert.pem')) }, (req, res) => {
     const at = req.url ?? '/'
     const html = PAGES[at]
+    if (at === '/frames') framesLoads++
+    if (at === '/nothing') { res.statusCode = 204; res.end(); return }
     if ((!html || req.method !== 'GET') && at !== '/' && at !== '/favicon.ico') reached.push(`${req.method} ${at}`)
     res.setHeader('content-type', 'text/html; charset=utf-8')
     res.end(html ?? page('home'))
@@ -103,6 +108,16 @@ async function main() {
 
   {
     const frames = async (o: Awaited<ReturnType<typeof open>>) => Number(await o.js('document.querySelectorAll("iframe").length'))
+    // Taken out as the page is taken and nothing else done: the person still gets a page loaded again.
+    const only = await open('/frames')
+    const before = framesLoads
+    await only.browse.leave()
+    const reloadedBack = framesLoads - before
+    await only.close()
+    const e = await open('/frames-empty')
+    await e.browse.dropRefusedFrames?.()
+    const allowed = { left: await frames(e), clean: e.browse.pageClean() }
+    await e.close()
     const o = await open('/frames')
     const atLoad = { left: await frames(o), clean: o.browse.pageClean() }
     await o.js(`(() => { const f = document.createElement('iframe'); f.setAttribute('sandbox', 'allow-scripts'); f.width = 0; f.height = 0; f.src = 'https://other.test/later'; document.body.append(f); return 1 })()`)
@@ -115,7 +130,7 @@ async function main() {
     await d.browse.dropRefusedFrames?.()
     const drawn = { left: await frames(d), clean: d.browse.pageClean() }
     await d.close()
-    out.frames = { atLoad, added, again, drawn, said: warned.filter(line => line.includes('frame')) }
+    out.frames = { reloadedBack, allowed, atLoad, added, again, drawn, said: warned.filter(line => line.includes('frame')) }
   }
   {
     const o = await open('/long')

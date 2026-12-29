@@ -313,8 +313,9 @@ async function operate(o: PageOperation, history: BrowserBrowseHistoryEntry[], s
     if (!o.win.pageClean()) {
       // One try at what may be taken out, then the same question again: the guard decides.
       await o.win.dropRefusedFrames?.()
-      if (!o.win.pageClean()) return { kind: 'end', reason: 'other-frames', end: stopped('blocked') }
+      // Stopped meanwhile: that is why it ends, not the frame.
       if (!o.going.current()) return { kind: 'end', reason: 'context-changed', end: stopped(o.going.whyNot()) }
+      if (!o.win.pageClean()) return { kind: 'end', reason: 'other-frames', end: stopped('blocked') }
     }
     const refused = refusedBetween ?? await o.going.nextStep()
     if (refused) return { kind: 'end', reason: refused.reason, end: stopped(refused.why) }

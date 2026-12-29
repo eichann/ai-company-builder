@@ -12,13 +12,19 @@ const frame = (over: Record<string, unknown> = {}) => ({
   nodeName: 'IFRAME', backendNodeId: 7, frameId: 'F', attributes: ['sandbox', 'allow-scripts', 'src', REFUSED], contentDocument: emptyDocument(), ...over,
 })
 
-function uses(element: () => unknown, o: { size?: [number, number]; later?: unknown } = {}) {
-  const seen = { marked: false, removeAsked: false, gone: 0, lines: [] as string[] }
+interface Page { size?: [number, number]; later?: unknown; sandbox?: string | null; stopped?: () => boolean; silentFrom?: string }
+
+function uses(element: () => unknown, o: Page = {}) {
+  const seen = { marked: false, removeAsked: false, gone: 0, lines: [] as string[], calls: [] as string[] }
   const frames = createRefusedFrames({
-    heard: async () => {},
+    stopped: o.stopped ?? (() => false),
+    limitMs: 50,
+    heard: async () => { seen.calls.push('heard') },
     removing: () => { seen.marked = true },
     log: line => { seen.lines.push(line) },
     async command(method, params) {
+      seen.calls.push(method)
+      if (method === o.silentFrom) return new Promise(() => {})
       if (method === 'DOM.getDocument') return { root: { nodeName: '#document', children: [element()] } }
       if (method === 'Page.getFrameTree') return { frameTree: { frame: { id: 'main' } } }
       if (method === 'Page.createIsolatedWorld') return { executionContextId: 3 }
@@ -29,7 +35,8 @@ function uses(element: () => unknown, o: { size?: [number, number]; later?: unkn
         if (remove) { seen.removeAsked = true; assert.equal(seen.marked, true, 'the page is marked as changed before anything can go') }
         // The function the page would run, run here on a stand-in element.
         const [clientWidth, clientHeight] = o.size ?? [0, 0]
-        const standIn = { clientWidth, clientHeight, hasAttribute: () => true, sandbox: { contains: () => false }, remove: () => { seen.gone++ } }
+        const tokens = o.sandbox === undefined ? 'allow-scripts' : o.sandbox
+        const standIn = { clientWidth, clientHeight, hasAttribute: () => tokens !== null, sandbox: { contains: (t: string) => !!tokens?.split(' ').includes(t) }, remove: () => { seen.gone++ } }
         const fn = new Function(`return (${params.functionDeclaration as string})`)() as (this: unknown, remove: boolean) => unknown
         return { result: { value: fn.call(standIn, remove) } }
       }
@@ -39,13 +46,15 @@ function uses(element: () => unknown, o: { size?: [number, number]; later?: unkn
   return { frames, seen }
 }
 
-async function run(element: unknown, o: { asked?: [string, string][]; refused?: string[]; size?: [number, number]; later?: unknown } = {}) {
+const refuse = (frames: ReturnType<typeof createRefusedFrames>, url = REFUSED) => frames.navigated({ url, isMainFrame: false, defaultPrevented: true })
+
+async function run(element: unknown, o: { asked?: [string, string][]; refused?: string[] } & Page = {}) {
   // Asked again about one element, the page answers with the iframe itself, also when it sits in a shadow root.
   type Node = { nodeName: string; children?: Node[]; shadowRoots?: Node[] }
   const inner = (node: Node): Node => node.nodeName === 'IFRAME' ? node : inner((node.shadowRoots ?? node.children)![0])
-  const { frames, seen } = uses(() => element, { size: o.size, later: o.later ?? inner(element as Node) })
+  const { frames, seen } = uses(() => element, { ...o, later: o.later ?? inner(element as Node) })
   for (const [id, address] of o.asked ?? [['F', REFUSED]]) frames.asked(id, address)
-  for (const address of o.refused ?? [REFUSED]) frames.refusedFrame(address)
+  for (const address of o.refused ?? [REFUSED]) refuse(frames, address)
   await frames.afterLoad()
   return { removed: seen.gone, marked: seen.marked, asksToRemove: seen.removeAsked }
 }
@@ -89,7 +98,7 @@ test('a frame that changed after it was picked stays', async () => {
 test('after the guard stopped, frames are taken out at most three times in one use', async () => {
   const { frames, seen } = uses(() => frame())
   frames.asked('F', REFUSED)
-  frames.refusedFrame(REFUSED)
+  refuse(frames)
   await frames.afterLoad()
   for (let i = 0; i < 5; i++) await frames.afterUnclean()
   assert.equal(seen.gone, 4, 'once after the load, then three times')
@@ -100,7 +109,7 @@ test('a frame left in place is logged with what did not hold, never an address',
   const said = async (o: { asked?: boolean; refused?: boolean; size?: [number, number] }) => {
     const { frames, seen } = uses(() => frame(), { size: o.size })
     if (o.asked !== false) frames.asked('F', REFUSED)
-    if (o.refused !== false) frames.refusedFrame(REFUSED)
+    refuse(frames, o.refused === false ? 'https://other.test/another' : REFUSED)
     await frames.afterUnclean()
     assert.equal(seen.lines.join().includes('other.test'), false)
     return seen.lines.join()
@@ -109,6 +118,58 @@ test('a frame left in place is logged with what did not hold, never an address',
   assert.match(await said({ refused: false }), /requested=yes refused=no empty=yes size=0x0/)
   assert.match(await said({ size: [1, 1] }), /requested=yes refused=yes empty=yes size=1x1/)
   const none = uses(() => frame({ attributes: ['src', REFUSED] }))
+  refuse(none.frames)
   await none.frames.afterUnclean()
   assert.match(none.seen.lines.join(), /no frame element of the page is sandboxed apart/)
+})
+
+test('only a frame move the guards prevented counts as refused; with none, the page is asked nothing', async () => {
+  for (const move of [{ isMainFrame: false, defaultPrevented: false }, { isMainFrame: true, defaultPrevented: true }]) {
+    const { frames, seen } = uses(() => frame())
+    frames.asked('F', REFUSED)
+    frames.navigated({ url: REFUSED, ...move })
+    await frames.afterLoad()
+    await frames.afterUnclean()
+    assert.deepEqual([seen.calls, seen.gone], [[], 0])
+  }
+})
+
+test('asked right before removal, the element must still keep no origin', async () => {
+  for (const sandbox of [null, 'allow-scripts allow-same-origin']) assert.equal((await run(frame(), { sandbox })).removed, 0)
+})
+
+test('anything beside an empty head and body keeps the frame', async () => {
+  type Part = { nodeName: string; children?: Part[]; shadowRoots?: Part[] }
+  const document = (change: (root: Part[]) => void) => {
+    const doc = emptyDocument() as unknown as { children: Part[] }
+    change(doc.children)
+    return (run(frame({ contentDocument: doc }))).then(r => r.removed)
+  }
+  const cases: Array<(root: Part[]) => void> = [
+    root => root.push({ nodeName: 'SCRIPT' }),
+    root => { root[0].nodeName = 'svg' },
+    root => root[0].children!.push({ nodeName: 'FRAMESET' }),
+    root => { root[0].children![1].children = [{ nodeName: '#text' }] },
+    root => { root[0].children![1].shadowRoots = [{ nodeName: '#document-fragment' }] },
+  ]
+  for (const change of cases) assert.equal(await document(change), 0, String(change))
+})
+
+test('a page that does not answer is given up on: nothing is removed and nothing more is asked', { timeout: 5_000 }, async () => {
+  for (const silentFrom of ['DOM.getDocument', 'DOM.resolveNode', 'DOM.describeNode']) {
+    const { frames, seen } = uses(() => frame(), { silentFrom })
+    frames.asked('F', REFUSED)
+    refuse(frames)
+    await frames.afterUnclean()
+    assert.deepEqual([seen.calls.at(-1), seen.gone, seen.marked], [silentFrom, 0, false], silentFrom)
+    assert.match(seen.lines.join(), /given up/)
+  }
+})
+
+test('a use that was stopped asks nothing of the page', async () => {
+  const { frames, seen } = uses(() => frame(), { stopped: () => true })
+  frames.asked('F', REFUSED)
+  refuse(frames)
+  await frames.afterLoad()
+  assert.deepEqual([seen.calls, seen.gone], [[], 0])
 })
