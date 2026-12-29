@@ -42,6 +42,8 @@ https.createServer({ key: fs.readFileSync(path.join(dir, 'key.pem')), cert: fs.r
   if (at === '/receipt.pdf') { res.writeHead(200, { 'content-type': 'application/pdf', 'content-disposition': 'attachment; filename="receipt.pdf"' }); res.end('%PDF-1.4 fictional receipt'); return }
   res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' })
   if (req.headers.host === 'pay.test') { res.end(html('<title>支払い</title><a href="https://bill.test/receipt?no=7" target="_blank">領収書を開く</a>')); return }
+  // That site's start page moves to a host that is not listed, as a site's own top may: the window of one read never asks for it.
+  if (at === '/') { res.writeHead(302, { location: 'https://elsewhere.test/login' }); res.end(); return }
   // The receipt's page sends on its own as it opens: nothing of that may arrive.
   res.end(html(`<title>領収書</title><a href="/receipt.pdf">ダウンロード</a><script>if(location.pathname==='/receipt'){fetch('/sent-on-load',{method:'POST',body:'1'}).catch(()=>{});setTimeout(()=>fetch('/sent-later',{method:'POST',body:'1'}).catch(()=>{}),1500)}</script>`))
 }).listen(port, '127.0.0.1')
@@ -78,6 +80,6 @@ app.whenReady().then(async () => {
   await wait(2000)
   await bill.browse.leave()
   await wait(1000)
-  writeResult({ afterPay, downloaded, said, read: read.join(''), posts: got.filter(g => g.startsWith('POST')), receipt: got.includes('GET bill.test/receipt?no=7'), windows: BrowserWindow.getAllWindows().length })
+  writeResult({ afterPay, downloaded, said, read: read.join(''), posts: got.filter(g => g.startsWith('POST')), receipt: got.includes('GET bill.test/receipt?no=7'), top: got.includes('GET bill.test/'), windows: BrowserWindow.getAllWindows().length })
   app.exit(0)
 }).catch(e => { writeResult({ error: String(e.stack) }); app.exit(1) })

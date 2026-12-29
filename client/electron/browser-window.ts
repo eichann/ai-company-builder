@@ -480,8 +480,10 @@ export function createBrowserWindowShell(options: {
         spec.onClosed()
       })
       // Nothing loads before the session's connections are routed: the site's hosts or the refusing proxy.
+      // A look and a window of one read begin empty: their one page is opened under the AI's gate, and the site's start page is
+      // never asked for (one that moves to a host not listed would end them before that page).
       void (spec.loginFrom ? site.carryLogin(spec.loginFrom, spec.site.host) : Promise.resolve()).then(() => site.route(spec.site)).then(
-        () => { if (!win.isDestroyed() && state.contentsId === contentsId) return win.loadURL(spec.look ? EMPTY_PAGE : browserStartUrl(spec.site)) },
+        () => { if (!win.isDestroyed() && state.contentsId === contentsId) return win.loadURL(spec.look || spec.startAt ? EMPTY_PAGE : browserStartUrl(spec.site)) },
         error => {
           log.warn(`[browser] the window's connections could not be limited; not opened (${error instanceof Error ? error.message : 'unknown'})`)
           revoke()

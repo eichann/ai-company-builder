@@ -224,6 +224,24 @@ test('a window whose page is gone reads no other page in its place', async () =>
   assert.equal(w.contents.loads.length, before)
 })
 
+test('a window of one read begins empty: the site\'s start page, which may move elsewhere, is never asked for', async () => {
+  const w = await opened({ openedBy: 'ai', startAt: () => MARK })
+  assert.deepEqual(w.contents.loads, ['about:blank'])
+  assert.equal(await w.window.browse.enter(() => false), true)
+  assert.deepEqual(w.contents.loads, ['about:blank', MARK])
+})
+
+test('a read of the asked page that stops at a login says it could not be opened, with no ［開いてログインする］ for a window that is gone', async () => {
+  for (const enters of [true, false]) {
+    const w = wired('{"do":"stop","why":"need-login","unread":[]}')
+    await w.press(MARK)
+    w.state.enters = enters
+    assert.equal(await w.run(BILL), OTHER_SITE_WORDS.notOpened(BILL), `entered: ${enters}`)
+    assert.deepEqual(w.state.loginAsked.filter(host => host === BILL), [])
+    assert.equal(w.state.ended.at(-1), 'refused')
+  }
+})
+
 test('a press on another site\'s address is told and refused; without a press, or a form sent, nothing is told', async () => {
   const asked: string[] = []
   const w = await operated(undefined, {}, { onElsewhere: url => asked.push(url) })
@@ -289,9 +307,10 @@ test('a site that is 「使わない」 for the member is neither kept as asked 
 function wired(end = '{"do":"done","result":"見ました","unread":[]}') {
   const specs: BrowserWindowSpec[] = []
   const read: string[] = []
-  const state = { at: 0 }
+  const state = { at: 0, enters: true, loginAsked: [] as string[], ended: [] as unknown[] }
   const surfaceOf = (spec: BrowserWindowSpec) => ({
-    async enter() { read.push(spec.startAt ? `${spec.site.host} ${spec.startAt()}` : `${spec.site.host} start`); return true },
+    async enter() { read.push(spec.startAt ? `${spec.site.host} ${spec.startAt()}` : `${spec.site.host} start`); return state.enters },
+    signingIn: () => !state.enters,
     async leave() {}, finished() {}, pageClean: () => true, closed: () => false,
     async snapshot() { return readBrowserPageSnapshot(JSON.stringify({ address: `https://${spec.site.host}/`, title: 't', text: 'x', truncated: false, elements: [] }), spec.site.host)! },
     async act() { return { outcome: 'ok' } },
@@ -308,7 +327,8 @@ function wired(end = '{"do":"done","result":"見ました","unread":[]}') {
   const wiring = wireBrowserBrowse({
     aiSwitch: () => true, userId: () => 'user-1', context: createBrowserContext({ userId: () => 'user-1', aiSwitch: () => true }), stopped: () => false,
     ...readWindows(() => browser), registered: () => true, cliPath: () => '/bin/claude', parentEnv: () => ({}), log: { info() {}, warn() {} },
-    api: { runStart: async () => ({ kind: 'ok', value: { runId: `bo_${'a'.repeat(32)}`, leaseMs: 120_000 } }), runContinue: async () => ({ kind: 'ok', value: {} }), runFinish: async () => ({ kind: 'ok', value: {} }) } as never,
+    api: { runStart: async () => ({ kind: 'ok', value: { runId: `bo_${'a'.repeat(32)}`, leaseMs: 120_000 } }), runContinue: async () => ({ kind: 'ok', value: {} }), runFinish: async (...a: unknown[]) => { state.ended.push((a.find(v => !!v && typeof v === 'object' && 'reason' in v) as { reason: unknown } | undefined)?.reason); return { kind: 'ok', value: {} } } } as never,
+    loginAsk: (at: { host: string }) => { state.loginAsked.push(at.host); return true },
     operator: () => ({ model: 'm', resolve: async () => ({ ok: true, cli: { path: '/bin/claude', pathDirs: [] } }), async step() { return { ok: true, text: end } } }) as never,
   })
   const call = browseAcrossSites<Parameters<typeof wiring.browse>[0]>(input => wiring.browse(input), browser.otherSite)

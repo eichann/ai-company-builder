@@ -19,7 +19,7 @@ const clientDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
 interface Result {
   error?: string
   afterPay: { pressed: string; asked: string[]; billAsked: string[]; windows: number }
-  downloaded: string; said: string | null; read: string; posts: string[]; receipt: boolean; windows: number
+  downloaded: string; said: string | null; read: string; posts: string[]; receipt: boolean; top: boolean; windows: number
 }
 let result: Result
 
@@ -67,6 +67,7 @@ test('the press in the payment site\'s window makes no window and asks the other
 
 test('the other site\'s window opens it, a press there brings the file, nothing its page sends arrives, and the window goes', { skip }, () => {
   assert.deepEqual([result.receipt, result.downloaded, result.said], [true, 'ok', 'file-received'])
+  assert.equal(result.top, false, 'the start page, which moves off the listed hosts, is never asked for')
   assert.equal(result.read, '%PDF-1.4 fictional receipt')
   assert.deepEqual(result.posts, [])
   assert.equal(result.windows, 1, 'only the payment site\'s window is left')

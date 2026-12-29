@@ -21,6 +21,7 @@ export const OTHER_SITE_WORDS = {
   asked: (host: string) => `このページは、会社が許可した別のサイト（${host}）を新しい窓で開こうとしました。そのページを読むには、site に「${host}」を指定して、もう一度 browser_browse を呼んでください。`,
   earlier: (host: string) => `${host} では、先に開こうとしたページがまだ読まれていません。今回の分は覚えていません。先に site に「${host}」を指定して読み、そのあとでボタンを押し直してください。`,
   windowOpen: (host: string) => `${host} の窓がもう開いています。使っている途中かもしれないので、そのままにしました。その窓を閉じてから、もう一度頼んでください。`,
+  notOpened: (host: string) => `${host} の、開こうとしたページは開けませんでした。そのページが要る時は、${host} にログインできることを確かめてから、元の画面で同じボタンをもう一度押すところからやり直してください。`,
   lost: {
     expired: (from: string) => `${from} から開こうとしたページは、時間がたったので開けませんでした。${again(from)}`,
     used: (from: string) => `${from} から開こうとしたページは、一度開いたので、もう一度は開けません（ログインが必要だった時も同じです）。${again(from)}`,

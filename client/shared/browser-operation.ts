@@ -41,7 +41,7 @@ export type BrowserActionResult = { ok: true } | { ok: false; message: string }
  * `opened` (opened now through the same path as 「開いてログインする」), `none` (the site is not the member's to open now).
  * `loginRemoved`: the app removed the login kept on this PC for safety, which a run that meets the login then says.
  */
-export type BrowserRunWindow = { kind: 'open' | 'opened'; loginRemoved?: true } | { kind: 'none'; notForMember?: true }
+export type BrowserRunWindow = { kind: 'open' | 'opened'; loginRemoved?: true; /** The window of one read of a page another site asked for: it goes with the run, so no login goes on in it. */ oneRead?: true } | { kind: 'none'; notForMember?: true }
 
 /** The words of a run that met the site's login, with why the login is gone when the app removed it. */
 export function afterLoginRemoved(words: string, found: BrowserRunWindow | undefined): string {

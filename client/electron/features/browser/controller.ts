@@ -567,7 +567,7 @@ export function createBrowserController(deps: BrowserControllerDeps) {
         kind = 'opened'
       }
       if (win?.handle.whenLoaded) await win.handle.whenLoaded(signal).catch(() => false)
-      return { kind, ...(loginRemoved.has(siteKey(user, companyId, host)) ? { loginRemoved: true as const } : {}) }
+      return { kind, ...(loginRemoved.has(siteKey(user, companyId, host)) ? { loginRemoved: true as const } : {}), ...(win?.onlyFor ? { oneRead: true as const } : {}) }
     },
 
     /**
