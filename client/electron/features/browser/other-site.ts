@@ -30,8 +30,8 @@ export const OTHER_SITE_WORDS = {
 
 /** An address that reads as one that ends a login: never opened with the other site's. */
 const ENDS_LOGIN = /(?:log|sign)[-_]?(?:out|off)(?![a-z])|sessions?[-_/](?:destroy|delete|end|expire)(?![a-z])|ログアウト/i
-// Run by run: one that does not decode leaves the others read.
-const decoded = (url: string): string => url.replace(/(?:%[0-9A-Fa-f]{2})+/g, run => { try { return decodeURIComponent(run) } catch { return run } })
+// Each %XX as its byte, then read as UTF-8: one that is no text stands alone and leaves those beside it read.
+const decoded = (url: string): string => url.replace(/(?:%[0-9A-Fa-f]{2})+/g, run => new TextDecoder().decode(Uint8Array.from(run.slice(1).split('%'), hex => parseInt(hex, 16))))
 
 /** The other listed site `url` is a page of; null: the asking site's own, none of them, outside its limit, one that ends a login, or too long. */
 export function otherSiteOf(sites: readonly BrowserSiteSetting[], from: string, url: string): string | null {

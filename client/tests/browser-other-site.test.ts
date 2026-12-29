@@ -376,7 +376,7 @@ test('once the asked page cannot be opened, the next read of the site says why i
 })
 
 test('an address that ends a login is not opened with the other site\'s', () => {
-  for (const path of ['logout', 'users/sign_out', 'a/Log-Off', 'x?action=doLogout', 'x?p=%E3%83%AD%E3%82%B0%E3%82%A2%E3%82%A6%E3%83%88', 'session/destroy', 'users/sessions/delete', 'a/%E3%83%AD%E3%82%B0%E3%82%A2%E3%82%A6%E3%83%88?x=%FF']) assert.equal(otherSiteOf(SITES, PAY, `https://${BILL}/${path}`), null, path)
+  for (const path of ['logout', 'users/sign_out', 'a/Log-Off', 'x?action=doLogout', 'x?p=%E3%83%AD%E3%82%B0%E3%82%A2%E3%82%A6%E3%83%88', 'session/destroy', 'users/sessions/delete', 'a/%E3%83%AD%E3%82%B0%E3%82%A2%E3%82%A6%E3%83%88?x=%FF', 'x?p=%E3%83%AD%E3%82%B0%E3%82%A2%E3%82%A6%E3%83%88%FF', '%FF%6C%6F%67%6F%75%74']) assert.equal(otherSiteOf(SITES, PAY, `https://${BILL}/${path}`), null, path)
   assert.equal(otherSiteOf(SITES, PAY, `https://${BILL}/catalog-outlet/1`), BILL)
 })
 
@@ -410,4 +410,12 @@ test('once the asked page was read through, the site is read as usual, and why o
   asks.size(); asks.find('u1', 'c1', BILL, 'talk-1')
   at += 60 * 60_000
   assert.equal(asks.lost('u1', 'c1', BILL, 'talk-1'), null)
+})
+
+test('a second consultation\'s refused read of the asking site leaves the first one\'s asked page', async () => {
+  const w = world()
+  w.windows[0]!.spec.onElsewhere!(MARK)
+  const busy = browseAcrossSites<{ companyId: string; conversationId: string | null; site: string }>(async () => ({ kind: 'refused', words: BROWSER_BROWSE_WORDS.noWindow }), w.browser.otherSite)
+  await busy({ companyId: 'c1', conversationId: 'talk-2', site: PAY })
+  assert.equal(w.browser.otherSite.claim('c1', PAY, 'talk-1', 0)?.to, BILL)
 })
