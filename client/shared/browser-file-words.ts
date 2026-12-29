@@ -116,7 +116,12 @@ export function readFile(items: readonly string[], r: TableReading): CountedFile
   return {
     values: r.values.map((v, i) => ({ label: items[i], text: v === null ? UNSURE : text(v, i) })),
     how: [...daysOf(r.days), ...scaledWords(r.scaled), r.how, `見出しなども入れた${r.rows.of}行のうち、${r.rows.counted}行を数えました`, ...emptyCells(r.emptyCells)],
-    others: r.others.map(o => `${o.by === 'ai' ? `別の読み方：${o.how}` : o.how} ${o.values.flatMap((v, i) => (v === null || v === r.values[i] ? [] : [`${items[i]} ${text(v, i)}`])).join('、')}${scaledWords(o.scaled).map(w => `（${w}）`).join('')}`),
+    // The numbers first: where the line is cut (`readLine`), the AI's words go and the number stays.
+    others: r.others.map(o => {
+      const numbers = o.values.flatMap((v, i) => (v === null || v === r.values[i] ? [] : [`${items[i]} ${text(v, i)}`])).join('、')
+      const scaled = scaledWords(o.scaled).map(w => `（${w}）`).join('')
+      return o.by === 'ai' ? `別の読み方では ${numbers}${scaled}：${o.how}` : `${o.how} ${numbers}${scaled}`
+    }),
     by: '行の扱いは AI が決め、アプリが数えて足しました', proof: [],
   }
 }
@@ -125,7 +130,12 @@ const LINE_MAX = 400
 const MORE = '…（続きは読み取りのカード）'
 /** Beside a value of such a reading wherever it is carried (the card before a send too). */
 export const readLine = (f: CountedFile): string => {
-  const line = [f.by, ...f.how, ...f.others].join('。')
-  // Never half of a character that takes two.
-  return line.length <= LINE_MAX ? line : `${line.slice(0, LINE_MAX - MORE.length).replace(/[\uD800-\uDBFF]$/, '')}${MORE}`
+  const parts = [f.by, ...f.how, ...f.others]
+  const whole = parts.join('。')
+  if (whole.length <= LINE_MAX) return whole
+  // The longest parts are cut, each from its end, so that no part is lost whole.
+  const cut = (each: number) => `${parts.map(p => (p.length <= each ? p : `${p.slice(0, each - 1).replace(/[\uD800-\uDBFF]$/, '')}…`)).join('。')}${MORE}`
+  let each = LINE_MAX
+  while (each > 1 && cut(each).length > LINE_MAX) each--
+  return cut(each)
 }
