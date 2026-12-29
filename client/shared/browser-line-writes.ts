@@ -402,7 +402,7 @@ export interface BrowserWriteView {
    * its registration's number (what the press names: a card replaced meanwhile is never pressed), the write's line and each
    * row as sent, the AI-entered ones marked (the person's card only; never the one-time value). Absent: none waiting.
    */
-  press?: { seq: number; does: string; address: string; verb: string; items: PressRow[] }
+  press?: { seq: number; does: string; address: string; verb: string; items: PressRow[]; unplanned?: true }
   /** The site's page as the AI filled it, beside `press` or `ask` only (memory only: browser-filled-picture.ts). Absent: nothing filled. */
   picture?: Exclude<FilledPicture, null>
   /** The record of a business step the work is for, in one line (browser-for-record.ts). Absent: for none. */
@@ -536,5 +536,6 @@ function readPress(v: unknown): NonNullable<BrowserWriteView['press']> | null {
       || (i.leftOut !== undefined && i.leftOut !== true) || (i.wrongField !== undefined && i.wrongField !== true)) return null
     items.push({ label: i.label, value: i.value, byAi: i.byAi, ...(i.money === true ? { money: true as const } : {}), ...(typeof i.sent === 'string' ? { sent: i.sent } : {}), ...(i.leftOut === true ? { leftOut: true as const } : {}), ...(i.wrongField === true ? { wrongField: true as const } : {}) })
   }
-  return { seq: p.seq as number, does: p.does, address: p.address, verb: p.verb, items }
+  if (p.unplanned !== undefined && p.unplanned !== true) return null
+  return { seq: p.seq as number, does: p.does, address: p.address, verb: p.verb, items, ...(p.unplanned ? { unplanned: true as const } : {}) }
 }

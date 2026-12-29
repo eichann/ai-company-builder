@@ -111,6 +111,10 @@ const WRITE_IN_DOUBT = `(w.state IN ('permitted', 'unknown') OR (w.state = 'refu
           AND NOT EXISTS (SELECT 1 FROM browser_frame_write_confirms c WHERE c.company_id = l.company_id AND c.run_id = l.run_id AND c.seq = l.seq)`
 
 export function sqliteBrowserFrameRepository(conn: Database.Database, companyId: string): BrowserFrameRepository {
+  const insertFrame = (runId: string, f: Omit<FrameRow, 'used'>) => {
+    conn.prepare('INSERT INTO browser_frames (company_id, run_id, idx, method, path, query, fields, max, promise, confirm) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(companyId, runId, f.idx, f.method, f.path, storedFrameQuery(f.query), f.fields, f.max, f.promise, f.confirm)
+  }
   const markOf = (r: RunStepDb): FrameRunStep => ({ recordId: r.record_id, pluginId: r.plugin_id, step: r.step, arrival: r.arrival, list: r.list_id !== null && r.list_row !== null ? { id: r.list_id, row: r.list_row } : null })
   return {
     insertRunStep(runId, m, createdAt) {
@@ -259,9 +263,9 @@ export function sqliteBrowserFrameRepository(conn: Database.Database, companyId:
         companyId, run.id, run.userId, run.host, run.deviceId, run.conversationId, run.source, run.skill, run.declarationHash, run.files, run.approvalSeq,
         run.planHash, run.approvalTokenHash, run.state, run.approval, run.approvedAt, run.endReason, run.createdAt, run.expiresAt, run.endedAt,
       )
-      const insert = conn.prepare('INSERT INTO browser_frames (company_id, run_id, idx, method, path, query, fields, max, promise, confirm) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      for (const f of frames) insert.run(companyId, run.id, f.idx, f.method, f.path, storedFrameQuery(f.query), f.fields, f.max, f.promise, f.confirm)
+      for (const f of frames) insertFrame(run.id, f)
     },
+    addFrame: insertFrame,
     frames(runId) {
       return (conn.prepare('SELECT idx, method, path, query, fields, max, used, promise, confirm FROM browser_frames WHERE company_id = ? AND run_id = ? ORDER BY idx')
         .all(companyId, runId) as FrameRow[]).map(f => ({ ...f, query: frameQueryFromStored(f.query) }))

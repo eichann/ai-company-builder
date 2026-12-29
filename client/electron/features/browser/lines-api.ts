@@ -13,6 +13,7 @@
 // This PC's key (agent-browser.md "This PC's registration"; device.ts) goes in `X-ACB-Browser-Device` **only on the
 // steps the server's gate asks** — a plan's creation (inspection or writes), approve, claim, every permit — and only
 // while this PC has a key; never on get, cancel, confirm, the result, the notice or the report.
+import type { BrowserFrameRequest } from '../../../../shared/core/browser-frame-match'
 import type { BrowserShapeNotice } from '../../../../shared/core/browser-map'
 import type { BrowserLineRef } from '../../../../shared/types/browser-lines'
 import type { BrowserSuppliedValue } from '../../../../shared/core/browser-read-line'
@@ -117,6 +118,8 @@ export interface BrowserFramesApi {
   framePromise?(companyId: string, runId: string, body: BrowserRunPromiseInput): Promise<BrowserLinesAnswer>
   /** The person's 「書いてよい」 on the card for one held write (the work wiring's card only; no AI tool reaches it); this PC's key. */
   framePromiseAdd?(companyId: string, runId: string, body: BrowserRunPromiseAddition): Promise<BrowserLinesAnswer>
+  /** One more target of a one-off plan's open run, as the app saw the page send to it: nothing goes there without the person's press; this PC's key. */
+  frameAdd?(companyId: string, runId: string, body: BrowserFrameRequest): Promise<BrowserLinesAnswer>
   /** `stop`: how a run under test (事前テスト) ended before any write fit a frame (its result keeps it). */
   frameEnd(companyId: string, runId: string, body?: { stop: BrowserTrialStop }): Promise<BrowserLinesAnswer>
   /**
@@ -218,6 +221,7 @@ export function createBrowserLinesHttp(deps: BrowserLinesHttpDeps): BrowserLines
     framePromise: async (companyId, runId, body) => frameOk(companyId, runId) ? post(`${company(companyId)}/browser-frame-runs/${runId}/promise`, body, { device: true }) : refusedLocally,
     framePromiseAdd: async (companyId, runId, body) => frameOk(companyId, runId) && Number.isSafeInteger(body.frame) && body.frame >= 1
       ? post(`${company(companyId)}/browser-frame-runs/${runId}/promise-add`, body, { device: true }) : refusedLocally,
+    frameAdd: async (companyId, runId, body) => frameOk(companyId, runId) ? post(`${company(companyId)}/browser-frame-runs/${runId}/frame-add`, body, { device: true }) : refusedLocally,
     // A sure answer (done / not_sent) counts only from the run's own PC: the key goes with every report.
     frameReport: async (companyId, runId, body) => frameOk(companyId, runId) && Number.isSafeInteger(body.write) && body.write >= 1
       ? post(`${company(companyId)}/browser-frame-runs/${runId}/report`, body, { device: true }) : refusedLocally,

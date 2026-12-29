@@ -300,6 +300,14 @@ describe('frames: a run of free operation', () => {
     expect(() => conn.prepare(`INSERT INTO browser_frame_writes (company_id, run_id, seq, frame_idx, state, permitted_at) VALUES (?, ?, 9, 1, 'permitted', ?)`).run(CO, run.runId, iso(now))).toThrow()
   })
 
+  it('a Skill\'s run takes no more targets: it keeps the ones it was reviewed with', async () => {
+    put(yaml)
+    await approveSkill('pre_approved')
+    const run = value(await frames.start(alice, { skill: SKILL }, PC))
+    expect(code(frames.frameAdd(alice, run.runId, { method: 'POST', path: '/api/v2/orders/submit' }, PC))).toBe('BROWSER_FRAME_PLAN_ONLY')
+    expect(value(frames.get(alice, run.runId)).frames).toHaveLength(run.frames.length)
+  })
+
   it('two permits racing (each past its git read) give one write', async () => {
     put(yaml)
     await approveSkill('pre_approved')

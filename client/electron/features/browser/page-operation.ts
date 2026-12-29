@@ -86,6 +86,8 @@ export interface PageWrites {
   acting(n: number, fill?: true): void
   /** A write the page made of such an action is not known to be with the site, so what it entered may not all be there; so for the rest of the run. */
   fillLost(): BrowserFillLost | null
+  /** The operator's `ask_send`: held write `n` (its material's number) whether it may be sent once the person pressed, and what its history says of it. Absent: this task has none. */
+  askSend?(n: number): Promise<{ ready: boolean; told: string }>
 }
 
 /** A task whose page writes nothing (reading, the preview: every write is refused), so there is none to wait for. */
@@ -383,6 +385,11 @@ async function operate(o: PageOperation, history: BrowserBrowseHistoryEntry[], s
       if (answer.do === 'stop' && answer.why === 'need-login' && o.win.inSiteWindow?.()) return siteWindowLogin()
       // The screen this answer was given on: what a stopped card shows the member (memory only); a login stop, where.
       return { kind: 'answer', answer, screen: image, signInAt: answer.do === 'stop' && answer.why === 'need-login' ? signInPlace(page.address, o.task.host) : null }
+    }
+    if (answer.do === 'ask_send') {
+      const asked = await o.writes.askSend?.(answer.write)
+      history.push({ do: 'ask_send', write: answer.write, outcome: asked?.ready ? 'ok' : 'refused', ...(asked ? { told: asked.told } : {}) })
+      continue
     }
     if (answer.do === 'attach') {
       // A file into a file field: the page may send it at once (its own upload), so it waits like a press while a held

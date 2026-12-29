@@ -226,6 +226,8 @@ export interface BrowserFrameRepository {
   /** Runs on this domain (ended ones included) with a write still `permitted`. */
   runsInFlightOn(host: string): FrameRunRow[]
   insertRun(run: FrameRunRow, frames: Array<Omit<FrameRow, 'used'>>): void
+  /** One more frame of a run under way (services/browser-frames.ts `frameAdd`: always one the person presses). */
+  addFrame(runId: string, frame: Omit<FrameRow, 'used' | 'confirm'> & { confirm: 'person' }): void
   /** The run's promise as the app sent it (canonical JSON), or null when none was made. */
   promise(runId: string): string | null
   /** Keep the run's promise (once; only before its first permit: the trigger). False when one is there already. */

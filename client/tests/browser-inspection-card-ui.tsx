@@ -159,6 +159,8 @@ function drawnForm(): string {
 }
 const pressView = (): BrowserWriteView['press'] => (PRESS && pressed === null ? {
   seq: 7, does: '送る（作る・保存する）', address: '/api/orders/register', verb: '申請する',
+  // `?unplanned=1`: a send the plan did not name.
+  ...(params.get('unplanned') === '1' ? { does: '送る', address: '/api/orders/41/cancel', verb: '送る', unplanned: true as const } : {}),
   items: ROWS ? pressRows(ROWS) : [{ label: '金額', value: '12,000 円', byAi: false, money: true, sent: '12000' }, { label: '件名', value: '冬の研修の申し込み', byAi: false }, { label: '承認経路', value: '部長', byAi: true }, ...(params.get('carried') === '1' ? [{ label: '申請番号', value: 'R-1042', byAi: false }] : [])],
 } : undefined)
 // `?result=receipt` | `unread` | `differ` | `unknown` | `running` (with `frame=1`): how a write run ended — a number from the
