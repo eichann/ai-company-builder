@@ -181,10 +181,10 @@ test('registering sends the key in its header only, the name in the body; the sc
       const text = JSON.stringify(a)
       assert.ok(!text.includes(k.slice(3)) && !text.includes('bd_1'), 'the screen never gets the key or the registration id')
     }
-    // The key goes only to the PC routes; the usable list is asked without it.
+    // The key goes only to the PC routes (and the read of this PC's own unended runs); the usable list is asked without it.
     for (const r of server.seen) {
       const has = r.headers.has(BROWSER_DEVICE_HEADER)
-      assert.equal(has, /\/browser-devices(-me)?$/.test(r.path), `${r.method} ${r.path}`)
+      assert.equal(has, /\/(browser-devices(-me)?|browser-runs-left-behind)$/.test(r.path), `${r.method} ${r.path}`)
       assert.ok(!r.path.includes(k.slice(3)) && !(r.body ?? '').includes(k.slice(3)), 'never in an address or a body')
     }
     state = 'enabled'

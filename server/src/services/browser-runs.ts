@@ -16,6 +16,10 @@
  *   leaves, its lease (`BROWSER_RUN_LIMITS.leaseMs`, renewed by each continue) runs out, or it reaches its budget's
  *   `runMs` whatever its renewals — judged on every touch (start on that domain, continue, finish), never by a timer, so
  *   a crashed app frees the domain at the latest a lease later.
+ * - **Left behind** (`leftBehind`): for the app's next process after one that died (quit, restart, crash), the ids of the
+ *   member's own unended runs of both kinds bound to the asking PC's registration — never another member's or PC's. The app
+ *   takes them before it sends any start and ends exactly those, as it ends its own (frames `end`, `finish` here), so a
+ *   write still on its way keeps the site busy until it is reported or becomes `unknown`.
  * - **The budget** ("Room for a Skill run", shared/core/browser-run-budget.ts): chosen here at the start by the core's one
  *   rule `browserRunBudgetFor` from this server's own rows — `skill` only for a write task's run naming its member's
  *   frames run of an approved company Skill that is open, `skill_preview` for one naming it while it still waits (its
@@ -436,6 +440,18 @@ export function createBrowserRunService(deps: BrowserRunDeps) {
       const row = repo(companyId).skillRunFor(frameRunId)
       if (!row) return false
       return row.state !== 'running' || settleTime(companyId, row, deps.clock.nowMs())
+    },
+
+    /** GET /browser-runs-left-behind + this PC's key header: the member's unended runs made from this PC (reads only). */
+    leftBehind(member: Member, deviceKey: string | undefined): Outcome<{ frameRuns: string[]; runs: string[] }> {
+      const pc = deps.devices.check(member, deviceKey, null)
+      if (!pc.ok) return pc
+      const r = repo(member.companyId)
+      return ok({
+        frameRuns: deps.companyData.forCompany(member.companyId).browserFrames.unsettledRunsOf(member.userId)
+          .filter(run => run.state !== 'ended' && run.deviceId === pc.value.deviceId).map(run => run.id),
+        runs: r.runningOf(member.userId).filter(id => r.byId(id)?.deviceId === pc.value.deviceId),
+      })
     },
 
     /** In removeMember's transaction: their running runs end (`left`), the lock goes. */

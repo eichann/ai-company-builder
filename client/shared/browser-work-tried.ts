@@ -4,6 +4,9 @@
  * - `createStoppedSends`: before the person's approval every send of the page is held and failed. The operator AI is told so,
  *   with where each was going: a page whose own program sends says nowhere else what it sends to, and to the operator a page
  *   that waits for such a send looks like one that does nothing. Method and path only: never the query, a field or a value.
+ * - `askSendMaterial`: in the work, a send no target of the one-off plan fits may be the very one the task needs. The app
+ *   does not ask the person of every such send (a page counts and polls too): the operator says which by its number, and the
+ *   app takes the address it saw itself. The person then sees the whole write and presses, or nothing goes.
  * - `workTriedWords`: the line the consultation AI reads under the stop's fixed words. Built from fixed codes alone, so
  *   nothing of the page can be in it (the member's card has the operator's own trail besides).
  *
@@ -66,6 +69,16 @@ export function stoppedSendsMaterial(list: readonly StoppedSend[]): { how: strin
   return { how: STOPPED_SENDS_HOW, list: list.map(s => ({ afterAction: s.afterAction, method: s.method, path: s.path === null ? null : outsideValue(s.path), ...(s.never ? { never: s.never } : {}) })) }
 }
 
+/** How often one work may ask for a send the plan did not name. */
+export const ASK_SEND_MAX = 5
+const ASK_SEND_HOW = '計画になかった送信のうち、本人に聞けば送れるもの（writes の number）。頼まれたことに要る送信なら {"do":"ask_send","write":<number>} と答え、次に、同じボタンをもう一度押す。すると本人のカードに中身が全部出て、本人が押した時だけ1回送られる。頼まれたことに関係のない送信（記録・計測・下書きなど）では聞かない。'
+export const askSendMaterial = (writes: readonly number[]): { how: string; writes: readonly number[] } | null => (writes.length > 0 ? { how: ASK_SEND_HOW, writes } : null)
+/** What the operator reads in its history of its `ask_send`. */
+export const ASK_SEND_TOLD = {
+  ready: '準備ができました。同じボタンをもう一度押すと、本人のカードに中身が出ます',
+  no: 'この送信は、本人に聞いて送ることができません',
+} as const
+
 export interface WorkTried {
   phase: 'preview' | 'work'
   last: TriedAction | null
@@ -76,7 +89,7 @@ export interface WorkTried {
 const OUTCOME = { ok: 'できました', failed: 'できたか分かりませんでした', stopped: '途中で止まりました', refused: 'できませんでした' } as const
 
 export function workTriedWords(t: WorkTried): string {
-  const name = t.last === null ? null : t.last.do === 'attach' ? 'ファイルを付けた' : BROWSER_TRAIL_WORDS.action[t.last.do]
+  const name = t.last === null ? null : t.last.do === 'attach' ? 'ファイルを付けた' : t.last.do === 'ask_send' ? '計画になかった送信を本人に聞く準備' : BROWSER_TRAIL_WORDS.action[t.last.do]
   const last = t.last === null ? 'まだ何も操作していません。'
     : `最後の操作は「${name}」で、${OUTCOME[t.last.outcome]}${t.last.why ? `（${BROWSER_REFUSAL_WORDS[t.last.why]}）` : ''}。`
   const stopped = t.stopped === undefined ? ''

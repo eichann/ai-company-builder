@@ -38,6 +38,18 @@ test('one press: ［申請する］ sends the press of the registration it shows
   expectNoPageErrors(state)
 })
 
+test('a send the plan did not name: said so, its whole address open, a plain ［送る］ and no claim of what it does', async ({ page }) => {
+  const state = await openPreview(page, 'browser-inspection-card', q({ frame: '1', press: '1', unplanned: '1' }))
+  const card = page.locator('[data-press-card]')
+  await expect(card).toContainText('計画になかった送信です')
+  await expect(card.getByText('shop.example.test/api/orders/41/cancel')).toBeVisible()
+  await expect(card).not.toContainText('作る・保存する', { useInnerText: true }) // what is in sight: ［くわしく］ tells the plan's own writes
+  await expect(card.getByRole('button', { name: '申請する' })).toHaveCount(0)
+  await card.getByRole('button', { name: '送る', exact: true }).click()
+  await expect.poll(() => calls(page)).toEqual(['pressBrowserWrite 7 true'])
+  expectNoPageErrors(state)
+})
+
 test('［やめる］ says no for the registration it shows; nothing is pressed', async ({ page }) => {
   const state = await openPreview(page, 'browser-inspection-card', q({ frame: '1', press: '1' }))
   await page.locator('[data-press-card]').getByRole('button', { name: 'やめる' }).click()

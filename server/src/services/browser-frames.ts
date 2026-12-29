@@ -74,7 +74,7 @@ import { BROWSER_FRAME_RUN_TIMES, browserFrameApproveMs } from '../../shared/cor
 import { canonicalJson } from '../../shared/core/fixed-content'
 import { RECORD_ID_RE } from '../../shared/core/records'
 import {
-  BROWSER_PROMISE_LIMITS, browserPathSegments, browserPromiseState, browserPromiseVerdict, readBrowserPermitCheck, readBrowserRunPromise, readBrowserRunPromiseAddition,
+  BROWSER_PROMISE_LIMITS, browserOpenSegments, browserPathSegments, browserPromiseState, browserPromiseVerdict, readBrowserPermitCheck, readBrowserRunPromise, readBrowserRunPromiseAddition,
   type BrowserPromiseFrame, type BrowserRunPromiseAddition, type BrowserRunPromiseInput,
 } from '../../shared/core/browser-run-promise'
 import type {
@@ -200,6 +200,9 @@ export const BROWSER_FRAME_WORDS = {
   promiseLate: 'この作業の約束は、最初の書き込みの前にだけ決められます',
   promiseMissing: 'この作業には約束がありません',
   promiseFull: 'この作業の約束には、これ以上書き足せません',
+  framePlanOnly: '送り先を後から足せるのは、その場で作った計画の作業だけです',
+  frameThere: 'この送り先は、この作業の計画にもうあります。もう一度送る時は、新しく頼んでください',
+  framesFull: 'この作業には、これ以上送り先を足せません',
   trial: '事前テストでは、書き込みを送りません',
   notTrial: 'この実行は事前テストではありません',
   trialPlan: '事前テストは、承認された会社の Skill か、自分の手順の下書きでだけできます',
@@ -1344,6 +1347,49 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
       })
     },
 
+    /**
+     * POST /browser-frame-runs/:runId/frame-add { method, path, fields } with this PC's key: a target the app saw the page
+     * send to and stopped, in a one-off plan's open run (a page whose own program sends says nowhere else what it sends to).
+     * **It lets nothing go by itself**: the frame always waits for the person (`pressedWhole`: the card shows every field and
+     * the address, and the press is of those very bytes), for one write. So what they approved on the plan's card is not
+     * widened. Its path is the one seen (no `{n}` / `{x}`), and a target any frame of the run fits already is refused, also
+     * when used up: the same thing is not sent a second time this way. Asked again (its answer lost): the same frame.
+     * A Skill's or a draft's run keeps the targets it was reviewed with. The AI's tools never reach it.
+     */
+    frameAdd(member: Member, runId: string, body: unknown, deviceKey?: string): Outcome<BrowserFrameRunView> {
+      const found = ownRun(member, runId)
+      if (!found) return missing()
+      if (!isMap(body) || !keysWithin(body, ['method', 'path', 'fields']) || typeof body.path !== 'string') return bad()
+      // Of its body only `_method` (the method the site acts on): a fixed value would be one the card leaves out.
+      if (own(body, 'fields') && (!isMap(body.fields) || !keysWithin(body.fields, ['_method']))) return bad()
+      const parsed = browserSkillDeclarationFrom({ domain: found.host, writes: [{ ...body, max: 1 }] })
+      if (!parsed.ok) return refuse('bad-request', BROWSER_SKILL_PROBLEM_WORDS[parsed.problem], { code: 'BROWSER_FRAME_BAD_PLAN' })
+      const [write] = parsed.declaration.writes
+      if (browserAdhocWritesProblem([write]) || browserOpenSegments(write.path).length > 0) return refuse('bad-request', W.widePlan, { code: 'BROWSER_FRAME_BAD_PLAN' })
+      return transactions.run((): Outcome<BrowserFrameRunView> => {
+        const now = clock.nowMs()
+        const r = repo(member.companyId)
+        const run = settle(member.companyId, found, now)
+        if (run.source !== 'adhoc' || r.draftRun(run.id) || r.isTrial(run.id)) return refuse('conflict', W.framePlanOnly, { code: 'BROWSER_FRAME_PLAN_ONLY' })
+        if (run.state !== 'open') return refuse('conflict', run.state === 'waiting' ? W.notApproved : run.state === 'locked' ? W.afterUnknown : W.ended, { code: run.state === 'waiting' ? 'BROWSER_RUN_NOT_APPROVED' : run.state === 'locked' ? 'BROWSER_RUN_AFTER_UNKNOWN' : 'BROWSER_RUN_ENDED' })
+        const passed = gate(member, run.host, deviceKey, run)
+        if (!passed.ok) { endRun(member.companyId, run, String(passed.body.code ?? 'refused'), now); return passed }
+        // Every permit of a run with such a frame needs the run's promise: without one it would stop the plan's own writes.
+        if (r.promise(run.id) === null) return refuse('conflict', W.promiseMissing, { code: 'BROWSER_PROMISE_MISSING' })
+        const there = r.frames(run.id)
+        const same = there.find(f => f.method === write.method && f.path === write.path && f.fields === canonicalJson({ ...write.fields }) && f.confirm === 'person' && f.used < f.max)
+        if (same) return ok(view(member.companyId, run))
+        const made = madeIds(r.made(run.id))
+        const request = { method: write.method, path: write.path, fields: { ...write.fields } }
+        const actsAs = (f: { fields: string }): Record<string, string> => { const m = (JSON.parse(f.fields) as Record<string, string>)._method; return m === undefined ? {} : { _method: m } }
+        if (there.some(f => browserFrameMismatch({ method: f.method, path: f.path, query: f.query, max: f.max, fields: actsAs(f) }, request, made) === null)) return refuse('conflict', W.frameThere, { code: 'BROWSER_FRAME_THERE' })
+        if (there.length >= BROWSER_SKILL_LIMITS.writes) return refuse('conflict', W.framesFull, { code: 'BROWSER_FRAMES_FULL' })
+        const w = pressedWhole(write)
+        r.addFrame(run.id, { idx: there.length + 1, method: w.method, path: w.path, query: w.query, fields: canonicalJson({ ...w.fields }), max: 1, promise: framePromiseColumn(w), confirm: 'person' })
+        return ok(view(member.companyId, run))
+      })
+    },
+
     /** `RunEnds` — POST /browser-frame-runs/:runId/end: the run ends; its unused frames vanish. */
     end(member: Member, runId: string, body: unknown = {}): Outcome<BrowserFrameRunView> {
       const found = ownRun(member, runId)
@@ -1690,4 +1736,3 @@ export function createBrowserAskService(deps: BrowserAskPeople & {
     },
   }
 }
-

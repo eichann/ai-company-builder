@@ -141,7 +141,7 @@ interface Entry {
   /** The writes in doubt (their numbers) not answered yet: with every one 「されていなかった」 the 催促 go, with one done they stay. */
   reminderHangsOn?: Set<number> | null
   /** A write the person sends from ACB waiting for their press (the person's card only), or null. */
-  press?: { seq: number; does: string; address: string; verb: string; items: PressCardItem[] } & Pictured | null
+  press?: { seq: number; does: string; address: string; verb: string; items: PressCardItem[]; unplanned?: true } & Pictured | null
   /**
    * The card's ［申請する］ (true) or ［やめる］ (false), waited for by the writer (set while `press` is up): `pressed` once the
    * server took the press, `denied`, `failed` (not taken), `gone` (the wait ended meanwhile). The one-time value stays in
@@ -232,7 +232,15 @@ export const stopAsks = (next: BrowserStopNext | null): boolean | 'login' => (ne
 function resultOf(outcome: WorkOutcome<FrameWriteRecord>, headline: string): BrowserWriteResultView {
   const lines = (records: readonly FrameWriteRecord[]) => records.map(r => r.line)
   const unknown = lines(outcome.inDoubt)
-  return { outcome: outcome.result, headline, done: lines(outcome.done), notDone: lines(outcome.notDone), unknown, byHand: unknown.map(CW.byHand), confirm: null }
+  // Shown only when nothing was written at all (a later write that went would hold the same values), and not for what the
+  // person's own stop kept back: that is not the app stopping a send.
+  const { end } = outcome
+  const byStop = end.kind === 'stopped' && (end.why === 'stop-button' || end.why === 'ai-stopped')
+  const nothingWritten = !byStop && end.kind !== 'unknown' && outcome.done.length === 0 && outcome.inDoubt.length === 0 && outcome.notDone.every(r => r.outcome === 'refused' || r.outcome === 'not-sent')
+  // A send outside the plan that was then put to the person and refused by them: theirs, not the app's.
+  const theyRefused = outcome.notDone.some(r => r.why === 'not-pressed')
+  const tried = nothingWritten ? [...new Set(outcome.notDone.flatMap(r => (theyRefused && r.unplanned ? [] : r.contents ?? [])))].slice(0, 5) : []
+  return { ...(tried.length > 0 ? { tried } : {}), outcome: outcome.result, headline, done: lines(outcome.done), notDone: lines(outcome.notDone), unknown, byHand: unknown.map(CW.byHand), confirm: null }
 }
 
 /** The result of a run that stopped before its work began (no write was held). */
@@ -266,7 +274,7 @@ export function workCardView(e: WorkCardShown, at: number, reminders: ReminderCa
     sentences: [...e.sentences], ...(e.about ? { about: e.about() } : {}), ...(e.addresses?.length ? { addresses: [...e.addresses] } : {}), card: e.card, readAt: e.readAt, contentHash: e.phase === 'ready' ? e.planHash : null, message: e.message,
     result, ...(e.phase === 'ready' ? { cancellable: true } : {}), ...trailOf(e.trails), ...(e.next ? { next: e.next, ...(e.screen ? { screen: e.screen } : {}) } : {}),
     ...(e.ask ? { ask: { seq: e.ask.seq, does: e.ask.does, address: e.ask.address, items: [...e.ask.items], ...(e.ask.unseen ? { unseen: e.ask.unseen.map(u => ({ ...u })) } : {}), ...(e.ask.afterReply ? { afterReply: true as const } : {}) } } : {}), ...(e.fixDraft ? { fixDraft: true as const } : {}),
-    ...(e.press ? { press: { seq: e.press.seq, does: e.press.does, address: e.press.address, verb: e.press.verb, items: e.press.items.map(i => ({ ...i })) } } : {}),
+    ...(e.press ? { press: { seq: e.press.seq, does: e.press.does, address: e.press.address, verb: e.press.verb, items: e.press.items.map(i => ({ ...i })), ...(e.press.unplanned ? { unplanned: true as const } : {}) } } : {}),
     ...((e.press ?? e.ask)?.picture ? { picture: (e.press ?? e.ask)!.picture! } : {}),
     ...(e.mine.length > 0 ? { mine: e.mine.map(v => ({ ...v })) } : {}),
     // That there are none is said where the request is pressed for, not again afterwards.
@@ -343,6 +351,18 @@ export function createWorkCards(deps: WorkCardsDeps) {
     while (decidables.size > KEPT_CARDS) decidables.delete(decidables.keys().next().value as string)
     deps.onWaiting?.(companyId)
     tellExpiry(companyId, kept)
+  }
+
+  /**
+   * A read run (features/browser/browse.ts) met the site's login: its card's ［開いてログインする］ is taken here like a
+   * write run's, so the member's coming back goes on once. It read and wrote nothing, so it keeps nothing but the site and
+   * the consultation. False: the card offers nothing.
+   */
+  const loginAsk = (of: { companyId: string; conversationId: string; host: string }, cardId: string, signInAt: string | null): boolean => {
+    const userId = deps.userId()
+    if (!userId) return false
+    keepDecidable({ ...of, signIn, userId, follows: null, trial: false, task: '', kept: { task: '', said: [], values: [], items: [] }, record: null, answers: [] }, cardId, { kind: 'login', resume: true }, signInAt, null)
+    return true
   }
 
   // A stopped preview's card (no plan, so no frames run card): named by the preview's operator run (`bo_…`), shown by the
@@ -501,7 +521,7 @@ export function createWorkCards(deps: WorkCardsDeps) {
             end({ kind: 'failed' })
             return 'failed' as const
           }
-          e.press = { picture, seq, does: q.does, address: q.address, verb: q.verb, items: q.items }
+          e.press = { picture, seq, does: q.does, address: q.address, verb: q.verb, items: q.items, ...(q.unplanned ? { unplanned: true as const } : {}) }
           // Which of the member's own values goes as an amount (the target's `money` field), so the card writes it as one afterwards too.
           e.mine = e.mine.map(v => (q.items.some(i => i.money && i.label === v.label && i.value === pressMoneyText(v.value)) ? { ...v, money: true as const } : v))
           e.answerPress = answer
@@ -518,7 +538,7 @@ export function createWorkCards(deps: WorkCardsDeps) {
        * waiting while it is in doubt), what the card asks of the member next, and the write they may answer about.
        */
       async finished(got: {
-        outcome: WorkOutcome<FrameWriteRecord>; card: NonNullable<Entry['card']>; receipts: ReadonlyArray<NonNullable<BrowserWriteResultView['receipts']>[number]>
+        outcome: WorkOutcome<FrameWriteRecord>; card: NonNullable<Entry['card']>; receipts: ReadonlyArray<NonNullable<BrowserWriteResultView['receipts']>[number]>; afterSend?: readonly string[]
         next: BrowserStopNext | null; options: readonly string[] | null; screen: BrowserOperatorImage | null | undefined; signInAt: string | null | undefined; account: string | null; fromDraft: boolean
       }): Promise<void> {
         const { outcome } = got
@@ -532,7 +552,7 @@ export function createWorkCards(deps: WorkCardsDeps) {
         e.card = got.card
         e.readAt = new Date(now()).toISOString()
         e.phase = 'finished'
-        e.result = { ...resultOf(outcome, got.card.headline), ...(got.receipts.length > 0 && outcome.end.kind === 'done' ? { receipts: got.receipts.map(r => ({ ...r })) } : {}) }
+        e.result = { ...resultOf(outcome, got.card.headline), ...(got.afterSend ? { afterSend: [...got.afterSend] } : {}), ...(got.receipts.length > 0 && outcome.end.kind === 'done' ? { receipts: got.receipts.map(r => ({ ...r })) } : {}) }
         e.next = next
         keepDecidable(of, e.runId, next, got.signInAt, got.account)
         // The screen it stopped on goes beside what the card asks (memory only, this member's card).
@@ -829,7 +849,7 @@ export function createWorkCards(deps: WorkCardsDeps) {
     clear: () => { signIn++; entries.clear(); previews.clear(); decidables.clear() },
   }
 
-  return { signIn: () => signIn, open, continued, previewStopped, memberSide }
+  return { signIn: () => signIn, open, continued, previewStopped, loginAsk, memberSide }
 }
 
 export type WorkCards = ReturnType<typeof createWorkCards>

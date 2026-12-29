@@ -90,7 +90,7 @@ async function world(type: keyof typeof TYPES, answers: (string | ((page: PointP
   const reads = createStepSiteReads({
     browse: {
       aiSwitch: () => now.on, userId: () => 'u-1', context: createBrowserContext({ userId: () => 'u-1', aiSwitch: () => true }), stopped: () => false, busyWindows, carried,
-      window: () => surface, openWindow: async () => {
+      window: () => surface, loginAsk: () => { throw new Error('nobody is there to press it') }, openWindow: async () => {
         if (now.there) return { kind: 'open' }
         now.opened++; now.there = true
         return { kind: 'opened' }

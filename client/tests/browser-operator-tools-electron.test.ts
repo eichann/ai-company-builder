@@ -31,6 +31,7 @@ interface Result {
   heldFirst: number; reachedWhileHeld: string[]; appHeard: number; askedPressed: unknown; heldForm: Array<[string, boolean]>
   pressed: string[]; scrolledAfterOk: string; held: string[]; reached: string[]
   hands: { did: Array<[string, string]>; held: string[] }
+  frames: Record<'atLoad' | 'added' | 'again' | 'drawn', { left: number; clean: boolean }> & { said: string[]; reloadedBack: number; allowed: { left: number; clean: boolean } }
 }
 let r: Result
 
@@ -156,4 +157,16 @@ test('a confirm behind Enter gets the approved work\'s one OK, told, and is canc
   assert.deepEqual(r.askedPage, ['asked true'])
   assert.deepEqual(r.askedPressed, { role: 'button', name: '消す', row: 'same' })
   assert.deepEqual(r.askedInPreview, [['cancelled'], ['asked false']])
+})
+
+test('an empty frame the window refused is taken out as the operator takes the page, and again after the guard stopped on one; a drawn one stays', { skip }, () => {
+  const { said, ...seen } = r.frames
+  assert.deepEqual(seen, {
+    reloadedBack: 1,
+    allowed: { left: 1, clean: false },
+    atLoad: { left: 0, clean: true },
+    added: { left: 1, clean: false },
+    again: { left: 0, clean: true },
+    drawn: { left: 1, clean: false },
+  }, said.join('\n'))
 })

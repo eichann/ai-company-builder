@@ -274,6 +274,8 @@ export const BROWSER_WRITE_CARD_WORDS = {
   differs: '違っていた項目',
   comparedTo: (value: string) => `比べた値：${value}`,
   receiptFrom: 'サイトが答えた番号',
+  /** Over the site's own lines from after a send: the site's words, not the app's claim. */
+  afterSend: '送ったあとの画面に出た文（今回の結果とは限りません）',
   receiptAsSent: 'サイトの答え（送った値と同じ番号です）',
   unknownCount: (n: number) => `届いたか分からない書き込みが ${n} 件あります。サイトの画面で確かめてください`,
   /** The same where the consultation's text is not at hand (the inbox): only what main knows is said. */
@@ -292,6 +294,7 @@ export const BROWSER_WRITE_CARD_WORDS = {
   unknown: (k: number) => `${k}つ目が届いたか分かりません。`,
   doneList: '済んだこと',
   notDoneList: 'していないこと（送っていません）',
+  tried: 'アプリが止めた送信の中身（サイトには書き込まれていません）',
   unknownList: '分からないこと',
   /** Beside ［済んでいた］: the one write it is about, then the others nobody knows of either. */
   confirmList: '確かめる書き込み',
@@ -348,6 +351,13 @@ export interface BrowserWriteResultView {
   confirm: { from: string | null; canNow: boolean; line?: string } | null
   /** The numbers the site answered to the writes (`asSent`: the write itself carried it), shown large. Absent: none. */
   receipts?: Array<{ label: string; value: string; asSent?: true }>
+  /** What the sends the app stopped held of the person's own values (`stoppedSendContents`). Absent: nothing to show. */
+  tried?: string[]
+  /**
+   * The site's own lines that appeared on the page after the last send (outside text, the person's card only): what the
+   * site said, never that the work is done. Absent: none.
+   */
+  afterSend?: string[]
 }
 
 /** A row of the person's press: `money` stands large; `sent` is the characters sent where `value` shows them otherwise. */
@@ -402,7 +412,7 @@ export interface BrowserWriteView {
    * its registration's number (what the press names: a card replaced meanwhile is never pressed), the write's line and each
    * row as sent, the AI-entered ones marked (the person's card only; never the one-time value). Absent: none waiting.
    */
-  press?: { seq: number; does: string; address: string; verb: string; items: PressRow[] }
+  press?: { seq: number; does: string; address: string; verb: string; items: PressRow[]; unplanned?: true }
   /** The site's page as the AI filled it, beside `press` or `ask` only (memory only: browser-filled-picture.ts). Absent: nothing filled. */
   picture?: Exclude<FilledPicture, null>
   /** The record of a business step the work is for, in one line (browser-for-record.ts). Absent: for none. */
@@ -449,7 +459,7 @@ export function readBrowserWriteView(v: unknown, readCard: (c: unknown) => Brows
       if (!c || !(c.from === null || isStrMax(c.from, 40)) || typeof c.canNow !== 'boolean' || !(c.line === undefined || isStrMax(c.line, 1000))) return null
       confirm = { from: c.from as string | null, canNow: c.canNow, ...(c.line !== undefined ? { line: c.line as string } : {}) }
     }
-    result = { outcome: r.outcome as BrowserWriteResultView['outcome'], headline: r.headline, done: [...r.done], notDone: [...r.notDone], unknown: [...r.unknown], byHand: [...r.byHand], confirm, ...readReceipts(r.receipts) }
+    result = { outcome: r.outcome as BrowserWriteResultView['outcome'], headline: r.headline, done: [...r.done], notDone: [...r.notDone], unknown: [...r.unknown], byHand: [...r.byHand], confirm, ...readReceipts(r.receipts), ...readAfterSend(r.afterSend), ...(strList(r.tried, 5, 1000) && r.tried.length > 0 ? { tried: [...r.tried] } : {}) }
   }
   if (x.cancellable !== undefined && typeof x.cancellable !== 'boolean') return null
   // A trail not in its shape or past its caps is left off (the card itself still shows).
@@ -507,6 +517,11 @@ function readMine(v: unknown): NonNullable<BrowserWriteView['mine']> | null {
   return out
 }
 
+/** The site's lines only in their exact shape (else left off). */
+function readAfterSend(v: unknown): Pick<BrowserWriteResultView, 'afterSend'> {
+  return Array.isArray(v) && v.length > 0 && v.length <= 6 && v.every(l => isStrMax(l, 121)) ? { afterSend: [...v as string[]] } : {}
+}
+
 /** The site's numbers only in their exact shape (else left off: the headline still names them). */
 function readReceipts(v: unknown): Pick<BrowserWriteResultView, 'receipts'> {
   if (!Array.isArray(v) || v.length === 0 || v.length > 4) return {}
@@ -536,5 +551,6 @@ function readPress(v: unknown): NonNullable<BrowserWriteView['press']> | null {
       || (i.leftOut !== undefined && i.leftOut !== true) || (i.wrongField !== undefined && i.wrongField !== true)) return null
     items.push({ label: i.label, value: i.value, byAi: i.byAi, ...(i.money === true ? { money: true as const } : {}), ...(typeof i.sent === 'string' ? { sent: i.sent } : {}), ...(i.leftOut === true ? { leftOut: true as const } : {}), ...(i.wrongField === true ? { wrongField: true as const } : {}) })
   }
-  return { seq: p.seq as number, does: p.does, address: p.address, verb: p.verb, items }
+  if (p.unplanned !== undefined && p.unplanned !== true) return null
+  return { seq: p.seq as number, does: p.does, address: p.address, verb: p.verb, items, ...(p.unplanned ? { unplanned: true as const } : {}) }
 }

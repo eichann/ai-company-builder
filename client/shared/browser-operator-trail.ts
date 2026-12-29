@@ -74,11 +74,12 @@ const FILL_LAST = ['unknown', 'cut', 'changed', 'unsaved', 'unsure'] as const
  */
 export const BROWSER_ANSWER_PROBLEMS = [
   'not-json', 'shape', 'keys', 'notes', 'reason', 'unlisted', 'ref', 'point', 'text', 'option', 'path', 'seconds', 'scroll', 'key', 'fill', 'fill-preview', 'done', 'stop',
-  'plan', 'plan-keys', 'plan-summary', 'plan-affects', 'plan-unread', 'plan-values', 'plan-value', 'plan-writes', 'plan-label', 'sends',
+  'plan', 'plan-keys', 'plan-summary', 'plan-affects', 'plan-unread', 'plan-values', 'plan-value', 'plan-writes', 'plan-label', 'sends', 'ask-send',
 ] as const
 export type BrowserAnswerProblem = typeof BROWSER_ANSWER_PROBLEMS[number]
 export const BROWSER_ANSWER_PROBLEM_WORDS: Readonly<Record<BrowserAnswerProblem, string>> = {
   'not-json': '答えが JSON 1つではありませんでした',
+  'ask-send': 'ask_send の write が番号ではないか、今は使えない答えでした',
   shape: '答えに "do" がないか、知らない "do" でした',
   keys: '答えに決まりにない項目があるか、要る項目がありませんでした',
   notes: 'notes が文字でないか、長すぎました',
@@ -140,7 +141,7 @@ export type BrowserTrailAction = typeof BROWSER_TRAIL_ACTIONS[number]
 const trailAction = (v: unknown): BrowserTrailAction | null => ((BROWSER_TRAIL_ACTIONS as readonly unknown[]).includes(v) ? v as BrowserTrailAction : null)
 
 /** The last thing the operator did, as the loop's history keeps it. */
-export interface TriedAction { do: BrowserTrailAction | 'attach'; outcome: 'ok' | 'failed' | 'refused' | 'stopped'; why?: BrowserRefusal }
+export interface TriedAction { do: BrowserTrailAction | 'attach' | 'ask_send'; outcome: 'ok' | 'failed' | 'refused' | 'stopped'; why?: BrowserRefusal }
 
 export interface BrowserTrailRun {
   phase: BrowserTrailPhase

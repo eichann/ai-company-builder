@@ -44,6 +44,8 @@ export interface BrowserSiteGrantDeps {
    * so the company's apps are told a new version (agent-policy.ts `announce`).
    */
   onChange?: (companyId: string) => void
+  /** In the save's transaction: the member may no longer use this site at all. */
+  stoppedUsing?(companyId: string, userId: string, host: string): void
 }
 
 export const BROWSER_SITE_GRANT_WORDS = {
@@ -129,6 +131,7 @@ export function createBrowserSiteGrants(deps: BrowserSiteGrantDeps) {
         if (stored && typeof joined === 'string' && stored.updatedAt >= joined && stored.level === level) return ok(false)
         const at = deps.clock.now()
         r.saveSiteGrant({ userId, host, level, grantedBy: member.userId, updatedAt: at })
+        if (level === 'none') deps.stoppedUsing?.(member.companyId, userId, host)
         r.appendSiteGrantHistory({ userId, host, beforeLevel: before, afterLevel: level, actorId: member.userId, at, runId: opts.runId ?? null })
         return ok(true)
       })

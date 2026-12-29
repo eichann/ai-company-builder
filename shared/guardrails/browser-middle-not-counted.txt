@@ -36,3 +36,4 @@ client/shared/browser-already-there.ts#readAlreadyThere | アプリが書いた�
 client/shared/browser-part-read.ts#dayMeant | 機械で言い切れる事：AI が読んだ日付の年・月・日が、画面の文字の数と合うか
 client/shared/browser-seen-after.ts#dayOf | 下の段の照合：マスの全部が日付の時だけ、年・月・日・曜日・時刻を数として比べる（機械で言い切れる事）
 client/electron/browser-request/inspect-tool.ts#browserWorkSchema.for_record | 下：その記録を進めてよいかはサーバーが決める（許可）
+client/electron/features/browser/page-values.ts#SECRET_WORDS | 下：秘密らしい行は、送った後の画面の文をカードに出す時に落とす

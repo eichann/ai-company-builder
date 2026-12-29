@@ -21,7 +21,7 @@ import assert from 'node:assert/strict'
 import { JSDOM } from 'jsdom'
 import { browseAimScript, browseDropScript } from '../shared/browser-browse-script'
 import { createBrowserContext } from '../electron/features/browser/context'
-import { wireBrowserBrowse } from '../electron/features/browser/browse'
+import { wireBrowserBrowse, type BrowserBrowseDeps } from '../electron/features/browser/browse'
 import { wireAlreadyThere } from '../electron/features/browser/already-there'
 import { createCarriedValues, workWithCarried, CARRIED_LIMITS } from '../electron/features/browser/carried-values'
 import { CARRIED_WORDS, withCarriedValues } from '../shared/browser-carried'
@@ -31,7 +31,7 @@ import { browserInspectForTurn, browserBrowseDescription } from '../electron/bro
 import { readBrowserInspectionView } from '../shared/browser-inspection'
 import {
   BROWSER_BROWSE_LIMITS, BROWSER_BROWSE_WORDS as W, BROWSER_OPERATOR_BROWSE_PROMPT, FRAMES_UNREAD_ALL_READ_FOR_AI, FRAMES_UNREAD_FOR_AI, OPERATOR_LINK_LINE, browseHistoryEntry, browseLogStep, browserPageAsksSignIn, pageMaterial, browserDialog, pageWithScreen, parseBrowseAnswer, readBrowserAim, readBrowserPageSnapshot, readBrowserPressPoint, sameButForm, typedResult,
-  type BrowserActResult, type BrowserAim, type BrowserBrowseAction, type BrowserBrowseSurface, type BrowserPageSnapshot,
+  type BrowserActResult, type BrowserAim, type BrowserBrowseAction, type BrowserBrowseSurface, type BrowserPageSnapshot, BROWSER_BROWSE_CARD_WORDS,
 } from '../shared/browser-browse'
 import { BROWSER_OPERATOR_WORK_PREVIEW_PROMPT, BROWSER_OPERATOR_WORK_PROMPT } from '../shared/browser-frame-writes'
 import { browserRunLogProblem } from '../../shared/core/browser-run-log'
@@ -85,6 +85,7 @@ interface World {
   window: BrowserBrowseSurface | null
   /** The controller's `windowForRun` (absent: main hands none). */
   openWindow?: (w: World, surface: BrowserBrowseSurface) => BrowserRunWindow
+  loginAsk?: BrowserBrowseDeps['loginAsk']
   opens: number
   /** The page's words row by row (absent: the window cannot give them), and what main holds of the values read. */
   words?: string
@@ -144,6 +145,7 @@ function world(over: Partial<World> = {}) {
     window: () => w.window, registered: () => w.registered, api, operator: () => operator, cliPath: () => '/bin/claude', parentEnv: () => ({}),
     ...(w.openWindow ? { openWindow: async () => { w.opens++; return w.openWindow!(w, surface) } } : {}),
     ...(w.carried ? { carried: w.carried } : {}),
+    ...(w.loginAsk ? { loginAsk: w.loginAsk } : {}),
   })
   const run = (input: Partial<{ task: string; items: string[]; answers: string[]; signal: AbortSignal; conversationId: string | null }> = {}) => wiring.browse({
     companyId: COMPANY, conversationId: input.conversationId === undefined ? 'conv-1' : input.conversationId, site: HOST, task: input.task ?? '一覧の受付の終わりを並べて',
@@ -247,12 +249,35 @@ test('the AI stopped while the window opened: nothing is asked of the server', a
   assert.deepEqual(w.calls, [])
 })
 
-test('no window and nothing to open: the words say so, and why when the app removed the kept login for safety', async () => {
-  const none = world({ window: null, openWindow: () => ({ kind: 'none', loginRemoved: false }) })
+test('no window and none to open: the words say so without sending the member to settings', async () => {
+  const none = world({ window: null, openWindow: () => ({ kind: 'none' }) })
   assert.deepEqual(await none.run(), { kind: 'refused', words: W.noWindow })
-  const removed = world({ window: null, openWindow: () => ({ kind: 'none', loginRemoved: true }) })
-  assert.deepEqual(await removed.run(), { kind: 'refused', words: `${BROWSER_WORDS.loginRemoved}${W.noWindow}` })
-  assert.deepEqual(removed.w.calls, [])
+  assert.ok(!W.noWindow.includes('設定'))
+  assert.deepEqual(none.w.calls, [])
+})
+
+test('a login met by a consultation\'s read: the card takes ［開いてログインする］ and goes on, and the AI is told to wait; why the login went is said', async () => {
+  const asked: unknown[] = []
+  const { run, wiring } = world({
+    answers: ['{"do":"stop","why":"need-login","unread":[]}'], openWindow: () => ({ kind: 'opened', loginRemoved: true }),
+    loginAsk: (of, runId) => { asked.push([of, runId]); return true },
+  })
+  const r = await run()
+  assert.equal(r.kind, 'card')
+  if (r.kind !== 'card') return
+  assert.deepEqual(asked, [[{ companyId: COMPANY, conversationId: 'conv-1', host: HOST }, r.runId]])
+  assert.ok(r.words.startsWith(`${BROWSER_WORDS.loginRemoved}${W.loginAsked}`), r.words)
+  const view = wiring.card('u-1', COMPANY, r.runId)!
+  assert.deepEqual(view.next, { kind: 'login', resume: true })
+  assert.equal(view.card.headline, BROWSER_BROWSE_CARD_WORDS.needsLogin)
+})
+
+test('no press on a login card without a consultation, or when the card cannot be taken', async () => {
+  for (const [loginAsk, conversationId] of [[() => true, null], [() => false, 'conv-1']] as const) {
+    const { run, wiring } = world({ answers: ['{"do":"stop","why":"need-login","unread":[]}'], loginAsk })
+    const r = await run({ conversationId })
+    assert.equal(r.kind === 'card' ? wiring.card('u-1', COMPANY, r.runId)?.next : 'no card', undefined)
+  }
 })
 
 test('a login page in the window: the AI hears the plain sentence to log in in the window that opened', async () => {
@@ -790,6 +815,30 @@ test('a window on a company account screen (「ログインの時に移る先」
   w.window = { ...base, async enter() { return false }, signingIn: () => false }
   assert.deepEqual(await run(), { kind: 'refused', words: W.failed })
   assert.equal(w.finished.at(-1)?.reason, 'refused')
+})
+
+test('a company account screen met before the AI started has the same press on its card', async () => {
+  const { w, wiring, run, prompts } = world({ loginAsk: () => true })
+  w.window = { ...w.window!, async enter() { return false }, signingIn: () => true }
+  const r = await run()
+  assert.equal(r.kind, 'card')
+  assert.deepEqual(r.kind === 'card' ? wiring.card('u-1', COMPANY, r.runId)?.next : null, { kind: 'login', resume: true })
+  assert.deepEqual(prompts, [], 'no operator step: the AI never saw that screen')
+  assert.equal(w.finished.at(-1)?.reason, 'need-login')
+})
+
+test('a look takes no press: nothing of it is a card, so none is offered for its sign-in', async () => {
+  let asked = 0
+  const { w, wiring } = world({ loginAsk: () => { asked++; return true } })
+  w.window = { ...w.window!, async enter() { return false }, signingIn: () => true }
+  const r = await wiring.browse({ companyId: COMPANY, conversationId: 'conv-1', site: HOST, task: '見る', items: [], signal: new AbortController().signal, look: { page: () => {}, then: async () => {} } })
+  assert.deepEqual([r, asked], [{ kind: 'refused', words: BROWSER_WORDS.signingIn }, 0])
+})
+
+test('a site that is not for this member (「使わない」): refused in its own words before the server is asked, a window left open or not', async () => {
+  const { w, run, prompts } = world({ openWindow: () => ({ kind: 'none', notForMember: true }) })
+  assert.deepEqual(await run(), { kind: 'refused', words: W.notAllowed })
+  assert.deepEqual([w.calls, prompts], [[], []])
 })
 
 // ── Values carried to another site (shared/browser-carried.ts) ──────────────────────────────────────────────────────

@@ -13,6 +13,7 @@
 // This PC's key (agent-browser.md "This PC's registration"; device.ts) goes in `X-ACB-Browser-Device` **only on the
 // steps the server's gate asks** — a plan's creation (inspection or writes), approve, claim, every permit — and only
 // while this PC has a key; never on get, cancel, confirm, the result, the notice or the report.
+import type { BrowserFrameRequest } from '../../../../shared/core/browser-frame-match'
 import type { BrowserShapeNotice } from '../../../../shared/core/browser-map'
 import type { BrowserLineRef } from '../../../../shared/types/browser-lines'
 import type { BrowserSuppliedValue } from '../../../../shared/core/browser-read-line'
@@ -21,6 +22,7 @@ import { BROWSER_LINE_PLAN_ID_RE } from '../../../shared/browser-inspection'
 import type { BrowserInspectionReport, BrowserLineReporter } from './read-line-runner'
 import { BROWSER_EXECUTION_HEADER } from './plans-api'
 import { BROWSER_DEVICE_HEADER } from '../../../../shared/core/browser-device'
+import { processLeftBehind, type LeftBehind } from './left-behind'
 import type { BrowserResult } from '../../../../shared/core/browser-result'
 import { BROWSER_RUN_ID_RE } from '../../../../shared/core/browser-run-log'
 import type { BrowserRunFinish } from '../../../../shared/types/browser-runs'
@@ -49,6 +51,8 @@ export interface BrowserLinesHttpDeps {
   deviceKey?: () => string | null
   /** Each call's own limit (default 15 s). */
   timeoutMs?: number
+  /** Tests only: the app uses the process's one (left-behind.ts). */
+  leftBehind?: LeftBehind
 }
 
 export interface BrowserLinesHttp extends BrowserLineReporter {
@@ -117,6 +121,8 @@ export interface BrowserFramesApi {
   framePromise?(companyId: string, runId: string, body: BrowserRunPromiseInput): Promise<BrowserLinesAnswer>
   /** The person's 「書いてよい」 on the card for one held write (the work wiring's card only; no AI tool reaches it); this PC's key. */
   framePromiseAdd?(companyId: string, runId: string, body: BrowserRunPromiseAddition): Promise<BrowserLinesAnswer>
+  /** One more target of a one-off plan's open run, as the app saw the page send to it: nothing goes there without the person's press; this PC's key. */
+  frameAdd?(companyId: string, runId: string, body: BrowserFrameRequest): Promise<BrowserLinesAnswer>
   /** `stop`: how a run under test (事前テスト) ended before any write fit a frame (its result keeps it). */
   frameEnd(companyId: string, runId: string, body?: { stop: BrowserTrialStop }): Promise<BrowserLinesAnswer>
   /**
@@ -193,6 +199,13 @@ export function createBrowserLinesHttp(deps: BrowserLinesHttpDeps): BrowserLines
   const company = (companyId: string) => `/api/companies/${companyId}`
   const companyOk = (companyId: string) => BROWSER_COMPANY_ID_RE.test(companyId)
 
+  /** A run's start, only after what a dead app of this PC left is ended (left-behind.ts): no start goes before its mark. */
+  async function start(companyId: string, path: string, body: unknown): Promise<BrowserLinesAnswer> {
+    const ready = await (deps.leftBehind ?? processLeftBehind).release(deps.baseUrl(), companyId, (method, route, sent) =>
+      post(`${company(companyId)}${route}`, sent, { method, ...(method === 'GET' ? { device: true as const } : {}) }))
+    return ready ? post(`${company(companyId)}${path}`, body, { device: true }) : { kind: 'no-answer' }
+  }
+
   const planOk = (companyId: string, planId: string) => companyOk(companyId) && BROWSER_LINE_PLAN_ID_RE.test(planId)
   const execOk = (companyId: string, executionId: string) => companyOk(companyId) && EXEC_ID_RE.test(executionId)
 
@@ -200,7 +213,7 @@ export function createBrowserLinesHttp(deps: BrowserLinesHttpDeps): BrowserLines
 
   return {
     stepResult: async (companyId, body) => frameOk(companyId, body.runId) ? post(`${company(companyId)}/me/plugin-steps/results`, body) : refusedLocally,
-    frameStart: async (companyId, body) => companyOk(companyId) ? post(`${company(companyId)}/browser-frame-runs`, body, { device: true }) : refusedLocally,
+    frameStart: async (companyId, body) => companyOk(companyId) ? start(companyId, '/browser-frame-runs', body) : refusedLocally,
     frameApprove: async (companyId, runId, body) => frameOk(companyId, runId) && HASH_RE.test(body.planHash) && APPROVAL_TOKEN_RE.test(body.approvalToken)
       ? post(`${company(companyId)}/browser-frame-runs/${runId}/approve`, { planHash: body.planHash, approvalToken: body.approvalToken }, { device: true }) : refusedLocally,
     framePermit: async (companyId, runId, body) => frameOk(companyId, runId) && Number.isSafeInteger(body.frame) && body.frame >= 1
@@ -218,6 +231,7 @@ export function createBrowserLinesHttp(deps: BrowserLinesHttpDeps): BrowserLines
     framePromise: async (companyId, runId, body) => frameOk(companyId, runId) ? post(`${company(companyId)}/browser-frame-runs/${runId}/promise`, body, { device: true }) : refusedLocally,
     framePromiseAdd: async (companyId, runId, body) => frameOk(companyId, runId) && Number.isSafeInteger(body.frame) && body.frame >= 1
       ? post(`${company(companyId)}/browser-frame-runs/${runId}/promise-add`, body, { device: true }) : refusedLocally,
+    frameAdd: async (companyId, runId, body) => frameOk(companyId, runId) ? post(`${company(companyId)}/browser-frame-runs/${runId}/frame-add`, body, { device: true }) : refusedLocally,
     // A sure answer (done / not_sent) counts only from the run's own PC: the key goes with every report.
     frameReport: async (companyId, runId, body) => frameOk(companyId, runId) && Number.isSafeInteger(body.write) && body.write >= 1
       ? post(`${company(companyId)}/browser-frame-runs/${runId}/report`, body, { device: true }) : refusedLocally,
@@ -244,7 +258,7 @@ export function createBrowserLinesHttp(deps: BrowserLinesHttpDeps): BrowserLines
       ? post(`${company(companyId)}/browser-line-executions/${executionId}/confirm`, { index, result }) : refusedLocally,
     // The operator's runs (agent-browser.md "The operator's window tools"): the start and every continue are gated (this PC's
     // key); the finish is clean-up (the log and the lock), never gated.
-    runStart: async (companyId, body) => companyOk(companyId) ? post(`${company(companyId)}/browser-runs`, body, { device: true }) : refusedLocally,
+    runStart: async (companyId, body) => companyOk(companyId) ? start(companyId, '/browser-runs', body) : refusedLocally,
     runContinue: async (companyId, runId, opts) => companyOk(companyId) && BROWSER_RUN_ID_RE.test(runId)
       ? post(`${company(companyId)}/browser-runs/${runId}/continue`, opts?.wait ? { wait: true } : {}, { device: true }) : refusedLocally,
     runFinish: async (companyId, runId, body) => companyOk(companyId) && BROWSER_RUN_ID_RE.test(runId)

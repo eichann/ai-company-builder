@@ -373,7 +373,7 @@ test('a failed refresh (offline, a timeout, a 5xx) keeps the member\'s window bu
   assert.equal(w.browser.siteNow('c1', site.host), null)
   assert.deepEqual(w.browser.sites('c1'), { sites: [] })
   assert.equal(w.browser.open('c1', site.host).ok, false)
-  assert.deepEqual(await w.browser.windowForRun('c1', site.host, new AbortController().signal), { kind: 'none', loginRemoved: false }, 'nothing opens either')
+  assert.deepEqual(await w.browser.windowForRun('c1', site.host, new AbortController().signal), { kind: 'none' }, 'nothing opens either')
   w.browser.policyAnswered('c1', policy(on()))
   assert.equal(w.browser.runWindow('c1', site.host), surface, 'the same window once the server answers again')
   assert.equal(w.opened.length, 1)
@@ -390,12 +390,16 @@ test('a refusal of the policy (401 / 403 / 404) closes the company\'s windows', 
   assert.equal(w.opened[1].closed, false, 'only that company\'s')
 })
 
-test('a run reopens the window of a site whose login this app run holds, through 「開いてログインする」\'s own path', async () => {
+test('a run opens the site\'s window itself through 「開いてログインする」\'s own path, without the keyboard, and that is no login', async () => {
   const w = world()
   const signal = new AbortController().signal
   w.browser.policyAnswered('c1', policy(on()))
-  assert.deepEqual(await w.browser.windowForRun('c1', site.host, signal), { kind: 'none', loginRemoved: false }, 'never opened in this run: no login held')
-  assert.equal(w.opened.length, 0)
+  assert.deepEqual(await w.browser.windowForRun('c1', site.host, signal), { kind: 'opened' }, 'never opened in this app run: opened for the run')
+  assert.equal(w.opened[0].openedBy, 'ai')
+  w.opened[0].close()
+  assert.equal(w.browser.siteForRun('c1', site.host), 'need-login', 'a step with nobody there still waits for the person')
+  w.opened.length = 0
+  w.loaded.length = 0
   w.browser.open('c1', site.host)
   assert.deepEqual(await w.browser.windowForRun('c1', site.host, signal), { kind: 'open' })
   // The member closes it (or the app did, for safety): the memory login is still there.
@@ -411,7 +415,7 @@ test('a run reopens the window of a site whose login this app run holds, through
   assert.equal(w.loaded.length, 2, 'waits for the page each time a run asks')
 })
 
-test('a run opens nothing for a site the policy no longer lists, another account\'s login or a login the member cleared', async () => {
+test('a run opens nothing for a site the policy no longer lists; another account or a cleared login gets a window with no login of the old one', async () => {
   const signal = new AbortController().signal
   const other: BrowserSiteSetting = { host: 'other.example.net', level: 'read', assetHosts: [] }
   const removed = world()
@@ -419,9 +423,7 @@ test('a run opens nothing for a site the policy no longer lists, another account
   removed.browser.open('c1', site.host)
   removed.opened[0].close()
   removed.browser.policyAnswered('c1', policy(on([other])))
-  assert.deepEqual(await removed.browser.windowForRun('c1', site.host, signal), { kind: 'none', loginRemoved: false })
-  removed.browser.policyAnswered('c1', policy(on([site, other])))
-  assert.equal((await removed.browser.windowForRun('c1', site.host, signal)).kind, 'none', 'its login was cleared with the site')
+  assert.deepEqual(await removed.browser.windowForRun('c1', site.host, signal), { kind: 'none' })
   assert.equal(removed.opened.length, 1)
 
   const off = world()
@@ -429,8 +431,8 @@ test('a run opens nothing for a site the policy no longer lists, another account
   off.browser.open('c1', site.host)
   off.opened[0].close()
   off.browser.policyAnswered('c1', policy({ mode: 'off', sites: [site], source: 'company' }))
-  assert.equal((await off.browser.windowForRun('c1', site.host, signal)).kind, 'none')
-  assert.equal(await off.browser.windowForRun('c1', 'evil.example.org', signal).then(r => r.kind), 'none')
+  assert.deepEqual(await off.browser.windowForRun('c1', site.host, signal), { kind: 'none' })
+  assert.deepEqual(await off.browser.windowForRun('c1', 'evil.example.org', signal), { kind: 'none' })
   assert.equal(off.opened.length, 1)
 
   const account = world()
@@ -439,14 +441,18 @@ test('a run opens nothing for a site the policy no longer lists, another account
   account.opened[0].close()
   account.setUser('user-2')
   account.browser.policyAnswered('c1', policy(on()))
-  assert.equal((await account.browser.windowForRun('c1', site.host, signal)).kind, 'none', 'another account holds no login of its own')
+  assert.equal((await account.browser.windowForRun('c1', site.host, signal)).kind, 'opened')
+  assert.notEqual(account.opened[1].partition, account.opened[0].partition, 'a session of its own, never the other account\'s')
+  account.opened[1].close()
+  assert.equal(account.browser.siteForRun('c1', site.host), 'need-login')
 
   const cleared = world()
   cleared.browser.policyAnswered('c1', policy(on()))
   cleared.browser.open('c1', site.host)
   await cleared.browser.clearLogin('c1', site.host)
-  assert.equal((await cleared.browser.windowForRun('c1', site.host, signal)).kind, 'none')
-  assert.equal(cleared.opened.length, 1)
+  assert.equal((await cleared.browser.windowForRun('c1', site.host, signal)).kind, 'opened')
+  cleared.opened[cleared.opened.length - 1].close()
+  assert.equal(cleared.browser.siteForRun('c1', site.host), 'need-login')
 })
 
 test('Settings says where the login lives: in memory because the sandbox is not 囲う, or plainly in memory', () => {
