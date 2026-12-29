@@ -11,8 +11,9 @@ const PAGE = `<!doctype html><meta charset="utf-8"><title>みほん</title><body
 ${row('rgb(255,0,0)', '<td>2026/12/3</td><td>みほん商店</td><td>1,200円</td>')}
 ${row('rgb(0,255,0)', '<td>2026/12/4</td><td>となりの行</td><td>3,400円</td>')}
 ${row('rgb(0,0,255)', '<td>2026/12/5</td><td><input type="password" value="x" style="width:590px;height:38px;background:rgb(255,0,0)"></td>')}
-${row('rgb(255,255,0)', '<td style="position:relative">2026/12/6<div style="position:absolute;left:0;top:0;width:600px;height:40px;background:#000"></div></td><td>かぶさった行</td><td>5円</td>')}
-</table><div style="height:1500px"></div>`
+</table><div style="position:relative;width:600px"><table style="border-collapse:collapse;width:600px">
+${row('rgb(255,255,0)', '<td>2026/12/6</td><td>かぶさった行</td><td>5円</td>')}
+</table><div style="position:absolute;left:0;top:0;width:400px;height:40px;background:#000"></div></div><div style="height:1500px"></div>`
 
 /** The picture's size and the colours at its middle and near its top and bottom edges, each full or none. */
 function seen(jpeg: Uint8Array) {
