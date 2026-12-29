@@ -87,7 +87,7 @@ export interface BrowseLook {
 }
 
 export type BrowserBrowseOutcome =
-  | { kind: 'card'; runId: string; words: string; /** Two things on the site have the record's number: none was read. */ twice?: true }
+  | { kind: 'card'; runId: string; words: string; /** Two things on the site have the record's number: none was read. */ twice?: true; /** It stopped before its end (a login, a stop). */ unfinished?: true }
   | { kind: 'refused'; words: string }
 
 /** How often the AI stop is asked while a run goes on (an emergency stop ends the operator's step within this). */
@@ -323,7 +323,7 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
       keep(k, view(carried, reading))
       // The card's copy of the values goes when they do, and the reading with them; the rest of the card stays.
       if (carried.length > 0 || reading) deps.carried?.whenGone(() => { if (cards.has(k)) cards.set(k, view([], null)) })
-      return { kind: 'card', runId, ...(twice ? { twice: true as const } : {}), words: [needsLogin ? afterLoginRemoved(browseWordsForAi(end, items, unread, twice, login), found) : browseWordsForAi(end.kind === 'done' ? { kind: 'done' } : end, items, unread, twice), !got.framesUnread ? '' : readAllAsked(end.kind === 'done', items, unread) ? FRAMES_UNREAD_ALL_READ_FOR_AI : FRAMES_UNREAD_FOR_AI, carriedWordsForAi(carried, missing), readingWordsForAi(reading, answers.length > 0)].filter(w => w !== '').join('\n') }
+      return { kind: 'card', runId, ...(twice ? { twice: true as const } : {}), ...(end.kind === 'done' ? {} : { unfinished: true as const }), words: [needsLogin ? afterLoginRemoved(browseWordsForAi(end, items, unread, twice, login), found) : browseWordsForAi(end.kind === 'done' ? { kind: 'done' } : end, items, unread, twice), !got.framesUnread ? '' : readAllAsked(end.kind === 'done', items, unread) ? FRAMES_UNREAD_ALL_READ_FOR_AI : FRAMES_UNREAD_FOR_AI, carriedWordsForAi(carried, missing), readingWordsForAi(reading, answers.length > 0)].filter(w => w !== '').join('\n') }
     } finally {
       clearTimeout(timer)
       clearInterval(watchStop)

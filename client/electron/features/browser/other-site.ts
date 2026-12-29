@@ -29,8 +29,9 @@ export const OTHER_SITE_WORDS = {
 }
 
 /** An address that reads as one that ends a login: never opened with the other site's. */
-const ENDS_LOGIN = /(?:log|sign)[-_]?(?:out|off)(?![a-z])|ログアウト/i
-const decoded = (url: string): string => { try { return decodeURIComponent(url) } catch { return url } }
+const ENDS_LOGIN = /(?:log|sign)[-_]?(?:out|off)(?![a-z])|sessions?[-_/](?:destroy|delete|end|expire)(?![a-z])|ログアウト/i
+// Run by run: one that does not decode leaves the others read.
+const decoded = (url: string): string => url.replace(/(?:%[0-9A-Fa-f]{2})+/g, run => { try { return decodeURIComponent(run) } catch { return run } })
 
 /** The other listed site `url` is a page of; null: the asking site's own, none of them, outside its limit, one that ends a login, or too long. */
 export function otherSiteOf(sites: readonly BrowserSiteSetting[], from: string, url: string): string | null {
@@ -42,19 +43,26 @@ interface Ask { userId: string; companyId: string; from: string; to: string; at:
 /** `url` null: it is not to be opened any more, for `lost`. */
 type Claimed = Ask & { conversationId: string } & ({ url: string; lost: null } | { url: null; lost: OtherSiteLost })
 
+/** How long why an address is gone is still said. */
+const LOST_SAID_MS = 60 * 60_000
+/** The most addresses met and not yet claimed. */
+const MET_MAX = 20
+
 /**
- * What a run is meeting now (`met`, by asking and asked site: the first one stays), and what a consultation holds (`held`,
+ * What runs are meeting now (`met`, in order: each claims the first one it met), and what a consultation holds (`held`,
  * by asked site and consultation: an unread one is not replaced). An address goes after `keptMs`.
  */
 export function createOtherSiteAsks(now: () => number = Date.now) {
-  const met = new Map<string, Ask & { url: string }>()
+  let met: Array<Ask & { url: string }> = []
   const held = new Map<string, Claimed>()
   const keyOf = (...parts: string[]) => parts.join('\0')
-  const drop = (key: string, ask: Claimed, lost: OtherSiteLost) => { if (ask.url !== null) held.set(key, { ...ask, url: null, lost }) }
+  const drop = (key: string, ask: Claimed, lost: OtherSiteLost) => { if (ask.url !== null) held.set(key, { ...ask, url: null, lost, at: now() }) }
   /** An address is not held past its time: gone at the next look, and by a timer of its own when nobody looks. */
   const sweep = () => {
-    for (const [key, ask] of met) if (now() - ask.at >= OTHER_SITE_LIMITS.keptMs) met.delete(key)
-    for (const [key, ask] of held) if (now() - ask.at >= OTHER_SITE_LIMITS.keptMs) drop(key, ask, 'expired')
+    met = met.filter(ask => now() - ask.at < OTHER_SITE_LIMITS.keptMs)
+    for (const [key, ask] of held) {
+      if (ask.url === null) { if (now() - ask.at >= LOST_SAID_MS) held.delete(key) } else if (now() - ask.at >= OTHER_SITE_LIMITS.keptMs) drop(key, ask, 'expired')
+    }
   }
   const find = (userId: string, companyId: string, to: string, conversationId: string): { from: string; url: string } | null => {
     sweep()
@@ -65,27 +73,25 @@ export function createOtherSiteAsks(now: () => number = Date.now) {
   return {
     asked(userId: string, companyId: string, from: string, to: string, url: string): void {
       sweep()
-      const key = keyOf(userId, companyId, from, to)
-      if (met.has(key)) return
-      met.set(key, { userId, companyId, from, to, url, at: now() })
+      met = [...met, { userId, companyId, from, to, url, at: now() }].slice(-MET_MAX)
       setTimeout(sweep, OTHER_SITE_LIMITS.keptMs + 1_000).unref()
     },
-    /** A run on `from` begins: what was met there outside a run is nobody's. */
-    begin(userId: string, companyId: string, from: string): void {
-      for (const [key, ask] of met) if (mine(ask, userId, companyId) && ask.from === from) met.delete(key)
-    },
-    /** A run of that consultation on `from` ended: what it met since `since` is that consultation's. */
+    /** A run of that consultation on `from` ended: what it met first since `since` is that consultation's, the rest it met there is nobody's. */
     claim(userId: string, companyId: string, from: string, conversationId: string, since: number): { to: string; earlier: boolean } | null {
       sweep()
-      for (const [key, ask] of met) {
-        if (!mine(ask, userId, companyId) || ask.from !== from || ask.at < since) continue
-        met.delete(key)
-        const at = keyOf(userId, companyId, ask.to, conversationId)
-        const earlier = !!held.get(at)?.url
-        if (!earlier) held.set(at, { ...ask, conversationId, lost: null })
-        return { to: ask.to, earlier }
-      }
-      return null
+      const its = (ask: Ask) => mine(ask, userId, companyId) && ask.from === from && ask.at >= since
+      const first = met.find(its)
+      if (!first) return null
+      met = met.filter(ask => !its(ask))
+      const at = keyOf(userId, companyId, first.to, conversationId)
+      const earlier = !!held.get(at)?.url
+      if (!earlier) held.set(at, { ...first, conversationId, lost: null })
+      return { to: first.to, earlier }
+    },
+    /** The read that took the address saw it through: nothing is left to say of it. */
+    done(userId: string, companyId: string, to: string, conversationId: string): void {
+      const key = keyOf(userId, companyId, to, conversationId)
+      if (held.get(key)?.lost === 'used') held.delete(key)
     },
     find,
     /** `find`, once. */
@@ -106,11 +112,11 @@ export function createOtherSiteAsks(now: () => number = Date.now) {
     },
     /** A cleared login, a changed list of sites (also the first after a sign-out): nothing kept before it is opened after it. */
     forget(userId: string, companyId: string): void {
-      for (const [key, ask] of met) if (mine(ask, userId, companyId)) met.delete(key)
+      met = met.filter(ask => !mine(ask, userId, companyId))
       for (const [key, ask] of held) if (mine(ask, userId, companyId)) drop(key, ask, 'forgotten')
     },
     /** The addresses held. */
-    size: (): number => met.size + [...held.values()].filter(a => a.url !== null).length,
+    size: (): number => met.length + [...held.values()].filter(a => a.url !== null).length,
   }
 }
 
@@ -119,7 +125,7 @@ export interface OtherSiteRead { readonly conversationId: string }
 
 /** The controller's side of it (controller.ts). The window itself opens where any run's does (`windowForRun`), once the run may read. */
 export interface OtherSiteDoor {
-  begin(companyId: string, from: string): void
+  done(companyId: string, to: string, conversationId: string): void
   claim(companyId: string, from: string, conversationId: string, since: number): { to: string; earlier: boolean } | null
   lost(companyId: string, to: string, conversationId: string): { from: string; why: OtherSiteLost } | null
   /** A page is asked for this consultation there, and another window of the site is in the way. */
@@ -147,7 +153,6 @@ export function browseAcrossSites<Input extends { companyId: string; conversatio
     if (!conversationId || input.part) return browse(input)
     const gone = sites.lost(companyId, site, conversationId)
     if (gone) return { kind: 'refused', words: OTHER_SITE_WORDS.lost[gone.why](gone.from) }
-    sites.begin(companyId, site)
     const since = now()
     const read: OtherSiteRead = { conversationId }
     try {
@@ -156,6 +161,7 @@ export function browseAcrossSites<Input extends { companyId: string; conversatio
         // Only where no window is the answer: a stop, a setting or a level says its own.
         return outcome.words === W.noWindow && sites.inTheWay(companyId, site, read) ? { kind: 'refused', words: OTHER_SITE_WORDS.windowOpen(site) } : outcome
       }
+      if (!outcome.unfinished) sites.done(companyId, site, conversationId)
       const asked = sites.claim(companyId, site, conversationId, since)
       return asked ? { ...outcome, words: `${outcome.words}\n${(asked.earlier ? OTHER_SITE_WORDS.earlier : OTHER_SITE_WORDS.asked)(asked.to)}` } : outcome
     } finally {

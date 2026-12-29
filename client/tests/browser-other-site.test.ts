@@ -57,7 +57,7 @@ test('an asked page is one consultation\'s, once, for a short time, and never an
 
 test('the reading task tells the consultation the other site\'s name and never the address; the window it opened goes with the run', async () => {
   const events: string[] = []
-  const door: OtherSiteDoor = { begin: () => {}, lost: () => null, claim: () => ({ to: BILL, earlier: false }), inTheWay: () => false, close: (_company, host) => { events.push(`close ${host}`) } }
+  const door: OtherSiteDoor = { done: () => {}, lost: () => null, claim: () => ({ to: BILL, earlier: false }), inTheWay: () => false, close: (_company, host) => { events.push(`close ${host}`) } }
   const read = browseAcrossSites<{ companyId: string; conversationId: string | null; site: string; part?: unknown }>(async input => {
     events.push(`read ${input.site}`)
     return { kind: 'card', runId: 'r', words: '読みました。' }
@@ -376,7 +376,7 @@ test('once the asked page cannot be opened, the next read of the site says why i
 })
 
 test('an address that ends a login is not opened with the other site\'s', () => {
-  for (const path of ['logout', 'users/sign_out', 'a/Log-Off', 'x?action=doLogout', 'x?p=%E3%83%AD%E3%82%B0%E3%82%A2%E3%82%A6%E3%83%88']) assert.equal(otherSiteOf(SITES, PAY, `https://${BILL}/${path}`), null, path)
+  for (const path of ['logout', 'users/sign_out', 'a/Log-Off', 'x?action=doLogout', 'x?p=%E3%83%AD%E3%82%B0%E3%82%A2%E3%82%A6%E3%83%88', 'session/destroy', 'users/sessions/delete', 'a/%E3%83%AD%E3%82%B0%E3%82%A2%E3%82%A6%E3%83%88?x=%FF']) assert.equal(otherSiteOf(SITES, PAY, `https://${BILL}/${path}`), null, path)
   assert.equal(otherSiteOf(SITES, PAY, `https://${BILL}/catalog-outlet/1`), BILL)
 })
 
@@ -384,4 +384,30 @@ test('main.ts hands a consultation\'s read through both', () => {
   const main = fs.readFileSync(path.join(import.meta.dirname, '../electron/main.ts'), 'utf8')
   assert.match(main, /\.\.\.readWindows\(\(\) => browser\)/)
   assert.match(main, /browseAcrossSites[^\n]*browser\.otherSite/)
+})
+
+test('another read of the asking site, met while one is at work, takes nothing from it', () => {
+  let at = 10
+  const asks = createOtherSiteAsks(() => at)
+  asks.asked('u1', 'c1', PAY, BILL, MARK)
+  // A second consultation\'s call is refused as busy: it claims nothing.
+  at = 20
+  assert.equal(asks.claim('u1', 'c1', PAY, 'talk-2', 15), null)
+  assert.equal(asks.claim('u1', 'c1', PAY, 'talk-1', 0)?.to, BILL)
+})
+
+test('once the asked page was read through, the site is read as usual, and why one is gone is not said for ever', async () => {
+  const w = wired()
+  await w.press(MARK)
+  await w.run(BILL)
+  await w.run(BILL)
+  assert.equal(w.read.at(-1), `${BILL} start`)
+  let at = 0
+  const asks = createOtherSiteAsks(() => at)
+  asks.asked('u1', 'c1', PAY, BILL, MARK)
+  asks.claim('u1', 'c1', PAY, 'talk-1', 0)
+  at = OTHER_SITE_LIMITS.keptMs
+  asks.size(); asks.find('u1', 'c1', BILL, 'talk-1')
+  at += 60 * 60_000
+  assert.equal(asks.lost('u1', 'c1', BILL, 'talk-1'), null)
 })
