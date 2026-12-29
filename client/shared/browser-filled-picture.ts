@@ -53,6 +53,30 @@ export const FILLED_PICTURE_WORDS = Object.freeze({
   failed: '入力した画面は写せませんでした。',
 })
 
+/** Every field and frame of the page as it stands, into `hidden`; `left` below 0: too large to look all of it over. Needs `box`, `headingOf`, `words`, `clean`. */
+export const SECRET_PLACES_WALK = `const hidden = []
+  let left = ${L.elements}
+  const walk = root => {
+    for (const el of root.querySelectorAll('*')) {
+      if (--left < 0) return
+      if (el.shadowRoot) walk(el.shadowRoot)
+      const tag = el.localName
+      if (['iframe', 'frame', 'object', 'embed'].includes(tag)) { hidden.push({ whole: true, names: [], box: box(el) }); continue }
+      if (!['input', 'textarea', 'select'].includes(tag)) continue
+      const type = (el.type || '').toLowerCase(), auto = (el.getAttribute('autocomplete') || '').toLowerCase()
+      if (['hidden', 'submit', 'button', 'reset', 'image'].includes(type)) continue
+      hidden.push({ whole: type === 'password' || /password|one-time-code|\\bcc-/.test(auto), box: box(el), names: [el.getAttribute('name'), el.id, headingOf(el), el.getAttribute('aria-label'), el.getAttribute('placeholder'), el.getAttribute('title'), ...Array.from(el.labels || []).map(words)].map(clean).filter(Boolean) })
+    }
+  }
+  walk(document)`
+
+/** Of what `SECRET_PLACES_WALK` found, what is covered; null when any of it is out of shape. */
+export function secretCovers(found: unknown): PageBox[] | null {
+  if (!Array.isArray(found) || !found.every(h => isMap(h) && typeof h.whole === 'boolean' && numbers(h.box, 4) && Array.isArray(h.names) && h.names.every(n => typeof n === 'string'))) return null
+  const hidden = found as Array<{ whole: boolean; names: string[]; box: number[] }>
+  return hidden.filter(h => (h.whole || h.names.some(isSecretFieldName)) && h.box[2]! > 0 && h.box[3]! > 0).map(h => h.box as unknown as PageBox)
+}
+
 /** `{ view, scroll, fields, hidden }` as JSON; null: the page is too large to look all of it over. */
 export const BROWSER_FILLED_PLACES_SCRIPT = `(() => {${FIELD_HEADING_OF}
   const box = el => { const r = el.getBoundingClientRect(); return [r.left, r.top, r.width, r.height] }
@@ -80,21 +104,7 @@ export const BROWSER_FILLED_PLACES_SCRIPT = `(() => {${FIELD_HEADING_OF}
     return { name: el.getAttribute('name') || el.id || '', box: at, around: p ? box(p) : null }
   })
   if (fields.length === 0) return JSON.stringify({ view: [innerWidth, innerHeight], scroll: [scrollX, scrollY], fields, hidden: [] })
-  const hidden = []
-  let left = ${L.elements}
-  const walk = root => {
-    for (const el of root.querySelectorAll('*')) {
-      if (--left < 0) return
-      if (el.shadowRoot) walk(el.shadowRoot)
-      const tag = el.localName
-      if (['iframe', 'frame', 'object', 'embed'].includes(tag)) { hidden.push({ whole: true, names: [], box: box(el) }); continue }
-      if (!['input', 'textarea', 'select'].includes(tag)) continue
-      const type = (el.type || '').toLowerCase(), auto = (el.getAttribute('autocomplete') || '').toLowerCase()
-      if (['hidden', 'submit', 'button', 'reset', 'image'].includes(type)) continue
-      hidden.push({ whole: type === 'password' || /password|one-time-code|\\bcc-/.test(auto), box: box(el), names: [el.getAttribute('name'), el.id, headingOf(el), el.getAttribute('aria-label'), el.getAttribute('placeholder'), el.getAttribute('title'), ...Array.from(el.labels || []).map(words)].map(clean).filter(Boolean) })
-    }
-  }
-  walk(document)
+  ${SECRET_PLACES_WALK}
   return left < 0 ? null : JSON.stringify({ view: [innerWidth, innerHeight], scroll: [scrollX, scrollY], fields, hidden })
 })()`
 
@@ -108,11 +118,10 @@ export function readFilledPlaces(text: unknown): FilledPlaces | null {
   try { v = typeof text === 'string' ? JSON.parse(text) : null } catch { return null }
   if (!isMap(v) || !numbers(v.view, 2) || v.view[0] <= 0 || v.view[1] <= 0 || !numbers(v.scroll, 2) || !Array.isArray(v.fields) || !Array.isArray(v.hidden)) return null
   if (!v.fields.every(f => isMap(f) && typeof f.name === 'string' && boxOrNull(f.box) && boxOrNull(f.around))) return null
-  if (!v.hidden.every(h => isMap(h) && typeof h.whole === 'boolean' && numbers(h.box, 4) && Array.isArray(h.names) && h.names.every(n => typeof n === 'string'))) return null
-  const hidden = v.hidden as Array<{ whole: boolean; names: string[]; box: number[] }>
-  return {
+  const covers = secretCovers(v.hidden)
+  return covers && {
     view: [v.view[0], v.view[1]], scroll: [v.scroll[0], v.scroll[1]], fields: v.fields as FilledPlaces['fields'],
-    covers: hidden.filter(h => (h.whole || h.names.some(isSecretFieldName)) && h.box[2] > 0 && h.box[3] > 0).map(h => h.box as unknown as PageBox),
+    covers,
   }
 }
 

@@ -101,6 +101,12 @@ export type BrowserBrowseOutcome =
 /** How often the AI stop is asked while a run goes on (an emergency stop ends the operator's step within this). */
 const STOP_CHECK_MS = 500
 
+/** What the card says of what was kept: files and rows' pictures apart, and an amount the app cannot be sure of. */
+const keptOnCard = (kept: ReadonlyArray<{ row?: { sure: boolean } }>) => {
+  const rows = kept.filter(k => k.row)
+  return { ...(kept.length > rows.length ? { kept: kept.length - rows.length } : {}), ...(rows.length > 0 ? { keptRows: rows.length } : {}), ...(rows.some(k => !k.row!.sure) ? { rowAmountUnsure: true } : {}) }
+}
+
 /** The cards kept in memory (per signed-in member), at most this many: the oldest go first. */
 const KEPT_CARDS = 100
 
@@ -211,6 +217,7 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
         items: input.items.length > 0 ? input.items : [ROWS_LABEL], today: localMinute(new Date(now()).toISOString()).slice(0, 10),
         renew: async () => (await deps.api.runContinue(companyId, runId, { wait: true })).kind === 'ok', signal: cut.signal, current, timeLeft: () => deadline - now(),
         ...(deps.kept ? { keep: file => deps.kept!().keep(companyId, { host, ...file }) } : {}),
+        ...(win.rowPicture ? { shoot: at => win.rowPicture!(at) } : {}),
         ask: async (prompt, material, signal, timeoutMs) => {
           const step = await operator.step({ cli: resolved.cli, model: operator.model, parentEnv, prompt, material, signal, timeoutMs: Math.min(L.roundMs, timeoutMs) })
           return step.ok ? step.text : null
@@ -341,7 +348,7 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
       const k = key(userId, companyId, runId)
       const readAt = new Date(now()).toISOString()
       const view = (values: typeof carried, seen: typeof reading): BrowserInspectionView => ({
-        card: browseCard({ host, items: shown, outcome: end, unread, carried: values, reading: !!seen, twice, login, ...(file?.read ? { counted: true, ...(file.read.lost ? { fileLost: true } : {}) } : file && file.last !== 'file-kept' ? { fileLost: true } : {}), ...(files?.kept().length ? { kept: files.kept().length } : {}), ...(got.framesUnread ? { framesUnread: got.framesUnread } : {}) }),
+        card: browseCard({ host, items: shown, outcome: end, unread, carried: values, reading: !!seen, twice, login, ...(file?.read ? { counted: true, ...(file.read.lost ? { fileLost: true } : {}) } : file && file.last !== 'file-kept' ? { fileLost: true } : {}), ...(files ? keptOnCard(files.kept()) : {}), ...(got.framesUnread ? { framesUnread: got.framesUnread } : {}) }),
         ...(login ? { next: { kind: 'login' as const, resume: true as const } } : {}),
         readAt, siteLabel: host, trail: [trail.view()],
         ...(file?.read?.counted && values.length > 0 && values.length === read.filter(r => r.line !== null).length ? { counted: file.read.counted } : {}), ...(seen ? { reading: { ...seen, ...(seen.answer === null && end.kind === 'done' && end.result.trim() !== '' ? { soFar: end.result } : {}) } } : {}),

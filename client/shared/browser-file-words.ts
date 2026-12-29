@@ -15,6 +15,7 @@ export type BrowserFileWord =
   | 'file-is-not-what-was-asked' | 'file-could-not-be-counted-for-certain'
   | 'site-still-at-work-with-the-press-before-if-it-makes-a-file-do-not-press-it-again'
   | 'file-kept' | 'file-could-not-be-kept'
+  | 'row-picture-kept' | 'row-does-not-say-that' | 'row-could-not-be-pictured'
 
 export function fileWordOf(count: TableCount): BrowserFileWord {
   if (!count.ok) return count.why === 'another-table' ? 'file-is-not-what-was-asked' : 'file-could-not-be-counted-for-certain'
@@ -26,7 +27,7 @@ export function fileWordOf(count: TableCount): BrowserFileWord {
 export const ROWS_LABEL = '件数'
 
 /** What the operator is told with each step of a run that can receive one. */
-export const FILE_NOTE = 'サイトの書き出し・ダウンロードのボタンを押すと、アプリが CSV を受け取り、件数や合計を自分で数えます（Excel は読めません。3つまで）。PDF は読まずに、アプリがそのまま取っておきます（file-kept）。頼まれた期間や条件に、サイトの側で絞ってから出してください。結果は history の file に出ます。中身はあなたには見えません。file-read-and-counted-by-the-app か file-read-by-an-ai-and-added-up-by-the-app なら、数は分かっているので done で終えてください。file-kept も、受け取れたので、ほかに頼まれていなければ done で終えてください。'
+export const FILE_NOTE = 'サイトの書き出し・ダウンロードのボタンを押すと、アプリが CSV を受け取り、件数や合計を自分で数えます（Excel は読めません。3つまで）。PDF は読まずに、アプリがそのまま取っておきます（file-kept）。頼まれた時は、一覧の1行の画像も取っておけます：{"do":"keep_row","ref":<その行の中の要素の番号。番号が無ければ代わりに "words":"その行だけにある文字">,"date":"YYYY-MM-DD","amount":<円の数>}（日付と金額は行に書いてあるとおり。返金などは符号をつける。片方でもよい）。行の文字に無ければ row-does-not-say-that になります。頼まれた期間や条件に、サイトの側で絞ってから出してください。結果は history の file に出ます。中身はあなたには見えません。file-read-and-counted-by-the-app か file-read-by-an-ai-and-added-up-by-the-app なら、数は分かっているので done で終えてください。file-kept も、受け取れたので、ほかに頼まれていなければ done で終えてください。'
 
 /** A number of the whole file is never under the heading that was asked for: a later task would take it for the month's. */
 export const fileHeading = (label: string, count: TableCount): string => (count.ok && count.of !== 'asked' ? `${label}（ファイル全体）` : label)
@@ -60,6 +61,8 @@ export function fileWordsForAi(last: BrowserFileWord): string {
     case 'excel-not-readable': return EXCEL
     // Where it lies is told beside it (`keptWordsForAi`).
     case 'file-kept': return ''
+    // Of a row, never the last word of a file.
+    case 'row-picture-kept': case 'row-does-not-say-that': case 'row-could-not-be-pictured': return ''
     case 'file-could-not-be-kept': return 'サイトのファイルは届きましたが、置けませんでした。ユーザーに、サイトで直接ダウンロードするよう伝えてください。'
     case 'larger-than-100mb': return 'サイトが出したファイルは 100MB を超えていて、受け取れませんでした。期間などを絞って、もう一度頼むようユーザーに伝えてください。'
     default: return NOT_RECEIVED
@@ -67,9 +70,9 @@ export function fileWordsForAi(last: BrowserFileWord): string {
 }
 
 /** The name each kept file goes by, for the consultation AI to attach or have put together later: it opens nothing. */
-export const keptWordsForAi = (kept: ReadonlyArray<{ ref: string; tooLargeToAttach: boolean }>): string => (kept.length === 0 ? '' : [
+export const keptWordsForAi = (kept: ReadonlyArray<{ ref: string; tooLargeToAttach: boolean; row?: { date: string | null; amount: number | null; sure: boolean } }>): string => (kept.length === 0 ? '' : [
   'サイトから受け取ったファイルを、このPCのアプリの中に置きました。あなたもユーザーも中身は開けません。送る作業で添付する時や、プラグインのプログラムに渡す時は、下の名前をそのまま files に指定してください。7日を過ぎると使えなくなり、このPCで守りのないAIを使うと消えます。',
-  ...kept.map(k => `- ${k.ref}${k.tooLargeToAttach ? '（10MB を超えるので添付はできません）' : ''}`),
+  ...kept.map(k => `- ${k.ref}${k.tooLargeToAttach ? '（10MB を超えるので添付はできません）' : ''}${k.row ? `（一覧の1行の画像。${[k.row.date ? `日付 ${k.row.date}` : '', k.row.amount !== null ? `金額 ${k.row.amount}円${k.row.sure ? '' : '（AI の読み。アプリは日付と金額を言い切れません）'}` : ''].filter(Boolean).join('・')} は行の文字にあります）` : ''}`),
 ].join('\n'))
 
 /** The count's numbers as the member's card draws them (outside text in `how` and the AI's `others`: never the consultation AI's). */

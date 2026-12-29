@@ -14,6 +14,7 @@ import { createCarriedValues } from '../electron/features/browser/carried-values
 import { readBrowserInspectionView } from '../shared/browser-inspection'
 import { createFileReading } from '../electron/features/browser/file-reading'
 import { createRunAttachments } from '../electron/features/browser/attach-files'
+import { ROW_PICTURE_LIMITS } from '../shared/browser-row-picture'
 import { createKeptFiles } from '../electron/features/browser/keep-received'
 import { createReceiveStore, type EnclosedOnly } from '../electron/features/browser/receive-file'
 import { BROWSER_BROWSE_LIMITS, readBrowserPageSnapshot, type BrowserBrowseSurface } from '../shared/browser-browse'
@@ -51,7 +52,7 @@ const hands = (body: string | Buffer, afterMs = 0): Press => (door, n) => {
 const pointing = (more: object = {}) => JSON.stringify({ fits: true, items: ['count', 'sum'], headings: 1, column: 3, asked: [{ line: 4, row: false }], key: null, condition: { kind: 'none' }, ...more })
 const click = '{"do":"click","ref":1}', done = '{"do":"done","result":"見ました","unread":[1,2]}'
 
-async function run(more: { press: Press; answers?: string[]; table?: string; again?: string; items?: string[]; rows?: string; receive?: boolean; enclosed?: boolean; keeps?: ReturnType<typeof createKeptFiles>; onTable?: (signal: AbortSignal) => Promise<void>; part?: boolean; look?: boolean; doors?: unknown[] }) {
+async function run(more: { press: Press; answers?: string[]; table?: string; again?: string; items?: string[]; rows?: string; receive?: boolean; enclosed?: boolean; keeps?: ReturnType<typeof createKeptFiles>; rowText?: string; onTable?: (signal: AbortSignal) => Promise<void>; part?: boolean; look?: boolean; doors?: unknown[] }) {
   const root = path.join(makeTempDir('acb-file-reading-'), 'received')
   const store = createReceiveStore({ root, enclosed: { ...enclosed, mayHold: () => more.enclosed !== false }, mine: true, free: () => 10 ** 12 })
   const answers = more.answers ?? [click, done]
@@ -62,6 +63,7 @@ async function run(more: { press: Press; answers?: string[]; table?: string; aga
     async leave() { door?.end() }, finished() {}, pageClean: () => true, closed: () => false,
     async snapshot() { return readBrowserPageSnapshot(JSON.stringify({ address: `${SITE}/`, title: '申込み', text: '申込みの一覧', truncated: false, elements: [{ ref: 1, role: 'button', name: '書き出す', logLabel: '書き出す' }] }), HOST)! },
     async act(action: { do: string }) { if (action.do === 'click') { presses++; door?.over(); door?.press(1, 'mouse'); if (door) more.press(door, presses) } return { outcome: 'ok' } },
+    async rowPicture() { return more.rowText === undefined ? null : { jpeg: new Uint8Array([0xff, 0xd8, 1]), text: more.rowText } },
     async words() { return { lines: [{ row: true, places: ['件数', '99'] }, { row: true, places: ['合計', '99'] }], truncated: false, frames: false } },
   } as unknown as BrowserBrowseSurface
   const finished: unknown[] = [], logged: unknown[] = []
@@ -294,6 +296,43 @@ test('a PDF is not read: it is kept by the app, the AI gets its name only, and a
 test('with nowhere to keep it a PDF is not received', async () => {
   const said = await words(await run({ press: hands(PDF), answers: [click, done] }))
   assert.doesNotMatch(said, /置きました/); assert.match(said, /受け取れませんでした/)
+})
+
+test('a row\'s picture is kept beside the files when the row says what was read off it, and not otherwise', async () => {
+  const keep = '{"do":"keep_row","words":"みほん商店","date":"2026-12-03","amount":1200}'
+  const answers = [keep, '{"do":"done","result":"見ました","unread":[]}']
+  const kept = keptStore()
+  const r = await run({ press: () => {}, answers, items: [], keeps: kept.files, rowText: '2026/12/3 みほん商店 1,200円' })
+  const answer = await r.got
+  assert.ok(answer.kind === 'card')
+  assert.match(answer.words, /acb-kept:[a-z0-9.-]+\.jpg.*日付 2026-12-03・金額 1200円 は/)
+  assert.match(JSON.stringify(r.materials[1]), /"file":"row-picture-kept"/)
+  const card = JSON.stringify(r.card(answer.runId))
+  assert.match(card, /一覧の行の画像1件/); assert.doesNotMatch(card, /受け取ったファイル|AI の読み/)
+
+  const beside = await run({ press: () => {}, answers, items: [], keeps: keptStore().files, rowText: '2026/12/3 みほん商店 1,200円 98,000円' })
+  const two = await beside.got
+  assert.ok(two.kind === 'card')
+  assert.match(two.words, /AI の読み/); assert.match(JSON.stringify(beside.card(two.runId)), /AI の読み/)
+
+  const other = keptStore()
+  const wrong = await run({ press: () => {}, answers, items: [], keeps: other.files, rowText: '2026/12/3 みほん商店 9,999円' })
+  assert.doesNotMatch(await words(wrong), /置きました/)
+  assert.match(JSON.stringify(wrong.materials[1]), /"file":"row-does-not-say-that"/)
+  assert.equal(fs.existsSync(other.root), false)
+})
+
+test('one run keeps so many rows\' pictures and no more', async () => {
+  let kept = 0
+  const reading = createFileReading({
+    store: createReceiveStore({ root: path.join(makeTempDir('acb-file-reading-'), 'received'), enclosed, mine: true, free: () => 10 ** 12 }),
+    companyId: 'company-1', target: '', items: [], today: '2026-12-27', renew: async () => true, ask: async () => null,
+    keep: async () => ({ ref: `acb-kept:${++kept}`, tooLargeToAttach: false }), shoot: async () => ({ jpeg: new Uint8Array([1]), text: '12/3 1,200' }),
+    signal: new AbortController().signal, current: () => true, timeLeft: () => 300_000,
+  })
+  const said: string[] = []
+  for (let i = 0; i <= ROW_PICTURE_LIMITS.perRun; i++) said.push(await reading.row({ do: 'keep_row', words: 'x', date: null, amount: 1200 }))
+  assert.deepEqual([kept, said.at(-1)], [ROW_PICTURE_LIMITS.perRun, 'row-could-not-be-pictured'])
 })
 
 test('after a file was received, a later one that is not: no number, and never the page\'s in its place', async () => {

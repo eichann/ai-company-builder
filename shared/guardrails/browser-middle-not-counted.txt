@@ -42,3 +42,7 @@ client/shared/browser-file-words.ts#SCALED | 下の段の照合：合計に付�
 client/shared/browser-table-reading.ts#marked | 機械で言い切れる事：アプリが足す時の、数の前の▲▼の符号
 client/shared/browser-table-reading.ts#NOTE | 下の段の照合：自分で注記と書いてある1欄の行は、件数に入れない
 client/shared/browser-table-reading.ts#factorsGrounded | 下の段の照合：AI の言う倍率は、表に単位の字がある時だけ使う
+client/shared/browser-row-picture.ts#DAY | 下の段の照合：AI が読んだ日付が、行の文字にあるか
+client/shared/browser-row-picture.ts#AMOUNT | 下の段の照合：AI が読んだ金額が、行の文字に語として立っているか
+client/shared/browser-row-picture.ts#amountsIn | 下の段の照合：符号と¥が離れて書かれた金額を1つの語にする
+client/shared/browser-row-picture.ts#NOT_PLAIN_YEN | 下の段の照合：言い切れない時を「AI の読み」にする（通すのでなく、弱める側だけ）

@@ -16,6 +16,7 @@ import type { Pointed } from '../../../shared/browser-point'
 import type { FileNews } from './page-operation'
 import type { Kept } from './keep-received'
 import { createFileReceiver, type ReceiveStore } from './receive-file'
+import { ROW_PICTURE_LIMITS, rowSays, type RowAt, type RowClaim } from '../../../shared/browser-row-picture'
 
 /** The run's lease (two minutes) is renewed this often while a file comes and is read. */
 const RENEW_MS = 45_000
@@ -24,8 +25,9 @@ const TOO_SLOW = 'site-still-at-work-with-the-press-before-if-it-makes-a-file-do
 export interface FileReading extends FileNews {
   door: BrowserFileDoor
   /** What the files gave in the end (null: none was handed out). `read`: once one was received, the app's numbers, one for each heading or none for certain; no other source fills them. */
-  /** The PDFs of this run now in the member's own folder. */
-  kept(): readonly Kept[]
+  /** A picture of the row that element stands in, kept if the row says what was read off it. */
+  /** The PDFs and row pictures of this run now in the member's own folder. */
+  kept(): ReadonlyArray<Kept & { row?: RowClaim & { sure: boolean } }>
   result(): { last: BrowserFileWord; read: { labels: string[]; values: Pointed[]; counted: CountedFile | null; /** An earlier file was received too: these are the last one's alone. */ several: boolean; /** A file was received, and there is no number of the last one: none is read off the page either. */ lost?: true } | null } | null
 }
 
@@ -46,7 +48,9 @@ export function createFileReading(o: {
   /** The lease only, no step of the run's; false: the run may not go on. */
   renew(): Promise<boolean>
   /** Puts a PDF where the member keeps it; null: it could not be. Absent: a PDF is not received. */
-  keep?(file: { ending: 'pdf'; read(): AsyncIterable<Buffer> }): Promise<Kept | null>
+  keep?(file: { ending: 'pdf' | 'jpg'; read(): AsyncIterable<Buffer> | Iterable<Buffer> }): Promise<Kept | null>
+  /** The row that element stands in: its picture, secrets covered, and its words; null: none can be taken. Absent: no rows are pictured. */
+  shoot?(at: RowAt): Promise<{ jpeg: Uint8Array; text: string } | null>
   signal: AbortSignal
   current: () => boolean
   timeLeft: () => number
@@ -58,7 +62,8 @@ export function createFileReading(o: {
   let reading: TableReading | null = null
   let last: BrowserFileWord | null = null
   let received = 0
-  const kept: Kept[] = []
+  const kept: Array<Kept & { row?: RowClaim & { sure: boolean } }> = []
+  let rows = 0
   /** What became of the last one, where it is not a count: kept, or not. */
   let keeping: 'file-kept' | 'file-could-not-be-kept' | null = null
   let pressed: string | null = null
@@ -117,6 +122,20 @@ export function createFileReading(o: {
     },
     after: () => came(false),
     kept: () => kept,
+    async row(asked) {
+      const at: RowAt = 'ref' in asked ? { ref: asked.ref } : { words: asked.words }
+      const claim: RowClaim = { date: asked.date, amount: asked.amount }
+      const shot = o.keep && o.shoot && rows < ROW_PICTURE_LIMITS.perRun ? await o.shoot(at).catch(() => null) : null
+      if (!shot) return 'row-could-not-be-pictured'
+      // Checked against the words of the very moment pictured.
+      const said = rowSays(shot.text, claim)
+      if (!said) return 'row-does-not-say-that'
+      const put = await o.keep!({ ending: 'jpg', read: () => [Buffer.from(shot.jpeg)] })
+      if (!put) return 'row-could-not-be-pictured'
+      rows++
+      kept.push({ ...put, row: { ...claim, ...said } })
+      return 'row-picture-kept'
+    },
     result() {
       const several = received > 1
       const lastOnly = (counted: CountedFile) => (several ? { ...counted, how: [LAST_FILE_ONLY, ...counted.how] } : counted)

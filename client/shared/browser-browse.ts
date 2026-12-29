@@ -21,6 +21,7 @@ import { BROWSER_REQUEST_SERVER } from './browser-plans'
 import { BROWSER_FILL_MAX, trailLine } from './browser-operator-trail'
 import type { BrowserWorkHooks } from './browser-frame-writes'
 import type { BrowserFileDoor } from './browser-receive'
+import type { RowAt } from './browser-row-picture'
 import type { BrowserFileWord } from './browser-file-words'
 
 /** The chat AI's one generic tool (`mcp__acb_browser__browser_browse`). */
@@ -551,6 +552,8 @@ export type BrowserBrowseStop = typeof BROWSER_BROWSE_STOPS[number]
 
 export type BrowserBrowseAnswer =
   | BrowserBrowseAction
+  /** A picture of the row that element stands in is kept (browser-row-picture.ts), with what was read off it. Only a run that receives files. */
+  | ({ do: 'keep_row'; date: string | null; amount: number | null } & RowAt)
   /** Done: the summary for the member's card, and which of the asked headings (1-based) could not be read. */
   | { do: 'done'; result: string; unread: number[] }
   /** `twice`: two things on the site have the number that was asked for. */
@@ -597,6 +600,8 @@ export interface BrowserBrowseSurface {
    * or waiting for the person. Never told for any other end, so a window nobody spoke for is not known to be done with.
    */
   finished?(): void
+  /** The row that element of the last snapshot stands in, as a JPEG with its secrets covered, and its words; null: none can be taken. */
+  rowPicture?(at: RowAt): Promise<{ jpeg: Uint8Array; text: string } | null>
   /** The page now (the main frame), or null when it cannot be read. */
   snapshot(): Promise<BrowserPageSnapshot | null>
   /** The page's words row by row, for reading a value off them (browser-point.ts); null when they cannot be read. Optional: a surface without it gives no values. */
@@ -776,9 +781,9 @@ function screenBox(v: unknown): [number, number, number, number] | null {
 /** A read run's answers (a write run's `attach` is its own: never here). */
 const KEYS: Record<BrowserBrowseAnswer['do'], readonly string[]> = {
   click: ['do'], drag: ['do', 'x', 'y', 'to_x', 'to_y'], type: ['do', 'text'], select: ['do', 'ref', 'option'], go: ['do', 'path'], back: ['do'],
-  wait: ['do'], scroll: ['do'], key: ['do', 'key'], done: ['do', 'result', 'unread'], stop: ['do', 'why', 'unread'],
+  wait: ['do'], scroll: ['do'], key: ['do', 'key'], keep_row: ['do'], done: ['do', 'result', 'unread'], stop: ['do', 'why', 'unread'],
 }
-const MAY: Partial<Record<BrowserBrowseAnswer['do'], readonly string[]>> = { click: ['ref', 'x', 'y'], type: ['ref'], wait: ['seconds', 'text'], stop: ['twice'], scroll: ['to', 'text', 'ref', 'x', 'y'] }
+const MAY: Partial<Record<BrowserBrowseAnswer['do'], readonly string[]>> = { click: ['ref', 'x', 'y'], type: ['ref'], wait: ['seconds', 'text'], keep_row: ['ref', 'words', 'date', 'amount'], stop: ['twice'], scroll: ['to', 'text', 'ref', 'x', 'y'] }
 
 /** `hands`: the operator was told of every hand (`OPERATOR_HAND_LINES`); without it an answer that uses one is out of form. */
 interface AnswerContext { snapshot: BrowserPageSnapshot | null; items: number; hands?: boolean }
@@ -869,6 +874,17 @@ function parseAnswerBody(v: Record<string, unknown>, kind: keyof typeof KEYS, ct
       const e = element(v.ref)
       // A file field is never pressed (no file chooser of this computer opens; a write run attaches instead).
       return e && e.role !== 'file' ? { answer: { do: 'click', ref: e.ref } } : { problem: 'ref' }
+    }
+    case 'keep_row': {
+      if ((v.ref === undefined) === (v.words === undefined)) return { problem: 'row' }
+      const e = v.ref === undefined ? null : element(v.ref)
+      if (v.ref !== undefined && !e) return { problem: 'ref' }
+      if (v.words !== undefined && !(typeof v.words === 'string' && v.words.trim() !== '' && v.words.length <= 200)) return { problem: 'row' }
+      const at = e ? { ref: e.ref } : { words: (v.words as string).trim() }
+      const date = v.date ?? null, amount = v.amount ?? null
+      if (date !== null && !(typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date))) return { problem: 'row' }
+      if (amount !== null && !(typeof amount === 'number' && Number.isFinite(amount))) return { problem: 'row' }
+      return date === null && amount === null ? { problem: 'row' } : { answer: { do: 'keep_row', ...at, date, amount } }
     }
     case 'type': {
       if (typeof v.text !== 'string' || v.text.length > L.typeText || ANY_CONTROL_RE.test(v.text)) return { problem: 'text' }
@@ -1018,7 +1034,7 @@ export type BrowserFillLost = 'kept-back' | 'unsent' | 'unsure'
 export interface BrowserBrowseHistoryEntry {
   /** `fill`: many fields in one answer (browser-operator-answer.ts); `ref` is then the field it stopped at. */
   /** `ask_send`: a write run's own (browser-work-tried.ts); `write` is the one it named, `told` what came of it. */
-  do: BrowserBrowseAction['do'] | BrowserAttachAction['do'] | 'fill' | 'ask_send'
+  do: BrowserBrowseAction['do'] | BrowserAttachAction['do'] | 'fill' | 'ask_send' | 'keep_row'
   write?: number
   told?: string
   ref?: number
@@ -1269,6 +1285,8 @@ export const BROWSER_BROWSE_CARD_WORDS = {
   /** A value the app read off the page itself, where the AI pointed. */
   readFrom: (text: string, line: string) => `${text}（画面の行：「${line}」）`,
   fileLost: 'サイトのファイルは受け取れませんでした',
+  keptRows: (n: number) => `一覧の行の画像${n}件を、このPCのアプリの中に置きました（ここからは開けません。送る作業に添付できます。7日で使えなくなります）`,
+  rowAmountUnsure: '行の画像の日付や金額は、AI の読みです（アプリは言い切れません）。サイトの画面で確かめてください',
   kept: (n: number) => `受け取ったファイル${n}件を、このPCのアプリの中に置きました（ここからは開けません。送る作業に添付できます。7日で使えなくなります）`,
   /** A number the app counted in a file the site handed out. */
   countedIn: (text: string, line: string) => `${text}（${line}）`,
@@ -1296,6 +1314,8 @@ export function browseCard(input: {
   fileLost?: boolean
   /** How many files of the site's now lie in the member's own folder. */
   kept?: number
+  keptRows?: number
+  rowAmountUnsure?: boolean
   /** They were counted in a file, not read off the page. */
   counted?: boolean
   /** Two rows had the number that was asked for (`BROWSER_BROWSE_WORDS.twice`). */
@@ -1329,7 +1349,7 @@ export function browseCard(input: {
     ],
     checks: [],
     // A number the app counted: `note` would be untrue of it, and what the consultation AI was told is no warning.
-    notes: [...(input.counted || input.reading ? [] : [C.note]), ...(input.counted ? [] : told), ...(input.fileLost ? [C.fileLost] : []), ...(input.kept ? [C.kept(input.kept)] : []), ...(aside ? [] : frames)],
+    notes: [...(input.counted || input.reading ? [] : [C.note]), ...(input.counted ? [] : told), ...(input.fileLost ? [C.fileLost] : []), ...(input.kept ? [C.kept(input.kept)] : []), ...(input.keptRows ? [C.keptRows(input.keptRows)] : []), ...(input.rowAmountUnsure ? [C.rowAmountUnsure] : []), ...(aside ? [] : frames)],
     ...(asides.length > 0 ? { asides } : {}),
   }
 }

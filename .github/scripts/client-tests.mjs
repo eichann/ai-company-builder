@@ -61,6 +61,7 @@ const MACOS = {
   // One row read off a page, entered into another once, and read back there: same reason.
   'tests/browser-one-row-electron.test.ts': 'launches the real Electron app, which needs a display',
   'tests/browser-reading-electron.test.ts': 'launches the real Electron app, which needs a display',
+  'tests/browser-row-picture-electron.test.ts': 'launches the real Electron app, which needs a display',
   // How far one job goes from a site's list to another site, stage by stage: same reason.
   'tests/browser-sample-through-electron.test.ts': 'launches the real Electron app, which needs a display',
   // What a held window lets out (「送る前に止める」): the unit tests show the rules, only a real window shows that nothing gets past.
