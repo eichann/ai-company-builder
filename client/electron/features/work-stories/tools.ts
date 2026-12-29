@@ -71,6 +71,11 @@ const INSTRUCTIONS =
   '箱ごとに、何を見て決めたかも聞く。分からない・決まっていない事は、仮の答えで埋めず、そのまま「決まっていない」とその箱の open に残す。本人が「もういい」と言ったらそこで終え、残りは open に置く。' +
   '答えを受け取るたびに書き、会話には「①〜③に書きました」のような1行と、作った時の link だけを出す。図や説明の全文を会話に書かない。答えに replaced がある時は、消えた物・替わった物を「③の『控えは紙』を消しました」のように1行で伝える（間に段を足して、つなぎ直しただけの矢印は言わなくてよい）。違うと言われたら、その番号から外して正しい番号へ移す。答えの proposals は、届いている提案の版。本人が提案の話をしたら、その版を version で読み、本人の言葉で違いを言う。提案の一部だけ変えたい時は、start_from にその版を入れて直す。人に渡すのは、メンバーが画面で押す。あなたは渡せない。その仕事を話した人（記録の担当）がほかの人なら、直した物は、話した人への提案になると伝える。'
 
+// Said only where the member is talking and may be offered new work (`RecordToolTurn.mayOfferWork`). The AI asks in
+// words; nothing is kept of a refusal beyond the consultation itself.
+const ASK_INSTRUCTIONS =
+  '\nメンバーが自分の仕事を「面倒」「毎回」「手間」のように話し、説明にまとめると役に立ちそうな時は、頼まれた事に答えた返事の中の1文で「この仕事、説明にまとめておきますか？」と聞いてよい（どの仕事かが伝わる言い方にする。聞くかはあなたが決め、勧めの段落は足さない）。「うん」「お願い」と返ったら、言い直してもらわず、そのまま始める。この相談で一度断られた仕事、聞いて返事がなかった仕事は、もう聞かない。ほかの人の仕事の話では聞かない。'
+
 interface StoryView {
   title: string
   versions: Array<{ version: number; kind: string; hash: string; erased?: boolean }>
@@ -116,7 +121,7 @@ function told(answer: object): string {
 
 const err = (error: string, code: string, more: object = {}) => told({ error, code, ...more })
 
-export function createWorkStoryTools(access: RecordTurnAccess, signal?: AbortSignal, newId: () => string = randomUUID): ExtraRecordTools | null {
+export function createWorkStoryTools(access: RecordTurnAccess, signal?: AbortSignal, { mayAsk = false, newId = randomUUID }: { mayAsk?: boolean; newId?: () => string } = {}): ExtraRecordTools | null {
   // A run has nobody who speaks (the server refuses it too).
   if (access.boundToRun === true) return null
   const specs = access.scope === 'act' ? [READ, WRITE] : [READ]
@@ -190,7 +195,7 @@ export function createWorkStoryTools(access: RecordTurnAccess, signal?: AbortSig
 
   return {
     specs,
-    instructions: access.scope === 'act' ? INSTRUCTIONS : '',
+    instructions: access.scope === 'act' ? INSTRUCTIONS + (mayAsk ? ASK_INSTRUCTIONS : '') : '',
     async execute(name, raw) {
       const spec = specs.find(s => s.name === name)
       if (!spec) return err('この道具はありません。', 'NO_TOOL')
