@@ -509,6 +509,8 @@ export function createBrowserWindowShell(options: {
         const onStop = () => cut.abort()
         signal.addEventListener('abort', onStop, { once: true })
         const timer = setTimeout(onStop, BROWSER_BROWSE_LIMITS.settleMs)
+        // The app moves the window now: where the person was going before is no longer a move in progress (`signingIn`).
+        signIn.mainTarget = null
         try {
           // A window closed meanwhile throws on the load itself (not only in its promise): that is a load that did not end.
           const loading = (() => { try { return start() } catch (error) { return Promise.reject(error) } })()

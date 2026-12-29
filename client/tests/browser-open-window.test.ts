@@ -41,6 +41,16 @@ void test('left on another site by the person, the window goes back to its own b
   signingIn.window.close()
 })
 
+void test('the person\'s earlier move does not keep the AI out once the app has brought the window back, its page still loading', async () => {
+  const w = await opened()
+  w.contents.tells('will-frame-navigate', { url: AWAY, isMainFrame: true })
+  w.contents.url = AWAY
+  w.contents.loading = true
+  assert.equal(await w.window.run.enterAi(hooks), true)
+  assert.equal(w.contents.getURL(), 'https://op.test/')
+  w.window.close()
+})
+
 void test('a run begins on a fresh page when a frame of another site was left in it, and not otherwise', async () => {
   const clean = await opened()
   const before = clean.contents.loads.length
