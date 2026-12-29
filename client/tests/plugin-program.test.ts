@@ -36,7 +36,6 @@ function start(): ProgramProcess {
 const run = createProgramRunner({ start, wasm })
 const NONE: ProgramInput = { values: {}, files: {} }
 const answer = async (body: string, input: ProgramInput = NONE) => run(`async function main(input) { ${body} }`, input)
-const text = (s: string) => `new Uint8Array([${[...Buffer.from(s)].join(',')}])`
 
 test('the program gets the files as bytes, in order, and its bytes come back as they are', async () => {
   const got = await answer(`
