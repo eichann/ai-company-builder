@@ -53,7 +53,7 @@ export function createBrowserReadSendService(deps: BrowserReadSendDeps) {
 
   /** The addresses no kept send may go to: every registered domain, every parts and login address of any of them. */
   function closedHosts(companyId: string): Set<string> {
-    const closed = new Set(deps.settingsOf(companyId).sites.map(s => s.host))
+    const closed = new Set(deps.settingsOf(companyId).sites.flatMap(s => [s.host, ...s.assetHosts]))
     for (const p of deps.sitePartsOf(companyId)) for (const h of [...p.assetHosts, ...p.loginHelpers.map(l => l.host)]) closed.add(h)
     for (const s of deps.signInsOf(companyId)) for (const p of s.providers) closed.add(p.host)
     return closed

@@ -112,6 +112,8 @@ describe('keeping', () => {
     expect((await keep(hana, rule('/lines', DESK))).status).toBe(400)
     value(services.agentBrowser.setSiteParts(owner, { host: DESK, assetHosts: ['parts.example.net'], scriptHosts: [], loginHelpers: [{ host: 'check.example.net', pathPrefix: '/a/b/', frame: true, post: true }] }))
     for (const host of ['parts.example.net', 'check.example.net']) expect((await keep(hana, rule('/lines', host))).status).toBe(400)
+    value(services.agentBrowser.update(owner, { mode: 'on', sites: [{ host: SITE, level: 'write', assetHosts: ['pictures.example.net'] }, { host: DESK, level: 'write', assetHosts: [] }] }))
+    expect((await keep(hana, rule('/lines', 'pictures.example.net'))).status).toBe(400)
     expect(rows()).toBe(0)
   })
 
