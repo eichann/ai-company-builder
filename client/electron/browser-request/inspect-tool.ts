@@ -404,7 +404,7 @@ export interface BrowserBrowsePlans {
   available(): boolean
   /** The domains this company registered (its current valid policy): the only ones the tool names. */
   domains(companyId: string): string[]
-  browse(input: { companyId: string; conversationId: string | null; site: string; task: string; items: readonly string[]; answers?: readonly string[]; signal: AbortSignal; part?: PartAsk }): Promise<BrowserBrowseOutcome>
+  browse(input: { companyId: string; conversationId: string | null; site: string; task: string; items: readonly string[]; answers?: readonly string[]; signal: AbortSignal; part?: PartAsk; companyRoot?: string | null }): Promise<BrowserBrowseOutcome>
 }
 
 export const browserWriteSchema = z.object({
@@ -513,7 +513,7 @@ export function browserInspectForTurn(
   const tools: BrowserInspectTools = browses && browses.available() ? {
     ...inspect,
     browse: createBrowserBrowseTool(input => browses.browse({
-      companyId: turn.companyId, conversationId: turn.conversationId, signal: turn.signal, site: input.site, task: input.task, items: input.items, answers: input.answers, ...(input.part ? { part: input.part } : {}),
+      companyId: turn.companyId, conversationId: turn.conversationId, signal: turn.signal, site: input.site, task: input.task, items: input.items, answers: input.answers, ...(input.part ? { part: input.part } : {}), companyRoot: turn.companyRoot ?? null,
     }), turn.onCard, browses.domains(turn.companyId)),
   } : inspect
   // A write task on a registered domain (step ⑤b): the same switch and turn signal; the domains are the browse wiring's.

@@ -1,5 +1,6 @@
 // The files a site hands out to one reading run: received (receive-file.ts), counted where an AI without tools pointed
-// (shared/browser-table-count.ts), gone again. One for a run; the run's window is given its `door`.
+// (shared/browser-table-count.ts), gone again; a PDF, which nothing here reads, is kept for the member's later step
+// (keep-received.ts). One for a run; the run's window is given its `door`.
 //
 // - Nobody but that AI is shown anything of a file: the operator and the consultation AI hear fixed words, the numbers are
 //   the app's own (shared/browser-file-words.ts).
@@ -13,6 +14,7 @@ import { readTable, type TableReading } from '../../../shared/browser-table-read
 import { countedFile, fileHeading, fileWordOf, LAST_FILE_ONLY, proofLine, readFile, readLine, sumHeading, type BrowserFileWord, type CountedFile } from '../../../shared/browser-file-words'
 import type { Pointed } from '../../../shared/browser-point'
 import type { FileNews } from './page-operation'
+import type { Kept } from './keep-received'
 import { createFileReceiver, type ReceiveStore } from './receive-file'
 
 /** The run's lease (two minutes) is renewed this often while a file comes and is read. */
@@ -22,6 +24,8 @@ const TOO_SLOW = 'site-still-at-work-with-the-press-before-if-it-makes-a-file-do
 export interface FileReading extends FileNews {
   door: BrowserFileDoor
   /** What the files gave in the end (null: none was handed out). `read`: once one was received, the app's numbers, one for each heading or none for certain; no other source fills them. */
+  /** The PDFs of this run now in the member's own folder. */
+  kept(): readonly Kept[]
   result(): { last: BrowserFileWord; read: { labels: string[]; values: Pointed[]; counted: CountedFile | null; /** An earlier file was received too: these are the last one's alone. */ several: boolean } | null } | null
 }
 
@@ -41,6 +45,8 @@ export function createFileReading(o: {
   ask(prompt: 'table' | 'rows', material: unknown, signal: AbortSignal, timeoutMs: number): Promise<string | null>
   /** The lease only, no step of the run's; false: the run may not go on. */
   renew(): Promise<boolean>
+  /** Puts a PDF where the member keeps it; null: it could not be. Absent: a PDF is not received. */
+  keep?(file: { ending: 'pdf'; read(): AsyncIterable<Buffer> }): Promise<Kept | null>
   signal: AbortSignal
   current: () => boolean
   timeLeft: () => number
@@ -52,14 +58,24 @@ export function createFileReading(o: {
   let reading: TableReading | null = null
   let last: BrowserFileWord | null = null
   let received = 0
+  const kept: Kept[] = []
+  /** What became of the last one, where it is not a count: kept, or not. */
+  let keeping: 'file-kept' | 'file-could-not-be-kept' | null = null
   let pressed: string | null = null
   /** Told of each once: a page that always has a question open is not kept from a press for good. */
   const slow = new Set<string>()
 
   const receiver = createFileReceiver({
-    store: o.store, companyId: o.companyId, accepts: ['text'], signal, current: o.current, timeLeft: o.timeLeft, ...(o.now ? { now: o.now } : {}),
+    store: o.store, companyId: o.companyId, accepts: o.keep ? ['text', 'pdf'] : ['text'], signal, current: o.current, timeLeft: o.timeLeft, ...(o.now ? { now: o.now } : {}),
     async use(file, fileSignal) {
       count = reading = null
+      keeping = null
+      if (file.kind === 'pdf') {
+        const put = await o.keep!({ ending: 'pdf', read: () => file.read() })
+        if (put) kept.push(put)
+        keeping = put ? 'file-kept' : 'file-could-not-be-kept'
+        return true
+      }
       received++
       const left = () => o.timeLeft() - RECEIVE_LIMITS.spareMs
       const until = AbortSignal.any([fileSignal, AbortSignal.timeout(Math.max(1, left()))])
@@ -79,8 +95,8 @@ export function createFileReading(o: {
       const said = await receiver.outcome(patient)
       if (said === null) return null
       // One that did not come after one that did: the operator asked for another, and the earlier one is no answer.
-      if (said !== 'file-received') count = reading = null
-      last = said === 'file-received' ? wordOf(count!) : said
+      if (said !== 'file-received') count = reading = keeping = null
+      last = said === 'file-received' ? keeping ?? wordOf(count!) : said
       return last
     } finally { clearInterval(timer) }
   }
@@ -99,6 +115,7 @@ export function createFileReading(o: {
       return null
     },
     after: () => came(false),
+    kept: () => kept,
     result() {
       const several = received > 1
       const lastOnly = (counted: CountedFile) => (several ? { ...counted, how: [LAST_FILE_ONLY, ...counted.how] } : counted)

@@ -28,7 +28,8 @@ import type { BrowserAiSwitch } from './ai-switch'
 import type { BrowserContext } from './context'
 import type { BrowserLinesAnswer, BrowserRunsApi } from './lines-api'
 import { createFileReading } from './file-reading'
-import { FILE_NOTE, fileWordsForAi, LAST_FILE_ONLY, ROWS_LABEL } from '../../../shared/browser-file-words'
+import { keepFile, sweepKept } from './keep-received'
+import { FILE_NOTE, fileWordsForAi, LAST_FILE_ONLY, ROWS_LABEL, keptWordsForAi } from '../../../shared/browser-file-words'
 import type { ReceiveStore } from './receive-file'
 import { NO_PAGE_WRITES, operatePage, signInPlace } from './page-operation'
 import { readPageValues } from './page-values'
@@ -124,7 +125,7 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
 
   /** The consultation AI's read task: a card for the member, fixed words for the AI. Off: nothing read, started or sent. */
   async function browse(input: {
-    companyId: string; conversationId: string | null; site: string; task: string; items: readonly string[]; answers?: readonly string[]; signal: AbortSignal; /** Instead of the site, the task and the items: the Skill and the record say them. */ part?: PartAsk; look?: BrowseLook
+    companyId: string; conversationId: string | null; site: string; task: string; items: readonly string[]; answers?: readonly string[]; signal: AbortSignal; /** Instead of the site, the task and the items: the Skill and the record say them. */ part?: PartAsk; look?: BrowseLook; /** The member's company folder on this PC, where a received file is kept. */ companyRoot?: string | null
   }): Promise<BrowserBrowseOutcome> {
     const { look } = input
     const refused = (words: string): BrowserBrowseOutcome => ({ kind: 'refused', words })
@@ -204,11 +205,13 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
         // How many rows, where nothing was asked for: a file is said to be of something.
         items: input.items.length > 0 ? input.items : [ROWS_LABEL], today: localMinute(new Date(now()).toISOString()).slice(0, 10),
         renew: async () => (await deps.api.runContinue(companyId, runId, { wait: true })).kind === 'ok', signal: cut.signal, current, timeLeft: () => deadline - now(),
+        ...(input.companyRoot ? { keep: file => keepFile(input.companyRoot!, { host, ...file }) } : {}),
         ask: async (prompt, material, signal, timeoutMs) => {
           const step = await operator.step({ cli: resolved.cli, model: operator.model, parentEnv, prompt, material, signal, timeoutMs: Math.min(L.roundMs, timeoutMs) })
           return step.ok ? step.text : null
         },
       }) : null
+      if (files && input.companyRoot) await sweepKept(input.companyRoot)
       // On a company account screen (or moving there) the AI never starts: the person finishes the login first.
       /** The member's ［開いてログインする］ on this run's card: only a consultation of theirs can go on after it. */
       const offerLogin = (signInAt: string | null): boolean => !look && !!input.conversationId && deps.userId() === userId
@@ -334,7 +337,7 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
       const k = key(userId, companyId, runId)
       const readAt = new Date(now()).toISOString()
       const view = (values: typeof carried, seen: typeof reading): BrowserInspectionView => ({
-        card: browseCard({ host, items: shown, outcome: end, unread, carried: values, reading: !!seen, twice, login, ...(file?.read ? { counted: true } : file ? { fileLost: true } : {}), ...(got.framesUnread ? { framesUnread: got.framesUnread } : {}) }),
+        card: browseCard({ host, items: shown, outcome: end, unread, carried: values, reading: !!seen, twice, login, ...(file?.read ? { counted: true } : file && file.last !== 'file-kept' ? { fileLost: true } : {}), ...(files?.kept().length ? { kept: files.kept().length } : {}), ...(got.framesUnread ? { framesUnread: got.framesUnread } : {}) }),
         ...(login ? { next: { kind: 'login' as const, resume: true as const } } : {}),
         readAt, siteLabel: host, trail: [trail.view()],
         ...(file?.read?.counted && values.length > 0 && values.length === read.filter(r => r.line !== null).length ? { counted: file.read.counted } : {}), ...(seen ? { reading: { ...seen, ...(seen.answer === null && end.kind === 'done' && end.result.trim() !== '' ? { soFar: end.result } : {}) } } : {}),
@@ -342,7 +345,7 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
       keep(k, view(carried, reading))
       // The card's copy of the values goes when they do, and the reading with them; the rest of the card stays.
       if (carried.length > 0 || reading) deps.carried?.whenGone(() => { if (cards.has(k)) cards.set(k, view([], null)) })
-      return { kind: 'card', runId, ...(twice ? { twice: true as const } : {}), words: [needsLogin ? afterLoginRemoved(browseWordsForAi(end, shown, unread, twice, login), found) : browseWordsForAi(end.kind === 'done' ? { kind: 'done' } : end, shown, unread, twice), !got.framesUnread ? '' : readAllAsked(end.kind === 'done', shown, unread) ? FRAMES_UNREAD_ALL_READ_FOR_AI : FRAMES_UNREAD_FOR_AI, carriedWordsForAi(carried, missing), file ? fileWordsForAi(file.last) : '', file?.read?.several ? `${LAST_FILE_ONLY}。ユーザーにもそう伝えてください。` : '', readingWordsForAi(reading, answers.length > 0 && !file?.read)].filter(w => w !== '').join('\n') }
+      return { kind: 'card', runId, ...(twice ? { twice: true as const } : {}), words: [needsLogin ? afterLoginRemoved(browseWordsForAi(end, shown, unread, twice, login), found) : browseWordsForAi(end.kind === 'done' ? { kind: 'done' } : end, shown, unread, twice), !got.framesUnread ? '' : readAllAsked(end.kind === 'done', shown, unread) ? FRAMES_UNREAD_ALL_READ_FOR_AI : FRAMES_UNREAD_FOR_AI, carriedWordsForAi(carried, missing), file ? fileWordsForAi(file.last) : '', keptWordsForAi(files?.kept() ?? []), file?.read?.several ? `${LAST_FILE_ONLY}。ユーザーにもそう伝えてください。` : '', readingWordsForAi(reading, answers.length > 0 && !file?.read)].filter(w => w !== '').join('\n') }
     } finally {
       clearTimeout(timer)
       clearInterval(watchStop)

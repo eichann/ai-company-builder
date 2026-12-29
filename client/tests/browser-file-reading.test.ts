@@ -13,6 +13,8 @@ import { createBrowserContext } from '../electron/features/browser/context'
 import { createCarriedValues } from '../electron/features/browser/carried-values'
 import { readBrowserInspectionView } from '../shared/browser-inspection'
 import { createFileReading } from '../electron/features/browser/file-reading'
+import { createRunAttachments } from '../electron/features/browser/attach-files'
+import { KEPT_FOLDER } from '../electron/features/browser/keep-received'
 import { createReceiveStore, type EnclosedOnly } from '../electron/features/browser/receive-file'
 import { BROWSER_BROWSE_LIMITS, readBrowserPageSnapshot, type BrowserBrowseSurface } from '../shared/browser-browse'
 import type { ArrivingFile, BrowserFileDoor } from '../shared/browser-receive'
@@ -49,7 +51,7 @@ const hands = (body: string | Buffer, afterMs = 0): Press => (door, n) => {
 const pointing = (more: object = {}) => JSON.stringify({ fits: true, items: ['count', 'sum'], headings: 1, column: 3, asked: [{ line: 4, row: false }], key: null, condition: { kind: 'none' }, ...more })
 const click = '{"do":"click","ref":1}', done = '{"do":"done","result":"見ました","unread":[1,2]}'
 
-async function run(more: { press: Press; answers?: string[]; table?: string; again?: string; items?: string[]; rows?: string; receive?: boolean; enclosed?: boolean; onTable?: (signal: AbortSignal) => Promise<void> }) {
+async function run(more: { press: Press; answers?: string[]; table?: string; again?: string; items?: string[]; rows?: string; receive?: boolean; enclosed?: boolean; companyRoot?: string; onTable?: (signal: AbortSignal) => Promise<void> }) {
   const root = path.join(makeTempDir('acb-file-reading-'), 'received')
   const store = createReceiveStore({ root, enclosed: { ...enclosed, mayHold: () => more.enclosed !== false }, mine: true, free: () => 10 ** 12 })
   const answers = more.answers ?? [click, done]
@@ -83,7 +85,7 @@ async function run(more: { press: Press; answers?: string[]; table?: string; aga
       },
     }) as never,
   })
-  const got = wiring.browse({ companyId: 'company-1', conversationId: 'talk', site: HOST, task: '申込みの一覧', items: more.items ?? ['件数', '合計'], signal: cut.signal })
+  const got = wiring.browse({ companyId: 'company-1', conversationId: 'talk', site: HOST, task: '申込みの一覧', items: more.items ?? ['件数', '合計'], signal: cut.signal, ...(more.companyRoot ? { companyRoot: more.companyRoot } : {}) })
   return { got, cut, materials, tables, rows, finished, logged, presses: () => presses, left: () => fs.readdirSync(root, { recursive: true }).map(String).filter(f => f !== 'first'), card: (id: string) => wiring.card('u-1', 'company-1', id) }
 }
 const words = async (r: Awaited<ReturnType<typeof run>>) => (await r.got).words
@@ -258,4 +260,32 @@ test('a file that came while the operator thought of its last step: the button i
   const r = await run({ press: hands(CSV, 300), answers: [...Array<string>(steps - 2).fill(look), click, click] })
   await r.got
   assert.deepEqual([r.materials.length, r.presses()], [steps, 1])
+})
+
+const PDF = Buffer.from('%PDF-1.7\n青木ひみつ 領収書\n%%EOF')
+const keptNames = (root: string) => fs.readdirSync(path.join(root, ...KEPT_FOLDER.split('/')))
+
+test('a PDF is not read: it is kept in the member\'s own folder under the app\'s name, and a later send attaches it from there', async () => {
+  const companyRoot = makeTempDir('acb-kept-company-')
+  const r = await run({ press: hands(PDF), answers: [click, '{"do":"done","result":"見ました","unread":[]}'], items: [], companyRoot })
+  const answer = await r.got
+  assert.ok(answer.kind === 'card')
+  const [name] = keptNames(companyRoot)
+  assert.match(name, /^\d{8}-\d{6}-op\.test-[0-9a-f]{8}\.pdf$/)
+  assert.match(answer.words, new RegExp(`${KEPT_FOLDER}/${name}`))
+  const card = JSON.stringify(r.card(answer.runId))
+  assert.match(card, /受け取ったファイル1件/); assert.doesNotMatch(card, /受け取れませんでした/)
+  assert.equal(r.tables.length + r.rows.length, 0, 'no AI is shown it')
+  assert.doesNotMatch(JSON.stringify([answer.words, card, r.materials, r.finished]), new RegExp(SECRET))
+  assert.deepEqual(r.left(), [], 'nothing stays where it was received')
+  const temp = makeTempDir('acb-kept-stand-in-')
+  const attach = createRunAttachments({ companyRoot, tempRoot: temp, readers: async () => [] })
+  const prepared = await attach.prepare(`${KEPT_FOLDER}/${name}`)
+  assert.ok(prepared.ok)
+  assert.deepEqual(Buffer.from(prepared.prepared.file.bytes), PDF)
+})
+
+test('with no company folder on this PC a PDF is not received', async () => {
+  const said = await words(await run({ press: hands(PDF), answers: [click, done] }))
+  assert.doesNotMatch(said, /置きました/); assert.match(said, /受け取れませんでした/)
 })

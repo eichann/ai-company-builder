@@ -1269,6 +1269,7 @@ export const BROWSER_BROWSE_CARD_WORDS = {
   /** A value the app read off the page itself, where the AI pointed. */
   readFrom: (text: string, line: string) => `${text}（画面の行：「${line}」）`,
   fileLost: 'サイトのファイルは受け取れませんでした',
+  kept: (n: number) => `受け取ったファイル${n}件を、あなただけのフォルダに置きました（7日を過ぎると、次に AI がサイトを使うときに消えます）`,
   /** A number the app counted in a file the site handed out. */
   countedIn: (text: string, line: string) => `${text}（${line}）`,
   toldAi: '「頼んだもの」のうち、数字と日付は相談の AI にも渡しました。番号と画面の行は渡していません。',
@@ -1293,6 +1294,8 @@ export function browseCard(input: {
   framesUnread?: number
   /** A file the site handed out was not received: what is read is the page's. */
   fileLost?: boolean
+  /** How many files of the site's now lie in the member's own folder. */
+  kept?: number
   /** They were counted in a file, not read off the page. */
   counted?: boolean
   /** Two rows had the number that was asked for (`BROWSER_BROWSE_WORDS.twice`). */
@@ -1326,7 +1329,7 @@ export function browseCard(input: {
     ],
     checks: [],
     // A number the app counted: `note` would be untrue of it, and what the consultation AI was told is no warning.
-    notes: [...(input.counted || input.reading ? [] : [C.note]), ...(input.counted ? [] : told), ...(input.fileLost ? [C.fileLost] : []), ...(aside ? [] : frames)],
+    notes: [...(input.counted || input.reading ? [] : [C.note]), ...(input.counted ? [] : told), ...(input.fileLost ? [C.fileLost] : []), ...(input.kept ? [C.kept(input.kept)] : []), ...(aside ? [] : frames)],
     ...(asides.length > 0 ? { asides } : {}),
   }
 }
