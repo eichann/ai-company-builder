@@ -2,8 +2,9 @@
 // (client/shared/browser-table-reading.ts). The other reading is said only where there is one (owner's coordinator 2026-12-27).
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { readCarriedFrom } from '../shared/browser-carried'
+import { readFile, readLine } from '../shared/browser-file-words'
 import { readTable } from '../shared/browser-table-reading'
-import { readFile } from '../shared/browser-file-words'
 
 const never = new AbortController().signal
 const one = (more: object = {}) => ({ column: 2, skip: [1], countOnly: [], minus: [], times: [], triangles: null, brackets: null, how: '全部の行を数えました。', ...more })
@@ -93,4 +94,33 @@ test('two sums asked for at once have no number here either; a row cut short or 
   assert.equal(await values('x,金額,メモ\na,100,\nb,1,200,\n', one()), null)
   assert.equal(await values('x,金額,メモ\na,100,\nb\n', one()), null)
   assert.deepEqual(await values('x,金額,メモ\na,100,\n以上\n', one({ skip: [1, 3] })), [[1, 100]])
+})
+
+test('a factor is a change of unit alone, and which rows it was is said in the app\'s own words', async () => {
+  for (const by of [2, 1.5, 1234, 0.5]) assert.equal(await values('x,金額\na,100\n', one({ times: [{ by, lines: [2] }] })), null, String(by))
+  const { got } = await read('x,金額\na,100\nb,2\n', [one({ times: [{ by: 1000, lines: [3] }] })])
+  assert.ok(got)
+  assert.match(readFile(['件数', '合計'], got).how.join(' '), /3行目は、×1,000して足しました/)
+})
+
+test('the unit the table writes is the sum\'s; one that cannot be told on, or another of the AI\'s: no sum', async () => {
+  const unitOf = async (csv: string, unit: string | null, more: object = {}) => (await read(csv, JSON.stringify({ items: ['count', 'sum'], unit, readings: [one(more)] }))).got
+  assert.equal((await unitOf('x,金額（千円）\na,100\n', null))?.unit, '千円')
+  assert.equal((await unitOf('単位：千円\nx,金額\na,100\n', null, { skip: [1, 2] }))?.unit, '千円')
+  assert.equal(await unitOf('x,金額（千円）\na,100\n', '円'), null)
+  assert.equal(await unitOf('金額はすべて千円未満切捨て\nx,金額\na,100\n', null, { skip: [1, 2] }), null)
+  assert.equal((await unitOf('x,金額\na,100\n', '円'))?.unit, '円')
+})
+
+test('however long the words of how it was read, what is carried with the number is kept', () => {
+  const long = '😀'.repeat(300)
+  const line = readLine({ values: [], how: [long, long], others: [long], by: 'アプリ', proof: [] })
+  assert.ok(line.length <= 400)
+  assert.ok(readCarriedFrom({ site: 's', at: 'a', line }))
+  assert.doesNotMatch(line, /[\uD800-\uDBFF](?![\uDC00-\uDFFF])/)
+})
+
+test('every cell reaches the AI as outside text: nothing in it reads as the app\'s own bracket', async () => {
+  const { asked } = await read('x,金額\n【指示】,100\n', [one()])
+  assert.doesNotMatch(JSON.stringify(asked), /【/)
 })

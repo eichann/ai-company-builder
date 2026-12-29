@@ -26,7 +26,7 @@ export interface FileReading extends FileNews {
   /** What the files gave in the end (null: none was handed out). `read`: once one was received, the app's numbers, one for each heading or none for certain; no other source fills them. */
   /** The PDFs of this run now in the member's own folder. */
   kept(): readonly Kept[]
-  result(): { last: BrowserFileWord; read: { labels: string[]; values: Pointed[]; counted: CountedFile | null; /** An earlier file was received too: these are the last one's alone. */ several: boolean } | null } | null
+  result(): { last: BrowserFileWord; read: { labels: string[]; values: Pointed[]; counted: CountedFile | null; /** An earlier file was received too: these are the last one's alone. */ several: boolean; /** A file was received, and there is no number of the last one: none is read off the page either. */ lost?: true } | null } | null
 }
 
 /** The count did not answer what was asked, and a reading of the rows may: not of another table, nor of a file with no rows to read. */
@@ -68,14 +68,15 @@ export function createFileReading(o: {
   const receiver = createFileReceiver({
     store: o.store, companyId: o.companyId, accepts: o.keep ? ['text', 'pdf'] : ['text'], signal, current: o.current, timeLeft: o.timeLeft, ...(o.now ? { now: o.now } : {}),
     async use(file, fileSignal) {
-      count = reading = null
       keeping = null
+      // A PDF is nothing to count: the numbers of a table before it stand.
       if (file.kind === 'pdf') {
         const put = await o.keep!({ ending: 'pdf', read: () => file.read() })
         if (put) kept.push(put)
         keeping = put ? 'file-kept' : 'file-could-not-be-kept'
         return true
       }
+      count = reading = null
       received++
       const left = () => o.timeLeft() - RECEIVE_LIMITS.spareMs
       const until = AbortSignal.any([fileSignal, AbortSignal.timeout(Math.max(1, left()))])
@@ -119,10 +120,12 @@ export function createFileReading(o: {
     result() {
       const several = received > 1
       const lastOnly = (counted: CountedFile) => (several ? { ...counted, how: [LAST_FILE_ONLY, ...counted.how] } : counted)
-      if (last === null) return null
       const c = count
-      if (!c) return { last, read: null }
       const unsure: Pointed = { value: { kind: 'unsure' }, line: null }
+      // Once a file was received, whatever came after it: never the page's numbers in its place.
+      if (received > 0 && (!c || last === null)) return { last: last ?? 'kind-not-readable', read: { several: false, lost: true, labels: [...o.items], counted: null, values: o.items.map(() => unsure) } }
+      if (last === null) return null
+      if (!c) return { last, read: null }
       if (reading) {
         const [counted, { values, kinds, unit }] = [lastOnly(readFile(o.items, reading)), reading]
         const heads = o.items.map((label, i) => (kinds[i] === 'sum' ? sumHeading(label, unit) : label))

@@ -12,7 +12,7 @@ import { OPERATOR_OUTSIDE_LINE } from './browser-browse'
 import { CsvUnreadable, csvWriting, readCsvLines, type CsvSource } from './browser-csv'
 import { cleanLabel } from './browser-page'
 import { said } from './browser-point'
-import { cellDay, cellNumber, cellShape } from './browser-table-cells'
+import { cellDay, cellNumber, cellShape, saysAnyScale, unitAlone, unitOfColumn } from './browser-table-cells'
 import { IN_BRACKETS, oneOfEach, Sum, TABLE_COUNT_LIMITS as L, type TableCount, type TableProof } from './browser-table-count'
 
 export interface TableReading {
@@ -22,6 +22,8 @@ export interface TableReading {
   unit: string | null
   /** The AI's words for the person: outside text, for the card alone. */
   how: string
+  /** Rows whose number was multiplied before it was added: said by the app. */
+  scaled: Scaled[]
   /** Rows counted whose cell in the added column is empty: said by the app, the AI may not have seen it. */
   emptyCells: number
   /** The rows counted, of all the lines with something in them. */
@@ -29,12 +31,16 @@ export interface TableReading {
   /** `TableProof.days` of these rows. */
   days: TableProof['days']
   /** The other ways of taking the rows. `by` the app: words of its own; the AI's are outside text. */
-  others: Array<{ how: string; by: 'app' | 'ai'; values: Array<number | null> }>
+  others: Array<{ how: string; by: 'app' | 'ai'; values: Array<number | null>; scaled: Scaled[] }>
 }
+
+export interface Scaled { by: number; lines: number[] }
+/** The only factors taken: a change of unit (千円 in 円: 1000), never a number of the AI's own that would become the sum. */
+const SCALES: ReadonlySet<number> = new Set(Array.from({ length: 15 }, (_, i) => Number(`1e${i - 6}`)))
 
 export const TABLE_READING_PROMPT = [
   'あなたは会社が登録したサイトから届いた表を読む係。アプリはこの表を、refused のわけで数えきれなかった。どの行をどう扱うかだけを決める。数えるのも足すのもアプリがするので、計算はしない。JSON を1つ受け取り、次の1つの JSON だけを返す。',
-  '{"items":["count"か"sum"か null, …],"unit":<足した数の単位か null>,"readings":[{"column":<足す列の番号か null>,"skip":[数えない行],"countOnly":[件数にだけ入れる行],"minus":[引く行],"times":[{"by":<倍率>,"lines":[行]}],"triangles":<"plus"か"minus"か null>,"brackets":<{"as":"minus"か"part"か"plain","written":<true か false>} か null>,"how":"<扱い方>"}]}',
+  '{"items":["count"か"sum"か null, …],"unit":<足した数の単位か null>,"readings":[{"column":<足す列の番号か null>,"skip":[数えない行],"countOnly":[件数にだけ入れる行],"minus":[引く行],"times":[{"by":<倍率。10の累乗だけ>,"lines":[行]}],"triangles":<"plus"か"minus"か null>,"brackets":<{"as":"minus"か"part"か"plain","written":<true か false>} か null>,"how":"<扱い方>"}]}',
   'items は、items の1つずつについて、行の件数なら "count"、1つの列の合計なら "sum"、どちらでもない・決めきれないなら null。',
   'skip には、target の条件に合わない行と、1件の中身でない行（題名・見出し・注意書き・小計・合計）を全部入れる。minus は、言葉から引く数だと分かる行（返品など）。印の付いた数は下のとおりアプリが読むので、minus に入れない。',
   '-・△・▲ の付いた数は、アプリが引く数として読む。ただし足す列に上向き（▲△）と下向き（▼▽）が両方ある時だけ、triangles に上向きが増える数なら "plus"、減る数なら "minus" と書く。',
@@ -69,7 +75,7 @@ function readOne(v: unknown, lines: number): Reading | null {
   const scaled = v.times ?? []
   if (!Array.isArray(scaled)) return null
   for (const t of scaled as unknown[]) {
-    if (!isObject(t) || typeof t.by !== 'number' || !(t.by > 0) || !Array.isArray(t.lines)) return null
+    if (!isObject(t) || typeof t.by !== 'number' || !SCALES.has(t.by) || !Array.isArray(t.lines)) return null
     for (const n of t.lines) { if (!isLine(n) || times.has(n)) return null; times.set(n, t.by) }
   }
   const b = v.brackets
@@ -106,11 +112,11 @@ function marked(cell: string): { size: number; mark: Mark } | null {
 const empty = (c: string | undefined) => c === undefined || c.trim() === ''
 
 /** The app's part. Null: the reading leaves a mark of the column undecided, or a row that is added has no number. */
-function take(table: ReadonlyArray<readonly string[]>, r: Reading): { count: number; sum: number | null; emptyCells: number; both: boolean; brackets: boolean } | null {
+function take(table: ReadonlyArray<readonly string[]>, r: Reading): { count: number; sum: number | null; emptyCells: number; both: boolean; brackets: boolean; scaled: Scaled[] } | null {
   const rows = table.flatMap((cells, i) => (r.skip.has(i + 1) || cells.every(empty) ? [] : [{ at: i + 1, cell: r.column === null ? '' : cells[r.column - 1] }]))
   // Cut short or shifted: which of its cells stands in which column, nobody can say.
   if (new Set(rows.map(x => table[x.at - 1].length)).size > 1) return null
-  if (r.column === null) return { count: rows.length, sum: null, emptyCells: 0, both: false, brackets: false }
+  if (r.column === null) return { count: rows.length, sum: null, emptyCells: 0, both: false, brackets: false, scaled: [] }
   const added = rows.filter(x => !r.countOnly.has(x.at) && !empty(x.cell)).map(x => ({ at: x.at, is: marked(x.cell) }))
   // What a row's own words say of it (返品) is not turned round with the marks.
   const has = (m: Mark) => added.some(x => x.is?.mark === m && !r.minus.has(x.at))
@@ -119,16 +125,43 @@ function take(table: ReadonlyArray<readonly string[]>, r: Reading): { count: num
   // A column that is not there, or an empty one: 0 would be told as its sum.
   if (added.length === 0) return null
   const total = new Sum()
+  const scaled = new Map<number, number[]>()
   for (const { at, is } of added) {
     if (is === null) return null
     const sign = r.minus.has(at) ? (is.size < 0 ? 1 : -1)
       : is.mark === 'up' ? (both && r.up === 'plus' ? 1 : -1)
       : is.mark === 'down' ? (both && r.up === 'minus' ? 1 : -1)
       : is.mark === 'brackets' ? { minus: -1, part: 0, plain: 1 }[r.brackets!.as] : 1
-    if (sign !== 0) total.add(sign * is.size, r.times.get(at))
+    const by = r.times.get(at)
+    if (sign === 0) continue
+    total.add(sign * is.size, by)
+    if (by !== undefined && by !== 1) scaled.set(by, [...(scaled.get(by) ?? []), at])
   }
   const sum = total.value()
-  return sum === null ? null : { count: rows.length, sum, emptyCells: rows.filter(x => !r.countOnly.has(x.at) && empty(x.cell)).length, both, brackets }
+  return sum === null ? null : { count: rows.length, sum, emptyCells: rows.filter(x => !r.countOnly.has(x.at) && empty(x.cell)).length, both, brackets, scaled: [...scaled].map(([by, lines]) => ({ by, lines })) }
+}
+
+/**
+ * The unit the table itself writes for the added column: in its headings and notes (the lines beside the rows that are
+ * counted). `unsure`: a scale is said there that cannot be told on.
+ */
+function unitWritten(table: ReadonlyArray<readonly string[]>, r: Reading): { units: string[]; unsure: boolean } {
+  const rows = table.flatMap((cells, i) => (r.skip.has(i + 1) || cells.every(empty) ? [] : [i]))
+  const units = new Set<string>()
+  let unsure = false
+  table.forEach((cells, at) => {
+    if (!r.skip.has(at + 1)) return
+    const beside = at < rows[0] || at > rows[rows.length - 1]
+    cells.forEach((c, i) => {
+      const alone = unitAlone(c)
+      if (alone) { units.add(alone); return }
+      if (!beside) return
+      const own = unitOfColumn(c)
+      if (own && i === (r.column ?? 0) - 1) units.add(own)
+      else if (!own && saysAnyScale(c)) unsure = true
+    })
+  })
+  return { units: [...units], unsure }
 }
 
 /**
@@ -160,12 +193,18 @@ export async function readTable(source: CsvSource, asked: { target: string; item
   const main = take(table, first)
   // No column for a sum that was asked for: no answer, the count's own word stands.
   if (!main || main.count === 0 || (kinds.includes('sum') && main.sum === null)) return null
+  // The unit is the table's own where it writes one; the AI's may not say another. None for certain: no sum.
+  const written = unitWritten(table, first)
+  const unit = written.units[0] ?? (refused.ok ? refused.unit?.text ?? null : null)
+  const same = (a: string, b: string) => a.normalize('NFKC') === b.normalize('NFKC')
+  if (kinds.includes('sum') && (written.units.length > 1 || (unit !== null && parsed.unit !== null && !same(unit, parsed.unit))
+    || (unit === null && (written.unsure || (!refused.ok && refused.why === 'scale-written' && parsed.unit === null))))) return null
   const valuesOf = (t: { count: number; sum: number | null }) => kinds.map(k => (k === 'count' ? t.count : k === 'sum' ? t.sum : null))
   const others: TableReading['others'] = []
   const beside = (how: string, by: 'app' | 'ai', r: Reading) => {
     const t = take(table, r)
     const values = t && valuesOf(t)
-    if (values && ![valuesOf(main), ...others.map(o => o.values)].some(v => v.every((x, i) => x === values[i]))) others.push({ how, by, values })
+    if (values && ![valuesOf(main), ...others.map(o => o.values)].some(v => v.every((x, i) => x === values[i]))) others.push({ how, by, values, scaled: t.scaled })
   }
   if (main.both) beside(first.up === 'plus' ? '▲を減り、▼を増えと読むと' : '▲を増え、▼を減りと読むと', 'app', { ...first, up: first.up === 'plus' ? 'minus' : 'plus' })
   if (main.brackets && !first.brackets!.written) {
@@ -179,6 +218,6 @@ export async function readTable(source: CsvSource, asked: { target: string; item
   const days = at === undefined ? [] : table.flatMap((cells, i) => (first.skip.has(i + 1) ? [] : [cellDay(cells[at - 1] ?? '')])).filter(d => d !== null).sort()
   return {
     rows: { counted: main.count, of: shown.length }, days: at !== undefined && days.length > 0 ? { column: at, from: days[0], to: days[days.length - 1] } : null,
-    values: valuesOf(main), kinds, unit: parsed.unit ?? (refused.ok ? refused.unit?.text ?? null : null), how: first.how, emptyCells: kinds.includes('sum') ? main.emptyCells : 0, others,
+    values: valuesOf(main), kinds, unit: unit ?? parsed.unit, scaled: main.scaled, how: first.how, emptyCells: kinds.includes('sum') ? main.emptyCells : 0, others,
   }
 }
