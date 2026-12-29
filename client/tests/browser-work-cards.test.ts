@@ -20,7 +20,7 @@ import { createBrowserContext } from '../electron/features/browser/context'
 import type { BrowserLinesAnswer } from '../electron/features/browser/lines-api'
 import type { PreviewOperator } from '../electron/features/browser/preview'
 import { wireBrowserWork } from '../electron/features/browser/work'
-import { doubtAskedAt, workCardView, type WorkCardShown } from '../electron/features/browser/work-cards'
+import { createWorkCards, doubtAskedAt, workCardView, type WorkCardShown } from '../electron/features/browser/work-cards'
 import { readBrowserPageSnapshot, type BrowserBrowseSurface, type BrowserWorkHooks } from '../shared/browser-browse'
 import { BROWSER_TRIAL_WORDS as TW, BROWSER_WORK_CARD_WORDS as CW, BROWSER_WORK_WORDS as W, workWordsForAi, type HeldPageWrite } from '../shared/browser-frame-writes'
 import { BROWSER_STOP_ANSWER_WORDS as AW } from '../shared/browser-stop-answer'
@@ -817,4 +817,15 @@ test('a window is given up for a look only by a work that ended for certain: not
   r.stop()
   await r.words
   assert.deepEqual(waits.sure, [], 'stopped')
+})
+
+test('the pictures of the files a send carries that only the app holds reach the card it is pressed on', async () => {
+  const cards = createWorkCards({ userId: () => 'u-1', window: () => null, api: {} as never })
+  const card = cards.open({ signIn: cards.signIn(), userId: 'u-1', companyId: COMPANY, host: SKILLS.coupons.host, conversationId: 'conv-1', follows: null, trial: false, task: '送る', kept: { task: '送る' } as never, record: null, answers: [] }, { runId: RUN, phase: 'running', sentences: [], addresses: [] })
+  const shots = [{ name: '領収書.pdf', screen: { mediaType: 'image/jpeg' as const, base64: 'AQID' } }, { name: '別紙.jpg', screen: null }]
+  const pressed = card.pressed({ frame: 1, does: '送る', address: '/items', items: [], verb: '申請する', fingerprint: 'f', shots }, null, 3, { until: Date.now() + MIN, signal: new AbortController().signal }, async () => ok())
+  const up = cards.memberSide.card(COMPANY, RUN)
+  assert.deepEqual(up?.ok && up.view.press?.shots, shots)
+  await cards.memberSide.press(COMPANY, RUN, 3, false)
+  assert.deepEqual(await pressed, { kind: 'denied' })
 })

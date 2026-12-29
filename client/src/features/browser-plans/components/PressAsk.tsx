@@ -117,7 +117,8 @@ export function PressAsk({ label, press, picture, site, mine, readAt, written, u
       <FilledPicture picture={picture} />
       {press.shots?.map(shot => (
         <div key={shot.name} data-sent-file="" className="mt-3">
-          <p className="text-small text-text-muted">{shot.screen ? `${shot.name}（添付するファイルの画像）` : `${shot.name}は画像にできませんでした。中身はサイトの画面で確かめてください`}</p>
+          {/* Said here or nowhere: the site's field holds a stand-in with nothing in it, never the file's content. */}
+          <p className="text-small text-text-muted">{shot.screen ? `${shot.name}（添付するファイルの画像${/\.pdf$/i.test(shot.name) ? '。PDF は1ページ目だけです' : ''}）` : `${shot.name}は画像にできませんでした。中身はこのカードでは確かめられません`}</p>
           {shot.screen && <img src={`data:${shot.screen.mediaType};base64,${shot.screen.base64}`} alt={shot.name} className="max-h-80 w-auto max-w-full rounded-control border border-border" />}
         </div>
       ))}

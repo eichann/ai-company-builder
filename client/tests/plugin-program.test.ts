@@ -396,7 +396,11 @@ test('files the app keeps are handed in by their name, and what is made of them 
     keep: async (_company: string, f: { ending: string; read(): Iterable<Uint8Array> }) => { stored.push({ ending: f.ending, body: Buffer.concat([...f.read()]).toString() }); return { ref: 'acb-kept:made.txt' } },
   }
   const wired = (more: Partial<Parameters<typeof createPluginPrograms>[0]> = {}) => createPluginPrograms({ source: async () => JOIN, privateFolders: async () => [], run, writeArea: async () => null, unattendedFiles: () => null, kept, ...more })
-  const got = await wired()(call(c.root, ['営業/a.txt', 'acb-kept:one.pdf']))
+  // The program's own note could carry what it read: said for company files alone, never here.
+  const saying = async () => JOIN.replace('] } }', "], note: 'read: ' + input.files.length } }")
+  const open = company(); open.put('営業/a.txt', 'A')
+  assert.equal((await wired({ source: saying })(call(open.root, ['営業/a.txt'])) as { note?: string }).note, 'read: 1')
+  const got = await wired({ source: saying })(call(c.root, ['営業/a.txt', 'acb-kept:one.pdf']))
   assert.deepEqual(got, { outcome: 'made', files: ['acb-kept:made.txt'], note: null })
   assert.deepEqual(stored, [{ ending: 'txt', body: 'AB' }])
   assert.equal(fs.existsSync(path.join(c.root, '営業/.personal')), false, 'nothing of it in the company folder')
