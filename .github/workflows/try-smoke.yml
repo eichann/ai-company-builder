@@ -1,0 +1,38 @@
+# One-off: check 「試し場」 in a real Electron on a Mac runner. Removed once it has run.
+name: try smoke (one-off)
+on:
+  push:
+    branches: [feat/try-place]
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: ${{ vars.MAC_RUNNER || 'macos-latest' }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/setup
+      - name: Fetch the Electron binary
+        working-directory: client
+        run: npx --no install-electron
+      - name: Guards in a real Electron
+        run: node .github/try-smoke/run.mjs
+      - name: The whole command, with the app
+        run: |
+          git branch -f feat/try-place HEAD
+          node staging/try/try.mjs feat/try-place
+          sleep 45
+          node ~/acb-try/tool/staging/try/try.mjs status
+          screencapture -x "$RUNNER_TEMP/screen.png" || true
+          echo "== app.log"; tail -40 ~/acb-try/logs/app.log
+          echo "== refused.log"; cat ~/acb-try/logs/refused.log || true
+          node ~/acb-try/tool/staging/try/try.mjs stop
+          sleep 3
+          ps -axo command | grep "acb-try/" | grep -v grep || echo "no processes left"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: screen
+          path: ${{ runner.temp }}/screen.png
