@@ -73,8 +73,11 @@ export interface RunQuestionDeps {
   timeZoneOf: (companyId: string) => string
   /** The company's own holidays. */
   holidaysOf: (companyId: string) => string[]
-  /** The run's AI read its person's own mailbox: what it wrote is nobody else's to read before a person sends or answers it. */
-  fromOwnMail: (companyId: string, runId: string) => boolean
+  /**
+   * What started the run, when something that happened for its record did; null: the record's own turn. `mail`: its AI read
+   * its person's own mailbox, so what it wrote is nobody else's to read before a person sends or answers it.
+   */
+  startedByHappening: (companyId: string, runId: string) => 'mail' | 'other' | null
   /** The work's person gave up on what this run waited for: whether what started the run is over by it (it has no 「もう一度」). In that change's transaction. */
   givenUp: (companyId: string, runId: string) => boolean
   /** Something changed for these members: their apps read again. */
@@ -152,7 +155,7 @@ export function createRunQuestions(deps: RunQuestionDeps) {
   function textFor(member: Member, q: RunQuestionRow, wait: RunWaitRow): string | null {
     if (q.question === null || wait.userId === member.userId) return q.question
     const theirs = q.pressedBy !== null || q.state === 'answered'
-      || (!deps.fromOwnMail(member.companyId, wait.runId) && people(member).some(p => p === wait.userId || deps.stoodInFor(member.companyId, p, q.createdAt) === wait.userId))
+      || (deps.startedByHappening(member.companyId, wait.runId) !== 'mail' && people(member).some(p => p === wait.userId || deps.stoodInFor(member.companyId, p, q.createdAt) === wait.userId))
     // The name of someone outside is the AI's words too.
     return theirs && !namesHidden(member.companyId, deps.memberOf(member.companyId, wait.userId), member, `${q.question}\n${nameAsked(q.asked) ?? ''}`) ? q.question : null
   }
@@ -234,7 +237,7 @@ export function createRunQuestions(deps: RunQuestionDeps) {
 
   /** Taken back by the member, the run is the AI's again: it stopped for another. Said on the card, done by `takeBack`. */
   const aiGoesOn = (member: Member, wait: RunWaitRow): boolean =>
-    wait.userId !== member.userId && companyData.forCompany(member.companyId).aiRuns.byId(wait.runId)?.subject.kind === 'record'
+    wait.userId !== member.userId && deps.startedByHappening(member.companyId, wait.runId) === null
 
   /** The name of whom a question names; null: nobody, or not known any more. */
   function nameOfAsked(asked: RunAsked): string | null {

@@ -26,7 +26,6 @@ import type { PluginStepOnRecord } from '../../../shared/types/plugins'
 import type { IncomingMessage } from '../../../shared/types/inbox'
 import type { StepArrivalClaimed, StepArrivalCount, StepArrivalReply, StepArrivalSignal, StepArrivalTurn } from '../../../shared/types/step-arrivals'
 import type { AiRunRow } from '../../ports/ai-runs'
-import type { AiRunClaimed } from '../ai-runs'
 import type { Clock, IdGenerator } from '../../ports/clock'
 import type { CompanyData, CompanyDataSource } from '../../ports/company-data'
 import type { RunSubjects } from '../../ports/run-subjects'
@@ -176,7 +175,7 @@ export interface StepArrivalDeps {
   /** Everyone who reads the record now (services/records.ts). */
   readersOf: (companyId: string, recordId: string) => string[]
   /** services/ai-runs.ts `claimArrival`. */
-  claimRun: (member: Member, asked: { arrivalId: string; step: string; deviceId: unknown; conversationId: unknown; continues: boolean }, appBuild: string | null) => Promise<Outcome<AiRunClaimed>>
+  claimRun: (member: Member, asked: { arrivalId: string; step: string; deviceId: unknown; conversationId: unknown; continues: boolean }, appBuild: string | null) => Promise<Outcome<Pick<StepArrivalClaimed, 'run' | 'created' | 'continues' | 'questionsLeft'>>>
   /** What a run of a row goes on from (services/run-waits.ts); null: nothing. */
   goesOnFrom: (companyId: string, subject: { kind: 'step-arrival'; id: string }, runStep: string) => string | null
   /** The row a run was started by is over: what it asked a person is waited for no more. */
@@ -762,10 +761,11 @@ export function createStepArrivals(deps: StepArrivalDeps) {
       return true
     },
 
-    /** Whether what the run's AI read is in its person's own mailbox: what it wrote from that is theirs alone until a person sends or answers it. */
-    fromOwnMail(companyId: string, runId: string): boolean {
+    /** What started the run, if a row did (services/run-questions.ts `startedByHappening`). */
+    startedByHappening(companyId: string, runId: string): 'mail' | 'other' | null {
       const run = companyData.forCompany(companyId).aiRuns.byId(runId)
-      return run?.subject.kind === 'step-arrival' && rowOf(companyId, run.subject.id)?.kind === REPLY
+      if (run?.subject.kind !== 'step-arrival') return null
+      return rowOf(companyId, run.subject.id)?.kind === REPLY ? 'mail' : 'other'
     },
 
     /** What the draft of this run answers and may go to; null: no run an answer started. */

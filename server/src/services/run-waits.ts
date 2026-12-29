@@ -50,9 +50,9 @@ export function createRunWaits(deps: RunWaitDeps) {
 
   /** The record a run works on: its subject, or the one what happened was about; null: none, also once that is over (no answer would start it again). */
   function workOf(companyId: string, run: AiRunRow): string | null {
-    if (run.subject.kind !== 'step-arrival') return run.subject.id
-    const row = companyData.forCompany(companyId).stepArrivals.byId(run.subject.id)
-    return row?.state === 'waiting' ? row.recordId : null
+    const { aiRuns, stepArrivals } = companyData.forCompany(companyId)
+    if (run.subject.kind === 'step-arrival' && stepArrivals.byId(run.subject.id)?.state !== 'waiting') return null
+    return aiRuns.recordOf(run)
   }
 
   return {
@@ -105,7 +105,7 @@ export function createRunWaits(deps: RunWaitDeps) {
       if (entry.fromState === entry.toState) return null
       const { runWaits } = companyData.forCompany(companyId)
       const wait = runWaits.waitingOn(entry.recordId)
-      if (!wait || companyData.forCompany(companyId).aiRuns.byId(wait.runId)?.subject.kind !== 'record') return null
+      if (!wait || companyData.forCompany(companyId).aiRuns.byId(wait.runId)?.subject.kind === 'step-arrival') return null
       const at = clock.now()
       giveBack(companyId, wait, 'WORK_MOVED', at)
       runWaits.end(wait.id, 'cancelled', at)

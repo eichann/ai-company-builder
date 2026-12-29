@@ -935,7 +935,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     timeZoneOf: () => DEFAULT_COMPANY_TIME_ZONE,
     holidaysOf: companyId => taskSettings.settingsOf(companyId).companyHolidays.map(h => h.date),
     // Lane C is built below: read only once it is.
-    fromOwnMail: (companyId, runId) => stepArrivals.fromOwnMail(companyId, runId),
+    startedByHappening: (companyId, runId) => stepArrivals.startedByHappening(companyId, runId),
     givenUp: (companyId, runId) => stepArrivals.givenUp(companyId, runId),
     changed: (companyId, userIds) => push.notify(companyId, userIds, { kind: 'records', version: shared.ids.newToken().slice(0, 32) }),
   })
