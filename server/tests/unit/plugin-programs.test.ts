@@ -1,6 +1,10 @@
 // A business plugin's programs (shared/core/plugin-program-declaration.ts): which packages may declare one, which step's
 // AI may run it, and that nothing run with nobody there may.
 import { describe, expect, it } from 'vitest'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { diskPluginShelf } from '../../src/adapters/plugin-shelf'
 import { validatePluginPackage } from '../../shared/core/plugin-package'
 import { jobStepCeiling } from '../../shared/core/plugin-step-jobs'
 import { stepMayRunProgram } from '../../shared/core/plugin-step-runs'
@@ -61,5 +65,24 @@ describe('plugin programs', () => {
     if (!ok.ok) throw new Error(ok.errors.join())
     expect(jobStepCeiling(ok.value.manifest.steps!.s, ok.value.manifest.steps!.s).programs).toEqual([])
     expect(programToolName('sample-x', 'join')).toBe('sample-x__run-join')
+  })
+})
+
+describe('the shelf', () => {
+  it('refuses a package with programs that the app would refuse whole (over 12 MB in all)', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'acb-shelf-programs-'))
+    try {
+      const dir = join(root, 'sample-x@1.0.0')
+      mkdirSync(join(dir, 'programs'), { recursive: true })
+      mkdirSync(join(dir, 'types'))
+      writeFileSync(join(dir, 'plugin.yaml'), manifest(''))
+      writeFileSync(join(dir, 'programs', 'join.js'), 'function main() {}')
+      for (let i = 0; i < 13; i++) writeFileSync(join(dir, 'types', `filler_${i}.md`), 'x'.repeat(250 * 1024))
+      expect((await diskPluginShelf(root).scan()).problems).toEqual([])
+      for (let i = 0; i < 50; i++) writeFileSync(join(dir, 'types', `filler_${i}.md`), 'x'.repeat(256 * 1024 - 1))
+      expect((await diskPluginShelf(root).scan()).problems.map(p => p.reason)).toEqual(['the package is over 12 MB'])
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
   })
 })

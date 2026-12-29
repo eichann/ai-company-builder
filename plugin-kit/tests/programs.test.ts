@@ -2,13 +2,13 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { fileURLToPath } from 'node:url'
-import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { checkFolder } from '../src/checker'
 import { build } from 'esbuild'
 import { PDFDocument } from 'pdf-lib'
-import { runPackagedProgram } from '../src/programs'
+import { runPackagedProgram, runProgramCommand } from '../src/programs'
 
 const bundle = async () => (await build({
   entryPoints: [fileURLToPath(new URL('../program-example/join.entry.js', import.meta.url))],
@@ -46,6 +46,26 @@ test('the sample package, with its program built into it, passes the check', asy
     mkdirSync(join(dir, 'programs'), { recursive: true })
     writeFileSync(join(dir, 'programs', 'join.js'), await bundle())
     assert.deepEqual(checkFolder(dir).findings.filter(f => f.severity === 'error'), [])
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('the program command never writes over a file, and the check refuses a package the app would refuse whole', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'acb-program-kit-'))
+  try {
+    const dir = join(root, 'sample-binder@0.1.0')
+    cpSync(fileURLToPath(new URL('../program-example/sample-binder@0.1.0', import.meta.url)), dir, { recursive: true })
+    mkdirSync(join(dir, 'programs'), { recursive: true })
+    writeFileSync(join(dir, 'programs', 'join.js'), await bundle())
+    writeFileSync(join(root, 'a.jpg'), JPEG)
+    writeFileSync(join(root, 'まとめ.pdf'), 'mine')
+    assert.equal(await runProgramCommand(dir, 'join', [join(root, 'a.jpg')], undefined, root), 1)
+    assert.equal(readFileSync(join(root, 'まとめ.pdf'), 'utf8'), 'mine')
+
+    mkdirSync(join(dir, 'steps'), { recursive: true })
+    for (let i = 0; i < 50; i++) writeFileSync(join(dir, 'types', `filler_${i}.md`), 'x'.repeat(256 * 1024 - 1))
+    assert.equal(checkFolder(dir).findings.some(f => f.message.includes('12 MB')), true)
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
