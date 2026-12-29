@@ -127,6 +127,8 @@ export interface BrowserWindowRequest extends BrowserRequest {
   pageFrame: boolean
   /** The body as the network sees it (plain bytes only; undefined for a file, a blob or none). */
   body?: string
+  /** Something is sent with it, of any kind (a file and a blob too, which `body` does not show). */
+  hasBody?: boolean
 }
 
 export type BrowserWindowRefusal = BrowserRequestRefusal | 'closed' | 'ai-websocket' | 'ai-unchecked-write' | 'ai-outside' | 'ai-other-frame' | LoginHelperRefusal | SignInRefusal
@@ -134,6 +136,18 @@ export type BrowserWindowDecision = { allow: true } | { allow: false; reason: Br
 
 const READ_METHODS = new Set(['GET', 'HEAD'])
 export const isReadMethod = (method: string): boolean => READ_METHODS.has(method.toUpperCase())
+
+/**
+ * The browser's question before a read of another origin: an OPTIONS naming GET or HEAD as what will follow. Only the
+ * browser writes that header (a page's script cannot set it). The headers are known only after the request hook, so the
+ * AI's page is let ask by the hook and the question is read here where its headers are (the session's
+ * `onBeforeSendHeaders`, the page's gate).
+ */
+export function isReadPreflight(method: string, headers: Readonly<Record<string, string | string[]>>): boolean {
+  if (method.toUpperCase() !== 'OPTIONS') return false
+  const asked = Object.entries(headers).filter(([name]) => name.toLowerCase() === 'access-control-request-method')
+  return asked.length === 1 && READ_METHODS.has(String(asked[0][1]).toUpperCase())
+}
 
 /**
  * A public web address by its name, and its host: https or wss, the default port, no user in it, a domain name (no IP
@@ -185,7 +199,9 @@ export function decideWindowRequest(state: BrowserWindowState, request: BrowserW
     if (decided.allow) return { allow: true }
     if (personBrowses(state) && (publicHostOf(request.url) || forLogin(state, request.url))) return { allow: true }
     if (!publicHostOf(request.url)) return decided
-    const partRead = isReadMethod(request.method) && !socket && !DOCUMENT_TYPES.has(request.resourceType) && (!ai || request.fromWindow)
+    // An OPTIONS of the AI's page with nothing sent may be the question before a read: asked again with its headers (`isReadPreflight`).
+    const asksFirst = ai && request.method.toUpperCase() === 'OPTIONS' && !request.hasBody
+    const partRead = (isReadMethod(request.method) || asksFirst) && !socket && !DOCUMENT_TYPES.has(request.resourceType) && (!ai || request.fromWindow)
     return partRead ? { allow: true } : decided
   }
   if (!decided.allow) return decided

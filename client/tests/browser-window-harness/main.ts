@@ -210,6 +210,11 @@ async function run() {
     read: await js(`fetch('/ai-read').then(r => r.status, () => 'refused')`),
   })
   result.aiWithoutStep = await aiWrites()
+  // Reads and sends of another host that the browser asks about first (a header of the page's own makes it ask).
+  await js(`Promise.all([
+    fetch('https://assets.test/asked?m=get', { headers: { 'x-probe': '1' } }).catch(() => {}),
+    fetch('https://assets.test/asked?m=post', { method: 'POST', body: '{}', headers: { 'content-type': 'application/json' } }).catch(() => {}),
+  ]).then(() => 1)`)
   // A host the site does not work on, while the AI operates: its parts are read, nothing is sent or framed there.
   await js(`fetch('https://assets.test/data.json?ai=1', { mode: 'no-cors' }).catch(() => {}); fetch('https://assets.test/post?ai=1', { method: 'POST', body: 'x', mode: 'no-cors' }).catch(() => {}); navigator.sendBeacon('https://assets.test/beacon?ai=1', 'x'); const f = document.createElement('iframe'); f.src = 'https://assets.test/frame?ai=1'; document.body.appendChild(f); 1`)
   await wait(800)

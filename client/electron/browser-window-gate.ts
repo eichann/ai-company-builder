@@ -9,7 +9,7 @@
 // Both holders stay in this one file because they share the connection: who attaches, who detaches and what a detach means.
 // No Electron: the page comes in as the little that is used of it (`GatedPage`).
 import {
-  decideAiRead, decideAiWrite, hostForLog, isReadMethod, offSite, onSignInHost,
+  decideAiRead, decideAiWrite, hostForLog, isReadMethod, isReadPreflight, publicHostOf, offSite, onSignInHost,
   type BrowserReadDecider, type BrowserWindowMode, type BrowserWriteAttempt, type BrowserWriteDecider,
 } from '../shared/browser-operation'
 import {
@@ -251,6 +251,12 @@ export function createPageDebugger<Page extends GatedPage>(
       return
     }
     const request = params.request as PausedRequest
+    // The question before a read of another host is no write: nothing is sent with it (`isReadPreflight`).
+    const other = publicHostOf(request.url)
+    if (other && other !== state.site?.host && !request.hasPostData && isReadPreflight(request.method, request.headers ?? {})) {
+      try { await contents.debugger.sendCommand('Fetch.continueRequest', { requestId }) } catch { /* the request or the window is gone */ }
+      return
+    }
     // A write run (step ⑤b): the page's write is held, never continued; the run decides, main sends it once or not at all.
     if (state.mode === 'ai' && !isReadMethod(request.method)) { try { gate?.onPageWrite?.() } catch { /* changes nothing */ } }
     const hold = state.site && state.mode === 'ai' && gate?.hold

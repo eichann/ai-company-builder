@@ -118,3 +118,28 @@ void test('the title says the address whenever the window is on another site', a
   assert.doesNotMatch(titles.at(-1)!, /今のアドレス/)
   w.window.close()
 })
+
+void test('while the AI operates, another host is asked before a read and never before a send', async () => {
+  const w = await opened()
+  await w.window.setMode('ai', { stopped: () => false })
+  let id = 0
+  /** What the session's two hooks answer an OPTIONS to `url`: true when it leaves. */
+  const leaves = (url: string, headers: Record<string, string>, more: Record<string, unknown> = {}): boolean => {
+    const details = { id: ++id, url, method: 'OPTIONS', resourceType: 'xhr', webContentsId: w.contents.id, requestHeaders: headers, ...more }
+    let cancelled = false
+    w.ses.hooks.onBeforeRequest(details, answer => { cancelled ||= answer.cancel === true })
+    if (!cancelled) w.ses.hooks.onBeforeSendHeaders(details, answer => { cancelled ||= answer.cancel === true })
+    return !cancelled
+  }
+  const asks = (method: string) => ({ 'Access-Control-Request-Method': method })
+  assert.equal(leaves('https://api.vendor.net/rows', asks('GET')), true)
+  assert.equal(leaves('https://api.vendor.net/rows', { 'access-control-request-method': 'HEAD' }), true)
+  assert.equal(leaves('https://api.vendor.net/rows', asks('POST')), false)
+  assert.equal(leaves('https://api.vendor.net/rows', asks('DELETE')), false)
+  assert.equal(leaves('https://api.vendor.net/rows', {}), false, 'an OPTIONS that asks nothing')
+  assert.equal(leaves('https://api.vendor.net/rows', asks('GET'), { uploadData: [{ bytes: Buffer.from('x') }] }), false, 'something sent with it')
+  assert.equal(leaves('https://api.vendor.net/rows', asks('GET'), { uploadData: [{ blobUUID: 'b' }] }), false, 'a blob sent with it')
+  assert.equal(leaves('https://10.0.0.1/rows', asks('GET')), false)
+  assert.equal(leaves('https://api.vendor.net/rows', asks('GET'), { webContentsId: undefined }), false, 'not the page\'s')
+  w.window.close()
+})

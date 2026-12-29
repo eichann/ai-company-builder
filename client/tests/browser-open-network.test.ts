@@ -40,13 +40,22 @@ test('page parts: a GET or HEAD of any public host passes for the person and for
 })
 
 test('a send to a host that is not the site\'s: the person\'s goes, the AI\'s page and a window showing work are refused', () => {
-  for (const method of ['POST', 'PUT', 'PATCH', 'DELETE', 'post', 'OPTIONS']) {
+  for (const method of ['POST', 'PUT', 'PATCH', 'DELETE', 'post']) {
     for (const type of ['xhr', 'ping', 'mainFrame', 'subFrame', 'other']) {
       assert.equal(allowed(person, OTHER, method, type), true, `person ${method} ${type}`)
       assert.equal(allowed(ai, OTHER, method, type), false, `ai ${method} ${type}`)
       assert.equal(allowed(held, OTHER, method, type), false, `showing ${method} ${type}`)
     }
   }
+})
+
+test('an OPTIONS of the AI\'s page to another host is let ask only when nothing is sent with it and it moves nothing', () => {
+  const ask = (type: string, hasBody = false, s = ai) => decideWindowRequest(s, { url: OTHER, method: 'OPTIONS', resourceType: type, fromWindow: true, pageFrame: true, hasBody }).allow
+  assert.equal(ask('xhr'), true, 'its headers then decide (isReadPreflight)')
+  assert.equal(ask('xhr', true), false)
+  assert.equal(ask('mainFrame'), false)
+  assert.equal(ask('subFrame'), false)
+  assert.equal(ask('xhr', false, held), false, 'a window showing work asks nothing')
 })
 
 test('while the AI operates: no move or frame to another host, no WebSocket anywhere, nothing from outside the page', () => {

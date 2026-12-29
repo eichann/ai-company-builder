@@ -220,6 +220,10 @@ test('a parts host: the member\'s page reaches it as any browser; while the AI o
   assert.equal(result.assetScriptRan, true, 'the site still draws itself from its parts host')
 })
 
+test('while the AI operates, a read of another host that the browser asks about first arrives; a send is not even asked', { skip }, () => {
+  assert.deepEqual(hitsTo('assets.test').filter(h => h.path.startsWith('/asked')).map(h => `${h.method} ${h.path}`).sort(), ['GET /asked?m=get', 'OPTIONS /asked?m=get'])
+})
+
 test('the page gets nothing of the app, no permission and no download', { skip }, () => {
   assert.equal(result.pageGlobals, 'undefined,undefined,undefined')
   assert.equal(result.notificationPermission, 'denied')

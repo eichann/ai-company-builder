@@ -12,7 +12,7 @@ import type { BrowserSiteSetting } from '../../shared/core/browser-operation'
 import type { BrowserBlockedLoad } from '../../shared/core/browser-blocked-hosts'
 import {
   blockedLoadOf, browserProxyScript, createBlockedCollector, browserReadPartition, browserWritePartition, browserResponseHeaders, createRefusalTally, decideWindowRequest,
-  frameSeenByPageGate, hostForLog, isReadMethod, navigationAllowed, offSite, onSignInHost, proxyHelperHosts, proxyLetsSockets, refusedMoveWords, windowNavigationAllowed,
+  frameSeenByPageGate, hostForLog, isReadMethod, isReadPreflight, navigationAllowed, offSite, onSignInHost, proxyHelperHosts, proxyLetsSockets, publicHostOf, refusedMoveWords, windowNavigationAllowed,
   type BrowserWindowMode, type BrowserWindowState,
 } from '../shared/browser-operation'
 import type { ArrivingFile, BrowserFileDoor } from '../shared/browser-receive'
@@ -349,6 +349,8 @@ export function createSiteGuards(log: Pick<Console, 'warn'>) {
     // a service worker left running must not reach anywhere.
     /** Writes of a page the AI operates that this session let by for the page's gate to hold. */
     const gatedWrites = new Set<number>()
+    /** OPTIONS of the AI's page to another host, let by to have its headers read: only the question before a read goes on. */
+    const questions = new Set<number>()
     const decide = (of: SessionState, details: Electron.OnBeforeRequestListenerDetails, callback: (response: Electron.CallbackResponse) => void) => {
       const request = {
         url: details.url, method: details.method, resourceType: details.resourceType,
@@ -356,8 +358,15 @@ export function createSiteGuards(log: Pick<Console, 'warn'>) {
         // Only `ai` mode asks it (another frame's request is not the gate's to see then).
         pageFrame: of.mode === 'ai' ? fromPageFrame(of, details.webContents, details.frame) : true,
         body: uploadBody(details.uploadData),
+        hasBody: (details.uploadData?.length ?? 0) > 0,
       }
       const decision = decideWindowRequest(of, request)
+      // Another host's OPTIONS in `ai` mode sends nothing and is no write: its headers decide, right before it leaves.
+      if (decision.allow && of.mode === 'ai' && details.method === 'OPTIONS' && publicHostOf(details.url) !== of.site?.host) {
+        questions.add(details.id)
+        callback({ cancel: false })
+        return
+      }
       if (!decision.allow) {
         // Collected only: the request is refused all the same (nothing is ever allowed from here).
         const found = blockedLoadOf(decision, request)
@@ -373,6 +382,11 @@ export function createSiteGuards(log: Pick<Console, 'warn'>) {
     // The page's gate holds a write after this session let it by; a page that goes in between (it sends and closes itself)
     // takes its gate along, and Chromium would let the write go out. One that has no page any more stops here.
     ses.webRequest.onBeforeSendHeaders((details, callback) => {
+      if (questions.delete(details.id) && !isReadPreflight(details.method, details.requestHeaders)) {
+        refuse(created, hostForLog(details.url), 'host', details.resourceType)
+        callback({ cancel: true })
+        return
+      }
       const gone = gatedWrites.delete(details.id) && (!details.webContents || details.webContents.isDestroyed())
       if (gone) refuse(created, hostForLog(details.url), 'ai-unchecked-write')
       callback({ cancel: gone })
@@ -390,7 +404,7 @@ export function createSiteGuards(log: Pick<Console, 'warn'>) {
       }
       callback({ cancel: true })
     })
-    const over = (details: { id: number }) => { created.sending.delete(details.id); created.files?.answered(details.id) }
+    const over = (details: { id: number }) => { questions.delete(details.id); created.sending.delete(details.id); created.files?.answered(details.id) }
     ses.webRequest.onCompleted(over)
     ses.webRequest.onErrorOccurred(over)
     // The one response header hook: no reporting endpoints, no DNS prefetch of a page's links.
