@@ -282,6 +282,7 @@ test('only the shell layer imports Electron (types too)', () => {
 const STARTS_PROGRAMS: Record<string, string> = {
   'electron/host-process.ts': 'the one place for the AI agents\' CLIs and the voice helper',
   'electron/chat-tools.ts': 'the API-key mode\'s shell command',
+  'electron/electron-adapter.ts': 'a plugin\'s program: the app\'s own program-child.js in a utility process with an empty environment (asserted below)',
   'electron/git-search.ts': 'git grep, streamed',
   'electron/services/app-git.ts': 'the app\'s git runner',
   'electron/sync/live-git.ts': 'sync\'s git runner',
@@ -306,6 +307,10 @@ test('a program is started only by host-process.ts and the listed git and comman
   assert.deepEqual(starters, Object.keys(STARTS_PROGRAMS).sort(), 'start it with startHostProcess (electron/host-process.ts)')
   const callers = [...code].filter(([f, text]) => f !== 'electron/host-process.ts' && /\bstartHostProcess\b/.test(text)).map(([f]) => f).sort()
   assert.deepEqual(callers, Object.keys(HOST_PROCESS_CALLERS).sort(), 'say whose environment it hands over: a consultation\'s must not reach another AI')
+  // The shell's one start: the app's own entry, nothing of the app's environment, and no other way of starting there.
+  const shell = code.get('electron/electron-adapter.ts')!
+  assert.equal(shell.match(/utilityProcess\s*\.\s*\w+\(/g)?.length, 1)
+  assert.ok(/utilityProcess\.fork\(entry, \[\], \{ env: \{\},/.test(shell) && !/child_process/.test(shell))
   const operator = code.get('electron/agents/claude-browser-operator.ts')!
   assert.ok(!/agent-env|process\.env/.test(operator) && !/process\.env(?!\.SystemRoot\b)/.test(code.get('electron/host-process.ts')!), 'neither the operator nor the starter takes the app\'s environment')
 })

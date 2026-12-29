@@ -12,6 +12,7 @@ import {
 } from './plugin-declaration'
 import { MEETING_TYPE } from './minutes'
 import { computeProblems } from './plugin-compute-declaration'
+import { programProblems, programToolName } from './plugin-program-declaration'
 import { sheetsProblems } from './plugin-sheets-declaration'
 import { documentsProblems } from './plugin-documents-declaration'
 import { handedTypes, handsProblems } from './plugin-hands-declaration'
@@ -40,6 +41,8 @@ export function validatePluginPackage(input: {
   ui?: readonly string[]
   /** Contract 2: `functions/<file>.js` → its text (the 業務の関数 `compute` names). */
   functions?: Record<string, string>
+  /** `programs/<file>.js` → its text (plugin-program-declaration.ts). */
+  programs?: Record<string, string>
   /** The text of the `ui/` pages (`ui/quote.html` → its text), for the ones `documents` fills. */
   pages?: Record<string, string>
   /** Whether the reader holds a type's `rules` (`TypeParseOptions`); without it a type with rules is refused. */
@@ -56,6 +59,7 @@ export function validatePluginPackage(input: {
     if (stepFiles.length > 0) errors.push(`${why}手順書（steps/）は置けません`)
     if (uiFiles.length > 0) errors.push(`${why}画面（ui/）は置けません`)
     if (Object.keys(input.functions ?? {}).length > 0) errors.push(`${why}業務の関数（functions/）は置けません`)
+    if (Object.keys(input.programs ?? {}).length > 0) errors.push(`${why}プログラム（programs/）は置けません`)
   }
   if (manifest.role === 'connector') {
     if (Object.keys(input.types).length > 0) errors.push('つなぎ先のプラグインは型（types/）を持ちません。型は業務のプラグインが持ちます')
@@ -110,6 +114,8 @@ export function validatePluginPackage(input: {
     // The types a 業務の関数 reads are those handed to the screens (every type of the plugin when `hands.bridge` is not written).
     const bridgeTypes = manifest.hands?.bridge !== undefined ? new Set(handedTypes(manifest, 'bridge').keys()) : null
     errors.push(...computeProblems(manifest.compute, manifest.ui?.bridge ?? null, manifest.types, bridgeTypes, input.functions ?? {}))
+    errors.push(...programProblems(manifest.programs, input.programs ?? {}))
+    for (const name of Object.keys(manifest.programs ?? {})) if (programToolName(manifest.id, name) === null) errors.push(`プログラム「${name}」: プラグインの id と合わせて長すぎて、AI の道具にできません（短くしてください）`)
     errors.push(...sheetsProblems(manifest.sheets, owned))
     errors.push(...documentsProblems(manifest.documents, manifest.ui?.bridge ?? null, owned, handedTypes(manifest, 'bridge'), manifest.compute ?? {}, input.pages ?? {}))
     if (input.mapping != null) errors.push(...mappingMoneyProblems(manifest, owned, input.mapping))
@@ -352,6 +358,9 @@ function flowProblems(manifest: PluginManifest, owned: Record<string, TypeDefini
     if (step.creates && step.start === 'person' && step.tools.includes('records') && !step.creates.includes('task')) errors.push(`手順「${name}」の creates に task も書いてください（自動で進んだ時は、用意した物を「やること」にまとめて渡します）`)
     for (const c of step.creates ?? []) if (!typeOf(c)) errors.push(`手順「${name}」の creates「${c}」は、このプラグインの types にも本体の型にもありません`)
     for (const c of step.computes ?? []) if (!Object.prototype.hasOwnProperty.call(manifest.compute ?? {}, c)) errors.push(`手順「${name}」の computes「${c}」は、compute にない業務の関数です`)
+    if (step.programs?.length && step.start === 'ai_turn' && !(step.tools.includes('files_read') && step.tools.includes('files_write'))) errors.push(`手順「${name}」の programs は、AI が始める手順では tools に files_read と files_write が要ります`)
+    if (step.programs?.length && !step.tools.includes('records')) errors.push(`手順「${name}」の programs は、tools に records が要ります`)
+    for (const c of step.programs ?? []) if (!Object.prototype.hasOwnProperty.call(manifest.programs ?? {}, c)) errors.push(`手順「${name}」の programs「${c}」は、programs にないプログラムです`)
     // The plugin's own procedure is always there, also when a company may use its Skill instead.
     if (!stepFiles.includes(step.procedure.default)) errors.push(`手順「${name}」の手順書 ${step.procedure.default} が包みにありません`)
     named.add(step.procedure.default)

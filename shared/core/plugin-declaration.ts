@@ -13,6 +13,7 @@ import { isMoneyField, type ActionVia, type NoteRule, type TypeDefinition } from
 import type { PluginBrowser } from './plugin-browser-declaration'
 import type { PluginHands } from './plugin-hands-declaration'
 import type { PluginCompute } from './plugin-compute-declaration'
+import type { PluginProgram } from './plugin-program-declaration'
 import type { PluginSheet } from './plugin-sheets-declaration'
 import type { PluginDocument } from './plugin-documents-declaration'
 import type { StepSiteRead } from './step-site-reads'
@@ -708,6 +709,8 @@ export interface PluginStepCommon {
    * alike. Absent = none: a step's AI has only what the step names (`stepMayCompute`).
    */
   computes?: string[]
+  /** The plugin's `programs` (by name) the step's AI may run (`stepMayRunProgram`). Absent = none. */
+  programs?: string[]
   /**
    * What the step's run prepares for its person's one press (`sends:`, design 「確かめて1回押す」 C): its slots in the
    * order they are sent. The order is this list's, never the order the AI made them; each slot is filled by one thing
@@ -875,6 +878,8 @@ export interface PluginManifest {
   hands?: PluginHands
   /** Contract 2, business plugins: its 業務の関数 by name (plugin-compute-declaration.ts). Absent: not written. */
   compute?: Record<string, PluginCompute>
+  /** Business plugins: its programs by name (plugin-program-declaration.ts). Absent: not written. */
+  programs?: Record<string, PluginProgram>
   /** Contract 2, business plugins: the sheets the core copies records into (plugin-sheets-declaration.ts). Absent: not written. */
   sheets?: Record<string, PluginSheet>
   /** Contract 2, business plugins: the documents made from a record (plugin-documents-declaration.ts). Absent: not written. */
@@ -897,7 +902,7 @@ export function comparePluginVersions(a: string, b: string): number {
 export type CommonPart = Pick<PluginManifest, 'id' | 'label' | 'version' | 'kind' | 'contract' | 'description' | 'availableTo'>
 
 /** The parts only a contract-2 business plugin has (empty for contract 1 and connectors). */
-export type FlowPart = Pick<PluginManifest, 'roles' | 'settings' | 'steps' | 'ui' | 'upgrade' | 'hands' | 'compute'>
+export type FlowPart = Pick<PluginManifest, 'roles' | 'settings' | 'steps' | 'ui' | 'upgrade' | 'hands' | 'compute' | 'programs'>
 export const noFlow = (): FlowPart => ({ roles: {}, settings: {}, steps: {}, ui: null, upgrade: null })
 
 /** `role:<name>` in an operation's `who` (contract 2): a role the business plugin declares. */

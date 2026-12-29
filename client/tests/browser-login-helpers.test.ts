@@ -1,7 +1,7 @@
 /**
  * A site's login helpers (agent-browser.md "Login helpers"): the hosts its declaration lists for a
- * person's login (Lステップ: Google's reCAPTCHA) work only while the window is in `human` mode, only
- * under their path, only in the ways declared, and never while the AI operates; while the AI operates no
+ * person's login (Lステップ: Google's reCAPTCHA) are never reached while the AI operates (the person reaches
+ * them as any public host: browser-open-network.test.ts); while the AI operates no
  * frame the page's write gate does not see may live or be heard. The same in a real Electron:
  * browser-window-electron.test.ts.
  */
@@ -39,129 +39,25 @@ const KINDS = [
   { type: 'webSocket', method: 'GET' },
 ] as const
 
-/** What the window lets through for a helper in `human` mode, in its prefix, from the page (the rule as written down). */
-function expected(helper: BrowserLoginHelper, kind: typeof KINDS[number]): boolean {
-  if (kind.type === 'subFrame') return helper.frame && kind.method === 'GET'
-  if (kind.method === 'POST') return helper.post && kind.type === 'xhr'
-  return ['GET', 'HEAD'].includes(kind.method) && ['script', 'stylesheet', 'image', 'font', 'xhr', 'media', 'other'].includes(kind.type)
-}
-
-test('a login helper works only in human mode, only from the page, only under its path, a frame only where declared and a POST only by fetch / XHR where declared — every case', () => {
-  for (const helper of helpers) {
-    for (const mode of ['human', 'ai'] as const) {
-      for (const kind of KINDS) {
-        for (const [inPrefix, url] of [[true, `https://${helper.host}/recaptcha/api2/anchor?k=1`], [false, `https://${helper.host}/search?q=1`]] as const) {
-          for (const fromWindow of [true, false]) {
-            const want = mode === 'human' && inPrefix && fromWindow && expected(helper, kind)
-            assert.equal(allowed(state(mode), url, kind.method, kind.type, fromWindow), want, `${helper.host} ${mode} ${kind.method} ${kind.type} prefix=${inPrefix} page=${fromWindow}`)
-          }
-        }
-      }
-    }
-  }
-  // The reCAPTCHA shapes seen on the login page: the frame, its script, its check by XHR POST.
-  assert.equal(allowed(state('human'), 'https://captcha.example.com/recaptcha/api2/anchor?ar=1&k=x', 'GET', 'subFrame'), true)
-  assert.equal(allowed(state('human'), 'https://parts.example.com/recaptcha/releases/abc/recaptcha__ja.js', 'GET', 'script'), true)
-  assert.equal(allowed(state('human'), 'https://captcha.example.com/recaptcha/api2/reload?k=x', 'POST', 'xhr'), true)
-})
-
-test('while the AI operates every helper request is refused, and says so in the log', () => {
+test('while the AI operates every helper request is refused, and says so in the log; the person reaches a helper as any public host', () => {
   for (const kind of KINDS) {
-    assert.deepEqual(decideWindowRequest(state('ai'), { url: 'https://captcha.example.com/recaptcha/api.js', method: kind.method, resourceType: kind.type, fromWindow: true, pageFrame: true }),
-      { allow: false, reason: 'ai-login-helper' }, `${kind.method} ${kind.type}`)
-  }
-  // Out of its path the log names that, not "host": what to add to the declaration is then visible.
-  assert.deepEqual(decideWindowRequest(state('human'), { url: 'https://captcha.example.com/js/bg/x.js', method: 'GET', resourceType: 'script', fromWindow: true, pageFrame: true }),
-    { allow: false, reason: 'login-helper-path' })
-})
-
-test('only the helper\'s exact host, https on its default port, without a user, under its prefix taken literally', () => {
-  const human = state('human')
-  for (const url of [
-    'http://captcha.example.com/recaptcha/api.js', 'https://captcha.example.com:8443/recaptcha/api.js',
-    'https://user@captcha.example.com/recaptcha/api.js', 'https://www.captcha.example.com/recaptcha/api.js',
-    'https://example.com/recaptcha/api.js', 'https://captcha.example.com.evil.net/recaptcha/api.js',
-    'https://captcha.example.com/recaptcha', 'https://captcha.example.com/recaptchas/api.js',
-    'https://captcha.example.com/recaptcha/..%2fsearch', 'https://captcha.example.com/recaptcha/%2e%2e/search',
-    'https://captcha.example.com/recaptcha/%2E./search', 'https://captcha.example.com/recaptcha/a%5c..%5csearch',
-    'wss://captcha.example.com/recaptcha/ws',
-  ]) assert.equal(allowed(human, url, 'GET', 'script'), false, url)
-  // A dot segment is resolved by the address parser before the prefix is compared.
-  assert.equal(allowed(human, 'https://captcha.example.com/recaptcha/../search', 'GET', 'script'), false)
-  assert.equal(allowed(human, 'https://CAPTCHA.example.com/recaptcha/api.js', 'GET', 'script'), true, 'host names compare without case, as the browser sends them')
-  // No helpers declared: the host is just another host.
-  assert.equal(allowed(state('human', { helpers: [] }), 'https://captcha.example.com/recaptcha/api.js', 'GET', 'script'), false)
-  // A closed window refuses everything.
-  assert.equal(allowed(state('human', { site: null }), 'https://captcha.example.com/recaptcha/api.js', 'GET', 'script'), false)
-})
-
-test('the site\'s own rules are unchanged by helpers: an asset host is still parts only, another host still refused', () => {
-  const human = state('human')
-  assert.equal(allowed(human, 'https://cdn.example.net/x.js', 'GET', 'script'), true)
-  assert.equal(allowed(human, 'https://cdn.example.net/frame', 'GET', 'subFrame'), false)
-  assert.equal(allowed(human, 'https://evil.example.org/recaptcha/api.js', 'GET', 'script'), false)
-  assert.equal(allowed(human, 'https://manager.example.net/save', 'POST', 'xhr'), true)
-})
-
-test('a helper\'s host the admin also lists as an asset host: the helper rule decides what the asset rule refuses, the asset rule\'s GET of parts stays allowed in both modes, ai mode gets nothing more — every case', () => {
-  // Seen on a real machine: the admin listed the CAPTCHA's host as a parts host too, the asset rule refused
-  // its frame (`asset-use`) before the helper rule was asked, and the person could not log in.
-  const overlap: BrowserSiteSetting = { ...site, assetHosts: [...site.assetHosts, FRAMED.host, PARTS.host] }
-  const assetAllows = (kind: typeof KINDS[number]) => ['GET', 'HEAD'].includes(kind.method) && ['script', 'stylesheet', 'font', 'image'].includes(kind.type)
-  for (const helper of helpers) {
-    for (const mode of ['human', 'ai'] as const) {
-      for (const kind of KINDS) {
-        for (const [inPrefix, url] of [[true, `https://${helper.host}/recaptcha/api2/anchor?k=1`], [false, `https://${helper.host}/search?q=1`]] as const) {
-          for (const fromWindow of [true, false]) {
-            const want = assetAllows(kind) || (mode === 'human' && inPrefix && fromWindow && expected(helper, kind))
-            assert.equal(allowed(state(mode, { site: overlap }), url, kind.method, kind.type, fromWindow), want, `${helper.host} ${mode} ${kind.method} ${kind.type} prefix=${inPrefix} page=${fromWindow}`)
-          }
-        }
-      }
+    for (const url of ['https://captcha.example.com/recaptcha/api.js', 'https://parts.example.com/search']) {
+      assert.deepEqual(decideWindowRequest(state('ai'), { url, method: kind.method, resourceType: kind.type, fromWindow: true, pageFrame: true }),
+        { allow: false, reason: 'ai-login-helper' }, `${kind.method} ${kind.type}`)
+      assert.equal(allowed(state('human'), url, kind.method, kind.type), true, `${kind.method} ${kind.type}`)
     }
   }
-  const human = state('human', { site: overlap })
-  const ai = state('ai', { site: overlap })
-  const req = (s: BrowserWindowState, url: string, method: string, resourceType: string) =>
-    decideWindowRequest(s, { url, method, resourceType, fromWindow: true, pageFrame: true })
-  // The login works: the frame and its check by XHR POST, under the prefix, while a person logs in.
-  assert.deepEqual(req(human, 'https://captcha.example.com/recaptcha/api2/anchor?ar=1&k=x', 'GET', 'subFrame'), { allow: true })
-  assert.deepEqual(req(human, 'https://captcha.example.com/recaptcha/api2/reload?k=x', 'POST', 'xhr'), { allow: true })
-  assert.deepEqual(req(human, 'https://parts.example.com/recaptcha/api2/reload?k=x', 'POST', 'xhr'), { allow: false, reason: 'login-helper-use' }, 'no POST where the helper does not declare it')
-  assert.deepEqual(req(human, 'https://captcha.example.com/search', 'GET', 'subFrame'), { allow: false, reason: 'login-helper-path' })
-  // While the AI operates: refused as before (the helper's reason instead of the asset rule's).
-  assert.deepEqual(req(ai, 'https://captcha.example.com/recaptcha/api2/anchor?ar=1&k=x', 'GET', 'subFrame'), { allow: false, reason: 'ai-login-helper' })
-  assert.deepEqual(req(ai, 'https://captcha.example.com/recaptcha/api2/reload?k=x', 'POST', 'xhr'), { allow: false, reason: 'ai-login-helper' })
-  assert.deepEqual(req(ai, 'https://captcha.example.com/recaptcha/api.js', 'GET', 'xhr'), { allow: false, reason: 'ai-login-helper' })
-  // What the admin allowed as a read of parts stays allowed, in and out of the prefix, in both modes.
-  for (const s of [human, ai]) {
-    assert.deepEqual(req(s, 'https://captcha.example.com/images/logo.png', 'GET', 'image'), { allow: true })
-    assert.deepEqual(req(s, 'https://parts.example.com/recaptcha/releases/abc/recaptcha__ja.js', 'GET', 'script'), { allow: true })
-  }
-  // A host that is only an asset host keeps the asset rule alone.
-  assert.deepEqual(req(human, 'https://cdn.example.net/recaptcha/frame', 'GET', 'subFrame'), { allow: false, reason: 'asset-use' })
-  // Frames: the helper's frame in human mode only. The proxy: an asset host is DIRECT in both modes, as before.
-  assert.equal(windowNavigationAllowed(human, 'https://captcha.example.com/recaptcha/api2/anchor?k=1', false), true)
-  assert.equal(windowNavigationAllowed(ai, 'https://captcha.example.com/recaptcha/api2/anchor?k=1', false), false)
-  assert.equal(windowNavigationAllowed(human, 'https://parts.example.com/recaptcha/x', false), false)
-  for (const mode of ['human', 'ai'] as const) {
-    const find = new Function(`${browserProxyScript(overlap, 4321, proxyHelperHosts(state(mode)), mode === 'human')}; return FindProxyForURL`)() as (url: string, host: string) => string
-    assert.equal(find('https://captcha.example.com/', 'captcha.example.com'), 'DIRECT', mode)
-  }
+  assert.equal(allowed(state('human', { site: null }), 'https://captcha.example.com/recaptcha/api.js', 'GET', 'script'), false, 'a closed window')
 })
 
-test('a frame may navigate to a helper only in human mode, only a subframe, only a helper that may be framed, only under its prefix', () => {
-  const url = 'https://captcha.example.com/recaptcha/api2/anchor?k=1'
-  assert.equal(windowNavigationAllowed(state('human'), url, false), true)
-  assert.equal(windowNavigationAllowed(state('ai'), url, false), false, 'never while the AI operates')
-  assert.equal(windowNavigationAllowed(state('human'), url, true), false, 'never the main frame')
-  assert.equal(windowNavigationAllowed(state('human'), 'https://parts.example.com/recaptcha/x', false), false, 'not framed unless declared')
-  assert.equal(windowNavigationAllowed(state('human'), 'https://captcha.example.com/other', false), false)
-  assert.equal(windowNavigationAllowed(state('human'), 'http://captcha.example.com/recaptcha/x', false), false)
-  assert.equal(windowNavigationAllowed(state('human', { site: null }), url, false), false)
-  // The site's own rule still holds in both modes.
-  assert.equal(windowNavigationAllowed(state('ai'), 'https://manager.example.net/a', true), true)
-  assert.equal(windowNavigationAllowed(state('ai'), 'about:blank', false), true)
+test('a helper\'s host the admin also lists as an asset host: the asset rule\'s GET of parts stays allowed while the AI operates, nothing more', () => {
+  const overlap: BrowserSiteSetting = { ...site, assetHosts: [...site.assetHosts, FRAMED.host] }
+  const ai = state('ai', { site: overlap })
+  for (const kind of KINDS) {
+    const parts = ['GET', 'HEAD'].includes(kind.method) && ['script', 'stylesheet', 'font', 'image'].includes(kind.type)
+    assert.equal(allowed(ai, 'https://captcha.example.com/x', kind.method, kind.type), parts, `${kind.method} ${kind.type}`)
+  }
+  assert.equal(windowNavigationAllowed(ai, 'https://captcha.example.com/recaptcha/api2/anchor?k=1', false), false, 'never framed while the AI operates')
 })
 
 test('the proxy sends the helpers DIRECT in human mode only; in ai mode they go to the refusing proxy like any other host', () => {

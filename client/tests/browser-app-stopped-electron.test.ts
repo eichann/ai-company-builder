@@ -16,7 +16,7 @@ import { electronPath, skip } from './real-electron'
 
 const clientDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
 
-interface Result { error?: string; told: Record<string, string[] | null>; posts: string[]; windows: number }
+interface Result { error?: string; clean: boolean; told: Record<string, string[] | null>; posts: string[]; windows: number }
 let result: Result
 
 function freePort(): Promise<number> {
@@ -72,6 +72,10 @@ test('each thing the app stops is told once with the press that asked it, in fix
     なにもしない: null,
     '為替を読む（2回目）': null,
   })
+})
+
+test('a frame of another site in the page does not stop the AI: it is not loaded while the AI operates', { skip }, () => {
+  assert.equal(result.clean, true)
 })
 
 test('telling it lets nothing through: no window, no send', { skip }, () => {

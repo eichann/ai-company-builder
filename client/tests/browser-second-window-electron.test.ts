@@ -152,8 +152,8 @@ test('a number of a window that is gone presses nothing on the page shown now', 
   assert.equal(result.staleScreen, null, 'nor are its numbers drawn on a picture of that page')
 })
 
-test('the second window goes with the AI\'s use of the window, and with the window; the person\'s own page opens none', { skip }, () => {
-  assert.deepEqual([result.beforeLeave, result.afterLeave, result.human, result.afterClose], [2, 1, 1, 0])
+test('the second window goes with the AI\'s use of the window, and with the window; the person\'s own page opens one of theirs', { skip }, () => {
+  assert.deepEqual([result.beforeLeave, result.afterLeave, result.human, result.afterClose], [2, 1, 2, 0])
 })
 
 test('while the AI works, the site\'s own window lies behind every app\'s windows and never takes the keyboard, whoever opened the first and even when its page asks for the front; the person\'s own press shows it, still without the keyboard', { skip }, () => {

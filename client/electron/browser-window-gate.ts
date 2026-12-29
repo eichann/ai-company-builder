@@ -9,7 +9,7 @@
 // Both holders stay in this one file because they share the connection: who attaches, who detaches and what a detach means.
 // No Electron: the page comes in as the little that is used of it (`GatedPage`).
 import {
-  decideAiRead, decideAiWrite, hostForLog, isReadMethod, offSite, onSignInHost,
+  decideAiRead, decideAiWrite, hostForLog, isReadMethod, isReadPreflight, publicHostOf, offSite, onSignInHost,
   type BrowserReadDecider, type BrowserWindowMode, type BrowserWriteAttempt, type BrowserWriteDecider,
 } from '../shared/browser-operation'
 import {
@@ -156,7 +156,9 @@ export function createPageDebugger<Page extends GatedPage>(
     const seen = method === 'Network.requestWillBeSent' ? (params.request as { url?: unknown } | undefined)?.url
       : method === 'Page.frameNavigated' ? (params.frame as { url?: unknown } | undefined)?.url
         : method === 'Page.navigatedWithinDocument' ? params.url : undefined
-    if (typeof seen === 'string' && onSignInHost(state.signIns, seen)) { endForSignIn(); return }
+    // Another site's page as the window's own is never observed either.
+    const page = method === 'Page.navigatedWithinDocument' || (method === 'Page.frameNavigated' && !(params.frame as { parentId?: string } | undefined)?.parentId)
+    if (typeof seen === 'string' && (onSignInHost(state.signIns, seen) || (page && offSite(state, seen)))) { endForSignIn(); return }
     const observe = (o: BrowserRecordingObservation) => { try { r.observe(o) } catch { /* left out */ } }
     switch (method) {
       case 'Runtime.executionContextCreated': {
@@ -249,6 +251,12 @@ export function createPageDebugger<Page extends GatedPage>(
       return
     }
     const request = params.request as PausedRequest
+    // The question before a read of another host is no write: nothing is sent with it (`isReadPreflight`).
+    const other = publicHostOf(request.url)
+    if (other && other !== state.site?.host && !request.hasPostData && isReadPreflight(request.method, request.headers ?? {})) {
+      try { await contents.debugger.sendCommand('Fetch.continueRequest', { requestId }) } catch { /* the request or the window is gone */ }
+      return
+    }
     // A write run (step ⑤b): the page's write is held, never continued; the run decides, main sends it once or not at all.
     if (state.mode === 'ai' && !isReadMethod(request.method)) { try { gate?.onPageWrite?.() } catch { /* changes nothing */ } }
     const hold = state.site && state.mode === 'ai' && gate?.hold
@@ -514,7 +522,9 @@ export function createPageDebugger<Page extends GatedPage>(
         // The main frame's id now: a page already loaded navigates within itself (History API) before any new load.
         const tree = await dbg.sendCommand('Page.getFrameTree') as { frameTree?: { frame?: { id?: string } } }
         mainFrameId = tree.frameTree?.frame?.id ?? null
-        await dbg.sendCommand('Page.addScriptToEvaluateOnNewDocument', { source: BROWSER_RECORDING_SCRIPT, worldName: BROWSER_RECORDING_WORLD, runImmediately: true })
+        // In the site's own documents only: a frame of another host records nothing of what is typed in it.
+        const own = JSON.stringify(`https://${state.site!.host}`)
+        await dbg.sendCommand('Page.addScriptToEvaluateOnNewDocument', { source: `if (self.origin === ${own}) {\n${BROWSER_RECORDING_SCRIPT}\n}`, worldName: BROWSER_RECORDING_WORLD, runImmediately: true })
         await dbg.sendCommand('Network.enable', { maxPostDataSize: BROWSER_RECORDING_BODY_MAX })
         // A held window's sends are the page's own, never passed on by the site's background program: held and recorded as one.
         if (state.hold) await dbg.sendCommand('Network.setBypassServiceWorker', { bypass: true })

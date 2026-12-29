@@ -130,32 +130,22 @@ test('a domain the company operates is never another domain\'s part or helper, w
   assert.deepEqual(w.opened[0].site.loginHelpers, [])
 })
 
-test('a parts host from the company\'s setting is read-only: parts only, never a page, a frame, a fetch or a write; unregistered hosts never pass', () => {
+test('while the AI operates, a company\'s parts host is read only: no page, frame or write of it, and no login helper', () => {
   const w = world()
   w.browser.policyAnswered('c1', policy([site(SHOP)], [OWN]))
   const s = w.browser.siteNow('c1', SHOP) as BrowserWindowSite
-  for (const mode of ['human', 'ai'] as const) {
-    const state: BrowserWindowState = { site: s, mode, aiGateReady: mode === 'ai', helpers: s.loginHelpers }
-    const req = (url: string, resourceType: string, method = 'GET') => decideWindowRequest(state, { url, method, resourceType, fromWindow: true, pageFrame: true }).allow
-    assert.equal(req('https://img.example.net/a.png', 'image'), true, mode)
-    // Scripts only from the parts host the admin marked 「プログラムも読み込む」.
-    assert.equal(req('https://img.example.net/a.js', 'script'), false, `${mode}: a script from an unmarked parts host`)
-    assert.equal(req('https://js.example.net/a.js', 'script'), true, `${mode}: a marked host's script`)
-    assert.equal(req('https://js.example.net/a', 'xhr'), false, `${mode}: a marked host is still parts only`)
-    assert.equal(req('https://img.example.net/a.css', 'stylesheet', 'HEAD'), true, mode)
-    assert.equal(req('https://img.example.net/a', 'xhr'), false, `${mode}: a fetch`)
-    assert.equal(req('https://img.example.net/a', 'xhr', 'POST'), false, `${mode}: a write`)
-    assert.equal(req('https://img.example.net/a.png', 'image', 'POST'), false, `${mode}: a write`)
-    assert.equal(req('https://img.example.net/', 'mainFrame'), false, `${mode}: a page`)
-    assert.equal(req('https://img.example.net/', 'subFrame'), false, `${mode}: a frame`)
-    assert.equal(windowNavigationAllowed(state, 'https://img.example.net/', true), false, `${mode}: navigated as a page`)
-    assert.equal(windowNavigationAllowed(state, 'https://img.example.net/', false), false, `${mode}: framed`)
-    assert.equal(req('wss://img.example.net/', 'webSocket'), false, mode)
-    assert.equal(req('https://unlisted.example.net/a.png', 'image'), false, `${mode}: an unregistered host`)
-    // The login helper: only while a person logs in, under its path.
-    assert.equal(req('https://check.example.org/challenge/api/x.js', 'script'), mode === 'human', `${mode}: the helper`)
-    assert.equal(req('https://check.example.org/other/x.js', 'script'), false, `${mode}: outside the helper's path`)
-  }
+  const state: BrowserWindowState = { site: s, mode: 'ai', aiGateReady: true, helpers: s.loginHelpers }
+  const req = (url: string, resourceType: string, method = 'GET') => decideWindowRequest(state, { url, method, resourceType, fromWindow: true, pageFrame: true }).allow
+  assert.equal(req('https://img.example.net/a.png', 'image'), true)
+  assert.equal(req('https://img.example.net/a', 'xhr'), true, 'a read of the page')
+  assert.equal(req('https://img.example.net/a', 'xhr', 'POST'), false, 'a write')
+  assert.equal(req('https://img.example.net/a.png', 'image', 'POST'), false, 'a write')
+  assert.equal(req('https://img.example.net/', 'mainFrame'), false, 'a page')
+  assert.equal(req('https://img.example.net/', 'subFrame'), false, 'a frame')
+  assert.equal(windowNavigationAllowed(state, 'https://img.example.net/', true), false)
+  assert.equal(windowNavigationAllowed(state, 'https://img.example.net/', false), false)
+  assert.equal(req('wss://img.example.net/', 'webSocket'), false)
+  assert.equal(req('https://check.example.org/challenge/api/x.js', 'script'), false, 'the helper')
 })
 
 test('parts from the bundled declaration keep loading scripts as before (until step ⑦)', () => {

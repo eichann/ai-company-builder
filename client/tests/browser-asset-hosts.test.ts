@@ -79,7 +79,7 @@ test('the controller hands the window and the runner the declaration\'s asset ho
   assert.deepEqual(none.opened[0].site.assetHosts, [], 'nothing composed: nothing loads from elsewhere')
 })
 
-test('Lステップ 0.6.3 loads its images and icon fonts, and its trackers stay refused (the real run, 6c)', () => {
+test('Lステップ 0.6.3 loads its images and icon fonts, and nothing is sent to its trackers', () => {
   const browser = createBrowserConnectors([LSTEP_DECLARATION])('lstep', '0.6.3')
   assert.ok(browser)
   assert.deepEqual(browser.assetHosts, LSTEP_PARTS)
@@ -89,20 +89,15 @@ test('Lステップ 0.6.3 loads its images and icon fonts, and its trackers stay
   assert.deepEqual(browserAssetHosts([LSTEP_DECLARATION, LSTEP_DECLARATION.replace('id: lstep', 'id: lstepcopy')])(HOST), [])
 
   const site = browserWindowSite({ host: HOST, level: 'write', assetHosts: [] }, browser.assetHosts, false)
-  for (const mode of ['human', 'ai'] as const) {
-    const state: BrowserWindowState = { site, mode, aiGateReady: mode === 'ai', helpers: browser.loginHelpers }
-    const req = (url: string, resourceType: string, method = 'GET') => decideWindowRequest(state, { url, method, resourceType, fromWindow: true, pageFrame: true }).allow
-    assert.equal(req('https://fonts.googleapis.com/icon?family=Material+Icons', 'stylesheet'), true, mode)
-    assert.equal(req('https://fonts.gstatic.com/s/materialicons/v1/a.woff2', 'font'), true, mode)
-    assert.equal(req('https://profile.line-scdn.net/x.png', 'image'), true, mode)
-    // Parts only: never a frame, a fetch or a write on them.
-    assert.equal(req('https://fonts.googleapis.com/x', 'subFrame'), false, mode)
-    assert.equal(req('https://fonts.gstatic.com/x', 'xhr'), false, mode)
-    assert.equal(req('https://fonts.gstatic.com/x', 'xhr', 'POST'), false, mode)
-    for (const tracker of ['https://www.googletagmanager.com/gtm.js', 'https://sessions.bugsnag.com/', 'https://browser-intake-datadoghq.com/api/v2/rum', 'https://app.chatplus.jp/cp.js']) {
-      assert.equal(req(tracker, 'script'), false, `${mode} ${tracker}`)
-    }
-  }
+  const state: BrowserWindowState = { site, mode: 'ai', aiGateReady: true, helpers: browser.loginHelpers }
+  const req = (url: string, resourceType: string, method = 'GET') => decideWindowRequest(state, { url, method, resourceType, fromWindow: true, pageFrame: true }).allow
+  assert.equal(req('https://fonts.googleapis.com/icon?family=Material+Icons', 'stylesheet'), true)
+  assert.equal(req('https://fonts.gstatic.com/s/materialicons/v1/a.woff2', 'font'), true)
+  assert.equal(req('https://profile.line-scdn.net/x.png', 'image'), true)
+  // While the AI operates, never a frame or a write on another host.
+  assert.equal(req('https://fonts.googleapis.com/x', 'subFrame'), false)
+  assert.equal(req('https://fonts.gstatic.com/x', 'xhr', 'POST'), false)
+  for (const tracker of ['https://sessions.bugsnag.com/', 'https://browser-intake-datadoghq.com/api/v2/rum']) assert.equal(req(tracker, 'xhr', 'POST'), false, tracker)
 })
 
 test('asset hosts come only from a declaration this build carries and the approved list approves: pending, retired or another text lend none', () => {

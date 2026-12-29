@@ -1,7 +1,7 @@
 /**
  * A site's sign-in providers (「ログインの時に移る先」, shared/core/browser-sign-ins.ts): the company account screens a
- * site's login moves the window to. While a person operates the window its main page may move there, under the paths
- * the admin wrote, and come back; while the AI operates it nothing reaches them — refused before any other rule, so a
+ * site's login moves the window to. While a person operates the window they are reached as any public host is
+ * (browser-open-network.test.ts); while the AI operates it nothing reaches them — refused before any other rule, so a
  * provider that is also a part or helper somewhere never slips through; the window's composed site leaves out a
  * provider that overlaps what applies; the proxy sends them DIRECT in `human` mode only. Fictional hosts only.
  */
@@ -11,7 +11,7 @@ import type { BrowserSiteSetting } from '../../shared/core/browser-operation'
 import type { BrowserSignInProvider } from '../../shared/core/browser-sign-ins'
 import { parseAgentPolicy } from '../electron/services/agent-policy-store'
 import {
-  browserWindowSiteFrom, decideWindowRequest, onSignInHost, proxyHelperHosts, signInOf, windowNavigationAllowed,
+  browserWindowSiteFrom, decideWindowRequest, onSignInHost, proxyHelperHosts, signInOf,
   type BrowserWindowMode, type BrowserWindowState,
 } from '../shared/browser-operation'
 
@@ -24,35 +24,17 @@ const allowed = (s: BrowserWindowState, url: string, method: string, resourceTyp
   decideWindowRequest(s, { url, method, resourceType, fromWindow, pageFrame: true }).allow
 
 const KINDS = [
-  { type: 'mainFrame', method: 'GET' }, { type: 'mainFrame', method: 'POST' }, { type: 'mainFrame', method: 'PUT' },
-  { type: 'subFrame', method: 'GET' }, { type: 'subFrame', method: 'POST' }, { type: 'script', method: 'GET' },
-  { type: 'stylesheet', method: 'GET' }, { type: 'image', method: 'GET' }, { type: 'font', method: 'GET' },
-  { type: 'media', method: 'GET' }, { type: 'other', method: 'GET' }, { type: 'xhr', method: 'GET' },
-  { type: 'xhr', method: 'HEAD' }, { type: 'xhr', method: 'POST' }, { type: 'script', method: 'POST' },
-  { type: 'xhr', method: 'PUT' }, { type: 'xhr', method: 'DELETE' }, { type: 'ping', method: 'POST' },
-  { type: 'object', method: 'GET' }, { type: 'cspReport', method: 'POST' }, { type: 'webSocket', method: 'GET' },
+  { type: 'mainFrame', method: 'GET' }, { type: 'mainFrame', method: 'POST' }, { type: 'subFrame', method: 'GET' },
+  { type: 'script', method: 'GET' }, { type: 'image', method: 'GET' }, { type: 'xhr', method: 'GET' },
+  { type: 'xhr', method: 'POST' }, { type: 'xhr', method: 'DELETE' }, { type: 'ping', method: 'POST' }, { type: 'webSocket', method: 'GET' },
 ] as const
 
-/** What the window lets through to a provider in `human` mode, under its path, from the page (the rule as written down). */
-function expected(kind: typeof KINDS[number]): boolean {
-  if (kind.type === 'mainFrame') return kind.method === 'GET' || kind.method === 'POST'
-  if (kind.type === 'subFrame') return kind.method === 'GET'
-  if (kind.type === 'xhr' && kind.method === 'POST') return true
-  return ['GET', 'HEAD'].includes(kind.method) && ['script', 'stylesheet', 'image', 'font', 'xhr', 'media', 'other'].includes(kind.type)
-}
-
-test('a sign-in provider is reached only in human mode, only from the page, only under its paths — every case', () => {
-  const cases: Array<[string, boolean]> = [
-    [`https://${IDP.host}/common/oauth2/authorize?x=1`, true], [`https://${MFA.host}/verify/code`, true],
-    [`https://${MFA.host}/push/x`, true], [`https://${MFA.host}/admin/`, false], [`https://${MFA.host}/verify%2f..%2fadmin/`, false],
-  ]
-  for (const mode of ['human', 'ai'] as const) {
+test('while the AI operates nothing reaches a registered provider, whatever the kind; the person reaches it as any public host', () => {
+  for (const url of [`https://${IDP.host}/common/oauth2/authorize?x=1`, `https://${MFA.host}/verify/code`, `https://${MFA.host}/admin/`]) {
     for (const kind of KINDS) {
-      for (const [url, inPrefix] of cases) {
-        for (const fromWindow of [true, false]) {
-          const want = mode === 'human' && inPrefix && fromWindow && expected(kind)
-          assert.equal(allowed(state(mode), url, kind.method, kind.type, fromWindow), want, `${mode} ${kind.method} ${kind.type} ${url} page=${fromWindow}`)
-        }
+      for (const fromWindow of [true, false]) {
+        assert.equal(allowed(state('ai'), url, kind.method, kind.type, fromWindow), false, `ai ${kind.method} ${kind.type} ${url}`)
+        assert.equal(allowed(state('human'), url, kind.method, kind.type, fromWindow), true, `human ${kind.method} ${kind.type} ${url}`)
       }
     }
   }
@@ -67,21 +49,6 @@ test('in ai mode a provider is refused before every other rule, and says why', (
   for (const url of [`http://${IDP.host}/`, `https://${IDP.host}:8443/`, `https://u:p@${IDP.host}/`]) {
     assert.equal(allowed(state('human'), url, 'GET', 'mainFrame'), false, url)
   }
-})
-
-test('the main page may move to a provider (under its paths) in human mode only; never in ai mode; elsewhere as before', () => {
-  for (const mainFrame of [true, false]) {
-    assert.equal(windowNavigationAllowed(state('human'), `https://${IDP.host}/login`, mainFrame), true)
-    assert.equal(windowNavigationAllowed(state('human'), `https://${MFA.host}/verify/1`, mainFrame), true)
-    assert.equal(windowNavigationAllowed(state('human'), `https://${MFA.host}/other/`, mainFrame), false)
-    assert.equal(windowNavigationAllowed(state('ai'), `https://${IDP.host}/login`, mainFrame), false)
-    assert.equal(windowNavigationAllowed(state('human'), 'https://elsewhere.example/', mainFrame), false)
-    // Back to the site, as before.
-    assert.equal(windowNavigationAllowed(state('human'), `https://${site.host}/sso/callback`, mainFrame), true)
-  }
-  // Without providers, nothing changes: the main page stays on the site.
-  assert.equal(windowNavigationAllowed(state('human', { signIns: [] }), `https://${IDP.host}/login`, true), false)
-  assert.equal(windowNavigationAllowed(state('human', { signIns: undefined }), `https://${IDP.host}/login`, true), false)
 })
 
 test('the window\'s proxy sends the providers DIRECT in human mode only', () => {

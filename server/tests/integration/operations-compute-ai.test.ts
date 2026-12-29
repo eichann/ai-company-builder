@@ -62,13 +62,24 @@ const DEAL_STEPS = (named: boolean) => `
     for: { type: deal, state: open }
     start: ai_turn
     procedure: { default: steps/judge.md }
+    tools: ${named ? '[records, files_read, files_write]' : '[records]'}
+${named ? '    computes: [discount_approval]\n    programs: [join]\n' : ''}  byhand:
+    label: 人が始める
+    for: { type: deal, state: open }
+    start: person
+    procedure: { default: steps/judge.md }
     tools: [records]
-${named ? '    computes: [discount_approval]\n' : ''}  silent:
+${named ? '    programs: [join]\n' : ''}  silent:
     label: 記録だけ
     for: { type: deal, state: open }
     start: ai_turn
     procedure: { default: steps/judge.md }
     tools: [records]
+`
+// Both of its programs are declared; the step `judge` names one.
+const PROGRAMS = `programs:
+  join: { label: 結合, input: { files: { kind: files } }, function: programs/join.js }
+  other: { label: ほか, input: { files: { kind: files } }, function: programs/join.js }
 `
 const RANKING = 'function compute(input, rows) {\n  return { order: rows.deal.map(r => ({ deal: r.id })) }\n}\n'
 
@@ -139,9 +150,11 @@ function shelve(version: string, named: boolean): void {
   const dir = join(shelfDir, `sample-flow@${version}`)
   cpSync(FIXTURE, dir, { recursive: true })
   writeFileSync(join(dir, 'plugin.yaml'), readFileSync(join(dir, 'plugin.yaml'), 'utf8').replace('version: 0.2.0', `version: ${version}`)
-    .replace('\nui:\n  bridge: 1\n', `${DEAL_STEPS(named)}${DISCOUNT}\nui:\n  bridge: 3\n`))
+    .replace('\nui:\n  bridge: 1\n', `${DEAL_STEPS(named)}${DISCOUNT}${PROGRAMS}\nui:\n  bridge: 3\n`))
   mkdirSync(join(dir, 'functions'))
   writeFileSync(join(dir, 'functions', 'ranking.js'), RANKING)
+  mkdirSync(join(dir, 'programs'))
+  writeFileSync(join(dir, 'programs', 'join.js'), 'async function main() { return { files: [] } }\n')
   writeFileSync(join(dir, 'steps', 'judge.md'), '# judge\n')
 }
 
@@ -270,6 +283,29 @@ describe('ふつうの相談の AI は、本人が使っている業務の計算
       outputs: [{ name: 'needs_approval', kind: 'boolean' }, { name: 'approver', kind: 'text', label: '承認する人' }],
     })
     expect(of('sample-match')).toMatchObject([{ name: 'unmatched', readsRecords: true, outputs: [{ name: 'count', kind: 'number' }, { name: 'bills', kind: 'list', of: { bill: 'record', reason: 'text' } }] }])
+  })
+
+  it('プログラムは、相談には全部、手順にはその手順が名指しした物だけ出る（名指しの無い手順には出ない）', async () => {
+    const listed = async (token: string) => ((await http({ token, method: 'GET', path: '/api/records-ai/plugins' })).body.data.plugins as Json[])
+      .find(p => p.id === 'sample-flow')?.programs?.map((c: Json) => [c.name, c.version, c.file]) ?? []
+    expect(await listed(await tokenOf(member))).toEqual([['join', '0.6.0', 'programs/join.js'], ['other', '0.6.0', 'programs/join.js']])
+    expect(await listed(await tokenOf(member, 'sample-flow__judge'))).toEqual([['join', '0.6.0', 'programs/join.js']])
+    expect(await listed(await tokenOf(member, 'sample-flow__silent'))).toEqual([])
+    // A person's step run by itself (a run, nobody there) without the file tools: none.
+    expect(await listed(await tokenOf(member, 'sample-flow__byhand'))).toEqual([])
+  })
+
+  it('プログラムは、読むだけの相談には出ず、回が無くなった後にも出ない', async () => {
+    const names = async (token: string) => (((await http({ token, method: 'GET', path: '/api/records-ai/plugins' })).body.data?.plugins ?? []) as Json[])
+      .find(p => p.id === 'sample-flow')?.programs?.map((c: Json) => c.name) ?? []
+    const read = await http({ user: member.userId, method: 'POST', path: `/api/companies/${CO}/me/record-tokens`, body: { conversationId: 'conv-ca-read', agent: 'codex', scope: 'read' } })
+    expect(read.status, JSON.stringify(read.body)).toBe(201)
+    expect(await names(read.body.data.token)).toEqual([])
+    const run = await tokenOf(member, 'sample-flow__judge', deals[1])
+    expect(await names(run)).toEqual(['join'])
+    // The run is over: its token is offered none.
+    db.prepare("DELETE FROM ai_runs WHERE company_id = ? AND step = 'sample-flow__judge'").run(CO)
+    expect(await names(run)).toEqual([])
   })
 
   it('プラグインのほかの操作は、この口からは開かない', async () => {

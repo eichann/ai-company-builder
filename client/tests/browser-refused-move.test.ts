@@ -15,15 +15,13 @@ const STATE = {
   helpers: [{ host: 'helper.test', pathPrefix: '/check/', frame: true, post: true }],
 }
 const SECRETS = '/path-SECRET/x?token=QUERY-SECRET#FRAGMENT-SECRET'
-const said = (url: string, onSignIn = false) => refusedMoveWords(STATE, url, onSignIn)
+const said = (url: string) => refusedMoveWords(STATE, url)
 
-void test('an unregistered host is named, on a sign-in page and from the site, and nothing else of the address is said', () => {
-  for (const onSignIn of [true, false]) {
-    const words = said(`https://Other.Example.com.${SECRETS}`, onSignIn)
-    assert.match(words, /「other\.example\.com」へ移ろうとした/)
-    assert.match(words, /足してもらって/)
-    assert.doesNotMatch(words, /SECRET|token|path|https/i)
-  }
+void test('another host is named, and nothing else of the address is said', () => {
+  const words = said(`https://Other.Example.com.${SECRETS}`)
+  assert.match(words, /別のアドレス「other\.example\.com」へ移ろうとした/)
+  assert.doesNotMatch(words, /SECRET|token|path|https|登録/i)
+  assert.match(said(`https://files.office.lan${SECRETS}`), /「files\.office\.lan」は、この PC や社内のネットワークの中/)
 })
 
 void test('a host in other letters is shown as punycode; a very long one keeps its end', () => {
@@ -35,16 +33,13 @@ void test('a host in other letters is shown as punycode; a very long one keeps i
   assert.equal(words.includes('a'.repeat(10)), false)
 })
 
-void test('where adding the host would not let the move through, the words do not ask for it', () => {
+void test('an address of another shape is not named; the site\'s own host outside its limit is said as that', () => {
   for (const url of [`http://other.test${SECRETS}`, `https://other.test:8443${SECRETS}`, `https://name:pass-SECRET@other.test/`, `custom-app://open${SECRETS}`, 'https://127.0.0.1/', 'not an address']) {
-    assert.doesNotMatch(said(url), /足して|other\.test|SECRET|127/, url)
+    assert.doesNotMatch(said(url), /other\.test|SECRET|127/, url)
   }
-  assert.doesNotMatch(said(`https://op.test/outside${SECRETS}`), /足して|登録していない|SECRET/)
-  const outside = said(`https://idp.test/elsewhere${SECRETS}`, true)
-  assert.match(outside, /「idp\.test」の、登録した範囲の外/)
-  assert.doesNotMatch(outside, /登録していないアドレス|SECRET|elsewhere/)
-  const parts = { ...STATE, site: { ...STATE.site!, assetHosts: ['parts.test'] } }
-  for (const host of ['parts.test', 'helper.test']) assert.doesNotMatch(refusedMoveWords(parts, `https://${host}/`, true), /足して|登録していないアドレス/, host)
+  const outside = said(`https://op.test/outside${SECRETS}`)
+  assert.match(outside, /範囲の外/)
+  assert.doesNotMatch(outside, /SECRET/)
 })
 
 /** A window as the person opened it, with what it told them: `boxes` over the window, `notices` without taking the front. */
@@ -55,14 +50,15 @@ async function window() {
   const w = await opened({}, { notify: (_title, words) => { notices.push(words) } })
   return { ...w, boxes, notices }
 }
-const UNREGISTERED = `https://unregistered.test${SECRETS}`
+/** A move the person's window still refuses: a name inside a network. */
+const UNREGISTERED = `https://unregistered.lan${SECRETS}`
 
 void test('the first load redirected away: the notification names the host, and so does a box once the person is in the window, once', async () => {
   const w = await window()
   w.contents.url = ''
   assert.equal(w.contents.tells('will-redirect', { url: UNREGISTERED, isMainFrame: true }), true)
   assert.equal(w.notices.length, 1)
-  assert.match(w.notices[0], /「unregistered\.test」/)
+  assert.match(w.notices[0], /「unregistered\.lan」/)
   assert.deepEqual(w.boxes, [], 'not over a window the person is not in')
   w.win.isFocused = () => true
   w.win.emit('focus')
@@ -91,18 +87,7 @@ void test('a move a page of the site starts itself is told too when it leaves fo
   assert.deepEqual(w.boxes, [])
   assert.equal(w.contents.tells('will-frame-navigate', { url: UNREGISTERED, isMainFrame: true }), true)
   assert.equal(w.boxes.length, 1)
-  assert.match(w.boxes[0], /このサイトが、登録していないアドレス「unregistered\.test」/)
-  assert.doesNotMatch(w.boxes[0], /SECRET/)
-  w.window.close()
-})
-
-void test('refused on a sign-in page: the words are the login\'s and name the host', async () => {
-  const w = await window()
-  w.contents.url = 'https://idp.test/login/start?state=SECRET'
-  w.win.isFocused = () => true
-  w.contents.tells('will-frame-navigate', { url: UNREGISTERED, isMainFrame: true })
-  assert.equal(w.boxes.length, 1)
-  assert.match(w.boxes[0], /ログインの途中で、登録していないアドレス「unregistered\.test」/)
+  assert.match(w.boxes[0], /「unregistered\.lan」は、この PC や社内のネットワークの中/)
   assert.doesNotMatch(w.boxes[0], /SECRET/)
   w.window.close()
 })
@@ -111,11 +96,11 @@ void test('a second refusal right after the first: the person gets to the latest
   const w = await window()
   w.contents.url = 'https://op.test/login'
   w.contents.tells('will-frame-navigate', { url: 'http://first.example.com/', isMainFrame: true })
-  w.contents.tells('will-frame-navigate', { url: 'https://second.example.com/', isMainFrame: true })
+  w.contents.tells('will-frame-navigate', { url: 'https://second.office.lan/', isMainFrame: true })
   assert.equal(w.notices.length, 1, 'one notification')
   w.win.isFocused = () => true
   w.win.emit('focus')
   assert.equal(w.boxes.length, 1)
-  assert.match(w.boxes[0], /second\.example\.com/)
+  assert.match(w.boxes[0], /second\.office\.lan/)
   w.window.close()
 })
