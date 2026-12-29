@@ -17,6 +17,7 @@ import { gitBrowserSkillWriter } from '../adapters/browser-skill-writer'
 import { sqliteBrowserBlockedHostRepository } from '../adapters/sqlite/browser-blocked-hosts'
 import { sqliteBrowserLineExecutionLookup } from '../adapters/sqlite/browser-lines'
 import { sqliteBrowserExecutionLookup } from '../adapters/sqlite/browser-plans'
+import { sqliteBrowserReadSendRepository } from '../adapters/sqlite/browser-read-sends'
 import { sha256TokenDigest, systemMonotonicClock } from '../adapters/system'
 import type { AgentBrowserRepository } from '../ports/agent-browser'
 import type { BrowserOpenedListSource } from '../ports/browser-lines'
@@ -56,6 +57,8 @@ export interface AgentBrowserWiringDeps {
   push: Push
   /** 「使える人」 (built later: `wireBrowser`); called only after construction. */
   siteGrants: () => ReturnType<typeof createBrowserSiteGrants>
+  /** This PC's check (built later: `wireBrowser`); called only after construction. */
+  devices: () => ReturnType<typeof createBrowserDeviceService>['gate']
 }
 
 export function wireAgentBrowser(deps: AgentBrowserWiringDeps): AgentBrowser {
@@ -72,6 +75,11 @@ export function wireAgentBrowser(deps: AgentBrowserWiringDeps): AgentBrowser {
       repo: sqliteBrowserBlockedHostRepository(conn), companyData: shared.companyData,
       mayUse: (member, site) => deps.siteGrants().allows(member, site, 'read'),
       noticesChanged: noticesChanged(shared, push),
+    },
+    readSends: {
+      repo: sqliteBrowserReadSendRepository(conn),
+      mayUse: (member, site) => deps.siteGrants().allows(member, site, 'read'),
+      devices: deps.devices,
     },
   })
 }
@@ -135,6 +143,7 @@ export function wireBrowser(deps: BrowserWiringDeps) {
     noticesChanged: tellChanged,
   })
   const browserBlockedHosts = agentBrowser.blockedHosts
+  const browserReadSends = agentBrowser.readSends
   // Writes within frames (agent-browser.md "Writes within frames"): the frames from an approved Skill or the card's plan.
   const browserFrames = createBrowserFrameService({
     ...shared, monotonic: systemMonotonicClock, tokenDigest: sha256TokenDigest, skills: browserSkills, drafts: browserSkillDrafts, devices: browserDevices.gate, siteGrants: browserSiteGrants,
@@ -187,7 +196,7 @@ export function wireBrowser(deps: BrowserWiringDeps) {
 
   return {
     browserPlans, browserLines, browserSiteGrants, browserDevices, browserRecordings, browserSkillDrafts, browserAccessRequests, browserSkills,
-    browserBlockedHosts, browserRuns, browserFrames,
+    browserBlockedHosts, browserReadSends, browserRuns, browserFrames,
   }
 }
 

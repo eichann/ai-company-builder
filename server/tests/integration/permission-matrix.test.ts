@@ -152,6 +152,8 @@ interface World {
     browserDevice: string
     /** A 「ブラウザ操作」 recording the other company's member sent (agent-browser.md "Recording"). */
     browserRecording: string
+    /** A read send the other company's member kept (services/browser-read-sends.ts). */
+    browserReadSend: string
     /** A Skill draft the other company's member made from their recording (agent-browser.md "A Skill's draft from a recording"). */
     browserSkillDraft: string
     browserSkillRequest: string
@@ -1009,6 +1011,11 @@ const MATRIX: Row[] = [
   r('GET /api/companies/:companyId/browser-recordings', w => ({ path: `${C(w)}/browser-recordings` }), MEMBERS),
   r('GET /api/companies/:companyId/browser-recordings/:recordingId', w => ({ path: `${C(w)}/browser-recordings/${NO_SUCH_RECORDING}` }), [404, 404, 404, 404, 404, 401]),
   r('DELETE /api/companies/:companyId/browser-recordings/:recordingId', w => ({ path: `${C(w)}/browser-recordings/${NO_SUCH_RECORDING}` }), [404, 404, 404, 404, 404, 401]),
+  // The sends a member showed for reading (services/browser-read-sends.ts): anyone keeps their own (the body's shape comes
+  // first) and lists (an owner / admin everyone's); one that is not theirs to delete is not found.
+  r('POST /api/companies/:companyId/agent-browser/read-sends', w => ({ path: `${C(w)}/agent-browser/read-sends`, body: { x: 1 } }), [400, 400, 400, 400, 404, 401]),
+  r('GET /api/companies/:companyId/agent-browser/read-sends', w => ({ path: `${C(w)}/agent-browser/read-sends` }), MEMBERS),
+  r('DELETE /api/companies/:companyId/agent-browser/read-sends/:id', w => ({ path: `${C(w)}/agent-browser/read-sends/brs_none` }), [404, 404, 404, 404, 404, 401]),
   // A Skill's draft from the member's own recordings (agent-browser.md "A Skill's draft from a recording"): every member
   // their own; nobody else's, owners and admins included.
   r('GET /api/companies/:companyId/browser-skill-drafts', w => ({ path: `${C(w)}/browser-skill-drafts` }), MEMBERS),
@@ -1397,6 +1404,7 @@ const CROSS: CrossRow[] = [
   x('POST /api/companies/:companyId/browser-devices/:deviceId/revoke', (w, id) => ({ path: `${C(w)}/browser-devices/${id}/revoke` }), w => w.other.browserDevice, NO_SUCH_DEVICE),
   x('GET /api/companies/:companyId/browser-recordings/:recordingId', (w, id) => ({ path: `${C(w)}/browser-recordings/${id}` }), w => w.other.browserRecording, NO_SUCH_RECORDING),
   x('DELETE /api/companies/:companyId/browser-recordings/:recordingId', (w, id) => ({ path: `${C(w)}/browser-recordings/${id}` }), w => w.other.browserRecording, NO_SUCH_RECORDING),
+  x('DELETE /api/companies/:companyId/agent-browser/read-sends/:id', (w, id) => ({ path: `${C(w)}/agent-browser/read-sends/${id}` }), w => w.other.browserReadSend, 'brs_none'),
   // Another company's recording named to make a draft from: the same 404 as a recording that exists nowhere.
   // Another company's record named in a nudge: the same 404 as a record that exists nowhere.
   xBody('POST /api/companies/:companyId/records/topics', (w, id) => ({ path: `${C(w)}/records/topics`, body: { ids: [id] } }), w => w.other.record, 'deal-nosuch01'),
@@ -1781,6 +1789,9 @@ async function seed(): Promise<World> {
   // A 「ブラウザ操作」 recording the other company's member sent (rows as adapters/sqlite/browser-recordings.ts writes them).
   db.prepare(`INSERT INTO browser_recordings (company_id, id, user_id, domain, lines, content, created_at, delete_at) VALUES (?, ?, ?, 'shop.example.test', 1, '{}', ?, '2100-01-01T00:00:00.000Z')`)
     .run(other, OTHER_RECORDING, otherMember, expires)
+  // A read send the other company's member kept (rows as adapters/sqlite/browser-read-sends.ts writes them).
+  db.prepare(`INSERT INTO browser_read_sends (id, company_id, user_id, site, within_key, host, path, rule, shape_key, created_at)
+    VALUES ('brs_other', ?, ?, 'shop.example.test', '[]', 'data.example.test', '/x', '{}', 'k', ?)`).run(other, otherMember, expires)
   // A Skill draft the other company's member made (rows as adapters/sqlite/browser-skill-drafts.ts writes them).
   db.prepare(`INSERT INTO browser_skill_drafts (company_id, id, user_id, name, domain, recording_ids, base_declaration, base_notes, declaration, steps, version, tried_version, created_at, updated_at, delete_at)
     VALUES (?, ?, ?, 'draft-other', 'shop.example.test', ?, 'x', '{}', 'x', '', ?, NULL, ?, ?, '2100-01-01T00:00:00.000Z')`)
@@ -1898,6 +1909,7 @@ async function seed(): Promise<World> {
       browserRequest: OTHER_REQUEST,
       browserDevice: OTHER_DEVICE,
       browserRecording: OTHER_RECORDING,
+      browserReadSend: 'brs_other',
       browserSkillDraft: OTHER_DRAFT,
       browserSkillRequest: OTHER_SKILL_REQUEST,
       browserAccessRequest: OTHER_ACCESS_REQUEST,
