@@ -71,6 +71,8 @@ const MACOS = {
   'tests/pdf-pages-electron.test.ts': 'launches the real Electron app, which needs a display',
   // A held page write when the window's DevTools connection goes (agent-browser.md "Writes within frames, in the app"): same reason.
   'tests/browser-write-detach-electron.test.ts': 'launches the real Electron app, which needs a display',
+  // What a send to another host shows each place that can judge it: only Chromium's own network says so.
+  'tests/browser-cross-host-send-electron.test.ts': 'launches the real Electron app, which needs a display',
   // A file a site hands out, received or refused by the window: same reason.
   'tests/browser-receive-electron.test.ts': 'launches the real Electron app, which needs a display',
   // A page still loading while its form's send is held answers no question: only a real window shows it.
