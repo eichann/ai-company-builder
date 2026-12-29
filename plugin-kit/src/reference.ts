@@ -48,11 +48,14 @@ export const EXAMPLE_PLUGIN: Doc = {
     tone: { label: '文面', kind: 'choice', options: ['formal', 'casual'], option_labels: { formal: '丁寧' }, default: 'formal' },
     mail: { label: 'メール', kind: 'connector', connector_role: 'mail.send' },
   },
-  steps: { draft: { label: '下書き', for: { type: 'order', state: 'drafting' }, start: 'ai_turn', procedure: { default: 'steps/draft.md', overridable: true }, tools: ['records', 'outbound_draft', 'approvals'], connector_roles: ['mail.send'], actions: ['task.set_due'], creates: ['task'], computes: ['by_table'], sends: SENDS_EXAMPLE, opens_on: { minutes_read: { field: 'meeting' } } }, morning: { label: '朝の見直し', when: { every: 'day', at: '08:00', business_days_only: true }, missed: 'skip', start: 'ai_turn', procedure: { default: 'steps/draft.md' }, tools: ['records'], actions: [], creates: ['task'], site_reads: [{ skill: 'delivery-check', site: 'supplier.example.com', record: 'order', takes: { code: 'note' }, gives: { arrives_on: 'due' } }], runs_as: [{ type: 'role', id: 'approver' }] }, thank: { label: 'お礼', for: { type: 'order', state: 'drafting' }, start: 'ai_turn', procedure: { default: 'steps/draft.md' }, tools: ['records', 'outbound_draft'], actions: [], sends: [{ slot: 'thanks', kind: 'mail' }], on_sent: 'finish' }, apply: { label: '申請', for: { type: 'order', state: 'drafting' }, start: 'person', procedure: { default: 'steps/draft.md', overridable: false }, tools: ['records'], browser_skills: ['ringi-apply'], on_result: { done: 'finish' } } },
+  steps: { draft: { label: '下書き', for: { type: 'order', state: 'drafting' }, start: 'ai_turn', procedure: { default: 'steps/draft.md', overridable: true }, tools: ['records', 'outbound_draft', 'approvals'], connector_roles: ['mail.send'], actions: ['task.set_due'], creates: ['task'], computes: ['by_table'], programs: ['join'], sends: SENDS_EXAMPLE, opens_on: { minutes_read: { field: 'meeting' } } }, morning: { label: '朝の見直し', when: { every: 'day', at: '08:00', business_days_only: true }, missed: 'skip', start: 'ai_turn', procedure: { default: 'steps/draft.md' }, tools: ['records'], actions: [], creates: ['task'], site_reads: [{ skill: 'delivery-check', site: 'supplier.example.com', record: 'order', takes: { code: 'note' }, gives: { arrives_on: 'due' } }], runs_as: [{ type: 'role', id: 'approver' }] }, thank: { label: 'お礼', for: { type: 'order', state: 'drafting' }, start: 'ai_turn', procedure: { default: 'steps/draft.md' }, tools: ['records', 'outbound_draft'], actions: [], sends: [{ slot: 'thanks', kind: 'mail' }], on_sent: 'finish' }, apply: { label: '申請', for: { type: 'order', state: 'drafting' }, start: 'person', procedure: { default: 'steps/draft.md', overridable: false }, tools: ['records'], browser_skills: ['ringi-apply'], on_result: { done: 'finish' } } },
   hands: { bridge: { order: { fields: ['note'], create: { fields: ['note'], links: ['customer'], state: 'open', place: 'company' } } } },
   compute: {
     by_table: { label: '表', description: '見本', input: { rate: { kind: 'number', label: '率' } }, output: { ok: { kind: 'boolean', label: '可否' } }, table: { rows: [{ when: { rate: { gt: 1 } }, then: { ok: true }, note: '見本' }], otherwise: { ok: false } } },
     by_function: { label: '関数', output: { list: { kind: 'list', of: { score: 'number' } } }, reads: ['order'], function: 'functions/list.js' },
+  },
+  programs: {
+    join: { label: '結合', description: '見本', input: { files: { kind: 'files', label: 'ファイル' } }, function: 'programs/join.js' },
   },
   ui: {
     bridge: 1, app: 1, tab: { label: '見本', icon: 'ClipboardList', entry: 'ui/index.html' }, peek: { implements: 'work', state_group: 'mine' },
@@ -207,6 +210,8 @@ export const PLACES: readonly Place[] = [
   { id: 'step_procedure', file: 'plugin', title: 'steps.<手順>.procedure', at: [['steps', 'draft', 'procedure']] },
   { id: 'step_send', file: 'plugin', title: 'steps.<手順>.sends[]', at: [['steps', 'draft', 'sends', 0], ['steps', 'draft', 'sends', 1]] },
   { id: 'state_point', file: 'plugin', title: 'steps.<手順>.for と upgrade.at[]', at: [['steps', 'draft', 'for'], ['upgrade', 'at', 0]] },
+  { id: 'program', file: 'plugin', title: 'programs.<プログラム>', at: [['programs', 'join']] },
+  { id: 'program_input', file: 'plugin', title: 'programs.<プログラム>.input.<名前>', at: [['programs', 'join', 'input', 'files']] },
   { id: 'compute', file: 'plugin', title: 'compute.<関数>', at: [['compute', 'by_table'], ['compute', 'by_function']] },
   { id: 'compute_input', file: 'plugin', title: 'compute.<関数>.input.<名前>', at: [['compute', 'by_table', 'input', 'rate']] },
   { id: 'compute_output', file: 'plugin', title: 'compute.<関数>.output.<名前>', at: [['compute', 'by_table', 'output', 'ok'], ['compute', 'by_function', 'output', 'list']] },

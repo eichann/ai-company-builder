@@ -5,8 +5,9 @@
 
 import path from 'path'
 import { pathToFileURL } from 'url'
-import { app, BrowserWindow, dialog, nativeImage, net, Notification, powerMonitor, powerSaveBlocker, protocol, safeStorage, screen, session, shell, type Session, type WebContents, type WebFrameMain, type WebPreferences } from 'electron'
+import { app, utilityProcess, BrowserWindow, dialog, nativeImage, net, Notification, powerMonitor, powerSaveBlocker, protocol, safeStorage, screen, session, shell, type Session, type WebContents, type WebFrameMain, type WebPreferences } from 'electron'
 import type { AllowedRoots } from './allowed-roots'
+import type { ProgramProcess } from './features/plugins/program-process'
 import { localFileTarget, localVideoTarget, videoFileResponse } from './local-file-protocol'
 import { MEDIA_SCHEME } from '../shared/video-files'
 import { isPluginAddress, PLUGIN_SCHEME, pluginFrameNavigationAllowed } from '../shared/plugin-bridge'
@@ -643,4 +644,25 @@ export function serveLocalFiles(roots: AllowedRoots): void {
     }
     return videoFileResponse(resolved, request.headers.get('range'))
   })
+}
+
+/**
+ * The process one run of a plugin's program happens in (features/plugins/program-process.ts): a utility process with an
+ * empty environment. Its memory is what the OS counts for it (macOS has no per-process memory limit to set).
+ */
+export function forkProgramProcess(entry: string): ProgramProcess {
+  const child = utilityProcess.fork(entry, [], { env: {}, stdio: 'ignore', serviceName: 'ACB plugin program', execArgv: ['--max-old-space-size=256'] })
+  let spawned = false
+  const waiting: unknown[] = []
+  child.once('spawn', () => { spawned = true; for (const m of waiting.splice(0)) child.postMessage(m) })
+  return {
+    send: job => { if (spawned) child.postMessage(job); else waiting.push(job) },
+    onMessage: listener => { child.on('message', listener) },
+    onExit: listener => { child.once('exit', listener) },
+    kill: () => { if (spawned) child.kill(); else child.once('spawn', () => child.kill()) },
+    memoryBytes: () => {
+      const of = app.getAppMetrics().find(m => m.pid === child.pid)
+      return of ? of.memory.workingSetSize * 1024 : null
+    },
+  }
 }
