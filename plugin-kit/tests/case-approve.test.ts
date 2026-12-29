@@ -5,15 +5,17 @@
  * approves those that passed the test company; the command never runs in CI.
  */
 import { strict as assert } from 'node:assert'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs'
 import { request } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
-import { answerOf, serveApprovePage, type ShownCase } from '../src/case-approve-page'
+import { answerOf, pageHtml, serveApprovePage, stepLine, type ShownCase } from '../src/case-approve-page'
 import { casesApproveCommand } from '../src/case-approve-command'
 import { approveCases, keepNotes, withApproval } from '../src/real/case-approve'
 import { caseFingerprint, parseCase } from '../src/real/cases'
+import { checkCaseFolder } from '../src/real/case-folder'
+import { readCases } from '../src/real/run-cases'
 
 const roots: string[] = []
 after(() => { for (const r of roots) rmSync(r, { recursive: true, force: true }) })
@@ -137,4 +139,81 @@ test('never in CI: a person approves at their own screen', async () => {
   const dir = folder({ 'a.yaml': CASE })
   try { assert.equal(await casesApproveCommand('x@0.1.0', dir, 'x.json', '0.1.0'), 2) } finally { if (before === undefined) delete process.env.CI; else process.env.CI = before }
   assert.equal(existsSync(join(dir, '.notes')), false)
+})
+
+const SAYS = '16%の値引きを頼んだ → 部長の承認が要ると出る'
+const WITH_EXAMPLE = `name: 値引き\nkind: example\nexample:\n  says: ${SAYS}\n  story: { id: 値引きの決め方, version: 3 }\n  start: p.sample.json\nsteps:\n${STEPS}`
+/** A plugin's folder: its cases, and the sample company (with the company's own mapping) beside them. */
+function tied(text = WITH_EXAMPLE) {
+  const root = mkdtempSync(join(tmpdir(), 'acb-kit-tied-'))
+  roots.push(root)
+  const dir = join(root, 'acceptance')
+  mkdirSync(dir)
+  const put = (name: string, t: string) => writeFileSync(join(root, name), t)
+  put('p.sample.json', JSON.stringify({ people: [], records: [{ id: 'deal-000001', fields: { amount: 1 } }], real: { mapping: 'm.yaml' } }))
+  put('m.yaml', 'deal: {}\n')
+  put('acceptance/a.yaml', text)
+  const now = () => { const p = readCases(dir)[0].parsed; assert.ok(p.ok, JSON.stringify(p)); return p.value }
+  return { dir, put, now, approve: () => approveCases(dir, [{ file: 'a.yaml', fingerprint: now().fingerprint }], '山田', '2026-12-29')[0] }
+}
+
+test('例のあるケースの承認は、手順・例の文・説明の版・見本の会社のどれかが変わると、認め直しになる', () => {
+  const changes: Array<[string, (f: ReturnType<typeof tied>, text: string) => void]> = [
+    ['steps', (f, t) => f.put('acceptance/a.yaml', t.replace('discount_rate: 16', 'discount_rate: 17'))],
+    ['says', (f, t) => f.put('acceptance/a.yaml', t.replace('部長の', '課長の'))],
+    ['story version', (f, t) => f.put('acceptance/a.yaml', t.replace('version: 3', 'version: 4'))],
+    ['story', (f, t) => f.put('acceptance/a.yaml', t.replace('id: 値引きの決め方', 'id: ほかの説明'))],
+    ['the example taken away', (f, t) => f.put('acceptance/a.yaml', t.replace(/example:\n(?: {2}.*\n)+/, ''))],
+    ['a starting value', f => f.put('p.sample.json', JSON.stringify({ people: [], records: [{ id: 'deal-000001', fields: { amount: 2 } }], real: { mapping: 'm.yaml' } }))],
+    ['the company\'s mapping', f => f.put('m.yaml', 'deal: { import: {} }\n')],
+  ]
+  for (const [what, change] of changes) {
+    const f = tied()
+    assert.deepEqual(f.approve(), { file: 'a.yaml', ok: true })
+    assert.equal(f.now().approval, 'approved')
+    change(f, readFileSync(join(f.dir, 'a.yaml'), 'utf8'))
+    assert.equal(f.now().approval, 'changed', what)
+    assert.equal(checkCaseFolder(f.dir, null).problems.length, 1, what)
+    assert.equal(f.approve().ok, true, `${what}: approved again`)
+    assert.equal(f.now().approval, 'approved', what)
+  }
+})
+
+test('見本のファイルの改行と字下げだけなら認め直しにならず、並び順が変われば認め直し（どちらを先に読むかで値が変わりうる）', () => {
+  const f = tied()
+  f.approve()
+  f.put('p.sample.json', JSON.stringify(JSON.parse(readFileSync(join(f.dir, '..', 'p.sample.json'), 'utf8')), null, 2))
+  assert.equal(f.now().approval, 'approved')
+  f.put('p.sample.json', JSON.stringify({ real: { mapping: 'm.yaml' }, records: [{ id: 'deal-000001', fields: { amount: 1 } }], people: [] }))
+  assert.equal(f.now().approval, 'changed')
+})
+
+test('見せた後で見本が変わった例は認められず、見本を読めない例・確かめていない例は承認済みにならない', () => {
+  const f = tied()
+  const { fingerprint } = f.now()
+  f.put('p.sample.json', '{"people":[],"records":[]}')
+  assert.equal(approveCases(f.dir, [{ file: 'a.yaml', fingerprint }], '山田', '2026-12-29')[0].ok, false)
+  assert.equal(readFileSync(join(f.dir, 'a.yaml'), 'utf8'), WITH_EXAMPLE)
+  f.put('p.sample.json', 'not json')
+  assert.equal(readCases(f.dir)[0].parsed.ok, false)
+  // Nobody looked at the start: even an approval written of exactly that is not taken.
+  const unread = parseCase('a.yaml', withApproval(WITH_EXAMPLE, { by: '山田', on: '2026-12-29', fingerprint: fp(WITH_EXAMPLE) }))
+  assert.ok(unread.ok)
+  assert.equal(unread.value.approval, 'changed')
+})
+
+test('例の書き方が足りない・余る・フォルダの外の見本を指すものは断る', () => {
+  for (const [from, to] of [['  says: ' + SAYS + '\n', ''], ['version: 3', 'version: 0'], ['start: p.sample.json', 'start: ../p.sample.json'], ['version: 3', 'version: 3, more: x']] as const) {
+    const p = parseCase('a.yaml', WITH_EXAMPLE.replace(from, to))
+    assert.match(p.ok ? '' : p.problems.join(), /example は/, to)
+  }
+})
+
+test('認めるページの手順は、空（null）と「null」という文字、数と数の文字を書き分ける', () => {
+  assert.equal(stepLine({ a: null, b: 'null', c: 4, d: '4', e: '2026-12-01' }), '{ a: null, b: "null", c: 4, d: "4", e: 2026-12-01 }')
+})
+
+test('認めるページは、例の文と説明の版を、開いた手順と並べて出す', () => {
+  const html = pageHtml([{ c: tied().now(), pass: true, failure: null }], '山田', 'n')
+  assert.ok(html.includes(SAYS) && html.includes('値引きの決め方（第 3 版）') && html.includes('<details open>'))
 })

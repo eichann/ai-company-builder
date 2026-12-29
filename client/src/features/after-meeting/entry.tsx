@@ -1,9 +1,13 @@
 // 「会議のあと」 (4b-4 PR6-A, owner memo 「4b-4 挟む部分」 H-9 A): the one door of this feature. AppShell draws it under a job's
 // やること only while the company's 「使う機能」 has it on (`afterMeeting`, off by default). Remove the feature: jobs.md
 // "The 4b-4 screens (PR6-A)" lists every place and line (client/tests/after-meeting-removable.test.ts holds them).
-import { UpdateProposalCard, type CardTask } from './components/UpdateProposalCard'
-import { WeeklyReportPart } from './components/WeeklyReportPart'
+import { lazyPart } from '../../shared/ui/lazyPart'
+import type { CardTask } from './components/UpdateProposalCard'
 import { isWeeklyReportTask, occurrenceOfTask } from './model'
+
+// Off for most companies: the cards load when the first one is drawn, not at start.
+const UpdateProposalCard = lazyPart(() => import('./components/UpdateProposalCard').then(m => m.UpdateProposalCard))
+const WeeklyReportPart = lazyPart(() => import('./components/WeeklyReportPart').then(m => m.WeeklyReportPart))
 
 export interface AfterMeetingPartProps {
   /** The company's 「使う機能」 `afterMeeting` (off by default): off → nothing of this feature is drawn or read. */

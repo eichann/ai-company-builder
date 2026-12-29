@@ -11,8 +11,6 @@ import { WAIT_OVER_ACTION } from '../../../shared/core/core-types'
 import { FEATURE_OFF } from '../../../shared/core/features'
 import type { ConnectorRole, RoleResolution } from '../../../shared/core/connector-roles'
 import { defaultIntakeSettings, parseIntakeSettings, type IntakeSettings } from '../../../shared/core/intake-settings'
-import { normalizeEmail } from '../../../shared/core/mail'
-import { hashCanonical } from '../../lib/content-hash'
 import type { ConnectedNotifier } from '../../../shared/core/notification-senders'
 import type { LedgerValue } from '../../../shared/core/record-ledger'
 import { RECORD_ID_RE } from '../../../shared/core/records'
@@ -33,6 +31,7 @@ import { placeOfRow, type ServiceActor, type ServiceRecordWriter, type ServiceWr
 import { recordSummaries, RECORD_NOT_FOUND, RECORDS_DISABLED } from '../records'
 import { logCode, logId, logWarn, type Fixed } from '../../lib/error-log'
 import type { Role } from '../../../shared/core/roles'
+import { writerKey } from './writer-key'
 
 // Handed on to the other inbox files (one import per area, above).
 export { hasFullAccess, inAudience, ok, onList, placeOfRow, readableRows, recordReader, recordSummaries, refuse }
@@ -91,13 +90,13 @@ export interface InboxDeps {
    */
   enabled?: (companyId: string) => boolean
   /**
-   * The member's own 来た連絡 runs (「使う記録」, tasks.md "Each member's record switches"; 受信を読む is asked beside it, by the
+   * The member's own 来た連絡 runs (「画面に出す物」, tasks.md "Each member's record switches"; 受信を読む is asked beside it, by the
    * connector). Not: nothing that came to them is taken in — from their mailbox only what was sent to a department's shared
    * address is read, so the department loses nothing. `null` = the switch could not be read: nothing is read this time, and the
    * window stays where it was. Absent → it runs.
    */
   takesFor?: (companyId: string, userId: string) => boolean | null
-  /** The member's own 「使う記録」: what their AI, working by itself, may not pick out (services/own-ai-makes.ts). Absent → anything. */
+  /** The member's own 「画面に出す物」: what their AI, working by itself, may not pick out (services/own-ai-makes.ts). Absent → anything. */
   ownAiMakes?: OwnAiMakes
   clock: Clock
   ids: IdGenerator
@@ -269,15 +268,6 @@ export function createInboxContext(deps: InboxDeps) {
 
   function logFailure<W extends string>(what: Fixed<W>, r: ServiceWriteResult) {
     if (!r.ok) logWarn('inbox', what, { written: false, reason: logCode(r.reason) })
-  }
-
-  /**
-   * An address as the inbox keeps a writer: a digest of the normalized address, never the address (the inbox's tables
-   * hold pointers and times only; the address lives on the owner's record). Not an address → null.
-   */
-  const writerKey = (address: unknown): string | null => {
-    const a = normalizeEmail(address)
-    return a ? hashCanonical(`inbox-writer\n${a}`) : null
   }
 
   /**

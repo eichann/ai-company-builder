@@ -68,6 +68,7 @@ const RELAY = 'Webの情報なしで分かる範囲で答えるか、ユーザ�
 
 export const WEB_RESEARCH_MESSAGES: Record<WebReaderErrorCode | 'limit', string> = {
   unavailable: `${FAILED}読み役のAIを起動できませんでした（このパソコンで AI が使える状態か、設定の AI 接続を確認してください）。${RELAY}`,
+  'model-unavailable': `${FAILED}いまの Claude のアカウントでは、裏で働く AI のモデルを使えませんでした。「認証設定」の「裏で働くAIのモデル」でほかのモデルを選ぶよう、ユーザーに伝えてください。${RELAY}`,
   timeout: `${FAILED}時間切れになりました（5分）。質問を短く絞るか、読むページを指定して、もう一度だけ試してください。`,
   cancelled: `${FAILED}中止しました。`,
   'refused-address': `${FAILED}読み役が社内ネットワークやこのパソコンのアドレスを開こうとしたため止めました。${RELAY}`,

@@ -27,8 +27,8 @@ import os from 'os'
 import path from 'path'
 import { MAIL_LIMITS, looksLikePdf, sanitizeAttachmentName } from '../../../../shared/core/mail'
 import {
-  ATTACHMENT_NOT_THE_SAME, INTERACTION_ID_RE, MESSAGE_ID_RE, OUTBOUND_MAIL_OFFLINE_TEXT, SEND_RESULT_LOST, SEND_RESULT_LOST_TEXT, isAttachmentId, isAwaitReply, isContentHash, isResendReason, isShownAttachments, isShownEarlier, isShownRecipients, readAlreadySent,
-  type MailAttachmentOpenResult, type MailAttachmentPagesResult, type MailAwaitReply, type MailDraftEdit, type MailReplyInput, type OutboundMailResult,
+  ATTACHMENT_NOT_THE_SAME, INTERACTION_ID_RE, MAIL_CONSENTS, MESSAGE_ID_RE, OUTBOUND_MAIL_OFFLINE_TEXT, SEND_RESULT_LOST, SEND_RESULT_LOST_TEXT, isAttachmentId, isAwaitReply, isContentHash, isResendReason, isShownAttachments, isShownEarlier, isShownRecipients, readAlreadySent,
+  type MailAttachmentOpenResult, type MailAttachmentPagesResult, type MailAwaitReply, type MailConsent, type MailDraftEdit, type MailReplyInput, type OutboundMailResult,
 } from '../../../shared/outbound-mail'
 import type { MailRecipientsView, MailRecipientView, OutboundMailView } from '../../../../shared/types/outbound-mail'
 import type { IpcRegistrar } from '../../ipc/registrar'
@@ -212,7 +212,7 @@ export function createOutboundMailApi(deps: OutboundMailDeps) {
     return {
       success: false, offline: res.status >= 500 && !SAID_BY_SERVER.has(code ?? ''), code,
       error: typeof json?.error === 'string' && (res.status < 500 || SAID_BY_SERVER.has(code ?? '')) ? json.error : `サーバーでエラーが起きました（HTTP ${res.status}）。`,
-      ...(json?.needsGoogleConsent === 'mail' ? { needsGoogleConsent: 'mail' as const } : {}),
+      ...(MAIL_CONSENTS.some(c => c === json?.needsGoogleConsent) ? { needsGoogleConsent: json!.needsGoogleConsent as MailConsent } : {}),
       ...(json?.draft ? { draft: marked(companyId, json.draft) } : {}),
       ...(code === 'ALREADY_SENT_FOR_SOURCE' ? { alreadySent: readAlreadySent(json?.alreadySent) ?? undefined } : {}),
     }

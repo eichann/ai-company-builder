@@ -14,6 +14,7 @@ import { AGENTS, type AgentCapabilities, type AgentId, type AgentTaskModels } fr
 import type { AgentConnection } from './connection'
 import { createClaudeConnection, type ClaudeConnectionConfig } from './claude'
 import { API_KEY_UNAVAILABLE, withModelUnavailableWords } from './model-unavailable'
+import { helperModelOf, operatorWithFallback, redoOnFallback, redoStepOnFallback } from './helper-model'
 import { createCodexConnection } from './codex'
 import { createApiConnection } from './anthropic-api'
 import { generateCodexText, type CodexTextRequest } from './codex-text'
@@ -135,10 +136,10 @@ export const AGENT_FACTORIES: { readonly [K in AgentId]: AgentFactories } = {
       return installed ? undefined : CLAUDE_NOT_FOUND_WORDS
     },
     writeHandoff: (request, host) => writeClaudeHandoff({ ...request, cli: host.getCli() }),
-    runWebReader: job => runClaudeWebReader(job),
-    runSecondOpinion: job => runClaudeSecondOpinion(job),
-    runBrowserOperatorStep: job => runClaudeBrowserOperatorStep(job),
-    openBrowserOperator: () => openClaudeBrowserOperator(),
+    runWebReader: job => redoOnFallback(job, runClaudeWebReader),
+    runSecondOpinion: job => redoOnFallback(job, asked => runClaudeSecondOpinion(asked)),
+    runBrowserOperatorStep: job => redoStepOnFallback(job, asked => runClaudeBrowserOperatorStep(asked)),
+    openBrowserOperator: () => operatorWithFallback(openClaudeBrowserOperator()),
     resolveBrowserOperatorCli: (cliPath, parentEnv) =>
       resolveClaudeBrowserOperatorCli(cliPath, AGENTS['claude-code'].browserOperatorCli?.min ?? '', parentEnv),
   },
@@ -215,38 +216,38 @@ export function writeAgentHandoff(id: AgentId, request: HandoffRequest, host: { 
 
 /**
  * Ask the Web reader of an agent that claims `webReader` (the member's own
- * agent, its `tasks.webReader` model — none: the agent's catalog default), in
+ * agent, on `helperModelOf` — '': the agent's catalog default), in
  * a new empty folder removed afterwards. Rejects with a `WebReaderError`
- * (web-reader.ts).
+ * (web-reader.ts). `helperModel`: the member's saved 「裏で働くAIのモデル」.
  */
-export function runWebReader(id: AgentId, request: WebReaderRequest): Promise<WebReaderResult> {
+export function runWebReader(id: AgentId, request: WebReaderRequest, helperModel: string | undefined): Promise<WebReaderResult> {
   const run = AGENTS[id].capabilities.webReader ? AGENT_FACTORIES[id].runWebReader : undefined
-  const model = AGENTS[id].tasks.webReader ?? ''
+  const model = helperModelOf(id, 'webReader', helperModel)
   if (!run) return Promise.reject(new Error(`${AGENTS[id].label}: no Web reader`))
   return inEmptyFolder(cwd => run({ ...request, model, cwd, timeoutMs: request.timeoutMs ?? WEB_READER_TIMEOUT_MS }))
 }
 
 /**
  * Ask an agent that claims `secondOpinion` (「もう一方の AI に聞く」): its own CLI with no tools,
- * its `tasks.secondOpinion` model (none: the catalog default), in a new empty folder removed
+ * on `helperModelOf` ('': the catalog default), in a new empty folder removed
  * afterwards. Rejects with a `SecondOpinionError` (second-opinion-runner.ts).
  */
-export function runSecondOpinion(id: AgentId, request: SecondOpinionRequest): Promise<SecondOpinionResult> {
+export function runSecondOpinion(id: AgentId, request: SecondOpinionRequest, helperModel: string | undefined): Promise<SecondOpinionResult> {
   const run = AGENTS[id].capabilities.secondOpinion ? AGENT_FACTORIES[id].runSecondOpinion : undefined
   if (!run) return Promise.reject(new Error(`${AGENTS[id].label}: no second opinion`))
-  const model = AGENTS[id].tasks.secondOpinion ?? ''
+  const model = helperModelOf(id, 'secondOpinion', helperModel)
   return inEmptyFolder(cwd => run({ ...request, model, cwd, timeoutMs: request.timeoutMs ?? SECOND_OPINION_LIMITS.timeoutMs }))
 }
 
-/** 「ブラウザ操作」's operator of an agent that claims `browserOperator` (its `tasks.browserOperator` model), or null. */
-export function browserOperatorOf(id: AgentId): {
+/** 「ブラウザ操作」's operator of an agent that claims `browserOperator` (on `helperModelOf`), or null. */
+export function browserOperatorOf(id: AgentId, helperModel: string | undefined): {
   model: string
   resolve: NonNullable<AgentFactories['resolveBrowserOperatorCli']>
   step: NonNullable<AgentFactories['runBrowserOperatorStep']>
   open?: NonNullable<AgentFactories['openBrowserOperator']>
 } | null {
   const factories = AGENT_FACTORIES[id]
-  const model = AGENTS[id].tasks.browserOperator
+  const model = helperModelOf(id, 'browserOperator', helperModel)
   if (!AGENTS[id].capabilities.browserOperator || !factories.runBrowserOperatorStep || !factories.resolveBrowserOperatorCli || !model) return null
   return { model, resolve: factories.resolveBrowserOperatorCli, step: factories.runBrowserOperatorStep, ...(AGENTS[id].browserOperatorCli?.stays && factories.openBrowserOperator ? { open: factories.openBrowserOperator } : {}) }
 }

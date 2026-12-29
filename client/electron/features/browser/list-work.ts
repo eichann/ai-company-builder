@@ -18,10 +18,12 @@ import { BROWSER_REQUEST_LIST, BROWSER_REQUEST_PRESSES, browserRequestPartText }
 import type { BrowserFrameRunStart, BrowserFrameWriteView } from '../../../../shared/types/browser-frames'
 import type { BrowserRequestView } from '../../../../shared/types/browser-requests'
 import { LIST_WORDS as W, listAlone, listEdited, listRowCounted, listTableProblem, type ListEdits, type ListPerson, type ListRowNow, type ListStop, type ListTable } from '../../../shared/browser-list'
-import { accountUnchecked, again, answered, editedBy, goOn, itemOf, leftOutBefore, markThere, moved, nextRow, pressRest, putBack, putRight, rowEnded, seenIn, sending, skipped, startList, stopped, takeBefore, toSee, waits, type ListRun } from '../../../shared/browser-list-run'
-import { listBeside, listDiffers, listExpected, listPart, listUnplaced, listSame, listSent, listShown, type ListSeen, type ListSent } from '../../../shared/browser-list-places'
+import { aside, accountUnchecked, again, answered, editedBy, goOn, itemOf, leftOutBefore, markThere, moved, nextRow, pressRest, putBack, putRight, rowEnded, seenIn, sending, skipped, startList, stopped, takeBefore, toSee, waits, type ListRun } from '../../../shared/browser-list-run'
+import { listBeside, listDiffers, listExpected, listHolds, listLacks, type ListLacks, listPart, listUnplaced, listSame, listSent, listShown, type ListSeen, type ListSent } from '../../../shared/browser-list-places'
 import { listRespelled } from '../../../shared/browser-list-spelling'
 import { BROWSER_LIST_TOOL_WORDS as T, LIST_VERB, type BrowserListAction, type BrowserListResult, type BrowserListView, type ListColumn } from '../../../shared/browser-list-card'
+import type { ChoiceMatch } from '../../../shared/browser-choice-match'
+import { choiceValue, type FieldChoices, type PageChoices } from '../../../shared/browser-choices'
 import { BROWSER_WORK_LIMITS as L, BROWSER_WORK_WORDS, WORK_WRITE_WHY_WORDS, pressValueShowable, type WorkAnswered } from '../../../shared/browser-frame-writes'
 import { doubtNow, type WorkOutcome, type WorkStopReason } from '../../../shared/browser-work-outcome'
 import type { BrowserWaitingCard } from '../../../shared/browser-waiting-cards'
@@ -67,6 +69,14 @@ export interface KeptList extends ListKept {
   task: ListTask
   /** The first rows as they went, by row (since the Skill last changed). */
   seen: Readonly<Record<number, ListSeen>>
+  /** What the site's fields one chooses from offered then, by place; `label`: the Skill's heading for it. Absent: none (or an older app's list). */
+  choices?: Readonly<Record<string, { label: string | null; of: FieldChoices }>>
+  /** What the site was sent for the words chosen there, by row and the Skill's heading: another page may offer other things under them. */
+  went?: Readonly<Record<number, Readonly<Record<string, string>>>>
+  /** The table's words the AI took for a choice of the site's, by column; the table's cells are then those (`edits`). */
+  chosen?: Readonly<Record<number, ReadonlyArray<{ from: string; to: string }>>>
+  /** Fields that did not offer the first rows the same (one field's choice decides another's), by the Skill's heading. */
+  varies?: readonly string[]
   /**
    * The run whose write nobody knows the end of. `recorded`: it ended here, and every write it may have made is one the
    * server has. Without it (a write may have left with no record, the app closed meanwhile, an older app's list) the
@@ -89,6 +99,8 @@ export interface BrowserListsDeps {
   server: () => string
   userId: () => string | null
   work(input: BrowserWorkInput): Promise<{ words: string }>
+  /** Which of a field's choices the table's words mean, word by word (choice-match.ts); null: no answer. */
+  match(input: ChoiceMatch & { companyId: string; signal: AbortSignal }): Promise<Array<string | null> | null>
   /** Which rows are at the site already (already-there.ts); null: it could not see. */
   look(input: AlreadyThereAsk): Promise<LookedThere | null>
   api: BrowserRequestsApi & Pick<BrowserFramesApi, 'frameGet' | 'frameConfirm'>
@@ -154,6 +166,10 @@ interface Live {
   ask: { row: number; sent: ListSent; answer(pressed: boolean | 'skip'): void } | null
   message: string | null
   acting: boolean
+  /** What was put beside the site's choices and answered, once each: a column for every row, or for one row where its field does not offer all the same. */
+  matched: Set<string>
+  /** Fields whose choices a row's own page told anew, once a row (by its name to the server). */
+  learnt: Set<string>
   /** Rows one after another whose write was waited for to the end and not seen. */
   inVain: number
 }
@@ -238,6 +254,8 @@ interface RowRun {
   stop: ListStop | null
   /** The place that held another value than the table. */
   differs: string | null
+  /** A cell the site's own field does not offer, and what it offers. */
+  lacks: string | null
   /** What became of its run, as it was judged once for every write run (browser-work-outcome.ts). */
   ended: WorkOutcome<FrameWriteRecord> | null
   words: string
@@ -264,10 +282,10 @@ function rowAfter(g: RowRun): { now: ListRowNow | null; stop: ListStop | null } 
   const stop = g.stop ?? ofEnd ?? (g.ended ? null : { kind: 'could-not', why: fact(g.words || BROWSER_WORK_WORDS.failed) })
   // Let in once, the server never takes this row under this name again.
   // Said on the row too: the last row of a list leaves it through, with no stop to say why.
-  if (g.let) return { now: { state: 'not-sent', why: end?.kind === 'stopped' && (end.why === 'other-account' || end.why === 'account-unread') ? WORK_WRITE_WHY_WORDS[end.why] : T.notLeft, ...(end?.kind === 'stopped' && (end.why === 'other-account' || end.why === 'account-unread') ? waitOf(end.why) : {}) }, stop }
+  if (g.let) return { now: { state: 'not-sent', why: end?.kind === 'stopped' && (end.why === 'other-account' || end.why === 'account-unread') ? WORK_WRITE_WHY_WORDS[end.why] : g.ended?.notDone.some(r => r.why === 'choices-differ') ? WORK_WRITE_WHY_WORDS['choices-differ'] : T.notLeft, ...(end?.kind === 'stopped' && (end.why === 'other-account' || end.why === 'account-unread') ? waitOf(end.why) : {}) }, stop }
   if (stop || g.halted) return { now: null, stop: g.halted ? null : stop }
   const refused = g.ended?.notDone.filter(r => r.why !== null).at(-1)
-  const why = g.differs !== null ? W.heldOther(g.differs) : refused?.why ? WORK_WRITE_WHY_WORDS[refused.why] : end?.kind === 'stopped' ? fact(BROWSER_WORK_WORDS.stoppedBy[end.why]) : T.noWrite
+  const why = g.lacks !== null ? g.lacks : g.differs !== null ? W.heldOther(g.differs) : refused?.why ? WORK_WRITE_WHY_WORDS[refused.why] : end?.kind === 'stopped' ? fact(BROWSER_WORK_WORDS.stoppedBy[end.why]) : T.noWrite
   return { now: { state: 'not-sent', why }, stop: null }
 }
 
@@ -280,7 +298,7 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
   let generation = 0
 
   const live = (owner: ListOwner, kept: KeptList, leaving: boolean): Live => {
-    const l: Live = { owner, kept, leaving, driving: null, going: null, looking: null, checking: null, before: null, went: new Map(), marker: null, key: crypto.randomBytes(32), pressed: new Map(), ask: null, message: null, acting: false, inVain: 0 }
+    const l: Live = { owner, kept, leaving, driving: null, going: null, looking: null, checking: null, before: null, went: new Map(), marker: null, key: crypto.randomBytes(32), pressed: new Map(), ask: null, message: null, acting: false, inVain: 0, matched: new Set(), learnt: new Set() }
     lists.set(owner.cardId, l)
     return l
   }
@@ -323,6 +341,11 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
     return Object.fromEntries(l.kept.task.columns.map((c, i) => [c.label, table.rows[row][i]]))
   }
 
+  /** What the site is sent for the row's own words, by the Skill's fields. */
+  const sentFor = (l: Live, values: Readonly<Record<string, string>>): Record<string, string> => Object.fromEntries(Object.entries(l.kept.choices ?? {}).flatMap(([key, { label, of }]) => {
+    const v = label === null || values[label] === undefined ? null : choiceValue(of, values[label])
+    return v && 'value' in v ? [[key.replace(/^field:/, ''), v.value]] : []
+  }))
   /**
    * Rows of `table` this list has too (`all`), those it sent or may have sent, and of them those it knew to be in (`known`: by the values that went, never by the file's from before the member's fix): by every value the site got, as the file
    * or the member's fix has it. Headings only one of the two has (the Skill changed between them) are not compared.
@@ -330,19 +353,23 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
   function sharedWith(l: Live, table: ListTable, columns: readonly ListColumn[]): { all: number[]; sent: number[]; known: number[] } {
     const { run, task } = l.kept
     const both = columns.map(c => c.label).filter(label => task.columns.some(c => c.label === label)).sort()
-    const key = (row: readonly string[], cols: readonly ListColumn[]) => JSON.stringify(both.map(label => sameSpelling(row[cols.findIndex(c => c.label === label)] ?? '')))
-    const rows = [run.table, listEdited(run.table, run.edits)].flatMap(t => t.rows.map((r, i) => ({ key: key(r, task.columns), sent: ['done', 'unknown', 'sending'].includes(run.states[i]?.state ?? 'todo') })))
-    const among = (keys: Set<string>) => table.rows.flatMap((r, i) => (keys.has(key(r, columns)) ? [i] : []))
+    // By its words, or by what the site is sent for them (a row that went: what it was sent): 「初級」 and the number it stands for there are one row.
+    const keys = (row: readonly string[], cols: readonly ListColumn[], went: Readonly<Record<string, string>> = {}) => {
+      const said = both.map(label => row[cols.findIndex(c => c.label === label)] ?? '')
+      return [said.map(sameSpelling), said.map((v, i) => went[both[i]] ?? Object.values(sentFor(l, { [both[i]]: v }))[0] ?? sameSpelling(v))].map(k => JSON.stringify(k))
+    }
+    const rows = [run.table, listEdited(run.table, run.edits)].flatMap(t => t.rows.map((r, i) => ({ keys: keys(r, task.columns, l.kept.went?.[i]), sent: ['done', 'unknown', 'sending'].includes(run.states[i]?.state ?? 'todo') })))
+    const among = (of: Set<string>) => table.rows.flatMap((r, i) => (keys(r, columns).some(k => of.has(k)) ? [i] : []))
     // Two rows alike and one of them in: one is known to be.
-    const known = (keys: string[]) => table.rows.flatMap((r, i) => { const at = keys.indexOf(key(r, columns)); return at < 0 ? [] : (keys.splice(at, 1), [i]) })
+    const known = (of: string[][]) => table.rows.flatMap((r, i) => { const mine = keys(r, columns); const at = of.findIndex(o => o.some(k => mine.includes(k))); return at < 0 ? [] : (of.splice(at, 1), [i]) })
     const went = listEdited(run.table, run.edits)
     // Known only where every column went: what the other list never sent is not known to be in.
     const whole = both.length === columns.length && both.length === task.columns.length
     // Nor what the page or the task put in beside the table (another month): it may be another thing this time.
     const seen = Object.values(l.kept.seen)
     const beside = seen.length === 0 || listBeside(seen, seen[0].sent).some(b => 'value' in b.from)
-    const inThere = !whole || beside ? [] : went.rows.filter((_, i) => run.states[i]?.state === 'done' && ['done', 'already'].includes(listRowCounted(run.states[i], false).is))
-    return both.length === 0 ? { all: [], sent: [], known: [] } : { all: among(new Set(rows.map(r => r.key))), sent: among(new Set(rows.filter(r => r.sent).map(r => r.key))), known: known(inThere.map(r => key(r, task.columns))) }
+    const inThere = !whole || beside ? [] : went.rows.flatMap((r, i) => (run.states[i]?.state === 'done' && ['done', 'already'].includes(listRowCounted(run.states[i], false).is) ? [keys(r, task.columns, l.kept.went?.[i])] : []))
+    return both.length === 0 ? { all: [], sent: [], known: [] } : { all: among(new Set(rows.flatMap(r => r.keys))), sent: among(new Set(rows.flatMap(r => (r.sent ? r.keys : [])))), known: known(inThere) }
   }
   /** May it still send a row without the member asking for another list? One they stopped themselves may not. */
   const goesOn = ({ kept: { run } }: Live) => run.phase !== 'finished' && run.stop?.kind !== 'each' && run.stop?.kind !== 'person' && !(run.stop?.kind === 'could-not' && run.stop.account)
@@ -369,9 +396,25 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
     return a.kind === 'ok' ? null : stopOf(a)
   }
 
+  /** What the fields one chooses from offer, by place, beside what was known of the others. */
+  function choicesOf(l: Live, sent: ListSent, choices: PageChoices | undefined): NonNullable<KeptList['choices']> {
+    const of = Object.entries(sent).flatMap(([key, p]) => { const now = p.words === undefined ? undefined : choices?.get(key.replace(/^field:/, '')); return now ? [[key, { label: p.label, of: now }] as const] : [] })
+    return { ...l.kept.choices, ...Object.fromEntries(of) }
+  }
+  const offered = (l: Live) => Object.fromEntries(Object.entries(l.kept.choices ?? {}).map(([key, c]) => [key, c.of]))
+  const expected = (l: Live, row: number) => listExpected(Object.values(l.kept.seen), rowOf(l, row), offered(l))
+  /** A field whose value stands for no one choice: nobody can say what goes in, or two of them read the same on the card. */
+  const unclear = (sent: ListSent, choices: PageChoices | undefined): ListStop | null => {
+    const p = Object.entries(sent).find(([key, x]) => {
+      const of = x.words === undefined ? undefined : choices?.get(key.replace(/^field:/, ''))
+      return of !== undefined && (typeof x.words === 'string' ? 'why' in choiceValue(of, x.words) : x.label !== null)
+    })?.[1]
+    return p ? { kind: 'each', why: W.choiceTwice(p.name) } : null
+  }
+
   /** A first row's write on the card, held until the member presses for it. */
   async function askFirst(l: Live, row: number, sent: ListSent, signal: AbortSignal): Promise<{ id: string } | { stop: ListStop } | { skip: true }> {
-    if (!Object.values(sent).every(p => pressValueShowable(p.name) && p.values.every(pressValueShowable))) return { stop: { kind: 'each', why: `${W.badValue}。` } }
+    if (!Object.values(sent).every(p => pressValueShowable(p.name) && [...p.values, p.words ?? ''].every(pressValueShowable))) return { stop: { kind: 'each', why: `${W.badValue}。` } }
     const drafted = await draft(l, row, sent)
     if ('stop' in drafted) return drafted
     const card = await register(l, [drafted.ref], false)
@@ -392,30 +435,105 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
     return refused ? { stop: refused } : { id: drafted.ref.id }
   }
 
+  const varies = (l: Live, label: string) => l.kept.varies?.includes(label) === true
+  /** A row's words are put beside its own page's choices alone after the press, and where the rows are not offered the same. */
+  const matchKey = (l: Live, column: number, row: number) => (l.kept.run.phase === 'first' && !varies(l, l.kept.task.columns[column].label) ? `${column}` : `${column}:${itemOf(l.kept.run, row)}`)
+  const sameOffers = (a: FieldChoices, b: FieldChoices) => JSON.stringify(a) === JSON.stringify(b)
+
   /**
-   * A first row's write refused for its values: the edits that write the table the site's way, when that alone explains
-   * every value that differs (browser-list-spelling.ts). Once a column, so that a row is not tried again and again.
+   * A first row's page offers something else in a field than the page of the first row before it: from now on each row is
+   * looked at by its own page, and what a word of another row was taken for on another page counts no more.
    */
-  function respell(l: Live, row: number, sent: ListSent): Pick<KeptList, 'respelled'> & { edits: ListEdits } | null {
+  function noteVarying(l: Live, bind: Readonly<Record<string, string>>, choices: PageChoices | undefined): void {
+    if (l.kept.run.phase !== 'first') return
+    for (const [field, label] of Object.entries(bind)) {
+      const [was, is] = [l.kept.choices?.[`field:${field}`]?.of, choices?.get(field)]
+      if (varies(l, label) || !was?.some(([, v]) => v !== '') || !is?.some(([, v]) => v !== '') || sameOffers(was, is)) continue
+      const { run, chosen = {}, varies: before = [] } = l.kept
+      const column = l.kept.task.columns.findIndex(c => c.label === label)
+      const done = (row: number) => run.states[row]?.state === 'done'
+      const taken = (row: number, to: string) => (chosen[column] ?? []).some(p => p.to === to && p.from === run.table.rows[row]?.[column])
+      const cells = Object.fromEntries(Object.entries(run.edits.cells).map(([r, c]) => [r, done(Number(r)) ? c : Object.fromEntries(Object.entries(c).filter(([k, to]) => Number(k) !== column || !taken(Number(r), to)))]))
+      const pairs = (chosen[column] ?? []).filter(p => run.table.rows.some((r, row) => done(row) && r[column] === p.from))
+      set(l, { ...run, edits: { ...run.edits, cells } }, { varies: [...before, label], ...(column in chosen ? { chosen: { ...chosen, [column]: pairs } } : {}) })
+    }
+  }
+
+  /**
+   * The words of the rows to come that are no choice of their field, taken for the choice they mean: the AI says which, once
+   * a column (`matchKey`), and the table then reads as the site's choice, for the member to see on this row's card. False:
+   * not known, no answer came.
+   */
+  async function matchWords(l: Live, row: number, bind: Readonly<Record<string, string>>, choices: PageChoices | undefined, signal: AbortSignal): Promise<boolean> {
+    let known = true
+    for (const [field, label] of Object.entries(bind)) {
+      const of = choices?.get(field)
+      const column = l.kept.task.columns.findIndex(c => c.label === label)
+      if (!of || column < 0) continue
+      const key = matchKey(l, column, row)
+      if (l.matched.has(key)) continue
+      const { rows } = listEdited(l.kept.run.table, l.kept.run.edits)
+      // A row an earlier list sent stays as it went: other words there would read as the member's own change.
+      const open = [...rows.keys()].filter(i => (key.includes(':') ? i === row : l.kept.run.states[i]?.state !== 'done' && !l.kept.run.states[i]?.before) && flat(rows[i][column]) !== '')
+      const lacks = [...new Set(open.map(i => rows[i][column]))].flatMap((word) => { const x = listLacks(label, word, of); return x?.why === 'none' ? [x] : [] })
+      if (lacks.length === 0) continue
+      const words = lacks.map(x => x.cell)
+      const offers = lacks[0].offers.filter(o => 'value' in choiceValue(of, o))
+      const picks = offers.length === 0 ? [] : await deps.match({ companyId: l.owner.companyId, request: [l.kept.task.task, ...l.kept.task.said].join('\n'), field: label, words, choices: offers, signal }).catch(() => null)
+      if (signal.aborted) return false
+      if (picks === null) { known = false; continue }
+      l.matched.add(key)
+      const pairs = words.flatMap((from, i) => { const to = picks[i]; return typeof to === 'string' && offers.includes(to) ? [{ from, to }] : [] })
+      if (pairs.length === 0) continue
+      const { run } = l.kept
+      const cells: Record<number, Record<number, string>> = Object.fromEntries(Object.entries(run.edits.cells).map(([r, c]) => [r, { ...c }]))
+      for (const i of open) { const to = pairs.find(p => p.from === rows[i][column])?.to; if (to !== undefined) (cells[i] ??= {})[column] = to }
+      // Beside those of before: asked again after the app was opened anew, or for a row of its own.
+      const before = l.kept.chosen?.[column] ?? []
+      set(l, { ...run, edits: { ...run.edits, cells } }, { chosen: { ...l.kept.chosen, [column]: [...before, ...pairs.filter(p => !before.some(b => b.from === p.from && b.to === p.to))] } })
+    }
+    return known
+  }
+
+  /**
+   * A first row's write refused for its values: the edits that write the table the site's way (browser-list-spelling.ts),
+   * and what its choices are sent as, when those alone explain every value that differs. Once a column, and once a choice,
+   * so that a row is not tried again and again.
+   */
+  function respell(l: Live, row: number, sent: ListSent, choices: PageChoices | undefined): Pick<KeptList, 'respelled' | 'choices'> & { edits: ListEdits } | null {
     const { run, task, respelled = {} } = l.kept
     const table = listEdited(run.table, run.edits)
     const open = [...table.rows.keys()].filter(r => run.states[r]?.state !== 'done')
     const cells: Record<number, Record<number, string>> = Object.fromEntries(Object.entries(run.edits.cells).map(([r, c]) => [r, { ...c }]))
     const now: Record<number, { from: string; to: string }> = {}
-    for (const p of Object.values(sent)) {
+    const known = sentFor(l, rowOf(l, row))
+    let learnt = false
+    for (const [key, p] of Object.entries(sent)) {
       const column = task.columns.findIndex(c => c.label === p.label)
       const from = table.rows[row][column]
-      if (column < 0 || listSame(p.values, [from])) continue
-      const to = p.values.length === 1 && !(column in respelled) && !(column in now) ? listRespelled(open.map(r => table.rows[r][column]), from, p.values[0]) : null
+      if (column < 0) continue
+      if (typeof p.words === 'string') {
+        if (!listHolds(p, from)) return null
+        if (listSame(p.values, [known[key.slice('field:'.length)] ?? from])) continue
+        // Learnt from this row's page before, and another value again: a page that numbers them anew each time is not followed.
+        const once = `${itemOf(run, row)}:${key}`
+        if (l.learnt.has(once)) return null
+        l.learnt.add(once)
+        learnt = true
+        continue
+      }
+      if (listSame(p.values, [from])) continue
+      const to = run.phase === 'first' && p.values.length === 1 && !(column in respelled) && !(column in now) ? listRespelled(open.map(r => table.rows[r][column]), from, p.values[0]) : null
       if (!to) return null
       open.forEach((r, i) => { if (to[i] !== table.rows[r][column]) (cells[r] ??= {})[column] = to[i] })
       now[column] = { from, to: p.values[0] }
     }
-    return Object.keys(now).length === 0 ? null : { edits: { ...run.edits, cells }, respelled: { ...respelled, ...now } }
+    if (Object.keys(now).length === 0 && !learnt) return null
+    return { edits: { ...run.edits, cells }, ...(Object.keys(now).length > 0 ? { respelled: { ...respelled, ...now } } : {}), ...(learnt ? { choices: choicesOf(l, sent, choices) } : {}) }
   }
 
   /** One row, as one run of the Skill. */
-  async function sendRow(l: Live, row: number): Promise<ReturnType<typeof rowAfter> & { respell?: ReturnType<typeof respell>; skip?: true; recorded?: true }> {
+  async function sendRow(l: Live, row: number): Promise<ReturnType<typeof rowAfter> & { respell?: ReturnType<typeof respell>; skip?: true; aside?: string; recorded?: true; notThere?: NonNullable<KeptList['choices']> }> {
     const { task } = l.kept
     const values = rowOf(l, row)
     if (!rowOk(values)) return { now: { state: 'not-sent', why: W.badValue }, stop: null }
@@ -426,10 +544,32 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
     let skip = false
     if (first) l.key = crypto.randomBytes(32)
     let runId = ''
-    const got: Pick<RowRun, 'stop' | 'differs' | 'ended'> = { stop: null, differs: null, ended: null }
+    const got: Pick<RowRun, 'stop' | 'differs' | 'lacks' | 'ended'> = { stop: null, differs: null, lacks: null, ended: null }
     // Stopped by the member, or signed out.
     const halted = () => l.kept.run.phase === 'stopped' || going.cut.signal.aborted
     let respelling: ReturnType<typeof respell> = null
+    let bind: Readonly<Record<string, string>> = {}
+    /** What the page offered; `asks`: another word than the row's stood in the write, for one the site does not offer. */
+    let offered: PageChoices | undefined
+    let asks = false
+    const lacksOf = (choices: PageChoices | undefined) => Object.entries(bind).flatMap(([field, label]) => {
+      const of = choices?.get(field)
+      const lacks = of && values[label] ? listLacks(label, values[label], of) : null
+      return lacks && lacks.offers.length > 0 ? [{ ...lacks, column: task.columns.findIndex(c => c.label === label) }] : []
+    })
+    /** The row reads otherwise now than when this run of it began. */
+    const retold = () => JSON.stringify(rowOf(l, row)) !== JSON.stringify(values)
+    /** This run of the row is over, nothing of it sent: it begins again with what its words mean here. */
+    const askAnew = (choices: PageChoices | undefined): { why: 'outside-promise' } => { offered = choices; asks = true; going.cut.abort(); return { why: 'outside-promise' } }
+    /** Which choice it means is asked before the row goes on. */
+    const mustAsk = (choices: PageChoices | undefined): boolean => {
+      if (!first) return false
+      noteVarying(l, bind, choices)
+      // What this row was taken to say on another page is taken back too: it starts again as its table has it.
+      if (!retold() && !lacksOf(choices).some(x => x.why === 'none' && !l.matched.has(matchKey(l, x.column, row)))) return false
+      askAnew(choices)
+      return true
+    }
     /** The site's account as it was right before the write was let go. */
     let account: string | null = null
     const sameAccount = (mark: string): boolean => {
@@ -441,18 +581,28 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
 
     /** One of the row's values was in no place of what left: the table would say it went in. */
     let missed = false
-    const letGo: WriterApplication['let'] = async ({ frame, shape, headings }) => {
+    const letGo: WriterApplication['let'] = async ({ frame, shape, headings, choices }) => {
       if (going.let || got.stop || skip || halted()) return { why: 'run-over' }
-      const sent = listSent(frame, shape, headings)
+      const sent = listSent(frame, shape, headings, choices)
+      got.stop = unclear(sent, choices)
+      if (got.stop) return { why: 'outside-promise' }
       let id: string
-      let { seen } = l.kept
+      let { seen, choices: offers } = l.kept
       if (first) {
+        // What the field is sent for reads as other words than the row's: the operator may put it right.
+        got.differs = Object.values(sent).find(p => p.label !== null && typeof p.words === 'string' && !listHolds(p, values[p.label] ?? ''))?.name ?? null
+        if (got.differs !== null) { mustAsk(choices); return { why: 'outside-promise' } }
+        // The other rows' words too: every one taken for another is on the card of this row.
+        if (phase === 'first') { noteVarying(l, bind, choices); await matchWords(l, row, bind, choices, going.cut.signal) }
+        if (halted()) return { why: 'run-over' }
+        // This row's own words mean another choice on this page: what is held is not of its table any more.
+        if (retold()) return askAnew(choices)
         const held = await askFirst(l, row, sent, going.cut.signal)
         if ('skip' in held) { skip = true; going.cut.abort(); return { why: 'not-pressed' } }
         if ('stop' in held) { got.stop = held.stop; return { why: 'not-pressed' } }
         id = held.id
         // A row out of the ordinary says nothing of where the others' values come from.
-        if (phase === 'first') seen = { ...seen, [row]: { sent, row: values } }
+        if (phase === 'first') { seen = { ...seen, [row]: { sent, row: values } }; offers = choicesOf(l, sent, choices) }
       } else {
         const ours = l.pressed.get(row)
         if (!ours) { got.stop = { kind: 'could-not', why: T.refused }; return { why: 'no-permit' } }
@@ -465,7 +615,9 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
       // On the disk first: a row that leaves is one this PC knows was on its way.
       going.let = true
       missed = listUnplaced([{ sent, row: values }], Object.keys(values).filter(label => values[label] !== '')) !== null
-      if (!set(l, l.kept.run, { seen, doubt: { row, runId }, ...(account === null ? {} : { account }) })) {
+      const chose = Object.fromEntries(Object.values(sent).flatMap(p => (p.label !== null && p.words !== undefined ? [[p.label, p.values[0]] as const] : [])))
+      const went = Object.keys(chose).length > 0 ? { went: { ...l.kept.went, [row]: chose } } : {}
+      if (!set(l, l.kept.run, { seen, ...went, ...(offers && Object.keys(offers).length > 0 ? { choices: offers } : {}), doubt: { row, runId }, ...(account === null ? {} : { account }) })) {
         going.let = false
         got.stop = { kind: 'could-not', why: T.notKept }
         return { why: 'no-permit' }
@@ -486,10 +638,14 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
         values: Object.entries(values).map(([label, value]) => ({ label, value })), items: [], signal: going.cut.signal, onCard: () => {}, forRecord: deps.forRecord?.row(l.owner, task.record, row),
         row: {
           let: letGo,
+          sentFor: sentFor(l, values),
           sameAccount,
-          broke: ({ frame, shape }) => {
-            if (phase !== 'first' || going.let || got.stop || halted()) return
-            respelling = respell(l, row, listSent(frame, shape))
+          broke: ({ frame, shape, choices }) => {
+            if (!first || going.let || got.stop || halted()) return
+            const sent = listSent(frame, shape, null, choices)
+            got.stop = unclear(sent, choices)
+            if (got.stop || mustAsk(choices)) return
+            respelling = respell(l, row, sent, choices)
             // Nothing left: the row starts again with the values the card will show.
             if (respelling) going.cut.abort()
           },
@@ -497,6 +653,7 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
           ask: async () => { got.stop = { kind: 'each', why: T.outside }; return 'denied' },
           unfit: (run) => {
             runId = run.runId
+            bind = run.frames[0]?.bind ?? {}
             l.marker = run.accountMarker || null
             const why = unfitOf(task, run)
             if (why !== null) got.stop = { kind: 'each', why }
@@ -512,8 +669,9 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
             return why
           },
           waits: l.inVain < IN_VAIN_ROWS,
-          ended: (e, inVain = false) => {
+          ended: (e, inVain = false, choices) => {
             got.ended = e
+            offered ??= choices
             if (e.reached) l.inVain = inVain ? l.inVain + 1 : 0
           },
         },
@@ -522,8 +680,28 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
       ;(deps.log ?? safeLog).warn('[browser] a row of a list ended without its end', { error: logErrorKind(e) })
     }
     if (skip) return { now: null, stop: null, skip: true }
-    const after = rowAfter({ row, let: going.let, halted: halted(), ...got, words })
+    if (!first && !going.let && !got.stop && !halted()) {
+      const other = Object.entries(bind).find(([field]) => { const [was, is] = [l.kept.choices?.[`field:${field}`]?.of, offered?.get(field)]; return was && is?.some(([, v]) => v !== '') && !sameOffers(was, is) })?.[1]
+      // What ended the run for the whole list (a login) ends it here too.
+      if (other !== undefined && rowAfter({ row, let: false, halted: false, ...got, words }).stop === null) return { now: null, stop: null, aside: W.ownOffers(other) }
+    }
+    const lacks = going.let ? [] : lacksOf(offered)
+    /** The site's choices were seen on the row's own page, and it is known that none is meant. */
+    let notThere = false
+    if ((lacks.length > 0 || (asks && retold())) && !got.stop && first && l.kept.run.phase === phase && (asks || !halted())) {
+      // The member's stop ends this too.
+      going.cut = new AbortController()
+      noteVarying(l, bind, offered)
+      const known = await matchWords(l, row, bind, offered, going.cut.signal)
+      // It is known now what the row's word means: the row starts again with it. Not known: the row says what can be chosen.
+      if (!halted() && retold()) return { now: null, stop: null, respell: { edits: l.kept.run.edits } }
+      notThere = lacks.length > 0 && known && !halted()
+    }
+    if (lacks.length > 0) got.lacks = W.noChoice(lacks[0])
+    // Ended here to ask: how its run ended says nothing.
+    const after = lacks.length > 0 && asks && !got.stop && !halted() ? { now: { state: 'not-sent' as const, why: W.noChoice(lacks[0]) }, stop: null } : rowAfter({ row, let: going.let, halted: halted(), ...got, words })
     if (missed && after.now?.state === 'done') after.now = { ...after.now, unseen: true }
+    if (notThere && after.now?.state === 'not-sent' && !after.stop) return { ...after, notThere: Object.fromEntries(Object.entries(bind).flatMap(([field, label]) => { const of = offered?.get(field); return of ? [[`field:${field}`, { label, of }]] : [] })) }
     return { ...after, respell: respelling, ...(got.ended?.onRecord ? { recorded: true as const } : {}) }
   }
 
@@ -534,23 +712,67 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
     const nowhere = listUnplaced(seen, l.kept.task.columns.map(c => c.label))
     if (nowhere !== null) return T.notBound(l.kept.task.columns.find(c => c.label === nowhere)?.column ?? nowhere)
     const alone = run.person ? listAlone(listEdited(run.table, run.edits), run.person) : null
+    const own = unseen(l)
     for (const row of run.table.rows.keys()) {
-      if (run.states[row] !== undefined || alone?.has(row)) continue
-      const e = listExpected(seen, rowOf(l, row))
+      if (run.states[row] !== undefined || alone?.has(row) || own[row]?.own) continue
+      const e = expected(l, row)
+      if ('lacks' in e) continue
       if ('open' in e) return W.openPlace(e.open)
     }
     return null
+  }
+
+  /** What of a row is no choice of what the pages so far offered under the Skill's headings, or null. */
+  function lacksIn(l: Live, row: number): ListLacks | null {
+    const cells = rowOf(l, row)
+    for (const { label, of } of Object.values(l.kept.choices ?? {})) {
+      const lacks = label === null || cells[label] === undefined || varies(l, label) ? null : listLacks(label, cells[label], of)
+      if (lacks) return lacks
+    }
+    return null
+  }
+
+  /** The rows still to go that the pages seen so far say too little of: each goes on its own card, by its own page; a cell that means two choices goes on none. */
+  function unseen(l: Live): Record<number, { why: string; own?: true }> {
+    const { run } = l.kept
+    if (run.phase === 'first' || run.phase === 'each' || !l.kept.choices) return {}
+    const [vary] = l.kept.varies ?? []
+    return Object.fromEntries([...run.table.rows.keys()].flatMap((row) => {
+      if ((run.states[row]?.state ?? 'todo') !== 'todo') return []
+      if (vary !== undefined) return [[row, { why: W.ownOffers(vary), own: true as const }] as const]
+      const e = expected(l, row)
+      const lacks = 'lacks' in e ? e.lacks : Object.keys(l.kept.seen).length === 0 ? lacksIn(l, row) : null
+      if (!lacks) return []
+      return [[row, lacks.why === 'twice' ? { why: W.noChoice(lacks) } : { why: run.edits.go[row] === false ? W.noChoice(lacks) : W.ownPage(lacks), own: true as const }] as const]
+    }))
+  }
+  /** Each row's state with what `unseen` says of it: for the card and for its press alike. */
+  const statesOf = (l: Live): ListRun['states'] => ({ ...l.kept.run.states, ...Object.fromEntries(Object.entries(unseen(l)).map(([r, u]) => [r, { ...l.kept.run.states[Number(r)], state: 'todo' as const, ...u }])) })
+  /** In front of the table a cell that means two choices is left out; put right, the member may choose it. */
+  function leaveUnclear(l: Live): ListRun {
+    const { run } = l.kept
+    const rows = Object.entries(unseen(l)).filter(([, u]) => !u.own).map(([row]) => row)
+    if (rows.length > 0) set(l, { ...run, edits: { ...run.edits, go: { ...run.edits.go, ...Object.fromEntries(rows.map(row => [row, false])) } } })
+    return l.kept.run
   }
 
   /** What the one press sends beside the table's own cells, for the card. */
   function besideOf(l: Live): NonNullable<BrowserListView['beside']> {
     const { run, task } = l.kept
     const alone = run.person ? listAlone(listEdited(run.table, run.edits), run.person) : null
-    const row = run.phase === 'first' ? -1 : run.table.rows.findIndex((_, i) => run.states[i]?.state !== 'done' && !run.states[i]?.there && !alone?.has(i))
     const seen = Object.values(l.kept.seen)
-    const e = row < 0 || seen.length === 0 ? null : listExpected(seen, rowOf(l, row))
-    if (!e || 'open' in e) return []
-    return listBeside(seen, e.sent).map(({ name, from }) => ('label' in from ? { name, column: task.columns.find(c => c.label === from.label)?.column ?? from.label } : { name, value: from.value }))
+    if (run.phase === 'first' || seen.length === 0) return []
+    const own = unseen(l)
+    // Of the first row that says it: one the site has no choice for does not go.
+    let sent: ListSent | null = null
+    for (const [row] of run.table.rows.entries()) {
+      if (run.states[row]?.state === 'done' || run.states[row]?.there || alone?.has(row) || own[row]?.own) continue
+      const e = expected(l, row)
+      if ('lacks' in e) continue
+      if ('sent' in e) sent = e.sent
+      break
+    }
+    return sent === null ? [] : listBeside(seen, sent).map(({ name, from }) => ('label' in from ? { name, column: task.columns.find(c => c.label === from.label)?.column ?? from.label } : { name, value: from.value }))
   }
 
   /** What was seen on another day says nothing of today. */
@@ -578,14 +800,16 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
     set(l, markThere(after, there, row => row in changed), { look: { state: 'seen', at: new Date(now()).toISOString(), pages, all, upTo, changed: { ...Object.fromEntries(past), ...changed } } })
   }
 
-  /** A row's values as they left, by column; not sent in this app run, as the table has them. */
-  function sentCells(l: Live, row: number, cells: readonly string[]): (string | null)[] {
+  /** A row's values as they left, by column; not sent in this app run, as the table has them. A choice's is the words the person read, and its column is told to `chosen`. */
+  function sentCells(l: Live, row: number, cells: readonly string[], chosen: Set<number>): (string | null)[] {
     const places = Object.values(l.went.get(row) ?? {})
     if (places.length === 0) return [...cells]
+    const said = (p: (typeof places)[number]): string => (typeof p.words === 'string' ? p.words : p.values[0])
     return l.kept.task.columns.map((c, i) => {
       const named = places.filter(p => p.label === c.label)
       const own = named.length > 0 ? named : places.filter(p => listSame(p.values, [cells[i]]))
-      return own.length > 0 && own.every(p => p.values.length === 1 && listSame(p.values, own[0].values)) && (own[0].values[0].trim() !== '' || cells[i].trim() === '') ? own[0].values[0] : null
+      if (own.some(p => typeof p.words === 'string')) chosen.add(i)
+      return own.length > 0 && own.every(p => p.values.length === 1 && listSame([said(p)], [said(own[0])])) && (said(own[0]).trim() !== '' || cells[i].trim() === '') ? said(own[0]) : null
     })
   }
 
@@ -611,7 +835,9 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
     l.checking = null
     if (cut.signal.aborted || lists.get(l.owner.cardId) !== l) return
     if (!after) return
-    const asked = { columns: table.columns, labels: task.columns.map(c => c.label), rows: table.rows.map((cells, row) => sentCells(l, row, cells)), targets, before, after }
+    const chosen = new Set<number>()
+    const rows = table.rows.map((cells, row) => sentCells(l, row, cells, chosen))
+    const asked = { columns: table.columns, labels: task.columns.map(c => c.label), rows, chosen, targets, before, after }
     set(l, seenIn(l.kept.run, rowsSeenAfter(asked), rowsAlikeBefore(asked)))
   }
 
@@ -633,7 +859,10 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
       const got = await sendRow(l, row)
       l.going = null
       l.ask = null
-      let run = got.skip ? skipped(l.kept.run, row) : got.now === null ? putBack(l.kept.run, row) : rowEnded(l.kept.run, row, got.now as Parameters<typeof rowEnded>[2])
+      // The first row of a table may be one the site offers nothing for: left out, and the rows it does offer go first.
+      const leaves = got.notThere && l.kept.run.phase === 'first'
+      if (got.notThere) l.kept = { ...l.kept, choices: { ...l.kept.choices, ...got.notThere } }
+      let run = got.skip || leaves ? { ...skipped(l.kept.run, row), ...(leaves ? { later: [...l.kept.run.table.rows.keys()].filter(r => lacksIn(l, r) !== null) } : {}) } : got.aside !== undefined ? aside(l.kept.run, row, got.aside) : got.now === null ? putBack(l.kept.run, row) : rowEnded(l.kept.run, row, got.now as Parameters<typeof rowEnded>[2], !got.notThere)
       // A row in doubt is asked about first, whatever else stopped it; the member's own stop stays theirs.
       if (got.stop && got.now?.state !== 'unknown' && run.phase !== 'finished' && run.phase !== 'stopped') run = stopped(run, got.stop)
       // Written another way only before anything of this row left.
@@ -641,7 +870,8 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
       if (site) run = { ...run, edits: site.edits }
       // Surely nothing of this row left: the account it brought is not the list's, and the member may still change it.
       const none = got.now === null || got.now.state === 'not-sent'
-      set(l, run, { ...(none ? { account } : {}), ...(got.now?.state !== 'unknown' ? { doubt: null } : got.recorded && l.kept.doubt ? { doubt: { ...l.kept.doubt, recorded: true as const } } : {}), ...(site ? { respelled: site.respelled } : {}) })
+      set(l, run, { ...(none ? { account } : {}), ...(got.now?.state !== 'unknown' ? { doubt: null } : got.recorded && l.kept.doubt ? { doubt: { ...l.kept.doubt, recorded: true as const } } : {}), ...(site?.respelled ? { respelled: site.respelled } : {}), ...(site?.choices ? { choices: site.choices } : {}) })
+      if (run.phase === 'rest') run = leaveUnclear(l)
       const open = run.phase === 'rest' ? openPlace(l) : null
       if (open !== null) set(l, stopped(run, { kind: 'each', why: open }))
     }
@@ -659,9 +889,10 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
       if (l.kept.look?.state !== 'seen' || out() !== were || l.kept.run.phase !== 'rest' || l.kept.run.edits !== run.edits) return ALREADY_THERE_WORDS.lookedAnew
     }
     const before = l.kept.run
-    const next = pressRest(before)
-    if (next === before || next.pressed.length > BROWSER_REQUEST_PRESSES.list.max) return T.notNow
+    const next = pressRest({ ...before, states: statesOf(l) })
+    if (next.phase === before.phase || next.pressed.length > BROWSER_REQUEST_PRESSES.list.max) return T.notNow
     if (!next.pressed.every(row => rowOk(rowOf(l, row)))) return `${W.badValue}。`
+    for (const row of next.pressed) { const e = expected(l, row); if ('lacks' in e) return `${W.rowName(row)}：${W.noChoice(e.lacks)}` }
     if (next.phase === 'each') { set(l, next); drive(l); return null }
     // A PC that cannot keep the list now would send none of it: said before the server hears of the press.
     if (!save(l)) { set(l, stopped(before, { kind: 'could-not', why: T.notKept })); return null }
@@ -670,7 +901,8 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
       l.pressed = new Map()
       const refs: Ref[] = []
       for (const row of next.pressed) {
-        const e = listExpected(Object.values(l.kept.seen), rowOf(l, row))
+        const e = expected(l, row)
+        if ('lacks' in e) return { kind: 'could-not', why: fact(W.noChoice(e.lacks)) }
         if ('open' in e) return { kind: 'each', why: W.openPlace(e.open) }
         const d = await draft(l, row, e.sent)
         if ('stop' in d) return d.stop
@@ -749,14 +981,16 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
     const places = l.ask && l.ask.row === row
       ? Object.entries(l.ask.sent).map(([key, p]) => ({ column: task.columns.find(c => c.label === p.label)?.column ?? null, name: p.name, value: listShown(key, p) })) : null
     const beside = besideOf(l)
+    const states = statesOf(l)
     const about = deps.forRecord?.lineOfList(l.owner.cardId, task.record, run)
     return {
       ...(about ? { about } : {}),
       ...(accountUnchecked(run, l.kept.account) ? { accountUnchecked: true as const } : {}),
       ...(beside.length > 0 ? { beside } : {}), ...(task.file ? { file: task.file } : {}),
-      title: task.task, siteLabel: task.site, verb: run.person?.verb ?? LIST_VERB, table: run.table, edits: run.edits, states: run.states, phase: run.phase, ...(l.looking ? { look: { state: 'looking' as const } } : l.kept.look ? { look: l.kept.look } : {}), ...(run.person ? { person: run.person } : {}), ...(run.ended ? { ended: true as const } : {}), busy: l.acting, ...(l.checking ? { checking: true as const } : {}), leftOut: [...task.leftOut],
+      title: task.task, siteLabel: task.site, verb: run.person?.verb ?? LIST_VERB, table: run.table, edits: run.edits, states, phase: run.phase, ...(l.looking ? { look: { state: 'looking' as const } } : l.kept.look ? { look: l.kept.look } : {}), ...(run.person ? { person: run.person } : {}), ...(run.ended ? { ended: true as const } : {}), busy: l.acting, ...(l.checking ? { checking: true as const } : {}), leftOut: [...task.leftOut],
       ...(run.stop ? { stop: run.stop } : {}), ...(l.message ? { message: l.message } : {}), ...(l.leaving ? { leaving: true as const } : {}),
       ...(l.kept.respelled ? { respelled: Object.entries(l.kept.respelled).map(([c, r]) => ({ column: run.table.columns[Number(c)], ...r })) } : {}),
+      ...(l.kept.chosen ? { chosen: Object.entries(l.kept.chosen).flatMap(([c, pairs]) => pairs.map(p => ({ column: run.table.columns[Number(c)], ...p }))) } : {}),
       ...(row === undefined ? {} : { first: { row, ...(run.phase === 'each' ? { nth: (run.each ?? []).filter(r => !waits(run, r)).length, of: run.each?.length ?? 0 } : { nth: run.firstDone + 1 }), places, ...(run.states[row].why ? { why: run.states[row].why } : {}) } }),
     }
   }

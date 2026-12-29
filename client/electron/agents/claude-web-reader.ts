@@ -19,6 +19,7 @@ import { neverRan, onInputRefused, startHostProcess, stopHostProcess } from '../
 import { agentEnv } from './agent-env'
 import { WEB_READER_SYSTEM_PROMPT, checkWebUrl, type WebResearchDepth } from '../../shared/web-research'
 import { WEB_READER_MAX_ANSWER, WEB_READER_MAX_OUTPUT, WebReaderError, type WebReaderJob, type WebReaderResult } from './web-reader'
+import { isClaudeModelUnavailableText } from './model-unavailable'
 
 const READER_TOOLS = ['WebFetch', 'WebSearch'] as const
 /** Room to search, read the given pages and follow their links (owner decision 2026-10-29); deep reads ≥ 3 pages. */
@@ -75,6 +76,7 @@ export function readClaudeReaderMessage(message: unknown, state: StreamState): W
   }
   if (m.type === 'result') {
     if (m.is_error || m.subtype !== 'success' || typeof m.result !== 'string' || !m.result.trim()) {
+      if (isClaudeModelUnavailableText(m.result)) return new WebReaderError('model-unavailable', 'reader model unavailable')
       return new WebReaderError('failed', `reader ended without an answer (${String(m.subtype ?? 'unknown')})`)
     }
     if (m.result.length > WEB_READER_MAX_ANSWER) return new WebReaderError('too-long', 'reader answer too long')

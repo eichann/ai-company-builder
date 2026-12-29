@@ -19,14 +19,39 @@ export function sqliteStepArrivalRepository(conn: Database.Database, companyId: 
           ON CONFLICT (company_id, plugin_id, step, kind, source_id) DO NOTHING`)
         .run(companyId, r.id, r.pluginId, r.step, r.kind, r.sourceId, r.occurredAt, r.receivedAt).changes === 1
     },
+    takeReply(r, key) {
+      // The row first, then the answer's key. A key already taken takes the row it just made back too, so the two never
+      // disagree even when the taking stops halfway.
+      return conn.transaction(() => {
+        const took = conn.prepare(`INSERT INTO step_arrivals (company_id, id, plugin_id, step, kind, source_id, occurred_at, received_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT (company_id, plugin_id, step, kind, source_id) DO NOTHING`)
+          .run(companyId, r.id, r.pluginId, r.step, r.kind, r.sourceId, r.occurredAt, r.receivedAt).changes === 1
+        if (!took) return false
+        const first = conn.prepare('INSERT OR IGNORE INTO step_arrival_replies (company_id, send_id, message_id, arrival_id) VALUES (?, ?, ?, ?)')
+          .run(companyId, key.sendId, key.messageId, r.id).changes === 1
+        if (first) return true
+        conn.prepare('DELETE FROM step_arrivals WHERE company_id = ? AND id = ?').run(companyId, r.id)
+        return false
+      })()
+    },
     taken: a => conn.prepare('SELECT 1 FROM step_arrivals WHERE company_id = ? AND plugin_id = ? AND step = ? AND kind = ? AND source_id = ?')
       .get(companyId, a.pluginId, a.step, a.kind, a.sourceId) !== undefined,
-    forgetUnknown: a => conn.prepare(`DELETE FROM step_arrivals WHERE company_id = ? AND plugin_id = ? AND step = ? AND kind = ? AND source_id = ? AND state = 'stopped' AND reason = 'STEP_OFF'
-          AND NOT EXISTS (SELECT 1 FROM ai_runs r WHERE r.company_id = ? AND r.subject_kind = 'step-arrival' AND r.record_id = step_arrivals.id)`)
-      .run(companyId, a.pluginId, a.step, a.kind, a.sourceId, companyId).changes === 1,
+    forgetUnknown: a => conn.transaction(() => {
+      // The conditional row delete is one statement, so its race rule is the one it always had; its answer's key goes with it.
+      const gone = conn.prepare(`DELETE FROM step_arrivals WHERE company_id = ? AND plugin_id = ? AND step = ? AND kind = ? AND source_id = ? AND state = 'stopped' AND reason = 'STEP_OFF'
+          AND NOT EXISTS (SELECT 1 FROM ai_runs r WHERE r.company_id = ? AND r.subject_kind = 'step-arrival' AND r.record_id = step_arrivals.id) RETURNING id`)
+        .get(companyId, a.pluginId, a.step, a.kind, a.sourceId, companyId) as { id: string } | undefined
+      if (!gone) return false
+      conn.prepare('DELETE FROM step_arrival_replies WHERE company_id = ? AND arrival_id = ?').run(companyId, gone.id)
+      return true
+    })(),
     untake(id) {
-      conn.prepare(`DELETE FROM step_arrivals WHERE company_id = ? AND id = ? AND state = 'waiting'
-          AND NOT EXISTS (SELECT 1 FROM ai_runs r WHERE r.company_id = ? AND r.subject_kind = 'step-arrival' AND r.record_id = ?)`).run(companyId, id, companyId, id)
+      conn.transaction(() => {
+        const gone = conn.prepare(`DELETE FROM step_arrivals WHERE company_id = ? AND id = ? AND state = 'waiting'
+            AND NOT EXISTS (SELECT 1 FROM ai_runs r WHERE r.company_id = ? AND r.subject_kind = 'step-arrival' AND r.record_id = ?) RETURNING id`)
+          .get(companyId, id, companyId, id) as { id: string } | undefined
+        if (gone) conn.prepare('DELETE FROM step_arrival_replies WHERE company_id = ? AND arrival_id = ?').run(companyId, id)
+      })()
     },
     byId: id => (conn.prepare(`SELECT ${COLUMNS} FROM step_arrivals WHERE company_id = ? AND id = ?`).get(companyId, id) as StepArrivalRow | undefined) ?? null,
     waitingSteps: () => conn.prepare("SELECT DISTINCT plugin_id AS pluginId, step FROM step_arrivals WHERE company_id = ? AND state = 'waiting'")

@@ -344,7 +344,7 @@ export const scenes: Scene[] = [
     path: at('/advanced/features'),
     api: { [`GET ${API}/features`]: ok(firstMonthFeatures) },
     viewport: { width: 1280, height: 1600 },
-    crop: { target: 'role=list[name="使う記録"]', padding: 24 },
+    crop: { target: 'role=list[name="画面に出す物"]', padding: 24 },
   },
   {
     id: 'advanced-work-auto',

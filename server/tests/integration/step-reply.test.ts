@@ -258,6 +258,24 @@ describe('what is not such an answer', () => {
     expect(rows().length).toBe(1)
   })
 
+  it('the same answer again past two hundred arrivals of the record: once', async () => {
+    const record = await recordOf(VISIT.type)
+    const { id, number } = await mailed(record)
+    const messageId = '<same-old-answer@outside.example>'
+    await comes([number], { headers: { 'Message-ID': messageId } })
+    expect(rows().length).toBe(1)
+    const sendId = (db.prepare('SELECT id FROM outbound_sends WHERE company_id = ? AND message_id = ?').get(CO, id) as Json).id as string
+    const stamp = ++n
+    for (let i = 0; i < 200; i++) {
+      const at = new Date(Date.now() + (i + 1) * 1000).toISOString()
+      db.prepare(`INSERT INTO step_arrivals (company_id, id, plugin_id, step, kind, source_id, record_id, occurred_at, received_at, state, reason, ended_at)
+        VALUES (?, ?, ?, ?, 'mail_reply', ?, ?, ?, ?, 'done', NULL, ?)`)
+        .run(CO, `filler-${stamp}-${i}`, VISIT.plugin, VISIT.step, JSON.stringify([sendId, `old-pointer-${stamp}-${i}`, `<filler-${stamp}-${i}@outside.example>`]), record, at, at, at)
+    }
+    await comes([number], { headers: { 'Message-ID': messageId } })
+    expect(rows().length).toBe(201)
+  })
+
   it('a mail sent before the business had the step: its answer starts nothing', async () => {
     const record = await recordOf(VISIT.type)
     const { number } = await mailed(record)
@@ -534,6 +552,36 @@ describe('while its run is at work', () => {
     const wrote = await alone.ai('POST', `/item/${own}/actions/${VISIT.write}`, { expectedVersion: versionOf(own), args: { ...VISIT.args, wished_memo: words } })
     expect([wrote.status, fieldsOf(own).wished_memo], JSON.stringify(wrote.body)).toEqual([200, words])
     expect((await alone.finish()).status).toBe(200)
+  })
+
+  it('the type in force is newer than what the package was checked against, and its action does more: nothing is written', async () => {
+    const stored = db.prepare('SELECT definition FROM record_types WHERE company_id = ? AND name = ?').get(CO, VISIT.type) as { definition: string }
+    const newer = (change: (def: Json) => void) => {
+      const def = JSON.parse(stored.definition) as Json
+      change(def)
+      db.prepare('UPDATE record_types SET definition = ? WHERE company_id = ? AND name = ?').run(JSON.stringify(def), CO, VISIT.type)
+    }
+    const { record } = await answeredOnce(VISIT)
+    const b = await begin()
+    const write = (body: Json) => b.ai('POST', `/item/${record}/actions/${VISIT.write}`, { expectedVersion: versionOf(record), ...body })
+    const was = [versionOf(record), fieldsOf(record)]
+    try {
+      for (const [change, body] of [
+        // A person written: who reads the record may follow from it, and no sentence has to be in this write for that.
+        [(d: Json) => { d.actions.note_day.args.owner = 'person' }, { args: { ...VISIT.args, owner: sato.userId } }],
+        [(d: Json) => { d.links.related = { label: '関係', target: VISIT.type, targetIsInterface: false, cardinality: 'many' }; d.actions.note_day.links = ['related'] }, { args: VISIT.args, links: { related: [record] } }],
+      ] as Array<[(d: Json) => void, Json]>) {
+        newer(change)
+        const refused = await write(body)
+        expect([refused.status, refused.body.code], JSON.stringify(refused.body)).toEqual([403, 'NOT_FROM_ANSWER'])
+        expect(refused.body.error).toMatch(/まだ何も書いていません/)
+        expect([versionOf(record), fieldsOf(record)]).toEqual(was)
+      }
+    } finally {
+      db.prepare('UPDATE record_types SET definition = ? WHERE company_id = ? AND name = ?').run(stored.definition, CO, VISIT.type)
+    }
+    expect((await write({ args: VISIT.args })).status).toBe(200)
+    expect((await b.finish()).status).toBe(200)
   })
 
   it('a person did it themselves: it does not begin over that, nor write over it', async () => {

@@ -464,7 +464,7 @@ const MATRIX: Row[] = [
   // 自分の設定 (受信を読む, AI が自動で進める; tasks.md): any member, their own only.
   r('GET /api/companies/:companyId/me/work-switches', w => ({ path: `${C(w)}/me/work-switches` }), MEMBERS),
   r('PUT /api/companies/:companyId/me/work-switches', w => ({ path: `${C(w)}/me/work-switches`, body: {} }), [400, 400, 400, 400, 404, 401]),
-  // 「使う記録」 (tasks.md "Each member's record switches"): a member's own; the company's 最初の値 by owners and admins only.
+  // 「画面に出す物」 (tasks.md "Each member's record switches"): a member's own; the company's 最初の値 by owners and admins only.
   r('GET /api/companies/:companyId/me/record-switches', w => ({ path: `${C(w)}/me/record-switches` }), MEMBERS),
   r('GET /api/companies/:companyId/me/affiliation', w => ({ path: `${C(w)}/me/affiliation` }), MEMBERS),
   r('PUT /api/companies/:companyId/me/record-switches', w => ({ path: `${C(w)}/me/record-switches`, body: {} }), [400, 400, 400, 400, 404, 401]),
@@ -830,6 +830,9 @@ const MATRIX: Row[] = [
   // lane A ▼
   // 「仕事の道具をつなぐ」 (google-connector.md): the admin's company-level feature switch; a member's 「あとで」.
   r('PUT /api/companies/:companyId/google/features', w => ({ path: `${C(w)}/google/features`, body: {} }), [400, 400, 403, 403, 404, 401]),
+  r('POST /api/companies/:companyId/me/calendar/entries/:entryId/check', w => ({ path: `${C(w)}/me/calendar/entries/entry-nosuch-01/check`, body: {} }), [400, 400, 400, 400, 404, 401], 'the member\'s own calendar only (calendar-entry.test.ts)'),
+  r('PUT /api/companies/:companyId/me/calendar/entries/:entryId', w => ({ path: `${C(w)}/me/calendar/entries/entry-nosuch-01`, body: {} }), [400, 400, 400, 400, 404, 401], 'the member\'s own calendar only'),
+  r('DELETE /api/companies/:companyId/me/calendar/entries/:entryId', w => ({ path: `${C(w)}/me/calendar/entries/entry-nosuch-01` }), MEMBERS, 'own calendar only; Google not set up: `stopped`, nothing deleted'),
   r('PUT /api/companies/:companyId/me/google/seen', w => ({ path: `${C(w)}/me/google/seen` }), MEMBERS, 'the member\'s own seen list (nothing offered while Google is not set up)'),
   r('PUT /api/companies/:companyId/me/slack/seen', w => ({ path: `${C(w)}/me/slack/seen` }), MEMBERS, 'the member\'s own seen list (nothing offered while Slack is not set up)'),
   // 「つないでいるサービス」 (connector-roles.md): owners / admins; a role or connector name is not an object.
@@ -1430,6 +1433,11 @@ const CROSS: CrossRow[] = [
  * other route with a parameter beyond the company must have a CROSS row.
  */
 const NOT_OBJECT_IDS: Record<string, string> = {
+  // The app's own name for a proposal: the server only ever derives an event id on the CALLER's calendar from it and the
+  // URL's company, so there is no one else's object it could name.
+  'POST /api/companies/:companyId/me/calendar/entries/:entryId/check': 'a proposal id, resolved on the caller\'s own calendar',
+  'PUT /api/companies/:companyId/me/calendar/entries/:entryId': 'a proposal id, resolved on the caller\'s own calendar',
+  'DELETE /api/companies/:companyId/me/calendar/entries/:entryId': 'a proposal id, resolved on the caller\'s own calendar',
   'POST /api/companies/:companyId/phone/ops/:name': 'an operation\'s name from the operations list (services/operations/registry.ts), not an object; the works it names in the body are checked as GET /me/works/:workId is (its CROSS rows)',
   'POST /api/companies/:companyId/approval-batches/:key/approve': 'a window key (day:2026-12-21), not an object: each item is read through this company\'s approvals (approval-batches.test.ts)',
   'POST /api/companies/:companyId/approval-batches/:key/send-back': 'a window key (day:2026-12-21), not an object: each item is read through this company\'s approvals (approval-batches.test.ts)',

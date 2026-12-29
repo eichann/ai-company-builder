@@ -8,9 +8,11 @@ import {
   browserHeldCallScript, browserHeldReadScript, browserHeldWaitScript, browserSnapshotFrom,
 } from '../shared/browser-browse-script'
 import { joinFieldHeadings, readBrowserFieldHeadings, readBrowserPageSnapshot, type BrowserActResult, type BrowserBrowseAction, type BrowserFieldHeading, type BrowserPageSnapshot } from '../shared/browser-browse'
+import { BROWSER_CHOICES_SCRIPT, choicesAfter, readPageChoices, type ChoicesSeen, type PageChoices } from '../shared/browser-choices'
 import { BROWSER_ENTERED_TOOK_SCRIPT, browserEnteredFromScript, browserEnteringScript, enteringOf, readBrowserEntered, readBrowserEntering, type EnteredField } from '../shared/browser-entered'
 import type { HeldWritePage } from '../shared/browser-frame-writes'
 import { isReadMethod, navigationAllowed } from '../shared/browser-operation'
+import { BROWSER_FILLED_PLACES_SCRIPT, borderBox, closedFieldNodes, FILLED_PICTURE_LIMITS, filledPicturePlan, readFilledPlaces, type FilledPicture, type FilledPicturePlan } from '../shared/browser-filled-picture'
 import { BROWSER_POINT_SCRIPT, readBrowserPageWords } from '../shared/browser-point'
 import { createPageDebugger, type GatedPage, type PageDebugger, type PageGate } from './browser-window-gate'
 import type { SecondWindowState, SessionState } from './browser-window-guards'
@@ -39,6 +41,7 @@ export const NOT_PUT = 'not-put'
 export type SitePage = GatedPage & {
   isLoading(): boolean
   isLoadingMainFrame(): boolean
+  getZoomFactor(): number
   stop(): void
   loadURL(url: string, options: { httpReferrer: PageReferrer }): Promise<void>
   executeJavaScriptInIsolatedWorld(world: number, scripts: Array<{ code: string }>): Promise<unknown>
@@ -90,7 +93,7 @@ export interface SecondPage<Page extends SitePage> extends OperatedPage<Page> {
 /** One reading made ready in a page: `name` is called once and known to nobody before; `came`: it was answered. */
 interface HeldReading { readonly code: string; readonly name: string; came: boolean; readonly said: Promise<unknown> }
 
-export function createSitePages<Window extends SiteWindow<Page>, Page extends SitePage>({ contents, debugger: pageDebugger, state, refuse, closed, touch, usable, title, opensSecond, visible }: {
+export function createSitePages<Window extends SiteWindow<Page>, Page extends SitePage>({ contents, debugger: pageDebugger, state, refuse, closed, touch, usable, title, opensSecond, visible, secondMade, develop }: {
   /** The window's own page and its gate. */
   contents: Page
   debugger: PageDebugger<Page>
@@ -108,6 +111,10 @@ export function createSitePages<Window extends SiteWindow<Page>, Page extends Si
   opensSecond: boolean
   /** The shell's windows are on the screen. */
   visible: boolean
+  /** A screenshot (base64 PNG: the viewport, or the plan's own part) as the picture the plan asks for, covered and in memory only; null: none. */
+  develop: (png: string, plan: FilledPicturePlan) => Exclude<FilledPicture, null | 'failed'> | null
+  /** A second window was just made, not yet on the screen. */
+  secondMade: () => void
 }) {
   /**
    * The site's own second window (a page or a picker it opens beside itself): one at a time, only while the operator has
@@ -128,12 +135,21 @@ export function createSitePages<Window extends SiteWindow<Page>, Page extends Si
    * `headings`: what it called its fields when the operator last looked (no value; memory only): a held write's card needs
    * them once that page is gone or does not answer. `ready`: what can still be read of it while its write is held.
    */
-  interface SeenDocument { headings: ReadonlyMap<string, BrowserFieldHeading> | null; ready: HeldReading[] }
+  interface SeenDocument {
+    headings: ReadonlyMap<string, BrowserFieldHeading> | null
+    ready: HeldReading[]
+    /** `closedNodes` as the action now began, once the use entered something here; null: not asked. */
+    closed: Promise<number[] | null> | null
+  }
   /** What the operator's use entered in each document so far, the documents in the order it met them (memory only: browser-entered.ts). */
   const entered = new Map<SeenDocument, readonly EnteredField[]>()
+  /** What the fields one chooses from offered when last looked at in the operator's use, by name (`choicesAfter`), and as each document last had them. */
+  let choices: PageChoices = new Map()
+  const choicesAt = new WeakMap<SeenDocument, PageChoices>()
+  const noteChoices = (at: SeenDocument, now: ChoicesSeen) => { choices = choicesAfter(choices, now); choicesAt.set(at, choices) }
   const documents = new WeakMap<Page, SeenDocument>()
   const documentOf = (on: Page): SeenDocument => {
-    const at = documents.get(on) ?? { headings: null, ready: [] }
+    const at = documents.get(on) ?? { headings: null, ready: [], closed: null }
     documents.set(on, at)
     return at
   }
@@ -228,6 +244,7 @@ export function createSitePages<Window extends SiteWindow<Page>, Page extends Si
         w.on('page-title-updated', event => event.preventDefault())
         w.on('closed', () => { if (second === page) { second = null; state.second = null } })
         // The AI's, whoever opened the first: behind every app's windows and without the keyboard. Out of sight when the shell's windows are.
+        secondMade()
         if (visible) page.showing.first()
       },
     }
@@ -268,13 +285,18 @@ export function createSitePages<Window extends SiteWindow<Page>, Page extends Si
   }
   /** What this use asks of a page while a write is held: told as it begins, so no order of asking matters. */
   let heldCodes: readonly string[] = []
-  const holds = (on: Page): boolean => (on === contents ? pageDebugger : second?.contents === on ? second.debugger : null)?.holding() === true
+  const debuggerOf = (on: Page) => (on === contents ? pageDebugger : second?.contents === on ? second.debugger : null)
+  const holds = (on: Page): boolean => debuggerOf(on)?.holding() === true
+  /** The fields in parts of a page that no script of it can look into (closed shadow roots); null: not known. */
+  const closedNodes = async (on: Page) => closedFieldNodes((await debuggerOf(on)?.commandAnswer('DOM.getDocument', { depth: -1, pierce: true }) as { root?: unknown } | null | undefined)?.root)
   /**
    * Before an action: what will be asked of the page if a form of it is held then, made ready while the page still takes
    * scripts. Not waited for: whatever the action asks of the page comes after it.
    */
   const makeReady = (on: Page) => {
     if (!operatorGate?.hold || !usable() || on.isDestroyed() || on.isLoadingMainFrame()) return
+    const at = documentOf(on)
+    at.closed = (entered.get(at)?.length ?? 0) > 0 ? closedNodes(on) : null
     const run = (code: string) => on.executeJavaScriptInIsolatedWorld(BROWSER_BROWSE_WORLD, [{ code }]).catch(() => null)
     void run(BROWSER_HELD_READS_SCRIPT)
     for (const code of heldCodes) void run(browserHeldReadScript(code))
@@ -341,6 +363,47 @@ export function createSitePages<Window extends SiteWindow<Page>, Page extends Si
     for (const e of page?.elements ?? []) nextRef = Math.max(nextRef, e.ref + 1)
     return page
   }
+  /**
+   * That part of a page as drawn, with what stands where asked before and after it: a page that moved meanwhile is taken
+   * once more, then none is. Nothing of the page is changed, and nothing of the write waits for it but its card.
+   */
+  const pictureOf = async (on: Page, at: SeenDocument, read: (code: string) => Promise<unknown>, sent: ReadonlySet<string>): Promise<FilledPicture> => {
+    const held = debuggerOf(on)
+    // The fields no script can look into; null: they are not all known, and no picture is taken past them.
+    const closed = async () => {
+      // A page whose form is held answers nothing of itself: what was seen before the action, enough when there is none.
+      if (on.isLoadingMainFrame()) return (await at.closed)?.length === 0 ? [] : null
+      const nodes = await closedNodes(on)
+      if (!nodes || (nodes.length > 0 && on.getZoomFactor() !== 1)) return null
+      const boxes = await Promise.all(nodes.map(async backendNodeId => borderBox(await held?.commandAnswer('DOM.getBoxModel', { backendNodeId }))))
+      return boxes.every(b => b !== null) ? boxes : null
+    }
+    const planned = async () => {
+      const seen = readFilledPlaces(await read(BROWSER_FILLED_PLACES_SCRIPT))
+      if (!seen || seen.fields.length === 0) return seen && { places: seen, plan: null }
+      const more = await closed()
+      if (!more) return null
+      const places = { ...seen, covers: [...seen.covers, ...more] }
+      return { places, plan: filledPicturePlan(places, sent) }
+    }
+    for (let tries = 0; held && tries < 2; tries++) {
+      const before = await planned()
+      if (!before) return 'failed'
+      const { places, plan } = before
+      if (plan === null || plan === 'failed') return plan
+      const [x, y, width, height] = plan.part
+      // A zoomed page's own pixels are not the drawing's: only its screen is taken then.
+      if (plan.beyond && on.getZoomFactor() !== 1) return 'failed'
+      const answer = await held.commandAnswer('Page.captureScreenshot', {
+        format: 'png', captureBeyondViewport: plan.beyond, ...(plan.beyond ? { clip: { x: x + places.scroll[0], y: y + places.scroll[1], width, height, scale: 1 } } : {}),
+      }) as { data?: unknown } | null
+      if (typeof answer?.data !== 'string') return 'failed'
+      const after = await planned()
+      if (!usable() || on.isDestroyed() || documents.get(on) !== at) return 'failed'
+      if (JSON.stringify(after?.places) === JSON.stringify(places)) return develop(answer.data, plan) ?? 'failed'
+    }
+    return 'failed'
+  }
   /** The page a held write came from. */
   const heldPage = (on: Page): HeldWritePage => {
     const at = documentOf(on)
@@ -357,6 +420,22 @@ export function createSitePages<Window extends SiteWindow<Page>, Page extends Si
         // The same field on a later page is the later one's; one of another page is not on this one.
         const all = new Map([...entered].flatMap(([d, fields]) => fields.map(f => [f.key, { ...f, here: f.here && d === at }] as const)))
         return [...all.values()]
+      },
+      async choices() {
+        const now = readPageChoices(await read(BROWSER_CHOICES_SCRIPT))
+        const was = choicesAt.get(at) ?? new Map()
+        // Gone by now: as that page was last seen.
+        if (documents.get(on) !== at || on.isDestroyed()) return new Map(was)
+        if (now) noteChoices(at, now)
+        return now ? new Map(choices) : was.size === 0 && choices.size === 0 ? new Map() : null
+      },
+      async picture(sent) {
+        let timer: ReturnType<typeof setTimeout> | undefined
+        // One that comes later is dropped: nobody waits for it any more.
+        return Promise.race([
+          pictureOf(on, at, read, sent).catch(() => 'failed' as const),
+          new Promise<'failed'>(resolve => { timer = setTimeout(() => resolve('failed'), FILLED_PICTURE_LIMITS.ms) }),
+        ]).finally(() => clearTimeout(timer))
       },
       behind: () => !on.isDestroyed() && operated().contents !== on,
       gone: () => on.isDestroyed(),
@@ -392,6 +471,8 @@ export function createSitePages<Window extends SiteWindow<Page>, Page extends Si
     beside: openSecond,
     /** The second window while there is one, its page there or not. */
     second: (): SecondPage<Page> | null => second,
+    /** It with its window: what the watch covers. */
+    secondWindow: () => second && { win: second.win, showing: second.showing, contents: second.contents, shown: second.shown },
     /**
      * The page shown now, for one action or picture (ended by `signal`, or with the operator's use). What waited in between
      * asks `still` again; whatever goes into the page does by itself (`ask`, browser-window-input.ts).
@@ -405,8 +486,9 @@ export function createSitePages<Window extends SiteWindow<Page>, Page extends Si
     /** The operator's use of the window begins, held by `gate`; `asks`: what `whileHeld` is asked in it beside a held write's own page. */
     begin(gate: PageGate<Page>, asks: readonly string[]) {
       operatorGate = gate
-      heldCodes = [BROWSER_FIELD_HEADINGS_SCRIPT, BROWSER_POINT_SCRIPT, BROWSER_ENTERED_TOOK_SCRIPT, ...asks]
+      heldCodes = [BROWSER_FIELD_HEADINGS_SCRIPT, BROWSER_POINT_SCRIPT, BROWSER_ENTERED_TOOK_SCRIPT, BROWSER_CHOICES_SCRIPT, BROWSER_FILLED_PLACES_SCRIPT, ...asks]
       entered.clear()
+      choices = new Map()
       // A press before this use is not one in it.
       lastInput = -Infinity
       shownDocument = null
@@ -423,16 +505,19 @@ export function createSitePages<Window extends SiteWindow<Page>, Page extends Si
       const read = async () => {
         const page = operated().contents
         const at = documentOf(page)
-        return { page, at, seen: await Promise.all([readSnapshot(code => inWorld(code, page)), readFields(code => inWorld(code, page))]) }
+        return { page, at, seen: await Promise.all([readSnapshot(code => inWorld(code, page)), readFields(code => inWorld(code, page)), operatorGate?.hold ? inWorld(BROWSER_CHOICES_SCRIPT, page).then(readPageChoices) : null]) }
       }
       let { page, at, seen } = await read()
       // Another page came while this one was read: which of them the words are of is not known, so once more.
       if (operated().contents !== page || documentOf(page) !== at) ({ page, at, seen } = await read())
-      const [shown, fields] = seen
+      const [shown, fields, offered] = seen
+      if (offered) noteChoices(at, offered)
       if (fields && documents.get(page) === at) at.headings = joinFieldHeadings(at.headings, fields)
       shownDocument = at
       return shown
     },
+    /** What the fields one chooses from offered in the operator's use (kept until the next one begins). */
+    choices: () => new Map(choices),
     /** Another page is shown than the one last looked at. */
     changed: () => shownDocument !== null && shownDocument !== documentOf(operated().contents),
     /** Which window is shown, when the operator was not told yet; it is now. */

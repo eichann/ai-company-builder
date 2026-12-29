@@ -142,6 +142,21 @@ const CALC_MINE: NonNullable<BrowserWriteView['mine']> = [
   { label: '件名', value: '冬の研修の申し込み' },
 ]
 let pressed: boolean | null = null
+/** A made-up form as main takes it. */
+const PICTURE = drawnForm()
+function drawnForm(): string {
+  const c = document.createElement('canvas')
+  c.width = 900; c.height = 420
+  const g = c.getContext('2d')!
+  g.fillStyle = 'white'; g.fillRect(0, 0, 900, 420)
+  g.font = '26px sans-serif'
+  ;['見本 花子', '2027/01/12', '私用のため'].forEach((v, i) => {
+    const y = 40 + i * 120
+    g.fillStyle = 'black'; g.fillText(['承認者', '日付', '理由'][i], 40, y + 45); g.fillText(v, 280, y + 45)
+    g.strokeStyle = 'lightskyblue'; g.lineWidth = 6; g.strokeRect(260, y, 560, 70)
+  })
+  return c.toDataURL('image/jpeg').split(',')[1]
+}
 const pressView = (): BrowserWriteView['press'] => (PRESS && pressed === null ? {
   seq: 7, does: '送る（作る・保存する）', address: '/api/orders/register', verb: '申請する',
   items: ROWS ? pressRows(ROWS) : [{ label: '金額', value: '12,000 円', byAi: false, money: true, sent: '12000' }, { label: '件名', value: '冬の研修の申し込み', byAi: false }, { label: '承認経路', value: '部長', byAi: true }, ...(params.get('carried') === '1' ? [{ label: '申請番号', value: 'R-1042', byAi: false }] : [])],
@@ -180,10 +195,12 @@ const frameView = (): BrowserWriteView => ({
   result: frameStep === 'finished' ? { outcome: 'succeeded', headline: afterCard.headline, done: ['POST /coupons'], notDone: [], unknown: [], byHand: [], confirm: null } : null,
   ...(frameStep === 'ready' ? { cancellable: true } : {}),
   ...(pressView() ? { press: pressView() } : {}),
+  // `?picture=1` | `cut` | `failed` (with `press=1` or `ask=unseen`): the site's page as the AI filled it, one with fields off it, none made.
+  ...((pressView() || params.has('ask')) && params.has('picture') ? { picture: params.get('picture') === 'failed' ? 'failed' as const : { screen: { mediaType: 'image/jpeg' as const, base64: PICTURE }, missing: params.get('picture') === 'cut' ? 3 : 0 } } : {}),
   // `?ask=1`: a write outside the run's promise waits for ［書いてよい］; `unseen`: one whose value nobody was shown; `new`: two that no value was shown of.
-  ...(params.get('ask') === 'unseen' ? { phase: 'running' as const, contentHash: null, cancellable: false, ask: { does: '送る（作る・保存する）', address: '/coupons/3001', items: [], unseen: [{ label: '金額', shown: '12,000', value: '120,000' }] } } : {}),
-  ...(params.get('ask') === 'new' ? { phase: 'running' as const, contentHash: null, cancellable: false, ask: { does: '送る（作る・保存する）', address: '/coupons/3001', items: [], unseen: [{ label: '理由', shown: null, value: '在庫が少ないため' }, { label: '知らせる', shown: null, value: '印を外しました' }] } } : {}),
-  ...(params.get('ask') === '1' ? { phase: 'running' as const, contentHash: null, cancellable: false, ask: { does: '送る（作る・保存する）', address: '/coupons/3001/publish', items: ['状態：公開'] } } : {}),
+  ...(params.get('ask') === 'unseen' ? { phase: 'running' as const, contentHash: null, cancellable: false, ask: { seq: 4, does: '送る（作る・保存する）', address: '/coupons/3001', items: [], unseen: [{ label: '金額', shown: '12,000', value: '120,000' }] } } : {}),
+  ...(params.get('ask') === 'new' ? { phase: 'running' as const, contentHash: null, cancellable: false, ask: { seq: 4, does: '送る（作る・保存する）', address: '/coupons/3001', items: [], unseen: [{ label: '理由', shown: null, value: '在庫が少ないため' }, { label: '知らせる', shown: null, value: '印を外しました' }] } } : {}),
+  ...(params.get('ask') === '1' ? { phase: 'running' as const, contentHash: null, cancellable: false, ask: { seq: 4, does: '送る（作る・保存する）', address: '/coupons/3001/publish', items: ['状態：公開'] } } : {}),
   // `?own=16` | `40` | `41`: how the card holds many values the member gave, and more than it takes; the 20th left empty.
   ...(params.has('own') ? { mine: Array.from({ length: Number(params.get('own')) }, (_, i) => ({ label: `寸法 ${i + 1}`, value: i === 19 ? '' : String(1200 + i) })) } : {}),
   ...(params.get('carried') === 'calc' ? { mine: CALC_MINE } : {}),
@@ -209,7 +226,7 @@ const WORK_STOP = STOP === 'work' || STOP === 'wrote' || DOUBT
 const STOP_ID = WORK_STOP ? `bf_${'5d'.repeat(16)}` : `bo_${'5d'.repeat(16)}`
 const QUESTION = '同じ名前のタグ「見本セミナー参加」がもうあります。そのタグを使ってよいですか？'
 const stopWhy = STOP === 'login' || STOP === 'look' || STOP === 'resume' ? 'need-login' : STOP === 'blocked' || STOP === 'fix' ? 'blocked' : 'need-person'
-const stopNext: BrowserStopNext | undefined = STOP === 'login' ? { kind: 'login' } : STOP === 'look' ? { kind: 'login', look: true } : STOP === 'resume' ? { kind: 'login', resume: true } : STOP === 'decide' || STOP === 'work' ? { kind: 'decide', question: QUESTION } : undefined
+const stopNext: BrowserStopNext | undefined = STOP === 'login' ? { kind: 'login' } : STOP === 'look' ? { kind: 'login', look: true } : STOP === 'resume' ? { kind: 'login', resume: true } : STOP === 'decide' || STOP === 'work' ? { kind: 'decide', question: QUESTION } : STOP === 'choose' ? { kind: 'decide', question: QUESTION, answer: { options: ['銀行振込', '法人カード'], until: '2027-01-01T06:30:00.000Z' } } : STOP === 'write-in' ? { kind: 'decide', question: QUESTION, answer: { options: [], until: '2027-01-01T06:30:00.000Z' } } : undefined
 const stopTrail: BrowserOperatorTrail = [{
   phase: WORK_STOP ? 'work' : 'preview', steps: [{ action: 'click', page: '/tags', label: 'タグを作る', reason: 'タグの一覧を開くため' }, { action: 'fill', page: '/tags/new', label: '色', reason: null, fill: { names: ['会社名', '金額', null], of: 12, gone: ['住所'], unsure: ['電話'], otherForm: 1, last: 'cut' } }, { action: 'type', page: '/tags/new', label: '電話', reason: null, saveUnknown: true }], more: 0,
   end: { kind: 'stop', reason: STOP === 'blocked' ? '保存ボタンが押せないため' : QUESTION }, notes: null,
@@ -254,10 +271,10 @@ installElectronAPI({
   // The stopped card's answer is kept in main, bound to the card (agent-browser.md "The stopped card's answer").
   // `?still=1` (with `stop=resume`): the site's window is still on its sign-in page when the member comes back (D-2).
   decideBrowserStop: async (_c, id, choice) => {
-    calls.push(`decideBrowserStop ${id} ${choice}`)
+    calls.push(`decideBrowserStop ${id} ${typeof choice === 'string' ? choice : `answer:${choice.answer}`}`)
     return STILL_SIGN_IN && choice === 'returned' ? { ok: false, waiting: true, message: BROWSER_STOP_WORDS.loginNotYet } : { ok: true }
   },
-  allowBrowserWrite: async (_c, _id, yes) => { calls.push(`allowBrowserWrite ${yes}`); return { ok: false, message: 'x' } },
+  allowBrowserWrite: async (_c, _id, seq, yes) => { calls.push(`allowBrowserWrite ${seq} ${yes}`); return { ok: false, message: 'x' } },
   pressBrowserWrite: async (_c, _id, seq, yes) => { calls.push(`pressBrowserWrite ${seq} ${yes}`); pressed = yes; return { ok: true, view: frameView() } },
   getBrowserInspection: async () => (STOP ? { ok: true, view: stoppedPreview } : state === 'gone' ? { ok: false, message: BROWSER_INSPECTION_CARD_WORDS.gone }
     : state === 'other-window' ? { ok: false, message: BROWSER_INSPECTION_CARD_WORDS.notMainWindow } : { ok: true, view }),

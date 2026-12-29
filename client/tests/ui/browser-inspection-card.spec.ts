@@ -173,15 +173,46 @@ test('a write run that already sent a write: the question still first, but no an
   expectNoPageErrors(state)
 })
 
-for (const stop of ['decide', 'work', 'wrote', 'login', 'look', 'resume', 'blocked', 'fix', 'doubt', 'doubt-later']) {
+for (const stop of ['choose', 'write-in', 'decide', 'work', 'wrote', 'login', 'look', 'resume', 'blocked', 'fix', 'doubt', 'doubt-later']) {
   test(`the buttons on a stopped card are exactly those the consultation AI is told of (${stop})`, async ({ page }) => {
     await openPreview(page, 'browser-inspection-card', q({ stop }))
     await expect(page.locator('[role="status"]').first()).toBeVisible()
     const told = await page.evaluate(() => (window as unknown as { __buttons: string[] }).__buttons)
-    expect(told.length).toBe({ decide: 3, work: 3, fix: 2, doubt: 3 }[stop] ?? 1)
+    expect(told.length).toBe({ choose: 3, 'write-in': 4, decide: 3, work: 3, fix: 2, doubt: 3 }[stop] ?? 1)
+    // An option is its own button (the page's words, never among what the AI is told); ［答える］ stands once a line is written.
+    if (stop === 'write-in') return
+    if (stop === 'choose') { await expect(page.getByRole('button', { name: '銀行振込' })).toBeVisible(); return }
     await expect(page.getByRole('group').getByRole('button')).toHaveText(told)
   })
 }
+
+test('a question with options: one press on an option answers, the member\'s message holds neither the answer nor the question', async ({ page }) => {
+  const state = await openPreview(page, 'browser-inspection-card', q({ stop: 'choose' }))
+  const ask = page.locator('[data-stop-ask]')
+  await expect(ask).toContainText('サイトを操作中の AI')
+  await expect(ask).toContainText('返事を待っています（15:30 まで）')
+  await expect(ask).toContainText('パスワードや確認コードは入れないでください')
+  await expect(ask.getByRole('button', { name: 'そのまま進める' })).toHaveCount(0)
+  await expect(ask.getByRole('button', { name: '答える' })).toBeDisabled()
+  if (SCREENSHOTS) await ask.screenshot({ path: `${SCREENSHOTS}/stopped-choose.png` })
+  await ask.getByRole('button', { name: '法人カード' }).click()
+  await expect(ask).toContainText('相談に返事を送りました。')
+  expect(await calls(page)).toEqual([`decideBrowserStop bo_${'5d'.repeat(16)} answer:法人カード`])
+  expect(await said(page)).toEqual(['サイトを操作中の AI の質問に、カードで答えました。同じ頼みをもう一度進めてください。'])
+  expectNoPageErrors(state)
+})
+
+test('a question with no options: ［そのまま進める］ until a line is written, then ［答える］ (Enter too) sends it', async ({ page }) => {
+  const state = await openPreview(page, 'browser-inspection-card', q({ stop: 'write-in' }))
+  const ask = page.locator('[data-stop-ask]')
+  await expect(ask.getByRole('button', { name: 'そのまま進める' })).toBeVisible()
+  await ask.getByRole('textbox', { name: 'ほかの答え' }).fill('架空 花子')
+  await expect(ask.getByRole('button', { name: 'そのまま進める' })).toHaveCount(0)
+  await ask.getByRole('textbox', { name: 'ほかの答え' }).press('Enter')
+  await expect(ask).toContainText('相談に返事を送りました。')
+  expect(await calls(page)).toEqual([`decideBrowserStop bo_${'5d'.repeat(16)} answer:架空 花子`])
+  expectNoPageErrors(state)
+})
 
 test('［やめる］ on a stopped preview sends fixed words as the member\'s own message, once', async ({ page }) => {
   const state = await openPreview(page, 'browser-inspection-card', q({ stop: 'decide' }))
@@ -330,7 +361,7 @@ test('an amount read on another site and sent as an amount is written as one aft
 })
 
 test('a write outside the promise: where it goes and what is written are in sight before ［書いてよい］; ［書かない］ says no', async ({ page }) => {
-  for (const [name, call] of [['書いてよい', 'allowBrowserWrite true'], ['書かない', 'allowBrowserWrite false']] as const) {
+  for (const [name, call] of [['書いてよい', 'allowBrowserWrite 4 true'], ['書かない', 'allowBrowserWrite 4 false']] as const) {
     await openPreview(page, 'browser-inspection-card', q({ frame: '1', ask: '1' }))
     const card = page.locator('[data-promise-ask]')
     await expect(card.getByText('この書き込みをしてよいですか？')).toBeVisible()
@@ -350,7 +381,7 @@ test('a value nobody was shown: one line, and the value seen beside the one that
   await expect(card.getByText('/coupons/3001')).toBeHidden()
   await expect(card.getByText('この作業の約束にない書き込みです。')).toHaveCount(0)
   await card.getByRole('button', { name: '書いてよい' }).click()
-  await expect.poll(() => calls(page)).toEqual(['allowBrowserWrite true'])
+  await expect.poll(() => calls(page)).toEqual(['allowBrowserWrite 4 true'])
 })
 
 test('values no other was shown of are asked about in one press, and never said to differ', async ({ page }) => {
@@ -361,7 +392,7 @@ test('values no other was shown of are asked about in one press, and never said 
   await expect(card.getByText('印を外しました', { exact: true })).toBeVisible()
   await expect(card.getByText(/違います/)).toHaveCount(0)
   await card.getByRole('button', { name: '書いてよい' }).click()
-  await expect.poll(() => calls(page)).toEqual(['allowBrowserWrite true'])
+  await expect.poll(() => calls(page)).toEqual(['allowBrowserWrite 4 true'])
 })
 
 test('a write that ended otherwise and asks to mend the draft has one main button', async ({ page }) => {

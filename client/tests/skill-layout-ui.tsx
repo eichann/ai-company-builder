@@ -119,7 +119,7 @@ try {
   for (const [key, value] of Object.entries(JSON.parse(params.get('seed') ?? '{}') as Record<string, string>)) localStorage.setItem(key, value)
   // ?decide=…: the new 受け箱 (on by default in the app, newInboxSwitch.ts); without it a page that starts empty keeps
   // today's 受け箱, which the older specs were written for (as 使わない chosen).
-  // ?decideswitch=off: the member chose 使わない on this PC (やること off still brings the new 受け箱, 「使う記録」).
+  // ?decideswitch=off: the member chose 使わない on this PC (やること off still brings the new 受け箱, 「画面に出す物」).
   if (params.get('decide') && params.get('decideswitch') !== 'off') localStorage.setItem('newInbox:demo', 'on')
   else if (params.get('keep') !== '1') localStorage.setItem('newInbox:demo', 'off')
 } catch { /* preview only */ }
@@ -331,7 +331,7 @@ const calls: Array<{ name: string; args: unknown[] }> = []
 const record = (name: string, args: unknown[]) => { calls.push({ name, args }) }
 
 const api: Partial<ElectronAPI> = {
-  // 「使う記録」 (?records=…, tests/ui/fixtures/record-switches.ts); absent: no such API (everything shown).
+  // 「画面に出す物」 (?records=…, tests/ui/fixtures/record-switches.ts); absent: no such API (everything shown).
   ...(recordSwitchesApi(params) as Partial<ElectronAPI>),
   // 「使い方」: main would show the page in a view of its own; here it answers why not, so the pane shows it.
   openManual: async (pageId: string, anchor: string | null) => {

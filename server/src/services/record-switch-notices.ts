@@ -1,5 +1,5 @@
 /**
- * Which notices a member's own 「使う記録」 leaves out (`.claude/rules/tasks.md` "Each member's record switches"): the one
+ * Which notices a member's own 「画面に出す物」 leaves out (`.claude/rules/tasks.md` "Each member's record switches"): the one
  * place that knows which kind of record a notice is about. Asked for each recipient of each notice before it is written
  * (notifications.ts `hiddenFrom`); another member's notice about the same record is never touched.
  *

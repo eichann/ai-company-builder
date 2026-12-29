@@ -32,6 +32,7 @@ import { CARRIED_RECORDED_CARD } from './carried-recorded-card'
 import { BROWSER_PC_CARD } from './browser-pc-card'
 import { BROWSER_ACCESS_CARD } from './browser-access'
 import { REMINDER_CARD } from './reminder-card'
+import { CALENDAR_ENTRY_CARD } from './calendar-entry'
 
 export const APP_CARD_KINDS = [
   PLUGIN_OPERATION_CARD,
@@ -58,6 +59,7 @@ export const APP_CARD_KINDS = [
   BROWSER_PC_CARD,
   BROWSER_ACCESS_CARD,
   REMINDER_CARD,
+  CALENDAR_ENTRY_CARD,
 ] as const
 
 type Kind = typeof APP_CARD_KINDS[number]

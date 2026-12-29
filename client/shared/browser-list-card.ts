@@ -39,6 +39,8 @@ export interface BrowserListView {
   checking?: true
   /** Columns rewritten the way the site writes a number or a day: one cell before and after. */
   respelled?: Array<{ column: string; from: string; to: string }>
+  /** The table's words the AI took for a choice of the site's (「初級」 → 「初級講座」): shown before anything leaves. */
+  chosen?: Array<{ column: string; from: string; to: string }>
   /** What every row carries that no heading of the table shows: the column it repeats, or its one value. */
   beside?: Array<{ name: string; column: string } | { name: string; value: string }>
   /** The file the table came from, by its company path; `byAi`: the AI made it in this consultation. Absent: a list kept before this. */
@@ -126,24 +128,24 @@ export const BROWSER_LIST_TOOL_WORDS = Object.freeze({
   personSends: 'この手順は、1件ずつ中身を確かめて送る決まりです。管理者が管理画面の「Skill の承認」で「まとめて押せるようにする」を選ぶと、まとめて押せるようになります。',
   /** A file goes with it: no admin's choice changes that. */
   sendsFile: 'この手順はファイルも送るので、1件ずつ中身を確かめて送ります。',
-  notAhead: 'この手順は、管理者の「前もって承認」がまだです。',
-  manyWrites: 'この手順は、1件で何回もサイトに書くので、まとめて任せる形にまだ合いません。',
+  notAhead: 'この手順は、管理者の「前もって承認」がまだ済んでいません。',
+  manyWrites: 'この手順は、1件で何回もサイトに入力するので、まだまとめて任せられません。',
   outside: 'この手順で承認されていない欄か送り先への書き込みがありました。',
   deletes: 'この手順は、サイトの物を消す作業です。まとめて任せることはできません。',
   notBound: (label: string) => `「${label}」は、この手順がサイトに入れる項目にありません。`,
   noPlace: (label: string) => `この手順の「${label}」に入れる列が、表にありません。`,
-  inDoubt: '前に送って、入ったか分からない書き込みが残っています。相談で同じ作業を1件だけ頼むと、カードで答えられます',
-  restarted: 'サーバーが新しくなったので、任せ直しが要ります',
-  refused: 'サーバーが、いまは受け付けませんでした',
+  inDoubt: '前に送った分が、入ったかどうか分かっていません。相談で同じ作業を1件だけ頼むと、カードで答えられます',
+  restarted: 'ACB が新しくなったので、もう一度任せてください',
+  refused: 'いまは受け付けられませんでした',
   siteRefused: (status: number | null) => `サイトが受け付けませんでした${status === null ? '' : `（番号 ${status}）`}`,
   cardLate: '10分のあいだ押されなかったので、送っていません',
   notLeft: '送る直前に止まりました',
   noWrite: 'サイトの画面で、送る所まで進めませんでした',
   notNow: 'いまは、この操作ができません。カードを見直してください。',
-  offline: 'サーバーにつながりませんでした。少し待ってから、もう一度押してください。',
-  tooEarly: 'まだ答えられません。1分ほど待って、サイトの画面で確かめてから押してください。',
+  offline: '通信できませんでした。少し待ってから、もう一度押してください。',
+  tooEarly: 'まだ答えられません。1分ほど待って、サイトの画面を見てから押してください。',
   changed: '表が変わりました。もう一度見てから押してください。まだ送っていません。',
   gone: 'この一覧は、この PC にはもうありません（別の PC で始めたか、日がたって消えました）。',
   leaving: 'この一覧は、しばらく触られていないので、もうすぐこの PC から消えます。入ったか分からない行を、サイトで確かめておいてください。',
-  notMainWindow: 'この一覧のカードは、始めた相談を開いている窓で押してください。',
+  notMainWindow: 'この一覧のカードは、始めた相談の画面で押してください。',
 } as const)

@@ -12,6 +12,7 @@
  */
 import type { AiRunSubjectKind } from '../../shared/core/ai-runs'
 import type { PluginStepProcedurePin } from '../../shared/core/plugins'
+import type { ActionDef, TypeDefinition } from '../../shared/core/record-types'
 import type { Role } from '../../shared/core/roles'
 
 /**
@@ -92,7 +93,13 @@ export interface RunSubjectRun {
 export type RunSubjectAnswer<Refused> = { ok: true; value: RunSubjectResolution } | Refused
 
 /** An action on a record, as the run's write is about to do it: the labels of what it writes in free words (none: figures, days, choices). */
-export interface RunWriting { recordId: string; words: readonly string[] }
+export interface RunWriting {
+  recordId: string
+  words: readonly string[]
+  /** The definition in force that the write applies (it may be newer than what a plugin's package was checked against). */
+  type: TypeDefinition
+  action: ActionDef
+}
 
 /**
  * `Refused` is the service layer's refusal (services/outcome.ts `Refusal`): the API's answer,

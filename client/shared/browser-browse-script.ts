@@ -61,12 +61,31 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
     const cs = getComputedStyle(el)
     return cs.visibility !== 'hidden' && cs.display !== 'none'
   }
-  // Where the element is on the screen now (CSS pixels of the viewport), or null when none of it is on screen: the
-  // numbered marks drawn on the operator's screen image.
-  const boxOf = el => {
+  const inViewport = el => {
     const r = el.getBoundingClientRect()
-    if (r.right <= 0 || r.bottom <= 0 || r.left >= vw || r.top >= vh) return null
-    return [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)]
+    return !(r.right <= 0 || r.bottom <= 0 || r.left >= vw || r.top >= vh)
+  }
+  // Where the element can be seen on the screen now (CSS pixels of the viewport), or null when none of it can: the
+  // numbered marks drawn on the operator's screen image. What a scrolling box around it cuts off is not there to be
+  // pressed: a mark on it would stand over whatever lies beyond the box (a dialog's own scroll, the list behind it).
+  const boxOf = el => {
+    if (!inViewport(el)) return null
+    let { left, top, right, bottom } = el.getBoundingClientRect()
+    let position = getComputedStyle(el).position
+    for (let p = el.parentElement; p && p !== document.body && p !== document.documentElement; p = p.parentElement) {
+      const cs = getComputedStyle(p)
+      if (cs.display === 'contents' || cs.display === 'inline') continue
+      // A box out of the flow is not cut by an ancestor it is not placed in.
+      if (position === 'fixed' ? (cs.transform || 'none') === 'none' : position === 'absolute' && cs.position === 'static' && (cs.transform || 'none') === 'none') continue
+      position = cs.position
+      const cutX = (cs.overflowX || 'visible') !== 'visible', cutY = (cs.overflowY || 'visible') !== 'visible'
+      if (!cutX && !cutY) continue
+      const q = p.getBoundingClientRect()
+      if (cutX) { left = Math.max(left, q.left); right = Math.min(right, q.right) }
+      if (cutY) { top = Math.max(top, q.top); bottom = Math.min(bottom, q.bottom) }
+      if (right <= left || bottom <= top) return null
+    }
+    return [Math.round(left), Math.round(top), Math.round(right - left), Math.round(bottom - top)]
   }
   const roleOf = el => {
     const tag = el.tagName.toLowerCase()
@@ -341,7 +360,7 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
       if (role === 'button') item.sends = sendsOf(el)
       if (role === 'textbox') item.value = clean(el.isContentEditable ? el.innerText : el.value)
       if (role === 'select') {
-        item.options = Array.from(el.options).slice(0, MAX_OPTIONS).map(o => clean(o.text))
+        item.options = Array.from(el.options).slice(0, MAX_OPTIONS).map(o => clean(o.label))
         item.optionsLeftOut = Math.max(0, el.options.length - MAX_OPTIONS)
       }
       if (role === 'checkbox' || role === 'radio') { const on = stateOf(el); if (on !== undefined) item.checked = on }
@@ -380,7 +399,88 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
   // The context's words whole (never cut: a long row whose start stays the same after a re-sort must not pass), kept as a
   // short hash (FNV-1a, 32 bits); null when there is none.
   const hashOf = s => { let h = 0x811c9dc5; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619) } return h >>> 0 }
-  const ctxKey = el => { const c = contextOf(el); return c ? hashOf(textOf(c)) : null }
+  const ctxKey = el => { const c = contextOf(el), words = c ? textOf(c) : farTwins.has(el) ? farWordsOf(el, farTwins.get(el)) : null; return words === null ? null : hashOf(words) }
+  // What ticks by itself (「3秒前に保存」, a running clock): the texts of the page as they change while nobody touches it,
+  // the last few of each with their time, kept from look to look. Only what was seen to count the seconds is ever let differ.
+  if (!window.__acbTicks) {
+    const spots = new Map(), MAX_SPOTS = 500, NOTES = 4
+    // What was seen to count before the last touch: it goes on counting by the same line, or is let differ no more.
+    let proven = new Map()
+    const onLine = (k, v, t) => Math.abs(k.way * (v - k.v) - (t - k.t) / 1000) <= 1.1
+    const besides = (parts, run) => JSON.stringify(parts.filter((_, i) => i !== run))
+    const textIn = n => String(n.textContent || '').replace(/\\s+/g, ' ').trim()
+    const hear = list => {
+      const t = performance.now()
+      for (const m of list) {
+        const own = m.type === 'characterData' ? m.target.parentElement : m.target
+        const spot = own && !own.firstElementChild ? own : m.type === 'characterData' ? m.target : null
+        if (!spot) continue
+        const text = String(spot.textContent || '').length > 200 ? '' : textIn(spot)
+        const was = proven.get(spot), parts = text.split(/(\\d+)/)
+        // Once off its line, no more: what stands there now may be another's.
+        if (was && (besides(parts, was.run) !== was.besides || !onLine(was, Number(parts[was.run]), t))) proven.delete(spot)
+        if (!text) { spots.delete(spot); continue }
+        const notes = spots.get(spot) || []
+        if (notes.length && notes[notes.length - 1].text === text) continue
+        // Too much changes here for any of it to be told: begun again.
+        if (!notes.length && spots.size >= MAX_SPOTS) spots.clear()
+        spots.set(spot, notes.concat({ t, text }).slice(-NOTES))
+      }
+    }
+    const watch = new MutationObserver(hear)
+    watch.observe(document.documentElement, { subtree: true, childList: true, characterData: true })
+    // Someone did something: a count half seen may be by that, and begins again.
+    for (const kind of ['pointerdown', 'keydown', 'input', 'change']) window.addEventListener(kind, () => { proven = counting(); spots.clear() }, true)
+    // The spots that count the seconds, each with its one number that does.
+    const counting = () => {
+      hear(watch.takeRecords())
+      const out = new Map(Array.from(proven).filter(([spot]) => spot.isConnected))
+      for (const [spot, notes] of spots) {
+        if (!spot.isConnected) { spots.delete(spot); continue }
+        if (notes.length < NOTES) continue
+        const said = notes.map(n => n.text.split(/(\\d+)/)), last = said[NOTES - 1], run = said[0].findIndex((part, i) => part !== last[i])
+        const k = { spot, run, v: Number(said[0][run]), t: notes[0].t, besides: besides(said[0], run), way: Number(last[run]) > Number(said[0][run]) ? 1 : -1 }
+        if (notes[NOTES - 1].t - k.t >= 2000 && notes.every((n, i) => onLine(k, Number(said[i][run]), n.t))) out.set(spot, k)
+      }
+      return out
+    }
+    window.__acbTicks = { textIn, onLine, in: part => Array.from(counting().values()).filter(k => part.contains(k.spot)) }
+  }
+  // The same words but for numbers that count the seconds by themselves, each now what the look's was and the time since.
+  const tickedOnly = (was, words, part) => {
+    const ticks = window.__acbTicks, before = was.words.split(/(\\d+)/), after = words.split(/(\\d+)/), now = performance.now()
+    if (before.length !== after.length) return false
+    const clocks = new Map()
+    for (const k of ticks.in(part)) {
+      const text = ticks.textIn(k.spot), at = text ? words.indexOf(text) : -1
+      // It is to be seen, and its text stands there once: else that number may be another's.
+      if (at < 0 || words.indexOf(text, at + 1) >= 0 || !visible(k.spot.nodeType === 1 ? k.spot : k.spot.parentElement)) continue
+      clocks.set(words.slice(0, at).split(/(\\d+)/).length - 1 + k.run, k)
+    }
+    return after.every((part, i) => part === before[i] || (clocks.has(i) && ticks.onLine(clocks.get(i), Number(before[i]), was.at) && ticks.onLine(clocks.get(i), Number(part), now)))
+  }
+  // Its surrounding words are the look's, or differ in what ticks alone.
+  const sameWords = (el, was) => {
+    const c = contextOf(el)
+    return ctxKey(el) === was.ctx || (!!c && was.words !== null && tickedOnly(was, textOf(c), c))
+  }
+  // A twin with no words near it (a box in deep wrappers, its heading in another column) is told apart by the words further
+  // out: all of its own part of the page (the widest element around it that holds no twin), and all of the widest one that
+  // does not hold them all (a block's heading over several of them). Twins that say the same in both are not told apart.
+  const farTwins = new Map()
+  const farWordsOf = (el, twins) => {
+    const inside = new Map()
+    const up = m => { const out = []; for (let p = m.parentElement; p && p !== document.body && p !== document.documentElement; p = p.parentElement) out.push(p); return out }
+    for (const m of twins) for (const p of up(m)) inside.set(p, (inside.get(p) || 0) + 1)
+    const heard = new Map(), words = p => { if (!heard.has(p)) heard.set(p, textOf(p)); return heard.get(p) }
+    const keyOf = m => {
+      const around = up(m), part = around.filter(p => inside.get(p) === 1).pop()
+      if (!part || !words(part) || words(part) === textOf(m)) return null
+      return JSON.stringify([words(part), words(around.filter(p => inside.get(p) < twins.length).pop())])
+    }
+    const key = keyOf(el)
+    return key && !twins.some(o => o !== el && keyOf(o) === key) ? key : null
+  }
   const itemSet = new Set(items.map(it => it.el))
   // The field being typed into (set by the checks before typing; read again once the page settled).
   let typing = null
@@ -396,9 +496,12 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
   // operator needs a row's words for. An empty name is no name.
   const names = new Map()
   for (const e of elements) if (e.name) names.set(e.name, (names.get(e.name) || 0) + 1)
+  const alike = new Map()
+  for (let i = 0; i < chosen.length; i++) { const k = elements[i].role + '\u0000' + elements[i].name; alike.set(k, (alike.get(k) || []).concat(chosen[i].el)) }
+  for (const same of alike.values()) if (same.length > 1) for (const el of same) if (!contextOf(el)) farTwins.set(el, same)
   for (let i = 0; i < chosen.length; i++) {
     const el = chosen[i].el, context = contextOf(el)
-    const was = { role: elements[i].role, name: elements[i].name, ctx: context ? hashOf(textOf(context)) : null }
+    const was = { role: elements[i].role, name: elements[i].name, ctx: ctxKey(el), words: context ? textOf(context) : null, at: performance.now() }
     seen.set(el, was)
     if ((names.get(elements[i].name) || 0) > 1 && context) {
       const row = clean(textOf(context))
@@ -417,7 +520,7 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
     if (was.ctx === null && (twins.get(was.role + '\u0000' + was.name) || 0) > 1) return false
     textCache.clear()
     const now = identityOf(el)
-    return now.role === was.role && now.name === was.name && ctxKey(el) === was.ctx
+    return now.role === was.role && now.name === was.name && sameWords(el, was)
   }
   // What changed in the page since this snapshot (a press by position on something that has no ref: its own words and its
   // row's are compared through what changed there). Bounded: past MAX_CHANGES, every press by position is refused as moved.
@@ -462,7 +565,7 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
   // position"): the same rules as this list, against the layout this snapshot — and the screen image made right after
   // it — showed. Kept in the isolated world (the page's script cannot see or replace it).
   const shownAt = { sx: window.scrollX, sy: window.scrollY, vw, vh, roots: overlayRoots.slice(), layers: floatLayers,
-    boxes: new Map(chosen.filter(c => boxOf(c.el)).map(c => [c.el, c.el.getBoundingClientRect()])) }
+    boxes: new Map(chosen.filter(c => inViewport(c.el)).map(c => [c.el, c.el.getBoundingClientRect()])) }
   const near = (a, b) => Math.abs(a - b) <= 2
   // The page moved since: scrolled, resized, an overlay opened or closed, or an element shown on the screen moved or went.
   const moved = () => {
@@ -590,7 +693,7 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
   // the snapshot's: a row re-used between the check and the press), else the control, else the element's own words.
   const judgeClick = t => {
     for (let p = t; p && p !== document.body && p !== document.documentElement; p = parentOf(p)) {
-      if (seen.has(p)) { textCache.clear(); return { el: identityOf(p), row: ctxKey(p) === seen.get(p).ctx ? 'same' : 'changed' } }
+      if (seen.has(p)) { textCache.clear(); return { el: identityOf(p), row: sameWords(p, seen.get(p)) ? 'same' : 'changed' } }
       if (p.matches && p.matches(sel)) return { el: identityOf(p) }
     }
     return { el: { role: 'other', name: ownWords(t.nodeType === 1 ? t : t.parentElement || document.body) } }
@@ -609,7 +712,7 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
   const fieldsNow = list => list.map(ref => {
     const el = refs[ref]
     if (!el || !el.isConnected || roleOf(el) === 'password') return null
-    if (el.tagName.toLowerCase() === 'select') return el.selectedOptions.length === 1 ? String(el.selectedOptions[0].text).replace(/\\s+/g, ' ').trim() : ''
+    if (el.tagName.toLowerCase() === 'select') return el.selectedOptions.length === 1 ? String(el.selectedOptions[0].label).replace(/\\s+/g, ' ').trim() : ''
     return String(el.isContentEditable ? el.innerText : el.value)
   })
   // A listed tick box, radio or option's state now (after a press): its role and state, null when gone or the page does not say.
@@ -799,14 +902,25 @@ export const browserSnapshotFrom = (next: number): string => `window.__acbNumber
 window.__acbNumbers.next = Math.max(window.__acbNumbers.next, ${JSON.stringify(next)});
 ${BROWSER_SNAPSHOT_SCRIPT}`
 
+/** Whether a password field is at that point, one inside a part's own tree too, or a label that stands for one. */
+const passwordAt = (x: number, y: number): string => `(() => {
+  let t = document.elementFromPoint(${JSON.stringify(x)}, ${JSON.stringify(y)})
+  for (let i = 0; t && t.shadowRoot && i < 10; i++) { const inner = t.shadowRoot.elementFromPoint(${JSON.stringify(x)}, ${JSON.stringify(y)}); if (!inner || inner === t) break; t = inner }
+  return !!t && !!(t.closest('input[type=password i]') || t.closest('label')?.control?.matches('input[type=password i]'))
+})()`
+
 /**
  * The hit-test of a press by position (a point of the viewport, CSS pixels) or of typing without a ref (the focused
  * element), run in the isolated world against the last snapshot (`window.__acbAim`, made by `BROWSER_SNAPSHOT_SCRIPT`);
  * answers `{ ok, role, logLabel }` or `{ ok: false, why }` as JSON. Null for an action that is neither.
  */
-export function browseAimScript(action: { do: string; x?: number; y?: number; ref?: number; key?: string }): string | null {
+export function browseAimScript(action: { do: string; x?: number; y?: number; toX?: number; toY?: number; ref?: number; key?: string }): string | null {
   let call: string
-  if (action.do === 'click' && action.ref === undefined && Number.isFinite(action.x) && Number.isFinite(action.y)) call = `a.at(${JSON.stringify(action.x)}, ${JSON.stringify(action.y)})`
+  const at = (x?: number, y?: number) => `a.at(${JSON.stringify(x)}, ${JSON.stringify(y)})`
+  if (action.do === 'click' && action.ref === undefined && Number.isFinite(action.x) && Number.isFinite(action.y)) call = at(action.x, action.y)
+  // Where a drag is let go is looked at as well (an empty place is one to let go at); what is told is where it starts.
+  // Nothing is let go into a password field: what is carried would be typed there.
+  else if (action.do === 'drag' && [action.x, action.y, action.toX, action.toY].every(Number.isFinite)) call = `(to => ${passwordAt(action.toX!, action.toY!)} ? { ok: false, why: 'password' } : to.ok || to.why === 'nothing' ? ${at(action.x, action.y)} : to)(${at(action.toX, action.toY)})`
   else if (action.do === 'type' && action.ref === undefined) call = 'a.focus()'
   else if (action.do === 'key') call = `a.key(${JSON.stringify(action.key)})`
   else return null
@@ -872,7 +986,7 @@ export function browseSelectScript(ref: number, option: string): string {
   if (el.tagName.toLowerCase() !== 'select') return null
   if (el.matches(':disabled')) return 'disabled'
   const want = ${JSON.stringify(option)}
-  const found = Array.from(el.options).filter(o => String(o.text).replace(/\\s+/g, ' ').trim() === want)
+  const found = Array.from(el.options).filter(o => String(o.label).replace(/\\s+/g, ' ').trim() === want)
   if (found.length === 0) return 'no-such-option'
   if (found.some(o => o.value !== found[0].value)) return 'several-options'
   el.value = found[0].value
@@ -1035,12 +1149,8 @@ export const BROWSER_AI_PAGE_SCRIPT = `(() => {
   quiet(window)
 })()`
 
-/**
- * What the page calls each named field of its forms, for the person's card alone (never the operator or a log): JSON of
- * `[name, heading, secret]`, no value read. A field's own aria-label or label, else the cell or term it stands beside (a form
- * laid out as a table), else its placeholder or title; a tick box or radio by its group's heading, never by a choice's words.
- */
-export const BROWSER_FIELD_HEADINGS_SCRIPT = `(() => {
+/** What a page calls one of its fields (`headingOf`, in a script of main's own world): one way for the card's names and for what its picture covers. */
+export const FIELD_HEADING_OF = `
   const clean = s => String(s == null ? '' : s).replace(/\\s+/g, ' ').trim()
   const words = el => {
     if (!el) return ''
@@ -1057,17 +1167,37 @@ export const BROWSER_FIELD_HEADINGS_SCRIPT = `(() => {
     while (t && t.tagName !== 'TH') t = t.previousElementSibling
     return words(t)
   }
+  const headingOf = el => {
+    const choice = ['radio', 'checkbox'].includes((el.getAttribute('type') || '').toLowerCase())
+    const group = choice ? el.closest('[role=radiogroup], [role=group], fieldset') : null
+    return choice
+      ? (group && (named(group) || words(group.querySelector('legend')))) || beside(el)
+      : named(el) || (el.labels && words(el.labels[0])) || beside(el) || clean(el.getAttribute('placeholder')) || clean(el.getAttribute('title'))
+  }`
+
+/**
+ * What the page calls each named field of its forms, for the person's card alone (never the operator or a log): JSON of
+ * `[name, heading, secret]`, no value read. A field's own aria-label or label, else the cell or term it stands beside (a form
+ * laid out as a table), else its placeholder or title; a tick box or radio by its group's heading, never by a choice's words.
+ */
+export const BROWSER_FIELD_HEADINGS_SCRIPT = `(() => {
+${FIELD_HEADING_OF}
   const out = []
   for (const el of Array.from(document.querySelectorAll('input, select, textarea')).slice(0, 500)) {
     const type = (el.getAttribute('type') || '').toLowerCase()
     const name = el.getAttribute('name') || el.id
     if (!name || ['hidden', 'submit', 'button', 'reset', 'image'].includes(type)) continue
-    const choice = type === 'radio' || type === 'checkbox'
-    const group = choice ? el.closest('[role=radiogroup], [role=group], fieldset') : null
-    const heading = choice
-      ? (group && (named(group) || words(group.querySelector('legend')))) || beside(el)
-      : named(el) || (el.labels && words(el.labels[0])) || beside(el) || clean(el.getAttribute('placeholder')) || clean(el.getAttribute('title'))
+    const heading = headingOf(el)
     if (heading || type === 'password') out.push([name, heading || '', type === 'password'])
   }
   return JSON.stringify(out)
+})()`
+
+/**
+ * Right before what a drag carries is handed over (`dragAt`): no frame, file field or password field is where it is let go
+ * now. Only those — the drag itself changes the page (a highlight, a gap made for it), which the hit-test before it would refuse.
+ */
+export const browseDropScript = (x: number, y: number): string => `(() => {
+  const t = document.elementFromPoint(${JSON.stringify(x)}, ${JSON.stringify(y)})
+  return !t || !(t.closest('iframe, frame, object, embed') || t.closest('input[type=file i]') || t.closest('label')?.control?.matches('input[type=file i]') || ${passwordAt(x, y)})
 })()`

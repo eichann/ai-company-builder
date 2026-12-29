@@ -99,7 +99,13 @@ export function wireCoreConnectors(deps: CoreConnectorsWiringDeps) {
   const roleProviders = createRoleProviders(connectorRoles, {
     google: {
       calendar: createGoogleCalendar({ request, internalDomain: companyId => companyData.forCompany(companyId).connectors.client()?.domain ?? null }),
-      calendarWriter: createGoogleCalendarWriter({ request }),
+      calendarWriter: createGoogleCalendarWriter({
+        request,
+        client: companyId => {
+          const client = companyData.forCompany(companyId).connectors.client()
+          return client ? { ...client, readIncomingAllowed: false } : null
+        },
+      }),
       meetings: createGoogleMeetings(request),
       mailReader: googleMail,
       mailSender: googleMail,
@@ -141,7 +147,7 @@ export interface ConnectorsLaneDeps {
   readsIncoming(companyId: string, userId: string): boolean
   /** Somebody (`from`, as the chat's own id) wrote in this one-to-one conversation: only that, for 任せた催促 to stop by. */
   wroteInChat(companyId: string, conversation: string, from: string): void
-  /** …and their own 来た連絡 too (「使う記録」, tasks.md): what Slack's signals ask. */
+  /** …and their own 来た連絡 too (「画面に出す物」, tasks.md): what Slack's signals ask. */
   takesIncoming(companyId: string, userId: string): boolean
   /** The company's own mail domains (the inbox's, lane B; called after construction only): 身内 by mail. */
   internalDomains(companyId: string): readonly string[]

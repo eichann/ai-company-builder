@@ -37,7 +37,9 @@ import type { BrowserRunWriteOutcome, BrowserRunWriteStep } from '../../../../sh
 import { browserWriteAnswerKind, browserWriteTarget } from '../../../../shared/core/browser-frame-match'
 import type { BrowserFramePermit, BrowserFramePermitRequest } from '../../../../shared/types/browser-frames'
 import type { BrowserLinesAnswer } from './lines-api'
-import { unseenFields } from '../../../shared/browser-entered'
+import { choicesAgree, type PageChoices } from '../../../shared/browser-choices'
+import { sentUnder, unseenFields } from '../../../shared/browser-entered'
+import type { FilledPicture } from '../../../shared/browser-filled-picture'
 import type { BrowserWriteAsk } from '../../../shared/browser-line-writes'
 import { browserHeldWriteFingerprint } from '../../../../shared/core/browser-press'
 import { BROWSER_CONFIRM_BUTTON_DEFAULT } from '../../../../shared/core/browser-skill'
@@ -52,7 +54,7 @@ export interface FrameWritesApi {
 
 /** What the card asks before a write outside the run's promise is sent: its line and each item in plain words (the person's card only). */
 /** `addition`: what the answer adds to the server's promise; null: nothing (`unseen` alone is the app's own to know). */
-export interface PromiseAsk extends BrowserWriteAsk { frame: number; addition: BrowserRunPromiseAddition | null }
+export interface PromiseAsk extends BrowserWriteAsk { frame: number; addition: BrowserRunPromiseAddition | null; picture?: () => Promise<FilledPicture> }
 
 /**
  * The run's promise as the writer uses it (the work wiring holds it): the promise in force, the run's keyed digest, and the
@@ -71,7 +73,7 @@ export interface WriterPromise {
  * write's line, each row as sent, the button's words and the held write's fingerprint (what the press is registered for).
  */
 /** `page`: the very page that makes the write (another may be the one shown), where the window tells it. */
-export interface PressAsk { frame: number; does: string; address: string; items: PressCardItem[]; verb: string; fingerprint: string; page?: HeldWritePage }
+export interface PressAsk { frame: number; does: string; address: string; items: PressCardItem[]; verb: string; fingerprint: string; page?: HeldWritePage; picture?: () => Promise<FilledPicture> }
 
 /**
  * The person's press as the writer uses it (the work wiring holds it): it registers the held write with the server, shows
@@ -92,9 +94,9 @@ export interface WriterPress {
  */
 export interface WriterApplication {
   /** `headings`: the page's names of its fields, for a write nobody declared the fields of (`showAll`). */
-  let(q: { frame: WorkFrame; shape: HeldWriteShape; line: string; headings?: ReadonlyMap<string, BrowserFieldHeading> }): Promise<{ id: string; part: string } | { why: WorkWriteWhy }>
+  let(q: { frame: WorkFrame; shape: HeldWriteShape; line: string; headings?: ReadonlyMap<string, BrowserFieldHeading>; choices?: PageChoices }): Promise<{ id: string; part: string } | { why: WorkWriteWhy }>
   /** Told of a write already refused because it broke the run's promise; it changes nothing about the refusal. */
-  broke?(q: { frame: WorkFrame; shape: HeldWriteShape }): void
+  broke?(q: { frame: WorkFrame; shape: HeldWriteShape; choices?: PageChoices }): void
 }
 
 /**
@@ -115,6 +117,9 @@ function heldFingerprint(held: HeldPageWrite, sha256Hex: (d: Uint8Array) => stri
     return browserHeldWriteFingerprint({ method: held.method, address, contentType: held.contentType, body }, sha256Hex)
   } catch { return null }
 }
+
+/** What the page of a held write offers to choose from; a page that is not known offers nothing. */
+const choicesOf = async (page: HeldPageWrite['page']): Promise<PageChoices | null> => (page?.choices ? page.choices().catch(() => null) : new Map())
 
 /** A `Location` as an absolute address, read against the address the write went to (unreadable: as given, which is then away). */
 const absoluteFrom = (location: string, base: string): string => {
@@ -195,6 +200,8 @@ export interface FrameWriterDeps {
   accountStop?(): Promise<AccountStop | null>
   /** The run's promise (absent or null: none — an older server; nothing is checked and only the old reports are sent). */
   promise?: () => WriterPromise | null
+  /** How many replies the person has given the operator since they entrusted the plan (absent: none): what follows one is shown whole. */
+  replies?: () => number
   /** The person's press for a `confirm: person` frame (absent or null: such a write is refused, never sent). */
   press?: () => WriterPress | null
   /** The one application this run sends (absent or null: none; its writes need no such say). */
@@ -301,6 +308,8 @@ export function createFrameWriter(deps: FrameWriterDeps) {
   interface Held { method: string; path: string; line: string; frame: number | null; recorded: boolean; write: number | null; permittedAt: string | null; afterAction: number; ofFill: boolean; asking: boolean; nth: number; pressed?: string; page?: HeldWritePage }
   type Kept = Omit<FrameWriteRecord, 'frame' | 'afterAction' | 'why' | 'pressed'> & { why?: WorkWriteWhy }
   const pending = new Set<Held>()
+  /** The replies whose following write the person was shown and let go. */
+  let repliesShown = 0
   /** A write the site answered with success, not told yet: the page after it was not looked at (`lookedAfter`). */
   let unseen: ((shown: AfterSendLook) => Promise<void>) | null = null
   let unseenHeld: Held | null = null
@@ -461,8 +470,11 @@ export function createFrameWriter(deps: FrameWriterDeps) {
       return true
     }
     if (await otherAccount()) return fail
+    /** The page as the AI filled it, for the person's card alone: asked by the wiring right before the card goes up. */
+    const pictured = held.page?.picture ? { picture: () => held.page!.picture!(new Set(sentUnder(shape).keys())) } : {}
     // The run's promise: the core's rule before any permit (the server asks the same with the check this write carries).
     const promise = deps.promise?.() ?? null
+    const replied = deps.replies?.() ?? 0
     let check: BrowserPermitCheck | undefined
     if (promise) {
       const c = promiseCheckOf(frame, shape, promise.digest)
@@ -474,11 +486,15 @@ export function createFrameWriter(deps: FrameWriterDeps) {
       let verdict = verdictNow()
       if (verdict.kind === 'broken') {
         keep({ line: workBrokenWriteLine(line, frame, verdict, Object.keys(c.fields)), outcome: 'refused', status: null, sent: null, path: null, target: browserWriteTarget(request), answerText: null, why: 'outside-promise' }, 'refused')
-        deps.application?.()?.broke?.({ frame, shape })
+        const holder = deps.application?.()
+        if (holder?.broke) holder.broke({ frame, shape, choices: await choicesOf(held.page) ?? undefined })
         return fail
       }
+      // The first write after a reply to the operator: every field it carries is shown, whatever the plan said. Counted
+      // when this write is read, so a reply given while its card is up is not taken for shown by it.
+      const afterReply = replied > repliesShown && frame.confirm !== 'person'
       // Every field of a write they send themselves is on its card already.
-      const compares = frame.confirm === 'person' ? undefined : deps.comparesEntered
+      const compares = frame.confirm === 'person' ? undefined : deps.comparesEntered ?? (replied > 0 ? () => {} : undefined)
       const entered = compares ? await held.page?.entered?.().catch(() => null) ?? [] : []
       const names = entered.length > 0 ? await held.page?.headings().catch(() => null) ?? null : null
       const unseen = unseenFields({
@@ -486,7 +502,12 @@ export function createFrameWriter(deps: FrameWriterDeps) {
         shape, known: deps.known ?? [], fixed: frame.fields, settled,
       })
       compares?.({ fields: Object.keys(c.fields).length, entered: entered.length, asked: unseen.length })
-      if (verdict.kind === 'ask' || unseen.length > 0) {
+      const whole = afterReply ? pressCardItems({ ...frame, showAll: true }, shape, deps.known, await held.page?.headings().catch(() => null) ?? null) : []
+      if (whole === null || pressHidesValue(whole)) {
+        keep({ line, outcome: 'refused', status: null, sent: null, path: null, answerText: null, why: 'not-all-shown' }, 'refused')
+        return fail
+      }
+      if (verdict.kind === 'ask' || unseen.length > 0 || afterReply) {
         const outside = verdict.kind === 'ask' ? verdict : { fields: [], targets: [], values: [] }
         // Asked once on the card while the page's request waits (no permit yet); only the person's 「書いてよい」 goes on.
         const segments = browserPathSegments(shape.path)
@@ -511,7 +532,7 @@ export function createFrameWriter(deps: FrameWriterDeps) {
         }
         h.asking = true
         asking++
-        const answer = await promise.ask({ frame: frame.frame, ...workWaitingLine(frame), items, addition, ...(unseen.length > 0 ? { unseen: unseen.map(({ label, shown, value }) => ({ label, shown, value })) } : {}) }).catch(() => 'failed' as const)
+        const answer = await promise.ask({ frame: frame.frame, ...workWaitingLine(frame), items, addition, ...(afterReply ? { afterReply: true as const } : {}), ...(whole.length > 0 ? { unseen: whole.map(({ label, value, sent }) => ({ label, shown: null, value: sent ?? value })), ...pictured } : unseen.length > 0 ? { unseen: unseen.map(({ label, shown, value }) => ({ label, shown, value })), ...pictured } : {}) }).catch(() => 'failed' as const)
         const allowed = answer === 'allowed'
         asking--
         askEnded = performance.now()
@@ -521,6 +542,7 @@ export function createFrameWriter(deps: FrameWriterDeps) {
           return fail
         }
         if (allowed) for (const u of unseen) settled.add(u.id)
+        if (allowed && afterReply) repliesShown = Math.max(repliesShown, replied)
         verdict = allowed ? verdictNow() : verdict
         if (!allowed || verdict.kind !== 'kept') {
           // The person's 「書かない」 is said so; a 「書いてよい」 the server did not take is no permit (never "the person said no").
@@ -576,7 +598,7 @@ export function createFrameWriter(deps: FrameWriterDeps) {
       if (!byList && pressPort && fingerprint !== null) {
       h.asking = true
       asking++
-      const answer = await pressPort.ask({ frame: frame.frame, ...workWaitingLine(frame), items: held.page?.siteWindow ? [{ label: CW.pressFrom, value: CW.pressFromSiteWindow, byAi: false }, ...items] : items, verb: frame.button ?? BROWSER_CONFIRM_BUTTON_DEFAULT, fingerprint, ...(held.page ? { page: held.page } : {}) })
+      const answer = await pressPort.ask({ frame: frame.frame, ...workWaitingLine(frame), items: held.page?.siteWindow ? [{ label: CW.pressFrom, value: CW.pressFromSiteWindow, byAi: false }, ...items] : items, verb: frame.button ?? BROWSER_CONFIRM_BUTTON_DEFAULT, fingerprint, ...(held.page ? { page: held.page } : {}), ...pictured })
         .catch(() => ({ kind: 'failed' as const }))
       asking--
       askEnded = performance.now()
@@ -590,16 +612,19 @@ export function createFrameWriter(deps: FrameWriterDeps) {
         return fail
       }
       pressRef = { seq: answer.seq, fingerprint }
+      repliesShown = Math.max(repliesShown, replied)
       h.pressed = frame.button ?? BROWSER_CONFIRM_BUTTON_DEFAULT
       }
     }
     // A run for one application: only a write the application's holder lets go, named in the permit.
     let application: { id: string; page: number; part: string } | undefined
+    let choices: PageChoices | null = null
     if (holder) {
       h.asking = true
       asking++
+      choices = await choicesOf(held.page)
       // Without the promise nothing checked what it holds; and it is the member's one press, never a second one here.
-      const answer = check && !pressRef ? await holder.let({ frame, shape, line, ...(headings ? { headings } : {}) }).catch(() => ({ why: 'no-permit' as const })) : { why: 'no-permit' as const }
+      const answer = check && !pressRef ? await holder.let({ frame, shape, line, ...(headings ? { headings } : {}), ...(choices ? { choices } : {}) }).catch(() => ({ why: 'no-permit' as const })) : { why: 'no-permit' as const }
       asking--
       askEnded = performance.now()
       h.asking = false
@@ -627,6 +652,13 @@ export function createFrameWriter(deps: FrameWriterDeps) {
     let permit: BrowserFramePermit | null = null
     /** The account kept it back inside `ready`, before any permit. */
     let keptBack: AccountStop | null = null
+    /** The words and values of its choices were not the same any more, or did not answer. */
+    let choicesDiffer = false
+    const sameChoices = async (): Promise<boolean> => {
+      const now = await choicesOf(held.page)
+      choicesDiffer = !choices || !now || !choicesAgree(shape.fields, choices, now)
+      return !choicesDiffer
+    }
     let askedMono = 0
     let askedWall = 0
     const outcome = await held.send({
@@ -635,6 +667,8 @@ export function createFrameWriter(deps: FrameWriterDeps) {
         if (closed || halted || over || !deps.going()) return false
         keptBack = await accountStop()
         if (keptBack) { halt(keptBack); return false }
+        // Once before the permit, which uses up a unit, and once more after it.
+        if (application && !(await sameChoices())) return false
         askedMono = monoMs()
         askedWall = now()
         // The press's fingerprint made again from the write held now (never the one the card was made from).
@@ -655,7 +689,7 @@ export function createFrameWriter(deps: FrameWriterDeps) {
         h.permittedAt = typeof a.value.permittedAt === 'string' ? a.value.permittedAt : null
         // The unit is the server's now (never given back, also when this write is not sent).
         frame.left = Math.max(0, frame.left - 1)
-        return true
+        return !application || await sameChoices()
       },
       // The last check, synchronously right before the request leaves: the permit still fresh on both clocks, the run going.
       beforeSend: () => {
@@ -680,7 +714,7 @@ export function createFrameWriter(deps: FrameWriterDeps) {
       if (permitted && !(await report(permitted.write, 'not_sent', 'permit-late'))) halt('in-doubt')
       const why = keptBack as AccountStop | null
       if (why) keep({ line, outcome: 'refused', status: null, sent: null, path: null, answerText: null, why }, 'refused')
-      else keep({ line, outcome: 'not-sent', status: null, sent: null, path: null, answerText: null, why: permitted ? 'stopped-before-send' : 'no-permit' }, 'not-sent')
+      else keep({ line, outcome: 'not-sent', status: null, sent: null, path: null, answerText: null, why: choicesDiffer ? 'choices-differ' : permitted ? 'stopped-before-send' : 'no-permit' }, 'not-sent')
       return fail
     }
     const write = (permitted as BrowserFramePermit | null)?.write ?? 0

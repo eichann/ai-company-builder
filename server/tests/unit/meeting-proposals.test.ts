@@ -118,7 +118,7 @@ describe('「議事録を確認する」', () => {
   const reviews = () => (conn.prepare(`SELECT l.source_id AS id FROM record_links l JOIN record_state s ON s.company_id = l.company_id AND s.record_id = l.source_id
     WHERE l.company_id = 'a' AND l.name = 'meeting' AND l.target_id = ? AND json_extract(s.fields, '$.task_kind') = 'minutes_review'`).all(meetingId) as Array<{ id: string }>).map(r => r.id)
 
-  it('none for a member whose 会議 does not run by itself (「使う記録」), one for anyone else', () => {
+  it('none for a member whose 会議 does not run by itself (「画面に出す物」), one for anyone else', () => {
     const off = (u: string) => createMinutesReview({ companyData: source, writer: reviewWriter, tokenDigest: sha256TokenDigest, runsFor: (_c, user) => user !== u })
     expect(off('u-alice').ensure('a', meetingId)).toBeNull()
     expect(reviews()).toEqual([])

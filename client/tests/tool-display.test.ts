@@ -45,7 +45,7 @@ function access(): RecordTurnAccess {
   return {
     scope: 'act',
     async call(_method, path) {
-      if (path === '/types') return { types: coreTypeDefinitions().map(definition => ({ definition })) }
+      if (path === '/types') return { types: coreTypeDefinitions().map(definition => ({ definition })), calendarEntries: true }
       if (path === '/plugins') return PLUGINS
       if (path === '/google/drive/status') return { available: true, granted: true, picks: [] }
       return {}
@@ -59,8 +59,8 @@ async function everyRecordTool() {
     drivePicking: { pick: async () => ({ ok: true, picks: [], refused: [] }) as never },
     paths: { validate: p => p, add() {}, rootOf: () => '/co' },
     privateFolders: { readable: async () => [] } as never,
-  }, { companyId: 'co', companyRoot: '/co' })
-  const tools = await createRecordTools(access(), undefined, { toolProviders: providers })
+  }, { companyId: 'co', companyRoot: '/co', memberPresent: true, onAppCard: () => {} })
+  const tools = await createRecordTools(access(), undefined, { toolProviders: providers, companyId: 'co', onAppCard: () => {} })
   assert.ok(tools)
   return tools.specs
 }

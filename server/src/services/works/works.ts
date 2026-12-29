@@ -128,7 +128,7 @@ export interface WorkServiceDeps {
   /** End the work's open run for good (the run core's, services/ai-runs.ts `endOf`): a stopped work's run never goes on. */
   endRun?: (companyId: string, workId: string, code: string) => void
   /**
-   * The checker's やること: the records' service writer, and whether やること are made for this member by themselves (「使う記録」).
+   * The checker's やること: the records' service writer, and whether やること are made for this member by themselves (「画面に出す物」).
    * Absent: none is made (the checker still finds the work in 「確かめる仕事」).
    */
   checkTasks?: { writer: WorkCheckTaskWriter; madeFor: (companyId: string, userId: string) => boolean }

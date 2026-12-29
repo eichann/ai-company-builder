@@ -505,6 +505,8 @@ const FEATURE_IMPORT_EXCEPTIONS: Record<string, string> = {
   'chat -> browser-access/BrowserAccessAskCard.tsx': 'a reply whose AI needs a site the company has not registered draws 「サイトを使えるようにするお願い」, owned by browser-access beside the card the 受け箱 decides on (one place, deletable as one)',
   'browser-show -> settings/components/BrowserRecordingSection.tsx': 'the consultation\'s 「やって見せてください」 shows the recording\'s lines for checking before ［送る］ with the same Review Settings uses (one screen for one recording)',
   'chat -> browser-show/CompanySkillCard.tsx': 'a reply whose AI turned a shown example into a Skill draws 「手順ができました」 with ［会社で使えるようにする］, owned by the browser show module (one place for the 見本→手順 flow, deletable as one)',
+  'chat -> browser-plans/components/OperatorReply.tsx': 'the question of the AI at work on a site stands where the consultation\'s input is, and its reply box is not that input (design 「操作するAIと直接話す」 stage 2); owned by browser-plans beside the stopped card\'s answer',
+  'chat -> browser-plans/hooks/useOperatorQuestion.ts': 'whether such a question waits decides which of the two inputs the consultation shows',
   'chat -> browser-plans/components/BrowserPlanCard.tsx':'a reply that made a 「ブラウザ操作」 plan shows its approval card, owned by browser-plans because the inbox opens the same card by plan id (agent-browser.md)',
   'inbox -> notifications/api.ts': 'since I2 the inbox is the only screen of the notices: it marks them seen, undoes them (the two undos with their refusal words) and switches their kinds through the notices port, which stays in notifications beside useNotices (AppShell reads it); folding notifications into inbox is a move-only PR of its own (renderer-structure.md "How to move code")',
 }

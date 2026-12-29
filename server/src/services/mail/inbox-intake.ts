@@ -130,6 +130,9 @@ export function createInboxIntake(ctx: InboxContext, after: Pick<InboxOwnReply, 
   const writerOf = (msg: IncomingMessage, outgoing: boolean): string | null =>
     !outgoing && msg.channel === 'email' ? writerKey(msg.from.address) : null
 
+  /** A message that is nobody's reply (spec §7-3): an automatic answer, a list mail. */
+  const byItself = (msg: IncomingMessage): boolean => msg.automated === true || msg.bulk === true
+
   /** When she last put this 返事のお願い back in her turn herself (`REPLY_BACK_TO_HER`), or null. */
   const backToHerAt = (handle: CompanyData, replyRequestId: string) =>
     handle.records.ledger(replyRequestId).filter(e => REPLY_BACK_TO_HER.includes(e.action)).at(-1)?.at ?? null
@@ -160,7 +163,7 @@ export function createInboxIntake(ctx: InboxContext, after: Pick<InboxOwnReply, 
     // mention in the same message (Slack lists the sender's own signal first), which must come in as theirs.
     if (!(how.pointerOnly && msg.channel === 'chat')) handle.inbox.insertMessage({
       channel: msg.channel, messageId: msg.messageId, interactionId: interaction.id, direction: outgoing ? 'out' : 'in', occurredAt: msg.occurredAt, seenAt: at,
-      sourceRef: msg.sourceRef, reporterId, fromDigest: writerOf(msg, outgoing),
+      sourceRef: msg.sourceRef, reporterId, fromDigest: writerOf(msg, outgoing), automatic: !outgoing && byItself(msg),
     })
     // Who their message reached reads it, also on a sent mail's 「やりとり」 the company's setting keeps from others
     // (outbound-mail.md "Who reads a sent mail": received mail is never narrowed by it).
@@ -206,7 +209,7 @@ export function createInboxIntake(ctx: InboxContext, after: Pick<InboxOwnReply, 
       return true
     }
     // An automatic reply is no reply (spec §7-3).
-    if (msg.automated || msg.bulk) return true
+    if (byItself(msg)) return true
     // 返事待ち, or a nudge being drafted or handed over after 返事の見込み passed (B5): the reply came.
     const waiting = replies.filter(r => r.state === 'waiting_reply' || ((r.state === 'preparing' || r.state === 'open') && followingUp(handle, r.id)))
     for (const r of waiting) {
@@ -365,7 +368,7 @@ export function createInboxIntake(ctx: InboxContext, after: Pick<InboxOwnReply, 
       internalDomains: msg.channel === 'email' ? companyDomains(settings, members.map(m => m.email)) : [],
     })
     if (decision.kind === 'skip') return 'skipped'
-    // The one it came to takes nothing in (「使う記録」) — also when another member's mailbox brought it.
+    // The one it came to takes nothing in (「画面に出す物」) — also when another member's mailbox brought it.
     if (decision.kind === 'member' && (departmentOnly || !takesFor(companyId, decision.owner))) return 'skipped'
 
     const title = oneLine(msg.subject ?? '', INBOX_LIMITS.title) || SUBJECT_NONE
@@ -415,7 +418,7 @@ export function createInboxIntake(ctx: InboxContext, after: Pick<InboxOwnReply, 
     if (!made.ok) { logFailure('interaction', made); return 'skipped' }
     handle.inbox.insertMessage({
       channel: msg.channel, messageId: msg.messageId, interactionId: made.record.id, direction: 'in', occurredAt: msg.occurredAt, seenAt: clock.now(),
-      sourceRef: msg.sourceRef, reporterId, fromDigest: writerOf(msg, false),
+      sourceRef: msg.sourceRef, reporterId, fromDigest: writerOf(msg, false), automatic: byItself(msg),
     })
     return 'created'
   }

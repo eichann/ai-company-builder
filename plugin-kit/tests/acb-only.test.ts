@@ -5,11 +5,13 @@
 import { strict as assert } from 'node:assert'
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { after, before, test } from 'node:test'
 import { SAMPLE_DATA, SAMPLE_DIR } from '../src/create'
 import { inspectCompany, renderInspect } from '../src/inspect'
+import { parseCase } from '../src/real/cases'
+import { startsBeside } from '../src/real/fixture'
 import { readCases, runCases } from '../src/real/run-cases'
 import { NO_OUTSIDE, startRealWorld, type RealWorld } from '../src/real/world'
 
@@ -47,6 +49,25 @@ test('つなぎ先のないプラグインの承認済みの受け入れのケ�
   })
   const results = await runCases(w, cases, '0.1.0')
   assert.deepEqual(results.filter(r => !r.pass).map(r => `${r.case.file} 手順 ${r.failure?.step}: ${JSON.stringify(r.failure)}`), [])
+  await w.reset()
+})
+
+test('例のあるケースが、本物のサーバーで記録の欄の値まで比べて通る。違う値を書けば落ちる', { timeout: 180_000 }, async () => {
+  const text = (hours: number) => `name: 直した時間が残る
+kind: example
+example: { says: 後から4時間に直した → 4時間と残る, story: { id: 作業時間の付け方, version: 1 }, start: ${basename(DATA)} }
+steps:
+  - { as: u-aoyama, act: fix_hours, record: work_entry-000001, args: { hours: 4 } }
+  - { as: u-aoyama, read: work_entry-000001, expect: { fields: { hours: ${hours}, member: u-aoyama } } }
+`
+  const cases = [4, 5].map(h => {
+    const p = parseCase(`${h}.yaml`, text(h), startsBeside(join(ROOT, 'acceptance')))
+    if (!p.ok) throw new Error(p.problems.join())
+    return p.value
+  })
+  const [right, wrong] = await runCases(w, cases, '0.1.0')
+  assert.equal(right.pass, true, JSON.stringify(right.failure))
+  assert.deepEqual([wrong.pass, wrong.failure?.step], [false, 2])
   await w.reset()
 })
 

@@ -209,6 +209,7 @@ import { createStepSiteReads, type StepSiteReads } from './features/browser/step
 import { wireAlreadyThere } from './features/browser/already-there'
 import { readCsvTable } from '../shared/browser-csv'
 import { wireBrowserWork } from './features/browser/work'
+import { createOperatorQuestions } from './features/browser/operator-questions'
 import { createReceiveStore } from './features/browser/receive-file'
 import { createCarriedValues, workWithCarried } from './features/browser/carried-values'
 import { createRunAttachments } from './features/browser/attach-files'
@@ -219,6 +220,7 @@ import { createForRecord } from './features/browser/for-record'
 import { registerBrowserListIpc, startListFromFile } from './features/browser/list-ipc'
 import { createMemberGiven } from './features/browser/member-given'
 import { createBrowserListStore } from './features/browser/list-store'
+import { wireChoiceMatch } from './features/browser/choice-match'
 import { wireBrowserLists, type KeptList } from './features/browser/list-work'
 import { createOpenPart } from './features/browser/part'
 import { sharedSkillPart, skillStepsHereOrShared } from './features/browser/skill-steps'
@@ -1176,7 +1178,7 @@ const browserPlans = wireBrowserPlans(ipc, {
   windows: browser,
   stopped: companyId => browserAiStopped(agentControl.policy.stop(companyId)),
   connectors: { declarations: [lstep.declaration], checkers: lstep.checkers, readers: lstep.readers },
-  operator: () => browserOperatorOf(config.authMode()),
+  operator: () => browserOperatorOf(config.authMode(), config.load().helperModel),
   cliPath: () => claudeCli.path(),
   parentEnv: () => shellEnv.env(),
 })
@@ -1210,7 +1212,7 @@ const browserBrowseDeps = {
   // A window closed meanwhile opens again by itself while this app run holds the login (agent-browser.md "The window a run needs").
   openWindow: (companyId: string, host: string, signal: AbortSignal) => browser.windowForRun(companyId, host, signal),
   api: browserLoginWaits.watching(browserRunsHttp),
-  operator: () => browserOperatorOf(config.authMode()),
+  operator: () => browserOperatorOf(config.authMode(), config.load().helperModel),
   cliPath: () => claudeCli.path(),
   parentEnv: () => shellEnv.env(),
   busyWindows: browserPlans.busyWindows,
@@ -1243,7 +1245,7 @@ const seenOnSite = createSeenOnSite({
     openPage: (companyId, host, at, signal) => browser.lookWindow(companyId, host, at, signal),
     windowOpen: (companyId, host) => browser.windowOpen(companyId, host),
     api: browserRunsHttp,
-    operator: () => browserOperatorOf(config.authMode()),
+    operator: () => browserOperatorOf(config.authMode(), config.load().helperModel),
     cliPath: () => claudeCli.path(),
     parentEnv: () => shellEnv.env(),
     busyWindows: browserPlans.busyWindows,
@@ -1307,7 +1309,11 @@ const browserAttachments = (companyId: string, companyRoot: string | null) => {
 // The tables a member gives by their own hand, beside what the AI says of them.
 const memberGiven = createMemberGiven({ files: browserAttachments, readTable: readCsvTable, makerOf: madeFiles.makerOf })
 onSignOut.forget(() => memberGiven.clear())
+// What an operator still at work asks the member, and their reply (this app run's memory only).
+const operatorQuestions = createOperatorQuestions({ userId: session.userId })
+onSignOut.forget(() => operatorQuestions.clear())
 const browserWorks = wireBrowserWork({
+  questions: operatorQuestions,
   reminders: reminderDesk,
   carried: browserCarried,
   aiSwitch: browserAiSwitch,
@@ -1319,7 +1325,7 @@ const browserWorks = wireBrowserWork({
   registered: (companyId, host) => browser.siteNow(companyId, host) !== null,
   openWindow: (companyId, host, signal) => browser.windowForRun(companyId, host, signal),
   api: browserLoginWaits.watching(browserRunsHttp),
-  operator: () => browserOperatorOf(config.authMode()),
+  operator: () => browserOperatorOf(config.authMode(), config.load().helperModel),
   cliPath: () => claudeCli.path(),
   parentEnv: () => shellEnv.env(),
   // A Skill's steps from the member's own company folder, or the server's when this PC has none yet (the name is a valid Skill name; every path through the allowed roots).
@@ -1350,6 +1356,10 @@ const browserLists = wireBrowserLists({
   look: wireAlreadyThere(browserBrowses.browse),
   api: browserRunsHttp,
   store: browserListStore,
+  match: wireChoiceMatch({
+    aiSwitch: browserAiSwitch, stopped: companyId => browserAiStopped(agentControl.policy.stop(companyId)),
+    operator: () => browserOperatorOf(config.authMode(), config.load().helperModel), cliPath: () => claudeCli.path(), parentEnv: () => shellEnv.env(),
+  }),
   changed: companyId => appWindow.send('browserLines:waitingChanged', { companyId }),
 })
 onSignOut.forget(() => browserLists.clear())
@@ -1407,12 +1417,13 @@ const browserWrites = wireBrowserWriteLines(ipc, {
     approve: (companyId, runId, planHash) => browserWorks.approve(companyId, runId, planHash),
     cancel: (companyId, runId) => browserWorks.cancel(companyId, runId),
     confirm: (companyId, runId, answer) => browserWorks.confirm(companyId, runId, answer),
-    allow: (companyId, runId, allow) => browserWorks.allow(companyId, runId, allow),
+    allow: (companyId, runId, seq, allow) => browserWorks.allow(companyId, runId, seq, allow),
     press: (companyId, runId, seq, pressed, choice) => browserWorks.press(companyId, runId, seq, pressed, choice),
     reminder: (companyId, runId, act) => browserWorks.reminder(companyId, runId, act),
     placeOf: (companyId, runId) => browserWorks.placeOf(companyId, runId),
     waiting: companyId => [...browserWorks.waiting(companyId), ...browserLists.waiting(companyId)],
   },
+  questions: operatorQuestions,
   // A stopped card's ［そのまま進める］／［やめる］ (a `bo_` or `bf_` card) is the work wiring's too.
   stopCards: {
     decide: (companyId, cardId, choice) => {

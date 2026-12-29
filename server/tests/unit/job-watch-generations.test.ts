@@ -92,7 +92,7 @@ describe('watch generations are additive', () => {
       // started it (one per approval, plugin-operation-approvals.ts).
       plugin_operations: [', open_on TEXT', ', approval_id TEXT'],
       // inbox.md "A meeting time settled by her reply": who wrote each mail that came in (a digest).
-      inbox_messages: [', from_digest TEXT'],
+      inbox_messages: [', from_digest TEXT', ', automatic INTEGER'],
       // services/mail/sent-numbers.ts: the number a sent mail really has.
       outbound_sends: [', sent_number TEXT'],
       // 「ブラウザの添付」 D2: whether a put's file came from a private folder (NULL = not known).

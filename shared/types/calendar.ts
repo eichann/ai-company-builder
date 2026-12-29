@@ -63,3 +63,22 @@ export interface CalendarBusyView {
   companyHolidays: string[]
   reason: CalendarTodayReason | null
 }
+
+/**
+ * A consultation's proposed event, asked about before its card is pressed (`POST /me/calendar/entries/:id/check`):
+ * `added` when the card's own event is already there as shown, `changed` when it is there but was moved or edited on
+ * the calendar since, `gone` when it was deleted. `overlap`: another event of the member's takes some of that
+ * time (null: could not be read).
+ */
+export interface CalendarEntryCheck {
+  state: 'ready' | 'added' | 'changed' | 'gone' | 'not-allowed' | 'stopped' | 'unavailable'
+  overlap: boolean | null
+}
+
+/**
+ * The answer to the member's press (`PUT` / `DELETE /me/calendar/entries/:id`): `gone` = that event was deleted
+ * before and is never made again; `has-guests` = it was not deleted, because people are invited to it now; `unknown` = the answer was lost, and pressing again cannot make a second one.
+ */
+export type CalendarEntryWrite =
+  | { outcome: 'added' | 'removed' | 'gone' | 'has-guests' }
+  | { outcome: 'failed'; reason: 'not-allowed' | 'stopped' | 'unavailable' | 'unknown' }

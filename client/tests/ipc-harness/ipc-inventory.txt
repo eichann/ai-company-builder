@@ -94,7 +94,9 @@ contract.invoke browserLines:confirmValue
 contract.invoke browserLines:confirmWrite
 contract.invoke browserLines:decide
 contract.invoke browserLines:pressWrite
+contract.invoke browserLines:question
 contract.invoke browserLines:reminder
+contract.invoke browserLines:reply
 contract.invoke browserLines:runWrite
 contract.invoke browserLines:waiting
 contract.invoke browserLines:writeCard
@@ -114,6 +116,9 @@ contract.invoke browserRecording:stop
 contract.invoke browserShow:companySkillState
 contract.invoke browserShow:example
 contract.invoke browserShow:makeCompanySkill
+contract.invoke calendar:checkEntry
+contract.invoke calendar:putEntry
+contract.invoke calendar:removeEntry
 contract.invoke calendar:today
 contract.invoke chat-server:getInfo
 contract.invoke chat:hiddenClaim
@@ -156,12 +161,14 @@ contract.invoke config:getAgentEnvPassthrough
 contract.invoke config:getApiKeyStatus
 contract.invoke config:getAuthMode
 contract.invoke config:getClaudeCodeStatus
+contract.invoke config:getHelperModel
 contract.invoke config:getPermissionMode
 contract.invoke config:getServerUrl
 contract.invoke config:hasApiKey
 contract.invoke config:setAgentEnvPassthrough
 contract.invoke config:setApiKey
 contract.invoke config:setAuthMode
+contract.invoke config:setHelperModel
 contract.invoke config:setPermissionMode
 contract.invoke config:setServerUrl
 contract.invoke config:validateServerUrl
@@ -517,14 +524,16 @@ main.handle browserDevice:get @ features/browser/device-ipc.ts (companyId)
 main.handle browserDevice:readiness @ features/browser/device-ipc.ts (companyId, host)
 main.handle browserDevice:register @ features/browser/device-ipc.ts (companyId, label)
 main.handle browserDevice:withdraw @ features/browser/device-ipc.ts (companyId)
-main.handle browserLines:allowWrite @ features/browser/write-lines.ts (companyId, cardId, allow)
+main.handle browserLines:allowWrite @ features/browser/write-lines.ts (companyId, cardId, seq, allow)
 main.handle browserLines:cancelWrite @ features/browser/write-lines.ts (companyId, cardId)
 main.handle browserLines:card @ features/browser/inspect.ts (companyId, planId)
 main.handle browserLines:confirmValue @ features/browser/write-lines.ts (companyId, cardId, name)
 main.handle browserLines:confirmWrite @ features/browser/write-lines.ts (companyId, cardId, result)
 main.handle browserLines:decide @ features/browser/write-lines.ts (companyId, cardId, choice)
 main.handle browserLines:pressWrite @ features/browser/write-lines.ts (companyId, cardId, seq, pressed, choice)
+main.handle browserLines:question @ features/browser/write-lines.ts (companyId, conversationId)
 main.handle browserLines:reminder @ features/browser/write-lines.ts (companyId, cardId, act)
+main.handle browserLines:reply @ features/browser/write-lines.ts (companyId, conversationId, id, text)
 main.handle browserLines:runWrite @ features/browser/write-lines.ts (companyId, cardId, contentHash)
 main.handle browserLines:waiting @ features/browser/write-lines.ts (companyId)
 main.handle browserLines:writeCard @ features/browser/write-lines.ts (companyId, cardId)
@@ -544,6 +553,9 @@ main.handle browserRecording:stop @ features/browser/recording-ipc.ts (companyId
 main.handle browserShow:companySkillState @ features/browser/show/company-skill.ts (companyId, draftId, version, conversationId)
 main.handle browserShow:example @ features/browser/show/example.ts (companyId, conversationId, call)
 main.handle browserShow:makeCompanySkill @ features/browser/show/company-skill.ts (companyId, draftId, version, conversationId)
+main.handle calendar:checkEntry @ features/calendar/ipc.ts (companyId: string, entryId: string, entry: CalendarEntry)
+main.handle calendar:putEntry @ features/calendar/ipc.ts (companyId: string, entryId: string, entry: CalendarEntry)
+main.handle calendar:removeEntry @ features/calendar/ipc.ts (companyId: string, entryId: string)
 main.handle calendar:today @ features/calendar/ipc.ts (companyId: string, options?: CalendarTodayOptions)
 main.handle chat-server:getInfo @ main.ts ()
 main.handle chat:hiddenClaim @ features/chat/hidden-starts.ts (startId: unknown, conversationId: unknown)
@@ -586,12 +598,14 @@ main.handle config:getAgentEnvPassthrough @ features/settings/ipc.ts ()
 main.handle config:getApiKeyStatus @ features/settings/ipc.ts ()
 main.handle config:getAuthMode @ features/settings/ipc.ts ()
 main.handle config:getClaudeCodeStatus @ features/settings/ipc.ts (root?: string)
+main.handle config:getHelperModel @ features/settings/ipc.ts ()
 main.handle config:getPermissionMode @ features/settings/ipc.ts ()
 main.handle config:getServerUrl @ features/settings/ipc.ts ()
 main.handle config:hasApiKey @ features/settings/ipc.ts ()
 main.handle config:setAgentEnvPassthrough @ features/settings/ipc.ts (names: string[])
 main.handle config:setApiKey @ features/settings/ipc.ts (apiKey: string)
 main.handle config:setAuthMode @ features/settings/ipc.ts (mode: 'claude-code' | 'codex' | 'api-key')
+main.handle config:setHelperModel @ features/settings/ipc.ts (model: ClaudeModelId)
 main.handle config:setPermissionMode @ features/settings/ipc.ts (mode: PermissionMode)
 main.handle config:setServerUrl @ features/settings/server-address-ipc.ts (url: string)
 main.handle config:validateServerUrl @ features/settings/server-address-ipc.ts (url: string)
@@ -935,7 +949,7 @@ preload actOnWork -> invoke works:act($0, $1, $2, $3)
 preload actOnWork : (companyId: string, workId: string, act: "stop" | "toCloud", version: number) => Promise<WorkCreateResult>
 preload addAbsence -> invoke absences:add($0, $1)
 preload addOutboundMailRecipient -> invoke outboundMail:addRecipient($0, $1, $2, $3)
-preload allowBrowserWrite -> invoke browserLines:allowWrite($0, $1, $2)
+preload allowBrowserWrite -> invoke browserLines:allowWrite($0, $1, $2, $3)
 preload answerAppCommand -> invoke appCommand:respond($0, $1)
 preload answerCloseRequest -> invoke app:closeResponse($0)
 preload answerTomariAsked -> invoke tomari:answer($0, $1, $2, $3)
@@ -956,6 +970,7 @@ preload canMembersOpen -> invoke viewers:canOpen($0, $1, $2)
 preload cancelBrowserPlan -> invoke browserPlans:cancel($0, $1)
 preload cancelBrowserWrite -> invoke browserLines:cancelWrite($0, $1)
 preload cancelClaudeSignIn -> invoke claudeSignIn:cancel()
+preload checkCalendarEntry -> invoke calendar:checkEntry($0, $1, $2)
 preload checkMinutes -> invoke minutes:check($0)
 preload claimAiTurn -> invoke aiTurns:claim($0, $1, $2, $3, $4, $5, $6)
 preload claimHiddenStart -> invoke chat:hiddenClaim($0, $1)
@@ -1064,6 +1079,8 @@ preload getGoogleRelay -> invoke google:relay($0)
 preload getGoogleStatus -> invoke google:status($0)
 preload getHandedConsultations -> invoke tomari:handedConsultations($0)
 preload getHandoff -> invoke handoff:get($0, $1)
+preload getHelperModel -> invoke config:getHelperModel()
+preload getHelperModel : () => Promise<"fable-5" | "opus-5-6" | "sonnet-5-6" | "opus-5-5" | "opus-5" | "opus-4-8" | "opus-4-6" | "sonnet" | "haiku">
 preload getInsightTuning -> invoke insights:tuning($0)
 preload getInsightsState -> invoke insights:state($0)
 preload getInviteChoices -> invoke minutes:inviteChoices($0, $1)
@@ -1085,6 +1102,7 @@ preload getMyPrivateFolders -> invoke privateFolders:mine($0)
 preload getNotificationSettings -> invoke notifications:settings($0)
 preload getNotificationsState -> invoke notifications:state($0)
 preload getOkWaivers -> invoke okWaivers:list($0)
+preload getOperatorQuestion -> invoke browserLines:question($0, $1)
 preload getOutboundMail -> invoke outboundMail:get($0, $1)
 preload getOutboundMailRecipients -> invoke outboundMail:recipients($0, $1)
 preload getPermissionMode -> invoke config:getPermissionMode()
@@ -1243,6 +1261,7 @@ preload pressRelayCard -> invoke relay:press($0, $1, $2, $3)
 preload pressTomariFinish -> invoke tomari:finish($0, $1, $2, $3, $4)
 preload publishSkill -> invoke skills:publish($0, $1)
 preload publishSkillToCompany -> invoke skillShelf:publish($0, $1, $2, $3)
+preload putCalendarEntry -> invoke calendar:putEntry($0, $1, $2)
 preload readAfterMeeting -> invoke afterMeeting:read($0, $1, $2)
 preload readDirectory -> invoke fs:readDirectory($0)
 preload readDirectoryTree -> invoke fs:readDirectoryTree($0, $1)
@@ -1262,9 +1281,11 @@ preload registerAllowedRoot -> invoke fs:registerAllowedRoot($0)
 preload registerBrowserPc -> invoke browserDevice:register($0, $1)
 preload reloadDocView -> invoke docView:reload($0)
 preload removeAbsence -> invoke absences:remove($0, $1)
+preload removeCalendarEntry -> invoke calendar:removeEntry($0, $1)
 preload removeOutboundMailAttachment -> invoke outboundMail:removeAttachment($0, $1, $2, $3)
 preload removeWritingStyle -> invoke writingStyle:remove($0, $1, $2)
 preload renameItem -> invoke fs:rename($0, $1)
+preload replyToOperator -> invoke browserLines:reply($0, $1, $2, $3)
 preload reportChatAttention -> invoke chatAttention:report($0, $1)
 preload reportChatWindowStatus -> invoke chatWindow:reportStatus($0)
 preload reportHeldChatSessions -> send chatHistory:holding($0, $1, $2, $3)
@@ -1316,6 +1337,8 @@ preload setGoogleArchive -> invoke google:setArchive($0, $1)
 preload setGoogleDrive -> invoke google:setDrive($0, $1)
 preload setGoogleRelay -> invoke google:setRelay($0, $1, $2)
 preload setGoogleRelay : (companyId: string, on: boolean, service?: "sheets" | "docs" | undefined) => Promise<GoogleRelayResult>
+preload setHelperModel -> invoke config:setHelperModel($0)
+preload setHelperModel : (model: "fable-5" | "opus-5-6" | "sonnet-5-6" | "opus-5-5" | "opus-5" | "opus-4-8" | "opus-4-6" | "sonnet" | "haiku") => Promise<boolean>
 preload setInsightTuning -> invoke insights:setTuning($0, $1)
 preload setJobRepeatAsk -> invoke jobRepeatAsks:set($0, $1)
 preload setMeetingAutoRead -> invoke minutes:setAutoRead($0, $1)

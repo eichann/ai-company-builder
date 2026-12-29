@@ -16,9 +16,13 @@ const MODEL_LINE = "There's an issue with the selected model ("
 /** …and the API's sentence for an organisation that keeps no data (`API Error: 400 …`, passed on as it is). */
 const RETENTION_RE = /must have data retention enabled/i
 
-export function isClaudeModelUnavailable(error: unknown): boolean {
-  const text = (error as { message?: unknown } | undefined)?.message
+/** The same failure in a CLI answer's own text (a one-shot helper's `result` message). */
+export function isClaudeModelUnavailableText(text: unknown): boolean {
   return typeof text === 'string' && (text.startsWith(MODEL_LINE) || (/API Error: 400\b/.test(text) && RETENTION_RE.test(text)))
+}
+
+export function isClaudeModelUnavailable(error: unknown): boolean {
+  return isClaudeModelUnavailableText((error as { message?: unknown } | undefined)?.message)
 }
 
 /** What the member reads; `modelId` is the UI key the turn ran on (none = the chat's default). */

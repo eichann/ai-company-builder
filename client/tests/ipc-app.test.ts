@@ -8,6 +8,7 @@
 // (client-identity.test.ts). Here: config.json persistence and validation,
 // the session cookie the proxies carry, history broadcasts to the window, the
 // skills scan, argument checks before anything reaches the server.
+import { AGENTS } from '../shared/agents/registry'
 import { test, after, before } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -77,6 +78,16 @@ test('settings: a config an older app wrote, with a choice this version no longe
   assert.deepEqual([await h.invoke('config:getPermissionMode'), read().serverUrl], ['default', SERVER_URL])
   await h.invoke('config:setPermissionMode', 'auto')
   fs.writeFileSync(configFile, JSON.stringify({ ...read(), browserOperatorToolset: undefined }))
+})
+
+test('settings: the helper AIs\' model is the default until chosen, takes only a registry model and is kept', async () => {
+  const configFile = path.join(h.userData, 'config.json')
+  const read = () => JSON.parse(fs.readFileSync(configFile, 'utf-8'))
+  assert.equal(await h.invoke('config:getHelperModel'), AGENTS['claude-code'].defaultHelperModel)
+  assert.equal(await h.invoke('config:setHelperModel', 'gpt'), false)
+  assert.equal(read().helperModel, undefined)
+  assert.equal(await h.invoke('config:setHelperModel', 'opus-5-5'), true)
+  assert.deepEqual([await h.invoke('config:getHelperModel'), read().helperModel], ['opus-5-5', 'opus-5-5'])
 })
 
 test('settings: no OS encryption → a new API key is refused, never stored in plain text', async () => {

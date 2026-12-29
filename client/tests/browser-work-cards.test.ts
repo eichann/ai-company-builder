@@ -23,6 +23,7 @@ import { wireBrowserWork } from '../electron/features/browser/work'
 import { doubtAskedAt, workCardView, type WorkCardShown } from '../electron/features/browser/work-cards'
 import { readBrowserPageSnapshot, type BrowserBrowseSurface, type BrowserWorkHooks } from '../shared/browser-browse'
 import { BROWSER_TRIAL_WORDS as TW, BROWSER_WORK_CARD_WORDS as CW, BROWSER_WORK_WORDS as W, workWordsForAi, type HeldPageWrite } from '../shared/browser-frame-writes'
+import { BROWSER_STOP_ANSWER_WORDS as AW } from '../shared/browser-stop-answer'
 import { BROWSER_WRITE_CARD_WORDS } from '../shared/browser-line-writes'
 import type { WorkStopReason } from '../shared/browser-work-outcome'
 import { BROWSER_FRAME_RUN_TIMES } from '../../shared/core/browser-run-budget'
@@ -199,12 +200,14 @@ function request(w: ReturnType<typeof world>, over: { skill?: string | null; sit
   }).then(r => r.words)
   return { words, stop: () => turn.abort() }
 }
+/** The number of the question on the card now, as its buttons send it. */
+const askSeq = (wiring: Wiring, run: string) => { const c = wiring.card(COMPANY, run); return c?.ok ? c.view.ask?.seq : undefined }
 /** The run's words, which must come by themselves: a card that waits on is let go with 「いいえ」, and the test fails. */
 async function endsItself(w: ReturnType<typeof world>, words: Promise<string>, what: string): Promise<string> {
   let timer: ReturnType<typeof setTimeout> | undefined
   const late = await Promise.race([words.then(() => false), new Promise<boolean>(resolve => { timer = setTimeout(() => resolve(true), 5_000) })])
   clearTimeout(timer)
-  if (late) { w.wiring.cancel(COMPANY, RUN); w.wiring.allow(COMPANY, RUN, false); await w.wiring.press(COMPANY, RUN, 3, false) }
+  if (late) { w.wiring.cancel(COMPANY, RUN); w.wiring.allow(COMPANY, RUN, askSeq(w.wiring, RUN), false); await w.wiring.press(COMPANY, RUN, 3, false) }
   const said = await words
   assert.equal(late, false, `${what}: the card waited on`)
   return said
@@ -215,13 +218,13 @@ const view = (wiring: Wiring, run = RUN) => { const c = wiring.card(COMPANY, run
 /** The person's 「はい」 on each card, as its button sends it. */
 const yes: Record<Kind, (wiring: Wiring, run?: string) => ReturnType<Wiring['approve']>> = {
   approve: (wiring, run = RUN) => wiring.approve(COMPANY, run, PLAN_HASH),
-  ask: async (wiring, run = RUN) => wiring.allow(COMPANY, run, true),
+  ask: async (wiring, run = RUN) => wiring.allow(COMPANY, run, askSeq(wiring, run), true),
   press: (wiring, run = RUN) => wiring.press(COMPANY, run, 3, true),
 }
 /** Every press there is on a run's card, none of which it waits for now: refused, or (`null`) not a card here. */
 async function nothingToPress(wiring: Wiring, expected: 'refused' | 'unknown', run = RUN) {
   for (const answer of [
-    await wiring.approve(COMPANY, run, PLAN_HASH), wiring.allow(COMPANY, run, true), wiring.allow(COMPANY, run, false),
+    await wiring.approve(COMPANY, run, PLAN_HASH), wiring.allow(COMPANY, run, askSeq(wiring, run), true), wiring.allow(COMPANY, run, askSeq(wiring, run), false),
     await wiring.press(COMPANY, run, 3, true), await wiring.press(COMPANY, run, 3, false), await wiring.confirm(COMPANY, run, 'not_done'), await wiring.confirm(COMPANY, run, 'done'),
   ]) assert.equal(answer === null ? 'unknown' : answer.ok ? 'taken' : 'refused', expected)
 }
@@ -260,7 +263,7 @@ test('a press out of its shape answers nothing: the card waits on', async () => 
     const { words } = request(w)
     await cardUp(w, kind)
     for (const v of odd) {
-      const a = kind === 'approve' ? await w.wiring.approve(COMPANY, RUN, v) : kind === 'ask' ? w.wiring.allow(COMPANY, RUN, v) : await w.wiring.press(COMPANY, RUN, 3, v)
+      const a = kind === 'approve' ? await w.wiring.approve(COMPANY, RUN, v) : kind === 'ask' ? w.wiring.allow(COMPANY, RUN, askSeq(w.wiring, RUN), v) : await w.wiring.press(COMPANY, RUN, 3, v)
       assert.equal(a?.ok, false, `${kind} ${String(v)}`)
     }
     if (kind === 'press') for (const seq of [2, 4, '3', undefined]) assert.equal((await w.wiring.press(COMPANY, RUN, seq, true))?.ok, false, `seq ${String(seq)}`)
@@ -654,9 +657,9 @@ test('a stopped card\'s question is answered once, the first answer stands, and 
   assert.deepEqual(view(w.wiring).next?.kind, 'decide')
   assert.deepEqual(w.wiring.decidePlace(COMPANY, RUN), { conversationId: 'conv-1' })
   for (const odd of [undefined, true, 'returned', 'login', 'yes']) assert.equal(w.wiring.decide(COMPANY, RUN, odd)?.ok, false, String(odd))
-  // The same press from a second window is the same answer; the other one does not turn it.
-  assert.deepEqual([w.wiring.decide(COMPANY, RUN, 'proceed'), w.wiring.decide(COMPANY, RUN, 'proceed')], [{ ok: true }, { ok: true }])
-  assert.deepEqual(w.wiring.decide(COMPANY, RUN, 'stop'), { ok: false, message: CW.askGone })
+  // One answer per card: a second press, the same or the other, from any window, is refused (so no second message goes).
+  assert.deepEqual([w.wiring.decide(COMPANY, RUN, 'proceed'), w.wiring.decide(COMPANY, RUN, 'proceed')], [{ ok: true }, { ok: false, message: AW.answered }])
+  assert.deepEqual(w.wiring.decide(COMPANY, RUN, 'stop'), { ok: false, message: AW.answered })
   // Continued only from its own consultation, and in time.
   assert.equal(await request(w, { decision: RUN, conversationId: 'conv-2' }).words, W.badDecision)
   assert.equal(await request(w, { decision: RUN, site: SKILLS.tickets.host }).words, W.badDecision, 'another site')
@@ -666,7 +669,7 @@ test('a stopped card\'s question is answered once, the first answer stands, and 
   const no = world({ card: 'none', answers: [ASKS] })
   await request(no).words
   assert.deepEqual(no.wiring.decide(COMPANY, RUN, 'stop'), { ok: true })
-  assert.deepEqual(no.wiring.decide(COMPANY, RUN, 'proceed'), { ok: false, message: CW.askGone })
+  assert.deepEqual(no.wiring.decide(COMPANY, RUN, 'proceed'), { ok: false, message: AW.answered })
   assert.equal(await request(no, { decision: RUN }).words, W.badDecision, '［やめる］ never goes on')
 })
 

@@ -73,10 +73,19 @@ export function createRoleProviders(resolver: RoleResolver, given: Record<string
 
   // No usable connector (or two without the admin's choice): nothing is called, nothing written.
   const calendarWriter: CalendarWriter = {
+    async available(companyId) {
+      const p = await pick(companyId, 'calendar', 'write', 'calendarWriter')
+      return p.ok ? p.impl.available(companyId) : false
+    },
     async create(companyId, userId, draft) {
       const p = await pick(companyId, 'calendar', 'write', 'calendarWriter')
       if (!p.ok) return { ok: false, reason: 'stopped' }
       return p.impl.create(companyId, userId, draft)
+    },
+    async find(companyId, userId, eventId) {
+      const p = await pick(companyId, 'calendar', 'write', 'calendarWriter')
+      if (!p.ok) return { ok: false, reason: 'stopped' }
+      return p.impl.find(companyId, userId, eventId)
     },
     async remove(companyId, userId, eventId) {
       const p = await pick(companyId, 'calendar', 'write', 'calendarWriter')

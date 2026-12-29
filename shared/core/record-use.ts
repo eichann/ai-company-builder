@@ -1,5 +1,5 @@
 /**
- * How a company uses each kind of record: the admin console's ONE choice per kind (「使う機能」 › 使う記録, design
+ * How a company uses each kind of record: the admin console's ONE choice per kind (「使う機能」 › 画面に出す物, design
  * 「左レールと記録のオンオフ」 4-2 / 4-3) and the 「最初の形」 a new company starts with. One copy for the server and the
  * admin console.
  *

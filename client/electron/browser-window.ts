@@ -29,20 +29,22 @@ import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import path from 'node:path'
-import { dialog, nativeImage, screen, type BrowserWindow, type WebContents } from 'electron'
+import { dialog, nativeImage, screen, type BrowserWindow, type WebContents, type WebContentsView } from 'electron'
 import { createSiteGuards, receiveFiles, type SecondWindow, type SignInHooks } from './browser-window-guards'
 import { createPageDebugger, type PageGate } from './browser-window-gate'
 import { createSitePages, EMPTY_PAGE, NOT_PUT, type OperatedPage } from './browser-window-pages'
-import { insertText, pressAt, pressKey } from './browser-window-input'
+import { dragAt, insertText, pressAt, pressEditKey, pressKey } from './browser-window-input'
+import { osAbilities } from './os-abilities'
 import { SITE_WINDOW_MIN, SITE_WINDOW_SIZE, siteWindowPlace, type Rect } from './browser-window-place'
 import { windowShowing } from './browser-window-show'
+import { createWindowWatch } from './browser-window-watch'
 import { HELD_WINDOW_TITLES } from '../shared/browser-show/example-card'
 import { HELD_WINDOW_LOGIN_SCRIPT, heldWindow, type HeldQuestion } from './browser-send-hold'
 import { browserStartUrl, type BrowserSiteSetting } from '../../shared/core/browser-operation'
 import type { BrowserSignInProvider } from '../../shared/core/browser-sign-ins'
 import { exploreAddressProblem, type BrowserLoginHelper } from '../../shared/core/plugin-browser-declaration'
 import {
-  BROWSER_WORDS, foreignFrameCount, isReadMethod, navigationAllowed, offSite, onSignInHost, type BrowserReadDecider, type BrowserWindowMode,
+  BROWSER_WORDS, foreignFrameCount, isReadMethod, navigationAllowed, offSite, onSignInHost, refusedMoveWords, type BrowserReadDecider, type BrowserWindowMode,
 } from '../shared/browser-operation'
 import type { BrowserGateDecision, BrowserPreviewSurface, BrowserRunSurface, BrowserSessionRequest } from '../shared/browser-runner'
 import type { BrowserShell, BrowserWindowHandle, BrowserWindowSpec } from './features/browser/controller'
@@ -50,12 +52,14 @@ import type { LookPage } from '../shared/browser-look'
 import { BROWSER_RECORDING_WINDOW_TITLE, type BrowserRecordSurface } from '../shared/browser-recorder'
 import {
   browserStoppedWord, type BrowserStoppedWord,
-  browserAccountMarkerScript, browserDialog, readBrowserAim, readBrowserFieldsNow, readBrowserFileField, readBrowserPressed, readBrowserPressPoint, readBrowserScrolled, readBrowserState, readBrowserDateKind, dateFieldValue, readBrowserTypedValue, sameDomainPath, typedResult, fieldNow, BROWSER_ACT_LIMITS, BROWSER_BROWSE_LIMITS,
+  browserAccountMarkerScript, browserDialog, isBrowserPlainKey, keyMayChangePage, readBrowserAim, readBrowserFieldsNow, readBrowserFileField, readBrowserPressed, readBrowserPressPoint, readBrowserScrolled, readBrowserState, readBrowserDateKind, dateFieldValue, readBrowserTypedValue, sameDomainPath, typedResult, fieldNow, BROWSER_ACT_LIMITS, BROWSER_BROWSE_LIMITS,
   type BrowserActDialog, type BrowserActResult, type BrowserAim, type BrowserAimRefusal, type BrowserBrowseAction, type BrowserBrowseSurface,
 } from '../shared/browser-browse'
 import {
-  BROWSE_CLICKED_SCRIPT, BROWSE_SCROLLED_SCRIPT, BROWSE_TYPED_VALUE_SCRIPT, browseAimScript, browseFieldsNowScript, browseFileFieldScript, browseFileHeldScript, browseFocusScript, browseHasWordsScript, browsePointScript, browseScrollScript, browseSelectScript, browseStateScript, browsePutDateScript, BROWSE_DATE_KIND_SCRIPT,
+  BROWSE_CLICKED_SCRIPT, BROWSE_SCROLLED_SCRIPT, BROWSE_TYPED_VALUE_SCRIPT, browseAimScript, browseDropScript, browseFieldsNowScript, browseFileFieldScript, browseFileHeldScript, browseFocusScript, browseHasWordsScript, browsePointScript, browseScrollScript, browseSelectScript, browseStateScript, browsePutDateScript, BROWSE_DATE_KIND_SCRIPT,
 } from '../shared/browser-browse-script'
+import { FILLED_PICTURE_LIMITS, paintFilledPicture, type FilledPicturePlan } from '../shared/browser-filled-picture'
+import { browserStopScreen } from '../shared/browser-operator-trail'
 import { drawScreenMarks, screenMarks } from '../shared/browser-screen-marks'
 import { settlePage } from './features/browser/page-settle'
 import { exactRead, type SessionRequest } from './features/browser/read-session'
@@ -109,6 +113,30 @@ function placeBeside(acb: BrowserWindow | null | undefined): Rect | null {
   const app = acb.getBounds()
   const own = screen.getDisplayMatching(app)
   return siteWindowPlace(app, [own, ...screen.getAllDisplays().filter(d => d.id !== own.id)].map(d => d.workArea), screen.getCursorScreenPoint())
+}
+
+/** The plan's part of a screenshot, covered and lined on its own pixels before it is made smaller and a JPEG (browser-filled-picture.ts): in memory only. */
+function developFilled(png: string, plan: FilledPicturePlan) {
+  let image = nativeImage.createFromBuffer(Buffer.from(png, 'base64'))
+  if (image.isEmpty()) return null
+  let part = plan.part
+  if (!plan.beyond) {
+    const scale = image.getSize().width / plan.view[0]
+    const [x, y] = [Math.floor(part[0] * scale), Math.floor(part[1] * scale)]
+    const [width, height] = [Math.min(image.getSize().width - x, Math.ceil(part[2] * scale)), Math.min(image.getSize().height - y, Math.ceil(part[3] * scale))]
+    if (width < 1 || height < 1) return null
+    image = image.crop({ x, y, width, height })
+    part = [x / scale, y / scale, width / scale, height / scale]
+  }
+  const { width, height } = image.getSize()
+  const bitmap = image.toBitmap()
+  // Another pixel layout than the one painted on: nothing is covered by guess.
+  if (bitmap.length !== width * height * 4) return null
+  paintFilledPicture(bitmap, width, height, { ...plan, part })
+  const painted = nativeImage.createFromBitmap(bitmap, { width, height })
+  const small = width > FILLED_PICTURE_LIMITS.width ? painted.resize({ width: FILLED_PICTURE_LIMITS.width, quality: 'good' }) : painted
+  const screen = browserStopScreen({ mediaType: 'image/jpeg', data: small.toJPEG(FILLED_PICTURE_LIMITS.quality) }, bytes => Buffer.from(bytes).toString('base64'))
+  return screen && { screen, missing: plan.missing }
 }
 
 export function createBrowserWindowShell(options: {
@@ -197,24 +225,50 @@ export function createBrowserWindowShell(options: {
       const pageDebugger = createPageDebugger(contents, state, refuse, { onRecordingEnded: () => { if (!win.isDestroyed()) win.setTitle(`${BROWSER_WORDS.section} — ${spec.site.host}`) } })
       signIn.reached = () => pageDebugger.endForSignIn()
       let lastNotice = 0
+      // Told while the person was not in the window (a first load's redirect comes before the window is on the screen): the
+      // notification may never be seen, so it is said over the window as they get to it, unless another page opened meanwhile.
+      let unseen: string | null = null
       signIn.refused = words => {
         const now = Date.now()
-        if (win.isDestroyed() || now - lastNotice < SIGN_IN_NOTICE_MS) return
+        if (win.isDestroyed()) return
+        // The latest is what is kept for them, also one not told now.
+        unseen = win.isFocused() ? null : words
+        if (now - lastNotice < SIGN_IN_NOTICE_MS) return
         lastNotice = now
         tell(win, words)
       }
+      win.on('focus', () => {
+        const words = unseen
+        unseen = null
+        if (words !== null && state.mode === 'human') tell(win, words)
+      })
+      contents.on('did-navigate', () => { unseen = null })
       const closed = () => state.contentsId !== contentsId || win.isDestroyed() || !state.site
       let browsing = false
       const browseReady = () => browsing && !closed() && !contents.isDestroyed() && state.mode === 'ai' && state.aiGateReady
+      // Set once the watch is there (below): no window is made before.
+      let secondMade = () => {}
       const pages = createSitePages<BrowserWindow, WebContents>({
         contents, debugger: pageDebugger, state, refuse, closed, touch, usable: browseReady,
         title: `${BROWSER_WORDS.section} — ${spec.site.host}${BROWSER_WORDS.siteWindowTitle}`,
         // Never beside a held window (`spec.loginFrom`): one window is what it promises to hold. Nor beside a look's, which presses nothing.
         opensSecond: !spec.loginFrom && !spec.look,
         visible: options.show !== false,
+        develop: developFilled,
+        secondMade: () => secondMade(),
       })
       const { first, operated, inWorld } = pages
       beside = pages.beside
+      // The layer over the page while the AI has the window, and what ［見る］ shows then (browser-window-watch.ts).
+      const watch = createWindowWatch<WebContentsView>({
+        makeCover: guards.cover,
+        windows: () => {
+          const second = pages.secondWindow()
+          return [{ win, showing, contents, shown: true }, ...(second ? [second] : [])]
+        },
+      })
+      secondMade = watch.sync
+      win.on('focus', () => watch.tookIt())
       /**
        * The mode, and the proxy to match: entering `ai` the request rule and the frames' navigation
        * refuse the login helpers at once (`state.mode` is set before any await), then the proxy drops
@@ -224,6 +278,8 @@ export function createBrowserWindowShell(options: {
       const setMode = async (mode: BrowserWindowMode, gate?: BrowserAiGate) => {
         if (mode === 'human') pages.closeSecond()
         await pageDebugger.setMode(mode, gate)
+        // A look's window is never on the screen: nothing to show or keep the person's hands off.
+        if (!spec.look) watch.mode(state.mode)
         await site.matchMode(contentsId, mode)
       }
       // The run's gate for its own requests (read and write sessions); none outside a run.
@@ -522,7 +578,7 @@ export function createBrowserWindowShell(options: {
       let actedOnPage = false
       /** Why the page did not open, only when it is known: the site asked for a login, or sent the window to an address not registered. */
       const whyNotOpened = (): string => (signIn.refusedTarget === null ? ''
-        : onSignInHost(state.signIns, signIn.refusedTarget) ? SITE_ASKED_LOGIN : BROWSER_WORDS.redirectOff)
+        : onSignInHost(state.signIns, signIn.refusedTarget) ? SITE_ASKED_LOGIN : refusedMoveWords(state, signIn.refusedTarget, false))
       /** The window goes instead of being handed back with its page (its login stays: the next run opens it again), and the person is told. */
       const closeInstead = () => {
         log.warn('[browser] the page could not be loaded afresh around the operator; the window is closed')
@@ -599,7 +655,7 @@ export function createBrowserWindowShell(options: {
       }
       /** Whatever the operator does in the page may have it send: what is asked of it then is made ready first (`during`). */
       const readyFor = (does: BrowserBrowseSurface & Required<Pick<BrowserBrowseSurface, 'attach'>>): BrowserBrowseSurface =>
-        ({ ...does, act: (...a) => { sentSinceActed = false; return pages.during(() => does.act(...a), a[0]) }, attach: (...a) => { sentSinceActed = false; return pages.during(() => does.attach(...a)) } })
+        ({ ...does, act: (...a) => { sentSinceActed = false; return pages.during(() => watch.before(a[0], () => pages.aimed(a[1]), () => does.act(...a)), a[0]) }, attach: (...a) => { sentSinceActed = false; return pages.during(() => does.attach(...a)) } })
       const browse: BrowserBrowseSurface = readyFor({
         async enter(stopped, work, files) {
           finished = false
@@ -730,6 +786,8 @@ export function createBrowserWindowShell(options: {
             const appStopped = [...stoppedNow]
             stoppedNow.clear()
             const window = pages.newlyShown()
+            // The one lasting trace of why nothing was done (a run's answers are not kept): fixed words only, nothing of the page.
+            if (r.outcome !== 'ok' || appStopped.length > 0) log.warn(`[browser] an action was not done as asked (do=${action.do} outcome=${r.outcome} why=${r.why ?? '-'} stopped=${appStopped.join(',') || '-'})`)
             return { ...r, ...(dialogs.length > 0 ? { dialogs } : {}), ...(appStopped.length > 0 ? { appStopped } : {}), ...(window ? { window } : {}) }
           }
           const failed = () => result({ outcome: 'failed' })
@@ -770,6 +828,19 @@ export function createBrowserWindowShell(options: {
           let typed: string | null = null
           const writesBefore = pageWrites
           switch (action.do) {
+            case 'drag': {
+              const aimed = await aimNow(action)
+              if (!aimed.ok) return at.still() ? refused(aimed.why) : lost()
+              // A drag is a press: its confirm, what it sends and whether it wrote are a press's.
+              pressMayOk = at.contents
+              const from = { x: Math.round(action.x), y: Math.round(action.y) }
+              const to = { x: Math.round(action.toX), y: Math.round(action.toY) }
+              state.files?.press(at.contents.id, 'mouse')
+              const went = await dragAt(at, from, to, async () => (await at.ask(browseDropScript(to.x, to.y))) === true)
+              if (went === NOT_PUT) state.files?.over()
+              if (went !== true) return unsure(went)
+              break
+            }
             case 'click': {
               if (!('ref' in action)) {
                 // By position: hit-tested again right before the press; the press lands on that very point.
@@ -847,7 +918,15 @@ export function createBrowserWindowShell(options: {
               if (!aimed.ok) return at.still() ? refused(aimed.why) : lost()
               const enter = action.key === 'Enter'
               if (enter) pressMayOk = at.contents
-              if (!pressing('key', () => pressKey(at, action.key))) return lost()
+              const { key } = action
+              if (isBrowserPlainKey(key)) {
+                if (!pressing('key', () => pressKey(at, key))) return lost()
+              } else {
+                state.files?.press(at.contents.id, 'key')
+                const went = await pressEditKey(at, key, osAbilities().editsByCommand)
+                if (went === NOT_PUT) state.files?.over()
+                if (went !== true) return unsure(went)
+              }
               // The button Enter pressed (a form's own too), when it pressed one.
               const clicked = enter ? await reached() : undefined
               if (clicked !== 'none') pressed = clicked
@@ -884,7 +963,9 @@ export function createBrowserWindowShell(options: {
               await pause(Math.min(action.seconds, BROWSER_BROWSE_LIMITS.waitSeconds) * 1000, signal)
               return browseReady() ? result({ outcome: 'ok' }) : failed()
           }
-          await settle(signal, action.do === 'click' || action.do === 'back' || (action.do === 'key' && action.key === 'Enter'), at)
+          // Deleting can change what the site holds as a press can (a list's own delete key): waited for and told of the same way.
+          const mayWrite = action.do === 'drag' || (action.do === 'key' && keyMayChangePage(action.key))
+          await settle(signal, mayWrite || action.do === 'click' || action.do === 'back', at)
           if (!browseReady()) return failed()
           const done: BrowserActResult = { outcome: 'ok' }
           if (action.do === 'scroll') done.scrolled = readBrowserScrolled(await inWorld(BROWSE_SCROLLED_SCRIPT))
@@ -893,7 +974,7 @@ export function createBrowserWindowShell(options: {
           if (pressed === 'none') pressed = readBrowserPressed(await inWorld(BROWSE_CLICKED_SCRIPT, at.contents))
           if (pressed !== undefined) done.pressed = pressed
           // No click told: whether the page wrote meanwhile (so the operator does not press again blindly).
-          if (pressed === 'none' || (action.do === 'key' && action.key === 'Enter')) done.pageWrite = pageWrites > writesBefore
+          if (pressed === 'none' || mayWrite) done.pageWrite = pageWrites > writesBefore
           // What the field holds once the page settled, against what was typed (a cut, an empty date field, a refusal).
           if (typed !== null) done.typed = typedResult(typed, readBrowserTypedValue(await inWorld(BROWSE_TYPED_VALUE_SCRIPT, at.contents)))
           // A choice too: the page may have put the select back, or taken it away.
@@ -958,6 +1039,7 @@ export function createBrowserWindowShell(options: {
           await settle(signal, false, operated())
         },
         pageClean,
+        choices: pages.choices,
         inSiteWindow: () => operated() !== first,
         signingIn,
         closed,
@@ -1057,7 +1139,8 @@ export function createBrowserWindowShell(options: {
       return {
         webContents: contents,
         // The person's own press: the site's second window comes with it once it has a page, so they see where the AI is.
-        focus: () => { touch(); showing.toFront(); const second = pages.second(); if (second?.shown) second.showing.toFront() },
+        // While the AI has it, ［見る］ only shows it: the keyboard stays where it is.
+        focus: () => { touch(); if (watch.see()) return; showing.toFront(); const second = pages.second(); if (second?.shown) second.showing.toFront() },
         // The app closes it: the session refuses everything at once, and no page handler
         // (beforeunload) can keep the window open.
         close() {

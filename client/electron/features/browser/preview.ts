@@ -43,12 +43,14 @@ export interface PreviewOperator {
     cli: PreviewOperatorCli; model: string; material: unknown; signal: AbortSignal; timeoutMs: number
     parentEnv: Readonly<Record<string, string | undefined>>
     /** The window tools' fixed prompt (agent-browser.md "The operator's window tools"); absent: the preview's. */
-    prompt?: 'browse' | 'work-preview' | 'work' | 'point' | 'reading' | 'already-there'
+    prompt?: 'browse' | 'work-preview' | 'work' | 'point' | 'reading' | 'already-there' | 'choice-match'
     /** The window tools' screen image (memory only, for this step: agent-browser.md "The operator sees the screen"). */
     image?: BrowserOperatorImage | null
   }): Promise<{ ok: true; text: string; unseen?: true } | { ok: false; code: BrowserOperatorFailure | 'cancelled' }>
   /** One operator for a whole piece of work, asked as `step` is; closed when the work is over, however it ended. Absent: a new one per step. */
   open?(): Pick<PreviewOperator, 'step'> & { close(): Promise<void> }
+  /** It was told of every hand (`OPERATOR_HAND_LINES`): the one that stays. Without it an answer that uses one is out of form. */
+  hands?: true
 }
 
 export interface BrowserPreviewDeps {

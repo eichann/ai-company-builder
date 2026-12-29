@@ -57,6 +57,8 @@ export type BrowserWriteReads = ElectronPort<'getBrowserWriteCard'>
 export type BrowserWriteAnswers = ElectronPort<'confirmBrowserWriteValue' | 'confirmBrowserWrite' | 'allowBrowserWrite' | 'pressBrowserWrite'>
 /** ［そのまま進める］／［やめる］ on a stopped card: its fixed answer, kept in main (agent-browser.md "The stopped card's answer"). */
 export type BrowserStopDecisions = ElectronPort<'decideBrowserStop'>
+/** `{ answer }`: what the person chose or wrote to the operator's question (main keeps it; it is in no message). */
+export type BrowserStopChoice = 'proceed' | 'stop' | 'login' | 'returned' | 'signedIn' | { answer: string }
 /** ［任せる］: the app writes the plan to the site; ［やめる］ (a write run's card): it does not. */
 export type BrowserWriteOutbound = ElectronPort<'runBrowserWrite' | 'cancelBrowserWrite'>
 
@@ -72,9 +74,9 @@ export function confirmBrowserWrite(companyId: string, cardId: string, result: '
   return answers.confirmBrowserWrite(companyId, cardId, result)
 }
 
-/** ［書いてよい］／［書かない］ about a write outside the run's promise (agent-browser.md "The run's promise"). */
-export function allowBrowserWrite(companyId: string, cardId: string, allow: boolean, answers: BrowserWriteAnswers = window.electronAPI) {
-  return answers.allowBrowserWrite(companyId, cardId, allow)
+/** ［書いてよい］／［書かない］ about a write outside the run's promise, for the question shown (`seq`; agent-browser.md "The run's promise"). */
+export function allowBrowserWrite(companyId: string, cardId: string, seq: number, allow: boolean, answers: BrowserWriteAnswers = window.electronAPI) {
+  return answers.allowBrowserWrite(companyId, cardId, seq, allow)
 }
 
 /** The card's 催促 row: entrusted with the request's one press, or changed, allowed, entrusted afterwards and stopped. */
@@ -93,8 +95,19 @@ export function pressBrowserWrite(companyId: string, cardId: string, seq: number
   return answers.pressBrowserWrite(companyId, cardId, seq, pressed)
 }
 
-export function decideBrowserStop(companyId: string, cardId: string, choice: 'proceed' | 'stop' | 'login' | 'returned' | 'signedIn', decisions: BrowserStopDecisions = window.electronAPI) {
+export function decideBrowserStop(companyId: string, cardId: string, choice: BrowserStopChoice, decisions: BrowserStopDecisions = window.electronAPI) {
   return decisions.decideBrowserStop(companyId, cardId, choice)
+}
+
+/** The question of an operator still at work in a consultation, and the member's reply straight to it. */
+export type OperatorQuestionPort = ElectronPort<'getOperatorQuestion' | 'replyToOperator'>
+
+export function getOperatorQuestion(companyId: string, conversationId: string, port: OperatorQuestionPort = window.electronAPI) {
+  return port.getOperatorQuestion(companyId, conversationId)
+}
+
+export function replyToOperator(companyId: string, conversationId: string, id: string, text: string, port: OperatorQuestionPort = window.electronAPI) {
+  return port.replyToOperator(companyId, conversationId, id, text)
 }
 
 export function runBrowserWrite(companyId: string, cardId: string, contentHash: string, outbound: BrowserWriteOutbound = window.electronAPI) {
