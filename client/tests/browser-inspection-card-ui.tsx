@@ -26,7 +26,6 @@ import { installElectronAPI } from './ui/fixtures/electron-api'
 import { CardWaitContext, type CardWait } from '../src/features/chat/cardWait'
 import { ReviewActionsContext, type ReviewActions } from '../src/features/chat/review-context'
 import { BROWSER_WORK_CARD_WORDS, workCardButtons, workPreviewStoppedCard, workResultCard } from '../shared/browser-frame-writes'
-import { browseCard } from '../shared/browser-browse'
 import { BROWSER_STOP_WORDS, type BrowserOperatorTrail, type BrowserStopNext } from '../shared/browser-operator-trail'
 
 const params = new URLSearchParams(location.search)
@@ -254,9 +253,9 @@ const stoppedWork = (): BrowserWriteView => {
   }
 }
 const READINGS: Record<string, Omit<TableReading, 'emptyCells' | 'rows' | 'days'>> = {
-  triangles: { values: [20, 47000], kinds: ['count', 'sum'], unit: null, how: '「前の月との差」の列に▲と▼の両方があるので、▲を増えた数、▼を減った数として読みました。', others: [{ how: '▲を減り、▼を増えと読むと', by: 'app', values: [20, -47000] }] },
-  brackets: { values: [21, 61800], kinds: ['count', 'sum'], unit: '円', how: 'キャンセルの行は外しました。かっこの付いた金額は、表に説明がないので、引く数として読みました。', others: [{ how: 'かっこの数を引かずに除くと', by: 'app', values: [21, 84000] }] },
-  plain: { values: [21, 61800], kinds: ['count', 'sum'], unit: '円', how: 'キャンセルの行は外し、▲の付いた金額は引きました。', others: [] },
+  triangles: { values: [20, 47000], kinds: ['count', 'sum'], scaled: [], unit: null, how: '「前の月との差」の列に▲と▼の両方があるので、▲を増えた数、▼を減った数として読みました。', others: [{ how: '▲を減り、▼を増えと読むと', by: 'app', values: [20, -47000], scaled: [] }] },
+  brackets: { values: [21, 61800], kinds: ['count', 'sum'], scaled: [], unit: '円', how: 'キャンセルの行は外しました。かっこの付いた金額は、表に説明がないので、引く数として読みました。', others: [{ how: 'かっこの数を引かずに除くと', by: 'app', values: [21, 84000], scaled: [] }] },
+  plain: { values: [21, 61800], kinds: ['count', 'sum'], scaled: [], unit: '円', how: 'キャンセルの行は外し、▲の付いた金額は引きました。', others: [] },
 }
 const countedView = (r: Omit<TableReading, 'emptyCells' | 'rows' | 'days'>): BrowserInspectionView => {
   const items = ['件数', '合計'], counted: CountedFile = readFile(items, { ...r, emptyCells: 0, rows: { counted: r.values[0] ?? 0, of: 24 }, days: { column: 1, from: '2026-12-01', to: '2026-12-25' } })
