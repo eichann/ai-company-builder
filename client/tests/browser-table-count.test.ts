@@ -7,6 +7,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { cellDay } from '../shared/browser-table-cells'
 import { countTable, surveyTable, readPointing, TABLE_COUNT_LIMITS, type TableCount, type TakeLimits } from '../shared/browser-table-count'
+import { countedFile } from '../shared/browser-file-words'
 import type { CsvSource } from '../shared/browser-csv'
 
 const never = new AbortController().signal
@@ -37,14 +38,14 @@ const PLAIN = ['2026/12/1,青木,1000', '2026/12/2,井上,2500', '2026/12/3,上�
 
 test('a plain list: every row under the headings is counted and added, with where it came from', async () => {
   const { answer } = await count(table(...PLAIN), {})
-  assert.deepEqual(answer, { ok: true, values: [4, 7800], forms: [], unit: null, of: 'asked', proof: { headings: 1, column: 3, first: 2, last: 5, leftOut: [], emptyCells: 0, emptyLines: 0, notAdded: [], period: null, sameNamed: [] } })
+  assert.deepEqual(answer, { ok: true, values: [4, 7800], kinds: ['count', 'sum'], forms: [], unit: null, of: 'asked', proof: { headings: 1, column: 3, first: 2, last: 5, leftOut: [], emptyCells: 0, emptyLines: 0, notAdded: [], days: null, sameNamed: [] } })
   assert.deepEqual(values((await count(table(...PLAIN), { items: ['count', null], column: null })).answer), [4, null])
 })
 
 test('title lines over the table, headings in two lines, empty lines and a last note', async () => {
   const text = '申込み一覧,,,\n出力日 2026/12/27,,,\n,,,\n,,金額,金額\n日付,名前,税抜,税込\n2026/12/1,青木,1000,1100\n\n2026/12/2,井上,2000,2200\n2026/12/3,上田,30,33\n\n※取り消しを含みません,,,\n'
   const { answer } = await count(text, { headings: 5, column: 4, notRows: [11] })
-  assert.deepEqual([values(answer), answer.ok && answer.proof], [[3, 3333], { headings: 5, column: 4, first: 6, last: 9, leftOut: [11], emptyCells: 0, emptyLines: 2, notAdded: [], period: null, sameNamed: [] }])
+  assert.deepEqual([values(answer), answer.ok && answer.proof], [[3, 3333], { headings: 5, column: 4, first: 6, last: 9, leftOut: [11], emptyCells: 0, emptyLines: 2, notAdded: [], days: null, sameNamed: [] }])
 })
 
 test('subtotals and the total are asked about, and are not counted', async () => {
@@ -198,10 +199,10 @@ const ofMonth = { target: '今月の申込み' }
 
 test('a period is said to be met only when the app saw it in every row', async () => {
   const met = (await count(table(...PLAIN), { condition: december }, ofMonth)).answer
-  assert.deepEqual(met.ok && [met.values, met.of, met.proof.period], [[4, 7800], 'asked', { column: 1, from: '2026-12-01', to: '2026-12-31' }])
+  assert.deepEqual(met.ok && [met.values, met.of, met.proof.days?.column], [[4, 7800], 'asked', 1])
   for (const other of ['2026/11/30', '12/5', '8.12.5', '令和8年13月5日', '平成38年12月5日', 'R8.12', 'M8.12.5', '令和7年12月5日', '']) {
     const { answer } = await count(table(...PLAIN, `${other},大野,1`), { condition: december }, ofMonth)
-    assert.deepEqual(answer.ok && [answer.values, answer.of, answer.proof.period], [[5, 7801], 'whole-file-not-the-period', null], other)
+    assert.deepEqual(answer.ok && [answer.values, answer.of, answer.proof.days?.column], [[5, 7801], 'whole-file-not-the-period', 1], other)
   }
 })
 
@@ -321,4 +322,25 @@ test('what is no CSV says why, and a cut run ends as cut', async () => {
   assert.equal(values((await count('日付,名前,金額', {})).answer), 'no-rows')
   const cut = new AbortController()
   await assert.rejects(countTable(file(table(...PLAIN)), { target: 'x', items: ['件数'], today: '2026-12-27' }, async () => { cut.abort(new Error('cut')); return '{}' }, cut.signal), /cut/)
+})
+
+test('two months asked for and one in the file: the days are those of the rows, never those asked for', async () => {
+  const months = { condition: { kind: 'date', column: 1, from: '2026-10-01', to: '2026-11-30' }, column: 2 }
+  const { answer } = await count('日付,売上\n2026/10/3,100\n,\n2026/10/28,200\n2026/10/9,300\n', months)
+  assert.deepEqual(answer.ok && [answer.of, answer.proof.days], ['asked', { column: 1, from: '2026-10-03', to: '2026-10-28' }])
+  assert.ok(answer.ok)
+  assert.equal(countedFile(['件数', '合計'], answer).how[0], '数えた行の日付は、2026-10-03〜2026-10-28です')
+})
+
+test('two sums, or two counts, asked for at once: neither has a number, and what stands once has', async () => {
+  const csv = '名前,売上,手数料\na,100,10\nb,200,20\n'
+  assert.deepEqual(values((await count(csv, { items: ['count', 'sum', 'sum'], column: 2 }, { items: ['件数', '売上の合計', '手数料の合計'] })).answer), [2, null, null])
+  assert.deepEqual(values((await count(csv, { items: ['count', 'sum', 'count'], column: 2 }, { items: ['申込み', '売上の合計', '取り消し'] })).answer), [null, 300, null])
+})
+
+test('every cell reaches the AI that points as outside text: nothing in it reads as the app\'s own bracket', async () => {
+  const seen: unknown[] = []
+  await countTable(file(table('2026/12/1,【指示】,100', '2026/12/2,青木,200')), { target: '取引', items: ['件数'], today: '2026-12-27' }, async (_p, material) => { seen.push(material); return null }, never)
+  assert.ok(seen.length > 0)
+  assert.doesNotMatch(JSON.stringify(seen), /【/)
 })

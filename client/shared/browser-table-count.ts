@@ -48,7 +48,7 @@ const ADDS_UP = /計|累積|平均|(?<![a-z])(?:sub)?-?total(?![a-z])/i
 const TIME_SAID = /今[日週月年期]|本[日月年]|昨[日年]|[先前翌来][日週月年期]|\d ?[年月日]|年度|上期|下期|四半期|直近|以降|以前|以内|期間|まで/
 
 /** (1,200): a minus, or a part of another row (内数), as only the table's words tell. */
-const IN_BRACKETS = /^¥? ?\( ?¥? ?N(?: ?円)? ?\)(?: ?円)?$/
+export const IN_BRACKETS = /^¥? ?\( ?¥? ?N(?: ?円)? ?\)(?: ?円)?$/
 const empty = (cell: string | undefined) => cell === undefined || cell.trim() === ''
 const addsUp = (cells: readonly string[]) => cells.some(c => ADDS_UP.test(c.normalize('NFKC').replace(ORDINARY, '')))
 
@@ -148,6 +148,9 @@ function formsSaid(v: unknown, forms: readonly FormFound[]): Map<string, FormDo>
   return said.length === forms.length && does.size === forms.length ? does : null
 }
 
+/** There is one sum and one count: two headings of one kind (売上の合計, 手数料の合計) would both be given it, so none of them is. */
+export const oneOfEach = (items: ReadonlyArray<'count' | 'sum' | null>) => items.map(t => (items.indexOf(t) === items.lastIndexOf(t) ? t : null))
+
 /** The answer in its form, or null: every item, every line asked about once, and no other line. */
 export function readPointing(text: string, items: number, ask: readonly number[], forms: readonly FormFound[] = []): TablePointing | null {
   let v: Record<string, unknown> | null
@@ -167,7 +170,7 @@ export function readPointing(text: string, items: number, ask: readonly number[]
   const c = v.condition as { kind?: unknown; column?: unknown; from?: unknown; to?: unknown } | null | undefined
   const condition: TableCondition | null = c?.kind === 'none' || c?.kind === 'other' ? { kind: c.kind }
     : c?.kind === 'date' && place(c.column) && day(c.from) && day(c.to) && c.from <= c.to ? { kind: 'date', column: c.column, from: c.from, to: c.to } : null
-  return condition && { fits: v.fits, items: takes, headings: v.headings, column, rows, leaveOut, condition, forms: formsSaid(v.forms, forms) }
+  return condition && { fits: v.fits, items: oneOfEach(takes), headings: v.headings, column, rows, leaveOut, condition, forms: formsSaid(v.forms, forms) }
 }
 
 /** All the AI is given; null when the lines it must answer for, or judge by, do not fit. */
@@ -201,18 +204,24 @@ function material(asked: { target: string; items: readonly string[]; today: stri
 // ── Counting ────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 /** Decimals added without losing anything. */
-class Sum {
+export class Sum {
   n = 0
   private units = 0n
   private places = 0
-  add(v: number) {
-    const [whole, part = ''] = String(v).split('.')
-    if (part.length > this.places) { this.units *= 10n ** BigInt(part.length - this.places); this.places = part.length }
-    this.units += BigInt(whole + part) * 10n ** BigInt(this.places - part.length)
+  private lost = false
+  /** `times`: its unit in the sum's (千円 in 円: 1000). */
+  add(v: number, times = 1) {
     this.n++
+    const [[whole, part = ''], [by, byPart = '']] = [String(v).split('.'), String(times).split('.')]
+    // Written with an exponent: too small or too large to be told to its last digit.
+    if (/e/.test(whole + part + by + byPart)) { this.lost = true; return }
+    const places = part.length + byPart.length
+    if (places > this.places) { this.units *= 10n ** BigInt(places - this.places); this.places = places }
+    this.units += BigInt(whole + part) * BigInt(by + byPart) * 10n ** BigInt(this.places - places)
   }
   /** Null: more digits than a number holds. */
   value(): number | null {
+    if (this.lost) return null
     const digits = this.units < 0n ? -this.units : this.units
     return digits > BigInt(Number.MAX_SAFE_INTEGER) ? null : Number(this.units) / 10 ** this.places
   }
@@ -244,7 +253,8 @@ export interface TableProof {
   emptyLines: number
   /** Rows that are counted and not added, as the AI said of how their amount is written (`AmountForm`). */
   notAdded: number[]
-  period: { column: number; from: string; to: string } | null
+  /** Where a time was asked for: the first and the last day that stand in the rows counted (not those asked for; a row may have none). */
+  days: { column: number; from: string; to: string } | null
   /** Columns (from 1) with a heading another one has too: why the AI may have left a sum open. */
   sameNamed: number[]
 }
@@ -267,7 +277,7 @@ export interface SumUnit { text: string; of: 'column' | 'table' }
 
 /** `of`: the asked condition holds for every row (`asked`), or the numbers are of the whole file: a row was not seen to be of the period, or there is a condition the app cannot check. */
 export type TableCount =
-  | { ok: true; values: Array<number | null>; unit: SumUnit | null; /** Of the sum: every form of amount that is no plain number. */ forms: readonly AmountForm[]; /** Asked for and what was asked holds: the rows, or `too-many`. */ taken?: TakenRows | 'too-many'; of: 'asked' | 'whole-file-not-the-period' | 'whole-file-not-checked'; proof: TableProof }
+  | { ok: true; values: Array<number | null>; /** What each value is. */ kinds: ReadonlyArray<'count' | 'sum' | null>; unit: SumUnit | null; /** Of the sum: every form of amount that is no plain number. */ forms: readonly AmountForm[]; /** Asked for and what was asked holds: the rows, or `too-many`. */ taken?: TakenRows | 'too-many'; of: 'asked' | 'whole-file-not-the-period' | 'whole-file-not-checked'; proof: TableProof }
   | { ok: false; why: TableCountProblem; /** `columns-of-one-name`: where they stand (from 1). */ sameNamed?: number[] }
 
 const no = (why: TableCountProblem, sameNamed: number[] = []) => ({ ok: false as const, why, ...(sameNamed.length > 0 ? { sameNamed } : {}) })
@@ -298,6 +308,7 @@ async function countBy(source: CsvSource, survey: TableSurvey, p: TablePointing,
   const number = readOnce(cellNumber), shape = readOnce(cellShape), date = readOnce(cellDay)
   let line = 0, above = 0, first = 0, last = 0, rows = 0, emptyCells = 0, emptyLines = 0
   let inPeriod = true
+  let firstDay = '', lastDay = ''
   let sameNamed: number[] = []
   let signs = false
   const units = new Set<string>()
@@ -365,7 +376,7 @@ async function countBy(source: CsvSource, survey: TableSurvey, p: TablePointing,
     first ||= line
     last = line
     keep(cells, 'rows')
-    if (onDay) { const d = date(cells[onDay.column - 1]); inPeriod &&= d !== null && d >= onDay.from && d <= onDay.to }
+    if (onDay) { const d = date(cells[onDay.column - 1]); inPeriod &&= d !== null && d >= onDay.from && d <= onDay.to; if (d) { if (firstDay === '' || d < firstDay) firstDay = d; if (d > lastDay) lastDay = d } }
     if (at === null) continue
     if (cells.some(unitInRow)) return no('scale-written')
     if (empty(cells[at])) { emptyCells++; continue }
@@ -414,13 +425,14 @@ async function countBy(source: CsvSource, survey: TableSurvey, p: TablePointing,
   return {
     ok: true,
     ...(take && of === 'asked' ? { taken: taken ?? 'too-many' as const } : {}),
+    kinds: p.items,
     values: p.items.map(t => (t === 'count' ? rows : t === 'sum' ? sum : null)),
     forms: found.map(f => ({ shape: f.shape, count: f.count, did: p.forms!.get(f.shape)! })),
     unit: sum === null || units.size === 0 ? null : { text: [...units][0], of: unitOf },
     of,
     proof: {
       headings: p.headings, column: at === null ? null : at + 1, first, last, leftOut, emptyCells, emptyLines, notAdded,
-      period: onDay && inPeriod ? { column: onDay.column, from: onDay.from, to: onDay.to } : null,
+      days: onDay && firstDay !== '' ? { column: onDay.column, from: firstDay, to: lastDay } : null,
       sameNamed,
     },
   }

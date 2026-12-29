@@ -6,6 +6,7 @@
 // `?manual=1`: the user manual's story — a made-up 配信ツール and 検証A社's seminar routes (no real site or service is
 // named; shoot it later from client/tests/manual/scenes.ts). Fictional data only.
 // `?aside=1`: something said under ［くわしく］ alone.
+// `?counted=triangles|brackets|plain`: the numbers of a file the site handed out, how its rows were taken right under them.
 // `?frame=1`: a write run's card (`bf_…`, step ⑤b): the plan with the key values read and ［任せる］／［やめる］; after
 // ［任せる］ main's card moves on by itself (running, then the after-read card), read again by the card's polling.
 // `?press=1` (with `frame=1`): a running write run's card waiting for the person's ［申請する］ (`confirm: person`): the
@@ -18,12 +19,13 @@ import { AssistantMessageParts } from '../src/features/chat/components/MessagePa
 import { BROWSER_INSPECTION_CARD_WORDS, BROWSER_INSPECTION_PART_TYPE, type BrowserInspectionRef, type BrowserInspectionView } from '../shared/browser-inspection'
 import type { BrowserWriteView } from '../shared/browser-line-writes'
 import type { BrowserCard, BrowserCardValue } from '../../shared/core/browser-card'
-import { framesUnreadOnCard } from '../shared/browser-browse'
+import { browseCard, framesUnreadOnCard } from '../shared/browser-browse'
+import { readFile, readLine, type CountedFile } from '../shared/browser-file-words'
+import type { TableReading } from '../shared/browser-table-reading'
 import { installElectronAPI } from './ui/fixtures/electron-api'
 import { CardWaitContext, type CardWait } from '../src/features/chat/cardWait'
 import { ReviewActionsContext, type ReviewActions } from '../src/features/chat/review-context'
 import { BROWSER_WORK_CARD_WORDS, workCardButtons, workPreviewStoppedCard, workResultCard } from '../shared/browser-frame-writes'
-import { browseCard } from '../shared/browser-browse'
 import { BROWSER_STOP_WORDS, type BrowserOperatorTrail, type BrowserStopNext } from '../shared/browser-operator-trail'
 
 const params = new URLSearchParams(location.search)
@@ -250,6 +252,19 @@ const stoppedWork = (): BrowserWriteView => {
     trail: stopTrail, ...(DOUBT ? {} : { next: { kind: wrote ? 'question' as const : 'decide' as const, question: QUESTION }, screen: STOP_SCREEN }),
   }
 }
+const READINGS: Record<string, Omit<TableReading, 'emptyCells' | 'rows' | 'days'>> = {
+  triangles: { values: [20, 47000], kinds: ['count', 'sum'], scaled: [], unit: null, how: '「前の月との差」の列に▲と▼の両方があるので、▲を増えた数、▼を減った数として読みました。', others: [{ how: '▲を減り、▼を増えと読むと', by: 'app', values: [20, -47000], scaled: [] }] },
+  brackets: { values: [21, 61800], kinds: ['count', 'sum'], scaled: [], unit: '円', how: 'キャンセルの行は外しました。かっこの付いた金額は、表に説明がないので、引く数として読みました。', others: [{ how: 'かっこの数を引かずに除くと', by: 'app', values: [21, 84000], scaled: [] }] },
+  plain: { values: [21, 61800], kinds: ['count', 'sum'], scaled: [], unit: '円', how: 'キャンセルの行は外し、▲の付いた金額は引きました。', others: [] },
+}
+const countedView = (r: Omit<TableReading, 'emptyCells' | 'rows' | 'days'>): BrowserInspectionView => {
+  const items = ['件数', '合計'], counted: CountedFile = readFile(items, { ...r, emptyCells: 0, rows: { counted: r.values[0] ?? 0, of: 24 }, days: { column: 1, from: '2026-12-01', to: '2026-12-25' } })
+  return {
+    card: browseCard({ host: 'shop.example.test', items, outcome: { kind: 'done', result: '売上の一覧を書き出しました。' }, unread: [], counted: true, carried: r.values.map((v, i) => ({ label: items[i], text: String(v), from: { line: readLine(counted) } })) }),
+    readAt: new Date().toISOString(), siteLabel: 'shop.example.test', counted,
+  }
+}
+const COUNTED = READINGS[params.get('counted') ?? '']
 const calls: string[] = []
 const said: string[] = []
 // `__buttons`: what the consultation AI would be told stands on this very card.
@@ -278,7 +293,7 @@ installElectronAPI({
   },
   allowBrowserWrite: async (_c, _id, seq, yes) => { calls.push(`allowBrowserWrite ${seq} ${yes}`); return { ok: false, message: 'x' } },
   pressBrowserWrite: async (_c, _id, seq, yes) => { calls.push(`pressBrowserWrite ${seq} ${yes}`); pressed = yes; return { ok: true, view: frameView() } },
-  getBrowserInspection: async () => (STOP ? { ok: true, view: stoppedPreview } : state === 'gone' ? { ok: false, message: BROWSER_INSPECTION_CARD_WORDS.gone }
+  getBrowserInspection: async () => (COUNTED ? { ok: true, view: countedView(COUNTED) } : STOP ? { ok: true, view: stoppedPreview } : state === 'gone' ? { ok: false, message: BROWSER_INSPECTION_CARD_WORDS.gone }
     : state === 'other-window' ? { ok: false, message: BROWSER_INSPECTION_CARD_WORDS.notMainWindow } : { ok: true, view }),
 })
 
@@ -292,7 +307,7 @@ const cardWait: CardWait = {
 }
 
 function Preview() {
-  const id = STOP ? STOP_ID : PLAN
+  const id = STOP ? STOP_ID : COUNTED ? `bo_${'5d'.repeat(16)}` : PLAN
   const ref: BrowserInspectionRef = { id, companyId: 'co-preview', conversationId: 'conv-1', planId: id, at: new Date().toISOString() }
   const parts = [{ type: 'text', text: '流入経路を点検しました。結果はカードを見てください。' }, { type: BROWSER_INSPECTION_PART_TYPE, id: `browser-inspection-${id}`, data: ref }] as UIMessage['parts']
   return (
