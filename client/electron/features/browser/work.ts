@@ -26,7 +26,7 @@ import { BROWSER_COMPANY_ID_RE } from '../../../shared/browser-plans'
 import { FRAMES_UNREAD_FOR_AI, type BrowserBrowseSurface } from '../../../shared/browser-browse'
 import {
   BROWSER_WORK_CARD_WORDS as CW, BROWSER_WORK_WORDS as W, afterReadTarget, beforeReadAddress, createdIdOf, readBackLanded, readBackStillBefore, readBackUnchanged, topFields, workFrameOf, workPersonButtons,
-  workPlanAddresses, workPlanSentences, workWordsShown, workResultCard, workReceipts, workRefusedWords, workStopNext, type WorkCardButtons, workWordsForAi, workWriteLine,
+  workPlanAddresses, workPlanSentences, workWordsShown, workResultCard, workReceipts, workRefusedWords, workStopNext, type WorkCardButtons, workWordsForAi, AFTER_SEND_FOR_AI, workWriteLine,
   BROWSER_TRIAL_WORDS as TW, SENT_EMPTY_FOR_AI, workTrialCard, workTrialSeenOf, type WorkTrialSeen, type WorkAnswer, type WorkAnswered, type WorkApprovedPlan, type WorkFrame, type WorkPerson, type PlanTimes,
 } from '../../../shared/browser-frame-writes'
 import { stillBefore, workMayAskAgain, workOutcomeOf, type AccountStop, type AfterReadResult, type WorkEnd, type WorkOutcome, type WorkStopReason } from '../../../shared/browser-work-outcome'
@@ -722,7 +722,8 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       const workLog: BrowserRunLogStep[] = []
       /** The headings' values off the page after its last send and the one the work ended on, by the heading's place. */
       const pageValues = new Map<number, Pointed>()
-      const sentPages = deps.carried && input.conversationId && !trial && input.items.length > 0 ? createSentPages(win) : null
+      // For the headings' values, and for the card's lines of what the site showed after a send.
+      const sentPages = input.conversationId && !trial && (!input.row || (deps.carried && input.items.length > 0)) ? createSentPages(win) : null
       const sends = input.forRecord && !input.row && !trial && !plan?.times ? { said: null as PlanTimes[] | null } : undefined
       const writer = createFrameWriter({
         companyId, runId: run.runId, host, frames: workFrames(run.frames), api: deps.api,
@@ -790,7 +791,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       const confirmed: string[] = []
       const worked = await runOperator({
         ...(sends ? { sends } : {}),
-        trial, ...(deps.carried && input.conversationId && !trial ? { pageValues, sentPages } : {}),
+        trial, ...(deps.carried && input.conversationId && !trial ? { pageValues } : {}), ...(sentPages ? { sentPages } : {}),
         phase: 'work', userId, companyId, host, win, operator, cli: resolved.cli, task: operatorTask, person, skill: skillRun, plan: approvedPlan, items: operatorItems, steps,
         adhoc: run.source === 'adhoc', frames: () => writer.frames(), frameRunId: run.runId, cut, current, whyNot, conversation,
         // A write to a `confirm: person` frame is held for the card only with these (frame-writes.ts); else it is refused.
@@ -905,7 +906,12 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       const missed = answer?.do === 'done' && answer.unread.length > 0
       // A row of a list is seen on the list's own table before it goes.
       const sentEmpty = input.row ? [] : writer.sentEmpty()
+      // What the site showed after the send, on the card alone: only where nothing else says how it went (no read back,
+      // no number of the site's answer), and only the lines of the very last send it took.
+      const afterSend = !input.row && end.kind === 'done' && (end.business ?? 'unconfirmed') === 'unconfirmed' && receipts.length === 0
+        ? sentPages?.shownAfterLastSend(records.filter(r => r.outcome === 'done').length) ?? [] : []
       const told = workResultCard({
+        ...(afterSend.length > 0 ? { sawAfterSend: true as const } : {}),
         end, summary: answer?.do === 'done' ? shown(answer.result) : null,
         writes: records.map(r => ({ line: r.line, outcome: r.outcome, status: r.status, ...(r.refusal ? { refusal: r.refusal } : {}), ...(r.signedOut ? { signedOut: true as const } : {}) })),
         inDoubt: outcome.inDoubt.map(r => r.line), afterReads: reads, checks, comparedName: answer?.do === 'done' ? answer.comparedName : null, receipts, confirmed,
@@ -918,6 +924,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       takesAnswer = options !== null
       await up.finished({
         // Said once on the card, so the person knows the app (not the site's answer) found it done.
+        ...(afterSend.length > 0 ? { afterSend } : {}),
         outcome, card: landed ? { ...told, headline: `${told.headline}${CW.readBackDone}` } : { ...told, headline: `${told.headline}${touchedBy(end, workTrail) ?? ''}` }, receipts, next, options, fromDraft: draft !== null,
         screen: worked.kind === 'answer' ? worked.screen : null, signInAt: worked.kind === 'answer' ? worked.signInAt : null, account: account.first ?? null,
       })
@@ -935,7 +942,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       const carried = onward ? carriedWordsForAi(onward, seen.map(s => s.label).filter(l => !onward.some(c => c.label === l))) : ''
       // Read back as promised and nothing unread: nothing was missed that the AI would have to speak of.
       const frames = framesUnread && !(end.kind === 'done' && end.business === 'matched' && !missed) ? FRAMES_UNREAD_FOR_AI : ''
-      const answered = (onward: boolean) => [wordsFor(onward), sentEmpty.length > 0 ? SENT_EMPTY_FOR_AI : '', frames, carried].filter(Boolean).join('\n')
+      const answered = (onward: boolean) => [wordsFor(onward), sentEmpty.length > 0 ? SENT_EMPTY_FOR_AI : '', frames, carried, afterSend.length > 0 ? AFTER_SEND_FOR_AI : ''].filter(Boolean).join('\n')
       if (!input.signal.aborted && workMayAskAgain(end)) return { ...said(answered(false)), again: answered(true) }
       const settled = !input.signal.aborted && outcome.settled
       // Nothing left for the person to do with it either: a look may close the window it opened (`leftOver`). A write whose

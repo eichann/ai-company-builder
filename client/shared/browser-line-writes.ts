@@ -274,6 +274,8 @@ export const BROWSER_WRITE_CARD_WORDS = {
   differs: '違っていた項目',
   comparedTo: (value: string) => `比べた値：${value}`,
   receiptFrom: 'サイトが答えた番号',
+  /** Over the site's own lines from after a send: the site's words, not the app's claim. */
+  afterSend: '送ったあとの画面に出た文（今回の結果とは限りません）',
   receiptAsSent: 'サイトの答え（送った値と同じ番号です）',
   unknownCount: (n: number) => `届いたか分からない書き込みが ${n} 件あります。サイトの画面で確かめてください`,
   /** The same where the consultation's text is not at hand (the inbox): only what main knows is said. */
@@ -348,6 +350,11 @@ export interface BrowserWriteResultView {
   confirm: { from: string | null; canNow: boolean; line?: string } | null
   /** The numbers the site answered to the writes (`asSent`: the write itself carried it), shown large. Absent: none. */
   receipts?: Array<{ label: string; value: string; asSent?: true }>
+  /**
+   * The site's own lines that appeared on the page after the last send (outside text, the person's card only): what the
+   * site said, never that the work is done. Absent: none.
+   */
+  afterSend?: string[]
 }
 
 /** A row of the person's press: `money` stands large; `sent` is the characters sent where `value` shows them otherwise. */
@@ -449,7 +456,7 @@ export function readBrowserWriteView(v: unknown, readCard: (c: unknown) => Brows
       if (!c || !(c.from === null || isStrMax(c.from, 40)) || typeof c.canNow !== 'boolean' || !(c.line === undefined || isStrMax(c.line, 1000))) return null
       confirm = { from: c.from as string | null, canNow: c.canNow, ...(c.line !== undefined ? { line: c.line as string } : {}) }
     }
-    result = { outcome: r.outcome as BrowserWriteResultView['outcome'], headline: r.headline, done: [...r.done], notDone: [...r.notDone], unknown: [...r.unknown], byHand: [...r.byHand], confirm, ...readReceipts(r.receipts) }
+    result = { outcome: r.outcome as BrowserWriteResultView['outcome'], headline: r.headline, done: [...r.done], notDone: [...r.notDone], unknown: [...r.unknown], byHand: [...r.byHand], confirm, ...readReceipts(r.receipts), ...readAfterSend(r.afterSend) }
   }
   if (x.cancellable !== undefined && typeof x.cancellable !== 'boolean') return null
   // A trail not in its shape or past its caps is left off (the card itself still shows).
@@ -505,6 +512,11 @@ function readMine(v: unknown): NonNullable<BrowserWriteView['mine']> | null {
     out.push({ label: i.label, value: i.value, ...(from ? { from } : {}), ...(i.money === true ? { money: true as const } : {}) })
   }
   return out
+}
+
+/** The site's lines only in their exact shape (else left off). */
+function readAfterSend(v: unknown): Pick<BrowserWriteResultView, 'afterSend'> {
+  return Array.isArray(v) && v.length > 0 && v.length <= 6 && v.every(l => isStrMax(l, 121)) ? { afterSend: [...v as string[]] } : {}
 }
 
 /** The site's numbers only in their exact shape (else left off: the headline still names them). */

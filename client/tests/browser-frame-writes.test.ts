@@ -26,7 +26,7 @@ import { createHash } from 'node:crypto'
 import { readdirSync, readFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
 import {
-  workPlanAddresses, workPlanSentences, workWordsShown, BROWSER_WORK_CARD_WORDS as CW, BROWSER_WORK_LIMITS, WORK_NOT_PRESSED_WHILE_SENDING, WORK_PERSON_SENDS, WORK_LABEL_NOT_TYPED, WORK_PREVIEW_FILES, WORK_VALUE_NOT_TYPED, BROWSER_WORK_WORDS as W, afterReadAddress, beforeReadAddress, createdIdOf, frameRequestFor, parseWorkAnswer, readBackUnchanged,
+  workPlanAddresses, workPlanSentences, workWordsShown, BROWSER_WORK_CARD_WORDS as CW, BROWSER_WORK_LIMITS, WORK_NOT_PRESSED_WHILE_SENDING, WORK_PERSON_SENDS, WORK_LABEL_NOT_TYPED, WORK_PREVIEW_FILES, WORK_VALUE_NOT_TYPED, BROWSER_WORK_WORDS as W, AFTER_SEND_FOR_AI, afterReadAddress, beforeReadAddress, createdIdOf, frameRequestFor, parseWorkAnswer, readBackUnchanged,
   WORK_WRITE_SENDING, WORK_WRITE_SENDING_WORDS, WORK_WRITE_WHY_WORDS, WORK_WRITE_WORDS, workPersonPressed, pickFrame, readBackLanded, readBackStillBefore, readHeldWrite, sentBodyWhole, sentFields, workMaterial, workFrameOf, workRefusedWriteLine, workResultCard, workRetrySentence, workStopNext, workWordsForAi, 
   type HeldBody, type HeldPageWrite, type HeldPageWriteAnswer, type PlanTimes, type WorkFrame,
   BROWSER_TRIAL_WORDS as TW, SENT_EMPTY_FOR_AI, workTrialCard, workTrialSeenOf, workWindowSend,
@@ -246,12 +246,15 @@ test('an answer out of form does nothing and is asked again with the app\'s fixe
 // ── The writer: one at a time, once, never past a frame ─────────────────────────────────────────────────────────────
 
 type SiteAnswer = { status: number; body: string; headers?: Array<[string, string]> } | null
-interface Site { requests: string[]; answer: (n: number) => SiteAnswer | Promise<SiteAnswer> }
+interface Site {
+  /** What the page that sends shows now (`WorkWorld.pageLines`). */
+  lines?: () => string[]
+  requests: string[]; answer: (n: number) => SiteAnswer | Promise<SiteAnswer> }
 
 /** A held write as the window gives it: `send` asks the permit, then the last check, then "reaches the site". */
 function held(site: Site, method: string, path: string, contentType: string, body: string, onReady?: () => Promise<void>): HeldPageWrite {
   return {
-    page: { headings: async () => new Map(), behind: () => false, gone: () => false, siteWindow: false, snapshot: async () => null, words: async () => ({ lines: [{ row: false, places: ['the page that sends'] }], truncated: false, frames: false }) },
+    page: { headings: async () => new Map(), behind: () => false, gone: () => false, siteWindow: false, snapshot: async () => null, words: async () => ({ lines: (site.lines?.() ?? ['the page that sends']).map(l => ({ row: false, places: [l] })), truncated: false, frames: false }) },
     method, url: `https://${HOST}${path}`, contentType, body: text(body),
     async send(steps: BrowserWriteSteps) {
       if (!(await steps.ready())) return { sent: false, stage: 'ready' }
@@ -556,6 +559,8 @@ function snapshot(extra = '', signIn = false, file = false): BrowserPageSnapshot
 }
 
 interface WorkWorld {
+  /** The window's words, line by line, by how many writes the site got. */
+  pageLines?: (sent: number) => string[]
   /** Told when a card of the company began or stopped waiting for the person. */
   onWaiting?: (companyId: string) => void
   /** Who is signed in now (absent: u-1 all along). */
@@ -690,6 +695,7 @@ function workWorld(over: Partial<WorkWorld> = {}) {
     frameGet: async () => ({ kind: 'no-answer' }),
     ...over,
   }
+  if (over.pageLines) w.site.lines = () => over.pageLines!(w.site.requests.length)
   let permits = 0
   let shots = 0
   let snapshots = 0
@@ -698,6 +704,7 @@ function workWorld(over: Partial<WorkWorld> = {}) {
   const surface: BrowserBrowseSurface = {
     async enter(_stopped, work) { hooks = work; w.calls.push(work?.trial ? 'enter trial' : 'enter'); return true },
     async leave() { await new Promise(resolve => setTimeout(resolve)); w.calls.push('leave'); if (w.leaveFails) throw new Error('gone') },
+    ...(over.pageLines ? { async words() { return { lines: over.pageLines!(w.site.requests.length).map(l => ({ row: false, places: [l] })), truncated: false, frames: false } } } : {}),
     async snapshot() {
       if (++snapshots === w.saveOnSnapshot && hooks) {
         void hooks.holdWrite(held(w.site, 'POST', '/coupons', JSON_TYPE, '{"title":"自動"}', () => new Promise<void>(r => setTimeout(r, w.siteDelayMs ?? 0))))
@@ -1325,6 +1332,21 @@ test('a pre-approved Skill runs without the card or a preview; one whose text ch
   assert.equal(changed.w.calls.some(c => c.startsWith('framePermit')), false)
   await changed.wiring.approve(COMPANY, FRAME_RUN, PLAN_HASH)
   assert.equal((await words).startsWith(W.doneOnward(false)), true)
+})
+
+test('what the site\'s page showed after the send is on the person\'s card, as the site\'s words; the AI gets none of it and the card claims no more', async () => {
+  const world = workWorld({
+    answers: [CLICK_SAVE, DONE_PLAIN], frameStart: () => ({ kind: 'ok', value: started({ needsApproval: false }) }),
+    pageLines: sent => (sent === 0 ? ['クーポンの登録'] : ['クーポンの登録', '登録しました。受付番号 R-0001']),
+  })
+  const said = await world.tool.execute({ site: HOST, task: 'いつものクーポン', skill: 'coupons' })
+  const got = world.wiring.card(COMPANY, FRAME_RUN)
+  assert.ok(got?.ok && got.view.result)
+  assert.deepEqual(got.view.result.afterSend, ['登録しました。受付番号 R-0001'])
+  assert.equal(got.view.result.headline, CW.doneShown)
+  assert.deepEqual(readBrowserWriteView(JSON.parse(JSON.stringify(got.view)), () => got.view.card)?.result?.afterSend, got.view.result.afterSend)
+  assert.ok(said.includes(AFTER_SEND_FOR_AI), said)
+  for (const where of [said, JSON.stringify(world.w.calls), JSON.stringify(got.view.card)]) assert.ok(!where.includes('R-0001'), where)
 })
 
 test('the number a site answered to a write goes on to the next site by its reference, its source in the app\'s word; none when nothing was sent, and none of the answer\'s text', async () => {

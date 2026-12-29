@@ -1483,6 +1483,9 @@ const STUCK: ReadonlySet<WorkStopReason> = new Set(['blocked', 'not-found', 'ref
  * shown as written) — never anything of the page, nor the operator's question (`asked` only says the card asks one).
  * `onward`: the words for a turn that may go on (`WorkAnswered`): a task that surely finished, or one that may be asked again.
  */
+/** After the done words when the card shows the site's lines from after the send: the lines themselves are never told. */
+export const AFTER_SEND_FOR_AI = '送ったあとの画面に新しく出た文は、ユーザーのカードに出しました（受付番号などがあれば、そこにあります）。その文はあなたには渡していません。内容を推測して書かず、番号などを聞かれたら、サイトを開き直すより先にカードを見るよう伝えてください。'
+
 export function workWordsForAi(end: WorkEnd, items: readonly string[], unread: readonly number[], unreadAddresses: readonly string[] = [], asked: boolean | 'login' = false, receipts: readonly WorkReceipt[] = [], buttons: WorkCardButtons = { now: [], later: [] }, onward = false, tried: WorkTried | null = null): string {
   const stoppedFooter = end.kind !== 'stopped' || !end.nothingWritten ? WW.stoppedFooter
     : `${WW.nothingWrittenFooter}${workMayAskAgain(end) ? (onward ? WW.askAgainNow : WW.askAgainLater) : ''}`
@@ -1580,6 +1583,8 @@ export const BROWSER_WORK_CARD_WORDS = {
   done: '済みました。読み直して、約束した値と送った値になっていることを確かめました。',
   doneUnconfirmed: '送りました（サイトは受け付けました）。済んだかは、読み直して確かめられませんでした。サイトの画面で確かめてください。',
   receipt: (r: WorkReceipt) => `${r.label} ${r.value}${r.asSent ? '（送った値と同じ番号です）' : ''}`,
+  /** The same, with the site's lines from after the send below. */
+  doneShown: '送りました（サイトは受け付けました）。読み直して確かめてはいません。送ったあとの画面に出た文を下に出しています。',
   /** Sent, and the site answered a receipt of the approved shape (12/23 gap 19: not 「確かめられませんでした」 beside it). */
   doneReceipt: (receipts: readonly WorkReceipt[]): string => `送りました。${receipts.map(CW.receipt).join('、')}`,
   /** The write the person sends never came up as a card (`WorkEnd.notReached`). */
@@ -1768,6 +1773,8 @@ export interface WorkCardInput {
   afterReads: readonly AfterReadResult[]
   checks: readonly WorkCheck[]
   comparedName: string | null
+  /** The card shows the site's own lines from after the send (`BrowserWriteResultView.afterSend`). */
+  sawAfterSend?: true
   /** The receipts read from the site's answers (`workReceipts`). */
   receipts?: readonly WorkReceipt[]
   /** The site's confirm windows answered OK, by their text (`BrowserWorkHooks.confirmed`). */
@@ -1844,7 +1851,7 @@ export function workResultCard(input: WorkCardInput): BrowserCard {
     state,
     // A stop: its fixed reason once, then whether anything was sent at all (`nothingWritten`, as the AI is told it).
     headline: input.end.kind === 'done' ? (business === 'refused' ? CW.doneRefused : business === 'matched' ? `${CW.done}${receiptsLine(input.receipts)}` : business === 'differs' ? `${CW.doneDiffers}${receiptsLine(input.receipts)}` : business === 'still-before' ? `${CW.doneStillBefore}${receiptsLine(input.receipts)}` : business === 'nothing-sent' ? (input.end.notReached?.length ? CW.doneNotReached(input.end.notReached) : CW.doneNothingSent)
-      : input.receipts?.length ? CW.doneReceipt(input.receipts) : CW.doneUnconfirmed) : input.end.kind === 'unknown' ? CW.unknown
+      : input.receipts?.length ? CW.doneReceipt(input.receipts) : input.sawAfterSend ? CW.doneShown : CW.doneUnconfirmed) : input.end.kind === 'unknown' ? CW.unknown
       : `${WW.stoppedBy[input.end.why]}${input.end.refusedWrite ? WW.alsoRefused : ''}${input.end.nothingWritten ? CW.stoppedNothingSent : CW.stoppedSplit}`,
     sections,
     checks: framesInSight ? [...checks, { label: frames, mark: 'unreadable', fields: [] }] : checks,
