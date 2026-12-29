@@ -141,6 +141,32 @@ function developFilled(png: string, plan: FilledPicturePlan) {
   return screen && { screen, missing: plan.missing }
 }
 
+/** The kind of a frame's address, for the log: never the address. */
+function frameUrlKind(url: string): string {
+  if (url === '') return 'empty'
+  if (url === 'about:blank' || url === 'about:srcdoc') return url.replace(':', '-')
+  const scheme = /^(data|blob|https|chrome-error):/i.exec(url)
+  return scheme ? scheme[1].toLowerCase() : 'other'
+}
+
+/** The page's frame elements whose document it cannot reach (another origin or opaque), each as fixed words. */
+const HELD_APART_FRAMES_SCRIPT = `(() => {
+  const found = []
+  const walk = root => {
+    for (const el of root.querySelectorAll('*')) {
+      if (el.shadowRoot) walk(el.shadowRoot)
+      if (!el.matches('iframe, frame, object, embed') || el.contentDocument) continue
+      const src = el.getAttribute('src') || ''
+      const kind = el.hasAttribute('srcdoc') ? 'srcdoc' : src === '' ? 'none' : /^about:/i.test(src) ? 'about' : /^data:/i.test(src) ? 'data' : /^blob:/i.test(src) ? 'blob' : /^https:|^\\/\\//i.test(src) ? 'https' : 'other'
+      const sandbox = !el.hasAttribute('sandbox') ? 'no' : el.sandbox.contains('allow-same-origin') ? 'same-origin' : el.sandbox.contains('allow-scripts') ? 'scripts-apart' : 'apart'
+      const box = el.getBoundingClientRect(), style = getComputedStyle(el)
+      const size = box.width <= 1 || box.height <= 1 || style.display === 'none' || style.visibility === 'hidden' ? 'zero' : 'drawn'
+      found.push('src=' + kind + ' sandbox=' + sandbox + ' size=' + size)
+    }
+  }
+  walk(document)
+  return found
+})()`
 export function createBrowserWindowShell(options: {
   log?: Pick<Console, 'warn'>
   show?: boolean
@@ -300,6 +326,16 @@ export function createBrowserWindowShell(options: {
       }
       /** The unseen frames already written to the log: the runner asks many times a run. */
       const unseenFrames = new Set<string>()
+      /**
+       * What a frame element the page holds apart is like, for the log line above: fixed words only, never an address or
+       * anything the page wrote. Elements in a closed shadow root are not found (the two counts then differ).
+       */
+      const logHeldApart = async (): Promise<void> => {
+        const facts = await inWorld(HELD_APART_FRAMES_SCRIPT).catch(() => null)
+        const lines = Array.isArray(facts) ? facts.filter((f): f is string => typeof f === 'string' && /^[a-z =:-]+$/.test(f)).slice(0, 8) : []
+        const line = `[browser] frame elements the page holds apart: ${lines.length} (${lines.join('; ')})`
+        if (!unseenFrames.has(line)) { unseenFrames.add(line); log.warn(line) }
+      }
       /** No frame but ones the page's write gate sees (`foreignFrameCount`); a closed window or a failed look: not clean. */
       const pageClean = (): boolean => {
         try {
@@ -307,11 +343,11 @@ export function createBrowserWindowShell(options: {
           const second = pages.second()
           return [contents, ...(second ? [second.contents] : [])].every(c => {
             const main = c.mainFrame
-            const subframes = main.framesInSubtree.filter(f => f !== main).map(f => ({ origin: f.origin, processId: f.processId, url: f.url }))
+            const subframes = main.framesInSubtree.filter(f => f !== main).map(f => ({ origin: f.origin, processId: f.processId, url: f.url, direct: f.parent === main }))
             // Which frame stopped the AI (its kind and host, never the address): nothing else says it.
             if (state.mode === 'ai') for (const f of subframes.filter(f => !frameSeenByPageGate(state.site!, main.processId, f))) {
-              const line = `[browser] a frame the write gate does not see (${f.origin === 'null' ? 'opaque' : 'other-origin'} ${hostForLog(f.url)})`
-              if (!unseenFrames.has(line)) { unseenFrames.add(line); log.warn(line) }
+              const line = `[browser] a frame the write gate does not see (${f.origin === 'null' ? 'opaque' : 'other-origin'} ${hostForLog(f.url)} url=${frameUrlKind(f.url)} child=${f.direct ? 'direct' : 'nested'})`
+              if (!unseenFrames.has(line)) { unseenFrames.add(line); log.warn(line); void logHeldApart() }
             }
             return foreignFrameCount(state.site!, main.processId, subframes) === 0
           })
