@@ -112,7 +112,8 @@ function marked(cell: string): { size: number; mark: Mark } | null {
 const empty = (c: string | undefined) => c === undefined || c.trim() === ''
 
 /** A note, not a row of the table: one cell of words that marks itself as one. */
-const NOTE = /^\s*[(（]?\s*(?:※|[*＊]|注|備考|単位)/
+// Only the marks that cannot begin an item's name: 「注文…」 and 「単位…」 are words of one.
+const NOTE = /^\s*[(（]?\s*(?:※|注\s*[:：]|単位\s*[:：])/
 const isNote = (cells: readonly string[]) => { const filled = cells.filter(c => !empty(c)); return filled.length === 1 && NOTE.test(filled[0]!) }
 const uncounted = (cells: readonly string[]) => cells.every(empty) || isNote(cells)
 
@@ -174,7 +175,8 @@ function unitWritten(table: ReadonlyArray<readonly string[]>, r: Reading): { uni
  * that are counted. Which factor it then is stays the AI's reading, told beside the number.
  */
 function factorsGrounded(table: ReadonlyArray<readonly string[]>, r: Reading, scaled: readonly Scaled[]): boolean {
-  const says = (cells: readonly string[]) => cells.some(c => unitAlone(c) !== null || unitOfColumn(c) !== null || saysAnyScale(c))
+  // A plain 「（円）」 is a unit and no scale.
+  const says = (cells: readonly string[]) => cells.some(c => /[百千万億兆]/.test(unitAlone(c) ?? unitOfColumn(c) ?? '') || saysAnyScale(c))
   const beside = table.some((cells, i) => (r.skip.has(i + 1) || isNote(cells)) && says(cells))
   return beside || scaled.every(s => s.lines.every(n => says(table[n - 1]!)))
 }
