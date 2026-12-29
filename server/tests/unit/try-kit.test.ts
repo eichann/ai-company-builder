@@ -153,11 +153,12 @@ describe('the trial server', () => {
       const http = require('node:http'), fs = require('node:fs')
       try { fs.readFileSync(${JSON.stringify(path.join(home, '.env'))}); console.log('read') } catch (e) { console.log(e.code) }
       const server = http.createServer()
-      server.listen(0, undefined, () => { console.log('bound', server.address().address); process.exit(0) })
+      const byOptions = http.createServer()
+      server.listen(0, undefined, () => byOptions.listen({ port: 0 }, () => { console.log('bound', server.address().address, byOptions.address().address); process.exit(0) }))
     `
     const ran = spawnSync(process.execPath, ['--import', path.join(tryDir, 'server-preload.mjs'), '-e', script], { encoding: 'utf8', timeout: 20_000 })
     expect(ran.stdout).toContain('ENOENT')
-    expect(ran.stdout).toContain('bound 127.0.0.1')
+    expect(ran.stdout).toContain('bound 127.0.0.1 127.0.0.1')
   })
 })
 
