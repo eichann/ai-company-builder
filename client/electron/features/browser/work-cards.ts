@@ -237,7 +237,9 @@ function resultOf(outcome: WorkOutcome<FrameWriteRecord>, headline: string): Bro
   const { end } = outcome
   const byStop = end.kind === 'stopped' && (end.why === 'stop-button' || end.why === 'ai-stopped')
   const nothingWritten = !byStop && end.kind !== 'unknown' && outcome.done.length === 0 && outcome.inDoubt.length === 0 && outcome.notDone.every(r => r.outcome === 'refused' || r.outcome === 'not-sent')
-  const tried = nothingWritten ? [...new Set(outcome.notDone.flatMap(r => r.contents ?? []))].slice(0, 5) : []
+  // A send outside the plan that was then put to the person and refused by them: theirs, not the app's.
+  const theyRefused = outcome.notDone.some(r => r.why === 'not-pressed')
+  const tried = nothingWritten ? [...new Set(outcome.notDone.flatMap(r => (theyRefused && r.unplanned ? [] : r.contents ?? [])))].slice(0, 5) : []
   return { ...(tried.length > 0 ? { tried } : {}), outcome: outcome.result, headline, done: lines(outcome.done), notDone: lines(outcome.notDone), unknown, byHand: unknown.map(CW.byHand), confirm: null }
 }
 

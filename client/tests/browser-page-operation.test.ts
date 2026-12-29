@@ -31,6 +31,8 @@ const FRAME_RUN = `bf_${'b'.repeat(32)}`
 const FIELD = (i: number) => `欄${String.fromCodePoint(0x4e00 + i)}`
 
 interface World {
+  /** The values the person gave. */
+  values?: Array<{ label: string; value: string }>
   /** The server's answer when asked between two of a fill's fields (`{ wait: true }`: no step taken). */
   still?: (n: number) => BrowserLinesAnswer
   /** What the page's fields hold now, by ref (null: gone, or none of the app's to read). */
@@ -174,14 +176,15 @@ function world(o: World) {
     againMs: [1, 1], writeStartMs: o.writeStartMs ?? 1, pressGapMs: o.pressGapMs ?? 1, attachments: oneFile, ...(o.now ? { now: o.now } : {}),
   })
   const run = async () => (await wiring.work({
-    companyId: COMPANY, conversationId: 'conv-1', companyRoot: o.file ? '/company' : null, site: HOST, task: '品物を1つ登録する', skill: 'items', said: ['1つだけ'], values: [{ label: '名前', value: '冬の\n箱' }], items: ['番号'], ...(o.file ? { files: ['営業/見積.pdf'] } : {}),
+    companyId: COMPANY, conversationId: 'conv-1', companyRoot: o.file ? '/company' : null, site: HOST, task: '品物を1つ登録する', skill: 'items', said: ['1つだけ'], values: o.values ?? [{ label: '名前', value: '冬の\n箱' }], items: ['番号'], ...(o.file ? { files: ['営業/見積.pdf'] } : {}),
     signal: turn.signal, onCard: () => {},
   })).words
   const card = () => { const c = wiring.card(COMPANY, FRAME_RUN); assert.ok(c?.ok); return c.view }
   const trail = () => card().trail?.at(-1)
   const view = () => { const c = wiring.card(COMPANY, FRAME_RUN); return c?.ok ? c.view : null }
   const press = (seq: number) => wiring.press(COMPANY, FRAME_RUN, seq, true)
-  return { view, press, staying, calls, jobs, actSignals, logged, run, card, trail, ready: () => { const c = wiring.card(COMPANY, FRAME_RUN); return c?.ok === true && c.view.phase === 'ready' }, approve: () => wiring.approve(COMPANY, FRAME_RUN, 'c'.repeat(64)), previewCard: () => wiring.previewCard('u-1', COMPANY, RUN) }
+  const no = (seq: number) => wiring.press(COMPANY, FRAME_RUN, seq, false)
+  return { view, press, no, staying, calls, jobs, actSignals, logged, run, card, trail, ready: () => { const c = wiring.card(COMPANY, FRAME_RUN); return c?.ok === true && c.view.phase === 'ready' }, approve: () => wiring.approve(COMPANY, FRAME_RUN, 'c'.repeat(64)), previewCard: () => wiring.previewCard('u-1', COMPANY, RUN) }
 }
 
 /** One small file, read by main (no disk). */
@@ -992,5 +995,22 @@ test('a one-off work: the send its plan did not name is put before the person wh
     assert.deepEqual(told(2).history.at(-1)?.outcome, adhoc ? 'ok' : 'refused')
     assert.deepEqual(w.calls.filter(c => c.startsWith('add ')), adhoc ? ['add POST /items/submit'] : [])
     assert.deepEqual(sent, adhoc ? ['/items/submit'] : [])
+  }
+})
+
+test('a send outside the plan that the person was then asked about and refused is not said on the card as one the app stopped; unanswered by ask_send, it is', async () => {
+  const other: HeldPageWrite = { ...save(0), url: `https://${HOST}/items/submit`, page: { headings: async () => new Map(), behind: () => false, gone: () => false, siteWindow: false, snapshot: async () => null, words: async () => null } }
+  for (const asked of [true, false]) {
+    const w = world({ adhoc: true, values: [{ label: '品名', value: '箱' }], answers: asked ? [CLICK, '{"do":"ask_send","write":1}', CLICK, DONE] : [CLICK, DONE], on: (c, { hooks }) => { if (c.startsWith('act click')) void hooks.holdWrite(other) } })
+    const running = w.run()
+    let over = false
+    void running.finally(() => { over = true })
+    while (asked && !over) {
+      await new Promise(resolve => setTimeout(resolve, 5))
+      const press = w.view()?.press
+      if (press) { await w.no(press.seq); break }
+    }
+    await running
+    assert.deepEqual(w.view()?.result?.tried, asked ? undefined : ['品名「箱」'])
   }
 })
