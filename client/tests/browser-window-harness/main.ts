@@ -1299,8 +1299,11 @@ async function signInScenarios(win: BrowserShellWindow, site: BrowserSiteSetting
   await arrived('https://idp.test/login/removed')
   out.onIdpBeforeRemoval = page.getURL()
   win.updateSite(site)
-  await arrived('https://op.test/')
+  await wait(800)
   out.afterRemoval = page.getURL()
+  out.enterAfterRemoval = await win.run.enterAi(hooks)
+  out.aiAfterRemoval = page.getURL()
+  await win.run.leaveAi()
   await page.loadURL('https://op.test/').catch(() => {})
   await wait(300)
   return out
