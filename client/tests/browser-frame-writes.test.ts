@@ -1355,6 +1355,48 @@ test('a send the app stopped: the card says nothing reached the site and what th
   assert.ok(!said.includes(W.stoppedFooter), said)
 })
 
+test('a stopped send\'s contents are not shown once a write of the run went, nor for what the person\'s stop kept back, nor for a value carried from another site, nor for the person\'s own 「書かない」', async () => {
+  const tried = (w: ReturnType<typeof workWorld>) => {
+    const got = w.wiring.card(COMPANY, FRAME_RUN)
+    assert.ok(got?.ok && got.view.result, 'a finished card')
+    return got.view.result.tried
+  }
+  const started_ = () => ({ kind: 'ok' as const, value: started({ needsApproval: false }) })
+  const values = [{ label: 'クーポン名', value: '秋の割引' }]
+  const body = '{"title":"秋の割引"}'
+
+  // Refused, then the real save goes.
+  const went = workWorld({ answers: ['{"do":"click","ref":2}', CLICK_SAVE, DONE_PLAIN], frameStart: started_, saveBody: body })
+  await went.tool.execute({ site: HOST, task: 'いつものクーポン', skill: 'coupons', values })
+  assert.equal(went.w.site.requests.length, 1)
+  assert.equal(tried(went), undefined)
+
+  // The person presses stop after it.
+  const cut = new AbortController()
+  const stop = workWorld({ answers: ['{"do":"click","ref":2}', '{"do":"wait","seconds":1}', DONE_PLAIN], frameStart: started_, saveBody: body })
+  stop.w.onStep = () => { if (stop.w.materials.length > 1) cut.abort() }
+  await stop.wiring.work({ companyId: COMPANY, conversationId: 'conv-1', companyRoot: null, site: HOST, task: 'いつものクーポン', skill: 'coupons', items: [], values, signal: cut.signal, onCard: () => {} })
+  assert.equal(tried(stop), undefined)
+
+  // Carried from another site: not the person's own words. The same run with their own value does show it.
+  for (const [from, shown] of [[{ at: '2026-12-29T00:00:00.000Z', site: 'other.example.test', line: '読んだ値' }, undefined], [undefined, [`クーポン名「秋の割引」`]]] as const) {
+    const world = workWorld({ answers: [SKILL_PLAN, '{"do":"click","ref":2}'], frameStart: () => ({ kind: 'ok', value: started({ needsApproval: true }) }), saveBody: body })
+    const going = world.wiring.work({ companyId: COMPANY, conversationId: 'conv-1', companyRoot: null, site: HOST, task: 'いつものクーポン', skill: 'coupons', items: [], values: [{ ...values[0], ...(from ? { from } : {}) }], signal: new AbortController().signal, onCard: id => world.cards.push(id) })
+    for (let i = 0; i < 50 && world.cards.length === 0; i++) await new Promise(resolve => setTimeout(resolve, 5))
+    await world.wiring.approve(COMPANY, FRAME_RUN, PLAN_HASH)
+    await going
+    assert.deepEqual(tried(world), shown)
+  }
+
+  // The person's own 「書かない」.
+  const deny = workWorld({ promise: true, answers: [CLICK_SAVE, DONE_PLAIN], frameStart: () => ({ kind: 'ok', value: BOUND({ body: ['title'] }) }), saveBody: '{"title":"秋の割引","memo":"x"}' })
+  const denied = deny.tool.execute({ site: HOST, task: 'いつものクーポン', skill: 'coupons', values })
+  assert.ok((await untilPromiseAsk(deny.wiring))?.ask)
+  deny.wiring.allow(COMPANY, FRAME_RUN, askSeq(deny.wiring, FRAME_RUN), false)
+  await denied
+  assert.equal(tried(deny), undefined)
+})
+
 test('the number a site answered to a write goes on to the next site by its reference, its source in the app\'s word; none when nothing was sent, and none of the answer\'s text', async () => {
   // Two unlike subjects: an application's number, a parcel's.
   for (const s of [

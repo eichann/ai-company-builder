@@ -292,7 +292,7 @@ export const BROWSER_WRITE_CARD_WORDS = {
   unknown: (k: number) => `${k}つ目が届いたか分かりません。`,
   doneList: '済んだこと',
   notDoneList: 'していないこと（送っていません）',
-  tried: 'アプリが止めた送信の中身（サイトには届いていません）',
+  tried: 'アプリが止めた送信の中身（サイトには書き込まれていません）',
   unknownList: '分からないこと',
   /** Beside ［済んでいた］: the one write it is about, then the others nobody knows of either. */
   confirmList: '確かめる書き込み',

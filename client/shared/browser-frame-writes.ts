@@ -1661,7 +1661,7 @@ export const BROWSER_WORK_CARD_WORDS = {
   /** After a stop's fixed reason: what the card then shows (nothing sent at all, or the sent and not sent apart). */
   stoppedNothingSent: 'サイトには何も書いていません。',
   /** Sends were made by the page and every one was stopped by the app. */
-  stoppedNothingReached: '今回の操作では、サイトには何も届いていません。',
+  stoppedNothingReached: '今回の操作では、サイトには何も書き込まれていません。',
   stoppedOthers: (n: number): string => `ほかの${n}項目は出していません`,
   stoppedSplit: '送ったものと送っていないものを下に分けています。',
   compare: (name: string) => `「${name}」と違う項目があります。意図した変更か確かめてください。`,
