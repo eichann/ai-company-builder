@@ -13,7 +13,7 @@ import { readableRows } from '../readable-row'
 import { recordReader } from '../record-access'
 import type { Member } from '../access'
 import { stepAllowsCall, stepAllowsConnectorRole, stepAllowsOperation } from '../../../shared/core/plugin-step-connector'
-import { stepMayCompute, stepMayRunProgram, stepRunMayWrite, type StepRunWrite } from '../../../shared/core/plugin-step-runs'
+import { stepMayCompute, stepMayRunProgram, stepRunMayRunProgram, stepRunMayWrite, type StepRunWrite } from '../../../shared/core/plugin-step-runs'
 import { notInStep } from '../not-in-step'
 import { ok, refuse, type Outcome, type Refusal } from '../outcome'
 import type { PluginEvaluation } from './plugin-evaluation'
@@ -108,7 +108,7 @@ export function createPluginRunGate(deps: Pick<PluginServiceDeps, 'companyData' 
     const runId = runNow(member, actor)
     const at = await stepNow(member, { runId, conversationId: actor.conversationId })
     if (at === false || (at === null && runId !== null) || (at !== null && at.pluginId !== pluginId)) return () => false
-    if (at !== null) return name => stepMayRunProgram(at.step, name)
+    if (at !== null) return name => (runId !== null ? stepRunMayRunProgram : stepMayRunProgram)(at.step, name)
     const uses = deps.usesPlugin?.(member, pluginId) === true
     return () => uses
   }

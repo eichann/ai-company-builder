@@ -62,7 +62,7 @@ const DEAL_STEPS = (named: boolean) => `
     for: { type: deal, state: open }
     start: ai_turn
     procedure: { default: steps/judge.md }
-    tools: [records]
+    tools: ${named ? '[records, files_read, files_write]' : '[records]'}
 ${named ? '    computes: [discount_approval]\n    programs: [join]\n' : ''}  silent:
     label: 記録だけ
     for: { type: deal, state: open }
@@ -285,6 +285,19 @@ describe('ふつうの相談の AI は、本人が使っている業務の計算
     expect(await listed(await tokenOf(member))).toEqual([['join', '0.6.0', 'programs/join.js'], ['other', '0.6.0', 'programs/join.js']])
     expect(await listed(await tokenOf(member, 'sample-flow__judge'))).toEqual([['join', '0.6.0', 'programs/join.js']])
     expect(await listed(await tokenOf(member, 'sample-flow__silent'))).toEqual([])
+  })
+
+  it('プログラムは、読むだけの相談には出ず、回が無くなった後にも出ない', async () => {
+    const names = async (token: string) => (((await http({ token, method: 'GET', path: '/api/records-ai/plugins' })).body.data?.plugins ?? []) as Json[])
+      .find(p => p.id === 'sample-flow')?.programs?.map((c: Json) => c.name) ?? []
+    const read = await http({ user: member.userId, method: 'POST', path: `/api/companies/${CO}/me/record-tokens`, body: { conversationId: 'conv-ca-read', agent: 'codex', scope: 'read' } })
+    expect(read.status, JSON.stringify(read.body)).toBe(201)
+    expect(await names(read.body.data.token)).toEqual([])
+    const run = await tokenOf(member, 'sample-flow__judge', deals[1])
+    expect(await names(run)).toEqual(['join'])
+    // The run is over: its token is offered none.
+    db.prepare("DELETE FROM ai_runs WHERE company_id = ? AND step = 'sample-flow__judge'").run(CO)
+    expect(await names(run)).toEqual([])
   })
 
   it('プラグインのほかの操作は、この口からは開かない', async () => {

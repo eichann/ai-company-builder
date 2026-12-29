@@ -14,6 +14,7 @@ import path from 'node:path'
 import { PROGRAM_LIMITS } from '../../../../shared/core/plugin-program-declaration'
 import { ATTACH_LIMITS } from '../../../../shared/core/attach-limits'
 import { diskKey, normalizeRepoPath, pathKey } from '../../../../shared/core/paths'
+import { insideDeliverableFolder } from '../../../../shared/core/plugin-step-runs'
 import type { ProgramInput } from '../../../../shared/core/plugin-program-run'
 import type { PluginAiProgram } from '../../../../shared/types/plugins'
 import { readCompanyFile, type CompanyFileRefusal } from '../../company-file'
@@ -37,6 +38,11 @@ export interface PluginProgramsDeps {
    * null: an ordinary one. What a program makes is held to it like any other write.
    */
   writeArea: (companyId: string, conversationId: string) => Promise<string | WriteArea | null>
+  /**
+   * Null: a person is in this consultation. Else nobody is (words from outside may be steering the AI), and these are
+   * the files of its record: with its own deliverables, all a program may be handed.
+   */
+  unattendedFiles: (conversationId: string) => readonly string[] | null
 }
 
 export interface ProgramCall {
@@ -52,9 +58,10 @@ export interface ProgramCall {
   signal?: AbortSignal
 }
 
-export type ProgramAnswer = { outcome: 'made'; files: string[]; note: string | null } | { outcome: 'refused'; error: string }
+/** `note` / `programSaid` are the plugin program's own words: whoever hands them to an AI marks them as outside text. */
+export type ProgramAnswer = { outcome: 'made'; files: string[]; note: string | null } | { outcome: 'refused'; error: string; programSaid?: string }
 
-const refused = (error: string): ProgramAnswer => ({ outcome: 'refused', error: `${error}何も作っていません。` })
+const refused = (error: string): { outcome: 'refused'; error: string } => ({ outcome: 'refused', error: `${error}何も作っていません。` })
 
 const UNREADABLE: Record<CompanyFileRefusal, string> = {
   place: 'そのファイルは使えません。', 'not-downloaded': 'このPCに取り込んでいないフォルダのファイルです。', 'not-file': 'ファイルが見つかりません。',
@@ -71,7 +78,12 @@ function nestedCheckout(root: string, folder: string): string | null {
 }
 
 export function createPluginPrograms(deps: PluginProgramsDeps) {
-  async function gather(call: ProgramCall, root: string): Promise<{ input: ProgramInput; base: string } | { error: string }> {
+  /** Whether a run with nobody there may hand `rel` to a program. */
+  function ofTheRun(rel: string, linked: readonly string[], area: string | WriteArea | null): boolean {
+    return linked.some(l => pathKey(l) === pathKey(rel)) || (typeof area === 'string' && insideDeliverableFolder(rel, area))
+  }
+
+  async function gather(call: ProgramCall, root: string, area: string | WriteArea | null): Promise<{ input: ProgramInput; base: string } | { error: string }> {
     const values: ProgramInput['values'] = {}
     const files: ProgramInput['files'] = {}
     let privates: readonly string[] | null | undefined
@@ -93,6 +105,8 @@ export function createPluginPrograms(deps: PluginProgramsDeps) {
         // One spelling for the check of who may read and for the read (`\` is a separator too).
         const rel = normalizeRepoPath(asked)
         if (rel === null) return { error: `${at}${UNREADABLE.place}` }
+        const linked = deps.unattendedFiles(call.conversationId)
+        if (linked !== null && !ofTheRun(rel, linked, area)) return { error: `${at}ファイルは、人がいない回では使えません（使えるのは、その記録につながったファイルと、この回の保存先のファイルだけです）。` }
         const folderAsked = rel.split('/').slice(0, -1).join('/')
         // Who may read it is settled before a byte is read: a checkout of its own the server does not list for this member
         // (a private folder taken away, still on this PC) is not read.
@@ -162,14 +176,13 @@ export function createPluginPrograms(deps: PluginProgramsDeps) {
     // Not knowable: nothing is run (a step's consultation would otherwise write anywhere).
     const area = await deps.writeArea(call.companyId, call.conversationId).then(a => ({ a }), () => null)
     if (area === null) return refused('保存できる場所を確かめられませんでした。')
-    const got = await gather(call, root)
+    const got = await gather(call, root, area.a)
     if ('error' in got) return refused(got.error)
     const ran = await deps.run(source, got.input, call.signal)
     if (!ran.ok) {
       if (ran.reason === 'timeout') return refused('時間がかかりすぎたので止めました。ファイルを分けてください。')
       if (ran.reason === 'memory') return refused('ファイルが大きすぎて処理できませんでした。分けてください。')
-      // The program's own words (why it would not): handed to the AI as the plugin's, never taken as instructions.
-      return refused(`プラグインのプログラムが止まりました${ran.message ? `（プログラムの言葉: ${ran.message}）` : ''}。`)
+      return { ...refused('プラグインのプログラムが止まりました。'), ...(ran.message ? { programSaid: ran.message } : {}) }
     }
     if (call.signal?.aborted) return refused('止めました。')
     const made = await publish(root, got.base, ran.files, area.a).catch(() => null)

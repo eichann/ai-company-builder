@@ -358,6 +358,7 @@ function flowProblems(manifest: PluginManifest, owned: Record<string, TypeDefini
     if (step.creates && step.start === 'person' && step.tools.includes('records') && !step.creates.includes('task')) errors.push(`手順「${name}」の creates に task も書いてください（自動で進んだ時は、用意した物を「やること」にまとめて渡します）`)
     for (const c of step.creates ?? []) if (!typeOf(c)) errors.push(`手順「${name}」の creates「${c}」は、このプラグインの types にも本体の型にもありません`)
     for (const c of step.computes ?? []) if (!Object.prototype.hasOwnProperty.call(manifest.compute ?? {}, c)) errors.push(`手順「${name}」の computes「${c}」は、compute にない業務の関数です`)
+    if (step.programs?.length && step.start === 'ai_turn' && !(step.tools.includes('files_read') && step.tools.includes('files_write'))) errors.push(`手順「${name}」の programs は、AI が始める手順では tools に files_read と files_write が要ります`)
     if (step.programs?.length && !step.tools.includes('records')) errors.push(`手順「${name}」の programs は、tools に records が要ります`)
     for (const c of step.programs ?? []) if (!Object.prototype.hasOwnProperty.call(manifest.programs ?? {}, c)) errors.push(`手順「${name}」の programs「${c}」は、programs にないプログラムです`)
     // The plugin's own procedure is always there, also when a company may use its Skill instead.

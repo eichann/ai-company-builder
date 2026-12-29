@@ -40,6 +40,7 @@ export async function runProgram(module: ProgramEngineModule, source: string, in
   const over = () => timedOut || Date.now() > deadline
   try {
     const runtime = module.newRuntime()
+    // Holds one allocation, not their sum (measured with this build): the sum is the WebAssembly memory's maximum.
     runtime.setMemoryLimit(PROGRAM_LIMITS.memoryBytes)
     runtime.setMaxStackSize(512 * 1024)
     runtime.setInterruptHandler(() => (timedOut = Date.now() > deadline))

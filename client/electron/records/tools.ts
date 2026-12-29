@@ -40,7 +40,7 @@ import type { MinutesText } from '../../../shared/types/minutes'
 import { keepHeadAndTail, MINUTES_QUOTE_MAX, MINUTES_QUOTE_MIN, MINUTES_READ_CHARS_LARGE, MINUTES_READ_CHARS_STANDARD, MINUTES_SKIP_MARK_RE, MINUTES_SUMMARY_MAX, minutesParts, quoteAppearsIn } from '../../../shared/core/minutes'
 import { INSTRUCTION_LIKE_WORDS } from '../../../shared/core/instruction-like'
 import { outsideBracketsNote, outsideTextFlags, wrapOutsideText } from '../../../shared/core/outside-text'
-import { markRecordOutside } from '../../shared/record-outside'
+import { markRecordOutside, outsideMarks } from '../../shared/record-outside'
 import { PROGRAM_LIMITS, programToolName } from '../../../shared/core/plugin-program-declaration'
 import { computeAnswerForAi, computeInputNote, computeIntoRefusalForAi, computeRefusalForAi, computeRequest, computeToolDescription, computeToolName } from '../../../shared/core/plugin-compute-tools'
 import { MINUTES_BUNDLE_CHOICE_CARD, INTERNAL_MEETING_TOLD_TO_AI, THANKS_WHEN, THANKS_WHEN_EN, asksNoBundle, bundleChoiceFor, bundleChoiceToldToAi } from '../../shared/minutes-app'
@@ -1529,7 +1529,10 @@ export async function createRecordTools(access: RecordTurnAccess, signal?: Abort
         const now = await access.call('GET', '/plugins', undefined, signal).catch(() => null) as PluginAiTools | null
         const still = now?.plugins?.find(p => p.id === plugin)?.programs?.find(p => p.name === program.name)
         if (!still || still.version !== program.version) return JSON.stringify({ outcome: 'refused', error: 'このプログラムは、いまは使えません。何も作っていません。' })
-        return JSON.stringify(await options.runProgram!(plugin, still, parsed.data, signal))
+        const made = await options.runProgram!(plugin, still, parsed.data, signal) as Record<string, unknown>
+        const { mark, said } = outsideMarks()
+        const words = Object.fromEntries(['note', 'programSaid'].flatMap(k => typeof made[k] === 'string' && made[k] !== '' ? [[k, mark(made[k] as string)]] : []))
+        return JSON.stringify({ ...made, ...words, ...said() })
       }
       const asked = spec.request(parsed.data)
       // The server computes it again and puts it in; the body itself holds no such value.

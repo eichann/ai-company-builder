@@ -1746,6 +1746,8 @@ const runPluginProgram = createPluginPrograms({
     return mine.success ? mine.folders.map(f => f.path) : null
   },
   writeArea: writeAreaOfConsultation,
+  // A run this app holds, or とまり's finishing started without a press: nobody is there.
+  unattendedFiles: conversationId => aiTurnClaims.runsConversation(conversationId) || tomari.finishing(conversationId)?.enforced ? aiTurnClaims.pluginStepRunFiles(conversationId) : null,
   run: createProgramRunner({
     start: () => forkProgramProcess(path.join(__dirname, 'program-child.js')),
     wasm: async () => fs.promises.readFile(createRequire(import.meta.url).resolve('@jitl/quickjs-wasmfile-release-sync/wasm')),

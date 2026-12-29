@@ -16,7 +16,7 @@ import { STEP_FILE_RE } from '../../../shared/core/plugin-flow-declaration'
 import { SERVICE_OWNED_TYPES } from '../../../shared/core/core-types'
 import { ONTOLOGY_NAME_RE as STEP_NAME_RE } from '../../../shared/core/record-types'
 import { RECORD_ID_RE } from '../../../shared/core/records'
-import { automaticStepCeiling, stepMayCompute, stepMayRunProgram, stepRunMayWrite, deliverableFolderOf, deliverableFolderProblem } from '../../../shared/core/plugin-step-runs'
+import { automaticStepCeiling, stepMayCompute, stepRunMayRunProgram, stepRunMayWrite, deliverableFolderOf, deliverableFolderProblem } from '../../../shared/core/plugin-step-runs'
 import { pluginRunStepName } from '../../../shared/core/plugin-run-step-name'
 import { parseProcedurePin } from '../../../shared/core/ai-runs'
 import type { PluginStepProcedurePin } from '../../../shared/core/plugin-declaration'
@@ -164,7 +164,7 @@ export function pluginStepToolAccess(declared: { pluginId: string; tools: string
   const creating = (name: string) => name === 'records_create' ? step.tools.includes('records') && createTypes?.length !== 0
     : name === 'decisions_record' && stepRunMayWrite(may, { kind: 'create', type: 'decision' })
   const computing = (name: string) => { const c = computeOfTool(name, step.pluginId); return c !== null && stepMayCompute(step, c) }
-  const running = (name: string) => { const p = programOfTool(name, step.pluginId); return p !== null && stepMayRunProgram(step, p) }
+  const running = (name: string) => { const p = programOfTool(name, step.pluginId); return p !== null && stepRunMayRunProgram(step, p) }
   const operations = step.tools.includes('plugin_operations') ? `${step.pluginId}__` : null
   return {
     allowsRecordTool: name => exact.has(name) || creating(name) || typeAction(name) || computing(name) || running(name) || own(name, operations),
