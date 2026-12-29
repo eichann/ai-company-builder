@@ -253,10 +253,11 @@ test('a sum in 千円 never leaves without it: in its heading, or not at all whe
   const said = await words(await run({ press: hands(csv) }))
   assert.match(said, /合計（単位：千円）[^\n]*1500/); assert.match(said, /件数[^\n]*2/); assert.doesNotMatch(said, /件数（単位/)
   const byRow = (unit: string) => run({ press: hands(CSV), table: pointing({ condition: { kind: 'other' } }), rows: taken.replace('"unit":"円"', `"unit":"${unit}"`) }).then(words)
-  assert.match(await byRow('百万円'), /合計（単位：百万円）[^\n]*1000/)
-  assert.match(await byRow('円'), /「合計」[^\n]*1000/)
-  const odd = await byRow('千ドル')
-  assert.doesNotMatch(odd, /1000|ドル/); assert.match(odd, /「件数」：1/)
+  // The table writes no unit: none is said, whatever the AI called it.
+  for (const unit of ['百万円', '円', '千ドル']) {
+    const none = await byRow(unit)
+    assert.match(none, /「合計」[^\n]*1000/); assert.doesNotMatch(none, /単位|百万|ドル/)
+  }
 })
 
 test('a file that came while the operator thought of its last step: the button is not pressed again on the answer from before', async () => {
