@@ -33,7 +33,8 @@ export function createLeftBehind() {
   return {
     /** Ends what an earlier process of this PC left. False: the list got no answer, so no run may be started yet. */
     async release(server: string, companyId: string, send: LeftBehindSend): Promise<boolean> {
-      const key = `${server}\n${companyId}`
+      // One list per server however a caller spells it: a second list, taken later, would name this process's own runs.
+      const key = `${server.replace(/\/+$/, '')}\n${companyId}`
       let list = taken.get(key)
       if (!list) {
         list = send('GET', BROWSER_LEFT_BEHIND_ROUTE).then(a => (a.kind === 'no-answer' ? undefined : new Set(a.kind === 'ok' ? endsOf(a.value) : [])))

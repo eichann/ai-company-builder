@@ -88,3 +88,13 @@ test('a PC the server calls usable ends what was left at once, without a start b
   await http(s.fetch, leftBehind).runStart(COMPANY, { host: 'shop.example.test' })
   assert.deepEqual(s.seen.slice(4), ['POST /browser-runs'])
 })
+
+test('the two askers share one list however the server address is spelled: a later list would name a live run', async () => {
+  const s = server()
+  const leftBehind = createLeftBehind()
+  const send = async () => ({ kind: 'ok' as const, value: { frameRuns: [], runs: [RUN] } })
+  await http(s.fetch, leftBehind).runStart(COMPANY, { host: 'shop.example.test' })
+  const later: string[] = []
+  await leftBehind.release(`${SERVER}/`, COMPANY, (method, route) => { later.push(`${method} ${route}`); return send() })
+  assert.deepEqual(later, [])
+})
