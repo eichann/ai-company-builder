@@ -334,7 +334,7 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
       const k = key(userId, companyId, runId)
       const readAt = new Date(now()).toISOString()
       const view = (values: typeof carried, seen: typeof reading): BrowserInspectionView => ({
-        card: browseCard({ host, items: shown, outcome: end, unread, carried: values, reading: !!seen, twice, login, ...(file?.read ? { counted: true } : file ? { fileLost: true } : {}), ...(got.framesUnread ? { framesUnread: got.framesUnread } : {}) }),
+        card: browseCard({ host, items: shown, outcome: end, unread, carried: values, reading: !!seen, twice, login, ...(file?.read ? { counted: true, ...(file.read.lost ? { fileLost: true } : {}) } : file ? { fileLost: true } : {}), ...(got.framesUnread ? { framesUnread: got.framesUnread } : {}) }),
         ...(login ? { next: { kind: 'login' as const, resume: true as const } } : {}),
         readAt, siteLabel: host, trail: [trail.view()],
         ...(file?.read?.counted && values.length > 0 && values.length === read.filter(r => r.line !== null).length ? { counted: file.read.counted } : {}), ...(seen ? { reading: { ...seen, ...(seen.answer === null && end.kind === 'done' && end.result.trim() !== '' ? { soFar: end.result } : {}) } } : {}),

@@ -49,14 +49,14 @@ const hands = (body: string | Buffer, afterMs = 0): Press => (door, n) => {
 const pointing = (more: object = {}) => JSON.stringify({ fits: true, items: ['count', 'sum'], headings: 1, column: 3, asked: [{ line: 4, row: false }], key: null, condition: { kind: 'none' }, ...more })
 const click = '{"do":"click","ref":1}', done = '{"do":"done","result":"見ました","unread":[1,2]}'
 
-async function run(more: { press: Press; answers?: string[]; table?: string; again?: string; items?: string[]; rows?: string; receive?: boolean; enclosed?: boolean; onTable?: (signal: AbortSignal) => Promise<void> }) {
+async function run(more: { press: Press; answers?: string[]; table?: string; again?: string; items?: string[]; rows?: string; receive?: boolean; enclosed?: boolean; onTable?: (signal: AbortSignal) => Promise<void>; part?: boolean; look?: boolean; doors?: unknown[] }) {
   const root = path.join(makeTempDir('acb-file-reading-'), 'received')
   const store = createReceiveStore({ root, enclosed: { ...enclosed, mayHold: () => more.enclosed !== false }, mine: true, free: () => 10 ** 12 })
   const answers = more.answers ?? [click, done]
   let door: BrowserFileDoor | undefined, presses = 0, steps = 0
   const materials: unknown[] = [], tables: unknown[] = [], rows: unknown[] = [], cut = new AbortController()
   const surface = {
-    async enter(_s: unknown, _w: unknown, files?: BrowserFileDoor) { door = files; return true },
+    async enter(_s: unknown, _w: unknown, files?: BrowserFileDoor) { more.doors?.push(files); door = files; return true },
     async leave() { door?.end() }, finished() {}, pageClean: () => true, closed: () => false,
     async snapshot() { return readBrowserPageSnapshot(JSON.stringify({ address: `${SITE}/`, title: '申込み', text: '申込みの一覧', truncated: false, elements: [{ ref: 1, role: 'button', name: '書き出す', logLabel: '書き出す' }] }), HOST)! },
     async act(action: { do: string }) { if (action.do === 'click') { presses++; door?.over(); door?.press(1, 'mouse'); if (door) more.press(door, presses) } return { outcome: 'ok' } },
@@ -68,6 +68,7 @@ async function run(more: { press: Press; answers?: string[]; table?: string; aga
     aiSwitch: () => true, userId: () => 'u-1', context: createBrowserContext({ userId: () => 'u-1', aiSwitch: () => true }), stopped: () => false,
     window: () => surface, registered: () => true, cliPath: () => '/bin/claude', parentEnv: () => ({}), carried: createCarriedValues({ first: 1 }), log: { info: log, warn: log },
     ...(more.receive === false ? {} : { receive: () => store }),
+    ...(more.part ? { part: async () => ({ part: { site: HOST, task: '申込みの一覧', steps: null, gives: [{ label: '件数', own: {} as never, asked: { field: 'f', value: 'v' }, shown: (v: string) => v }], reader: () => ({ item: () => ({}) as never, read: () => null }) } }) } : {}),
     api: {
       runStart: async () => ({ kind: 'ok', value: { runId: `bo_${'a'.repeat(32)}`, leaseMs: 120_000 } }), runContinue: async () => ({ kind: 'ok', value: {} }),
       runFinish: async (_c: string, _r: string, body: unknown) => { finished.push(body); return { kind: 'ok', value: {} } },
@@ -83,7 +84,7 @@ async function run(more: { press: Press; answers?: string[]; table?: string; aga
       },
     }) as never,
   })
-  const got = wiring.browse({ companyId: 'company-1', conversationId: 'talk', site: HOST, task: '申込みの一覧', items: more.items ?? ['件数', '合計'], signal: cut.signal })
+  const got = wiring.browse({ companyId: 'company-1', conversationId: 'talk', site: HOST, task: '申込みの一覧', items: more.items ?? ['件数', '合計'], signal: cut.signal, ...(more.part ? { part: { skill: 's', record: 'r' } } : {}), ...(more.look ? { look: { path: '/', page() {}, async then() {} } } : {}) })
   return { got, cut, materials, tables, rows, finished, logged, presses: () => presses, left: () => fs.readdirSync(root, { recursive: true }).map(String).filter(f => f !== 'first'), card: (id: string) => wiring.card('u-1', 'company-1', id) }
 }
 const words = async (r: Awaited<ReturnType<typeof run>>) => (await r.got).words
@@ -258,4 +259,47 @@ test('a file that came while the operator thought of its last step: the button i
   const r = await run({ press: hands(CSV, 300), answers: [...Array<string>(steps - 2).fill(look), click, click] })
   await r.got
   assert.deepEqual([r.materials.length, r.presses()], [steps, 1])
+})
+
+test('after a file was received, a later one that is not: no number, and never the page\'s in its place', async () => {
+  const excel = Buffer.concat([Buffer.from('504b0304', 'hex'), Buffer.from('xl/workbook.xml')])
+  const r = await run({ press: (door, n) => hands(n === 1 ? CSV : excel)(door, n), answers: [click, click, '{"do":"done","result":"見ました","unread":[]}'] })
+  const answer = await r.got
+  assert.ok(answer.kind === 'card')
+  assert.doesNotMatch(answer.words, /99|1500/); assert.match(answer.words, /Excel のファイルでした/)
+  const card = JSON.stringify(r.card(answer.runId))
+  assert.doesNotMatch(card, /99|1500/); assert.match(card, /サイトのファイルは受け取れませんでした/)
+})
+
+test('a value that may not be carried: the card shows no table of numbers that leaves it out of step', async () => {
+  const r = await run({ press: hands(CSV), items: ['暗証番号の件数', '合計'] })
+  const answer = await r.got
+  assert.ok(answer.kind === 'card')
+  assert.match(JSON.stringify(r.card(answer.runId)), /1500/)
+  assert.equal((r.card(answer.runId) as { counted?: unknown }).counted, undefined)
+})
+
+test('a Skill\'s reading of a page and a look at it are given nothing that receives a file', async () => {
+  for (const more of [{ part: true }, { look: true }]) {
+    const doors: unknown[] = []
+    await (await run({ press: () => {}, answers: ['{"do":"stop","why":"not-found","unread":[]}'], doors, ...more })).got
+    assert.deepEqual(doors, [undefined], JSON.stringify(more))
+  }
+})
+
+test('a run that may not go on while the file is read: the reading is cut', async t => {
+  t.mock.timers.enable({ apis: ['setInterval'] })
+  const root = path.join(makeTempDir('acb-file-reading-'), 'received')
+  let asked: AbortSignal | null = null
+  const reading = createFileReading({
+    store: createReceiveStore({ root, enclosed, mine: true, free: () => 10 ** 12 }), companyId: 'company-1', target: '', items: ['件数'], today: '2026-12-27', renew: async () => false,
+    ask: (_p, _m, signal) => new Promise(resolve => { asked = signal; signal.addEventListener('abort', () => resolve(null), { once: true }) }),
+    signal: new AbortController().signal, current: () => true, timeLeft: () => 300_000,
+  })
+  await reading.before({ press: 'A' }); reading.door.over(); reading.door.press(1, 'mouse'); hands(CSV)(reading.door, 1)
+  const done = reading.after()
+  for (let i = 0; i < 200 && !asked; i++) await wait(5)
+  t.mock.timers.tick(45_000)
+  await done
+  assert.equal((asked as AbortSignal | null)?.aborted, true)
 })
