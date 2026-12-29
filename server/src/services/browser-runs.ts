@@ -16,6 +16,11 @@
  *   leaves, its lease (`BROWSER_RUN_LIMITS.leaseMs`, renewed by each continue) runs out, or it reaches its budget's
  *   `runMs` whatever its renewals — judged on every touch (start on that domain, continue, finish), never by a timer, so
  *   a crashed app frees the domain at the latest a lease later.
+ * - **Left behind** (`leftBehind`): a run whose app died (quit, restart, crash) is ended by the same PC's next app process:
+ *   the member's own runs, bound to that PC's registration, started before a time of **this server's clock** that the app
+ *   took (`asOf`) before it sent any start — so it never reaches a run of the asking process, however late the request
+ *   arrives. A frames run is ended as the app ends it itself: a write still on its way keeps the site busy until it is
+ *   reported or becomes `unknown`.
  * - **The budget** ("Room for a Skill run", shared/core/browser-run-budget.ts): chosen here at the start by the core's one
  *   rule `browserRunBudgetFor` from this server's own rows — `skill` only for a write task's run naming its member's
  *   frames run of an approved company Skill that is open, `skill_preview` for one naming it while it still waits (its
@@ -87,6 +92,8 @@ export interface BrowserRunDeps {
   /** A Skill's path as this reader may be told it (services/browser-skills.ts `readsSkill`). */
   readsSkill: (member: Member, skill: string) => Outcome<string>
   accounts: Pick<AccountDirectory, 'byIds'>
+  /** The frames run's own end (services/browser-frames.ts `end`): what the app sends when its work is over. Absent: tests of ④. */
+  endFrameRun?: (member: Member, runId: string) => unknown
   /** The member's apps read their notices again. Absent: they do at their next check. */
   noticesChanged?: (companyId: string, userIds: string[]) => void
   /** The notices' way out of ACB (as services/notifications.ts `outside`); must not block. Absent: told in ACB only. */
@@ -436,6 +443,40 @@ export function createBrowserRunService(deps: BrowserRunDeps) {
       const row = repo(companyId).skillRunFor(frameRunId)
       if (!row) return false
       return row.state !== 'running' || settleTime(companyId, row, deps.clock.nowMs())
+    },
+
+    leftBehind: {
+      /** GET /browser-runs-left-behind: this server's time now, for the app to name later (ends nothing). */
+      asOf(): Outcome<{ asOf: string }> {
+        return ok({ asOf: iso(deps.clock.nowMs()) })
+      },
+
+      /**
+       * POST /browser-runs-left-behind { before } + this PC's key header: the member's runs from this PC's registration that
+       * started before `before` end. Another member's, or another PC's, are never looked at. Each end is its own transaction:
+       * one stopped halfway is finished by the next call.
+       */
+      end(member: Member, body: unknown, deviceKey: string | undefined): Outcome<{ ended: number }> {
+        const now = deps.clock.nowMs()
+        const before = isMap(body) && Object.keys(body).length === 1 && typeof body.before === 'string' ? Date.parse(body.before) : Number.NaN
+        if (!(before <= now)) return refuse('bad-request', W.badRun, { code: 'BROWSER_BAD_RUN' })
+        const pc = deps.devices.check(member, deviceKey, null)
+        if (!pc.ok) return pc
+        const left = (run: { deviceId: string | null }, startedAt: string) => run.deviceId === pc.value.deviceId && Date.parse(startedAt) < before
+        let ended = 0
+        for (const run of deps.companyData.forCompany(member.companyId).browserFrames.unsettledRunsOf(member.userId)) {
+          if (!deps.endFrameRun || run.state === 'ended' || !left(run, run.createdAt)) continue
+          deps.endFrameRun(member, run.id)
+          ended++
+        }
+        const r = repo(member.companyId)
+        for (const id of r.runningOf(member.userId)) {
+          const run = r.byId(id)
+          if (!run || !left(run, run.startedAt) || settleTime(member.companyId, run, now)) continue
+          if (r.end(run.id, 'stopped', 'context-changed', iso(now))) ended++
+        }
+        return ok({ ended })
+      },
     },
 
     /** In removeMember's transaction: their running runs end (`left`), the lock goes. */

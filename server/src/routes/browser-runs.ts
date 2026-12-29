@@ -4,6 +4,8 @@
  *
  * Mounted at /api/companies/:companyId:
  *   POST /browser-runs                     { host, conversationId? } + this PC's key header: the gate, the company × domain lock
+ *   GET  /browser-runs-left-behind          this server's time, taken by an app before it starts any run
+ *   POST /browser-runs-left-behind          { before } + this PC's key header: the runs an earlier process of this PC left
  *   POST /browser-runs/:runId/continue     + this PC's key header: before each step, the gate again; the lease renewed
  *                                          ({ wait: true }: while the person answers a card, the lease without a step)
  *   POST /browser-runs/:runId/finish       { outcome, reason?, steps, stepsLeftOut?, writes? }: the run's log (no value), the lock released
@@ -35,6 +37,19 @@ const finishBodyLimit = bodyLimit({
 browserRunsRoute.post('/browser-runs', companyMember, serviceBody, (c) => {
   const r = browserRuns.start(c.var.member, c.var.body, c.req.header(BROWSER_DEVICE_HEADER))
   return r.ok ? c.json({ success: true, data: r.value }, 201) : refusal(c, r)
+})
+
+// Not under `/browser-runs/`: a fixed segment beside `:runId` moves Hono off the router that `/api/auth/**` needs (sign-in
+// answered 404; permission-matrix.test.ts holds it).
+browserRunsRoute.get('/browser-runs-left-behind', companyMember, (c) => {
+  const r = browserRuns.leftBehind.asOf()
+  c.header('Cache-Control', 'no-store')
+  return r.ok ? c.json({ success: true, data: r.value }) : refusal(c, r)
+})
+
+browserRunsRoute.post('/browser-runs-left-behind', companyMember, serviceBody, (c) => {
+  const r = browserRuns.leftBehind.end(c.var.member, c.var.body, c.req.header(BROWSER_DEVICE_HEADER))
+  return r.ok ? c.json({ success: true, data: r.value }) : refusal(c, r)
 })
 
 browserRunsRoute.post('/browser-runs/:runId/continue', companyMember, serviceBody, (c) => {

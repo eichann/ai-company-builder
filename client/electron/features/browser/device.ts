@@ -23,6 +23,7 @@ import { BROWSER_READINESS_CONDITIONS, BROWSER_READINESS_WORDS, type BrowserRead
 import type { SecretBox } from '../../services/api-key-store'
 import type { SafeLog } from '../../app-log'
 import { openItselfSync } from '../../verified-files'
+import { BROWSER_LEFT_BEHIND_ROUTE, processLeftBehind, type LeftBehind } from './left-behind'
 
 export const BROWSER_DEVICE_KEY_FILE = 'browser-device-key'
 /** The sealed key is small; anything larger is not ours. */
@@ -149,6 +150,8 @@ export interface BrowserDeviceDeps {
   fetch?: typeof fetch
   timeoutMs?: number
   now?: () => number
+  /** Tests only: the app uses the process's one (left-behind.ts). */
+  leftBehind?: LeftBehind
 }
 
 export interface BrowserDevice {
@@ -264,6 +267,11 @@ export function createBrowserDevice(deps: BrowserDeviceDeps): BrowserDevice {
       return { state: 'unknown', label: null }
     }
     remember(asked, companyId, m.state)
+    // This PC is usable: runs an earlier process of the app left here end now, so no one waits for them (left-behind.ts).
+    if (m.state === 'enabled') {
+      void (deps.leftBehind ?? processLeftBehind).release(base(), (method, body) =>
+        call(method, companyId, BROWSER_LEFT_BEHIND_ROUTE, method === 'POST' ? { key, body } : {})).catch(() => undefined)
+    }
     return m
   }
 
