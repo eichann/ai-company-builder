@@ -22,6 +22,7 @@ import { PROGRAM_FILE_RE } from '../../shared/core/plugin-program-declaration'
  * Problems are reported with the folder name and a fixed reason; file
  * contents are never logged or returned.
  */
+import { PACKAGE_MAX_BYTES } from '../../shared/core/plugin-package-paths'
 import { createHash } from 'crypto'
 import { lstat, readdir, readFile } from 'fs/promises'
 import { join } from 'path'
@@ -163,6 +164,8 @@ async function readPackage(root: string, dir: string): Promise<{ package: Plugin
   }
   if (manifest === null) throw new ShelfProblem('plugin.yaml is missing')
   if (uiBytes + programBytes > MAX_UI_BYTES) throw new ShelfProblem('ui/ and programs/ together are over 10 MB')
+  // The app's own cap on a whole package (features/plugins/protocol.ts): one it would refuse is not put on the shelf.
+  if (programBytes > 0 && all.reduce((n, f) => n + f.bytes.length, 0) > PACKAGE_MAX_BYTES) throw new ShelfProblem('the package is over 12 MB')
   const hash = createHash('sha256')
   for (const [path, t] of v1) hash.update(path).update('\0').update(t).update('\0')
   return {

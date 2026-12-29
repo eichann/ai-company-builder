@@ -85,7 +85,7 @@ export function pluginComputeDisplay(system: string, label: string): ToolDisplay
 }
 
 export function pluginProgramDisplay(system: string, label: string): ToolDisplay {
-  return { label: `${system}の「${label}」でファイルを作りました`, running: `${system}の「${label}」でファイルを作っています`, many: `${system}の「${label}」を {n} 回使いました` }
+  return { label: `${system}の「${label}」を使いました`, running: `${system}の「${label}」でファイルを作っています`, many: `${system}の「${label}」を {n} 回使いました` }
 }
 
 /** 「宛先 2 人」: the count only, never an address or the subject. */

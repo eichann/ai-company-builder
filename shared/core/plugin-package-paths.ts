@@ -30,3 +30,6 @@ export function isPluginPackagePath(path: string): boolean {
   const file = parts[parts.length - 1]
   return parts.slice(1, -1).every(d => UI_DIR_RE.test(d)) && UI_FILE_RE.test(file)
 }
+
+/** The most a package's files may come to together: the app refuses a bigger one whole. */
+export const PACKAGE_MAX_BYTES = 12 * 1024 * 1024

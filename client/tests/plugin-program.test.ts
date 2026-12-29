@@ -50,7 +50,7 @@ test('the program gets the files as bytes, in order, and its bytes come back as 
 
 test('nothing of the computer is there for the program: no network, file, process or module loader', async () => {
   const names = ['fetch', 'XMLHttpRequest', 'WebSocket', 'require', 'process', 'Deno', 'Bun', 'setTimeout', 'importScripts', 'std', 'os', 'WebAssembly', 'parentPort']
-  const got = await answer(`return { files: [], note: ${JSON.stringify(names)}.filter(n => typeof globalThis[n] !== 'undefined').join(',') }`)
+  const got = await answer(`return { files: [{ name: 'x.txt', data: new Uint8Array([1]) }], note: ${JSON.stringify(names)}.filter(n => typeof globalThis[n] !== 'undefined').join(',') }`)
   assert.deepEqual(got.ok && got.note, '')
   const loaded = await answer(`await import('node:fs'); return { files: [] }`)
   assert.equal(loaded.ok, false)
@@ -66,7 +66,7 @@ test('the whole memory is capped, ArrayBuffers included', async () => {
   const small = createProgramRunner({ start, wasm, limits: { runMs: 10_000, memoryBytes: 48 * 1024 * 1024, processBytes: 1e12 } })
   const got = await small('function main() { const a = []; for (let i = 0; i < 100; i++) a.push(new Uint8Array(1 << 20).fill(1)); return { files: [] } }', NONE)
   assert.equal(got.ok, false)
-  const fits = await answer('const a = []; for (let i = 0; i < 100; i++) a.push(new Uint8Array(1 << 20).fill(1)); return { files: [] }')
+  const fits = await answer('const a = []; for (let i = 0; i < 100; i++) a.push(new Uint8Array(1 << 20).fill(1)); return { files: [{ name: "x.txt", data: new Uint8Array([1]) }] }')
   assert.equal(fits.ok, true)
 })
 
@@ -242,5 +242,10 @@ test('the number of files made is judged outside the program', async () => {
     // Says none when the driver asks how many, six after.
     return { files: new Proxy(six, { get: (a, k) => k === 'length' && asked++ === 0 ? 0 : Reflect.get(a, k) }) }
   `)
+  assert.equal(got.ok === false && got.reason, 'output')
+})
+
+test('a program that makes nothing leaves nothing, not even a folder', async () => {
+  const got = await answer('return { files: [] }')
   assert.equal(got.ok === false && got.reason, 'output')
 })

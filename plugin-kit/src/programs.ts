@@ -3,7 +3,7 @@
  * (shared/core/plugin-program-run.ts) and memory cap, so what works here works in the app. The app runs it in a process
  * of its own that it can kill; the kit does not.
  */
-import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
 import { newQuickJSWASMModuleFromVariant, newVariant } from 'quickjs-emscripten-core'
 import releaseSync from '@jitl/quickjs-wasmfile-release-sync'
@@ -41,7 +41,10 @@ export async function runProgramCommand(dir: string, name: string, paths: string
   if (!ran.ok) { console.error(`止まりました（${ran.reason}）: ${ran.message}`); return 1 }
   const to = resolve(typeof out === 'string' ? out : '.acb-kit/program')
   mkdirSync(to, { recursive: true })
-  for (const f of ran.files) { writeFileSync(join(to, f.name), f.bytes); console.log(`作りました: ${join(to, f.name)}（${f.bytes.length} バイト）`) }
+  // Never over a file already there (the folder may be the inputs' own).
+  const there = ran.files.filter(f => existsSync(join(to, f.name)))
+  if (there.length > 0) { console.error(`同じ名前のファイルがあるので書きません: ${there.map(f => join(to, f.name)).join('、')}`); return 1 }
+  for (const f of ran.files) { writeFileSync(join(to, f.name), f.bytes, { flag: 'wx' }); console.log(`作りました: ${join(to, f.name)}（${f.bytes.length} バイト）`) }
   if (ran.note) console.log(ran.note)
   return 0
 }

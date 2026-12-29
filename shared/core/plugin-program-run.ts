@@ -85,6 +85,7 @@ export async function runProgram(module: ProgramEngineModule, source: string, in
     const sizes = JSON.parse(vm.getString(vm.getProp(answer, 'sizes'))) as unknown[]
     // The count is judged here too: the check in the driver runs among the program's own objects.
     if (!Array.isArray(meta.names) || meta.names.length > PROGRAM_LIMITS.outFiles) return failed('output', '作るファイルが多すぎます')
+    if (meta.names.length === 0) return failed('output', 'ファイルを1つも返しませんでした')
     const names = meta.names.map(programOutputName)
     if (names.some(n => n === null)) return failed('output', '作るファイルの名前が使えません')
     if (sizes.length !== names.length || !sizes.every(s => typeof s === 'number' && s > 0 && s <= PROGRAM_LIMITS.outFileBytes)) return failed('output', '作ったファイルが空か、大きすぎます')

@@ -28,7 +28,7 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
 import { pluginFingerprintV2Listing } from '../../../../shared/core/plugin-fingerprint'
-import { isPluginPackagePath } from '../../../../shared/core/plugin-package-paths'
+import { isPluginPackagePath, PACKAGE_MAX_BYTES } from '../../../../shared/core/plugin-package-paths'
 import { parsePluginFrameUrl, pluginFrameCsp, pluginUiBase } from '../../../shared/plugin-bridge'
 import { pluginPackageName } from '../../../shared/plugin-packages'
 import { safeLog, logId, type SafeLog } from '../../app-log'
@@ -61,7 +61,7 @@ const MIME: Record<string, string> = {
 
 /** Same bounds as a package on the shelf (plugins.md "Package folders"), so a filled folder is not read forever. */
 const MAX_FILES = 400
-const MAX_TOTAL_BYTES = 12 * 1024 * 1024
+const MAX_TOTAL_BYTES = PACKAGE_MAX_BYTES
 
 const sha256Hex = (data: Uint8Array | string): string => createHash('sha256').update(data).digest('hex')
 

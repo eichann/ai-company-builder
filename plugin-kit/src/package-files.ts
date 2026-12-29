@@ -4,6 +4,7 @@
  * accepts is one the shelf accepts (tests/server-contract.test.ts reads the sample with both).
  * Unlike the shelf it does not stop at the first problem: every one is listed for the FDE.
  */
+import { PACKAGE_MAX_BYTES } from '../../shared/core/plugin-package-paths'
 import { PROGRAM_FILE_RE, PROGRAM_LIMITS } from '../../shared/core/plugin-program-declaration'
 import { createHash } from 'node:crypto'
 import { lstatSync, readdirSync, readFileSync } from 'node:fs'
@@ -141,6 +142,7 @@ export function readPackageFolder(dir: string): PackageFiles {
   }
   const programBytes = out.files.filter(f => f.path.startsWith('programs/')).reduce((n, f) => n + f.bytes.length, 0)
   if (uiBytes + programBytes > SHELF_LIMITS.uiBytes) problem('ui/ と programs/ が合わせて 10 MB を超えています')
+  if (programBytes > 0 && out.files.reduce((n, f) => n + f.bytes.length, 0) > PACKAGE_MAX_BYTES) problem('包みが合わせて 12 MB を超えています')
   if (out.manifest === null) problem('plugin.yaml がありません')
   return out
 }
