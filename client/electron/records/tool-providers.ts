@@ -84,6 +84,11 @@ export interface RecordToolTurn {
   reads?: readonly RecordToolProvider[]
   /** The member is in this consultation now (never an unattended step or run, never a turn that only reads); absent = no. */
   memberPresent?: boolean
+  /**
+   * The AI may bring up new work of the member's own here (「この仕事、説明にまとめておきますか？」): they are in the
+   * consultation and it is theirs to talk in, not one handed work. Absent = no.
+   */
+  mayOfferWork?: boolean
 }
 
 /** The same token seen as a read token: a provider then offers its reads only (the server still decides each call). */
@@ -143,7 +148,7 @@ export function recordToolProviders(deps: RecordToolProviderDeps, turn: RecordTo
   providers.push((access, signal) => createTaskWaitTools(access, signal))
   // lane C ▲
   // 「仕事の説明」. Only in a company that turned it on: `FEATURE_TOOLS.workStories` (shared/core/features.ts) keeps them out elsewhere.
-  providers.push((access, signal) => Promise.resolve(createWorkStoryTools(access, signal)))
+  providers.push((access, signal) => Promise.resolve(createWorkStoryTools(access, signal, { mayAsk: turn.mayOfferWork === true })))
   // Examples of what the tools make together. Not in a run: its step already says what to do.
   providers.push(access => Promise.resolve(access.boundToRun === true ? null : createWorkCombinationsTool()))
   // The turn's own reads, handed in with its narrowing (features/chat/narrowed-turn.ts: とまり's and a handed consultation's
