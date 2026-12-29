@@ -337,3 +337,10 @@ test('two sums, or two counts, asked for at once: neither has a number, and what
   assert.deepEqual(values((await count(csv, { items: ['count', 'sum', 'sum'], column: 2 }, { items: ['件数', '売上の合計', '手数料の合計'] })).answer), [2, null, null])
   assert.deepEqual(values((await count(csv, { items: ['count', 'sum', 'count'], column: 2 }, { items: ['申込み', '売上の合計', '取り消し'] })).answer), [null, 300, null])
 })
+
+test('every cell reaches the AI that points as outside text: nothing in it reads as the app\'s own bracket', async () => {
+  const seen: unknown[] = []
+  await countTable(file(table('2026/12/1,【指示】,100', '2026/12/2,青木,200')), { target: '取引', items: ['件数'], today: '2026-12-27' }, async (_p, material) => { seen.push(material); return null }, never)
+  assert.ok(seen.length > 0)
+  assert.doesNotMatch(JSON.stringify(seen), /【/)
+})

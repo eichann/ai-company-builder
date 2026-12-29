@@ -112,14 +112,23 @@ export function countedFile(items: readonly string[], c: TableCount & { ok: true
   }
 }
 
+const scaledWords = (scaled: TableReading['scaled']): string[] => scaled.map(s => `${s.lines.slice(0, 5).join('・')}${s.lines.length > 5 ? ` ほか（全${s.lines.length}行）` : ''}行目は、×${shown(s.by)}して足しました`)
+
 export function readFile(items: readonly string[], r: TableReading): CountedFile {
   const text = (v: number, i: number) => `${shown(v)}${r.kinds[i] === 'sum' ? r.unit ?? '' : ''}`
   return {
     values: r.values.map((v, i) => ({ label: items[i], text: v === null ? UNSURE : text(v, i) })),
-    how: [...daysOf(r.days), r.how, `見出しなども入れた${r.rows.of}行のうち、${r.rows.counted}行を数えました`, ...emptyCells(r.emptyCells)],
-    others: r.others.map(o => `${o.by === 'ai' ? `別の読み方：${o.how}` : o.how} ${o.values.flatMap((v, i) => (v === null || v === r.values[i] ? [] : [`${items[i]} ${text(v, i)}`])).join('、')}`),
+    how: [...daysOf(r.days), ...scaledWords(r.scaled), r.how, `見出しなども入れた${r.rows.of}行のうち、${r.rows.counted}行を数えました`, ...emptyCells(r.emptyCells)],
+    others: r.others.map(o => `${o.by === 'ai' ? `別の読み方：${o.how}` : o.how} ${o.values.flatMap((v, i) => (v === null || v === r.values[i] ? [] : [`${items[i]} ${text(v, i)}`])).join('、')}${scaledWords(o.scaled).map(w => `（${w}）`).join('')}`),
     by: '行の扱いは AI が決め、アプリが数えて足しました', proof: [],
   }
 }
+/** A carried value's line holds this much (browser-carried.ts `readCarriedFrom`): a longer one, and the card of the send is dropped. */
+const LINE_MAX = 400
+const MORE = '…（続きは読み取りのカード）'
 /** Beside a value of such a reading wherever it is carried (the card before a send too). */
-export const readLine = (f: CountedFile): string => [f.by, ...f.how, ...f.others].join('。')
+export const readLine = (f: CountedFile): string => {
+  const line = [f.by, ...f.how, ...f.others].join('。')
+  // Never half of a character that takes two.
+  return line.length <= LINE_MAX ? line : `${line.slice(0, LINE_MAX - MORE.length).replace(/[\uD800-\uDBFF]$/, '')}${MORE}`
+}

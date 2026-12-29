@@ -39,8 +39,12 @@ export const browserRowScript = (at: RowAt): string => `(() => {${FIELD_HEADING_
   for (const fx of [0.02, 0.25, 0.5, 0.75, 0.98]) for (const fy of [0.15, 0.5, 0.85]) {
     let hit = document.elementFromPoint(x + w * fx, y + h * fy)
     while (hit && hit.shadowRoot) { const inner = hit.shadowRoot.elementFromPoint(x + w * fx, y + h * fy); if (!inner || inner === hit) break; hit = inner }
-    while (hit && hit !== row) hit = up(hit)
-    if (!hit) return JSON.stringify({ no: 'covered' })
+    // What lies under the row (the table, where a short row has no cell) covers nothing.
+    let under = row
+    while (under && under !== hit) under = up(under)
+    let part = hit
+    while (part && part !== row) part = up(part)
+    if (!hit || (!under && !part)) return JSON.stringify({ no: 'covered' })
   }
   ${SECRET_PLACES_WALK}
   return left < 0 ? JSON.stringify({ no: 'large' }) : JSON.stringify({ view: [innerWidth, innerHeight], box: [x, y, w, h], text: (row.innerText || '').slice(0, ${ROW_PICTURE_LIMITS.text}), hidden })
