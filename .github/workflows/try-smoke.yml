@@ -21,7 +21,7 @@ jobs:
         run: node .github/try-smoke/run.mjs
       - name: The whole command, with the app
         run: |
-          git branch -f feat/try-place HEAD
+          git rev-parse --verify --quiet feat/try-place || git branch feat/try-place HEAD
           node staging/try/try.mjs feat/try-place
           sleep 45
           node ~/acb-try/tool/staging/try/try.mjs status

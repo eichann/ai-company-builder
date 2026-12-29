@@ -2,6 +2,7 @@
 // Nothing here starts a process.
 import fs from 'node:fs'
 import { createRequire } from 'node:module'
+import net from 'node:net'
 import path from 'node:path'
 
 const guards = createRequire(import.meta.url)('./guards.cjs')
@@ -9,6 +10,18 @@ export const { trialRoot, inside, assertRoot, assertNoLinksOut } = guards
 
 /** Beside the staging kit (14001, 14010-) and the hand-made trials, so none of them answers for another. */
 export const PORTS = Object.freeze({ server: 14101, admin: 14102, hubspot: 14110, google: 14111, slack: 14112, portal: 14113 })
+
+/**
+ * One run at a time: two would switch the checkout and the data under each other. The lock is a port:
+ * taking it is one step, and it is let go when the process ends however it ends (no stale file).
+ */
+export function takeLock(port = 14109) {
+  return new Promise((resolve, reject) => {
+    const held = net.createServer()
+    held.once('error', () => reject(new Error(`ほかの pnpm try が動いています（lsof -nP -iTCP:${port}）`)))
+    held.listen(port, '127.0.0.1', () => { held.unref(); resolve(held) })
+  })
+}
 
 export const MIN_FREE_BYTES = 5 * 1024 ** 3
 

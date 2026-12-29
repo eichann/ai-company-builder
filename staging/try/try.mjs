@@ -16,7 +16,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { assertKitHome, createLogger, ensurePrivateDir, kitPaths, loadAccounts, portalPractice, prepareSecrets, writePrivateFile } from '../lib/kit.mjs'
 import {
   MIN_FREE_BYTES, PORTS, adminEnv, appArgs, appEnv, assertNoLinksOut, assertRoot, copyTool, fakesEnv, isOurs, needsFreshData,
-  publicUrlOf, serverEnv, trialPaths, trialRoot, whySitesStayClosed, writeLaunchers,
+  publicUrlOf, serverEnv, takeLock, trialPaths, trialRoot, whySitesStayClosed, writeLaunchers,
 } from './lib.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
@@ -242,17 +242,6 @@ function showAccounts(url) {
 
 // ------------------------------------------------------------------ commands
 
-/** One run at a time: two would switch the checkout and the data under each other. */
-function lock() {
-  fs.mkdirSync(p.run, { recursive: true })
-  const file = path.join(p.run, 'lock')
-  const holder = Number(fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : NaN)
-  if (Number.isInteger(holder) && processOf(holder)?.command.includes('try.mjs')) throw new Error(`ほかの pnpm try が動いています（pid ${holder}）`)
-  fs.rmSync(file, { force: true })
-  fs.writeFileSync(file, String(process.pid), { flag: 'wx' })
-  process.on('exit', () => fs.rmSync(file, { force: true }))
-}
-
 async function confirm(word, message) {
   if (flags.has('--yes') && word !== 'open') return true
   if (!process.stdin.isTTY) { say(`${message}\n確認できないため止めました。`); return false }
@@ -330,7 +319,7 @@ async function main() {
   }
   ensurePrivateDir(root)
   assertNoLinksOut(root)
-  lock()
+  await takeLock()
   if (cmd === 'stop') { await stopAll(); return say('試し場を止めました（データは残っています）。') }
   if (cmd === 'open') { assertReady(); return bring({}) }
   if (cmd === 'reset') {

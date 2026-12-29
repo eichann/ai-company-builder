@@ -271,6 +271,17 @@ describe('the practice company', () => {
   })
 })
 
+describe('one run at a time', () => {
+  it('refuses a second run while the first holds the lock, and frees it afterwards', async () => {
+    const first = await lib.takeLock(0)
+    const { port } = first.address() as { port: number }
+    await expect(lib.takeLock(port)).rejects.toThrow()
+    await new Promise(done => first.close(done))
+    const again = await lib.takeLock(port)
+    again.close()
+  })
+})
+
 describe('stopping', () => {
   const record = { pid: 50, started: 'Mon 1' }
   it('signals only the process that was started here', () => {

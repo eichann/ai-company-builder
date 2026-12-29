@@ -14,7 +14,8 @@ const connect = (host, port) => new Promise(done => {
 })
 const tried = async fn => { try { return String(await fn()) } catch (e) { return `refused ${e.cause?.message ?? e.message}` } }
 
-await app.whenReady()
+// Not a top-level await: `ready` waits for the main module to finish loading.
+void app.whenReady().then(async () => {
 say('userData', app.getPath('userData'))
 say('home', app.getPath('home'))
 say('documents', app.getPath('documents'))
@@ -37,3 +38,4 @@ await new Promise(r => setTimeout(r, 1500))
 say('title', win.getTitle())
 say('label', await win.webContents.executeJavaScript("getComputedStyle(document.body, '::after').content"))
 app.exit(0)
+}).catch(e => { say('failed', e.stack); app.exit(1) })
