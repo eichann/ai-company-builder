@@ -179,7 +179,6 @@ export function wireBrowser(deps: BrowserWiringDeps) {
     ...shared, browserPolicy: member => agentBrowser.policyFor(member), aiStops: member => agentStops.policyFor(member),
     devices: browserDevices.gate, siteGrants: browserSiteGrants,
     frameRunOn: (companyId, host) => browserFrames.holderOn(companyId, host),
-    endFrameRun: (member, runId) => browserFrames.end(member, runId),
     sends: browserFrames, readsSkill: (member, skill) => browserSkills.readsSkill(member, skill),
     // A run waiting for its member's sign-in: they are told, outside ACB too (the way out is built below, called only then).
     noticesChanged: tellChanged,

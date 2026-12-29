@@ -21,7 +21,7 @@ import { BROWSER_LINE_PLAN_ID_RE } from '../../../shared/browser-inspection'
 import type { BrowserInspectionReport, BrowserLineReporter } from './read-line-runner'
 import { BROWSER_EXECUTION_HEADER } from './plans-api'
 import { BROWSER_DEVICE_HEADER } from '../../../../shared/core/browser-device'
-import { BROWSER_LEFT_BEHIND_ROUTE, processLeftBehind, type LeftBehind } from './left-behind'
+import { processLeftBehind, type LeftBehind } from './left-behind'
 import type { BrowserResult } from '../../../../shared/core/browser-result'
 import { BROWSER_RUN_ID_RE } from '../../../../shared/core/browser-run-log'
 import type { BrowserRunFinish } from '../../../../shared/types/browser-runs'
@@ -198,8 +198,8 @@ export function createBrowserLinesHttp(deps: BrowserLinesHttpDeps): BrowserLines
 
   /** A run's start, only after what a dead app of this PC left is ended (left-behind.ts): no start goes before its mark. */
   async function start(companyId: string, path: string, body: unknown): Promise<BrowserLinesAnswer> {
-    const ready = await (deps.leftBehind ?? processLeftBehind).release(deps.baseUrl(), (method, mark) =>
-      post(`${company(companyId)}${BROWSER_LEFT_BEHIND_ROUTE}`, mark, { method, ...(method === 'POST' ? { device: true as const } : {}) }))
+    const ready = await (deps.leftBehind ?? processLeftBehind).release(deps.baseUrl(), companyId, (method, route, sent) =>
+      post(`${company(companyId)}${route}`, sent, { method, ...(method === 'GET' ? { device: true as const } : {}) }))
     return ready ? post(`${company(companyId)}${path}`, body, { device: true }) : { kind: 'no-answer' }
   }
 

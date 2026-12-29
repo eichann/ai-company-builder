@@ -2,9 +2,8 @@
  * The runs a dead app left behind (services/browser-runs.ts `leftBehind`), against a real database with the real PC
  * registrations, frames service and operator runs, joined as composition.ts joins them. The site is fictional.
  *
- * Guards: the next process of the same PC frees the site; a run started at or after the time it names (its own), another
- * member's and the same member's other PC's are never ended; a send of the dead run keeps the site busy until it becomes
- * `unknown`, and is never read as not sent.
+ * Guards: a PC is told of its member's own unended runs from that registration only; ending those as the app does frees
+ * the site; a send of the dead run keeps the site busy until it becomes `unknown`, and is never read as not sent.
  */
 import { beforeEach, describe, expect, it } from 'vitest'
 import Database from 'better-sqlite3'
@@ -78,7 +77,6 @@ beforeEach(() => {
   })
   runs = createBrowserRunService({
     ...shared, frameRunOn: (companyId, host) => frames.holderOn(companyId, host),
-    endFrameRun: (member, runId) => frames.end(member, runId),
     sends: frames, readsSkill: () => refuse('not-found', ''), accounts: { byIds: () => new Map() },
   })
   pc = enabledPc(alice)
@@ -91,60 +89,46 @@ const openRun = async (m: Member, key: string): Promise<BrowserFrameRunStart> =>
   value(await frames.approve(m, run.runId, { planHash: run.planHash, approvalToken: run.approvalToken }, key))
   return run
 }
-/** The next process of a PC: it takes the server's time, then ends what is older. */
+/** What the next process of a PC does with its list (client electron/features/browser/left-behind.ts). */
 const restart = (m: Member, key: string) => {
-  now += 1_000
-  const { asOf } = value(runs.leftBehind.asOf())
-  return runs.leftBehind.end(m, { before: asOf }, key)
+  const left = value(runs.leftBehind(m, key))
+  for (const id of left.frameRuns) value(frames.end(m, id))
+  for (const id of left.runs) value(runs.finish(m, id, { outcome: 'stopped', reason: 'context-changed', steps: [] }))
+  return left
 }
 const frameState = (id: string) => (conn.prepare('SELECT state FROM browser_frame_runs WHERE id = ?').get(id) as { state: string }).state
 const runState = (id: string) => conn.prepare('SELECT state, reason FROM browser_runs WHERE id = ?').get(id)
 
 describe('the runs a dead app left behind', () => {
-  it('the same PC\'s next process ends them, and the site is free at once', async () => {
+  it('the same PC is told of them, and ending them frees the site at once', async () => {
     const framed = await openRun(alice, pc)
     const operator = value(runs.start(alice, { host: DOMAIN, frameRunId: framed.runId }, pc))
     expect(code(await frames.start(alice, { plan: adhoc }, pc))).toBe('BROWSER_RUN_BUSY')
-    expect(value(restart(alice, pc))).toEqual({ ended: 2 })
+    expect(restart(alice, pc)).toEqual({ frameRuns: [framed.runId], runs: [operator.runId] })
     expect(frameState(framed.runId)).toBe('ended')
     expect(runState(operator.runId)).toEqual({ state: 'stopped', reason: 'context-changed' })
     expect(code(await frames.start(bob, { plan: adhoc }, bobPc))).toBe('ok')
+    // Ended ones are not told again.
+    expect(value(runs.leftBehind(alice, pc))).toEqual({ frameRuns: [], runs: [] })
   })
 
-  it('an operator run with no frames run goes too', async () => {
-    const operator = value(runs.start(alice, { host: DOMAIN }, pc))
-    expect(value(restart(alice, pc))).toEqual({ ended: 1 })
-    expect(runState(operator.runId)).toEqual({ state: 'stopped', reason: 'context-changed' })
-  })
-
-  it('another member, and the same member\'s other PC, never have a run taken away', async () => {
+  it('another member, and the same member\'s other PC, are never told of a run', async () => {
     const framed = await openRun(alice, pc)
-    for (const [m, key] of [[alice, otherPc], [bob, bobPc], [owner, enabledPc(owner)]] as const) expect(value(restart(m, key))).toEqual({ ended: 0 })
-    // Bob naming Alice's PC key: the key is not a registration of his.
-    expect(code(restart(bob, pc))).toBe('BROWSER_DEVICE_NOT_REGISTERED')
-    expect(frameState(framed.runId)).toBe('open')
-  })
-
-  it('a run started at or after the time taken is never ended, however late the request arrives', async () => {
-    const { asOf } = value(runs.leftBehind.asOf())
-    const framed = await openRun(alice, pc)
-    now += 60_000
-    expect(value(runs.leftBehind.end(alice, { before: asOf }, pc))).toEqual({ ended: 0 })
-    expect(frameState(framed.runId)).toBe('open')
-  })
-
-  it('a time still to come, no time, or anything else is refused and ends nothing', async () => {
-    const framed = await openRun(alice, pc)
-    for (const body of [{ before: iso(now + 1) }, { before: 'soon' }, {}, null, { before: iso(now), userId: alice.userId }]) {
-      expect(code(runs.leftBehind.end(alice, body, pc))).toBe('BROWSER_BAD_RUN')
+    value(runs.start(alice, { host: DOMAIN, frameRunId: framed.runId }, pc))
+    for (const [m, key] of [[alice, otherPc], [bob, bobPc], [owner, enabledPc(owner)]] as const) {
+      expect(value(runs.leftBehind(m, key))).toEqual({ frameRuns: [], runs: [] })
     }
-    expect(frameState(framed.runId)).toBe('open')
+    // Bob naming Alice's PC key: the key is not a registration of his.
+    expect(code(runs.leftBehind(bob, pc))).toBe('BROWSER_DEVICE_NOT_REGISTERED')
+    expect(code(runs.leftBehind(alice, undefined))).toBe('BROWSER_DEVICE_NOT_REGISTERED')
   })
 
   it('a send on its way keeps the site busy, then reads as not known: never as not sent, and not sent again', async () => {
     const framed = await openRun(alice, pc)
     value(await frames.permit(alice, framed.runId, write, pc))
-    value(restart(alice, pc))
+    restart(alice, pc)
+    // Ended, its send still on its way: not told again.
+    expect(value(runs.leftBehind(alice, pc))).toEqual({ frameRuns: [], runs: [] })
     expect(code(await frames.start(alice, { plan: adhoc }, pc))).toBe('BROWSER_RUN_BUSY')
     now += BROWSER_FRAME_TIMES.permit + BROWSER_FRAME_TIMES.grace
     const next = await openRun(alice, pc)
