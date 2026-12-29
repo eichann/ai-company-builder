@@ -160,6 +160,7 @@ void test('while the person browses, the page may open one window on a public ad
   assert.ok(popup)
   assert.equal(popup.options.title, '今のアドレス: login.vendor.net')
   assert.equal(popup.options.fullscreen, undefined, 'only the size is the page\'s to ask')
+  assert.equal(popup.options.show, false, 'a shell told to show nothing shows this one neither')
   assert.equal(popup.webContents.tells('will-frame-navigate', { url: 'https://10.0.0.1/', isMainFrame: true }), true, 'no private address from it either')
   assert.equal(popup.webContents.opens!({ url: AWAY }).action, 'deny', 'it opens none of its own')
   assert.equal(pageOpens(w, AWAY), null, 'one at a time')

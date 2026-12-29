@@ -228,7 +228,7 @@ export function createBrowserWindowShell(options: {
         ...(options.show === false ? {} : placeBeside(options.appWindow?.())),
         title: `${BROWSER_WORDS.section} — ${spec.site.host}`,
         show: false,
-      }, signIn, details => beside(details))
+      }, signIn, details => beside(details), options.show !== false)
       // From its opening on: one made while the person logs in would still be there afterwards.
       state.sockets = !spec.loginFrom
       // What `leftOver` asks: false until each is known.

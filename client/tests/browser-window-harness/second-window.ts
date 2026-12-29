@@ -345,7 +345,8 @@ app.whenReady().then(async () => {
   out.beforeLeave = windows()
   await win.browse.leave()
   out.afterLeave = windows()
-  await win.webContents.executeJavaScript(`window.open('/pick'); 1`, true)
+  // A page that sends nothing as it loads: the person's own window of the picker would send as theirs.
+  await win.webContents.executeJavaScript(`window.open('/detail/9'); 1`, true)
   await wait(500)
   out.human = windows()
   // The person's own page has them: tried from the page and from the shared program.

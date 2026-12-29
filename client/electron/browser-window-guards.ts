@@ -246,7 +246,8 @@ export interface SiteGuards {
    * The site's window: made with the settings of a site's window and no other, all its guards on, and the one the session
    * answers to from now on. `beside`: whether the site's own second window may open for this asking (null: refused).
    */
-  window(options: Omit<Electron.BrowserWindowConstructorOptions, 'webPreferences' | 'webContents'>, signIn: SignInHooks, beside: (details: Electron.HandlerDetails) => SecondWindow | null): BrowserWindow
+  /** `shown`: whether the shell puts windows on the screen (a window opened for the person follows). */
+  window(options: Omit<Electron.BrowserWindowConstructorOptions, 'webPreferences' | 'webContents'>, signIn: SignInHooks, beside: (details: Electron.HandlerDetails) => SecondWindow | null, shown: boolean): BrowserWindow
   /**
    * That window is done with: `first`, then the session refuses everything at once. False, and nothing is done, for a window
    * that no longer has the session (another was opened after it).
@@ -558,13 +559,13 @@ export function createSiteGuards(log: Pick<Console, 'warn'>) {
    * and so the same rules for every request and move; no gate and nothing of the AI's — it is closed before the AI has
    * the window (`closePersons`). Its title says where it is. It opens no window of its own.
    */
-  function openForPerson(ses: Session, state: SessionState, url: string, open: Set<BrowserWindow>): Electron.WindowOpenHandlerResponse {
+  function openForPerson(ses: Session, state: SessionState, url: string, open: Set<BrowserWindow>, show: boolean): Electron.WindowOpenHandlerResponse {
     return {
       action: 'allow',
       overrideBrowserWindowOptions: { webPreferences: sitePreferences(ses) },
       createWindow: made => {
         const titled = (at: string) => `${BROWSER_WORDS.addressNow}${new URL(at).host}`
-        const win = new BrowserWindow({ ...sizeOnly(made), show: true, title: titled(url) })
+        const win = new BrowserWindow({ ...sizeOnly(made), show, title: titled(url) })
         const contents = win.webContents
         open.add(win)
         win.on('closed', () => { open.delete(win) })
@@ -616,7 +617,7 @@ export function createSiteGuards(log: Pick<Console, 'warn'>) {
     const closePersons = () => { for (const win of [...persons]) if (!win.isDestroyed()) win.destroy() }
     return {
       state,
-      window(options, signIn, beside) {
+      window(options, signIn, beside, shown) {
         const win = new BrowserWindow({ ...options, webPreferences: sitePreferences(ses) })
         gateIsOn(state, false)
         state.contentsId = win.webContents.id
@@ -625,7 +626,7 @@ export function createSiteGuards(log: Pick<Console, 'warn'>) {
           const may = beside(details)
           if (may) return openBeside(ses, state, may)
           if (!personBrowses(state) || persons.size > 0 || !windowNavigationAllowed(state, details.url, true)) return null
-          return openForPerson(ses, state, details.url, persons)
+          return openForPerson(ses, state, details.url, persons, shown)
         })
         return win
       },
