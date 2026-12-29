@@ -93,7 +93,7 @@ export interface SecondPage<Page extends SitePage> extends OperatedPage<Page> {
 /** One reading made ready in a page: `name` is called once and known to nobody before; `came`: it was answered. */
 interface HeldReading { readonly code: string; readonly name: string; came: boolean; readonly said: Promise<unknown> }
 
-export function createSitePages<Window extends SiteWindow<Page>, Page extends SitePage>({ contents, debugger: pageDebugger, state, refuse, closed, touch, usable, title, opensSecond, visible, secondMade, develop }: {
+export function createSitePages<Window extends SiteWindow<Page>, Page extends SitePage>({ contents, debugger: pageDebugger, state, refuse, closed, touch, usable, title, opensSecond, elsewhere, visible, secondMade, develop }: {
   /** The window's own page and its gate. */
   contents: Page
   debugger: PageDebugger<Page>
@@ -109,6 +109,8 @@ export function createSitePages<Window extends SiteWindow<Page>, Page extends Si
   title: string
   /** Whether the site may open a second window at all. */
   opensSecond: boolean
+  /** A press asked for a new window on an address that is not this site's (refused here all the same). */
+  elsewhere?: (url: string) => void
   /** The shell's windows are on the screen. */
   visible: boolean
   /** A screenshot (base64 PNG: the viewport, or the plan's own part) as the picture the plan asks for, covered and in memory only; null: none. */
@@ -161,6 +163,8 @@ export function createSitePages<Window extends SiteWindow<Page>, Page extends Si
   watchDocument(contents)
   /** The last real press or key in the first window (a page's script makes none). */
   let lastInput = -Infinity
+  /** The press an address of another host was last told for (`elsewhere`). */
+  let toldInput = -Infinity
   contents.on('input-event', (_event, input) => { if (input.type === 'mouseDown' || input.type === 'rawKeyDown' || input.type === 'keyDown') lastInput = performance.now() })
   function closeSecond() {
     const s = second
@@ -174,7 +178,8 @@ export function createSitePages<Window extends SiteWindow<Page>, Page extends Si
     // A form sent into a new window would set out before its gate is on.
     if (details.postBody) return null
     const empty = details.url === '' || details.url === EMPTY_PAGE
-    if (!empty && !navigationAllowed(state.site!, details.url, true)) return null
+    // Refused here as ever (the press is not spent), and told once for one press.
+    if (!empty && !navigationAllowed(state.site!, details.url, true)) { if (toldInput !== lastInput) { toldInput = lastInput; elsewhere?.(details.url) } return null }
     // One window for one press.
     lastInput = -Infinity
     return {
