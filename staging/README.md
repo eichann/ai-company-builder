@@ -156,12 +156,13 @@ pnpm try ui text                         # 画面の文
 pnpm try ui click "ログイン"              # 見えている言葉か css:<セレクタ>（--nth N）
 pnpm try ui type "メールアドレス" "a@example.com"
 pnpm try ui press Enter
-pnpm try ui ask "今日のやることは？"        # 相談欄（とまり）に送り、返事と道具の呼び出しを待つ
+pnpm try ui ask "今日のやることは？"        # 相談欄（とまり）に送り、返事と道具の呼び出しを待つ（相談が使える状態＝Claude Code にログイン済みの時）
 pnpm try ui front                        # 窓を手前に出す
 pnpm try logs ai|refused|app|server|renderer   # 道具の呼び出しと返り、断られた理由、ログ
 ```
 
 - 窓は手前を奪わずに開きます（直した後の再起動も）。「開く」をダブルクリックした時と `ui front` の後は、配る版と同じように前へ出ます。
+- まだこの仕組みが入っていない枝は、入っている作業場所から `node staging/try/try.mjs <その枝のフォルダ>` で開きます。
 - 口は `~/acb-try/run/control.sock`（本人だけが開けるファイル）で、試し場のアプリにだけあります。配る版には入りません。
 
 ### 本番（配るアプリ）との違い
