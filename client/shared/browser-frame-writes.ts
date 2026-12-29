@@ -1351,7 +1351,7 @@ export const BROWSER_WORK_WORDS = {
   notAllowed: 'このサイトは、会社の設定でいま書き込みに使えません。ユーザーにそう伝えてください。',
   notGranted: 'ユーザーには、このサイトを AI に変えてもらう許可（変えてよい）がありません。管理者に頼むようユーザーに伝えてください。',
   stopped: 'AI の動きが止められているため、サイトに触れませんでした。ユーザーにそう伝えてください。',
-  noWindow: 'このパソコンでサイトの窓が開いていません。設定の「ブラウザ操作」で窓を開いてログインしてから、もう一度頼むようユーザーに伝えてください。',
+  noWindow: 'サイトの窓を開けませんでした。少し待ってから、もう一度頼むようユーザーに伝えてください。',
   busy: 'このサイトでは、いま別の AI の作業が動いています。終わってから、もう一度頼むようユーザーに伝えてください。',
   /** The server said the latest the holder frees the domain: rounded up to whole minutes, never a page's word. */
   busyFor: (minutes: number) => `このサイトでは、いま別の AI の作業が動いています。長くても約${minutes}分で空きます。空いてから、もう一度頼むようユーザーに伝えてください。`,

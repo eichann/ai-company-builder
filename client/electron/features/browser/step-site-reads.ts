@@ -141,6 +141,8 @@ export function createStepSiteReads(deps: StepSiteReadsDeps) {
     const { browse } = deps
     const task = wireBrowserBrowse({
       ...browse,
+      // Nobody is there to press it: the person is told as for any run that met a login (`tellLogin`).
+      loginAsk: undefined,
       window: (c, host) => (theirs() ? null : browse.window(c, host)),
       openWindow: async (c, host, signal) => {
         const found = await browse.openWindow(c, host, signal)

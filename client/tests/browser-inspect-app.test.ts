@@ -29,7 +29,6 @@ import type { BrowserPreviewSurface } from '../shared/browser-runner'
 import type { IpcInvokeEvent, IpcRegistrar } from '../electron/ipc/registrar'
 import { parsePluginManifest } from '../../shared/core/plugin-manifest'
 import { BROWSER_CATALOG_NONE } from '../shared/browser-tool-catalog'
-import { BROWSER_WORDS } from '../shared/browser-operation'
 
 const HOST = 'manager.linestep.net'
 const COMPANY = 'company-1'
@@ -134,7 +133,7 @@ function harness(o: { on?: () => boolean; openedFile?: unknown; user?: () => str
     stopped: () => o.stopped ?? false,
     window: (_c, host) => { f.hosts.push(host); return shown ? surface : null },
     // The window starts closed when `reopens` is given; the controller's `windowForRun` opens it, or has nothing to open.
-    ...(o.reopens !== undefined ? { openWindow: async (_c: string, host: string) => { f.opens.push(host); shown = o.reopens!; return shown ? { kind: 'opened' as const } : { kind: 'none' as const, loginRemoved: true } } } : {}),
+    ...(o.reopens !== undefined ? { openWindow: async (_c: string, host: string) => { f.opens.push(host); shown = o.reopens!; return shown ? { kind: 'opened' as const } : { kind: 'none' as const } } } : {}),
     siteLevel: (companyId, host) => ((o.registered ?? (() => true))(companyId, host) ? 'read' : null),
     sites: [{ map: site.map, readers: site.readers, addresses: site.addresses, account: site.account }],
     lines: LINES, declarations: [lstep.declaration], fetch: fetchFake,
@@ -189,13 +188,13 @@ test('a good inspection: the card holds the site\'s values for the member; the A
   assert.equal((await h.card(1, `bl_${'b'.repeat(32)}`)).ok, false, 'not another plan')
 })
 
-test('an inspection whose window was closed opens it again on the reviewed host first; else says why there is none', async () => {
+test('an inspection whose window was closed opens it again on the reviewed host first; else says there is none', async () => {
   const h = harness({ reopens: true })
   const words = await h.tool()!.execute(ASK)
   assert.deepEqual(h.f.opens, [HOST])
   assert.match(words, /✓/)
   const none = harness({ reopens: false })
-  assert.equal(await none.tool()!.execute(ASK), `${BROWSER_WORDS.loginRemoved}${BROWSER_INSPECT_WORDS.noWindow}`)
+  assert.equal(await none.tool()!.execute(ASK), BROWSER_INSPECT_WORDS.noWindow)
   assert.deepEqual(none.f.server, [])
   assert.deepEqual(none.f.reads, [])
 })

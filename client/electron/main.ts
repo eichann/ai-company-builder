@@ -1209,7 +1209,7 @@ const browserBrowseDeps = {
   stopped: (companyId: string) => browserAiStopped(agentControl.policy.stop(companyId)),
   window: (companyId: string, host: string) => browser.browseWindow(companyId, host),
   registered: (companyId: string, host: string) => browser.siteNow(companyId, host) !== null,
-  // A window closed meanwhile opens again by itself while this app run holds the login (agent-browser.md "The window a run needs").
+  // A window that is not there opens by itself, without the keyboard (agent-browser.md "The window a run needs").
   openWindow: (companyId: string, host: string, signal: AbortSignal) => browser.windowForRun(companyId, host, signal),
   api: browserLoginWaits.watching(browserRunsHttp),
   operator: () => browserOperatorOf(config.authMode(), config.load().helperModel),
@@ -1218,7 +1218,10 @@ const browserBrowseDeps = {
   busyWindows: browserPlans.busyWindows,
   pendingEnds: browserPendingEnds,
 }
-const browserBrowses = wireBrowserBrowse(browserBrowseDeps)
+// A read run's login card is taken where a write run's is (`browserLines:decide`), so its press goes on the same way.
+// The cards are made with the write wiring below, which takes this one.
+let browserLoginAsk: ReturnType<typeof wireBrowserWork>['loginAsk'] = () => false
+const browserBrowses = wireBrowserBrowse({ ...browserBrowseDeps, loginAsk: (of, runId, signInAt) => browserLoginAsk(of, runId, signInAt) })
 const pcAsked = createFreshBeforeTurn({ on: browserDevice.enabledFor, hasKey: () => browserDeviceKey.header() !== null, ask: companyId => browserDevice.view(companyId) })
 stepSiteReads = createStepSiteReads({
   browse: browserBrowseDeps, windows: browser, loginWaits: browserLoginWaits, agent: () => config.authMode(),
@@ -1342,6 +1345,7 @@ const browserWorks = wireBrowserWork({
   attachments: browserAttachments,
 })
 onSignOut.forget(() => browserWorks.clear())
+browserLoginAsk = browserWorks.loginAsk
 // The same input for each row of a table (list-work.ts): each row one run of the write task above; its card's IPC beside it.
 // How far a list went is kept on this PC only, sealed by the OS keychain.
 const browserListStore = createBrowserListStore<KeptList>({ box: secretBox, dir: () => path.join(userDataDir(), 'browser-lists') })

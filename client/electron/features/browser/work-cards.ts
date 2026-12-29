@@ -345,6 +345,18 @@ export function createWorkCards(deps: WorkCardsDeps) {
     tellExpiry(companyId, kept)
   }
 
+  /**
+   * A read run (features/browser/browse.ts) met the site's login: its card's ［開いてログインする］ is taken here like a
+   * write run's, so the member's coming back goes on once. It read and wrote nothing, so it keeps nothing but the site and
+   * the consultation. False: the card offers nothing.
+   */
+  const loginAsk = (of: { companyId: string; conversationId: string; host: string }, cardId: string, signInAt: string | null): boolean => {
+    const userId = deps.userId()
+    if (!userId) return false
+    keepDecidable({ ...of, signIn, userId, follows: null, trial: false, task: '', kept: { task: '', said: [], values: [], items: [] }, record: null, answers: [] }, cardId, { kind: 'login', resume: true }, signInAt, null)
+    return true
+  }
+
   // A stopped preview's card (no plan, so no frames run card): named by the preview's operator run (`bo_…`), shown by the
   // generic card through the inspection card's IPC like a read run's; memory only, this member's.
   const previews = new Map<string, BrowserInspectionView>()
@@ -829,7 +841,7 @@ export function createWorkCards(deps: WorkCardsDeps) {
     clear: () => { signIn++; entries.clear(); previews.clear(); decidables.clear() },
   }
 
-  return { signIn: () => signIn, open, continued, previewStopped, memberSide }
+  return { signIn: () => signIn, open, continued, previewStopped, loginAsk, memberSide }
 }
 
 export type WorkCards = ReturnType<typeof createWorkCards>

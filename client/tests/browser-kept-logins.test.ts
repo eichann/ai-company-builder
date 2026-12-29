@@ -327,18 +327,19 @@ test('a run reopens the window of a login kept on this PC (also one an earlier r
   w.browser.policyAnswered('c1', policy('enforce', [SITE, OTHER]))
   assert.deepEqual(await w.browser.windowForRun('c1', SITE.host, signal), { kind: 'opened' })
   assert.equal(w.opened[0].partition, `persist:${keptLoginFolder('user-1', 'c1', SITE.host)}`)
-  assert.deepEqual(await w.browser.windowForRun('c1', OTHER.host, signal), { kind: 'none', loginRemoved: false }, 'nothing kept for that site')
-  // A turn without the sandbox removes it: no window opens again, and the run says why.
+  // A turn without the sandbox removes it: the window a run opens then has no login, and the run says why.
   assert.equal(await w.browser.beforeAiTurn({}), true)
-  assert.deepEqual(await w.browser.windowForRun('c1', SITE.host, signal), { kind: 'none', loginRemoved: true })
-  assert.equal(w.opened.length, 1)
+  assert.deepEqual(await w.browser.windowForRun('c1', SITE.host, signal), { kind: 'opened', loginRemoved: true })
+  w.opened[1].close()
+  assert.deepEqual(await w.browser.windowForRun('c1', SITE.host, signal), { kind: 'opened', loginRemoved: true }, 'a run\'s own opening does not take the reason away')
+  w.opened[2].close()
   // The member opens it again: the reason is gone with it.
   w.browser.open('c1', SITE.host)
-  w.opened[1].close()
+  w.opened[3].close()
   assert.deepEqual(await w.browser.windowForRun('c1', SITE.host, signal), { kind: 'opened' }, 'its memory login now')
   w.browser.policyAnswered('c1', policy('enforce', [OTHER]))
   w.browser.policyAnswered('c1', policy('enforce', [SITE, OTHER]))
-  assert.deepEqual(await w.browser.windowForRun('c1', SITE.host, signal), { kind: 'none', loginRemoved: false }, 'that reason is not said again once the member opened it')
+  assert.deepEqual(await w.browser.windowForRun('c1', SITE.host, signal), { kind: 'opened' }, 'that reason is not said again once the member opened it')
 
   // A memory login made while the sandbox was 記録だけ still counts once keeping is allowed (it then opens kept).
   const upgraded = world()
@@ -355,14 +356,14 @@ test('a run reopens the window of a login kept on this PC (also one an earlier r
   outage.browser.policyFailed('c1')
   outage.browser.policyAnswered('c1', policy('observe'))
   await settle()
-  assert.deepEqual(await outage.browser.windowForRun('c1', SITE.host, signal), { kind: 'none', loginRemoved: true }, 'told after an outage too')
+  assert.deepEqual(await outage.browser.windowForRun('c1', SITE.host, signal), { kind: 'opened', loginRemoved: true }, 'told after an outage too')
 
   const changed = world()
   changed.browser.policyAnswered('c1', policy('enforce'))
   changed.browser.open('c1', SITE.host)
   changed.browser.policyAnswered('c1', policy('observe'))
   await settle()
-  assert.deepEqual(await changed.browser.windowForRun('c1', SITE.host, signal), { kind: 'none', loginRemoved: true }, 'the sandbox is no longer 囲う')
+  assert.deepEqual(await changed.browser.windowForRun('c1', SITE.host, signal), { kind: 'opened', loginRemoved: true }, 'the sandbox is no longer 囲う')
 })
 
 test('observe, no sandbox and an enforce turn whose company folder holds the app\'s data are not enclosed', async () => {
