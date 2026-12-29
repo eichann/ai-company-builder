@@ -1203,7 +1203,7 @@ export const BROWSER_BROWSE_WORDS = {
   notAllowed: 'このサイトは、会社の設定でいまは使えません。ユーザーにそう伝えてください。',
   notGranted: 'ユーザーには、このサイトを AI に見てもらう許可がありません。管理者に頼むようユーザーに伝えてください。',
   stopped: 'AI の動きが止められているため、サイトを見ませんでした。ユーザーにそう伝えてください。',
-  noWindow: 'このパソコンでサイトの窓が開いていません。設定の「ブラウザ操作」で窓を開いてログインしてから、もう一度頼むようユーザーに伝えてください。',
+  noWindow: 'サイトの窓を開けませんでした。少し待ってから、もう一度頼むようユーザーに伝えてください。',
   busy: 'このサイトでは、いま別の AI の作業が動いています。終わってから、もう一度頼むようユーザーに伝えてください。',
   pc: 'この PC は、ブラウザ操作に使えるようになっていません。設定の「ブラウザ操作」の「この PC」を確かめるようユーザーに伝えてください。',
   noOperator: 'この AI では、サイトを見る係を使えません（Claude Code のときだけ使えます）。ユーザーにそう伝えてください。',
@@ -1218,6 +1218,8 @@ export const BROWSER_BROWSE_WORDS = {
     'need-person': '止まりました：人の判断が要る画面になったので、ブラウザ操作の係の AI が止まりました。',
     blocked: '止まりました：画面が先に進めませんでした。',
   } satisfies Record<BrowserBrowseStop, string>,
+  /** In place of `need-login`'s words and the footer when the card offers ［開いてログインする］. */
+  loginAsked: '止まりました：サイトのログインが必要です。サイトは読んだだけで、何も変えていません。カードに［開いてログインする］を出しました。ユーザーの返事を待ってください。ユーザーがログインして ACB の画面に戻ると、「続きから進めてください」という決まった言葉が届くので、そのときは同じ頼みをもう一度してください。先に設定を開くようユーザーに頼まないでください。',
   /** The site asks for a login in a window it opened (`BrowserBrowseSurface.inSiteWindow`). */
   siteWindowLogin: '止まりました：サイトが開いた小窓での確認（ログインなど）が要るため、AI はここから先へ進めません。サイトは読んだだけで、何も変えていません。ユーザーに、サイトにログインし直してからもう一度頼むか、それでも同じなら、いつものブラウザで進めるよう伝えてください。',
   /** Of a company's Skill, asked for one thing by its number. */
@@ -1239,9 +1241,9 @@ export const framesUnreadOnCard = (count: number): string =>
   `見た画面に、AI が中を読めない枠（別の画面を埋め込んだ所）が${count}個ありました。その中にある物は、ここに入っていないかもしれません。`
 
 /** The chat AI's words for a finished run: fixed sentences and its own headings by number — never anything of the page. */
-export function browseWordsForAi(outcome: { kind: 'done' } | { kind: 'stopped'; why: BrowserBrowseStop }, items: readonly string[], unread: readonly number[], twice = false): string {
+export function browseWordsForAi(outcome: { kind: 'done' } | { kind: 'stopped'; why: BrowserBrowseStop }, items: readonly string[], unread: readonly number[], twice = false, /** The card offers the login and goes on after it. */ login = false): string {
   const headings = unread.map(n => items[n - 1]).filter((h): h is string => typeof h === 'string')
-  const lines = outcome.kind === 'done' ? [BW.done] : [twice ? BW.stoppedTwice : BW.stoppedBy[outcome.why], BW.stoppedFooter]
+  const lines = outcome.kind === 'done' ? [BW.done] : login ? [BW.loginAsked] : [twice ? BW.stoppedTwice : BW.stoppedBy[outcome.why], BW.stoppedFooter]
   if (twice && outcome.kind === 'done') lines.push(BW.twice)
   if (headings.length > 0) lines.push(BW.unread(headings))
   return lines.join('\n')
@@ -1251,6 +1253,8 @@ export const BROWSER_BROWSE_CARD_WORDS = {
   title: 'AI がサイトで調べたこと',
   done: 'AI がサイトを読んで、まとめました。サイトは何も変えていません。',
   stopped: 'AI は途中で止まりました。サイトは何も変えていません。',
+  /** The headline when the card offers the login: nothing to ask again, the press goes on. */
+  needsLogin: 'サイトのログインが必要です。サイトは何も変えていません。',
   section: 'ブラウザ操作の係の AI のまとめ（係の AI がページを読んで書いたものです。相談の AI には渡していません。機械で確かめた値ではありません）',
   asked: '頼んだもの',
   readOk: '読めました（AI の判断です）',
@@ -1278,6 +1282,8 @@ export function browseCard(input: {
   framesUnread?: number
   /** Two rows had the number that was asked for (`BROWSER_BROWSE_WORDS.twice`). */
   twice?: boolean
+  /** The card offers ［開いてログインする］. */
+  login?: boolean
 }): BrowserCard {
   const C = BROWSER_BROWSE_CARD_WORDS
   const done = input.outcome.kind === 'done'
@@ -1290,7 +1296,7 @@ export function browseCard(input: {
   return {
     title: C.title,
     state: all ? 'all_ok' : 'not_read',
-    headline: done ? `${C.done}${input.twice ? BW.twice : ''}` : `${C.stopped} ${input.twice ? BW.stoppedTwice : BW.stoppedBy[(input.outcome as { why: BrowserBrowseStop }).why]}`,
+    headline: input.login ? C.needsLogin : done ? `${C.done}${input.twice ? BW.twice : ''}` : `${C.stopped} ${input.twice ? BW.stoppedTwice : BW.stoppedBy[(input.outcome as { why: BrowserBrowseStop }).why]}`,
     sections: [
       { heading: C.section, rows: [{ label: input.host, value: result ? { status: 'read', text: result } : { status: 'unreadable' } }] },
       ...(input.items.length > 0 ? [{

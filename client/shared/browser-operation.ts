@@ -38,14 +38,14 @@ export type BrowserActionResult = { ok: true } | { ok: false; message: string }
 
 /**
  * The window a run needs (agent-browser.md "The window a run needs"), asked before the run looks for it: `open` (it was),
- * `opened` (opened now through the same path as 「開いてログインする」, the login this app run holds), `none` (nothing to open
- * again; `loginRemoved`: the app removed the login kept on this PC for safety, which the run's words then say).
+ * `opened` (opened now through the same path as 「開いてログインする」), `none` (the site is not the member's to open now).
+ * `loginRemoved`: the app removed the login kept on this PC for safety, which a run that meets the login then says.
  */
-export type BrowserRunWindow = { kind: 'open' | 'opened' } | { kind: 'none'; loginRemoved: boolean }
+export type BrowserRunWindow = { kind: 'open' | 'opened'; loginRemoved?: true } | { kind: 'none'; notForMember?: true }
 
-/** A run's "no window" words, with why the login is gone when the app removed it (else the words as they are). */
-export function noWindowWords(noWindow: string, found: BrowserRunWindow | undefined): string {
-  return found?.kind === 'none' && found.loginRemoved ? `${BROWSER_WORDS.loginRemoved}${noWindow}` : noWindow
+/** The words of a run that met the site's login, with why the login is gone when the app removed it. */
+export function afterLoginRemoved(words: string, found: BrowserRunWindow | undefined): string {
+  return found && found.kind !== 'none' && found.loginRemoved ? `${BROWSER_WORDS.loginRemoved}${words}` : words
 }
 
 /**
@@ -58,7 +58,7 @@ export const BROWSER_WORDS = {
   section: 'ブラウザ操作',
   /** After the title of a window the site opened beside its page. */
   siteWindowTitle: '（サイトが開いた小窓）',
-  intro: '会社が許可したサイトを、アプリの中の窓で開けます。ログインはご自分でしてください。AI に頼んだときに窓が閉じていれば、ログインが残っている間は自動で開きます。',
+  intro: '会社が許可したサイトを、アプリの中の窓で開けます。ログインはご自分でしてください。AI に頼んだときに窓が閉じていれば、自動で開きます。ログインが必要なときは、相談のカードでお願いします。',
   loginNotKept: 'ログインはアプリを閉じるまで覚えています。アプリを開き直すと、もう一度ログインが必要です。',
   /** Not kept because the member's 「AI の囲い」 is not 囲う (agent-browser.md "Keeping a login on disk"). */
   loginNotKeptBySandbox: 'ログインはアプリを閉じるまで覚えています（会社の「AI の囲い」が「囲う」ではないため、この PC には残しません）。アプリを開き直すと、もう一度ログインが必要です。',

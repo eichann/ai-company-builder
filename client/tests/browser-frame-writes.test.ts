@@ -2126,7 +2126,7 @@ test('a write task whose window was closed opens it again first (the controller 
   assert.ok(w.calls.includes('enter'), 'the run went on in the window that opened')
   const none = workWorld({ reopens: false })
   const said = await none.tool.execute({ site: HOST, task: 'クーポンを作る', skill: 'coupons' })
-  assert.match(JSON.stringify(said), /サイトの窓が開いていません/)
+  assert.match(JSON.stringify(said), /サイトの窓を開けませんでした/)
   assert.deepEqual(none.w.calls, ['openWindow'], 'nothing asked of the server or the window')
 })
 

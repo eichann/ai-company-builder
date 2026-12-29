@@ -41,7 +41,7 @@ import type { BrowserFramePermitRequest, BrowserFrameRunStart, BrowserFrameRunVi
 import type { BrowserTrialStop } from '../../../../shared/core/browser-trial'
 import type { BrowserPermitCheck } from '../../../../shared/core/browser-run-promise'
 import type { BrowserPreviewSurface } from '../../../shared/browser-runner'
-import { noWindowWords, type BrowserRunWindow } from '../../../shared/browser-operation'
+import { afterLoginRemoved, type BrowserRunWindow } from '../../../shared/browser-operation'
 import { BROWSER_OPERATOR_REFUSED_WORDS } from '../../../shared/browser-operator'
 import { createOperatorTrail, type OperatorTrailRecorder } from '../../../shared/browser-operator-trail'
 import type { BrowserAiSwitch } from './ai-switch'
@@ -307,9 +307,10 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
     const stillCurrent = deps.context.capture({ companyId, signal: input.signal })
     const found = await deps.openWindow?.(companyId, host, input.signal)
     if (found && deps.stopped(companyId)) return said(W.stopped)
+    if (found?.kind === 'none' && found.notForMember) return refused(W.notAllowed)
     const win = deps.window(companyId, host)
     const reader = deps.reader(companyId, host)
-    if (!win || win.closed() || !reader) return refused(noWindowWords(W.noWindow, found))
+    if (!win || win.closed() || !reader) return refused(W.noWindow)
     const windowKey = `${companyId}\0${host}`
     if (busyWindows.has(windowKey)) return refused(W.busy)
     // Taken before the server is asked about them: two requests at once for one site would both go on.
@@ -579,8 +580,9 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         if (!previewFinished.ok) return said(W.offline)
         const tried: WorkTried = { phase: 'preview', last: previewed.last ?? null, ...(previewed.sendsStopped ? { stopped: true as const } : {}) }
         const withFrames = (words: string) => said(previewed.framesUnread ? `${words}\n${FRAMES_UNREAD_FOR_AI}` : words)
-        if (previewed.kind === 'end') return withFrames(workWordsForAi(previewed.end, input.items, [], [], false, [], buttons, false, tried))
-        if (previewed.answer.do === 'stop') return withFrames(workWordsForAi({ kind: 'stopped', why: previewed.answer.why }, input.items, previewed.answer.unread, [], asked, [], buttons, false, tried))
+        const atLogin = (words: string) => withFrames(previewNext?.kind === 'login' ? afterLoginRemoved(words, found) : words)
+        if (previewed.kind === 'end') return atLogin(workWordsForAi(previewed.end, input.items, [], [], false, [], buttons, false, tried))
+        if (previewed.answer.do === 'stop') return atLogin(workWordsForAi({ kind: 'stopped', why: previewed.answer.why }, input.items, previewed.answer.unread, [], asked, [], buttons, false, tried))
         if (previewed.answer.do !== 'plan') return said(W.failed)
         plan = previewed.answer
         // The page it opened on showed no account: the one it ended on. Neither does: the work's own first reading decides.
@@ -943,7 +945,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       const carried = onward ? carriedWordsForAi(onward, seen.map(s => s.label).filter(l => !onward.some(c => c.label === l))) : ''
       // Read back as promised and nothing unread: nothing was missed that the AI would have to speak of.
       const frames = framesUnread && !(end.kind === 'done' && end.business === 'matched' && !missed) ? FRAMES_UNREAD_FOR_AI : ''
-      const answered = (onward: boolean) => [wordsFor(onward), sentEmpty.length > 0 ? SENT_EMPTY_FOR_AI : '', frames, carried].filter(Boolean).join('\n')
+      const answered = (onward: boolean) => [next?.kind === 'login' ? afterLoginRemoved(wordsFor(onward), found) : wordsFor(onward), sentEmpty.length > 0 ? SENT_EMPTY_FOR_AI : '', frames, carried].filter(Boolean).join('\n')
       if (!input.signal.aborted && workMayAskAgain(end)) return { ...said(answered(false)), again: answered(true) }
       const settled = !input.signal.aborted && outcome.settled
       // Nothing left for the person to do with it either: a look may close the window it opened (`leftOver`). A write whose
@@ -995,6 +997,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
   return {
     available: () => deps.aiSwitch(),
     work,
+    loginAsk: cards.loginAsk,
     ...cards.memberSide,
   }
 }
