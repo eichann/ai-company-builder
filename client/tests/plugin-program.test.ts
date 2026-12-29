@@ -296,13 +296,15 @@ test('one run at a time; a stopped one kills its process and the next still runs
   const stop = new AbortController()
   const first = fake('', NONE, stop.signal)
   const second = fake('', NONE)
-  await new Promise(r => setTimeout(r, 30))
+  // Waited for, not timed: the engine's file is read before a process is started.
+  const startedCount = async (n: number) => { while (started.length < n) await new Promise(r => setTimeout(r, 5)) }
+  await startedCount(1)
+  await new Promise(r => setTimeout(r, 100))
   assert.equal(started.length, 1)
   stop.abort()
   assert.equal((await first).ok, false)
   assert.equal(started[0].killed, true)
-  await new Promise(r => setTimeout(r, 30))
-  assert.equal(started.length, 2)
+  await startedCount(2)
   started[1].answer({ ok: true, files: [], note: null })
   assert.equal((await second).ok, true)
   // Already stopped before its turn came: nothing is started.
