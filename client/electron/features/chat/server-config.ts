@@ -18,6 +18,8 @@ import { createRecordTools, type ExtraRecordTools, type MyTurnBeside } from '../
 import type { CarriedValue, KeepAnswers } from '../../../shared/browser-carried'
 import { mailAttachmentReader, type MadeFrom, type PdfOfDocument, type PdfOfPage } from '../../records/mail-attachments'
 import { originOfFile } from '../../private-origin'
+import { privateReadStateFor } from '../../private-read-guard'
+import type { RunPluginProgram } from '../plugins/programs'
 import { recordToolProviders, type RecordToolProviderDeps } from '../../records/tool-providers'
 import type { JobWriteArea } from '../../../shared/ai-turn-steps/job'
 import type { DrivePicking } from '../google/drive'
@@ -64,6 +66,8 @@ import { isWrittenFromTop } from '../../../shared/pc-path'
 import { logId, logWarn } from '../../app-log'
 
 export interface ChatServerConfigDeps {
+  /** A business plugin's program, run on this PC for a consultation's AI (features/plugins/programs.ts). */
+  runPluginProgram?: RunPluginProgram
   config: ConfigStore
   /** The API key in clear text (services/api-key-store.ts), read per use. */
   apiKey: () => string | undefined
@@ -366,7 +370,12 @@ export function createChatServerConfig(deps: ChatServerConfigDeps) {
         if (madeFrom) deps.madePdfs?.note(companyId, attached.sha256, madeFrom)
         return { ...attached, ...(origin ? { origin } : {}), ...(madeFrom?.unfilled ? { unfilled: madeFrom.unfilled } : {}) }
       } : undefined
-      return createRecordTools(access, signal, { tools, companyId, conversationId, department, largeContext, onRecordChanged, onRecordCreated, onAppCard, jobProposals: jobProposals && !readOnly, memberId: deps.memberId?.() ?? null, toolProviders, readMailAttachment: readAttachment, pagePdf: deps.pagePdf,
+      const runPluginProgram = deps.runPluginProgram
+      return createRecordTools(access, signal, { ...(runPluginProgram ? { runProgram: (pluginId, program, input, runSignal) => runPluginProgram({
+        companyId, companyRoot: companyRoot ?? null, pluginId, program, input, signal: runSignal,
+        onPrivateRead: folder => { privateReadStateFor(conversationId).folders.add(folder) },
+        ...(deps.madeFiles ? { onFileMade: companyPath => deps.madeFiles?.note(companyId, conversationId, companyPath) } : {}),
+      }) } : {}), tools, companyId, conversationId, department, largeContext, onRecordChanged, onRecordCreated, onAppCard, jobProposals: jobProposals && !readOnly, memberId: deps.memberId?.() ?? null, toolProviders, readMailAttachment: readAttachment, pagePdf: deps.pagePdf,
         ...(deps.myTurnBeside ? { myTurnBeside: deps.myTurnBeside(companyId) } : {}),
         carriedValue: n => deps.browserWorks?.carriedValue(companyId, conversationId, n) ?? null,
         ...(deps.browserWorks ? { keepAnswers: answers => deps.browserWorks!.keepAnswers(companyId, conversationId, answers), answersToSites: deps.browserWorks.available() } : {}),

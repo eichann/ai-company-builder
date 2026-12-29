@@ -16,12 +16,13 @@ import { STEP_FILE_RE } from '../../../shared/core/plugin-flow-declaration'
 import { SERVICE_OWNED_TYPES } from '../../../shared/core/core-types'
 import { ONTOLOGY_NAME_RE as STEP_NAME_RE } from '../../../shared/core/record-types'
 import { RECORD_ID_RE } from '../../../shared/core/records'
-import { automaticStepCeiling, stepMayCompute, stepRunMayWrite, deliverableFolderOf, deliverableFolderProblem } from '../../../shared/core/plugin-step-runs'
+import { automaticStepCeiling, stepMayCompute, stepMayRunProgram, stepRunMayWrite, deliverableFolderOf, deliverableFolderProblem } from '../../../shared/core/plugin-step-runs'
 import { pluginRunStepName } from '../../../shared/core/plugin-run-step-name'
 import { parseProcedurePin } from '../../../shared/core/ai-runs'
 import type { PluginStepProcedurePin } from '../../../shared/core/plugin-declaration'
 import type { PluginStepOnRecord } from '../../../shared/types/plugins'
 import { computeOfTool } from '../../../shared/core/plugin-compute-tools'
+import { programOfTool } from '../../../shared/core/plugin-program-declaration'
 import { goesOnWords, type GoesOn } from './goes-on'
 import type { AiTurnCandidate } from './types'
 
@@ -112,9 +113,10 @@ export function parsePluginStepsOn(data: unknown): PluginStepOnRecord[] | null {
     const creates = v.creates === undefined ? undefined : names(v.creates)
     // The 業務の関数 it may ask (absent: none); malformed: left out.
     const computes = v.computes === undefined ? undefined : names(v.computes)
-    if (actions === null || creates === null || computes === null) continue
+    const programs = v.programs === undefined ? undefined : names(v.programs)
+    if (actions === null || creates === null || computes === null || programs === null) continue
     out.push({
-      pluginId: v.pluginId, step: v.step, label: v.label, start: v.start, procedure: v.procedure, tools, connectorRoles: roles, ...(actions ? { actions } : {}), ...(creates ? { creates } : {}), ...(computes ? { computes } : {}), pin: parseProcedurePin(v.pin),
+      pluginId: v.pluginId, step: v.step, label: v.label, start: v.start, procedure: v.procedure, tools, connectorRoles: roles, ...(actions ? { actions } : {}), ...(creates ? { creates } : {}), ...(computes ? { computes } : {}), ...(programs ? { programs } : {}), pin: parseProcedurePin(v.pin),
       deliverableFolder: stepDeliverableFolder({ step: v.step, label: v.label, deliverableFolder: v.deliverableFolder }),
     })
   }
@@ -146,7 +148,7 @@ const BUILTIN_TOOLS: Record<string, readonly string[]> = {
   files_write: ['Read', 'Glob', 'Grep', 'Write', 'Edit', 'MultiEdit'],
 }
 
-export function pluginStepToolAccess(declared: { pluginId: string; tools: string[]; actions?: string[]; creates?: string[]; computes?: string[] }, recordType: string, options: { automatic?: boolean } = {}): PluginStepToolAccess {
+export function pluginStepToolAccess(declared: { pluginId: string; tools: string[]; actions?: string[]; creates?: string[]; computes?: string[]; programs?: string[] }, recordType: string, options: { automatic?: boolean } = {}): PluginStepToolAccess {
   // A person's step run by itself never gets a tool that reaches outside (shared/core/plugin-step-runs.ts).
   const step = options.automatic ? automaticStepCeiling({ ...declared, connectorRoles: [] }) : declared
   const exact = new Set(step.tools.flatMap(t => RECORD_TOOLS[t] ?? []))
@@ -162,9 +164,10 @@ export function pluginStepToolAccess(declared: { pluginId: string; tools: string
   const creating = (name: string) => name === 'records_create' ? step.tools.includes('records') && createTypes?.length !== 0
     : name === 'decisions_record' && stepRunMayWrite(may, { kind: 'create', type: 'decision' })
   const computing = (name: string) => { const c = computeOfTool(name, step.pluginId); return c !== null && stepMayCompute(step, c) }
+  const running = (name: string) => { const p = programOfTool(name, step.pluginId); return p !== null && stepMayRunProgram(step, p) }
   const operations = step.tools.includes('plugin_operations') ? `${step.pluginId}__` : null
   return {
-    allowsRecordTool: name => exact.has(name) || creating(name) || typeAction(name) || computing(name) || own(name, operations),
+    allowsRecordTool: name => exact.has(name) || creating(name) || typeAction(name) || computing(name) || running(name) || own(name, operations),
     ...(createTypes ? { createTypes } : {}),
     builtinTools: [...new Set(step.tools.flatMap(t => BUILTIN_TOOLS[t] ?? []))],
   }

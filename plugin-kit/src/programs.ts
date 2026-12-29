@@ -1,0 +1,40 @@
+/**
+ * `acb-kit program`: a plugin's program (`programs/<name>.js`) run on files of this computer with the app's own runner
+ * (shared/core/plugin-program-run.ts) and memory cap, so what works here works in the app. The app runs it in a process
+ * of its own that it can kill; the kit does not.
+ */
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { basename, join, resolve } from 'node:path'
+import { newQuickJSWASMModuleFromVariant, newVariant } from 'quickjs-emscripten-core'
+import releaseSync from '@jitl/quickjs-wasmfile-release-sync'
+import { parsePluginManifest } from '../../shared/core/plugin-manifest'
+import { PROGRAM_LIMITS } from '../../shared/core/plugin-program-declaration'
+import { runProgram, type ProgramInput, type ProgramResult } from '../../shared/core/plugin-program-run'
+
+export async function runPackagedProgram(source: string, input: ProgramInput): Promise<ProgramResult> {
+  const wasmMemory = new WebAssembly.Memory({ initial: 256, maximum: PROGRAM_LIMITS.memoryBytes / 65536 })
+  return runProgram(await newQuickJSWASMModuleFromVariant(newVariant(releaseSync, { wasmMemory })), source, input)
+}
+
+export async function runProgramCommand(dir: string, name: string, paths: string[], values: unknown, out: unknown): Promise<number> {
+  const manifest = parsePluginManifest(readFileSync(join(dir, 'plugin.yaml'), 'utf8'))
+  if (!manifest.ok) { console.error(manifest.errors.join('\n')); return 1 }
+  const program = manifest.value.programs?.[name]
+  if (!program) { console.error(`プログラム「${name}」は plugin.yaml にありません`); return 1 }
+  const given = typeof values === 'string' ? JSON.parse(values) as ProgramInput['values'] : {}
+  const input: ProgramInput = { values: {}, files: {} }
+  const filesKeys = Object.entries(program.input).filter(([, i]) => i.kind === 'files').map(([k]) => k)
+  for (const [key, spec] of Object.entries(program.input)) {
+    if (spec.kind !== 'files') input.values[key] = given[key] ?? null
+    else input.files[key] = []
+  }
+  // All the files go to the first `files` input.
+  if (filesKeys.length > 0) input.files[filesKeys[0]] = paths.map(p => ({ name: basename(p), data: new Uint8Array(readFileSync(p)) }))
+  const ran = await runPackagedProgram(readFileSync(join(dir, program.file), 'utf8'), input)
+  if (!ran.ok) { console.error(`止まりました（${ran.reason}）: ${ran.message}`); return 1 }
+  const to = resolve(typeof out === 'string' ? out : '.acb-kit/program')
+  mkdirSync(to, { recursive: true })
+  for (const f of ran.files) { writeFileSync(join(to, f.name), f.bytes); console.log(`作りました: ${join(to, f.name)}（${f.bytes.length} バイト）`) }
+  if (ran.note) console.log(ran.note)
+  return 0
+}

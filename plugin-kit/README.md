@@ -760,6 +760,19 @@ compute:
   「確かめてください」と言います（関数は1つのファイルに1行）。見本の記録を1件その値にして、答えを確かめてください。
   画面（`ui/*.js`）は見ません。表示のために状態を名指しする画面が多く、知らせが増えすぎるためです。
 
+## プログラム（programs）
+
+会社フォルダのファイルを加工する仕事（領収書の PDF と画像を1つにまとめる、など）は、プラグイン自身の JavaScript を `programs/<名前>.js` に置いて `plugin.yaml` の `programs` に書きます。
+相談や手順の AI が道具として呼び、**本人の PC の閉じた場所**（QuickJS。通信・他のファイル・タイマー・import は無い）で動きます。サーバーの compute は変わりません。
+
+- `async function main(input)` が `{ files: [{ name, data }], note }` を返します。`kind: files` の値は `[{ name, data: ArrayBuffer }]`（順番どおり）。
+- できるファイルは `pdf`・`png`・`jpg`・`csv`・`txt`。元のファイルの部署の `.personal/作ったファイル/` に置きます（限られたフォルダの物は、そのフォルダの中）。送る・共有はしません。
+- ライブラリは1つのファイルにまとめます（例: `npx esbuild program-example/join.entry.js --bundle --minify --format=iife --platform=neutral --main-fields=module,main --outfile=<版のフォルダ>/programs/join.js`。pdf-lib は MIT、使うときは表示を残す）。
+- 上限: 入力 30 個・合わせて 40 MB（1つ 10 MB）、30 秒、メモリ 256 MB。PNG の埋め込みは遅くて実用にならないので、画像は JPEG にします。
+- 壊れた入力を成功にしないことは、プログラムの側で確かめます（見本の `join.entry.js`）。
+- 手元で試す: `acb-kit program <版のフォルダ> <名前> ファイル… --out <フォルダ>`。
+- `programs/` のある包みは、読める版のアプリが全員に届いてから公開します（古いアプリはプラグインごと受け取りません）。
+
 ## 資料を作る（documents）
 
 記録から見積書のような1枚を作ります。`plugin.yaml` に書き、画面のボタンから `acb.call('documents.make', { recordId, document: 'quote' })` で呼びます

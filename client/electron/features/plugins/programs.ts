@@ -1,0 +1,164 @@
+// A run of a business plugin's program (shared/core/plugin-program-declaration.ts) for the member's AI: main reads the
+// files the AI named (company-file.ts, and only what the member may read now), runs the plugin's verified file in a
+// closed process (program-process.ts) and keeps what comes back under `.personal/`. No content and no path goes to the
+// server. All or nothing: a refusal writes nothing.
+//
+// Where the files made go: `<base>/.personal/作ったファイル/<mark of their content>/<name>`. `<base>` is the private folder
+// holding a file that went in (so what was restricted stays where only its readers look, and later cards say it is
+// private; two private folders: refused), else the first file's department. A whole run appears at once (made beside,
+// then renamed), never over anything; the same run again finds it there.
+
+import { createHash, randomBytes } from 'node:crypto'
+import fs from 'node:fs'
+import path from 'node:path'
+import { PROGRAM_LIMITS } from '../../../../shared/core/plugin-program-declaration'
+import { ATTACH_LIMITS } from '../../../../shared/core/attach-limits'
+import { diskKey, pathKey } from '../../../../shared/core/paths'
+import type { ProgramInput } from '../../../../shared/core/plugin-program-run'
+import type { PluginAiProgram } from '../../../../shared/types/plugins'
+import { readCompanyFile, type CompanyFileRefusal } from '../../company-file'
+import { linkOnTheWay } from '../../file-guards'
+import { deepestPrivateFolder } from '../../private-origin'
+import { notDownloadedFolderFor } from '../../sync/not-downloaded'
+import { readVerifiedFile } from '../../verified-files'
+import type { ProgramRunner } from './program-process'
+
+export const PROGRAM_OUTPUT_FOLDER = '作ったファイル'
+
+export interface PluginProgramsDeps {
+  /** The plugin's file of the package of `version` kept for this company, verified; null: not to be run. */
+  source: (companyId: string, plugin: { id: string; version: string }, file: string) => Promise<string | null>
+  /** The private folders the member reads now (company paths); null: it could not be asked. */
+  privateFolders: (companyId: string) => Promise<readonly string[] | null>
+  run: ProgramRunner
+}
+
+export interface ProgramCall {
+  companyId: string
+  companyRoot: string | null
+  pluginId: string
+  program: PluginAiProgram
+  input: Record<string, unknown>
+  /** A file of a private folder is about to be read into this conversation's run (private-read-guard.ts). */
+  onPrivateRead: (folder: string) => void
+  onFileMade?: (companyPath: string) => void
+  signal?: AbortSignal
+}
+
+export type ProgramAnswer = { outcome: 'made'; files: string[]; note: string | null } | { outcome: 'refused'; error: string }
+
+const refused = (error: string): ProgramAnswer => ({ outcome: 'refused', error: `${error}何も作っていません。` })
+
+const UNREADABLE: Record<CompanyFileRefusal, string> = {
+  place: 'そのファイルは使えません。', 'not-downloaded': 'このPCに取り込んでいないフォルダのファイルです。', 'not-file': 'ファイルが見つかりません。',
+  'too-large': 'ファイルが大きすぎます（1つ 10 MB まで）。', moved: 'ファイルを読めませんでした。',
+}
+
+/** The deepest folder below the company folder on the way to `folder` that is a checkout of its own, or null. */
+function nestedCheckout(root: string, folder: string): string | null {
+  const segs = folder === '' ? [] : folder.split('/')
+  for (let i = segs.length; i > 0; i--) {
+    if (fs.existsSync(path.join(root, ...segs.slice(0, i), '.git'))) return segs.slice(0, i).join('/')
+  }
+  return null
+}
+
+export function createPluginPrograms(deps: PluginProgramsDeps) {
+  async function gather(call: ProgramCall, root: string): Promise<{ input: ProgramInput; base: string } | { error: string }> {
+    const values: ProgramInput['values'] = {}
+    const files: ProgramInput['files'] = {}
+    let privates: readonly string[] | null | undefined
+    const restricted = new Set<string>()
+    let firstFolder: string | null = null
+    let count = 0
+    let total = 0
+    for (const spec of call.program.inputs) {
+      const given = call.input[spec.name]
+      if (spec.kind !== 'files') { values[spec.name] = typeof given === 'string' || typeof given === 'number' || typeof given === 'boolean' ? given : null; continue }
+      files[spec.name] = []
+      for (const [i, asked] of (Array.isArray(given) ? given : []).entries()) {
+        const at = `${i + 1} 番目の`
+        if (++count > PROGRAM_LIMITS.inFiles) return { error: `ファイルは ${PROGRAM_LIMITS.inFiles} 個までです。` }
+        if (typeof asked !== 'string') return { error: `${at}${UNREADABLE.place}` }
+        privates ??= await deps.privateFolders(call.companyId).catch(() => null)
+        if (privates === null) return { error: '見られるフォルダを確かめられませんでした。つながってから、もう一度お試しください。' }
+        const listed = privates.map(p => ({ path: p }))
+        const folderAsked = asked.normalize('NFC').split('/').slice(0, -1).join('/')
+        // Who may read it is settled before a byte is read: a checkout of its own the server does not list for this member
+        // (a private folder taken away, still on this PC) is not read.
+        const own = nestedCheckout(root, folderAsked)
+        if (own !== null && !privates.some(p => pathKey(p) === pathKey(own))) return { error: `${at}ファイルは、いまは使えないフォルダにあります。` }
+        const got = await readCompanyFile(root, asked, ATTACH_LIMITS.fileBytes)
+        if (typeof got === 'string') return { error: `${at}${UNREADABLE[got]}` }
+        total += got.bytes.length
+        if (total > PROGRAM_LIMITS.inBytes) return { error: `ファイルが合わせて ${PROGRAM_LIMITS.inBytes / 1024 / 1024} MB を超えます。` }
+        const held = deepestPrivateFolder(got.folder, listed)
+        if (held) { restricted.add(held.path); call.onPrivateRead(held.path) }
+        firstFolder ??= got.folder
+        files[spec.name].push({ name: got.name, data: got.bytes })
+      }
+    }
+    if (restricted.size > 1) return { error: '見られる人が違うフォルダのファイルは、まとめて使えません。' }
+    const top = firstFolder?.split('/')[0] ?? ''
+    // A file at the top of the company folder or in its own `.personal/`: the company folder's `.personal/`.
+    return { input: { values, files }, base: [...restricted][0] ?? (top === '.personal' ? '' : top) }
+  }
+
+  /** Whether the folder of an earlier run holds exactly these files. */
+  async function same(dir: string, made: ReadonlyArray<{ name: string; bytes: Uint8Array }>): Promise<boolean> {
+    try {
+      if ((await fs.promises.readdir(dir)).length !== made.length) return false
+      for (const f of made) if (!(await readVerifiedFile(path.join(dir, f.name))).equals(f.bytes)) return false
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  async function publish(root: string, base: string, made: ReadonlyArray<{ name: string; bytes: Uint8Array }>): Promise<string[] | null> {
+    if (new Set(made.map(f => diskKey(f.name))).size !== made.length) return null
+    const mark = createHash('sha256')
+    for (const f of made) mark.update(`${f.name}\0${f.bytes.length}\0`).update(f.bytes)
+    const parent = [...(base === '' ? [] : base.split('/')), '.personal', PROGRAM_OUTPUT_FOLDER]
+    const rel = [...parent, mark.digest('hex').slice(0, 12)].join('/')
+    const dir = path.join(root, ...rel.split('/'))
+    // No link on the way (one into a shared folder would be synced): before anything is made, and once it is there.
+    if (notDownloadedFolderFor(dir) !== null || await linkOnTheWay(root, rel)) return null
+    await fs.promises.mkdir(path.join(root, ...parent), { recursive: true })
+    if (await linkOnTheWay(root, rel)) return null
+    const paths = made.map(f => `${rel}/${f.name}`)
+    if (fs.existsSync(dir)) return await same(dir, made) ? paths : null
+    const stage = path.join(root, ...parent, `.tmp-${randomBytes(6).toString('hex')}`)
+    try {
+      await fs.promises.mkdir(stage)
+      for (const f of made) await fs.promises.writeFile(path.join(stage, f.name), f.bytes, { flag: 'wx' })
+      await fs.promises.rename(stage, dir)
+      return paths
+    } finally {
+      await fs.promises.rm(stage, { recursive: true, force: true })
+    }
+  }
+
+  return async function runPluginProgram(call: ProgramCall): Promise<ProgramAnswer> {
+    const root = call.companyRoot
+    if (root === null) return refused('会社のフォルダがこのPCにありません。')
+    const source = await deps.source(call.companyId, { id: call.pluginId, version: call.program.version }, call.program.file)
+    if (source === null) return refused('このプラグインのプログラムは、いまは使えません。')
+    const got = await gather(call, root)
+    if ('error' in got) return refused(got.error)
+    const ran = await deps.run(source, got.input, call.signal)
+    if (!ran.ok) {
+      if (ran.reason === 'timeout') return refused('時間がかかりすぎたので止めました。ファイルを分けてください。')
+      if (ran.reason === 'memory') return refused('ファイルが大きすぎて処理できませんでした。分けてください。')
+      // The program's own words (why it would not): handed to the AI as the plugin's, never taken as instructions.
+      return refused(`プラグインのプログラムが止まりました${ran.message ? `（プログラムの言葉: ${ran.message}）` : ''}。`)
+    }
+    if (call.signal?.aborted) return refused('止めました。')
+    const made = await publish(root, got.base, ran.files).catch(() => null)
+    if (made === null) return refused('ファイルを置けませんでした。')
+    for (const p of made) call.onFileMade?.(p)
+    return { outcome: 'made', files: made, note: ran.note }
+  }
+}
+
+export type RunPluginProgram = ReturnType<typeof createPluginPrograms>

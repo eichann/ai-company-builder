@@ -28,6 +28,8 @@ export function jobStepCeiling(installed: PluginStep, run: Pick<JobStepRun, 'too
     actions: both(installed.actions, run.actions),
     creates: both(installed.creates, run.creates),
     computes: both(installed.computes, run.computes ?? []),
+    // A job writes no file.
+    programs: [],
     siteReads: commonSiteReads(installed.siteReads, run.siteReads),
     connectorRoles: [],
   }

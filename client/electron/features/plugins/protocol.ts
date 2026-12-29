@@ -176,6 +176,11 @@ export function createPluginFileServer(deps: PluginFileServerDeps) {
         },
       })
     },
+    /** One file of a package kept for this company, the whole folder verified again now (a program that is run). */
+    async file(companyId: string, ref: { id: string; version: string }, filePath: string): Promise<Buffer | null> {
+      verified.delete(pluginPackageName(ref))
+      return readVerified(ref, filePath, companyId)
+    },
     /**
      * A package's declaration and its file list, read through the same check
      * as every served file (screens.ts, A6): null when the package is not kept

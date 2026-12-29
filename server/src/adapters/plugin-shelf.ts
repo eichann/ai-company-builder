@@ -1,3 +1,4 @@
+import { PROGRAM_FILE_RE } from '../../shared/core/plugin-program-declaration'
 /**
  * The plugin shelf on disk (`PLUGINS_DIR`, ports/plugins.ts): one folder per
  * package, `<id>@<version>/` holding exactly `plugin.yaml`, optional
@@ -39,6 +40,8 @@ const TYPE_FILE_RE = /^([a-z][a-z0-9_]{0,39})\.md$/
 const STEP_FILE_RE = /^[a-z0-9][a-z0-9_-]{0,63}\.md$/
 const FUNCTION_FILE_RE = /^[a-z0-9][a-z0-9_-]{0,63}\.js$/
 const MAX_FUNCTIONS = 30
+const MAX_PROGRAMS = 10
+const MAX_PROGRAM_BYTES = 1024 * 1024
 const UI_DIR_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/
 const UI_FILE_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}\.(?:html|js|mjs|css|json|svg|png|jpg|jpeg|gif|webp|woff|woff2)$/
 /** A shelf folder's name: `<id>@<version>` (also what collect-plugins writes). */
@@ -51,7 +54,7 @@ const sha256Hex = (data: Uint8Array | string): string => createHash('sha256').up
 async function readSmallBytes(path: string, max = MAX_FILE_BYTES): Promise<Buffer> {
   const st = await lstat(path)
   if (!st.isFile()) throw new ShelfProblem('a package holds only plain files (no links or folders)')
-  if (st.size > max) throw new ShelfProblem(max === MAX_FILE_BYTES ? 'a file is over 256 KB' : 'a ui file is over 2 MB')
+  if (st.size > max) throw new ShelfProblem(max === MAX_FILE_BYTES ? 'a file is over 256 KB' : max === MAX_PROGRAM_BYTES ? 'a program file is over 1 MB' : 'a ui file is over 2 MB')
   return readFile(path)
 }
 
@@ -78,6 +81,7 @@ async function readPackage(root: string, dir: string): Promise<{ package: Plugin
   const types: Record<string, string> = {}
   const steps: Record<string, string> = {}
   const functions: Record<string, string> = {}
+  const programs: Record<string, string> = {}
   const ui: string[] = []
   const pages: Record<string, string> = {}
   let uiBytes = 0
@@ -139,16 +143,27 @@ async function readPackage(root: string, dir: string): Promise<{ package: Plugin
       }
       continue
     }
+    if (name === 'programs') {
+      const entries = await folder(join(base, name), 'programs')
+      if (entries.length > MAX_PROGRAMS) throw new ShelfProblem('too many program files')
+      for (const f of entries) {
+        if (!PROGRAM_FILE_RE.test(`programs/${f}`)) throw new ShelfProblem('programs/ holds only <name>.js files')
+        const bytes = await readSmallBytes(join(base, 'programs', f), MAX_PROGRAM_BYTES)
+        all.push({ path: `programs/${f}`, bytes })
+        programs[`programs/${f}`] = bytes.toString('utf8')
+      }
+      continue
+    }
     if (name === 'ui') { await walkUi('ui', 0); continue }
     if (name === 'scripts') throw new ShelfProblem('scripts/ is not allowed: a package holds no scripts yet (stage 4a)')
-    throw new ShelfProblem('unexpected file in the package (only plugin.yaml, mapping.yaml, types/, steps/, functions/, ui/ and signature.yaml)')
+    throw new ShelfProblem('unexpected file in the package (only plugin.yaml, mapping.yaml, types/, steps/, functions/, programs/, ui/ and signature.yaml)')
   }
   if (manifest === null) throw new ShelfProblem('plugin.yaml is missing')
   const hash = createHash('sha256')
   for (const [path, t] of v1) hash.update(path).update('\0').update(t).update('\0')
   return {
     package: {
-      dir, manifest, types, mapping, steps, functions, ui, pages, signature,
+      dir, manifest, types, mapping, steps, functions, programs, ui, pages, signature,
       fingerprint: hash.digest('hex'), fingerprintV2: pluginFingerprintV2(all, sha256Hex),
     },
     bytes: all,

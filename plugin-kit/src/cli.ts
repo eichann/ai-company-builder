@@ -45,6 +45,7 @@
  *                                                    a person approves the cases not approved yet, on a local page, after
  *                                                    they ran on a test company (src/case-approve-command.ts; never in CI)
  *   acb-kit compute <version folder> [--cases dir] [--data f]
+ *   acb-kit program <version folder> <name> [files…] [--values json] [--out dir]   run a plugin's program on files here
  *                                                    the cases' 業務の関数 steps as function tests (no server; src/compute-cases.ts)
  *   acb-kit inspect --as <person> [--home d] [--json]   what the running test company runs, as that person sees it
  *   acb-kit inspect --server <url> --company <id> [--json]   the same on another server; session cookie in ACB_KIT_COOKIE
@@ -79,6 +80,7 @@
  *                                                    renew the kit's screen parts in ui/ and add the named ones (table);
  *                                                    a part you changed is never written over unless named (src/parts.ts)
  */
+import { runProgramCommand } from './programs'
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -424,6 +426,10 @@ async function run(argv: string[]): Promise<number> {
       console.log(`\n業務の関数の手順 ${results.length}: 合っている ${results.length - bad - notRun} / 違う ${bad}${notRun ? ` / 動かしていない ${notRun}` : ''}`)
       return bad || failed ? 1 : 0
     }
+    case 'program': {
+      if (!pos[0] || !pos[1]) { console.error('使い方: acb-kit program <版のフォルダ> <プログラム名> [ファイル…] [--values \'{"title":"…"}\'] [--out フォルダ]'); return 2 }
+      return runProgramCommand(pos[0], pos[1], pos.slice(2), flags.values, flags.out)
+    }
     case 'export-demo': {
       if (!pos[0]) { console.error('使い方: acb-kit export-demo <版のフォルダ> [--data 見本.json] [--script 台本.yaml] [--out デモ.html] [--words-ok] [--no-play] [--no-look]'); return 2 }
       const data = dataFor(pos[0], flags.data)
@@ -652,7 +658,7 @@ async function run(argv: string[]): Promise<number> {
     case 'browser':
       return browserCommand(pos, flags)
     default:
-      console.log('acb-kit combinations | create | try | finish | check | preview [--real] | real | inspect | compute | test | upgrade-test | core-test | run-step | cases | test-ui | look | export-demo | beside | build-ui | reference | ui add | sync-parts（くわしくは plugin-kit/src/cli.ts の先頭）')
+      console.log('acb-kit combinations | create | try | finish | check | preview [--real] | real | inspect | compute | program | test | upgrade-test | core-test | run-step | cases | test-ui | look | export-demo | beside | build-ui | reference | ui add | sync-parts（くわしくは plugin-kit/src/cli.ts の先頭）')
       return cmd ? 2 : 0
   }
 }

@@ -27,6 +27,8 @@ export interface PluginPackageFiles {
   ui: string[]
   /** Contract 2: `functions/<file>.js` → its text, the 業務の関数 (absent or empty: none). */
   functions?: Record<string, string>
+  /** `programs/<file>.js` → its text: run on a member's PC, never by the server. */
+  programs?: Record<string, string>
   /** Contract 2: the text of the `ui/` pages (what `documents` fills is among them). */
   pages?: Record<string, string>
   /** The signature slot (`signature.yaml`) as written, or null. Not verified. */
