@@ -766,6 +766,7 @@ compute:
 相談や手順の AI が道具として呼び、**本人の PC の閉じた場所**（QuickJS。通信・他のファイル・タイマー・import は無い）で動きます。サーバーの compute は変わりません。
 
 - `async function main(input)` が `{ files: [{ name, data }], note }` を返します。`kind: files` の値は `[{ name, data: ArrayBuffer }]`（順番どおり）。
+- 手順の AI が呼べるのは、その手順の `programs` に書いた物だけです（`tools` に `records` も要ります）。**人がいない回**（`ai_turn`、自動で始まる手順）は、`files_read` と `files_write` も要り、渡せるのは、その記録につながったファイル（AI が始まる前の時点）と、この回の保存先のファイルだけです。
 - できるファイルは `pdf`・`png`・`jpg`・`csv`・`txt`。元のファイルの部署の `.personal/作ったファイル/` に置きます（限られたフォルダの物は、そのフォルダの中）。送る・共有はしません。
 - ライブラリは1つのファイルにまとめます（例: `npx esbuild program-example/join.entry.js --bundle --minify --format=iife --platform=neutral --main-fields=module,main --outfile=<版のフォルダ>/programs/join.js`。pdf-lib は MIT、使うときは表示を残す）。
 - 上限: 入力 30 個・合わせて 40 MB（1つ 10 MB）、30 秒、メモリ 256 MB。PNG の埋め込みは遅くて実用にならないので、画像は JPEG にします。

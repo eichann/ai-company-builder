@@ -63,7 +63,13 @@ const DEAL_STEPS = (named: boolean) => `
     start: ai_turn
     procedure: { default: steps/judge.md }
     tools: ${named ? '[records, files_read, files_write]' : '[records]'}
-${named ? '    computes: [discount_approval]\n    programs: [join]\n' : ''}  silent:
+${named ? '    computes: [discount_approval]\n    programs: [join]\n' : ''}  byhand:
+    label: 人が始める
+    for: { type: deal, state: open }
+    start: person
+    procedure: { default: steps/judge.md }
+    tools: [records]
+${named ? '    programs: [join]\n' : ''}  silent:
     label: 記録だけ
     for: { type: deal, state: open }
     start: ai_turn
@@ -285,6 +291,8 @@ describe('ふつうの相談の AI は、本人が使っている業務の計算
     expect(await listed(await tokenOf(member))).toEqual([['join', '0.6.0', 'programs/join.js'], ['other', '0.6.0', 'programs/join.js']])
     expect(await listed(await tokenOf(member, 'sample-flow__judge'))).toEqual([['join', '0.6.0', 'programs/join.js']])
     expect(await listed(await tokenOf(member, 'sample-flow__silent'))).toEqual([])
+    // A person's step run by itself (a run, nobody there) without the file tools: none.
+    expect(await listed(await tokenOf(member, 'sample-flow__byhand'))).toEqual([])
   })
 
   it('プログラムは、読むだけの相談には出ず、回が無くなった後にも出ない', async () => {
